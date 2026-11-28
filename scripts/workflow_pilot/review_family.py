@@ -2348,7 +2348,7 @@ class ReviewSession:
                                  and event_key not in self.observed_cli_activity)
                                     or (kind == "tool.execution_start"
                                         and self.observed_cli_start_count
-                                        >= self.lease.max_files * 10 + 20)):
+                                         >= self.lease.max_files + 1)):
                                 self.cli_activity_violation = (
                                     self.cli_activity_violation or
                                     "observed reviewer operation budget exceeded")

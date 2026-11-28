@@ -1582,7 +1582,8 @@ class CliReviewRuntimeTests(unittest.TestCase):
                     "timestamp": times["view_end"],
                     "agentId": reviewer,
                     "data": {"interactionId": interaction, "turnId": "turn-0",
-                             "toolCallId": "initial-extra", "toolName": action},
+                             "toolCallId": "initial-extra", "toolName": action,
+                             "arguments": {"path": runtime.checkout}},
                 })
                 runtime.events = tuple(events + [initial])
                 if action == "bash":
@@ -1656,7 +1657,9 @@ class CliReviewRuntimeTests(unittest.TestCase):
                     "timestamp": times["view_end"],
                     "agentId": reviewer,
                     "data": {"interactionId": interaction, "turnId": "turn-0",
-                             "toolCallId": "unvalidated-action", "toolName": action},
+                             "toolCallId": "unvalidated-action", "toolName": action,
+                             "arguments": ({"path": runtime.checkout} if action == "view"
+                                           else {"skill": "code-review"})},
                 })])
                 with self.assertRaisesRegex(model.ReviewError, "missing from terminal snapshot"):
                     session.finish(runtime)
@@ -1782,6 +1785,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 "agentId": reviewer, "data": {
                     "interactionId": interaction, "turnId": "turn-0",
                     "toolCallId": f"extra-{index}", "toolName": "view",
+                    "arguments": {"path": runtime.checkout},
                 },
             }) for index in range(20)]
             session.observe_cli_events(starts[:5])
@@ -1802,6 +1806,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 root, root_session_id="root-first")
             first.begin(first_runtime, first_reviewer)
             first.finish(first_runtime)
+            first.triage_report(first.report, ())
             self.assertTrue(first.review_state((), (), pre_review_required=True)[0])
             _, runtime, second, events, times, reviewer, _ = self.native_runtime(
                 root, root_session_id="root-second")
@@ -2016,6 +2021,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 fixture, runtime, first, events, _, reviewer, _ = self.native_runtime(root)
                 first.begin(runtime, reviewer)
                 first.finish(runtime)
+                first.triage_report(first.report, ())
                 competing = []
                 for event_session, event in events:
                     raw = (json.dumps(event).replace("root-session", "other-root")
@@ -2054,6 +2060,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
             fixture, runtime, first, events, times, reviewer, _ = self.native_runtime(root)
             first.begin(runtime, reviewer)
             first.finish(runtime)
+            first.triage_report(first.report, ())
             later = [
                 (event_session.replace("root-session", "other-root"),
                  json.loads(json.dumps(event).replace("root-session", "other-root")
@@ -2090,6 +2097,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
                     for event_session, event in events)
                 first.begin(runtime, reviewer)
                 first.finish(runtime)
+                first.triage_report(first.report, ())
                 earlier = []
                 for event_session, event in events:
                     event = json.loads(json.dumps(event).replace("root-session", "other-root")
@@ -2169,6 +2177,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 readers={"read-candidate": runtime.candidate_reader})
             other.begin(other_runtime, "reviewer-2")
             other.finish(other_runtime)
+            other.triage_report(other.report, ())
             self.assertTrue(other.review_state((), (), pre_review_required=True)[0])
             changed = copy.deepcopy(next(item for item in events
                                          if item[1].get("type") == "subagent.completed"))
@@ -2599,6 +2608,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 fixture, runtime, first, events, _, reviewer, _ = self.native_runtime(root)
                 first.begin(runtime, reviewer)
                 first.finish(runtime)
+                first.triage_report(first.report, ())
 
                 def candidate(root_id, reviewer_id, dispatch_id, shift):
                     return [
@@ -2654,6 +2664,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
             fixture, runtime, first, events, _, reviewer, _ = self.native_runtime(root)
             first.begin(runtime, reviewer)
             first.finish(runtime)
+            first.triage_report(first.report, ())
 
             def shifted(root_id, reviewer_id, dispatch_id, minute):
                 return [
@@ -2681,6 +2692,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
             with self.assertRaisesRegex(model.ReviewError, "overlapping"):
                 earlier.begin(earlier_runtime, "reviewer-c")
             later.finish(later_runtime)
+            later.triage_report(later.report, ())
             self.assertTrue(first.review_state((), (), pre_review_required=True)[0])
             self.assertTrue(later.review_state((), (), pre_review_required=True)[0])
             earlier.abort(earlier_runtime)
@@ -2690,6 +2702,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
             _, runtime, session, events, _, reviewer, _ = self.native_runtime(root)
             session.begin(runtime, reviewer)
             session.finish(runtime)
+            session.triage_report(session.report, ())
             events[3][1]["data"]["content"] += " altered"
             self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
             with self.assertRaisesRegex(model.ReviewError, "invalidated"):
@@ -2866,15 +2879,22 @@ class CliReviewRuntimeTests(unittest.TestCase):
                         "source_path": "candidate-review-paths/modify.txt",
                         "detail": "The candidate path has an observable contract gap.",
                     }
-                    _, runtime, session, _, _, reviewer, _ = self.native_runtime(
+                    fixture, runtime, session, _, _, reviewer, _ = self.native_runtime(
                         root, findings=[finding], scope=frozenset({key}))
                     session.begin(runtime, reviewer)
+                    report = session.finish(runtime)
+                    self.assertEqual(json.loads(report.content)["findings"], [finding])
+                    assessed = model.Finding(
+                        finding["id"], finding["subject"], finding["family"], finding["member"],
+                        fixture["head"], finding["source_path"], "local:" + runtime.dispatch_id,
+                        finding["detail"])
                     if in_scope:
-                        self.assertEqual(session.finish(runtime).findings[0].subject, key)
+                        session.triage_report(report, (assessed,))
+                        self.assertEqual(session.local_findings[assessed.id].subject, key)
                     else:
                         with self.assertRaises(model.ReviewError):
-                            session.finish(runtime)
-                        self.assertIsNone(session.report)
+                            session.triage_report(report, (assessed,))
+                        self.assertFalse(session.local_findings)
 
     def test_child_session_receipt_without_root_provenance_is_not_admitted(self):
         with snapshot() as root:
@@ -2933,7 +2953,8 @@ class CliReviewRuntimeTests(unittest.TestCase):
                     candidate_reader=original.candidate_reader,
                     required_reads=original.required_reads)
                 replacement.start(owner=reviewer, candidate=fixture["head"],
-                                  subjects=session.scope, duration=1200)
+                                  subjects=session.scope, instructions=original.prompt,
+                                  duration=1200, max_files=session.lease.max_files)
                 if changed:
                     with self.assertRaisesRegex(model.ReviewError, "assignment changed"):
                         session.finish(replacement)
@@ -2947,6 +2968,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 _, runtime, session, events, _, reviewer, _ = self.native_runtime(root)
                 session.begin(runtime, reviewer)
                 session.finish(runtime)
+                session.triage_report(session.report, ())
                 refreshed = copy.deepcopy(events)
                 if change == "removed":
                     del refreshed[3]
@@ -2981,8 +3003,10 @@ class CliReviewRuntimeTests(unittest.TestCase):
             runtime.result.cli_events = (event,)
             session.begin(runtime, "reviewer")
             session.finish(runtime)
+            session.triage_report(session.report, ())
             session.observe_cli_events((event,), complete=True)
-            self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
+            with self.assertRaisesRegex(model.ReviewError, "genuine reviewer task observation"):
+                session.review_state((), (), pre_review_required=True)
             with self.assertRaisesRegex(model.ReviewError, "changed or removed"):
                 session.observe_cli_events((), complete=True)
 
@@ -3017,6 +3041,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
             first.owners = owners
             first.begin(first_runtime, reviewer)
             first.finish(first_runtime)
+            first.triage_report(first.report, ())
             self.assertTrue(first.review_state((), (), pre_review_required=True)[0])
             _, runtime, second, events, _, reviewer, _ = self.native_runtime(
                 root, root_session_id="root-second")
@@ -3049,6 +3074,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
             _, runtime, session, events, times, reviewer, interaction = self.native_runtime(root)
             session.begin(runtime, reviewer)
             session.finish(runtime)
+            session.triage_report(session.report, ())
             event = ("root-session", {
                 "type": "subagent.started", "timestamp": times["completed"],
                 "agentId": "another-reviewer",
@@ -3097,6 +3123,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
             _, first_runtime, first, events, _, reviewer, _ = self.native_runtime(root)
             first.begin(first_runtime, reviewer)
             first.finish(first_runtime)
+            first.triage_report(first.report, ())
             second_events = json.loads(
                 json.dumps(events).replace("dispatch-1", "dispatch-2")
                 .replace("reviewer-1", "reviewer-2").replace("interaction-1", "interaction-2")
@@ -3110,6 +3137,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 owners=first.owners, readers={"read-candidate": first_runtime.candidate_reader})
             second.begin(second_runtime, "reviewer-2")
             second.finish(second_runtime)
+            second.triage_report(second.report, ())
             self.assertTrue(second.review_state((), (), pre_review_required=True)[0])
             self.assertTrue(first.review_state((), (), pre_review_required=True)[0])
             self.assertTrue(second.review_state((), (), pre_review_required=True)[0])
@@ -3141,6 +3169,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
             runtime.events = tuple(events)
             session.begin(runtime, reviewer)
             session.finish(runtime)
+            session.triage_report(session.report, ())
             self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
 
     def test_untagged_dispatch_receipt_is_not_reviewer_activity(self):
@@ -3518,11 +3547,12 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 })
                 events[3:3] = [start] if variant == "missing-result" else [start, done]
                 runtime.events = tuple(events)
-                session.begin(runtime, reviewer)
                 if variant == "valid":
+                    session.begin(runtime, reviewer)
                     self.assertIn("skill", session.finish(runtime).actions)
                 else:
                     with self.assertRaises(model.ReviewError):
+                        session.begin(runtime, reviewer)
                         session.finish(runtime)
                     self.assertIsNone(session.report)
 
@@ -3574,14 +3604,40 @@ class CliReviewRuntimeTests(unittest.TestCase):
             report = session.finish(runtime)
             reads = {(item.path, item.side) for item in report.candidate_reads}
             self.assertTrue({(support_path, "base"), (support_path, "head")} <= reads)
-            self.assertEqual(report.findings[0].source_path, support_path)
+            self.assertEqual(json.loads(report.content)["findings"], findings)
+            assessed = model.Finding(
+                findings[0]["id"], findings[0]["subject"], findings[0]["family"],
+                findings[0]["member"], fixture["head"], support_path,
+                "local:" + runtime.dispatch_id, findings[0]["detail"])
+            session.triage_report(report, (assessed,))
+            self.assertEqual(session.local_findings[assessed.id].source_path, support_path)
 
             missing = dict(runtime.required_reads)
             missing.pop((fixture["paths"]["added"], "head"))
+            missing_events = copy.deepcopy(runtime.events)
+            assigned_reads = json.dumps(
+                [[path, side, target["tool_path"], target["encoding"]]
+                 for (path, side), target in sorted(missing.items())],
+                ensure_ascii=True, separators=(",", ":"))
+            prompt = model._review_instructions(
+                fixture["head"], session.scope, assigned_reads,
+                base=fixture["base"], checkout=runtime.checkout)
+            for _, event in missing_events:
+                data = event.get("data", {})
+                if event.get("type") == "tool.execution_start" and data.get("toolName") == "task":
+                    data["arguments"]["prompt"] = prompt
+                if event.get("type") == "user.message":
+                    data["transformedContent"] = prompt
+            missing_runtime = model.CliReviewRuntime(
+                missing_events, dispatch_id="dispatch-1", root_session_id="root-session",
+                candidate_reader=runtime.candidate_reader, required_reads=missing)
+            missing_session = model.ReviewSession(
+                "coordinator", "implementer", session.scope, fixture["head"],
+                identity=("owner/repo", 1, fixture["base"]), owners=model.ReviewOwnership(),
+                readers={"read-candidate": runtime.candidate_reader})
+            missing_session.begin(missing_runtime, reviewer)
             with self.assertRaisesRegex(model.ReviewError, "complete candidate diff"):
-                model.CliReviewRuntime(
-                    runtime.events, dispatch_id="dispatch-1", root_session_id="root-session",
-                    candidate_reader=runtime.candidate_reader, required_reads=missing)
+                missing_session.finish(missing_runtime)
 
             absent = dict(runtime.required_reads)
             absent[(fixture["paths"]["deleted"], "head")] = absent[(support_path, "head")]
@@ -3610,8 +3666,8 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 if event.get("type") == "tool.execution_start"
                 and event["data"].get("arguments", {}).get("path")
                 == runtime.required_reads[key]["tool_path"])
-            for case, message in (("missing", "every required candidate path"),
-                                  ("altered", "observed bytes differ")):
+            for case, message in (("missing", "assigned candidate blob observation is missing"),
+                                  ("altered", "candidate blob observation changed")):
                 with self.subTest(case=case):
                     events = copy.deepcopy(runtime.events)
                     if case == "missing":
@@ -3662,7 +3718,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 + canonical[changed_index + 1:]
             )
             for encoded, reason in (
-                (base64.b64encode(b"wrong").decode("ascii"), "exact candidate Git blob"),
+                (base64.b64encode(b"wrong").decode("ascii"), "candidate blob observation changed"),
                 (noncanonical, "canonical base64"),
             ):
                 with self.subTest(reason=reason):
@@ -3679,8 +3735,9 @@ class CliReviewRuntimeTests(unittest.TestCase):
                         required_reads=runtime.required_reads)
                     invalid.start(candidate=fixture["head"],
                                   subjects=["TC-WORKFLOW-REVIEW-FAMILY-001/review-session"],
-                                  instructions="Review only the bound candidate",
-                                  owner=reviewer, duration=1200)
+                                  instructions=runtime.prompt,
+                                  owner=reviewer, duration=1200,
+                                  max_files=session.lease.max_files)
                     with self.assertRaisesRegex(model.ReviewError, reason):
                         invalid.read("dispatch-1")
 
@@ -3746,9 +3803,9 @@ class CliReviewRuntimeTests(unittest.TestCase):
 
     def test_invalid_completed_review_can_be_retired_without_admission(self):
         mutations = (
-            ("missing-commitment", lambda events: events.__setitem__(
+            ("contradictory-message", lambda events: events.__setitem__(
                 3, (events[3][0], {**events[3][1], "data": {
-                    **events[3][1]["data"], "content": "I will read files.",
+                    **events[3][1]["data"], "content": "I will edit files.",
                 }}))),
             ("prohibited-operation", lambda events: events.insert(
                 4, (events[4][0], {**events[4][1], "data": {
@@ -3756,7 +3813,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 }}))),
             ("malformed-report", lambda events: next(
                 events.__setitem__(index, (session_id, {
-                    **event, "data": {**event["data"], "content": "not JSON"},
+                    **event, "data": {**event["data"], "content": ""},
                 }))
                 for index, (session_id, event) in enumerate(events)
                 if event.get("type") == "assistant.message"
@@ -3894,16 +3951,22 @@ class CliReviewRuntimeTests(unittest.TestCase):
             runtime.events = tuple(updated)
             session.begin(runtime, reviewer)
             report = session.finish(runtime)
-            self.assertEqual(report.findings[0].source_path, fixture["paths"]["deleted"])
+            self.assertEqual(json.loads(report.content)["findings"], [finding])
             self.assertIn(
                 (fixture["paths"]["deleted"], "base"),
                 {(item.path, item.side) for item in report.candidate_reads})
+            assessed = model.Finding(
+                finding["id"], finding["subject"], finding["family"], finding["member"],
+                fixture["head"], finding["source_path"], "local:" + runtime.dispatch_id,
+                finding["detail"])
+            session.triage_report(report, (assessed,))
+            self.assertEqual(session.local_findings[assessed.id].source_path, finding["source_path"])
 
-    def test_missing_commitment_prohibited_action_wrong_blob_and_bad_chronology_fail(self):
+    def test_contradiction_prohibited_action_wrong_blob_and_bad_chronology_fail(self):
         mutations = (
-            ("missing-commitment", lambda events, times: events.__setitem__(
+            ("contradictory-message", lambda events, times: events.__setitem__(
                 3, (events[3][0], {**events[3][1], "data": {
-                    **events[3][1]["data"], "content": "I will read files.",
+                    **events[3][1]["data"], "content": "I will edit files.",
                 }}))),
             ("prohibited-operation", lambda events, times: events.insert(
                 4, (events[4][0], {**events[4][1], "data": {
@@ -3913,8 +3976,8 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 5, (events[5][0], {**events[5][1], "data": {
                     **events[5][1]["data"], "result": {"content": "not the Git blob"},
                 }}))),
-            ("commitment-after-read", lambda events, times: events.__setitem__(
-                3, (events[3][0], {**events[3][1], "timestamp": times["view_end"]}))),
+            ("completion-before-read", lambda events, times: events.__setitem__(
+                5, (events[5][0], {**events[5][1], "timestamp": times["dispatch"]}))),
         )
         for name, mutate in mutations:
             with self.subTest(name=name), snapshot() as root:
@@ -3957,6 +4020,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
             first.owners = owners
             first.begin(first_runtime, reviewer)
             first.finish(first_runtime)
+            first.triage_report(first.report, ())
 
             _, second_runtime, second, second_events, _, second_reviewer, _ = self.native_runtime(
                 root, root_session_id="root-session-2")
@@ -4017,7 +4081,8 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 candidate_reader=first_runtime.candidate_reader,
                 required_reads=first_runtime.required_reads)
             self.assertEqual(incomplete_runtime.start(
-                owner=reviewer, candidate=fixture1["head"], subjects=first.scope),
+                owner=reviewer, candidate=fixture1["head"], subjects=first.scope,
+                instructions=first_events[0][1]["data"]["arguments"]["prompt"]),
                 "dispatch-1")
 
             first.begin(first_runtime, reviewer)
@@ -4129,6 +4194,8 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 self.assertIsNone(first.report)
                 first.finish(first_runtime)
                 second.finish(second_runtime)
+                first.triage_report(first.report, ())
+                second.triage_report(second.report, ())
                 self.assertTrue(first.review_state((), (), pre_review_required=True)[0])
                 self.assertTrue(second.review_state((), (), pre_review_required=True)[0])
 
@@ -4138,6 +4205,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 root, root_session_id="root-A")
             first.begin(first_runtime, first_reviewer)
             first.finish(first_runtime)
+            first.triage_report(first.report, ())
             self.assertTrue(first.review_state((), (), pre_review_required=True)[0])
             _, second_runtime, second, second_events, _, second_reviewer, _ = self.native_runtime(
                 root, root_session_id="root-B")
@@ -4211,8 +4279,12 @@ class CliReviewRuntimeTests(unittest.TestCase):
             other_runtime.result.cli_events = session.latest_cli_events + (late_turn,)
             other.begin(other_runtime, "reviewer-b")
             other.finish(other_runtime)
+            other.triage_report(other.report, ())
             self.assertIsNotNone(other.report)
-            self.assertTrue(other.review_state((), (), pre_review_required=True)[0])
+            other.owners.validate_session(other)
+            self.assertTrue(other.review_state((), (), pre_review_required=False)[0])
+            with self.assertRaisesRegex(model.ReviewError, "genuine reviewer task observation"):
+                other.review_state((), (), pre_review_required=True)
             with self.assertRaisesRegex(model.ReviewError, "invalidated"):
                 session.review_state((), (), pre_review_required=True)
 
@@ -4243,6 +4315,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
             _, runtime, session, _, _, reviewer, _ = self.native_runtime(root)
             session.begin(runtime, reviewer)
             session.finish(runtime)
+            session.triage_report(session.report, ())
             self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
             event = next(
                 event for _, event in session.latest_cli_events
@@ -4260,6 +4333,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
             _, runtime, session, _, _, reviewer, _ = self.native_runtime(root)
             session.begin(runtime, reviewer)
             session.finish(runtime)
+            session.triage_report(session.report, ())
             self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
             event = next(
                 event for _, event in session.latest_cli_events
