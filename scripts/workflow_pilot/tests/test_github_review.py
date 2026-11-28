@@ -95,18 +95,58 @@ class GitHubReviewTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.workspace.__exit__(None, None, None)
 
-    def setup_review(self, body="Complete review including suppressed findings",
-                     *, completed_at="2026-01-01T00:00:01Z"):
-        data = request(base=self.repo.base, head=self.repo.base)
-        scope = frozenset({self.model.subject_key(data["subjects"][0])})
+    def cli_review(self, base, head, scope, *, completed_at="2026-01-01T00:00:01Z",
+                   report="Completed review."):
+        reader = self.tools.candidate_reader(base, head)
+        instructions = self.model._review_instructions(
+            head, scope, "[]", base=base, checkout=str(self.repo.root))
+        diff = reader.base_tree.git(
+            "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
+            "--unified=3", base, head, "--").decode()
+
+        def event(kind, at, agent, data):
+            return ("root", {"type": kind, "timestamp": at, "agentId": agent, "data": data})
+
+        events = (
+            event("tool.execution_start", "2026-01-01T00:00:00.000Z", "coordinator", {
+                "toolCallId": "task-1", "toolName": "task",
+                "arguments": {"agent_type": "code-review", "prompt": instructions}}),
+            event("subagent.started", "2026-01-01T00:00:00.100Z", "reviewer", {
+                "toolCallId": "task-1", "interactionId": "interaction-1", "agentType": "code-review"}),
+            event("user.message", "2026-01-01T00:00:00.200Z", "reviewer", {
+                "source": "agent-root", "interactionId": "interaction-1", "turnId": "turn-1",
+                "transformedContent": instructions}),
+            event("tool.execution_start", "2026-01-01T00:00:00.300Z", "reviewer", {
+                "turnId": "turn-1", "toolCallId": "review-diff", "toolName": "bash",
+                "arguments": {"command": f"git -C {self.repo.root} diff {base}..{head}"}}),
+            event("tool.execution_complete", "2026-01-01T00:00:00.400Z", "reviewer", {
+                "interactionId": "interaction-1", "turnId": "turn-1", "toolCallId": "review-diff",
+                "success": True, "result": {"content": diff}}),
+            event("assistant.message", "2026-01-01T00:00:00.500Z", "reviewer", {
+                "interactionId": "interaction-1", "turnId": "turn-1",
+                "phase": "final_answer", "content": report}),
+            event("subagent.completed", completed_at, "reviewer", {"toolCallId": "task-1"}),
+            event("tool.execution_complete", "2026-01-01T00:00:00.250Z", "coordinator", {
+                "toolCallId": "task-1", "success": True}),
+        )
         session = self.model.ReviewSession(
-            "coordinator", "implementer", scope, self.repo.base,
-            identity=("owner/repo", 1, self.repo.base), owners=self.model.ReviewOwnership())
-        runtime = Runtime(self.repo.base, scope)
-        runtime.result.completed_at = completed_at
+            "coordinator", "implementer", scope, head,
+            identity=("owner/repo", 1, base), owners=self.model.ReviewOwnership(),
+            readers={"read-candidate": reader})
+        runtime = self.model.CliReviewRuntime(
+            events, dispatch_id="task-1", root_session_id="root", candidate_reader=reader)
         session.begin(runtime, "reviewer")
         session.finish(runtime)
-        github = ObservedGitHub(response(self.repo.base, self.repo.base, body))
+        return session, runtime
+
+    def setup_review(self, body="Complete review including suppressed findings",
+                     *, completed_at="2026-01-01T00:00:01Z"):
+        head = self.repo.commit({"github-review-candidate.txt": "candidate\n"})
+        data = request(base=self.repo.base, head=head)
+        scope = frozenset({self.model.subject_key(data["subjects"][0])})
+        session, runtime = self.cli_review(self.repo.base, head, scope, completed_at=completed_at)
+        session.triage_report(session.report, ())
+        github = ObservedGitHub(response(self.repo.base, head, body))
         _, facts = github.snapshot("owner/repo", 1, self.model)
         return data, session, runtime, github, facts
 
@@ -138,7 +178,7 @@ class GitHubReviewTests(unittest.TestCase):
         self.assertFalse(result["merge_permission"])
         self.assertIn("security", result["required_final_gates"])
         self.assertIn("master-Build", result["required_final_gates"])
-        self.assertEqual([item[0] for item in runtime.calls], ["start", "read"])
+        self.assertTrue(runtime.validated_event_keys)
         self.assertEqual(github.calls, 3)
 
     def test_commented_and_zero_inline_do_not_mean_clean(self):
@@ -240,14 +280,10 @@ class GitHubReviewTests(unittest.TestCase):
         finding = self.model.Finding(
             "local-finding", key, "generated" if generated else "wire",
             reported_member or ("outputs:eventlists" if generated else "stale-bindings:review-session"),
-            before, path, "local:task-1")
-        session = self.model.ReviewSession(
-            "coordinator", "implementer", frozenset({key}), before,
-            identity=("owner/repo", 1, self.repo.base), owners=self.model.ReviewOwnership())
-        runtime = Runtime(before, session.scope)
-        runtime.result.findings = (finding,)
-        session.begin(runtime, "reviewer")
-        session.finish(runtime)
+            before, path, "local:task-1", "The observed candidate changes the expected behavior.")
+        session, _ = self.cli_review(
+            self.repo.base, before, frozenset({key}), report="The candidate contains a defect.")
+        session.triage_report(session.report, (finding,))
         session.advance(after)
         github = ObservedGitHub(response(self.repo.base, after))
         _, facts = github.snapshot("owner/repo", 1, self.model)
@@ -293,12 +329,8 @@ class GitHubReviewTests(unittest.TestCase):
         head = self.repo.commit({"earlier-thread-candidate": "new candidate"})
         data = request(base=self.repo.base, head=head)
         scope = frozenset({self.model.subject_key(data["subjects"][0])})
-        session = self.model.ReviewSession(
-            "coordinator", "implementer", scope, head,
-            identity=("owner/repo", 1, self.repo.base), owners=self.model.ReviewOwnership())
-        runtime = Runtime(head, scope)
-        session.begin(runtime, "reviewer")
-        session.finish(runtime)
+        session, _ = self.cli_review(self.repo.base, head, scope)
+        session.triage_report(session.report, ())
         payload = response(self.repo.base, head)
         pr = payload["data"]["repository"]["pullRequest"]
         earlier = pr["reviews"]["nodes"][0]
@@ -944,8 +976,8 @@ runpy.run_path(sys.argv[0], run_name="__main__")
                 {item.path for item in default_changes.changes if item.path != fixture["paths"]["mode"]},
                 expected_paths,
             )
-            git(repo.root, "reset", "--hard", fixture["head"])
             drift = repo.root / fixture["paths"]["modified"]
+            drift.parent.mkdir(parents=True, exist_ok=True)
             drift.write_text("working tree drift\n")
             git(repo.root, "add", fixture["paths"]["modified"])
             modified_base = reader(fixture["paths"]["modified"], "base")
