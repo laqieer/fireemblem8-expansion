@@ -1586,6 +1586,33 @@ class CliReviewRuntimeTests(unittest.TestCase):
         )
         return fixture, runtime, session, events, times, reviewer, interaction
 
+    def test_initial_reviewer_activity_cannot_disappear(self):
+        for action in ("bash", "view"):
+            with self.subTest(action=action), snapshot() as root:
+                _, runtime, session, events, times, reviewer, interaction = self.native_runtime(root)
+                initial = ("root-session", {
+                    "id": "initial-extra-action",
+                    "type": "tool.execution_start",
+                    "timestamp": times["view_end"],
+                    "agentId": reviewer,
+                    "data": {"interactionId": interaction, "turnId": "turn-0",
+                             "toolCallId": "initial-extra", "toolName": action},
+                })
+                runtime.events = tuple(events + [initial])
+                if action == "bash":
+                    with self.assertRaisesRegex(model.ReviewError, "prohibited"):
+                        session.begin(runtime, reviewer)
+                else:
+                    session.begin(runtime, reviewer)
+                runtime.events = tuple(events)
+                expected = ("failed review start" if action == "bash"
+                            else "missing from terminal snapshot")
+                with self.assertRaisesRegex(model.ReviewError, expected):
+                    session.finish(runtime)
+                self.assertIsNone(session.report)
+                session.abort(runtime)
+                self.assertEqual(session.lease.outcome, "aborted")
+
     def test_partial_prohibited_action_survives_stale_terminal_snapshot(self):
         for action in ("bash", "apply_patch", None):
             with self.subTest(action=action), snapshot() as root:
@@ -1761,7 +1788,8 @@ class CliReviewRuntimeTests(unittest.TestCase):
 
     def test_partial_allowed_start_budget_is_bounded_per_batch(self):
         with snapshot() as root:
-            _, runtime, session, _, times, reviewer, interaction = self.native_runtime(root)
+            _, runtime, session, events, times, reviewer, interaction = self.native_runtime(root)
+            runtime.events = tuple(events[:3])
             session.begin(runtime, reviewer, max_files=4)
             starts = [("root-session", {
                 "type": "tool.execution_start", "timestamp": times["view_end"],
@@ -1775,8 +1803,9 @@ class CliReviewRuntimeTests(unittest.TestCase):
             session.observe_cli_events(starts[:5])
             with self.assertRaisesRegex(model.ReviewError, "budget exceeded"):
                 session.observe_cli_events(starts[5:])
-            self.assertLessEqual(len(session.observed_cli_activity), session.lease.max_files + 1)
+            self.assertLessEqual(session.observed_cli_start_count, session.lease.max_files + 1)
             self.assertEqual(set(session.observed_cli_activity), retained)
+            runtime.events = tuple(events)
             with self.assertRaisesRegex(model.ReviewError, "budget exceeded"):
                 session.finish(runtime)
             session.abort(runtime)
@@ -2490,9 +2519,8 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 "coordinator", "implementer", first.scope, fixture["head"],
                 identity=first.identity, owners=first.owners,
                 readers={"read-candidate": runtime.candidate_reader})
-            other.begin(other_runtime, "reviewer-2")
-            with self.assertRaises(model.ReviewError):
-                other.finish(other_runtime)
+            with self.assertRaisesRegex(model.ReviewError, "overlap"):
+                other.begin(other_runtime, "reviewer-2")
             self.assertIsNone(other.report)
 
     def test_rejected_started_competitor_is_observed_and_retained(self):

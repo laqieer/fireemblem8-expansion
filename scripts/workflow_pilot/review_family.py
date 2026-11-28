@@ -1973,6 +1973,12 @@ class ReviewSession:
         self.lease = ReviewLease(task, owner, self.head, self.scope,
                                  started, started + duration, max_files)
         self.task = task
+        if isinstance(runtime, CliReviewRuntime):
+            try:
+                self.observe_cli_events(runtime.events)
+            except ReviewError:
+                self.begin_failed = True
+                raise
         return task
 
     def read_action(self, action: str, *args, **kwargs):
@@ -2024,6 +2030,8 @@ class ReviewSession:
             require(isinstance(runtime, CliReviewRuntime),
                     "review runtime no longer supplies the assigned CLI observations")
         if isinstance(runtime, CliReviewRuntime):
+            if not terminal:
+                self.observe_cli_events(runtime.events)
             for record in runtime.events:
                 if (isinstance(record, (tuple, list)) and len(record) == 2
                         and record[0] == self.dispatch_namespace and isinstance(record[1], dict)):
