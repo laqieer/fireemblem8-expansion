@@ -1572,6 +1572,56 @@ class CliReviewRuntimeTests(unittest.TestCase):
         )
         return fixture, runtime, session, events, times, reviewer, interaction
 
+    def test_parent_paths_are_not_assigned_by_prompt_substrings(self):
+        for path in ("/", "/tmp"):
+            with self.subTest(path=path), snapshot() as root:
+                _, runtime, session, events, _, reviewer, _ = self.native_runtime(root)
+                start = next(event for _, event in events
+                             if event["type"] == "tool.execution_start"
+                             and event["data"].get("toolName") == "view")
+                start["data"]["arguments"]["path"] = path
+                runtime.events = tuple(events)
+                with self.assertRaises(model.ReviewError):
+                    session.begin(runtime, reviewer)
+                self.assertIsNone(session.report)
+
+    def test_rejected_competitor_observation_is_a_review_error(self):
+        with snapshot() as root:
+            fixture, runtime, first, events, _, reviewer, _ = self.native_runtime(root)
+            first.begin(runtime, reviewer)
+            competing = []
+            for namespace, event in events:
+                changed = json.dumps(event).replace("root-session", "other-root")
+                changed = changed.replace("reviewer-1", "reviewer-2").replace(
+                    "dispatch-1", "dispatch-2")
+                event = json.loads(changed)
+                if event["type"] != "subagent.completed":
+                    competing.append((namespace.replace("root-session", "other-root"), event))
+            other_runtime = model.CliReviewRuntime(
+                competing, dispatch_id="dispatch-2", root_session_id="other-root",
+                candidate_reader=runtime.candidate_reader, required_reads=runtime.required_reads)
+            other = model.ReviewSession(
+                "coordinator", "implementer", first.scope, fixture["head"],
+                identity=first.identity, owners=first.owners,
+                readers={"read-candidate": runtime.candidate_reader})
+            with self.assertRaises(model.ReviewError):
+                other.begin(other_runtime, "reviewer-2")
+            self.assertIsNotNone(other.lease)
+            with self.assertRaises(model.ReviewError):
+                other.observe_cli_events(tuple(competing))
+            self.assertIsNone(other.report)
+
+    def test_complete_blob_can_contain_literal_truncation_message(self):
+        def candidate(repo):
+            return {"base": repo.base,
+                    "head": repo.commit({"one-file.txt": "Output too large to read at once\n"}),
+                    "paths": {"modified": "one-file.txt"}}
+
+        with patch(__name__ + ".candidate_fixture", candidate), snapshot() as root:
+            _, runtime, session, _, _, reviewer, _ = self.native_runtime(root)
+            session.begin(runtime, reviewer)
+            self.assertEqual(session.finish(runtime).files, 1)
+
     def test_initial_reviewer_activity_cannot_disappear(self):
         for action in ("bash", "view"):
             with self.subTest(action=action), snapshot() as root:
@@ -1788,13 +1838,15 @@ class CliReviewRuntimeTests(unittest.TestCase):
                     "arguments": {"path": runtime.checkout},
                 },
             }) for index in range(20)]
-            session.observe_cli_events(starts[:5])
-            retained = set(session.observed_cli_activity)
-            session.observe_cli_events(starts[:5])
-            with self.assertRaisesRegex(model.ReviewError, "budget exceeded"):
-                session.observe_cli_events(starts[5:])
-            self.assertLessEqual(session.observed_cli_start_count, session.lease.max_files + 1)
-            self.assertEqual(set(session.observed_cli_activity), retained)
+            limit = len(session.observed_cli_activity) + 5
+            with patch.object(model, "MAX_REQUEST_BYTES", limit * 32):
+                session.observe_cli_events(starts[:5])
+                retained = set(session.observed_cli_activity)
+                session.observe_cli_events(starts[:5])
+                with self.assertRaisesRegex(model.ReviewError, "budget exceeded"):
+                    session.observe_cli_events(starts[5:])
+                self.assertLessEqual(len(session.observed_cli_activity), limit)
+                self.assertEqual(set(session.observed_cli_activity), retained)
             runtime.events = tuple(events)
             with self.assertRaisesRegex(model.ReviewError, "budget exceeded"):
                 session.finish(runtime)
@@ -4466,6 +4518,27 @@ class DiffReviewTests(unittest.TestCase):
             events, dispatch_id="dispatch-1", root_session_id="root-session",
             candidate_reader=reader)
         return fixture, runtime, session, events, reviewer, report
+
+    def test_one_file_diff_allows_independent_tool_observations(self):
+        def candidate(repo):
+            return {"base": repo.base, "head": repo.commit({"one-file.txt": "candidate\n"}),
+                    "paths": {"modified": "one-file.txt"}}
+
+        with patch(__name__ + ".candidate_fixture", candidate), snapshot() as root:
+            _, runtime, session, _, reviewer, _ = self.native_diff(root)
+            session.begin(runtime, reviewer, max_files=1)
+            self.assertEqual(session.finish(runtime).files, 1)
+
+    def test_complete_diff_can_contain_literal_truncation_message(self):
+        def candidate(repo):
+            return {"base": repo.base,
+                    "head": repo.commit({"one-file.txt": "Output too large to read at once\n"}),
+                    "paths": {"modified": "one-file.txt"}}
+
+        with patch(__name__ + ".candidate_fixture", candidate), snapshot() as root:
+            _, runtime, session, _, reviewer, _ = self.native_diff(root)
+            session.begin(runtime, reviewer)
+            self.assertEqual(session.finish(runtime).files, 1)
 
     def test_diff_evidence_is_distinct_from_blob_reads_and_requires_triage(self):
         with snapshot() as root:

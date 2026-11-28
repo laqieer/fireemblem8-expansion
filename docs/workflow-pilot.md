@@ -722,7 +722,11 @@ trust model: the dispatched instructions, rather than a prescribed standalone
 reviewer message, express the read-only assignment. The observed vocabulary
 includes the `code-review` and `development-workflow` skill loads, `view`,
 `rg` and a limited set of Git inspection commands. Unrecognized or
-contradictory observed operations reject admission. Recognizing a shell
+contradictory observed operations reject admission. Observed paths must be
+within the assigned checkout or exactly match an assigned blob input; a
+substring of the prompt is not a path assignment. This lexical observation
+check is not filesystem isolation or a symlink-resolution guarantee.
+Recognizing a shell
 command does not prove its exit status, environment, side effects, complete
 event visibility, technical termination or enforced permissions.
 
@@ -732,7 +736,9 @@ scope and retains the reviewer's final natural-language report verbatim.
 that the coordinator compares with the immutable base/head trees. It includes
 deletions, mode changes and binary-change markers; it does not assert that the
 reviewer read full blobs or inspected binary contents. Truncated, wrong-tree
-or incomplete diff observations do not cover the missing paths. Explicit blob
+or incomplete diff observations do not cover the missing paths. Content is
+compared to the expected bytes, not searched for a warning phrase that could
+itself be part of a complete candidate. Explicit blob
 reads remain independently supported: compare observed UTF-8 or canonical
 base64 materializations to their immutable Git blobs, and retain typed
 `CandidateReadSummary` values. Stronger explicit side requirements still
@@ -986,10 +992,11 @@ malformed tool start attributed to an active CLI reviewer is retained when
 observed and prevents report admission even if a later runtime snapshot omits
 it. Other observed reviewer tool starts must appear unchanged in the terminal
 snapshot so the existing action and read validation can evaluate them.
-Repeated starts do not consume additional observation budget; distinct starts
-above the file budget plus one invalidate the report without growing the
-retained set further. A failed admission still propagates newly supplied
-activity to sibling reviews.
+Repeated observations do not consume additional distinct-record budget. The
+existing request-byte-derived limit independently bounds retained distinct
+records; exhausting it invalidates admission without growing the retained set
+further. It is not derived from candidate file count. A failed admission
+still propagates newly supplied activity to sibling reviews.
 Terminal-only abort may still retire the task without admitting a report.
 An
 older sibling snapshot cannot establish that a newer review lost records.

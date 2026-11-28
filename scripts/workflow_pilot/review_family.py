@@ -1327,7 +1327,7 @@ def _read_only_git_commands(command, *, checkout, base, head):
     return commands
 
 
-def _review_tool_start(data, *, checkout, base, head, prompt):
+def _review_tool_start(data, *, checkout, base, head, assigned_paths):
     require(isinstance(data, dict) and isinstance(data.get("arguments"), dict),
             "malformed reviewer tool operation")
     name = data.get("toolName")
@@ -1336,9 +1336,6 @@ def _review_tool_start(data, *, checkout, base, head, prompt):
         require(args in ({"skill": "code-review"}, {"skill": "development-workflow"}),
                 "unverified reviewer skill")
     elif name == "bash":
-        require(re.search(r"\bdo not\b[^.!?\n]*\brun (?:shell )?commands\b",
-                          prompt.lower()) is None,
-                "reviewer shell command contradicts the assignment")
         return _read_only_git_commands(args.get("command"), checkout=checkout, base=base, head=head)
     elif name in {"view", "rg"}:
         paths = [args.get("path")] if name == "view" else args.get("paths", [checkout])
@@ -1348,7 +1345,8 @@ def _review_tool_start(data, *, checkout, base, head, prompt):
         for path in paths:
             require(isinstance(path, str) and PurePosixPath(path).is_absolute()
                     and ".." not in PurePosixPath(path).parts
-                    and (path == checkout or path.startswith(checkout + "/") or path in prompt),
+                    and (path == checkout or path.startswith(checkout + "/")
+                         or path in assigned_paths),
                     "reviewer inspected an unassigned path")
     else:
         raise ReviewError("reviewer operation is prohibited or unverified")
@@ -1617,7 +1615,8 @@ class CliReviewRuntime:
                 require(call_id not in starts, "duplicate reviewer tool call")
                 commands = _review_tool_start(
                     data, checkout=self.checkout, base=self.candidate_reader.base,
-                    head=self.candidate_reader.head, prompt=self.prompt)
+                    head=self.candidate_reader.head,
+                    assigned_paths={target["tool_path"] for target in self.required_reads.values()})
                 starts[call_id] = (event, commands)
                 actions.add(data["toolName"])
             elif event.get("type") == "tool.execution_complete":
@@ -1660,9 +1659,9 @@ class CliReviewRuntime:
             if data["toolName"] == "view":
                 path = data["arguments"].get("path")
                 target_paths = {target["tool_path"] for target in self.required_reads.values()}
-                if not isinstance(content, str) or "Output too large to read at once" in content:
+                if not isinstance(content, str):
                     continue
-                if path in self.prompt and path not in target_paths:
+                if path not in target_paths:
                     if full_diff is None:
                         full_diff = diff([])
                     if content.encode("utf-8") == full_diff:
@@ -1684,7 +1683,7 @@ class CliReviewRuntime:
             elif data["toolName"] == "bash" and len(commands) == 1:
                 verb, flags, paths = commands[0]
                 if verb == "diff" and "--stat" not in flags:
-                    if not isinstance(content, str) or "Output too large to read at once" in content:
+                    if not isinstance(content, str):
                         continue
                     body = re.sub(r"\n<shellId: [^\n]+>\s*\Z", "", content)
                     expected = diff(paths, flags)
@@ -1776,7 +1775,6 @@ class ReviewSession:
         self.cli_lifecycle_conflict = False
         self.cli_activity_violation = None
         self.observed_cli_activity = {}
-        self.observed_cli_start_count = 0
         self.observed_cli_ids = {}
         self.latest_cli_events = ()
         self._ownership_key = object()
@@ -2318,13 +2316,18 @@ class ReviewSession:
                 kind = event.get("type")
                 invalid = not isinstance(data, dict)
                 if not invalid and kind == "tool.execution_start":
-                    try:
-                        _review_tool_start(
-                            data, checkout=self.cli_runtime.checkout,
-                            base=self.cli_runtime.candidate_reader.base,
-                            head=self.head, prompt=self.cli_runtime.prompt)
-                    except ReviewError:
+                    if self.cli_runtime is None:
                         invalid = True
+                    else:
+                        try:
+                            _review_tool_start(
+                                data, checkout=self.cli_runtime.checkout,
+                                base=self.cli_runtime.candidate_reader.base,
+                                head=self.head,
+                                assigned_paths={target["tool_path"]
+                                                for target in self.cli_runtime.required_reads.values()})
+                        except ReviewError:
+                            invalid = True
                 if invalid:
                     self.cli_activity_violation = (
                         self.cli_activity_violation or
@@ -2336,26 +2339,21 @@ class ReviewSession:
                         self.cli_activity_violation = (
                             self.cli_activity_violation or "observed malformed reviewer operation")
                     else:
-                        if (event_key not in batch_counts
-                                and len(batch_counts) >= MAX_REQUEST_BYTES // 32):
+                        event_limit = MAX_REQUEST_BYTES // 32
+                        if event_key not in batch_counts and len(batch_counts) >= event_limit:
                             self.cli_activity_violation = (
                                 self.cli_activity_violation or
                                 "observed reviewer operation budget exceeded")
                             continue
                         batch_counts[event_key] = batch_counts.get(event_key, 0) + 1
                         if batch_counts[event_key] > self.observed_cli_activity.get(event_key, 0):
-                            if ((len(self.observed_cli_activity) >= MAX_REQUEST_BYTES // 32
-                                 and event_key not in self.observed_cli_activity)
-                                    or (kind == "tool.execution_start"
-                                        and self.observed_cli_start_count
-                                         >= self.lease.max_files + 1)):
+                            if (len(self.observed_cli_activity) >= event_limit
+                                    and event_key not in self.observed_cli_activity):
                                 self.cli_activity_violation = (
                                     self.cli_activity_violation or
                                     "observed reviewer operation budget exceeded")
                             else:
                                 self.observed_cli_activity[event_key] = batch_counts[event_key]
-                                if kind == "tool.execution_start":
-                                    self.observed_cli_start_count += 1
         if self.owners is not None:
             self.owners.validate_closed_events(
                 events, snapshot_namespace=self.dispatch_namespace if complete else None,
