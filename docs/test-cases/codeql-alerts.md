@@ -6,13 +6,15 @@ fixes, not optional features: valid protocol bytes and supported build
 profiles remain compatible.
 
 For both cases, a temporary source overlay uses real GCC and GNU Make to check
-harness execution order, failure propagation, selected sanitizer symbols and
-analyzer diagnostics. The compiler observer records actual GCC `-fanalyzer`
-invocations, including when a recursive Make alias selects the analyzer.
-The successful order check requires path-specific analyzer warnings from all
-three synthetic sources in the same target run; individual fatal diagnostics
-also check failure propagation. It uses synthetic sources at the analyzed paths,
-not the production sources. It does not replace the real
+harness execution order, failure propagation, sanitizer environment and analyzer
+diagnostics. The compiler observer correlates each real GCC process
+start with its source-specific analyzer diagnostic, including when a recursive
+Make alias selects the analyzer. Capability probes without source diagnostics
+are not treated as source analysis. The successful order check requires
+path-specific analyzer warnings from all three synthetic sources in the same
+target run; individual fatal diagnostics also check failure propagation. It uses
+synthetic sources at the analyzed paths, not the production sources. It does
+not replace the real
 `make codeql-alerts-test` or ROM gates, or prove complete sanitizer
 instrumentation. The overlay stubs pkg-config, unrelated tool builds, and the
 modernization unittest, and excludes generated Autoconf Make files so a
@@ -40,7 +42,7 @@ required evidence.
 1. Run `make codeql-alerts-test`.
 2. Run `python3 -m unittest tests.workflows.test_codeql_fanalyzer_gate -v`.
 3. Run `python3 tests/codeql/test_make_sequencing.py -v` on the GCC analyzer
-   host used by Build CI, with GNU binutils available.
+   host used by Build CI.
 4. Run the modern debug and release linker/runtime gates documented in the PR.
 5. In the packet harness, send canonical payloads of 4 bytes, 0x28 bytes, and
    `SIO_MAX_DATA` bytes. Run the XMAP layout/copy case for exactly 0xC00 bytes.
@@ -101,7 +103,7 @@ Ubuntu/GCC analyzer lane cannot silently skip.
 1. Run `make codeql-alerts-test`.
 2. Run `python3 -m unittest tests.workflows.test_codeql_fanalyzer_gate -v`.
 3. Run `python3 tests/codeql/test_make_sequencing.py -v` on the GCC analyzer
-   host used by Build CI, with GNU binutils available.
+   host used by Build CI.
 4. Run the complete modernization audit suite and documentation checker.
 5. Build `gbagfx` and `mid2agb`.
 6. Run the modern debug, release, and default release gates.
