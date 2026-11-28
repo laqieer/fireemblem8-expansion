@@ -79,7 +79,8 @@ class CodeqlMakeSequencingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="codeql-sequencing-") as directory:
             root = Path(directory)
             work = root / "work"
-            excluded = {"src", "tests", "tools", "build", "GNUmakefile", "config.autotools.mk"}
+            excluded = {".dep", "src", "tests", "tools", "build",
+                        "GNUmakefile", "config.autotools.mk"}
             if analyzer_alias or early_probe:
                 excluded.add("Makefile")
             overlay(ROOT, work, excluded)
@@ -305,15 +306,21 @@ class CodeqlMakeSequencingTests(unittest.TestCase):
     def test_configured_source_uses_fixture_makefile(self):
         with tempfile.TemporaryDirectory(prefix="codeql-configured-source-") as directory:
             source = Path(directory) / "source"
-            overlay(ROOT, source, {"GNUmakefile", "config.autotools.mk"})
+            overlay(ROOT, source, {".dep", "GNUmakefile", "config.autotools.mk"})
             (source / "GNUmakefile").write_text(
                 "%:\n\t$(MAKE) -C nonexistent $@\n", encoding="utf-8"
             )
             (source / "config.autotools.mk").write_text(
                 "$(error configured-source fragment reached the fixture)\n", encoding="utf-8"
             )
+            dependency = source / ".dep" / "src" / "sio_core.d"
+            dependency.parent.mkdir(parents=True)
+            sentinel = "# checkout sentinel\nsrc/sio_core.o: src/sio_core.c\n"
+            dependency.write_text(sentinel, encoding="utf-8")
+            os.utime(dependency, (1, 1))
             with mock.patch.dict(globals(), ROOT=source):
-                result, events = self.run_target(diagnose_all=True)
+                result, events = self.run_target(diagnose_all=True, analyzer_alias=True)
+            self.assertEqual(dependency.read_text(encoding="utf-8"), sentinel)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assert_harnesses_before_analyzer(events)
 

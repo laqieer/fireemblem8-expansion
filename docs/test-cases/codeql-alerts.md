@@ -17,8 +17,9 @@ synthetic sources at the analyzed paths, not the production sources. It does
 not replace the real
 `make codeql-alerts-test` or ROM gates, or prove complete sanitizer
 instrumentation. The overlay stubs pkg-config, unrelated tool builds, and the
-modernization unittest, and excludes generated Autoconf Make files so a
-configured checkout cannot redirect the fixtures. Recursive GNU Make itself
+modernization unittest, and excludes generated Autoconf Make files and the
+checkout's `.dep` directory so fixture runs cannot redirect or overwrite
+checkout outputs. Recursive GNU Make itself
 runs against disposable no-op tool Makefiles. The stdlib-only workflow test
 separately checks supported and unsupported analyzer capability decisions.
 
