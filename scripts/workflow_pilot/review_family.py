@@ -1706,7 +1706,10 @@ class CliReviewRuntime:
                     expected = diff(paths, flags)
                     require(body.encode("utf-8").rstrip(b"\n") == expected.rstrip(b"\n"),
                             "reviewed Git diff is incomplete or differs from the frozen trees")
-                    covered.update(path for path in changes if not paths or path in paths)
+                    covered.update(
+                        path for path in changes
+                        if not paths or any(path == selected or path.startswith(selected + "/")
+                                            for selected in paths))
         require(set(self.required_reads) <= set(reads), "assigned candidate blob observation is missing")
         for path, change in changes.items():
             if path not in covered:
@@ -2253,7 +2256,8 @@ class ReviewSession:
         for key, summary in self.candidate_reads.items():
             require(key not in external_reads or external_reads[key] == summary,
                     "candidate read observations conflict")
-            external_reads[key] = summary
+            if not isinstance(runtime, CliReviewRuntime):
+                external_reads[key] = summary
         if hasattr(result, "cli_events"):
             require(isinstance(result.cli_events, (tuple, list)),
                     "native CLI event observations must be a collection")

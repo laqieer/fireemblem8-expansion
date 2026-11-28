@@ -4547,6 +4547,67 @@ class DiffReviewTests(unittest.TestCase):
             session.begin(runtime, reviewer)
             self.assertEqual(session.finish(runtime).files, 1)
 
+    def test_coordinator_reads_do_not_establish_reviewer_blob_coverage(self):
+        with snapshot() as root:
+            fixture, runtime, session, _, reviewer, _ = self.native_diff(root)
+            path = fixture["paths"]["modified"]
+            session.begin(runtime, reviewer)
+            session.read_action("read-candidate", path, "base")
+            session.read_action("read-candidate", path, "head")
+            report = session.finish(runtime)
+            tools = gate.ReviewTools(gate.GitTree(root.root, fixture["head"]), root.root)
+            changes = tools.candidate_changes(
+                fixture["base"], fixture["head"], paths=[path], require_both=[path])
+            requirements = model.CandidateRequirements(
+                changes.resolved_root, changes.base, changes.head,
+                tuple(model.validate_candidate_change(change) for change in changes.changes))
+            with self.assertRaisesRegex(model.ReviewError, "missing candidate path coverage"):
+                model.require_candidate_path_coverage(report, requirements)
+
+    def test_scoped_directory_diff_covers_changed_descendants(self):
+        def candidate(repo):
+            return {"base": repo.base, "head": repo.commit({"dir/file.txt": "candidate\n"}),
+                    "paths": {"modified": "dir/file.txt"}}
+
+        with patch(__name__ + ".candidate_fixture", candidate):
+            for selection in ("dir/file.txt", "dir"):
+                with self.subTest(selection=selection), snapshot() as root:
+                    fixture, runtime, session, events, reviewer, _ = self.native_diff(root)
+                    content = runtime.candidate_reader.base_tree.git(
+                        "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
+                        "--unified=3", fixture["base"], fixture["head"], "--", selection).decode()
+                    for _, event in events:
+                        data = event.get("data", {})
+                        if event["type"] == "tool.execution_start" and data.get("toolCallId") == "diff-1":
+                            data["arguments"]["command"] += " -- " + selection
+                        elif event["type"] == "tool.execution_complete" and data.get("toolCallId") == "diff-1":
+                            data["result"]["content"] = content
+                    runtime.events = tuple(events)
+                    session.begin(runtime, reviewer)
+                    self.assertEqual(session.finish(runtime).files, 1)
+
+    def test_scoped_directory_diff_does_not_cover_prefix_siblings(self):
+        def candidate(repo):
+            return {"base": repo.base,
+                    "head": repo.commit({"dir/file.txt": "one\n", "dir-extra/file.txt": "two\n"}),
+                    "paths": {"modified": "dir/file.txt"}}
+
+        with patch(__name__ + ".candidate_fixture", candidate), snapshot() as root:
+            fixture, runtime, session, events, reviewer, _ = self.native_diff(root)
+            content = runtime.candidate_reader.base_tree.git(
+                "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
+                "--unified=3", fixture["base"], fixture["head"], "--", "dir").decode()
+            for _, event in events:
+                data = event.get("data", {})
+                if event["type"] == "tool.execution_start" and data.get("toolCallId") == "diff-1":
+                    data["arguments"]["command"] += " -- dir"
+                elif event["type"] == "tool.execution_complete" and data.get("toolCallId") == "diff-1":
+                    data["result"]["content"] = content
+            runtime.events = tuple(events)
+            session.begin(runtime, reviewer)
+            with self.assertRaisesRegex(model.ReviewError, "complete candidate diff"):
+                session.finish(runtime)
+
     def test_checkout_must_match_the_frozen_candidate_root(self):
         with snapshot() as root:
             fixture, runtime, session, events, reviewer, _ = self.native_diff(root)

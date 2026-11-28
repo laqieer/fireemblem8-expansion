@@ -48,6 +48,55 @@ def decisions(number=191, risks=("none",), mode="concurrent", *, paused=False):
     }]}
 
 
+def completed_cli_review(root, base, head, scope, identity, *, implementer, time_scale=1):
+    reader = trusted_review_gate.CandidateReader(root, base, head)
+    instructions = review._review_instructions(
+        head, scope, "[]", base=base, checkout=str(root))
+    diff = reader.base_tree.git(
+        "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
+        "--unified=3", base, head, "--").decode()
+    anchor = datetime.now(timezone.utc)
+
+    def event(kind, seconds, owner, data):
+        recorded_at = (anchor + timedelta(seconds=seconds * time_scale)).isoformat().replace("+00:00", "Z")
+        return ("root", {"type": kind, "timestamp": recorded_at,
+                         "agentId": owner, "data": data})
+
+    events = (
+        event("tool.execution_start", -100, "coordinator", {
+            "toolCallId": "review-task", "toolName": "task",
+            "arguments": {"agent_type": "code-review", "prompt": instructions}}),
+        event("subagent.started", -99, "reviewer", {
+            "toolCallId": "review-task", "interactionId": "review-turn",
+            "agentType": "code-review"}),
+        event("user.message", -98, "reviewer", {
+            "source": "agent-root", "interactionId": "review-turn", "turnId": "turn-1",
+            "transformedContent": instructions}),
+        event("tool.execution_start", -97, "reviewer", {
+            "turnId": "turn-1", "toolCallId": "review-diff",
+            "toolName": "bash", "arguments": {
+                "command": f"git -C {root} diff {base}..{head}"}}),
+        event("tool.execution_complete", -96, "reviewer", {
+            "interactionId": "review-turn", "turnId": "turn-1", "toolCallId": "review-diff",
+            "success": True, "result": {"content": diff}}),
+        event("assistant.message", -95, "reviewer", {
+            "interactionId": "review-turn", "turnId": "turn-1",
+            "phase": "final_answer", "content": "No findings."}),
+        event("subagent.completed", -90, "reviewer", {"toolCallId": "review-task"}),
+        event("tool.execution_complete", -98, "coordinator", {
+            "toolCallId": "review-task", "success": True}),
+    )
+    session = review.ReviewSession(
+        "coordinator", implementer, scope, head, identity=identity,
+        owners=review.ReviewOwnership(), readers={"read-candidate": reader})
+    runtime = review.CliReviewRuntime(
+        events, dispatch_id="review-task", root_session_id="root", candidate_reader=reader)
+    session.begin(runtime, "reviewer")
+    session.finish(runtime)
+    session.triage_report(session.report, ())
+    return session
+
+
 def model_control(decision, pr):
     """Explicit typed observation for reducer-only fixtures, not provider evidence."""
     return replace(decision, control=gate.PilotControl(
@@ -428,52 +477,9 @@ class GateTests(unittest.TestCase):
         self.record = gate.begin_candidate(self.state, self.pr, self.fixture.parent, self.decision, runs=())
         self.record["created_at"] = at_offset(-120)
         self.scope = frozenset({"TC-WORKFLOW-REVIEW-FAMILY-001/review-session"})
-        reader = trusted_review_gate.CandidateReader(
-            self.fixture.worktree, self.fixture.parent, self.pr.head_sha)
-        instructions = review._review_instructions(
-            self.pr.head_sha, self.scope, "[]", base=self.fixture.parent,
-            checkout=str(self.fixture.worktree))
-        diff = reader.base_tree.git(
-            "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
-            "--unified=3", self.fixture.parent, self.pr.head_sha, "--").decode()
-        def event(kind, seconds, owner, data):
-            return ("root", {"type": kind, "timestamp": at_offset(seconds),
-                             "agentId": owner, "data": data})
-        events = (
-            event("tool.execution_start", -100, "coordinator", {
-                "toolCallId": "review-task", "toolName": "task",
-                "arguments": {"agent_type": "code-review", "prompt": instructions}}),
-            event("subagent.started", -99, "reviewer", {
-                "toolCallId": "review-task", "interactionId": "review-turn",
-                "agentType": "code-review"}),
-            event("user.message", -98, "reviewer", {
-                "source": "agent-root", "interactionId": "review-turn", "turnId": "turn-1",
-                "transformedContent": instructions}),
-            event("tool.execution_start", -97, "reviewer", {
-                "turnId": "turn-1", "toolCallId": "review-diff",
-                "toolName": "bash", "arguments": {
-                    "command": (f"git -C {self.fixture.worktree} diff "
-                                f"{self.fixture.parent}..{self.pr.head_sha}")}}),
-            event("tool.execution_complete", -96, "reviewer", {
-                "interactionId": "review-turn", "turnId": "turn-1", "toolCallId": "review-diff",
-                "success": True, "result": {"content": diff}}),
-            event("assistant.message", -95, "reviewer", {
-                "interactionId": "review-turn", "turnId": "turn-1",
-                "phase": "final_answer", "content": "No findings."}),
-            event("subagent.completed", -90, "reviewer", {"toolCallId": "review-task"}),
-            event("tool.execution_complete", -98, "coordinator", {
-                "toolCallId": "review-task", "success": True}),
-        )
-        self.session = review.ReviewSession(
-            "coordinator", "implementer", self.scope, self.pr.head_sha,
-            identity=(self.pr.repository, self.pr.number, self.fixture.parent),
-            owners=review.ReviewOwnership(), readers={"read-candidate": reader})
-        runtime = review.CliReviewRuntime(
-            events, dispatch_id="review-task", root_session_id="root",
-            candidate_reader=reader)
-        self.session.begin(runtime, "reviewer")
-        self.session.finish(runtime)
-        self.session.triage_report(self.session.report, ())
+        self.session = completed_cli_review(
+            self.fixture.worktree, self.fixture.parent, self.pr.head_sha, self.scope,
+            (self.pr.repository, self.pr.number, self.fixture.parent), implementer="implementer")
         self.fact = review.ReviewFact(
             "review-1", self.pr.head_sha, "BOT_kgDOCnlnWA", "APPROVED", at_offset(-60),
             "Complete coordinator-triaged content", ())
