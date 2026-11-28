@@ -1427,7 +1427,7 @@ def assess_candidate(state, record, decision, pr, session, facts, triage, checks
             ownership = False
         if (report is None or lease is None or not lease.finished or lease.outcome != "completed"
                 or not report.completed or not report.logical_closed
-                or not report.instruction_commitment.strip() or report.subjects != session.scope
+                or report.subjects != session.scope
                 or report.owner in {session.coordinator, session.implementer}
                 or (lease.task, lease.owner, lease.head) != (report.task, report.owner, report.head)
                 or not ownership

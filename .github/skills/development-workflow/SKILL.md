@@ -630,14 +630,12 @@ uses one fresh bounded reviewer through the existing task/tool interfaces. The
 reviewer must differ from both coordinator and implementer; those two may be
 the same actual owner for coordinator-authored work. Never create aliases or a
 pretend delegate to satisfy an inequality. Reject overlapping reviewer
-ownership. The original task instructions require an explicit read-only
-commitment before any operation, complete direct reads of the assigned
-candidate, and a structured findings report. Admission checks actual events
-and rejects observed edits, commands, unassigned/partial reads or mutations.
-The completed turn is logically closed by the coordinator, which rejects
-reviewer reuse and any later contradictory events. This is the accepted
-instruction-based trust model; it does not claim technically enforced
-permissions or task termination.
+ownership. Assign a read-only review of the exact candidate, base and scope;
+inspect actual task and diff observations and triage the verbatim report.
+Reject observed prohibited or contradictory activity. The coordinator closes
+the completed turn and rejects reviewer reuse and later contradictory events.
+This instruction-based model does not claim enforced permissions, complete
+event visibility or task termination.
 
 Use the [review-family API](../../../docs/workflow-pilot.md#sibling-family-review-convergence)
 to bind accepted findings to existing cases, actual production predicates and

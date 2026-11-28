@@ -704,8 +704,11 @@ missing or different source cannot bind the receipt. The instruction receipt
 must match the assigned prompt exactly, optionally preceded only by the native
 `<current_datetime>` timestamp envelope and two newlines, and occur after the
 reviewer start. Other prefix or suffix instructions are rejected. The
-dispatched prompt itself must match the generated review instruction template;
-free-form additions are unsupported because they may contradict the assignment.
+dispatched prompt must bind the exact candidate, base, checkout and accepted
+scope and request a read-only review. The coordinator is responsible for
+checking that the full natural-language assignment is consistent with those
+bindings; substring recognition is not a general language or permissions
+validator.
 If the matching completion event is already observed, use that dispatch interval to
 select the receipt; otherwise defer its upper-bound check until `finish`.
 Retain the selected receipt and use it for scope extraction rather than
@@ -713,41 +716,38 @@ searching unrelated event sessions again. The dispatch receipt may arrive
 before the reviewer finishes: only the reviewer's `subagent.completed` event
 proves its turn is complete. After that completed-turn notification,
 `finish` validates the reviewer's observations and report. It returns
-immediately and does not poll. This is the owner-approved
-instruction-based trust model: the reviewer must state the exact read-only
-commitment as a standalone commentary message before any candidate read; extra
-text in that message does not satisfy the commitment. The native CLI may first
-load the `code-review` skill once with exact arguments and a successful
-completion; no other skill or operation is admitted. This does **not** claim that the CLI has
-technically terminated the reviewer or enforced read-only permissions.
+immediately and does not poll. This is the owner-approved instruction-based
+trust model: the dispatched instructions, rather than a prescribed standalone
+reviewer message, express the read-only assignment. The observed vocabulary
+includes the `code-review` and `development-workflow` skill loads, `view`,
+`rg` and a limited set of Git inspection commands. Unrecognized or
+contradictory observed operations reject admission. Recognizing a shell
+command does not prove its exit status, environment, side effects, complete
+event visibility, technical termination or enforced permissions.
 
 Admission binds the assigned reviewer and dispatch to the candidate SHA and
-scope, every observed full-file `view` start and successful completion, and the
-reviewer's final structured report. The observed paths and returned bytes must
-match the immutable candidate blobs from `CandidateReader`; every required
-candidate path and side must be present. Additional assigned base/head reads,
-including unchanged supporting context, must each be available regular blobs
-in the corresponding immutable tree.
-The assigned-read JSON maps each candidate path and side to the exact supplied
-file path and its `utf-8` or `base64` encoding. Invalid UTF-8 blobs use
-canonical base64 materializations; the observed base64 is decoded and compared
-byte-for-byte with the immutable Git object. The original three-field
-instruction format is also accepted for UTF-8 materializations: its dispatched
-prompt and receipt must contain the complete exact path/side mapping, and its
-observed bytes are validated in the same way. Unsupported, mixed or
-contradictory formats reject. Candidate read summaries are
-normalized typed values after validation. Any observed operation other than a
-direct full-file `view`, a failed or partial read, an unassigned path, missing
-dispatch receipt or reviewer completion, or malformed report rejects
-admission. Every reviewer tool event must bind to the assigned interaction;
+scope and retains the reviewer's final natural-language report verbatim.
+`CandidateDiffCoverage` records only paths covered by an observed complete diff
+that the coordinator compares with the immutable base/head trees. It includes
+deletions, mode changes and binary-change markers; it does not assert that the
+reviewer read full blobs or inspected binary contents. Truncated, wrong-tree
+or incomplete diff observations do not cover the missing paths. Explicit blob
+reads remain independently supported: compare observed UTF-8 or canonical
+base64 materializations to their immutable Git blobs, and retain typed
+`CandidateReadSummary` values. Stronger explicit side requirements still
+require their corresponding blob observations. A coordinator reread alone
+cannot substitute for an observed diff or blob read.
+
+Missing dispatch receipt or reviewer completion, inconsistent tool results,
+or a missing report rejects admission. Every attributed reviewer tool event
+must bind to the assigned interaction;
 when a CLI tool-start event omits `interactionId`, its `turnId` must match a
 turn observed within that interaction. Missing or contradictory identities
 reject admission. These are checks of actual observations, not dispatch-level
-permission controls. Findings are parsed from
-the original report, joined to the assigned subject and sibling family, and
-bound to a source path the reviewer actually read. The final report must bind
-the exact candidate SHA and complete scope. Missing observations cannot be
-substituted with coordinator-side rereads.
+permission controls. The coordinator triages the actual retained report and
+binds each finding to the task, candidate, subject, sibling family and
+observed source path before readiness. Report triage is an explicit trusted
+coordinator decision, not an automatically proven absence of omitted findings.
 
 `ReviewOwnership` logically closes the completed reviewer turn after the
 coordinator accepts its evidence. Each assigned task has one shared record for
@@ -910,8 +910,8 @@ untagged events belong exclusively to that reviewer. In the shared root,
 untagged activity is not attributed by turn or interaction ID, which can also
 identify coordinator activity. The adapter cannot prove ownership of untagged
 activity from this stream. Under the accepted instruction-based model, the
-reviewer's commitment is required, but unobserved prohibited activity cannot
-be ruled out and technical dispatch-time restrictions are not claimed.
+assignment requires a read-only reviewer, but unobserved prohibited activity
+cannot be ruled out and technical dispatch-time restrictions are not claimed.
 `begin` requires `runtime.start` to return a nonblank string task identity,
 preserved unchanged. Missing, blank or wrong-type handles unwind the attempted
 reservation before any lease or local report can be created; a later valid
@@ -964,8 +964,10 @@ copied values. Later runtime-record mutations cannot change the accepted
 report or its pre-review chronology. This is a value snapshot, not a receipt,
 signature, history service or protection against arbitrary malicious Python
 mutation of the trusted coordinator. Before handoff, call
+`session.triage_report(report, findings)` with the actual retained report and
+the coordinator's complete assessment. Then call
 `session.triage_local(finding_id, accepted=decision, reason=reason)` for every
-returned finding, with a Boolean decision. Accepted records enter the existing sibling sweep;
+finding, with a Boolean decision. Accepted records enter the existing sibling sweep;
 rejected records retain a nonblank coordinator reason. Omitted, duplicate,
 wrong-task or contradictory dispositions cannot establish eligibility, even
 after a later candidate passes its probes. This is coordinator-owned triage,

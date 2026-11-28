@@ -2436,40 +2436,67 @@ def _session_probe(probe: str) -> dict:
                           activity_at="2026-01-01T00:00:03Z",
                           completed_at="2026-01-01T00:00:05Z",
                           extra_events=(), finish=True):
+        from datetime import timedelta
+
         scope = frozenset({"case"})
         reader = CandidateReader()
-        candidate_read = reader.describe("case.txt")
-        candidate_summary = module.CandidateReadSummary(
-            candidate_read["path"], candidate_read["side"], candidate_read["revision"],
-            candidate_read["present"], candidate_read["mode"], candidate_read["oid"])
+        target = {
+            "tool_path": str(reader.root / "review-head.txt"),
+            "content": reader("case.txt")["data"],
+            "summary": reader.describe("case.txt"),
+            "encoding": "utf-8",
+        }
+        targets = {("case.txt", "head"): target}
+        assigned = json.dumps([["case.txt", "head", target["tool_path"], "utf-8"]],
+                              separators=(",", ":"))
+        prompt = review._review_instructions(b, scope, assigned, base=a, checkout=str(reader.root))
+        final_at = (module.timestamp(completed_at) - timedelta(microseconds=1)).isoformat().replace(
+            "+00:00", "Z")
         events = (
+            (root_session, {
+                "type": "tool.execution_start", "timestamp": started_at, "agentId": "coordinator",
+                "data": {"toolCallId": task, "toolName": "task",
+                         "arguments": {"agent_type": "code-review", "prompt": prompt}},
+            }),
             (root_session, {
                 "type": "subagent.started", "timestamp": started_at, "agentId": owner,
                 "data": {"toolCallId": task, "interactionId": interaction,
                          "agentType": "code-review"},
             }),
-            (root_session + "-reviewer", {
-                "type": "assistant.message", "timestamp": activity_at,
+            (root_session, {
+                "type": "user.message", "timestamp": started_at, "agentId": owner,
+                "data": {"source": "agent-" + root_session, "interactionId": interaction,
+                         "turnId": "turn-1", "transformedContent": prompt},
+            }),
+            (root_session, {
+                "type": "tool.execution_start", "timestamp": activity_at, "agentId": owner,
+                "data": {"turnId": "turn-1", "toolCallId": "view-1",
+                         "toolName": "view", "arguments": {"path": target["tool_path"]}},
+            }),
+            (root_session, {
+                "type": "tool.execution_complete", "timestamp": activity_at, "agentId": owner,
+                "data": {"interactionId": interaction, "turnId": "turn-1", "toolCallId": "view-1",
+                         "success": True, "result": {"content": "candidate source"}},
+            }),
+            (root_session, {
+                "type": "assistant.message", "timestamp": final_at,
                 "agentId": owner,
-                "data": {"interactionId": interaction, "turnId": "turn-1"},
+                "data": {"interactionId": interaction, "turnId": "turn-1",
+                         "phase": "final_answer", "content": "No findings."},
+            }),
+            (root_session, {
+                "type": "subagent.completed", "timestamp": completed_at, "agentId": owner,
+                "data": {"toolCallId": task},
+            }),
+            (root_session, {
+                "type": "tool.execution_complete", "timestamp": started_at, "agentId": "coordinator",
+                "data": {"toolCallId": task, "success": True},
             }),
             *extra_events,
         )
-        report = json.dumps({
-            "candidate_sha": b, "scope": sorted(scope), "findings": [],
-        })
-        result = types.SimpleNamespace(
-            task=task, owner=owner, role="code-review", head=b,
-            subjects=tuple(sorted(scope)), completed=True,
-            actions=("view",), files=1, findings=(), candidate_reads=(candidate_summary,),
-            started_at=started_at, completed_at=completed_at,
-            interaction_id=interaction,
-            instruction_commitment=module.CliReviewRuntime.COMMITMENT,
-            logical_closed=False, cli_events=events, report=report,
-        )
-        runtime = types.SimpleNamespace(
-            root_session_id=root_session,
-            start=lambda **kw: task, read=lambda observed_task: result)
+        runtime = module.CliReviewRuntime(
+            events, dispatch_id=task, root_session_id=root_session,
+            candidate_reader=reader, required_reads=targets)
         session = module.ReviewSession(
             "coordinator", "implementer", scope, b,
             identity=("owner/repo", pull_request, a), owners=owners,
@@ -2477,6 +2504,7 @@ def _session_probe(probe: str) -> dict:
         session.begin(runtime, owner)
         if finish:
             session.finish(runtime)
+            session.triage_report(session.report, ())
             return session
         return session, runtime
 
@@ -2512,7 +2540,8 @@ def _session_probe(probe: str) -> dict:
                 [[path, side, target["tool_path"], target["encoding"]]
                  for (path, side), target in sorted(targets.items())],
                 ensure_ascii=True, separators=(",", ":"))
-            prompt = review._review_instructions(b, scope, assigned)
+            prompt = review._review_instructions(
+                b, scope, assigned, base=a, checkout=str(reader.root))
 
             def native_event(kind, second, agent, data):
                 return ("root-b", {
@@ -2589,7 +2618,7 @@ def _session_probe(probe: str) -> dict:
                   "valid terminal baseline was not readable")
             check(first.review_state((), (), pre_review_required=True)[0],
                   "first review was invalidated before the late observation")
-            late_a = ("root-a-reviewer", {
+            late_a = ("root-a", {
                 "type": "assistant.turn_start", "timestamp": "2026-01-01T00:02:00Z",
                 "agentId": "reviewer-a", "data": {"turnId": "late"},
             })
@@ -2984,7 +3013,7 @@ def _session_probe(probe: str) -> dict:
             session = completed_session(
                 owners, 2, owner, dispatch, "root-session", interaction=interaction,
                 completed_at=completed_at)
-            late_prohibited_event = ("root-session-reviewer", {
+            late_prohibited_event = ("root-session", {
                 "type": "tool.execution_start", "timestamp": completed_at,
                 "agentId": owner,
                 "data": {
@@ -3026,6 +3055,8 @@ def _session_probe(probe: str) -> dict:
                       "wrong root changed the assigned review")
                 first.finish(first_runtime)
                 second.finish(second_runtime)
+                first.triage_report(first.report, ())
+                second.triage_report(second.report, ())
                 check(first.review_state((), (), pre_review_required=True)[0]
                       and second.review_state((), (), pre_review_required=True)[0],
                       "matching root reviews did not remain valid")

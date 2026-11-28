@@ -1231,15 +1231,12 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    wrong and malformed records reject rather than being relabeled.
    Genuine executor failures retain their kind, while a worker exiting before
    any result has `kind: null`; unavailable rows always have zero checks.
-7. Launch a genuine fresh `code-review` task for the exact candidate and
-   assigned scope. Its original prompt must bind the full candidate SHA, scope,
-   direct-read paths/sides and each exact supplied file path and `utf-8` or
-   `base64` encoding, structured report format and exact standalone read-only
-   commitment. Verify the dispatch ID, assigned reviewer identity, original
-   received instructions, and exact commitment message before the first candidate
-   read, complete `view` start/completion events, successful results equal to
-   each required immutable Git blob, exact final report, and
-   completed-turn event chronology before the first submitted remote review. A successful
+7. Launch a genuine fresh `code-review` task for the exact candidate, base,
+   checkout and assigned scope with consistent read-only instructions. Verify
+   the dispatch ID, reviewer identity, original received instructions, observed
+   complete diff against the frozen trees, verbatim final report, and completed
+   turn before the first submitted remote review. Require explicit coordinator
+   triage of that report and every finding before readiness. A successful
    task-call completion is only a dispatch receipt and may precede the
    reviewer's `subagent.completed` event; require both, and use the latter as
    the turn-completion boundary. Do not substitute
@@ -1250,10 +1247,8 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    including native root events where both omit it. Reject mismatched or
    one-sided agent attribution while retaining terminal-only abort.
    Run `CliReviewRuntimeTests.test_dispatch_receipt_preserves_observed_agent_ownership`.
-   Replay both the original three-field UTF-8 assignment and the current
-   four-field assignment using their actual dispatched prompts and receipts.
-   Reject missing, duplicated, mixed, unsupported or contradictory path/side
-   mappings and wrong read bytes. Remove a receipt and completion after a
+   Independently test UTF-8 and canonical base64 blob observations, including
+   explicitly requested sides and incorrect bytes. Remove a receipt and completion after a
    possible dispatch: another reviewer for the PR/head must remain blocked.
    A completion from another root cannot retire the reservation; the matching
    dispatch, reviewer start and terminal event can retire it without admitting
@@ -1290,17 +1285,18 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    whose native source names its own root. Remove that receipt or its source,
    or replace its source with the other root, while retaining the second's
    matching receipt; the first task must reject instead of borrowing it.
-   The native runtime may load the `code-review` skill once before the
-   commitment. Require the exact skill arguments and a successful completion
-   before the commitment; reject another skill, additional arguments, a failed
-   or missing result, and every other non-`view` operation.
+   The native runtime may observe both `development-workflow` and
+   `code-review` skill loads and bounded Git, `rg` and `view` inspections.
+   Reject unrecognized or contradictory operations and missing or failed
+   results. A recognized shell command does not prove its exit status or that
+   unobserved side effects were prevented.
    The supported CLI snapshot has the receipt and reviewer events in its
    dispatch's root session; a distinct child-session receipt fails rather
    than assuming that child's untagged records are exclusive to the reviewer.
    In a shared root, unrelated untagged activity, including a reused turn or
    interaction ID, must not invalidate the review. Such IDs alone do not prove
-   ownership; the instruction commitment does not prove that unobserved
-   prohibited activity was prevented.
+   ownership; the instructions do not prove that unobserved prohibited
+   activity was prevented.
    Complete two different reviewers in one root, then reassess them using
    their own snapshots in either order. The older snapshot must not invalidate
    the newer report, while altering a captured record still invalidates its
@@ -1386,18 +1382,18 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    as part of the focused host suite.
    A completed-turn event is not evidence that the CLI terminated the agent.
    In source-backed event tests, reject missing/mismatched dispatch or
-   assignment, wrong candidate/scope, missing or late commitment, an observed
+   assignment, wrong candidate/scope, an observed
    prohibited operation, missing or contradictory tool interaction identity,
    failed/partial/unassigned/duplicate file reads,
    wrong blob bytes, noncanonical base64 or decoded binary mismatch, omitted
-   required paths/sides, unavailable additional sides, malformed
-   report/finding,
+   required paths/sides, unavailable additional sides, missing report or
+   malformed coordinator finding,
    duplicate task/reviewer or closed-dispatch reuse, late activity including
    same-interaction events at the completion timestamp, missing or failed
-   dispatch receipts, and invalid chronology. Require actual parsed report
-   findings, candidate binding,
-   immutable summaries and local finding triage; a coordinator-side read alone
-   cannot establish coverage. Bound duration, file and finding counts with
+   dispatch receipts, and invalid chronology. Require the verbatim report,
+   exact candidate binding, typed diff or immutable blob observations and
+   coordinator finding triage; a coordinator-side read alone cannot establish
+   coverage. Bound duration, file and finding counts with
    strict integers and exercise their negative controls. Check that overlap
    exclusion still blocks a second active registration for one PR or head while
    logically closed reviewers cannot be reused. For recorded task intervals,
@@ -1477,8 +1473,13 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    Include assigned unchanged regular blobs on both frozen sides as supporting
    context and report a finding against the observed head blob. Missing changed
    paths, unavailable supporting sides, or altered supporting bytes must reject.
-   Run `CliReviewRuntimeTests.test_candidate_reads_accept_unchanged_supporting_context`.
-   Run the focused `CliReviewRuntimeTests` and role/ownership tests. Synthetic
+   Test unchanged supporting context through actual blob observations.
+   Run `DiffReviewTests` and the focused role/ownership controls. Include
+   deleted, mode-only and binary diff changes; a binary marker is not a blob
+   read. Reject a truncated or wrong-tree diff, missing receipt or terminal,
+   prohibited activity, wrong owner/head and overlapping leases. Confirm
+   report triage is mandatory and that a real review completed after the first
+   remote review cannot satisfy pre-review chronology. Synthetic
    fixtures cover parser/reducer negatives only; they do not replace the
    genuine CLI task observation above. Tool availability and event visibility
    are not permission enforcement, same-UID OS isolation or proof of

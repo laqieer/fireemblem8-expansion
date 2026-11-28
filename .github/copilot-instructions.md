@@ -136,14 +136,12 @@ For a high-risk or large change, use one fresh bounded reviewer before the
 first remote review. The reviewer must differ from coordinator and implementer;
 those two may be one actual owner for coordinator-authored work. Do not create
 aliases or pretend delegation. Use the existing task/tool interfaces, not
-another agent backend. The original task instructions require an explicit
-read-only commitment before any operation, complete direct reads of the
-assigned candidate, and a structured findings report. Admission checks actual
-events and rejects observed edits, commands, unassigned/partial reads or
-mutations. The completed turn is logically closed by the coordinator, which
-rejects reviewer reuse and later contradictory events. This is the accepted
-instruction-based trust model; it does not claim technically enforced
-permissions or task termination.
+another agent backend. Assign a read-only review of the exact candidate, base
+and scope; inspect actual task and diff observations and triage the reviewer's
+verbatim report. Reject observed prohibited or contradictory activity. The
+coordinator closes the completed turn and rejects reviewer reuse and later
+contradictory events. This instruction-based model does not claim enforced
+permissions, complete event visibility or task termination.
 
 For review-family convergence, follow the complete
 [executable API and tester procedure](../docs/workflow-pilot.md#sibling-family-review-convergence).

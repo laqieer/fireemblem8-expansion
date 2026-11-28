@@ -26,8 +26,8 @@ from scripts.workflow_pilot import coordinator_observations as observations
 from scripts.workflow_pilot import pr_metadata as github
 from scripts.workflow_pilot import raw_diff_check as raw
 from scripts.workflow_pilot import reporter, review_family as review
+from scripts.workflow_pilot import trusted_review_gate
 from scripts.workflow_pilot import event_classifier
-from scripts.workflow_pilot.tests.review_support import Runtime
 from scripts.workflow_pilot.tests.test_agent_handoff import GitFixture, at_offset, write_json, git
 
 
@@ -428,14 +428,51 @@ class GateTests(unittest.TestCase):
         self.record = gate.begin_candidate(self.state, self.pr, self.fixture.parent, self.decision, runs=())
         self.record["created_at"] = at_offset(-120)
         self.scope = frozenset({"TC-WORKFLOW-REVIEW-FAMILY-001/review-session"})
+        reader = trusted_review_gate.CandidateReader(
+            self.fixture.worktree, self.fixture.parent, self.pr.head_sha)
+        patch_path = str(self.fixture.worktree / "candidate.diff")
+        instructions = review._review_instructions(
+            self.pr.head_sha, self.scope, "[]", base=self.fixture.parent,
+            checkout=str(self.fixture.worktree)) + f" Inspect {patch_path}."
+        diff = reader.base_tree.git(
+            "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
+            "--unified=3", self.fixture.parent, self.pr.head_sha, "--").decode()
+        def event(kind, seconds, owner, data):
+            return ("root", {"type": kind, "timestamp": at_offset(seconds),
+                             "agentId": owner, "data": data})
+        events = (
+            event("tool.execution_start", -100, "coordinator", {
+                "toolCallId": "review-task", "toolName": "task",
+                "arguments": {"agent_type": "code-review", "prompt": instructions}}),
+            event("subagent.started", -99, "reviewer", {
+                "toolCallId": "review-task", "interactionId": "review-turn",
+                "agentType": "code-review"}),
+            event("user.message", -98, "reviewer", {
+                "source": "agent-root", "interactionId": "review-turn", "turnId": "turn-1",
+                "transformedContent": instructions}),
+            event("tool.execution_start", -97, "reviewer", {
+                "turnId": "turn-1", "toolCallId": "review-diff",
+                "toolName": "view", "arguments": {"path": patch_path}}),
+            event("tool.execution_complete", -96, "reviewer", {
+                "interactionId": "review-turn", "turnId": "turn-1", "toolCallId": "review-diff",
+                "success": True, "result": {"content": diff}}),
+            event("assistant.message", -95, "reviewer", {
+                "interactionId": "review-turn", "turnId": "turn-1",
+                "phase": "final_answer", "content": "No findings."}),
+            event("subagent.completed", -90, "reviewer", {"toolCallId": "review-task"}),
+            event("tool.execution_complete", -98, "coordinator", {
+                "toolCallId": "review-task", "success": True}),
+        )
         self.session = review.ReviewSession(
             "coordinator", "implementer", self.scope, self.pr.head_sha,
             identity=(self.pr.repository, self.pr.number, self.fixture.parent),
-            owners=review.ReviewOwnership())
-        runtime = Runtime(self.pr.head_sha, self.scope)
-        runtime.result.started_at, runtime.result.completed_at = at_offset(-100), at_offset(-90)
+            owners=review.ReviewOwnership(), readers={"read-candidate": reader})
+        runtime = review.CliReviewRuntime(
+            events, dispatch_id="review-task", root_session_id="root",
+            candidate_reader=reader)
         self.session.begin(runtime, "reviewer")
         self.session.finish(runtime)
+        self.session.triage_report(self.session.report, ())
         self.fact = review.ReviewFact(
             "review-1", self.pr.head_sha, "BOT_kgDOCnlnWA", "APPROVED", at_offset(-60),
             "Complete coordinator-triaged content", ())

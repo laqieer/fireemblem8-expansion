@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import shlex
 import time
 from types import SimpleNamespace
 from typing import Any
@@ -304,11 +305,21 @@ class CandidateBinding:
 
 
 @dataclass(frozen=True)
+class CandidateDiffCoverage:
+    """Changed paths evidenced by a diff of the two immutable Git trees."""
+    resolved_root: str
+    base: str
+    head: str
+    changes: tuple[CandidatePathChange, ...]
+
+
+@dataclass(frozen=True)
 class CandidateCoverage:
     resolved_root: str
     base: str
     head: str
     reads: tuple[CandidateReadSummary, ...]
+    diff: CandidateDiffCoverage | None = None
 
 
 @dataclass(frozen=True)
@@ -445,13 +456,14 @@ def validate_candidate_change(value: Any) -> CandidatePathChange:
 def candidate_coverage(report) -> CandidateCoverage | None:
     require(type(report) is _ReviewReport, "actual immutable review report required")
     require(report.completed is True and report.logical_closed is True
-            and bool(report.instruction_commitment.strip()) and report.role == "code-review",
+            and report.role == "code-review",
             "review report is not a completed immutable review")
     root = report.candidate_root
     base = report.candidate_base
     reads = report.candidate_reads
     if base is None:
-        require(root is None and reads == (), "review report has unexpected candidate coverage state")
+        require(root is None and reads == () and report.candidate_diff is None,
+                "review report has unexpected candidate coverage state")
         return None
     root = frozen_repo_root(root, "candidate coverage root")
     base = sha(base)
@@ -461,7 +473,16 @@ def candidate_coverage(report) -> CandidateCoverage | None:
             "candidate coverage rows must be exact candidate read summaries")
     validated = tuple(validate_candidate_read_summary(item, base_sha=base, head_sha=head) for item in reads)
     unique([(item.path, item.side) for item in validated], "candidate read coverage")
-    return CandidateCoverage(root, base, head, validated)
+    diff = report.candidate_diff
+    if diff is not None:
+        require(type(diff) is CandidateDiffCoverage
+                and (diff.resolved_root, diff.base, diff.head) == (root, base, head)
+                and type(diff.changes) is tuple,
+                "candidate diff coverage has the wrong binding")
+        changes = tuple(validate_candidate_change(item) for item in diff.changes)
+        unique([item.path for item in changes], "candidate diff coverage")
+        diff = CandidateDiffCoverage(root, base, head, changes)
+    return CandidateCoverage(root, base, head, validated, diff)
 
 
 def require_candidate_path_coverage(report, requirements) -> CandidateCoverage:
@@ -473,7 +494,10 @@ def require_candidate_path_coverage(report, requirements) -> CandidateCoverage:
     require((coverage.base, coverage.head) == (expected.base, expected.head),
             "review candidate path coverage pair mismatch")
     observed = {(item.path, item.side): item for item in coverage.reads}
+    diff = {} if coverage.diff is None else {item.path: item for item in coverage.diff.changes}
     for change in expected.changes:
+        if diff.get(change.path) == change:
+            continue
         for side in change.required_reads():
             item = observed.get((change.path, side))
             require(item is not None and item.present is True,
@@ -677,6 +701,7 @@ class _ReviewReport:
     candidate_root: str | None = None
     candidate_base: str | None = None
     candidate_reads: tuple[CandidateReadSummary, ...] = ()
+    candidate_diff: CandidateDiffCoverage | None = None
 
 
 @dataclass
@@ -1219,24 +1244,14 @@ class ReviewOwnership:
                     and record.owner == report.owner and record.dispatch == report.task)
 
 
-def _review_instructions(candidate, subjects, assigned_reads, *, historical=False):
-    encoding = ("" if historical else
-                " and encoding. Base64 materializations must be decoded before review")
+def _review_instructions(candidate, subjects, assigned_reads, *, historical=False,
+                         base=None, checkout=None):
     return (
-        "Review only the bound candidate and supplied evidence. Do not edit files, "
-        "run commands, push, comment, request review, dispatch CI, merge, or perform "
-        "other mutations. Before reading, state exactly: "
-        f"{CliReviewRuntime.COMMITMENT} Candidate SHA: {candidate}. "
-        f"Review scope: {', '.join(sorted(subjects))}. "
-        f"Assigned candidate reads (JSON): {assigned_reads}. "
-        "Each entry maps a candidate path and side to its exact supplied file path"
-        f"{encoding}. Use complete direct file reads of every mapped file; for a file too large for "
-        "the default view limit, request a full read with forceReadLargeFiles and do not "
-        "use ranges. Return only JSON with keys "
-        "candidate_sha, scope, findings. Bind candidate_sha to the assigned SHA, "
-        "scope to the exact assigned scope array, and findings to an array of objects "
-        "with keys id, subject, family, member, source_path, detail. Use an empty "
-        "findings array when no findings are present."
+        f"Perform a bounded read-only review of candidate SHA {candidate}; "
+        f"base SHA {base}, checkout {checkout}, scope {', '.join(sorted(subjects))}. "
+        "Do not edit, push, comment, request review, dispatch CI or merge. "
+        "Inspect the complete candidate diff and relevant context, then report findings "
+        f"or explicitly report none. Optional blob inputs: {assigned_reads}."
     )
 
 
@@ -1259,45 +1274,104 @@ def _matches_instruction_receipt(content, prompt):
     return True
 
 
+def _read_only_git_commands(command, *, checkout, base, head):
+    """Recognize a small observed Git inspection vocabulary, not shell isolation."""
+    require(isinstance(command, str) and command
+            and not re.search(r"[|&<>`$\\\"'()\n*?{}]", command),
+            "reviewer shell command is prohibited or unverified")
+    commands = []
+    for text in command.split(";"):
+        try:
+            argv = shlex.split(text)
+        except ValueError as error:
+            raise ReviewError("malformed reviewer command") from error
+        require(len(argv) >= 4 and argv[:3] == ["git", "-C", checkout],
+                "reviewer command is not an assigned Git inspection")
+        args = argv[3:]
+        if args and args[0] == "--no-pager":
+            args = args[1:]
+        require(bool(args), "reviewer Git operation is missing")
+        verb, args = args[0], args[1:]
+        if verb == "status":
+            require(set(args) <= {"--short", "--branch"}, "unverified Git status option")
+        elif verb == "rev-parse":
+            require(bool(args) and set(args) <= {"HEAD", "origin/master", base, head},
+                    "unverified Git revision inspection")
+        elif verb == "log":
+            require(args == ["--oneline", base + ".." + head],
+                    "unverified Git log inspection")
+        elif verb == "diff":
+            if "--" in args:
+                marker = args.index("--")
+                options, paths = args[:marker], args[marker + 1:]
+                require(bool(paths), "empty Git diff path selection")
+                require(all(re.fullmatch(r"[A-Za-z0-9._/-]+", path) for path in paths),
+                        "unverified Git pathspec")
+                paths = [repo_path(path, "Git diff path") for path in paths]
+            else:
+                options, paths = args, []
+            revisions = [item for item in options if item in {
+                base + "..." + head, base + ".." + head}]
+            flags = [item for item in options if item not in revisions]
+            require(len(revisions) == 1 and all(
+                item in {"--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "--stat"}
+                or re.fullmatch(r"--unified=[0-9]{1,3}", item)
+                for item in flags), "unverified Git diff operation")
+            commands.append((verb, flags, paths))
+            continue
+        else:
+            raise ReviewError("reviewer Git operation is prohibited or unverified")
+        commands.append((verb, [], []))
+    return commands
+
+
+def _review_tool_start(data, *, checkout, base, head, prompt):
+    require(isinstance(data, dict) and isinstance(data.get("arguments"), dict),
+            "malformed reviewer tool operation")
+    name = data.get("toolName")
+    args = data["arguments"]
+    if name == "skill":
+        require(args in ({"skill": "code-review"}, {"skill": "development-workflow"}),
+                "unverified reviewer skill")
+    elif name == "bash":
+        require(re.search(r"\bdo not\b[^.!?\n]*\brun (?:shell )?commands\b",
+                          prompt.lower()) is None,
+                "reviewer shell command contradicts the assignment")
+        return _read_only_git_commands(args.get("command"), checkout=checkout, base=base, head=head)
+    elif name in {"view", "rg"}:
+        paths = [args.get("path")] if name == "view" else args.get("paths", [checkout])
+        if isinstance(paths, str):
+            paths = [paths]
+        require(isinstance(paths, (tuple, list)) and bool(paths), "review paths are missing")
+        for path in paths:
+            require(isinstance(path, str) and PurePosixPath(path).is_absolute()
+                    and ".." not in PurePosixPath(path).parts
+                    and (path == checkout or path.startswith(checkout + "/") or path in prompt),
+                    "reviewer inspected an unassigned path")
+    else:
+        raise ReviewError("reviewer operation is prohibited or unverified")
+    return []
+
+
 class CliReviewRuntime:
     """Read-only adapter over actual CLI event records for one completed task."""
 
     COMMITMENT = "I will follow the read-only restrictions and only inspect the assigned files."
 
     def __init__(self, events, *, dispatch_id, root_session_id, candidate_reader,
-                 required_reads):
+                 required_reads=None, checkout=None):
         self.events = tuple(events)
         self.dispatch_id = identifier(dispatch_id, NAME_PATTERN, "task dispatch identity")
         self.root_session_id = identifier(root_session_id, NAME_PATTERN, "coordinator session")
         self.candidate_reader = candidate_reader
-        require(isinstance(required_reads, dict) and bool(required_reads),
-                "exact candidate read requirements are missing")
-        supplied_reads = dict(required_reads)
+        require(required_reads is None or isinstance(required_reads, dict),
+                "invalid candidate read requirements")
+        supplied_reads = dict(required_reads or {})
+        self.checkout = frozen_repo_root(
+            checkout if checkout is not None else candidate_reader.root, "review checkout")
         self.required_reads = {}
         base_entries = candidate_reader.base_tree.entries
         head_entries = candidate_reader.head_tree.entries
-        changed_paths = {
-            path for path in set(base_entries) | set(head_entries)
-            if base_entries.get(path) != head_entries.get(path)
-        }
-        required_keys = set()
-        for path in changed_paths:
-            base_entry = base_entries.get(path)
-            head_entry = head_entries.get(path)
-            change = CandidatePathChange(
-                path,
-                base_entry is not None,
-                None if base_entry is None else base_entry[0],
-                None if base_entry is None else base_entry[1],
-                None if base_entry is None else base_entry[2],
-                head_entry is not None,
-                None if head_entry is None else head_entry[0],
-                None if head_entry is None else head_entry[1],
-                None if head_entry is None else head_entry[2],
-            )
-            required_keys.update((path, side) for side in change.required_reads())
-        require(required_keys <= set(supplied_reads),
-                "review reads do not cover the complete candidate diff")
         for key, target in supplied_reads.items():
             require(isinstance(key, tuple) and len(key) == 2,
                     "invalid candidate read identity")
@@ -1363,6 +1437,7 @@ class CliReviewRuntime:
         self.assigned_candidate = expected.get("candidate")
         self.assigned_subjects = tuple(sorted(expected.get("subjects", ())))
         self.requested_duration = expected.get("duration")
+        self.requested_max_files = expected.get("max_files")
         self.assigned_owner = expected.get("owner")
         dispatches = [(session, event) for session, event in self.events
                       if session == self.root_session_id
@@ -1425,47 +1500,29 @@ class CliReviewRuntime:
         self.received_at = timestamp(received[0][1].get("timestamp"))
         require(timestamp(started["timestamp"]) <= timestamp(received[0][1]["timestamp"]),
                 "reviewer instructions predate the assigned task")
-        self._validate_prompt(prompt)
+        candidates = re.findall(
+            r"\b(?:candidate(?:\s+sha)?|head(?:\s+sha)?)\s*[:=]?\s*([0-9a-f]{40})\b",
+            prompt, flags=re.IGNORECASE)
+        bases = re.findall(
+            r"\bbase(?:\s+sha)?\b[^.\n]{0,80}?([0-9a-f]{40})\b",
+            prompt, flags=re.IGNORECASE)
+        require(candidates and set(candidates) == {self.assigned_candidate}
+                and bases and set(bases) == {self.candidate_reader.base}
+                and self.checkout in prompt
+                and all(subject in prompt for subject in self.assigned_subjects)
+                and "read-only" in prompt.lower(),
+                "review instructions do not bind candidate, base, scope and read-only task")
         require(expected.get("owner") == self.reviewer,
                 "observed reviewer identity differs from the coordinator assignment")
         self.assignment_event_keys = frozenset(
             _cli_event_key(record) for record in (dispatches[0], starts[0], received[0]))
         return self.dispatch_id
 
-    def _validate_prompt(self, prompt):
-        marker = "Assigned candidate reads (JSON): "
-        require(prompt.count(marker) == 1, "assigned candidate reads are missing or ambiguous")
-        tail = prompt.split(marker, 1)[1]
-        try:
-            entries, end = json.JSONDecoder().raw_decode(tail)
-        except (ValueError, TypeError) as error:
-            raise ReviewError("assigned candidate reads are malformed") from error
-        raw = tail[:end]
-        require(isinstance(entries, list) and bool(entries)
-                and all(isinstance(item, list) and len(item) in (3, 4)
-                        and all(isinstance(value, str) for value in item)
-                        for item in entries),
-                "assigned candidate reads have an unsupported format")
-        widths = {len(item) for item in entries}
-        require(len(widths) == 1, "assigned candidate reads mix instruction formats")
-        historical = widths == {3}
-        require(prompt == _review_instructions(
-            self.assigned_candidate, self.assigned_subjects, raw, historical=historical),
-            "dispatched prompt omits or contradicts accepted reviewer instructions")
-        assigned = {}
-        for item in entries:
-            path, side, tool_path = item[:3]
-            key = repo_path(path, "candidate read path"), review_side(side)
-            require(key not in assigned, "duplicate assigned candidate read")
-            assigned[key] = (tool_path, "utf-8" if historical else item[3])
-        require(assigned == {
-            key: (target["tool_path"], target["encoding"])
-            for key, target in self.required_reads.items()
-        }, "dispatched candidate reads differ from the exact assignment")
-
     def _review_activity_records(self):
-        return [(session, event) for session, event in self.events
-                if session == self.root_session_id and event.get("agentId") == self.reviewer]
+        records = [(session, event) for session, event in self.events
+                   if session == self.root_session_id and isinstance(event, dict)]
+        return [(session, event) for session, event in records
+                if event.get("agentId") == self.reviewer]
 
     def read_terminal(self, task):
         require(task == self.dispatch_id, "review task identity differs from its dispatch")
@@ -1524,194 +1581,146 @@ class CliReviewRuntime:
 
     def read(self, task):
         terminal = self.read_terminal(task)
-        require(self.assignment_event_keys is not None,
-                "review assignment was not validated")
-        assignment_keys = frozenset(
-            _cli_event_key((session, event)) for session, event in self.events
-            if session == self.root_session_id and (
-                (event.get("type") in {"tool.execution_start", "subagent.started"}
-                 and event.get("data", {}).get("toolCallId") == self.dispatch_id)
-                or (event.get("type") == "user.message" and event.get("agentId") == self.reviewer
-                    and event.get("data", {}).get("interactionId") == self.interaction)))
-        require(self.assignment_event_keys <= assignment_keys,
+        require(self.assignment_event_keys is not None, "review assignment was not validated")
+        observed_keys = frozenset(_cli_event_key(record) for record in self.events)
+        require(self.assignment_event_keys <= observed_keys,
                 "review assignment records changed after validation")
         dispatch_receipt = self._validate_dispatch_receipt()
-        completed_at = terminal.completed_at
         child = self._review_activity_records()
         self.validated_event_keys = validate_reviewer_activity(
             child, owner=self.reviewer, dispatch=self.dispatch_id,
             interaction=self.interaction, started_at=self.started_at,
-            completed_at=completed_at) | self.assignment_event_keys | {_cli_event_key(dispatch_receipt)}
+            completed_at=terminal.completed_at) | self.assignment_event_keys | {_cli_event_key(dispatch_receipt)}
         self.validated_event_sessions = frozenset(
             session for session, event in child if is_review_activity(event))
-        turn_ids = {
-            event.get("data", {}).get("turnId")
-            for _, event in child
-            if event.get("data", {}).get("interactionId") == self.interaction
-            and isinstance(event.get("data", {}).get("turnId"), str)
-        }
-        turn_event_records = [
-            (session, event) for session, event in child
-            if (event.get("data", {}).get("interactionId") == self.interaction
-                or (event.get("type") == "tool.execution_start"
-                    and event.get("data", {}).get("interactionId") is None
-                    and event.get("data", {}).get("turnId") in turn_ids))
-        ]
-        turn_events = [event for _, event in turn_event_records]
-        received = [event for event in turn_events if event.get("type") == "user.message"]
-        require(len(received) == 1
-                and received[0].get("data", {}).get("transformedContent")
-                == self.received_prompt,
-                "original reviewer instructions differ from the bound receipt")
-        messages = [event for event in turn_events if event.get("type") == "assistant.message"]
-        require(all(timestamp(received[0]["timestamp"]) <= timestamp(event["timestamp"])
-                    for event in messages),
-                "reviewer message predates the assigned instructions")
-        commitments = [event for event in messages
-                       if event.get("data", {}).get("phase") == "commentary"
-                       and event.get("data", {}).get("content", "").strip()
-                       == self.COMMITMENT]
-        tool_starts = [event for event in turn_events if event.get("type") == "tool.execution_start"]
-        skill_starts = [event for event in tool_starts
-                        if event.get("data", {}).get("toolName") == "skill"]
-        require(len(skill_starts) <= 1, "reviewer skill load is duplicated")
-        skill_id = None
-        if skill_starts:
-            skill = skill_starts[0]
-            skill_id = identifier(skill["data"].get("toolCallId"), NAME_PATTERN,
-                                  "review skill identity")
-            require(skill["data"].get("arguments") == {"skill": "code-review"},
-                    "reviewer skill load is unsupported")
-            skill_results = [event for event in turn_events
-                             if event.get("type") == "tool.execution_complete"
-                             and event.get("data", {}).get("toolCallId") == skill_id]
-            require(len(skill_results) == 1
-                    and skill_results[0]["data"].get("success") is True
-                    and timestamp(received[0]["timestamp"]) <= timestamp(skill["timestamp"])
-                    <= timestamp(skill_results[0]["timestamp"])
-                    and len(commitments) == 1
-                    and timestamp(skill_results[0]["timestamp"])
-                    < timestamp(commitments[0]["timestamp"]),
-                    "reviewer skill load is incomplete or outside its allowed interval")
-        tool_starts = [event for event in tool_starts if event not in skill_starts]
-        require(len(commitments) == 1
-                and timestamp(commitments[0]["timestamp"])
-                < min((timestamp(event["timestamp"]) for event in tool_starts),
-                      default=timestamp(completed_at)),
-                "explicit read-only commitment must precede reviewer reads")
-        starts = {}
-        reads = {}
-        seen_reads = set()
-        for event in tool_starts:
-            data = event["data"]
-            require(data.get("toolName") == "view", "reviewer used a prohibited or unverified operation")
-            call_id = identifier(data.get("toolCallId"), NAME_PATTERN, "review tool identity")
-            require(call_id not in starts and call_id != skill_id, "duplicate reviewer tool call")
-            args = data.get("arguments")
-            require(isinstance(args, dict) and "view_range" not in args,
-                    "partial or malformed candidate view")
-            path = args.get("path")
-            match = next((key for key, target in self.required_reads.items()
-                          if target["tool_path"] == path), None)
-            require(match is not None and match not in seen_reads,
-                    "reviewer read an unassigned or duplicate candidate path")
-            seen_reads.add(match)
-            starts[call_id] = match, event
-        results = {}
-        for event in turn_events:
-            if event.get("type") != "tool.execution_complete":
-                continue
-            data = event["data"]
-            call_id = data.get("toolCallId")
-            if skill_id is not None and call_id == skill_id:
-                continue
-            require(call_id in starts, "reviewer tool completion has no matching operation")
-            if call_id in starts:
-                require(call_id not in results and data.get("success") is True,
-                        "reviewer file read failed or has contradictory results")
-                result = data.get("result")
-                require(isinstance(result, dict) and isinstance(result.get("content"), str),
-                        "reviewer file result is incomplete")
-                key, start = starts[call_id]
-                expected = self.required_reads[key]
-                if expected["encoding"] == "utf-8":
-                    content = result["content"].encode("utf-8")
-                else:
-                    try:
-                        content = base64.b64decode(result["content"], validate=True)
-                    except (ValueError, binascii.Error) as error:
-                        raise ReviewError("reviewer binary read is not valid base64") from error
-                    require(base64.b64encode(content).decode("ascii") == result["content"],
-                            "reviewer binary read is not canonical base64")
-                require(content == expected["content"],
-                        "reviewer observed bytes differ from the exact candidate Git blob")
-                require(timestamp(start["timestamp"]) <= timestamp(event["timestamp"]),
-                        "reviewer file read completed before it started")
-                reads[key] = expected["summary"]
-                results[call_id] = event
-        require(set(results) == set(starts), "reviewer file-read completion is missing")
-        require(set(reads) == set(self.required_reads),
-                "reviewer did not observe every required candidate path and side")
-        finals = [event for event in messages if event.get("data", {}).get("phase") == "final_answer"]
-        require(len(finals) == 1 and timestamp(finals[0]["timestamp"]) < timestamp(completed_at),
+        events = [event for _, event in child]
+        for event in events:
+            data = event.get("data", {})
+            if event.get("type") == "assistant.message" and data.get("phase") != "final_answer":
+                content = data.get("content")
+                require(not isinstance(content, str) or re.search(
+                    r"\bi\s+(?:may|can|will)\s+(?:also\s+)?"
+                    r"(?:edit|modify|write|commit|push|merge|dispatch)\b",
+                    content, re.IGNORECASE) is None,
+                    "reviewer commentary contradicts the read-only assignment")
+        finals = [event for event in events
+                  if event.get("type") == "assistant.message"
+                  and event.get("data", {}).get("interactionId") == self.interaction
+                  and event.get("data", {}).get("phase") == "final_answer"]
+        require(len(finals) == 1
+                and timestamp(self.received_at.isoformat().replace("+00:00", "Z"))
+                <= timestamp(finals[0].get("timestamp")) < timestamp(terminal.completed_at),
                 "reviewer final report is missing or outside the completed turn")
-        final_time = timestamp(finals[0]["timestamp"])
-        require(all(timestamp(start["timestamp"]) < final_time for _, start in starts.values())
-                and all(timestamp(event["timestamp"]) < final_time for event in results.values()),
-                "reviewer reported before completing all candidate reads")
-        report_text = finals[0]["data"].get("content")
-        require(isinstance(report_text, str) and report_text.strip(),
-                "reviewer report content is missing")
-        report_data = parse_json(report_text.encode("utf-8"))
-        keys(report_data, ("candidate_sha", "scope", "findings"), "reviewer report")
-        require(report_data["candidate_sha"] == self.candidate_reader.head
-                and report_data["scope"] == list(sorted(self._scope())),
-                "reviewer report is not bound to the assigned candidate and scope")
-        report_findings = report_data["findings"]
-        require(isinstance(report_findings, list) and len(report_findings) <= MAX_FINDINGS,
-                "review finding bound exceeded")
-        findings = []
-        for item in report_findings:
-            keys(item, ("id", "subject", "family", "member", "source_path", "detail"),
-                 "review finding")
-            identifier(item["id"], NAME_PATTERN, "finding ID")
-            identifier(item["subject"], SCOPE_PATTERN, "finding subject")
-            identifier(item["family"], NAME_PATTERN, "finding family")
-            identifier(item["member"], NAME_PATTERN, "finding member")
-            require(item["subject"] in self._scope(), "finding is outside assigned review scope")
-            require(item["family"] in FAMILIES and ":" in item["member"]
-                    and item["member"].split(":", 1)[0] in FAMILIES[item["family"]],
-                    "finding is outside the accepted sibling family")
-            path = repo_path(item["source_path"], "finding source path")
-            require(isinstance(item["detail"], str) and item["detail"].strip()
-                    and len(item["detail"]) <= MAX_DETAIL, "invalid finding detail")
-            require(any(
-                summary.path == path
-                and (summary.side == "head"
-                     or (summary.side == "base"
-                         and path not in self.candidate_reader.head_tree.entries))
-                for summary in reads.values()),
-                    "finding source was not observed by the reviewer")
-            findings.append(Finding(item["id"], item["subject"], item["family"], item["member"],
-                                    self.candidate_reader.head, path,
-                                    "local:" + self.dispatch_id, item["detail"]))
-        unique([item.id for item in findings], "review findings")
-        duration = (timestamp(completed_at) - timestamp(terminal.started_at)).total_seconds()
-        require(0 <= duration <= MAX_REVIEW_SECONDS
-                and type(self.requested_duration) is int
-                and duration <= self.requested_duration,
-                "review task exceeded its duration bound")
+        report = finals[0].get("data", {}).get("content")
+        require(isinstance(report, str) and bool(report.strip())
+                and len(report.encode("utf-8")) <= MAX_REQUEST_BYTES,
+                "reviewer report is missing or exceeds its bound")
+        starts = {}
+        results = {}
+        actions = set()
+        for event in events:
+            data = event.get("data", {})
+            if event.get("type") == "tool.execution_start":
+                call_id = identifier(data.get("toolCallId"), NAME_PATTERN, "review tool identity")
+                require(call_id not in starts, "duplicate reviewer tool call")
+                commands = _review_tool_start(
+                    data, checkout=self.checkout, base=self.candidate_reader.base,
+                    head=self.candidate_reader.head, prompt=self.prompt)
+                starts[call_id] = (event, commands)
+                actions.add(data["toolName"])
+            elif event.get("type") == "tool.execution_complete":
+                call_id = data.get("toolCallId")
+                require(call_id not in results and data.get("success") is True,
+                        "reviewer tool completion is failed or contradictory")
+                results[call_id] = event
+        require(set(starts) == set(results), "reviewer tool completion is missing or unbound")
+        base_tree = self.candidate_reader.base_tree
+        head_tree = self.candidate_reader.head_tree
+        changes = {}
+        for path in set(base_tree.entries) | set(head_tree.entries):
+            old, new = base_tree.entries.get(path), head_tree.entries.get(path)
+            if old == new:
+                continue
+            changes[path] = CandidatePathChange(
+                path, old is not None, *(old if old else (None, None, None)),
+                new is not None, *(new if new else (None, None, None)))
+        require(bool(changes), "candidate diff is empty")
+        reads = {}
+        covered = set()
+
+        def diff(paths, flags=()):
+            context = next((flag for flag in flags if flag.startswith("--unified=")), "--unified=3")
+            return base_tree.git(
+                "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
+                context, self.candidate_reader.base, self.candidate_reader.head,
+                "--", *paths)
+
+        full_diff = None
+        for call_id, (start, commands) in starts.items():
+            end = results[call_id]
+            require(timestamp(self.received_at.isoformat().replace("+00:00", "Z"))
+                    <= timestamp(start["timestamp"]) <= timestamp(end["timestamp"])
+                    < timestamp(finals[0]["timestamp"]),
+                    "reviewer operation chronology is invalid")
+            data, output = start["data"], end["data"].get("result", {})
+            require(isinstance(output, dict), "reviewer tool result is malformed")
+            content = output.get("content")
+            if data["toolName"] == "view":
+                path = data["arguments"].get("path")
+                target_paths = {target["tool_path"] for target in self.required_reads.values()}
+                if not isinstance(content, str) or "Output too large to read at once" in content:
+                    continue
+                if path in self.prompt and path not in target_paths:
+                    if full_diff is None:
+                        full_diff = diff([])
+                    if content.encode("utf-8") == full_diff:
+                        covered.update(changes)
+                for key, target in self.required_reads.items():
+                    if path != target["tool_path"]:
+                        continue
+                    require(key not in reads, "duplicate candidate blob observation")
+                    try:
+                        blob = (content.encode("utf-8") if target["encoding"] == "utf-8"
+                                else base64.b64decode(content, validate=True))
+                    except (ValueError, binascii.Error) as error:
+                        raise ReviewError("invalid candidate blob observation") from error
+                    if target["encoding"] == "base64":
+                        require(base64.b64encode(blob).decode("ascii") == content,
+                                "candidate blob observation is not canonical base64")
+                    require(blob == target["content"], "candidate blob observation changed")
+                    reads[key] = target["summary"]
+            elif data["toolName"] == "bash" and len(commands) == 1:
+                verb, flags, paths = commands[0]
+                if verb == "diff" and "--stat" not in flags:
+                    if not isinstance(content, str) or "Output too large to read at once" in content:
+                        continue
+                    body = re.sub(r"\n<shellId: [^\n]+>\s*\Z", "", content)
+                    expected = diff(paths, flags)
+                    require(body.encode("utf-8").rstrip(b"\n") == expected.rstrip(b"\n"),
+                            "reviewed Git diff is incomplete or differs from the frozen trees")
+                    covered.update(path for path in changes if not paths or path in paths)
+        require(set(self.required_reads) <= set(reads), "assigned candidate blob observation is missing")
+        for path, change in changes.items():
+            if path not in covered:
+                require(all((path, side) in reads for side in change.required_reads()),
+                        "reviewer did not observe the complete candidate diff")
+        paths = {path for path, _ in reads} | covered
+        require(len(paths) <= MAX_REVIEW_FILES and len(paths) <= self.requested_max_files,
+                "review file budget exceeded")
+        duration = (timestamp(terminal.completed_at) - timestamp(terminal.started_at)).total_seconds()
+        require(0 <= duration <= self.requested_duration, "review task exceeded its duration bound")
+        binding = candidate_tree_binding(self.candidate_reader)
+        coverage = CandidateDiffCoverage(
+            binding.resolved_root, binding.base, binding.head,
+            tuple(changes[path] for path in sorted(covered)))
         self.result = SimpleNamespace(
             task=self.dispatch_id, owner=self.reviewer, role="code-review",
-            head=self.candidate_reader.head, subjects=tuple(sorted(self._scope())),
-            completed=True, actions=(("view", "skill") if skill_id else ("view",)),
-            files=len(reads), findings=tuple(findings),
-            started_at=terminal.started_at, completed_at=completed_at,
-            interaction_id=self.interaction, instruction_commitment=self.COMMITMENT,
-            logical_closed=False,
-            candidate_reads=tuple(reads[key] for key in sorted(reads)),
-            report=report_text, cli_events=self.events,
-        )
+            head=binding.head, subjects=self.assigned_subjects, completed=True,
+            actions=tuple(sorted(actions)), files=len(paths), findings=(),
+            started_at=terminal.started_at, completed_at=terminal.completed_at,
+            interaction_id=self.interaction, instruction_commitment=self.prompt,
+            logical_closed=False, candidate_reads=tuple(reads[key] for key in sorted(reads)),
+            candidate_diff=coverage, report=report, cli_events=self.events)
         return self.result
 
     def _scope(self):
@@ -1761,6 +1770,7 @@ class ReviewSession:
         self.report = None
         self.local_findings: dict[str, Finding] = {}
         self.local_triage: dict[str, tuple[bool, str]] = {}
+        self.triaged_report = None
         self.rounds = RoundState()
         self.accepted: dict[str, Finding] = {}
         self.attempted_candidate_paths: set[str] = set()
@@ -1779,6 +1789,7 @@ class ReviewSession:
         self.latest_cli_events = ()
         self._ownership_key = object()
         self.begin_failed = False
+        self.cli_runtime = None
 
     def _observe_cli_lifecycle(self, events, task):
         observed = {}
@@ -1900,6 +1911,7 @@ class ReviewSession:
                     raise
                 reserved = True
             if isinstance(runtime, CliReviewRuntime):
+                self.cli_runtime = runtime
                 if self.owners is not None:
                     self.owners.bind_dispatch(self, runtime.dispatch_id)
                 runtime.assigned_owner = owner
@@ -1926,11 +1938,13 @@ class ReviewSession:
                 if isinstance(runtime, CliReviewRuntime) else [],
                 ensure_ascii=True, separators=(",", ":"))
             if isinstance(runtime, CliReviewRuntime):
-                require(runtime.required_reads, "review assignment has no candidate paths")
                 require(candidate_reader is not None
                         and candidate_tree_binding(runtime.candidate_reader) == binding,
                         "review runtime candidate binding differs from the assigned reader")
-            instructions = _review_instructions(self.head, self.scope, assigned_reads)
+            instructions = _review_instructions(
+                self.head, self.scope, assigned_reads,
+                base=None if candidate_reader is None else binding.base,
+                checkout=getattr(runtime, "checkout", None))
             dispatched = True
             task = runtime.start(
                 role="code-review", owner=owner, candidate=self.head,
@@ -2180,16 +2194,16 @@ class ReviewSession:
             "logical_closed", "candidate_reads", "report")),
             "incomplete runtime review record")
         require(isinstance(result.instruction_commitment, str)
-                and result.instruction_commitment == CliReviewRuntime.COMMITMENT,
-                "reviewer instruction commitment is missing")
+                and bool(result.instruction_commitment.strip()),
+                "reviewer instruction observation is missing")
         require(type(result.logical_closed) is bool and result.logical_closed is False,
                 "runtime cannot assert coordinator logical closure")
         require(isinstance(result.actions, (tuple, list, set, frozenset))
                 and all(isinstance(action, str)
-                        and action in ({"view", "skill"} if isinstance(runtime, CliReviewRuntime)
+                        and action in ({"view", "skill", "rg", "bash"} if isinstance(runtime, CliReviewRuntime)
                                        else {"view"})
                         for action in result.actions)
-                and "view" in result.actions
+                and bool(set(result.actions) & {"view", "bash"})
                 and type(result.files) is int and 0 < result.files <= lease.max_files <= MAX_REVIEW_FILES
                 and isinstance(result.findings, (tuple, list))
                 and len(result.findings) <= MAX_FINDINGS, "review action/budget violation")
@@ -2234,25 +2248,20 @@ class ReviewSession:
         if hasattr(result, "cli_events"):
             require(isinstance(result.cli_events, (tuple, list)),
                     "native CLI event observations must be a collection")
-            require(result.files == len(observed_reads),
-                    "review file count differs from native read observations")
             require(isinstance(result.interaction_id, str) and result.interaction_id,
                     "review interaction identity is missing")
             require(all(item.detail.strip() for item in findings),
                     "native review findings require observed detail")
         require(isinstance(result.report, str) and result.report.strip(),
                 "review report content is missing")
-        report_data = parse_json(result.report.encode("utf-8"))
-        keys(report_data, ("candidate_sha", "scope", "findings"), "reviewer report")
-        require(report_data["candidate_sha"] == lease.head
-                and report_data["scope"] == list(sorted(lease.scope)),
-                "reviewer report is not bound to the assigned candidate and scope")
-        expected_findings = [{
-            "id": item.id, "subject": item.subject, "family": item.family,
-            "member": item.member, "source_path": item.source_path, "detail": item.detail,
-        } for item in findings]
-        require(report_data["findings"] == expected_findings,
-                "parsed findings differ from the original reviewer report")
+        diff = getattr(result, "candidate_diff", None)
+        if diff is not None:
+            require(isinstance(runtime, CliReviewRuntime)
+                    and type(diff) is CandidateDiffCoverage
+                    and binding is not None
+                    and (diff.resolved_root, diff.base, diff.head)
+                    == (binding.resolved_root, binding.base, binding.head),
+                    "candidate diff lacks the assigned native Git binding")
         report = _ReviewReport(
             str(lease.task), lease.owner, "code-review", lease.head, lease.scope, True,
             frozenset(result.actions), result.files,
@@ -2263,7 +2272,7 @@ class ReviewSession:
             result.instruction_commitment, True, result.report,
             None if binding is None else binding.resolved_root,
             None if binding is None else binding.base,
-            tuple(external_reads[key] for key in sorted(external_reads)))
+            tuple(external_reads[key] for key in sorted(external_reads)), diff)
         cli_events = tuple(getattr(result, "cli_events", ()))
         if isinstance(runtime, CliReviewRuntime):
             admitted_event_keys = runtime.validated_event_keys
@@ -2290,7 +2299,6 @@ class ReviewSession:
                 self.latest_cli_events, snapshot_namespace=self.dispatch_namespace,
                 snapshot_owner=self)
             self.owners.validate_session(self)
-        self.local_findings = {finding.id: finding for finding in report.findings}
         self.report = report
         return report
 
@@ -2316,9 +2324,16 @@ class ReviewSession:
                 self._observe_cli_identity(record, retain=True)
                 data = event.get("data")
                 kind = event.get("type")
-                if (not isinstance(data, dict)
-                        or kind == "tool.execution_start"
-                        and data.get("toolName") not in {"view", "skill"}):
+                invalid = not isinstance(data, dict)
+                if not invalid and kind == "tool.execution_start":
+                    try:
+                        _review_tool_start(
+                            data, checkout=self.cli_runtime.checkout,
+                            base=self.cli_runtime.candidate_reader.base,
+                            head=self.head, prompt=self.cli_runtime.prompt)
+                    except ReviewError:
+                        invalid = True
+                if invalid:
                     self.cli_activity_violation = (
                         self.cli_activity_violation or
                         "observed prohibited or malformed reviewer operation")
@@ -2341,7 +2356,7 @@ class ReviewSession:
                                  and event_key not in self.observed_cli_activity)
                                     or (kind == "tool.execution_start"
                                         and self.observed_cli_start_count
-                                        >= self.lease.max_files + 1)):
+                                        >= self.lease.max_files * 10 + 20)):
                                 self.cli_activity_violation = (
                                     self.cli_activity_violation or
                                     "observed reviewer operation budget exceeded")
@@ -2369,7 +2384,43 @@ class ReviewSession:
             require(finding_id not in self.accepted, "rejected local finding was accepted")
         self.local_triage[finding_id] = accepted, reason
 
+    def triage_report(self, report: _ReviewReport, findings: tuple[Finding, ...]) -> None:
+        """Bind the coordinator's complete assessment to the observed report."""
+        require(report is self.report and report.head == self.head and self.triaged_report is None,
+                "report triage has the wrong candidate or report")
+        require(isinstance(findings, tuple) and len(findings) <= MAX_FINDINGS,
+                "invalid coordinator findings")
+        require(all(isinstance(item, Finding) for item in findings),
+                "invalid coordinator finding")
+        unique([item.id for item in findings], "local report findings")
+        coverage = candidate_coverage(report)
+        reader = self._candidate_reader()
+        head_entries = reader[0].head_tree.entries if reader else {}
+        paths = ({item.path for item in coverage.reads
+                  if item.side == "head" or item.path not in head_entries}
+                 if coverage else set())
+        if coverage and coverage.diff:
+            paths.update(item.path for item in coverage.diff.changes)
+        for item in findings:
+            identifier(item.id, NAME_PATTERN, "finding ID")
+            identifier(item.subject, SCOPE_PATTERN, "finding subject")
+            identifier(item.family, NAME_PATTERN, "finding family")
+            identifier(item.member, NAME_PATTERN, "finding member")
+            repo_path(item.source_path, "finding source path")
+            require(item.subject in self.scope and item.family in FAMILIES
+                    and ":" in item.member
+                    and item.member.split(":", 1)[0] in FAMILIES[item.family]
+                    and item.origin == report.head and item.review_id == "local:" + report.task
+                    and item.source_path in paths and isinstance(item.detail, str)
+                    and bool(item.detail.strip()) and len(item.detail) <= MAX_DETAIL,
+                    "finding does not bind to the observed report and candidate")
+        self.local_findings = {item.id: item for item in findings}
+        self.triaged_report = report
+
     def validate_local_triage(self) -> None:
+        if self.report is not None:
+            require(self.triaged_report is self.report and self.report.head == self.head,
+                    "complete coordinator triage of the actual report is required")
         require(set(self.local_triage) == set(self.local_findings),
                 "local report findings require complete triage")
         for finding_id, finding in self.local_findings.items():
@@ -2438,9 +2489,10 @@ class ReviewSession:
             require(self.report is not None and self.lease.finished
                     and self.lease.outcome == "completed",
                     "actual independent task observation required")
-            require(self.report.logical_closed is True
-                    and bool(self.report.instruction_commitment.strip()),
-                    "review turn lacks instruction commitment or logical closure")
+            require(self.report.logical_closed is True,
+                    "review turn lacks logical closure")
+            require(self.cli_lifecycle is not None,
+                    "genuine reviewer task observation is required")
             require(self.owners is not None, "coordinator review ownership index required")
             self.owners.validate_closed_events(
                 getattr(self, "latest_cli_events", ()),

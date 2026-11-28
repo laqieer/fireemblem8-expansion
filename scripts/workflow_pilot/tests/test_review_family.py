@@ -1487,6 +1487,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
             "run commands, push, comment, request review, dispatch CI, merge, or perform "
             "other mutations. Before reading, state exactly: "
             f"{model.CliReviewRuntime.COMMITMENT} Candidate SHA: {fixture['head']}. "
+            f"Base SHA: {fixture['base']}. Checkout: {root.root}. Read-only review. "
             f"Review scope: {', '.join(sorted(scope))}. "
             f"Assigned candidate reads (JSON): {assigned_reads}. "
             "Each entry maps a candidate path and side to its exact supplied file path "
@@ -1927,6 +1928,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
                         readers={"read-candidate": runtime.candidate_reader})
                     first.begin(first_runtime, "reviewer-1")
                     first.finish(first_runtime)
+                    first.triage_report(first.report, ())
 
                     head = fixture["head"] if same_head else other_head
                     reader = runtime.candidate_reader if same_head else other_reader
@@ -3130,6 +3132,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
             runtime.events = tuple(events)
             session.begin(runtime, reviewer)
             session.finish(runtime)
+            session.triage_report(session.report, ())
             self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
             receipt["data"]["success"] = False
             with self.assertRaisesRegex(model.ReviewError, "invalidated"):
@@ -3151,6 +3154,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
                     runtime.events = tuple(events + [event])
                 session.begin(runtime, reviewer)
                 session.finish(runtime)
+                session.triage_report(session.report, ())
                 if after_closure:
                     session.observe_cli_events((event,))
                 self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
@@ -3450,7 +3454,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
             self.assertIsNone(session.report)
             replacement.begin(Runtime(session.head, session.scope), "reviewer-next")
 
-    def test_instruction_commitment_must_be_standalone(self):
+    def test_explicit_reviewer_mutation_permission_is_contradictory(self):
         with snapshot() as root:
             _, runtime, session, events, _, reviewer, _ = self.native_runtime(root)
             session_id, event = events[3]
@@ -3460,7 +3464,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
             }}
             runtime.events = tuple(events)
             session.begin(runtime, reviewer)
-            with self.assertRaisesRegex(model.ReviewError, "commitment"):
+            with self.assertRaisesRegex(model.ReviewError, "contradicts"):
                 session.finish(runtime)
 
     def test_native_code_review_skill_load_precedes_commitment_without_widening_reads(self):
@@ -4294,6 +4298,270 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 session.finish(runtime)
             self.assertIsNone(session.report)
             self.assertEqual(session.local_findings, {})
+
+
+class DiffReviewTests(unittest.TestCase):
+    def native_diff(self, root, *, binary=False):
+        helper = CliReviewRuntimeTests()
+        fixture, old, session, _, _, reviewer, interaction = helper.native_runtime(
+            root, binary_content=b"\0binary data" if binary else None)
+        reader = old.candidate_reader
+        path = str(root.root / "candidate.diff")
+        prompt = (
+            f"Read-only review of candidate SHA {fixture['head']} against base SHA "
+            f"{fixture['base']} in {root.root}. "
+            f"Review {next(iter(session.scope))}. Inspect the diff at {path}; "
+            "do not edit, push, comment or merge. Return your findings."
+        )
+        patch = reader.base_tree.git(
+            "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
+            "--unified=3", fixture["base"], fixture["head"], "--").decode()
+        report = "The change has a finding in candidate-review-paths/delete.txt."
+        def event(kind, second, agent, data):
+            return ("root-session", {
+                "type": kind, "timestamp": f"2026-01-01T00:00:{second:02d}Z",
+                "agentId": agent, "data": data,
+            })
+        events = [
+            event("tool.execution_start", 0, "coordinator", {
+                "toolCallId": "dispatch-1", "toolName": "task",
+                "arguments": {"prompt": prompt, "agent_type": "code-review"}}),
+            event("subagent.started", 1, reviewer, {
+                "toolCallId": "dispatch-1", "interactionId": interaction,
+                "agentType": "code-review"}),
+            event("user.message", 2, reviewer, {
+                "source": "agent-root-session", "interactionId": interaction,
+                "turnId": "turn-0", "transformedContent": prompt}),
+            event("tool.execution_start", 3, reviewer, {
+                "interactionId": interaction, "turnId": "turn-0",
+                "toolCallId": "skill-1", "toolName": "skill",
+                "arguments": {"skill": "development-workflow"}}),
+            event("tool.execution_complete", 4, reviewer, {
+                "interactionId": interaction, "turnId": "turn-0",
+                "toolCallId": "skill-1", "success": True, "result": {"content": "loaded"}}),
+            event("tool.execution_start", 5, reviewer, {
+                "interactionId": interaction, "turnId": "turn-0",
+                "toolCallId": "skill-2", "toolName": "skill",
+                "arguments": {"skill": "code-review"}}),
+            event("tool.execution_complete", 6, reviewer, {
+                "interactionId": interaction, "turnId": "turn-0",
+                "toolCallId": "skill-2", "success": True, "result": {"content": "loaded"}}),
+            event("tool.execution_start", 7, reviewer, {
+                "interactionId": interaction, "turnId": "turn-0", "toolCallId": "diff-1",
+                "toolName": "view", "arguments": {"path": path}}),
+            event("tool.execution_complete", 8, reviewer, {
+                "interactionId": interaction, "turnId": "turn-0", "toolCallId": "diff-1",
+                "success": True, "result": {"content": patch}}),
+            event("assistant.message", 9, reviewer, {
+                "interactionId": interaction, "turnId": "turn-1",
+                "phase": "final_answer", "content": report}),
+            event("subagent.completed", 10, reviewer, {"toolCallId": "dispatch-1"}),
+            event("tool.execution_complete", 3, "coordinator", {
+                "toolCallId": "dispatch-1", "success": True}),
+        ]
+        runtime = model.CliReviewRuntime(
+            events, dispatch_id="dispatch-1", root_session_id="root-session",
+            candidate_reader=reader)
+        return fixture, runtime, session, events, reviewer, report
+
+    def test_diff_evidence_is_distinct_from_blob_reads_and_requires_triage(self):
+        with snapshot() as root:
+            fixture, runtime, session, events, reviewer, text = self.native_diff(root)
+            session.begin(runtime, reviewer)
+            report = session.finish(runtime)
+            self.assertEqual(report.content, text)
+            self.assertEqual(report.candidate_reads, ())
+            self.assertIsInstance(report.candidate_diff, model.CandidateDiffCoverage)
+            tools = gate.ReviewTools(gate.GitTree(root.root, fixture["head"]), root.root)
+            changes = tools.candidate_changes(fixture["base"], fixture["head"])
+            requirements = model.CandidateRequirements(
+                changes.resolved_root, changes.base, changes.head,
+                tuple(model.validate_candidate_change(change) for change in changes.changes))
+            coverage = model.require_candidate_path_coverage(report, requirements)
+            self.assertEqual(
+                {change.path for change in coverage.diff.changes},
+                {fixture["paths"][name] for name in ("added", "deleted", "mode", "modified")})
+            strengthened = model.CandidateRequirements(
+                requirements.resolved_root, requirements.base, requirements.head,
+                tuple(replace(change, required_sides=("base", "head"))
+                      if change.path == fixture["paths"]["modified"] else change
+                      for change in requirements.changes))
+            with self.assertRaisesRegex(model.ReviewError, "missing candidate path coverage"):
+                model.require_candidate_path_coverage(report, strengthened)
+            with self.assertRaisesRegex(model.ReviewError, "coordinator triage"):
+                session.validate_local_triage()
+            finding = model.Finding(
+                "finding-1", next(iter(session.scope)), "wire", "validators:review-session",
+                fixture["head"], fixture["paths"]["deleted"], "local:dispatch-1",
+                "The reviewer reported a deleted-path finding.")
+            session.triage_report(report, (finding,))
+            with self.assertRaisesRegex(model.ReviewError, "complete triage"):
+                session.validate_local_triage()
+            session.triage_local(finding.id, accepted=False, reason="coordinator assessed report")
+            session.validate_local_triage()
+
+    def test_binary_diff_is_not_a_blob_read(self):
+        with snapshot() as root:
+            fixture, runtime, session, events, reviewer, _ = self.native_diff(root, binary=True)
+            session.begin(runtime, reviewer)
+            report = session.finish(runtime)
+            self.assertIn(fixture["paths"]["binary"],
+                          {change.path for change in report.candidate_diff.changes})
+            self.assertEqual(report.candidate_reads, ())
+
+    def test_coordinator_findings_are_bound_and_bounded(self):
+        with snapshot() as root:
+            fixture, runtime, session, _, reviewer, _ = self.native_diff(root)
+            session.begin(runtime, reviewer)
+            report = session.finish(runtime)
+            finding = model.Finding(
+                "finding-1", next(iter(session.scope)), "wire", "validators:review-session",
+                fixture["head"], fixture["paths"]["deleted"], "local:dispatch-1", "detail")
+            for change in (
+                {"id": ""},
+                {"origin": "f" * 40},
+                {"review_id": "local:other"},
+                {"source_path": "unobserved.txt"},
+                {"detail": "x" * (model.MAX_DETAIL + 1)},
+            ):
+                with self.subTest(change=change), self.assertRaises(model.ReviewError):
+                    session.triage_report(report, (replace(finding, **change),))
+            session.triage_report(report, (finding,))
+            session.triage_local(finding.id, accepted=True, reason="confirmed against candidate")
+            session.validate_local_triage()
+            self.assertEqual(session.accepted[finding.id], finding)
+
+    def test_existing_blob_observations_remain_supported(self):
+        with snapshot() as root:
+            fixture, runtime, session, events, _, reviewer, _ = (
+                CliReviewRuntimeTests().native_runtime(root, both_sides=True))
+            dispatch = next(event for _, event in events
+                            if event["type"] == "tool.execution_start"
+                            and event["data"].get("toolCallId") == "dispatch-1")
+            receipt = next(event for _, event in events if event["type"] == "user.message")
+            suffix = f" Base SHA {fixture['base']}. Review checkout {root.root}."
+            dispatch["data"]["arguments"]["prompt"] += suffix
+            receipt["data"]["transformedContent"] += suffix
+            runtime.events = tuple(events)
+            session.begin(runtime, reviewer)
+            report = session.finish(runtime)
+            self.assertIn((fixture["paths"]["modified"], "base"),
+                          {(item.path, item.side) for item in report.candidate_reads})
+            self.assertIn((fixture["paths"]["modified"], "head"),
+                          {(item.path, item.side) for item in report.candidate_reads})
+            self.assertEqual(report.candidate_diff.changes, ())
+
+    def test_missing_receipt_and_active_lease_do_not_allow_replacement(self):
+        with snapshot() as root:
+            fixture, runtime, session, events, reviewer, _ = self.native_diff(root)
+            runtime.events = tuple(entry for entry in events if entry[1]["type"] != "user.message")
+            with self.assertRaisesRegex(model.ReviewError, "instructions"):
+                session.begin(runtime, reviewer)
+            self.assertFalse(session.lease.finished)
+            other = model.ReviewSession(
+                "coordinator", "implementer", session.scope, fixture["head"],
+                identity=session.identity, owners=session.owners,
+                readers={"read-candidate": runtime.candidate_reader})
+            with self.assertRaisesRegex(model.ReviewError, "overlapping"):
+                other.begin(runtime, "other")
+            session.abort(runtime)
+            self.assertEqual(session.lease.outcome, "aborted")
+
+    def test_pre_review_chronology_uses_the_real_terminal(self):
+        for before in (True, False):
+            with self.subTest(before=before), snapshot() as root:
+                fixture, runtime, session, events, reviewer, _ = self.native_diff(root)
+                session.begin(runtime, reviewer)
+                report = session.finish(runtime)
+                finding = model.Finding(
+                    "finding-1", next(iter(session.scope)), "wire", "validators:review-session",
+                    fixture["head"], fixture["paths"]["deleted"], "local:dispatch-1",
+                    "A finding about the deleted path.")
+                session.triage_report(report, (finding,))
+                session.triage_local(finding.id, accepted=False, reason="coordinator assessed")
+                submitted = "2026-01-01T00:00:09Z" if before else "2026-01-01T00:00:11Z"
+                remote = model.ReviewFact(
+                    "remote-1", fixture["head"], "review-bot", "APPROVED",
+                    submitted, "Complete review", ())
+                triage = model.Triage(remote, "clean")
+                session.triage(triage)
+                if before:
+                    with self.assertRaisesRegex(model.ReviewError, "first remote review"):
+                        session.review_state((remote,), (triage,), pre_review_required=True)
+                else:
+                    self.assertEqual(
+                        session.review_state((remote,), (triage,), pre_review_required=True),
+                        (True, True))
+
+    def test_late_owned_activity_invalidates_only_its_report(self):
+        with snapshot() as root:
+            fixture, runtime, session, events, reviewer, _ = self.native_diff(root)
+            session.begin(runtime, reviewer)
+            session.finish(runtime)
+            other = ("other-root", {
+                "type": "assistant.turn_start", "timestamp": "2026-01-01T00:00:11Z",
+                "agentId": "another-reviewer", "data": {"turnId": "turn-1"}})
+            session.observe_cli_events((other,))
+            session.owners.validate_session(session)
+            late = ("root-session", {
+                "type": "assistant.turn_start", "timestamp": "2026-01-01T00:00:11Z",
+                "agentId": reviewer, "data": {"turnId": "turn-1"}})
+            with self.assertRaisesRegex(model.ReviewError, "invalidated"):
+                session.observe_cli_events((late,))
+
+    def test_missing_truncated_wrong_tree_and_prohibited_evidence_fails_closed(self):
+        for case in ("missing-terminal", "truncated", "wrong-diff", "prohibited",
+                     "wrong-owner", "missing-agent", "contradictory-shell", "wrong-head"):
+            with self.subTest(case=case), snapshot() as root:
+                fixture, runtime, session, events, reviewer, _ = self.native_diff(root)
+                if case == "missing-terminal":
+                    events = [entry for entry in events if entry[1]["type"] != "subagent.completed"]
+                if case in {"truncated", "wrong-diff"}:
+                    result = next(event for _, event in events
+                                  if event["type"] == "tool.execution_complete"
+                                  and event["data"].get("toolCallId") == "diff-1")
+                    result["data"]["result"]["content"] = (
+                        "Output too large to read at once" if case == "truncated" else "wrong diff")
+                if case == "prohibited":
+                    start = next(event for _, event in events
+                                 if event["type"] == "tool.execution_start"
+                                 and event["data"].get("toolCallId") == "diff-1")
+                    start["data"]["toolName"] = "bash"
+                    start["data"]["arguments"] = {"command": f"git -C {root.root} reset --hard"}
+                if case == "missing-agent":
+                    start = next(event for _, event in events
+                                 if event["type"] == "tool.execution_start"
+                                 and event["data"].get("toolCallId") == "diff-1")
+                    del start["agentId"]
+                if case == "contradictory-shell":
+                    start = next(event for _, event in events
+                                 if event["type"] == "tool.execution_start"
+                                 and event["data"].get("toolCallId") == "diff-1")
+                    start["data"]["toolName"] = "bash"
+                    start["data"]["arguments"] = {
+                        "command": f"git -C {root.root} status --short --branch"}
+                    dispatch = next(event for _, event in events
+                                    if event["type"] == "tool.execution_start"
+                                    and event["data"].get("toolCallId") == "dispatch-1")
+                    receipt = next(event for _, event in events if event["type"] == "user.message")
+                    dispatch["data"]["arguments"]["prompt"] += " Do not run shell commands."
+                    receipt["data"]["transformedContent"] += " Do not run shell commands."
+                if case == "wrong-head":
+                    dispatch = next(event for _, event in events
+                                    if event["type"] == "tool.execution_start"
+                                    and event["data"].get("toolCallId") == "dispatch-1")
+                    receipt = next(event for _, event in events if event["type"] == "user.message")
+                    for data, key in ((dispatch["data"]["arguments"], "prompt"),
+                                      (receipt["data"], "transformedContent")):
+                        data[key] = data[key].replace(
+                            "candidate SHA " + fixture["head"],
+                            "candidate SHA " + "f" * 40 + ". Prior candidate SHA " + fixture["head"])
+                runtime.events = tuple(events)
+                with self.assertRaises(model.ReviewError):
+                    session.begin(runtime, "other" if case == "wrong-owner" else reviewer)
+                    session.finish(runtime)
+                self.assertIsNone(session.report)
+                self.assertFalse(session.lease.finished)
 
 
 class RemainingRoleTests(RoleTests):
