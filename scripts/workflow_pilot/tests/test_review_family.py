@@ -1953,13 +1953,15 @@ class CliReviewRuntimeTests(unittest.TestCase):
                         "coordinator", "implementer", original.scope, head,
                         identity=("owner/repo", 1 if same_pr else 2, fixture["base"]),
                         owners=owners, readers={"read-candidate": reader})
-                    second.begin(second_runtime, "reviewer-2")
                     if should_accept:
+                        second.begin(second_runtime, "reviewer-2")
                         self.assertIsNotNone(second.finish(second_runtime))
                         self.assertTrue(first.review_state((), (), pre_review_required=True)[0])
                     else:
+                        with self.assertRaisesRegex(model.ReviewError, "overlapping review"):
+                            second.begin(second_runtime, "reviewer-2")
                         if not abort_only:
-                            with self.assertRaisesRegex(model.ReviewError, "overlapping review"):
+                            with self.assertRaises(model.ReviewError):
                                 second.finish(second_runtime)
                             self.assertIsNone(second.report)
                         second.abort(second_runtime)
@@ -2013,7 +2015,8 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 "coordinator", "implementer", first.scope, fixture["head"],
                 identity=first.identity, owners=first.owners,
                 readers={"read-candidate": runtime.candidate_reader})
-            second.begin(second_runtime, "reviewer-2")
+            with self.assertRaisesRegex(model.ReviewError, "overlapping"):
+                second.begin(second_runtime, "reviewer-2")
             with self.assertRaises(model.ReviewError):
                 second.finish(second_runtime)
             with self.assertRaisesRegex(model.ReviewError, "invalidated"):
@@ -2044,14 +2047,19 @@ class CliReviewRuntimeTests(unittest.TestCase):
                     "coordinator", "implementer", first.scope, fixture["head"],
                     identity=first.identity, owners=first.owners,
                     readers={"read-candidate": runtime.candidate_reader})
-                other.begin(other_runtime, "reviewer-2")
-                with self.assertRaisesRegex(model.ReviewError, "completion identity is contradictory"):
-                    other.finish(other_runtime)
                 if sequential:
+                    other.begin(other_runtime, "reviewer-2")
+                    with self.assertRaisesRegex(model.ReviewError, "completion identity is contradictory"):
+                        other.finish(other_runtime)
                     self.assertTrue(first.review_state((), (), pre_review_required=True)[0])
                 else:
+                    with self.assertRaisesRegex(model.ReviewError, "overlapping"):
+                        other.begin(other_runtime, "reviewer-2")
                     with self.assertRaisesRegex(model.ReviewError, "invalidated"):
                         first.review_state((), (), pre_review_required=True)
+                self.assertIsNone(other.report)
+                with self.assertRaises(model.ReviewError):
+                    other.abort(other_runtime)
                 self.assertFalse(other.lease.finished)
 
     def test_changed_competing_start_invalidates_potentially_overlapping_report(self):
@@ -2110,16 +2118,16 @@ class CliReviewRuntimeTests(unittest.TestCase):
                     "coordinator", "implementer", first.scope, fixture["head"],
                     identity=first.identity, owners=first.owners,
                     readers={"read-candidate": runtime.candidate_reader})
-                other.begin(other_runtime, "reviewer-2")
                 if contradictory:
-                    with self.assertRaises(model.ReviewError):
-                        other.finish(other_runtime)
+                    with self.assertRaisesRegex(model.ReviewError, "overlapping"):
+                        other.begin(other_runtime, "reviewer-2")
                     with self.assertRaises(model.ReviewError):
                         other.abort(other_runtime)
                     self.assertFalse(other.lease.finished)
                     with self.assertRaisesRegex(model.ReviewError, "invalidated"):
                         first.review_state((), (), pre_review_required=True)
                 else:
+                    other.begin(other_runtime, "reviewer-2")
                     other.finish(other_runtime)
                     self.assertTrue(first.review_state((), (), pre_review_required=True)[0])
 
@@ -2207,10 +2215,10 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 "coordinator", "implementer", first.scope, fixture["head"],
                 identity=first.identity, owners=first.owners,
                 readers={"read-candidate": runtime.candidate_reader})
-            other.begin(other_runtime, "reviewer-2")
-            with self.assertRaises(model.ReviewError):
-                other.finish(other_runtime)
+            with self.assertRaisesRegex(model.ReviewError, "overlapping"):
+                other.begin(other_runtime, "reviewer-2")
             self.assertIsNone(other.report)
+            other.abort(other_runtime)
 
     def test_contradictory_duplicate_terminal_does_not_release_ownership(self):
         for variant in ("wrong-owner", "wrong-task", "missing-data"):
@@ -2288,7 +2296,8 @@ class CliReviewRuntimeTests(unittest.TestCase):
             for _, event in changed:
                 if event.get("type") in {"subagent.started", "subagent.completed"}:
                     event["agentId"] = "unexpected-reviewer"
-            first.observe_cli_events(changed)
+            with self.assertRaisesRegex(model.ReviewError, "assignment changed"):
+                first.observe_cli_events(changed)
             first.abort(runtime)
             later = [
                 (event_session.replace("root-session", "other-root"),
@@ -2304,10 +2313,10 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 "coordinator", "implementer", first.scope, fixture["head"],
                 identity=first.identity, owners=first.owners,
                 readers={"read-candidate": runtime.candidate_reader})
-            other.begin(other_runtime, "reviewer-2")
-            with self.assertRaises(model.ReviewError):
-                other.finish(other_runtime)
+            with self.assertRaisesRegex(model.ReviewError, "overlapping"):
+                other.begin(other_runtime, "reviewer-2")
             self.assertIsNone(other.report)
+            other.abort(other_runtime)
 
     def test_partial_contradictory_start_remains_uncertain_after_abort(self):
         for field in ("agent", "role"):
@@ -2320,7 +2329,8 @@ class CliReviewRuntimeTests(unittest.TestCase):
                     start[1]["agentId"] = "unexpected-reviewer"
                 else:
                     start[1]["data"]["agentType"] = "other-role"
-                first.observe_cli_events((start,))
+                with self.assertRaisesRegex(model.ReviewError, "assignment changed"):
+                    first.observe_cli_events((start,))
                 first.abort(runtime)
                 later = [
                     (event_session.replace("root-session", "other-root"),
@@ -2336,9 +2346,10 @@ class CliReviewRuntimeTests(unittest.TestCase):
                     "coordinator", "implementer", first.scope, fixture["head"],
                     identity=first.identity, owners=first.owners,
                     readers={"read-candidate": runtime.candidate_reader})
-                other.begin(other_runtime, "reviewer-2")
-                with self.assertRaises(model.ReviewError):
-                    other.finish(other_runtime)
+                with self.assertRaisesRegex(model.ReviewError, "overlapping"):
+                    other.begin(other_runtime, "reviewer-2")
+                self.assertIsNone(other.report)
+                other.abort(other_runtime)
 
     def test_conflicting_start_requires_attributable_terminal_for_bounded_interval(self):
         for variant in ("unattributed", "partial", "changed-time", "attributed"):
@@ -2360,7 +2371,8 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 if variant == "partial":
                     changed = [item for item in changed
                                if item[1].get("type") != "subagent.completed"]
-                first.observe_cli_events(changed)
+                with self.assertRaisesRegex(model.ReviewError, "assignment changed"):
+                    first.observe_cli_events(changed)
                 first.abort(runtime)
                 later = [
                     (event_session.replace("root-session", "other-root"),
@@ -2376,13 +2388,14 @@ class CliReviewRuntimeTests(unittest.TestCase):
                     "coordinator", "implementer", first.scope, fixture["head"],
                     identity=first.identity, owners=first.owners,
                     readers={"read-candidate": runtime.candidate_reader})
-                later_session.begin(later_runtime, "reviewer-2")
                 if variant == "attributed":
+                    later_session.begin(later_runtime, "reviewer-2")
                     self.assertIsNotNone(later_session.finish(later_runtime))
                 else:
-                    with self.assertRaises(model.ReviewError):
-                        later_session.finish(later_runtime)
+                    with self.assertRaisesRegex(model.ReviewError, "overlapping"):
+                        later_session.begin(later_runtime, "reviewer-2")
                     self.assertIsNone(later_session.report)
+                    later_session.abort(later_runtime)
 
     def test_abort_rejects_replaced_bound_start(self):
         for variant in ("interaction", "chronology", "early-completion"):
@@ -2425,6 +2438,76 @@ class CliReviewRuntimeTests(unittest.TestCase):
             with self.assertRaisesRegex(model.ReviewError, "duration bound"):
                 session.finish(runtime)
             self.assertEqual(session.lease.outcome, "timed-out")
+
+    def test_expired_review_without_terminal_keeps_reservation(self):
+        with snapshot() as root:
+            _, runtime, session, events, _, reviewer, _ = self.native_runtime(root)
+            session.begin(runtime, reviewer)
+            session.clock = lambda: session.lease.deadline + 1
+            runtime.events = tuple(
+                item for item in events if item[1].get("type") != "subagent.completed")
+            with self.assertRaises(model.ReviewError):
+                session.finish(runtime)
+            self.assertFalse(session.lease.finished)
+            self.assertIsNone(session.report)
+            self.assertIsNotNone(session.owners.record_for(session))
+
+    def test_expired_invalid_review_retires_without_report(self):
+        with snapshot() as root:
+            _, runtime, session, events, _, reviewer, _ = self.native_runtime(root)
+            session.begin(runtime, reviewer)
+            changed = copy.deepcopy(events)
+            event_session, event = changed[4]
+            event["data"]["toolName"] = "bash"
+            changed.insert(4, (event_session, event))
+            with self.assertRaisesRegex(model.ReviewError, "prohibited"):
+                session.observe_cli_events(changed)
+            session.clock = lambda: session.lease.deadline + 1
+            runtime.events = tuple(changed)
+            with self.assertRaisesRegex(model.ReviewError, "duration bound"):
+                session.finish(runtime)
+            self.assertEqual(session.lease.outcome, "timed-out")
+            self.assertIsNone(session.report)
+            self.assertFalse(session.local_findings)
+
+    def test_expired_wrong_root_does_not_release_original_owner(self):
+        with snapshot() as root:
+            _, runtime, session, events, _, reviewer, _ = self.native_runtime(root)
+            session.begin(runtime, reviewer)
+            session.clock = lambda: session.lease.deadline + 1
+            other = model.CliReviewRuntime(
+                events, dispatch_id=runtime.dispatch_id, root_session_id="other-root",
+                candidate_reader=runtime.candidate_reader, required_reads=runtime.required_reads)
+            with self.assertRaisesRegex(model.ReviewError, "root session"):
+                session.finish(other)
+            self.assertFalse(session.lease.finished)
+            self.assertIsNone(session.report)
+
+    def test_expired_retirement_propagates_late_sibling_activity(self):
+        with snapshot() as root:
+            _, first_runtime, first, _, _, reviewer, _ = self.native_runtime(
+                root, root_session_id="root-first")
+            first.begin(first_runtime, reviewer)
+            first.finish(first_runtime)
+            _, runtime, second, events, _, reviewer, _ = self.native_runtime(
+                root, root_session_id="root-second")
+            second.owners = first.owners
+            runtime.events = tuple(
+                (session_id, {**event, "timestamp": event["timestamp"].replace(
+                    "T00:00:", "T00:01:")})
+                for session_id, event in events)
+            second.begin(runtime, reviewer)
+            runtime.events += (("root-first", {
+                "type": "assistant.turn_start", "timestamp": "2026-01-01T00:01:00Z",
+                "agentId": reviewer, "data": {"turnId": "late"},
+            }),)
+            second.clock = lambda: second.lease.deadline + 1
+            with self.assertRaisesRegex(model.ReviewError, "duration bound"):
+                second.finish(runtime)
+            self.assertEqual(second.lease.outcome, "timed-out")
+            self.assertIsNone(second.report)
+            with self.assertRaisesRegex(model.ReviewError, "event after logical closure"):
+                first.review_state((), (), pre_review_required=True)
 
     def test_changed_active_start_without_terminal_invalidates_later_report(self):
         with snapshot() as root:
@@ -2764,7 +2847,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 replacement.start(owner=reviewer, candidate=fixture["head"],
                                   subjects=session.scope, duration=1200)
                 if changed:
-                    with self.assertRaisesRegex(model.ReviewError, "assignment records changed"):
+                    with self.assertRaisesRegex(model.ReviewError, "assignment changed"):
                         session.finish(replacement)
                     session.abort(original)
                 else:
@@ -3589,9 +3672,14 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 _, runtime, session, events, _, reviewer, _ = self.native_runtime(root)
                 mutate(events)
                 runtime.events = tuple(events)
-                session.begin(runtime, reviewer)
+                if name == "prohibited-operation":
+                    with self.assertRaisesRegex(model.ReviewError, "prohibited"):
+                        session.begin(runtime, reviewer)
+                else:
+                    session.begin(runtime, reviewer)
                 with self.assertRaises(model.ReviewError):
                     session.finish(runtime)
+                self.assertIsNone(session.report)
                 session.abort(runtime)
                 self.assertEqual(session.lease.outcome, "aborted")
                 fresh = model.ReviewSession(
@@ -3657,9 +3745,9 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 "coordinator", "another-implementer", session.scope, session.head,
                 identity=session.identity, owners=session.owners,
                 readers={"read-candidate": runtime.candidate_reader})
-            next_session.begin(next_runtime, "reviewer-3")
             with self.assertRaisesRegex(model.ReviewError, "overlapping"):
-                next_session.finish(next_runtime)
+                next_session.begin(next_runtime, "reviewer-3")
+            self.assertIsNone(next_session.report)
             next_session.abort(next_runtime)
 
     def test_duplicate_candidate_read_and_overlong_turn_are_rejected(self):
@@ -3738,9 +3826,16 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 _, runtime, session, events, times, reviewer, _ = self.native_runtime(root)
                 mutate(events, times)
                 runtime.events = tuple(events)
-                session.begin(runtime, reviewer)
+                if name == "prohibited-operation":
+                    with self.assertRaisesRegex(model.ReviewError, "prohibited"):
+                        session.begin(runtime, reviewer)
+                else:
+                    session.begin(runtime, reviewer)
                 with self.assertRaises(model.ReviewError):
                     session.finish(runtime)
+                self.assertIsNone(session.report)
+                session.abort(runtime)
+                self.assertEqual(session.lease.outcome, "aborted")
 
     def test_logical_closure_rejects_reused_reviewer_and_later_events(self):
         with snapshot() as root:
@@ -3876,11 +3971,11 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 "coordinator", "implementer", session.scope, fixture["head"],
                 identity=("owner/repo", 2, fixture["base"]), owners=session.owners,
                 readers={"read-candidate": runtime.candidate_reader})
-            other.begin(other_runtime, reviewer)
+            with self.assertRaisesRegex(model.ReviewError, "overlapping review"):
+                other.begin(other_runtime, reviewer)
             self.assertEqual(other_runtime.reviewer_session_id, "root-session-2")
             self.assertTrue(other_runtime.read(runtime.dispatch_id).completed)
-            with self.assertRaisesRegex(model.ReviewError, "overlapping review"):
-                other.finish(other_runtime)
+            self.assertIsNone(other.report)
             other.abort(other_runtime)
 
             for source in ("missing-receipt", None, "agent-root-session-2"):

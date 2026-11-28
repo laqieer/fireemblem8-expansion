@@ -2090,8 +2090,11 @@ class ReviewSession:
             require(self.candidate_binding is not None
                     and candidate_tree_binding(runtime.candidate_reader) == self.candidate_binding,
                     "review runtime candidate binding differs from the assigned reader")
-        reader = getattr(runtime, "read_terminal", None) if terminal else None
-        result = reader(lease.task) if callable(reader) else runtime.read(lease.task)
+        if isinstance(runtime, CliReviewRuntime) and terminal:
+            result = observed
+        else:
+            reader = getattr(runtime, "read_terminal", None) if terminal else None
+            result = reader(lease.task) if callable(reader) else runtime.read(lease.task)
         if isinstance(runtime, CliReviewRuntime) and not terminal:
             require(self.assignment_event_keys is not None
                     and runtime.assignment_event_keys == self.assignment_event_keys,
@@ -2140,6 +2143,11 @@ class ReviewSession:
         return self._retire(result, "aborted")
 
     def finish(self, runtime) -> _ReviewReport:
+        lease = self.lease
+        if lease is not None and not lease.finished and self.clock() > lease.deadline:
+            result = self._read_task(runtime, terminal=True)
+            self._retire(result, "timed-out")
+            raise ReviewError("review exceeded duration bound")
         result = self._read_task(runtime)
         lease = self.lease
         require(result.completed is True, "review turn is incomplete")

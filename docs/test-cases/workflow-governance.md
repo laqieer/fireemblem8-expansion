@@ -1455,8 +1455,14 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    reject extra preceding or appended permissions and malformed envelopes using
    `CliReviewRuntimeTests.test_instruction_receipt_rejects_unassigned_permissions`.
    A completed overlong CLI task retires as timed out without admitting its
-   report; a missing terminal remains reserved. Exercise
-   `CliReviewRuntimeTests.test_completed_overlong_cli_review_releases_as_timeout`.
+   report, even if its activity cannot be admitted; a missing or wrong-root
+   terminal remains reserved, and attributable late sibling activity still
+   invalidates the sibling. Exercise
+   `CliReviewRuntimeTests.test_completed_overlong_cli_review_releases_as_timeout`,
+   `CliReviewRuntimeTests.test_expired_invalid_review_retires_without_report`,
+   `CliReviewRuntimeTests.test_expired_review_without_terminal_keeps_reservation`,
+   `CliReviewRuntimeTests.test_expired_wrong_root_does_not_release_original_owner`,
+   and `CliReviewRuntimeTests.test_expired_retirement_propagates_late_sibling_activity`.
    A rootless generic adapter with a verified terminal but no interaction must
    reject report admission and permit abort or timeout and a new reviewer; a
    malformed non-null interaction and an interaction missing from a root-bound
