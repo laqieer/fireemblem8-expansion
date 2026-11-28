@@ -1309,11 +1309,12 @@ class SubjectTests(SubjectTestCase):
     def test_terminal_subject_rejects_broken_valid_cli_finish(self):
         path = "scripts/workflow_pilot/review_family.py"
         source = (self.repo.root / path).read_text()
-        original = ("    def finish(self, runtime) -> _ReviewReport:\n"
-                    "        result = self._read_task(runtime)\n")
+        original = ("        try:\n"
+                    "            result = self._read_task(runtime)\n")
+        self.assertEqual(source.count(original), 1)
         broken = source.replace(
-            original, original + '        if isinstance(runtime, CliReviewRuntime):\n'
-            '            raise ReviewError("valid CLI finish broken")\n')
+            original, original + '            if isinstance(runtime, CliReviewRuntime):\n'
+            '                raise ReviewError("valid CLI finish broken")\n')
         self.assertNotEqual(source, broken)
         revision = self.repo.commit({path: broken})
         lifecycle = tuple(item for item in self.tools.members(self.scope("session", revision))
@@ -1327,8 +1328,10 @@ class SubjectTests(SubjectTestCase):
         path = "scripts/workflow_pilot/review_family.py"
         source = (self.repo.root / path).read_text()
         original = "    def validate_closed_events(self, events, *, snapshot_namespace=None, snapshot_owner=None):\n"
+        self.assertEqual(source.count(original), 1)
         broken = source.replace(
-            original, original + '        if snapshot_namespace == "root-b":\n'
+            original, original + '        if snapshot_namespace == "root-b" or (\n'
+            '                snapshot_namespace is None and any(item[0] == "root-b" for item in events)):\n'
             '            return\n')
         self.assertNotEqual(source, broken)
         revision = self.repo.commit({path: broken})

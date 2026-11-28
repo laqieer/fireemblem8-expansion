@@ -2622,8 +2622,11 @@ def _session_probe(probe: str) -> dict:
                 "coordinator", "implementer", scope, b,
                 identity=("owner/repo", 1, a), owners=owners,
                 readers={"read-candidate": reader})
-            uncertain.begin(uncertain_runtime, "reviewer-b")
-            check(rejects(lambda: uncertain.finish(uncertain_runtime)),
+            def finish_uncertain():
+                uncertain.begin(uncertain_runtime, "reviewer-b")
+                uncertain.finish(uncertain_runtime)
+
+            check(rejects(finish_uncertain) and uncertain.report is None,
                   "contradictory terminal admitted a review")
             check(rejects(lambda: prior.review_state((), (), pre_review_required=True)),
                   "observed possible overlap did not invalidate the prior report")
@@ -2649,6 +2652,27 @@ def _session_probe(probe: str) -> dict:
                 session.begin(runtime, reviewer)
                 return session, runtime
 
+            def rejects_native_session(owners, source, root, reviewer, dispatch):
+                runtime = module.CliReviewRuntime(
+                    source, dispatch_id=dispatch, root_session_id=root,
+                    candidate_reader=reader, required_reads=targets)
+                session = module.ReviewSession(
+                    "coordinator", "implementer", scope, b,
+                    identity=("owner/repo", 1, a), owners=owners,
+                    readers={"read-candidate": reader})
+
+                try:
+                    session.begin(runtime, reviewer)
+                    session.finish(runtime)
+                except module.ReviewError as error:
+                    check("overlapping" in str(error),
+                          "review rejected for a reason other than possible overlap")
+                    check(session.report is None, "rejected review published a report")
+                    if session.lease is not None and not session.lease.finished:
+                        session.abort(runtime)
+                    return True
+                return False
+
             owners = module.ReviewOwnership()
             prior, prior_runtime = native_session(
                 owners, events, "root-b", "reviewer-b", "dispatch-b")
@@ -2658,9 +2682,8 @@ def _session_probe(probe: str) -> dict:
             changed_completion[1]["timestamp"] = "2026-01-01T00:02:05Z"
             check(rejects(lambda: prior.observe_cli_events((changed_completion,))),
                   "changed terminal did not invalidate its original report")
-            later, later_runtime = native_session(
-                owners, alternate_events(events), "root-c", "reviewer-c", "dispatch-c")
-            check(rejects(lambda: later.finish(later_runtime)),
+            check(rejects_native_session(
+                owners, alternate_events(events), "root-c", "reviewer-c", "dispatch-c"),
                   "changed terminal interval was forgotten for a later review")
 
             owners = module.ReviewOwnership()
@@ -2681,10 +2704,9 @@ def _session_probe(probe: str) -> dict:
                   "changed assignment retired the original review")
             prior_runtime.events = tuple(original)
             prior.abort(prior_runtime)
-            later, later_runtime = native_session(
+            check(rejects_native_session(
                 owners, alternate_events(events, minute="01"),
-                "root-c", "reviewer-c", "dispatch-c")
-            check(rejects(lambda: later.finish(later_runtime)),
+                "root-c", "reviewer-c", "dispatch-c"),
                   "terminal-only abort forgot the originally observed start")
 
             owners = module.ReviewOwnership()
@@ -2716,11 +2738,11 @@ def _session_probe(probe: str) -> dict:
             for _, event in conflicting:
                 if event.get("type") in {"subagent.started", "subagent.completed"}:
                     event["agentId"] = "unexpected-reviewer"
-            prior.observe_cli_events(conflicting)
+            if rejects(lambda: prior.observe_cli_events(conflicting)):
+                check(prior.report is None, "contradictory owner published a report")
             prior.abort(prior_runtime)
-            later, later_runtime = native_session(
-                owners, alternate_events(events), "root-c", "reviewer-c", "dispatch-c")
-            check(rejects(lambda: later.finish(later_runtime)),
+            check(rejects_native_session(
+                owners, alternate_events(events), "root-c", "reviewer-c", "dispatch-c"),
                   "contradictory owner pair lost terminal uncertainty")
 
             for field in ("agent", "role"):
@@ -2733,11 +2755,11 @@ def _session_probe(probe: str) -> dict:
                     start[1]["agentId"] = "unexpected-reviewer"
                 else:
                     start[1]["data"]["agentType"] = "other-role"
-                prior.observe_cli_events((start,))
+                if rejects(lambda: prior.observe_cli_events((start,))):
+                    check(prior.report is None, "contradictory start published a report")
                 prior.abort(prior_runtime)
-                later, later_runtime = native_session(
-                    owners, alternate_events(events), "root-c", "reviewer-c", "dispatch-c")
-                check(rejects(lambda: later.finish(later_runtime)),
+                check(rejects_native_session(
+                    owners, alternate_events(events), "root-c", "reviewer-c", "dispatch-c"),
                       "contradictory partial start lost terminal uncertainty")
 
             for variant in ("unattributed", "partial", "changed-time", "attributed"):
@@ -2759,11 +2781,11 @@ def _session_probe(probe: str) -> dict:
                 if variant == "partial":
                     changed = [item for item in changed
                                if item[1].get("type") != "subagent.completed"]
-                prior.observe_cli_events(changed)
+                if rejects(lambda: prior.observe_cli_events(changed)):
+                    check(prior.report is None, "conflicting start published a report")
                 prior.abort(prior_runtime)
-                later, later_runtime = native_session(
+                blocked = rejects_native_session(
                     owners, alternate_events(events), "root-c", "reviewer-c", "dispatch-c")
-                blocked = rejects(lambda: later.finish(later_runtime))
                 check(blocked == (variant != "attributed"),
                       "conflicting start terminal attribution produced the wrong interval")
 
