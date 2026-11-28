@@ -430,10 +430,9 @@ class GateTests(unittest.TestCase):
         self.scope = frozenset({"TC-WORKFLOW-REVIEW-FAMILY-001/review-session"})
         reader = trusted_review_gate.CandidateReader(
             self.fixture.worktree, self.fixture.parent, self.pr.head_sha)
-        patch_path = str(self.fixture.worktree / "candidate.diff")
         instructions = review._review_instructions(
             self.pr.head_sha, self.scope, "[]", base=self.fixture.parent,
-            checkout=str(self.fixture.worktree)) + f" Inspect {patch_path}."
+            checkout=str(self.fixture.worktree))
         diff = reader.base_tree.git(
             "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
             "--unified=3", self.fixture.parent, self.pr.head_sha, "--").decode()
@@ -452,7 +451,9 @@ class GateTests(unittest.TestCase):
                 "transformedContent": instructions}),
             event("tool.execution_start", -97, "reviewer", {
                 "turnId": "turn-1", "toolCallId": "review-diff",
-                "toolName": "view", "arguments": {"path": patch_path}}),
+                "toolName": "bash", "arguments": {
+                    "command": (f"git -C {self.fixture.worktree} diff "
+                                f"{self.fixture.parent}..{self.pr.head_sha}")}}),
             event("tool.execution_complete", -96, "reviewer", {
                 "interactionId": "review-turn", "turnId": "turn-1", "toolCallId": "review-diff",
                 "success": True, "result": {"content": diff}}),
