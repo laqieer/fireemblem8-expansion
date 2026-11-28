@@ -925,8 +925,9 @@ When `finish` is called after the deadline, it checks terminal-only evidence
 before report admission: a verified terminal retires the lease as timed out
 without publishing a report, even if review activity was invalid. A missing,
 wrong-root, or contradictory terminal leaves the reservation active. This
-terminal-only path still propagates attributable late activity to sibling
-reviews.
+also applies to a CLI review whose verified recorded duration exceeds its
+bound when admission fails before the local deadline. The terminal-only path
+still propagates attributable late activity to sibling reviews.
 Before a CLI runtime attempts either read, its observed aggregate events are
 applied to the shared ownership index, even if report validation then fails.
 An observed completed turn permits aborting an invalid review without

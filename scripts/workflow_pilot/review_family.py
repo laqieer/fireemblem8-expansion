@@ -2148,7 +2148,21 @@ class ReviewSession:
             result = self._read_task(runtime, terminal=True)
             self._retire(result, "timed-out")
             raise ReviewError("review exceeded duration bound")
-        result = self._read_task(runtime)
+        try:
+            result = self._read_task(runtime)
+        except ReviewError as admission_error:
+            if not isinstance(runtime, CliReviewRuntime) or lease is None or lease.finished:
+                raise
+            try:
+                terminal = self._read_task(runtime, terminal=True)
+            except ReviewError as terminal_error:
+                raise admission_error from terminal_error
+            duration = (timestamp(terminal.completed_at)
+                        - timestamp(terminal.started_at)).total_seconds()
+            if duration > lease.deadline - lease.started:
+                self._retire(terminal, "timed-out")
+                raise ReviewError("review exceeded duration bound") from admission_error
+            raise
         lease = self.lease
         require(result.completed is True, "review turn is incomplete")
         require(hasattr(result, "started_at") and hasattr(result, "completed_at"),

@@ -2761,6 +2761,43 @@ class CliReviewRuntimeTests(unittest.TestCase):
             self.assertEqual(session.lease.outcome, "timed-out")
             self.assertIsNone(session.report)
 
+    def test_overlong_invalid_cli_review_releases_as_timeout(self):
+        with snapshot() as root:
+            _, runtime, session, events, _, reviewer, _ = self.native_runtime(root)
+            session.begin(runtime, reviewer, duration=5)
+            changed = copy.deepcopy(events)
+            event_session, event = changed[4]
+            event["data"]["toolName"] = "bash"
+            changed.insert(4, (event_session, event))
+            runtime.events = tuple(changed)
+            with self.assertRaisesRegex(model.ReviewError, "duration bound"):
+                session.finish(runtime)
+            self.assertEqual(session.lease.outcome, "timed-out")
+            self.assertIsNone(session.report)
+            self.assertFalse(session.local_findings)
+
+    def test_invalid_cli_review_with_unknown_terminal_remains_reserved(self):
+        for variant in ("missing", "contradictory"):
+            with self.subTest(variant=variant), snapshot() as root:
+                _, runtime, session, events, _, reviewer, _ = self.native_runtime(root)
+                session.begin(runtime, reviewer, duration=5)
+                changed = copy.deepcopy(events)
+                event_session, event = changed[4]
+                event["data"]["toolName"] = "bash"
+                changed.insert(4, (event_session, event))
+                if variant == "missing":
+                    changed = [item for item in changed
+                               if item[1].get("type") != "subagent.completed"]
+                else:
+                    next(event for _, event in changed
+                         if event.get("type") == "subagent.completed")["agentId"] = "other"
+                runtime.events = tuple(changed)
+                with self.assertRaises(model.ReviewError):
+                    session.finish(runtime)
+                self.assertFalse(session.lease.finished)
+                self.assertIsNone(session.report)
+                self.assertIsNotNone(session.owners.record_for(session))
+
     def test_request_scope_and_cli_findings_accept_long_valid_joined_keys(self):
         for case_id, subject in (
             ("TC-WORKFLOW-REVIEW-FAMILY-001", "x" * 160),

@@ -1459,6 +1459,8 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    terminal remains reserved, and attributable late sibling activity still
    invalidates the sibling. Exercise
    `CliReviewRuntimeTests.test_completed_overlong_cli_review_releases_as_timeout`,
+   `CliReviewRuntimeTests.test_overlong_invalid_cli_review_releases_as_timeout`,
+   `CliReviewRuntimeTests.test_invalid_cli_review_with_unknown_terminal_remains_reserved`,
    `CliReviewRuntimeTests.test_expired_invalid_review_retires_without_report`,
    `CliReviewRuntimeTests.test_expired_review_without_terminal_keeps_reservation`,
    `CliReviewRuntimeTests.test_expired_wrong_root_does_not_release_original_owner`,
