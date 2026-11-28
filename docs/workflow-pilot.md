@@ -704,11 +704,12 @@ missing or different source cannot bind the receipt. The instruction receipt
 must match the assigned prompt exactly, optionally preceded only by the native
 `<current_datetime>` timestamp envelope and two newlines, and occur after the
 reviewer start. Other prefix or suffix instructions are rejected. The
-dispatched prompt must bind the exact candidate, base, checkout and accepted
-scope and request a read-only review. The coordinator is responsible for
-checking that the full natural-language assignment is consistent with those
-bindings; substring recognition is not a general language or permissions
-validator.
+dispatched prompt must equal the coordinator-generated assignment for the exact
+candidate, base, checkout, accepted scope and optional blob inputs. Matching
+these fields as substrings cannot establish that an arbitrary prompt does not
+contradict them. Previously dispatched free-form prompts therefore do not
+qualify through this adapter; an authorized historical exception must be
+documented separately and must not be reported as native admission.
 If the matching completion event is already observed, use that dispatch interval to
 select the receipt; otherwise defer its upper-bound check until `finish`.
 Retain the selected receipt and use it for scope extraction rather than

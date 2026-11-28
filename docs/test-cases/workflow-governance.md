@@ -1450,6 +1450,14 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    Admit an exact instruction receipt or its observed native datetime envelope;
    reject extra preceding or appended permissions and malformed envelopes using
    `CliReviewRuntimeTests.test_instruction_receipt_rejects_unassigned_permissions`.
+   Accept the generated assignment but reject a matching dispatch and receipt
+   that add a contradictory instruction not to review the assigned scope using
+   `CliReviewRuntimeTests.test_instruction_rejects_contradictory_scope_in_dispatch_and_receipt`.
+   A free-form historical prompt needs a separately documented authorized
+   exception and is not native admission.
+   Completed report triage survives a candidate repair, but replacing the report
+   requires fresh triage. Run
+   `CliReviewRuntimeTests.test_completed_report_triage_survives_candidate_advance_but_not_report_replacement`.
    A completed overlong CLI task retires as timed out without admitting its
    report, even if its activity cannot be admitted; a missing or wrong-root
    terminal remains reserved, and attributable late sibling activity still

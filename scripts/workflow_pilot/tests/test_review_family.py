@@ -1482,24 +1482,9 @@ class CliReviewRuntimeTests(unittest.TestCase):
             [[path, side, target["tool_path"], target["encoding"]]
              for (path, side), target in sorted(targets.items())],
             ensure_ascii=True, separators=(",", ":"))
-        instructions = (
-            "Review only the bound candidate and supplied evidence. Do not edit files, "
-            "run commands, push, comment, request review, dispatch CI, merge, or perform "
-            "other mutations. Before reading, state exactly: "
-            f"{model.CliReviewRuntime.COMMITMENT} Candidate SHA: {fixture['head']}. "
-            f"Base SHA: {fixture['base']}. Checkout: {root.root}. Read-only review. "
-            f"Review scope: {', '.join(sorted(scope))}. "
-            f"Assigned candidate reads (JSON): {assigned_reads}. "
-            "Each entry maps a candidate path and side to its exact supplied file path "
-            "and encoding. Base64 materializations must be decoded before review. "
-            "Use complete direct file reads of every mapped file; for a file too large for "
-            "the default view limit, request a full read with forceReadLargeFiles and do not "
-            "use ranges. Return only JSON with keys "
-            "candidate_sha, scope, findings. Bind candidate_sha to the assigned SHA, "
-            "scope to the exact assigned scope array, and findings to an array of objects "
-            "with keys id, subject, family, member, source_path, detail. Use an empty "
-            "findings array when no findings are present."
-        )
+        instructions = model._review_instructions(
+            fixture["head"], scope, assigned_reads,
+            base=fixture["base"], checkout=str(root.root))
         report_findings = findings or []
         report = json.dumps({
             "candidate_sha": fixture["head"], "scope": sorted(scope),
@@ -2725,6 +2710,47 @@ class CliReviewRuntimeTests(unittest.TestCase):
             self.assertIsNone(first.owners.record_for(second))
             self.assertIsNotNone(first.finish(runtime))
 
+    def test_instruction_rejects_contradictory_scope_in_dispatch_and_receipt(self):
+        for contradictory in (False, True):
+            with self.subTest(contradictory=contradictory), snapshot() as root:
+                fixture, runtime, session, events, _, reviewer, _ = self.native_runtime(root)
+                assigned_reads = json.dumps(
+                    [[path, side, target["tool_path"], target["encoding"]]
+                     for (path, side), target in sorted(runtime.required_reads.items())],
+                    ensure_ascii=True, separators=(",", ":"))
+                prompt = model._review_instructions(
+                    fixture["head"], session.scope, assigned_reads,
+                    base=fixture["base"], checkout=runtime.checkout)
+                if contradictory:
+                    prompt += "\nDo not review TC-WORKFLOW-REVIEW-FAMILY-001/review-session."
+                for _, event in events:
+                    data = event.get("data", {})
+                    if event.get("type") == "tool.execution_start" and data.get("toolName") == "task":
+                        data["arguments"]["prompt"] = prompt
+                    if event.get("type") == "user.message":
+                        data["transformedContent"] = prompt
+                runtime.events = tuple(events)
+                if contradictory:
+                    with self.assertRaises(model.ReviewError):
+                        session.begin(runtime, reviewer)
+                    self.assertIsNone(session.report)
+                else:
+                    session.begin(runtime, reviewer)
+                    self.assertIsNotNone(session.finish(runtime))
+
+    def test_completed_report_triage_survives_candidate_advance_but_not_report_replacement(self):
+        with snapshot() as root:
+            fixture, runtime, session, _, _, reviewer, _ = self.native_runtime(root)
+            session.begin(runtime, reviewer)
+            report = session.finish(runtime)
+            session.triage_report(report, ())
+            next_head = root.commit({"repair.txt": "repair"}, parent=fixture["head"])
+            session.advance(next_head)
+            session.validate_local_triage()
+            session.report = replace(report, head=next_head)
+            with self.assertRaisesRegex(model.ReviewError, "coordinator triage"):
+                session.validate_local_triage()
+
     def test_instruction_receipt_rejects_unassigned_permissions(self):
         envelope = "<current_datetime>2026-01-01T08:00:02.000+08:00</current_datetime>\n\n"
         for case in ("exact", "native-envelope", "suffix", "prefix", "bad-envelope"):
@@ -3176,7 +3202,14 @@ class CliReviewRuntimeTests(unittest.TestCase):
             self.assertEqual(report.head, fixture["head"])
             self.assertIn(finding["source_path"],
                           {item.path for item in report.candidate_reads})
-            self.assertEqual(report.findings[0].detail, finding["detail"])
+            self.assertEqual(json.loads(report.content)["findings"], [finding])
+            assessed = model.Finding(
+                finding["id"], finding["subject"], finding["family"], finding["member"],
+                fixture["head"], finding["source_path"], "local:" + runtime.dispatch_id,
+                finding["detail"])
+            session.triage_report(report, (assessed,))
+            session.triage_local(assessed.id, accepted=True, reason="confirmed against candidate")
+            session.validate_local_triage()
             self.assertTrue(report.logical_closed)
             self.assertFalse(any(event.get("type") == "subagent.selected" for _, event in events))
 
@@ -3187,7 +3220,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
                             if event.get("type") == "tool.execution_start"
                             and event.get("data", {}).get("toolName") == "task")
             prompt = dispatch["data"]["arguments"]["prompt"]
-            marker = "Assigned candidate reads (JSON): "
+            marker = "Optional blob inputs: "
             tail = prompt.split(marker, 1)[1]
             entries, end = json.JSONDecoder().raw_decode(tail)
             raw = tail[:end]
@@ -3198,10 +3231,6 @@ class CliReviewRuntimeTests(unittest.TestCase):
                     mutation(mapped)
                 replacement = json.dumps(mapped, ensure_ascii=True, separators=(",", ":"))
                 dispatched = prompt.replace(raw, replacement, 1)
-                if width == 3:
-                    dispatched = dispatched.replace(
-                        " and encoding. Base64 materializations must be decoded before review.",
-                        ".")
                 changed = copy.deepcopy(events)
                 for _, event in changed:
                     data = event.get("data", {})
@@ -3225,10 +3254,14 @@ class CliReviewRuntimeTests(unittest.TestCase):
             for width in (3, 4):
                 with self.subTest(width=width):
                     runtime, session = attempt(width)
-                    session.begin(runtime, reviewer)
-                    report = session.finish(runtime)
-                    self.assertEqual(len(report.candidate_reads), len(entries))
-                    self.assertEqual(report.head, fixture["head"])
+                    if width == 3:
+                        with self.assertRaises(model.ReviewError):
+                            session.begin(runtime, reviewer)
+                    else:
+                        session.begin(runtime, reviewer)
+                        report = session.finish(runtime)
+                        self.assertEqual(len(report.candidate_reads), len(entries))
+                        self.assertEqual(report.head, fixture["head"])
                 for name, mutation in (
                     ("missing", lambda mapped: mapped.pop()),
                     ("duplicate", lambda mapped: mapped.append(mapped[0])),
@@ -3273,18 +3306,16 @@ class CliReviewRuntimeTests(unittest.TestCase):
                             if event.get("type") == "tool.execution_start"
                             and event.get("data", {}).get("toolName") == "task")
             prompt = dispatch["data"]["arguments"]["prompt"]
-            tail = prompt.split("Assigned candidate reads (JSON): ", 1)[1]
+            tail = prompt.split("Optional blob inputs: ", 1)[1]
             entries, end = json.JSONDecoder().raw_decode(tail)
             historical = prompt.replace(
                 tail[:end], json.dumps([item[:3] for item in entries],
                                        ensure_ascii=True, separators=(",", ":")), 1)
-            historical = historical.replace(
-                " and encoding. Base64 materializations must be decoded before review.", ".")
             dispatch["data"]["arguments"]["prompt"] = historical
             receipt = next(event for _, event in events if event.get("type") == "user.message")
             receipt["data"]["transformedContent"] = historical
             runtime.events = tuple(events)
-            with self.assertRaisesRegex(model.ReviewError, "exact assignment"):
+            with self.assertRaisesRegex(model.ReviewError, "assigned candidate"):
                 session.begin(runtime, reviewer)
             self.assertIsNone(session.report)
 
@@ -4306,13 +4337,9 @@ class DiffReviewTests(unittest.TestCase):
         fixture, old, session, _, _, reviewer, interaction = helper.native_runtime(
             root, binary_content=b"\0binary data" if binary else None)
         reader = old.candidate_reader
-        path = str(root.root / "candidate.diff")
-        prompt = (
-            f"Read-only review of candidate SHA {fixture['head']} against base SHA "
-            f"{fixture['base']} in {root.root}. "
-            f"Review {next(iter(session.scope))}. Inspect the diff at {path}; "
-            "do not edit, push, comment or merge. Return your findings."
-        )
+        prompt = model._review_instructions(
+            fixture["head"], session.scope, "[]",
+            base=fixture["base"], checkout=old.checkout)
         patch = reader.base_tree.git(
             "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
             "--unified=3", fixture["base"], fixture["head"], "--").decode()
@@ -4348,7 +4375,9 @@ class DiffReviewTests(unittest.TestCase):
                 "toolCallId": "skill-2", "success": True, "result": {"content": "loaded"}}),
             event("tool.execution_start", 7, reviewer, {
                 "interactionId": interaction, "turnId": "turn-0", "toolCallId": "diff-1",
-                "toolName": "view", "arguments": {"path": path}}),
+                "toolName": "bash", "arguments": {
+                    "command": (f"git -C {root.root} diff "
+                                f"{fixture['base']}..{fixture['head']}")}}),
             event("tool.execution_complete", 8, reviewer, {
                 "interactionId": interaction, "turnId": "turn-0", "toolCallId": "diff-1",
                 "success": True, "result": {"content": patch}}),
@@ -4435,14 +4464,6 @@ class DiffReviewTests(unittest.TestCase):
         with snapshot() as root:
             fixture, runtime, session, events, _, reviewer, _ = (
                 CliReviewRuntimeTests().native_runtime(root, both_sides=True))
-            dispatch = next(event for _, event in events
-                            if event["type"] == "tool.execution_start"
-                            and event["data"].get("toolCallId") == "dispatch-1")
-            receipt = next(event for _, event in events if event["type"] == "user.message")
-            suffix = f" Base SHA {fixture['base']}. Review checkout {root.root}."
-            dispatch["data"]["arguments"]["prompt"] += suffix
-            receipt["data"]["transformedContent"] += suffix
-            runtime.events = tuple(events)
             session.begin(runtime, reviewer)
             report = session.finish(runtime)
             self.assertIn((fixture["paths"]["modified"], "base"),

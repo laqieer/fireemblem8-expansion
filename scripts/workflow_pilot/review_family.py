@@ -1251,7 +1251,9 @@ def _review_instructions(candidate, subjects, assigned_reads, *, historical=Fals
         f"base SHA {base}, checkout {checkout}, scope {', '.join(sorted(subjects))}. "
         "Do not edit, push, comment, request review, dispatch CI or merge. "
         "Inspect the complete candidate diff and relevant context, then report findings "
-        f"or explicitly report none. Optional blob inputs: {assigned_reads}."
+        f"or explicitly report none. Optional blob inputs: {assigned_reads}. "
+        "Each supplied entry is [path, side, file, encoding]; read each file completely "
+        "and decode base64 inputs before review."
     )
 
 
@@ -1500,18 +1502,8 @@ class CliReviewRuntime:
         self.received_at = timestamp(received[0][1].get("timestamp"))
         require(timestamp(started["timestamp"]) <= timestamp(received[0][1]["timestamp"]),
                 "reviewer instructions predate the assigned task")
-        candidates = re.findall(
-            r"\b(?:candidate(?:\s+sha)?|head(?:\s+sha)?)\s*[:=]?\s*([0-9a-f]{40})\b",
-            prompt, flags=re.IGNORECASE)
-        bases = re.findall(
-            r"\bbase(?:\s+sha)?\b[^.\n]{0,80}?([0-9a-f]{40})\b",
-            prompt, flags=re.IGNORECASE)
-        require(candidates and set(candidates) == {self.assigned_candidate}
-                and bases and set(bases) == {self.candidate_reader.base}
-                and self.checkout in prompt
-                and all(subject in prompt for subject in self.assigned_subjects)
-                and "read-only" in prompt.lower(),
-                "review instructions do not bind candidate, base, scope and read-only task")
+        require(prompt == expected.get("instructions"),
+                "review instructions differ from the assigned candidate, scope and task")
         require(expected.get("owner") == self.reviewer,
                 "observed reviewer identity differs from the coordinator assignment")
         self.assignment_event_keys = frozenset(
@@ -2419,7 +2411,7 @@ class ReviewSession:
 
     def validate_local_triage(self) -> None:
         if self.report is not None:
-            require(self.triaged_report is self.report and self.report.head == self.head,
+            require(self.triaged_report is self.report,
                     "complete coordinator triage of the actual report is required")
         require(set(self.local_triage) == set(self.local_findings),
                 "local report findings require complete triage")
