@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tracemalloc
 from types import SimpleNamespace
 import weakref
 
@@ -1172,7 +1173,8 @@ class RoleTests(unittest.TestCase):
                 self.session.read_action(action)
         self.assertEqual(self.effects, ["read"])
         self.assertEqual(self.runtime.calls[0][1]["role"], "code-review")
-        self.assertIn("Do not edit files", self.runtime.calls[0][1]["instructions"])
+        self.assertIn("Do not edit, push, comment, request review, dispatch CI or merge.",
+                      self.runtime.calls[0][1]["instructions"])
         report = self.session.finish(self.runtime)
         self.assertIs(report, self.session.report)
         self.assertIsNot(report, self.runtime.result)
@@ -1322,9 +1324,10 @@ class RoleTests(unittest.TestCase):
                 self.assertEqual(report.findings, (finding,))
                 self.assertIsNot(report, runtime.result)
                 self.assertIs(report, session.report)
-                session.triage_local(finding.id, accepted=True, reason="Observed original finding")
-                session.validate_local_triage()
-                self.assertEqual(session.accepted, {finding.id: finding})
+                self.assertEqual(session.local_findings, {})
+                with self.assertRaisesRegex(model.ReviewError, "coordinator triage"):
+                    session.validate_local_triage()
+                self.assertEqual(session.accepted, {})
                 with self.assertRaises(FrozenInstanceError):
                     report.completed_at = runtime.result.completed_at
                 with self.assertRaises(AttributeError):
@@ -4310,7 +4313,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
 
     def test_post_closure_invalidation_is_shared_with_existing_reports(self):
         with snapshot() as root:
-            _, runtime, session, _, _, reviewer, _ = self.native_runtime(root)
+            _, runtime, session, events, _, reviewer, _ = self.native_runtime(root)
             session.begin(runtime, reviewer)
             session.finish(runtime)
             late_turn = ("root-session", {
@@ -4328,7 +4331,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 target["summary"] for target in runtime.required_reads.values())
             other_runtime.result.files = len(other_reads)
             other_runtime.result.candidate_reads = other_reads
-            other_runtime.result.cli_events = session.latest_cli_events + (late_turn,)
+            other_runtime.result.cli_events = tuple(events) + (late_turn,)
             other.begin(other_runtime, "reviewer-b")
             other.finish(other_runtime)
             other.triage_report(other.report, ())
@@ -4364,37 +4367,41 @@ class CliReviewRuntimeTests(unittest.TestCase):
 
     def test_mutated_closed_event_rejects_the_same_readiness_assessment(self):
         with snapshot() as root:
-            _, runtime, session, _, _, reviewer, _ = self.native_runtime(root)
+            _, runtime, session, events, _, reviewer, _ = self.native_runtime(root)
             session.begin(runtime, reviewer)
             session.finish(runtime)
             session.triage_report(session.report, ())
             self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
+            changed = copy.deepcopy(events)
             event = next(
-                event for _, event in session.latest_cli_events
+                event for _, event in changed
                 if event.get("agentId") == reviewer
                 and event.get("type") == "assistant.message"
                 and event.get("data", {}).get("phase") == "commentary")
             event["data"]["content"] += " altered"
             with self.assertRaisesRegex(model.ReviewError, "invalidated"):
-                session.review_state((), (), pre_review_required=True)
+                session.review_state((), (), pre_review_required=True,
+                                     cli_events=changed, cli_events_complete=True)
             with self.assertRaisesRegex(model.ReviewError, "invalidated"):
                 session.review_state((), (), pre_review_required=True)
 
     def test_mutated_closed_event_owner_rejects_the_same_readiness_assessment(self):
         with snapshot() as root:
-            _, runtime, session, _, _, reviewer, _ = self.native_runtime(root)
+            _, runtime, session, events, _, reviewer, _ = self.native_runtime(root)
             session.begin(runtime, reviewer)
             session.finish(runtime)
             session.triage_report(session.report, ())
             self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
+            changed = copy.deepcopy(events)
             event = next(
-                event for _, event in session.latest_cli_events
+                event for _, event in changed
                 if event.get("agentId") == reviewer
                 and event.get("type") == "assistant.message"
                 and event.get("data", {}).get("phase") == "commentary")
             event["agentId"] = "another-reviewer"
             with self.assertRaisesRegex(model.ReviewError, "invalidated"):
-                session.review_state((), (), pre_review_required=True)
+                session.review_state((), (), pre_review_required=True,
+                                     cli_events=changed, cli_events_complete=True)
 
     def test_initial_reviewer_activity_must_match_assigned_dispatch(self):
         for case in ("contradictory-message", "additional-dispatch"):
@@ -4539,6 +4546,88 @@ class DiffReviewTests(unittest.TestCase):
             _, runtime, session, _, reviewer, _ = self.native_diff(root)
             session.begin(runtime, reviewer)
             self.assertEqual(session.finish(runtime).files, 1)
+
+    def test_checkout_must_match_the_frozen_candidate_root(self):
+        with snapshot() as root:
+            fixture, runtime, session, events, reviewer, _ = self.native_diff(root)
+            other = root.root / "other-checkout"
+            other.mkdir()
+            checkout = runtime.checkout
+            runtime.checkout = str(other)
+            prompt = model._review_instructions(
+                fixture["head"], session.scope, "[]",
+                base=fixture["base"], checkout=runtime.checkout)
+            for _, event in events:
+                data = event.get("data", {})
+                if event["type"] == "tool.execution_start" and data.get("toolCallId") == "dispatch-1":
+                    data["arguments"]["prompt"] = prompt
+                elif event["type"] == "user.message":
+                    data["transformedContent"] = prompt
+                elif event["type"] == "tool.execution_start" and data.get("toolCallId") == "diff-1":
+                    data["arguments"]["command"] = data["arguments"]["command"].replace(
+                        checkout, runtime.checkout)
+            runtime.events = tuple(events)
+            with self.assertRaises(model.ReviewError):
+                session.begin(runtime, reviewer)
+
+    def test_context_views_obey_the_file_budget(self):
+        def candidate(repo):
+            return {"base": repo.base, "head": repo.commit({"one-file.txt": "candidate\n"}),
+                    "paths": {"modified": "one-file.txt"}}
+
+        with patch(__name__ + ".candidate_fixture", candidate), snapshot() as root:
+            _, runtime, session, events, reviewer, _ = self.native_diff(root)
+            extra = []
+            for number, name in enumerate(("review_family.py", "review_subjects.py")):
+                data = {"interactionId": "interaction-1", "turnId": "turn-0",
+                        "toolCallId": f"context-{number}"}
+                extra.append(("root-session", {
+                    "type": "tool.execution_start", "timestamp": f"2026-01-01T00:00:06.{number}1Z",
+                    "agentId": reviewer, "data": {**data, "toolName": "view", "arguments": {
+                        "path": str(root.root / "scripts" / "workflow_pilot" / name)}}}))
+                extra.append(("root-session", {
+                    "type": "tool.execution_complete", "timestamp": f"2026-01-01T00:00:06.{number}2Z",
+                    "agentId": reviewer, "data": {**data, "success": True,
+                                                "result": {"content": "context"}}}))
+            events[7:7] = extra
+            runtime.events = tuple(events)
+            session.begin(runtime, reviewer, max_files=1)
+            with self.assertRaises(model.ReviewError):
+                session.finish(runtime)
+
+    def test_unrelated_snapshot_data_is_not_retained_or_copied(self):
+        with snapshot() as root:
+            _, runtime, session, events, reviewer, _ = self.native_diff(root)
+            session.begin(runtime, reviewer)
+            session.finish(runtime)
+            session.triage_report(session.report, ())
+            unrelated = ("other-root", {
+                "type": "tool.execution_complete", "timestamp": "2026-01-01T00:00:05Z",
+                "agentId": "other-reviewer", "data": {"payload": ["x"] * 200000}})
+            tracemalloc.start()
+            try:
+                session.observe_cli_events(tuple(events) + (unrelated,), complete=True)
+                _, peak = tracemalloc.get_traced_memory()
+            finally:
+                tracemalloc.stop()
+            self.assertLess(peak, model.MAX_REQUEST_BYTES)
+            self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
+
+    def test_unrelated_snapshot_data_is_not_serialized_during_finish(self):
+        with snapshot() as root:
+            _, runtime, session, events, reviewer, _ = self.native_diff(root)
+            session.begin(runtime, reviewer)
+            unrelated = ("other-root", {
+                "type": "tool.execution_complete", "timestamp": "2026-01-01T00:00:05Z",
+                "agentId": "other-reviewer", "data": {"payload": ["x"] * 200000}})
+            runtime.events = tuple(events) + (unrelated,)
+            tracemalloc.start()
+            try:
+                session.finish(runtime)
+                _, peak = tracemalloc.get_traced_memory()
+            finally:
+                tracemalloc.stop()
+            self.assertLess(peak, model.MAX_REQUEST_BYTES)
 
     def test_diff_evidence_is_distinct_from_blob_reads_and_requires_triage(self):
         with snapshot() as root:
@@ -4829,7 +4918,7 @@ class RemainingRoleTests(RoleTests):
                     runtime.result.completed = True
                     runtime.result.completed_at = None
                 else:
-                    runtime.result.instruction_commitment = "missing commitment"
+                    runtime.result.instruction_commitment = " "
                 expected = OSError if case in {"stop-failure", "read-failure"} else model.ReviewError
                 with self.assertRaises(expected):
                     session.finish(runtime) if case == "failed-report" else session.abort(runtime)
@@ -4873,7 +4962,10 @@ class RemainingRoleTests(RoleTests):
             ("instruction_commitment", model.CliReviewRuntime.COMMITMENT),
             ("logical_closed", False),
         ):
-            for value in (True, None, 0, 1, "", "incomplete", "true", [], {}, [True], missing):
+            invalid = (True, None, 0, 1, "", [], {}, [True], missing)
+            if field == "logical_closed":
+                invalid += ("incomplete", "true")
+            for value in invalid:
                 with self.subTest(field=field, value=value):
                     session = model.ReviewSession("coordinator", "implementer", self.scope, "b" * 40)
                     runtime = Runtime(session.head, self.scope)
@@ -4983,24 +5075,34 @@ class RemainingRoleTests(RoleTests):
                     session.finish(runtime)
 
     def test_local_decisions_are_complete_reasoned_and_preserve_observed_findings(self):
-        finding = model.Finding(
-            "finding-1", next(iter(self.scope)), "wire", "validators:review-session",
-            "b" * 40, "scripts/workflow_pilot/review_family.py", "local:task-1")
-        self.runtime.result.findings = (finding,)
-        self.session.begin(self.runtime, "reviewer")
-        self.session.finish(self.runtime)
-        self.runtime.result.findings = ()
-        with self.assertRaisesRegex(ValueError, "local.*triage"):
-            self.session.validate_local_triage()
-        for finding_id, accepted, reason in (
-            ("other", False, "unknown finding"), (finding.id, "yes", "not a boolean"),
-            (finding.id, False, " "),
-        ):
-            with self.assertRaises(ValueError):
-                self.session.triage_local(finding_id, accepted=accepted, reason=reason)
-        self.session.triage_local(finding.id, accepted=False, reason="Coordinator rejected the finding")
-        self.session.validate_local_triage()
-        self.assertEqual(self.session.accepted, {})
+        with snapshot() as repo:
+            fixture = candidate_fixture(repo)
+            tools = gate.ReviewTools(gate.GitTree(repo.root, fixture["head"]), repo.root)
+            session = model.ReviewSession(
+                "coordinator", "implementer", self.scope, fixture["head"],
+                readers={"read-candidate": tools.candidate_reader(fixture["base"], fixture["head"])})
+            runtime = Runtime(fixture["head"], self.scope)
+            session.begin(runtime, "reviewer")
+            session.read_action("read-candidate", fixture["paths"]["modified"])
+            report = session.finish(runtime)
+            finding = model.Finding(
+                "finding-1", next(iter(self.scope)), "wire", "validators:review-session",
+                fixture["head"], fixture["paths"]["modified"], "local:task-1",
+                "Coordinator assessed the observed report.")
+            with self.assertRaisesRegex(ValueError, "coordinator triage"):
+                session.validate_local_triage()
+            session.triage_report(report, (finding,))
+            with self.assertRaisesRegex(ValueError, "local.*triage"):
+                session.validate_local_triage()
+            for finding_id, accepted, reason in (
+                ("other", False, "unknown finding"), (finding.id, "yes", "not a boolean"),
+                (finding.id, False, " "),
+            ):
+                with self.assertRaises(ValueError):
+                    session.triage_local(finding_id, accepted=accepted, reason=reason)
+            session.triage_local(finding.id, accepted=False, reason="Coordinator rejected the finding")
+            session.validate_local_triage()
+            self.assertEqual(session.accepted, {})
 
     def test_existing_commit_publication_does_not_clear_hold(self):
         self.session.rounds.hold = ("3", "b" * 40)

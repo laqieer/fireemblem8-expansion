@@ -710,6 +710,7 @@ these fields as substrings cannot establish that an arbitrary prompt does not
 contradict them. Previously dispatched free-form prompts therefore do not
 qualify through this adapter; an authorized historical exception must be
 documented separately and must not be reported as native admission.
+The checkout must equal the frozen candidate reader's resolved repository root.
 If the matching completion event is already observed, use that dispatch interval to
 select the receipt; otherwise defer its upper-bound check until `finish`.
 Retain the selected receipt and use it for scope extraction rather than
@@ -804,8 +805,10 @@ coordinator-authored work.
 
 Requested duration (1–3,600 seconds), file count (1–200, default 200) and
 finding count (at most 50) are strict bounds. The measured completed-turn
-interval and actual successful `view` count must fit those bounds. Scope,
-actions and findings are validated collections; malformed or over-budget
+interval and distinct covered candidate paths and successful `view` paths
+must fit those bounds. A directory or `rg` observation does not establish
+how many files were actually accessed; these bounds are not filesystem
+isolation. Scope, actions and findings are validated collections; malformed or over-budget
 evidence cannot admit a report. There is no new task-retirement service,
 permission platform, polling loop, agent backend or generic event
 infrastructure.
@@ -1000,10 +1003,11 @@ still propagates newly supplied activity to sibling reviews.
 Terminal-only abort may still retire the task without admitting a report.
 An
 older sibling snapshot cannot establish that a newer review lost records.
-The session freezes its latest complete snapshot instead of retaining and
-replaying caller-owned mutable event sources. To assess later changes, supply
-the new observation explicitly; mutating an already submitted input does not
-silently rewrite the accepted snapshot or monitor the source log.
+The session checks a complete snapshot when supplied and retains the bounded
+event identities and invalidation state rather than a copy of the entire
+aggregate history. To assess later changes, supply the new observation
+explicitly; mutating an already submitted input does not silently rewrite
+accepted evidence or monitor the source log.
 Later aggregate observations still propagate attributable new activity to
 the owning review. Previously unseen review
 activity invalidates only its owning `(task, owner)`, including an in-turn

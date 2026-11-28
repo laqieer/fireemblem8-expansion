@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import base64
 import binascii
-import copy
 from dataclasses import dataclass, field
 from datetime import datetime
 import hashlib
@@ -1056,7 +1055,10 @@ class ReviewOwnership:
             own = [event for item in events
                    if isinstance(item, (tuple, list)) and len(item) == 2
                    for event in (item[1],)
-                   if item[0] == observed.namespace and isinstance(event, dict)]
+                   if item[0] == observed.namespace and isinstance(event, dict)
+                   and (event.get("agentId") == observed.owner
+                        or isinstance(event.get("data"), dict)
+                        and event["data"].get("toolCallId") == observed.dispatch)]
             starts = [event for event in own
                       if event.get("type") == "subagent.started"
                       and (event.get("agentId") == observed.owner
@@ -1157,26 +1159,28 @@ class ReviewOwnership:
                 "invalid CLI event snapshot namespace")
         self.observe_intervals(events)
         if snapshot_owner is not None:
-            snapshot_keys = {}
-            for record in events:
-                if (not isinstance(record, (tuple, list)) or len(record) != 2
-                        or not isinstance(record[0], str) or not isinstance(record[1], dict)):
-                    continue
-                try:
-                    event_key = _cli_event_key(record)
-                except ReviewError:
-                    continue
-                snapshot_keys.setdefault(record[0], set()).add(event_key)
-            for closed in self.records.values():
-                if (closed.state != "terminal" or closed.namespace != snapshot_namespace
-                        or closed is not self.record_for(snapshot_owner)
-                        or not closed.admitted_event_keys
-                        or closed.invalidation_reason is not None):
-                    continue
-                present = set()
-                for session in closed.event_sessions:
-                    present.update(snapshot_keys.get(session, set()))
-                if not closed.admitted_event_keys <= present:
+            closed = self.record_for(snapshot_owner)
+            if (closed is not None and closed.state == "terminal"
+                    and closed.namespace == snapshot_namespace and closed.admitted_event_keys
+                    and closed.invalidation_reason is None):
+                missing = set(closed.admitted_event_keys)
+                for record in events:
+                    if (not isinstance(record, (tuple, list)) or len(record) != 2
+                            or not isinstance(record[0], str)
+                            or record[0] not in closed.event_sessions
+                            or not isinstance(record[1], dict)):
+                        continue
+                    event = record[1]
+                    data = event.get("data")
+                    if (event.get("agentId") != closed.owner
+                            and not (isinstance(data, dict)
+                                     and data.get("toolCallId") == closed.dispatch)):
+                        continue
+                    try:
+                        missing.discard(_cli_event_key(record))
+                    except ReviewError:
+                        continue
+                if missing:
                     closed.invalidation_reason = (
                         "an admitted review event was changed or removed after logical closure")
         for record in events:
@@ -1229,9 +1233,6 @@ class ReviewOwnership:
     def validate_session(self, session):
         record = self.record_for(session)
         if record is not None:
-            self.validate_closed_events(
-                session.latest_cli_events, snapshot_namespace=session.dispatch_namespace,
-                snapshot_owner=session)
             require(record.invalidation_reason is None,
                     f"review task evidence was invalidated: {record.invalidation_reason}")
 
@@ -1572,9 +1573,19 @@ class CliReviewRuntime:
     def read(self, task):
         terminal = self.read_terminal(task)
         require(self.assignment_event_keys is not None, "review assignment was not validated")
-        observed_keys = frozenset(_cli_event_key(record) for record in self.events)
-        require(self.assignment_event_keys <= observed_keys,
-                "review assignment records changed after validation")
+        missing = set(self.assignment_event_keys)
+        for session, event in self.events:
+            if session != self.root_session_id or not isinstance(event, dict):
+                continue
+            data = event.get("data")
+            if (event.get("agentId") != self.reviewer
+                    and not (isinstance(data, dict)
+                             and data.get("toolCallId") == self.dispatch_id)):
+                continue
+            missing.discard(_cli_event_key((session, event)))
+            if not missing:
+                break
+        require(not missing, "review assignment records changed after validation")
         dispatch_receipt = self._validate_dispatch_receipt()
         child = self._review_activity_records()
         self.validated_event_keys = validate_reviewer_activity(
@@ -1638,6 +1649,9 @@ class CliReviewRuntime:
         require(bool(changes), "candidate diff is empty")
         reads = {}
         covered = set()
+        viewed_paths = set()
+        targets_by_path = {target["tool_path"]: key[0]
+                           for key, target in self.required_reads.items()}
 
         def diff(paths, flags=()):
             context = next((flag for flag in flags if flag.startswith("--unified=")), "--unified=3")
@@ -1658,10 +1672,13 @@ class CliReviewRuntime:
             content = output.get("content")
             if data["toolName"] == "view":
                 path = data["arguments"].get("path")
-                target_paths = {target["tool_path"] for target in self.required_reads.values()}
+                if path in targets_by_path:
+                    viewed_paths.add(targets_by_path[path])
+                else:
+                    viewed_paths.add(PurePosixPath(path).relative_to(self.checkout).as_posix())
                 if not isinstance(content, str):
                     continue
-                if path not in target_paths:
+                if path not in targets_by_path:
                     if full_diff is None:
                         full_diff = diff([])
                     if content.encode("utf-8") == full_diff:
@@ -1695,7 +1712,7 @@ class CliReviewRuntime:
             if path not in covered:
                 require(all((path, side) in reads for side in change.required_reads()),
                         "reviewer did not observe the complete candidate diff")
-        paths = {path for path, _ in reads} | covered
+        paths = {path for path, _ in reads} | covered | viewed_paths
         require(len(paths) <= MAX_REVIEW_FILES and len(paths) <= self.requested_max_files,
                 "review file budget exceeded")
         duration = (timestamp(terminal.completed_at) - timestamp(terminal.started_at)).total_seconds()
@@ -1776,7 +1793,6 @@ class ReviewSession:
         self.cli_activity_violation = None
         self.observed_cli_activity = {}
         self.observed_cli_ids = {}
-        self.latest_cli_events = ()
         self._ownership_key = object()
         self.begin_failed = False
         self.cli_runtime = None
@@ -1929,7 +1945,8 @@ class ReviewSession:
                 ensure_ascii=True, separators=(",", ":"))
             if isinstance(runtime, CliReviewRuntime):
                 require(candidate_reader is not None
-                        and candidate_tree_binding(runtime.candidate_reader) == binding,
+                        and candidate_tree_binding(runtime.candidate_reader) == binding
+                        and runtime.checkout == binding.resolved_root,
                         "review runtime candidate binding differs from the assigned reader")
             instructions = _review_instructions(
                 self.head, self.scope, assigned_reads,
@@ -2092,7 +2109,8 @@ class ReviewSession:
                 raise ReviewError("review exceeded duration bound")
         if isinstance(runtime, CliReviewRuntime) and not terminal:
             require(self.candidate_binding is not None
-                    and candidate_tree_binding(runtime.candidate_reader) == self.candidate_binding,
+                    and candidate_tree_binding(runtime.candidate_reader) == self.candidate_binding
+                    and runtime.checkout == self.candidate_binding.resolved_root,
                     "review runtime candidate binding differs from the assigned reader")
         if isinstance(runtime, CliReviewRuntime) and terminal:
             result = observed
@@ -2135,6 +2153,7 @@ class ReviewSession:
                     report if outcome == "completed" else None)
         self.lease.finished = True
         self.lease.outcome = outcome
+        self.cli_runtime = None
         return outcome
 
     def abort(self, runtime):
@@ -2283,10 +2302,9 @@ class ReviewSession:
             result, "completed", admitted_event_keys=admitted_event_keys,
             admitted_event_sessions=admitted_event_sessions, report=report) == "completed",
                 "review exceeded duration bound")
-        self.latest_cli_events = copy.deepcopy(cli_events)
         if self.owners is not None:
             self.owners.validate_closed_events(
-                self.latest_cli_events, snapshot_namespace=self.dispatch_namespace,
+                cli_events, snapshot_namespace=self.dispatch_namespace,
                 snapshot_owner=self)
             self.owners.validate_session(self)
         self.report = report
@@ -2297,8 +2315,6 @@ class ReviewSession:
         require(type(complete) is bool, "CLI snapshot completeness must be explicit")
         if self.cli_lifecycle is not None and self.lease is not None and not self.lease.finished:
             self._observe_cli_lifecycle(events, self.lease.task)
-        if complete:
-            self.latest_cli_events = copy.deepcopy(tuple(events))
         if self.cli_lifecycle is not None and self.lease is not None and not self.lease.finished:
             batch_counts = {}
             for record in events:
@@ -2484,9 +2500,6 @@ class ReviewSession:
             require(self.cli_lifecycle is not None,
                     "genuine reviewer task observation is required")
             require(self.owners is not None, "coordinator review ownership index required")
-            self.owners.validate_closed_events(
-                getattr(self, "latest_cli_events", ()),
-                snapshot_namespace=self.dispatch_namespace, snapshot_owner=self)
             require(self.owners.owns_completed_report(self, self.report),
                     "review report differs from the coordinator ownership record")
             if facts:

@@ -2525,7 +2525,11 @@ def _session_probe(probe: str) -> dict:
                           "coordinator")
             check(state.hold is None, "valid architecture disposition did not resume")
             owners = module.ReviewOwnership()
-            first = completed_session(owners, 1, "reviewer-a", "dispatch-a", "root-a")
+            first, first_runtime = completed_session(
+                owners, 1, "reviewer-a", "dispatch-a", "root-a", finish=False)
+            check(not rejects(lambda: first.finish(first_runtime)),
+                  "valid first CLI terminal did not admit its report")
+            first.triage_report(first.report, ())
             reader = CandidateReader()
             scope = frozenset({"case"})
             targets = {}
@@ -2629,7 +2633,7 @@ def _session_probe(probe: str) -> dict:
             native.events = tuple(events) + (late_b,)
             check(rejects(lambda: native.read("dispatch-b")),
                   "late reviewer activity was admitted")
-            native.events = first.latest_cli_events + tuple(events) + (late_a, late_b)
+            native.events = first_runtime.events + tuple(events) + (late_a, late_b)
             check(rejects(lambda: second.finish(native)),
                   "late reviewer activity was admitted at terminal")
             check(rejects(lambda: first.review_state(
