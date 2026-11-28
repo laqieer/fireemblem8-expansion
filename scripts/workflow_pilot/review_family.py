@@ -2159,7 +2159,7 @@ class ReviewSession:
                 raise admission_error from terminal_error
             duration = (timestamp(terminal.completed_at)
                         - timestamp(terminal.started_at)).total_seconds()
-            if duration > lease.deadline - lease.started:
+            if self.clock() > lease.deadline or duration > lease.deadline - lease.started:
                 self._retire(terminal, "timed-out")
                 raise ReviewError("review exceeded duration bound") from admission_error
             raise

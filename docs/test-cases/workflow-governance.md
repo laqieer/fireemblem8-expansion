@@ -1460,6 +1460,7 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    invalidates the sibling. Exercise
    `CliReviewRuntimeTests.test_completed_overlong_cli_review_releases_as_timeout`,
    `CliReviewRuntimeTests.test_overlong_invalid_cli_review_releases_as_timeout`,
+   `CliReviewRuntimeTests.test_deadline_crossing_during_invalid_cli_read_retires_terminal`,
    `CliReviewRuntimeTests.test_invalid_cli_review_with_unknown_terminal_remains_reserved`,
    `CliReviewRuntimeTests.test_expired_invalid_review_retires_without_report`,
    `CliReviewRuntimeTests.test_expired_review_without_terminal_keeps_reservation`,

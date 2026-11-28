@@ -2776,6 +2776,29 @@ class CliReviewRuntimeTests(unittest.TestCase):
             self.assertIsNone(session.report)
             self.assertFalse(session.local_findings)
 
+    def test_deadline_crossing_during_invalid_cli_read_retires_terminal(self):
+        with snapshot() as root:
+            _, runtime, session, events, _, reviewer, _ = self.native_runtime(root)
+            session.begin(runtime, reviewer)
+            changed = copy.deepcopy(events)
+            event_session, event = changed[4]
+            event["data"]["toolName"] = "bash"
+            changed.insert(4, (event_session, event))
+            runtime.events = tuple(changed)
+            observe = session.observe_cli_events
+
+            def observe_after_deadline(observations):
+                try:
+                    return observe(observations)
+                finally:
+                    session.clock = lambda: session.lease.deadline + 1
+
+            session.observe_cli_events = observe_after_deadline
+            with self.assertRaisesRegex(model.ReviewError, "duration bound"):
+                session.finish(runtime)
+            self.assertEqual(session.lease.outcome, "timed-out")
+            self.assertIsNone(session.report)
+
     def test_invalid_cli_review_with_unknown_terminal_remains_reserved(self):
         for variant in ("missing", "contradictory"):
             with self.subTest(variant=variant), snapshot() as root:
