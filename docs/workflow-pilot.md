@@ -1007,6 +1007,10 @@ malformed tool start attributed to an active CLI reviewer is retained when
 observed and prevents report admission even if a later runtime snapshot omits
 it. Other observed reviewer tool starts must appear unchanged in the terminal
 snapshot so the existing action and read validation can evaluate them.
+The same applies to each observed completion receipt for the assigned task
+dispatch, even when it belongs to the coordinator rather than the reviewer.
+An older successful receipt cannot erase an observed failed or duplicate
+receipt; unrelated dispatches do not participate.
 Repeated observations do not consume additional distinct-record budget. The
 existing request-byte-derived limit independently bounds retained distinct
 records; exhausting it invalidates admission without growing the retained set

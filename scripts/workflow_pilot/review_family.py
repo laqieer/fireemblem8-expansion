@@ -148,6 +148,14 @@ def is_review_activity(event):
     )
 
 
+def is_review_observation(event, owner, dispatch):
+    data = event.get("data")
+    return (event.get("agentId") == owner and is_review_activity(event)) or (
+        event.get("type") == "tool.execution_complete"
+        and isinstance(data, dict) and data.get("toolCallId") == dispatch
+    )
+
+
 def parse_json(raw: bytes) -> Any:
     def pairs(items):
         result = {}
@@ -2081,8 +2089,7 @@ class ReviewSession:
                         if (isinstance(record, (tuple, list)) and len(record) == 2
                                 and record[0] == self.dispatch_namespace
                                 and isinstance(record[1], dict)
-                                and record[1].get("agentId") == lease.owner
-                                and is_review_activity(record[1])):
+                                and is_review_observation(record[1], lease.owner, lease.task)):
                             event_key = _cli_event_key(record)
                             if event_key in self.observed_cli_activity:
                                 activity[event_key] = activity.get(event_key, 0) + 1
@@ -2333,8 +2340,7 @@ class ReviewSession:
                 if event_session == self.dispatch_namespace and isinstance(event, dict):
                     self._observe_cli_identity(record, retain=False)
                 if (event_session != self.dispatch_namespace or not isinstance(event, dict)
-                        or event.get("agentId") != self.lease.owner
-                        or not is_review_activity(event)):
+                        or not is_review_observation(event, self.lease.owner, self.lease.task)):
                     continue
                 self._observe_cli_identity(record, retain=True)
                 data = event.get("data")

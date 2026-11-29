@@ -1737,6 +1737,34 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 self.assertIsNone(session.report)
                 session.abort(runtime)
 
+    def test_partial_dispatch_receipts_cannot_disappear(self):
+        for case in ("failed", "duplicate", "unrelated"):
+            with self.subTest(case=case), snapshot() as root:
+                _, runtime, session, events, _, reviewer, _ = self.native_runtime(root)
+                session.begin(runtime, reviewer)
+                receipt = next(copy.deepcopy(record) for record in events
+                               if record[1].get("type") == "tool.execution_complete"
+                               and record[1].get("data", {}).get("toolCallId")
+                               == runtime.dispatch_id)
+                if case == "failed":
+                    receipt[1]["data"]["success"] = False
+                    observed = [receipt]
+                elif case == "duplicate":
+                    observed = [receipt, receipt]
+                else:
+                    receipt[1]["data"]["toolCallId"] = "another-dispatch"
+                    observed = [receipt]
+                session.observe_cli_events(observed)
+                if case == "unrelated":
+                    report = session.finish(runtime)
+                    session.triage_report(report, ())
+                    self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
+                else:
+                    with self.assertRaisesRegex(model.ReviewError, "missing from terminal snapshot"):
+                        session.finish(runtime)
+                    self.assertIsNone(session.report)
+                    session.abort(runtime)
+
     def test_partial_changed_dispatch_cannot_be_forgotten(self):
         with snapshot() as root:
             _, runtime, session, events, _, reviewer, _ = self.native_runtime(root)

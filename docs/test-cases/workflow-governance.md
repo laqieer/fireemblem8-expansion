@@ -1325,6 +1325,9 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    reject the observation and later report admission, while terminal-only abort
    remains possible. Also observe a `view` or `skill` start absent from the
    terminal snapshot; report admission must reject rather than forget it.
+   Observe a failed or duplicate coordinator-owned completion for this
+   dispatch, then present an older successful snapshot; report admission must
+   reject. An unrelated dispatch completion must not block a valid review.
    An unrelated reviewer's tool start or an event in another
    root must not block an otherwise valid review. Repeated observed starts
    consume no extra budget; a batch of distinct excess starts must reject
@@ -1333,6 +1336,7 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    Run
    `CliReviewRuntimeTests.test_partial_prohibited_action_survives_stale_terminal_snapshot`
    `CliReviewRuntimeTests.test_partial_allowed_starts_cannot_disappear_before_terminal`,
+   `CliReviewRuntimeTests.test_partial_dispatch_receipts_cannot_disappear`,
    `CliReviewRuntimeTests.test_partial_unrelated_action_does_not_invalidate_review`,
    `CliReviewRuntimeTests.test_partial_allowed_start_budget_is_bounded_per_batch`, and
    `CliReviewRuntimeTests.test_partial_activity_failure_still_propagates_late_sibling_activity`;
