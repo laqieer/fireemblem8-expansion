@@ -14,15 +14,16 @@ sys.path.insert(0, str(ROOT / "tools" / "gba-playtest" / "tests"))
 
 import gba_playtest as gp
 import host_mode
-from scripts.assets import manifest
-from scripts.assets.tests.test_manifest import (
-    valid_portrait_record, write_indexed_png_stream,
-)
 
 
 @host_mode.live_artifact_testcase("generated portrait ARM runtime")
 class GeneratedMouthRuntimeTests(unittest.TestCase):
     def test_generated_and_prefix_control_on_arm(self):
+        from scripts.assets import manifest
+        from scripts.assets.tests.test_manifest import (
+            valid_portrait_record, write_indexed_png_stream,
+        )
+
         with tempfile.TemporaryDirectory(prefix="portrait-mouth-runtime-") as directory:
             root = Path(directory)
             raw = valid_portrait_record(root)
@@ -111,7 +112,7 @@ class GeneratedMouthRuntimeTests(unittest.TestCase):
                             "name": "complete", "frame": 3, "framebuffer": False,
                             "probes": [
                                 {"address": f"0x{address + offset:08x}", "size": 4}
-                                for offset in range(0, 16, 4)
+                                for offset in range(0, 20, 4)
                             ],
                         }],
                     })
@@ -122,6 +123,7 @@ class GeneratedMouthRuntimeTests(unittest.TestCase):
                     ]
                     self.assertEqual(values[0], 24)
                     self.assertEqual(values[3], 1)
+                    self.assertEqual(values[4], 2)
                     if control:
                         self.assertGreater(values[1], 0)
                     else:

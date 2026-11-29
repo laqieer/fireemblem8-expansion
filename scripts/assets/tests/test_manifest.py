@@ -761,6 +761,31 @@ class AssetManifestTests(unittest.TestCase):
         eirika = next(record for record in records if record.id == "EIRIKA_FORMATTED_PORTRAIT")
         self.assertEqual(manifest.portrait_component_outputs([eirika], TEST_ROOT), {})
 
+    def test_portrait_mouth_oracle_rejects_bad_transfers_before_arithmetic(self):
+        mouth_path = os.path.join(TEST_ROOT, "mouth.4bpp")
+        with open(mouth_path, "wb") as handle:
+            handle.write(b"\x11" * 1536)
+        driver = os.path.join(TEST_ROOT, "portrait-mouth-oracle")
+        subprocess.run(
+            [
+                "cc", "-std=gnu99", "-Wno-int-to-pointer-cast", "-Wno-pointer-to-int-cast",
+                "-ftrapv",
+                "-ffunction-sections", "-fdata-sections", "-I", os.path.join(REPO_ROOT, "include"),
+                os.path.join(REPO_ROOT, "src", "face.c"),
+                os.path.join(REPO_ROOT, "scripts", "assets", "tests", "portrait_mouth_driver.c"),
+                "-Wl,--gc-sections", "-o", driver,
+            ],
+            check=True,
+        )
+        subprocess.run([driver, mouth_path, "last-valid"], check=True)
+        for case in ("past-end", "foreign", "large", "negative"):
+            with self.subTest(case=case):
+                result = subprocess.run(
+                    [driver, mouth_path, case], capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("mouth transfer outside generated component", result.stderr)
+
     def test_formatted_portrait_package_generates_components_and_registration(self):
         record = valid_portrait_record(TEST_ROOT)
         source = self.write_manifest([record])

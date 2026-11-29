@@ -13,7 +13,7 @@ u8 portrait_Mystery_1_tileset[1];
 u8 portrait_Mystery_1_chibi[1];
 u8 portrait_Mystery_1_mouth[1];
 u16 portrait_Mystery_1_palette[1];
-volatile u32 gMouthRuntimeResults[4];
+volatile u32 gMouthRuntimeResults[5];
 static struct FaceProc sFace;
 static struct FaceBlinkProc sMouth;
 
@@ -35,10 +35,12 @@ void RegisterDataMove(const void *src, void *dst, int size)
 {
     const u16 *from = src;
     volatile u16 *to = dst;
+    u32 address = (u32)src;
+    u32 begin = (u32)portrait_Proof_mouth;
+    u32 end = (u32)portrait_Proof_mouth_end;
     int i;
 
-    if ((u32)src < (u32)portrait_Proof_mouth
-        || (u32)src + size > (u32)portrait_Proof_mouth_end)
+    if (size < 0 || address < begin || address > end || (u32)size > end - address)
     {
         ++gMouthRuntimeResults[1];
         return;
@@ -76,5 +78,13 @@ void PlannerRuntime_Main(void)
                             ++gMouthRuntimeResults[2];
                 ++gMouthRuntimeResults[0];
             }
+    {
+        u32 previousFailures = gMouthRuntimeResults[1];
+        RegisterDataMove(portrait_Proof_mouth, (void *)vram, -2);
+        RegisterDataMove(portrait_Proof_mouth_end, (void *)vram, 2);
+        RegisterDataMove(portrait_Proof_mouth_end, (void *)vram, 0);
+        gMouthRuntimeResults[4] = gMouthRuntimeResults[1] - previousFailures;
+        gMouthRuntimeResults[1] = previousFailures;
+    }
     gMouthRuntimeResults[3] = 1;
 }

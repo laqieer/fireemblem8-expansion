@@ -4,6 +4,8 @@
 #include "ctc.h"
 #include "rng.h"
 
+#include <limits.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,12 +33,22 @@ void PutSpriteExt(int layer, int xOam1, int yOam0, const u16 *object, int oam2)
 void Register2dChrMove(const void *src, void *dst, int width, int height)
 {
     const u8 *bytes = src;
-    size_t offset = bytes - sMouth;
-    size_t length = width * height * 32;
+    uintptr_t address = (uintptr_t)src;
+    uintptr_t base = (uintptr_t)sMouth;
+    size_t offset;
+    size_t length;
     size_t i;
     (void)dst;
 
-    if (width != 4 || height != 2 || offset + length > sMouthSize)
+    if (width != 4 || height != 2 || address < base || address - base > sMouthSize)
+    {
+        fprintf(stderr, "mouth transfer outside generated component\n");
+        exit(1);
+    }
+
+    offset = (size_t)(address - base);
+    length = (size_t)width * (size_t)height * 32;
+    if (length > sMouthSize - offset)
     {
         fprintf(stderr, "mouth transfer outside generated component: %zu + %zu > %zu\n",
                 offset, length, sMouthSize);
@@ -63,12 +75,36 @@ int main(int argc, char **argv)
     int talk;
     int phase;
 
-    if (argc != 2 || !(input = fopen(argv[1], "rb")))
+    if ((argc != 2 && argc != 3) || !(input = fopen(argv[1], "rb")))
         return 2;
     sMouthSize = fread(sMouth, 1, sizeof(sMouth), input);
     if (ferror(input) || fgetc(input) != EOF)
         return 2;
     fclose(input);
+
+    if (argc == 3)
+    {
+        static const u8 other[256] = {0};
+        const void *source = sMouth;
+        int width = 4;
+        int height = 2;
+
+        sExpectedByte = 0x11;
+        if (strcmp(argv[2], "last-valid") == 0)
+            source = sMouth + sizeof(sMouth) - 256;
+        else if (strcmp(argv[2], "past-end") == 0)
+            source = sMouth + sizeof(sMouth) - 255;
+        else if (strcmp(argv[2], "foreign") == 0)
+            source = other;
+        else if (strcmp(argv[2], "large") == 0)
+            width = height = INT_MAX;
+        else if (strcmp(argv[2], "negative") == 0)
+            width = -1;
+        else
+            return 2;
+        Register2dChrMove(source, NULL, width, height);
+        return 0;
+    }
 
     data.imgMouth = sMouth;
     face.pFaceInfo = &data;

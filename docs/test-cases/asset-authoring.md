@@ -87,18 +87,19 @@ runtime switching, or opaque editor binaries.
 - **Feature / originating issue:** `formatted-portrait-package` /
   [issue #499](https://github.com/laqieer/fireemblem8-expansion/issues/499).
 - **Supported configuration or artifact:** modern source checkout with Python 3
-  and a host C compiler; the ARM fixture additionally needs the supported
-  ARM toolchain and libmGBA. No saved state is needed.
+  and a host GCC-compatible C compiler; the ARM fixture additionally needs the
+  supported ARM toolchain and libmGBA. No saved state is needed.
 - **Prerequisites and clean starting state:** run from an isolated checkout
   with no other test using `build/generated/assets/test-work`.
 
 ### Actions
 
 1. Run `python3 -m unittest scripts.assets.tests.test_manifest.AssetManifestTests.test_generated_portrait_mouth_frames_follow_native_consumer`.
-2. Observe the generated synthetic mouth and the real face consumer invoked by
+2. Run `python3 -m unittest scripts.assets.tests.test_manifest.AssetManifestTests.test_portrait_mouth_oracle_rejects_bad_transfers_before_arithmetic`.
+3. Observe the generated synthetic mouth and the real face consumer invoked by
    the host driver for stopped and talking states, both smile modes and all
    animation phases.
-3. Run `python3 -m unittest tools.gba-playtest.tests.test_portrait_generated_mouth_runtime`
+4. Run `python3 -m unittest tools.gba-playtest.tests.test_portrait_generated_mouth_runtime`
    to build and boot the disposable ARM fixture in libmGBA.
 
 ### Expected result
@@ -109,6 +110,9 @@ otherwise. The existing Eirika component alias generates no replacement data.
 On ARM, the generated `FaceData` table selects the generated component via
 `GetPortraitData`; the real face consumer and `Register2dChrMove` copy both
 tile rows to VRAM in every state without bounds or content errors.
+The host oracle rejects foreign or out-of-range sources and invalid transfer
+dimensions without undefined arithmetic. The ARM transfer stub rejects
+negative sizes and out-of-range sources while accepting an empty end range.
 
 ### Negative control
 

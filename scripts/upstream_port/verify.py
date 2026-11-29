@@ -2639,6 +2639,14 @@ def gates(jobs: int = 2) -> List[Gate]:
             ),
         ),
         Gate(
+            name="portrait-generated-mouth-runtime",
+            command=[
+                "python3", "-m", "unittest",
+                "tools.gba-playtest.tests.test_portrait_generated_mouth_runtime",
+            ],
+            applicable_note="exercises generated portrait mouth frames through the ARM face consumer",
+        ),
+        Gate(
             name="modern-itemexpansion-check-debug",
             command=[
                 "FE8_ITEM_ID_CAP=0xCE",
