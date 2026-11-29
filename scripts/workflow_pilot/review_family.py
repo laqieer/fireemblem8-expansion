@@ -1296,7 +1296,8 @@ def _review_instructions(candidate, subjects, assigned_reads, *, historical=Fals
         f"For large diffs, use `git -C {quoted_checkout} diff --no-ext-diff --no-textconv "
         f"--no-renames --no-color --unified=3 {base}..{candidate} -- "
         "| sed -n 'FIRST,LASTp'` with contiguous 1-based inclusive line ranges; "
-        "inspect every range. "
+        "inspect every range. For binary changes, add `--binary` to the diff command "
+        "and inspect the decoded changes. "
         f"Optional blob inputs: {assigned_reads}. "
         "Each supplied entry is [path, side, file, encoding]; if used, read it completely "
         "and decode base64 inputs before review."
@@ -1353,13 +1354,14 @@ def _review_tool_start(data, *, checkout, assigned_paths):
         raise ReviewError("reviewer operation is prohibited or unverified")
 
 
-def _capture_review_diff(reader):
+def _capture_review_diff(reader, *, binary=False):
     root = reader.base_tree.root
     arguments = (
         "--no-optional-locks", "-c", "core.fsmonitor=false",
         "-c", "core.hooksPath=/dev/null", "-c", "diff.external=", "-c", "diff.submodule=short",
         "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
-        "--unified=3", "--patch-with-raw", "-z", reader.base, reader.head, "--")
+        "--unified=3", *(("--binary",) if binary else ()),
+        "--patch-with-raw", "-z", reader.base, reader.head, "--")
     try:
         process = subprocess.Popen(
             (raw_diff_check.GIT, "--no-replace-objects", "-C", str(root), *arguments),
@@ -1413,7 +1415,14 @@ def _observed_diff_paths(reader, changes, outputs):
     outputs = [output for output in outputs if isinstance(output, str) and output]
     if not any(re.search(r"(?m)^diff --git ", output) for output in outputs):
         return set()
-    raw = _capture_review_diff(reader)
+    covered = _match_review_diff_paths(reader, changes, outputs)
+    if any(re.search(r"(?m)^GIT binary patch\r?$", output) for output in outputs):
+        covered.update(_match_review_diff_paths(reader, changes, outputs, binary=True))
+    return covered
+
+
+def _match_review_diff_paths(reader, changes, outputs, *, binary=False):
+    raw = _capture_review_diff(reader, binary=binary)
     paths = []
     section_paths = []
     position = 0

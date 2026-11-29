@@ -5764,6 +5764,48 @@ class DiffReviewTests(unittest.TestCase):
                              {change.path for change in report.candidate_diff.changes})
             self.assertEqual(report.candidate_reads, ())
 
+    def test_complete_binary_patch_covers_added_modified_and_deleted_blobs(self):
+        with snapshot() as root:
+            base = root.commit({
+                "modified.bin": b"\0old content",
+                "deleted.bin": b"\0deleted content",
+            })
+            head = root.commit({
+                "modified.bin": b"\0new content",
+                "deleted.bin": None,
+                "added.bin": b"\0added content",
+            }, parent=base)
+            reader = gate.CandidateReader(root.root, base, head)
+            paths = {"modified.bin", "deleted.bin", "added.bin"}
+            args = ("--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
+                    "--unified=3")
+            full = reader.base_tree.git("diff", *args, "--binary", base, head, "--").decode()
+            marker = reader.base_tree.git("diff", *args, base, head, "--").decode()
+            self.assertIn("GIT binary patch", full)
+            self.assertEqual(model._observed_diff_paths(reader, paths, [full]), paths)
+            self.assertEqual(model._observed_diff_paths(reader, paths, [marker]), set())
+            truncated = full[:full.index("GIT binary patch") + len("GIT binary patch")]
+            self.assertEqual(model._observed_diff_paths(reader, paths, [truncated]), set())
+
+    def test_binary_patch_supplies_pre_review_coverage(self):
+        with snapshot() as root:
+            fixture, runtime, session, events, reviewer, _ = self.native_diff(root, binary=True)
+            reader = runtime.candidate_reader
+            patch = reader.base_tree.git(
+                "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
+                "--unified=3", "--binary", fixture["base"], fixture["head"], "--").decode()
+            output = next(event["data"]["result"] for _, event in events
+                          if event["type"] == "tool.execution_complete"
+                          and event["data"].get("toolCallId") == "diff-1")
+            output["content"] = patch
+            runtime.events = tuple(events)
+            session.begin(runtime, reviewer)
+            report = session.finish(runtime)
+            session.triage_report(
+                report, (), shell_assessments=(("diff-1", "read-only"),),
+                file_scope_assessments=self.diff_scope_assessments(runtime, report))
+            self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
+
     def test_type_change_requires_both_observed_patch_sections(self):
         def candidate(repo):
             base = repo.commit({"kind.txt": "regular file\n"})
@@ -6366,6 +6408,7 @@ class RemainingRoleTests(RoleTests):
                 readers={"read-candidate": tools.candidate_reader(fixture["base"], fixture["head"])})
             runtime = Runtime(fixture["head"], self.scope)
             session.begin(runtime, "reviewer")
+            session.read_action("read-candidate", fixture["paths"]["modified"], "base")
             session.read_action("read-candidate", fixture["paths"]["modified"])
             report = session.finish(runtime)
             finding = model.Finding(
