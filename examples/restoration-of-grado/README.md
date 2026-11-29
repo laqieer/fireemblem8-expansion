@@ -407,11 +407,27 @@ replacements, but does not assert rendered UI or campaign behavior.
     while preserving source SRAM and zeroizing the volatile image. The
     Grado preflight result is controlled by the harness here; the native
     save-path cases above exercise the production semantic preflight.
+11. For the selected-ROM save-menu subcase, install the documented modern
+    ARM toolchain, ARM GDB and libmGBA. From a clean source checkout run
+    `env -u GBA_PLAYTEST_HOST_ONLY python3 -B -m unittest discover -s tools/gba-playtest/tests -p test_grado_save_menu_selected.py -v`.
+    The test builds the Grado `reference` debug/AAPCS epoch-256 ROM in its
+    own temporary build root and checks its ELF payload against the ROM. It
+    creates checksum-valid synthetic normal saves with one valid legitimacy
+    bit or two conflicting bits, and invalidates the alternate Suspend block.
+    Each capture starts a fresh emulator with a fresh copy of the input.
+    The real save menu receives the existing title taps and A at frames 950,
+    1100 and 1250. At frames 900 and 1025 neither input has a refusal popup;
+    at frame 1175 only the conflicting input has the existing
+    `MSG_SAVE_COMPAT_UNKNOWN` popup, and at frame 1325 it is dismissed.
+    The entire 32 KiB SRAM captured at menu entry must equal the image after
+    dismissal for the conflicting input. The valid input is the negative
+    control for the popup, not proof that a chapter loaded. The captures use
+    no personal saves; temporary ROM and saves are removed on exit.
 
-Fixed-frame captures retain the 120-frame bound. Semantic captures stop when
-their completion phase and expected record count are observed, with 10,000
-frames as a fail-closed watchdog. Every capture retains the 1 MiB ROM, EWRAM
-and IWRAM-stack bounds.
+The module's fixed-frame captures retain the 120-frame bound. Semantic captures
+stop when their completion phase and expected record count are observed, with
+10,000 frames as a fail-closed watchdog. Every module capture retains the
+1 MiB ROM, EWRAM and IWRAM-stack bounds.
 Native normal loading intentionally invalidates Suspend metadata; the case
 does not falsely require the whole image to remain unchanged on a valid load.
 All original compatibility/transfer cases still execute. Cleanup removes only
@@ -422,13 +438,16 @@ and qualifies representative original whole-function save/load, block-checksum
 and strict Grado semantic preflight paths with controlled native data,
 including producer/missing/conflict/recovery and normal/Suspend/legacy
 boundaries. It is not cartridge-bus, complete game, rendered UI, locale or
-playable-campaign qualification. The native test executes selected debug,
-save-menu and Link Arena load functions, observing the requested Link Arena
+playable-campaign qualification. The native module test executes selected
+debug, save-menu and Link Arena load functions, observing the requested Link Arena
 return label and skipped local map/palette calls; it does not run the enclosing
 process scheduler or assert rendered UI/navigation. It captures the actual
 blocking child script/parent and directly invokes the original popup
-initialization/dismissal handlers; it does not run the scheduler. The module is
-release-mode;
+initialization/dismissal handlers; it does not run the scheduler. The separate
+selected-ROM subcase runs the actual save-menu scheduler, but does not
+qualify debug Continue, portrait preservation, other save routes or rendered
+appearance. Its SRAM comparison begins at menu entry, not at power-on.
+The module is release-mode;
 the host campaign case separately compiles the lifecycle C for both debug and
 release settings.
 No default framework, core engine, format, epoch, allocation or framework gate
