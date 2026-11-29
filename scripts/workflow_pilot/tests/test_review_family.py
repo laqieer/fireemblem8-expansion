@@ -19,6 +19,7 @@ from dataclasses import FrozenInstanceError, replace
 from datetime import datetime, timedelta
 import gc
 import json
+import shlex
 import string
 import unittest
 from unittest.mock import patch
@@ -5058,6 +5059,13 @@ class CliReviewRuntimeTests(unittest.TestCase):
 
 
 class DiffReviewTests(unittest.TestCase):
+    def diff_scope_assessments(self, runtime, report):
+        base = runtime.candidate_reader.base_tree.entries
+        head = runtime.candidate_reader.head_tree.entries
+        paths = tuple(sorted(path for path in set(base) | set(head)
+                             if base.get(path) != head.get(path)))
+        return tuple((call_id, paths) for call_id in report.unknown_file_scopes)
+
     def native_diff(self, root, *, binary=False):
         helper = CliReviewRuntimeTests()
         fixture, old, session, _, _, reviewer, interaction = helper.native_runtime(
@@ -5164,23 +5172,25 @@ class DiffReviewTests(unittest.TestCase):
             runtime.events = tuple(events)
             session.begin(runtime, reviewer)
             report = session.finish(runtime)
-            self.assertEqual(report.candidate_diff.changes, ())
             tools = gate.ReviewTools(gate.GitTree(root.root, fixture["head"]), root.root)
             changes = tools.candidate_changes(fixture["base"], fixture["head"])
             requirements = model.CandidateRequirements(
                 changes.resolved_root, changes.base, changes.head,
                 tuple(model.validate_candidate_change(change) for change in changes.changes))
+            covered = {change.path for change in report.candidate_diff.changes}
+            missing = next(change.path for change in requirements.changes if change.path not in covered)
             with self.assertRaisesRegex(model.ReviewError, "missing candidate path coverage"):
                 model.require_candidate_path_coverage(report, requirements)
             finding = model.Finding(
                 "finding-1", next(iter(session.scope)), "wire", "validators:review-session",
-                fixture["head"], fixture["paths"]["deleted"], "local:dispatch-1",
-                "The reviewer reported a deleted-path finding.")
+                fixture["head"], missing, "local:dispatch-1",
+                "The reviewer reported a finding on an incompletely observed path.")
             with self.assertRaisesRegex(model.ReviewError, "observed report and candidate"):
                 session.triage_report(
-                    report, (finding,), shell_assessments=(("diff-1", "read-only"),))
+                    report, (finding,), shell_assessments=(("diff-1", "read-only"),),
+                    file_scope_assessments=self.diff_scope_assessments(runtime, report))
 
-    def test_prescribed_diff_quotes_checkout_and_rejects_other_commands(self):
+    def test_prescribed_diff_quotes_checkout_with_shell_metacharacters(self):
         build = ROOT / "build"
         build.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="review ' | space $", dir=build) as directory:
@@ -5205,20 +5215,18 @@ class DiffReviewTests(unittest.TestCase):
             session.begin(runtime, reviewer)
             report = session.finish(runtime)
             self.assertTrue(report.candidate_diff.changes)
-            for bad, checkout in ((command + "; true", runtime.checkout),
-                                  (command, runtime.checkout + "-other")):
-                with self.subTest(bad=bad, checkout=checkout), self.assertRaises(model.ReviewError):
-                    model._candidate_diff_command(
-                        bad, checkout=checkout, base=fixture["base"], head=fixture["head"])
+            session.triage_report(
+                report, (), shell_assessments=(("diff-1", "read-only"),),
+                file_scope_assessments=self.diff_scope_assessments(runtime, report))
 
-    def test_unverified_shell_output_cannot_establish_diff_coverage(self):
+    def test_matching_observed_output_establishes_coverage_without_command_provenance(self):
         with snapshot() as root:
             fixture, runtime, session, events, reviewer, _ = self.native_diff(root)
             start = next(event for _, event in events
                          if event["type"] == "tool.execution_start"
                          and event["data"].get("toolCallId") == "diff-1")
             start["data"]["arguments"]["command"] = (
-                f"git -C {root.root} diff {fixture['base']} {fixture['head']}")
+                f"cat {shlex.quote(str(root.root / 'observed.diff'))}")
             events.extend([
                 ("root-session", {
                     "type": "tool.execution_start", "timestamp": "2026-01-01T00:00:08.1Z",
@@ -5240,7 +5248,13 @@ class DiffReviewTests(unittest.TestCase):
             runtime.events = tuple(events)
             session.begin(runtime, reviewer)
             report = session.finish(runtime)
-            self.assertEqual(report.candidate_diff.changes, ())
+            self.assertTrue(report.candidate_diff.changes)
+            self.assertEqual(report.unknown_file_scopes, ("diff-1",))
+            with self.assertRaisesRegex(model.ReviewError, "file scope"):
+                session.triage_report(report, (), shell_assessments=(("diff-1", "read-only"),))
+            session.triage_report(
+                report, (), shell_assessments=(("diff-1", "read-only"),),
+                file_scope_assessments=(("diff-1", ("observed.diff",)),))
 
     def test_full_tree_diff_accepts_empty_pathspec_marker_only_with_matching_bytes(self):
         for variant in ("complete", "truncated", "retry"):
@@ -5264,13 +5278,16 @@ class DiffReviewTests(unittest.TestCase):
                 session.begin(runtime, reviewer)
                 report = session.finish(runtime)
                 if variant == "truncated":
-                    self.assertEqual(report.candidate_diff.changes, ())
+                    self.assertLess(len(report.candidate_diff.changes),
+                                    len(self.diff_scope_assessments(runtime, report)[0][1]))
                 else:
                     self.assertTrue(report.candidate_diff.changes)
                     assessments = (("diff-1", "read-only"),)
                     if variant == "retry":
                         assessments += (("diff-retry", "read-only"),)
-                    session.triage_report(report, (), shell_assessments=assessments)
+                    session.triage_report(
+                        report, (), shell_assessments=assessments,
+                        file_scope_assessments=self.diff_scope_assessments(runtime, report))
                     self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
 
     def test_segmented_diff_requires_complete_matching_coverage(self):
@@ -5328,15 +5345,18 @@ class DiffReviewTests(unittest.TestCase):
                 runtime.events = tuple(events)
                 session.begin(runtime, reviewer)
                 report = session.finish(runtime)
-                if variant in ("complete", "end-beyond-eof", "retry-truncated"):
+                if variant in ("complete", "end-beyond-eof", "retry-truncated", "different-diff"):
                     self.assertTrue(report.candidate_diff.changes)
                     assessments = (("diff-1", "read-only"), ("diff-2", "read-only"))
                     if variant == "retry-truncated":
                         assessments += (("diff-retry", "read-only"),)
-                    session.triage_report(report, (), shell_assessments=assessments)
+                    session.triage_report(
+                        report, (), shell_assessments=assessments,
+                        file_scope_assessments=self.diff_scope_assessments(runtime, report))
                     self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
                 else:
-                    self.assertEqual(report.candidate_diff.changes, ())
+                    self.assertLess(len(report.candidate_diff.changes),
+                                    len(self.diff_scope_assessments(runtime, report)[0][1]))
 
     def test_large_diff_can_be_reviewed_in_small_verified_segments(self):
         def candidate(repo):
@@ -5377,7 +5397,9 @@ class DiffReviewTests(unittest.TestCase):
             runtime.events = tuple(events)
             session.begin(runtime, reviewer)
             report = session.finish(runtime)
-            session.triage_report(report, (), shell_assessments=tuple(assessments))
+            session.triage_report(
+                report, (), shell_assessments=tuple(assessments),
+                file_scope_assessments=self.diff_scope_assessments(runtime, report))
             self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
 
     def test_prescribed_diff_covers_a_renamed_file(self):
@@ -5410,7 +5432,9 @@ class DiffReviewTests(unittest.TestCase):
             runtime.events = tuple(events)
             session.begin(runtime, reviewer)
             report = session.finish(runtime)
-            session.triage_report(report, (), shell_assessments=(("diff-1", "read-only"),))
+            session.triage_report(
+                report, (), shell_assessments=(("diff-1", "read-only"),),
+                file_scope_assessments=self.diff_scope_assessments(runtime, report))
             self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
 
     def test_complete_diff_does_not_require_unused_optional_blob_materialization(self):
@@ -5444,7 +5468,9 @@ class DiffReviewTests(unittest.TestCase):
             report = session.finish(runtime)
             self.assertEqual(report.candidate_reads, ())
             self.assertTrue(report.candidate_diff.changes)
-            session.triage_report(report, (), shell_assessments=(("diff-1", "read-only"),))
+            session.triage_report(
+                report, (), shell_assessments=(("diff-1", "read-only"),),
+                file_scope_assessments=self.diff_scope_assessments(runtime, report))
             self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
 
     def test_one_file_diff_allows_independent_tool_observations(self):
@@ -5584,7 +5610,8 @@ class DiffReviewTests(unittest.TestCase):
             session.begin(runtime, reviewer)
             session.finish(runtime)
             session.triage_report(
-                session.report, (), shell_assessments=(("diff-1", "read-only"),))
+                session.report, (), shell_assessments=(("diff-1", "read-only"),),
+                file_scope_assessments=self.diff_scope_assessments(runtime, session.report))
             unrelated = ("other-root", {
                 "type": "tool.execution_complete", "timestamp": "2026-01-01T00:00:05Z",
                 "agentId": "other-reviewer", "data": {"payload": ["x"] * 200000}})
@@ -5646,7 +5673,8 @@ class DiffReviewTests(unittest.TestCase):
             with self.assertRaisesRegex(model.ReviewError, "shell assessment"):
                 session.triage_report(report, (finding,))
             session.triage_report(
-                report, (finding,), shell_assessments=(("diff-1", "read-only"),))
+                report, (finding,), shell_assessments=(("diff-1", "read-only"),),
+                file_scope_assessments=self.diff_scope_assessments(runtime, report))
             with self.assertRaisesRegex(model.ReviewError, "complete triage"):
                 session.validate_local_triage()
             session.triage_local(finding.id, accepted=False, reason="coordinator assessed report")
@@ -5660,6 +5688,147 @@ class DiffReviewTests(unittest.TestCase):
             self.assertIn(fixture["paths"]["binary"],
                           {change.path for change in report.candidate_diff.changes})
             self.assertEqual(report.candidate_reads, ())
+
+    def test_type_change_requires_both_observed_patch_sections(self):
+        def candidate(repo):
+            base = repo.commit({"kind.txt": "regular file\n"})
+            with tempfile.TemporaryDirectory(prefix="type-change-index-") as directory:
+                env = {**support.ENV, "GIT_INDEX_FILE": str(Path(directory) / "index")}
+
+                def git_index(*args, data=None):
+                    return subprocess.run(
+                        ["/usr/bin/git", "--no-optional-locks", "-c", "core.fsmonitor=false",
+                         "-c", "core.hooksPath=/dev/null", "-C", str(repo.root), *args],
+                        input=data, capture_output=True, check=True, env=env).stdout.decode().strip()
+
+                git_index("read-tree", base)
+                oid = git_index("hash-object", "-w", "--stdin", data=b"target")
+                git_index("update-index", "--add", "--cacheinfo", f"120000,{oid},kind.txt")
+                tree = git_index("write-tree")
+                head = git_index("commit-tree", tree, "-p", base, data=b"type change\n")
+            return {"base": base, "head": head, "paths": {"modified": "kind.txt"}}
+
+        with snapshot() as root:
+            fixture = candidate(root)
+            reader = gate.CandidateReader(root.root, fixture["base"], fixture["head"])
+            full = reader.base_tree.git(
+                "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
+                "--unified=3", fixture["base"], fixture["head"], "--").decode()
+            sections = full.split("diff --git ")
+            self.assertEqual(len(sections), 3)
+            changes = {fixture["paths"]["modified"]}
+            self.assertEqual(model._observed_diff_paths(reader, changes, ["diff --git " + sections[1]]),
+                             set())
+            self.assertEqual(model._observed_diff_paths(reader, changes, [full]), changes)
+
+    def test_blob_only_output_does_not_generate_a_diff(self):
+        with snapshot() as root:
+            _, runtime, _, _, _, _ = self.native_diff(root)
+            reader = runtime.candidate_reader
+            with patch.object(model, "_capture_review_diff",
+                              side_effect=AssertionError("unexpected diff")):
+                self.assertEqual(model._observed_diff_paths(reader, {"file.txt"}, ["blob contents\n"]),
+                                 set())
+
+    def test_oversized_diff_retains_report_and_exposes_unknown_coverage(self):
+        with snapshot() as root:
+            _, runtime, session, _, reviewer, _ = self.native_diff(root)
+            session.begin(runtime, reviewer)
+            with patch.object(model, "MAX_REVIEW_DIFF_BYTES", 128):
+                report = session.finish(runtime)
+            self.assertEqual(report.candidate_diff.changes, ())
+            self.assertEqual(report.diff_coverage_limitation,
+                             "canonical diff exceeds the observation size limit")
+            session.triage_report(
+                report, (), shell_assessments=(("diff-1", "read-only"),),
+                file_scope_assessments=self.diff_scope_assessments(runtime, report))
+
+    def test_scan_limit_retains_report_without_claiming_coverage(self):
+        with snapshot() as root:
+            _, runtime, session, _, reviewer, _ = self.native_diff(root)
+            session.begin(runtime, reviewer)
+            with patch.object(model, "MAX_REVIEW_DIFF_SCAN_BYTES", 1):
+                report = session.finish(runtime)
+            self.assertEqual(report.candidate_diff.changes, ())
+            self.assertEqual(report.diff_coverage_limitation,
+                             "observed diff matching exceeds the scan limit")
+
+    def test_oversized_unmatchable_outputs_are_not_copied(self):
+        with snapshot() as root:
+            fixture, runtime, _, _, _, _ = self.native_diff(root)
+            reader = runtime.candidate_reader
+            full = reader.base_tree.git(
+                "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
+                "--unified=3", fixture["base"], fixture["head"], "--").decode()
+            oversized = [f"{number:02d}" + "x" * 1000000 + "\n" for number in range(24)]
+            base, head = reader.base_tree.entries, reader.head_tree.entries
+            changes = {path for path in set(base) | set(head) if base.get(path) != head.get(path)}
+            tracemalloc.start()
+            try:
+                covered = model._observed_diff_paths(reader, changes, [full, *oversized])
+                _, peak = tracemalloc.get_traced_memory()
+            finally:
+                tracemalloc.stop()
+            self.assertEqual(covered, changes)
+            self.assertLess(peak, 8 * 1024 * 1024)
+
+    def test_git_failure_does_not_become_unknown_coverage(self):
+        with snapshot() as root:
+            _, runtime, session, _, reviewer, _ = self.native_diff(root)
+            reader = runtime.candidate_reader
+            bad = SimpleNamespace(base_tree=reader.base_tree, base="f" * 40, head=reader.head)
+            with self.assertRaisesRegex(model.ReviewError, "canonical Git diff failed"):
+                model._capture_review_diff(bad)
+            session.begin(runtime, reviewer)
+            with patch.object(model, "_capture_review_diff",
+                              side_effect=model.ReviewError("canonical Git diff failed")):
+                with self.assertRaisesRegex(model.ReviewError, "canonical Git diff failed"):
+                    session.finish(runtime)
+            self.assertIsNone(session.report)
+
+    def test_unusual_path_and_ambiguous_or_malformed_chunks(self):
+        def candidate(repo):
+            return {"base": repo.base,
+                    "head": repo.commit({"dir/space \t雪.txt": "repeat\nrepeat\n"}),
+                    "paths": {"modified": "dir/space \t雪.txt"}}
+
+        with patch(__name__ + ".candidate_fixture", candidate), snapshot() as root:
+            fixture, runtime, session, events, reviewer, _ = self.native_diff(root)
+            end = next(event for _, event in events
+                       if event["type"] == "tool.execution_complete"
+                       and event["data"].get("toolCallId") == "diff-1")
+            full = end["data"]["result"]["content"]
+            lines = full.splitlines(keepends=True)
+            repeated = [index for index, line in enumerate(lines) if line == "+repeat\n"]
+            self.assertEqual(len(repeated), 2)
+            end["data"]["result"]["content"] = "".join(lines[:repeated[0]])
+            for number, content in enumerate(("+repeat\n", "".join(lines[repeated[1] + 1:]),
+                                              "\ud800", None), 1):
+                start = next(event for _, event in events
+                             if event["type"] == "tool.execution_start"
+                             and event["data"].get("toolCallId") == "diff-1")
+                extra_start, extra_end = copy.deepcopy(start), copy.deepcopy(end)
+                extra_start["data"]["toolCallId"] = f"extra-{number}"
+                extra_end["data"]["toolCallId"] = f"extra-{number}"
+                extra_end["data"]["result"]["content"] = content
+                events.extend((("root-session", extra_start), ("root-session", extra_end)))
+            runtime.events = tuple(events)
+            session.begin(runtime, reviewer)
+            report = session.finish(runtime)
+            self.assertEqual(report.candidate_diff.changes, ())
+
+            end["data"]["result"]["content"] = full
+            reader = runtime.candidate_reader
+            paths = model._observed_diff_paths(reader, {fixture["paths"]["modified"]}, [full])
+            self.assertEqual(paths, {fixture["paths"]["modified"]})
+            displayed = full.rstrip("\n") + "\n<shellId: observed completed>"
+            self.assertEqual(
+                model._observed_diff_paths(reader, {fixture["paths"]["modified"]}, [displayed]),
+                paths)
+            self.assertEqual(
+                model._observed_diff_paths(
+                    reader, {fixture["paths"]["modified"]},
+                    [full[:-2] + "\n<shellId: observed completed>"]), set())
 
     def test_coordinator_findings_are_bound_and_bounded(self):
         with snapshot() as root:
@@ -5678,9 +5847,11 @@ class DiffReviewTests(unittest.TestCase):
             ):
                 with self.subTest(change=change), self.assertRaises(model.ReviewError):
                     session.triage_report(report, (replace(finding, **change),),
-                                          shell_assessments=(("diff-1", "read-only"),))
+                                          shell_assessments=(("diff-1", "read-only"),),
+                                          file_scope_assessments=self.diff_scope_assessments(runtime, report))
             session.triage_report(
-                report, (finding,), shell_assessments=(("diff-1", "read-only"),))
+                report, (finding,), shell_assessments=(("diff-1", "read-only"),),
+                file_scope_assessments=self.diff_scope_assessments(runtime, report))
             session.triage_local(finding.id, accepted=True, reason="confirmed against candidate")
             session.validate_local_triage()
             self.assertEqual(session.accepted[finding.id], finding)
@@ -5724,7 +5895,8 @@ class DiffReviewTests(unittest.TestCase):
                     fixture["head"], fixture["paths"]["deleted"], "local:dispatch-1",
                     "A finding about the deleted path.")
                 session.triage_report(
-                    report, (finding,), shell_assessments=(("diff-1", "read-only"),))
+                    report, (finding,), shell_assessments=(("diff-1", "read-only"),),
+                    file_scope_assessments=self.diff_scope_assessments(runtime, report))
                 session.triage_local(finding.id, accepted=False, reason="coordinator assessed")
                 submitted = "2026-01-01T00:00:09Z" if before else "2026-01-01T00:00:11Z"
                 remote = model.ReviewFact(
@@ -5807,7 +5979,10 @@ class DiffReviewTests(unittest.TestCase):
                 if case in {"truncated", "wrong-diff", "prohibited"}:
                     session.begin(runtime, "other" if case == "wrong-owner" else reviewer)
                     report = session.finish(runtime)
-                    self.assertEqual(report.candidate_diff.changes, ())
+                    if case == "prohibited":
+                        self.assertTrue(report.candidate_diff.changes)
+                    else:
+                        self.assertEqual(report.candidate_diff.changes, ())
                     if case == "prohibited":
                         with self.assertRaisesRegex(model.ReviewError, "prohibited"):
                             session.triage_report(

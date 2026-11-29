@@ -738,16 +738,16 @@ report permanently, including after an earlier assessment or when supplied in
 a malformed list-shaped assessment. An observed contradiction supplied in a
 malformed list-shaped statement collection is also retained. These malformed
 collections cannot establish readiness. This judgment depends on the
-coordinator, not a general shell parser. The limited Git diff recognizer only
-identifies commands whose returned bytes can establish immutable diff coverage;
-other shell commands cannot establish coverage. Do not publish sensitive command
+coordinator, not a general shell parser. Returned bytes may establish diff
+coverage regardless of the command's spelling; they do not prove which command
+produced the output or that the reviewer understood it. Do not publish sensitive command
 contents. The observed task dispatch must name the `code-review` role as well
 as the reviewer start. Observed `view` and `rg` paths must be within the assigned checkout
 or exactly match an assigned blob input; a substring of the prompt is not a
 path assignment. An `rg` call must include explicit paths because an omitted
 path uses the tool's working directory, which the event does not establish.
 This lexical observation check is not filesystem isolation
-or a symlink-resolution guarantee. Recognizing or assessing a shell command
+or a symlink-resolution guarantee. Inspecting or assessing a shell command
 does not prove its exit status, environment, side effects, complete event
 visibility, technical termination or enforced permissions.
 
@@ -758,14 +758,14 @@ does not itself establish that every path was inspected. The coordinator must
 assess the actual review evidence, including any missing coverage, rather than
 treating report retention as proof of a complete review. Missing byte-level
 coverage does not prevent retaining a completed report.
-The `files` count includes observed paths and paths selected by recognized diff
-commands, but is a lower bound when shell or search scope is unknown. The
+The `files` count includes observed paths and paths with matching diff sections,
+but is a lower bound when shell or search scope is unknown. The
 coordinator must assess the conservative distinct repository paths read by each
-unrecognized shell command and each `rg` operation, supplying an exact-ID
+shell command and each `rg` operation, supplying an exact-ID
 `file_scope_assessments` entry to report triage. The union with observed paths
 must fit the assigned file budget; a later over-budget assessment permanently
-invalidates the report. Three-dot Git diffs are unrecognized because their
-merge-base scope may differ from the frozen base-to-head changes. If the scope
+invalidates the report. Three-dot Git diffs can include merge-base changes
+outside the frozen base-to-head changes and need the same assessment. If the scope
 cannot be bounded, native readiness remains unknown. These assessments are
 coordinator judgments, not proof of unobserved behavior or of complete review
 coverage.
@@ -776,15 +776,25 @@ reviewer read full blobs or inspected binary contents. Truncated, wrong-tree
 or incomplete diff observations do not cover the missing paths. Content is
 compared to the expected bytes, not searched for a warning phrase that could
 itself be part of a complete candidate. When a diff is too large for one tool
-result, the reviewer can use the same recognized Git diff command followed by
+result, the reviewer can use the suggested Git diff command followed by
 `| sed -n 'FIRST,LASTp'`, with positive inclusive line numbers. Each returned
-segment is compared with the corresponding frozen diff bytes; mismatched or
-truncated attempts supply no coverage but do not prevent later complete
-matching retries. Coverage requires
-the union of verified ranges for the same flags and paths to cover the whole
-diff. Every command still requires coordinator assessment. A single diff line
+segment is matched against complete lines of the canonical frozen diff. Only
+uniquely matched segments count; their union must cover an entire file section
+to cover that path. A type change represented by two patch sections requires
+both. An incomplete result can still cover earlier complete sections.
+Ambiguous, mismatched or truncated segments do not cover the missing
+bytes and do not prevent later matching retries. Every command still requires
+coordinator assessment. The shell display's trailing `shellId` marker is
+removed while its preceding displayed line ending is retained; this compares
+displayed text, not the command's original stdout byte stream. A single diff line
 larger than the tool output limit cannot be proved by this line-range method;
 use independently observed blob coverage or leave that coverage unknown.
+Blob-only observations do not generate a diff. The canonical diff capture is
+limited to 4 MiB, unique matching inputs to 16 MiB and cumulative scans to
+1 GiB; exceeding a limit leaves diff coverage unknown and exposes
+`diff_coverage_limitation` on
+the retained report. Git and process failures remain errors rather than
+coverage. These bounds do not assert reviewer behavior or complete coverage.
 Explicit blob
 reads remain independently supported: compare observed UTF-8 or canonical
 base64 materializations to their immutable Git blobs, and retain typed
@@ -861,8 +871,9 @@ being absorbed as previously admitted activity. Logical closure is separate
 from technical task termination. A later event invalidates admission when
 observed, including in the same readiness assessment that detects it; the
 record does not claim that no unobserved event can occur. Exact
-reviewer identity, candidate binding, complete read coverage and original
-chronology remain mandatory. The reviewer must be distinct from implementation
+reviewer identity, candidate binding and original chronology remain mandatory.
+Report retention does not establish complete read coverage; callers can require
+selected coverage separately. The reviewer must be distinct from implementation
 and coordination; those latter roles may be the same actual owner for
 coordinator-authored work.
 

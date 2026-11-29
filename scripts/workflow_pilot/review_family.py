@@ -11,10 +11,14 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import selectors
 import shlex
+import subprocess
 import time
 from types import SimpleNamespace
 from typing import Any
+
+from scripts.workflow_pilot import raw_diff_check
 
 
 FAMILIES = {
@@ -36,6 +40,9 @@ MAX_REQUEST_BYTES = 1024 * 1024
 MAX_DETAIL = 2000
 MAX_REVIEW_FILES = 200
 MAX_REVIEW_SECONDS = 3600
+MAX_REVIEW_DIFF_BYTES = 4 * 1024 * 1024
+MAX_REVIEW_DIFF_SCAN_BYTES = 1024 * 1024 * 1024
+MAX_REVIEW_DIFF_OBSERVATION_BYTES = 16 * 1024 * 1024
 EVIDENCE_KINDS = frozenset({"native", "arm-object", "parsed", "host"})
 REVIEW_SIDES = ("base", "head")
 REVIEW_BLOB_MODES = frozenset({"100644", "100755"})
@@ -53,6 +60,10 @@ class ReviewError(ValueError):
 
 class ReviewNotDispatched(ReviewError):
     """A trusted runtime established that it did not attempt dispatch."""
+
+
+class DiffCoverageLimit(ReviewError):
+    """Observed diff coverage could not be calculated within its resource bound."""
 
 
 def require(condition: bool, message: str) -> None:
@@ -717,6 +728,7 @@ class _ReviewReport:
     unverified_shell_commands: tuple[tuple[str, str], ...] = ()
     observed_paths: tuple[str, ...] = ()
     unknown_file_scopes: tuple[str, ...] = ()
+    diff_coverage_limitation: str | None = None
 
 
 @dataclass
@@ -1299,54 +1311,7 @@ def _matches_instruction_receipt(content, prompt):
     return True
 
 
-def _candidate_diff_command(command, *, checkout, base, head):
-    """Identify a single Git diff whose returned bytes can prove coverage."""
-    if isinstance(command, str):
-        segment = re.fullmatch(
-            r"(.+) \| sed -n '([1-9][0-9]{0,6}),([1-9][0-9]{0,6})p'",
-            command, flags=re.DOTALL)
-        if segment:
-            first, last = int(segment.group(2)), int(segment.group(3))
-            require(first <= last, "invalid Git diff segment")
-            parsed = _candidate_diff_command(
-                segment.group(1), checkout=checkout, base=base, head=head)[0]
-            require(len(parsed) == 3 and parsed[0] == "diff", "nested Git diff segment")
-            _, flags, paths = parsed
-            require("--stat" not in flags, "Git diff segment cannot use summary output")
-            return [("diff-segment", flags, paths, first, last)]
-    prefix = "git -C " + shlex.quote(checkout) + " "
-    require(isinstance(command, str) and command.startswith(prefix)
-            and not re.search(r"[;|&<>`$\\\"'()\n*?{}]", command[len(prefix):]),
-            "Git diff observation is unverified")
-    try:
-        argv = shlex.split(command)
-    except ValueError as error:
-        raise ReviewError("malformed reviewer command") from error
-    require(len(argv) >= 4 and argv[:3] == ["git", "-C", checkout],
-            "Git diff observation is unverified")
-    args = argv[3:]
-    if args and args[0] == "--no-pager":
-        args = args[1:]
-    require(args and args[0] == "diff", "Git diff observation is unverified")
-    args = args[1:]
-    if "--" in args:
-        marker = args.index("--")
-        options, paths = args[:marker], args[marker + 1:]
-        require(all(re.fullmatch(r"[A-Za-z0-9._/-]+", path) for path in paths),
-                "unverified Git pathspec")
-        paths = [repo_path(path, "Git diff path") for path in paths]
-    else:
-        options, paths = args, []
-    revisions = [item for item in options if item == base + ".." + head]
-    flags = [item for item in options if item not in revisions]
-    require(len(revisions) == 1 and all(
-        item in {"--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "--stat"}
-        or re.fullmatch(r"--unified=[0-9]{1,3}", item)
-        for item in flags), "unverified Git diff observation")
-    return [("diff", flags, paths)]
-
-
-def _review_tool_start(data, *, checkout, base, head, assigned_paths):
+def _review_tool_start(data, *, checkout, assigned_paths):
     require(isinstance(data, dict) and isinstance(data.get("arguments"), dict),
             "malformed reviewer tool operation")
     name = data.get("toolName")
@@ -1362,10 +1327,6 @@ def _review_tool_start(data, *, checkout, base, head, assigned_paths):
         except UnicodeEncodeError as error:
             raise ReviewError("malformed reviewer shell command") from error
         require(len(encoded) <= MAX_REQUEST_BYTES, "malformed reviewer shell command")
-        try:
-            return _candidate_diff_command(command, checkout=checkout, base=base, head=head)
-        except ReviewError:
-            return None
     elif name in {"view", "rg"}:
         paths = [args.get("path")] if name == "view" else args.get("paths")
         if isinstance(paths, str):
@@ -1379,7 +1340,137 @@ def _review_tool_start(data, *, checkout, base, head, assigned_paths):
                     "reviewer inspected an unassigned path")
     else:
         raise ReviewError("reviewer operation is prohibited or unverified")
-    return []
+
+
+def _capture_review_diff(reader):
+    root = reader.base_tree.root
+    arguments = (
+        "--no-optional-locks", "-c", "core.fsmonitor=false",
+        "-c", "core.hooksPath=/dev/null", "-c", "diff.external=", "-c", "diff.submodule=short",
+        "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
+        "--unified=3", "--patch-with-raw", "-z", reader.base, reader.head, "--")
+    try:
+        process = subprocess.Popen(
+            (raw_diff_check.GIT, "--no-replace-objects", "-C", str(root), *arguments),
+            cwd=root, env=raw_diff_check.git_environment(), stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except OSError as error:
+        raise ReviewError("canonical Git diff could not start") from error
+    stdout, stderr = bytearray(), bytearray()
+    deadline = time.monotonic() + 60
+    try:
+        with selectors.DefaultSelector() as selector:
+            selector.register(process.stdout, selectors.EVENT_READ, stdout)
+            selector.register(process.stderr, selectors.EVENT_READ, stderr)
+            while selector.get_map():
+                remaining = deadline - time.monotonic()
+                require(remaining > 0, "canonical Git diff timed out")
+                for key, _ in selector.select(remaining):
+                    available = MAX_REVIEW_DIFF_BYTES - len(stdout) - len(stderr)
+                    chunk = os.read(key.fd, min(65536, available + 1))
+                    if len(chunk) > available:
+                        raise DiffCoverageLimit("canonical diff exceeds the observation size limit")
+                    if chunk:
+                        key.data.extend(chunk)
+                    else:
+                        selector.unregister(key.fileobj)
+        try:
+            status = process.wait(timeout=max(0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired as error:
+            raise ReviewError("canonical Git diff timed out") from error
+        require(status == 0, "canonical Git diff failed: "
+                + stderr.decode("utf-8", errors="replace")[-1000:])
+        return bytes(stdout)
+    finally:
+        if process.poll() is None:
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+        process.wait()
+        process.stdout.close()
+        process.stderr.close()
+
+
+def _observed_diff_paths(reader, changes, outputs):
+    """Compare visible output bytes with sections of one immutable Git diff."""
+    outputs = [output for output in outputs if isinstance(output, str) and output]
+    if not any(re.search(r"(?m)^diff --git ", output) for output in outputs):
+        return set()
+    raw = _capture_review_diff(reader)
+    paths = []
+    section_paths = []
+    position = 0
+    while True:
+        end = raw.find(b"\0", position)
+        require(end >= 0, "malformed canonical Git diff")
+        metadata = raw[position:end]
+        position = end + 1
+        if not metadata:
+            break
+        require(metadata.startswith(b":"), "malformed canonical Git diff metadata")
+        end = raw.find(b"\0", position)
+        require(end >= 0, "malformed canonical Git diff path")
+        try:
+            path = raw[position:end].decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise ReviewError("canonical Git diff path is not UTF-8") from error
+        paths.append(path)
+        section_paths.extend((path, path) if metadata.rsplit(b" ", 1)[-1] == b"T" else (path,))
+        position = end + 1
+    patch = raw[position:]
+    sections = [match.start() for match in re.finditer(rb"(?m)^diff --git ", patch)]
+    require(len(section_paths) == len(sections) and set(paths) == set(changes)
+            and len(set(paths)) == len(paths) and (not patch or sections[0] == 0),
+            "canonical Git diff does not match the candidate trees")
+    sections.append(len(patch))
+    intervals = []
+    bodies = set()
+    observed_bytes = 0
+    for output in outputs:
+        if len(output) > len(patch) + 1024:
+            continue
+        try:
+            body = re.sub(r"(?<=\n)<shellId: [^\n]+>\s*\Z", "", output).encode("utf-8")
+        except UnicodeEncodeError:
+            continue
+        if (not body or len(body) > len(patch)
+                or (not body.endswith(b"\n") and not patch.endswith(body))):
+            continue
+        if body not in bodies:
+            observed_bytes += len(body)
+            if observed_bytes > MAX_REVIEW_DIFF_OBSERVATION_BYTES:
+                raise DiffCoverageLimit("observed diff outputs exceed the size limit")
+        bodies.add(body)
+    scanned = 0
+    for body in bodies:
+        scanned += len(patch)
+        if scanned > MAX_REVIEW_DIFF_SCAN_BYTES:
+            raise DiffCoverageLimit("observed diff matching exceeds the scan limit")
+        matches = []
+        if patch.startswith(body):
+            matches.append((0, len(body)))
+        position = patch.find(b"\n" + body)
+        while position >= 0 and len(matches) < 2:
+            start = position + 1
+            end = start + len(body)
+            if end == len(patch) or patch[end - 1] == 10:
+                matches.append((start, end))
+            position = patch.find(b"\n" + body, position + 1)
+        if len(matches) == 1:
+            intervals.append(matches[0])
+    intervals.sort()
+    merged = []
+    for start, end in intervals:
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((start, end))
+    covered = set(paths)
+    for index, path in enumerate(section_paths):
+        if not any(start <= sections[index] and end >= sections[index + 1] for start, end in merged):
+            covered.discard(path)
+    return covered
 
 
 class CliReviewRuntime:
@@ -1660,16 +1751,14 @@ class CliReviewRuntime:
             if event.get("type") == "tool.execution_start":
                 call_id = identifier(data.get("toolCallId"), NAME_PATTERN, "review tool identity")
                 require(call_id not in starts, "duplicate reviewer tool call")
-                commands = _review_tool_start(
-                    data, checkout=self.checkout, base=self.candidate_reader.base,
-                    head=self.candidate_reader.head,
+                _review_tool_start(
+                    data, checkout=self.checkout,
                     assigned_paths={target["tool_path"] for target in self.required_reads.values()})
-                starts[call_id] = (event, commands)
+                starts[call_id] = event
                 actions.add(data["toolName"])
                 if data["toolName"] == "bash":
                     unverified_shell_commands.append((call_id, data["arguments"]["command"]))
-                    if commands is None:
-                        unknown_file_scopes.append(call_id)
+                    unknown_file_scopes.append(call_id)
                 elif data["toolName"] == "rg":
                     unknown_file_scopes.append(call_id)
             elif event.get("type") == "tool.execution_complete":
@@ -1692,21 +1781,12 @@ class CliReviewRuntime:
                 new is not None, *(new if new else (None, None, None)))
         require(bool(changes), "candidate diff is empty")
         reads = {}
-        covered = set()
+        diff_outputs = []
         viewed_paths = set()
         targets_by_path = {target["tool_path"]: key[0]
                            for key, target in self.required_reads.items()}
 
-        def diff(paths, flags=()):
-            context = next((flag for flag in flags if flag.startswith("--unified=")), "--unified=3")
-            return base_tree.git(
-                "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
-                context, self.candidate_reader.base, self.candidate_reader.head,
-                "--", *paths)
-
-        full_diff = None
-        segmented_diffs = {}
-        for call_id, (start, commands) in starts.items():
+        for call_id, start in starts.items():
             end = results[call_id]
             require(timestamp(self.received_at.isoformat().replace("+00:00", "Z"))
                     <= timestamp(start["timestamp"]) <= timestamp(end["timestamp"])
@@ -1715,6 +1795,8 @@ class CliReviewRuntime:
             data, output = start["data"], end["data"].get("result", {})
             require(isinstance(output, dict), "reviewer tool result is malformed")
             content = output.get("content")
+            if data["toolName"] in {"view", "bash"}:
+                diff_outputs.append(content)
             if data["toolName"] == "view":
                 path = data["arguments"].get("path")
                 if path in targets_by_path:
@@ -1723,11 +1805,6 @@ class CliReviewRuntime:
                     viewed_paths.add(PurePosixPath(path).relative_to(self.checkout).as_posix())
                 if not isinstance(content, str):
                     continue
-                if path not in targets_by_path:
-                    if full_diff is None:
-                        full_diff = diff([])
-                    if content.encode("utf-8") == full_diff:
-                        covered.update(changes)
                 for key, target in self.required_reads.items():
                     if path != target["tool_path"]:
                         continue
@@ -1742,56 +1819,12 @@ class CliReviewRuntime:
                                 "candidate blob observation is not canonical base64")
                     require(blob == target["content"], "candidate blob observation changed")
                     reads[key] = target["summary"]
-            elif data["toolName"] == "bash" and commands is not None and len(commands) == 1:
-                verb, flags, paths, *interval = commands[0]
-                viewed_paths.update(
-                    path for path in changes
-                    if not paths or any(path == selected or path.startswith(selected + "/")
-                                        for selected in paths))
-                if verb == "diff" and "--stat" not in flags:
-                    if not isinstance(content, str):
-                        continue
-                    body = re.sub(r"\n<shellId: [^\n]+>\s*\Z", "", content)
-                    expected = diff(paths, flags)
-                    if body.encode("utf-8").rstrip(b"\n") != expected.rstrip(b"\n"):
-                        continue
-                    covered.update(
-                        path for path in changes
-                        if not paths or any(path == selected or path.startswith(selected + "/")
-                                            for selected in paths))
-                elif verb == "diff-segment":
-                    if not isinstance(content, str):
-                        continue
-                    key = (tuple(flags), tuple(paths))
-                    if key not in segmented_diffs:
-                        expected = diff(paths, flags)
-                        lines = expected.split(b"\n")
-                        if lines[-1] == b"":
-                            lines.pop()
-                        segmented_diffs[key] = (expected, lines, [])
-                    expected, lines, intervals = segmented_diffs[key]
-                    first, last = interval
-                    if first > len(lines):
-                        continue
-                    last = min(last, len(lines))
-                    piece = b"\n".join(lines[first - 1:last])
-                    if last < len(lines) or expected.endswith(b"\n"):
-                        piece += b"\n"
-                    body = re.sub(r"\n<shellId: [^\n]+>\s*\Z", "", content).encode("utf-8")
-                    if body != piece and not (piece.endswith(b"\n") and body == piece[:-1]):
-                        continue
-                    intervals.append((first, last))
-        for (_, paths), (_, lines, intervals) in segmented_diffs.items():
-            end = 0
-            for first, last in sorted(intervals):
-                if first > end + 1:
-                    break
-                end = max(end, last)
-            if end == len(lines):
-                covered.update(
-                    path for path in changes
-                    if not paths or any(path == selected or path.startswith(selected + "/")
-                                        for selected in paths))
+        limitation = None
+        try:
+            covered = _observed_diff_paths(self.candidate_reader, changes, diff_outputs)
+        except DiffCoverageLimit as error:
+            covered = set()
+            limitation = str(error)
         paths = {path for path, _ in reads} | covered | viewed_paths
         require(len(paths) <= MAX_REVIEW_FILES and len(paths) <= self.requested_max_files,
                 "review file budget exceeded")
@@ -1811,6 +1844,7 @@ class CliReviewRuntime:
             candidate_diff=coverage, report=report, reviewer_commentary=tuple(commentary),
             unverified_shell_commands=tuple(unverified_shell_commands),
             observed_paths=tuple(sorted(paths)), unknown_file_scopes=tuple(unknown_file_scopes),
+            diff_coverage_limitation=limitation,
             cli_events=self.events)
         return self.result
 
@@ -2381,7 +2415,8 @@ class ReviewSession:
             result.reviewer_commentary if isinstance(runtime, CliReviewRuntime) else (),
             result.unverified_shell_commands if isinstance(runtime, CliReviewRuntime) else (),
             result.observed_paths if isinstance(runtime, CliReviewRuntime) else (),
-            result.unknown_file_scopes if isinstance(runtime, CliReviewRuntime) else ())
+            result.unknown_file_scopes if isinstance(runtime, CliReviewRuntime) else (),
+            result.diff_coverage_limitation if isinstance(runtime, CliReviewRuntime) else None)
         cli_events = tuple(getattr(result, "cli_events", ()))
         if isinstance(runtime, CliReviewRuntime):
             admitted_event_keys = runtime.validated_event_keys
@@ -2437,8 +2472,6 @@ class ReviewSession:
                         try:
                             _review_tool_start(
                                 data, checkout=self.cli_runtime.checkout,
-                                base=self.cli_runtime.candidate_reader.base,
-                                head=self.head,
                                 assigned_paths={target["tool_path"]
                                                 for target in self.cli_runtime.required_reads.values()})
                         except ReviewError:

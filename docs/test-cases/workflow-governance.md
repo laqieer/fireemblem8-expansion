@@ -1306,21 +1306,33 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    list-shaped statement or shell collections, including a list-shaped shell
    entry; recognizable observed violations remain sticky and the malformed
    collection cannot admit a report.
-   Only a recognized Git diff with bytes matching the frozen trees establishes
-   diff coverage; recognition does not waive coordinator assessment. Other
-   shell commands do not establish coverage. A recognized or assessed command
-   does not prove its exit status or that unobserved side effects were prevented.
-   A full-tree Git diff ending in `--` establishes coverage only for matching
-   complete bytes; a truncated result retains the report without claiming
-   coverage. Run
+   Complete observed diff sections matching the frozen trees establish path
+   coverage independently of command spelling, not command provenance or
+   reviewer comprehension. Every shell command still requires read-only and
+   file-scope assessments. Those assessments do not prove exit status or
+   prevent unobserved side effects. A truncated result retains the report and
+   can cover only fully observed sections. Run
+   `DiffReviewTests.test_matching_observed_output_establishes_coverage_without_command_provenance`
+   and
    `DiffReviewTests.test_full_tree_diff_accepts_empty_pathspec_marker_only_with_matching_bytes`.
    Check a checkout with spaces, quotes and shell metacharacters using
-   `DiffReviewTests.test_prescribed_diff_quotes_checkout_and_rejects_other_commands`.
-   A large diff can be observed through small matching line-range commands;
-   missing, gapped, repeated-only, changed, out-of-range or differently scoped
-   fragments do not cover the complete diff. Run
+   `DiffReviewTests.test_prescribed_diff_quotes_checkout_with_shell_metacharacters`.
+   A large diff can be observed through uniquely matching complete-line segments;
+   missing, gapped, repeated-only, changed or out-of-range fragments do not
+   cover the complete diff. Matching bytes count even when command options differ.
+   Run `DiffReviewTests.test_unusual_path_and_ambiguous_or_malformed_chunks`,
    `DiffReviewTests.test_large_diff_can_be_reviewed_in_small_verified_segments`
    and `DiffReviewTests.test_segmented_diff_requires_complete_matching_coverage`.
+   A Git type change requires both patch sections; a blob-only observation
+   does not run a full diff. A diff exceeding the capture or matching bound
+   retains the report with an explicit unknown-coverage limitation, while a
+   Git failure remains an error. Run
+   `DiffReviewTests.test_type_change_requires_both_observed_patch_sections`,
+   `DiffReviewTests.test_blob_only_output_does_not_generate_a_diff`,
+   `DiffReviewTests.test_oversized_diff_retains_report_and_exposes_unknown_coverage`,
+   `DiffReviewTests.test_oversized_unmatchable_outputs_are_not_copied`,
+   `DiffReviewTests.test_scan_limit_retains_report_without_claiming_coverage`
+   and `DiffReviewTests.test_git_failure_does_not_become_unknown_coverage`.
    A truncated attempt can be retried with complete smaller segments, and the
    prescribed canonical command covers a real rename. Run
    `DiffReviewTests.test_prescribed_diff_covers_a_renamed_file`.
