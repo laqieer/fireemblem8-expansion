@@ -18,6 +18,73 @@ import host_mode
 
 @host_mode.live_artifact_testcase("generated portrait ARM runtime")
 class GeneratedMouthRuntimeTests(unittest.TestCase):
+    def test_generated_components_link_with_archival_data_selection(self):
+        from scripts.assets import manifest
+        from scripts.assets.tests.test_manifest import valid_portrait_record
+
+        with tempfile.TemporaryDirectory(prefix="portrait-archival-link-") as directory:
+            root = Path(directory)
+            raw = valid_portrait_record(root)
+            record = SimpleNamespace(
+                id=raw["id"], kind=raw["kind"], sources=raw["sources"],
+                ownership=raw["ownership"],
+            )
+            outputs = manifest.portrait_component_outputs([record], root)
+            (root / "portrait_components.inc").write_text(
+                manifest.render_portrait_components([record], root, outputs), encoding="utf-8"
+            )
+            (root / "portrait_components.h").write_text(
+                manifest.render_portrait_symbols([record]), encoding="utf-8"
+            )
+            (root / "src/data").mkdir(parents=True)
+            (root / "components.c").write_text(
+                'typedef unsigned char u8;\ntypedef unsigned short u16;\n'
+                '#define CONST_DATA __attribute__((section(".data")))\n'
+                '#include "portrait_components.inc"\n', encoding="utf-8"
+            )
+            (root / "table.c").write_text(
+                '#include "portrait_components.h"\n'
+                'const void *portrait_table[] = {portrait_Proof_tileset, '
+                'portrait_Proof_chibi, portrait_Proof_mouth, portrait_Proof_palette};\n',
+                encoding="utf-8",
+            )
+            for source, output in (
+                ("components.c", "src/data/data_portrait.o"),
+                ("table.c", "src/portrait_data.o"),
+            ):
+                subprocess.run(
+                    ["arm-none-eabi-gcc", "-mcpu=arm7tdmi", "-mthumb", "-O2",
+                     "-fno-data-sections", "-fno-toplevel-reorder", "-I", str(root),
+                     "-c", source, "-o", output],
+                    cwd=root, check=True,
+                )
+            script = (ROOT / "ldscript.txt").read_text(encoding="utf-8")
+            data_lines = [
+                line for line in script.splitlines()
+                if "src/data/data_portrait.o(" in line or "src/portrait_data.o(" in line
+            ]
+            discard = script.split("/DISCARD/ :", 1)[1].split("}", 1)[0] + "}"
+            (root / "link.ld").write_text(
+                "SECTIONS { .rom 0x08000000 : {\n" + "\n".join(data_lines) +
+                "\n} /DISCARD/ : " + discard + "\n}\n", encoding="utf-8"
+            )
+            subprocess.run(
+                ["arm-none-eabi-ld", "-T", "link.ld", "src/data/data_portrait.o",
+                 "src/portrait_data.o", "-o", "fixture.elf"],
+                cwd=root, check=True,
+            )
+            nm = subprocess.run(
+                ["arm-none-eabi-nm", "-n", "fixture.elf"],
+                cwd=root, check=True, capture_output=True, text=True,
+            ).stdout
+            symbols = {
+                parts[2]: int(parts[0], 16)
+                for line in nm.splitlines() if len(parts := line.split()) == 3
+            }
+            for suffix in ("tileset", "chibi", "mouth", "palette"):
+                self.assertGreaterEqual(symbols["portrait_Proof_" + suffix], 0x08000000)
+                self.assertLess(symbols["portrait_Proof_" + suffix], 0x0A000000)
+
     def test_generated_components_compile_through_included_source(self):
         from scripts.assets import manifest
         from scripts.assets.tests.test_manifest import valid_portrait_record

@@ -116,6 +116,8 @@ The generated include compiles after the production preprocessor and its ARM
 object sections match the generated component bytes, including the palette.
 With production data-layout flags, all components, including an all-zero
 mouth, occupy read-only data; the linked ARM fixture places them in ROM.
+The same generated components also link using the archival linker's actual
+portrait-section selection and discard rule.
 The host oracle rejects foreign or out-of-range sources and invalid transfer
 dimensions without undefined arithmetic. The ARM transfer stub rejects
 negative sizes and out-of-range sources while accepting an empty end range.
@@ -128,6 +130,8 @@ The ARM fixture also runs that exact 512-byte frame layout and observes
 out-of-bounds transfers rather than accepting stale VRAM.
 Without read-only generated components, an all-zero mouth is placed in BSS
 instead of ROM by the modern compiler.
+Without the archival linker's portrait read-only section, its discard rule
+rejects the component references in the generated table.
 
 ### Interactions and save compatibility
 
@@ -144,7 +148,9 @@ bytes. The ARM unittest links the generated table and component with the real
 consumer and tile-move function, boots a disposable libmGBA ROM and checks
 the VRAM bytes and both positive and negative controls. Its transfer-queue
 stub copies immediately, so it does not replace a full-game dialogue scenario
-or visual acceptance of a project's artwork.
+or visual acceptance of a project's artwork. The archival section fixture
+uses the modern ARM compiler and selected archival linker rules; it is not a
+full archival-toolchain build.
 
 ### Cleanup and limitations
 
