@@ -28,6 +28,7 @@ from scripts.workflow_pilot import raw_diff_check as raw
 from scripts.workflow_pilot import reporter, review_family as review
 from scripts.workflow_pilot import trusted_review_gate
 from scripts.workflow_pilot import event_classifier
+from scripts.workflow_pilot.tests.review_support import diff_scope_assessments
 from scripts.workflow_pilot.tests.test_agent_handoff import GitFixture, at_offset, write_json, git
 
 
@@ -93,7 +94,9 @@ def completed_cli_review(root, base, head, scope, identity, *, implementer, time
         events, dispatch_id="review-task", root_session_id="root", candidate_reader=reader)
     session.begin(runtime, "reviewer")
     session.finish(runtime)
-    session.triage_report(session.report, (), shell_assessments=(("review-diff", "read-only"),))
+    session.triage_report(
+        session.report, (), shell_assessments=(("review-diff", "read-only"),),
+        file_scope_assessments=diff_scope_assessments(reader))
     return session
 
 

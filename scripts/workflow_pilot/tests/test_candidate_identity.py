@@ -16,6 +16,7 @@ from scripts.workflow_pilot.tests import test_pr_metadata as api
 from scripts.workflow_pilot.tests.test_adaptive_gate import decisions, model_control
 from scripts.workflow_pilot.tests.test_agent_handoff import GitFixture, at_offset, git, write_json
 from scripts.workflow_pilot.tests import test_coordinator_local as local_tests
+from scripts.workflow_pilot.tests.review_support import diff_scope_assessments
 
 
 class CandidateIdentityFixture:
@@ -117,7 +118,8 @@ class CandidateIdentityFixture:
         session.begin(runtime, reviewer)
         session.finish(runtime)
         session.triage_report(
-            session.report, (), shell_assessments=(("review-diff", "read-only"),))
+            session.report, (), shell_assessments=(("review-diff", "read-only"),),
+            file_scope_assessments=diff_scope_assessments(reader))
         return session
 
     def fact(self, name):

@@ -21,6 +21,14 @@ ENV = {
 }
 
 
+def diff_scope_assessments(reader):
+    base = reader.base_tree.entries
+    head = reader.head_tree.entries
+    paths = tuple(sorted(path for path in set(base) | set(head)
+                         if base.get(path) != head.get(path)))
+    return (("review-diff", paths),)
+
+
 def git(root, *args):
     completed = subprocess.run(
         ["/usr/bin/git", "--no-optional-locks", "-c", "core.fsmonitor=false",

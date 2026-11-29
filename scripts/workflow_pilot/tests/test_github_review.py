@@ -17,7 +17,9 @@ from unittest.mock import patch
 from contextlib import redirect_stdout, redirect_stderr
 
 from scripts.workflow_pilot import trusted_review_gate as gate
-from scripts.workflow_pilot.tests.review_support import ENV, ROOT, TRUSTED_LAUNCHER, Runtime, git, request, snapshot
+from scripts.workflow_pilot.tests.review_support import (
+    ENV, ROOT, TRUSTED_LAUNCHER, Runtime, diff_scope_assessments, git, request, snapshot,
+)
 
 FAILED_REVIEW_BODY = (
     "Copilot encountered an error and was unable to review this pull request. "
@@ -146,7 +148,8 @@ class GitHubReviewTests(unittest.TestCase):
         scope = frozenset({self.model.subject_key(data["subjects"][0])})
         session, runtime = self.cli_review(self.repo.base, head, scope, completed_at=completed_at)
         session.triage_report(
-            session.report, (), shell_assessments=(("review-diff", "read-only"),))
+            session.report, (), shell_assessments=(("review-diff", "read-only"),),
+            file_scope_assessments=diff_scope_assessments(runtime.candidate_reader))
         github = ObservedGitHub(response(self.repo.base, head, body))
         _, facts = github.snapshot("owner/repo", 1, self.model)
         return data, session, runtime, github, facts
@@ -282,10 +285,11 @@ class GitHubReviewTests(unittest.TestCase):
             "local-finding", key, "generated" if generated else "wire",
             reported_member or ("outputs:eventlists" if generated else "stale-bindings:review-session"),
             before, path, "local:task-1", "The observed candidate changes the expected behavior.")
-        session, _ = self.cli_review(
+        session, runtime = self.cli_review(
             self.repo.base, before, frozenset({key}), report="The candidate contains a defect.")
         session.triage_report(
-            session.report, (finding,), shell_assessments=(("review-diff", "read-only"),))
+            session.report, (finding,), shell_assessments=(("review-diff", "read-only"),),
+            file_scope_assessments=diff_scope_assessments(runtime.candidate_reader))
         session.advance(after)
         github = ObservedGitHub(response(self.repo.base, after))
         _, facts = github.snapshot("owner/repo", 1, self.model)
@@ -331,9 +335,10 @@ class GitHubReviewTests(unittest.TestCase):
         head = self.repo.commit({"earlier-thread-candidate": "new candidate"})
         data = request(base=self.repo.base, head=head)
         scope = frozenset({self.model.subject_key(data["subjects"][0])})
-        session, _ = self.cli_review(self.repo.base, head, scope)
+        session, runtime = self.cli_review(self.repo.base, head, scope)
         session.triage_report(
-            session.report, (), shell_assessments=(("review-diff", "read-only"),))
+            session.report, (), shell_assessments=(("review-diff", "read-only"),),
+            file_scope_assessments=diff_scope_assessments(runtime.candidate_reader))
         payload = response(self.repo.base, head)
         pr = payload["data"]["repository"]["pullRequest"]
         earlier = pr["reviews"]["nodes"][0]
