@@ -759,7 +759,15 @@ deletions, mode changes and binary-change markers; it does not assert that the
 reviewer read full blobs or inspected binary contents. Truncated, wrong-tree
 or incomplete diff observations do not cover the missing paths. Content is
 compared to the expected bytes, not searched for a warning phrase that could
-itself be part of a complete candidate. Explicit blob
+itself be part of a complete candidate. When a diff is too large for one tool
+result, the reviewer can use the same recognized Git diff command followed by
+`| sed -n 'FIRST,LASTp'`, with positive inclusive line numbers. Each returned
+segment is compared with the corresponding frozen diff bytes; coverage requires
+the union of verified ranges for the same flags and paths to cover the whole
+diff. Every command still requires coordinator assessment. A single diff line
+larger than the tool output limit cannot be proved by this line-range method;
+use independently observed blob coverage or leave it unadmitted.
+Explicit blob
 reads remain independently supported: compare observed UTF-8 or canonical
 base64 materializations to their immutable Git blobs, and retain typed
 `CandidateReadSummary` values. Supplied blob inputs are optional: they need

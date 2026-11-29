@@ -1267,6 +1267,9 @@ def _review_instructions(candidate, subjects, assigned_reads, *, historical=Fals
         "Do not edit, push, comment, request review, dispatch CI or merge. "
         "Inspect the complete candidate diff and relevant context, then report findings "
         "or explicitly report none. Use explicit assigned paths for rg. "
+        f"For large diffs, use `git -C {checkout} diff {base}..{candidate} -- "
+        "| sed -n 'FIRST,LASTp'` with contiguous 1-based inclusive line ranges; "
+        "inspect every range. "
         f"Optional blob inputs: {assigned_reads}. "
         "Each supplied entry is [path, side, file, encoding]; if used, read it completely "
         "and decode base64 inputs before review."
@@ -1294,6 +1297,18 @@ def _matches_instruction_receipt(content, prompt):
 
 def _candidate_diff_command(command, *, checkout, base, head):
     """Identify a single Git diff whose returned bytes can prove coverage."""
+    if isinstance(command, str):
+        segment = re.fullmatch(r"(.+) \| sed -n '([1-9][0-9]{0,6}),([1-9][0-9]{0,6})p'", command)
+        if segment:
+            first, last = int(segment.group(2)), int(segment.group(3))
+            require(first <= last, "invalid Git diff segment")
+            require("|" not in segment.group(1), "nested Git diff segment")
+            parsed = _candidate_diff_command(
+                segment.group(1), checkout=checkout, base=base, head=head)[0]
+            require(len(parsed) == 3 and parsed[0] == "diff", "nested Git diff segment")
+            _, flags, paths = parsed
+            require("--stat" not in flags, "Git diff segment cannot use summary output")
+            return [("diff-segment", flags, paths, first, last)]
     require(isinstance(command, str) and command
             and not re.search(r"[;|&<>`$\\\"'()\n*?{}]", command),
             "Git diff observation is unverified")
@@ -1680,6 +1695,7 @@ class CliReviewRuntime:
                 "--", *paths)
 
         full_diff = None
+        segmented_diffs = {}
         for call_id, (start, commands) in starts.items():
             end = results[call_id]
             require(timestamp(self.received_at.isoformat().replace("+00:00", "Z"))
@@ -1717,7 +1733,7 @@ class CliReviewRuntime:
                     require(blob == target["content"], "candidate blob observation changed")
                     reads[key] = target["summary"]
             elif data["toolName"] == "bash" and commands is not None and len(commands) == 1:
-                verb, flags, paths = commands[0]
+                verb, flags, paths, *interval = commands[0]
                 if verb == "diff" and "--stat" not in flags:
                     if not isinstance(content, str):
                         continue
@@ -1729,6 +1745,38 @@ class CliReviewRuntime:
                         path for path in changes
                         if not paths or any(path == selected or path.startswith(selected + "/")
                                             for selected in paths))
+                elif verb == "diff-segment":
+                    if not isinstance(content, str):
+                        continue
+                    key = (tuple(flags), tuple(paths))
+                    if key not in segmented_diffs:
+                        expected = diff(paths, flags)
+                        lines = expected.split(b"\n")
+                        if lines[-1] == b"":
+                            lines.pop()
+                        segmented_diffs[key] = (expected, lines, [])
+                    expected, lines, intervals = segmented_diffs[key]
+                    first, last = interval
+                    require(first <= len(lines), "Git diff segment is outside the frozen diff")
+                    last = min(last, len(lines))
+                    piece = b"\n".join(lines[first - 1:last])
+                    if last < len(lines) or expected.endswith(b"\n"):
+                        piece += b"\n"
+                    body = re.sub(r"\n<shellId: [^\n]+>\s*\Z", "", content).encode("utf-8")
+                    require(body == piece or piece.endswith(b"\n") and body == piece[:-1],
+                            "reviewed Git diff segment differs from the frozen trees")
+                    intervals.append((first, last))
+        for (_, paths), (_, lines, intervals) in segmented_diffs.items():
+            end = 0
+            for first, last in sorted(intervals):
+                if first > end + 1:
+                    break
+                end = max(end, last)
+            if end == len(lines):
+                covered.update(
+                    path for path in changes
+                    if not paths or any(path == selected or path.startswith(selected + "/")
+                                        for selected in paths))
         for path, change in changes.items():
             if path not in covered:
                 sides = (("base", "head") if change.base_present and change.head_present

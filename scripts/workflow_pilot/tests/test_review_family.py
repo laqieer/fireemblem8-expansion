@@ -5025,6 +5025,107 @@ class DiffReviewTests(unittest.TestCase):
                         report, (), shell_assessments=(("diff-1", "read-only"),))
                     self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
 
+    def test_segmented_diff_requires_complete_matching_coverage(self):
+        for variant in ("complete", "end-beyond-eof", "missing", "gap", "duplicate", "changed",
+                        "different-diff", "outside"):
+            with self.subTest(variant=variant), snapshot() as root:
+                _, runtime, session, events, reviewer, _ = self.native_diff(root)
+                start = next(event for _, event in events
+                             if event["type"] == "tool.execution_start"
+                             and event["data"].get("toolCallId") == "diff-1")
+                end = next(event for _, event in events
+                           if event["type"] == "tool.execution_complete"
+                           and event["data"].get("toolCallId") == "diff-1")
+                command = start["data"]["arguments"]["command"]
+                total = len(end["data"]["result"]["content"].splitlines())
+                middle = total // 2
+                self.assertGreater(middle, 0)
+                intervals = [(1, middle), (middle + 1, total)]
+                if variant == "gap":
+                    intervals[1] = (middle + 2, total)
+                elif variant == "duplicate":
+                    intervals[1] = intervals[0]
+                elif variant == "end-beyond-eof":
+                    intervals[1] = (middle + 1, total + 1)
+                elif variant == "outside":
+                    intervals[1] = (total + 1, total + 10)
+                chunks = []
+                for index, (first, last) in enumerate(intervals):
+                    git_command = command
+                    if variant == "different-diff" and index == 1:
+                        git_command = command.replace(" diff ", " diff --unified=0 ")
+                    chunk_command = f"{git_command} | sed -n '{first},{last}p'"
+                    content = subprocess.run(
+                        ["/bin/bash", "-c", chunk_command], capture_output=True,
+                        check=True).stdout.decode()
+                    chunks.append((chunk_command, content))
+                start["data"]["arguments"]["command"], end["data"]["result"]["content"] = chunks[0]
+                if variant != "missing":
+                    second_start = copy.deepcopy(start)
+                    second_end = copy.deepcopy(end)
+                    second_start["data"]["toolCallId"] = "diff-2"
+                    second_start["data"]["arguments"]["command"] = chunks[1][0]
+                    second_end["data"]["toolCallId"] = "diff-2"
+                    second_end["data"]["result"]["content"] = chunks[1][1]
+                    if variant == "changed":
+                        second_end["data"]["result"]["content"] += "changed"
+                    events.extend((("root-session", second_start), ("root-session", second_end)))
+                runtime.events = tuple(events)
+                session.begin(runtime, reviewer)
+                if variant in ("complete", "end-beyond-eof"):
+                    report = session.finish(runtime)
+                    session.triage_report(
+                        report, (), shell_assessments=(
+                            ("diff-1", "read-only"), ("diff-2", "read-only")))
+                    self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
+                else:
+                    with self.assertRaises(model.ReviewError):
+                        session.finish(runtime)
+                    self.assertIsNone(session.report)
+                    session.abort(runtime)
+
+    def test_large_diff_can_be_reviewed_in_small_verified_segments(self):
+        def candidate(repo):
+            content = "".join(f"{line:04d} " + "x" * 100 + "\n" for line in range(1200))
+            return {"base": repo.base, "head": repo.commit({"large.txt": content}),
+                    "paths": {"modified": "large.txt"}}
+
+        with patch(__name__ + ".candidate_fixture", candidate), snapshot() as root:
+            _, runtime, session, events, reviewer, _ = self.native_diff(root)
+            start = next(event for _, event in events
+                         if event["type"] == "tool.execution_start"
+                         and event["data"].get("toolCallId") == "diff-1")
+            end = next(event for _, event in events
+                       if event["type"] == "tool.execution_complete"
+                       and event["data"].get("toolCallId") == "diff-1")
+            command = start["data"]["arguments"]["command"]
+            original = end["data"]["result"]["content"]
+            self.assertGreater(len(original.encode()), 100_000)
+            total = len(original.splitlines())
+            events.remove(("root-session", start))
+            events.remove(("root-session", end))
+            assessments = []
+            for index, first in enumerate(range(1, total + 1, 100), 1):
+                last = min(first + 99, total)
+                chunk_command = f"{command} | sed -n '{first},{last}p'"
+                content = subprocess.run(
+                    ["/bin/bash", "-c", chunk_command], capture_output=True,
+                    check=True).stdout.decode()
+                self.assertLess(len(content.encode()), 20_000)
+                chunk_start, chunk_end = copy.deepcopy(start), copy.deepcopy(end)
+                call_id = f"chunk-{index}"
+                chunk_start["data"]["toolCallId"] = call_id
+                chunk_start["data"]["arguments"]["command"] = chunk_command
+                chunk_end["data"]["toolCallId"] = call_id
+                chunk_end["data"]["result"]["content"] = content
+                events.extend((("root-session", chunk_start), ("root-session", chunk_end)))
+                assessments.append((call_id, "read-only"))
+            runtime.events = tuple(events)
+            session.begin(runtime, reviewer)
+            report = session.finish(runtime)
+            session.triage_report(report, (), shell_assessments=tuple(assessments))
+            self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
+
     def test_complete_diff_does_not_require_unused_optional_blob_materialization(self):
         with snapshot() as root:
             fixture, original, session, events, reviewer, _ = self.native_diff(root)

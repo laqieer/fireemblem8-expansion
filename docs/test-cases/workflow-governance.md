@@ -1311,6 +1311,11 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    A full-tree Git diff ending in `--` accepts only matching complete bytes;
    a truncated result rejects. Run
    `DiffReviewTests.test_full_tree_diff_accepts_empty_pathspec_marker_only_with_matching_bytes`.
+   A large diff can be observed through small matching line-range commands;
+   missing, gapped, repeated-only, changed, out-of-range or differently scoped
+   fragments do not cover the complete diff. Run
+   `DiffReviewTests.test_large_diff_can_be_reviewed_in_small_verified_segments`
+   and `DiffReviewTests.test_segmented_diff_requires_complete_matching_coverage`.
    An `rg` observation must supply explicit assigned paths, since its default
    working directory is not established by the event; outside paths reject.
    Run `CliReviewRuntimeTests.test_rg_requires_observed_assigned_paths`.
