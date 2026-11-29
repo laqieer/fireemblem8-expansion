@@ -408,8 +408,9 @@ replacements, but does not assert rendered UI or campaign behavior.
     Grado preflight result is controlled by the harness here; the native
     save-path cases above exercise the production semantic preflight.
 11. For the selected-ROM save-menu subcase, install the documented modern
-    ARM toolchain, ARM GDB and libmGBA. From a clean source checkout run
-    `env -u GBA_PLAYTEST_HOST_ONLY python3 -B -m unittest discover -s tools/gba-playtest/tests -p test_grado_save_menu_selected.py -v`.
+    ARM toolchain, ARM GDB and libmGBA, initialize submodules and run
+    `./build_tools.sh`. From a clean source checkout run
+    `env -u GBA_PLAYTEST_HOST_ONLY python3 -B -m unittest discover -s tools/gba-playtest/tests -p test_grado_save_menu_selected_native.py -v`.
     The test builds the Grado `reference` debug/AAPCS epoch-256 ROM in its
     own temporary build root and checks its ELF payload against the ROM. It
     creates checksum-valid synthetic normal saves with one valid legitimacy
