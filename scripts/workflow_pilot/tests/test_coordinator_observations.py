@@ -2020,6 +2020,66 @@ class NativeObservationTests(unittest.TestCase):
             with self.assertRaisesRegex(observations.ObservationError, "changed during scan"):
                 observations.cli_reservation_cursor(path, "coordinator-session")
 
+    def test_native_reservation_rejects_truncation_or_replacement_between_history_batches(self):
+        for mutation, error in (("truncate", "snapshot was truncated"),
+                                ("replace", "identity changed")):
+            with self.subTest(mutation=mutation):
+                f = GitFixture(assign=False)
+                self.addCleanup(f.close)
+                f.append(f.parent_log,
+                         native_event("session.start", "root", sessionId="coordinator-session"),
+                         native_event("tool.execution_complete", "old",
+                                      result={"content": "x" * (observations.MAX_JSON_BYTES + 1)}),
+                         native_event("assistant.turn_start", "trailing"))
+                original = f.parent_log.read_bytes()
+                before = copy.deepcopy(f.state)
+                read_batch = observations.cli_event_batch
+                changed = False
+
+                def change_after_batch(*args, **kwargs):
+                    nonlocal changed
+                    events, cursor = read_batch(*args, **kwargs)
+                    if not changed and any(event["id"] == "old" for _, event in events):
+                        changed = True
+                        if mutation == "truncate":
+                            with f.parent_log.open("r+b") as output:
+                                output.truncate(cursor["offset"])
+                        else:
+                            replacement = f.home / "replacement.jsonl"
+                            replacement.write_bytes(original)
+                            os.replace(replacement, f.parent_log)
+                    return events, cursor
+
+                with mock.patch.object(observations, "cli_event_batch", side_effect=change_after_batch):
+                    with self.assertRaisesRegex(observations.ObservationError, error):
+                        reserve_task(f)
+                self.assertTrue(changed)
+                self.assertEqual(f.state, before)
+
+    def test_cursor_after_oversized_history_rejects_truncation_or_replacement(self):
+        for mutation, error in (("truncate", "was truncated"),
+                                ("replace", "identity changed")):
+            with self.subTest(mutation=mutation):
+                path = self.fixture.parent_log
+                root = native_event("session.start", "root", sessionId="coordinator-session")
+                large = native_event("tool.execution_complete", "old",
+                                     error={"message": "x" * (observations.MAX_JSON_BYTES + 1)})
+                original = (json.dumps(root) + "\n" + json.dumps(large) + "\n").encode()
+                path.write_bytes(original)
+                cursor = observations.cli_reservation_cursor(path, "coordinator-session")
+                self.assertEqual(cursor["offset"], len(original))
+                before = copy.deepcopy(cursor)
+                if mutation == "truncate":
+                    with path.open("r+b") as output:
+                        output.truncate(len(original) - 1)
+                else:
+                    replacement = self.fixture.home / "replacement.jsonl"
+                    replacement.write_bytes(original)
+                    os.replace(replacement, path)
+                with self.assertRaisesRegex(observations.ObservationError, error):
+                    observations.cli_event_batch(path, cursor)
+                self.assertEqual(cursor, before)
+
     def test_native_reservation_does_not_skip_append_during_oversized_record(self):
         path = self.fixture.parent_log
         encode = lambda event: json.dumps(event).encode("utf-8") + b"\n"

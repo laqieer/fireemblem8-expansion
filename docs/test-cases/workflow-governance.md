@@ -6671,6 +6671,8 @@ build/host-python/bin/python3 -I -c 'import sys, unittest; sys.path.insert(0, ".
   scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_accepts_oversized_unicode_output \
   scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_rejects_history_changed_between_passes \
   scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_rejects_history_changed_after_decoding \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_rejects_truncation_or_replacement_between_history_batches \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_cursor_after_oversized_history_rejects_truncation_or_replacement \
   scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_does_not_skip_append_during_oversized_record \
   scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_bounds_oversized_history_memory \
   scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_rejects_changed_root_in_skipped_prefix \
@@ -6689,7 +6691,10 @@ new assignment, receipt and progress without treating the old output as new.
 
 Before the fix, the complete historical record rejects with `CLI event exceeds
 1 MiB`. The same oversized record after reservation, changed roots, malformed,
-modified or unsupported shapes still reject.
+modified or unsupported shapes still reject. Truncating the captured snapshot
+or replacing its regular file between historical batches rejects without
+changing assignment state. A cursor established after oversized history also
+rejects subsequent truncation or replacement without changing the cursor.
 
 ### Interactions and save compatibility
 
