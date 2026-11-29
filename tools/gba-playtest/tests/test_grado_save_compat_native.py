@@ -788,7 +788,7 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
                     1234, expected_gold, label_hash(label), len(label),
                 ))
                 self.assertEqual(outcome[8:13], (
-                    1, 1, int(family == 0 and option == 0), 1, 1,
+                    1, 1, int(family == 0 and option <= 1), 1, 1,
                 ))
                 self.assertEqual(outcome[13:17], (1, 1, 1, 1))
                 self.assertIn(outcome[17], (3, 4))

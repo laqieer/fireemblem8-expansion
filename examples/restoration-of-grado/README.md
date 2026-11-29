@@ -479,11 +479,13 @@ profile or GUI is required.
    both true or both false. A test-owned save adapter attempts normal and
    Suspend checkpoints while a choice is pending and proves both are rejected
    without changing SRAM; the same adapter permits pre-choice and completed
-   checkpoints. The probe also checks cancel/fresh-confirm transitions,
-   pending reset/reload to the pre-choice checkpoint, exactly-once synthetic
-   resource deltas and duplicate blocking. Dispatching the confirmation
-   menu's second item after commit must leave the transaction complete and its
-   committed value and resources unchanged.
+   checkpoints. While a choice is pending, the probe separately dispatches B
+   and DOWN+A on "Choose again", verifies the choices reopen with pending
+   state cleared, value unset and gold unchanged, then reselects and requires
+   a fresh confirmation. It checks pending reset/reload to the pre-choice
+   checkpoint, exactly-once synthetic resource deltas and duplicate blocking.
+   Dispatching the confirmation menu's second item after commit must leave
+   the transaction complete and its committed value and resources unchanged.
    It also loads both CH15 decisions together, verifies all nine default
    recoveries, recovers EXILED through normal and Suspend sources, verifies a
    rejected EXILED checkpoint reports failure without reading an unset result,

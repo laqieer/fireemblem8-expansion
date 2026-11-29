@@ -1112,14 +1112,31 @@ static void GradoChoice_RunOutcome(
         return;
     GradoChoice_SelectOutcome(option);
 
-    if (family == CHOICE_LEGITIMACY && option == 0)
+    if (family == CHOICE_LEGITIMACY && option <= 1)
     {
         GradoChoice_SetInput(0, 0, 0);
         GradoChoice_Advance();
-        GradoChoice_SetInput(B_BUTTON, 0, B_BUTTON);
-        Menu_OnIdle(&sTransaction.confirmMenu);
-        cancelled = sTransaction.phase == CHOICE_PHASE_CHOOSING
+        cancelled = sTransaction.phase == CHOICE_PHASE_CONFIRMING
+            && sTransaction.pending && !sTransaction.committed;
+        if (option == 0)
+        {
+            GradoChoice_SetInput(B_BUTTON, 0, B_BUTTON);
+            Menu_OnIdle(&sTransaction.confirmMenu);
+        }
+        else
+        {
+            GradoChoice_SetInput(DPAD_DOWN, DPAD_DOWN, DPAD_DOWN);
+            Menu_OnIdle(&sTransaction.confirmMenu);
+            cancelled = cancelled && sTransaction.confirmMenu.itemCurrent == 1;
+            GradoChoice_SetInput(0, 0, 0);
+            GradoChoice_SetInput(A_BUTTON, 0, A_BUTTON);
+            Menu_OnIdle(&sTransaction.confirmMenu);
+        }
+        cancelled = cancelled && sTransaction.phase == CHOICE_PHASE_CHOOSING
             && !sTransaction.pending && !sTransaction.committed
+            && sTransaction.pendingValue == 0 && sTransaction.pendingGoldDelta == 0
+            && sTransaction.choiceMenu.itemCount == sChoices[family].optionCount
+            && sTransaction.choiceMenu.itemCurrent == 0
             && GradoState_ReadSymbol(
                 sChoices[family].symbol, 0, &currentValue)
                     == GRADO_STATE_VALUE_UNSET
@@ -1225,7 +1242,7 @@ static void GradoChoice_RunOutcome(
         && sTransaction.phase == CHOICE_PHASE_COMPLETE
         && gPlaySt.partyGoldAmount == beforeGold;
 
-    if (family == CHOICE_LEGITIMACY && option == 0 && !cancelled)
+    if (family == CHOICE_LEGITIMACY && option <= 1 && !cancelled)
         record->cancelReturnedToChoices = 0;
 }
 
