@@ -49,13 +49,16 @@ def decisions(number=191, risks=("none",), mode="concurrent", *, paused=False):
     }]}
 
 
-def completed_cli_review(root, base, head, scope, identity, *, implementer, time_scale=1):
+def completed_cli_review(root, base, head, scope, identity, *, implementer, time_scale=1,
+                         diff_limit=None):
     reader = trusted_review_gate.CandidateReader(root, base, head)
     instructions = review._review_instructions(
         head, scope, "[]", base=base, checkout=str(root))
     diff = reader.base_tree.git(
         "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
         "--unified=3", base, head, "--").decode()
+    if diff_limit is not None:
+        diff = diff[:diff_limit]
     anchor = datetime.now(timezone.utc)
 
     def event(kind, seconds, owner, data):
@@ -629,6 +632,18 @@ class GateTests(unittest.TestCase):
         self.assertFalse(report["merge_eligible"])
         self.session.report = original
         self.assertTrue(self.assess()["dispatchable"])
+
+    def test_incomplete_pre_review_diff_cannot_dispatch_or_merge(self):
+        self.assertTrue(self.assess()["dispatchable"])
+        self.session = completed_cli_review(
+            self.fixture.worktree, self.fixture.parent, self.pr.head_sha, self.scope,
+            (self.pr.repository, self.pr.number, self.fixture.parent),
+            implementer="implementer", diff_limit=0)
+        self.session.triage(review.Triage(self.fact, "clean"))
+        result = self.assess()
+        self.assertFalse(result["dispatchable"])
+        self.assertFalse(result["merge_eligible"])
+        self.assertTrue(any("candidate path coverage" in reason for reason in result["missing"]))
 
     def test_latest_full_requires_the_current_shape(self):
         def historical(run_id):

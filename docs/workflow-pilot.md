@@ -757,7 +757,10 @@ The reviewer is instructed to inspect the complete diff; retaining a report
 does not itself establish that every path was inspected. The coordinator must
 assess the actual review evidence, including any missing coverage, rather than
 treating report retention as proof of a complete review. Missing byte-level
-coverage does not prevent retaining a completed report.
+coverage does not prevent retaining a completed report, but pre-review readiness
+requires observed coverage of every changed path at the assigned review head.
+An advance retains that original binding; it does not claim that the earlier
+review covered later changes.
 The `files` count includes observed paths and paths with matching diff sections,
 but is a lower bound when shell or search scope is unknown. The
 coordinator must assess the conservative distinct repository paths read by each
@@ -771,8 +774,9 @@ coordinator judgments, not proof of unobserved behavior or of complete review
 coverage.
 `CandidateDiffCoverage` records only paths covered by an observed complete diff
 that the coordinator compares with the immutable base/head trees. It includes
-deletions, mode changes and binary-change markers; it does not assert that the
-reviewer read full blobs or inspected binary contents. Truncated, wrong-tree
+deletions and mode changes, but a binary-change marker alone is not content
+coverage. It does not assert that the reviewer read full blobs or understood
+the changes. Truncated, wrong-tree
 or incomplete diff observations do not cover the missing paths. Content is
 compared to the expected bytes, not searched for a warning phrase that could
 itself be part of a complete candidate. When a diff is too large for one tool
@@ -801,7 +805,9 @@ base64 materializations to their immutable Git blobs, and retain typed
 `CandidateReadSummary` values. Supplied blob inputs are optional: they need
 not be read to retain a report. A finding on a modified path requires
 verified diff coverage or both its base and head blobs; an added or deleted
-path requires its present blob. `require_candidate_path_coverage` separately
+path requires its present blob. Those same alternatives apply to readiness,
+including binary paths for which the diff only reports a change.
+`require_candidate_path_coverage` separately
 checks the selected immutable path requirements, including any stronger
 explicit side requirements. A coordinator reread alone cannot substitute
 for an observed diff or blob read.

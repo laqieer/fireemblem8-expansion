@@ -1236,8 +1236,9 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    the dispatch ID, reviewer identity, original received instructions, actual
    review evidence, verbatim final report, and completed turn before the first
    submitted remote review. Verified diff or blob observations bind to the
-   frozen trees. An incomplete observation remains unknown coverage, not proof
-   that the reviewer inspected every path; assess that limitation explicitly.
+   frozen trees. An incomplete observation remains unknown coverage and cannot
+   establish readiness. Require complete diff coverage or observed blobs for
+   every changed path; a binary-change marker alone is not content coverage.
    Require coordinator triage of the report and every finding before readiness. A successful
    task-call completion is only a dispatch receipt and may precede the
    reviewer's `subagent.completed` event; require both, and use the latter as
@@ -1584,8 +1585,8 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    `DiffReviewTests.test_complete_diff_does_not_require_unused_optional_blob_materialization`.
    Test unchanged supporting context through actual blob observations.
    Run `DiffReviewTests` and the focused role/ownership controls. Include
-   deleted, mode-only and binary diff changes; a binary marker is not a blob
-   read. Reject a truncated or wrong-tree diff, missing receipt or terminal,
+   deleted, mode-only and binary diff changes; a binary marker alone does not
+   cover the path. Reject a truncated or wrong-tree diff, missing receipt or terminal,
    prohibited activity, wrong owner/head and overlapping leases. Confirm
    report triage is mandatory and that a real review completed after the first
    remote review cannot satisfy pre-review chronology. Synthetic
@@ -1826,9 +1827,9 @@ or arbitrary concurrent host mutation, and does not reinstate #204/#210.
 ### Expected result
 
 Only successful complete reads served by the bound immutable candidate reader
-accumulate canonical path/side/revision/mode/object summaries. Added and
-modified head-present paths require a head read, deleted paths require the
-base blob, and mode-only or explicit two-sided requirements need both sides.
+accumulate canonical path/side/revision/mode/object summaries. Added paths
+require a head read, deleted paths require the base blob, and modified paths
+require both sides unless an observed complete diff covers the change.
 Coverage is tied to one exact resolved checkout root plus BASE/head pair, the
 finished report remains immutable, duplicate reads do not inflate logical-path
 counts, and the public check adapter stays local-only and non-authoritative

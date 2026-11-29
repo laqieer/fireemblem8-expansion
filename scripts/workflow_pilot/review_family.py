@@ -302,9 +302,7 @@ class CandidatePathChange:
         require(self._supports_blob_read("head"), "unsupported candidate head object")
         if self.base_kind != "blob" or self.base_mode not in REVIEW_BLOB_MODES:
             raise ReviewError("unsupported candidate base object")
-        if self.base_mode != self.head_mode and self.base_oid == self.head_oid:
-            return ("base", "head")
-        return ("head",)
+        return ("base", "head")
 
     def required_reads(self) -> tuple[str, ...]:
         default = self._default_required_sides()
@@ -376,6 +374,19 @@ def candidate_tree_binding(reader: Any) -> CandidateBinding:
         "trusted candidate reader Git tree root"),
         "trusted candidate reader Git trees disagree about root")
     return binding
+
+
+def candidate_tree_changes(reader: Any) -> tuple[CandidatePathChange, ...]:
+    base = reader.base_tree.entries
+    head = reader.head_tree.entries
+    changes = []
+    for path in sorted(set(base) | set(head)):
+        old, new = base.get(path), head.get(path)
+        if old != new:
+            changes.append(CandidatePathChange(
+                path, old is not None, *(old if old else (None, None, None)),
+                new is not None, *(new if new else (None, None, None))))
+    return tuple(changes)
 
 
 def candidate_requirements(value) -> CandidateRequirements:
@@ -1473,7 +1484,10 @@ def _observed_diff_paths(reader, changes, outputs):
             merged.append((start, end))
     covered = set(paths)
     for index, path in enumerate(section_paths):
-        if not any(start <= sections[index] and end >= sections[index + 1] for start, end in merged):
+        section = patch[sections[index]:sections[index + 1]]
+        if (re.search(rb"(?m)^Binary files .* differ\r?$", section)
+                or not any(start <= sections[index] and end >= sections[index + 1]
+                           for start, end in merged)):
             covered.discard(path)
     return covered
 
@@ -1774,16 +1788,7 @@ class CliReviewRuntime:
         require(set(starts) == set(results), "reviewer tool completion is missing or unbound")
         require(sum(len(command.encode("utf-8")) for _, command in unverified_shell_commands)
                 <= MAX_REQUEST_BYTES, "unverified shell observations exceed their bound")
-        base_tree = self.candidate_reader.base_tree
-        head_tree = self.candidate_reader.head_tree
-        changes = {}
-        for path in set(base_tree.entries) | set(head_tree.entries):
-            old, new = base_tree.entries.get(path), head_tree.entries.get(path)
-            if old == new:
-                continue
-            changes[path] = CandidatePathChange(
-                path, old is not None, *(old if old else (None, None, None)),
-                new is not None, *(new if new else (None, None, None)))
+        changes = {change.path: change for change in candidate_tree_changes(self.candidate_reader)}
         require(bool(changes), "candidate diff is empty")
         reads = {}
         diff_outputs = []
@@ -2711,6 +2716,14 @@ class ReviewSession:
             require(self.owners is not None, "coordinator review ownership index required")
             require(self.owners.owns_completed_report(self, self.report),
                     "review report differs from the coordinator ownership record")
+            reader = self._candidate_reader()
+            require(reader is not None and self.candidate_binding is not None
+                    and self.candidate_binding.head == self.report.head,
+                    "review candidate path coverage is stale or unavailable")
+            require_candidate_path_coverage(
+                self.report, CandidateRequirements(
+                    self.candidate_binding.resolved_root, self.candidate_binding.base,
+                    self.candidate_binding.head, candidate_tree_changes(reader[0])))
             if facts:
                 require(timestamp(self.report.completed_at) < min(
                     timestamp(item.submitted_at) for item in facts),

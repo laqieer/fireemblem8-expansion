@@ -297,7 +297,7 @@ class CandidateCoverageTests(unittest.TestCase):
                             readers={"read-candidate": IncompleteReader()})
                     start.assert_not_called()
 
-    def test_modified_path_default_coverage_needs_only_its_head_read(self):
+    def test_modified_path_default_coverage_needs_both_reads(self):
         with snapshot() as repo:
             fixture = candidate_fixture(repo)
             tools = gate.ReviewTools(gate.GitTree(repo.root, fixture["head"]), repo.root)
@@ -307,9 +307,19 @@ class CandidateCoverageTests(unittest.TestCase):
             self.assertEqual(session.read_action("read-candidate", path).data, b"head revision\n")
             runtime.result.files = 1
             report = session.finish(runtime)
+            requirements = tools.candidate_changes(fixture["base"], fixture["head"], paths=[path])
+            with self.assertRaisesRegex(tools.model.ReviewError, "candidate path coverage"):
+                tools.model.require_candidate_path_coverage(report, requirements)
+            session, runtime = self.start_session(
+                tools, fixture["base"], fixture["head"], max_files=1)
+            session.read_action("read-candidate", path, "base")
+            session.read_action("read-candidate", path, "head")
+            runtime.result.files = 1
+            report = session.finish(runtime)
             coverage = tools.model.require_candidate_path_coverage(
-                report, tools.candidate_changes(fixture["base"], fixture["head"], paths=[path]))
-            self.assertEqual([(item.path, item.side) for item in coverage.reads], [(path, "head")])
+                report, requirements)
+            self.assertEqual({(item.path, item.side) for item in coverage.reads},
+                             {(path, "base"), (path, "head")})
 
     def test_counts_runtime_claims_and_read_evidence_do_not_supply_coverage(self):
         with snapshot() as repo:
@@ -1468,9 +1478,9 @@ class CliReviewRuntimeTests(unittest.TestCase):
         targets = {}
         for index, change in enumerate(changes.changes):
             sides = change.required_reads()
-            if (both_sides and change.path == fixture["paths"]["modified"]
+            if (change.path == fixture["paths"]["modified"]
                     and change.base_present and change.head_present):
-                sides = ("base", "head")
+                sides = ("base", "head") if both_sides else ("head",)
             for side in sides:
                 summary = model.validate_candidate_read_summary(
                     reader.describe(change.path, side),
@@ -1911,7 +1921,8 @@ class CliReviewRuntimeTests(unittest.TestCase):
             session.triage_report(
                 report, (), shell_assessments=shell,
                 file_scope_assessments=(("shell-extra", (fixture["paths"]["modified"],)),))
-            self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
+            with self.assertRaisesRegex(model.ReviewError, "candidate path coverage"):
+                session.review_state((), (), pre_review_required=True)
             with self.assertRaisesRegex(model.ReviewError, "file budget"):
                 session.triage_report(
                     report, (), shell_assessments=shell, file_scope_assessments=(
@@ -2136,6 +2147,40 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(model.ReviewError, "observed report and candidate"):
                         session.triage_report(report, (finding,))
+
+    def test_ready_review_requires_both_sides_of_modified_blob(self):
+        for both_sides in (False, True):
+            with self.subTest(both_sides=both_sides), snapshot() as root:
+                _, runtime, session, _, _, reviewer, _ = self.native_runtime(
+                    root, both_sides=both_sides)
+                session.begin(runtime, reviewer)
+                report = session.finish(runtime)
+                session.triage_report(report, ())
+                if both_sides:
+                    self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
+                else:
+                    with self.assertRaisesRegex(model.ReviewError, "candidate path coverage"):
+                        session.review_state((), (), pre_review_required=True)
+
+    def test_completed_pre_review_coverage_remains_bound_after_head_advances(self):
+        with snapshot() as root:
+            fixture, runtime, session, _, _, reviewer, _ = self.native_runtime(root)
+            session.begin(runtime, reviewer)
+            report = session.finish(runtime)
+            session.triage_report(report, ())
+            self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
+            session.advance(root.commit({"repair.txt": "repair"}, parent=fixture["head"]))
+            self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
+            self.assertEqual(report.head, fixture["head"])
+
+    def test_binary_blob_read_supplies_coverage(self):
+        with snapshot() as root:
+            _, runtime, session, _, _, reviewer, _ = self.native_runtime(
+                root, binary_content=b"\0binary data")
+            session.begin(runtime, reviewer)
+            report = session.finish(runtime)
+            session.triage_report(report, ())
+            self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
 
     def test_partial_changed_dispatch_cannot_be_forgotten(self):
         with snapshot() as root:
@@ -5128,6 +5173,35 @@ class DiffReviewTests(unittest.TestCase):
             candidate_reader=reader)
         return fixture, runtime, session, events, reviewer, report
 
+    def test_ready_review_requires_complete_observed_candidate_diff(self):
+        for complete in (False, True):
+            with self.subTest(complete=complete), snapshot() as root:
+                fixture, runtime, session, events, reviewer, _ = self.native_diff(root)
+                output = next(event["data"]["result"] for _, event in events
+                              if event["type"] == "tool.execution_complete"
+                              and event["data"].get("toolCallId") == "diff-1")
+                if not complete:
+                    patch = output["content"]
+                    marker = "diff --git a/" + fixture["paths"]["modified"] + " "
+                    start = patch.index(marker)
+                    end = patch.find("\ndiff --git ", start)
+                    output["content"] = patch[start:] if end < 0 else patch[start:end + 1]
+                final = next(event for _, event in events
+                             if event["type"] == "assistant.message"
+                             and event["data"].get("phase") == "final_answer")
+                final["data"]["content"] = "No findings."
+                runtime.events = tuple(events)
+                session.begin(runtime, reviewer)
+                report = session.finish(runtime)
+                session.triage_report(
+                    report, (), shell_assessments=(("diff-1", "read-only"),),
+                    file_scope_assessments=self.diff_scope_assessments(runtime, report))
+                if complete:
+                    self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
+                else:
+                    with self.assertRaisesRegex(model.ReviewError, "candidate path coverage"):
+                        session.review_state((), (), pre_review_required=True)
+
     def test_three_dot_diff_requires_unknown_scope_assessment(self):
         original_fixture = candidate_fixture
         def divergent(repo):
@@ -5686,8 +5760,8 @@ class DiffReviewTests(unittest.TestCase):
             fixture, runtime, session, events, reviewer, _ = self.native_diff(root, binary=True)
             session.begin(runtime, reviewer)
             report = session.finish(runtime)
-            self.assertIn(fixture["paths"]["binary"],
-                          {change.path for change in report.candidate_diff.changes})
+            self.assertNotIn(fixture["paths"]["binary"],
+                             {change.path for change in report.candidate_diff.changes})
             self.assertEqual(report.candidate_reads, ())
 
     def test_type_change_requires_both_observed_patch_sections(self):
