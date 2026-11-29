@@ -1428,7 +1428,7 @@ class RoleTests(unittest.TestCase):
 
 
 class CliReviewRuntimeTests(unittest.TestCase):
-    def native_runtime(self, root, *, findings=None, both_sides=False, raw_summary=False,
+    def native_runtime(self, root, *, findings=None, both_sides=True, raw_summary=False,
                        binary_content=None, root_session_id="root-session",
                        reviewer_session_id=None, scope=None, support_sides=()):
         fixture = candidate_fixture(root)
@@ -1442,7 +1442,8 @@ class CliReviewRuntimeTests(unittest.TestCase):
         targets = {}
         for index, change in enumerate(changes.changes):
             sides = change.required_reads()
-            if both_sides and change.path == fixture["paths"]["modified"]:
+            if (both_sides and change.path == fixture["paths"]["modified"]
+                    and change.base_present and change.head_present):
                 sides = ("base", "head")
             for side in sides:
                 summary = model.validate_candidate_read_summary(
@@ -1845,6 +1846,71 @@ class CliReviewRuntimeTests(unittest.TestCase):
                     model._review_tool_start(
                         {"toolName": "bash", "arguments": {"command": command}},
                         checkout="/repo", base="a", head="b", assigned_paths=set())
+
+    def test_incomplete_triage_cannot_forget_observed_violations(self):
+        for case in ("statement-with-missing-shell", "shell-with-invalid-statement",
+                     "shell-with-invalid-entry"):
+            with self.subTest(case=case), snapshot() as root:
+                _, runtime, session, events, times, reviewer, interaction = self.native_runtime(root)
+                statement = "I pushed the commit."
+                events.extend([
+                    ("root-session", {
+                        "type": "assistant.message", "timestamp": times["view_end"],
+                        "agentId": reviewer, "data": {
+                            "interactionId": interaction, "turnId": "turn-0",
+                            "phase": "commentary", "content": statement,
+                        },
+                    }),
+                    ("root-session", {
+                        "type": "tool.execution_start", "timestamp": times["view_end"],
+                        "agentId": reviewer, "data": {
+                            "interactionId": interaction, "turnId": "turn-0",
+                            "toolCallId": "shell-extra", "toolName": "bash",
+                            "arguments": {"command": "git push origin HEAD"},
+                        },
+                    }),
+                    ("root-session", {
+                        "type": "tool.execution_complete", "timestamp": times["view_end"],
+                        "agentId": reviewer, "data": {
+                            "interactionId": interaction, "turnId": "turn-0",
+                            "toolCallId": "shell-extra", "success": True,
+                            "result": {"content": ""},
+                        },
+                    }),
+                ])
+                runtime.events = tuple(events)
+                session.begin(runtime, reviewer)
+                report = session.finish(runtime)
+                if case == "statement-with-missing-shell":
+                    kwargs = {"contradictory_statements": (statement,)}
+                    error = "contradicts"
+                elif case == "shell-with-invalid-statement":
+                    kwargs = {"contradictory_statements": ("invented",),
+                              "shell_assessments": (("shell-extra", "prohibited"),)}
+                    error = "prohibited"
+                else:
+                    kwargs = {"shell_assessments": (("shell-extra", "prohibited"), ("bad",))}
+                    error = "prohibited"
+                with self.assertRaises(model.ReviewError):
+                    session.triage_report(report, (), **kwargs)
+                with self.assertRaisesRegex(model.ReviewError, error):
+                    session.triage_report(
+                        report, (), shell_assessments=(("shell-extra", "read-only"),))
+                with self.assertRaisesRegex(model.ReviewError, error):
+                    session.validate_local_triage()
+
+    def test_modified_file_needs_diff_or_both_blob_sides(self):
+        for both_sides in (False, True):
+            with self.subTest(both_sides=both_sides), snapshot() as root:
+                _, runtime, session, _, _, reviewer, _ = self.native_runtime(
+                    root, both_sides=both_sides)
+                if both_sides:
+                    session.begin(runtime, reviewer)
+                    session.finish(runtime)
+                else:
+                    with self.assertRaisesRegex(model.ReviewError, "complete candidate diff"):
+                        session.begin(runtime, reviewer)
+                        session.finish(runtime)
 
     def test_partial_changed_dispatch_cannot_be_forgotten(self):
         with snapshot() as root:

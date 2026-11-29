@@ -750,7 +750,9 @@ compared to the expected bytes, not searched for a warning phrase that could
 itself be part of a complete candidate. Explicit blob
 reads remain independently supported: compare observed UTF-8 or canonical
 base64 materializations to their immutable Git blobs, and retain typed
-`CandidateReadSummary` values. Stronger explicit side requirements still
+`CandidateReadSummary` values. Without verified diff coverage, a modified
+path requires both its base and head blobs; an added or deleted path requires
+its present blob. Stronger explicit side requirements still
 require their corresponding blob observations. A coordinator reread alone
 cannot substitute for an observed diff or blob read.
 
@@ -775,7 +777,8 @@ unobserved. Report and commentary
 triage are trusted coordinator decisions, not automatically proven absence of
 omitted findings or prohibited intent. The adapter does not classify natural
 language as permission: writing a report is not necessarily a repository write.
-Actual prohibited or unverified tool operations still reject independently.
+Unsupported non-shell tools reject independently; unverified shell commands
+require the explicit coordinator assessment described above.
 
 `ReviewOwnership` logically closes the completed reviewer turn after the
 coordinator accepts its evidence. Each assigned task has one shared record for

@@ -1292,12 +1292,18 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    ID for coordinator assessment; missing or invented assessments reject,
    prohibited or ambiguous commands cannot establish readiness, and an
    observed prohibited or ambiguous assessment stays invalid after a later
-   safe claim.
+   safe claim, even when the same assessment also contains malformed or
+   incomplete inputs. An observed contradictory statement is likewise
+   retained even if shell assessment is incomplete.
    Unverified commands do not count as candidate diff coverage. A recognized
    or assessed shell command does not prove its exit status or that unobserved
    side effects were prevented.
    Run `CliReviewRuntimeTests.test_unverified_shell_requires_observed_coordinator_assessment`;
    the original adapter rejects the ordinary read-only shell input.
+   For a modified file without verified diff coverage, observing only the
+   head blob must reject; observing both base and head blobs may establish
+   coverage. Run `CliReviewRuntimeTests.test_modified_file_needs_diff_or_both_blob_sides`
+   and `CliReviewRuntimeTests.test_incomplete_triage_cannot_forget_observed_violations`.
    The supported CLI snapshot has the receipt and reviewer events in its
    dispatch's root session; a distinct child-session receipt fails rather
    than assuming that child's untagged records are exclusive to the reviewer.

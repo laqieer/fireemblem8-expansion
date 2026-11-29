@@ -1739,7 +1739,9 @@ class CliReviewRuntime:
         require(set(self.required_reads) <= set(reads), "assigned candidate blob observation is missing")
         for path, change in changes.items():
             if path not in covered:
-                require(all((path, side) in reads for side in change.required_reads()),
+                sides = (("base", "head") if change.base_present and change.head_present
+                         else change.required_reads())
+                require(all((path, side) in reads for side in sides),
                         "reviewer did not observe the complete candidate diff")
         paths = {path for path, _ in reads} | covered | viewed_paths
         require(len(paths) <= MAX_REVIEW_FILES and len(paths) <= self.requested_max_files,
@@ -2430,28 +2432,31 @@ class ReviewSession:
         """Bind the coordinator's complete assessment to the observed report and commentary."""
         require(type(report) is _ReviewReport and report is self.report,
                 "report triage has the wrong candidate or report")
+        shell_ids = {call_id for call_id, _ in report.unverified_shell_commands}
+        if isinstance(shell_assessments, tuple):
+            self.shell_operation_violation = self.shell_operation_violation or any(
+                isinstance(item, tuple) and len(item) == 2
+                and isinstance(item[0], str) and isinstance(item[1], str)
+                and item[0] in shell_ids and item[1] in {"prohibited", "ambiguous"}
+                for item in shell_assessments)
+        sources = (report.content, *report.reviewer_commentary)
+        observed = tuple(
+            isinstance(item, str) and bool(item.strip())
+            and any(item in source for source in sources)
+            for item in contradictory_statements) if isinstance(contradictory_statements, tuple) else ()
+        self.reviewer_statement_violation = self.reviewer_statement_violation or any(observed)
+        require(not self.shell_operation_violation, "reviewer shell operation is prohibited or ambiguous")
+        require(not self.reviewer_statement_violation, "reviewer statement contradicts the assignment")
         require(isinstance(shell_assessments, tuple)
                 and all(isinstance(item, tuple) and len(item) == 2
                         and all(isinstance(value, str) for value in item)
                         for item in shell_assessments), "invalid shell assessment")
-        shell_ids = {call_id for call_id, _ in report.unverified_shell_commands}
-        self.shell_operation_violation = self.shell_operation_violation or any(
-            call_id in shell_ids and decision in {"prohibited", "ambiguous"}
-            for call_id, decision in shell_assessments)
-        require(not self.shell_operation_violation, "reviewer shell operation is prohibited or ambiguous")
         require(len(shell_assessments) == len(shell_ids)
                 and {call_id for call_id, _ in shell_assessments} == shell_ids
                 and all(decision == "read-only" for _, decision in shell_assessments),
                 "complete shell assessment is required")
         require(isinstance(contradictory_statements, tuple), "invalid contradictory statements")
-        sources = (report.content, *report.reviewer_commentary)
-        observed = tuple(
-            isinstance(item, str) and bool(item.strip())
-            and any(item in source for source in sources)
-            for item in contradictory_statements)
-        self.reviewer_statement_violation = self.reviewer_statement_violation or any(observed)
         require(all(observed), "contradictory statement was not observed")
-        require(not self.reviewer_statement_violation, "reviewer statement contradicts the assignment")
         require(report.head == self.head, "report triage has the wrong candidate or report")
         require(self.triaged_report is None, "report has already been triaged")
         require(isinstance(findings, tuple) and len(findings) <= MAX_FINDINGS,

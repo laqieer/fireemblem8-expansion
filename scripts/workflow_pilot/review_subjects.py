@@ -2446,9 +2446,16 @@ def _session_probe(probe: str) -> dict:
             "summary": reader.describe("case.txt"),
             "encoding": "utf-8",
         }
-        targets = {("case.txt", "head"): target}
-        assigned = json.dumps([["case.txt", "head", target["tool_path"], "utf-8"]],
-                              separators=(",", ":"))
+        base_target = {
+            "tool_path": str(reader.root / "review-base.txt"),
+            "content": reader("case.txt", "base")["data"],
+            "summary": reader.describe("case.txt", "base"),
+            "encoding": "utf-8",
+        }
+        targets = {("case.txt", "base"): base_target, ("case.txt", "head"): target}
+        assigned = json.dumps(
+            [[path, side, entry["tool_path"], entry["encoding"]]
+             for (path, side), entry in sorted(targets.items())], separators=(",", ":"))
         prompt = review._review_instructions(b, scope, assigned, base=a, checkout=str(reader.root))
         final_at = (module.timestamp(completed_at) - timedelta(microseconds=1)).isoformat().replace(
             "+00:00", "Z")
@@ -2477,6 +2484,16 @@ def _session_probe(probe: str) -> dict:
                 "type": "tool.execution_complete", "timestamp": activity_at, "agentId": owner,
                 "data": {"interactionId": interaction, "turnId": "turn-1", "toolCallId": "view-1",
                          "success": True, "result": {"content": "candidate source"}},
+            }),
+            (root_session, {
+                "type": "tool.execution_start", "timestamp": activity_at, "agentId": owner,
+                "data": {"turnId": "turn-1", "toolCallId": "view-base",
+                         "toolName": "view", "arguments": {"path": base_target["tool_path"]}},
+            }),
+            (root_session, {
+                "type": "tool.execution_complete", "timestamp": activity_at, "agentId": owner,
+                "data": {"interactionId": interaction, "turnId": "turn-1", "toolCallId": "view-base",
+                         "success": True, "result": {"content": "base source"}},
             }),
             (root_session, {
                 "type": "assistant.message", "timestamp": final_at,
