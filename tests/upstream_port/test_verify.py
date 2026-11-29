@@ -740,12 +740,10 @@ class HostOnlyEnvGateMirrorTests(unittest.TestCase):
     def test_no_other_gate_requests_host_only_mode(self):
         for gate in verify_mod.gates()[1:]:
             with self.subTest(gate=gate.name):
-                self.assertNotIn(
-                    self.HOST_ONLY_ENV,
-                    " ".join(gate.command),
-                    f"{gate.name} must not inherit or repeat the host-only "
-                    f"switch: the ROM/runtime gates own live coverage",
-                )
+                overrides, _ = verify_mod._split_env_prefix(gate.command)
+                self.assertNotEqual(overrides.get(self.HOST_ONLY_ENV), "1")
+                if gate.name == "portrait-generated-mouth-runtime":
+                    self.assertEqual(overrides.get(self.HOST_ONLY_ENV), "0")
 
     def test_workflow_sets_host_only_in_the_host_job_only(self):
         with open(BUILD_WORKFLOW_PATH, "r", encoding="utf-8") as handle:
@@ -761,7 +759,7 @@ class HostOnlyEnvGateMirrorTests(unittest.TestCase):
             host_job,
         )
         self.assertNotIn(
-            self.HOST_ONLY_ENV,
+            self.HOST_ONLY_ENV + "=1",
             build_job,
             "the ROM build job must never inherit host-only mode, or its "
             "runtime scenarios would skip",
@@ -811,11 +809,31 @@ class HostOnlyEnvGateMirrorTests(unittest.TestCase):
 
         for gate, (argv, env) in zip(verify_mod.gates(jobs=2)[1:], seen[1:]):
             with self.subTest(gate=gate.name):
-                self.assertNotIn(
-                    self.HOST_ONLY_ENV,
-                    {} if env is None else env,
+                value = ({} if env is None else env).get(self.HOST_ONLY_ENV)
+                self.assertEqual(
+                    value, "0" if gate.name == "portrait-generated-mouth-runtime" else None,
                     f"host-only mode leaked into {gate.name}",
                 )
+
+    def test_portrait_runtime_overrides_inherited_host_only_mode(self):
+        seen = []
+
+        def fake_run(argv, cwd=None, env=None, **kwargs):
+            seen.append((tuple(argv), None if env is None else dict(env)))
+            return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+        with (
+            mock.patch.dict(os.environ, {self.HOST_ONLY_ENV: "1"}),
+            mock.patch.object(verify_mod.subprocess, "run", side_effect=fake_run),
+            mock.patch.object(verify_mod, "_resolve_repository_root", return_value=REPO_ROOT),
+        ):
+            results = verify_mod.run_gates(REPO_ROOT, jobs=2)
+            self.assertEqual(os.environ[self.HOST_ONLY_ENV], "1")
+        index = [gate.name for gate in verify_mod.gates()].index(
+            "portrait-generated-mouth-runtime"
+        )
+        self.assertTrue(results[index].passed)
+        self.assertEqual(seen[index][1][self.HOST_ONLY_ENV], "0")
 
     def test_run_gates_preserves_argv_order_at_target_repository_root(self):
         seen = []

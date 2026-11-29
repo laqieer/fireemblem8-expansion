@@ -18,6 +18,56 @@ import host_mode
 
 @host_mode.live_artifact_testcase("generated portrait ARM runtime")
 class GeneratedMouthRuntimeTests(unittest.TestCase):
+    def test_generated_components_compile_through_included_source(self):
+        from scripts.assets import manifest
+        from scripts.assets.tests.test_manifest import valid_portrait_record
+
+        with tempfile.TemporaryDirectory(prefix="portrait-components-compile-") as directory:
+            root = Path(directory)
+            raw = valid_portrait_record(root)
+            record = SimpleNamespace(
+                id=raw["id"], kind=raw["kind"], sources=raw["sources"],
+                ownership=raw["ownership"],
+            )
+            outputs = manifest.portrait_component_outputs([record], root)
+            for path, data in outputs.items():
+                path = Path(path)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+            (root / "portrait_components.inc").write_text(
+                manifest.render_portrait_components([record], root, outputs), encoding="utf-8"
+            )
+            source = root / "input.c"
+            source.write_text(
+                'typedef unsigned char u8;\ntypedef unsigned short u16;\n'
+                '#include "portrait_components.inc"\n', encoding="utf-8"
+            )
+            result = subprocess.run(
+                [str(ROOT / "tools/preproc/preproc"), str(source)],
+                cwd=ROOT, check=True, capture_output=True,
+            )
+            preprocessed = root / "input.pre.c"
+            preprocessed.write_bytes(result.stdout)
+            subprocess.run(
+                ["arm-none-eabi-gcc", "-mthumb", "-mcpu=arm7tdmi", "-std=gnu89",
+                 "-fdata-sections", "-fno-zero-initialized-in-bss",
+                 "-I", str(root), "-c", str(preprocessed),
+                 "-o", str(root / "output.o")],
+                cwd=ROOT, check=True,
+            )
+            files = manifest._portrait_component_files(record)
+            for suffix, key in (
+                ("tileset", "tileset_lz"), ("chibi", "chibi_lz"),
+                ("mouth", "mouth"), ("palette", "palette"),
+            ):
+                dumped = root / (suffix + ".bin")
+                subprocess.run(
+                    ["arm-none-eabi-objcopy", "--dump-section",
+                     f".data.portrait_Proof_{suffix}={dumped}", str(root / "output.o")],
+                    check=True,
+                )
+                self.assertEqual(dumped.read_bytes(), outputs[str(root / files[key])])
+
     def test_generated_and_prefix_control_on_arm(self):
         from scripts.assets import manifest
         from scripts.assets.tests.test_manifest import (
@@ -57,21 +107,26 @@ class GeneratedMouthRuntimeTests(unittest.TestCase):
             fixed = mouth.read_bytes()
             for control in (False, True):
                 with self.subTest(prefix_control=control):
-                    mouth.write_bytes(b"\x11" * 256 + b"\x22" * 256 if control else fixed)
-                    assembly = root / "components.s"
-                    sections = []
-                    for suffix, key in (
-                        ("tileset", "tileset_lz"), ("chibi", "chibi_lz"),
-                        ("mouth", "mouth"), ("palette", "palette"),
-                    ):
-                        symbol = "portrait_Proof_" + suffix
-                        sections.extend([
-                            '.section .rodata,"a",%progbits', ".balign 4",
-                            f".global {symbol}", f"{symbol}:",
-                            f'.incbin "{root / files[key]}"',
-                            f".global {symbol}_end", f"{symbol}_end:",
-                        ])
-                    assembly.write_text("\n".join(sections) + "\n", encoding="utf-8")
+                    generated[str(mouth)] = (
+                        b"\x11" * 256 + b"\x22" * 256 if control else fixed
+                    )
+                    (root / "portrait_components.inc").write_text(
+                        manifest.render_portrait_components([record], root, generated),
+                        encoding="utf-8",
+                    )
+                    source = root / "components.c"
+                    source.write_text(
+                        'typedef unsigned char u8;\ntypedef unsigned short u16;\n'
+                        '#include "portrait_components.inc"\n'
+                        'const unsigned int portrait_Proof_mouth_size = '
+                        'sizeof(portrait_Proof_mouth);\n', encoding="utf-8"
+                    )
+                    result = subprocess.run(
+                        [str(ROOT / "tools/preproc/preproc"), str(source)],
+                        cwd=ROOT, check=True, capture_output=True,
+                    )
+                    preprocessed = root / "components.pre.c"
+                    preprocessed.write_bytes(result.stdout)
                     elf = root / "fixture.elf"
                     rom = root / "fixture.gba"
                     subprocess.run([
@@ -85,7 +140,7 @@ class GeneratedMouthRuntimeTests(unittest.TestCase):
                         str(ROOT / "src" / "portrait_data.c"),
                         str(ROOT / "tools/gba-playtest/tests/c/portrait_mouth_runtime.c"),
                         str(ROOT / "tools/gba-playtest/tests/c/expansion_autoplay_planner_runtime_start.s"),
-                        str(assembly),
+                        str(preprocessed),
                         "-Wl,-T," + str(ROOT / "tools/gba-playtest/tests/c/expansion_autoplay_planner_runtime.ld"),
                         "-Wl,--gc-sections", "-lgcc", "-o", str(elf),
                     ], cwd=ROOT, check=True)

@@ -799,15 +799,6 @@ class AssetManifestTests(unittest.TestCase):
         self.assertIn("// 0", generated)
         self.assertTrue(os.path.isfile(os.path.join(out_dir, "portraits", record["id"], "tileset.4bpp.lz")))
         self.assertEqual(len(manifest.portrait_component_outputs(records, out_dir)), 7)
-        with open(
-            os.path.join(out_dir, manifest.OUTPUT_PORTRAIT_COMPONENTS),
-            encoding="utf-8",
-        ) as handle:
-            generated_components = handle.read()
-        self.assertIn(
-            "u16 __attribute__((aligned(4))) portrait_Proof_palette[] = INCBIN_U16(",
-            generated_components,
-        )
         self.assertEqual(
             manifest.portrait_incbin_consumer_ids(records),
             ("PROOF_FORMATTED_PORTRAIT",),

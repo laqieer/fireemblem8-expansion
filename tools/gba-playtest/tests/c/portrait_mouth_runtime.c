@@ -6,7 +6,7 @@
 #include "rng.h"
 
 extern u8 portrait_Proof_mouth[];
-extern u8 portrait_Proof_mouth_end[];
+extern const unsigned int portrait_Proof_mouth_size;
 
 u16 gObject_32x16[1];
 u8 portrait_Mystery_1_tileset[1];
@@ -37,7 +37,7 @@ void RegisterDataMove(const void *src, void *dst, int size)
     volatile u16 *to = dst;
     u32 address = (u32)src;
     u32 begin = (u32)portrait_Proof_mouth;
-    u32 end = (u32)portrait_Proof_mouth_end;
+    u32 end = begin + portrait_Proof_mouth_size;
     int i;
 
     if (size < 0 || address < begin || address > end || (u32)size > end - address)
@@ -81,8 +81,8 @@ void PlannerRuntime_Main(void)
     {
         u32 previousFailures = gMouthRuntimeResults[1];
         RegisterDataMove(portrait_Proof_mouth, (void *)vram, -2);
-        RegisterDataMove(portrait_Proof_mouth_end, (void *)vram, 2);
-        RegisterDataMove(portrait_Proof_mouth_end, (void *)vram, 0);
+        RegisterDataMove(portrait_Proof_mouth + portrait_Proof_mouth_size, (void *)vram, 2);
+        RegisterDataMove(portrait_Proof_mouth + portrait_Proof_mouth_size, (void *)vram, 0);
         gMouthRuntimeResults[4] = gMouthRuntimeResults[1] - previousFailures;
         gMouthRuntimeResults[1] = previousFailures;
     }

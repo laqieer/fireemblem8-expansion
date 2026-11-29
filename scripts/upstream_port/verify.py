@@ -2641,6 +2641,7 @@ def gates(jobs: int = 2) -> List[Gate]:
         Gate(
             name="portrait-generated-mouth-runtime",
             command=[
+                "GBA_PLAYTEST_HOST_ONLY=0",
                 "python3", "-m", "unittest",
                 "tools.gba-playtest.tests.test_portrait_generated_mouth_runtime",
             ],

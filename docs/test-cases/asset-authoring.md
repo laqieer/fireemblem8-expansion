@@ -88,7 +88,8 @@ runtime switching, or opaque editor binaries.
   [issue #499](https://github.com/laqieer/fireemblem8-expansion/issues/499).
 - **Supported configuration or artifact:** modern source checkout with Python 3
   and a host GCC-compatible C compiler; the ARM fixture additionally needs the
-  supported ARM toolchain and libmGBA. No saved state is needed.
+  supported ARM toolchain, built `tools/preproc/preproc`, and libmGBA. No saved
+  state is needed.
 - **Prerequisites and clean starting state:** run from an isolated checkout
   with no other test using `build/generated/assets/test-work`.
 
@@ -99,8 +100,9 @@ runtime switching, or opaque editor binaries.
 3. Observe the generated synthetic mouth and the real face consumer invoked by
    the host driver for stopped and talking states, both smile modes and all
    animation phases.
-4. Run `python3 -m unittest tools.gba-playtest.tests.test_portrait_generated_mouth_runtime`
-   to build and boot the disposable ARM fixture in libmGBA.
+4. Run `GBA_PLAYTEST_HOST_ONLY=0 python3 -m unittest tools.gba-playtest.tests.test_portrait_generated_mouth_runtime`
+   to compile the generated component include and build and boot the disposable
+   ARM fixture in libmGBA.
 
 ### Expected result
 
@@ -110,6 +112,8 @@ otherwise. The existing Eirika component alias generates no replacement data.
 On ARM, the generated `FaceData` table selects the generated component via
 `GetPortraitData`; the real face consumer and `Register2dChrMove` copy both
 tile rows to VRAM in every state without bounds or content errors.
+The generated include compiles after the production preprocessor and its ARM
+object sections match the generated component bytes, including the palette.
 The host oracle rejects foreign or out-of-range sources and invalid transfer
 dimensions without undefined arithmetic. The ARM transfer stub rejects
 negative sizes and out-of-range sources while accepting an empty end range.
