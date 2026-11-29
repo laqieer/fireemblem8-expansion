@@ -1331,8 +1331,10 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    `DiffReviewTests.test_blob_only_output_does_not_generate_a_diff`,
    `DiffReviewTests.test_oversized_diff_retains_report_and_exposes_unknown_coverage`,
    `DiffReviewTests.test_oversized_unmatchable_outputs_are_not_copied`,
-   `DiffReviewTests.test_scan_limit_retains_report_without_claiming_coverage`
-   and `DiffReviewTests.test_git_failure_does_not_become_unknown_coverage`.
+   `DiffReviewTests.test_observation_limit_retains_report_without_claiming_coverage`,
+   `DiffReviewTests.test_scan_limit_retains_report_without_claiming_coverage`,
+   `DiffReviewTests.test_git_failure_does_not_become_unknown_coverage` and
+   `DiffReviewTests.test_unconfirmed_git_termination_is_bounded_and_reported`.
    A truncated attempt can be retried with complete smaller segments, and the
    prescribed canonical command covers a real rename. Run
    `DiffReviewTests.test_prescribed_diff_covers_a_renamed_file`.

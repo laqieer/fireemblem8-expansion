@@ -1382,14 +1382,19 @@ def _capture_review_diff(reader):
                 + stderr.decode("utf-8", errors="replace")[-1000:])
         return bytes(stdout)
     finally:
-        if process.poll() is None:
+        try:
+            if process.poll() is None:
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
             try:
-                process.kill()
-            except ProcessLookupError:
-                pass
-        process.wait()
-        process.stdout.close()
-        process.stderr.close()
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired as error:
+                raise ReviewError("canonical Git diff termination could not be confirmed") from error
+        finally:
+            process.stdout.close()
+            process.stderr.close()
 
 
 def _observed_diff_paths(reader, changes, outputs):

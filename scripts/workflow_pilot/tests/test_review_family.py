@@ -18,6 +18,7 @@ import copy
 from dataclasses import FrozenInstanceError, replace
 from datetime import datetime, timedelta
 import gc
+import io
 import json
 import shlex
 import string
@@ -5753,6 +5754,16 @@ class DiffReviewTests(unittest.TestCase):
             self.assertEqual(report.diff_coverage_limitation,
                              "observed diff matching exceeds the scan limit")
 
+    def test_observation_limit_retains_report_without_claiming_coverage(self):
+        with snapshot() as root:
+            _, runtime, session, _, reviewer, _ = self.native_diff(root)
+            session.begin(runtime, reviewer)
+            with patch.object(model, "MAX_REVIEW_DIFF_OBSERVATION_BYTES", 1):
+                report = session.finish(runtime)
+            self.assertEqual(report.candidate_diff.changes, ())
+            self.assertEqual(report.diff_coverage_limitation,
+                             "observed diff outputs exceed the size limit")
+
     def test_oversized_unmatchable_outputs_are_not_copied(self):
         with snapshot() as root:
             fixture, runtime, _, _, _, _ = self.native_diff(root)
@@ -5785,6 +5796,26 @@ class DiffReviewTests(unittest.TestCase):
                 with self.assertRaisesRegex(model.ReviewError, "canonical Git diff failed"):
                     session.finish(runtime)
             self.assertIsNone(session.report)
+
+    def test_unconfirmed_git_termination_is_bounded_and_reported(self):
+        with snapshot() as root:
+            _, runtime, _, _, _, _ = self.native_diff(root)
+            waits = []
+
+            def wait(timeout=None):
+                waits.append(timeout)
+                raise subprocess.TimeoutExpired("git", timeout)
+
+            process = SimpleNamespace(
+                stdout=io.BytesIO(), stderr=io.BytesIO(), poll=lambda: None,
+                kill=lambda: None, wait=wait)
+            with patch.object(model.subprocess, "Popen", return_value=process), patch.object(
+                    model.selectors, "DefaultSelector", side_effect=OSError("capture failed")):
+                with self.assertRaisesRegex(model.ReviewError, "termination could not be confirmed"):
+                    model._capture_review_diff(runtime.candidate_reader)
+            self.assertEqual(waits, [5])
+            self.assertTrue(process.stdout.closed)
+            self.assertTrue(process.stderr.closed)
 
     def test_unusual_path_and_ambiguous_or_malformed_chunks(self):
         def candidate(repo):
