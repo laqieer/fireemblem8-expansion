@@ -480,6 +480,11 @@ profile or GUI is required.
    records and 14 direction-history records.
 2. The epoch-256 probe dispatches through the real generic menu
    `Menu_OnInit`, `RedrawMenu` and `Menu_OnIdle` functions. It checks every
+   A, B, START and SELECT held-key release barrier separately, both before
+   opening the choice and before confirmation: the menu remains blocked,
+   typed choice remains unset, pending/committed state and gold do not change,
+   and releasing the key requires a fresh confirmation. An A-only mask at
+   either barrier must fail. It also checks every
    choice label and all four direction labels across favorable, moderate and
    adverse histories, including histories where foundation and conflict are
    both true or both false. A test-owned save adapter attempts normal and

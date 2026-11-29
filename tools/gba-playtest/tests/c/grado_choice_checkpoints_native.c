@@ -37,6 +37,8 @@ enum
     CHOICE_SKIP_KEYS = A_BUTTON | B_BUTTON | START_BUTTON | SELECT_BUTTON,
 };
 
+static const u16 sChoiceSkipKeys[] = { A_BUTTON, B_BUTTON, START_BUTTON, SELECT_BUTTON };
+
 struct GradoChoiceOption
 {
     u16 value;
@@ -854,13 +856,26 @@ static void GradoChoice_SelectOutcome(unsigned int optionIndex)
 
 static int GradoChoice_ConfirmWithFreshInput(void)
 {
+    unsigned int i;
+    u16 currentValue;
+    u16 pendingValue = sTransaction.pendingValue;
+    u32 beforeGold = gPlaySt.partyGoldAmount;
     int heldWasBlocked;
     int confirmWasOpened;
 
-    GradoChoice_SetInput(0, 0, A_BUTTON);
-    GradoChoice_Advance();
-    heldWasBlocked = sTransaction.phase == CHOICE_PHASE_WAIT_CONFIRM_RELEASE
-        && sTransaction.pending && !sTransaction.committed;
+    heldWasBlocked = 1;
+    for (i = 0; i < ARRAY_COUNT(sChoiceSkipKeys); ++i)
+    {
+        GradoChoice_SetInput(0, 0, sChoiceSkipKeys[i]);
+        GradoChoice_Advance();
+        heldWasBlocked &= sTransaction.phase == CHOICE_PHASE_WAIT_CONFIRM_RELEASE
+            && sTransaction.pending && !sTransaction.committed
+            && !sTransaction.resourceApplied && sTransaction.applyCount == 0
+            && sTransaction.pendingValue == pendingValue
+            && GradoState_ReadSymbol(
+                sTransaction.definition->symbol, 0, &currentValue) == GRADO_STATE_VALUE_UNSET
+            && gPlaySt.partyGoldAmount == beforeGold;
+    }
 
     GradoChoice_SetInput(0, 0, 0);
     GradoChoice_Advance();
@@ -978,6 +993,7 @@ static void GradoChoice_RunOutcome(
     u32 beforeGold;
     u32 committedGold;
     unsigned int recordIndex;
+    unsigned int keyIndex;
     int pendingWithoutEffects;
     int duplicateWhilePending;
     int cancelled;
@@ -1018,18 +1034,23 @@ static void GradoChoice_RunOutcome(
     GradoChoice_Begin(family, record);
     if (exerciseSkip)
     {
-        GradoChoice_SetInput(0, 0, A_BUTTON);
         GradoChoice_Trigger();
-        GradoChoice_Advance();
         GradoChoice_Trigger();
-        gGradoChoiceCheckpointProbe.heldSkipBlocked =
-            sTransaction.phase == CHOICE_PHASE_WAIT_SKIP_RELEASE
-            && sTransaction.triggerFired && !sTransaction.pending
-            && !sTransaction.committed
-            && GradoState_ReadSymbol(
-                sChoices[family].symbol, 0, &currentValue)
-                    == GRADO_STATE_VALUE_UNSET
-            && gPlaySt.partyGoldAmount == beforeGold;
+        gGradoChoiceCheckpointProbe.heldSkipBlocked = 1;
+        for (keyIndex = 0; keyIndex < ARRAY_COUNT(sChoiceSkipKeys); ++keyIndex)
+        {
+            GradoChoice_SetInput(0, 0, sChoiceSkipKeys[keyIndex]);
+            GradoChoice_Advance();
+            gGradoChoiceCheckpointProbe.heldSkipBlocked &=
+                sTransaction.phase == CHOICE_PHASE_WAIT_SKIP_RELEASE
+                && sTransaction.triggerFired && !sTransaction.pending
+                && !sTransaction.committed && !sTransaction.resourceApplied
+                && sTransaction.applyCount == 0
+                && GradoState_ReadSymbol(
+                    sChoices[family].symbol, 0, &currentValue)
+                        == GRADO_STATE_VALUE_UNSET
+                && gPlaySt.partyGoldAmount == beforeGold;
+        }
         GradoChoice_SetInput(0, 0, 0);
         GradoChoice_Advance();
     }
