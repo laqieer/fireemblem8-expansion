@@ -488,6 +488,45 @@ def write_jasc_palette(path):
             handle.write("{0} {0} {0}\n".format(value * 16))
 
 
+def assert_eirika_existing_component_alias(test_case, out_dir):
+    records = manifest.load_and_validate(os.path.join(REPO_ROOT, "assets", "manifest.json"))
+    eirika_record = next(record for record in records if record.id == "EIRIKA_FORMATTED_PORTRAIT")
+    test_case.assertEqual(manifest.portrait_component_outputs([eirika_record], out_dir), {})
+    registry = manifest._read_portrait_registry("assets/portrait_registry.json")
+    eirika = registry[2]
+    test_case.assertEqual(
+        (
+            eirika["img"],
+            eirika["imgChibi"],
+            eirika["pal"],
+            eirika["imgMouth"],
+            eirika["xMouth"],
+            eirika["yMouth"],
+            eirika["xEyes"],
+            eirika["yEyes"],
+            eirika["blinkKind"],
+        ),
+        (
+            "portrait_Eirika_tileset",
+            "portrait_Eirika_chibi",
+            "portrait_Eirika_palette",
+            "portrait_Eirika_mouth",
+            2,
+            6,
+            3,
+            4,
+            "FACE_BLINK_NORMAL",
+        ),
+    )
+    rendered = manifest.render_portrait_data(records)
+    test_case.assertIn(
+        "{portrait_Eirika_tileset, portrait_Eirika_chibi, portrait_Eirika_palette, "
+        "portrait_Eirika_mouth, 0, 2, 6, 3, 4, FACE_BLINK_NORMAL}, // 1",
+        rendered,
+    )
+    test_case.assertEqual(manifest.portrait_registration_ids(), tuple(range(1, 173)))
+
+
 class AssetManifestTests(unittest.TestCase):
     def setUp(self):
         if os.path.exists(TEST_ROOT):
@@ -543,40 +582,7 @@ class AssetManifestTests(unittest.TestCase):
         )
 
     def test_eirika_existing_component_alias_preserves_face_data_row(self):
-        records = manifest.load_and_validate(os.path.join(REPO_ROOT, "assets", "manifest.json"))
-        registry = manifest._read_portrait_registry("assets/portrait_registry.json")
-        eirika = registry[2]
-        self.assertEqual(
-            (
-                eirika["img"],
-                eirika["imgChibi"],
-                eirika["pal"],
-                eirika["imgMouth"],
-                eirika["xMouth"],
-                eirika["yMouth"],
-                eirika["xEyes"],
-                eirika["yEyes"],
-                eirika["blinkKind"],
-            ),
-            (
-                "portrait_Eirika_tileset",
-                "portrait_Eirika_chibi",
-                "portrait_Eirika_palette",
-                "portrait_Eirika_mouth",
-                2,
-                6,
-                3,
-                4,
-                "FACE_BLINK_NORMAL",
-            ),
-        )
-        rendered = manifest.render_portrait_data(records)
-        self.assertIn(
-            "{portrait_Eirika_tileset, portrait_Eirika_chibi, portrait_Eirika_palette, "
-            "portrait_Eirika_mouth, 0, 2, 6, 3, 4, FACE_BLINK_NORMAL}, // 1",
-            rendered,
-        )
-        self.assertEqual(manifest.portrait_registration_ids(), tuple(range(1, 173)))
+        assert_eirika_existing_component_alias(self, TEST_ROOT)
 
     def test_portrait_registration_surface_includes_global_first(self):
         source = os.path.join(REPO_ROOT, "src", "portrait_data.c")

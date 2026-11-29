@@ -18,6 +18,12 @@ import host_mode
 
 @host_mode.live_artifact_testcase("generated portrait ARM runtime")
 class GeneratedMouthRuntimeTests(unittest.TestCase):
+    def test_existing_eirika_alias_preserves_components_and_face_data(self):
+        from scripts.assets.tests.test_manifest import assert_eirika_existing_component_alias
+
+        with tempfile.TemporaryDirectory(prefix="portrait-alias-") as directory:
+            assert_eirika_existing_component_alias(self, directory)
+
     def test_generated_components_link_with_archival_data_selection(self):
         from scripts.assets import manifest
         from scripts.assets.tests.test_manifest import valid_portrait_record

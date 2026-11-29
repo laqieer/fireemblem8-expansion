@@ -146,7 +146,9 @@ The named unittest generates distinct synthetic frames and links the actual
 `FaceMouth_Loop` into a host driver that checks each transfer's bounds and
 bytes. The ARM unittest links the generated table and component with the real
 consumer and tile-move function, boots a disposable libmGBA ROM and checks
-the VRAM bytes and both positive and negative controls. Its transfer-queue
+the VRAM bytes and both positive and negative controls. It also checks that
+the existing Eirika alias emits no generated replacements and retains its
+face-data row. Its transfer-queue
 stub copies immediately, so it does not replace a full-game dialogue scenario
 or visual acceptance of a project's artwork. The archival section fixture
 uses the modern ARM compiler and selected archival linker rules; it is not a
