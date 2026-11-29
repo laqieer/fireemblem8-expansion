@@ -1331,8 +1331,10 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    An unrelated reviewer's tool start or an event in another
    root must not block an otherwise valid review. Repeated observed starts
    consume no extra budget; a batch of distinct excess starts must reject
-   without retaining more than the file budget plus one. An invalidated
-   review's finish must still propagate newly supplied late sibling activity.
+   without retaining more than the request-byte-derived record limit
+   (`MAX_REQUEST_BYTES // 32`), independently of the file budget. An
+   invalidated review's finish must still propagate newly supplied late
+   sibling activity.
    Run
    `CliReviewRuntimeTests.test_partial_prohibited_action_survives_stale_terminal_snapshot`
    `CliReviewRuntimeTests.test_partial_allowed_starts_cannot_disappear_before_terminal`,
