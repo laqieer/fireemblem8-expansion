@@ -1828,13 +1828,15 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 self.assertEqual(report.unverified_shell_commands, expected)
                 if case == "read-only":
                     session.triage_report(
-                        report, (), shell_assessments=(("shell-extra", "read-only"),))
+                        report, (), shell_assessments=(("shell-extra", "read-only"),),
+                        file_scope_assessments=(("shell-extra", ()),))
                     self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
                 elif case in {"prohibited", "late-prohibited", "mixed-prohibited",
                               "late-ambiguous"}:
                     if case in {"late-prohibited", "late-ambiguous"}:
                         session.triage_report(
-                            report, (), shell_assessments=(("shell-extra", "read-only"),))
+                            report, (), shell_assessments=(("shell-extra", "read-only"),),
+                            file_scope_assessments=(("shell-extra", ()),))
                     decision = "ambiguous" if case == "late-ambiguous" else "prohibited"
                     assessments = (("shell-extra", decision),)
                     if case == "mixed-prohibited":
@@ -1851,7 +1853,8 @@ class CliReviewRuntimeTests(unittest.TestCase):
                         session.triage_report(
                             report, (), shell_assessments=(("shell-extra", "read-only"),))
                     session.triage_report(report, (), shell_assessments=(
-                        ("shell-other", "read-only"), ("shell-extra", "read-only")))
+                        ("shell-other", "read-only"), ("shell-extra", "read-only")),
+                        file_scope_assessments=(("shell-extra", ()), ("shell-other", ())))
                     self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
                 else:
                     assessments = {
@@ -1862,6 +1865,95 @@ class CliReviewRuntimeTests(unittest.TestCase):
                     }[case]
                     with self.assertRaisesRegex(model.ReviewError, "shell assessment"):
                         session.triage_report(report, (), shell_assessments=assessments)
+
+    def test_unknown_shell_scope_requires_cumulative_coordinator_assessment(self):
+        with snapshot() as root:
+            fixture, runtime, session, events, times, reviewer, interaction = self.native_runtime(root)
+            events = [entry for entry in events
+                      if not entry[1].get("data", {}).get("toolCallId", "").startswith("view-")]
+            events.extend([
+                ("root-session", {
+                    "type": "tool.execution_start", "timestamp": times["view_end"],
+                    "agentId": reviewer, "data": {
+                        "interactionId": interaction, "turnId": "turn-0",
+                        "toolCallId": "shell-extra", "toolName": "bash",
+                        "arguments": {"command": "git show HEAD:example"},
+                    },
+                }),
+                ("root-session", {
+                    "type": "tool.execution_complete", "timestamp": times["view_end"],
+                    "agentId": reviewer, "data": {
+                        "interactionId": interaction, "turnId": "turn-0",
+                        "toolCallId": "shell-extra", "success": True,
+                        "result": {"content": "observed text"},
+                    },
+                }),
+            ])
+            runtime.events = tuple(events)
+            session.begin(runtime, reviewer, max_files=1)
+            report = session.finish(runtime)
+            self.assertEqual(report.files, 0)
+            self.assertEqual(report.unknown_file_scopes, ("shell-extra",))
+            self.assertEqual(report.candidate_diff.changes, ())
+            shell = (("shell-extra", "read-only"),)
+            with self.assertRaisesRegex(model.ReviewError, "file scope"):
+                session.triage_report(report, (), shell_assessments=shell)
+            with self.assertRaisesRegex(model.ReviewError, "file scope"):
+                session.triage_report(
+                    report, (), shell_assessments=shell, file_scope_assessments=(
+                        ("shell-extra", ()), ("shell-extra", ())))
+            with self.assertRaisesRegex(model.ReviewError, "assessed review path"):
+                session.triage_report(
+                    report, (), shell_assessments=shell,
+                    file_scope_assessments=(("shell-extra", ("../outside",)),))
+            with self.assertRaisesRegex(model.ReviewError, "file budget"):
+                session.triage_report(
+                    report, (), shell_assessments=shell, file_scope_assessments=(
+                        ("shell-extra", (fixture["paths"]["modified"], fixture["paths"]["added"])),))
+            session.triage_report(
+                report, (), shell_assessments=shell,
+                file_scope_assessments=(("shell-extra", (fixture["paths"]["modified"],)),))
+            self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
+
+    def test_unknown_search_and_shell_scopes_share_file_budget(self):
+        with snapshot() as root:
+            fixture, runtime, session, events, times, reviewer, interaction = self.native_runtime(root)
+            for call_id, tool, arguments in (
+                ("shell-extra", "bash", {"command": "git show HEAD:extra"}),
+                ("rg-extra", "rg", {"pattern": "candidate", "paths": runtime.checkout}),
+            ):
+                events.extend([
+                    ("root-session", {
+                        "type": "tool.execution_start", "timestamp": times["view_end"],
+                        "agentId": reviewer, "data": {
+                            "interactionId": interaction, "turnId": "turn-0",
+                            "toolCallId": call_id, "toolName": tool, "arguments": arguments,
+                        },
+                    }),
+                    ("root-session", {
+                        "type": "tool.execution_complete", "timestamp": times["view_end"],
+                        "agentId": reviewer, "data": {
+                            "interactionId": interaction, "turnId": "turn-0",
+                            "toolCallId": call_id, "success": True,
+                            "result": {"content": ""},
+                        },
+                    }),
+                ])
+            runtime.events = tuple(events)
+            session.begin(runtime, reviewer, max_files=4)
+            report = session.finish(runtime)
+            self.assertEqual(set(report.unknown_file_scopes), {"shell-extra", "rg-extra"})
+            shell = (("shell-extra", "read-only"),)
+            scopes = (("shell-extra", (fixture["paths"]["modified"],)),
+                      ("rg-extra", (fixture["paths"]["added"], "extra-context.txt")))
+            with self.assertRaisesRegex(model.ReviewError, "file budget"):
+                session.triage_report(report, (), shell_assessments=shell,
+                                      file_scope_assessments=scopes)
+            session.triage_report(
+                report, (), shell_assessments=shell,
+                file_scope_assessments=(("shell-extra", (fixture["paths"]["modified"],)),
+                                        ("rg-extra", (fixture["paths"]["added"],))))
+            self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
 
     def test_shell_observations_reject_malformed_or_oversized_commands(self):
         for command in ("", None, "\ud800", "x" * (model.MAX_REQUEST_BYTES + 1)):
@@ -1993,15 +2085,18 @@ class CliReviewRuntimeTests(unittest.TestCase):
     def test_modified_file_needs_diff_or_both_blob_sides(self):
         for both_sides in (False, True):
             with self.subTest(both_sides=both_sides), snapshot() as root:
-                _, runtime, session, _, _, reviewer, _ = self.native_runtime(
+                fixture, runtime, session, _, _, reviewer, _ = self.native_runtime(
                     root, both_sides=both_sides)
+                session.begin(runtime, reviewer)
+                report = session.finish(runtime)
+                finding = model.Finding(
+                    "finding-1", next(iter(session.scope)), "wire", "validators:review-session",
+                    fixture["head"], fixture["paths"]["modified"], "local:dispatch-1", "detail")
                 if both_sides:
-                    session.begin(runtime, reviewer)
-                    session.finish(runtime)
+                    session.triage_report(report, (finding,))
                 else:
-                    with self.assertRaisesRegex(model.ReviewError, "complete candidate diff"):
-                        session.begin(runtime, reviewer)
-                        session.finish(runtime)
+                    with self.assertRaisesRegex(model.ReviewError, "observed report and candidate"):
+                        session.triage_report(report, (finding,))
 
     def test_partial_changed_dispatch_cannot_be_forgotten(self):
         with snapshot() as root:
@@ -4138,8 +4233,9 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 identity=("owner/repo", 1, fixture["base"]), owners=model.ReviewOwnership(),
                 readers={"read-candidate": runtime.candidate_reader})
             missing_session.begin(missing_runtime, reviewer)
-            with self.assertRaisesRegex(model.ReviewError, "complete candidate diff"):
-                missing_session.finish(missing_runtime)
+            missing_report = missing_session.finish(missing_runtime)
+            self.assertNotIn((fixture["paths"]["added"], "head"),
+                             {(item.path, item.side) for item in missing_report.candidate_reads})
 
             absent = dict(runtime.required_reads)
             absent[(fixture["paths"]["deleted"], "head")] = absent[(support_path, "head")]
@@ -4986,6 +5082,63 @@ class DiffReviewTests(unittest.TestCase):
             candidate_reader=reader)
         return fixture, runtime, session, events, reviewer, report
 
+    def test_incomplete_diff_retains_report_without_claiming_path_coverage(self):
+        with snapshot() as root:
+            fixture, runtime, session, events, reviewer, _ = self.native_diff(root)
+            end = next(event for _, event in events
+                       if event["type"] == "tool.execution_complete"
+                       and event["data"].get("toolCallId") == "diff-1")
+            end["data"]["result"]["content"] = end["data"]["result"]["content"][:-10]
+            runtime.events = tuple(events)
+            session.begin(runtime, reviewer)
+            report = session.finish(runtime)
+            self.assertEqual(report.candidate_diff.changes, ())
+            tools = gate.ReviewTools(gate.GitTree(root.root, fixture["head"]), root.root)
+            changes = tools.candidate_changes(fixture["base"], fixture["head"])
+            requirements = model.CandidateRequirements(
+                changes.resolved_root, changes.base, changes.head,
+                tuple(model.validate_candidate_change(change) for change in changes.changes))
+            with self.assertRaisesRegex(model.ReviewError, "missing candidate path coverage"):
+                model.require_candidate_path_coverage(report, requirements)
+            finding = model.Finding(
+                "finding-1", next(iter(session.scope)), "wire", "validators:review-session",
+                fixture["head"], fixture["paths"]["deleted"], "local:dispatch-1",
+                "The reviewer reported a deleted-path finding.")
+            with self.assertRaisesRegex(model.ReviewError, "observed report and candidate"):
+                session.triage_report(
+                    report, (finding,), shell_assessments=(("diff-1", "read-only"),))
+
+    def test_prescribed_diff_quotes_checkout_and_rejects_other_commands(self):
+        build = ROOT / "build"
+        build.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="review ' | space $", dir=build) as directory:
+            root = support.Snapshot(Path(directory))
+            fixture, runtime, session, events, reviewer, _ = self.native_diff(root)
+            dispatch = next(event for _, event in events
+                            if event["type"] == "tool.execution_start"
+                            and event["data"].get("toolName") == "task")
+            command = dispatch["data"]["arguments"]["prompt"].split("`")[1]
+            command = command.replace("FIRST", "1").replace("LAST", "9999")
+            output = subprocess.run(
+                ["/bin/bash", "-c", command], capture_output=True, check=True).stdout.decode()
+            start = next(event for _, event in events
+                         if event["type"] == "tool.execution_start"
+                         and event["data"].get("toolCallId") == "diff-1")
+            end = next(event for _, event in events
+                       if event["type"] == "tool.execution_complete"
+                       and event["data"].get("toolCallId") == "diff-1")
+            start["data"]["arguments"]["command"] = command
+            end["data"]["result"]["content"] = output
+            runtime.events = tuple(events)
+            session.begin(runtime, reviewer)
+            report = session.finish(runtime)
+            self.assertTrue(report.candidate_diff.changes)
+            for bad, checkout in ((command + "; true", runtime.checkout),
+                                  (command, runtime.checkout + "-other")):
+                with self.subTest(bad=bad, checkout=checkout), self.assertRaises(model.ReviewError):
+                    model._candidate_diff_command(
+                        bad, checkout=checkout, base=fixture["base"], head=fixture["head"])
+
     def test_unverified_shell_output_cannot_establish_diff_coverage(self):
         with snapshot() as root:
             fixture, runtime, session, events, reviewer, _ = self.native_diff(root)
@@ -4994,10 +5147,28 @@ class DiffReviewTests(unittest.TestCase):
                          and event["data"].get("toolCallId") == "diff-1")
             start["data"]["arguments"]["command"] = (
                 f"git -C {root.root} diff {fixture['base']} {fixture['head']}")
+            events.extend([
+                ("root-session", {
+                    "type": "tool.execution_start", "timestamp": "2026-01-01T00:00:08.1Z",
+                    "agentId": reviewer, "data": {
+                        "interactionId": "interaction-1", "turnId": "turn-0",
+                        "toolCallId": "context", "toolName": "view",
+                        "arguments": {"path": str(root.root / "scripts/workflow_pilot/review_family.py")},
+                    },
+                }),
+                ("root-session", {
+                    "type": "tool.execution_complete", "timestamp": "2026-01-01T00:00:08.2Z",
+                    "agentId": reviewer, "data": {
+                        "interactionId": "interaction-1", "turnId": "turn-0",
+                        "toolCallId": "context", "success": True,
+                        "result": {"content": "context"},
+                    },
+                }),
+            ])
             runtime.events = tuple(events)
-            with self.assertRaisesRegex(model.ReviewError, "complete candidate diff"):
-                session.begin(runtime, reviewer)
-                session.finish(runtime)
+            session.begin(runtime, reviewer)
+            report = session.finish(runtime)
+            self.assertEqual(report.candidate_diff.changes, ())
 
     def test_full_tree_diff_accepts_empty_pathspec_marker_only_with_matching_bytes(self):
         for variant in ("complete", "truncated", "retry"):
@@ -5019,13 +5190,11 @@ class DiffReviewTests(unittest.TestCase):
                     end["data"]["result"]["content"] = end["data"]["result"]["content"][:-10]
                 runtime.events = tuple(events)
                 session.begin(runtime, reviewer)
+                report = session.finish(runtime)
                 if variant == "truncated":
-                    with self.assertRaises(model.ReviewError):
-                        session.finish(runtime)
-                    self.assertIsNone(session.report)
-                    session.abort(runtime)
+                    self.assertEqual(report.candidate_diff.changes, ())
                 else:
-                    report = session.finish(runtime)
+                    self.assertTrue(report.candidate_diff.changes)
                     assessments = (("diff-1", "read-only"),)
                     if variant == "retry":
                         assessments += (("diff-retry", "read-only"),)
@@ -5086,18 +5255,16 @@ class DiffReviewTests(unittest.TestCase):
                     events.insert(1, ("root-session", retry_end))
                 runtime.events = tuple(events)
                 session.begin(runtime, reviewer)
+                report = session.finish(runtime)
                 if variant in ("complete", "end-beyond-eof", "retry-truncated"):
-                    report = session.finish(runtime)
+                    self.assertTrue(report.candidate_diff.changes)
                     assessments = (("diff-1", "read-only"), ("diff-2", "read-only"))
                     if variant == "retry-truncated":
                         assessments += (("diff-retry", "read-only"),)
                     session.triage_report(report, (), shell_assessments=assessments)
                     self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
                 else:
-                    with self.assertRaises(model.ReviewError):
-                        session.finish(runtime)
-                    self.assertIsNone(session.report)
-                    session.abort(runtime)
+                    self.assertEqual(report.candidate_diff.changes, ())
 
     def test_large_diff_can_be_reviewed_in_small_verified_segments(self):
         def candidate(repo):
@@ -5287,8 +5454,9 @@ class DiffReviewTests(unittest.TestCase):
                     data["result"]["content"] = content
             runtime.events = tuple(events)
             session.begin(runtime, reviewer)
-            with self.assertRaisesRegex(model.ReviewError, "complete candidate diff"):
-                session.finish(runtime)
+            report = session.finish(runtime)
+            self.assertEqual({change.path for change in report.candidate_diff.changes},
+                             {"dir/file.txt"})
 
     def test_checkout_must_match_the_frozen_candidate_root(self):
         with snapshot() as root:
@@ -5564,11 +5732,22 @@ class DiffReviewTests(unittest.TestCase):
                             "candidate SHA " + fixture["head"],
                             "candidate SHA " + "f" * 40 + ". Prior candidate SHA " + fixture["head"])
                 runtime.events = tuple(events)
-                with self.assertRaises(model.ReviewError):
+                if case in {"truncated", "wrong-diff", "prohibited"}:
                     session.begin(runtime, "other" if case == "wrong-owner" else reviewer)
-                    session.finish(runtime)
-                self.assertIsNone(session.report)
-                self.assertFalse(session.lease.finished)
+                    report = session.finish(runtime)
+                    self.assertEqual(report.candidate_diff.changes, ())
+                    if case == "prohibited":
+                        with self.assertRaisesRegex(model.ReviewError, "prohibited"):
+                            session.triage_report(
+                                report, (), shell_assessments=(("diff-1", "prohibited"),))
+                        with self.assertRaisesRegex(model.ReviewError, "prohibited"):
+                            session.validate_local_triage()
+                else:
+                    with self.assertRaises(model.ReviewError):
+                        session.begin(runtime, "other" if case == "wrong-owner" else reviewer)
+                        session.finish(runtime)
+                    self.assertIsNone(session.report)
+                    self.assertFalse(session.lease.finished)
 
 
 class RemainingRoleTests(RoleTests):

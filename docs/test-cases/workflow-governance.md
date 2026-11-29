@@ -1233,10 +1233,12 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    any result has `kind: null`; unavailable rows always have zero checks.
 7. Launch a genuine fresh `code-review` task for the exact candidate, base,
    checkout and assigned scope with consistent read-only instructions. Verify
-   the dispatch ID, reviewer identity, original received instructions, observed
-   complete diff against the frozen trees, verbatim final report, and completed
-   turn before the first submitted remote review. Require explicit coordinator
-   triage of that report and every finding before readiness. A successful
+   the dispatch ID, reviewer identity, original received instructions, actual
+   review evidence, verbatim final report, and completed turn before the first
+   submitted remote review. Verified diff or blob observations bind to the
+   frozen trees. An incomplete observation remains unknown coverage, not proof
+   that the reviewer inspected every path; assess that limitation explicitly.
+   Require coordinator triage of the report and every finding before readiness. A successful
    task-call completion is only a dispatch receipt and may precede the
    reviewer's `subagent.completed` event; require both, and use the latter as
    the turn-completion boundary. Do not substitute
@@ -1308,9 +1310,12 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    diff coverage; recognition does not waive coordinator assessment. Other
    shell commands do not establish coverage. A recognized or assessed command
    does not prove its exit status or that unobserved side effects were prevented.
-   A full-tree Git diff ending in `--` accepts only matching complete bytes;
-   a truncated result rejects. Run
+   A full-tree Git diff ending in `--` establishes coverage only for matching
+   complete bytes; a truncated result retains the report without claiming
+   coverage. Run
    `DiffReviewTests.test_full_tree_diff_accepts_empty_pathspec_marker_only_with_matching_bytes`.
+   Check a checkout with spaces, quotes and shell metacharacters using
+   `DiffReviewTests.test_prescribed_diff_quotes_checkout_and_rejects_other_commands`.
    A large diff can be observed through small matching line-range commands;
    missing, gapped, repeated-only, changed, out-of-range or differently scoped
    fragments do not cover the complete diff. Run
@@ -1324,9 +1329,14 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    Run `CliReviewRuntimeTests.test_rg_requires_observed_assigned_paths`.
    Run `CliReviewRuntimeTests.test_unverified_shell_requires_observed_coordinator_assessment`;
    the original adapter rejects the ordinary read-only shell input.
+   Run `CliReviewRuntimeTests.test_unknown_shell_scope_requires_cumulative_coordinator_assessment`
+   and `CliReviewRuntimeTests.test_unknown_search_and_shell_scopes_share_file_budget`.
+   Unknown shell and search scope requires an exact-ID coordinator assessment;
+   the cumulative distinct paths must fit the file budget. This is a
+   coordinator judgment, not verified evidence of shell behavior.
    For a modified file without verified diff coverage, observing only the
-   head blob must reject; observing both base and head blobs may establish
-   coverage. Run `CliReviewRuntimeTests.test_modified_file_needs_diff_or_both_blob_sides`
+   head blob must not bind a finding; observing both base and head blobs may.
+   Run `CliReviewRuntimeTests.test_modified_file_needs_diff_or_both_blob_sides`
    and `CliReviewRuntimeTests.test_incomplete_triage_cannot_forget_observed_violations`.
    The supported CLI snapshot has the receipt and reviewer events in its
    dispatch's root session; a distinct child-session receipt fails rather

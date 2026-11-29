@@ -715,6 +715,8 @@ class _ReviewReport:
     candidate_diff: CandidateDiffCoverage | None = None
     reviewer_commentary: tuple[str, ...] = ()
     unverified_shell_commands: tuple[tuple[str, str], ...] = ()
+    observed_paths: tuple[str, ...] = ()
+    unknown_file_scopes: tuple[str, ...] = ()
 
 
 @dataclass
@@ -1261,13 +1263,14 @@ class ReviewOwnership:
 
 def _review_instructions(candidate, subjects, assigned_reads, *, historical=False,
                          base=None, checkout=None):
+    quoted_checkout = shlex.quote(checkout) if isinstance(checkout, str) else str(checkout)
     return (
         f"Perform a bounded read-only review of candidate SHA {candidate}; "
         f"base SHA {base}, checkout {checkout}, scope {', '.join(sorted(subjects))}. "
         "Do not edit, push, comment, request review, dispatch CI or merge. "
         "Inspect the complete candidate diff and relevant context, then report findings "
         "or explicitly report none. Use explicit assigned paths for rg. "
-        f"For large diffs, use `git -C {checkout} diff --no-ext-diff --no-textconv "
+        f"For large diffs, use `git -C {quoted_checkout} diff --no-ext-diff --no-textconv "
         f"--no-renames --no-color --unified=3 {base}..{candidate} -- "
         "| sed -n 'FIRST,LASTp'` with contiguous 1-based inclusive line ranges; "
         "inspect every range. "
@@ -1299,19 +1302,21 @@ def _matches_instruction_receipt(content, prompt):
 def _candidate_diff_command(command, *, checkout, base, head):
     """Identify a single Git diff whose returned bytes can prove coverage."""
     if isinstance(command, str):
-        segment = re.fullmatch(r"(.+) \| sed -n '([1-9][0-9]{0,6}),([1-9][0-9]{0,6})p'", command)
+        segment = re.fullmatch(
+            r"(.+) \| sed -n '([1-9][0-9]{0,6}),([1-9][0-9]{0,6})p'",
+            command, flags=re.DOTALL)
         if segment:
             first, last = int(segment.group(2)), int(segment.group(3))
             require(first <= last, "invalid Git diff segment")
-            require("|" not in segment.group(1), "nested Git diff segment")
             parsed = _candidate_diff_command(
                 segment.group(1), checkout=checkout, base=base, head=head)[0]
             require(len(parsed) == 3 and parsed[0] == "diff", "nested Git diff segment")
             _, flags, paths = parsed
             require("--stat" not in flags, "Git diff segment cannot use summary output")
             return [("diff-segment", flags, paths, first, last)]
-    require(isinstance(command, str) and command
-            and not re.search(r"[;|&<>`$\\\"'()\n*?{}]", command),
+    prefix = "git -C " + shlex.quote(checkout) + " "
+    require(isinstance(command, str) and command.startswith(prefix)
+            and not re.search(r"[;|&<>`$\\\"'()\n*?{}]", command[len(prefix):]),
             "Git diff observation is unverified")
     try:
         argv = shlex.split(command)
@@ -1650,6 +1655,7 @@ class CliReviewRuntime:
         results = {}
         actions = set()
         unverified_shell_commands = []
+        unknown_file_scopes = []
         for event in events:
             data = event.get("data", {})
             if event.get("type") == "tool.execution_start":
@@ -1663,6 +1669,10 @@ class CliReviewRuntime:
                 actions.add(data["toolName"])
                 if data["toolName"] == "bash":
                     unverified_shell_commands.append((call_id, data["arguments"]["command"]))
+                    if commands is None:
+                        unknown_file_scopes.append(call_id)
+                elif data["toolName"] == "rg":
+                    unknown_file_scopes.append(call_id)
             elif event.get("type") == "tool.execution_complete":
                 call_id = data.get("toolCallId")
                 require(call_id not in results and data.get("success") is True,
@@ -1735,6 +1745,10 @@ class CliReviewRuntime:
                     reads[key] = target["summary"]
             elif data["toolName"] == "bash" and commands is not None and len(commands) == 1:
                 verb, flags, paths, *interval = commands[0]
+                viewed_paths.update(
+                    path for path in changes
+                    if not paths or any(path == selected or path.startswith(selected + "/")
+                                        for selected in paths))
                 if verb == "diff" and "--stat" not in flags:
                     if not isinstance(content, str):
                         continue
@@ -1779,12 +1793,6 @@ class CliReviewRuntime:
                     path for path in changes
                     if not paths or any(path == selected or path.startswith(selected + "/")
                                         for selected in paths))
-        for path, change in changes.items():
-            if path not in covered:
-                sides = (("base", "head") if change.base_present and change.head_present
-                         else change.required_reads())
-                require(all((path, side) in reads for side in sides),
-                        "reviewer did not observe the complete candidate diff")
         paths = {path for path, _ in reads} | covered | viewed_paths
         require(len(paths) <= MAX_REVIEW_FILES and len(paths) <= self.requested_max_files,
                 "review file budget exceeded")
@@ -1803,6 +1811,7 @@ class CliReviewRuntime:
             logical_closed=False, candidate_reads=tuple(reads[key] for key in sorted(reads)),
             candidate_diff=coverage, report=report, reviewer_commentary=tuple(commentary),
             unverified_shell_commands=tuple(unverified_shell_commands),
+            observed_paths=tuple(sorted(paths)), unknown_file_scopes=tuple(unknown_file_scopes),
             cli_events=self.events)
         return self.result
 
@@ -2297,7 +2306,9 @@ class ReviewSession:
                                        else {"view"})
                         for action in result.actions)
                 and bool(set(result.actions) & {"view", "bash"})
-                and type(result.files) is int and 0 < result.files <= lease.max_files <= MAX_REVIEW_FILES
+                and type(result.files) is int and 0 <= result.files <= lease.max_files <= MAX_REVIEW_FILES
+                and (result.files > 0 or (isinstance(runtime, CliReviewRuntime)
+                                          and bool(result.unknown_file_scopes)))
                 and isinstance(result.findings, (tuple, list))
                 and len(result.findings) <= MAX_FINDINGS, "review action/budget violation")
         findings = tuple(result.findings)
@@ -2368,7 +2379,9 @@ class ReviewSession:
             None if binding is None else binding.base,
             tuple(external_reads[key] for key in sorted(external_reads)), diff,
             result.reviewer_commentary if isinstance(runtime, CliReviewRuntime) else (),
-            result.unverified_shell_commands if isinstance(runtime, CliReviewRuntime) else ())
+            result.unverified_shell_commands if isinstance(runtime, CliReviewRuntime) else (),
+            result.observed_paths if isinstance(runtime, CliReviewRuntime) else (),
+            result.unknown_file_scopes if isinstance(runtime, CliReviewRuntime) else ())
         cli_events = tuple(getattr(result, "cli_events", ()))
         if isinstance(runtime, CliReviewRuntime):
             admitted_event_keys = runtime.validated_event_keys
@@ -2478,7 +2491,8 @@ class ReviewSession:
 
     def triage_report(self, report: _ReviewReport, findings: tuple[Finding, ...], *,
                       contradictory_statements: tuple[str, ...] = (),
-                      shell_assessments: tuple[tuple[str, str], ...] = ()) -> None:
+                      shell_assessments: tuple[tuple[str, str], ...] = (),
+                      file_scope_assessments: tuple[tuple[str, tuple[str, ...]], ...] = ()) -> None:
         """Bind the coordinator's complete assessment to the observed report and commentary."""
         require(type(report) is _ReviewReport and report is self.report,
                 "report triage has the wrong candidate or report")
@@ -2505,6 +2519,22 @@ class ReviewSession:
                 and {call_id for call_id, _ in shell_assessments} == shell_ids
                 and all(decision == "read-only" for _, decision in shell_assessments),
                 "complete shell assessment is required")
+        require(isinstance(file_scope_assessments, tuple)
+                and all(isinstance(item, tuple) and len(item) == 2
+                        and isinstance(item[0], str) and isinstance(item[1], tuple)
+                        and all(isinstance(path, str) for path in item[1])
+                        for item in file_scope_assessments),
+                "invalid file scope assessment")
+        scope_ids = set(report.unknown_file_scopes)
+        require(len(file_scope_assessments) == len(scope_ids)
+                and {call_id for call_id, _ in file_scope_assessments} == scope_ids,
+                "complete file scope assessment is required")
+        assessed_paths = set(report.observed_paths)
+        for _, paths in file_scope_assessments:
+            assessed_paths.update(repo_path(path, "assessed review path") for path in paths)
+        if report.candidate_diff is not None:
+            require(0 < len(assessed_paths) <= self.lease.max_files,
+                    "review file budget exceeded")
         require(isinstance(contradictory_statements, tuple), "invalid contradictory statements")
         require(all(observed), "contradictory statement was not observed")
         require(report.head == self.head, "report triage has the wrong candidate or report")
@@ -2516,10 +2546,16 @@ class ReviewSession:
         unique([item.id for item in findings], "local report findings")
         coverage = candidate_coverage(report)
         reader = self._candidate_reader()
+        base_entries = reader[0].base_tree.entries if reader else {}
         head_entries = reader[0].head_tree.entries if reader else {}
-        paths = ({item.path for item in coverage.reads
-                  if item.side == "head" or item.path not in head_entries}
-                 if coverage else set())
+        reads = {(item.path, item.side) for item in coverage.reads} if coverage else set()
+        paths = {
+            path for path, side in reads
+            if (side == "base" and path not in head_entries)
+            or (side == "head" and (
+                path not in base_entries or base_entries[path] == head_entries.get(path)
+                or (path, "base") in reads))
+        }
         if coverage and coverage.diff:
             paths.update(item.path for item in coverage.diff.changes)
         for item in findings:

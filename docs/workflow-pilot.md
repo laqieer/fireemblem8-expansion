@@ -753,6 +753,19 @@ visibility, technical termination or enforced permissions.
 
 Admission binds the assigned reviewer and dispatch to the candidate SHA and
 scope and retains the reviewer's final natural-language report verbatim.
+The reviewer is instructed to inspect the complete diff; retaining a report
+does not itself establish that every path was inspected. The coordinator must
+assess the actual review evidence, including any missing coverage, rather than
+treating report retention as proof of a complete review. Missing byte-level
+coverage does not prevent retaining a completed report.
+The `files` count includes observed paths and paths selected by recognized diff
+commands, but is a lower bound when shell or search scope is unknown. The
+coordinator must assess the conservative distinct repository paths read by each
+unrecognized shell command and each `rg` operation, supplying an exact-ID
+`file_scope_assessments` entry to report triage. The union with observed paths
+must fit the assigned file budget. If the scope cannot be bounded, native
+readiness remains unknown. These assessments are coordinator judgments, not
+proof of unobserved behavior or of complete review coverage.
 `CandidateDiffCoverage` records only paths covered by an observed complete diff
 that the coordinator compares with the immutable base/head trees. It includes
 deletions, mode changes and binary-change markers; it does not assert that the
@@ -768,17 +781,17 @@ matching retries. Coverage requires
 the union of verified ranges for the same flags and paths to cover the whole
 diff. Every command still requires coordinator assessment. A single diff line
 larger than the tool output limit cannot be proved by this line-range method;
-use independently observed blob coverage or leave it unadmitted.
+use independently observed blob coverage or leave that coverage unknown.
 Explicit blob
 reads remain independently supported: compare observed UTF-8 or canonical
 base64 materializations to their immutable Git blobs, and retain typed
 `CandidateReadSummary` values. Supplied blob inputs are optional: they need
-not be read if complete diff coverage or sufficient observed sides establish
-coverage. Without verified diff coverage, a modified
-path requires both its base and head blobs; an added or deleted path requires
-its present blob. Stronger explicit side requirements still
-require their corresponding blob observations. A coordinator reread alone
-cannot substitute for an observed diff or blob read.
+not be read to retain a report. A finding on a modified path requires
+verified diff coverage or both its base and head blobs; an added or deleted
+path requires its present blob. `require_candidate_path_coverage` separately
+checks the selected immutable path requirements, including any stronger
+explicit side requirements. A coordinator reread alone cannot substitute
+for an observed diff or blob read.
 
 Missing dispatch receipt or reviewer completion, inconsistent tool results,
 or a missing report rejects admission. Every attributed reviewer tool event
