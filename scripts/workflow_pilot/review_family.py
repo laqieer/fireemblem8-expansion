@@ -1785,7 +1785,7 @@ class ReviewSession:
         self.local_findings: dict[str, Finding] = {}
         self.local_triage: dict[str, tuple[bool, str]] = {}
         self.triaged_report = None
-        self.commentary_violation = False
+        self.reviewer_statement_violation = False
         self.rounds = RoundState()
         self.accepted: dict[str, Finding] = {}
         self.attempted_candidate_paths: set[str] = set()
@@ -2400,16 +2400,19 @@ class ReviewSession:
         self.local_triage[finding_id] = accepted, reason
 
     def triage_report(self, report: _ReviewReport, findings: tuple[Finding, ...], *,
-                      contradictory_commentary: tuple[str, ...] = ()) -> None:
+                      contradictory_statements: tuple[str, ...] = ()) -> None:
         """Bind the coordinator's complete assessment to the observed report and commentary."""
         require(type(report) is _ReviewReport and report is self.report,
                 "report triage has the wrong candidate or report")
-        require(isinstance(contradictory_commentary, tuple)
-                and all(isinstance(item, str) and item in report.reviewer_commentary
-                        for item in contradictory_commentary),
-                "contradictory commentary was not observed")
-        self.commentary_violation = self.commentary_violation or bool(contradictory_commentary)
-        require(not self.commentary_violation, "reviewer commentary contradicts the assignment")
+        require(isinstance(contradictory_statements, tuple), "invalid contradictory statements")
+        sources = (report.content, *report.reviewer_commentary)
+        observed = tuple(
+            isinstance(item, str) and bool(item.strip())
+            and any(item in source for source in sources)
+            for item in contradictory_statements)
+        self.reviewer_statement_violation = self.reviewer_statement_violation or any(observed)
+        require(all(observed), "contradictory statement was not observed")
+        require(not self.reviewer_statement_violation, "reviewer statement contradicts the assignment")
         require(report.head == self.head, "report triage has the wrong candidate or report")
         require(self.triaged_report is None, "report has already been triaged")
         require(isinstance(findings, tuple) and len(findings) <= MAX_FINDINGS,
@@ -2442,7 +2445,7 @@ class ReviewSession:
         self.triaged_report = report
 
     def validate_local_triage(self) -> None:
-        require(not self.commentary_violation, "reviewer commentary contradicts the assignment")
+        require(not self.reviewer_statement_violation, "reviewer statement contradicts the assignment")
         if self.report is not None:
             require(self.triaged_report is self.report,
                     "complete coordinator triage of the actual report is required")

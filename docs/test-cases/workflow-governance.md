@@ -1362,10 +1362,15 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    identify that observed statement as contradictory during coordinator
    triage; readiness must remain blocked, even if the statement is identified
    after earlier triage or a candidate advance. An invented statement must
-   not be attributed to the reviewer. These synthetic statements do not prove
-   a real prohibited action or mechanically classify arbitrary language. Run
+   not be attributed to the reviewer. Identify a nonempty statement within a
+   longer commentary or final report, and submit an observed and an invented
+   statement together in both orders; the observed contradiction must remain
+   invalidating despite the rejected invented one. These synthetic statements
+   do not prove a real prohibited action or mechanically classify arbitrary language. Run
    `CliReviewRuntimeTests.test_coordinator_triages_exact_observed_reviewer_commentary`
-   and `CliReviewRuntimeTests.test_late_commentary_contradiction_invalidates_prior_triage`.
+   `CliReviewRuntimeTests.test_late_commentary_contradiction_invalidates_prior_triage`,
+   `CliReviewRuntimeTests.test_partial_and_final_report_contradictions_invalidate_triage`
+   and `CliReviewRuntimeTests.test_mixed_observed_and_unobserved_contradictions_remain_sticky`.
    Start two independent root-bound tasks with the same dispatch, reviewer,
    candidate and scope. Finishing or aborting the first using the second
    runtime must reject without releasing it; each matching runtime must still

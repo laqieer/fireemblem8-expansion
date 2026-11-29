@@ -757,10 +757,13 @@ binds each finding to the task, candidate, subject, sibling family and
 observed source path before readiness. The immutable report also exposes the
 bounded reviewer commentary observed in the assigned interaction. The
 coordinator must assess that commentary as well as the final report and pass
-any exact observed contradictory statements as `contradictory_commentary`
-to `triage_report`. Such a statement invalidates the assessment permanently,
+any exact observed contradictory text as `contradictory_statements`
+to `triage_report`. A nonempty substring may identify a statement within either
+source. Such a statement invalidates the assessment permanently,
 including when identified after initial triage or a candidate advance. An
-invented statement cannot be attributed to the reviewer. Report and commentary
+invented statement cannot be attributed to the reviewer; an observed
+contradiction remains invalidating even if another supplied statement is
+unobserved. Report and commentary
 triage are trusted coordinator decisions, not automatically proven absence of
 omitted findings or prohibited intent. The adapter does not classify natural
 language as permission: writing a report is not necessarily a repository write.

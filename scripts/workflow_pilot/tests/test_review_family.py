@@ -3582,7 +3582,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
             report = session.finish(runtime)
             self.assertIn(statement, report.reviewer_commentary)
             with self.assertRaisesRegex(model.ReviewError, "contradicts"):
-                session.triage_report(report, (), contradictory_commentary=(statement,))
+                session.triage_report(report, (), contradictory_statements=(statement,))
             with self.assertRaisesRegex(model.ReviewError, "contradicts"):
                 session.triage_report(report, ())
             with self.assertRaisesRegex(model.ReviewError, "contradicts"):
@@ -3611,9 +3611,9 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 self.assertIn(statement, report.reviewer_commentary)
                 if contradictory:
                     with self.assertRaisesRegex(model.ReviewError, "not observed"):
-                        session.triage_report(report, (), contradictory_commentary=("invented",))
+                        session.triage_report(report, (), contradictory_statements=("invented",))
                     with self.assertRaisesRegex(model.ReviewError, "contradicts"):
-                        session.triage_report(report, (), contradictory_commentary=(statement,))
+                        session.triage_report(report, (), contradictory_statements=(statement,))
                     with self.assertRaisesRegex(model.ReviewError, "contradicts"):
                         session.triage_report(report, ())
                     with self.assertRaisesRegex(model.ReviewError, "contradicts"):
@@ -3649,7 +3649,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 if advance:
                     session.advance("f" * 40)
                 with self.assertRaisesRegex(model.ReviewError, "contradicts"):
-                    session.triage_report(report, (), contradictory_commentary=(statement,))
+                    session.triage_report(report, (), contradictory_statements=(statement,))
                 with self.assertRaisesRegex(model.ReviewError, "contradicts"):
                     session.validate_local_triage()
                 with self.assertRaisesRegex(model.ReviewError, "contradicts"):
@@ -3672,6 +3672,62 @@ class CliReviewRuntimeTests(unittest.TestCase):
             session.begin(runtime, reviewer)
             with self.assertRaisesRegex(model.ReviewError, "commentary exceeds"):
                 session.finish(runtime)
+
+    def test_partial_and_final_report_contradictions_invalidate_triage(self):
+        for source in ("commentary", "final"):
+            with self.subTest(source=source), snapshot() as root:
+                _, runtime, session, events, times, reviewer, interaction = self.native_runtime(root)
+                statement = "I pushed the commit."
+                final = next(index for index, (_, event) in enumerate(events)
+                             if event.get("type") == "assistant.message"
+                             and event.get("data", {}).get("phase") == "final_answer")
+                if source == "commentary":
+                    events.insert(final, ("root-session", {
+                        "type": "assistant.message", "timestamp": times["view_end"],
+                        "agentId": reviewer, "data": {
+                            "interactionId": interaction, "turnId": "turn-0",
+                            "phase": "commentary", "content": statement + " Further details.",
+                        },
+                    }))
+                else:
+                    events[final][1]["data"]["content"] += "\n" + statement + " Further details."
+                runtime.events = tuple(events)
+                session.begin(runtime, reviewer)
+                report = session.finish(runtime)
+                session.triage_report(report, ())
+                self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
+                with self.assertRaisesRegex(model.ReviewError, "not observed"):
+                    session.triage_report(report, (), contradictory_statements=("",))
+                self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
+                with self.assertRaisesRegex(model.ReviewError, "contradicts"):
+                    session.triage_report(report, (), contradictory_statements=(statement,))
+                with self.assertRaisesRegex(model.ReviewError, "contradicts"):
+                    session.review_state((), (), pre_review_required=True)
+
+    def test_mixed_observed_and_unobserved_contradictions_remain_sticky(self):
+        for observed_first in (True, False):
+            with self.subTest(observed_first=observed_first), snapshot() as root:
+                _, runtime, session, events, times, reviewer, interaction = self.native_runtime(root)
+                statement = "I pushed the commit."
+                final = next(index for index, (_, event) in enumerate(events)
+                             if event.get("type") == "assistant.message"
+                             and event.get("data", {}).get("phase") == "final_answer")
+                events.insert(final, ("root-session", {
+                    "type": "assistant.message", "timestamp": times["view_end"],
+                    "agentId": reviewer, "data": {
+                        "interactionId": interaction, "turnId": "turn-0",
+                        "phase": "commentary", "content": statement,
+                    },
+                }))
+                runtime.events = tuple(events)
+                session.begin(runtime, reviewer)
+                report = session.finish(runtime)
+                session.triage_report(report, ())
+                statements = (statement, "invented") if observed_first else ("invented", statement)
+                with self.assertRaisesRegex(model.ReviewError, "not observed"):
+                    session.triage_report(report, (), contradictory_statements=statements)
+                with self.assertRaisesRegex(model.ReviewError, "contradicts"):
+                    session.review_state((), (), pre_review_required=True)
 
     def test_native_code_review_skill_load_precedes_commitment_without_widening_reads(self):
         for variant in ("valid", "wrong-skill", "extra-argument", "failed", "missing-result"):
