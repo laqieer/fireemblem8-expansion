@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tracemalloc
 import unittest
 from datetime import timedelta
 from pathlib import Path
@@ -1876,6 +1877,185 @@ class NativeObservationTests(unittest.TestCase):
         with self.assertRaisesRegex(observations.ObservationError, "CLI session changed"):
             reserve_task(f)
         self.assertEqual(f.state["assignments"], [])
+
+    def test_native_reservation_accepts_oversized_historical_tool_output(self):
+        path = self.fixture.parent_log
+        root = native_event("session.start", "root", sessionId="coordinator-session")
+        encode = lambda event: json.dumps(event).encode("utf-8") + b"\n"
+        for field in ("result", "error"):
+            with self.subTest(field=field):
+                payload = {"content" if field == "result" else "message":
+                           "x" * (observations.MAX_JSON_BYTES + 1)}
+                large = native_event("tool.execution_complete", "old", **{field: payload})
+                path.write_bytes(encode(root) + encode(large))
+                cursor = observations.cli_reservation_cursor(path, "coordinator-session")
+                self.assertEqual(cursor["offset"], path.stat().st_size)
+                with path.open("ab") as output:
+                    output.write(encode(large))
+                with self.assertRaisesRegex(observations.ObservationError, "CLI event exceeds 1 MiB"):
+                    observations.cli_event_batch(path, cursor)
+
+                path.write_bytes(encode(root) + encode(large) + encode(
+                    native_event("session.start", "other", sessionId="different-session")))
+                with self.assertRaisesRegex(observations.ObservationError, "CLI session changed"):
+                    observations.cli_reservation_cursor(path, "coordinator-session")
+
+    def test_native_reservation_retains_partial_oversized_record(self):
+        path = self.fixture.parent_log
+        root = json.dumps(native_event("session.start", "root",
+                                       sessionId="coordinator-session")).encode() + b"\n"
+        record = json.dumps(native_event("tool.execution_complete", "old",
+                            result={"content": "x" * (observations.MAX_JSON_BYTES + 1)})).encode() + b"\n"
+        path.write_bytes(root + record[:-1])
+        cursor = observations.cli_reservation_cursor(path, "coordinator-session")
+        self.assertEqual(cursor["offset"], len(root))
+        with path.open("ab") as output:
+            output.write(record[-1:])
+        with self.assertRaisesRegex(observations.ObservationError, "CLI event exceeds 1 MiB"):
+            observations.cli_event_batch(path, cursor)
+
+    def test_native_reservation_rejects_malformed_oversized_history(self):
+        path = self.fixture.parent_log
+        root = json.dumps(native_event("session.start", "root",
+                                       sessionId="coordinator-session")).encode() + b"\n"
+        large = b"x" * (observations.MAX_JSON_BYTES + 1)
+        for content in (
+            large + b"\\q",
+            large + b"\\ud800",
+            large + b"\xff",
+        ):
+            with self.subTest(suffix=content[-6:]):
+                path.write_bytes(root + b'{"type":"tool.execution_complete","id":"old",'
+                                 b'"timestamp":"2026-01-01T00:00:00Z",'
+                                 b'"data":{"result":{"content":"' + content + b'"}}}\n')
+                with self.assertRaises(observations.ObservationError):
+                    observations.cli_reservation_cursor(path, "coordinator-session")
+
+    def test_native_reservation_rejects_unsupported_oversized_history(self):
+        path = self.fixture.parent_log
+        root = json.dumps(native_event("session.start", "root",
+                                       sessionId="coordinator-session")).encode() + b"\n"
+        huge = "x" * (observations.MAX_JSON_BYTES + 1)
+        for event in (
+            native_event("session.start", "other", sessionId="different-session", extra=huge),
+            native_event("tool.execution_complete", "old", other=huge),
+            native_event("tool.execution_complete", "old",
+                         result={"content": huge}, extra="\0historical-oversized-tool-output"),
+            native_event("tool.execution_complete", "old",
+                         error={"message": "x" * 20000}, other=["x" * 10000] * 104),
+        ):
+            with self.subTest(kind=event["type"], keys=tuple(event["data"])):
+                path.write_bytes(root + json.dumps(event).encode() + b"\n")
+                with self.assertRaises(observations.ObservationError):
+                    observations.cli_reservation_cursor(path, "coordinator-session")
+        encoded_short = b"\\u0078" * 200000
+        path.write_bytes(root + b'{"type":"tool.execution_complete","id":"old",'
+                         b'"timestamp":"2026-01-01T00:00:00Z",'
+                         b'"data":{"error":{"message":"' + encoded_short + b'"}}}\n')
+        with self.assertRaisesRegex(observations.ObservationError, "oversized encoded"):
+            observations.cli_reservation_cursor(path, "coordinator-session")
+
+    def test_native_reservation_accepts_escaped_short_metadata(self):
+        path = self.fixture.parent_log
+        encode = lambda event: json.dumps(event).encode("utf-8") + b"\n"
+        root = native_event("session.start", "root", sessionId="coordinator-session")
+        large = native_event("tool.execution_complete", "old",
+                             error={"message": "x" * (observations.MAX_JSON_BYTES + 1)},
+                             metadata="\U0001f600" * 2000)
+        path.write_bytes(encode(root) + encode(large))
+        cursor = observations.cli_reservation_cursor(path, "coordinator-session")
+        self.assertEqual(cursor["offset"], path.stat().st_size)
+
+    def test_native_reservation_accepts_oversized_unicode_output(self):
+        path = self.fixture.parent_log
+        root = native_event("session.start", "root", sessionId="coordinator-session")
+        large = native_event("tool.execution_complete", "old",
+                             error={"message": "\u00e9" * (observations.MAX_JSON_BYTES // 2 + 1)})
+        for ascii_only in (True, False):
+            with self.subTest(ascii_only=ascii_only):
+                path.write_bytes((json.dumps(root) + "\n"
+                                  + json.dumps(large, ensure_ascii=ascii_only) + "\n").encode())
+                cursor = observations.cli_reservation_cursor(path, "coordinator-session")
+                self.assertEqual(cursor["offset"], path.stat().st_size)
+
+    def test_native_reservation_rejects_history_changed_between_passes(self):
+        path = self.fixture.parent_log
+        encode = lambda event: json.dumps(event).encode("utf-8") + b"\n"
+        root = native_event("session.start", "root", sessionId="coordinator-session")
+        large = native_event("tool.execution_complete", "old",
+                             error={"message": "x" * (observations.MAX_JSON_BYTES + 1)})
+        path.write_bytes(encode(root) + encode(large))
+        decoder = observations.codecs.getincrementaldecoder
+
+        def mutate_before_second_pass(encoding):
+            with path.open("r+b") as output:
+                output.seek(-1, os.SEEK_END)
+                output.write(b" ")
+            return decoder(encoding)
+
+        with mock.patch.object(observations.codecs, "getincrementaldecoder",
+                               side_effect=mutate_before_second_pass):
+            with self.assertRaisesRegex(observations.ObservationError, "changed during scan"):
+                observations.cli_reservation_cursor(path, "coordinator-session")
+
+    def test_native_reservation_rejects_history_changed_after_decoding(self):
+        path = self.fixture.parent_log
+        encode = lambda event: json.dumps(event).encode("utf-8") + b"\n"
+        root = native_event("session.start", "root", sessionId="coordinator-session")
+        large = native_event("tool.execution_complete", "old",
+                             error={"message": "x" * (observations.MAX_JSON_BYTES + 1)})
+        path.write_bytes(encode(root) + encode(large))
+        decode = observations._decode_bytes
+
+        def mutate_after_decode(raw, limit):
+            result = decode(raw, limit)
+            if b"historical-oversized-tool-output" in raw:
+                with path.open("r+b") as output:
+                    output.seek(-1, os.SEEK_END)
+                    output.write(b" ")
+                    output.write(encode(native_event("assistant.turn_start", "appended")))
+            return result
+
+        with mock.patch.object(observations, "_decode_bytes", side_effect=mutate_after_decode):
+            with self.assertRaisesRegex(observations.ObservationError, "changed during scan"):
+                observations.cli_reservation_cursor(path, "coordinator-session")
+
+    def test_native_reservation_does_not_skip_append_during_oversized_record(self):
+        path = self.fixture.parent_log
+        encode = lambda event: json.dumps(event).encode("utf-8") + b"\n"
+        root = native_event("session.start", "root", sessionId="coordinator-session")
+        large = native_event("tool.execution_complete", "old",
+                             error={"message": "x" * (observations.MAX_JSON_BYTES + 1)})
+        path.write_bytes(encode(root) + encode(large))
+        snapshot_size = path.stat().st_size
+        scan = observations._historical_tool_output
+
+        def append_then_scan(source, end_offset):
+            with path.open("ab") as output:
+                output.write(encode(native_event("assistant.turn_start", "concurrent")))
+            return scan(source, end_offset)
+
+        with mock.patch.object(observations, "_historical_tool_output", side_effect=append_then_scan):
+            cursor = observations.cli_reservation_cursor(path, "coordinator-session")
+        self.assertEqual(cursor["offset"], snapshot_size)
+        events, _ = observations.cli_event_batch(path, cursor)
+        self.assertEqual([event["id"] for _, event in events], ["concurrent"])
+
+    def test_native_reservation_bounds_oversized_history_memory(self):
+        path = self.fixture.parent_log
+        root = json.dumps(native_event("session.start", "root",
+                                       sessionId="coordinator-session")).encode() + b"\n"
+        large = json.dumps(native_event("tool.execution_complete", "old",
+                           result={"content": "x" * (8 * observations.MAX_JSON_BYTES)})).encode() + b"\n"
+        path.write_bytes(root + large)
+        tracemalloc.start()
+        try:
+            cursor = observations.cli_reservation_cursor(path, "coordinator-session")
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(cursor["offset"], path.stat().st_size)
+        self.assertLess(peak, 6 * observations.MAX_JSON_BYTES)
 
     def test_native_reservation_does_not_skip_events_appended_during_prefix_read(self):
         f = GitFixture(assign=False)

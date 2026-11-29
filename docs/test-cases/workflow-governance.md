@@ -6648,6 +6648,47 @@ uses the existing read-only host model with D's finite runtime/source
 decision, not an immutable runtime binary snapshot. Generic compiler/native
 policy is unchanged. Unsupported compiler platforms/modes fail closed.
 
+## TC-WORKFLOW-CLI-HISTORY-001: Reserve after oversized historical output
+
+- **Issue:** [#503](https://github.com/laqieer/fireemblem8-expansion/issues/503).
+- **Profile and prerequisites:** source-only Linux checkout, Git and the
+  locked host Python environment. Tests own their temporary logs and require no
+  token, ROM, emulator, save data or feature flags.
+- **Actions:** run the `NativeObservationTests` oversized history,
+  partial-record, malformed-history, unsupported-history, concurrent-append,
+  changed-history, Unicode-output, escaped-metadata, memory-bound and
+  changed-root tests in `test_coordinator_observations.py`.
+  The fixtures begin with the coordinator root and append oversized
+  `tool.execution_complete` output or error text.
+
+  ```bash
+  build/host-python/bin/python3 -I -c 'import sys, unittest; sys.path.insert(0, "."); unittest.main(module=None)' \
+    scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_accepts_oversized_historical_tool_output \
+    scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_retains_partial_oversized_record \
+    scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_rejects_malformed_oversized_history \
+    scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_rejects_unsupported_oversized_history \
+    scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_accepts_escaped_short_metadata \
+    scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_accepts_oversized_unicode_output \
+    scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_rejects_history_changed_between_passes \
+    scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_rejects_history_changed_after_decoding \
+    scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_does_not_skip_append_during_oversized_record \
+    scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_bounds_oversized_history_memory \
+    scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_rejects_changed_root_in_skipped_prefix -v
+  ```
+- **Expected:** reservation passes the complete supported historical records;
+  the same oversized record after reservation rejects. Changed roots,
+  malformed, modified or unsupported shapes reject; escaped short metadata
+  remains valid. Partial and concurrently appended
+  records remain observable, and the 8 MiB history fixture uses less than 6 MiB
+  traced allocation during reservation. Before the fix, the complete
+  historical record rejects with `CLI event exceeds 1 MiB`.
+- **Interactions and limitations:** active event limits and the existing
+  coordinator root, inode and snapshot contract remain unchanged. Other
+  oversized event shapes and strings oversized only in encoding fail closed.
+  No ROM, RAM, save, locale, generated
+  data, debug/release or archival behavior changes. Automated fixtures remove
+  only their own temporary data; no manual judgment is required.
+
 ## TC-WORKFLOW-AGENT-HANDOFF-001: Validate bounded exact-SHA agent handoffs
 
 - **Feature / originating issue:** `workflow-governance` /

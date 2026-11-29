@@ -2727,6 +2727,16 @@ each unique across the retained state, including closed history. The native
 task route may reserve an assignment before the runtime supplies those IDs.
 A successor or independent assignment needs a fresh dispatch identity;
 changing other IDs cannot reuse an old task correlation.
+For a new native reservation, the coordinator scans the fixed log snapshot
+and verifies the root session before observing later events. A complete
+oversized historical `tool.execution_complete` can be scanned with bounded
+memory when its single string exceeding 1 MiB in decoded UTF-8 bytes is
+`data.result.content` or `data.error.message`; the old payload is not admitted
+as evidence. Other
+oversized shapes, including strings oversized only in their encoding, fail
+closed. Partial records remain at the cursor and events
+appended after the snapshot remain observable. Active events still have the
+1 MiB limit, and malformed, replaced, truncated or changed-root logs reject.
 For a bound native owner, every observed event is checked against retained
 lifecycle source IDs before it can advance the state or cursor. Reusing one
 rejects regardless of event type. After the owner is closed, a later event
