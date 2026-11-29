@@ -2509,8 +2509,24 @@ class ReviewSession:
             and any(item in source for source in sources)
             for item in contradictory_statements) if isinstance(contradictory_statements, (tuple, list)) else ()
         self.reviewer_statement_violation = self.reviewer_statement_violation or any(observed)
+        scope_ids = set(report.unknown_file_scopes)
+        if report.candidate_diff is not None and isinstance(file_scope_assessments, (tuple, list)):
+            assessed_paths = set(report.observed_paths)
+            for item in file_scope_assessments:
+                if (not isinstance(item, (tuple, list)) or len(item) != 2
+                        or not isinstance(item[0], str) or item[0] not in scope_ids
+                        or not isinstance(item[1], (tuple, list))):
+                    continue
+                for path in item[1]:
+                    try:
+                        assessed_paths.add(repo_path(path, "assessed review path"))
+                    except ReviewError:
+                        continue
+            self.file_budget_violation = (
+                self.file_budget_violation or len(assessed_paths) > self.lease.max_files)
         require(not self.shell_operation_violation, "reviewer shell operation is prohibited or ambiguous")
         require(not self.reviewer_statement_violation, "reviewer statement contradicts the assignment")
+        require(not self.file_budget_violation, "review file budget exceeded")
         require(isinstance(shell_assessments, tuple)
                 and all(isinstance(item, tuple) and len(item) == 2
                         and all(isinstance(value, str) for value in item)
@@ -2525,7 +2541,6 @@ class ReviewSession:
                         and all(isinstance(path, str) for path in item[1])
                         for item in file_scope_assessments),
                 "invalid file scope assessment")
-        scope_ids = set(report.unknown_file_scopes)
         require(len(file_scope_assessments) == len(scope_ids)
                 and {call_id for call_id, _ in file_scope_assessments} == scope_ids,
                 "complete file scope assessment is required")

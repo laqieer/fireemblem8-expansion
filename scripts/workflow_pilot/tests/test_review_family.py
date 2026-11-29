@@ -1959,6 +1959,39 @@ class CliReviewRuntimeTests(unittest.TestCase):
             with self.assertRaisesRegex(model.ReviewError, "file budget"):
                 session.review_state((), (), pre_review_required=True)
 
+    def test_over_budget_scope_cannot_be_forgotten_by_missing_shell_assessment(self):
+        with snapshot() as root:
+            fixture, runtime, session, events, times, reviewer, interaction = self.native_runtime(root)
+            events.extend([
+                ("root-session", {
+                    "type": "tool.execution_start", "timestamp": times["view_end"],
+                    "agentId": reviewer, "data": {
+                        "interactionId": interaction, "turnId": "turn-0",
+                        "toolCallId": "shell-extra", "toolName": "bash",
+                        "arguments": {"command": "git status --short"},
+                    },
+                }),
+                ("root-session", {
+                    "type": "tool.execution_complete", "timestamp": times["view_end"],
+                    "agentId": reviewer, "data": {
+                        "interactionId": interaction, "turnId": "turn-0",
+                        "toolCallId": "shell-extra", "success": True, "result": {"content": ""},
+                    },
+                }),
+            ])
+            runtime.events = tuple(events)
+            session.begin(runtime, reviewer, max_files=4)
+            report = session.finish(runtime)
+            session.triage_report(
+                report, (), shell_assessments=(("shell-extra", "read-only"),),
+                file_scope_assessments=(("shell-extra", ()),))
+            with self.assertRaises(model.ReviewError):
+                session.triage_report(
+                    report, (),
+                    file_scope_assessments=(("shell-extra", ("extra-context.txt",)),))
+            with self.assertRaisesRegex(model.ReviewError, "file budget"):
+                session.validate_local_triage()
+
     def test_shell_observations_reject_malformed_or_oversized_commands(self):
         for command in ("", None, "\ud800", "x" * (model.MAX_REQUEST_BYTES + 1)):
             with self.subTest(command_type=repr(command)[:24]):
