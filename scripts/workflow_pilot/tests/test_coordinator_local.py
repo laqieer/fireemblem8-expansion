@@ -163,6 +163,8 @@ class CoordinatorLocalTests(unittest.TestCase):
         actual = copy.deepcopy(self.record)
         seed = copy.deepcopy(actual)
         local = seed["local_validation"]
+        # This fixture constructs legacy inline snapshots, not compact references.
+        local.pop("definition_sets", None)
         definitions = {
             "raw": CHECKS["raw"],
             **{f"case-{index}": {**CHECKS["config"], "evidence_id": f"case-{index}"}
