@@ -5000,34 +5000,41 @@ class DiffReviewTests(unittest.TestCase):
                 session.finish(runtime)
 
     def test_full_tree_diff_accepts_empty_pathspec_marker_only_with_matching_bytes(self):
-        for truncated in (False, True):
-            with self.subTest(truncated=truncated), snapshot() as root:
+        for variant in ("complete", "truncated", "retry"):
+            with self.subTest(variant=variant), snapshot() as root:
                 _, runtime, session, events, reviewer, _ = self.native_diff(root)
                 start = next(event for _, event in events
                              if event["type"] == "tool.execution_start"
                              and event["data"].get("toolCallId") == "diff-1")
                 start["data"]["arguments"]["command"] += " --"
-                if truncated:
+                if variant in ("truncated", "retry"):
                     end = next(event for _, event in events
                                if event["type"] == "tool.execution_complete"
                                and event["data"].get("toolCallId") == "diff-1")
+                    if variant == "retry":
+                        retry_start, retry_end = copy.deepcopy(start), copy.deepcopy(end)
+                        retry_start["data"]["toolCallId"] = "diff-retry"
+                        retry_end["data"]["toolCallId"] = "diff-retry"
+                        events.extend((("root-session", retry_start), ("root-session", retry_end)))
                     end["data"]["result"]["content"] = end["data"]["result"]["content"][:-10]
                 runtime.events = tuple(events)
                 session.begin(runtime, reviewer)
-                if truncated:
+                if variant == "truncated":
                     with self.assertRaises(model.ReviewError):
                         session.finish(runtime)
                     self.assertIsNone(session.report)
                     session.abort(runtime)
                 else:
                     report = session.finish(runtime)
-                    session.triage_report(
-                        report, (), shell_assessments=(("diff-1", "read-only"),))
+                    assessments = (("diff-1", "read-only"),)
+                    if variant == "retry":
+                        assessments += (("diff-retry", "read-only"),)
+                    session.triage_report(report, (), shell_assessments=assessments)
                     self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
 
     def test_segmented_diff_requires_complete_matching_coverage(self):
-        for variant in ("complete", "end-beyond-eof", "missing", "gap", "duplicate", "changed",
-                        "different-diff", "outside"):
+        for variant in ("complete", "end-beyond-eof", "retry-truncated", "missing", "gap",
+                        "duplicate", "changed", "different-diff", "outside"):
             with self.subTest(variant=variant), snapshot() as root:
                 _, runtime, session, events, reviewer, _ = self.native_diff(root)
                 start = next(event for _, event in events
@@ -5070,13 +5077,21 @@ class DiffReviewTests(unittest.TestCase):
                     if variant == "changed":
                         second_end["data"]["result"]["content"] += "changed"
                     events.extend((("root-session", second_start), ("root-session", second_end)))
+                if variant == "retry-truncated":
+                    retry_start, retry_end = copy.deepcopy(start), copy.deepcopy(end)
+                    retry_start["data"]["toolCallId"] = "diff-retry"
+                    retry_end["data"]["toolCallId"] = "diff-retry"
+                    retry_end["data"]["result"]["content"] = "Output too large to read at once"
+                    events.insert(0, ("root-session", retry_start))
+                    events.insert(1, ("root-session", retry_end))
                 runtime.events = tuple(events)
                 session.begin(runtime, reviewer)
-                if variant in ("complete", "end-beyond-eof"):
+                if variant in ("complete", "end-beyond-eof", "retry-truncated"):
                     report = session.finish(runtime)
-                    session.triage_report(
-                        report, (), shell_assessments=(
-                            ("diff-1", "read-only"), ("diff-2", "read-only")))
+                    assessments = (("diff-1", "read-only"), ("diff-2", "read-only"))
+                    if variant == "retry-truncated":
+                        assessments += (("diff-retry", "read-only"),)
+                    session.triage_report(report, (), shell_assessments=assessments)
                     self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
                 else:
                     with self.assertRaises(model.ReviewError):
@@ -5124,6 +5139,39 @@ class DiffReviewTests(unittest.TestCase):
             session.begin(runtime, reviewer)
             report = session.finish(runtime)
             session.triage_report(report, (), shell_assessments=tuple(assessments))
+            self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
+
+    def test_prescribed_diff_covers_a_renamed_file(self):
+        def candidate(repo):
+            content = "unchanged contents\n" * 10
+            base = repo.commit({"old.txt": content})
+            head = repo.commit({"old.txt": None, "new.txt": content}, parent=base)
+            return {"base": base, "head": head, "paths": {"modified": "new.txt"}}
+
+        with patch(__name__ + ".candidate_fixture", candidate), snapshot() as root:
+            fixture, runtime, session, events, reviewer, _ = self.native_diff(root)
+            default_diff = runtime.candidate_reader.base_tree.git(
+                "diff", "--no-ext-diff", fixture["base"], fixture["head"], "--")
+            self.assertIn(b"rename from old.txt", default_diff)
+            dispatch = next(event for _, event in events
+                            if event["type"] == "tool.execution_start"
+                            and event["data"].get("toolName") == "task")
+            command = dispatch["data"]["arguments"]["prompt"].split("`")[1]
+            command = command.replace("FIRST", "1").replace("LAST", "9999")
+            output = subprocess.run(
+                ["/bin/bash", "-c", command], capture_output=True, check=True).stdout.decode()
+            start = next(event for _, event in events
+                         if event["type"] == "tool.execution_start"
+                         and event["data"].get("toolCallId") == "diff-1")
+            end = next(event for _, event in events
+                       if event["type"] == "tool.execution_complete"
+                       and event["data"].get("toolCallId") == "diff-1")
+            start["data"]["arguments"]["command"] = command
+            end["data"]["result"]["content"] = output
+            runtime.events = tuple(events)
+            session.begin(runtime, reviewer)
+            report = session.finish(runtime)
+            session.triage_report(report, (), shell_assessments=(("diff-1", "read-only"),))
             self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
 
     def test_complete_diff_does_not_require_unused_optional_blob_materialization(self):

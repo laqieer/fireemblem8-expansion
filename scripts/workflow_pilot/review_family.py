@@ -1267,7 +1267,8 @@ def _review_instructions(candidate, subjects, assigned_reads, *, historical=Fals
         "Do not edit, push, comment, request review, dispatch CI or merge. "
         "Inspect the complete candidate diff and relevant context, then report findings "
         "or explicitly report none. Use explicit assigned paths for rg. "
-        f"For large diffs, use `git -C {checkout} diff {base}..{candidate} -- "
+        f"For large diffs, use `git -C {checkout} diff --no-ext-diff --no-textconv "
+        f"--no-renames --no-color --unified=3 {base}..{candidate} -- "
         "| sed -n 'FIRST,LASTp'` with contiguous 1-based inclusive line ranges; "
         "inspect every range. "
         f"Optional blob inputs: {assigned_reads}. "
@@ -1739,8 +1740,8 @@ class CliReviewRuntime:
                         continue
                     body = re.sub(r"\n<shellId: [^\n]+>\s*\Z", "", content)
                     expected = diff(paths, flags)
-                    require(body.encode("utf-8").rstrip(b"\n") == expected.rstrip(b"\n"),
-                            "reviewed Git diff is incomplete or differs from the frozen trees")
+                    if body.encode("utf-8").rstrip(b"\n") != expected.rstrip(b"\n"):
+                        continue
                     covered.update(
                         path for path in changes
                         if not paths or any(path == selected or path.startswith(selected + "/")
@@ -1757,14 +1758,15 @@ class CliReviewRuntime:
                         segmented_diffs[key] = (expected, lines, [])
                     expected, lines, intervals = segmented_diffs[key]
                     first, last = interval
-                    require(first <= len(lines), "Git diff segment is outside the frozen diff")
+                    if first > len(lines):
+                        continue
                     last = min(last, len(lines))
                     piece = b"\n".join(lines[first - 1:last])
                     if last < len(lines) or expected.endswith(b"\n"):
                         piece += b"\n"
                     body = re.sub(r"\n<shellId: [^\n]+>\s*\Z", "", content).encode("utf-8")
-                    require(body == piece or piece.endswith(b"\n") and body == piece[:-1],
-                            "reviewed Git diff segment differs from the frozen trees")
+                    if body != piece and not (piece.endswith(b"\n") and body == piece[:-1]):
+                        continue
                     intervals.append((first, last))
         for (_, paths), (_, lines, intervals) in segmented_diffs.items():
             end = 0

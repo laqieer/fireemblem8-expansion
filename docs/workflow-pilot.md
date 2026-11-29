@@ -762,7 +762,9 @@ compared to the expected bytes, not searched for a warning phrase that could
 itself be part of a complete candidate. When a diff is too large for one tool
 result, the reviewer can use the same recognized Git diff command followed by
 `| sed -n 'FIRST,LASTp'`, with positive inclusive line numbers. Each returned
-segment is compared with the corresponding frozen diff bytes; coverage requires
+segment is compared with the corresponding frozen diff bytes; mismatched or
+truncated attempts supply no coverage but do not prevent later complete
+matching retries. Coverage requires
 the union of verified ranges for the same flags and paths to cover the whole
 diff. Every command still requires coordinator assessment. A single diff line
 larger than the tool output limit cannot be proved by this line-range method;

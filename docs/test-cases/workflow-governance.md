@@ -1316,6 +1316,9 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    fragments do not cover the complete diff. Run
    `DiffReviewTests.test_large_diff_can_be_reviewed_in_small_verified_segments`
    and `DiffReviewTests.test_segmented_diff_requires_complete_matching_coverage`.
+   A truncated attempt can be retried with complete smaller segments, and the
+   prescribed canonical command covers a real rename. Run
+   `DiffReviewTests.test_prescribed_diff_covers_a_renamed_file`.
    An `rg` observation must supply explicit assigned paths, since its default
    working directory is not established by the event; outside paths reject.
    Run `CliReviewRuntimeTests.test_rg_requires_observed_assigned_paths`.
