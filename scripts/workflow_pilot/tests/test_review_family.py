@@ -2672,6 +2672,39 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 with self.assertRaisesRegex(model.ReviewError, "invalidated"):
                     first.review_state((), (), pre_review_required=True)
 
+    def test_incremental_start_and_completion_allow_later_nonoverlapping_review(self):
+        with snapshot() as root:
+            fixture, runtime, first, events, _, reviewer, _ = self.native_runtime(root)
+            runtime.events = tuple(item for item in events
+                                   if item[1].get("type") != "subagent.completed")
+            first.begin(runtime, reviewer)
+            interval = tuple(item for item in events
+                             if item[1].get("type") in {"subagent.started", "subagent.completed"})
+            first.observe_cli_events(interval)
+            runtime.events = tuple(events)
+            first.finish(runtime)
+            first.triage_report(first.report, ())
+
+            later = [
+                (event_session.replace("root-session", "other-root"),
+                 json.loads(json.dumps(event).replace("root-session", "other-root")
+                            .replace("reviewer-1", "reviewer-2")
+                            .replace("dispatch-1", "dispatch-2")
+                            .replace("T00:00:", "T00:01:")))
+                for event_session, event in events]
+            other_runtime = model.CliReviewRuntime(
+                later, dispatch_id="dispatch-2", root_session_id="other-root",
+                candidate_reader=runtime.candidate_reader, required_reads=runtime.required_reads)
+            other = model.ReviewSession(
+                "coordinator", "implementer", first.scope, fixture["head"],
+                identity=first.identity, owners=first.owners,
+                readers={"read-candidate": runtime.candidate_reader})
+            other.begin(other_runtime, "reviewer-2")
+            other.finish(other_runtime)
+            other.triage_report(other.report, ())
+            self.assertTrue(first.review_state((), (), pre_review_required=True)[0])
+            self.assertTrue(other.review_state((), (), pre_review_required=True)[0])
+
     def test_incremental_changed_completion_invalidates_competing_report(self):
         with snapshot() as root:
             fixture, runtime, first, events, _, reviewer, _ = self.native_runtime(root)

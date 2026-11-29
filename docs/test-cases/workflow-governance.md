@@ -1590,7 +1590,10 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    binary blob materializations; matching output does not prove comprehension.
    Reject a truncated or wrong-tree diff, missing receipt or terminal,
    prohibited activity, wrong owner/head and overlapping leases. Confirm
-   report triage is mandatory and that a real review completed after the first
+   an incremental matching start/completion snapshot followed by the full
+   validated record permits a later nonoverlapping review; contradictory
+   interval observations must remain ineligible. Confirm report triage is
+   mandatory and that a real review completed after the first
    remote review cannot satisfy pre-review chronology. Synthetic
    fixtures cover parser/reducer negatives only; they do not replace the
    genuine CLI task observation above. Tool availability and event visibility

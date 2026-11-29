@@ -927,6 +927,7 @@ class _OwnedReview:
     completed_at: str | None = None
     interval_start: datetime | None = None
     interval_end: datetime | None = None
+    dispatch_started_at: datetime | None = None
     unknown_start: bool = False
     unknown_end: bool = False
     admitted_event_keys: frozenset[str] = frozenset()
@@ -1148,12 +1149,16 @@ class ReviewOwnership:
                 elif (valid_start and start is not None and len(starts) == len(completions) == 1
                       and (len(dispatches) == 1
                            or not dispatches and (start_event is None
-                                                  or previous_end is not None))):
+                                                  or previous_end is not None
+                                                  or observed.dispatch_started_at is not None
+                                                  and observed.started_at is not None
+                                                  and start == timestamp(observed.started_at)
+                                                  and data.get("interactionId") == observed.interaction))):
                     completion_event = completions[0]
                     interaction = data.get("interactionId")
                     try:
                         dispatch = (timestamp(dispatches[0].get("timestamp"))
-                                    if dispatches else start)
+                                    if dispatches else observed.dispatch_started_at or start)
                         completion = timestamp(completion_event.get("timestamp"))
                     except ReviewError:
                         pass
@@ -2110,6 +2115,9 @@ class ReviewSession:
                         self._observe_cli_identity(record, retain=True)
             if self.owners is not None:
                 self.owners.bind_dispatch(self, task)
+                if isinstance(runtime, CliReviewRuntime):
+                    self.owners.record_for(self).dispatch_started_at = timestamp(
+                        runtime.dispatch_started_at)
         except Exception:
             if reserved and not dispatched:
                 self.owners.release_before_dispatch(self)
