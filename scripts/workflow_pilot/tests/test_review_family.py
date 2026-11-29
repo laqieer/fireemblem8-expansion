@@ -5764,7 +5764,7 @@ class DiffReviewTests(unittest.TestCase):
                              {change.path for change in report.candidate_diff.changes})
             self.assertEqual(report.candidate_reads, ())
 
-    def test_complete_binary_patch_covers_added_modified_and_deleted_blobs(self):
+    def test_encoded_binary_patch_does_not_cover_binary_blobs(self):
         with snapshot() as root:
             base = root.commit({
                 "modified.bin": b"\0old content",
@@ -5782,12 +5782,12 @@ class DiffReviewTests(unittest.TestCase):
             full = reader.base_tree.git("diff", *args, "--binary", base, head, "--").decode()
             marker = reader.base_tree.git("diff", *args, base, head, "--").decode()
             self.assertIn("GIT binary patch", full)
-            self.assertEqual(model._observed_diff_paths(reader, paths, [full]), paths)
+            self.assertEqual(model._observed_diff_paths(reader, paths, [full]), set())
             self.assertEqual(model._observed_diff_paths(reader, paths, [marker]), set())
             truncated = full[:full.index("GIT binary patch") + len("GIT binary patch")]
             self.assertEqual(model._observed_diff_paths(reader, paths, [truncated]), set())
 
-    def test_binary_patch_supplies_pre_review_coverage(self):
+    def test_binary_patch_alone_does_not_grant_pre_review_readiness(self):
         with snapshot() as root:
             fixture, runtime, session, events, reviewer, _ = self.native_diff(root, binary=True)
             reader = runtime.candidate_reader
@@ -5804,7 +5804,8 @@ class DiffReviewTests(unittest.TestCase):
             session.triage_report(
                 report, (), shell_assessments=(("diff-1", "read-only"),),
                 file_scope_assessments=self.diff_scope_assessments(runtime, report))
-            self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
+            with self.assertRaisesRegex(model.ReviewError, "missing candidate path coverage"):
+                session.review_state((), (), pre_review_required=True)
 
     def test_type_change_requires_both_observed_patch_sections(self):
         def candidate(repo):

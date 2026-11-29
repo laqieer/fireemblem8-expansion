@@ -774,11 +774,10 @@ coordinator judgments, not proof of unobserved behavior or of complete review
 coverage.
 `CandidateDiffCoverage` records only paths covered by an observed complete diff
 that the coordinator compares with the immutable base/head trees. It includes
-deletions and mode changes, but a binary-change marker alone is not content
-coverage. A complete matching `git diff --binary` patch includes binary change
-data and may supply coverage; the reviewer must decode or otherwise inspect
-the changes. Neither form proves reviewer comprehension. Binary blob reads
-through supplied materializations remain available. Truncated, wrong-tree
+deletions and mode changes, but neither a binary-change marker nor an encoded
+`git diff --binary` patch establishes content coverage. Use supplied binary
+blob materializations for those paths. These observations do not prove reviewer
+comprehension. Truncated, wrong-tree
 or incomplete diff observations do not cover the missing paths. Content is
 compared to the expected bytes, not searched for a warning phrase that could
 itself be part of a complete candidate. When a diff is too large for one tool

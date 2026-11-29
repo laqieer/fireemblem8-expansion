@@ -1585,10 +1585,9 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    `DiffReviewTests.test_complete_diff_does_not_require_unused_optional_blob_materialization`.
    Test unchanged supporting context through actual blob observations.
    Run `DiffReviewTests` and the focused role/ownership controls. Include
-   deleted, mode-only and binary diff changes; a complete matching
-   `git diff --binary` patch covers added, modified and deleted binary data,
-   but a binary marker alone does not cover the path. Decode or otherwise
-   inspect binary changes; matching output does not prove comprehension.
+   deleted, mode-only and binary diff changes; neither a binary marker nor an
+   encoded `git diff --binary` patch alone covers binary paths. Read supplied
+   binary blob materializations; matching output does not prove comprehension.
    Reject a truncated or wrong-tree diff, missing receipt or terminal,
    prohibited activity, wrong owner/head and overlapping leases. Confirm
    report triage is mandatory and that a real review completed after the first
