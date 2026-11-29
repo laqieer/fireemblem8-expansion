@@ -4754,6 +4754,8 @@ class CliReviewRuntimeTests(unittest.TestCase):
             _, runtime, session, events, _, reviewer, _ = self.native_runtime(root)
             session.begin(runtime, reviewer)
             session.finish(runtime)
+            session.triage_report(session.report, ())
+            self.assertTrue(session.review_state((), (), pre_review_required=False)[0])
             late_turn = ("root-session", {
                 "type": "assistant.turn_start", "timestamp": "2026-01-01T00:00:20Z",
                 "agentId": reviewer, "data": {"turnId": "turn-1"},
@@ -4778,8 +4780,10 @@ class CliReviewRuntimeTests(unittest.TestCase):
             self.assertTrue(other.review_state((), (), pre_review_required=False)[0])
             with self.assertRaisesRegex(model.ReviewError, "genuine reviewer task observation"):
                 other.review_state((), (), pre_review_required=True)
-            with self.assertRaisesRegex(model.ReviewError, "invalidated"):
-                session.review_state((), (), pre_review_required=True)
+            for required in (False, True):
+                with self.subTest(pre_review_required=required):
+                    with self.assertRaisesRegex(model.ReviewError, "invalidated"):
+                        session.review_state((), (), pre_review_required=required)
 
     def test_late_in_turn_tool_event_at_completion_invalidates_report(self):
         with snapshot() as root:

@@ -2545,7 +2545,7 @@ class ReviewSession:
         require(type(cli_events_complete) is bool, "CLI snapshot completeness must be explicit")
         if cli_events or cli_events_complete:
             self.observe_cli_events(cli_events, complete=cli_events_complete)
-        if pre_review_required and self.owners is not None:
+        if self.owners is not None:
             self.owners.validate_session(self)
         require(len({fact.id for fact in facts}) == len(facts), "duplicate remote review")
         self.refresh_reviews(facts)
