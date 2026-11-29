@@ -1,4 +1,4 @@
-"""Exercise refusal through the real selected Grado save menu on ARM."""
+"""Exercise loading and refusal through the real selected Grado save menu on ARM."""
 
 import json
 import os
@@ -18,7 +18,7 @@ import gba_playtest
 import sram_fixture
 import save_format_tool
 from host_mode import live_artifact_testcase
-from probe_bindings import resolve_elf_symbol
+from probe_bindings import resolve_elf_symbol, resolve_elf_symbol_address
 
 
 @live_artifact_testcase("selected Grado save menu")
@@ -83,17 +83,36 @@ class GradoSelectedSaveMenuTests(unittest.TestCase):
             layout = subprocess.run([
                 debugger, "-q", "-batch", elf,
                 "-ex", "p/x &((struct GameSaveBlock *)0)->permanentFlags",
+                "-ex", "p/x &((struct GameSaveBlock *)0)->playSt",
+                "-ex", "p/x &((struct PlaySt *)0)->chapterIndex",
                 "-ex", "p/x &((struct SaveMenu8A20068Proc *)0)->msgId",
                 "-ex", "p/x &((struct Proc *)0)->proc_script",
                 "-ex", "p sizeof(struct Proc)",
+                "-ex", "ptype /o struct PlaySt",
             ], cwd=ROOT, check=True, capture_output=True, text=True, timeout=90)
             values = re.findall(r"^\$\d+ = (0x[0-9a-f]+|[0-9]+)$", layout.stdout, re.MULTILINE)
-            self.assertEqual(len(values), 4, layout.stdout + layout.stderr)
-            flags_offset, message_offset, script_offset, proc_size = (
+            self.assertEqual(len(values), 6, layout.stdout + layout.stderr)
+            flags_offset, playst_offset, chapter_offset, message_offset, script_offset, proc_size = (
                 int(value, 0) for value in values
             )
+            bitfield = re.search(
+                r"/\*\s*(\d+):\s*(\d+)\s*\|\s*(\d+)\s*\*/"
+                r"\s*u8\s+save_menu_type\s*:\s*(\d+)\s*;",
+                layout.stdout,
+            )
+            self.assertIsNotNone(bitfield, layout.stdout + layout.stderr)
+            menu_offset, menu_shift, menu_bytes, menu_width = map(int, bitfield.groups())
+            self.assertEqual(menu_bytes, 1)
+            self.assertEqual(menu_width, 3)
+            self.assertLessEqual(menu_shift + menu_width, 8)
             pool, pool_size = resolve_elf_symbol(elf, "sProcArray", tools["MODERN_NM"])
             popup, _ = resolve_elf_symbol(elf, "gProcScr_Savemenu_0", tools["MODERN_NM"])
+            flags_live = resolve_elf_symbol_address(elf, "gPermanentFlagBits", tools["MODERN_NM"])
+            chapter_live = (
+                resolve_elf_symbol_address(elf, "gPlaySt", tools["MODERN_NM"]) + chapter_offset
+            )
+            save_menu = resolve_elf_symbol_address(elf, "ProcScr_SaveMenu", tools["MODERN_NM"])
+            battle_map = resolve_elf_symbol_address(elf, "gProc_BMapMain", tools["MODERN_NM"])
             self.assertGreater(proc_size, message_offset + 3)
             self.assertEqual(pool_size % proc_size, 0)
             count = pool_size // proc_size
@@ -126,8 +145,13 @@ class GradoSelectedSaveMenuTests(unittest.TestCase):
                 {
                     "name": f"frame-{frame}", "frame": frame, "framebuffer": False,
                     "probes": [
-                        {"address": f"0x{pool + index * proc_size + field:08x}", "size": 4}
-                        for index in range(count) for field in (script_offset, message_offset)
+                        {"address": f"0x{flags_live + 4:08x}", "size": 1},
+                        {"address": f"0x{flags_live + 10:08x}", "size": 1},
+                        {"address": f"0x{chapter_live:08x}", "size": 1},
+                        *(
+                            {"address": f"0x{pool + index * proc_size + field:08x}", "size": 4}
+                            for index in range(count) for field in (script_offset, message_offset)
+                        ),
                     ],
                 }
                 for frame in (900, 1025, 1175, 1325)
@@ -145,6 +169,11 @@ class GradoSelectedSaveMenuTests(unittest.TestCase):
                     for flag in flags:
                         bit = flag - 101
                         save[flags_start + bit // 8] |= 1 << (bit % 8)
+                    playst_start = sram_fixture.DEBUG_SAVE_GAME0_OFFSET + playst_offset
+                    save[playst_start + chapter_offset] = 2
+                    menu_byte = playst_start + menu_offset
+                    menu_mask = ((1 << menu_width) - 1) << menu_shift
+                    save[menu_byte] = (save[menu_byte] & ~menu_mask) | (2 << menu_shift)
                     sram_fixture._write_debug_save_block_info(
                         save, 0, kind=0, offset=sram_fixture.DEBUG_SAVE_GAME0_OFFSET,
                         size=sram_fixture.DEBUG_SAVE_GAME_SIZE,
@@ -156,6 +185,7 @@ class GradoSelectedSaveMenuTests(unittest.TestCase):
                     gba_playtest.capture(rom, baseline, sram_image=source, sram_output=entry)
                     result = gba_playtest.capture(rom, scenario, sram_image=source, sram_output=after)
                     observed = []
+                    states = []
                     for checkpoint in result["checkpoints"]:
                         probes = {
                             int(probe["address"], 16): int(probe["value"], 16)
@@ -166,11 +196,30 @@ class GradoSelectedSaveMenuTests(unittest.TestCase):
                             for index in range(count)
                             if probes[pool + index * proc_size + script_offset] == popup
                         ])
+                        scripts = [
+                            probes[pool + index * proc_size + script_offset]
+                            for index in range(count)
+                        ]
+                        states.append((
+                            probes[flags_live + 4] & 0xC0,
+                            probes[flags_live + 10] & 0x01,
+                            probes[chapter_live],
+                            scripts.count(save_menu),
+                            scripts.count(battle_map),
+                        ))
                     expected = [[], [], [0x0D52], []] if case == "conflict" else [[], [], [], []]
                     self.assertEqual(observed, expected)
                     if case == "conflict":
                         self.assertEqual(len(entry.read_bytes()), 0x8000)
                         self.assertEqual(entry.read_bytes(), after.read_bytes())
+                    else:
+                        for state in states[:2]:
+                            self.assertEqual(state[:2], (0, 0))
+                            self.assertGreater(state[3], 0)
+                            self.assertEqual(state[4], 0)
+                        for state in states[2:]:
+                            self.assertEqual(state[:4], (0x40, 1, 2, 0))
+                            self.assertGreater(state[4], 0)
 
 
 if __name__ == "__main__":

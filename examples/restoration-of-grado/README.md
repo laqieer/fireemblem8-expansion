@@ -413,17 +413,23 @@ replacements, but does not assert rendered UI or campaign behavior.
     `env -u GBA_PLAYTEST_HOST_ONLY python3 -B -m unittest discover -s tools/gba-playtest/tests -p test_grado_save_menu_selected_native.py -v`.
     The test builds the Grado `reference` debug/AAPCS epoch-256 ROM in its
     own temporary build root and checks its ELF payload against the ROM. It
-    creates checksum-valid synthetic normal saves with one valid legitimacy
-    bit or two conflicting bits, and invalidates the alternate Suspend block.
+    creates checksum-valid synthetic direct-map chapter 2 normal saves with
+    one valid legitimacy bit or two conflicting bits, and invalidates the
+    alternate Suspend block. ARM debug type information locates the saved
+    `save_menu_type` bitfield instead of assuming its ABI layout.
     Each capture starts a fresh emulator with a fresh copy of the input.
     The real save menu receives the existing title taps and A at frames 950,
     1100 and 1250. At frames 900 and 1025 neither input has a refusal popup;
     at frame 1175 only the conflicting input has the existing
     `MSG_SAVE_COMPAT_UNKNOWN` popup, and at frame 1325 it is dismissed.
     The entire 32 KiB SRAM captured at menu entry must equal the image after
-    dismissal for the conflicting input. The valid input is the negative
-    control for the popup, not proof that a chapter loaded. The captures use
-    no personal saves; temporary ROM and saves are removed on exit.
+    dismissal for the conflicting input. For the valid input, both saved
+    flags must appear in live state, chapter 2 must be active, the save menu
+    must exit and the battle-map Proc must start. The earlier checkpoints
+    verify that the flags were clear and the menu was still active. Omitting
+    the real valid-save loader must fail these assertions. This synthetic
+    direct-map fixture does not establish a playable campaign. The captures
+    use no personal saves; temporary ROM and saves are removed on exit.
 
 The module's fixed-frame captures retain the 120-frame bound. Semantic captures
 stop when their completion phase and expected record count are observed, with
