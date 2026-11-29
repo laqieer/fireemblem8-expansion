@@ -1266,7 +1266,8 @@ def _review_instructions(candidate, subjects, assigned_reads, *, historical=Fals
         f"base SHA {base}, checkout {checkout}, scope {', '.join(sorted(subjects))}. "
         "Do not edit, push, comment, request review, dispatch CI or merge. "
         "Inspect the complete candidate diff and relevant context, then report findings "
-        f"or explicitly report none. Optional blob inputs: {assigned_reads}. "
+        "or explicitly report none. Use explicit assigned paths for rg. "
+        f"Optional blob inputs: {assigned_reads}. "
         "Each supplied entry is [path, side, file, encoding]; if used, read it completely "
         "and decode base64 inputs before review."
     )
@@ -1310,7 +1311,6 @@ def _candidate_diff_command(command, *, checkout, base, head):
     if "--" in args:
         marker = args.index("--")
         options, paths = args[:marker], args[marker + 1:]
-        require(bool(paths), "empty Git diff path selection")
         require(all(re.fullmatch(r"[A-Za-z0-9._/-]+", path) for path in paths),
                 "unverified Git pathspec")
         paths = [repo_path(path, "Git diff path") for path in paths]
@@ -1347,7 +1347,7 @@ def _review_tool_start(data, *, checkout, base, head, assigned_paths):
         except ReviewError:
             return None
     elif name in {"view", "rg"}:
-        paths = [args.get("path")] if name == "view" else args.get("paths", [checkout])
+        paths = [args.get("path")] if name == "view" else args.get("paths")
         if isinstance(paths, str):
             paths = [paths]
         require(isinstance(paths, (tuple, list)) and bool(paths), "review paths are missing")
@@ -1460,6 +1460,8 @@ class CliReviewRuntime:
         require(data.get("toolName") == "task", "review dispatch is not a task operation")
         arguments = data.get("arguments")
         require(isinstance(arguments, dict), "review task arguments are missing")
+        require(arguments.get("agent_type") == "code-review",
+                "review dispatch role is unsupported")
         prompt = arguments.get("prompt")
         require(isinstance(prompt, str) and prompt.strip(), "review task prompt is missing")
         self.prompt = prompt
@@ -2428,9 +2430,9 @@ class ReviewSession:
         require(type(report) is _ReviewReport and report is self.report,
                 "report triage has the wrong candidate or report")
         shell_ids = {call_id for call_id, _ in report.unverified_shell_commands}
-        if isinstance(shell_assessments, tuple):
+        if isinstance(shell_assessments, (tuple, list)):
             self.shell_operation_violation = self.shell_operation_violation or any(
-                isinstance(item, tuple) and len(item) == 2
+                isinstance(item, (tuple, list)) and len(item) == 2
                 and isinstance(item[0], str) and isinstance(item[1], str)
                 and item[0] in shell_ids and item[1] in {"prohibited", "ambiguous"}
                 for item in shell_assessments)
@@ -2438,7 +2440,7 @@ class ReviewSession:
         observed = tuple(
             isinstance(item, str) and bool(item.strip())
             and any(item in source for source in sources)
-            for item in contradictory_statements) if isinstance(contradictory_statements, tuple) else ()
+            for item in contradictory_statements) if isinstance(contradictory_statements, (tuple, list)) else ()
         self.reviewer_statement_violation = self.reviewer_statement_violation or any(observed)
         require(not self.shell_operation_violation, "reviewer shell operation is prohibited or ambiguous")
         require(not self.reviewer_statement_violation, "reviewer statement contradicts the assignment")

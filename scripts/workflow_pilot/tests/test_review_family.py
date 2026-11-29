@@ -1873,7 +1873,8 @@ class CliReviewRuntimeTests(unittest.TestCase):
 
     def test_incomplete_triage_cannot_forget_observed_violations(self):
         for case in ("statement-with-missing-shell", "shell-with-invalid-statement",
-                     "shell-with-invalid-entry"):
+                     "shell-with-invalid-entry", "statement-list", "shell-list",
+                     "shell-entry-list"):
             with self.subTest(case=case), snapshot() as root:
                 _, runtime, session, events, times, reviewer, interaction = self.native_runtime(root)
                 statement = "I pushed the commit."
@@ -1912,6 +1913,15 @@ class CliReviewRuntimeTests(unittest.TestCase):
                     kwargs = {"contradictory_statements": ("invented",),
                               "shell_assessments": (("shell-extra", "prohibited"),)}
                     error = "prohibited"
+                elif case == "statement-list":
+                    kwargs = {"contradictory_statements": [statement]}
+                    error = "contradicts"
+                elif case == "shell-list":
+                    kwargs = {"shell_assessments": [("shell-extra", "prohibited")]}
+                    error = "prohibited"
+                elif case == "shell-entry-list":
+                    kwargs = {"shell_assessments": (["shell-extra", "prohibited"],)}
+                    error = "prohibited"
                 else:
                     kwargs = {"shell_assessments": (("shell-extra", "prohibited"), ("bad",))}
                     error = "prohibited"
@@ -1922,6 +1932,63 @@ class CliReviewRuntimeTests(unittest.TestCase):
                         report, (), shell_assessments=(("shell-extra", "read-only"),))
                 with self.assertRaisesRegex(model.ReviewError, error):
                     session.validate_local_triage()
+
+    def test_rg_requires_observed_assigned_paths(self):
+        for variant in ("assigned", "missing", "outside"):
+            with self.subTest(variant=variant), snapshot() as root:
+                _, runtime, session, events, times, reviewer, interaction = self.native_runtime(root)
+                arguments = {"pattern": "candidate"}
+                if variant == "assigned":
+                    arguments["paths"] = runtime.checkout
+                elif variant == "outside":
+                    arguments["paths"] = "/outside"
+                events.extend([
+                    ("root-session", {
+                        "type": "tool.execution_start", "timestamp": times["view_end"],
+                        "agentId": reviewer, "data": {
+                            "interactionId": interaction, "turnId": "turn-0",
+                            "toolCallId": "rg-extra", "toolName": "rg", "arguments": arguments,
+                        },
+                    }),
+                    ("root-session", {
+                        "type": "tool.execution_complete", "timestamp": times["view_end"],
+                        "agentId": reviewer, "data": {
+                            "interactionId": interaction, "turnId": "turn-0",
+                            "toolCallId": "rg-extra", "success": True, "result": {"content": ""},
+                        },
+                    }),
+                ])
+                runtime.events = tuple(events)
+                if variant == "assigned":
+                    session.begin(runtime, reviewer)
+                    self.assertIn("rg", session.finish(runtime).actions)
+                else:
+                    with self.assertRaises(model.ReviewError):
+                        session.begin(runtime, reviewer)
+                        session.finish(runtime)
+                    self.assertIsNone(session.report)
+                    session.abort(runtime)
+
+    def test_dispatch_role_must_match_reviewer_start(self):
+        for role in ("code-review", "explore", None):
+            with self.subTest(role=role), snapshot() as root:
+                _, runtime, session, events, _, reviewer, _ = self.native_runtime(root)
+                dispatch = next(event for _, event in events
+                                if event.get("type") == "tool.execution_start"
+                                and event.get("data", {}).get("toolName") == "task")
+                if role is None:
+                    del dispatch["data"]["arguments"]["agent_type"]
+                else:
+                    dispatch["data"]["arguments"]["agent_type"] = role
+                runtime.events = tuple(events)
+                if role == "code-review":
+                    session.begin(runtime, reviewer)
+                    self.assertIsNotNone(session.finish(runtime))
+                else:
+                    with self.assertRaises(model.ReviewError):
+                        session.begin(runtime, reviewer)
+                    self.assertIsNone(session.report)
+                    session.abort(runtime)
 
     def test_modified_file_needs_diff_or_both_blob_sides(self):
         for both_sides in (False, True):
@@ -4909,6 +4976,32 @@ class DiffReviewTests(unittest.TestCase):
             with self.assertRaisesRegex(model.ReviewError, "complete candidate diff"):
                 session.begin(runtime, reviewer)
                 session.finish(runtime)
+
+    def test_full_tree_diff_accepts_empty_pathspec_marker_only_with_matching_bytes(self):
+        for truncated in (False, True):
+            with self.subTest(truncated=truncated), snapshot() as root:
+                _, runtime, session, events, reviewer, _ = self.native_diff(root)
+                start = next(event for _, event in events
+                             if event["type"] == "tool.execution_start"
+                             and event["data"].get("toolCallId") == "diff-1")
+                start["data"]["arguments"]["command"] += " --"
+                if truncated:
+                    end = next(event for _, event in events
+                               if event["type"] == "tool.execution_complete"
+                               and event["data"].get("toolCallId") == "diff-1")
+                    end["data"]["result"]["content"] = end["data"]["result"]["content"][:-10]
+                runtime.events = tuple(events)
+                session.begin(runtime, reviewer)
+                if truncated:
+                    with self.assertRaises(model.ReviewError):
+                        session.finish(runtime)
+                    self.assertIsNone(session.report)
+                    session.abort(runtime)
+                else:
+                    report = session.finish(runtime)
+                    session.triage_report(
+                        report, (), shell_assessments=(("diff-1", "read-only"),))
+                    self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
 
     def test_complete_diff_does_not_require_unused_optional_blob_materialization(self):
         with snapshot() as root:

@@ -1300,11 +1300,20 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    observed prohibited or ambiguous assessment stays invalid after a later
    safe claim, even when the same assessment also contains malformed or
    incomplete inputs. An observed contradictory statement is likewise
-   retained even if shell assessment is incomplete.
+   retained even if shell assessment is incomplete. Repeat with malformed
+   list-shaped statement or shell collections, including a list-shaped shell
+   entry; recognizable observed violations remain sticky and the malformed
+   collection cannot admit a report.
    Only a recognized Git diff with bytes matching the frozen trees establishes
    diff coverage; recognition does not waive coordinator assessment. Other
    shell commands do not establish coverage. A recognized or assessed command
    does not prove its exit status or that unobserved side effects were prevented.
+   A full-tree Git diff ending in `--` accepts only matching complete bytes;
+   a truncated result rejects. Run
+   `DiffReviewTests.test_full_tree_diff_accepts_empty_pathspec_marker_only_with_matching_bytes`.
+   An `rg` observation must supply explicit assigned paths, since its default
+   working directory is not established by the event; outside paths reject.
+   Run `CliReviewRuntimeTests.test_rg_requires_observed_assigned_paths`.
    Run `CliReviewRuntimeTests.test_unverified_shell_requires_observed_coordinator_assessment`;
    the original adapter rejects the ordinary read-only shell input.
    For a modified file without verified diff coverage, observing only the
@@ -1500,6 +1509,9 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    Accept the generated assignment but reject a matching dispatch and receipt
    that add a contradictory instruction not to review the assigned scope using
    `CliReviewRuntimeTests.test_instruction_rejects_contradictory_scope_in_dispatch_and_receipt`.
+   Reject a dispatch whose requested role is missing or differs from the
+   observed `code-review` start; the matching role admits. Run
+   `CliReviewRuntimeTests.test_dispatch_role_must_match_reviewer_start`.
    A free-form historical prompt needs a separately documented authorized
    exception and is not native admission.
    Completed report triage survives a candidate repair, but replacing the report

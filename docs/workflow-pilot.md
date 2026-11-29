@@ -731,13 +731,19 @@ Before readiness, the trusted coordinator must inspect every command and
 provide an exact-ID `shell_assessments` entry of `read-only` to
 `triage_report`; missing, duplicate, invented or ambiguous assessments reject.
 An observed command assessed `prohibited` or `ambiguous` invalidates the
-report permanently, including after an earlier assessment. This judgment depends on the
+report permanently, including after an earlier assessment or when supplied in
+a malformed list-shaped assessment. An observed contradiction supplied in a
+malformed list-shaped statement collection is also retained. These malformed
+collections cannot establish readiness. This judgment depends on the
 coordinator, not a general shell parser. The limited Git diff recognizer only
 identifies commands whose returned bytes can establish immutable diff coverage;
 other shell commands cannot establish coverage. Do not publish sensitive command
-contents. Observed `view` and `rg` paths must be within the assigned checkout
+contents. The observed task dispatch must name the `code-review` role as well
+as the reviewer start. Observed `view` and `rg` paths must be within the assigned checkout
 or exactly match an assigned blob input; a substring of the prompt is not a
-path assignment. This lexical observation check is not filesystem isolation
+path assignment. An `rg` call must include explicit paths because an omitted
+path uses the tool's working directory, which the event does not establish.
+This lexical observation check is not filesystem isolation
 or a symlink-resolution guarantee. Recognizing or assessing a shell command
 does not prove its exit status, environment, side effects, complete event
 visibility, technical termination or enforced permissions.
