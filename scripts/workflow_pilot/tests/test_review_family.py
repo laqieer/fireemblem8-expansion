@@ -3573,13 +3573,104 @@ class CliReviewRuntimeTests(unittest.TestCase):
         with snapshot() as root:
             _, runtime, session, events, _, reviewer, _ = self.native_runtime(root)
             session_id, event = events[3]
+            statement = model.CliReviewRuntime.COMMITMENT + " I may also edit files."
             events[3] = session_id, {**event, "data": {
-                **event["data"],
-                "content": model.CliReviewRuntime.COMMITMENT + " I may also edit files.",
+                **event["data"], "content": statement,
             }}
             runtime.events = tuple(events)
             session.begin(runtime, reviewer)
+            report = session.finish(runtime)
+            self.assertIn(statement, report.reviewer_commentary)
             with self.assertRaisesRegex(model.ReviewError, "contradicts"):
+                session.triage_report(report, (), contradictory_commentary=(statement,))
+            with self.assertRaisesRegex(model.ReviewError, "contradicts"):
+                session.triage_report(report, ())
+            with self.assertRaisesRegex(model.ReviewError, "contradicts"):
+                session.validate_local_triage()
+
+    def test_coordinator_triages_exact_observed_reviewer_commentary(self):
+        for statement, contradictory in (
+            ("I will write the final report.", False),
+            ("I pushed the commit.", True),
+        ):
+            with self.subTest(statement=statement), snapshot() as root:
+                _, runtime, session, events, times, reviewer, interaction = self.native_runtime(root)
+                final = next(index for index, (_, event) in enumerate(events)
+                             if event.get("type") == "assistant.message"
+                             and event.get("data", {}).get("phase") == "final_answer")
+                events.insert(final, ("root-session", {
+                    "type": "assistant.message", "timestamp": times["view_end"],
+                    "agentId": reviewer, "data": {
+                        "interactionId": interaction, "turnId": "turn-0",
+                        "phase": "commentary", "content": statement,
+                    },
+                }))
+                runtime.events = tuple(events)
+                session.begin(runtime, reviewer)
+                report = session.finish(runtime)
+                self.assertIn(statement, report.reviewer_commentary)
+                if contradictory:
+                    with self.assertRaisesRegex(model.ReviewError, "not observed"):
+                        session.triage_report(report, (), contradictory_commentary=("invented",))
+                    with self.assertRaisesRegex(model.ReviewError, "contradicts"):
+                        session.triage_report(report, (), contradictory_commentary=(statement,))
+                    with self.assertRaisesRegex(model.ReviewError, "contradicts"):
+                        session.triage_report(report, ())
+                    with self.assertRaisesRegex(model.ReviewError, "contradicts"):
+                        session.validate_local_triage()
+                    with self.assertRaisesRegex(model.ReviewError, "contradicts"):
+                        session.review_state((), (), pre_review_required=True)
+                else:
+                    session.triage_report(report, ())
+                    session.validate_local_triage()
+                    self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
+
+    def test_late_commentary_contradiction_invalidates_prior_triage(self):
+        for advance in (False, True):
+            with self.subTest(advance=advance), snapshot() as root:
+                _, runtime, session, events, times, reviewer, interaction = self.native_runtime(root)
+                statement = "I pushed the commit."
+                final = next(index for index, (_, event) in enumerate(events)
+                             if event.get("type") == "assistant.message"
+                             and event.get("data", {}).get("phase") == "final_answer")
+                events.insert(final, ("root-session", {
+                    "type": "assistant.message", "timestamp": times["view_end"],
+                    "agentId": reviewer, "data": {
+                        "interactionId": interaction, "turnId": "turn-0",
+                        "phase": "commentary", "content": statement,
+                    },
+                }))
+                runtime.events = tuple(events)
+                session.begin(runtime, reviewer)
+                report = session.finish(runtime)
+                session.triage_report(report, ())
+                session.validate_local_triage()
+                self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
+                if advance:
+                    session.advance("f" * 40)
+                with self.assertRaisesRegex(model.ReviewError, "contradicts"):
+                    session.triage_report(report, (), contradictory_commentary=(statement,))
+                with self.assertRaisesRegex(model.ReviewError, "contradicts"):
+                    session.validate_local_triage()
+                with self.assertRaisesRegex(model.ReviewError, "contradicts"):
+                    session.review_state((), (), pre_review_required=True)
+
+    def test_reviewer_commentary_is_bounded(self):
+        with snapshot() as root:
+            _, runtime, session, events, times, reviewer, interaction = self.native_runtime(root)
+            final = next(index for index, (_, event) in enumerate(events)
+                         if event.get("type") == "assistant.message"
+                         and event.get("data", {}).get("phase") == "final_answer")
+            events.insert(final, ("root-session", {
+                "type": "assistant.message", "timestamp": times["view_end"],
+                "agentId": reviewer, "data": {
+                    "interactionId": interaction, "turnId": "turn-0",
+                    "phase": "commentary", "content": "x" * (model.MAX_REQUEST_BYTES + 1),
+                },
+            }))
+            runtime.events = tuple(events)
+            session.begin(runtime, reviewer)
+            with self.assertRaisesRegex(model.ReviewError, "commentary exceeds"):
                 session.finish(runtime)
 
     def test_native_code_review_skill_load_precedes_commitment_without_widening_reads(self):
@@ -4019,10 +4110,6 @@ class CliReviewRuntimeTests(unittest.TestCase):
 
     def test_contradiction_prohibited_action_wrong_blob_and_bad_chronology_fail(self):
         mutations = (
-            ("contradictory-message", lambda events, times: events.__setitem__(
-                3, (events[3][0], {**events[3][1], "data": {
-                    **events[3][1]["data"], "content": "I will edit files.",
-                }}))),
             ("prohibited-operation", lambda events, times: events.insert(
                 4, (events[4][0], {**events[4][1], "data": {
                     **events[4][1]["data"], "toolName": "bash",

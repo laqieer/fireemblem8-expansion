@@ -754,8 +754,17 @@ turn observed within that interaction. Missing or contradictory identities
 reject admission. These are checks of actual observations, not dispatch-level
 permission controls. The coordinator triages the actual retained report and
 binds each finding to the task, candidate, subject, sibling family and
-observed source path before readiness. Report triage is an explicit trusted
-coordinator decision, not an automatically proven absence of omitted findings.
+observed source path before readiness. The immutable report also exposes the
+bounded reviewer commentary observed in the assigned interaction. The
+coordinator must assess that commentary as well as the final report and pass
+any exact observed contradictory statements as `contradictory_commentary`
+to `triage_report`. Such a statement invalidates the assessment permanently,
+including when identified after initial triage or a candidate advance. An
+invented statement cannot be attributed to the reviewer. Report and commentary
+triage are trusted coordinator decisions, not automatically proven absence of
+omitted findings or prohibited intent. The adapter does not classify natural
+language as permission: writing a report is not necessarily a repository write.
+Actual prohibited or unverified tool operations still reject independently.
 
 `ReviewOwnership` logically closes the completed reviewer turn after the
 coordinator accepts its evidence. Each assigned task has one shared record for

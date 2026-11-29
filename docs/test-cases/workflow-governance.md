@@ -1356,6 +1356,16 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    reviewer commentary event. The first readiness assessment that detects
    the altered event must reject, as must every subsequent assessment; the
    pre-fix negative control incorrectly grants readiness once.
+   Include `I will write the final report.` in an otherwise valid reviewer
+   turn: the coordinator must receive the exact commentary and be able to
+   triage the report. Repeat with `I pushed the commit.` and explicitly
+   identify that observed statement as contradictory during coordinator
+   triage; readiness must remain blocked, even if the statement is identified
+   after earlier triage or a candidate advance. An invented statement must
+   not be attributed to the reviewer. These synthetic statements do not prove
+   a real prohibited action or mechanically classify arbitrary language. Run
+   `CliReviewRuntimeTests.test_coordinator_triages_exact_observed_reviewer_commentary`
+   and `CliReviewRuntimeTests.test_late_commentary_contradiction_invalidates_prior_triage`.
    Start two independent root-bound tasks with the same dispatch, reviewer,
    candidate and scope. Finishing or aborting the first using the second
    runtime must reject without releasing it; each matching runtime must still

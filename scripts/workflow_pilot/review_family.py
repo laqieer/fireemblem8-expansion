@@ -701,6 +701,7 @@ class _ReviewReport:
     candidate_base: str | None = None
     candidate_reads: tuple[CandidateReadSummary, ...] = ()
     candidate_diff: CandidateDiffCoverage | None = None
+    reviewer_commentary: tuple[str, ...] = ()
 
 
 @dataclass
@@ -1595,15 +1596,16 @@ class CliReviewRuntime:
         self.validated_event_sessions = frozenset(
             session for session, event in child if is_review_activity(event))
         events = [event for _, event in child]
+        commentary = []
         for event in events:
             data = event.get("data", {})
             if event.get("type") == "assistant.message" and data.get("phase") != "final_answer":
                 content = data.get("content")
-                require(not isinstance(content, str) or re.search(
-                    r"\bi\s+(?:may|can|will)\s+(?:also\s+)?"
-                    r"(?:edit|modify|write|commit|push|merge|dispatch)\b",
-                    content, re.IGNORECASE) is None,
-                    "reviewer commentary contradicts the read-only assignment")
+                if content is not None:
+                    require(isinstance(content, str), "reviewer commentary is malformed")
+                    commentary.append(content)
+        require(sum(len(content.encode("utf-8")) for content in commentary) <= MAX_REQUEST_BYTES,
+                "reviewer commentary exceeds its bound")
         finals = [event for event in events
                   if event.get("type") == "assistant.message"
                   and event.get("data", {}).get("interactionId") == self.interaction
@@ -1731,7 +1733,8 @@ class CliReviewRuntime:
             started_at=terminal.started_at, completed_at=terminal.completed_at,
             interaction_id=self.interaction, instruction_commitment=self.prompt,
             logical_closed=False, candidate_reads=tuple(reads[key] for key in sorted(reads)),
-            candidate_diff=coverage, report=report, cli_events=self.events)
+            candidate_diff=coverage, report=report, reviewer_commentary=tuple(commentary),
+            cli_events=self.events)
         return self.result
 
     def _scope(self):
@@ -1782,6 +1785,7 @@ class ReviewSession:
         self.local_findings: dict[str, Finding] = {}
         self.local_triage: dict[str, tuple[bool, str]] = {}
         self.triaged_report = None
+        self.commentary_violation = False
         self.rounds = RoundState()
         self.accepted: dict[str, Finding] = {}
         self.attempted_candidate_paths: set[str] = set()
@@ -2285,7 +2289,8 @@ class ReviewSession:
             result.instruction_commitment, True, result.report,
             None if binding is None else binding.resolved_root,
             None if binding is None else binding.base,
-            tuple(external_reads[key] for key in sorted(external_reads)), diff)
+            tuple(external_reads[key] for key in sorted(external_reads)), diff,
+            result.reviewer_commentary if isinstance(runtime, CliReviewRuntime) else ())
         cli_events = tuple(getattr(result, "cli_events", ()))
         if isinstance(runtime, CliReviewRuntime):
             admitted_event_keys = runtime.validated_event_keys
@@ -2394,10 +2399,19 @@ class ReviewSession:
             require(finding_id not in self.accepted, "rejected local finding was accepted")
         self.local_triage[finding_id] = accepted, reason
 
-    def triage_report(self, report: _ReviewReport, findings: tuple[Finding, ...]) -> None:
-        """Bind the coordinator's complete assessment to the observed report."""
-        require(report is self.report and report.head == self.head and self.triaged_report is None,
+    def triage_report(self, report: _ReviewReport, findings: tuple[Finding, ...], *,
+                      contradictory_commentary: tuple[str, ...] = ()) -> None:
+        """Bind the coordinator's complete assessment to the observed report and commentary."""
+        require(type(report) is _ReviewReport and report is self.report,
                 "report triage has the wrong candidate or report")
+        require(isinstance(contradictory_commentary, tuple)
+                and all(isinstance(item, str) and item in report.reviewer_commentary
+                        for item in contradictory_commentary),
+                "contradictory commentary was not observed")
+        self.commentary_violation = self.commentary_violation or bool(contradictory_commentary)
+        require(not self.commentary_violation, "reviewer commentary contradicts the assignment")
+        require(report.head == self.head, "report triage has the wrong candidate or report")
+        require(self.triaged_report is None, "report has already been triaged")
         require(isinstance(findings, tuple) and len(findings) <= MAX_FINDINGS,
                 "invalid coordinator findings")
         require(all(isinstance(item, Finding) for item in findings),
@@ -2428,6 +2442,7 @@ class ReviewSession:
         self.triaged_report = report
 
     def validate_local_triage(self) -> None:
+        require(not self.commentary_violation, "reviewer commentary contradicts the assignment")
         if self.report is not None:
             require(self.triaged_report is self.report,
                     "complete coordinator triage of the actual report is required")
