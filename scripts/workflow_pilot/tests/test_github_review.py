@@ -145,7 +145,8 @@ class GitHubReviewTests(unittest.TestCase):
         data = request(base=self.repo.base, head=head)
         scope = frozenset({self.model.subject_key(data["subjects"][0])})
         session, runtime = self.cli_review(self.repo.base, head, scope, completed_at=completed_at)
-        session.triage_report(session.report, ())
+        session.triage_report(
+            session.report, (), shell_assessments=(("review-diff", "read-only"),))
         github = ObservedGitHub(response(self.repo.base, head, body))
         _, facts = github.snapshot("owner/repo", 1, self.model)
         return data, session, runtime, github, facts
@@ -283,7 +284,8 @@ class GitHubReviewTests(unittest.TestCase):
             before, path, "local:task-1", "The observed candidate changes the expected behavior.")
         session, _ = self.cli_review(
             self.repo.base, before, frozenset({key}), report="The candidate contains a defect.")
-        session.triage_report(session.report, (finding,))
+        session.triage_report(
+            session.report, (finding,), shell_assessments=(("review-diff", "read-only"),))
         session.advance(after)
         github = ObservedGitHub(response(self.repo.base, after))
         _, facts = github.snapshot("owner/repo", 1, self.model)
@@ -330,7 +332,8 @@ class GitHubReviewTests(unittest.TestCase):
         data = request(base=self.repo.base, head=head)
         scope = frozenset({self.model.subject_key(data["subjects"][0])})
         session, _ = self.cli_review(self.repo.base, head, scope)
-        session.triage_report(session.report, ())
+        session.triage_report(
+            session.report, (), shell_assessments=(("review-diff", "read-only"),))
         payload = response(self.repo.base, head)
         pr = payload["data"]["repository"]["pullRequest"]
         earlier = pr["reviews"]["nodes"][0]

@@ -481,7 +481,7 @@ class CandidateCoverageTests(unittest.TestCase):
                 candidate_base=report.candidate_base,
                 candidate_reads=report.candidate_reads,
                 completed=report.completed,
-                instruction_commitment=report.instruction_commitment,
+                instructions=report.instructions,
                 logical_closed=report.logical_closed,
                 role=report.role,
             )
@@ -1140,7 +1140,7 @@ class RoleTests(unittest.TestCase):
         session.begin(self.runtime, "reviewer", duration=10)
         report = session.finish(self.runtime)
         self.assertEqual(report.owner, "reviewer")
-        self.assertEqual(report.instruction_commitment, model.CliReviewRuntime.COMMITMENT)
+        self.assertEqual(report.instructions, self.runtime.calls[0][1]["instructions"])
         self.assertTrue(report.logical_closed)
         self.assertTrue(report.completed)
         self.assertEqual(session.lease.outcome, "completed")
@@ -1163,6 +1163,30 @@ class RoleTests(unittest.TestCase):
             identity=identity, owners=owners)
         second.begin(self.runtime, "reviewer")
         second.finish(self.runtime)
+
+    def test_explicit_no_dispatch_releases_reservation_but_uncertain_start_does_not(self):
+        for known in (True, False):
+            with self.subTest(known=known):
+                owners = model.ReviewOwnership()
+                identity = ("owner/repo", 1, "a" * 40)
+                first = model.ReviewSession(
+                    "coordinator", "implementer", self.scope, "b" * 40,
+                    identity=identity, owners=owners)
+                runtime = Runtime(first.head, first.scope)
+                error = model.ReviewNotDispatched if known else RuntimeError
+                with patch.object(runtime, "start", side_effect=error("start failed")):
+                    with self.assertRaisesRegex(RuntimeError if not known else error, "start failed"):
+                        first.begin(runtime, "reviewer")
+                second = model.ReviewSession(
+                    "coordinator", "implementer", self.scope, first.head,
+                    identity=identity, owners=owners)
+                if known:
+                    self.assertIsNone(owners.record_for(first))
+                    second.begin(Runtime(second.head, second.scope), "reviewer-next")
+                else:
+                    self.assertEqual(owners.record_for(first).state, "reserved")
+                    with self.assertRaisesRegex(model.ReviewError, "overlapping"):
+                        second.begin(Runtime(second.head, second.scope), "reviewer-next")
 
     def test_existing_runtime_task_and_read_tool_boundary(self):
         self.session.begin(self.runtime, "reviewer", duration=30)
@@ -1298,7 +1322,7 @@ class RoleTests(unittest.TestCase):
                     runtime.result.head = "c" * 40
                     runtime.result.owner = "implementer"
                     runtime.result.completed = False
-                    runtime.result.instruction_commitment = "missing commitment"
+                    runtime.result.instructions = "different instruction"
                     runtime.result.files = 999
 
                 release = session.owners.finish
@@ -2118,6 +2142,22 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 readers={"read-candidate": runtime.candidate_reader})
             third.begin(later_runtime, "reviewer-3")
             self.assertIsNotNone(third.finish(later_runtime))
+
+    def test_cli_no_dispatch_exception_cannot_release_observed_dispatch(self):
+        with snapshot() as root:
+            fixture, runtime, first, _, _, reviewer, _ = self.native_runtime(root)
+            with patch.object(runtime, "start", side_effect=model.ReviewNotDispatched("no dispatch")):
+                with self.assertRaisesRegex(model.ReviewNotDispatched, "no dispatch"):
+                    first.begin(runtime, reviewer)
+            self.assertEqual(first.owners.record_for(first).state, "reserved")
+            other = model.ReviewSession(
+                "coordinator", "implementer", first.scope, fixture["head"],
+                identity=first.identity, owners=first.owners,
+                readers={"read-candidate": runtime.candidate_reader})
+            with self.assertRaisesRegex(model.ReviewError, "overlapping"):
+                other.begin(Runtime(other.head, other.scope), "reviewer-next")
+            first.abort(runtime)
+            self.assertEqual(first.lease.outcome, "aborted")
 
     def test_cli_completed_reports_reject_observed_overlap(self):
         with snapshot() as root:
@@ -4043,8 +4083,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 if event.get("type") == "tool.execution_start"
                 and event["data"].get("arguments", {}).get("path")
                 == runtime.required_reads[key]["tool_path"])
-            for case, message in (("missing", "assigned candidate blob observation is missing"),
-                                  ("altered", "candidate blob observation changed")):
+            for case in ("missing", "altered"):
                 with self.subTest(case=case):
                     events = copy.deepcopy(runtime.events)
                     if case == "missing":
@@ -4067,8 +4106,13 @@ class CliReviewRuntimeTests(unittest.TestCase):
                         owners=model.ReviewOwnership(),
                         readers={"read-candidate": runtime.candidate_reader})
                     fresh.begin(invalid, reviewer)
-                    with self.assertRaisesRegex(model.ReviewError, message):
-                        fresh.finish(invalid)
+                    if case == "missing":
+                        missing_report = fresh.finish(invalid)
+                        with self.assertRaisesRegex(model.ReviewError, "finding does not bind"):
+                            fresh.triage_report(missing_report, (assessed,))
+                    else:
+                        with self.assertRaisesRegex(model.ReviewError, "candidate blob observation changed"):
+                            fresh.finish(invalid)
 
     def test_non_utf8_candidate_blobs_use_exact_canonical_base64(self):
         with snapshot() as root:
@@ -4866,6 +4910,40 @@ class DiffReviewTests(unittest.TestCase):
                 session.begin(runtime, reviewer)
                 session.finish(runtime)
 
+    def test_complete_diff_does_not_require_unused_optional_blob_materialization(self):
+        with snapshot() as root:
+            fixture, original, session, events, reviewer, _ = self.native_diff(root)
+            path = fixture["paths"]["modified"]
+            reader = original.candidate_reader
+            target = {
+                "tool_path": str(root.root / "optional-head.txt"),
+                "content": reader(path, "head")["data"],
+                "summary": reader.describe(path, "head"),
+                "encoding": "utf-8",
+            }
+            reads = {(path, "head"): target}
+            assigned = json.dumps(
+                [[path, "head", target["tool_path"], "utf-8"]],
+                ensure_ascii=True, separators=(",", ":"))
+            prompt = model._review_instructions(
+                fixture["head"], session.scope, assigned,
+                base=fixture["base"], checkout=original.checkout)
+            for _, event in events:
+                data = event.get("data", {})
+                if event["type"] == "tool.execution_start" and data.get("toolCallId") == "dispatch-1":
+                    data["arguments"]["prompt"] = prompt
+                elif event["type"] == "user.message":
+                    data["transformedContent"] = prompt
+            runtime = model.CliReviewRuntime(
+                events, dispatch_id="dispatch-1", root_session_id="root-session",
+                candidate_reader=reader, required_reads=reads)
+            session.begin(runtime, reviewer)
+            report = session.finish(runtime)
+            self.assertEqual(report.candidate_reads, ())
+            self.assertTrue(report.candidate_diff.changes)
+            session.triage_report(report, (), shell_assessments=(("diff-1", "read-only"),))
+            self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
+
     def test_one_file_diff_allows_independent_tool_observations(self):
         def candidate(repo):
             return {"base": repo.base, "head": repo.commit({"one-file.txt": "candidate\n"}),
@@ -5001,7 +5079,8 @@ class DiffReviewTests(unittest.TestCase):
             _, runtime, session, events, reviewer, _ = self.native_diff(root)
             session.begin(runtime, reviewer)
             session.finish(runtime)
-            session.triage_report(session.report, ())
+            session.triage_report(
+                session.report, (), shell_assessments=(("diff-1", "read-only"),))
             unrelated = ("other-root", {
                 "type": "tool.execution_complete", "timestamp": "2026-01-01T00:00:05Z",
                 "agentId": "other-reviewer", "data": {"payload": ["x"] * 200000}})
@@ -5060,7 +5139,10 @@ class DiffReviewTests(unittest.TestCase):
                 "finding-1", next(iter(session.scope)), "wire", "validators:review-session",
                 fixture["head"], fixture["paths"]["deleted"], "local:dispatch-1",
                 "The reviewer reported a deleted-path finding.")
-            session.triage_report(report, (finding,))
+            with self.assertRaisesRegex(model.ReviewError, "shell assessment"):
+                session.triage_report(report, (finding,))
+            session.triage_report(
+                report, (finding,), shell_assessments=(("diff-1", "read-only"),))
             with self.assertRaisesRegex(model.ReviewError, "complete triage"):
                 session.validate_local_triage()
             session.triage_local(finding.id, accepted=False, reason="coordinator assessed report")
@@ -5091,8 +5173,10 @@ class DiffReviewTests(unittest.TestCase):
                 {"detail": "x" * (model.MAX_DETAIL + 1)},
             ):
                 with self.subTest(change=change), self.assertRaises(model.ReviewError):
-                    session.triage_report(report, (replace(finding, **change),))
-            session.triage_report(report, (finding,))
+                    session.triage_report(report, (replace(finding, **change),),
+                                          shell_assessments=(("diff-1", "read-only"),))
+            session.triage_report(
+                report, (finding,), shell_assessments=(("diff-1", "read-only"),))
             session.triage_local(finding.id, accepted=True, reason="confirmed against candidate")
             session.validate_local_triage()
             self.assertEqual(session.accepted[finding.id], finding)
@@ -5135,7 +5219,8 @@ class DiffReviewTests(unittest.TestCase):
                     "finding-1", next(iter(session.scope)), "wire", "validators:review-session",
                     fixture["head"], fixture["paths"]["deleted"], "local:dispatch-1",
                     "A finding about the deleted path.")
-                session.triage_report(report, (finding,))
+                session.triage_report(
+                    report, (finding,), shell_assessments=(("diff-1", "read-only"),))
                 session.triage_local(finding.id, accepted=False, reason="coordinator assessed")
                 submitted = "2026-01-01T00:00:09Z" if before else "2026-01-01T00:00:11Z"
                 remote = model.ReviewFact(
@@ -5319,7 +5404,7 @@ class RemainingRoleTests(RoleTests):
                     runtime.result.completed = True
                     runtime.result.completed_at = None
                 else:
-                    runtime.result.instruction_commitment = " "
+                    runtime.result.instructions = " "
                 expected = OSError if case in {"stop-failure", "read-failure"} else model.ReviewError
                 with self.assertRaises(expected):
                     session.finish(runtime) if case == "failed-report" else session.abort(runtime)
@@ -5360,7 +5445,7 @@ class RemainingRoleTests(RoleTests):
     def test_runtime_completion_requires_actual_true_flags(self):
         missing = object()
         for field, valid in (
-            ("instruction_commitment", model.CliReviewRuntime.COMMITMENT),
+            ("instructions", None),
             ("logical_closed", False),
         ):
             invalid = (True, None, 0, 1, "", [], {}, [True], missing)
@@ -5371,6 +5456,8 @@ class RemainingRoleTests(RoleTests):
                     session = model.ReviewSession("coordinator", "implementer", self.scope, "b" * 40)
                     runtime = Runtime(session.head, self.scope)
                     session.begin(runtime, "reviewer")
+                    if field == "instructions":
+                        valid = runtime.calls[0][1]["instructions"]
                     if value is missing:
                         delattr(runtime.result, field)
                     else:
@@ -5438,8 +5525,8 @@ class RemainingRoleTests(RoleTests):
                     "coordinator", "implementer", self.scope, "b" * 40,
                     identity=identity, owners=owners)
                 runtime = Runtime(session.head, self.scope)
-                valid = copy.copy(runtime.result)
                 session.begin(runtime, "reviewer")
+                valid = copy.copy(runtime.result)
                 if field is None:
                     runtime.result = value
                 elif value is missing:

@@ -1242,7 +1242,13 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    the turn-completion boundary. Do not substitute
    coordinator rereads for reviewer observations. This is the owner-approved instruction-based
    trust model: it does not claim technically enforced permissions or task
-   termination.
+   termination. The recorded instructions are the issued assignment, not a
+   reviewer promise. With a trusted generic runtime, a known pre-dispatch
+   `ReviewNotDispatched` releases the reservation; an uncertain exception or
+   invalid returned handle retains it. The CLI adapter represents an already
+   observed dispatch and cannot use that exception to release its reservation.
+   Run `RoleTests.test_explicit_no_dispatch_releases_reservation_but_uncertain_start_does_not`
+   and `CliReviewRuntimeTests.test_cli_no_dispatch_exception_cannot_release_observed_dispatch`.
    The dispatch start and receipt must agree on their observed `agentId`,
    including native root events where both omit it. Reject mismatched or
    one-sided agent attribution while retaining terminal-only abort.
@@ -1288,16 +1294,17 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    The native runtime may observe both `development-workflow` and
    `code-review` skill loads and bounded Git, `rg` and `view` inspections.
    Reject unrecognized non-shell tools, contradictory operations and missing
-   or failed results. Retain each unverified shell command and its tool-call
+   or failed results. Retain every shell command and its tool-call
    ID for coordinator assessment; missing or invented assessments reject,
    prohibited or ambiguous commands cannot establish readiness, and an
    observed prohibited or ambiguous assessment stays invalid after a later
    safe claim, even when the same assessment also contains malformed or
    incomplete inputs. An observed contradictory statement is likewise
    retained even if shell assessment is incomplete.
-   Unverified commands do not count as candidate diff coverage. A recognized
-   or assessed shell command does not prove its exit status or that unobserved
-   side effects were prevented.
+   Only a recognized Git diff with bytes matching the frozen trees establishes
+   diff coverage; recognition does not waive coordinator assessment. Other
+   shell commands do not establish coverage. A recognized or assessed command
+   does not prove its exit status or that unobserved side effects were prevented.
    Run `CliReviewRuntimeTests.test_unverified_shell_requires_observed_coordinator_assessment`;
    the original adapter rejects the ordinary read-only shell input.
    For a modified file without verified diff coverage, observing only the
@@ -1328,8 +1335,13 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    while an out-of-scope finding must reject.
    Submit an explicitly complete owning snapshot with a removed or re-owned
    admitted event, including for a rootless runtime: readiness must reject.
-   An incremental observation does not
-   claim snapshot completeness. Mutating a previously supplied event collection
+   An incremental observation does not claim snapshot completeness. Repeat
+   through candidate assessment: omission in an incremental observation
+   preserves readiness, while an explicitly complete snapshot with a changed
+   owner invalidates it. The complete flag is a trusted coordinator assertion,
+   not proof the live source exposes every event. Run
+   `GateTests.test_candidate_assessment_forwards_explicit_snapshot_completeness`.
+   Mutating a previously supplied event collection
    cannot change the frozen snapshot; submit the changed complete collection
    to reject the changed evidence. After closure, reuse the dispatch ID in the same
    root with a different reviewer; the original report must be invalidated.
@@ -1516,6 +1528,10 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    Include assigned unchanged regular blobs on both frozen sides as supporting
    context and report a finding against the observed head blob. Missing changed
    paths, unavailable supporting sides, or altered supporting bytes must reject.
+   An unused optional blob is not itself required when a complete observed diff
+   or sufficient sides cover the changes; a finding against unchanged context
+   still requires an observed applicable blob. Run
+   `DiffReviewTests.test_complete_diff_does_not_require_unused_optional_blob_materialization`.
    Test unchanged supporting context through actual blob observations.
    Run `DiffReviewTests` and the focused role/ownership controls. Include
    deleted, mode-only and binary diff changes; a binary marker is not a blob

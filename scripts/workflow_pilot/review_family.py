@@ -51,6 +51,10 @@ class ReviewError(ValueError):
     pass
 
 
+class ReviewNotDispatched(ReviewError):
+    """A trusted runtime established that it did not attempt dispatch."""
+
+
 def require(condition: bool, message: str) -> None:
     if not condition:
         raise ReviewError(message)
@@ -702,7 +706,7 @@ class _ReviewReport:
     findings: tuple[Finding, ...]
     started_at: str
     completed_at: str
-    instruction_commitment: str
+    instructions: str
     logical_closed: bool
     content: str
     candidate_root: str | None = None
@@ -1263,7 +1267,7 @@ def _review_instructions(candidate, subjects, assigned_reads, *, historical=Fals
         "Do not edit, push, comment, request review, dispatch CI or merge. "
         "Inspect the complete candidate diff and relevant context, then report findings "
         f"or explicitly report none. Optional blob inputs: {assigned_reads}. "
-        "Each supplied entry is [path, side, file, encoding]; read each file completely "
+        "Each supplied entry is [path, side, file, encoding]; if used, read it completely "
         "and decode base64 inputs before review."
     )
 
@@ -1287,55 +1291,39 @@ def _matches_instruction_receipt(content, prompt):
     return True
 
 
-def _read_only_git_commands(command, *, checkout, base, head):
-    """Recognize a small observed Git inspection vocabulary, not shell isolation."""
+def _candidate_diff_command(command, *, checkout, base, head):
+    """Identify a single Git diff whose returned bytes can prove coverage."""
     require(isinstance(command, str) and command
-            and not re.search(r"[|&<>`$\\\"'()\n*?{}]", command),
-            "reviewer shell command is prohibited or unverified")
-    commands = []
-    for text in command.split(";"):
-        try:
-            argv = shlex.split(text)
-        except ValueError as error:
-            raise ReviewError("malformed reviewer command") from error
-        require(len(argv) >= 4 and argv[:3] == ["git", "-C", checkout],
-                "reviewer command is not an assigned Git inspection")
-        args = argv[3:]
-        if args and args[0] == "--no-pager":
-            args = args[1:]
-        require(bool(args), "reviewer Git operation is missing")
-        verb, args = args[0], args[1:]
-        if verb == "status":
-            require(set(args) <= {"--short", "--branch"}, "unverified Git status option")
-        elif verb == "rev-parse":
-            require(bool(args) and set(args) <= {"HEAD", "origin/master", base, head},
-                    "unverified Git revision inspection")
-        elif verb == "log":
-            require(args == ["--oneline", base + ".." + head],
-                    "unverified Git log inspection")
-        elif verb == "diff":
-            if "--" in args:
-                marker = args.index("--")
-                options, paths = args[:marker], args[marker + 1:]
-                require(bool(paths), "empty Git diff path selection")
-                require(all(re.fullmatch(r"[A-Za-z0-9._/-]+", path) for path in paths),
-                        "unverified Git pathspec")
-                paths = [repo_path(path, "Git diff path") for path in paths]
-            else:
-                options, paths = args, []
-            revisions = [item for item in options if item in {
-                base + "..." + head, base + ".." + head}]
-            flags = [item for item in options if item not in revisions]
-            require(len(revisions) == 1 and all(
-                item in {"--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "--stat"}
-                or re.fullmatch(r"--unified=[0-9]{1,3}", item)
-                for item in flags), "unverified Git diff operation")
-            commands.append((verb, flags, paths))
-            continue
-        else:
-            raise ReviewError("reviewer Git operation is prohibited or unverified")
-        commands.append((verb, [], []))
-    return commands
+            and not re.search(r"[;|&<>`$\\\"'()\n*?{}]", command),
+            "Git diff observation is unverified")
+    try:
+        argv = shlex.split(command)
+    except ValueError as error:
+        raise ReviewError("malformed reviewer command") from error
+    require(len(argv) >= 4 and argv[:3] == ["git", "-C", checkout],
+            "Git diff observation is unverified")
+    args = argv[3:]
+    if args and args[0] == "--no-pager":
+        args = args[1:]
+    require(args and args[0] == "diff", "Git diff observation is unverified")
+    args = args[1:]
+    if "--" in args:
+        marker = args.index("--")
+        options, paths = args[:marker], args[marker + 1:]
+        require(bool(paths), "empty Git diff path selection")
+        require(all(re.fullmatch(r"[A-Za-z0-9._/-]+", path) for path in paths),
+                "unverified Git pathspec")
+        paths = [repo_path(path, "Git diff path") for path in paths]
+    else:
+        options, paths = args, []
+    revisions = [item for item in options if item in {
+        base + "..." + head, base + ".." + head}]
+    flags = [item for item in options if item not in revisions]
+    require(len(revisions) == 1 and all(
+        item in {"--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "--stat"}
+        or re.fullmatch(r"--unified=[0-9]{1,3}", item)
+        for item in flags), "unverified Git diff observation")
+    return [("diff", flags, paths)]
 
 
 def _review_tool_start(data, *, checkout, base, head, assigned_paths):
@@ -1355,7 +1343,7 @@ def _review_tool_start(data, *, checkout, base, head, assigned_paths):
             raise ReviewError("malformed reviewer shell command") from error
         require(len(encoded) <= MAX_REQUEST_BYTES, "malformed reviewer shell command")
         try:
-            return _read_only_git_commands(command, checkout=checkout, base=base, head=head)
+            return _candidate_diff_command(command, checkout=checkout, base=base, head=head)
         except ReviewError:
             return None
     elif name in {"view", "rg"}:
@@ -1652,7 +1640,7 @@ class CliReviewRuntime:
                     assigned_paths={target["tool_path"] for target in self.required_reads.values()})
                 starts[call_id] = (event, commands)
                 actions.add(data["toolName"])
-                if data["toolName"] == "bash" and commands is None:
+                if data["toolName"] == "bash":
                     unverified_shell_commands.append((call_id, data["arguments"]["command"]))
             elif event.get("type") == "tool.execution_complete":
                 call_id = data.get("toolCallId")
@@ -1736,7 +1724,6 @@ class CliReviewRuntime:
                         path for path in changes
                         if not paths or any(path == selected or path.startswith(selected + "/")
                                             for selected in paths))
-        require(set(self.required_reads) <= set(reads), "assigned candidate blob observation is missing")
         for path, change in changes.items():
             if path not in covered:
                 sides = (("base", "head") if change.base_present and change.head_present
@@ -1757,7 +1744,7 @@ class CliReviewRuntime:
             head=binding.head, subjects=self.assigned_subjects, completed=True,
             actions=tuple(sorted(actions)), files=len(paths), findings=(),
             started_at=terminal.started_at, completed_at=terminal.completed_at,
-            interaction_id=self.interaction, instruction_commitment=self.prompt,
+            interaction_id=self.interaction, instructions=self.prompt,
             logical_closed=False, candidate_reads=tuple(reads[key] for key in sorted(reads)),
             candidate_diff=coverage, report=report, reviewer_commentary=tuple(commentary),
             unverified_shell_commands=tuple(unverified_shell_commands),
@@ -1805,6 +1792,7 @@ class ReviewSession:
         self.owners = owners
         self.clock = clock
         self.owner = None
+        self.instructions = None
         self.readers = dict(readers or {})
         require(set(self.readers) <= READ_ACTIONS, "unapproved reviewer tool binding")
         self.lease = None
@@ -1987,13 +1975,19 @@ class ReviewSession:
                 self.head, self.scope, assigned_reads,
                 base=None if candidate_reader is None else binding.base,
                 checkout=getattr(runtime, "checkout", None))
+            self.instructions = instructions
             dispatched = True
-            task = runtime.start(
-                role="code-review", owner=owner, candidate=self.head,
-                subjects=tuple(sorted(self.scope)),
-                instructions=instructions,
-                duration=duration, max_files=max_files, max_findings=MAX_FINDINGS,
-            )
+            try:
+                task = runtime.start(
+                    role="code-review", owner=owner, candidate=self.head,
+                    subjects=tuple(sorted(self.scope)),
+                    instructions=instructions,
+                    duration=duration, max_files=max_files, max_findings=MAX_FINDINGS,
+                )
+            except ReviewNotDispatched:
+                if not isinstance(runtime, CliReviewRuntime):
+                    dispatched = False
+                raise
             require(isinstance(task, str) and bool(task.strip()),
                     "runtime task identity must be a nonblank string")
             if isinstance(runtime, CliReviewRuntime):
@@ -2024,6 +2018,7 @@ class ReviewSession:
             else:
                 self.dispatch_namespace = None
                 self.owner = None
+                self.instructions = None
             raise
         started = self.clock()
         self.lease = ReviewLease(task, owner, self.head, self.scope,
@@ -2233,12 +2228,12 @@ class ReviewSession:
             self._retire(result, "timed-out")
             raise ReviewError("review exceeded duration bound")
         require(all(hasattr(result, field) for field in (
-            "actions", "files", "findings", "instruction_commitment",
+            "actions", "files", "findings", "instructions",
             "logical_closed", "candidate_reads", "report")),
             "incomplete runtime review record")
-        require(isinstance(result.instruction_commitment, str)
-                and bool(result.instruction_commitment.strip()),
-                "reviewer instruction observation is missing")
+        require(isinstance(result.instructions, str)
+                and result.instructions == self.instructions,
+                "reviewer instruction observation differs from the assignment")
         require(type(result.logical_closed) is bool and result.logical_closed is False,
                 "runtime cannot assert coordinator logical closure")
         require(isinstance(result.actions, (tuple, list, set, frozenset))
@@ -2313,7 +2308,7 @@ class ReviewSession:
                           item.origin, item.source_path, item.review_id, item.detail)
                   for item in findings),
             getattr(result, "started_at", None), getattr(result, "completed_at", None),
-            result.instruction_commitment, True, result.report,
+            result.instructions, True, result.report,
             None if binding is None else binding.resolved_root,
             None if binding is None else binding.base,
             tuple(external_reads[key] for key in sorted(external_reads)), diff,

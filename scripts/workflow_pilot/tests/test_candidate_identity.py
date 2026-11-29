@@ -116,7 +116,8 @@ class CandidateIdentityFixture:
             events, dispatch_id=dispatch, root_session_id="root", candidate_reader=reader)
         session.begin(runtime, reviewer)
         session.finish(runtime)
-        session.triage_report(session.report, ())
+        session.triage_report(
+            session.report, (), shell_assessments=(("review-diff", "read-only"),))
         return session
 
     def fact(self, name):

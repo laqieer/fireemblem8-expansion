@@ -720,18 +720,21 @@ proves its turn is complete. After that completed-turn notification,
 `finish` validates the reviewer's observations and report. It returns
 immediately and does not poll. This is the owner-approved instruction-based
 trust model: the dispatched instructions, rather than a prescribed standalone
-reviewer message, express the read-only assignment. The observed vocabulary
-includes the `code-review` and `development-workflow` skill loads, `view`,
-`rg` and a limited set of verified Git inspection commands. Other tool types
-and malformed observations reject admission. A bounded shell command outside
-that Git vocabulary is retained verbatim in `report.unverified_shell_commands`,
-paired with its observed tool-call ID, without granting diff coverage.
-Before readiness, the trusted coordinator must inspect every such command and
+reviewer message, express the read-only assignment. The report's
+`instructions` are the actual issued assignment, not a reviewer promise.
+The observed vocabulary includes the `code-review` and `development-workflow`
+skill loads, `view`, `rg` and bounded shell commands. Other tool types and
+malformed observations reject admission. Every observed shell command is
+retained verbatim in `report.unverified_shell_commands`, paired with its
+observed tool-call ID.
+Before readiness, the trusted coordinator must inspect every command and
 provide an exact-ID `shell_assessments` entry of `read-only` to
 `triage_report`; missing, duplicate, invented or ambiguous assessments reject.
 An observed command assessed `prohibited` or `ambiguous` invalidates the
 report permanently, including after an earlier assessment. This judgment depends on the
-coordinator, not a general shell parser. Do not publish sensitive command
+coordinator, not a general shell parser. The limited Git diff recognizer only
+identifies commands whose returned bytes can establish immutable diff coverage;
+other shell commands cannot establish coverage. Do not publish sensitive command
 contents. Observed `view` and `rg` paths must be within the assigned checkout
 or exactly match an assigned blob input; a substring of the prompt is not a
 path assignment. This lexical observation check is not filesystem isolation
@@ -750,7 +753,9 @@ compared to the expected bytes, not searched for a warning phrase that could
 itself be part of a complete candidate. Explicit blob
 reads remain independently supported: compare observed UTF-8 or canonical
 base64 materializations to their immutable Git blobs, and retain typed
-`CandidateReadSummary` values. Without verified diff coverage, a modified
+`CandidateReadSummary` values. Supplied blob inputs are optional: they need
+not be read if complete diff coverage or sufficient observed sides establish
+coverage. Without verified diff coverage, a modified
 path requires both its base and head blobs; an added or deleted path requires
 its present blob. Stronger explicit side requirements still
 require their corresponding blob observations. A coordinator reread alone
@@ -946,9 +951,12 @@ activity from this stream. Under the accepted instruction-based model, the
 assignment requires a read-only reviewer, but unobserved prohibited activity
 cannot be ruled out and technical dispatch-time restrictions are not claimed.
 `begin` requires `runtime.start` to return a nonblank string task identity,
-preserved unchanged. Missing, blank or wrong-type handles unwind the attempted
-reservation before any lease or local report can be created; a later valid
-acquisition remains possible.
+preserved unchanged. A trusted generic runtime may raise `ReviewNotDispatched`
+only when it knows dispatch was not attempted; that releases the attempted
+reservation. Other exceptions and missing, blank or wrong-type handles after
+the start call retain the reservation because dispatch is uncertain. A CLI
+adapter represents an already observed dispatch and cannot release it through
+that exception. Retained reservations do not establish a completed review.
 `advance` rejects while a review lease is active. The coordinator closes the
 lease after observing a completed turn and rejects a late result when its
 bounded duration is exceeded; it makes no task-termination claim. Subsequent
@@ -1011,9 +1019,12 @@ activity records validated for that task. The initial reviewer snapshot is
 checked against the assigned interaction, dispatch and task interval before
 any activity enters this baseline. Supply an owning complete snapshot through
 `observe_cli_events(events, complete=True)`, or
-`review_state(..., cli_events=events, cli_events_complete=True)`. It compares
+`review_state(..., cli_events=events, cli_events_complete=True)`, or pass the
+same explicit arguments to `assess_candidate` or `assess_observed`. It compares
 captured records against the validated closure snapshot; ordinary observations
-are incremental and cannot establish that a record is missing. A prohibited or
+are incremental and cannot establish that a record is missing. Completeness is
+a trusted coordinator assertion, not proof that the live source exposed every
+event. A prohibited or
 malformed tool start attributed to an active CLI reviewer is retained when
 observed and prevents report admission even if a later runtime snapshot omits
 it. Other observed reviewer tool starts must appear unchanged in the terminal

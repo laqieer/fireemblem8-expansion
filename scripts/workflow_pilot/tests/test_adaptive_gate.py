@@ -93,7 +93,7 @@ def completed_cli_review(root, base, head, scope, identity, *, implementer, time
         events, dispatch_id="review-task", root_session_id="root", candidate_reader=reader)
     session.begin(runtime, "reviewer")
     session.finish(runtime)
-    session.triage_report(session.report, ())
+    session.triage_report(session.report, (), shell_assessments=(("review-diff", "read-only"),))
     return session
 
 
@@ -587,6 +587,35 @@ class GateTests(unittest.TestCase):
         self.assertEqual(body.count(github.EVIDENCE_MARKER), 1)
         self.assertIn("Preserved local/runtime evidence.", body)
         self.assertTrue(report["final_master_build_required"])
+
+    def test_candidate_assessment_forwards_explicit_snapshot_completeness(self):
+        captured = []
+        original_read = review.CliReviewRuntime.read
+
+        def capture(runtime, task):
+            result = original_read(runtime, task)
+            captured.append(runtime.events)
+            return result
+
+        with patch.object(review.CliReviewRuntime, "read", capture):
+            self.session = completed_cli_review(
+                self.fixture.worktree, self.fixture.parent, self.pr.head_sha, self.scope,
+                (self.pr.repository, self.pr.number, self.fixture.parent), implementer="implementer")
+        self.session.triage(review.Triage(self.fact, "clean"))
+        events = captured[0]
+        final = next(event for _, event in events
+                     if event.get("agentId") == "reviewer"
+                     and event.get("type") == "assistant.message"
+                     and event.get("data", {}).get("phase") == "final_answer")
+        partial = tuple(record for record in events if record[1] is not final)
+        self.assertTrue(self.assess(cli_events=partial)["dispatchable"])
+        self.assertTrue(self.assess(cli_events=events, cli_events_complete=True)["dispatchable"])
+        changed = copy.deepcopy(events)
+        next(event for _, event in changed
+             if event.get("agentId") == "reviewer"
+             and event.get("type") == "assistant.message"
+             and event.get("data", {}).get("phase") == "final_answer")["agentId"] = "other"
+        self.assertFalse(self.assess(cli_events=changed, cli_events_complete=True)["dispatchable"])
 
     def test_review_report_must_match_the_closed_ownership_record(self):
         original = self.session.report

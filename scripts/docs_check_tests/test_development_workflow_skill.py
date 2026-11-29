@@ -2793,8 +2793,8 @@ class DevelopmentWorkflowSkillTests(unittest.TestCase):
                     session.begin(runtime, reviewer, duration=1, max_files=3)
                     report = session.finish(runtime)
                     self.assertEqual(
-                        report.instruction_commitment,
-                        review_family.CliReviewRuntime.COMMITMENT)
+                        report.instructions,
+                        runtime.calls[0][1]["instructions"])
                     self.assertTrue(report.logical_closed)
                     self.assertEqual(report.owner, reviewer)
                     self.assertEqual(session.lease.outcome, "completed")

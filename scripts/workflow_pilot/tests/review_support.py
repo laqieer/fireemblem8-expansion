@@ -50,12 +50,13 @@ class Runtime:
             actions=("view",),
             files=3, findings=(), started_at="2026-01-01T00:00:00Z",
             completed_at="2026-01-01T00:00:01Z", interaction_id="interaction-1",
-            instruction_commitment="I will follow the read-only restrictions and only inspect the assigned files.",
+            instructions=None,
             logical_closed=False, candidate_reads=())
 
     def start(self, **arguments):
         self.calls.append(("start", arguments))
         self.result.owner = arguments["owner"]
+        self.result.instructions = arguments["instructions"]
         return self.result.task
 
     def read(self, task):
