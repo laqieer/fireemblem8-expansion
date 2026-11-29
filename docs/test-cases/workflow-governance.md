@@ -1287,9 +1287,17 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    matching receipt; the first task must reject instead of borrowing it.
    The native runtime may observe both `development-workflow` and
    `code-review` skill loads and bounded Git, `rg` and `view` inspections.
-   Reject unrecognized or contradictory operations and missing or failed
-   results. A recognized shell command does not prove its exit status or that
-   unobserved side effects were prevented.
+   Reject unrecognized non-shell tools, contradictory operations and missing
+   or failed results. Retain each unverified shell command and its tool-call
+   ID for coordinator assessment; missing or invented assessments reject,
+   prohibited or ambiguous commands cannot establish readiness, and an
+   observed prohibited or ambiguous assessment stays invalid after a later
+   safe claim.
+   Unverified commands do not count as candidate diff coverage. A recognized
+   or assessed shell command does not prove its exit status or that unobserved
+   side effects were prevented.
+   Run `CliReviewRuntimeTests.test_unverified_shell_requires_observed_coordinator_assessment`;
+   the original adapter rejects the ordinary read-only shell input.
    The supported CLI snapshot has the receipt and reviewer events in its
    dispatch's root session; a distinct child-session receipt fails rather
    than assuming that child's untagged records are exclusive to the reviewer.
@@ -1320,8 +1328,8 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    to reject the changed evidence. After closure, reuse the dispatch ID in the same
    root with a different reviewer; the original report must be invalidated.
    The same ID in a different root does not invalidate it.
-   Before closure, observe a reviewer-attributed `bash`, `apply_patch`, or
-   malformed tool start, then finish with an older runtime snapshot. Each must
+   Before closure, observe a reviewer-attributed `apply_patch` or malformed
+   `bash` or other tool start, then finish with an older runtime snapshot. Each must
    reject the observation and later report admission, while terminal-only abort
    remains possible. Also observe a `view` or `skill` start absent from the
    terminal snapshot; report admission must reject rather than forget it.

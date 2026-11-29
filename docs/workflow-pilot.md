@@ -722,14 +722,22 @@ immediately and does not poll. This is the owner-approved instruction-based
 trust model: the dispatched instructions, rather than a prescribed standalone
 reviewer message, express the read-only assignment. The observed vocabulary
 includes the `code-review` and `development-workflow` skill loads, `view`,
-`rg` and a limited set of Git inspection commands. Unrecognized or
-contradictory observed operations reject admission. Observed paths must be
-within the assigned checkout or exactly match an assigned blob input; a
-substring of the prompt is not a path assignment. This lexical observation
-check is not filesystem isolation or a symlink-resolution guarantee.
-Recognizing a shell
-command does not prove its exit status, environment, side effects, complete
-event visibility, technical termination or enforced permissions.
+`rg` and a limited set of verified Git inspection commands. Other tool types
+and malformed observations reject admission. A bounded shell command outside
+that Git vocabulary is retained verbatim in `report.unverified_shell_commands`,
+paired with its observed tool-call ID, without granting diff coverage.
+Before readiness, the trusted coordinator must inspect every such command and
+provide an exact-ID `shell_assessments` entry of `read-only` to
+`triage_report`; missing, duplicate, invented or ambiguous assessments reject.
+An observed command assessed `prohibited` or `ambiguous` invalidates the
+report permanently, including after an earlier assessment. This judgment depends on the
+coordinator, not a general shell parser. Do not publish sensitive command
+contents. Observed `view` and `rg` paths must be within the assigned checkout
+or exactly match an assigned blob input; a substring of the prompt is not a
+path assignment. This lexical observation check is not filesystem isolation
+or a symlink-resolution guarantee. Recognizing or assessing a shell command
+does not prove its exit status, environment, side effects, complete event
+visibility, technical termination or enforced permissions.
 
 Admission binds the assigned reviewer and dispatch to the candidate SHA and
 scope and retains the reviewer's final natural-language report verbatim.

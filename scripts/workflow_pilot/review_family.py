@@ -710,6 +710,7 @@ class _ReviewReport:
     candidate_reads: tuple[CandidateReadSummary, ...] = ()
     candidate_diff: CandidateDiffCoverage | None = None
     reviewer_commentary: tuple[str, ...] = ()
+    unverified_shell_commands: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass
@@ -1346,7 +1347,17 @@ def _review_tool_start(data, *, checkout, base, head, assigned_paths):
         require(args in ({"skill": "code-review"}, {"skill": "development-workflow"}),
                 "unverified reviewer skill")
     elif name == "bash":
-        return _read_only_git_commands(args.get("command"), checkout=checkout, base=base, head=head)
+        command = args.get("command")
+        require(isinstance(command, str) and command, "malformed reviewer shell command")
+        try:
+            encoded = command.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise ReviewError("malformed reviewer shell command") from error
+        require(len(encoded) <= MAX_REQUEST_BYTES, "malformed reviewer shell command")
+        try:
+            return _read_only_git_commands(command, checkout=checkout, base=base, head=head)
+        except ReviewError:
+            return None
     elif name in {"view", "rg"}:
         paths = [args.get("path")] if name == "view" else args.get("paths", [checkout])
         if isinstance(paths, str):
@@ -1629,6 +1640,7 @@ class CliReviewRuntime:
         starts = {}
         results = {}
         actions = set()
+        unverified_shell_commands = []
         for event in events:
             data = event.get("data", {})
             if event.get("type") == "tool.execution_start":
@@ -1640,12 +1652,16 @@ class CliReviewRuntime:
                     assigned_paths={target["tool_path"] for target in self.required_reads.values()})
                 starts[call_id] = (event, commands)
                 actions.add(data["toolName"])
+                if data["toolName"] == "bash" and commands is None:
+                    unverified_shell_commands.append((call_id, data["arguments"]["command"]))
             elif event.get("type") == "tool.execution_complete":
                 call_id = data.get("toolCallId")
                 require(call_id not in results and data.get("success") is True,
                         "reviewer tool completion is failed or contradictory")
                 results[call_id] = event
         require(set(starts) == set(results), "reviewer tool completion is missing or unbound")
+        require(sum(len(command.encode("utf-8")) for _, command in unverified_shell_commands)
+                <= MAX_REQUEST_BYTES, "unverified shell observations exceed their bound")
         base_tree = self.candidate_reader.base_tree
         head_tree = self.candidate_reader.head_tree
         changes = {}
@@ -1707,7 +1723,7 @@ class CliReviewRuntime:
                                 "candidate blob observation is not canonical base64")
                     require(blob == target["content"], "candidate blob observation changed")
                     reads[key] = target["summary"]
-            elif data["toolName"] == "bash" and len(commands) == 1:
+            elif data["toolName"] == "bash" and commands is not None and len(commands) == 1:
                 verb, flags, paths = commands[0]
                 if verb == "diff" and "--stat" not in flags:
                     if not isinstance(content, str):
@@ -1742,6 +1758,7 @@ class CliReviewRuntime:
             interaction_id=self.interaction, instruction_commitment=self.prompt,
             logical_closed=False, candidate_reads=tuple(reads[key] for key in sorted(reads)),
             candidate_diff=coverage, report=report, reviewer_commentary=tuple(commentary),
+            unverified_shell_commands=tuple(unverified_shell_commands),
             cli_events=self.events)
         return self.result
 
@@ -1794,6 +1811,7 @@ class ReviewSession:
         self.local_triage: dict[str, tuple[bool, str]] = {}
         self.triaged_report = None
         self.reviewer_statement_violation = False
+        self.shell_operation_violation = False
         self.rounds = RoundState()
         self.accepted: dict[str, Finding] = {}
         self.attempted_candidate_paths: set[str] = set()
@@ -2297,7 +2315,8 @@ class ReviewSession:
             None if binding is None else binding.resolved_root,
             None if binding is None else binding.base,
             tuple(external_reads[key] for key in sorted(external_reads)), diff,
-            result.reviewer_commentary if isinstance(runtime, CliReviewRuntime) else ())
+            result.reviewer_commentary if isinstance(runtime, CliReviewRuntime) else (),
+            result.unverified_shell_commands if isinstance(runtime, CliReviewRuntime) else ())
         cli_events = tuple(getattr(result, "cli_events", ()))
         if isinstance(runtime, CliReviewRuntime):
             admitted_event_keys = runtime.validated_event_keys
@@ -2406,10 +2425,24 @@ class ReviewSession:
         self.local_triage[finding_id] = accepted, reason
 
     def triage_report(self, report: _ReviewReport, findings: tuple[Finding, ...], *,
-                      contradictory_statements: tuple[str, ...] = ()) -> None:
+                      contradictory_statements: tuple[str, ...] = (),
+                      shell_assessments: tuple[tuple[str, str], ...] = ()) -> None:
         """Bind the coordinator's complete assessment to the observed report and commentary."""
         require(type(report) is _ReviewReport and report is self.report,
                 "report triage has the wrong candidate or report")
+        require(isinstance(shell_assessments, tuple)
+                and all(isinstance(item, tuple) and len(item) == 2
+                        and all(isinstance(value, str) for value in item)
+                        for item in shell_assessments), "invalid shell assessment")
+        shell_ids = {call_id for call_id, _ in report.unverified_shell_commands}
+        self.shell_operation_violation = self.shell_operation_violation or any(
+            call_id in shell_ids and decision in {"prohibited", "ambiguous"}
+            for call_id, decision in shell_assessments)
+        require(not self.shell_operation_violation, "reviewer shell operation is prohibited or ambiguous")
+        require(len(shell_assessments) == len(shell_ids)
+                and {call_id for call_id, _ in shell_assessments} == shell_ids
+                and all(decision == "read-only" for _, decision in shell_assessments),
+                "complete shell assessment is required")
         require(isinstance(contradictory_statements, tuple), "invalid contradictory statements")
         sources = (report.content, *report.reviewer_commentary)
         observed = tuple(
@@ -2452,6 +2485,7 @@ class ReviewSession:
 
     def validate_local_triage(self) -> None:
         require(not self.reviewer_statement_violation, "reviewer statement contradicts the assignment")
+        require(not self.shell_operation_violation, "reviewer shell operation is prohibited or ambiguous")
         if self.report is not None:
             require(self.triaged_report is self.report,
                     "complete coordinator triage of the actual report is required")

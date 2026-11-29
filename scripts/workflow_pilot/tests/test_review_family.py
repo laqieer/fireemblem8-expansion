@@ -1765,6 +1765,87 @@ class CliReviewRuntimeTests(unittest.TestCase):
                     self.assertIsNone(session.report)
                     session.abort(runtime)
 
+    def test_unverified_shell_requires_observed_coordinator_assessment(self):
+        for case in ("read-only", "prohibited", "late-prohibited", "mixed-prohibited",
+                     "late-ambiguous", "missing", "unknown-id", "duplicate", "multiple"):
+            with self.subTest(case=case), snapshot() as root:
+                _, runtime, session, events, times, reviewer, interaction = self.native_runtime(root)
+                command = ("git --no-pager status --short" if case != "prohibited"
+                           else "git push origin HEAD")
+                start = ("root-session", {
+                    "type": "tool.execution_start", "timestamp": times["view_end"],
+                    "agentId": reviewer, "data": {
+                        "interactionId": interaction, "turnId": "turn-0",
+                        "toolCallId": "shell-extra", "toolName": "bash",
+                        "arguments": {"command": command},
+                    },
+                })
+                end = ("root-session", {
+                    "type": "tool.execution_complete", "timestamp": times["view_end"],
+                    "agentId": reviewer, "data": {
+                        "interactionId": interaction, "turnId": "turn-0",
+                        "toolCallId": "shell-extra", "success": True,
+                        "result": {"content": ""},
+                    },
+                })
+                runtime.events = tuple(events + [start, end])
+                if case == "multiple":
+                    extra_start = copy.deepcopy(start)
+                    extra_end = copy.deepcopy(end)
+                    extra_start[1]["data"]["toolCallId"] = "shell-other"
+                    extra_end[1]["data"]["toolCallId"] = "shell-other"
+                    runtime.events += (extra_start, extra_end)
+                session.begin(runtime, reviewer)
+                report = session.finish(runtime)
+                expected = (("shell-extra", command),)
+                if case == "multiple":
+                    expected += (("shell-other", command),)
+                self.assertEqual(report.unverified_shell_commands, expected)
+                if case == "read-only":
+                    session.triage_report(
+                        report, (), shell_assessments=(("shell-extra", "read-only"),))
+                    self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
+                elif case in {"prohibited", "late-prohibited", "mixed-prohibited",
+                              "late-ambiguous"}:
+                    if case in {"late-prohibited", "late-ambiguous"}:
+                        session.triage_report(
+                            report, (), shell_assessments=(("shell-extra", "read-only"),))
+                    decision = "ambiguous" if case == "late-ambiguous" else "prohibited"
+                    assessments = (("shell-extra", decision),)
+                    if case == "mixed-prohibited":
+                        assessments += (("unobserved", "read-only"),)
+                    with self.assertRaisesRegex(model.ReviewError, "prohibited|ambiguous"):
+                        session.triage_report(report, (), shell_assessments=assessments)
+                    with self.assertRaisesRegex(model.ReviewError, "prohibited|ambiguous"):
+                        session.triage_report(
+                            report, (), shell_assessments=(("shell-extra", "read-only"),))
+                    with self.assertRaisesRegex(model.ReviewError, "prohibited|ambiguous"):
+                        session.validate_local_triage()
+                elif case == "multiple":
+                    with self.assertRaisesRegex(model.ReviewError, "shell assessment"):
+                        session.triage_report(
+                            report, (), shell_assessments=(("shell-extra", "read-only"),))
+                    session.triage_report(report, (), shell_assessments=(
+                        ("shell-other", "read-only"), ("shell-extra", "read-only")))
+                    self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
+                else:
+                    assessments = {
+                        "missing": (),
+                        "unknown-id": (("unobserved", "read-only"),),
+                        "duplicate": (("shell-extra", "read-only"),
+                                      ("shell-extra", "read-only")),
+                    }[case]
+                    with self.assertRaisesRegex(model.ReviewError, "shell assessment"):
+                        session.triage_report(report, (), shell_assessments=assessments)
+
+    def test_shell_observations_reject_malformed_or_oversized_commands(self):
+        for command in ("", None, "\ud800", "x" * (model.MAX_REQUEST_BYTES + 1)):
+            with self.subTest(command_type=repr(command)[:24]):
+                with self.assertRaisesRegex(model.ReviewError, "malformed reviewer shell"):
+                    model._review_tool_start(
+                        {"toolName": "bash", "arguments": {"command": command}},
+                        checkout="/repo", base="a", head="b", assigned_paths=set())
+
     def test_partial_changed_dispatch_cannot_be_forgotten(self):
         with snapshot() as root:
             _, runtime, session, events, _, reviewer, _ = self.native_runtime(root)
@@ -4696,6 +4777,19 @@ class DiffReviewTests(unittest.TestCase):
             events, dispatch_id="dispatch-1", root_session_id="root-session",
             candidate_reader=reader)
         return fixture, runtime, session, events, reviewer, report
+
+    def test_unverified_shell_output_cannot_establish_diff_coverage(self):
+        with snapshot() as root:
+            fixture, runtime, session, events, reviewer, _ = self.native_diff(root)
+            start = next(event for _, event in events
+                         if event["type"] == "tool.execution_start"
+                         and event["data"].get("toolCallId") == "diff-1")
+            start["data"]["arguments"]["command"] = (
+                f"git -C {root.root} diff {fixture['base']} {fixture['head']}")
+            runtime.events = tuple(events)
+            with self.assertRaisesRegex(model.ReviewError, "complete candidate diff"):
+                session.begin(runtime, reviewer)
+                session.finish(runtime)
 
     def test_one_file_diff_allows_independent_tool_observations(self):
         def candidate(repo):
