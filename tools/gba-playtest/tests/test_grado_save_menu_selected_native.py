@@ -1,4 +1,4 @@
-"""Exercise refusal through the real selected Grado save menu."""
+"""Exercise refusal through the real selected Grado save menu on ARM."""
 
 import json
 import os
