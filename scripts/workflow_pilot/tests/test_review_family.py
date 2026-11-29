@@ -1906,14 +1906,16 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 session.triage_report(
                     report, (), shell_assessments=shell,
                     file_scope_assessments=(("shell-extra", ("../outside",)),))
-            with self.assertRaisesRegex(model.ReviewError, "file budget"):
-                session.triage_report(
-                    report, (), shell_assessments=shell, file_scope_assessments=(
-                        ("shell-extra", (fixture["paths"]["modified"], fixture["paths"]["added"])),))
             session.triage_report(
                 report, (), shell_assessments=shell,
                 file_scope_assessments=(("shell-extra", (fixture["paths"]["modified"],)),))
             self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
+            with self.assertRaisesRegex(model.ReviewError, "file budget"):
+                session.triage_report(
+                    report, (), shell_assessments=shell, file_scope_assessments=(
+                        ("shell-extra", (fixture["paths"]["modified"], fixture["paths"]["added"])),))
+            with self.assertRaisesRegex(model.ReviewError, "file budget"):
+                session.validate_local_triage()
 
     def test_unknown_search_and_shell_scopes_share_file_budget(self):
         with snapshot() as root:
@@ -1946,14 +1948,16 @@ class CliReviewRuntimeTests(unittest.TestCase):
             shell = (("shell-extra", "read-only"),)
             scopes = (("shell-extra", (fixture["paths"]["modified"],)),
                       ("rg-extra", (fixture["paths"]["added"], "extra-context.txt")))
-            with self.assertRaisesRegex(model.ReviewError, "file budget"):
-                session.triage_report(report, (), shell_assessments=shell,
-                                      file_scope_assessments=scopes)
             session.triage_report(
                 report, (), shell_assessments=shell,
                 file_scope_assessments=(("shell-extra", (fixture["paths"]["modified"],)),
                                         ("rg-extra", (fixture["paths"]["added"],))))
             self.assertTrue(session.review_state((), (), pre_review_required=True)[0])
+            with self.assertRaisesRegex(model.ReviewError, "file budget"):
+                session.triage_report(report, (), shell_assessments=shell,
+                                      file_scope_assessments=scopes)
+            with self.assertRaisesRegex(model.ReviewError, "file budget"):
+                session.review_state((), (), pre_review_required=True)
 
     def test_shell_observations_reject_malformed_or_oversized_commands(self):
         for command in ("", None, "\ud800", "x" * (model.MAX_REQUEST_BYTES + 1)):
@@ -5081,6 +5085,41 @@ class DiffReviewTests(unittest.TestCase):
             events, dispatch_id="dispatch-1", root_session_id="root-session",
             candidate_reader=reader)
         return fixture, runtime, session, events, reviewer, report
+
+    def test_three_dot_diff_requires_unknown_scope_assessment(self):
+        original_fixture = candidate_fixture
+        def divergent(repo):
+            fixture = original_fixture(repo)
+            common = fixture["base"]
+            fixture["base"] = repo.commit({"shared.txt": "shared\n"}, parent=common)
+            fixture["head"] = repo.commit(
+                {"shared.txt": "shared\n", "head-only.txt": "new\n"}, parent=common)
+            return fixture
+
+        with snapshot() as root, patch.object(sys.modules[__name__], "candidate_fixture", divergent):
+            fixture, runtime, session, events, reviewer, _ = self.native_diff(root)
+            command = f"git -C {root.root} diff {fixture['base']}...{fixture['head']}"
+            output = runtime.candidate_reader.base_tree.git(
+                "diff", "--no-ext-diff", f"{fixture['base']}...{fixture['head']}").decode()
+            self.assertIn("shared.txt", output)
+            start = next(event for _, event in events
+                         if event["type"] == "tool.execution_start"
+                         and event["data"].get("toolCallId") == "diff-1")
+            end = next(event for _, event in events
+                       if event["type"] == "tool.execution_complete"
+                       and event["data"].get("toolCallId") == "diff-1")
+            start["data"]["arguments"]["command"] = command
+            end["data"]["result"]["content"] = output
+            runtime.events = tuple(events)
+            session.begin(runtime, reviewer, max_files=1)
+            report = session.finish(runtime)
+            self.assertEqual(report.unknown_file_scopes, ("diff-1",))
+            with self.assertRaisesRegex(model.ReviewError, "file scope"):
+                session.triage_report(report, (), shell_assessments=(("diff-1", "read-only"),))
+            with self.assertRaisesRegex(model.ReviewError, "file budget"):
+                session.triage_report(
+                    report, (), shell_assessments=(("diff-1", "read-only"),),
+                    file_scope_assessments=(("diff-1", ("shared.txt", "head-only.txt")),))
 
     def test_incomplete_diff_retains_report_without_claiming_path_coverage(self):
         with snapshot() as root:

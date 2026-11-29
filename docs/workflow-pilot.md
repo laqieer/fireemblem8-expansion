@@ -763,9 +763,12 @@ commands, but is a lower bound when shell or search scope is unknown. The
 coordinator must assess the conservative distinct repository paths read by each
 unrecognized shell command and each `rg` operation, supplying an exact-ID
 `file_scope_assessments` entry to report triage. The union with observed paths
-must fit the assigned file budget. If the scope cannot be bounded, native
-readiness remains unknown. These assessments are coordinator judgments, not
-proof of unobserved behavior or of complete review coverage.
+must fit the assigned file budget; a later over-budget assessment permanently
+invalidates the report. Three-dot Git diffs are unrecognized because their
+merge-base scope may differ from the frozen base-to-head changes. If the scope
+cannot be bounded, native readiness remains unknown. These assessments are
+coordinator judgments, not proof of unobserved behavior or of complete review
+coverage.
 `CandidateDiffCoverage` records only paths covered by an observed complete diff
 that the coordinator compares with the immutable base/head trees. It includes
 deletions, mode changes and binary-change markers; it does not assert that the

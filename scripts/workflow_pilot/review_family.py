@@ -1337,8 +1337,7 @@ def _candidate_diff_command(command, *, checkout, base, head):
         paths = [repo_path(path, "Git diff path") for path in paths]
     else:
         options, paths = args, []
-    revisions = [item for item in options if item in {
-        base + "..." + head, base + ".." + head}]
+    revisions = [item for item in options if item == base + ".." + head]
     flags = [item for item in options if item not in revisions]
     require(len(revisions) == 1 and all(
         item in {"--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "--stat"}
@@ -1866,6 +1865,7 @@ class ReviewSession:
         self.triaged_report = None
         self.reviewer_statement_violation = False
         self.shell_operation_violation = False
+        self.file_budget_violation = False
         self.rounds = RoundState()
         self.accepted: dict[str, Finding] = {}
         self.attempted_candidate_paths: set[str] = set()
@@ -2533,7 +2533,9 @@ class ReviewSession:
         for _, paths in file_scope_assessments:
             assessed_paths.update(repo_path(path, "assessed review path") for path in paths)
         if report.candidate_diff is not None:
-            require(0 < len(assessed_paths) <= self.lease.max_files,
+            self.file_budget_violation = (
+                self.file_budget_violation or len(assessed_paths) > self.lease.max_files)
+            require(not self.file_budget_violation and bool(assessed_paths),
                     "review file budget exceeded")
         require(isinstance(contradictory_statements, tuple), "invalid contradictory statements")
         require(all(observed), "contradictory statement was not observed")
@@ -2577,6 +2579,7 @@ class ReviewSession:
     def validate_local_triage(self) -> None:
         require(not self.reviewer_statement_violation, "reviewer statement contradicts the assignment")
         require(not self.shell_operation_violation, "reviewer shell operation is prohibited or ambiguous")
+        require(not self.file_budget_violation, "review file budget exceeded")
         if self.report is not None:
             require(self.triaged_report is self.report,
                     "complete coordinator triage of the actual report is required")

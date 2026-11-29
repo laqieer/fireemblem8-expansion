@@ -1332,7 +1332,10 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    Run `CliReviewRuntimeTests.test_unknown_shell_scope_requires_cumulative_coordinator_assessment`
    and `CliReviewRuntimeTests.test_unknown_search_and_shell_scopes_share_file_budget`.
    Unknown shell and search scope requires an exact-ID coordinator assessment;
-   the cumulative distinct paths must fit the file budget. This is a
+   the cumulative distinct paths must fit the file budget, including a later
+   revised assessment. Run
+   `DiffReviewTests.test_three_dot_diff_requires_unknown_scope_assessment`;
+   a divergent merge-base diff requires unknown-scope assessment. This is a
    coordinator judgment, not verified evidence of shell behavior.
    For a modified file without verified diff coverage, observing only the
    head blob must not bind a finding; observing both base and head blobs may.
