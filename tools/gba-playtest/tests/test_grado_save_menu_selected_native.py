@@ -17,14 +17,15 @@ sys.path.insert(0, str(ROOT / "tools/gba-playtest/tests"))
 import gba_playtest
 import sram_fixture
 import save_format_tool
-from host_mode import host_only_enabled
+from host_mode import live_artifact_testcase
 from probe_bindings import resolve_elf_symbol
-from scripts.localization.game_catalog.tests.runtime.initial_cache_native import _selected_tools
 
 
-@unittest.skipIf(host_only_enabled(), "explicit host-only lane excludes ARM/libmGBA execution")
+@live_artifact_testcase("selected Grado save menu")
 class GradoSelectedSaveMenuTests(unittest.TestCase):
     def test_conflicting_normal_save_refusal_preserves_menu_entry_sram(self):
+        from scripts.localization.game_catalog.tests.runtime.initial_cache_native import _selected_tools
+
         tools = _selected_tools(os.environ)
         debugger = shutil.which("arm-none-eabi-gdb") or shutil.which("gdb-multiarch")
         self.assertIsNotNone(debugger, "an ARM-capable GDB is required")
