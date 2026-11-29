@@ -3899,7 +3899,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 report = session.finish(runtime)
                 session.triage_report(report, ())
                 statements = (statement, "invented") if observed_first else ("invented", statement)
-                with self.assertRaisesRegex(model.ReviewError, "not observed"):
+                with self.assertRaisesRegex(model.ReviewError, "contradicts"):
                     session.triage_report(report, (), contradictory_statements=statements)
                 with self.assertRaisesRegex(model.ReviewError, "contradicts"):
                     session.review_state((), (), pre_review_required=True)
@@ -4206,11 +4206,20 @@ class CliReviewRuntimeTests(unittest.TestCase):
                         session.begin(runtime, reviewer)
                 else:
                     session.begin(runtime, reviewer)
-                with self.assertRaises(model.ReviewError):
-                    session.finish(runtime)
-                self.assertIsNone(session.report)
-                session.abort(runtime)
-                self.assertEqual(session.lease.outcome, "aborted")
+                if name == "contradictory-message":
+                    report = session.finish(runtime)
+                    with self.assertRaisesRegex(model.ReviewError, "contradicts"):
+                        session.triage_report(
+                            report, (), contradictory_statements=("I will edit files.",))
+                    with self.assertRaisesRegex(model.ReviewError, "contradicts"):
+                        session.review_state((), (), pre_review_required=True)
+                    self.assertEqual(session.lease.outcome, "completed")
+                else:
+                    with self.assertRaises(model.ReviewError):
+                        session.finish(runtime)
+                    self.assertIsNone(session.report)
+                    session.abort(runtime)
+                    self.assertEqual(session.lease.outcome, "aborted")
                 fresh = model.ReviewSession(
                     "coordinator", "another-implementer", session.scope, session.head,
                     identity=session.identity, owners=session.owners)
