@@ -1506,6 +1506,9 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    Admit an exact instruction receipt or its observed native datetime envelope;
    reject extra preceding or appended permissions and malformed envelopes using
    `CliReviewRuntimeTests.test_instruction_receipt_rejects_unassigned_permissions`.
+   Reject additional reviewer-directed messages in the same completed turn,
+   including changed permissions and scope, using
+   `CliReviewRuntimeTests.test_additional_instruction_in_same_review_is_not_ignored`.
    Accept the generated assignment but reject a matching dispatch and receipt
    that add a contradictory instruction not to review the assigned scope using
    `CliReviewRuntimeTests.test_instruction_rejects_contradictory_scope_in_dispatch_and_receipt`.

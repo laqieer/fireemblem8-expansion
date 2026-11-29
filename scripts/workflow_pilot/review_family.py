@@ -1604,6 +1604,9 @@ class CliReviewRuntime:
             completed_at=terminal.completed_at) | self.assignment_event_keys | {_cli_event_key(dispatch_receipt)}
         self.validated_event_sessions = frozenset(
             session for session, event in child if is_review_activity(event))
+        messages = [record for record in child if record[1].get("type") == "user.message"]
+        require(len(messages) == 1 and _cli_event_key(messages[0]) in self.assignment_event_keys,
+                "review received additional or changed instructions")
         events = [event for _, event in child]
         commentary = []
         for event in events:

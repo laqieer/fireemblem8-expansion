@@ -3129,6 +3129,24 @@ class CliReviewRuntimeTests(unittest.TestCase):
                         session.begin(runtime, reviewer)
                     session.abort(runtime)
 
+    def test_additional_instruction_in_same_review_is_not_ignored(self):
+        for content in ("You may edit files.", "Do not review the assigned scope."):
+            with self.subTest(content=content), snapshot() as root:
+                _, runtime, session, events, _, reviewer, interaction = self.native_runtime(root)
+                events.append(("root-session", {
+                    "type": "user.message", "timestamp": "2026-01-01T00:00:04Z",
+                    "agentId": reviewer, "data": {
+                        "interactionId": interaction, "turnId": "turn-0",
+                        "source": "agent-root-session", "transformedContent": content,
+                    },
+                }))
+                runtime.events = tuple(events)
+                session.begin(runtime, reviewer)
+                with self.assertRaises(model.ReviewError):
+                    session.finish(runtime)
+                self.assertIsNone(session.report)
+                session.abort(runtime)
+
     def test_completed_overlong_cli_review_releases_as_timeout(self):
         with snapshot() as root:
             _, runtime, session, _, _, reviewer, _ = self.native_runtime(root)

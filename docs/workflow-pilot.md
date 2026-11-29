@@ -704,7 +704,10 @@ missing or different source cannot bind the receipt. The instruction receipt
 must match the assigned prompt exactly, optionally preceded only by the native
 `<current_datetime>` timestamp envelope and two newlines, and occur after the
 reviewer start. Other prefix or suffix instructions are rejected. The
-dispatched prompt must equal the coordinator-generated assignment for the exact
+completed turn must contain only that reviewer-directed user message; any
+additional instruction requires a new review rather than silently changing the
+assignment.
+The dispatched prompt must equal the coordinator-generated assignment for the exact
 candidate, base, checkout, accepted scope and optional blob inputs. Matching
 these fields as substrings cannot establish that an arbitrary prompt does not
 contradict them. Previously dispatched free-form prompts therefore do not
