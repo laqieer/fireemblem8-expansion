@@ -1,6 +1,7 @@
 import contextlib
 import inspect
 import io
+import json
 import os
 import pathlib
 import re
@@ -744,6 +745,18 @@ class HostOnlyEnvGateMirrorTests(unittest.TestCase):
                 self.assertNotEqual(overrides.get(self.HOST_ONLY_ENV), "1")
                 if gate.name == "portrait-generated-mouth-runtime":
                     self.assertEqual(overrides.get(self.HOST_ONLY_ENV), "0")
+
+    def test_portrait_case_catalog_uses_live_runtime_gate(self):
+        catalog = pathlib.Path(REPO_ROOT) / "docs/test-cases/registry.json"
+        data = json.loads(catalog.read_text(encoding="utf-8"))
+        case = next(case for case in data["cases"]
+                    if case["id"] == "TC-PORTRAIT-GENERATED-MOUTH-001")
+        command = next(item["command"] for item in case["automation"]
+                       if item["evidence"].endswith("test_portrait_generated_mouth_runtime.py"))
+        gate = next(gate for gate in verify_mod.gates()
+                    if gate.name == "portrait-generated-mouth-runtime")
+        self.assertEqual(verify_mod._split_env_prefix(shlex.split(command)),
+                         verify_mod._split_env_prefix(gate.command))
 
     def test_workflow_sets_host_only_in_the_host_job_only(self):
         with open(BUILD_WORKFLOW_PATH, "r", encoding="utf-8") as handle:

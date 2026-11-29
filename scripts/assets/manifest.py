@@ -2623,7 +2623,7 @@ def render_portrait_components(records, out_dir, outputs):
                 raise ValueError("portrait component has incomplete elements")
             values = [int.from_bytes(data[i:i + width], "little")
                       for i in range(0, len(data), width)]
-            lines.append("u{} __attribute__((aligned(4))) {}_{}[] = {{\n".format(
+            lines.append("const u{} __attribute__((aligned(4))) {}_{}[] = {{\n".format(
                 width * 8, prefix, suffix))
             for i in range(0, len(values), 16):
                 lines.append("    " + ", ".join(
@@ -2646,10 +2646,10 @@ def render_portrait_symbols(records):
             continue
         prefix = "portrait_{}".format(record.ownership["symbol"])
         lines.extend([
-            "extern unsigned char {}_tileset[];\n".format(prefix),
-            "extern unsigned char {}_chibi[];\n".format(prefix),
-            "extern unsigned char {}_mouth[];\n".format(prefix),
-            "extern unsigned short {}_palette[];\n".format(prefix),
+            "extern const unsigned char {}_tileset[];\n".format(prefix),
+            "extern const unsigned char {}_chibi[];\n".format(prefix),
+            "extern const unsigned char {}_mouth[];\n".format(prefix),
+            "extern const unsigned short {}_palette[];\n".format(prefix),
         ])
     lines.append("\n#endif\n")
     return "".join(lines)

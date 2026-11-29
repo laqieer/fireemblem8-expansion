@@ -50,12 +50,13 @@ class GeneratedMouthRuntimeTests(unittest.TestCase):
             preprocessed.write_bytes(result.stdout)
             subprocess.run(
                 ["arm-none-eabi-gcc", "-mthumb", "-mcpu=arm7tdmi", "-std=gnu89",
-                 "-fdata-sections", "-fno-zero-initialized-in-bss",
+                 "-fdata-sections",
                  "-I", str(root), "-c", str(preprocessed),
                  "-o", str(root / "output.o")],
                 cwd=ROOT, check=True,
             )
             files = manifest._portrait_component_files(record)
+            self.assertEqual(set(outputs[str(root / files["mouth"])]), {0})
             for suffix, key in (
                 ("tileset", "tileset_lz"), ("chibi", "chibi_lz"),
                 ("mouth", "mouth"), ("palette", "palette"),
@@ -63,10 +64,29 @@ class GeneratedMouthRuntimeTests(unittest.TestCase):
                 dumped = root / (suffix + ".bin")
                 subprocess.run(
                     ["arm-none-eabi-objcopy", "--dump-section",
-                     f".data.portrait_Proof_{suffix}={dumped}", str(root / "output.o")],
+                     f".rodata.portrait_Proof_{suffix}={dumped}", str(root / "output.o")],
                     check=True,
                 )
                 self.assertEqual(dumped.read_bytes(), outputs[str(root / files[key])])
+            production_object = root / "production-layout.o"
+            subprocess.run(
+                ["arm-none-eabi-gcc", "-mthumb", "-mcpu=arm7tdmi", "-std=gnu11",
+                 "-ffreestanding", "-fno-builtin", "-fno-common", "-O2",
+                 "-fno-data-sections", "-fno-toplevel-reorder", "-I", str(root),
+                 "-c", str(preprocessed), "-o", str(production_object)],
+                cwd=ROOT, check=True,
+            )
+            symbol_table = subprocess.run(
+                ["arm-none-eabi-nm", "-S", str(production_object)],
+                check=True, capture_output=True, text=True,
+            ).stdout
+            symbols = {
+                parts[3]: parts[2]
+                for line in symbol_table.splitlines()
+                if len(parts := line.split()) == 4
+            }
+            for suffix in ("tileset", "chibi", "mouth", "palette"):
+                self.assertEqual(symbols["portrait_Proof_" + suffix], "R")
 
     def test_generated_and_prefix_control_on_arm(self):
         from scripts.assets import manifest
@@ -155,6 +175,14 @@ class GeneratedMouthRuntimeTests(unittest.TestCase):
                         ["arm-none-eabi-nm", "-n", str(elf)], check=True,
                         capture_output=True, text=True,
                     )
+                    symbols = {
+                        parts[2]: int(parts[0], 16)
+                        for line in nm.stdout.splitlines()
+                        if len(parts := line.split()) == 3
+                    }
+                    for suffix in ("tileset", "chibi", "mouth", "palette"):
+                        self.assertGreaterEqual(symbols["portrait_Proof_" + suffix], 0x08000000)
+                        self.assertLess(symbols["portrait_Proof_" + suffix], 0x0A000000)
                     address = next(
                         int(parts[0], 16) for line in nm.stdout.splitlines()
                         if len(parts := line.split()) == 3 and parts[2] == "gMouthRuntimeResults"

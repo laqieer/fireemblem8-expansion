@@ -114,6 +114,8 @@ On ARM, the generated `FaceData` table selects the generated component via
 tile rows to VRAM in every state without bounds or content errors.
 The generated include compiles after the production preprocessor and its ARM
 object sections match the generated component bytes, including the palette.
+With production data-layout flags, all components, including an all-zero
+mouth, occupy read-only data; the linked ARM fixture places them in ROM.
 The host oracle rejects foreign or out-of-range sources and invalid transfer
 dimensions without undefined arithmetic. The ARM transfer stub rejects
 negative sizes and out-of-range sources while accepting an empty end range.
@@ -124,6 +126,8 @@ At the pre-fix generator, the stopped non-smiling transfer attempts bytes
 1280 through 1535 of a 512-byte component and the host driver fails.
 The ARM fixture also runs that exact 512-byte frame layout and observes
 out-of-bounds transfers rather than accepting stale VRAM.
+Without read-only generated components, an all-zero mouth is placed in BSS
+instead of ROM by the modern compiler.
 
 ### Interactions and save compatibility
 
