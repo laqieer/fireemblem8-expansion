@@ -3136,11 +3136,21 @@ class HandoffCliTests(unittest.TestCase):
         self.assertEqual(state_path.read_bytes(), before)
 
     def test_native_task_reservation_and_observation_through_isolated_cli(self):
+        self.assert_native_task_reservation_and_observation()
+
+    def test_native_task_reservation_after_oversized_history_through_isolated_cli(self):
+        self.assert_native_task_reservation_and_observation(oversized_history=True)
+
+    def assert_native_task_reservation_and_observation(self, *, oversized_history=False):
         f = GitFixture(assign=False)
         self.addCleanup(f.close)
         root = "coordinator-session"
         prompt = f"[handoff:{f.assignment['id']}] Implement the assigned change."
         f.append(f.parent_log, native_event("session.start", "root-start", sessionId=root))
+        if oversized_history:
+            f.append(f.parent_log, native_event(
+                "tool.execution_complete", "oversized-history",
+                result={"content": "x" * (observations.MAX_JSON_BYTES + 1)}))
         f.assignment.update({
             "owner_id": None, "session_id": None, "dispatch_id": None,
             "native": {"root_session_id": root, "events_path": str(f.parent_log), "prompt": prompt},

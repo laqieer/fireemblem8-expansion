@@ -6673,7 +6673,8 @@ build/host-python/bin/python3 -I -c 'import sys, unittest; sys.path.insert(0, ".
   scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_rejects_history_changed_after_decoding \
   scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_does_not_skip_append_during_oversized_record \
   scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_bounds_oversized_history_memory \
-  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_rejects_changed_root_in_skipped_prefix -v
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_rejects_changed_root_in_skipped_prefix \
+  scripts.workflow_pilot.tests.test_coordinator_observations.HandoffCliTests.test_native_task_reservation_after_oversized_history_through_isolated_cli -v
 ```
 
 ### Expected result
@@ -6681,6 +6682,8 @@ build/host-python/bin/python3 -I -c 'import sys, unittest; sys.path.insert(0, ".
 Reservation passes supported complete historical records. Escaped short
 metadata remains valid; partial and concurrently appended records remain
 observable. The 8 MiB history fixture uses less than 6 MiB traced allocation.
+The isolated handoff CLI reserves after oversized history and observes the
+new assignment, receipt and progress without treating the old output as new.
 
 ### Negative control
 
@@ -6698,7 +6701,8 @@ data, debug/release or archival behavior changes.
 
 The commands above cover the historical output and error, partial-record,
 malformed, unsupported, concurrent-append, changed-history, Unicode,
-escaped-metadata, memory-bound and changed-root scenarios.
+escaped-metadata, memory-bound and changed-root scenarios, plus the isolated
+handoff CLI assignment and observation path.
 
 ### Cleanup and limitations
 
