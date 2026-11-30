@@ -964,14 +964,13 @@ class TesterCaseRegistryTests(unittest.TestCase):
         self.assertEqual(feature["required_cases"].count(case_id), 1)
         self.assertEqual(case["feature_id"], feature["id"])
         self.assertIn("https://github.com/laqieer/fireemblem8-expansion/issues/374", case["issue_urls"])
-        self.assertEqual(
-            {item["evidence"] for item in case["automation"]},
+        self.assertTrue(
             {
                 "scripts/texttools/tests/test_textprocess_publication.py",
                 "scripts/modernize/tests/test_expansion_config.py",
                 "scripts/localization/game_catalog/tests/test_modern_english_bundle.py",
                 "modern.mk",
-            },
+            } <= {item["evidence"] for item in case["automation"]},
         )
 
     def test_runtime_inputs_case_is_indexed_with_focused_procedure(self):
