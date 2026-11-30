@@ -914,6 +914,17 @@ static char *NativeMsgTransform(
     remaining = scratchCapacity;
     for (;;)
     {
+        if (remaining != 0 && (u8)*cursor >= 0x20 && (u8)*cursor < 0x80)
+        {
+            if (writer.capacity == 0 || writer.length >= writer.capacity - 1)
+                return NativeMsgTransformFailure(
+                    writer.buffer, writer.capacity, LOCALIZED_GAME_TEXT_STATUS_DECODE_OVERFLOW);
+            writer.buffer[writer.length++] = *cursor++;
+            writer.buffer[writer.length] = '\0';
+            remaining--;
+            continue;
+        }
+
         next = MsgStream_NextBounded(cursor, remaining, &token);
         if (token.kind == TEXT_UTF8_TOKEN_END)
             return writer.buffer;

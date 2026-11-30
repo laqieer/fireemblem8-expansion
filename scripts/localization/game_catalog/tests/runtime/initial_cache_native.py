@@ -265,7 +265,7 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
             ], cwd=work)
             self.assertLessEqual(rom.stat().st_size, 1024 * 1024)
             _, size = resolve_elf_symbol(elf, "gInitialCacheProbe", tools["MODERN_NM"])
-            record_count = 39 if transform else 4
+            record_count = 41 if transform else 4
             record_width = 32 if transform else 16
             record_stride = 8 + record_width
             self.assertEqual(size, 20 + record_count * record_stride)
@@ -375,6 +375,10 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
                 prefixes = [b"P\x80\x01\0QS\0", b"P\x10\x10\0QS\0"]
                 self.assertEqual(records[34:36], [
                     (index, len(text), text) for index, text in enumerate(prefixes, 34)
+                ])
+                boundaries = b"\x20\x7f\x1f\x80\x01\0ZT\0"
+                self.assertEqual(records[39:41], [
+                    (index, len(boundaries), boundaries) for index in (39, 40)
                 ])
 
     def test_native_transform_capacity_and_guard(self):
