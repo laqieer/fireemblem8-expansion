@@ -170,6 +170,9 @@ epoch; reset/suspend-resume returns through issue #85's `PLAYER` reset.
   capacity, every localized label/help entry, shared AI eligibility, valid and
   invalid map states, current-phase routing, success/failure restoration, no
   static RAM, and disabled symbol absence.
+- `BluePhaseDelegateFlagTests.test_direct_c_configuration_rejects_invalid_values`
+  compiles the configuration header with valid, invalid, default, and
+  non-modern values, including a standalone undefined C identifier.
 - `MapMenuCompositionTests.test_nine_row_non_story_is_shifted_while_shorter_menus_stay_vanilla`
   in `tools/gba-playtest/tests/test_map_menu_presentation.py` checks live menu
   capacity, Status/Records exclusion and bounded geometry.

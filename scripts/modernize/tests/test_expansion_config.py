@@ -4886,6 +4886,63 @@ class BluePhaseDelegateFlagTests(unittest.TestCase):
         self.assertEqual(fields["config_fingerprint"], "actual")
         self.assertNotIn("save_compat_epoch", fields)
 
+    def test_direct_c_configuration_rejects_invalid_values(self):
+        cases = (
+            (None, "1", True, 0, ""),
+            ("0", "1", True, 0, ""),
+            ("1", "1", True, 1, ""),
+            ("(0)", "1", True, 0, ""),
+            ("(1)", "1", True, 1, ""),
+            ("(0 && yes)", "1", True, 0, ""),
+            ("(1 || yes)", "1", True, 1, ""),
+            ("-1", "1", False, None, ""),
+            ("2", "1", False, None, ""),
+            ("yes", "1", False, None, ""),
+            ("(0 || yes)", "1", False, None, ""),
+            ("(1 && yes)", "1", False, None, ""),
+            ("yes", "1", False, None, "enum { yes = 0 };\n"),
+            ("yes", "1", False, None, "enum { yes = 1 };\n"),
+            (None, "0", True, 0, ""),
+            ("0", "0", True, 0, ""),
+            ("yes", "0", False, None, ""),
+            ("yes", "0", False, None, "enum { yes = 0 };\n"),
+            ("yes", "0", False, None, "enum { yes = 1 };\n"),
+            ("1", "0", False, None, ""),
+        )
+        for (value, modern, valid, expected, prefix), undef in itertools.product(
+            cases, (False, True)
+        ):
+            with self.subTest(value=value, modern=modern, prefix=prefix, undef=undef):
+                defines = [f"-DFE8_EXPANSION_MODERN_BUILD={modern}"]
+                if value is not None:
+                    defines.append(f"-DFE8_EXPANSION_BLUE_PHASE_DELEGATE={value}")
+                source = prefix + '#include "expansion_config.h"\n'
+                if expected is not None:
+                    source += (
+                        f"#if FE8_EXPANSION_BLUE_PHASE_DELEGATE != {expected}\n"
+                        '#error "unexpected blue delegate value"\n'
+                        "#endif\n"
+                    )
+                source += (
+                    "#if UNRELATED_UNDEFINED_CONFIG_TEST\n"
+                    '#error "unexpected unrelated macro"\n'
+                    "#endif\n"
+                    "typedef int ConfigTestTranslationUnit;\n"
+                )
+                result = subprocess.run(
+                    [
+                        os.environ.get("CC", "cc"),
+                        "-std=c89", "-pedantic-errors", "-Wno-undef", "-fsyntax-only",
+                        *(["-undef"] if undef else []),
+                        "-I", str(ROOT / "include"), *defines, "-x", "c", "-",
+                    ],
+                    input=source, capture_output=True, text=True, timeout=30,
+                )
+                if valid:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                else:
+                    self.assertNotEqual(result.returncode, 0, result.stderr)
+
     def _identity(self, **kwargs):
         params = dict(
             config_mk_path=ROOT / "config.mk",
