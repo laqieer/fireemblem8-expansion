@@ -659,6 +659,10 @@ Erase, ordinary save/load, and Suspend/Resume through real engine paths.
 Back leaves synthetic SRAM unchanged. Corrupt, older, newer, and
 configuration-incompatible inputs are diagnosed rather than silently wiped;
 Erase occurs only after its confirmation action.
+For the debug Suspend/Resume route, adding an A pulse at frames 1590-1594
+in a disposable copy of the scenario reproduces the missing suspend and
+resumed-state probes on the #377 native-transform candidate. Earlier ROMs
+may ignore that pulse during the preceding transition.
 
 ### Interactions and save compatibility
 
@@ -673,7 +677,8 @@ documents and bumps the format or epoch.
 - `GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -p "test_save_compat_scenarios.py" -v`
   — `tools/gba-playtest/tests/test_save_compat_scenarios.py`.
 - `make expansion-modern-savefmt-check MODERN_CONFIG=debug MODERN_ABI=aapcs`
-  — `tools/gba-playtest/run_save_compat_checks.py`.
+  — `tools/gba-playtest/run_save_compat_checks.py`; its suspend scenario
+  checks both saved slots, restored state, framebuffer and normalized SRAM.
 
 ### Cleanup and limitations
 
