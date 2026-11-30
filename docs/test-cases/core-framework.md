@@ -361,6 +361,16 @@ There is no material manual-only criterion.
    difficulty map and shows 39 danger tiles; its default-profile negative
    control remains inactive. Before the terminator scan optimization, the
    normal-mode selection and subsequent map and overlay checkpoints fail.
+7. Run the expanded item runtime gate with bundled content:
+
+   ```sh
+   FE8_ITEM_ID_CAP=0xCE FE8_EXPANSION_ITEMTEST=1 make expansion-modern-itemexpansion-check MODERN_CONFIG=debug MODERN_ABI=aapcs EXPANSION_STARTER_CONTENT=1 EXPANSION_MECHANICS_HOOKS=1 EXPANSION_MECHANICS_SAMPLE=1
+   ```
+
+   The production item, event, UI, link and save paths and the content
+   mechanic all pass. Before removing the premature A input, this native
+   transform candidate opened the world-map menu before the L jump and
+   failed to reach player phase. The gate's assertions remain unchanged.
 
 ### Negative control and interactions
 
