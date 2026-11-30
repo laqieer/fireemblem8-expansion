@@ -1103,6 +1103,14 @@ void SetMsgTerminator(signed char * str)
     trailingTerminator = NULL;
     for (;;)
     {
+#if !FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
+        if ((u8)*cursor >= 0x20 && (u8)*cursor < 0x80)
+        {
+            trailingTerminator = NULL;
+            cursor++;
+            continue;
+        }
+#endif
         next = MsgStream_Next(cursor, &token);
         if (token.kind == TEXT_UTF8_TOKEN_END)
         {

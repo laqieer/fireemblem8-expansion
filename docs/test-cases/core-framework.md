@@ -291,6 +291,9 @@ There is no material manual-only criterion.
    after their zero-valued operands as well as the following text. Both
    transforms preserve ASCII boundary bytes `20` and `7f` alongside a
    `1f` control, a zero-valued operand and a tactician substitution.
+   Terminator stripping retains an internal `1f` when followed by ASCII
+   `20` or `7f`, while terminating the string at a trailing run of `1f`
+   controls.
 2. The same native cases use glyph/control collisions, such as
    `c2 80 20` and `e9 93 80 20`: preserve the legacy glyph bytes and
    expand the actual `[Tact]`. Check both transforms, prefix insertion and
@@ -317,6 +320,11 @@ There is no material manual-only criterion.
    and `make expansion-modern-autoplay-accelerated-fidelity-check MODERN_CONFIG=debug MODERN_ABI=aapcs`.
    The unchanged phase-control SRAM fingerprints and autoplay frame and
    semantic controls pass with the native bounded scan.
+6. Run `make expansion-modern-starter-qol-check MODERN_CONFIG=debug MODERN_ABI=aapcs`.
+   The unchanged clean-boot danger-overlay scenario reaches the normal
+   difficulty map and shows 39 danger tiles; its default-profile negative
+   control remains inactive. Before the terminator scan optimization, the
+   normal-mode selection and subsequent map and overlay checkpoints fail.
 
 ### Negative control and interactions
 
