@@ -343,16 +343,25 @@ class TextPublicationTests(unittest.TestCase):
                         encoding="utf-8",
                     )
                     counter = work / "producer-calls"
+                    header_variant = work / "header-variant"
                     wrapper = work / "run-producer.py"
                     wrapper.write_text(
-                        "import runpy, sys\n"
+                        "import os, runpy, sys\n"
                         "from pathlib import Path\n"
                         "script, counter = map(Path, sys.argv[1:3])\n"
                         "with counter.open('a', encoding='ascii') as stream:\n"
                         "    stream.write('1\\n')\n"
                         "sys.argv = [str(script), *sys.argv[3:]]\n"
                         "sys.path.insert(0, str(script.parent))\n"
-                        "runpy.run_path(str(script), run_name='__main__')\n",
+                        "runpy.run_path(str(script), run_name='__main__')\n"
+                        f"variant = Path({str(header_variant)!r})\n"
+                        "if variant.exists():\n"
+                        "    header = Path(sys.argv[4])\n"
+                        "    contents = header.read_bytes() + "
+                        "f'\\n#define FIXTURE_VALUE {variant.read_text()}\\n'.encode('ascii')\n"
+                        "    temporary = header.with_name(header.name + '.fixture')\n"
+                        "    temporary.write_bytes(contents)\n"
+                        "    os.replace(temporary, header)\n",
                         encoding="utf-8",
                     )
                     common = [
@@ -678,15 +687,13 @@ class TextPublicationTests(unittest.TestCase):
                     self.assertEqual(baseline.returncode, 0, baseline.stdout + baseline.stderr)
                     data_before = output.read_bytes(), output.stat().st_mtime_ns
                     generator = tools / "textprocess.py"
-                    closing = '    header_file.write("\\n#endif /* MSG_H */\\n")'
-                    original = generator.read_text(encoding="utf-8")
-                    self.assertEqual(original.count(closing), 1)
                     for value in (1, 2):
                         with self.subTest(header_only_generation=value):
-                            generator.write_text(original.replace(
-                                closing,
-                                f'    header_file.write("\\n#define FIXTURE_VALUE {value}\\n#endif /* MSG_H */\\n")',
-                            ), encoding="utf-8")
+                            header_variant.write_text(str(value), encoding="ascii")
+                            generator.write_text(
+                                generator.read_text(encoding="utf-8") + "\n# fixture refresh\n",
+                                encoding="utf-8",
+                            )
                             change_after_stamp(generator)
                             self.assertEqual(question_headers().returncode, 1)
                             rebuilt = run_make(header_consumer)
