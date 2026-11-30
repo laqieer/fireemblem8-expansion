@@ -404,7 +404,8 @@
         "https://github.com/laqieer/fireemblem8-expansion/issues/236",
         "https://github.com/laqieer/fireemblem8-expansion/issues/365",
         "https://github.com/laqieer/fireemblem8-expansion/issues/363",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/377"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/377",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/374"
       ],
       "reference": "docs/quickstart.md",
       "status": "current",
@@ -414,7 +415,8 @@
         "TC-BUILD-HOST-DEPENDENCIES-001",
         "TC-BUILD-GCC14-MENU-RETURN-001",
         "TC-TEXT-INITIAL-CACHE-001",
-        "TC-TEXT-NATIVE-TRANSFORM-001"
+        "TC-TEXT-NATIVE-TRANSFORM-001",
+        "TC-TEXT-NATIVE-GRAMMAR-001"
       ]
     },
     {
@@ -845,6 +847,47 @@
     }
   ],
   "cases": [
+    {
+      "id": "TC-TEXT-NATIVE-GRAMMAR-001",
+      "title": "Admit the bytes consumed by native text",
+      "feature_id": "modern-framework-build",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/374"
+      ],
+      "document": "docs/text_generation.md",
+      "anchor": "tc-text-native-grammar-001-admit-the-bytes-consumed-by-native-text",
+      "profiles": [
+        "Host text generation for shared, archival-selected and project-selected native messages",
+        "Modern debug/AAPCS English-only ROM under libmGBA"
+      ],
+      "purpose": "Validate native glyph and control boundaries against the legacy bounded consumer while preserving localized UTF-8 generation.",
+      "prerequisites": "Python 3, GNU Make, host C compiler, ARM toolchain and libmGBA; run from the repository root with owned temporary fixtures.",
+      "actions": "Exercise the actual generator CLI, generated Huffman decoder and bounded legacy parser on high glyphs, controls and zero operands; run the shared, archival-selected and project-selected Make controls, localized compatibility and debug ROM checks.",
+      "expected_result": "Valid native bytes are published and decoded intact; malformed control-consumed terminators and unencodable adjacent zeros preserve previous outputs. Localized inputs remain compatible and both debug SRAM controls pass.",
+      "negative_control": "UTF-8 boundary inference rejects valid native glyph/control combinations and publishes a stream whose control consumes the terminator.",
+      "interactions": "Reuses existing native and localized grammars and output publication; selected-reference and transformed-storage admission remain separate issue 374 obligations. No new feature flag or conflicting profile.",
+      "save_compatibility": "No save format, persistent state or runtime ABI changes.",
+      "cleanup": "Tests remove only their own temporary inputs and outputs; preserve existing builds and user work.",
+      "limitations": "The native Huffman format cannot encode adjacent zero bytes. This case does not prove selected references or transformed-storage capacity; no manual criterion.",
+      "automation": [
+        {
+          "command": "python3 -m unittest scripts.texttools.tests.test_textprocess_publication.TextPublicationTests.test_native_grammar_matches_bounded_runtime_before_publication scripts.texttools.tests.test_textprocess_publication.TextPublicationTests.test_make_rebuilds_both_shared_text_goals_when_generator_changes -v",
+          "evidence": "scripts/texttools/tests/test_textprocess_publication.py"
+        },
+        {
+          "command": "python3 -m unittest scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_transitive_non_txt_text_changes_refresh_the_actual_message_outputs -v",
+          "evidence": "scripts/modernize/tests/test_expansion_config.py"
+        },
+        {
+          "command": "python3 -m unittest scripts.localization.game_catalog.tests.test_modern_english_bundle.SelectedSourceCompatibilityTests -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_modern_english_bundle.py"
+        },
+        {
+          "command": "make -j4 expansion-modern-localization-runtime-debug-check MODERN_CONFIG=debug MODERN_ABI=aapcs",
+          "evidence": "modern.mk"
+        }
+      ]
+    },
     {
       "id": "TC-TEXT-NATIVE-TRANSFORM-001",
       "title": "Preserve native control operands and substitutions",
