@@ -107,7 +107,7 @@ class TextRendererNativeTests(unittest.TestCase):
         fields = size_result.stdout.splitlines()[-1].split()
         self.assertEqual([int(value) for value in fields[:3]], [0, 0, 0])
 
-    def test_disabled_profiles_emit_zero_runtime_and_asset_objects(self):
+    def test_disabled_profiles_exclude_localized_runtime_and_assets(self):
         profiles = (
             ("legacy", []),
             ("modern-english", ["-DMODERN=1", "-DFE8_EXPANSION_ENABLED_LOCALE_MASK=0x1u"]),
@@ -123,7 +123,22 @@ class TextRendererNativeTests(unittest.TestCase):
                 with self.subTest(profile=profile, source=source.name):
                     output = BUILD_DIR / f"{profile}-{source.stem}.o"
                     self._compile(defines + ["-c", source, "-o", output])
-                    self._assert_zero_object(output)
+                    if profile != "legacy" and source.name == "text_utf8.c":
+                        symbols = subprocess.run(
+                            ["nm", "--defined-only", "--extern-only", str(output)],
+                            cwd=ROOT,
+                            text=True,
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT,
+                            check=False,
+                        )
+                        self.assertEqual(symbols.returncode, 0, symbols.stdout)
+                        self.assertEqual(
+                            {line.split()[-1] for line in symbols.stdout.splitlines()},
+                            {"TextUtf8_NextLegacy", "TextUtf8_NextLegacyBounded"},
+                        )
+                    else:
+                        self._assert_zero_object(output)
 
     def test_cjk_runtime_assets_and_iterator(self):
         binary = BUILD_DIR / "text_renderer_host_test"
