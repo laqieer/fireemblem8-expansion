@@ -887,8 +887,8 @@
       ],
       "purpose": "Preserve the authored terminal zero after an unpaired literal in the existing native Huffman format.",
       "prerequisites": "Python, ARM GCC/binutils and libmGBA; use owned temporary fixtures without a base ROM or GUI.",
-      "actions": "Generate and decode odd, even, multibyte and control-prefixed messages; boot the real ARM consumer and run the save-format diagnostic scenario.",
-      "expected_result": "Actual decoded bytes terminate at the authored end, unaffected cache records stay correct, and diagnostic display and Back preserve SRAM.",
+      "actions": "Generate and decode odd, even, multibyte and control-prefixed messages; rebuild after a generator edit; boot the real ARM consumer and run the save-format diagnostic scenario.",
+      "expected_result": "Actual decoded bytes terminate at the authored end, a generator edit regenerates default text, unaffected cache records stay correct, and diagnostic display and Back preserve SRAM.",
       "negative_control": "The pre-fix generator omitted the final symbol and the native module returned ENDchchchchchch instead of END.",
       "interactions": "Existing message IDs, control format and per-file publication remain; Huffman compressed bytes may change. The archival filter excludes the affected modern-only diagnostics. General admission remains with issue 374.",
       "save_compatibility": "No save format or migration change; existing diagnostic scenarios assert whole SRAM preservation.",
@@ -896,7 +896,7 @@
       "limitations": "Terminal pairing only, not general control validation, selected reference admission or renderer capacity. No manual-only criterion.",
       "automation": [
         {
-          "command": "python3 -m unittest scripts.texttools.tests.test_textprocess_publication.TextPublicationTests.test_terminal_zero_after_unpaired_literal_is_encoded -v",
+          "command": "python3 -m unittest scripts.texttools.tests.test_textprocess_publication.TextPublicationTests.test_terminal_zero_after_unpaired_literal_is_encoded scripts.texttools.tests.test_textprocess_publication.TextPublicationTests.test_make_regenerates_default_text_when_generator_changes -v",
           "evidence": "scripts/texttools/tests/test_textprocess_publication.py"
         },
         {

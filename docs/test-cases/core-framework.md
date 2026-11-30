@@ -273,7 +273,7 @@ There is no material manual-only criterion.
 1. Run the real generator and compressed-data decoder control:
 
    ```bash
-   python3 -m unittest scripts.texttools.tests.test_textprocess_publication.TextPublicationTests.test_terminal_zero_after_unpaired_literal_is_encoded -v
+   python3 -m unittest scripts.texttools.tests.test_textprocess_publication.TextPublicationTests.test_terminal_zero_after_unpaired_literal_is_encoded scripts.texttools.tests.test_textprocess_publication.TextPublicationTests.test_make_regenerates_default_text_when_generator_changes -v
    ```
 
 2. Run the actual ARM decoder and consumer:
@@ -289,11 +289,12 @@ There is no material manual-only criterion.
 ### Expected result and negative control
 
 Odd- and even-length literals, a multibyte literal and a control-prefixed
-message decode to their authored bytes followed by a zero. The ARM module
-reports `END` with length3 and `PAIR` with length4; its existing cache records
-stay unchanged. Before the fix the same generator omitted the final symbol
-and the ARM module returned `ENDchchchchchch` with length15. Save diagnostics
-show their authored text and leave SRAM unchanged through Back.
+message decode to their authored bytes followed by a zero. A changed generator
+causes the default Make target to run it again. The ARM module reports `END`
+with length3 and `PAIR` with length4; its existing cache records stay unchanged.
+Before the fix the same generator omitted the final symbol and the ARM module
+returned `ENDchchchchchch` with length15. Save diagnostics show their authored
+text and leave SRAM unchanged through Back.
 
 ### Interactions and limits
 
@@ -305,7 +306,9 @@ per-file publication remain unchanged. The four corrupt, older and newer
 save-diagnostic framebuffer fingerprints change because the text now ends at
 its authored terminator; Back and erase SRAM checks remain unchanged. No flag,
 persistent RAM or manual-only criterion is added. The automation removes only
-its owned temporary fixtures.
+its owned temporary fixtures. If a newer generator leaves the generated source
+byte-identical, its preserved timestamp can cause subsequent Make invocations
+to rerun the generator; #374 tracks broader text-output publication.
 
 ## TC-CORE-001: Modern default build and archival split
 
