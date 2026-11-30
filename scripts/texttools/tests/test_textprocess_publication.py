@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import selectors
 import shutil
 import socket
@@ -157,6 +158,55 @@ class TextPublicationTests(unittest.TestCase):
 
     def pair(self):
         return self.header.read_bytes(), self.data.read_bytes()
+
+    def decoded_messages(self, data=None):
+        generated = (data or self.data).read_text(encoding="utf-8")
+        table = re.search(r"gMsgHuffmanTable\[\] = \{([^}]*)\}", generated).group(1)
+        nodes = [int(value, 16) for value in re.findall(r"0x[0-9A-Fa-f]+", table)]
+        arrays = {
+            name: bytes(int(value, 16) for value in re.findall(r"0x[0-9A-Fa-f]+", values))
+            for name, values in re.findall(
+                r"CompressedText_(\w+)\[\] = \{([^}]*)\}", generated
+            )
+        }
+        pointers = re.search(r"gMsgTable\[\] = \{([^}]*)\}", generated).group(1)
+        names = re.findall(r"CompressedText_(\w+)", pointers)
+        spec = importlib.util.spec_from_file_location(
+            "publication_textdecoder", SCRIPT.with_name("textdecoder.py")
+        )
+        decoder = importlib.util.module_from_spec(spec)
+        with mock.patch.object(sys, "path", [str(SCRIPT.parent), *sys.path]):
+            spec.loader.exec_module(decoder)
+        with mock.patch.object(decoder, "ROOT_NODE", len(nodes) - 1):
+            return [decoder.decode_data(arrays[name], nodes, 0) for name in names]
+
+    def decoded_payloads(self, data=None):
+        payloads = []
+        for message in self.decoded_messages(data):
+            raw = bytearray()
+            for value in message:
+                raw.append(value & 0xFF)
+                if value >> 8:
+                    raw.append(value >> 8)
+            payloads.append(bytes(raw))
+        return payloads
+
+    def test_terminal_zero_after_unpaired_literal_is_encoded(self):
+        self.source.write_text(
+            "#0000\nA[X]\n#0001\nAB[X]\n#0002\n日[X]\n"
+            "#0003\n[Y]A[X]\n",
+            encoding="utf-8",
+        )
+        module = load_generator()
+        messages = module.process_file(
+            self.source, module.load_control_chars(self.definitions), "utf8"
+        )
+        self.assertTrue(all(message.data[-1] == 0 for message in messages))
+        self.generate()
+        self.assertEqual(
+            self.decoded_payloads(),
+            [b"A\0", b"AB\0", "日".encode("utf-8") + b"\0", b"\x01A\0"],
+        )
 
     def seed(self):
         self.inputs(3)
