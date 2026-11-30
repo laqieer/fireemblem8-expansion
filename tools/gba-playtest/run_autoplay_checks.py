@@ -83,13 +83,7 @@ def _positive_data() -> dict:
             "player-unit action."
         ),
         "frames": [
-            # The last tutorial-clearing pulse can open the world-map menu
-            # if the tutorial finishes a few frames earlier.
-            *[
-                entry
-                for entry in _load_route("debugtools-map-hub-modern-debug", 14164)
-                if entry["start"] != 1590
-            ],
+            *_load_route("debugtools-map-hub-modern-debug", 14164),
             {
                 "start": 14200,
                 "end": 14206,
