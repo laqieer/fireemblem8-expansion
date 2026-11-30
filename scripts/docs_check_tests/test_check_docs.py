@@ -1087,6 +1087,24 @@ class TesterCaseRegistryTests(unittest.TestCase):
             "workflow-governance": {
                 "reference": ".github/skills/development-workflow/SKILL.md",
                 "cases": {
+                    "TC-WORKFLOW-BUILD-CI-SPLIT-001": {
+                        "document": "docs/test-cases/workflow-governance.md",
+                        "commands": {
+                            "python3 -m unittest tests.workflows.test_build_ci_topology "
+                            "tests.workflows.test_build_ci_checkout "
+                            "tests.workflows.test_ownership_probe "
+                            "tests.upstream_port.test_verify -v",
+                            "python3 -m unittest scripts.workflow_pilot.tests.test_candidate_evidence "
+                            "scripts.workflow_pilot.tests.test_pr_metadata "
+                            "scripts.workflow_pilot.tests.test_summary_continuity_contract -v",
+                            "python3 -m unittest scripts.workflow_pilot.tests.test_adaptive_gate."
+                            "GateTests.test_latest_full_requires_the_current_shape -v",
+                            "python3 -m unittest scripts.workflow_pilot.tests.test_adaptive_gate."
+                            "GateTests.test_historical_preflight_preserves_lane_without_current_authority "
+                            "scripts.workflow_pilot.tests.test_pr_metadata.PullRequestMetadataTests."
+                            "test_historical_lightweight_history_allows_current_pre_full_preparation -v",
+                        },
+                    },
                     "TC-WORKFLOW-PRIVATE-CI-001": {
                         "document": "docs/test-cases/workflow-governance.md",
                         "commands": {
@@ -1117,6 +1135,16 @@ class TesterCaseRegistryTests(unittest.TestCase):
                             "-s scripts/workflow_pilot/tests -t . -p test_host_python.py -v",
                             "python3 -m unittest tests.workflows.test_build_ci_topology "
                             "tests.upstream_port.test_verify.VerifyGatesMirrorWorkflowTests -v",
+                        },
+                    },
+                    "TC-WORKFLOW-HOST-PLATFORM-001": {
+                        "document": "docs/test-cases/workflow-governance.md",
+                        "commands": {
+                            "python3 -m unittest tests.workflows.test_build_ci_topology "
+                            "tests.upstream_port.test_verify.VerifyGatesMirrorWorkflowTests "
+                            "tests.upstream_port.test_drift_workflow.WorkflowStaticPolicyTests -v",
+                            "python3 -m unittest tests.upstream_port.test_verify "
+                            "tests.upstream_port.test_drift_workflow -v",
                         },
                     },
                     "TC-WORKFLOW-REPORTER-RUNTIME-001": {
@@ -1186,6 +1214,33 @@ class TesterCaseRegistryTests(unittest.TestCase):
                             "python3 -m unittest "
                             "scripts.docs_check_tests."
                             "test_development_workflow_skill -v",
+                        },
+                    },
+                    "TC-WORKFLOW-ISSUE-PR-UNIQUENESS-001": {
+                        "document": "docs/test-cases/workflow-governance.md",
+                        "commands": {
+                            "python3 -m unittest "
+                            "scripts.workflow_pilot.tests.test_agent_handoff."
+                            "ExactHandoffTests.test_issue_pr_preflight_uses_exact_implementation_references "
+                            "scripts.workflow_pilot.tests.test_agent_handoff."
+                            "ExactHandoffTests.test_preflight_continues_one_selected_pr_and_blocks_duplicates "
+                            "scripts.workflow_pilot.tests.test_agent_handoff."
+                            "ExactHandoffTests.test_assign_runs_issue_pr_gate_before_reserving_new_root "
+                            "scripts.workflow_pilot.tests.test_agent_handoff."
+                            "ExactHandoffTests.test_successor_binds_published_pr_to_new_root_lineage "
+                            "scripts.workflow_pilot.tests.test_agent_handoff."
+                            "ExactHandoffTests.test_preflight_cli_queries_live_inventory_and_fails_closed -v",
+                            "build/host-python/bin/python3 -I "
+                            "scripts/workflow_pilot/isolated_launcher.py reporter-tests",
+                        },
+                    },
+                    "TC-WORKFLOW-LEGACY-BUILD-BOUNDED-001": {
+                        "document": "docs/test-cases/workflow-governance.md",
+                        "commands": {
+                            "python3 -m unittest tests.workflows.test_build_ci_topology -v",
+                            "python3 -m unittest "
+                            "tests.upstream_port.test_verify.VerifyGatesMirrorWorkflowTests."
+                            "test_reporter_and_full_game_checks_have_independent_worker_owners -v",
                         },
                     },
                     "TC-WORKFLOW-MANUAL-HANDOFF-001": {
