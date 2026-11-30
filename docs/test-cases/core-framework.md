@@ -298,7 +298,9 @@ There is no material manual-only criterion.
 3. Check exact-fit and overflowing scratch/output cases. Overflow produces
    `<!LOC_OVF!>`; a bounded unterminated control produces `<!LOC_BAD!>`.
    The adjacent native output and linker-defined end-of-buffer guards remain
-   unchanged.
+   unchanged. A contiguous ASCII special-transform output also succeeds at
+   the exact output capacity and reports overflow one byte beyond it; an
+   unterminated all-ASCII cache reports corruption without changing the guard.
 4. Compare the localized profile:
 
    ```bash
@@ -311,6 +313,10 @@ There is no material manual-only criterion.
    containing a zero-valued face byte are preserved together. All four
    character IDs are read in order under bounds sanitization. The existing
    CJK runtime/layout assertions continue to pass.
+5. Run `make expansion-modern-debugtools-phase-control-check MODERN_CONFIG=debug MODERN_ABI=aapcs`
+   and `make expansion-modern-autoplay-accelerated-fidelity-check MODERN_CONFIG=debug MODERN_ABI=aapcs`.
+   The unchanged phase-control SRAM fingerprints and autoplay frame and
+   semantic controls pass with the native bounded scan.
 
 ### Negative control and interactions
 
@@ -322,6 +328,9 @@ observations from the actual transform functions, not a phase marker. Before
 the review correction, a zero-valued operand in a native prefix truncated that
 prefix, and indexing the two-byte character array for slots 2 or 3 triggered
 the bounds sanitizer.
+Before the native ASCII length-scan optimization, the real debug
+phase-control progression saved both suspend timestamps two frames later
+and failed the unchanged normalized SRAM fingerprints.
 
 No save field, configuration flag, locale, registry, generated-content format
 or archival behavior changes. English/qps uses native single-byte glyphs;

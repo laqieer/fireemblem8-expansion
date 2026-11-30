@@ -747,6 +747,17 @@ static int MsgStream_GetLength(
     *outLength = 0;
     for (;;)
     {
+#if !FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
+        if ((sourceCapacity == 0 || remaining != 0)
+            && (u8)*cursor >= 0x20 && (u8)*cursor < 0x80)
+        {
+            (*outLength)++;
+            if (sourceCapacity != 0)
+                remaining--;
+            cursor++;
+            continue;
+        }
+#endif
         if (sourceCapacity == 0)
             next = MsgStream_Next(cursor, &token);
         else

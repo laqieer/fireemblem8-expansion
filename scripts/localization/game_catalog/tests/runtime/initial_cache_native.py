@@ -265,7 +265,7 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
             ], cwd=work)
             self.assertLessEqual(rom.stat().st_size, 1024 * 1024)
             _, size = resolve_elf_symbol(elf, "gInitialCacheProbe", tools["MODERN_NM"])
-            record_count = 41 if transform else 4
+            record_count = 45 if transform else 4
             record_width = 32 if transform else 16
             record_stride = 8 + record_width
             self.assertEqual(size, 20 + record_count * record_stride)
@@ -395,6 +395,10 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
         self.assertEqual(records[36], (36, 9, b"P\x80\x01\0Qaaa\0"))
         self.assertEqual(records[37], (37, 12, marker))
         self.assertEqual(records[38], (38, 4, b"\x5a" * 4))
+        self.assertEqual(records[41], (41, 4, b"aaa\0"))
+        self.assertEqual(records[42], (42, 12, marker))
+        self.assertEqual(records[43], (43, 12, b"<!LOC_BAD!>\0"))
+        self.assertEqual(records[44], (44, 4, b"\x5a" * 4))
 
     def test_selected_tools_keep_their_symlink_entrypoints(self):
         self._check_tool_facades("root")
