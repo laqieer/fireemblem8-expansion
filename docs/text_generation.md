@@ -227,7 +227,11 @@ criterion. A regression can be reverted through the normal PR workflow.
    compressed arrays. The real Make regression uses isolated outputs and
    consumers to check producer/Huffman changes, content-stable no-ops,
    changed inputs, `-W` and `-q`, missing outputs/stamps and failed generation
-   for both lanes.
+   for both lanes. Change only the header twice through the generator: each
+   Make invocation must update the header consumer while the C output and its
+   timestamp remain unchanged. The previous rules left the consumer stale on
+   the second change. An unchanged rerun must preserve the consumer timestamp,
+   and `make -q` must report pending before regeneration and current afterward.
    For #374, decode native `[AccentedE][LQuote][MoveFarFarLeft][X]` and
    `[AccentedE][LQuote][ColorZero][X]` streams, then check the actual bounded
    legacy parser accepts those decoded bytes. A trailing bare `0x80` consumes

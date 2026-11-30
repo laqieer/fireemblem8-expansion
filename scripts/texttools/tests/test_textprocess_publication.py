@@ -671,6 +671,34 @@ class TextPublicationTests(unittest.TestCase):
                     self.assertNotEqual(rejected.returncode, 0, rejected.stdout + rejected.stderr)
                     self.assertEqual((output.read_bytes(), header.read_bytes()), previous)
 
+                    definitions.write_text("[X] = 0\n[Y] = 1\n", encoding="utf-8")
+                    selected_source.write_text("#0000\nA[Y][X]\n", encoding="utf-8")
+                    change_after_stamp(selected_source)
+                    baseline = run_make(consumer, header_consumer)
+                    self.assertEqual(baseline.returncode, 0, baseline.stdout + baseline.stderr)
+                    data_before = output.read_bytes(), output.stat().st_mtime_ns
+                    generator = tools / "textprocess.py"
+                    closing = '    header_file.write("\\n#endif /* MSG_H */\\n")'
+                    original = generator.read_text(encoding="utf-8")
+                    self.assertEqual(original.count(closing), 1)
+                    for value in (1, 2):
+                        with self.subTest(header_only_generation=value):
+                            generator.write_text(original.replace(
+                                closing,
+                                f'    header_file.write("\\n#define FIXTURE_VALUE {value}\\n#endif /* MSG_H */\\n")',
+                            ), encoding="utf-8")
+                            change_after_stamp(generator)
+                            self.assertEqual(question_headers().returncode, 1)
+                            rebuilt = run_make(header_consumer)
+                            self.assertEqual(rebuilt.returncode, 0, rebuilt.stdout + rebuilt.stderr)
+                            self.assertEqual((output.read_bytes(), output.stat().st_mtime_ns), data_before)
+                            self.assertIn(f"#define FIXTURE_VALUE {value}\n".encode(), header.read_bytes())
+                            self.assertEqual(header_consumer.read_bytes(), header.read_bytes())
+                            self.assertEqual(question_headers().returncode, 0)
+                            consumer_time = header_consumer.stat().st_mtime_ns
+                            self.assertEqual(run_make(header_consumer).returncode, 0)
+                            self.assertEqual(header_consumer.stat().st_mtime_ns, consumer_time)
+
     def test_actual_cli_other_cwd_spaces_and_new_file_umask(self):
         self.inputs()
         expected = self.reference()
