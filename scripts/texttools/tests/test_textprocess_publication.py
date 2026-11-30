@@ -390,6 +390,13 @@ class TextPublicationTests(unittest.TestCase):
                             capture_output=True, text=True, timeout=30,
                         )
 
+                    def question_headers(*options):
+                        return subprocess.run(
+                            [*common, "MAKE_RESTARTS=1", "-q", *options,
+                             str(header), str(header_consumer)], cwd=ROOT,
+                            capture_output=True, text=True, timeout=30,
+                        )
+
                     def calls():
                         return len(counter.read_text(encoding="ascii").splitlines())
 
@@ -458,17 +465,31 @@ class TextPublicationTests(unittest.TestCase):
                     self.assertEqual(question().returncode, 0)
 
                     selected_source = legacy_source if legacy else source
+                    selected_source.write_text("#0000\nB[Y][X]\n", encoding="utf-8")
+                    change_after_stamp(selected_source)
+                    self.assertEqual(question_headers().returncode, 1)
+                    text_only = run_make(consumer, header_consumer)
+                    self.assertEqual(text_only.returncode, 0, text_only.stdout + text_only.stderr)
+                    self.assertEqual(calls(), 3)
+                    self.assertNotEqual(output.read_bytes(), previous[0])
+                    self.assertEqual(header.read_bytes(), previous[1])
+                    self.assertEqual(header.stat().st_mtime_ns, times[1])
+                    self.assertEqual(header_consumer.stat().st_mtime_ns, consumer_times[1])
+                    queried = question_headers()
+                    self.assertEqual(queried.returncode, 0, queried.stdout + queried.stderr)
+                    self.assertEqual(question_headers("-W", str(definitions)).returncode, 1)
+
                     selected_source.write_text("#0000\nB[Y][X]\n## EXTRA\nC[X]\n", encoding="utf-8")
                     change_after_stamp(selected_source)
                     updated = run_make(consumer, header_consumer)
                     self.assertEqual(updated.returncode, 0, updated.stdout + updated.stderr)
-                    self.assertEqual(calls(), 3)
+                    self.assertEqual(calls(), 4)
                     self.assertNotEqual(output.read_bytes(), previous[0])
                     self.assertNotEqual(header.read_bytes(), previous[1])
                     self.assertEqual(consumer.read_bytes(), output.read_bytes())
                     self.assertEqual(header_consumer.read_bytes(), header.read_bytes())
                     self.assertEqual(run_make(consumer, header_consumer).returncode, 0)
-                    self.assertEqual(calls(), 3)
+                    self.assertEqual(calls(), 4)
 
                     for missing in (output, header):
                         missing.unlink()
@@ -479,7 +500,7 @@ class TextPublicationTests(unittest.TestCase):
                             output.is_file() and header.is_file(),
                             f"failed to restore {missing}: {restored.stdout}{restored.stderr}",
                         )
-                    self.assertEqual(calls(), 5)
+                    self.assertEqual(calls(), 6)
 
                     stamp.unlink()
                     self.assertEqual(question().returncode, 1)
@@ -489,7 +510,7 @@ class TextPublicationTests(unittest.TestCase):
                         restored_stamp.stdout + restored_stamp.stderr,
                     )
                     self.assertTrue(stamp.is_file())
-                    self.assertEqual(calls(), 5)
+                    self.assertEqual(calls(), 6)
 
                     output.unlink()
                     header.unlink()
@@ -498,14 +519,14 @@ class TextPublicationTests(unittest.TestCase):
                         restored_pair.returncode, 0, restored_pair.stdout + restored_pair.stderr,
                     )
                     self.assertTrue(output.is_file() and header.is_file())
-                    self.assertEqual(calls(), 6)
+                    self.assertEqual(calls(), 7)
                     self.assertEqual(run_make().returncode, 0)
-                    self.assertEqual(calls(), 6)
+                    self.assertEqual(calls(), 7)
                     synchronized = run_make(consumer, header_consumer)
                     self.assertEqual(
                         synchronized.returncode, 0, synchronized.stdout + synchronized.stderr,
                     )
-                    self.assertEqual(calls(), 6)
+                    self.assertEqual(calls(), 7)
 
                     before = output.read_bytes()
                     before_times = (
@@ -513,13 +534,13 @@ class TextPublicationTests(unittest.TestCase):
                         consumer.stat().st_mtime_ns, header_consumer.stat().st_mtime_ns,
                     )
                     self.assertEqual(question("-W", str(definitions)).returncode, 1)
-                    self.assertEqual(calls(), 6)
+                    self.assertEqual(calls(), 7)
                     forced = subprocess.run(
                         [*common, "-W", str(definitions), str(consumer), str(header_consumer)],
                         cwd=ROOT, capture_output=True, text=True, timeout=30,
                     )
                     self.assertEqual(forced.returncode, 0, forced.stdout + forced.stderr)
-                    self.assertEqual(calls(), 7)
+                    self.assertEqual(calls(), 8)
                     self.assertEqual(
                         (output.stat().st_mtime_ns, header.stat().st_mtime_ns,
                          consumer.stat().st_mtime_ns, header_consumer.stat().st_mtime_ns),
@@ -535,7 +556,7 @@ class TextPublicationTests(unittest.TestCase):
                         cwd=ROOT, capture_output=True, text=True, timeout=30,
                     )
                     self.assertEqual(forced.returncode, 0, forced.stdout + forced.stderr)
-                    self.assertEqual(calls(), 8)
+                    self.assertEqual(calls(), 9)
                     self.assertNotEqual(output.read_bytes(), before)
                     self.assertEqual(consumer.read_bytes(), output.read_bytes())
                     self.assertEqual(header_consumer.read_bytes(), header.read_bytes())
@@ -553,7 +574,7 @@ class TextPublicationTests(unittest.TestCase):
                         ambiguous_build.returncode, 0,
                         ambiguous_build.stdout + ambiguous_build.stderr,
                     )
-                    self.assertEqual(calls(), 9)
+                    self.assertEqual(calls(), 10)
                     self.assertNotEqual(output.read_bytes(), before)
                     self.assertEqual(consumer.read_bytes(), output.read_bytes())
                     self.assertEqual(header_consumer.read_bytes(), header.read_bytes())
@@ -586,7 +607,7 @@ class TextPublicationTests(unittest.TestCase):
                             self.assertNotEqual(output.read_bytes(), before)
                             self.assertEqual(consumer.read_bytes(), output.read_bytes())
                             self.assertEqual(header_consumer.read_bytes(), header.read_bytes())
-                    self.assertEqual(calls(), 20)
+                    self.assertEqual(calls(), 21)
 
                     before = output.read_bytes()
                     definitions.write_text("[X] = 0\n[Y] = 15\n", encoding="utf-8")
@@ -604,7 +625,7 @@ class TextPublicationTests(unittest.TestCase):
                         forced_missing_stamp.returncode, 0,
                         forced_missing_stamp.stdout + forced_missing_stamp.stderr,
                     )
-                    self.assertEqual(calls(), 21)
+                    self.assertEqual(calls(), 22)
                     self.assertNotEqual(output.read_bytes(), before)
                     self.assertEqual(consumer.read_bytes(), output.read_bytes())
                     self.assertEqual(header_consumer.read_bytes(), header.read_bytes())

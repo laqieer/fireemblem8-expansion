@@ -652,7 +652,9 @@ $(MSG_LIST): $(TEXT_REFRESH) $(TEXT_OUTPUT_INPUTS) | $(TEXT_STAMP)
 		mkdir -p "$(DEPS_DIR)" && touch "$(TEXT_STAMP)"; \
 	fi
 
-$(TEXT_HEADER): $(MSG_LIST)
+# Queries check the producer without comparing its mtime to the unchanged header.
+# Real builds keep a normal dependency so generated header changes reach consumers.
+$(TEXT_HEADER): $(if $(TEXT_QUERY_MODE),|) $(MSG_LIST)
 	@test -e "$@"
 
 $(LEGACY_TEXT_MAIN): $(TEXT_MAIN) $(LEGACY_TEXT_FILTER)
@@ -671,7 +673,7 @@ $(LEGACY_MSG_LIST): $(LEGACY_TEXT_REFRESH) $(LEGACY_TEXT_OUTPUT_INPUTS) | $(LEGA
 		mkdir -p "$(LEGACY_TEXT_DIR)" && touch "$(LEGACY_TEXT_STAMP)"; \
 	fi
 
-$(LEGACY_TEXT_HEADER): $(LEGACY_MSG_LIST)
+$(LEGACY_TEXT_HEADER): $(if $(TEXT_QUERY_MODE),|) $(LEGACY_MSG_LIST)
 	@test -e "$@"
 
 $(LEGACY_TEXT_STAMP): $(LEGACY_TEXT_INPUTS)
