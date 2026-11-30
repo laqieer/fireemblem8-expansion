@@ -334,7 +334,7 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
                 self.assertEqual(layout["gSingletonSentinel"]["first_byte"], 1)
                 self.assertEqual(layout["gSingletonPoison"]["first_byte"], ord("A"))
             _, size = resolve_elf_symbol(elf, "gInitialCacheProbe", tools["MODERN_NM"])
-            record_count = 45 if transform else 6
+            record_count = 47 if transform else 6
             record_width = 32 if transform else 16
             record_stride = 8 + record_width
             self.assertEqual(size, 20 + record_count * record_stride)
@@ -477,6 +477,10 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
                 boundaries = b"\x20\x7f\x1f\x80\x01\0ZT\0"
                 self.assertEqual(records[39:41], [
                     (index, len(boundaries), boundaries) for index in (39, 40)
+                ])
+                self.assertEqual(records[45:47], [
+                    (45, 7, b"A\x1f\x20\x7f\0\x1f\0"),
+                    (46, 4, b"A\x1fB\0"),
                 ])
 
     def test_native_transform_capacity_and_guard(self):

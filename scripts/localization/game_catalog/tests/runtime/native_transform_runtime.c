@@ -19,7 +19,7 @@ struct InitialCacheProbe
     u32 bufferBytes;
     u32 decoderAddress;
     u32 initialActiveId;
-    struct NativeTransformRecord records[45];
+    struct NativeTransformRecord records[47];
 };
 
 volatile struct InitialCacheProbe gInitialCacheProbe;
@@ -88,6 +88,8 @@ void AgbMain(void)
     u8 winkTerminator[] = {'A', 0x80, 0x1F, 0x1F, 0};
     u8 loneTerminator[] = {0x80, 0x1F, 0};
     u8 legacyTerminator[] = {0xE9, 0x93, 0x80, 1, 0, 'Z', 0x1F, 0};
+    u8 asciiTerminator[] = {'A', 0x1F, 0x20, 0x7F, 0x1F, 0x1F, 0};
+    u8 asciiAfterTerminator[] = {'A', 0x1F, 'B', 0};
     char prefixed[16] = {'A', 0x10, 0x10, 0, 'B', 0};
     char legacyPrefixed[16] = {0xE9, 0x93, 0x80, 1, 0, 'Z', 0};
     const char colorPrefix[] = {'P', 0x80, 1, 0, 'Q', 0};
@@ -170,6 +172,10 @@ void AgbMain(void)
     SetInput(asciiBoundaries, sizeof(asciiBoundaries));
     Record(39, StrInsertTact(), 9);
     Record(40, StringInsertSpecialPrefixByCtrl(), 9);
+    SetMsgTerminator((signed char *)asciiTerminator);
+    Record(45, asciiTerminator, sizeof(asciiTerminator));
+    SetMsgTerminator((signed char *)asciiAfterTerminator);
+    Record(46, asciiAfterTerminator, sizeof(asciiAfterTerminator));
 
 #ifdef NATIVE_TRANSFORM_CAPACITY
     gNativeTransformGuard = 0x5A5A5A5A;
