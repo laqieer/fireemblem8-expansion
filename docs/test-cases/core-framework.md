@@ -324,7 +324,9 @@ There is no material manual-only criterion.
    legacy glyph/spacing tokens, all four character slots, item and nested
    substitutions, and controls whose operands resemble `[Tact]`.
    Prefixes `50 80 01 00 51` and `50 10 10 00 51` retain the bytes
-   after their zero-valued operands as well as the following text.
+   after their zero-valued operands as well as the following text. Both
+   transforms preserve ASCII boundary bytes `20` and `7f` alongside a
+   `1f` control, a zero-valued operand and a tactician substitution.
 2. The same native cases use glyph/control collisions, such as
    `c2 80 20` and `e9 93 80 20`: preserve the legacy glyph bytes and
    expand the actual `[Tact]`. Check both transforms, prefix insertion and

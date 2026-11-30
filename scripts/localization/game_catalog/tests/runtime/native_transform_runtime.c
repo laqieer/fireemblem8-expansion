@@ -19,7 +19,7 @@ struct InitialCacheProbe
     u32 bufferBytes;
     u32 decoderAddress;
     u32 initialActiveId;
-    struct NativeTransformRecord records[39];
+    struct NativeTransformRecord records[41];
 };
 
 volatile struct InitialCacheProbe gInitialCacheProbe;
@@ -79,6 +79,9 @@ void AgbMain(void)
     static const u8 highGlyph[] = {0xC2, 0x80, 0x20, 0};
     static const u8 embeddedControls[] = {
         'A', 0x10, 0x80, 0x20, 'B', 0x80, 1, 0x80, 'C', 0x80, 0x20, 0
+    };
+    static const u8 asciiBoundaries[] = {
+        0x20, 0x7F, 0x1F, 0x80, 1, 0, 'Z', 0x80, 0x20, 0
     };
     u8 faceTerminator[] = {'A', 0x10, 1, 0x1F, 0};
     u8 colorTerminator[] = {'A', 0x80, 1, 0x1F, 0};
@@ -164,6 +167,9 @@ void AgbMain(void)
     Record(34, colorPrefixTarget, 7);
     InsertPrefix(facePrefixTarget, facePrefix, FALSE);
     Record(35, facePrefixTarget, 7);
+    SetInput(asciiBoundaries, sizeof(asciiBoundaries));
+    Record(39, StrInsertTact(), 9);
+    Record(40, StringInsertSpecialPrefixByCtrl(), 9);
 
 #ifdef NATIVE_TRANSFORM_CAPACITY
     gNativeTransformGuard = 0x5A5A5A5A;
