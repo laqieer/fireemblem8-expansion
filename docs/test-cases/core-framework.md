@@ -290,7 +290,10 @@ There is no material manual-only criterion.
 
 Odd- and even-length literals, a multibyte literal and a control-prefixed
 message decode to their authored bytes followed by a zero. A changed generator
-causes the default Make target to run it again. The ARM module reports `END`
+causes the default Make target to run it again, even with a configured-wrapper
+and configuration fragment present in the disposable fixture, without touching
+their source sentinel. Before the fixture isolation fix, the wrapper redirected
+Make and overwrote that sentinel. The ARM module reports `END`
 with length3 and `PAIR` with length4; its existing cache records stay unchanged.
 Before the fix the same generator omitted the final symbol and the ARM module
 returned `ENDchchchchchch` with length15. Save diagnostics show their authored

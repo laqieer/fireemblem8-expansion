@@ -215,8 +215,27 @@ class TextPublicationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="text-make-") as directory:
             work = Path(directory)
             for path in ROOT.iterdir():
-                if path.name not in {"src", "build", ".git"}:
+                if path.name not in {"src", "build", ".git", "GNUmakefile", "config.autotools.mk"}:
                     (work / path.name).symlink_to(path, target_is_directory=path.is_dir())
+            configured = work / "configured-source"
+            configured.mkdir()
+            sentinel = configured / "sentinel"
+            sentinel.write_text("untouched", encoding="ascii")
+            (configured / "Makefile").write_text(
+                'src/msg_data.c:\n\t@printf overwritten > "$(ISOLATION_SENTINEL)"\n',
+                encoding="ascii",
+            )
+            wrapper_text = (ROOT / "GNUmakefile.in").read_text(encoding="utf-8")
+            wrapper_text = wrapper_text.replace("@abs_top_srcdir@", str(configured))
+            wrapper_text = wrapper_text.replace("@abs_top_builddir@", str(configured))
+            wrapper_text = wrapper_text.replace("@FE8_AUTOTOOLS_DEFAULT_GOAL@", "all")
+            (configured / "GNUmakefile").write_text(wrapper_text, encoding="utf-8")
+            (work / "GNUmakefile").symlink_to(configured / "GNUmakefile")
+            (configured / "config.autotools.mk").write_text(
+                "$(file >$(ISOLATION_SENTINEL),overwritten-by-config)\n",
+                encoding="ascii",
+            )
+            (work / "config.autotools.mk").symlink_to(configured / "config.autotools.mk")
             (work / "src").mkdir()
             for path in (ROOT / "src").iterdir():
                 if path.name != "msg_data.c":
@@ -245,16 +264,19 @@ class TextPublicationTests(unittest.TestCase):
                 encoding="utf-8",
             )
             command = [
-                make, "--no-print-directory", "NODEP=1", "src/msg_data.c",
+                make, "--no-print-directory", "-f", "Makefile", "NODEP=1", "src/msg_data.c",
                 f"PYTHON={sys.executable}", f"TEXT_TOOLS={tools}",
                 f"TEXT_MAIN={source}", f"TEXT_SRC={source}", f"TEXT_DEFS={definitions}",
                 f"TEXT_HEADER={header}",
                 f"TEXT_PROCESS={sys.executable} {wrapper} {counter} {tools / 'textprocess.py'}",
                 f"MODERN_BUILD_ROOT={work / 'build/modern'}",
+                f"AUTOTOOLS_CONFIG_MK={work / 'absent-config.mk'}",
+                f"ISOLATION_SENTINEL={sentinel}",
             ]
 
             def run_make():
                 result = subprocess.run(command, cwd=work, capture_output=True, text=True, timeout=60)
+                self.assertEqual(sentinel.read_text(encoding="ascii"), "untouched")
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
             run_make()
