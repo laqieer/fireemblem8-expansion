@@ -7,12 +7,17 @@ retain their own UTF-8/control encoder.
 
 ```bash
 python3 scripts/texttools/textprocess.py texts/texts.txt texts/textdefs.txt \
-  src/msg_data.c include/constants/msg.h utf8
+  src/msg_data.c include/constants/msg.h utf8 --grammar native
 ```
 
 The CLI arguments remain text source, control definitions, C output, header
-output, and encoding (`utf8` or `cp932`). Input includes remain relative to the
-input file. An absolute script path also works from another working directory,
+output, and encoding (`utf8` or `cp932`). The optional `--grammar native`
+applies to UTF-8 input encoding and selects the English/qps legacy byte
+grammar for emitted messages. Without it, the existing UTF-8 or CP932
+grammar remains unchanged. Shared, archival-selected, and project-selected
+native output recipes use `--grammar native`; independently encoded
+localized catalogs retain their UTF-8 grammar. Input includes remain relative
+to the input file. An absolute script path also works from another working directory,
 including paths with spaces; the sibling `huffman` import does not require
 installing another package.
 
@@ -58,6 +63,8 @@ terminator consumed by the native Huffman decoder. A printable byte immediately
 before the terminator does not absorb it into a two-byte symbol. Control
 boundaries distinguish a UTF-8 `0x80` continuation or CP932 trail byte from an
 extended control, including glyph bytes supplied through named definitions.
+Native grammar instead treats high bytes as individual glyphs except for
+the `0x81 0x40` space, so a `0x80` following a high glyph starts a control.
 They also distinguish zero operands from the terminator. A face control
 consumes two operand bytes; extended subcodes 0–3 consume one additional byte.
 Representable zero operands are retained, but consecutive zero bytes cannot be
@@ -132,6 +139,40 @@ renderer/resource qualification by #375.
 The exact native and localized regression procedure is
 [`TC-TEXT-NATIVE-TRANSFORM-001`](test-cases/core-framework.md#tc-text-native-transform-001-preserve-native-control-operands-and-substitutions).
 
+## TC-TEXT-NATIVE-GRAMMAR-001: Admit the bytes consumed by native text
+
+- **Issue/configuration:** #374; shared and project-selected text generation,
+  modern English/qps and archival-selected native output. The independently
+  encoded localized catalog remains UTF-8.
+- **Prerequisites/state:** Python 3, host `cc`, and GNU Make. Run at the
+  repository root; the tests own and remove their temporary inputs and outputs.
+
+1. Run `python3 -m unittest scripts.texttools.tests.test_textprocess_publication.TextPublicationTests.test_native_grammar_matches_bounded_runtime_before_publication scripts.texttools.tests.test_textprocess_publication.TextPublicationTests.test_make_rebuilds_both_shared_text_goals_when_generator_changes scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_transitive_non_txt_text_changes_refresh_the_actual_message_outputs -v`.
+   The actual CLI must publish decoded native bytes containing high glyphs,
+   extended controls, face operands, and representable zero operands. The
+   compiled `TextUtf8_NextLegacyBounded` must accept those bytes. A bare
+   `0x80` that consumes the terminator and an unencodable adjacent-zero case
+   must preserve the previous output pair. Default, archival-selected, and
+   project-selected Make recipes must accept valid and reject malformed input.
+2. Run `python3 -m unittest scripts.localization.game_catalog.tests.test_modern_english_bundle.SelectedSourceCompatibilityTests -v`.
+   The existing five-argument UTF-8 interface and localized source handling
+   remain compatible; CP932 and publication controls also remain covered by
+   the full publication suite.
+3. Run `make -j4 expansion-modern-localization-runtime-debug-check MODERN_CONFIG=debug MODERN_ABI=aapcs`
+   with the supported ARM toolchain and libmGBA. The stock native ROM must
+   link and both blank/unset SRAM localization controls must match their
+   existing behavioral fingerprints.
+
+**Negative control:** before native grammar selection, high glyph bytes can
+hide a following `0x80`: valid native controls are rejected while a
+control-consumed terminator is published. The first test fails both ways.
+
+**Interactions and limitations:** no new flag, save-format change, or
+runtime ABI change; the native Huffman format still cannot encode adjacent
+zero bytes. This case does not prove selected references or transformed
+storage capacity, which remain separate #374 obligations. There is no manual
+criterion. A regression can be reverted through the normal PR workflow.
+
 ## TC-TEXT-ATOMIC-PUBLICATION-001: Publish complete shared text outputs
 
 - **Issue/configuration:** #268; ordinary host text generation for modern and
@@ -187,6 +228,14 @@ The exact native and localized regression procedure is
    consumers to check producer/Huffman changes, content-stable no-ops,
    changed inputs, `-W` and `-q`, missing outputs/stamps and failed generation
    for both lanes.
+   For #374, decode native `[AccentedE][LQuote][MoveFarFarLeft][X]` and
+   `[AccentedE][LQuote][ColorZero][X]` streams, then check the actual bounded
+   legacy parser accepts those decoded bytes. A trailing bare `0x80` consumes
+   the terminator and must fail without replacing either output; the previous
+   UTF-8-inferred producer incorrectly rejected the valid controls and
+   published the malformed stream. Run the default, archival-selected and
+   project-selected Make controls, and retain the five-argument UTF-8 CLI
+   and localized-catalog compatibility controls.
 5. The same regression command also runs a deliberately direct-to-final
    buffered writer using the current serial renderers. Its ordinary buffered
    line writes must expose partial header/C bytes and real compiler-reader

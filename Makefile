@@ -635,7 +635,7 @@ FORCE_TEXT_OUTPUTS FORCE_LEGACY_TEXT_OUTPUTS:
 $(TEXT_STAMP): $(TEXT_INPUTS)
 	@mkdir -p "$(@D)"
 	@if [ "$(TEXT_STAMP_MISSING)" != "1" ]; then \
-		$(TEXT_PROCESS) "$(TEXT_MAIN)" "$(TEXT_DEFS)" "$(MSG_LIST)" "$(TEXT_HEADER)" utf8 && \
+		$(TEXT_PROCESS) "$(TEXT_MAIN)" "$(TEXT_DEFS)" "$(MSG_LIST)" "$(TEXT_HEADER)" utf8 --grammar native && \
 		touch "$@"; \
 	fi
 
@@ -644,7 +644,7 @@ $(MSG_LIST): $(TEXT_REFRESH) $(TEXT_OUTPUT_INPUTS) | $(TEXT_STAMP)
 		{ [ "$(TEXT_STAMP_MISSING)" = "1" ] && \
 			{ [ "$(call text_outputs_current,$(MSG_LIST),$(TEXT_HEADER),$(TEXT_INPUTS))" != "1" ] || \
 				[ -n "$(filter $(TEXT_INPUTS),$?)" ]; }; }; then \
-		$(TEXT_PROCESS) "$(TEXT_MAIN)" "$(TEXT_DEFS)" "$(MSG_LIST)" "$(TEXT_HEADER)" utf8 && \
+		$(TEXT_PROCESS) "$(TEXT_MAIN)" "$(TEXT_DEFS)" "$(MSG_LIST)" "$(TEXT_HEADER)" utf8 --grammar native && \
 		{ mkdir -p "$(DEPS_DIR)" && touch "$(TEXT_STAMP)"; }; \
 	elif [ "$(TEXT_STAMP_MISSING)" = "1" ] && \
 		[ "$(call text_outputs_current,$(MSG_LIST),$(TEXT_HEADER),$(TEXT_INPUTS))" = "1" ] && \
@@ -665,7 +665,7 @@ $(LEGACY_MSG_LIST): $(LEGACY_TEXT_REFRESH) $(LEGACY_TEXT_OUTPUT_INPUTS) | $(LEGA
 		{ [ "$(LEGACY_TEXT_STAMP_MISSING)" = "1" ] && \
 			{ [ "$(call text_outputs_current,$(LEGACY_MSG_LIST),$(LEGACY_TEXT_HEADER),$(LEGACY_TEXT_INPUTS) $(TEXT_MAIN) $(LEGACY_TEXT_FILTER))" != "1" ] || \
 				[ -n "$(filter $(LEGACY_TEXT_INPUTS) $(TEXT_MAIN) $(LEGACY_TEXT_FILTER),$?)" ]; }; }; then \
-		$(TEXT_PROCESS) "$(LEGACY_TEXT_MAIN)" "$(TEXT_DEFS)" "$(LEGACY_MSG_LIST)" "$(LEGACY_TEXT_HEADER)" utf8 && \
+		$(TEXT_PROCESS) "$(LEGACY_TEXT_MAIN)" "$(TEXT_DEFS)" "$(LEGACY_MSG_LIST)" "$(LEGACY_TEXT_HEADER)" utf8 --grammar native && \
 		{ mkdir -p "$(LEGACY_TEXT_DIR)" && touch "$(LEGACY_TEXT_STAMP)"; }; \
 	elif [ "$(LEGACY_TEXT_STAMP_MISSING)" = "1" ] && \
 		[ "$(call text_outputs_current,$(LEGACY_MSG_LIST),$(LEGACY_TEXT_HEADER),$(LEGACY_TEXT_INPUTS) $(TEXT_MAIN) $(LEGACY_TEXT_FILTER))" = "1" ] && \
@@ -679,7 +679,7 @@ $(LEGACY_TEXT_HEADER): $(if $(TEXT_QUERY_MODE),|) $(LEGACY_MSG_LIST)
 $(LEGACY_TEXT_STAMP): $(LEGACY_TEXT_INPUTS)
 	@mkdir -p "$(@D)"
 	@if [ "$(LEGACY_TEXT_STAMP_MISSING)" != "1" ]; then \
-		$(TEXT_PROCESS) "$(LEGACY_TEXT_MAIN)" "$(TEXT_DEFS)" "$(LEGACY_MSG_LIST)" "$(LEGACY_TEXT_HEADER)" utf8 && \
+		$(TEXT_PROCESS) "$(LEGACY_TEXT_MAIN)" "$(TEXT_DEFS)" "$(LEGACY_MSG_LIST)" "$(LEGACY_TEXT_HEADER)" utf8 --grammar native && \
 		touch "$@"; \
 	fi
 

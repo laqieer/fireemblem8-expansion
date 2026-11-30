@@ -3017,14 +3017,22 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
     def test_transitive_non_txt_text_changes_refresh_the_actual_message_outputs(self):
         source = self.project / "texts.txt"
         included = self.project / "story.inc"
-        source.write_text('#0000\nBase.[X]\n#include "story.inc"\n', encoding="utf-8")
+        definitions = self.project / "textdefs.txt"
+        definitions.write_text(
+            (ROOT / "texts/textdefs.txt").read_text(encoding="utf-8") + "\n[Broken] = 0x80\n",
+            encoding="utf-8",
+        )
+        source.write_text(
+            '#0000\n[AccentedE][LQuote][MoveFarFarLeft][X]\n#include "story.inc"\n',
+            encoding="utf-8",
+        )
         included.write_text("## MSG_PROJECT_INCLUDE\nFirst.[X]\n", encoding="utf-8")
         with (self.project / "project.mk").open("a", encoding="utf-8") as stream:
             stream.write(
                 "FE8_PROJECT_REPLACE := game-text\n"
                 "FE8_PROJECT_INHERIT := $(filter-out $(FE8_PROJECT_REPLACE),$(FE8_PROJECT_MODULES))\n"
                 f"FE8_PROJECT_TEXT_MAIN := {source.relative_to(ROOT)}\n"
-                "FE8_PROJECT_TEXT_DEFS := texts/textdefs.txt\n"
+                f"FE8_PROJECT_TEXT_DEFS := {definitions.relative_to(ROOT)}\n"
             )
         output = ROOT / "build/projects" / self.project.name
         self.addCleanup(lambda: shutil.rmtree(output) if output.exists() else None)
@@ -3051,6 +3059,15 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
         previous = tuple((path.read_bytes(), path.stat().st_mtime_ns) for path in paths)
         unchanged = subprocess.run(command, cwd=ROOT, text=True, capture_output=True)
         self.assertEqual(unchanged.returncode, 0, unchanged.stderr)
+        self.assertEqual(
+            tuple((path.read_bytes(), path.stat().st_mtime_ns) for path in paths), previous
+        )
+        source.write_text(
+            '#0000\n[AccentedE][LQuote][Broken][X]\n#include "story.inc"\n',
+            encoding="utf-8",
+        )
+        rejected = subprocess.run(command, cwd=ROOT, text=True, capture_output=True)
+        self.assertNotEqual(rejected.returncode, 0, rejected.stdout + rejected.stderr)
         self.assertEqual(
             tuple((path.read_bytes(), path.stat().st_mtime_ns) for path in paths), previous
         )

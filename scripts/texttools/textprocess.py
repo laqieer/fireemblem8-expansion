@@ -115,6 +115,8 @@ def text_glyph_length(data, pos, encoding_method):
 
     if ch == 0x81 and pos + 1 < len(data) and data[pos + 1] == 0x40:
         return 2
+    if encoding_method == 'native':
+        return 1
     if 0xC2 <= ch <= 0xDF:
         length = 2
     elif 0xE0 <= ch <= 0xEF:
@@ -194,7 +196,7 @@ def text_to_shiftjis_u16_array(text, control_chars):
     validate_text_bytes(byte_array, 'cp932')
     return u16_array
 
-def text_to_utf8_u16_array(text, control_chars):
+def text_to_utf8_u16_array(text, control_chars, grammar='utf8'):
     validate_text_controls(text, control_chars)
 
     # step1: generate byte array
@@ -220,7 +222,7 @@ def text_to_utf8_u16_array(text, control_chars):
                 byte_array.extend(encoded)
             break
 
-    control_starts = validate_text_bytes(byte_array, 'utf8')
+    control_starts = validate_text_bytes(byte_array, grammar)
 
     # step2: generate u16 array
     u16_array = []
@@ -278,12 +280,12 @@ def text_to_utf8_u16_array(text, control_chars):
 
     return u16_array
 
-def text_to_u16_array(text, control_chars, encoding_method, *, source_name=None):
+def text_to_u16_array(text, control_chars, encoding_method, *, source_name=None, grammar=None):
     try:
         if encoding_method == 'cp932':
             data = text_to_shiftjis_u16_array(text, control_chars)
         else:
-            data = text_to_utf8_u16_array(text, control_chars)
+            data = text_to_utf8_u16_array(text, control_chars, grammar or 'utf8')
         if not data or data[-1] != 0 or 0 in data[:-1]:
             raise TextControlError("message must end with exactly one terminator")
         return data
@@ -392,12 +394,12 @@ def parse_source_messages(
         finish_message()
     return messages
 
-def process_file(file_path, control_chars, encoding_method, index=0):
+def process_file(file_path, control_chars, encoding_method, index=0, *, grammar=None):
     messages = []
     for source in parse_source_messages(file_path, index, strict_directives=True):
         data = text_to_u16_array(
             source.text, control_chars, encoding_method,
-            source_name=source.source_name,
+            source_name=source.source_name, grammar=grammar,
         )
         messages.append(Msg(source.idx, data, source.definition, source.source_name))
         all_data.extend(data)
@@ -533,6 +535,8 @@ def dump_msg(messages):
         print("")
 
 def main(args):
+    usage = (f"Usage: {sys.argv[0]} <text-main> <defs> <output_data> "
+             "<output_header> <'cp932' or 'utf8'> [--grammar native]")
     try:
         input_fpath = args[0]
         input_parse_ref = args[1]
@@ -541,11 +545,18 @@ def main(args):
         encoding_method = args[4]
 
     except IndexError:
-        sys.exit(f"Usage: {sys.argv[0]} <text-main> <defs> <output_data> <output_header> <'cp932' or 'utf8'>")
+        sys.exit(usage)
+
+    if args[5:] == []:
+        grammar = None
+    elif args[5:] == ['--grammar', 'native'] and encoding_method == 'utf8':
+        grammar = 'native'
+    else:
+        sys.exit(usage)
 
     control_chars = load_control_chars(input_parse_ref)
     messages = order_messages(
-        process_file(input_fpath, control_chars, encoding_method), input_fpath,
+        process_file(input_fpath, control_chars, encoding_method, grammar=grammar), input_fpath,
     )
 
     # generate huffman

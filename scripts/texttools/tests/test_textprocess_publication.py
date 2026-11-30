@@ -2,6 +2,7 @@
 
 import importlib.util
 from contextlib import contextmanager
+import ctypes
 import io
 import json
 import os
@@ -160,8 +161,8 @@ class TextPublicationTests(unittest.TestCase):
     def pair(self):
         return self.header.read_bytes(), self.data.read_bytes()
 
-    def decoded_messages(self):
-        generated = self.data.read_text(encoding="utf-8")
+    def decoded_messages(self, data=None):
+        generated = (data or self.data).read_text(encoding="utf-8")
         table = re.search(r"gMsgHuffmanTable\[\] = \{([^}]*)\}", generated).group(1)
         nodes = [int(value, 16) for value in re.findall(r"0x[0-9A-Fa-f]+", table)]
         arrays = {
@@ -181,9 +182,9 @@ class TextPublicationTests(unittest.TestCase):
         with mock.patch.object(decoder, "ROOT_NODE", len(nodes) - 1):
             return [decoder.decode_data(arrays[name], nodes, 0) for name in names]
 
-    def decoded_payloads(self):
+    def decoded_payloads(self, data=None):
         decoded = []
-        for message in self.decoded_messages():
+        for message in self.decoded_messages(data):
             raw = bytearray()
             for value in message:
                 raw.append(value & 0xff)
@@ -655,6 +656,21 @@ class TextPublicationTests(unittest.TestCase):
                     self.assertEqual((output.read_bytes(), header.read_bytes()), previous)
                     self.assertFalse(stamp.exists())
 
+                    definitions.write_text(
+                        "[X] = 0\n[LEAD] = 0xc4\n[TAIL] = 0x80\n"
+                        "[MOVE] = 0x80, 0x10\n", encoding="utf-8",
+                    )
+                    selected_source.write_text("#0000\n[LEAD][MOVE][X]\n", encoding="utf-8")
+                    built = run_make()
+                    self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+                    self.assertEqual(self.decoded_payloads(output), [b"\xc4\x80\x10\x00"])
+                    previous = output.read_bytes(), header.read_bytes()
+                    selected_source.write_text("#0000\n[LEAD][TAIL][X]\n", encoding="utf-8")
+                    change_after_stamp(selected_source)
+                    rejected = run_make()
+                    self.assertNotEqual(rejected.returncode, 0, rejected.stdout + rejected.stderr)
+                    self.assertEqual((output.read_bytes(), header.read_bytes()), previous)
+
     def test_actual_cli_other_cwd_spaces_and_new_file_umask(self):
         self.inputs()
         expected = self.reference()
@@ -822,6 +838,94 @@ class TextPublicationTests(unittest.TestCase):
             b"\x10\x00\x01\x00", b"A\x10\x00\x01\x00",
             "日".encode("utf-8") + b"\x10\x00\x01\x00",
         ])
+
+    def test_native_grammar_matches_bounded_runtime_before_publication(self):
+        harness = self.work / "native-grammar.c"
+        library = self.work / "native-grammar.so"
+        harness.write_text(
+            '#include <global.h>\n'
+            '#include "text_utf8.h"\n'
+            'int valid(const char *cursor, unsigned remaining) {\n'
+            '    struct TextUtf8Token token;\n'
+            '    while (remaining) {\n'
+            '        const char *next = TextUtf8_NextLegacyBounded(cursor, remaining, &token);\n'
+            '        unsigned consumed = (unsigned)(next - cursor);\n'
+            '        if (token.kind == TEXT_UTF8_TOKEN_END) return remaining == 1;\n'
+            '        if (token.kind == TEXT_UTF8_TOKEN_INVALID || !consumed || consumed > remaining) return 0;\n'
+            '        cursor = next; remaining -= consumed;\n'
+            '    }\n'
+            '    return 0;\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        subprocess.run(
+            [self.cc, "-std=gnu89", "-shared", "-fPIC", "-DMODERN=1",
+             "-DFE8_EXPANSION_ENABLED_LOCALE_MASK=1", "-I", str(ROOT / "include"),
+             str(ROOT / "src/text_utf8.c"), str(harness), "-o", str(library)],
+            capture_output=True, text=True, check=True, timeout=30,
+        )
+        valid = ctypes.CDLL(str(library)).valid
+        valid.argtypes = (ctypes.c_char_p, ctypes.c_uint)
+        valid.restype = ctypes.c_int
+        self.definitions.write_text(
+            "[X] = 0\n[LEAD] = 0xc4\n[TAIL] = 0x80\n"
+            "[MOVE] = 0x80, 0x10\n[COLOR_ZERO] = 0x80, 0, 1\n"
+            "[COLOR_ARG_ZERO] = 0x80, 1, 0\n[FACE] = 0x10, 0, 1\n"
+            "[SPACE] = 0x81, 0x40\n[ACCENT] = 0xe9\n[QUOTE] = 0x93\n",
+            encoding="utf-8",
+        )
+        for text, payload, expected in (
+            ("[LEAD][MOVE][X]", b"\xc4\x80\x10\x00", True),
+            ("[LEAD][TAIL][X]", b"\xc4\x80\x00", False),
+            ("[ACCENT][QUOTE][MOVE][X]", b"\xe9\x93\x80\x10\x00", True),
+            ("[ACCENT][QUOTE][COLOR_ZERO][X]", b"\xe9\x93\x80\x00\x01\x00", True),
+            ("[LEAD][FACE][X]", b"\xc4\x10\x00\x01\x00", True),
+            ("[LEAD][COLOR_ARG_ZERO]A[X]", b"\xc4\x80\x01\x00A\x00", True),
+            ("[SPACE][MOVE][X]", b"\x81\x40\x80\x10\x00", True),
+            ("[ACCENT][QUOTE][TAIL][X]", b"\xe9\x93\x80\x00", False),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(bool(valid(payload, len(payload))), expected)
+                self.source.write_text(f"#0000\n{text}\n", encoding="utf-8")
+                previous = (b"old header", b"old data")
+                self.header.write_bytes(previous[0])
+                self.data.write_bytes(previous[1])
+                result = subprocess.run(
+                    [sys.executable, str(SCRIPT), *self.arguments(), "--grammar", "native"],
+                    cwd=self.work, capture_output=True, text=True, timeout=15,
+                )
+                self.assertEqual(result.returncode == 0, expected, result.stderr)
+                if expected:
+                    self.assertEqual(self.decoded_payloads(), [payload])
+                else:
+                    self.assertEqual(self.pair(), previous)
+
+        self.source.write_text("#0000\n[LEAD][COLOR_ARG_ZERO][X]\n", encoding="utf-8")
+        previous = self.pair()
+        self.assertTrue(valid(b"\xc4\x80\x01\x00\x00", 5))
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), *self.arguments(), "--grammar", "native"],
+            cwd=self.work, capture_output=True, text=True, timeout=15,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.pair(), previous)
+
+        self.source.write_text("#0000\n[LEAD][TAIL][X]\n", encoding="utf-8")
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), *self.arguments()], cwd=self.work,
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.decoded_payloads(), [b"\xc4\x80\x00"])
+        for extra in (["--grammar", "unknown"], ["--grammar"], ["--unknown"]):
+            with self.subTest(extra=extra):
+                previous = self.pair()
+                result = subprocess.run(
+                    [sys.executable, str(SCRIPT), *self.arguments(), *extra],
+                    cwd=self.work, capture_output=True, text=True, timeout=15,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(self.pair(), previous)
 
     def test_utf8_control_operands_and_literal_boundaries_round_trip(self):
         self.definitions.write_text(
