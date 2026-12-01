@@ -216,6 +216,23 @@ current parent head are mandatory. Refresh detects parent or relationship
 movement; unavailable or inconsistent authority remains unknown/broader.
 That fallback can run the full workflow, but live admission through
 `assess_observed` remains held until decision authority is available.
+For a root PR with no decision entry, #492 permits coordinator intake only
+when the exact candidate's complete decision collection is valid and its
+regular Git-tree blob proves that the entry is absent. The actual default
+control and live root PR identity must remain stable during observation.
+If the PR's base snapshot predates the current default tip, both must yield
+the same unique candidate merge base and the snapshot must be an ancestor of
+that tip. The trusted review tools validate both bases with Git's complete
+`merge-base --all`; GitHub's single comparison result alone cannot prove
+uniqueness. Shallow repositories, missing history or tools, and contradictory
+comparisons remain unknown and route the broader full workflow.
+Parent-child records present in the collection must have consistent depths;
+an absent parent record is not a fresh observation of that parent's state.
+This is a conservative concurrent decision with mandatory independent
+pre-review, not a fabricated risk classification. Missing or malformed
+sources, invalid existing entries, moving control or unknown stacked
+parentage remain unknown. Registered local checks and all initial-lane,
+review, security, Build and completion gates still apply.
 PR221's introducing implementation has an explicitly excluded root decision
 in the existing decision file. This is current protocol/lifecycle policy with
 no overrides, not a backdated claim about earlier reviews. Its pre-feature
@@ -309,8 +326,11 @@ watchers. The existing assignment/handoff and watcher schemas remain valid.
 
 1. `fetch_candidate`, `fetch_decision` and `frozen_base` collect existing PR,
    immutable decision/current-control and merge-base observations. In a short
-   `locked_state` transaction, `begin_observed_candidate(client, state, number)`
+   `locked_state` transaction, `begin_observed_candidate(client, state, number,
+   review_tools=tools)`
    refreshes candidate/control/run identity and calls `begin_candidate`.
+   The reviewed tools and complete local Git history are required for an
+   unrecorded root with a stale base snapshot; other calls may omit them.
    The lower-level `begin_candidate(..., runs=observed_runs)` requires complete
    observed history and known control for a new intake. It records the exact
    head/base/ref/decision and supersedes
@@ -560,6 +580,31 @@ and coordination overhead, plus #178's captured handoff observations.
 coordinator transition is `pause_pilot`, described below; an arbitrary event
 name or an ordinary failed check is not an attributable incident.
 Pause and ordinary revert change timing only, never final gates.
+
+#### Temporary operational rollback
+
+The review-first pilot is temporarily paused because GitHub does not accept a
+`workflow_dispatch` job as a pull-request required check: a successful
+dispatched Build cannot replace the failed PR-event preflight summary. See
+[#489](https://github.com/laqieer/fireemblem8-expansion/issues/489) and the
+mitigation in [#490](https://github.com/laqieer/fireemblem8-expansion/issues/490).
+The excluded #482 decision carries the existing global pause latch; it is not
+an attribution of the incident to #482 or a safety-event record. This
+operational rollback uses the ordinary owner PR path, not the safety-incident
+transition. New full-classified PR events whose integration-base router
+supports this control use the complete concurrent Build graph, at the cost of
+earlier CI work. Review, security, local proof, full Build, master Build and
+remote completion remain required.
+
+Existing runs retain their original event and workflow. Reconcile their actual
+candidate state: a full PR run on the same candidate can conflict with its
+recorded review-first lane or dispatched full run. Affected candidates need a
+genuinely new head or frozen-base identity through a real shared-contract
+change, or must remain blocked pending a compatible fix. Do not make an empty
+commit or metadata edit merely to trigger CI. A full dispatch alone still does
+not satisfy the required PR check. Keep this pause until #489 has a separately
+validated compatible fix; revert the operational rollback to resume
+review-first scheduling.
 
 #### Current safety control and unchanged heads
 
@@ -2727,6 +2772,16 @@ each unique across the retained state, including closed history. The native
 task route may reserve an assignment before the runtime supplies those IDs.
 A successor or independent assignment needs a fresh dispatch identity;
 changing other IDs cannot reuse an old task correlation.
+For a new native reservation, the coordinator scans the fixed log snapshot
+and verifies the root session before observing later events. A complete
+oversized historical `tool.execution_complete` can be scanned with bounded
+memory when its single string exceeding 1 MiB in decoded UTF-8 bytes is
+`data.result.content` or `data.error.message`; the old payload is not admitted
+as evidence. Other
+oversized shapes, including strings oversized only in their encoding, fail
+closed. Partial records remain at the cursor and events
+appended after the snapshot remain observable. Active events still have the
+1 MiB limit, and malformed, replaced, truncated or changed-root logs reject.
 For a bound native owner, every observed event is checked against retained
 lifecycle source IDs before it can advance the state or cursor. Reusing one
 rejects regardless of event type. After the owner is closed, a later event

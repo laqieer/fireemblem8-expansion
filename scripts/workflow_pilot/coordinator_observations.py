@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import codecs
 import fcntl
 import hashlib
 import json
@@ -351,7 +352,8 @@ def cli_reservation_cursor(path, root_session):
               "offset": 0, "session_id": None}
     first = True
     while cursor["offset"] < info.st_size:
-        events, next_cursor = cli_event_batch(path, cursor, end_offset=info.st_size)
+        events, next_cursor = cli_event_batch(
+            path, cursor, end_offset=info.st_size, _historical=True)
         if first:
             require(bool(events), "CLI root session record is incomplete")
             _, event = events[0]
@@ -367,7 +369,151 @@ def cli_reservation_cursor(path, root_session):
     return cursor
 
 
-def cli_event_batch(path, cursor=None, *, end_offset=None):
+def _historical_tool_output(source, end_offset):
+    """Validate an oversized historical tool-output record without retaining its body."""
+    start = source.tell()
+    before = hashlib.sha256()
+    while source.tell() < end_offset:
+        part = source.readline(min(65536, end_offset - source.tell()))
+        require(bool(part), "CLI log snapshot was truncated")
+        before.update(part)
+        if part.endswith(b"\n"):
+            break
+    else:
+        source.seek(start)
+        return None
+    end = source.tell()
+    source.seek(start)
+    decoder = codecs.getincrementaldecoder("utf-8")("strict")
+    after = hashlib.sha256()
+    marker = "\0historical-oversized-tool-output"
+    output = []
+    length = 0
+    token = bytearray()
+    decoded_bytes = 0
+    in_string = False
+    escaped = False
+    unicode_digits = None
+    high_surrogate = False
+    oversized = False
+    previous_oversized = False
+    replacements = 0
+
+    def append(text):
+        nonlocal length
+        length += len(text)
+        require(length <= MAX_JSON_BYTES, "historical CLI envelope exceeds 1 MiB")
+        output.append(text)
+
+    try:
+        while source.tell() < end:
+            data = source.read(min(65536, end - source.tell()))
+            require(bool(data), "CLI log snapshot was truncated")
+            after.update(data)
+            if source.tell() == end:
+                require(data.endswith(b"\n"), "historical CLI record changed during scan")
+            text = decoder.decode(data, final=source.tell() == end)
+            for char in text:
+                if not in_string:
+                    if previous_oversized and not char.isspace():
+                        require(char != ":", "oversized historical JSON key")
+                        previous_oversized = False
+                    if char == '"':
+                        in_string = True
+                        token = bytearray(b'"')
+                        decoded_bytes = 0
+                        oversized = False
+                    else:
+                        append(char)
+                    continue
+                if not oversized:
+                    token.extend(char.encode("utf-8"))
+                    if len(token) > MAX_JSON_BYTES:
+                        token.clear()
+                        oversized = True
+                if unicode_digits is not None:
+                    require(char in "0123456789abcdefABCDEF", "invalid historical JSON escape")
+                    unicode_digits += char
+                    if len(unicode_digits) == 4:
+                        codepoint = int(unicode_digits, 16)
+                        if high_surrogate:
+                            require(0xDC00 <= codepoint <= 0xDFFF,
+                                    "invalid historical Unicode scalar")
+                            high_surrogate = False
+                            decoded_bytes += 4
+                        elif 0xD800 <= codepoint <= 0xDBFF:
+                            high_surrogate = True
+                        else:
+                            require(not 0xDC00 <= codepoint <= 0xDFFF,
+                                    "invalid historical Unicode scalar")
+                            decoded_bytes += len(chr(codepoint).encode("utf-8"))
+                        unicode_digits = None
+                    continue
+                if escaped:
+                    if high_surrogate:
+                        require(char == "u", "invalid historical Unicode scalar")
+                    require(char in '"\\/bfnrtu', "invalid historical JSON escape")
+                    if char == "u":
+                        unicode_digits = ""
+                    else:
+                        decoded_bytes += 1
+                    escaped = False
+                elif char == "\\":
+                    escaped = True
+                elif char == '"':
+                    require(not high_surrogate, "invalid historical Unicode scalar")
+                    in_string = False
+                    if oversized:
+                        require(decoded_bytes > MAX_JSON_BYTES,
+                                "unsupported oversized encoded historical string")
+                        append(json.dumps(marker))
+                        replacements += 1
+                        previous_oversized = True
+                    else:
+                        append(token.decode("utf-8"))
+                else:
+                    require(ord(char) >= 0x20 and not high_surrogate,
+                            "invalid historical JSON string")
+                    decoded_bytes += len(char.encode("utf-8"))
+    except UnicodeError as error:
+        raise ObservationError(f"invalid historical UTF-8: {error}") from error
+    require(before.digest() == after.digest(), "historical CLI record changed during scan")
+    require(not in_string and replacements == 1, "unsupported oversized historical CLI event")
+    event = _decode_bytes("".join(output).encode("utf-8"), MAX_JSON_BYTES)
+    require(isinstance(event, dict) and event.get("type") == "tool.execution_complete"
+            and isinstance(event.get("data"), dict),
+            "unsupported oversized historical CLI event")
+    data = event["data"]
+    result = data.get("result")
+    error = data.get("error")
+    require((isinstance(result, dict) and result.get("content") == marker)
+            or (isinstance(error, dict) and error.get("message") == marker),
+            "unsupported oversized historical CLI event")
+    pending = [event]
+    markers = 0
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            markers += item == marker
+        elif isinstance(item, dict):
+            pending.extend(item.keys())
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+    require(markers == 1, "ambiguous oversized historical CLI event")
+    final = hashlib.sha256()
+    source.seek(start)
+    remaining = end - start
+    while remaining:
+        part = source.read(min(65536, remaining))
+        require(bool(part), "CLI log snapshot was truncated")
+        final.update(part)
+        remaining -= len(part)
+    require(after.digest() == final.digest(), "historical CLI record changed during scan")
+    return event
+
+
+def cli_event_batch(path, cursor=None, *, end_offset=None, _historical=False):
     """Read bounded (session context, native event) pairs from the previous cursor."""
     path = Path(path).absolute()
     with raw_git._directory_fd(path.parent) as parent:
@@ -397,13 +543,22 @@ def cli_event_batch(path, cursor=None, *, end_offset=None):
             line = source.readline(remaining)
             if not line:
                 break
-            require(len(line) <= MAX_JSON_BYTES, "CLI event exceeds 1 MiB")
-            if not line.endswith(b"\n"):
+            if len(line) > MAX_JSON_BYTES and _historical:
+                require(end_offset is not None, "historical CLI snapshot is required")
                 source.seek(start)
-                break
-            # Native tool output can exceed a public record's description limit.
-            # It stays byte/depth bounded and is never copied into the state.
-            event = _decode_bytes(line, MAX_JSON_BYTES)
+                event = _historical_tool_output(source, end_offset)
+                if event is None:
+                    break
+                line_size = source.tell() - start
+            else:
+                require(len(line) <= MAX_JSON_BYTES, "CLI event exceeds 1 MiB")
+                if not line.endswith(b"\n"):
+                    source.seek(start)
+                    break
+                # Native tool output can exceed a public record's description limit.
+                # It stays byte/depth bounded and is never copied into the state.
+                event = _decode_bytes(line, MAX_JSON_BYTES)
+                line_size = len(line)
             require(isinstance(event, dict) and isinstance(event.get("data"), dict),
                     "malformed native CLI event")
             require(isinstance(event.get("id"), str) and event["id"], "CLI event lacks ID")
@@ -414,7 +569,7 @@ def cli_event_batch(path, cursor=None, *, end_offset=None):
                 require(current["session_id"] in (None, session), "CLI session changed")
                 current["session_id"] = session
             events.append((current["session_id"], event))
-            consumed += len(line)
+            consumed += line_size
         current["offset"] = source.tell()
         return events, current
 

@@ -4,6 +4,55 @@ These source-only procedures cover the repository's agent delivery policy.
 They exercise documented orchestration contracts without dispatching a
 workflow, using credentials, or changing ROM behavior.
 
+## TC-WORKFLOW-REMOTE-COMPLETION-001: Require the exact automatic master Build
+
+- **Feature / issues:** `workflow-governance` /
+  [#108](https://github.com/laqieer/fireemblem8-expansion/issues/108) and
+  [#393](https://github.com/laqieer/fireemblem8-expansion/issues/393).
+- **Configuration and prerequisites:** Linux source checkout, Python 3, Git
+  and GNU Make. Run from the repository root; no credentials, network, ROM or
+  saved game is needed. The test owns a temporary clean Git repository.
+
+### Actions
+
+Run the real Make target against the fixture's inert GitHub CLI boundary:
+
+```bash
+python3 -m unittest scripts.modernize.tests.test_build_default_lane.RemoteCompletionGateTests.test_remote_completion_requires_successful_exact_master_push tests.workflows.test_build_ci_topology.ConsolidatedBuildTopologyTests.test_pull_request_remote_completion_dependency_fails tests.workflows.test_build_ci_topology.ConsolidatedBuildTopologyTests.test_remote_completion_query_option_order_is_semantic -v
+```
+
+### Expected result
+
+The exact SHA's successful master push Build passes. The target queries the
+fixture repository, push event, master branch, exact SHA and `build.yml`.
+Reordering equivalent query options remains valid.
+
+### Negative control
+
+A same-SHA feature push or PR, a different SHA, a failed or pending master
+Build, and no matching run all fail. Removing the event or branch filter must
+fail even if the old query text is retained in a comment.
+
+### Interactions and save compatibility
+
+This depends on the existing Make completion gate and Git; it does not change
+CI scheduling, ROM/RAM, saves, generated data, localization, debug/release or
+the archival lane. It conflicts with accepting feature or PR evidence as
+automatic master evidence.
+
+### Automation
+
+The command above executes the actual Make recipe with real fixture Git state
+and controlled CLI results, then checks the parsed workflow contract. Live
+GitHub availability and the CLI's JSON/`--jq` implementation remain covered by
+the real remote completion gate, not the fixture.
+
+### Cleanup and limitations
+
+The temporary repository, fake CLI and generated fixture files clean
+themselves up. No live GitHub state or user worktree is changed; no
+manual-only criterion applies.
+
 ## TC-WORKFLOW-PRIVATE-CI-001: Preserve CI for private repositories
 
 - **Bug / originating issue:** `workflow-governance` /
@@ -100,7 +149,7 @@ proves private fetch access. No subjective manual criterion.
    python3 -m unittest tests.upstream_port.test_verify.VerifyGatesMirrorWorkflowTests tests.upstream_port.test_verify.VerifyCliCwdTests.test_archival_helper_is_part_of_the_target_gate_contract tests.upstream_port.test_verify.VerifyCliCwdTests.test_missing_symlinked_or_oversized_archival_helper_refuses -v
    ```
 
-   The current eleven jobs retain the 31 validation commands. Harmless helper
+   The current eleven jobs retain the 34 validation commands. Harmless helper
    comments preserve equivalence; replacing its body with a no-op fails.
    Missing, final/parent-symlinked and over-16-KiB helper bodies explicitly
    refuse. Replay the line-boundary controls:
@@ -582,6 +631,7 @@ the consumers' independent protected-principal/deployment requirements.
 
    ```bash
    python3 -m unittest tests.upstream_port.test_verify.VerifyGatesMirrorWorkflowTests.test_reporter_and_full_game_checks_have_independent_worker_owners tests.workflows.test_build_ci_topology.ConsolidatedBuildTopologyTests.test_host_python_and_full_game_checks_keep_worker_ownership -v
+   python3 -m unittest tests.upstream_port.test_verify.HostOnlyEnvGateMirrorTests.test_pilot_gates_receive_the_workflow_scrubbed_environment tests.upstream_port.test_verify.HostOnlyEnvGateMirrorTests.test_scrubbed_gate_command_assignments_override_step_environment -v
    ```
 
    The unchanged four full-game width/catalog/crosswalk/raw-closure commands
@@ -589,10 +639,13 @@ the consumers' independent protected-principal/deployment requirements.
    host-only prerequisites and clean-checkout tool builds, independent of
    the archival toolchain setup. The reporter and baseline retain separate
    required workers and scrubbed environments. All eleven jobs, full-mode
-   conditions, exact checkout and
-   summary dependencies remain; host/build bounds are 90 minutes and legacy
-   remains 60 minutes. The local upstream verifier mirrors all 31 commands in their
-   current workflow order. Parsed ownership/order is scheduling evidence;
+   conditions, exact checkout and summary dependencies remain; host/build
+   bounds are 90 minutes and legacy remains 60 minutes. The local upstream
+   verifier mirrors all 34 commands in their current workflow order. Real child
+   probes check that all three pilot gates
+   receive their parsed CI step environment despite hostile inherited values,
+   while inline command assignments retain shell precedence. Parsed
+   ownership/order is scheduling evidence;
    collect actual candidate and automatic exact-master job durations and
    complete native successes before claiming the end-to-end fix.
    Count exact gate argv across every parsed executable step, including
@@ -622,6 +675,8 @@ second reporter process exists. The original host traces reach their native
 usage candidate. dropping cases, losing a configured discovered instance, ignoring a child
 completion result, or accepting empty
 discovery fails the focused controls; increasing deadlines is not the fix.
+Without the verifier environment fix, reporter and baseline children inherit
+hostile values, and the scrubbed defaults override inline assignments.
 After the reporter improvement, exact7b automatic master and exact41d
 candidate both still reached90minutes twice during the final full-game
 step. Preserve those actual failures. The old parsed graph puts all four
@@ -661,7 +716,8 @@ audio or human-approval criterion is added.
 
 - **Feature / issue:** `workflow-governance` /
   [#181](https://github.com/laqieer/fireemblem8-expansion/issues/181);
-  Git-fixture portability [#404](https://github.com/laqieer/fireemblem8-expansion/issues/404).
+  Git-fixture portability [#404](https://github.com/laqieer/fireemblem8-expansion/issues/404);
+  missing root-PR decision intake [#492](https://github.com/laqieer/fireemblem8-expansion/issues/492).
 - **Profile / prerequisites:** source checkout with the existing locked host
   Python, Git and local process controls. Local cases own Git repositories,
   real handoff processes and disposable HTTP responses below `build`.
@@ -688,6 +744,21 @@ audio or human-approval criterion is added.
 
    An existing equivalent locked interpreter may be supplied instead; do not
    create another dependency bootstrap.
+   During the temporary [#490](https://github.com/laqieer/fireemblem8-expansion/issues/490)
+   operational rollback, run the focused deployed-control case:
+
+   ```bash
+   build/host-python/bin/python3 -I -c \
+     'import sys, unittest; sys.path.insert(0, "."); unittest.main(module=None)' \
+     scripts.workflow_pilot.tests.test_live_pause.CurrentControlTests.test_repository_operational_pause_routes_risky_pr_to_full_build -v
+   ```
+
+   It loads the actual decision collection into an isolated Git/provider
+   fixture and requires the real classifier to route a high-risk PR event to
+   the full graph without waiving pre-review. The unpaused collection is the
+   negative control. This local result does not prove a live GitHub required
+   check; verify that separately after deployment. Remove the temporary case
+   when the operational rollback is reverted.
    The focused Git-timezone regression is:
 
    ```bash
@@ -769,6 +840,25 @@ audio or human-approval criterion is added.
    availability. An applicable incomplete or invalid delegated owner still
    blocks this alternative. No fixture commit, owner, receipt or LLM PID is
    manufactured to obtain local proof.
+   For #492, run the focused
+   `scripts.workflow_pilot.tests.test_live_pause.CurrentControlTests` cases.
+   From a clean disposable Git root PR whose valid decision collection omits
+   that PR, the actual route remains full and the coordinator registers and
+   captures native checks with mandatory independent pre-review. Before the
+   fix, that same candidate routes full but intake rejects its unknown
+   decision. Incomplete/malformed candidate or control authority, a changed PR,
+   an invalid or duplicate collection, an existing invalid entry, and a
+   non-default base do not become verified absence. Empty initial run history
+   permits only provisional registration, not scheduling or merge.
+   Present parent-child records must have consistent depths in either order;
+   cycles and conflicting depths reject. An absent sibling parent is not
+   treated as a fresh live-parent observation.
+   A stale base snapshot is accepted only when trusted Git history proves the
+   same unique candidate merge base against both the snapshot and current
+   default tip. The crisscross control has two bases at the current tip even
+   when GitHub reports the same single base for both comparisons; it, missing
+   local history, shallow repositories, and unavailable reviewed tools remain
+   unknown/full.
    If host stop settings are unknown, retain explicit nulls in a bounded
    `plan` with concrete recovery steps; never fabricate Boolean settings or
    use unknowns for `always-on`. Expired coverage and native interruption
@@ -843,6 +933,11 @@ audio or human-approval criterion is added.
     Validate every collection member and the actual repository/default
     ref/commit/regular blob; missing, malformed, truncated or moving data is
     unknown/broad, never unpause or admission authority.
+    For a missing root decision, advance the default branch while retaining
+    the PR's older base snapshot. Intake remains concurrent when the snapshot
+    is in the current default history and both comparisons return the same
+    candidate merge base. A divergent snapshot, changed merge base or missing
+    comparison remains unknown.
     Use controlled #176 incident fixtures and actual native reproductions to
     exercise `pause_pilot`, local `safety_publication` hold, ordinary non-default
     branch preparation, local bare branch publication/merge and confirmed
@@ -2990,7 +3085,7 @@ while candidate eligibility remains bound to that prior full run.
 workflow and asserts exact trigger, job, head, worker-condition, summary, setup,
 pin, and environment semantics, including the pre-fix negative selection.
 
-`python3 -m unittest tests.upstream_port.test_verify -v` preserves the 31 local
+`python3 -m unittest tests.upstream_port.test_verify -v` preserves the 34 local
 gates while requiring complete eleven-job source/target equivalence: the
 identity/router/classifier remain closed setup-only jobs, not local gates.
 
@@ -6648,6 +6743,73 @@ uses the existing read-only host model with D's finite runtime/source
 decision, not an immutable runtime binary snapshot. Generic compiler/native
 policy is unchanged. Unsupported compiler platforms/modes fail closed.
 
+## TC-WORKFLOW-CLI-HISTORY-001: Reserve after oversized historical output
+
+- **Issue:** [#503](https://github.com/laqieer/fireemblem8-expansion/issues/503).
+- **Profile and prerequisites:** source-only Linux checkout, Git and the
+  locked host Python environment. Tests own their temporary logs and require no
+  token, ROM, emulator, save data or feature flags.
+
+### Actions
+
+Run the oversized history and boundary tests below. The fixtures begin with
+the coordinator root and append oversized `tool.execution_complete` output
+or error text.
+
+```bash
+build/host-python/bin/python3 -I -c 'import sys, unittest; sys.path.insert(0, "."); unittest.main(module=None)' \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_accepts_oversized_historical_tool_output \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_retains_partial_oversized_record \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_rejects_malformed_oversized_history \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_rejects_unsupported_oversized_history \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_accepts_escaped_short_metadata \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_accepts_oversized_unicode_output \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_rejects_history_changed_between_passes \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_rejects_history_changed_after_decoding \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_rejects_truncation_or_replacement_between_history_batches \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_cursor_after_oversized_history_rejects_truncation_or_replacement \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_does_not_skip_append_during_oversized_record \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_bounds_oversized_history_memory \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_rejects_changed_root_in_skipped_prefix \
+  scripts.workflow_pilot.tests.test_coordinator_observations.HandoffCliTests.test_native_task_reservation_after_oversized_history_through_isolated_cli -v
+```
+
+### Expected result
+
+Reservation passes supported complete historical records. Escaped short
+metadata remains valid; partial and concurrently appended records remain
+observable. The 8 MiB history fixture uses less than 6 MiB traced allocation.
+The isolated handoff CLI reserves after oversized history and observes the
+new assignment, receipt and progress without treating the old output as new.
+
+### Negative control
+
+Before the fix, the complete historical record rejects with `CLI event exceeds
+1 MiB`. The same oversized record after reservation, changed roots, malformed,
+modified or unsupported shapes still reject. Truncating the captured snapshot
+or replacing its regular file between historical batches rejects without
+changing assignment state. A cursor established after oversized history also
+rejects subsequent truncation or replacement without changing the cursor.
+
+### Interactions and save compatibility
+
+Active event limits and the existing coordinator root, inode and snapshot
+contract remain unchanged. There are no ROM, RAM, save, locale, generated
+data, debug/release or archival behavior changes.
+
+### Automation
+
+The commands above cover the historical output and error, partial-record,
+malformed, unsupported, concurrent-append, changed-history, Unicode,
+escaped-metadata, memory-bound and changed-root scenarios, plus the isolated
+handoff CLI assignment and observation path.
+
+### Cleanup and limitations
+
+Fixtures remove only their own temporary data. Other oversized event shapes
+and strings oversized only in encoding fail closed. No manual judgment is
+required.
+
 ## TC-WORKFLOW-AGENT-HANDOFF-001: Validate bounded exact-SHA agent handoffs
 
 - **Feature / originating issue:** `workflow-governance` /
@@ -7195,9 +7357,12 @@ python3 -m unittest \
   scripts.workflow_pilot.tests.test_agent_handoff.ExactHandoffTests.test_preflight_cli_queries_live_inventory_and_fails_closed -v
 ```
 
-The Build `workflow-pilot-tests` job runs the complete `test_agent_handoff`
-and `test_coordinator_observations` modules through the isolated reporter
-suite.
+The Build `workflow-pilot-tests` job runs the complete `test_agent_handoff` and
+`test_coordinator_observations` modules through the isolated reporter suite.
+Before that suite, an independently invoked discovery check compares its
+selected case IDs with both directly loaded modules; omitting either module
+or an individual case fails the Build even if reporter discovery also omits
+the check itself.
 
 ### Cleanup and limitations
 

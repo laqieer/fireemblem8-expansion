@@ -104,13 +104,15 @@ village, chest, resource, strategy, objective, balance, or campaign behavior.
    compiler fails rather than silently skipping. The debug linker-check runs
    the complete configuration test class in the ARM-equipped Build job.
 2. Run
-   `python3 -m unittest tools.gba-playtest.tests.test_expansion_blue_phase_delegate -v`
-   and
-   `python3 -m unittest tools.gba-playtest.tests.test_map_menu_presentation.MapMenuCompositionTests.test_nine_row_non_story_is_shifted_while_shorter_menus_stay_vanilla -v`.
+  `python3 -m unittest tools.gba-playtest.tests.test_expansion_blue_phase_delegate -v`
+  and
+  `python3 -m unittest tools.gba-playtest.tests.test_map_menu_presentation.MapMenuLocalizationTests.test_stable_ids_and_all_production_text_bounds -v`
+  and
+  `python3 -m unittest tools.gba-playtest.tests.test_map_menu_presentation.MapMenuCompositionTests.test_nine_row_non_story_is_shifted_while_shorter_menus_stay_vanilla -v`,
 3. Run
-   `make expansion-modern-blue-phase-delegate-check MODERN_CONFIG=debug MODERN_ABI=aapcs`.
+  `make expansion-modern-blue-phase-delegate-check MODERN_CONFIG=debug MODERN_ABI=aapcs`.
 4. Run
-   `make expansion-modern-blue-phase-delegate-check MODERN_CONFIG=release MODERN_ABI=aapcs`.
+  `make expansion-modern-blue-phase-delegate-check MODERN_CONFIG=release MODERN_ABI=aapcs`.
 5. In an enabled ROM, finish one blue unit's action, move the cursor to an
    empty tile, open the map menu, use the localized **Charge** first row (or
    second row when Danger is also enabled), press `R` once to exercise the
@@ -167,9 +169,12 @@ epoch; reset/suspend-resume returns through issue #85's `PLAYER` reset.
   in an isolated temporary build root.
 - `tools/gba-playtest/tests/test_expansion_blue_phase_delegate.py` and its
   real C driver cover configuration identity, dependency failures, exact menu
-  capacity, every localized label/help entry, shared AI eligibility, valid and
-  invalid map states, current-phase routing, success/failure restoration, no
-  static RAM, and disabled symbol absence.
+  capacity, shared AI eligibility, valid and invalid map states,
+  current-phase routing, success/failure restoration, no static RAM, and
+  disabled symbol absence.
+- `MapMenuLocalizationTests.test_stable_ids_and_all_production_text_bounds`
+  in `tools/gba-playtest/tests/test_map_menu_presentation.py` checks the stable
+  Charge label/help IDs, every authored locale and rendered text bounds.
 - `BluePhaseDelegateFlagTests.test_direct_c_configuration_rejects_invalid_values`
   compiles the configuration header with valid, invalid, default, and
   non-modern values, including a standalone undefined C identifier.
@@ -653,7 +658,8 @@ The generated ROM, ELF, and adapter are removed with their random directory unde
 ## TC-AUTOPLAY-ACCEL-001: Accelerated-fidelity equivalence
 
 - **Feature / originating issue:** `accelerated-fidelity-harness` /
-  [#88](https://github.com/laqieer/fireemblem8-expansion/issues/88).
+  [#88](https://github.com/laqieer/fireemblem8-expansion/issues/88), with
+  benchmark cleanup regression [#424](https://github.com/laqieer/fireemblem8-expansion/issues/424).
 - **Dependencies, dependents, and conflicts:** depends on
   [#85](https://github.com/laqieer/fireemblem8-expansion/issues/85) telemetry,
   [#86](https://github.com/laqieer/fireemblem8-expansion/issues/86) bounded
@@ -680,8 +686,11 @@ The generated ROM, ELF, and adapter are removed with their random directory unde
    `build/expansion-modern/debug/aapcs/autoplay-accelerated-fidelity-check/accelerated-fidelity-benchmark.json`
    for the reported libmGBA version, host/runner identity, ROM provenance,
    source commit, profile names, and three non-gating wall-clock samples. This
-   success-only artifact is removed before each invocation and atomically
-   replaced only after all semantic and frame checks pass.
+   runner removes any prior success-only artifact once arguments parse
+   successfully, before sample-count validation; a removal failure is
+   reported. A new artifact is atomically published only after all semantic
+   and frame checks pass. An argument-parsing failure before a usable output
+   path is known does not clear a prior artifact.
 
 Both profiles execute every frame through `core->runFrame()` and use the same
 clean Chapter 2 route and debug-only COMPUTER activation. The accelerated
@@ -714,15 +723,22 @@ normally.
 
 The focused host/backend fixture rejects malformed profile configuration,
 duplicate traces, unexpected framebuffer output, terminal-impossible
-configuration/trace timestamps, and over-budget trace output. The paired
+configuration/trace timestamps, and over-budget trace output. The benchmark
+tests also reject an in-place non-atomic overwrite or empty JSON report and
+check stale-output removal on capture failure and nonpublication on semantic
+failure before their temporary directories are removed. The paired
 runner flips one committed semantic trace value after capture and requires the
 comparator to reject it; same-profile samples with shifted terminal or trace
 frames, an event-telemetry overflow, or a non-OFF cached presentation policy
 also fail. ROM, VRAM, palette, OAM, SRAM, or ignored-write configuration
 bindings also fail before any success-shaped profile record is emitted. A
 faster divergent action/event/RNG/flag route is therefore never
-accepted. Normal visual, audio, and presentation-timing scenarios remain on
-their existing normal-fidelity paths and fingerprints.
+accepted. The host test also starts with a stale benchmark and checks that
+sample counts 0 and 21 fail, remove it without launching the backend, and
+leave unrelated files alone; a missing output directory is not created and
+an unlink failure is reported. The unfixed runner leaves the stale artifact.
+Normal visual, audio, and presentation-timing scenarios remain on their
+existing normal-fidelity paths and fingerprints.
 
 ### Interactions and save compatibility
 
@@ -739,7 +755,9 @@ localization, or archival-lane behavior.
 
 - `tools/gba-playtest/tests/test_accelerated_fidelity.py` validates strict
   schema-v3/profile parsing, plan-v5 semantic-only hashing, one real
-  `runFrame()` per fixture frame, profile application, and trace perturbation.
+  `runFrame()` per fixture frame, profile application, trace perturbation,
+  parsed benchmark provenance/profile/sample metadata, and replacement that
+  preserves an already-open reader's previous snapshot.
 - `expansion-modern-autoplay-accelerated-fidelity-check` runs the paired
   modern-debug libmGBA fixture, freezes the frame target, and writes the
   reproducible benchmark report. Wall-clock samples are report-only rather
