@@ -2229,6 +2229,21 @@ def _cjk_resource(probe):
             original_inventory = (root / inventory_path).read_bytes()
             original_manifest = (root / manifest_path).read_bytes()
             initially_packed = json.loads(originals[1]).get("kind") == "cjk-resource-index"
+            mapping = json.loads(
+                (root / "texts/locales/mapping/fe8u_target_map.json").read_bytes()
+            )
+            literal_source = next(
+                row["source"]["regional_sources"]["ja"]["provenance"]["source_path"]
+                for row in mapping["rows"]
+                if row["source"].get("regional_sources", {}).get("ja", {}).get("kind")
+                == "literal"
+            )
+            for relative in (literal_source, "assets/portrait_registry.json"):
+                selected_source = root / relative
+                saved = selected_source.read_bytes()
+                selected_source.unlink()
+                reject(lambda: package.check_generated_files(root), ValueError)
+                selected_source.write_bytes(saved)
             for packed in (not initially_packed, initially_packed):
                 outputs = accepted(package.write_resource_index, root, "runtime-usage", packed=packed)
                 stored = (root / CJK_INDEXES[1]).read_bytes()
@@ -2249,21 +2264,6 @@ def _cjk_resource(probe):
                        and (root / inventory_path).read_bytes() == inventory_data
                        and (root / manifest_path).read_bytes() == canonical(expected_manifest),
                        "inventory writer changed its ownership or physical checksum chain")
-            mapping = json.loads(
-                (root / "texts/locales/mapping/fe8u_target_map.json").read_bytes()
-            )
-            literal_source = next(
-                row["source"]["regional_sources"]["ja"]["provenance"]["source_path"]
-                for row in mapping["rows"]
-                if row["source"].get("regional_sources", {}).get("ja", {}).get("kind")
-                == "literal"
-            )
-            for relative in (literal_source, "assets/portrait_registry.json"):
-                selected_source = root / relative
-                saved = selected_source.read_bytes()
-                selected_source.unlink()
-                reject(lambda: package.check_generated_files(root), ValueError)
-                selected_source.write_bytes(saved)
         else:
             raise review.ReviewError("unknown resource generation role")
     elif family == "wire":

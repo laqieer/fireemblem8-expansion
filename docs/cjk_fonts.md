@@ -120,6 +120,15 @@ inputs. No ROM, emulator, font-source checkout or manual judgment is needed.
    unchanged bound selection must still build and publish its complete valid
    output. The source-backed generator controls below create these owned
    fixtures and also reject count-only comparison and writer-bypass mutations.
+6. For [#506](https://github.com/laqieer/fireemblem8-expansion/issues/506),
+   run `python3 -B -m unittest
+   scripts.workflow_pilot.tests.test_cjk_subjects.CjkSubjectTests.test_root_validator_changes_have_real_generated_source_evidence
+   scripts.workflow_pilot.tests.test_cjk_subjects.CjkSubjectTests.test_schema2_packed_reader_and_inventory_drift_use_their_real_predicates -v`.
+   Both root-validator mutations must produce a drift contract violation;
+   the existing inventory-format mutation must also remain detectable. The
+   generated-family positive still requires every role, including both
+   inventory formats and both missing-source checks. This is host evidence,
+   not a claim that CI timeouts cannot recur.
 
 The priority refresh uses the existing canonical runtime-split producer and
 retains its source-coverage-change refusal. Legacy schema-1 assets remain
