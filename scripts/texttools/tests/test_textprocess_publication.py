@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import selectors
 import shutil
 import socket
@@ -13,6 +14,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -157,6 +159,142 @@ class TextPublicationTests(unittest.TestCase):
 
     def pair(self):
         return self.header.read_bytes(), self.data.read_bytes()
+
+    def decoded_messages(self, data=None):
+        generated = (data or self.data).read_text(encoding="utf-8")
+        table = re.search(r"gMsgHuffmanTable\[\] = \{([^}]*)\}", generated).group(1)
+        nodes = [int(value, 16) for value in re.findall(r"0x[0-9A-Fa-f]+", table)]
+        arrays = {
+            name: bytes(int(value, 16) for value in re.findall(r"0x[0-9A-Fa-f]+", values))
+            for name, values in re.findall(
+                r"CompressedText_(\w+)\[\] = \{([^}]*)\}", generated
+            )
+        }
+        pointers = re.search(r"gMsgTable\[\] = \{([^}]*)\}", generated).group(1)
+        names = re.findall(r"CompressedText_(\w+)", pointers)
+        spec = importlib.util.spec_from_file_location(
+            "publication_textdecoder", SCRIPT.with_name("textdecoder.py")
+        )
+        decoder = importlib.util.module_from_spec(spec)
+        with mock.patch.object(sys, "path", [str(SCRIPT.parent), *sys.path]):
+            spec.loader.exec_module(decoder)
+        with mock.patch.object(decoder, "ROOT_NODE", len(nodes) - 1):
+            return [decoder.decode_data(arrays[name], nodes, 0) for name in names]
+
+    def decoded_payloads(self, data=None):
+        payloads = []
+        for message in self.decoded_messages(data):
+            raw = bytearray()
+            for value in message:
+                raw.append(value & 0xFF)
+                if value >> 8:
+                    raw.append(value >> 8)
+            payloads.append(bytes(raw))
+        return payloads
+
+    def test_terminal_zero_after_unpaired_literal_is_encoded(self):
+        self.source.write_text(
+            "#0000\nA[X]\n#0001\nAB[X]\n#0002\n日[X]\n"
+            "#0003\n[Y]A[X]\n",
+            encoding="utf-8",
+        )
+        module = load_generator()
+        messages = module.process_file(
+            self.source, module.load_control_chars(self.definitions), "utf8"
+        )
+        self.assertTrue(all(message.data[-1] == 0 for message in messages))
+        self.generate()
+        self.assertEqual(
+            self.decoded_payloads(),
+            [b"A\0", b"AB\0", "日".encode("utf-8") + b"\0", b"\x01A\0"],
+        )
+
+    def test_make_regenerates_default_text_when_generator_changes(self):
+        make = shutil.which("make")
+        self.assertIsNotNone(make)
+        with tempfile.TemporaryDirectory(prefix="text-make-") as directory:
+            work = Path(directory)
+            for path in ROOT.iterdir():
+                if path.name not in {"src", "build", ".git", "GNUmakefile", "config.autotools.mk"}:
+                    (work / path.name).symlink_to(path, target_is_directory=path.is_dir())
+            configured = work / "configured-source"
+            configured.mkdir()
+            sentinel = configured / "sentinel"
+            sentinel.write_text("untouched", encoding="ascii")
+            (configured / "Makefile").write_text(
+                'src/msg_data.c:\n\t@printf overwritten > "$(ISOLATION_SENTINEL)"\n',
+                encoding="ascii",
+            )
+            wrapper_text = (ROOT / "GNUmakefile.in").read_text(encoding="utf-8")
+            wrapper_text = wrapper_text.replace("@abs_top_srcdir@", str(configured))
+            wrapper_text = wrapper_text.replace("@abs_top_builddir@", str(configured))
+            wrapper_text = wrapper_text.replace("@FE8_AUTOTOOLS_DEFAULT_GOAL@", "all")
+            (configured / "GNUmakefile").write_text(wrapper_text, encoding="utf-8")
+            (work / "GNUmakefile").symlink_to(configured / "GNUmakefile")
+            (configured / "config.autotools.mk").write_text(
+                "$(file >$(ISOLATION_SENTINEL),overwritten-by-config)\n",
+                encoding="ascii",
+            )
+            (work / "config.autotools.mk").symlink_to(configured / "config.autotools.mk")
+            (work / "src").mkdir()
+            for path in (ROOT / "src").iterdir():
+                if path.name != "msg_data.c":
+                    (work / "src" / path.name).symlink_to(path, target_is_directory=path.is_dir())
+            (work / "build").mkdir()
+            tools = work / "test-tools"
+            tools.mkdir()
+            for name in ("textprocess.py", "huffman.py"):
+                shutil.copy2(SCRIPT.parent / name, tools / name)
+            source = work / "input.txt"
+            definitions = work / "definitions.txt"
+            output = work / "src/msg_data.c"
+            header = work / "msg.h"
+            counter = work / "producer-calls"
+            wrapper = work / "producer.py"
+            source.write_text("#0000\nA[X]\n#0001\nAB[X]\n", encoding="utf-8")
+            definitions.write_text("[X] = 0\n", encoding="ascii")
+            wrapper.write_text(
+                "import runpy, sys\n"
+                "from pathlib import Path\n"
+                "with Path(sys.argv[1]).open('a', encoding='ascii') as stream:\n"
+                "    stream.write('1\\n')\n"
+                "sys.argv = sys.argv[2:]\n"
+                "sys.path.insert(0, str(Path(sys.argv[0]).parent))\n"
+                "runpy.run_path(sys.argv[0], run_name='__main__')\n",
+                encoding="utf-8",
+            )
+            command = [
+                make, "--no-print-directory", "-f", "Makefile", "NODEP=1", "src/msg_data.c",
+                f"PYTHON={sys.executable}", f"TEXT_TOOLS={tools}",
+                f"TEXT_MAIN={source}", f"TEXT_SRC={source}", f"TEXT_DEFS={definitions}",
+                f"TEXT_HEADER={header}",
+                f"TEXT_PROCESS={sys.executable} {wrapper} {counter} {tools / 'textprocess.py'}",
+                f"MODERN_BUILD_ROOT={work / 'build/modern'}",
+                f"AUTOTOOLS_CONFIG_MK={work / 'absent-config.mk'}",
+                f"ISOLATION_SENTINEL={sentinel}",
+            ]
+
+            def run_make():
+                result = subprocess.run(command, cwd=work, capture_output=True, text=True, timeout=60)
+                self.assertEqual(sentinel.read_text(encoding="ascii"), "untouched")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+            run_make()
+            self.assertEqual(self.decoded_payloads(output), [b"A\0", b"AB\0"])
+            run_make()
+            self.assertEqual(counter.read_text(encoding="ascii").splitlines(), ["1"])
+
+            now = time.time_ns()
+            for path in (source, definitions, tools / "huffman.py"):
+                os.utime(path, ns=(now - 4_000_000_000,) * 2)
+            os.utime(output, ns=(now - 2_000_000_000,) * 2)
+            generator = tools / "textprocess.py"
+            generator.write_text(generator.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+            os.utime(generator, ns=(now - 1_000_000_000,) * 2)
+
+            run_make()
+            self.assertEqual(counter.read_text(encoding="ascii").splitlines(), ["1", "1"])
+            self.assertEqual(self.decoded_payloads(output), [b"A\0", b"AB\0"])
 
     def seed(self):
         self.inputs(3)

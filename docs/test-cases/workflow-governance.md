@@ -661,7 +661,8 @@ audio or human-approval criterion is added.
 
 - **Feature / issue:** `workflow-governance` /
   [#181](https://github.com/laqieer/fireemblem8-expansion/issues/181);
-  Git-fixture portability [#404](https://github.com/laqieer/fireemblem8-expansion/issues/404).
+  Git-fixture portability [#404](https://github.com/laqieer/fireemblem8-expansion/issues/404);
+  missing root-PR decision intake [#492](https://github.com/laqieer/fireemblem8-expansion/issues/492).
 - **Profile / prerequisites:** source checkout with the existing locked host
   Python, Git and local process controls. Local cases own Git repositories,
   real handoff processes and disposable HTTP responses below `build`.
@@ -688,6 +689,21 @@ audio or human-approval criterion is added.
 
    An existing equivalent locked interpreter may be supplied instead; do not
    create another dependency bootstrap.
+   During the temporary [#490](https://github.com/laqieer/fireemblem8-expansion/issues/490)
+   operational rollback, run the focused deployed-control case:
+
+   ```bash
+   build/host-python/bin/python3 -I -c \
+     'import sys, unittest; sys.path.insert(0, "."); unittest.main(module=None)' \
+     scripts.workflow_pilot.tests.test_live_pause.CurrentControlTests.test_repository_operational_pause_routes_risky_pr_to_full_build -v
+   ```
+
+   It loads the actual decision collection into an isolated Git/provider
+   fixture and requires the real classifier to route a high-risk PR event to
+   the full graph without waiving pre-review. The unpaused collection is the
+   negative control. This local result does not prove a live GitHub required
+   check; verify that separately after deployment. Remove the temporary case
+   when the operational rollback is reverted.
    The focused Git-timezone regression is:
 
    ```bash
@@ -769,6 +785,25 @@ audio or human-approval criterion is added.
    availability. An applicable incomplete or invalid delegated owner still
    blocks this alternative. No fixture commit, owner, receipt or LLM PID is
    manufactured to obtain local proof.
+   For #492, run the focused
+   `scripts.workflow_pilot.tests.test_live_pause.CurrentControlTests` cases.
+   From a clean disposable Git root PR whose valid decision collection omits
+   that PR, the actual route remains full and the coordinator registers and
+   captures native checks with mandatory independent pre-review. Before the
+   fix, that same candidate routes full but intake rejects its unknown
+   decision. Incomplete/malformed candidate or control authority, a changed PR,
+   an invalid or duplicate collection, an existing invalid entry, and a
+   non-default base do not become verified absence. Empty initial run history
+   permits only provisional registration, not scheduling or merge.
+   Present parent-child records must have consistent depths in either order;
+   cycles and conflicting depths reject. An absent sibling parent is not
+   treated as a fresh live-parent observation.
+   A stale base snapshot is accepted only when trusted Git history proves the
+   same unique candidate merge base against both the snapshot and current
+   default tip. The crisscross control has two bases at the current tip even
+   when GitHub reports the same single base for both comparisons; it, missing
+   local history, shallow repositories, and unavailable reviewed tools remain
+   unknown/full.
    If host stop settings are unknown, retain explicit nulls in a bounded
    `plan` with concrete recovery steps; never fabricate Boolean settings or
    use unknowns for `always-on`. Expired coverage and native interruption
@@ -843,6 +878,11 @@ audio or human-approval criterion is added.
     Validate every collection member and the actual repository/default
     ref/commit/regular blob; missing, malformed, truncated or moving data is
     unknown/broad, never unpause or admission authority.
+    For a missing root decision, advance the default branch while retaining
+    the PR's older base snapshot. Intake remains concurrent when the snapshot
+    is in the current default history and both comparisons return the same
+    candidate merge base. A divergent snapshot, changed merge base or missing
+    comparison remains unknown.
     Use controlled #176 incident fixtures and actual native reproductions to
     exercise `pause_pilot`, local `safety_publication` hold, ordinary non-default
     branch preparation, local bare branch publication/merge and confirmed
@@ -6647,6 +6687,73 @@ private outputs and generated publications after success or failure. Runtime
 uses the existing read-only host model with D's finite runtime/source
 decision, not an immutable runtime binary snapshot. Generic compiler/native
 policy is unchanged. Unsupported compiler platforms/modes fail closed.
+
+## TC-WORKFLOW-CLI-HISTORY-001: Reserve after oversized historical output
+
+- **Issue:** [#503](https://github.com/laqieer/fireemblem8-expansion/issues/503).
+- **Profile and prerequisites:** source-only Linux checkout, Git and the
+  locked host Python environment. Tests own their temporary logs and require no
+  token, ROM, emulator, save data or feature flags.
+
+### Actions
+
+Run the oversized history and boundary tests below. The fixtures begin with
+the coordinator root and append oversized `tool.execution_complete` output
+or error text.
+
+```bash
+build/host-python/bin/python3 -I -c 'import sys, unittest; sys.path.insert(0, "."); unittest.main(module=None)' \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_accepts_oversized_historical_tool_output \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_retains_partial_oversized_record \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_rejects_malformed_oversized_history \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_rejects_unsupported_oversized_history \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_accepts_escaped_short_metadata \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_accepts_oversized_unicode_output \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_rejects_history_changed_between_passes \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_rejects_history_changed_after_decoding \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_rejects_truncation_or_replacement_between_history_batches \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_cursor_after_oversized_history_rejects_truncation_or_replacement \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_does_not_skip_append_during_oversized_record \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_bounds_oversized_history_memory \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_rejects_changed_root_in_skipped_prefix \
+  scripts.workflow_pilot.tests.test_coordinator_observations.HandoffCliTests.test_native_task_reservation_after_oversized_history_through_isolated_cli -v
+```
+
+### Expected result
+
+Reservation passes supported complete historical records. Escaped short
+metadata remains valid; partial and concurrently appended records remain
+observable. The 8 MiB history fixture uses less than 6 MiB traced allocation.
+The isolated handoff CLI reserves after oversized history and observes the
+new assignment, receipt and progress without treating the old output as new.
+
+### Negative control
+
+Before the fix, the complete historical record rejects with `CLI event exceeds
+1 MiB`. The same oversized record after reservation, changed roots, malformed,
+modified or unsupported shapes still reject. Truncating the captured snapshot
+or replacing its regular file between historical batches rejects without
+changing assignment state. A cursor established after oversized history also
+rejects subsequent truncation or replacement without changing the cursor.
+
+### Interactions and save compatibility
+
+Active event limits and the existing coordinator root, inode and snapshot
+contract remain unchanged. There are no ROM, RAM, save, locale, generated
+data, debug/release or archival behavior changes.
+
+### Automation
+
+The commands above cover the historical output and error, partial-record,
+malformed, unsupported, concurrent-append, changed-history, Unicode,
+escaped-metadata, memory-bound and changed-root scenarios, plus the isolated
+handoff CLI assignment and observation path.
+
+### Cleanup and limitations
+
+Fixtures remove only their own temporary data. Other oversized event shapes
+and strings oversized only in encoding fail closed. No manual judgment is
+required.
 
 ## TC-WORKFLOW-AGENT-HANDOFF-001: Validate bounded exact-SHA agent handoffs
 
