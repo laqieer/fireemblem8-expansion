@@ -25,6 +25,7 @@
       "hq-pcm-mixer",
       "patch-release-artifact",
       "portrait-minimug-resolver",
+      "formatted-portrait-package",
       "expanded-sound-room",
       "typed-bgm-routing",
       "battle-animation-presentation",
@@ -258,6 +259,19 @@
       ]
     },
     {
+      "id": "formatted-portrait-package",
+      "title": "Formatted portrait package",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/63",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/499"
+      ],
+      "reference": "docs/portrait_packages.md",
+      "status": "current",
+      "required_cases": [
+        "TC-PORTRAIT-GENERATED-MOUTH-001"
+      ]
+    },
+    {
       "id": "portrait-minimug-resolver",
       "title": "Portrait and minimug resolver",
       "issue_urls": [
@@ -403,7 +417,8 @@
         "https://github.com/laqieer/fireemblem8-expansion/issues/197",
         "https://github.com/laqieer/fireemblem8-expansion/issues/236",
         "https://github.com/laqieer/fireemblem8-expansion/issues/365",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/363"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/363",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/512"
       ],
       "reference": "docs/quickstart.md",
       "status": "current",
@@ -412,7 +427,8 @@
         "TC-TEXT-NATIVE-METRICS-001",
         "TC-BUILD-HOST-DEPENDENCIES-001",
         "TC-BUILD-GCC14-MENU-RETURN-001",
-        "TC-TEXT-INITIAL-CACHE-001"
+        "TC-TEXT-INITIAL-CACHE-001",
+        "TC-TEXT-NATIVE-TERMINATOR-001"
       ]
     },
     {
@@ -579,7 +595,8 @@
         "https://github.com/laqieer/fireemblem8-expansion/issues/359",
         "https://github.com/laqieer/fireemblem8-expansion/issues/380",
         "https://github.com/laqieer/fireemblem8-expansion/issues/390",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/445"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/445",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/503"
       ],
       "reference": ".github/skills/development-workflow/SKILL.md",
       "status": "current",
@@ -611,6 +628,7 @@
         "TC-WORKFLOW-REVIEW-FIRST-001",
         "TC-WORKFLOW-SECURITY-CHECK-ISOLATION-001",
         "TC-WORKFLOW-AGENT-HANDOFF-001",
+        "TC-WORKFLOW-CLI-HISTORY-001",
         "TC-WORKFLOW-ISSUE-PR-UNIQUENESS-001",
         "TC-WORKFLOW-WORKTREE-CLEANUP-001",
         "TC-WORKFLOW-HOST-PYTHON-DEPS-001",
@@ -699,7 +717,8 @@
       "id": "accelerated-fidelity-harness",
       "title": "Accelerated-fidelity semantic harness profile",
       "issue_urls": [
-        "https://github.com/laqieer/fireemblem8-expansion/issues/88"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/88",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/424"
       ],
       "reference": "docs/autoplay.md",
       "status": "current",
@@ -777,7 +796,8 @@
       "reference": "docs/localization.md",
       "status": "current",
       "required_cases": [
-        "TC-LOCALIZATION-008"
+        "TC-LOCALIZATION-008",
+        "TC-LINKER-REAL-ARTIFACT-001"
       ]
     },
     {
@@ -857,8 +877,8 @@
       ],
       "purpose": "Decode a valid first message0 lookup before accepting a cache hit, without changing valid later transitions or archival behavior.",
       "prerequisites": "Existing ARM GCC/binutils, Python and libmGBA; preserve work. No base ROM, save fixture, GUI, external asset or package is needed.",
-      "actions": "Boot an owned clean module ROM using generated two-message English input and the real RAM-copied ARM text decoder. Capture actual0,0,1,0 lookup records, completion, message count, buffer size and decoder address.",
-      "expected_result": "All four records contain Cache zero10, Cache zero10, Cache one9 and Cache zero10 bytes respectively. Native execution completes with two active messages, a4096-byte buffer and a decoder in IWRAM below the stack.",
+      "actions": "Boot an owned clean module ROM using generated four-message English input and the real RAM-copied ARM text decoder. Capture actual0,0,1,0,2,3 lookup records, completion, message count, buffer size and decoder address.",
+      "expected_result": "The original four records contain Cache zero10, Cache zero10, Cache one9 and Cache zero10 bytes; the final records contain END3 and PAIR4. Native execution completes with four active messages, a4096-byte buffer and a decoder in IWRAM below the stack.",
       "negative_control": "The original native consumer returns empty first and second0 records, then correctly decodes1 and returns to0. Missing content, decoder setup failure, a host stub or a phase marker alone is not this negative control.",
       "interactions": "One modern non-CJK validity marker; unchanged public lookup, valid later cache transitions, localized consumer, archival code/data and buffer layout. Existing debug linker gate invokes the native case; release/locale/archival budgets remain complete CI criteria.",
       "save_compatibility": "Transient marker only; no gameplay, save/config/epoch, serialized layout, locale or production generated-content change.",
@@ -868,6 +888,42 @@
         {
           "command": "env -u GBA_PLAYTEST_HOST_ONLY python3 -m unittest scripts.localization.game_catalog.tests.runtime.initial_cache_native -v",
           "evidence": "scripts/localization/game_catalog/tests/runtime/initial_cache_native.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-TEXT-NATIVE-TERMINATOR-001",
+      "title": "Preserve native Huffman terminators",
+      "feature_id": "modern-framework-build",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/512"
+      ],
+      "document": "docs/test-cases/core-framework.md",
+      "anchor": "tc-text-native-terminator-001-preserve-native-huffman-terminators",
+      "profiles": [
+        "Modern debug/AAPCS English and ARM/libmGBA module"
+      ],
+      "purpose": "Preserve the authored terminal zero after an unpaired literal in the existing native Huffman format.",
+      "prerequisites": "Python, ARM GCC/binutils and libmGBA; use owned temporary fixtures without a base ROM or GUI.",
+      "actions": "Generate and decode odd, even, multibyte and control-prefixed messages; rebuild after a generator edit; boot the real ARM consumer and run the save-format diagnostic scenario.",
+      "expected_result": "Actual decoded bytes terminate at the authored end, a generator edit regenerates default text, unaffected cache records stay correct, and diagnostic display and Back preserve SRAM.",
+      "negative_control": "The pre-fix generator omitted the final symbol and the native module returned ENDchchchchchch instead of END.",
+      "interactions": "Existing message IDs, control format and per-file publication remain; Huffman compressed bytes may change. The archival filter excludes the affected modern-only diagnostics. General admission remains with issue 374.",
+      "save_compatibility": "No save format or migration change; existing diagnostic scenarios assert whole SRAM preservation.",
+      "cleanup": "Remove only owned test fixtures and temporary module outputs; preserve user data and unrelated builds.",
+      "limitations": "Terminal pairing only, not general control validation, selected reference admission or renderer capacity. No manual-only criterion.",
+      "automation": [
+        {
+          "command": "python3 -m unittest scripts.texttools.tests.test_textprocess_publication.TextPublicationTests.test_terminal_zero_after_unpaired_literal_is_encoded scripts.texttools.tests.test_textprocess_publication.TextPublicationTests.test_make_regenerates_default_text_when_generator_changes -v",
+          "evidence": "scripts/texttools/tests/test_textprocess_publication.py"
+        },
+        {
+          "command": "env -u GBA_PLAYTEST_HOST_ONLY python3 -m unittest scripts.localization.game_catalog.tests.runtime.initial_cache_native.InitialMessageCacheNativeTests.test_cold_zero_lookup_and_valid_cache_transitions -v",
+          "evidence": "scripts/localization/game_catalog/tests/runtime/initial_cache_native.py"
+        },
+        {
+          "command": "make expansion-modern-savefmt-check MODERN_CONFIG=debug MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/run_save_compat_checks.py"
         }
       ]
     },
@@ -1005,6 +1061,32 @@
         {
           "command": "python3 -B -m unittest scripts.workflow_pilot.tests.test_cjk_subjects -v",
           "evidence": "scripts/workflow_pilot/tests/test_cjk_subjects.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-CJK-INDEX-COST-001",
+      "title": "CJK index regeneration cost",
+      "feature_id": "cjk-resource-storage",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/459"
+      ],
+      "document": "docs/cjk_fonts.md",
+      "anchor": "tc-cjk-index-cost-001-cjk-index-regeneration-cost",
+      "profiles": ["Host Python 3 with committed CJK inputs"],
+      "purpose": "Avoid repeating the final FEHRR regeneration check while preserving real consumer and refusal evidence.",
+      "prerequisites": "Clean source checkout with Python 3 and committed CJK inputs; no ROM or emulator.",
+      "actions": "Run the focused actual CLI round-trip in its owned source/font fixture. Exercise both FEHRR and runtime-usage representations, generated consumers, compact assets and fresh-root output. In a disposable source copy, change the global.h include spacing in src/uiarena.c and rerun the test.",
+      "expected_result": "The first FEHRR state passes direct regeneration and the final state passes the following runtime-usage CLI precheck. Both formats and independent fresh outputs remain correct.",
+      "negative_control": "A stale inventory with a matching manifest checksum and a broken FEHRR index are rejected without changing named outputs; restored metadata and equivalent source formatting remain valid.",
+      "interactions": "Uses existing CJK inventory, compact-asset and runtime-usage consumers; no new dependency or feature conflict.",
+      "save_compatibility": "Host-only test; no save, game data, locale content, configuration, ROM/RAM or archival change.",
+      "cleanup": "The test removes its owned temporary roots without changing the source checkout.",
+      "limitations": "Host generated-index evidence only; no rendered font, target-ROM or manual criterion.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.fonttools.cjk.tests.test_resource_index.ResourceIndexTests.test_actual_cli_round_trips_both_indexes_with_existing_consumers -v",
+          "evidence": "scripts/fonttools/cjk/tests/test_resource_index.py"
         }
       ]
     },
@@ -1889,6 +1971,39 @@
       ]
     },
     {
+      "id": "TC-PORTRAIT-GENERATED-MOUTH-001",
+      "title": "Exercise generated mouth slots",
+      "feature_id": "formatted-portrait-package",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/499"
+      ],
+      "document": "docs/test-cases/asset-authoring.md",
+      "anchor": "tc-portrait-generated-mouth-001-exercise-generated-mouth-slots",
+      "profiles": [
+        "Modern source checkout with Python 3 and a host C compiler",
+        "Disposable ARM fixture with the supported cross-toolchain and libmGBA"
+      ],
+      "purpose": "Exercise generated closed/open frames through every native mouth transfer state.",
+      "prerequisites": "Run in an isolated checkout without another user of build/generated/assets/test-work; no ROM or saved state is needed.",
+      "actions": "Run the host and ARM unittests, which generate distinct frames and exercise stopped/talking, smile/non-smile and animation phases using the real face consumer.",
+      "expected_result": "Every transfer reads the expected authored frame in bounds; generated registration and ARM VRAM copies agree, and the existing Eirika alias emits no generated replacements.",
+      "negative_control": "The pre-fix 512-byte component fails the stopped non-smile host transfer at bytes 1280 through 1535; the ARM fixture detects its out-of-bounds transfers.",
+      "interactions": "Depends on the existing manifest and face renderer; no known profile conflicts, and legacy aliases remain unchanged.",
+      "save_compatibility": "No save, configuration identity, or localization change; generated portrait ROM data grows by 1024 bytes each.",
+      "cleanup": "Unittest teardown removes its disposable test-work directory and temporary ARM fixture.",
+      "limitations": "The ARM fixture uses an immediate transfer-queue stub; neither fixture proves full-game scheduling, on-screen presentation, or subjective artwork quality.",
+      "automation": [
+        {
+          "command": "python3 -m unittest scripts.assets.tests.test_manifest.AssetManifestTests.test_generated_portrait_mouth_frames_follow_native_consumer",
+          "evidence": "scripts/assets/tests/test_manifest.py"
+        },
+        {
+          "command": "GBA_PLAYTEST_HOST_ONLY=0 python3 -m unittest tools.gba-playtest.tests.test_portrait_generated_mouth_runtime",
+          "evidence": "tools/gba-playtest/tests/test_portrait_generated_mouth_runtime.py"
+        }
+      ]
+    },
+    {
       "id": "TC-BANIM-PACKAGE-062",
       "title": "Generate and exercise a community battle-animation package",
       "feature_id": "battle-animation-package",
@@ -2666,7 +2781,8 @@
       "issue_urls": [
         "https://github.com/laqieer/fireemblem8-expansion/issues/12",
         "https://github.com/laqieer/fireemblem8-expansion/issues/57",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/416"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/416",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/419"
       ],
       "document": "docs/test-cases/core-framework.md",
       "anchor": "tc-core-008-upstream-scan-records-a-human-decision",
@@ -2677,8 +2793,8 @@
       ],
       "purpose": "Prove read-only scan/report safety and the explicit decision-record boundary.",
       "prerequisites": "No pending state update; use a locally available canonical ref or explicit fetch, or a disposable Python fixture for state-evidence tests.",
-      "actions": "Scan, drift, report selected non-merge SHAs, then record a manually reviewed decision; from the source repository root run the exact documented verify --dry-run module command and exercise implicit source-checkout plus explicit --repo target selection. In a disposable fixture, exercise loaded and upserted decision statuses with and without evidence.",
-      "expected_result": "Read-only commands do not alter source; all four non-pending statuses require rationale and validation evidence for both loaded records and upserts, while pending may omit them. Every verify gate executes at the resolved target Git top level, which is also the workspace-expansion and repository-authority root. The source-tree module remains a source-root invocation rather than an installed entrypoint.",
+      "actions": "Scan, drift, report selected non-merge SHAs, then record a manually reviewed decision; from the source repository root run verify --dry-run with implicit source-checkout and explicit --repo target selection. In a disposable fixture, exercise loaded and upserted decision statuses with and without evidence.",
+      "expected_result": "Read-only commands do not alter source; all four non-pending statuses require rationale and validation evidence for both loaded records and upserts, while pending may omit them. Both dry runs list every gate as skipped without launching a gate command; Git may run for root discovery. Normal verify gates execute at the resolved target Git top level, which is also the workspace-expansion and repository-authority root. The source-tree module remains a source-root invocation rather than an installed entrypoint.",
       "negative_control": "Unsafe output, wrong refs, merges, missing evidence, and a non-root target are rejected; no nested/external module-discovery contract or per-gate working directory is introduced. Restricting the evidence-required status set to ported in a disposable process makes the missing-evidence controls fail for the other three statuses.",
       "interactions": "The tool never executes or mutates upstream source.",
       "save_compatibility": "No runtime, generated-data, ROM, RAM, or save impact.",
@@ -2688,6 +2804,14 @@
         {
           "command": "python3 -m unittest discover -s tests/upstream_port -v",
           "evidence": "tests/upstream_port/test_cli_readonly.py"
+        },
+        {
+          "command": "python3 -m unittest tests.upstream_port.test_verify.VerifyGatesMirrorWorkflowTests.test_dry_run_never_executes_gate_commands",
+          "evidence": "tests/upstream_port/test_verify.py"
+        },
+        {
+          "command": "python3 -m unittest tests.upstream_port.test_verify.VerifyCliCwdTests.test_documented_source_root_module_dry_run_is_real",
+          "evidence": "tests/upstream_port/test_verify.py"
         },
         {
           "command": "python3 -m scripts.upstream_port verify --dry-run",
@@ -2881,6 +3005,30 @@
         {
           "command": "build/host-python/bin/python3 -I -c 'import sys, unittest; sys.path.insert(0, \".\"); unittest.main(module=None)' scripts.docs_check_tests.test_development_workflow_skill.DevelopmentWorkflowSkillTests.test_review_ownership_contract_and_actual_runtime_roles_agree -v",
           "evidence": "scripts/docs_check_tests/test_development_workflow_skill.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-WORKFLOW-CLI-HISTORY-001",
+      "title": "Reserve after oversized historical output",
+      "feature_id": "workflow-governance",
+      "issue_urls": ["https://github.com/laqieer/fireemblem8-expansion/issues/503"],
+      "document": "docs/test-cases/workflow-governance.md",
+      "anchor": "tc-workflow-cli-history-001-reserve-after-oversized-historical-output",
+      "profiles": ["Source-only Linux checkout with locked host Python and Git"],
+      "purpose": "Permit supported complete oversized historical tool output while preserving bounded active evidence and root identity.",
+      "prerequisites": "Use a clean source checkout and the locked host Python environment. No token, ROM, emulator or save data is needed.",
+      "actions": "Run the documented native observation tests against oversized historical output and error text, active oversized input, changed root, partial records, concurrent append, malformed and unsupported input, and memory bounds.",
+      "expected_result": "Complete supported oversized historical tool output and error text do not block reservation. Active oversized input, changed roots, malformed and unsupported events reject; partial and concurrently appended events remain observable.",
+      "negative_control": "The pre-fix cursor rejects a complete oversized historical tool output with CLI event exceeds 1 MiB.",
+      "interactions": "Uses the existing native coordinator observation API; concurrent cursor or root identity changes require integration.",
+      "save_compatibility": "No gameplay, save, locale, configuration, generated game data, ROM/RAM or archival changes.",
+      "cleanup": "Fixtures remove only their own temporary logs and directories.",
+      "limitations": "Only one string exceeding 1 MiB in decoded UTF-8 bytes in tool.execution_complete result.content or error.message is supported; other oversized shapes and strings oversized only in JSON encoding fail closed. No manual criterion applies.",
+      "automation": [
+        {
+          "command": "build/host-python/bin/python3 -I -c 'import sys, unittest; sys.path.insert(0, \".\"); unittest.main(module=None)' scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_accepts_oversized_historical_tool_output -v",
+          "evidence": "scripts/workflow_pilot/tests/test_coordinator_observations.py"
         }
       ]
     },
@@ -3698,7 +3846,8 @@
       "title": "Accelerated-fidelity equivalence",
       "feature_id": "accelerated-fidelity-harness",
       "issue_urls": [
-        "https://github.com/laqieer/fireemblem8-expansion/issues/88"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/88",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/424"
       ],
       "document": "docs/test-cases/autoplay.md",
       "anchor": "tc-autoplay-accel-001-accelerated-fidelity-equivalence",
@@ -3709,11 +3858,11 @@
       "prerequisites": "Repository root with Python 3.10+, host C compiler, libmGBA development files, and modern ARM toolchain; clean boot with no save or savestate.",
       "actions": "Run the focused profile/backend test and the debug-only accelerated-fidelity Make target, then inspect its ignored benchmark JSON.",
       "expected_result": "The same ROM reaches equal terminal semantic state, ordered action/RNG trace plus bounded append-only event-command and named objective-flag records (WIN, DEFEAT_ALL, GAMEOVER), every pointer-free gameplay field for active blue/red/green units, objective result, and turn/action counts; BanimPresentationPolicy_GetCurrent()->id is OFF for accelerated fidelity; every repeated same-profile sample has identical terminal and trace frames; baseline is 17135 frames and accelerated is 16869 frames. The success benchmark reports host/runner and libmGBA metadata, source/ROM provenance, scenario names, frame counts and wall-clock samples; an already-open reader retains its previous snapshot during replacement.",
-      "negative_control": "Malformed/duplicate profile fields, accelerated framebuffer/region/pixel evidence, terminal-impossible profile/trace timestamps, ROM/VRAM/palette/OAM/SRAM or ignored-write configuration bindings, over-budget trace output, event-transition overflow, a non-OFF cached presentation policy, or unexpected semantic checkpoint framebuffer output fail; deliberately perturbed trace or same-profile frame data is rejected even when a candidate is faster. An in-place overwrite or empty benchmark is rejected; capture and semantic failures must not leave a success report.",
+      "negative_control": "Malformed/duplicate profile fields, accelerated framebuffer/region/pixel evidence, terminal-impossible profile/trace timestamps, ROM/VRAM/palette/OAM/SRAM or ignored-write configuration bindings, over-budget trace output, event-transition overflow, a non-OFF cached presentation policy, or unexpected semantic checkpoint framebuffer output fail; deliberately perturbed trace or same-profile frame data is rejected even when a candidate is faster. An in-place overwrite or empty benchmark is rejected; capture and semantic failures must not leave a success report. After successful argument parsing, sample counts 0 and 21 fail without launching the backend and clear any stale benchmark without creating a missing output directory; cleanup failures are reported.",
       "interactions": "Depends on #85 telemetry, #86 bounded terminal semantics, and tester-case catalog #54. #91 consumes this profile for deterministic batch reports; later external planner and campaign experiments may also consume it. Conflicts with visual, audio, or presentation-timing acceptance cases, which remain normal fidelity.",
       "save_compatibility": "The dedicated accelerated debug test ROM alone adds 1,316 EWRAM bytes for transition/policy telemetry; ordinary debug/release, starter/HQ, and archival builds omit it. No saved field, preference, migration, epoch, generated data, localization, configuration identity, or archival behavior changes.",
       "cleanup": "The benchmark writes only ignored build output; use make clean_fast when that output must be removed.",
-      "limitations": "No gameplay simulation, frame skipping, savestate, player-facing setting, visual/audio/timing proof, or wall-clock pass/fail threshold.",
+      "limitations": "No gameplay simulation, frame skipping, savestate, player-facing setting, visual/audio/timing proof, or wall-clock pass/fail threshold. Argument-parsing failures before a usable output path is known do not clear a prior benchmark.",
       "automation": [
         {
           "command": "python3 tools/gba-playtest/tests/test_accelerated_fidelity.py -v",
@@ -4016,7 +4165,8 @@
       "feature_id": "full-game-localization",
       "issue_urls": [
         "https://github.com/laqieer/fireemblem8-expansion/issues/18",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/56"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/56",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/387"
       ],
       "document": "docs/test-cases/localization.md",
       "anchor": "tc-localization-003-production-expansion-and-full-game-locale-catalogs",
@@ -4036,6 +4186,10 @@
         {
           "command": "python3 -m unittest scripts.localization.tests.test_catalog scripts.localization.tests.test_eu_localization tools.gba-playtest.tests.test_locale_tester_cases -v",
           "evidence": "scripts/localization/tests/test_eu_localization.py"
+        },
+        {
+          "command": "python3 -m unittest scripts.localization.game_catalog.tests.test_generate_real.DefaultCatalogFixtureTests -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_generate_real.py"
         },
         {
           "command": "make expansion-modern-localization-runtime-cjk-check MODERN_CONFIG=debug MODERN_ABI=aapcs",
@@ -4286,6 +4440,34 @@
         {
           "command": "make expansion-modern-localization-profile-all MODERN_CONFIG=release MODERN_ABI=aapcs",
           "evidence": "modern.mk"
+        }
+      ]
+    },
+    {
+      "id": "TC-LINKER-REAL-ARTIFACT-001",
+      "title": "Validate linked overlays and CJK headroom",
+      "feature_id": "localization-profile-validation",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/478"
+      ],
+      "document": "docs/test-cases/linker-reports.md",
+      "anchor": "tc-linker-real-artifact-001-validate-linked-overlays-and-cjk-headroom",
+      "profiles": [
+        "Modern debug/AAPCS default and 32 MiB en,ja,zh-Hans builds"
+      ],
+      "purpose": "Validate real linked overlay bounds, IWRAM stack margin, and CJK map/ELF locale identity without toolchain-specific byte totals.",
+      "prerequisites": "Clean source checkout, initialized dependencies, Python, and supported ARM GCC/binutils.",
+      "actions": "Build the default debug ELF and the trilingual debug profile, then run both linker-report test modules and confirm real-artifact cases do not skip.",
+      "expected_result": "Required named overlays fit EWRAM; real CJK map and ELF contain a matching nonempty allocatable PROGBITS locale section and preserve the 0x1000 IWRAM stack margin.",
+      "negative_control": "Missing or overflowing overlays, absent, empty, nonallocatable, NOBITS or mismatched locale sections, insufficient IWRAM margin and mismatched linked boundary symbols reject; pre-fix valid artifacts fail stale assertions.",
+      "interactions": "Uses existing modern linker, overlay audit and ELF/map budget gates; no new feature conflict or CI gate.",
+      "save_compatibility": "No save, configuration, generated-game-data, modern runtime, or archival behavior changes.",
+      "cleanup": "Use make clean_fast only for ignored build artifacts.",
+      "limitations": "Skipped artifact cases do not establish this contract; no runtime or CI speed claim.",
+      "automation": [
+        {
+          "command": "python3 -m unittest scripts.linker_report.tests.test_budget scripts.linker_report.tests.test_overlay_audit -v",
+          "evidence": "scripts/linker_report/tests/test_budget.py"
         }
       ]
     },
