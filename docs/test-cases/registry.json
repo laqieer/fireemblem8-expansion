@@ -403,7 +403,8 @@
         "https://github.com/laqieer/fireemblem8-expansion/issues/197",
         "https://github.com/laqieer/fireemblem8-expansion/issues/236",
         "https://github.com/laqieer/fireemblem8-expansion/issues/365",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/363"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/363",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/512"
       ],
       "reference": "docs/quickstart.md",
       "status": "current",
@@ -412,7 +413,8 @@
         "TC-TEXT-NATIVE-METRICS-001",
         "TC-BUILD-HOST-DEPENDENCIES-001",
         "TC-BUILD-GCC14-MENU-RETURN-001",
-        "TC-TEXT-INITIAL-CACHE-001"
+        "TC-TEXT-INITIAL-CACHE-001",
+        "TC-TEXT-NATIVE-TERMINATOR-001"
       ]
     },
     {
@@ -857,8 +859,8 @@
       ],
       "purpose": "Decode a valid first message0 lookup before accepting a cache hit, without changing valid later transitions or archival behavior.",
       "prerequisites": "Existing ARM GCC/binutils, Python and libmGBA; preserve work. No base ROM, save fixture, GUI, external asset or package is needed.",
-      "actions": "Boot an owned clean module ROM using generated two-message English input and the real RAM-copied ARM text decoder. Capture actual0,0,1,0 lookup records, completion, message count, buffer size and decoder address.",
-      "expected_result": "All four records contain Cache zero10, Cache zero10, Cache one9 and Cache zero10 bytes respectively. Native execution completes with two active messages, a4096-byte buffer and a decoder in IWRAM below the stack.",
+      "actions": "Boot an owned clean module ROM using generated four-message English input and the real RAM-copied ARM text decoder. Capture actual0,0,1,0,2,3 lookup records, completion, message count, buffer size and decoder address.",
+      "expected_result": "The original four records contain Cache zero10, Cache zero10, Cache one9 and Cache zero10 bytes; the final records contain END3 and PAIR4. Native execution completes with four active messages, a4096-byte buffer and a decoder in IWRAM below the stack.",
       "negative_control": "The original native consumer returns empty first and second0 records, then correctly decodes1 and returns to0. Missing content, decoder setup failure, a host stub or a phase marker alone is not this negative control.",
       "interactions": "One modern non-CJK validity marker; unchanged public lookup, valid later cache transitions, localized consumer, archival code/data and buffer layout. Existing debug linker gate invokes the native case; release/locale/archival budgets remain complete CI criteria.",
       "save_compatibility": "Transient marker only; no gameplay, save/config/epoch, serialized layout, locale or production generated-content change.",
@@ -868,6 +870,42 @@
         {
           "command": "env -u GBA_PLAYTEST_HOST_ONLY python3 -m unittest scripts.localization.game_catalog.tests.runtime.initial_cache_native -v",
           "evidence": "scripts/localization/game_catalog/tests/runtime/initial_cache_native.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-TEXT-NATIVE-TERMINATOR-001",
+      "title": "Preserve native Huffman terminators",
+      "feature_id": "modern-framework-build",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/512"
+      ],
+      "document": "docs/test-cases/core-framework.md",
+      "anchor": "tc-text-native-terminator-001-preserve-native-huffman-terminators",
+      "profiles": [
+        "Modern debug/AAPCS English and ARM/libmGBA module"
+      ],
+      "purpose": "Preserve the authored terminal zero after an unpaired literal in the existing native Huffman format.",
+      "prerequisites": "Python, ARM GCC/binutils and libmGBA; use owned temporary fixtures without a base ROM or GUI.",
+      "actions": "Generate and decode odd, even, multibyte and control-prefixed messages; rebuild after a generator edit; boot the real ARM consumer and run the save-format diagnostic scenario.",
+      "expected_result": "Actual decoded bytes terminate at the authored end, a generator edit regenerates default text, unaffected cache records stay correct, and diagnostic display and Back preserve SRAM.",
+      "negative_control": "The pre-fix generator omitted the final symbol and the native module returned ENDchchchchchch instead of END.",
+      "interactions": "Existing message IDs, control format and per-file publication remain; Huffman compressed bytes may change. The archival filter excludes the affected modern-only diagnostics. General admission remains with issue 374.",
+      "save_compatibility": "No save format or migration change; existing diagnostic scenarios assert whole SRAM preservation.",
+      "cleanup": "Remove only owned test fixtures and temporary module outputs; preserve user data and unrelated builds.",
+      "limitations": "Terminal pairing only, not general control validation, selected reference admission or renderer capacity. No manual-only criterion.",
+      "automation": [
+        {
+          "command": "python3 -m unittest scripts.texttools.tests.test_textprocess_publication.TextPublicationTests.test_terminal_zero_after_unpaired_literal_is_encoded scripts.texttools.tests.test_textprocess_publication.TextPublicationTests.test_make_regenerates_default_text_when_generator_changes -v",
+          "evidence": "scripts/texttools/tests/test_textprocess_publication.py"
+        },
+        {
+          "command": "env -u GBA_PLAYTEST_HOST_ONLY python3 -m unittest scripts.localization.game_catalog.tests.runtime.initial_cache_native.InitialMessageCacheNativeTests.test_cold_zero_lookup_and_valid_cache_transitions -v",
+          "evidence": "scripts/localization/game_catalog/tests/runtime/initial_cache_native.py"
+        },
+        {
+          "command": "make expansion-modern-savefmt-check MODERN_CONFIG=debug MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/run_save_compat_checks.py"
         }
       ]
     },
