@@ -115,7 +115,8 @@ proves private fetch access. No subjective manual criterion.
 ## TC-WORKFLOW-SCRIPT-EXTRACTION-001: Preserve post-checkout program effects
 
 - **Feature / originating issue:** `workflow-governance` /
-  [issue #196](https://github.com/laqieer/fireemblem8-expansion/issues/196).
+  [issue #196](https://github.com/laqieer/fireemblem8-expansion/issues/196),
+  [issue #514](https://github.com/laqieer/fireemblem8-expansion/issues/514).
 - **Supported configuration or artifact:** clean Linux source checkout with
   Python 3, Bash, Git and actionlint. Host fixtures need no ROM, credentials,
   network fetch or ARM compiler. The real final publisher is tested by the
@@ -149,8 +150,11 @@ proves private fetch access. No subjective manual criterion.
    python3 -m unittest tests.upstream_port.test_verify.VerifyGatesMirrorWorkflowTests tests.upstream_port.test_verify.VerifyCliCwdTests.test_archival_helper_is_part_of_the_target_gate_contract tests.upstream_port.test_verify.VerifyCliCwdTests.test_missing_symlinked_or_oversized_archival_helper_refuses -v
    ```
 
-   The current eleven jobs retain the 34 validation commands. Harmless helper
-   comments preserve equivalence; replacing its body with a no-op fails.
+   The eleven jobs retain the complete validation command mirror, including
+   the CodeQL sequencing and portrait runtime gates. The gate-name test accepts
+   the current inventory; dropping, duplicating or reordering either gate
+   fails the production equivalence check. Harmless helper comments preserve
+   equivalence; replacing its body with a no-op fails.
    Missing, final/parent-symlinked and over-16-KiB helper bodies explicitly
    refuse. Replay the line-boundary controls:
 
@@ -209,6 +213,8 @@ Remote URL mismatch remains unchanged and refuses; missing state publishes
 error signal 3; drift 2 plus scan failure still writes diagnostics before the
 job applies the original signal. Without preview limits, oversized-report
 fixtures exceed GitHub's 1 MiB summary limit for all three signals.
+Before the #514 fix, the gate-name test fails despite the CodeQL sequencing
+gate being correctly present in both the workflow and verifier.
 Failed compiler fetch and wrong pin do not
 reach build/install. A changed/no-op, absent, symlinked or oversized helper
 cannot pass local command equivalence. A candidate or skipped publisher is not
