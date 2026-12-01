@@ -291,9 +291,19 @@
 #define FE8_EXPANSION_BLUE_PHASE_DELEGATE 0
 #endif
 
+/* #if would otherwise silently treat undefined identifiers as zero. */
+#ifndef FE8_ARCHIVAL_BUILD
+#pragma GCC diagnostic push
+#pragma GCC diagnostic error "-Wundef"
+#endif
+
 #if (FE8_EXPANSION_BLUE_PHASE_DELEGATE != 0) \
     && (FE8_EXPANSION_BLUE_PHASE_DELEGATE != 1)
 #error "FE8_EXPANSION_BLUE_PHASE_DELEGATE must be 0 or 1"
+#endif
+
+#ifndef FE8_ARCHIVAL_BUILD
+#pragma GCC diagnostic pop
 #endif
 
 #if FE8_EXPANSION_BLUE_PHASE_DELEGATE && !FE8_EXPANSION_MODERN_BUILD
