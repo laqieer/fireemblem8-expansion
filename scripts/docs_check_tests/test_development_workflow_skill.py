@@ -4593,6 +4593,7 @@ printf '%s\t%s\t%s\n' "$result" \
             "TC-WORKFLOW-PRIVATE-CI-001",
             "TC-OWNERSHIP-SEALED-PLATFORM-STORAGE-001",
             "TC-WORKFLOW-AGENT-HANDOFF-001",
+            "TC-WORKFLOW-CLI-HISTORY-001",
             "TC-WORKFLOW-HOST-PYTHON-DEPS-001",
             "TC-WORKFLOW-HOST-PLATFORM-001",
             "TC-WORKFLOW-REPORTER-RUNTIME-001",

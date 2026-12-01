@@ -538,10 +538,12 @@ class VerifyGatesMirrorWorkflowTests(unittest.TestCase):
             ],
         )
 
-    def test_gate_list_full_ordered_names(self):
+    def test_gate_names_are_unique_and_host_checks_run_first(self):
         # All current candidate Build gates remain; docs governance is
         # deliberately absent and asserted as a standalone workflow step.
         names = [g.name for g in verify_mod.gates()]
+        self.assertTrue(all(names))
+        self.assertEqual(len(names), len(set(names)))
         self.assertEqual(
             names,
             [
@@ -562,6 +564,7 @@ class VerifyGatesMirrorWorkflowTests(unittest.TestCase):
                 "generated-data-check",
                 "modern-linker-check-debug",
                 "modern-linker-check-release",
+                "portrait-generated-mouth-runtime",
                 "modern-itemexpansion-check-debug",
                 "modern-itemexpansion-check-release",
                 "modern-all-locales-all-features-profile",
@@ -588,6 +591,29 @@ class VerifyGatesMirrorWorkflowTests(unittest.TestCase):
         for g in verify_mod.gates()[:6]:
             self.assertNotIn("make", g.command)
             self.assertNotIn("expansion-modern-linker-check", g.command)
+
+    def test_target_gate_equivalence_rejects_portrait_gate_drift(self):
+        gates = verify_mod.gates(jobs=2)
+        index = next(
+            i for i, gate in enumerate(gates)
+            if gate.name == "portrait-generated-mouth-runtime"
+        )
+        missing = gates[:index] + gates[index + 1:]
+        duplicated = gates[:index] + [gates[index]] + gates[index:]
+        reordered = gates.copy()
+        reordered[index - 1], reordered[index] = reordered[index], reordered[index - 1]
+
+        verify_mod._require_target_gate_equivalence(REPO_ROOT)
+        for label, changed in (
+            ("missing", missing),
+            ("duplicated", duplicated),
+            ("reordered", reordered),
+        ):
+            with self.subTest(drift=label), mock.patch.object(
+                verify_mod, "gates", return_value=changed
+            ):
+                with self.assertRaisesRegex(ValueError, "source Build workflow gate contract"):
+                    verify_mod._require_target_gate_equivalence(REPO_ROOT)
 
     def test_upstream_porting_documents_parallel_ci_and_local_legacy_prerequisite(self):
         with open(UPSTREAM_PORTING_PATH, "r", encoding="utf-8") as f:
@@ -616,8 +642,27 @@ class VerifyGatesMirrorWorkflowTests(unittest.TestCase):
         self.assertIn("MODERN_CONFIG=debug", debug_gate.command)
         self.assertIn("MODERN_CONFIG=release", release_gate.command)
 
-    def test_dry_run_never_executes_subprocess(self):
-        results = verify_mod.run_gates(REPO_ROOT, dry_run=True)
+    def test_dry_run_never_executes_gate_commands(self):
+        with (
+            mock.patch.object(
+                verify_mod, "_git_top_level", return_value=os.path.realpath(REPO_ROOT)
+            ),
+            mock.patch.object(
+                verify_mod.subprocess,
+                "Popen",
+                side_effect=AssertionError("dry run launched a subprocess"),
+            ),
+        ):
+            results = verify_mod.run_gates(REPO_ROOT, dry_run=True)
+            for arguments in ([], ["--repo", REPO_ROOT]):
+                with self.subTest(arguments=arguments):
+                    output = io.StringIO()
+                    with contextlib.redirect_stdout(output):
+                        self.assertEqual(cli.main([*arguments, "verify", "--dry-run"]), 0)
+                    self.assertEqual(
+                        output.getvalue().count("[SKIPPED(dry-run)]"),
+                        len(verify_mod.gates()),
+                    )
         self.assertEqual(len(results), len(verify_mod.gates()))
         self.assertTrue(all(r.ran is False for r in results))
         self.assertTrue(all(r.passed is False for r in results))  # not-ran != passed
@@ -756,12 +801,22 @@ class HostOnlyEnvGateMirrorTests(unittest.TestCase):
     def test_no_other_gate_requests_host_only_mode(self):
         for gate in verify_mod.gates()[1:]:
             with self.subTest(gate=gate.name):
-                self.assertNotIn(
-                    self.HOST_ONLY_ENV,
-                    " ".join(gate.command),
-                    f"{gate.name} must not inherit or repeat the host-only "
-                    f"switch: the ROM/runtime gates own live coverage",
-                )
+                overrides, _ = verify_mod._split_env_prefix(gate.command)
+                self.assertNotEqual(overrides.get(self.HOST_ONLY_ENV), "1")
+                if gate.name == "portrait-generated-mouth-runtime":
+                    self.assertEqual(overrides.get(self.HOST_ONLY_ENV), "0")
+
+    def test_portrait_case_catalog_uses_live_runtime_gate(self):
+        catalog = pathlib.Path(REPO_ROOT) / "docs/test-cases/registry.json"
+        data = json.loads(catalog.read_text(encoding="utf-8"))
+        case = next(case for case in data["cases"]
+                    if case["id"] == "TC-PORTRAIT-GENERATED-MOUTH-001")
+        command = next(item["command"] for item in case["automation"]
+                       if item["evidence"].endswith("test_portrait_generated_mouth_runtime.py"))
+        gate = next(gate for gate in verify_mod.gates()
+                    if gate.name == "portrait-generated-mouth-runtime")
+        self.assertEqual(verify_mod._split_env_prefix(shlex.split(command)),
+                         verify_mod._split_env_prefix(gate.command))
 
     def test_workflow_sets_host_only_in_the_host_job_only(self):
         with open(BUILD_WORKFLOW_PATH, "r", encoding="utf-8") as handle:
@@ -777,7 +832,7 @@ class HostOnlyEnvGateMirrorTests(unittest.TestCase):
             host_job,
         )
         self.assertNotIn(
-            self.HOST_ONLY_ENV,
+            self.HOST_ONLY_ENV + "=1",
             build_job,
             "the ROM build job must never inherit host-only mode, or its "
             "runtime scenarios would skip",
@@ -827,9 +882,9 @@ class HostOnlyEnvGateMirrorTests(unittest.TestCase):
 
         for gate, (argv, env) in zip(verify_mod.gates(jobs=2)[1:], seen[1:]):
             with self.subTest(gate=gate.name):
-                self.assertNotIn(
-                    self.HOST_ONLY_ENV,
-                    {} if env is None else env,
+                value = ({} if env is None else env).get(self.HOST_ONLY_ENV)
+                self.assertEqual(
+                    value, "0" if gate.name == "portrait-generated-mouth-runtime" else None,
                     f"host-only mode leaked into {gate.name}",
                 )
 
@@ -961,6 +1016,26 @@ class HostOnlyEnvGateMirrorTests(unittest.TestCase):
                 "VERIFIER_TEST_SENTINEL": "preserved",
             },
         )
+
+    def test_portrait_runtime_overrides_inherited_host_only_mode(self):
+        seen = []
+
+        def fake_run(argv, cwd=None, env=None, **kwargs):
+            seen.append((tuple(argv), None if env is None else dict(env)))
+            return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+        with (
+            mock.patch.dict(os.environ, {self.HOST_ONLY_ENV: "1"}),
+            mock.patch.object(verify_mod.subprocess, "run", side_effect=fake_run),
+            mock.patch.object(verify_mod, "_resolve_repository_root", return_value=REPO_ROOT),
+        ):
+            results = verify_mod.run_gates(REPO_ROOT, jobs=2)
+            self.assertEqual(os.environ[self.HOST_ONLY_ENV], "1")
+        index = [gate.name for gate in verify_mod.gates()].index(
+            "portrait-generated-mouth-runtime"
+        )
+        self.assertTrue(results[index].passed)
+        self.assertEqual(seen[index][1][self.HOST_ONLY_ENV], "0")
 
     def test_run_gates_preserves_argv_order_at_target_repository_root(self):
         seen = []
@@ -1780,6 +1855,20 @@ class VerifyCliCwdTests(unittest.TestCase):
                 if topology_tests._step_name(step) ==
                 "Attest metadata-only branch-protection continuity"
             )
+            equivalent_crlf = self.replace_in_job(
+                original,
+                "host-tests",
+                "        /usr/bin/python3 -I - <<'PY'\n",
+                "        /usr/bin/python3 -I - <<'PY'\r\n",
+            )
+            self.assertEqual(
+                verify_mod._parse_workflow_structure_text(equivalent_crlf),
+                verify_mod._parse_workflow_structure_text(original),
+            )
+            expected = verify_mod.run_gates(target_root, dry_run=True)
+            with open(workflow_path, "w", encoding="utf-8", newline="") as handle:
+                handle.write(equivalent_crlf)
+            self.assertEqual(verify_mod.run_gates(target_root, dry_run=True), expected)
             mutations = {
                 "extra-python-command": self.replace_in_job(
                     original,
@@ -1921,12 +2010,6 @@ class VerifyCliCwdTests(unittest.TestCase):
                     "host-tests",
                     "        /usr/bin/python3 -I - <<'PY'\n",
                     "        /usr/bin/python3 -I - <<'PY'\u2029\n",
-                ),
-                "carriage-return": self.replace_in_job(
-                    original,
-                    "host-tests",
-                    "        /usr/bin/python3 -I - <<'PY'\n",
-                    "        /usr/bin/python3 -I - <<'PY'\r\n",
                 ),
                 "ascii-tab": self.replace_in_job(
                     original,
@@ -2161,6 +2244,155 @@ class VerifyCliCwdTests(unittest.TestCase):
                         with self.assertRaises(ValueError):
                             verify_mod._parse_workflow_structure_text(mutation)
 
+    def test_target_literal_blocks_reject_shallow_tabs(self):
+        artifact_root = os.path.join(REPO_ROOT, "build", "test-artifacts")
+        os.makedirs(artifact_root, exist_ok=True)
+        with tempfile.TemporaryDirectory(
+            prefix="verify-literal-indent-", dir=artifact_root,
+        ) as temporary:
+            target_root = self.clone_target(temporary)
+            workflow_path = os.path.join(target_root, ".github", "workflows", "build.yml")
+            with open(workflow_path, encoding="utf-8") as handle:
+                original = handle.read()
+            command = (
+                "        python3 -m unittest discover -s scripts/linker_report/tests "
+                "-p 'test_*.py' -v\n"
+            )
+            self.assertEqual(original.count(command), 1)
+            expected = verify_mod.run_gates(target_root, dry_run=True)
+            for line, valid in (
+                ("", True), ("    ", True), ("        ", True), ("        \t", True),
+                ("\t", False), (" \t", False), ("    \t", False), ("       \t", False),
+            ):
+                with self.subTest(line=repr(line)):
+                    changed = original.replace(command, line + "\n" + command, 1)
+                    with open(workflow_path, "w", encoding="utf-8") as handle:
+                        handle.write(changed)
+                    if valid:
+                        self.assertEqual(verify_mod.run_gates(target_root, dry_run=True), expected)
+                    else:
+                        with self.assertRaises(ValueError):
+                            verify_mod.run_gates(target_root, dry_run=True)
+
+            first = (
+                "        python3 -m unittest discover -s scripts/modernize/tests "
+                "-p 'test_expansion_config.py' -v\n"
+            )
+            self.assertEqual(original.count(first), 1)
+            for spaces, valid in ((6, False), (7, True), (8, True)):
+                with self.subTest(first_content_tab_indent=spaces):
+                    changed = original.replace(first, " " * spaces + "\t\n" + first, 1)
+                    with open(workflow_path, "w", encoding="utf-8") as handle:
+                        handle.write(changed)
+                    if valid:
+                        self.assertEqual(verify_mod.run_gates(target_root, dry_run=True), expected)
+                    else:
+                        with self.assertRaises(ValueError):
+                            verify_mod.run_gates(target_root, dry_run=True)
+
+            seven_space = original.replace(first, first[1:], 1).replace(
+                command, command[1:], 1,
+            )
+            for prefix in ("", "       \t\n"):
+                with self.subTest(content_indent=7, initial_tab=bool(prefix)):
+                    changed = seven_space.replace(first[1:], prefix + first[1:], 1)
+                    with open(workflow_path, "w", encoding="utf-8") as handle:
+                        handle.write(changed)
+                    self.assertEqual(verify_mod.run_gates(target_root, dry_run=True), expected)
+
+            for spaces, valid in ((0, True), (4, True), (7, True), (8, False)):
+                with self.subTest(content_indent=7, leading_blank_indent=spaces):
+                    changed = seven_space.replace(first[1:], " " * spaces + "\n" + first[1:], 1)
+                    with open(workflow_path, "w", encoding="utf-8") as handle:
+                        handle.write(changed)
+                    if valid:
+                        self.assertEqual(verify_mod.run_gates(target_root, dry_run=True), expected)
+                    else:
+                        with self.assertRaises(ValueError):
+                            verify_mod.run_gates(target_root, dry_run=True)
+
+            for extra, valid in (("", True), ("        exit 73\n", False)):
+                with self.subTest(crlf_blank=True, extra_command=bool(extra)):
+                    changed = original.replace(command, command + "    \r\n" + extra, 1)
+                    with open(workflow_path, "w", encoding="utf-8", newline="") as handle:
+                        handle.write(changed)
+                    if valid:
+                        self.assertEqual(verify_mod.run_gates(target_root, dry_run=True), expected)
+                    else:
+                        with self.assertRaises(ValueError):
+                            verify_mod.run_gates(target_root, dry_run=True)
+
+            for separator in ("    \u00a0\n", "    \r\r\n"):
+                with self.subTest(separator=repr(separator)):
+                    changed = original.replace(
+                        command, command + separator + "        exit 73\n", 1,
+                    )
+                    with open(workflow_path, "w", encoding="utf-8", newline="") as handle:
+                        handle.write(changed)
+                    with self.assertRaises(ValueError):
+                        verify_mod.run_gates(target_root, dry_run=True)
+
+            inline = (
+                "      run: python3 -m unittest discover -s scripts/texttools/tests "
+                "-p 'test_multilang_codec*.py' -v\n"
+            )
+            self.assertEqual(original.count(inline), 1)
+            changed = original.replace(inline, inline + "       echo unexpected\n", 1)
+            with open(workflow_path, "w", encoding="utf-8") as handle:
+                handle.write(changed)
+            with self.assertRaises(ValueError):
+                verify_mod.run_gates(target_root, dry_run=True)
+
+            deeper = original.replace(first, "  " + first, 1).replace(
+                command, "  " + command, 1,
+            )
+            for spaces, valid in ((8, False), (9, False), (10, True)):
+                with self.subTest(content_indent=10, tab_indent=spaces):
+                    changed = deeper.replace(
+                        "  " + command, " " * spaces + "\t\n  " + command, 1,
+                    )
+                    with open(workflow_path, "w", encoding="utf-8") as handle:
+                        handle.write(changed)
+                    if valid:
+                        self.assertEqual(verify_mod.run_gates(target_root, dry_run=True), expected)
+                    else:
+                        with self.assertRaises(ValueError):
+                            verify_mod.run_gates(target_root, dry_run=True)
+
+            for spaces in (6, 7, 8, 9):
+                with self.subTest(content_indent=10, comment_indent=spaces):
+                    changed = deeper.replace(
+                        "  " + command,
+                        "  " + command + " " * spaces + "# trailing comment\n",
+                        1,
+                    )
+                    with open(workflow_path, "w", encoding="utf-8") as handle:
+                        handle.write(changed)
+                    self.assertEqual(verify_mod.run_gates(target_root, dry_run=True), expected)
+
+                    changed = deeper.replace(
+                        "  " + command,
+                        " " * spaces + "# trailing comment\n  " + command,
+                        1,
+                    )
+                    with open(workflow_path, "w", encoding="utf-8") as handle:
+                        handle.write(changed)
+                    with self.assertRaises(ValueError):
+                        verify_mod.run_gates(target_root, dry_run=True)
+
+                    for content_spaces in (7, 10):
+                        with self.subTest(resumed_indent=content_spaces):
+                            changed = deeper.replace(
+                                "  " + command,
+                                "  " + command + " " * spaces + "# trailing comment\n"
+                                + " " * content_spaces + "echo unexpected\n",
+                                1,
+                            )
+                            with open(workflow_path, "w", encoding="utf-8") as handle:
+                                handle.write(changed)
+                            with self.assertRaises(ValueError):
+                                verify_mod.run_gates(target_root, dry_run=True)
+
     def test_target_rejects_misindented_job_fields_at_each_boundary(self):
         artifact_root = os.path.join(REPO_ROOT, "build", "test-artifacts")
         os.makedirs(artifact_root, exist_ok=True)
@@ -2373,23 +2605,31 @@ class VerifyCliCwdTests(unittest.TestCase):
                 )
 
     def test_documented_source_root_module_dry_run_is_real(self):
-        completed = subprocess.run(
-            [
-                "python3",
-                "-m",
-                "scripts.upstream_port",
-                "verify",
-                "--dry-run",
-            ],
-            cwd=REPO_ROOT,
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertEqual(
-            completed.stdout.count("[SKIPPED(dry-run)]"), len(verify_mod.gates())
-        )
+        for arguments in ([], ["--repo", REPO_ROOT]):
+            with self.subTest(arguments=arguments):
+                completed = subprocess.run(
+                    [
+                        "python3",
+                        "-m",
+                        "scripts.upstream_port",
+                        *arguments,
+                        "verify",
+                        "--dry-run",
+                    ],
+                    cwd=REPO_ROOT,
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                skipped_names = [
+                    line.removeprefix("[SKIPPED(dry-run)] ").partition(": ")[0]
+                    for line in completed.stdout.splitlines()
+                    if line.startswith("[SKIPPED(dry-run)] ")
+                ]
+                self.assertCountEqual(
+                    skipped_names, [gate.name for gate in verify_mod.gates()]
+                )
 
     def test_invalid_explicit_repo_is_a_normal_cli_error(self):
         cases = (
