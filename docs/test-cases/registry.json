@@ -717,7 +717,8 @@
       "id": "accelerated-fidelity-harness",
       "title": "Accelerated-fidelity semantic harness profile",
       "issue_urls": [
-        "https://github.com/laqieer/fireemblem8-expansion/issues/88"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/88",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/424"
       ],
       "reference": "docs/autoplay.md",
       "status": "current",
@@ -1060,6 +1061,32 @@
         {
           "command": "python3 -B -m unittest scripts.workflow_pilot.tests.test_cjk_subjects -v",
           "evidence": "scripts/workflow_pilot/tests/test_cjk_subjects.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-CJK-INDEX-COST-001",
+      "title": "CJK index regeneration cost",
+      "feature_id": "cjk-resource-storage",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/459"
+      ],
+      "document": "docs/cjk_fonts.md",
+      "anchor": "tc-cjk-index-cost-001-cjk-index-regeneration-cost",
+      "profiles": ["Host Python 3 with committed CJK inputs"],
+      "purpose": "Avoid repeating the final FEHRR regeneration check while preserving real consumer and refusal evidence.",
+      "prerequisites": "Clean source checkout with Python 3 and committed CJK inputs; no ROM or emulator.",
+      "actions": "Run the focused actual CLI round-trip in its owned source/font fixture. Exercise both FEHRR and runtime-usage representations, generated consumers, compact assets and fresh-root output. In a disposable source copy, change the global.h include spacing in src/uiarena.c and rerun the test.",
+      "expected_result": "The first FEHRR state passes direct regeneration and the final state passes the following runtime-usage CLI precheck. Both formats and independent fresh outputs remain correct.",
+      "negative_control": "A stale inventory with a matching manifest checksum and a broken FEHRR index are rejected without changing named outputs; restored metadata and equivalent source formatting remain valid.",
+      "interactions": "Uses existing CJK inventory, compact-asset and runtime-usage consumers; no new dependency or feature conflict.",
+      "save_compatibility": "Host-only test; no save, game data, locale content, configuration, ROM/RAM or archival change.",
+      "cleanup": "The test removes its owned temporary roots without changing the source checkout.",
+      "limitations": "Host generated-index evidence only; no rendered font, target-ROM or manual criterion.",
+      "automation": [
+        {
+          "command": "python3 -B -m unittest scripts.fonttools.cjk.tests.test_resource_index.ResourceIndexTests.test_actual_cli_round_trips_both_indexes_with_existing_consumers -v",
+          "evidence": "scripts/fonttools/cjk/tests/test_resource_index.py"
         }
       ]
     },
@@ -2754,7 +2781,8 @@
       "issue_urls": [
         "https://github.com/laqieer/fireemblem8-expansion/issues/12",
         "https://github.com/laqieer/fireemblem8-expansion/issues/57",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/416"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/416",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/419"
       ],
       "document": "docs/test-cases/core-framework.md",
       "anchor": "tc-core-008-upstream-scan-records-a-human-decision",
@@ -2765,8 +2793,8 @@
       ],
       "purpose": "Prove read-only scan/report safety and the explicit decision-record boundary.",
       "prerequisites": "No pending state update; use a locally available canonical ref or explicit fetch, or a disposable Python fixture for state-evidence tests.",
-      "actions": "Scan, drift, report selected non-merge SHAs, then record a manually reviewed decision; from the source repository root run the exact documented verify --dry-run module command and exercise implicit source-checkout plus explicit --repo target selection. In a disposable fixture, exercise loaded and upserted decision statuses with and without evidence.",
-      "expected_result": "Read-only commands do not alter source; all four non-pending statuses require rationale and validation evidence for both loaded records and upserts, while pending may omit them. Every verify gate executes at the resolved target Git top level, which is also the workspace-expansion and repository-authority root. The source-tree module remains a source-root invocation rather than an installed entrypoint.",
+      "actions": "Scan, drift, report selected non-merge SHAs, then record a manually reviewed decision; from the source repository root run verify --dry-run with implicit source-checkout and explicit --repo target selection. In a disposable fixture, exercise loaded and upserted decision statuses with and without evidence.",
+      "expected_result": "Read-only commands do not alter source; all four non-pending statuses require rationale and validation evidence for both loaded records and upserts, while pending may omit them. Both dry runs list every gate as skipped without launching a gate command; Git may run for root discovery. Normal verify gates execute at the resolved target Git top level, which is also the workspace-expansion and repository-authority root. The source-tree module remains a source-root invocation rather than an installed entrypoint.",
       "negative_control": "Unsafe output, wrong refs, merges, missing evidence, and a non-root target are rejected; no nested/external module-discovery contract or per-gate working directory is introduced. Restricting the evidence-required status set to ported in a disposable process makes the missing-evidence controls fail for the other three statuses.",
       "interactions": "The tool never executes or mutates upstream source.",
       "save_compatibility": "No runtime, generated-data, ROM, RAM, or save impact.",
@@ -2776,6 +2804,14 @@
         {
           "command": "python3 -m unittest discover -s tests/upstream_port -v",
           "evidence": "tests/upstream_port/test_cli_readonly.py"
+        },
+        {
+          "command": "python3 -m unittest tests.upstream_port.test_verify.VerifyGatesMirrorWorkflowTests.test_dry_run_never_executes_gate_commands",
+          "evidence": "tests/upstream_port/test_verify.py"
+        },
+        {
+          "command": "python3 -m unittest tests.upstream_port.test_verify.VerifyCliCwdTests.test_documented_source_root_module_dry_run_is_real",
+          "evidence": "tests/upstream_port/test_verify.py"
         },
         {
           "command": "python3 -m scripts.upstream_port verify --dry-run",
@@ -3810,7 +3846,8 @@
       "title": "Accelerated-fidelity equivalence",
       "feature_id": "accelerated-fidelity-harness",
       "issue_urls": [
-        "https://github.com/laqieer/fireemblem8-expansion/issues/88"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/88",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/424"
       ],
       "document": "docs/test-cases/autoplay.md",
       "anchor": "tc-autoplay-accel-001-accelerated-fidelity-equivalence",
@@ -3821,11 +3858,11 @@
       "prerequisites": "Repository root with Python 3.10+, host C compiler, libmGBA development files, and modern ARM toolchain; clean boot with no save or savestate.",
       "actions": "Run the focused profile/backend test and the debug-only accelerated-fidelity Make target, then inspect its ignored benchmark JSON.",
       "expected_result": "The same ROM reaches equal terminal semantic state, ordered action/RNG trace plus bounded append-only event-command and named objective-flag records (WIN, DEFEAT_ALL, GAMEOVER), every pointer-free gameplay field for active blue/red/green units, objective result, and turn/action counts; BanimPresentationPolicy_GetCurrent()->id is OFF for accelerated fidelity; every repeated same-profile sample has identical terminal and trace frames; baseline is 17135 frames and accelerated is 16869 frames.",
-      "negative_control": "Malformed/duplicate profile fields, accelerated framebuffer/region/pixel evidence, terminal-impossible profile/trace timestamps, ROM/VRAM/palette/OAM/SRAM or ignored-write configuration bindings, over-budget trace output, event-transition overflow, a non-OFF cached presentation policy, or unexpected semantic checkpoint framebuffer output fail; deliberately perturbed trace or same-profile frame data is rejected even when a candidate is faster.",
+      "negative_control": "Malformed/duplicate profile fields, accelerated framebuffer/region/pixel evidence, terminal-impossible profile/trace timestamps, ROM/VRAM/palette/OAM/SRAM or ignored-write configuration bindings, over-budget trace output, event-transition overflow, a non-OFF cached presentation policy, or unexpected semantic checkpoint framebuffer output fail; deliberately perturbed trace or same-profile frame data is rejected even when a candidate is faster. After successful argument parsing, sample counts 0 and 21 fail without launching the backend and clear any stale benchmark without creating a missing output directory; cleanup failures are reported.",
       "interactions": "Depends on #85 telemetry, #86 bounded terminal semantics, and tester-case catalog #54. #91 consumes this profile for deterministic batch reports; later external planner and campaign experiments may also consume it. Conflicts with visual, audio, or presentation-timing acceptance cases, which remain normal fidelity.",
       "save_compatibility": "The dedicated accelerated debug test ROM alone adds 1,316 EWRAM bytes for transition/policy telemetry; ordinary debug/release, starter/HQ, and archival builds omit it. No saved field, preference, migration, epoch, generated data, localization, configuration identity, or archival behavior changes.",
       "cleanup": "The benchmark writes only ignored build output; use make clean_fast when that output must be removed.",
-      "limitations": "No gameplay simulation, frame skipping, savestate, player-facing setting, visual/audio/timing proof, or wall-clock pass/fail threshold.",
+      "limitations": "No gameplay simulation, frame skipping, savestate, player-facing setting, visual/audio/timing proof, or wall-clock pass/fail threshold. Argument-parsing failures before a usable output path is known do not clear a prior benchmark.",
       "automation": [
         {
           "command": "python3 tools/gba-playtest/tests/test_accelerated_fidelity.py -v",
