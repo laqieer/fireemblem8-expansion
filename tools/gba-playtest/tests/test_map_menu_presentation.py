@@ -579,6 +579,15 @@ def _cleanup_plan_removes_fixture(plan, fixture):
     expected_rm = shutil.which("rm")
     if not expected_rm:
         raise ValueError("cleanup rm executable is unavailable")
+    removed_paths = []
+
+    def was_removed(path):
+        candidate = Path(os.path.abspath(path))
+        return any(
+            candidate == removed or candidate.is_relative_to(removed)
+            for removed in removed_paths
+        )
+
     for line in _cleanup_commands(plan):
         lexer = shlex.shlex(line, posix=True, punctuation_chars=";&|()<>")
         lexer.whitespace_split = True
@@ -593,6 +602,7 @@ def _cleanup_plan_removes_fixture(plan, fixture):
         if (
             arguments[0] == "printf"
             and len(arguments) == 2
+            and not arguments[1].startswith("-")
             and not any(character in arguments[1] for character in "%\\")
         ):
             continue
@@ -620,6 +630,7 @@ def _cleanup_plan_removes_fixture(plan, fixture):
         force = any(option in ("-f", "--force") for option, _ in options)
         if not paths and not force:
             raise ValueError("cleanup rm without operands would fail")
+        removes_fixture = False
         for path in paths:
             final_component = path.rstrip("/").rsplit("/", 1)[-1]
             if not final_component or final_component in (".", ".."):
@@ -628,19 +639,38 @@ def _cleanup_plan_removes_fixture(plan, fixture):
                 raise ValueError(f"unsupported cleanup shell syntax: {line}")
             target = ROOT / path
             current = Path(target.anchor)
+            invalidated = False
             for part in target.parts[1:]:
-                if part == ".." and not current.is_dir():
+                if part == ".." and (was_removed(current) or not current.is_dir()):
+                    invalidated = True
                     break
                 current /= part
-            else:
-                if (
-                    recursive
-                    and not target.is_symlink()
-                    and target.resolve() != fixture.resolve()
-                    and target.resolve() != Path(target.anchor)
-                    and fixture.resolve().is_relative_to(target.resolve())
-                ):
-                    return True
+                if was_removed(current):
+                    invalidated = True
+                    break
+            exists = (
+                not invalidated
+                and not was_removed(target)
+                and (target.exists() or target.is_symlink())
+            )
+            if not exists:
+                if not force:
+                    raise ValueError(f"cleanup rm operand would fail: {path}")
+            if exists and target.is_dir() and not target.is_symlink() and not recursive:
+                raise ValueError(f"cleanup rm operand would fail: {path}")
+            if (
+                not invalidated
+                and recursive
+                and not target.is_symlink()
+                and target.resolve() != fixture.resolve()
+                and target.resolve() != Path(target.anchor)
+                and fixture.resolve().is_relative_to(target.resolve())
+            ):
+                removes_fixture = True
+            if exists:
+                removed_paths.append(Path(os.path.abspath(target)))
+        if removes_fixture:
+            return True
     return False
 
 
@@ -848,7 +878,18 @@ class MapMenuRuntimeContractTests(unittest.TestCase):
                 (
                     "-n", "NODEP=1", "MAKECMDGOALS_NOSCANINC=clean_fast",
                     "MODERN_CONFIG=debug", "MODERN_ABI=aapcs",
-                    "FE8_PROJECT=default", f"TOOLCHAIN={temporary}", "clean_fast",
+                    "FE8_PROJECT=default", f"TOOLCHAIN={temporary}",
+                    "SHELL=/bin/true", "UNAME=Linux",
+                    "FE8_PROJECT_DATA_MODULES=chapterobjectives autoplaystrategies",
+                    "fe8_project_name_valid=yes",
+                    "GENERATED_DATA_ITEM_CAP=0xCD",
+                    "GENERATED_DATA_ITEM_DEFAULT_CAP=0xCD",
+                    "GENERATED_DATA_CHAPTEROBJECTIVES_ENABLE_RESULT=0",
+                    "ASSET_RESOLVED_ITEM_ID_CAP=0xCD",
+                    "ASSET_TOOL_INPUTS=",
+                    "MODERN_TEXT_SHIFT_IS_NUM=ok",
+                    "MODERN_TEXT_SHIFT_IS_ALIGNED=ok",
+                    "clean_fast",
                 )
             )
             # Make can remake includes and execute '+' recipes even with -n.
@@ -900,6 +941,7 @@ class MapMenuRuntimeContractTests(unittest.TestCase):
     def test_cleanup_plan_respects_shell_boundaries(self):
         with tempfile.TemporaryDirectory() as temporary:
             fixture = Path(temporary) / "directory with spaces" / "fixture.sav"
+            fixture.parent.mkdir()
             directory = shlex.quote(str(fixture.parent))
             self.assertTrue(
                 _cleanup_plan_removes_fixture(
@@ -920,20 +962,28 @@ class MapMenuRuntimeContractTests(unittest.TestCase):
                 self.assertTrue(
                     _cleanup_plan_removes_fixture(f"rm {directory} -rf", fixture)
                 )
-                self.assertFalse(
+                with self.assertRaisesRegex(ValueError, "cleanup rm operand would fail"):
                     _cleanup_plan_removes_fixture(f"rm {directory} -- -rf", fixture)
-                )
             for value in ("", "1"):
                 with self.subTest(POSIXLY_CORRECT=value):
                     with mock.patch.dict(os.environ, {"POSIXLY_CORRECT": value}):
-                        self.assertFalse(
-                            _cleanup_plan_removes_fixture(f"rm {directory} -rf", fixture)
-                        )
+                        with self.assertRaisesRegex(
+                            ValueError, "cleanup rm operand would fail"
+                        ):
+                            _cleanup_plan_removes_fixture(
+                                f"rm {directory} -rf", fixture
+                            )
             hyphen_directory = f"-{Path(temporary).name}"
             hyphen_fixture = ROOT / hyphen_directory / "fixture.sav"
-            self.assertTrue(
-                _cleanup_plan_removes_fixture(f"rm -rf -- {hyphen_directory}", hyphen_fixture)
-            )
+            (ROOT / hyphen_directory).mkdir()
+            try:
+                self.assertTrue(
+                    _cleanup_plan_removes_fixture(
+                        f"rm -rf -- {hyphen_directory}", hyphen_fixture
+                    )
+                )
+            finally:
+                (ROOT / hyphen_directory).rmdir()
             for path in (
                 '""',
                 shlex.quote(f"{fixture.parent}/."),
@@ -945,6 +995,10 @@ class MapMenuRuntimeContractTests(unittest.TestCase):
             self.assertFalse(
                 _cleanup_plan_removes_fixture(f"rm -f {shlex.quote(str(fixture))}", fixture)
             )
+            with self.assertRaisesRegex(ValueError, "unsupported cleanup command"):
+                _cleanup_plan_removes_fixture(
+                    f"printf --bad-option\nrm -rf {directory}", fixture
+                )
             with self.assertRaisesRegex(ValueError, "unsupported cleanup shell syntax"):
                 _cleanup_plan_removes_fixture(f"rm -rf unrelated && echo {directory}", fixture)
             for command in (
@@ -974,6 +1028,16 @@ class MapMenuRuntimeContractTests(unittest.TestCase):
             self.assertTrue(
                 _cleanup_plan_removes_fixture(f"rm -f\nrm -rf {directory}", fixture)
             )
+            existing_directory = Path(temporary) / "existing-directory"
+            existing_directory.mkdir()
+            missing_operand = Path(temporary) / "missing-operand"
+            for command in (
+                f"rm -r {shlex.quote(str(missing_operand))}\nrm -rf {directory}",
+                f"rm -f {shlex.quote(str(existing_directory))}\nrm -rf {directory}",
+            ):
+                with self.subTest(command=command):
+                    with self.assertRaisesRegex(ValueError, "cleanup rm operand would fail"):
+                        _cleanup_plan_removes_fixture(command, fixture)
             missing = Path(temporary) / "missing"
             via_missing = shlex.quote(str(missing / ".." / fixture.parent.name))
             self.assertFalse(
@@ -994,6 +1058,19 @@ class MapMenuRuntimeContractTests(unittest.TestCase):
             self.assertTrue(
                 _cleanup_plan_removes_fixture(
                     f"rm -rf {shlex.quote(str(elsewhere.parent))}", symlink_fixture
+                )
+            )
+            bridge = Path(temporary) / "bridge"
+            bridge.mkdir()
+            fixture_root = Path(temporary) / "fixture-root"
+            fixture_root.mkdir()
+            sibling_fixture = fixture_root / "fixture.sav"
+            invalidated_path = shlex.quote(str(bridge / ".." / fixture_root.name))
+            self.assertFalse(
+                _cleanup_plan_removes_fixture(
+                    f"rm -rf {shlex.quote(str(bridge))}\n"
+                    f"rm -rf {invalidated_path}",
+                    sibling_fixture,
                 )
             )
 
@@ -1022,11 +1099,14 @@ class MapMenuRuntimeContractTests(unittest.TestCase):
             expansion_canary = Path(temporary) / "expansion-must-not-exist"
 
             def invoke_with_canary(*args, **kwargs):
+                kwargs["input"] = (
+                    f"$(shell touch {shlex.quote(str(expansion_canary))})\n"
+                    + kwargs["input"]
+                )
                 kwargs["input"] += (
                     "clean_fast: __map_menu_cleanup_canary\n"
                     "__map_menu_cleanup_canary:\n"
                     f"\t+printf '# GNU Make' > {shlex.quote(str(canary))}\n"
-                    f"\t+$(shell touch {shlex.quote(str(expansion_canary))})\n"
                 )
                 completed = real_run(*args, **kwargs)
                 completed.stdout = 'printf "# GNU Make"\n' + completed.stdout
