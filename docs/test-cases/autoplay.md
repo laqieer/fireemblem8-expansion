@@ -100,6 +100,8 @@ village, chest, resource, strategy, objective, balance, or campaign behavior.
 1. Run
    `python3 -m unittest tools.gba-playtest.tests.test_expansion_blue_phase_delegate -v`
    and
+   `python3 -m unittest tools.gba-playtest.tests.test_map_menu_presentation.MapMenuLocalizationTests.test_stable_ids_and_all_production_text_bounds -v`
+   and
    `python3 -m unittest tools.gba-playtest.tests.test_map_menu_presentation.MapMenuCompositionTests.test_nine_row_non_story_is_shifted_while_shorter_menus_stay_vanilla -v`,
    then run
    `python3 -m unittest scripts.modernize.tests.test_expansion_config.BluePhaseDelegateFlagTests.test_direct_c_configuration_rejects_invalid_values -v`.
@@ -155,9 +157,12 @@ epoch; reset/suspend-resume returns through issue #85's `PLAYER` reset.
 
 - `tools/gba-playtest/tests/test_expansion_blue_phase_delegate.py` and its
   real C driver cover configuration identity, dependency failures, exact menu
-  capacity, every localized label/help entry, shared AI eligibility, valid and
-  invalid map states, current-phase routing, success/failure restoration, no
-  static RAM, and disabled symbol absence.
+  capacity, shared AI eligibility, valid and invalid map states,
+  current-phase routing, success/failure restoration, no static RAM, and
+  disabled symbol absence.
+- `MapMenuLocalizationTests.test_stable_ids_and_all_production_text_bounds`
+  in `tools/gba-playtest/tests/test_map_menu_presentation.py` checks the stable
+  Charge label/help IDs, every authored locale and rendered text bounds.
 - `BluePhaseDelegateFlagTests.test_direct_c_configuration_rejects_invalid_values`
   compiles the configuration header with valid, invalid, default, and
   non-modern values, including a standalone undefined C identifier.
@@ -706,7 +711,10 @@ normally.
 
 The focused host/backend fixture rejects malformed profile configuration,
 duplicate traces, unexpected framebuffer output, terminal-impossible
-configuration/trace timestamps, and over-budget trace output. The paired
+configuration/trace timestamps, and over-budget trace output. The benchmark
+tests also reject an in-place non-atomic overwrite or empty JSON report and
+check stale-output removal on capture failure and nonpublication on semantic
+failure before their temporary directories are removed. The paired
 runner flips one committed semantic trace value after capture and requires the
 comparator to reject it; same-profile samples with shifted terminal or trace
 frames, an event-telemetry overflow, or a non-OFF cached presentation policy
@@ -735,7 +743,9 @@ localization, or archival-lane behavior.
 
 - `tools/gba-playtest/tests/test_accelerated_fidelity.py` validates strict
   schema-v3/profile parsing, plan-v5 semantic-only hashing, one real
-  `runFrame()` per fixture frame, profile application, and trace perturbation.
+  `runFrame()` per fixture frame, profile application, trace perturbation,
+  parsed benchmark provenance/profile/sample metadata, and replacement that
+  preserves an already-open reader's previous snapshot.
 - `expansion-modern-autoplay-accelerated-fidelity-check` runs the paired
   modern-debug libmGBA fixture, freezes the frame target, and writes the
   reproducible benchmark report. Wall-clock samples are report-only rather
