@@ -563,6 +563,8 @@
       "title": "Exact delivery orchestration and workflow-pilot measurement governance",
       "issue_urls": [
         "https://github.com/laqieer/fireemblem8-expansion/issues/93",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/108",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/393",
         "https://github.com/laqieer/fireemblem8-expansion/issues/169",
         "https://github.com/laqieer/fireemblem8-expansion/issues/171",
         "https://github.com/laqieer/fireemblem8-expansion/issues/176",
@@ -602,6 +604,7 @@
       "reference": ".github/skills/development-workflow/SKILL.md",
       "status": "current",
       "required_cases": [
+        "TC-WORKFLOW-REMOTE-COMPLETION-001",
         "TC-WORKFLOW-PRIVATE-CI-001",
         "TC-OWNERSHIP-SEALED-PLATFORM-STORAGE-001",
         "TC-WORKFLOW-IMMEDIATE-PUSH-001",
@@ -2783,6 +2786,7 @@
         "https://github.com/laqieer/fireemblem8-expansion/issues/12",
         "https://github.com/laqieer/fireemblem8-expansion/issues/57",
         "https://github.com/laqieer/fireemblem8-expansion/issues/402",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/415",
         "https://github.com/laqieer/fireemblem8-expansion/issues/416",
         "https://github.com/laqieer/fireemblem8-expansion/issues/419"
       ],
@@ -2794,10 +2798,10 @@
         "Disposable Linux/Python state fixture"
       ],
       "purpose": "Prove read-only scan/report safety, the explicit decision-record boundary, and linker/build classification priority.",
-      "prerequisites": "No pending state update; use a locally available canonical ref or explicit fetch, or a disposable Python fixture for state-evidence tests.",
-      "actions": "Scan, drift, report selected non-merge SHAs, then record a manually reviewed decision; from the source repository root run the exact documented verify --dry-run module command, exercise implicit source-checkout plus explicit --repo target selection, and run the focused classifier tests. In a disposable fixture, exercise loaded and upserted decision statuses with and without evidence.",
-      "expected_result": "Read-only commands do not alter source; all four non-pending statuses require rationale and validation evidence for both loaded records and upserts, while pending may omit them. Both dry runs list every gate as skipped without launching a gate command; Git may run for root discovery. Normal verify gates execute at the resolved target Git top level, which is also the workspace-expansion and repository-authority root. The source-tree module remains a source-root invocation rather than an installed entrypoint. A linker path with a build suffix classifies as linker.",
-      "negative_control": "Unsafe output, wrong refs, merges, missing evidence, and a non-root target are rejected; no nested/external module-discovery contract or per-gate working directory is introduced. Reversing linker/build rule priority fails the focused priority test. Restricting the evidence-required status set to ported in a disposable process makes the missing-evidence controls fail for the other three statuses.",
+      "prerequisites": "No pending state update; use a locally available canonical ref or explicit fetch, or a disposable Python fixture for state tests.",
+      "actions": "Scan, drift, report selected non-merge SHAs, then record a manually reviewed decision; from the source repository root run the exact documented verify --dry-run module command, exercise implicit source-checkout plus explicit --repo target selection, and run the focused classifier tests. In a disposable fixture, exercise loaded and upserted decision statuses with and without evidence and transition an existing pending record to pending and ported.",
+      "expected_result": "Read-only commands do not alter source; all four non-pending statuses require rationale and validation evidence for both loaded records and upserts, while pending may omit them. An existing pending record can remain pending or become ported with its decision evidence. Both dry runs list every gate as skipped without launching a gate command; Git may run for root discovery. Normal verify gates execute at the resolved target Git top level, which is also the workspace-expansion and repository-authority root. The source-tree module remains a source-root invocation rather than an installed entrypoint. A linker path with a build suffix classifies as linker.",
+      "negative_control": "Unsafe output, wrong refs, merges, missing evidence, and a non-root target are rejected; no nested/external module-discovery contract or per-gate working directory is introduced. Reversing linker/build rule priority fails the focused priority test. Emptying the pending transition set makes both pending-transition tests fail; restricting the evidence-required status set to ported makes the missing-evidence controls fail for the other three statuses.",
       "interactions": "The tool never executes or mutates upstream source.",
       "save_compatibility": "No runtime, generated-data, ROM, RAM, or save impact.",
       "cleanup": "Remove only the named ignored report directory.",
@@ -3214,7 +3218,11 @@
           "evidence": "tests/upstream_port/test_verify.py"
         },
         {
-          "command": "python3 -m unittest tests.workflows.test_build_ci_topology.ConsolidatedBuildTopologyTests.test_host_python_bootstrap_and_reporter_interpreter_agree -v",
+          "command": "python3 -m unittest tests.upstream_port.test_verify.HostOnlyEnvGateMirrorTests.test_pilot_gates_receive_the_workflow_scrubbed_environment tests.upstream_port.test_verify.HostOnlyEnvGateMirrorTests.test_scrubbed_gate_command_assignments_override_step_environment -v",
+          "evidence": "tests/upstream_port/test_verify.py"
+        },
+        {
+          "command": "python3 -m unittest tests.workflows.test_build_ci_topology.ConsolidatedBuildTopologyTests.test_host_python_and_full_game_checks_keep_worker_ownership -v",
           "evidence": "tests/workflows/test_build_ci_topology.py"
         }
       ]
@@ -3349,6 +3357,35 @@
         {
           "command": "python3 -m unittest scripts.workflow_pilot.tests.test_worktree_cleanup -v",
           "evidence": "scripts/workflow_pilot/tests/test_worktree_cleanup.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-WORKFLOW-REMOTE-COMPLETION-001",
+      "title": "Require the exact automatic master Build",
+      "feature_id": "workflow-governance",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/108",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/393"
+      ],
+      "document": "docs/test-cases/workflow-governance.md",
+      "anchor": "tc-workflow-remote-completion-001-require-the-exact-automatic-master-build",
+      "profiles": [
+        "Linux source checkout with Python 3, Git and GNU Make; no ROM or credentials"
+      ],
+      "purpose": "Exercise the actual remote completion target's exact automatic master Build selection.",
+      "prerequisites": "Run from the repository root; the test creates its own clean Git repository and inert GitHub CLI boundary.",
+      "actions": "Run the focused Make-gate and parsed workflow tests; compare successful exact-master push evidence with feature-push, pull-request, wrong-SHA, failed, pending and missing run fixtures.",
+      "expected_result": "Only the successful push Build on master at the exact upstream SHA succeeds; the query selects the repository, event, branch, commit and build.yml. Equivalent option orderings remain valid.",
+      "negative_control": "A same-SHA feature or PR run, different SHA, failed or pending run and absent run all fail. Removing the event or branch filter fails even when the previous query words remain in a comment.",
+      "interactions": "Depends on the existing Make completion gate and real fixture Git; conflicts with using feature or PR evidence as the master result. CI scheduling is unchanged.",
+      "save_compatibility": "Source-only test change; no ROM/RAM, save/config, generated-data, localization, modern or archival impact.",
+      "cleanup": "Tests remove only their own temporary Git repository, fake CLI and generated fixtures.",
+      "limitations": "The controlled CLI models filtering and results; it does not validate live GitHub or the real CLI's JSON/--jq evaluation. No manual-only criterion applies.",
+      "automation": [
+        {
+          "command": "python3 -m unittest scripts.modernize.tests.test_build_default_lane.RemoteCompletionGateTests.test_remote_completion_requires_successful_exact_master_push tests.workflows.test_build_ci_topology.ConsolidatedBuildTopologyTests.test_pull_request_remote_completion_dependency_fails tests.workflows.test_build_ci_topology.ConsolidatedBuildTopologyTests.test_remote_completion_query_option_order_is_semantic -v",
+          "evidence": "scripts/modernize/tests/test_build_default_lane.py"
         }
       ]
     },
@@ -3737,7 +3774,7 @@
       ],
       "purpose": "Prove current-phase eligible-only blue delegation, bounded legal AI actions, exact one-phase completion, localized menu/help, and PLAYER restoration.",
       "prerequisites": "Repository root with libmGBA; clean Chapter 2 positive plus the host fixture with one already-moved and two eligible blue units.",
-      "actions": "Run the Charge host suite, map-menu geometry case, and debug/release expansion-modern-blue-phase-delegate-check targets; manually open R-help and select Charge on the documented fixture.",
+      "actions": "Run the Charge host suite, map-menu localization and geometry cases, and debug/release expansion-modern-blue-phase-delegate-check targets; manually open R-help and select Charge on the documented fixture.",
       "expected_result": "Only remaining eligible units act through the existing AI, the current blue phase completes once, failure evidence is retained, and the next blue phase is interactive PLAYER.",
       "negative_control": "Feature-disabled debug/release builds add no row or symbol, preserve the 8-definition base table with at most seven live rows and idle PLAYER behavior, and record zero blue AI actions.",
       "interactions": "Depends only on issue #85; composing with Danger produces 10 static definitions but at most nine simultaneously visible rows because Status is hidden whenever dungeon-only Records can appear, even when Guide and Retreat coexist; downstream extra rows require an explicit capacity/order/geometry choice.",
@@ -3748,6 +3785,10 @@
         {
           "command": "python3 -m unittest tools.gba-playtest.tests.test_expansion_blue_phase_delegate -v",
           "evidence": "tools/gba-playtest/tests/test_expansion_blue_phase_delegate.py"
+        },
+        {
+          "command": "python3 -m unittest tools.gba-playtest.tests.test_map_menu_presentation.MapMenuLocalizationTests.test_stable_ids_and_all_production_text_bounds -v",
+          "evidence": "tools/gba-playtest/tests/test_map_menu_presentation.py"
         },
         {
           "command": "python3 -m unittest tools.gba-playtest.tests.test_map_menu_presentation.MapMenuCompositionTests.test_nine_row_non_story_is_shifted_while_shorter_menus_stay_vanilla -v",
@@ -3863,8 +3904,8 @@
       "purpose": "Prove every emulated frame remains real core execution while existing game-speed/BANIM-off settings reduce the focused fixture's frame count without changing its semantic outcome.",
       "prerequisites": "Repository root with Python 3.10+, host C compiler, libmGBA development files, and modern ARM toolchain; clean boot with no save or savestate.",
       "actions": "Run the focused profile/backend test and the debug-only accelerated-fidelity Make target, then inspect its ignored benchmark JSON.",
-      "expected_result": "The same ROM reaches equal terminal semantic state, ordered action/RNG trace plus bounded append-only event-command and named objective-flag records (WIN, DEFEAT_ALL, GAMEOVER), every pointer-free gameplay field for active blue/red/green units, objective result, and turn/action counts; BanimPresentationPolicy_GetCurrent()->id is OFF for accelerated fidelity; every repeated same-profile sample has identical terminal and trace frames; baseline is 17135 frames and accelerated is 16869 frames.",
-      "negative_control": "Malformed/duplicate profile fields, accelerated framebuffer/region/pixel evidence, terminal-impossible profile/trace timestamps, ROM/VRAM/palette/OAM/SRAM or ignored-write configuration bindings, over-budget trace output, event-transition overflow, a non-OFF cached presentation policy, or unexpected semantic checkpoint framebuffer output fail; deliberately perturbed trace or same-profile frame data is rejected even when a candidate is faster. After successful argument parsing, sample counts 0 and 21 fail without launching the backend and clear any stale benchmark without creating a missing output directory; cleanup failures are reported.",
+      "expected_result": "The same ROM reaches equal terminal semantic state, ordered action/RNG trace plus bounded append-only event-command and named objective-flag records (WIN, DEFEAT_ALL, GAMEOVER), every pointer-free gameplay field for active blue/red/green units, objective result, and turn/action counts; BanimPresentationPolicy_GetCurrent()->id is OFF for accelerated fidelity; every repeated same-profile sample has identical terminal and trace frames; baseline is 17135 frames and accelerated is 16869 frames. The success benchmark reports host/runner and libmGBA metadata, source/ROM provenance, scenario names, frame counts and wall-clock samples; an already-open reader retains its previous snapshot during replacement.",
+      "negative_control": "Malformed/duplicate profile fields, accelerated framebuffer/region/pixel evidence, terminal-impossible profile/trace timestamps, ROM/VRAM/palette/OAM/SRAM or ignored-write configuration bindings, over-budget trace output, event-transition overflow, a non-OFF cached presentation policy, or unexpected semantic checkpoint framebuffer output fail; deliberately perturbed trace or same-profile frame data is rejected even when a candidate is faster. An in-place overwrite or empty benchmark is rejected; capture and semantic failures must not leave a success report. After successful argument parsing, sample counts 0 and 21 fail without launching the backend and clear any stale benchmark without creating a missing output directory; cleanup failures are reported.",
       "interactions": "Depends on #85 telemetry, #86 bounded terminal semantics, and tester-case catalog #54. #91 consumes this profile for deterministic batch reports; later external planner and campaign experiments may also consume it. Conflicts with visual, audio, or presentation-timing acceptance cases, which remain normal fidelity.",
       "save_compatibility": "The dedicated accelerated debug test ROM alone adds 1,316 EWRAM bytes for transition/policy telemetry; ordinary debug/release, starter/HQ, and archival builds omit it. No saved field, preference, migration, epoch, generated data, localization, configuration identity, or archival behavior changes.",
       "cleanup": "The benchmark writes only ignored build output; use make clean_fast when that output must be removed.",
@@ -4527,7 +4568,7 @@
       ],
       "purpose": "Prove that peer-controlled sender and length fields cannot escape physical payload, queue, destination, or XMAP bounds.",
       "prerequisites": "Repository root with host C compiler, sanitizers, libpng development files, and the supported ARM toolchain; reset link state between manual cases.",
-      "actions": "Run make codeql-alerts-test and the modern debug/release gates; exercise valid 4, 40, and 122-byte packets, exact 0xC00 XMAP, truncated and oversized claims, undersized destinations, invalid/spoofed senders, full queues, and verifier rejection.",
+      "actions": "Run make codeql-alerts-test, the analyzer workflow test, and the modern debug/release gates; exercise valid 4, 40, and 122-byte packets, exact 0xC00 XMAP, truncated and oversized claims, undersized destinations, invalid/spoofed senders, full queues, and verifier rejection.",
       "expected_result": "Valid bytes round-trip exactly; every invalid input fails before partial writes, verifier use, success ACK, sequence advance, or queue corruption; XMAP writes exactly 0xC00 bytes.",
       "negative_control": "Base cc1e14c overwrites a guarded four-byte destination from a 16-byte queued record, receives a 40-byte team record into 36 bytes, and computes a 3194-byte XMAP receive.",
       "interactions": "Applies to all locales and feature profiles; valid protocol representation is unchanged and malformed peers fail closed.",
@@ -4538,6 +4579,14 @@
         {
           "command": "make codeql-alerts-test",
           "evidence": "tests/codeql/sio_protocol_host_test.c"
+        },
+        {
+          "command": "python3 -m unittest tests.workflows.test_codeql_fanalyzer_gate -v",
+          "evidence": "tests/workflows/test_codeql_fanalyzer_gate.py"
+        },
+        {
+          "command": "python3 tests/codeql/test_make_sequencing.py -v",
+          "evidence": "tests/codeql/test_make_sequencing.py"
         }
       ]
     },
@@ -4555,7 +4604,7 @@
       ],
       "purpose": "Exercise the confirmed regex, PNG arithmetic, MIDI formatting, map-change, event-queue, and scripted-hit boundaries.",
       "prerequisites": "Repository root with normal host-tool and modern build dependencies; sanitizer/runtime checks support the selected host compiler, while Build CI requires a successful GCC -fanalyzer compile probe.",
-      "actions": "Run make codeql-alerts-test, the modernization suite, documentation checker, and modern build gates.",
+      "actions": "Run make codeql-alerts-test, the analyzer workflow test, the modernization suite, documentation checker, and modern build gates.",
       "expected_result": "Adversarial qualifiers remain bounded by process CPU time, unsafe PNG products are rejected, format checking passes, invalid map/event extents do not mutate state, invalid event-slot queue operands, an empty dequeue, or a 31st queue push fail safely, and six hits plus sentinel fit without overwrite.",
       "negative_control": "The fixtures exercise the exact pre-fix ambiguous regex, narrowed products, format mismatch, wrapping indices, unchecked event-slot indexing, queue underflow, and one-past-end sentinel write.",
       "interactions": "No dependencies or conflicts with starter features, localization, generated data, item caps, configuration identity, or saves.",
@@ -4566,6 +4615,14 @@
         {
           "command": "make codeql-alerts-test",
           "evidence": "tests/codeql/runtime_bounds_host_test.c"
+        },
+        {
+          "command": "python3 -m unittest tests.workflows.test_codeql_fanalyzer_gate -v",
+          "evidence": "tests/workflows/test_codeql_fanalyzer_gate.py"
+        },
+        {
+          "command": "python3 tests/codeql/test_make_sequencing.py -v",
+          "evidence": "tests/codeql/test_make_sequencing.py"
         },
         {
           "command": "python3 -m unittest scripts.modernize.tests.test_audit -v",
