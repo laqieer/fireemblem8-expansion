@@ -581,7 +581,8 @@
         "https://github.com/laqieer/fireemblem8-expansion/issues/359",
         "https://github.com/laqieer/fireemblem8-expansion/issues/380",
         "https://github.com/laqieer/fireemblem8-expansion/issues/390",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/445"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/445",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/503"
       ],
       "reference": ".github/skills/development-workflow/SKILL.md",
       "status": "current",
@@ -613,6 +614,7 @@
         "TC-WORKFLOW-REVIEW-FIRST-001",
         "TC-WORKFLOW-SECURITY-CHECK-ISOLATION-001",
         "TC-WORKFLOW-AGENT-HANDOFF-001",
+        "TC-WORKFLOW-CLI-HISTORY-001",
         "TC-WORKFLOW-ISSUE-PR-UNIQUENESS-001",
         "TC-WORKFLOW-WORKTREE-CLEANUP-001",
         "TC-WORKFLOW-HOST-PYTHON-DEPS-001",
@@ -2919,6 +2921,30 @@
         {
           "command": "build/host-python/bin/python3 -I -c 'import sys, unittest; sys.path.insert(0, \".\"); unittest.main(module=None)' scripts.docs_check_tests.test_development_workflow_skill.DevelopmentWorkflowSkillTests.test_review_ownership_contract_and_actual_runtime_roles_agree -v",
           "evidence": "scripts/docs_check_tests/test_development_workflow_skill.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-WORKFLOW-CLI-HISTORY-001",
+      "title": "Reserve after oversized historical output",
+      "feature_id": "workflow-governance",
+      "issue_urls": ["https://github.com/laqieer/fireemblem8-expansion/issues/503"],
+      "document": "docs/test-cases/workflow-governance.md",
+      "anchor": "tc-workflow-cli-history-001-reserve-after-oversized-historical-output",
+      "profiles": ["Source-only Linux checkout with locked host Python and Git"],
+      "purpose": "Permit supported complete oversized historical tool output while preserving bounded active evidence and root identity.",
+      "prerequisites": "Use a clean source checkout and the locked host Python environment. No token, ROM, emulator or save data is needed.",
+      "actions": "Run the documented native observation tests against oversized historical output and error text, active oversized input, changed root, partial records, concurrent append, malformed and unsupported input, and memory bounds.",
+      "expected_result": "Complete supported oversized historical tool output and error text do not block reservation. Active oversized input, changed roots, malformed and unsupported events reject; partial and concurrently appended events remain observable.",
+      "negative_control": "The pre-fix cursor rejects a complete oversized historical tool output with CLI event exceeds 1 MiB.",
+      "interactions": "Uses the existing native coordinator observation API; concurrent cursor or root identity changes require integration.",
+      "save_compatibility": "No gameplay, save, locale, configuration, generated game data, ROM/RAM or archival changes.",
+      "cleanup": "Fixtures remove only their own temporary logs and directories.",
+      "limitations": "Only one string exceeding 1 MiB in decoded UTF-8 bytes in tool.execution_complete result.content or error.message is supported; other oversized shapes and strings oversized only in JSON encoding fail closed. No manual criterion applies.",
+      "automation": [
+        {
+          "command": "build/host-python/bin/python3 -I -c 'import sys, unittest; sys.path.insert(0, \".\"); unittest.main(module=None)' scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_accepts_oversized_historical_tool_output -v",
+          "evidence": "scripts/workflow_pilot/tests/test_coordinator_observations.py"
         }
       ]
     },
