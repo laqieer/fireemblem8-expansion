@@ -16,7 +16,7 @@ struct InitialCacheProbe
     u32 bufferBytes;
     u32 decoderAddress;
     u32 initialActiveId;
-    struct InitialCacheRecord records[4];
+    struct InitialCacheRecord records[6];
 };
 
 volatile struct InitialCacheProbe gInitialCacheProbe;
@@ -50,6 +50,8 @@ void AgbMain(void)
     RecordLookup(1, MSG_CACHE_ZERO);
     RecordLookup(2, MSG_CACHE_ONE);
     RecordLookup(3, MSG_CACHE_ZERO);
+    RecordLookup(4, MSG_CACHE_ODD);
+    RecordLookup(5, MSG_CACHE_EVEN);
     gInitialCacheProbe.phase = 2;
     for (;;)
         __asm__ volatile ("nop");
