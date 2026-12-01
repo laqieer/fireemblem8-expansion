@@ -1181,6 +1181,7 @@ SECTIONS
         build/generated/data/data_terrainstats.o(.data.terrainheal);
         src/data_terrains.o(.data.terraintail);
         . = ALIGN(4); src/data/data_portrait.o(.data);
+        . = ALIGN(4); src/data/data_portrait.o(.rodata);
         . = ALIGN(4); src/portrait_data.o(.data);
         . = ALIGN(4); src/data_itemuse.o(.data);
         . = ALIGN(4); src/data_debugpinfo.o(.data);

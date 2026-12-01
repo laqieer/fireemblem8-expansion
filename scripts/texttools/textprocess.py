@@ -136,10 +136,14 @@ def text_to_utf8_u16_array(text, control_chars):
             u16_array.append(ch1)
         elif _ch >= 0x20:
             ch1 = byte_array[pos]
-            ch2 = byte_array[pos + 1]
-            pos = pos + 2
-
-            u16_array.append(ch1 | (ch2 << 8))
+            if pos + 2 == len(byte_array) and byte_array[pos + 1] == 0:
+                # The decoder omits a zero high byte, so retain the terminator.
+                u16_array.append(ch1)
+                pos += 1
+            else:
+                ch2 = byte_array[pos + 1]
+                pos += 2
+                u16_array.append(ch1 | (ch2 << 8))
         else:
             ch1 = byte_array[pos]
             pos = pos + 1
