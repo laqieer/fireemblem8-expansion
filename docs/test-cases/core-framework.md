@@ -1148,6 +1148,7 @@ generated-homebrew capture validates the harness, not a production game ROM.
 
 - **Feature / originating issue:** `upstream-port-tooling` /
   [#12](https://github.com/laqieer/fireemblem8-expansion/issues/12),
+  [#402](https://github.com/laqieer/fireemblem8-expansion/issues/402),
   [#415](https://github.com/laqieer/fireemblem8-expansion/issues/415),
   [#416](https://github.com/laqieer/fireemblem8-expansion/issues/416), and
   [#419](https://github.com/laqieer/fireemblem8-expansion/issues/419).
@@ -1172,6 +1173,7 @@ generated-homebrew capture validates the harness, not a production game ROM.
 5. From the source repository root, run
    `python3 -m scripts.upstream_port verify --dry-run` and
    `python3 -m scripts.upstream_port --repo "$PWD" verify --dry-run`.
+6. Run `python3 -m unittest discover -s tests/upstream_port -p test_classify.py -v`.
 
 ### Expected result
 
@@ -1187,6 +1189,7 @@ root supplies `$GITHUB_WORKSPACE` expansion and workflow-pilot repository
 authority, and no gate has a separate working directory. The source-tree
 module is launched from its source repository root; it is not an installed
 nested/external entrypoint.
+The overlapping `linker/example.mk` path is classified as linker, not build.
 
 ### Negative control
 
@@ -1196,6 +1199,34 @@ attempt to mutate upstream source. A non-root target cannot become gate
 authority or execution cwd. Both loaded records and upserts reject missing
 rationale or validation evidence for every non-pending status; pending
 records may leave those fields empty.
+
+The following in-memory reversal of linker/build priority must report one
+failure in the focused priority test without changing source files. Reordering
+patterns within the linker family must still pass because precedence is unchanged:
+
+```sh
+python3 - <<'PY'
+import sys, unittest
+from unittest.mock import patch
+from scripts.upstream_port import classify
+sys.path.insert(0, "tests/upstream_port")
+from test_classify import ClassifyPathTests
+
+rules = classify._RULES
+with patch.object(classify, "_RULES", (rules[1], rules[0], *rules[2:])):
+    result = unittest.TextTestRunner().run(
+        ClassifyPathTests("test_priority_linker_before_build"))
+if len(result.failures) != 1 or result.errors:
+    raise SystemExit("priority mutation was not rejected as expected")
+
+reordered = ((rules[0][0], tuple(reversed(rules[0][1]))), *rules[1:])
+with patch.object(classify, "_RULES", reordered):
+    result = unittest.TextTestRunner().run(
+        ClassifyPathTests("test_priority_linker_before_build"))
+if not result.wasSuccessful():
+    raise SystemExit("semantics-preserving pattern reorder was rejected")
+PY
+```
 
 In a disposable Python process, replace the permitted pending transitions
 with an empty set; both existing-pending transition tests must fail:
@@ -1222,6 +1253,8 @@ compatibility impact.
 
 - `python3 -m unittest discover -s tests/upstream_port -v`
   — `tests/upstream_port/test_cli_readonly.py`.
+- `python3 -m unittest discover -s tests/upstream_port -p test_classify.py -v`
+  — `tests/upstream_port/test_classify.py`.
 - `python3 -m unittest tests.upstream_port.test_verify.VerifyGatesMirrorWorkflowTests.test_dry_run_never_executes_gate_commands`
   — observes API and both CLI paths with Git root discovery stubbed.
 - `python3 -m unittest tests.upstream_port.test_verify.VerifyCliCwdTests.test_documented_source_root_module_dry_run_is_real`
