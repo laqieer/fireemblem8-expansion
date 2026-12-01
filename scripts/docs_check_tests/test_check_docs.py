@@ -1361,6 +1361,15 @@ class TesterCaseRegistryTests(unittest.TestCase):
                             "DevelopmentWorkflowSkillTests.test_bounded_exact_sha_agent_handoff_is_indexed -v",
                         },
                     },
+                    "TC-WORKFLOW-CLI-HISTORY-001": {
+                        "document": "docs/test-cases/workflow-governance.md",
+                        "commands": {
+                            "build/host-python/bin/python3 -I -c "
+                            "'import sys, unittest; sys.path.insert(0, \".\"); unittest.main(module=None)' "
+                            "scripts.workflow_pilot.tests.test_coordinator_observations."
+                            "NativeObservationTests.test_native_reservation_accepts_oversized_historical_tool_output -v",
+                        },
+                    },
                     "TC-WORKFLOW-PILOT-BASELINE-001": {
                         "document": "docs/test-cases/workflow-governance.md",
                         "commands": {
