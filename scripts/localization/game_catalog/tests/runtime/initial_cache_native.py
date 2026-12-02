@@ -23,6 +23,11 @@ from host_mode import host_only_enabled
 _NATIVE_TOOLS = (
     ("MODERN_CC", "gcc"), ("MODERN_NM", "nm"), ("MODERN_OBJCOPY", "objcopy"),
 )
+_EXPECTED_CACHE_RECORDS = [
+    (0, 10, b"Cache zero"), (0, 10, b"Cache zero"),
+    (1, 9, b"Cache one"), (0, 10, b"Cache zero"),
+    (2, 3, b"END"), (3, 4, b"PAIR"),
+]
 
 
 def _selected_tools(environment):
@@ -127,7 +132,9 @@ class InitialMessageCacheNativeTests(unittest.TestCase):
             definitions = work / "textdefs.txt"
             source.write_text(
                 "## MSG_CACHE_ZERO\nCache zero[.][X]\n"
-                "## MSG_CACHE_ONE\nCache one[.][X]\n",
+                "## MSG_CACHE_ONE\nCache one[.][X]\n"
+                "## MSG_CACHE_ODD\nEND[X]\n"
+                "## MSG_CACHE_EVEN\nPAIR[X]\n",
                 encoding="ascii",
             )
             definitions.write_text("[X] = 0\n[.] = 31\n", encoding="ascii")
@@ -232,7 +239,7 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
             ], cwd=work)
             self.assertLessEqual(rom.stat().st_size, 1024 * 1024)
             _, size = resolve_elf_symbol(elf, "gInitialCacheProbe", tools["MODERN_NM"])
-            self.assertEqual(size, 20 + 4 * 24)
+            self.assertEqual(size, 20 + 6 * 24)
             scenario = work / "scenario.json"
             scenario.write_text(json.dumps({
                 "schema_version": 1, "name": "initial-message-cache", "frames": [],
@@ -260,11 +267,11 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
                 for offset in range(0, size, 4)
             )
             phase, count, buffer_bytes, decoder, initial_id = struct.unpack_from("<5I", data)
-            self.assertEqual((phase, count, buffer_bytes, initial_id), (2, 2, 0x1000, 0))
+            self.assertEqual((phase, count, buffer_bytes, initial_id), (2, 4, 0x1000, 0))
             self.assertGreaterEqual(decoder, 0x03000000)
             self.assertLess(decoder, 0x03007800)
             records = []
-            for slot in range(4):
+            for slot in range(6):
                 offset = 20 + slot * 24
                 identifier, length = struct.unpack_from("<2I", data, offset)
                 text = data[offset + 8:offset + 24].split(b"\0", 1)[0]
@@ -277,10 +284,7 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
                     for identifier, length, text in records
                 ],
             }, sort_keys=True))
-            self.assertEqual(records, [
-                (0, 10, b"Cache zero"), (0, 10, b"Cache zero"),
-                (1, 9, b"Cache one"), (0, 10, b"Cache zero"),
-            ])
+            self.assertEqual(records, _EXPECTED_CACHE_RECORDS)
 
     def test_selected_tools_keep_their_symlink_entrypoints(self):
         self._check_tool_facades("root")
@@ -358,9 +362,11 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
             ]
             self.assertEqual(len(observations), 1)
             self.assertEqual(
-                [record["hex"] for record in observations[0]["records"]],
-                ["4361636865207a65726f", "4361636865207a65726f",
-                 "4361636865206f6e65", "4361636865207a65726f"],
+                observations[0]["records"],
+                [
+                    {"id": identifier, "length": length, "hex": text.hex()}
+                    for identifier, length, text in _EXPECTED_CACHE_RECORDS
+                ],
             )
             stages = set()
             for record in compiler_log.read_bytes().split(b"\0\0"):
