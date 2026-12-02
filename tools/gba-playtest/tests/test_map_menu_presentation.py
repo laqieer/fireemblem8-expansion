@@ -3,6 +3,7 @@
 import contextlib
 import copy
 import getopt
+import glob
 import io
 import json
 import os
@@ -631,13 +632,21 @@ def _cleanup_plan_removes_fixture(plan, fixture):
         if not paths and not force:
             raise ValueError("cleanup rm without operands would fail")
         removes_fixture = False
+        expanded_paths = []
         for path in paths:
             final_component = path.rstrip("/").rsplit("/", 1)[-1]
             if not final_component or final_component in (".", ".."):
-                continue
-            if recursive and any(character in path for character in "*?[]~"):
+                raise ValueError(f"cleanup rm operand would fail: {path}")
+            has_wildcard = any(character in path for character in "*?[]~")
+            if has_wildcard and (
+                recursive or path.startswith("~") or "'" in line or '"' in line or "\\" in line
+            ):
                 raise ValueError(f"unsupported cleanup shell syntax: {line}")
             target = ROOT / path
+            matches = glob.glob(str(target)) if has_wildcard else []
+            expanded_paths.extend(matches or [str(target)])
+        for path in expanded_paths:
+            target = Path(path)
             current = Path(target.anchor)
             invalidated = False
             for part in target.parts[1:]:
@@ -984,14 +993,9 @@ class MapMenuRuntimeContractTests(unittest.TestCase):
                 )
             finally:
                 (ROOT / hyphen_directory).rmdir()
-            for path in (
-                '""',
-                shlex.quote(f"{fixture.parent}/."),
-                shlex.quote(f"{fixture.parent}/.."),
-                shlex.quote(str(fixture)),
-            ):
-                with self.subTest(path=path):
-                    self.assertFalse(_cleanup_plan_removes_fixture(f"rm -rf {path}", fixture))
+            self.assertFalse(
+                _cleanup_plan_removes_fixture(f"rm -rf {shlex.quote(str(fixture))}", fixture)
+            )
             self.assertFalse(
                 _cleanup_plan_removes_fixture(f"rm -f {shlex.quote(str(fixture))}", fixture)
             )
@@ -1038,6 +1042,22 @@ class MapMenuRuntimeContractTests(unittest.TestCase):
                 with self.subTest(command=command):
                     with self.assertRaisesRegex(ValueError, "cleanup rm operand would fail"):
                         _cleanup_plan_removes_fixture(command, fixture)
+            for operand in (
+                shlex.quote(f"{existing_directory}/."),
+                shlex.quote(f"{existing_directory}/.."),
+                '""',
+            ):
+                command = f"rm -r {operand}\nrm -rf {directory}"
+                with self.subTest(command=command):
+                    with self.assertRaisesRegex(ValueError, "cleanup rm operand would fail"):
+                        _cleanup_plan_removes_fixture(command, fixture)
+            blocked_directory = Path(temporary) / "blocked-directory"
+            blocked_directory.mkdir()
+            wildcard = Path(temporary) / "blocked-*"
+            with self.assertRaisesRegex(ValueError, "cleanup rm operand would fail"):
+                _cleanup_plan_removes_fixture(
+                    f"rm -f {wildcard}\nrm -rf {directory}", fixture
+                )
             missing = Path(temporary) / "missing"
             via_missing = shlex.quote(str(missing / ".." / fixture.parent.name))
             self.assertFalse(
