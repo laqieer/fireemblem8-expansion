@@ -109,7 +109,10 @@ class InitialMessageCacheNativeTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stdout
 
-    def run_native_scenario(self, *, transform=False, capacity=False, locale_mask=1):
+    def run_cache_scenario(self, *, mode="cache", generator=None, capacity=False, locale_mask=1):
+        if mode not in ("cache", "singleton", "controls", "localized", "transform", "terminator"):
+            raise ValueError(f"unknown native text scenario {mode!r}")
+        transform = mode == "transform"
         tools = _selected_tools(os.environ)
         paths = {
             name: str((ROOT / os.environ[name]).absolute())
@@ -155,20 +158,47 @@ class InitialMessageCacheNativeTests(unittest.TestCase):
                     encoding="ascii",
                 )
             else:
-                source.write_text(
-                    "## MSG_CACHE_ZERO\nCache zero[.][X]\n"
-                    "## MSG_CACHE_ONE\nCache one[.][X]\n"
-                    "## MSG_CACHE_ODD\nEND[X]\n"
-                    "## MSG_CACHE_EVEN\nPAIR[X]\n",
+                if mode in ("controls", "localized"):
+                    messages = (
+                        ("MSG_CACHE_ZERO", "一[LOAD][LOW_ZERO][X]"),
+                        ("MSG_CACHE_ONE", "A[LOAD][HIGH_ZERO]B[X]"),
+                        ("MSG_ODD", "A[MOVE]B[X]"),
+                        ("MSG_FACE_AFTER_ODD", "[GLYPH_HEAD][GLYPH_TAIL][MOVE]B[X]"),
+                        ("MSG_COLOR_ZERO", "[COLOR_ZERO][X]"),
+                        ("MSG_COLOR_ARG_ZERO", "[COLOR_ARG_ZERO]B[X]"),
+                    )
+                elif mode == "terminator":
+                    messages = (
+                        ("MSG_CACHE_ZERO", "Cache zero[.][X]"),
+                        ("MSG_CACHE_ONE", "Cache one[.][X]"),
+                        ("MSG_ODD", "END[X]"),
+                        ("MSG_FACE_AFTER_ODD", "PAIR[X]"),
+                    )
+                else:
+                    messages = (
+                        ("MSG_CACHE_ZERO", "Cache zero[.][X]"),
+                        ("MSG_CACHE_ONE", "Cache one[.][X]"),
+                        ("MSG_ODD", "Odd[X]"),
+                        ("MSG_FACE_AFTER_ODD", "A[LOAD][FACE][X]"),
+                    )
+                source.write_text("".join(
+                    f"## {name}\n{'[X]' if mode == 'singleton' else text}\n"
+                    for name, text in messages
+                ), encoding="utf-8")
+                definitions.write_text(
+                    "[X] = 0\n[.] = 31\n[LOAD] = 16\n[FACE] = 0, 1\n"
+                    "[LOW_ZERO] = 0, 1\n[HIGH_ZERO] = 16, 0\n[MOVE] = 0x80, 16\n"
+                    "[COLOR_ZERO] = 0x80, 0, 1\n[COLOR_ARG_ZERO] = 0x80, 1, 0\n"
+                    "[GLYPH_HEAD] = 0xE4, 0xB8\n[GLYPH_TAIL] = 0x80\n",
                     encoding="ascii",
                 )
-                definitions.write_text("[X] = 0\n[.] = 31\n", encoding="ascii")
             generated = work / "msg_data.c"
             header = work / "native_msg.h"
             self.run_command([
-                sys.executable, "-B", ROOT / "scripts/texttools/textprocess.py",
+                sys.executable, "-B", generator or ROOT / "scripts/texttools/textprocess.py",
                 source, definitions, generated, header, "utf8",
             ], cwd=ROOT)
+            localized = mode == "localized"
             flags = [
                 *driver_flags,
                 "-mcpu=arm7tdmi", "-mthumb", "-mthumb-interwork", "-mabi=aapcs",
@@ -176,12 +206,21 @@ class InitialMessageCacheNativeTests(unittest.TestCase):
                 "-fno-pic", "-fno-pie", "-fno-unwind-tables",
                 "-fno-asynchronous-unwind-tables", "-ffunction-sections", "-fdata-sections",
                 "-O1", "-g3", "-DMODERN=1", "-DNONMATCHING=1", "-DBUGFIX=1",
-                f"-DFE8_EXPANSION_ENABLED_LOCALE_MASK={locale_mask}u",
-                "-DFE8_EXPANSION_DEFAULT_LOCALE_ID=0", "-DFE8_EXPANSION_STARTER_CONTENT=0",
+                f"-DFE8_EXPANSION_ENABLED_LOCALE_MASK={3 if localized else locale_mask}u",
+                f"-DFE8_EXPANSION_DEFAULT_LOCALE_ID={1 if localized else 0}",
+                "-DFE8_EXPANSION_STARTER_CONTENT=0",
                 "-I" + str(ROOT / "include"), "-I" + str(ROOT), "-I" + str(work),
                 "-include", header,
                 "-Werror=implicit-function-declaration", "-Werror=incompatible-pointer-types",
             ]
+            if mode == "singleton":
+                flags.append("-DNATIVE_SINGLETON_TEXT=1")
+            elif mode == "terminator":
+                flags.append("-DNATIVE_TERMINATOR_TEXT=1")
+            elif mode == "controls":
+                flags.append("-DNATIVE_CONTROL_TEXT=1")
+            elif localized:
+                flags.append("-DNATIVE_LOCALIZED_TEXT=1")
             if capacity:
                 flags.append("-DNATIVE_TRANSFORM_CAPACITY=1")
             sources = [
@@ -196,6 +235,12 @@ class InitialMessageCacheNativeTests(unittest.TestCase):
                     "native_transform_runtime.c" if transform else "initial_cache_native.c"
                 ),
             ]
+            if localized:
+                from scripts.localization.game_catalog.tests.runtime.test_localized_game_text_runtime import (
+                    LocalizedGameTextRuntimeTests,
+                )
+                _, fixture = LocalizedGameTextRuntimeTests()._write_runtime_fixture(work)
+                sources.append(fixture)
             objects = []
             for path in sources:
                 target = work / path.with_suffix(".o").name
@@ -223,6 +268,17 @@ class InitialMessageCacheNativeTests(unittest.TestCase):
                 "-o", work / "sound/music_player_table.o",
             ], cwd=ROOT)
             linker = work / "module.ld"
+            # An absent compressed bit selects an out-of-range child in the
+            # old singleton tree; controlled ROM bytes make that observable.
+            singleton_sections = (
+                "*(.rodata.CompressedText_*) KEEP(*(.singleton_sentinel))"
+                if mode == "singleton" else ""
+            )
+            singleton_poison = (
+                ".singleton_poison (gMsgHuffmanTable + 0x3fffc) : "
+                "{ KEEP(*(.singleton_poison)) } > ROM"
+                if mode == "singleton" else ""
+            )
             linker.write_text(f"""
 OUTPUT_ARCH(arm)
 ENTRY(Init)
@@ -236,8 +292,9 @@ SECTIONS {{
  .rom : {{
    KEEP({work}/header.o(.text))
    KEEP({work}/boot.o(.text.boot))
-   *(.text*) *(.rodata*) *(.locale_data) . = ALIGN(4);
+   *(.text*) {singleton_sections} *(.rodata*) *(.locale_data) . = ALIGN(4);
  }} > ROM
+ {singleton_poison}
  .data : {{
    __data_start = .; *(.data*) . = ALIGN(4); __data_end = .;
  }} > EWRAM AT> ROM
@@ -271,6 +328,25 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
                 *(["--remove-section=.data"] if empty_data else []), elf, rom,
             ], cwd=work)
             self.assertLessEqual(rom.stat().st_size, 1024 * 1024)
+            layout = {}
+            if mode == "singleton":
+                rom_bytes = rom.read_bytes()
+                for name in (
+                    "CompressedText_MSG_CACHE_ZERO", "CompressedText_MSG_CACHE_ONE",
+                    "CompressedText_MSG_ODD", "CompressedText_MSG_FACE_AFTER_ODD",
+                    "gSingletonSentinel", "gSingletonPoison", "gMsgHuffmanTable",
+                ):
+                    address = resolve_elf_symbol_address(elf, name, tools["MODERN_NM"])
+                    layout[name] = {
+                        "address": hex(address), "first_byte": rom_bytes[address - 0x08000000],
+                    }
+                self.assertEqual(
+                    int(layout["gSingletonPoison"]["address"], 16)
+                    - int(layout["gMsgHuffmanTable"]["address"], 16),
+                    0x3fffc,
+                )
+                self.assertEqual(layout["gSingletonSentinel"]["first_byte"], 1)
+                self.assertEqual(layout["gSingletonPoison"]["first_byte"], ord("A"))
             _, size = resolve_elf_symbol(elf, "gInitialCacheProbe", tools["MODERN_NM"])
             record_count = 47 if transform else 6
             record_width = 32 if transform else 16
@@ -308,9 +384,11 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
                 for offset in range(0, size, 4)
             )
             phase, count, buffer_bytes, decoder, initial_id = struct.unpack_from("<5I", data)
+            expected_count = 28 if localized else (10 if transform else len(messages))
+            expected_buffer = 0x1600 if localized else 0x1000
             self.assertEqual(
                 (phase, count, buffer_bytes, initial_id),
-                (2, 10 if transform else 4, 0x1000, 0),
+                (2, expected_count, expected_buffer, 0),
             )
             self.assertGreaterEqual(decoder, 0x03000000)
             self.assertLess(decoder, 0x03007800)
@@ -324,6 +402,7 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
             print(json.dumps({
                 "message_count": count, "buffer_bytes": buffer_bytes,
                 "decoder_address": hex(decoder), "rom_bytes": rom.stat().st_size,
+                "singleton_layout": layout,
                 "records": [
                     {"id": identifier, "length": length, "hex": text.hex()}
                     for identifier, length, text in records
@@ -332,8 +411,40 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
             return records
 
     def test_cold_zero_lookup_and_valid_cache_transitions(self):
-        self.assertEqual(self.run_native_scenario(), _EXPECTED_CACHE_RECORDS)
+        self.assertEqual(self.run_cache_scenario(), [
+            (0, 10, b"Cache zero"), (0, 10, b"Cache zero"),
+            (1, 9, b"Cache one"), (0, 10, b"Cache zero"),
+            (2, 3, b"Odd"), (3, 5, b"A\x10\x00\x01\x00"),
+        ])
 
+    def test_odd_and_even_literals_terminate_on_native_arm(self):
+        self.assertEqual(self.run_cache_scenario(mode="terminator"), _EXPECTED_CACHE_RECORDS)
+
+    def test_singleton_huffman_messages_decode_on_native_arm(self):
+        self.assertEqual(self.run_cache_scenario(mode="singleton"), [
+            (0, 0, b""), (0, 0, b""), (1, 0, b""),
+            (0, 0, b""), (2, 0, b""), (3, 0, b""),
+        ])
+
+    def test_control_operands_decode_on_native_arm(self):
+        self.assertEqual(self.run_cache_scenario(mode="controls"), [
+            (0, 7, b"\xe4\xb8\x80\x10\x00\x01\x00"),
+            (1, 6, b"A\x10\x10\x00B\x00"),
+            (2, 5, b"A\x80\x10B\x00"),
+            (3, 7, b"\xe4\xb8\x80\x80\x10B\x00"),
+            (4, 4, b"\x80\x00\x01\x00"),
+            (5, 5, b"\x80\x01\x00B\x00"),
+        ])
+
+    def test_localized_control_operands_decode_on_native_arm(self):
+        self.assertEqual(self.run_cache_scenario(mode="localized"), [
+            (19, 11, b"\x10\x00\x01\xe7\x8c\xab\x80\x01\x00A\x00"),
+            (20, 5, b"\x10\x01\x00A\x00"),
+            (21, 5, b"\x10\x00\x00A\x00"),
+            (22, 11, b"<!LOC_BAD!>"),
+            (26, 12, b"\x80\x01\x00fallback\x00"),
+            (27, 11, b"<!LOC_BAD!>"),
+        ])
     def test_native_transforms_preserve_control_operands_and_boundaries(self):
         expected = [
             b"A\x10\x10\0B\x80\x20\0",
@@ -353,7 +464,7 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
         ]
         for locale_mask in (1, 0x81):
             with self.subTest(locale_mask=locale_mask):
-                records = self.run_native_scenario(transform=True, locale_mask=locale_mask)
+                records = self.run_cache_scenario(mode="transform", locale_mask=locale_mask)
                 self.assertEqual(records[:len(expected)], [
                     (index, len(text), text) for index, text in enumerate(expected)
                 ])
@@ -392,7 +503,7 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
     def test_native_transform_capacity_and_guard(self):
         marker = b"<!LOC_OVF!>\0"
         expected = [b"aaa\0", marker, marker, b"Paaa\0", marker, marker, b"XYZXYZ\0"]
-        records = self.run_native_scenario(transform=True, capacity=True)
+        records = self.run_cache_scenario(mode="transform", capacity=True)
         self.assertEqual(records[14:21], [
             (index, len(text), text) for index, text in enumerate(expected, 14)
         ])
@@ -484,11 +595,10 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
             ]
             self.assertEqual(len(observations), 1)
             self.assertEqual(
-                observations[0]["records"],
-                [
-                    {"id": identifier, "length": length, "hex": text.hex()}
-                    for identifier, length, text in _EXPECTED_CACHE_RECORDS
-                ],
+                [record["hex"] for record in observations[0]["records"]],
+                ["4361636865207a65726f", "4361636865207a65726f",
+                 "4361636865206f6e65", "4361636865207a65726f",
+                 "4f6464", "4110000100"],
             )
             stages = set()
             for record in compiler_log.read_bytes().split(b"\0\0"):

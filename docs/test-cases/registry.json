@@ -419,6 +419,7 @@
         "https://github.com/laqieer/fireemblem8-expansion/issues/365",
         "https://github.com/laqieer/fireemblem8-expansion/issues/363",
         "https://github.com/laqieer/fireemblem8-expansion/issues/377",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/374",
         "https://github.com/laqieer/fireemblem8-expansion/issues/512"
       ],
       "reference": "docs/quickstart.md",
@@ -430,6 +431,7 @@
         "TC-BUILD-GCC14-MENU-RETURN-001",
         "TC-TEXT-INITIAL-CACHE-001",
         "TC-TEXT-NATIVE-TRANSFORM-001",
+        "TC-TEXT-NATIVE-GRAMMAR-001",
         "TC-TEXT-NATIVE-TERMINATOR-001"
       ]
     },
@@ -870,6 +872,47 @@
   ],
   "cases": [
     {
+      "id": "TC-TEXT-NATIVE-GRAMMAR-001",
+      "title": "Admit the bytes consumed by native text",
+      "feature_id": "modern-framework-build",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/374"
+      ],
+      "document": "docs/text_generation.md",
+      "anchor": "tc-text-native-grammar-001-admit-the-bytes-consumed-by-native-text",
+      "profiles": [
+        "Host text generation for shared, archival-selected and project-selected native messages",
+        "Modern debug/AAPCS English-only ROM under libmGBA"
+      ],
+      "purpose": "Validate native glyph and control boundaries against the legacy bounded consumer while preserving localized UTF-8 generation.",
+      "prerequisites": "Python 3, GNU Make, host C compiler, ARM toolchain and libmGBA; run from the repository root with owned temporary fixtures.",
+      "actions": "Exercise the actual generator CLI, generated Huffman decoder and bounded legacy parser on high glyphs, controls and zero operands; run the shared, archival-selected and project-selected Make controls, localized compatibility and debug ROM checks.",
+      "expected_result": "Valid native bytes are published and decoded intact; malformed control-consumed terminators and unencodable adjacent zeros preserve previous outputs. Localized inputs remain compatible and both debug SRAM controls pass.",
+      "negative_control": "UTF-8 boundary inference rejects valid native glyph/control combinations and publishes a stream whose control consumes the terminator.",
+      "interactions": "Reuses existing native and localized grammars and output publication; selected-reference and transformed-storage admission remain separate issue 374 obligations. No new feature flag or conflicting profile.",
+      "save_compatibility": "No save format, persistent state or runtime ABI changes.",
+      "cleanup": "Tests remove only their own temporary inputs and outputs; preserve existing builds and user work.",
+      "limitations": "The native Huffman format cannot encode adjacent zero bytes. This case does not prove selected references or transformed-storage capacity; no manual criterion.",
+      "automation": [
+        {
+          "command": "python3 -m unittest scripts.texttools.tests.test_textprocess_publication.TextPublicationTests.test_native_grammar_matches_bounded_runtime_before_publication scripts.texttools.tests.test_textprocess_publication.TextPublicationTests.test_make_rebuilds_both_shared_text_goals_when_generator_changes -v",
+          "evidence": "scripts/texttools/tests/test_textprocess_publication.py"
+        },
+        {
+          "command": "python3 -m unittest scripts.modernize.tests.test_expansion_config.ProjectSelectionIdentityTests.test_transitive_non_txt_text_changes_refresh_the_actual_message_outputs -v",
+          "evidence": "scripts/modernize/tests/test_expansion_config.py"
+        },
+        {
+          "command": "python3 -m unittest scripts.localization.game_catalog.tests.test_modern_english_bundle.SelectedSourceCompatibilityTests -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_modern_english_bundle.py"
+        },
+        {
+          "command": "make -j4 expansion-modern-localization-runtime-debug-check MODERN_CONFIG=debug MODERN_ABI=aapcs",
+          "evidence": "modern.mk"
+        }
+      ]
+    },
+    {
       "id": "TC-TEXT-NATIVE-TRANSFORM-001",
       "title": "Preserve native control operands and substitutions",
       "feature_id": "modern-framework-build",
@@ -917,7 +960,7 @@
       "purpose": "Decode a valid first message0 lookup before accepting a cache hit, without changing valid later transitions or archival behavior.",
       "prerequisites": "Existing ARM GCC/binutils, Python and libmGBA; preserve work. No base ROM, save fixture, GUI, external asset or package is needed.",
       "actions": "Boot an owned clean module ROM using generated four-message English input and the real RAM-copied ARM text decoder. Capture actual0,0,1,0,2,3 lookup records, completion, message count, buffer size and decoder address.",
-      "expected_result": "The original four records contain Cache zero10, Cache zero10, Cache one9 and Cache zero10 bytes; the final records contain END3 and PAIR4. Native execution completes with four active messages, a4096-byte buffer and a decoder in IWRAM below the stack.",
+      "expected_result": "The original four records contain Cache zero10, Cache zero10, Cache one9 and Cache zero10 bytes; the final records contain Odd3 and the five raw face-control bytes. Native execution completes with four active messages, a 4096-byte buffer and a decoder in IWRAM below the stack.",
       "negative_control": "The original native consumer returns empty first and second0 records, then correctly decodes1 and returns to0. Missing content, decoder setup failure, a host stub or a phase marker alone is not this negative control.",
       "interactions": "One modern non-CJK validity marker; unchanged public lookup, valid later cache transitions, localized consumer, archival code/data and buffer layout. Existing debug linker gate invokes the native case; release/locale/archival budgets remain complete CI criteria.",
       "save_compatibility": "Transient marker only; no gameplay, save/config/epoch, serialized layout, locale or production generated-content change.",
@@ -957,7 +1000,7 @@
           "evidence": "scripts/texttools/tests/test_textprocess_publication.py"
         },
         {
-          "command": "env -u GBA_PLAYTEST_HOST_ONLY python3 -m unittest scripts.localization.game_catalog.tests.runtime.initial_cache_native.InitialMessageCacheNativeTests.test_cold_zero_lookup_and_valid_cache_transitions -v",
+          "command": "env -u GBA_PLAYTEST_HOST_ONLY python3 -m unittest scripts.localization.game_catalog.tests.runtime.initial_cache_native.InitialMessageCacheNativeTests.test_odd_and_even_literals_terminate_on_native_arm -v",
           "evidence": "scripts/localization/game_catalog/tests/runtime/initial_cache_native.py"
         },
         {

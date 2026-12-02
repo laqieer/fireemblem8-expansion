@@ -955,6 +955,24 @@ class TesterCaseRegistryTests(unittest.TestCase):
     def test_real_repository_complete_registry_passes(self):
         self.assertEqual(check_docs.check_test_case_registry(REAL_REPO_ROOT), [])
 
+    def test_native_grammar_case_is_indexed_with_automation(self):
+        registry, errors = check_docs.parse_test_case_registry(REAL_REPO_ROOT)
+        self.assertEqual(errors, [])
+        case_id = "TC-TEXT-NATIVE-GRAMMAR-001"
+        feature = next(item for item in registry["features"] if item["id"] == "modern-framework-build")
+        case, = [item for item in registry["cases"] if item["id"] == case_id]
+        self.assertEqual(feature["required_cases"].count(case_id), 1)
+        self.assertEqual(case["feature_id"], feature["id"])
+        self.assertIn("https://github.com/laqieer/fireemblem8-expansion/issues/374", case["issue_urls"])
+        self.assertTrue(
+            {
+                "scripts/texttools/tests/test_textprocess_publication.py",
+                "scripts/modernize/tests/test_expansion_config.py",
+                "scripts/localization/game_catalog/tests/test_modern_english_bundle.py",
+                "modern.mk",
+            } <= {item["evidence"] for item in case["automation"]},
+        )
+
     def test_runtime_inputs_case_is_indexed_with_focused_procedure(self):
         registry, errors = check_docs.parse_test_case_registry(REAL_REPO_ROOT)
         self.assertEqual(errors, [])
