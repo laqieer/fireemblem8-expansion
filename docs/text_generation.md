@@ -15,6 +15,14 @@ input file. An absolute script path also works from another working directory,
 including paths with spaces; the sibling `huffman` import does not require
 installing another package.
 
+For native UTF-8 output, an unpaired final literal before `[X]` is emitted
+separately from the zero terminator. The native Huffman decoder omits a zero
+high byte, so combining them would decode beyond the authored message.
+`TC-TEXT-NATIVE-TERMINATOR-001` in the
+[core framework cases](test-cases/core-framework.md#tc-text-native-terminator-001-preserve-native-huffman-terminators)
+exercises the generated stream and the ARM consumer. General control and
+selected-source admission remain separate; this fix adds no project flag.
+
 ## Publication contract
 
 [Issue #268](https://github.com/laqieer/fireemblem8-expansion/issues/268) fixes
@@ -32,8 +40,8 @@ keeps the existing inode and modification time. Existing permission bits are
 preserved; new files use ordinary `0666` creation subject to the caller's
 umask. Existing output symlinks are resolved to their targets before staging.
 Only the invocation's own staged paths are cleaned, and failures propagate.
-No parser, message ID, Huffman table, encoding or generated-byte format is
-changed.
+The publication fix itself did not change the parser, message IDs, Huffman
+table, encoding or generated-byte format.
 
 This is **per-file atomicity**, not a multi-file transaction. A replace failure
 after the header was committed can leave a complete new header and complete

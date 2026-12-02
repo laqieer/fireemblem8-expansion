@@ -23,6 +23,11 @@ from host_mode import host_only_enabled
 _NATIVE_TOOLS = (
     ("MODERN_CC", "gcc"), ("MODERN_NM", "nm"), ("MODERN_OBJCOPY", "objcopy"),
 )
+_EXPECTED_CACHE_RECORDS = [
+    (0, 10, b"Cache zero"), (0, 10, b"Cache zero"),
+    (1, 9, b"Cache one"), (0, 10, b"Cache zero"),
+    (2, 3, b"END"), (3, 4, b"PAIR"),
+]
 
 
 def _selected_tools(environment):
@@ -152,7 +157,9 @@ class InitialMessageCacheNativeTests(unittest.TestCase):
             else:
                 source.write_text(
                     "## MSG_CACHE_ZERO\nCache zero[.][X]\n"
-                    "## MSG_CACHE_ONE\nCache one[.][X]\n",
+                    "## MSG_CACHE_ONE\nCache one[.][X]\n"
+                    "## MSG_CACHE_ODD\nEND[X]\n"
+                    "## MSG_CACHE_EVEN\nPAIR[X]\n",
                     encoding="ascii",
                 )
                 definitions.write_text("[X] = 0\n[.] = 31\n", encoding="ascii")
@@ -265,7 +272,7 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
             ], cwd=work)
             self.assertLessEqual(rom.stat().st_size, 1024 * 1024)
             _, size = resolve_elf_symbol(elf, "gInitialCacheProbe", tools["MODERN_NM"])
-            record_count = 47 if transform else 4
+            record_count = 47 if transform else 6
             record_width = 32 if transform else 16
             record_stride = 8 + record_width
             self.assertEqual(size, 20 + record_count * record_stride)
@@ -303,7 +310,7 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
             phase, count, buffer_bytes, decoder, initial_id = struct.unpack_from("<5I", data)
             self.assertEqual(
                 (phase, count, buffer_bytes, initial_id),
-                (2, 10 if transform else 2, 0x1000, 0),
+                (2, 10 if transform else 4, 0x1000, 0),
             )
             self.assertGreaterEqual(decoder, 0x03000000)
             self.assertLess(decoder, 0x03007800)
@@ -325,10 +332,7 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
             return records
 
     def test_cold_zero_lookup_and_valid_cache_transitions(self):
-        self.assertEqual(self.run_native_scenario(), [
-            (0, 10, b"Cache zero"), (0, 10, b"Cache zero"),
-            (1, 9, b"Cache one"), (0, 10, b"Cache zero"),
-        ])
+        self.assertEqual(self.run_native_scenario(), _EXPECTED_CACHE_RECORDS)
 
     def test_native_transforms_preserve_control_operands_and_boundaries(self):
         expected = [
@@ -480,9 +484,11 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
             ]
             self.assertEqual(len(observations), 1)
             self.assertEqual(
-                [record["hex"] for record in observations[0]["records"]],
-                ["4361636865207a65726f", "4361636865207a65726f",
-                 "4361636865206f6e65", "4361636865207a65726f"],
+                observations[0]["records"],
+                [
+                    {"id": identifier, "length": length, "hex": text.hex()}
+                    for identifier, length, text in _EXPECTED_CACHE_RECORDS
+                ],
             )
             stages = set()
             for record in compiler_log.read_bytes().split(b"\0\0"):

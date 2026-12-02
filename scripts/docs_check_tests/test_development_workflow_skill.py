@@ -239,7 +239,9 @@ PUBLICATION_PROTOCOL_FIELDS = {
     "Push failure": {"explicit-blocker-no-success-claim"},
 }
 REVIEW_OWNERSHIP_FIELDS = {
-    "Reviewer": {"distinct-from-coordinator", "distinct-from-implementer", "read-only", "bounded"},
+    "Reviewer": {
+        "distinct-from-coordinator", "distinct-from-implementer", "instruction-committed", "bounded",
+    },
     "Coordinator implementation": {"same-actual-owner-permitted", "no-aliases"},
     "Delegated local proof": {"terminal-owner-handoff", "descendant-and-trailers", "assigned-scope-and-resources"},
     "Coordinator local proof": {
@@ -2790,7 +2792,10 @@ class DevelopmentWorkflowSkillTests(unittest.TestCase):
                 else:
                     session.begin(runtime, reviewer, duration=1, max_files=3)
                     report = session.finish(runtime)
-                    self.assertTrue(report.read_only)
+                    self.assertEqual(
+                        report.instructions,
+                        runtime.calls[0][1]["instructions"])
+                    self.assertTrue(report.logical_closed)
                     self.assertEqual(report.owner, reviewer)
                     self.assertEqual(session.lease.outcome, "completed")
 
@@ -4590,9 +4595,11 @@ printf '%s\t%s\t%s\n' "$result" \
             if item["id"] == "workflow-governance"
         )
         expected_cases = [
+            "TC-WORKFLOW-REMOTE-COMPLETION-001",
             "TC-WORKFLOW-PRIVATE-CI-001",
             "TC-OWNERSHIP-SEALED-PLATFORM-STORAGE-001",
             "TC-WORKFLOW-AGENT-HANDOFF-001",
+            "TC-WORKFLOW-CLI-HISTORY-001",
             "TC-WORKFLOW-HOST-PYTHON-DEPS-001",
             "TC-WORKFLOW-HOST-PLATFORM-001",
             "TC-WORKFLOW-REPORTER-RUNTIME-001",

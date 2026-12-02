@@ -156,6 +156,11 @@ def fetch_candidate(client, repository, number):
     return state, lines
 
 
+def _candidate_authority_identity(pr):
+    return (pr.repository, pr.repository_id, pr.repository_owner_id, pr.pull_request_id,
+            pr.pull_request_node_id, pr.number, pr.head_sha, pr.head_ref, pr.base_ref)
+
+
 def _decision_at(client, pr, revision):
     reporter.expect_sha(revision, "decision revision")
     response = client.request(
@@ -195,13 +200,20 @@ def validate_control_collection(raw, revision, repository):
         stack = record["stack"]
         require((stack["depth"] == 0) == (stack["parent_pr"] is None)
                 and stack["parent_pr"] != number, "invalid current decision stack")
-        require(stack["depth"] < 3 or stack["exception_reason"] is not None,
-                "current deep stack lacks its exception")
+        require((stack["depth"] == 3) == (stack["exception_reason"] is not None),
+                "current stack exception does not match its depth")
         if number in baseline:
             require(record["pilot"] == {"included": False, "disposition": "baseline-only"},
                     "frozen baseline record cannot become a current safety latch")
         else:
             paused |= record["pilot"]["disposition"] == "paused"
+    records_by_number = {item["pull_request"]: item for item in records}
+    for item in records:
+        stack = item["stack"]
+        parent = records_by_number.get(stack["parent_pr"])
+        if parent is not None:
+            require(stack["depth"] == parent["stack"]["depth"] + 1,
+                    "current stack parent and child depths contradict")
     artifacts = reporter.expect_list(raw["artifacts"], "current artifact records")
     ids, unique = [], []
     for record in artifacts:
@@ -722,7 +734,7 @@ def _local_override_scope(root, data, number, head, raw, changed_lines):
     return _override_scope(files, raw, number, lambda: reporter.load_decisions_from_commit(root, base))
 
 
-def fetch_decision(client, pr, changed_lines):
+def fetch_decision(client, pr, changed_lines, *, review_tools=None):
     oid = None
     raw = None
     try:
@@ -732,6 +744,51 @@ def fetch_decision(client, pr, changed_lines):
     selected = select_mode(raw, number=pr.number, head_sha=pr.head_sha, decision_oid=oid,
                            changed_lines=changed_lines,
                            verify_override=lambda record: _verify_remote_override(client, pr, record, raw, changed_lines))
+    if not selected.known and raw is not None:
+        try:
+            reporter.expect_int(changed_lines, "changed lines", 0)
+            validate_control_collection(raw, pr.head_sha, pr.repository)
+            require(all(item["pull_request"] != pr.number for item in raw["pull_requests"]),
+                    "candidate decision record is present")
+            response = client.request("GET", github._endpoint(pr.repository, "git/commits/" + pr.head_sha),
+                                      label="candidate decision commit")
+            require(not response.headers.get("link") and response.payload["sha"] == pr.head_sha,
+                    "candidate decision commit is incomplete or changed")
+            root = reporter.expect_sha(response.payload["tree"]["sha"], "candidate decision root tree")
+            directory = _tree_entry(client, pr.repository, root, ".github")
+            require((directory["type"], directory["mode"]) == ("tree", "040000"),
+                    "candidate decision directory is not a regular tree")
+            entry = _tree_entry(client, pr.repository, directory["sha"], reporter.DECISION_RECORD_PATH.name)
+            require(entry["type"] == "blob" and entry["mode"] in {"100644", "100755"}
+                    and entry["sha"] == oid, "candidate decision is not the selected regular blob")
+            control = fetch_pilot_control(client, pr.repository, pr.repository_id)
+            require(pr.base_ref == control.default_ref,
+                    "unrecorded candidate is not rooted in the current default branch")
+            if pr.base_sha != control.commit_sha:
+                require(frozen_base(client, replace(pr, head_sha=control.commit_sha)) == pr.base_sha,
+                        "unrecorded candidate base snapshot is not in the current default history")
+                base = frozen_base(client, pr)
+                require(base == frozen_base(client, replace(pr, base_sha=control.commit_sha)),
+                    "unrecorded candidate merge base changed")
+                require(review_tools is not None, "unique merge-base validation is unavailable")
+                tree = review_tools.tree(pr.head_sha)
+                require(tree.git("rev-parse", "--is-shallow-repository").strip() == b"false",
+                        "unique merge-base history is shallow")
+                request = {"candidate_sha": pr.head_sha, "base_sha": base}
+                review_tools.validate_base(request, pr.base_sha)
+                review_tools.validate_base(request, control.commit_sha)
+                require(tree.git("rev-parse", "--is-shallow-repository").strip() == b"false",
+                        "unique merge-base history became shallow")
+            after, after_lines = fetch_candidate(client, pr.repository, pr.number)
+            require(_candidate_authority_identity(after) == _candidate_authority_identity(pr)
+                    and (after.base_sha, after_lines) == (pr.base_sha, changed_lines),
+                    "unrecorded candidate changed during observation")
+            require(fetch_pilot_control(client, pr.repository, pr.repository_id).identity == control.identity,
+                    "pilot control changed during observation")
+            return GateDecision(pr.head_sha, oid, "concurrent", "verified-absent-root",
+                                True, True, control.paused, control)
+        except (KeyError, TypeError, ValueError, OSError, reporter.PilotDataError, github.MetadataEditError) as error:
+            return replace(selected, reason="unknown-decision: " + str(error)[:512])
     if selected.known:
         try:
             stack_default = _validate_live_stack(client, pr, raw)
@@ -1135,17 +1192,21 @@ def begin_candidate(state, pr, base, decision, *, runs=None):
     return record
 
 
-def begin_observed_candidate(client, state, number):
+def begin_observed_candidate(client, state, number, *, review_tools=None):
     """Intake from one refreshed candidate/control/run observation under the caller's lock."""
     handoff.validate_state(state)
     pr, lines = fetch_candidate(client, state["repository"], number)
-    decision = fetch_decision(client, pr, lines)
+    decision = fetch_decision(client, pr, lines, review_tools=review_tools)
     require(decision.known and decision.control is not None, "live intake authority is unavailable")
     base = frozen_base(client, pr)
     runs = github.list_candidate_runs(client, pr, include_dispatch=True)
-    after, _ = fetch_candidate(client, pr.repository, number)
-    require((after.head_sha, after.head_ref, after.base_ref) == (pr.head_sha, pr.head_ref, pr.base_ref)
-            and frozen_base(client, after) == base, "candidate changed during intake")
+    after, after_lines = fetch_candidate(client, pr.repository, number)
+    require(_candidate_authority_identity(after) == _candidate_authority_identity(pr),
+            "candidate changed during intake")
+    if decision.reason == "verified-absent-root":
+        require(after.base_sha == pr.base_sha and after_lines == lines,
+                "unrecorded candidate base snapshot or size changed during intake")
+    require(frozen_base(client, after) == base, "candidate merge base changed during intake")
     require(fetch_pilot_control(client, pr.repository, pr.repository_id).identity == decision.control.identity,
             "pilot control changed during intake")
     return begin_candidate(state, after, base, decision, runs=runs)
@@ -1159,7 +1220,8 @@ def _validate_local_checks(checks):
 
 def validate_local_validation(local):
     handoff.fields(local, "coordinator_id repository pr_number head_sha base_sha base_ref branch worktree "
-                   "git_identity registered_at clock required_checks checks")
+                   "git_identity registered_at clock required_checks checks"
+                   + (" definition_sets" if isinstance(local, dict) and "definition_sets" in local else ""))
     handoff.text(local["coordinator_id"], maximum=128, pattern=handoff.ID_RE)
     handoff.text(local["repository"], maximum=256, pattern=observations.REPOSITORY_RE)
     handoff.integer(local["pr_number"], minimum=1)
@@ -1177,11 +1239,77 @@ def validate_local_validation(local):
     for key in ("device", "inode"):
         handoff.integer(local["git_identity"][key])
     _validate_local_checks(local["required_checks"])
+    has_definition_sets = "definition_sets" in local
+    definitions = local["definition_sets"] if has_definition_sets else None
+    if has_definition_sets:
+        for definition_set in handoff.items(definitions, maximum=32):
+            _validate_local_checks(definition_set)
+        require(all(definition_set not in definitions[:index]
+                    for index, definition_set in enumerate(definitions)),
+                "duplicate captured definition set")
     for check_id, captured in handoff.named_records(local["checks"]):
-        handoff.fields(captured, "definitions observation")
+        handoff.fields(captured, ("definition_index" if has_definition_sets else "definitions")
+                       + " observation")
         handoff.validate_check(captured["observation"])
         require(captured["observation"]["id"] == check_id, "captured check ID mismatch")
-        _validate_local_checks(captured["definitions"])
+        if not has_definition_sets:
+            _validate_local_checks(captured["definitions"])
+        else:
+            handoff.integer(captured["definition_index"], maximum=31)
+            require(captured["definition_index"] < len(definitions), "captured definition index missing")
+
+
+def _captured_definitions(local, captured):
+    if "definition_sets" in local:
+        return local["definition_sets"][captured["definition_index"]]
+    return captured["definitions"]
+
+
+def _json_footprint(value):
+    pending = [value]
+    nodes = 0
+    while pending:
+        item = pending.pop()
+        nodes += 1
+        if isinstance(item, dict):
+            nodes += len(item)
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+    size = len(json.dumps(value, ensure_ascii=True, allow_nan=False, sort_keys=True,
+                          separators=(",", ":")))
+    return nodes, size
+
+
+def compact_local_validation(local):
+    validate_local_validation(local)
+    if "definition_sets" in local:
+        used = {captured["definition_index"] for captured in local["checks"].values()}
+        definitions = [snapshot for index, snapshot in enumerate(local["definition_sets"])
+                       if index in used]
+    else:
+        definitions = []
+    checks = {}
+    for check_id, captured in local["checks"].items():
+        snapshot = _captured_definitions(local, captured)
+        try:
+            index = definitions.index(snapshot)
+        except ValueError:
+            index = len(definitions)
+            definitions.append(snapshot)
+        checks[check_id] = {"definition_index": index, "observation": captured["observation"]}
+    prepared = {**local, "definition_sets": definitions, "checks": checks}
+    if prepared == local:
+        return False
+    before_nodes, before_bytes = _json_footprint(local)
+    after_nodes, after_bytes = _json_footprint(prepared)
+    if (after_nodes > before_nodes or after_bytes > before_bytes
+            or (after_nodes, after_bytes) == (before_nodes, before_bytes)):
+        return False
+    local["definition_sets"] = definitions
+    local["checks"] = checks
+    validate_local_validation(local)
+    return True
 
 
 def _local_delegations(state, pr):
@@ -1227,7 +1355,7 @@ def register_local_validation(state, record, pr, worktree, required_checks):
         "head_sha": pr.head_sha, "base_sha": record["base_sha"], "base_ref": pr.base_ref,
         "branch": pr.head_ref, "worktree": str(worktree), "git_identity": current["identity"],
         "registered_at": clock["at"], "clock": clock,
-        "required_checks": copy.deepcopy(required_checks), "checks": {},
+        "required_checks": copy.deepcopy(required_checks), "definition_sets": [], "checks": {},
     }
     validate_local_validation(local)
     record["local_validation"] = local
@@ -1256,6 +1384,7 @@ def capture_local_check(state, record, pr, check_id, trusted_executor=None):
                "required_checks": definitions}
     entry = {"assignment": context, "checks": []}
     local["checks"].pop(check_id, None)
+    compact_local_validation(local)
     started = observations.utc_now()
     try:
         check = handoff.capture_check(entry, check_id, pr.head_sha, trusted_executor, task_owned=False)
@@ -1269,7 +1398,16 @@ def capture_local_check(state, record, pr, check_id, trusted_executor=None):
                  "measurements": dict.fromkeys(handoff.METRICS),
                  "detail": "local capture unavailable: " + str(error)[:2000]}
         handoff.validate_check(check)
-    local["checks"][check_id] = {"definitions": definitions, "observation": check}
+    if "definition_sets" in local:
+        try:
+            definition_index = local["definition_sets"].index(definitions)
+        except ValueError:
+            definition_index = len(local["definition_sets"])
+            local["definition_sets"].append(definitions)
+        local["checks"][check_id] = {"definition_index": definition_index, "observation": check}
+    else:
+        local["checks"][check_id] = {"definitions": definitions, "observation": check}
+        compact_local_validation(local)
     return check
 
 
@@ -1281,7 +1419,7 @@ def coordinator_local_ready(state, record, pr):
         for check_id, definition in local["required_checks"].items():
             captured = local["checks"][check_id]
             check = captured["observation"]
-            if (captured["definitions"] != local["required_checks"]
+            if (_captured_definitions(local, captured) != local["required_checks"]
                     or any(check[key] != expected for key, expected in (
                         ("contract", definition["contract"]), ("evidence_id", definition["evidence_id"]),
                         ("parent_sha", local["base_sha"]), ("result_sha", local["head_sha"]),
@@ -1363,10 +1501,12 @@ def _candidate_runs(state, record, pr, runs):
 
 
 def assess_candidate(state, record, decision, pr, session, facts, triage, checks, runs,
-                     *, family_evidence=None, accepted_security=(), criteria_ready=False):
+                     *, family_evidence=None, accepted_security=(), criteria_ready=False,
+                     cli_events=(), cli_events_complete=False):
     """Consume existing typed observations. Does not dispatch, merge or launch a watcher."""
     handoff.validate_state(state)
     require(type(criteria_ready) is bool, "objective/manual readiness must be an actual decision")
+    require(type(cli_events_complete) is bool, "CLI snapshot completeness must be explicit")
     require(find_candidate(state, candidate_identity(record)) == record, "unrecorded candidate")
     require((pr.repository, pr.number, session.head, session.identity) ==
             (state["repository"], record["pr_number"], record["head_sha"],
@@ -1396,7 +1536,9 @@ def assess_candidate(state, record, decision, pr, session, facts, triage, checks
     if handoff.availability_errors(state, observations.utc_now()):
         scheduling.append("coordinator-unavailable")
     try:
-        ready, clean = session.review_state(facts, triage, pre_review_required=decision.pre_review_required)
+        ready, clean = session.review_state(
+            facts, triage, pre_review_required=decision.pre_review_required,
+            cli_events=cli_events, cli_events_complete=cli_events_complete)
         if not ready or not clean:
             missing.append("exact-clean-review")
         if (rebound and clean and reporter.parse_time(triage[-1].fact.submitted_at, "review") <
@@ -1417,14 +1559,17 @@ def assess_candidate(state, record, decision, pr, session, facts, triage, checks
         scheduling.append("architecture-hold")
     if decision.pre_review_required:
         report, lease = session.report, session.lease
-        ownership = session.owners.records.get(id(session)) if session.owners is not None else None
+        try:
+            ownership = (session.owners is not None and report is not None
+                         and session.owners.owns_completed_report(session, report))
+        except ValueError:
+            ownership = False
         if (report is None or lease is None or not lease.finished or lease.outcome != "completed"
-                or not report.completed or not report.read_only or report.subjects != session.scope
+                or not report.completed or not report.logical_closed
+                or report.subjects != session.scope
                 or report.owner in {session.coordinator, session.implementer}
                 or (lease.task, lease.owner, lease.head) != (report.task, report.owner, report.head)
-                or ownership is None or ownership[3]
-                or (ownership[0][:2], ownership[1], ownership[2]) != (
-                    session.identity[:2], report.head, report.subjects)
+                or not ownership
                 or (facts and reporter.parse_time(report.completed_at, "pre-review completion") >=
                     min(reporter.parse_time(fact.submitted_at, "remote review") for fact in facts))):
             scheduling.append("unbound-original-review-context")
@@ -1541,10 +1686,11 @@ def evidence_comment(assessment, preserved_text=""):
 
 
 def assess_observed(client, state, record, session, triage, review_tools, *,
-                    family_evidence=None, accepted_security=(), criteria_ready=False):
+                    family_evidence=None, accepted_security=(), criteria_ready=False,
+                    cli_events=(), cli_events_complete=False):
     """Refresh through #177/#179 and validate the unique actual Git merge base."""
     pr, lines = fetch_candidate(client, state["repository"], record["pr_number"])
-    decision = fetch_decision(client, pr, lines)
+    decision = fetch_decision(client, pr, lines, review_tools=review_tools)
     require(decision.known, "live decision authority is unavailable")
     request = {"candidate_sha": pr.head_sha, "base_sha": record["base_sha"]}
     review_tools.validate_base(request, pr.base_sha)
@@ -1572,7 +1718,8 @@ def assess_observed(client, state, record, session, triage, review_tools, *,
     assessment = assess_candidate(
         state, record, decision, after, session, facts, triage, checks, runs,
         family_evidence=family_evidence, accepted_security=accepted_security,
-        criteria_ready=criteria_ready)
+        criteria_ready=criteria_ready, cli_events=cli_events,
+        cli_events_complete=cli_events_complete)
     return assessment, runs
 
 
