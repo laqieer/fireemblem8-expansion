@@ -2011,7 +2011,7 @@ class CliReviewRuntimeTests(unittest.TestCase):
                 with self.assertRaisesRegex(model.ReviewError, "malformed reviewer shell"):
                     model._review_tool_start(
                         {"toolName": "bash", "arguments": {"command": command}},
-                        checkout="/repo", base="a", head="b", assigned_paths=set())
+                        checkout="/repo", assigned_paths=set())
 
     def test_incomplete_triage_cannot_forget_observed_violations(self):
         for case in ("statement-with-missing-shell", "shell-with-invalid-statement",
