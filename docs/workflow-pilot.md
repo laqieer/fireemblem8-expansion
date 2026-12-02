@@ -76,8 +76,9 @@ not imported or executed by that verifier; comments/formatting remain neutral.
 Raw pre-checkout identity/bootstrap and closed no-checkout metadata/security/
 summary adapters stay at their existing workflow authority boundary. Moving
 them into checkout helpers would change that contract and is outside this
-extraction. The eight Build jobs, 31 mirrored validation commands and existing
-master-only build-once patch publisher remain unchanged.
+extraction. Its eight Build jobs, 31 mirrored validation commands and
+master-only build-once patch publisher were unchanged at delivery. Issue #390
+subsequently splits three host groups into independent workers.
 
 Dependencies: delivered workflow, upstream CLI/constants, existing verifier
 and patch publisher. No ownership/SDK prerequisite, extra platform, policy
@@ -215,6 +216,23 @@ current parent head are mandatory. Refresh detects parent or relationship
 movement; unavailable or inconsistent authority remains unknown/broader.
 That fallback can run the full workflow, but live admission through
 `assess_observed` remains held until decision authority is available.
+For a root PR with no decision entry, #492 permits coordinator intake only
+when the exact candidate's complete decision collection is valid and its
+regular Git-tree blob proves that the entry is absent. The actual default
+control and live root PR identity must remain stable during observation.
+If the PR's base snapshot predates the current default tip, both must yield
+the same unique candidate merge base and the snapshot must be an ancestor of
+that tip. The trusted review tools validate both bases with Git's complete
+`merge-base --all`; GitHub's single comparison result alone cannot prove
+uniqueness. Shallow repositories, missing history or tools, and contradictory
+comparisons remain unknown and route the broader full workflow.
+Parent-child records present in the collection must have consistent depths;
+an absent parent record is not a fresh observation of that parent's state.
+This is a conservative concurrent decision with mandatory independent
+pre-review, not a fabricated risk classification. Missing or malformed
+sources, invalid existing entries, moving control or unknown stacked
+parentage remain unknown. Registered local checks and all initial-lane,
+review, security, Build and completion gates still apply.
 PR221's introducing implementation has an explicitly excluded root decision
 in the existing decision file. This is current protocol/lifecycle policy with
 no overrides, not a backdated claim about earlier reviews. Its pre-feature
@@ -266,9 +284,9 @@ The diagnostic classifier can select this path with `--adaptive --repository
 owner/repo`; the Build workflow enables it only when its trusted base contains
 the implementation. A base predating deployment retains the full bootstrap.
 
-There is still **one Build workflow and eight jobs**. A review-first PR event
+There is still **one Build workflow and eleven jobs**. A review-first PR event
 runs identity/router/classifier plus tiny `host-tests`/`build` continuity
-checks; `extended-host-tests` and `legacy` are platform-skipped. Its classifier
+checks; the other five workers are platform-skipped. Its classifier
 is `review-first-classifier`, not full evidence. The canonical `summary`
 deliberately fails with a waiting-for-full explanation until the full run
 replaces it: green preflight is never merge permission. Concurrent candidates
@@ -277,7 +295,7 @@ requested/observed concurrently by the existing delivery coordinator, not a
 new reviewer service.
 
 After accepted clean review and security, the coordinator uses one input-free
-`workflow_dispatch` on the actual candidate branch. All eight jobs run.
+`workflow_dispatch` on the actual candidate branch. All eleven jobs run.
 Before checkout, `event-identity` uses bounded authenticated GitHub metadata
 to resolve one open same-repository PR at that exact branch/head and selects
 its integration-base SHA, even when the default branch predates this feature.
@@ -308,8 +326,11 @@ watchers. The existing assignment/handoff and watcher schemas remain valid.
 
 1. `fetch_candidate`, `fetch_decision` and `frozen_base` collect existing PR,
    immutable decision/current-control and merge-base observations. In a short
-   `locked_state` transaction, `begin_observed_candidate(client, state, number)`
+   `locked_state` transaction, `begin_observed_candidate(client, state, number,
+   review_tools=tools)`
    refreshes candidate/control/run identity and calls `begin_candidate`.
+   The reviewed tools and complete local Git history are required for an
+   unrecorded root with a stale base snapshot; other calls may omit them.
    The lower-level `begin_candidate(..., runs=observed_runs)` requires complete
    observed history and known control for a new intake. It records the exact
    head/base/ref/decision and supersedes
@@ -464,8 +485,18 @@ Native PID/exit/RSS belongs to the **check process**, not an LLM owner.
 Unmeasured quantities remain `null`, not guessed zeroes or resource claims.
 
 Every registered check must finish successfully at the same head/base/worktree.
-Each observation retains the complete registered definition set, so changing,
-adding or removing a criterion invalidates even the remaining captures.
+Each observation retains its exact registered definition set through a
+per-candidate collection of distinct sets, so changing, adding or removing a
+criterion invalidates even the remaining captures. Older v3 documents with
+inline sets remain readable; `agent-handoff compact` converts them under the
+existing lock without discarding observations or distinct stale sets. A legacy
+record stays inline when conversion would not reduce either bounded resource
+without increasing the other. Use one reviewed tool revision for the
+coordinator: older readers reject compact records rather than interpreting
+them. Failures before replacement leave the canonical document unchanged. If
+directory sync fails after replacement, the command reports uncertain
+durability and the coordinator must reload with a compatible reader; it must
+not assume either version was durably committed.
 Re-register after changing a criterion or its
 trusted evidence contract; registration clears all prior captures. Capture
 failures replace prior success with explicit incomplete evidence. Git drift,
@@ -488,14 +519,69 @@ or LLM process measurements.
 
 When the coordinator also implements the candidate, pass that same actual owner
 to both `ReviewSession` roles. The reviewer must still differ from both roles;
-self-review rejects before task launch. Read-only actions, exact task/head/scope,
+the dispatching runtime rejects self-review before task launch, while the
+retrospective CLI adapter can only reject admission. Read-only actions, exact task/head/scope,
 completion, time/file bounds and overlapping-session checks remain unchanged.
 Do not manufacture another implementation identity to obtain independent review.
 
-The provider's separate dispatch-tool and `parentAgentTaskId` namespaces, shared
-native log session, and unavailable LLM-owner OS exit/RSS remain unresolved for
-genuine delegated callers. This direct route does not manufacture their equality
-or substitute a check process for a delegated owner.
+The native task route below binds the provider's separate dispatch-tool and
+`parentAgentTaskId` namespaces without confusing the shared root log with an
+owner session. Reservation validates every complete record in a captured
+pre-dispatch log snapshot, rejecting a changed root session; a partial record
+and records appended after the snapshot remain for later observation.
+Bound owner tool completions participate in producer chronology but do not
+establish task termination or OS-process exit.
+Process-backed delegated callers still require actual owner
+process exit and complete RSS. A logical task terminal observation records
+completion but is not itself write revocation. For a successful logical task,
+the coordinator's `release-worktree` operation requires the exact published
+branch head, a clean linked owner worktree with no untracked or ignored data,
+and a separate coordinator worktree. An initialized submodule in the assigned
+worktree is rejected before creating the validation worktree; the operation
+never deinitializes submodules or uses force. It creates a fresh detached
+worktree at the exact candidate, removes the assigned worktree using normal
+`git worktree remove` (never force), and verifies the old path is absent and
+unregistered and the recorded owner Git administrative directory is absent.
+Registration checks use Git's NUL-delimited inventory so embedded newlines
+and other path bytes cannot be mistaken for record boundaries. Git path
+outputs retain trailing whitespace. For a worktree path ending in a newline,
+the submodule check invokes Git's native status helper because the public
+shell wrapper strips that newline; an unavailable helper fails the release
+closed. Git administrative paths can contain embedded CR or LF; metadata
+prefix, size, NUL, nofollow and private/shared safety checks still apply.
+If removal fails while the assigned worktree remains registered,
+the unchanged validation worktree is removed normally so retry can start clean.
+If Git removes the owner path but leaves its registration, the operation fails
+closed and retains the validation worktree; it never globally prunes Git
+registrations. Errors during candidate setup roll back only the new, reverified
+candidate worktree. The removed owner worktree path remains reserved to that
+assignment: later assignments cannot reuse it or any ancestor/descendant path.
+The fresh validation worktree remains reserved until that assignment closes.
+Final candidate validation runs in the fresh worktree, not the removed owner
+worktree. Candidate readiness rechecks that worktree's recorded Git identity,
+clean detached head and merge base, including when coordinator-owned checks
+are registered for the same candidate. A review successor rechecks the released
+predecessor before assignment; after an independently validated successor
+advances the candidate, its own exact-head evidence applies and the native
+predecessor cursor chain remains current. Once a successor is assigned,
+`validate` rejects attempts to revalidate its predecessor before changing
+observations or checks; a review predecessor's accepted verdict remains
+historical. Validate the current leaf instead; observing predecessor events
+remains separate and late activity or failure still blocks current readiness.
+New release records are bound by their assignment ID; existing records with a
+release ID are accepted only when that ID matches the previously derived value.
+Removing the owner worktree prevents
+subsequent path-based
+writes from altering the validated candidate under the cooperative task/tool
+threat model; it does not prove OS process exit or RSS and is not hostile
+same-UID isolation.
+A terminal event, clean snapshot, or `closed_at` value alone never authorizes
+release. If removal succeeds but the final observation or state persistence
+fails, a retry may finalize only after observing the owner path absent and
+unregistered, the recorded owner Git administrative directory absent, and the
+already-created candidate worktree valid again. A moved owner worktree does not
+count as removal.
+This direct route does not substitute a check process for a delegated owner.
 
 ### Pilot measurement and rollback
 
@@ -505,6 +591,31 @@ and coordination overhead, plus #178's captured handoff observations.
 coordinator transition is `pause_pilot`, described below; an arbitrary event
 name or an ordinary failed check is not an attributable incident.
 Pause and ordinary revert change timing only, never final gates.
+
+#### Temporary operational rollback
+
+The review-first pilot is temporarily paused because GitHub does not accept a
+`workflow_dispatch` job as a pull-request required check: a successful
+dispatched Build cannot replace the failed PR-event preflight summary. See
+[#489](https://github.com/laqieer/fireemblem8-expansion/issues/489) and the
+mitigation in [#490](https://github.com/laqieer/fireemblem8-expansion/issues/490).
+The excluded #482 decision carries the existing global pause latch; it is not
+an attribution of the incident to #482 or a safety-event record. This
+operational rollback uses the ordinary owner PR path, not the safety-incident
+transition. New full-classified PR events whose integration-base router
+supports this control use the complete concurrent Build graph, at the cost of
+earlier CI work. Review, security, local proof, full Build, master Build and
+remote completion remain required.
+
+Existing runs retain their original event and workflow. Reconcile their actual
+candidate state: a full PR run on the same candidate can conflict with its
+recorded review-first lane or dispatched full run. Affected candidates need a
+genuinely new head or frozen-base identity through a real shared-contract
+change, or must remain blocked pending a compatible fix. Do not make an empty
+commit or metadata edit merely to trigger CI. A full dispatch alone still does
+not satisfy the required PR check. Keep this pause until #489 has a separately
+validated compatible fix; revert the operational rollback to resume
+review-first scheduling.
 
 #### Current safety control and unchanged heads
 
@@ -620,65 +731,223 @@ remains the acceptance contract.
 
 The coordinator freezes repository/PR/base/head, accepted cases, findings and
 risk classification. A high-risk or large candidate gets one fresh bounded
-read-only review before its first remote review. The existing task runtime
+read-only review completed before its first submitted remote review. The existing task runtime
 owns task identity, owner, role, completion and observed tool actions. The
 reviewer's response is findings data, not an authentication token. Keep its
 owner distinct from implementation and coordination. Those latter roles may
 be the same actual owner for coordinator-authored work; no aliases or invented
 delegation are permitted. `ReviewSession` accepts that real ownership, while
-`begin` still rejects either owner as reviewer before task launch.
-Share one `ReviewOwnership` index across the coordinator's sessions; it blocks
-another active reviewer for the same repository/PR or the same candidate head,
-regardless of scope, before another task can start.
+`begin` rejects either owner as reviewer. Share one `ReviewOwnership` index
+across the coordinator's sessions; it rejects another active registration for
+the same repository/PR or candidate head, regardless of scope, and rejects
+completed reports whose observed task intervals overlap recorded tasks for
+either identity. Observing an overlapping terminal task also invalidates any
+previously admitted overlapping report, even when the later report is malformed
+or the task is aborted without admission. The CLI adapter checks observed
+terminal identity and chronology before parsing the report. Terminal-only abort
+remains available without admitting a
+report. The retrospective CLI adapter observes an already dispatched task and
+cannot prevent a task start; the coordinator must schedule future reviews
+without overlap. Missing task observations do not prove non-overlap.
 
-`ReviewSession.begin` forwards the closed `code-review` role, exact head/scope,
-allowed read/report actions and duration/file/finding bounds to the
-coordinator's existing task adapter. It returns immediately. After the
-existing task-completion notification, `finish` reads that task's actual
-result. There is no polling, new agent backend or JSON-selected runtime.
-The adapter's result exposes the actual `task`, `owner`, `role`, `head`,
-`subjects`, `completed`, `read_only`, `actions`, `files`, `findings`, `started_at` and
-`completed_at`; these are runtime metadata, not fields copied from the
-reviewer's prose. Both `completed` and `read_only` must be Boolean `True`
-for report admission; truthy strings/numbers or missing fields cannot admit
-a completed review. Requested
-duration (1–3,600 seconds) and files (1–200, default 200) are strict Python
-integers. The lease retains its requested file bound; returned `files` must
-be an integer from zero through that bound, never a Boolean, float or string.
-Scope/actions must be collections of strings and findings a list/tuple of
-typed records. Malformed or over-budget reports do not grant review evidence
-or silently release ownership.
-Every admitted completed report must include actual runtime observations for
-both `read-candidate` and `emit-report`; `read-evidence` is optional.
-An empty or partial subset of the allowed actions is not sufficient.
-Bound read tools through the coordinator's `readers` map.
-`read_action` rejects mutation/arbitrary-command operations before dispatch.
-Ordinary test execution is a separate coordinator-owned test role, not a
-second overlapping reviewer.
+`ReviewSession.begin` binds the exact head, scope, reviewer identity and
+instructions to the existing `task` tool dispatch. `finish` verifies the
+successful task-call completion as a dispatch receipt, and the matching
+`subagent.started` and reviewer instruction message. The native receipt's
+`source` must equal `agent-` followed by the assigned root session ID; a
+missing or different source cannot bind the receipt. The instruction receipt
+must match the assigned prompt exactly, optionally preceded only by the native
+`<current_datetime>` timestamp envelope and two newlines, and occur after the
+reviewer start. Other prefix or suffix instructions are rejected. The
+completed turn must contain only that reviewer-directed user message; any
+additional instruction requires a new review rather than silently changing the
+assignment.
+The dispatched prompt must equal the coordinator-generated assignment for the exact
+candidate, base, checkout, accepted scope and optional blob inputs. Matching
+these fields as substrings cannot establish that an arbitrary prompt does not
+contradict them. Previously dispatched free-form prompts therefore do not
+qualify through this adapter; an authorized historical exception must be
+documented separately and must not be reported as native admission.
+The checkout must equal the frozen candidate reader's resolved repository root.
+If the matching completion event is already observed, use that dispatch interval to
+select the receipt; otherwise defer its upper-bound check until `finish`.
+Retain the selected receipt and use it for scope extraction rather than
+searching unrelated event sessions again. The dispatch receipt may arrive
+before the reviewer finishes: only the reviewer's `subagent.completed` event
+proves its turn is complete. After that completed-turn notification,
+`finish` validates the reviewer's observations and report. It returns
+immediately and does not poll. This is the owner-approved instruction-based
+trust model: the dispatched instructions, rather than a prescribed standalone
+reviewer message, express the read-only assignment. The report's
+`instructions` are the actual issued assignment, not a reviewer promise.
+The observed vocabulary includes the `code-review` and `development-workflow`
+skill loads, `view`, `rg` and bounded shell commands. Other tool types and
+malformed observations reject admission. Every observed shell command is
+retained verbatim in `report.unverified_shell_commands`, paired with its
+observed tool-call ID.
+Before readiness, the trusted coordinator must inspect every command and
+provide an exact-ID `shell_assessments` entry of `read-only` to
+`triage_report`; missing, duplicate, invented or ambiguous assessments reject.
+An observed command assessed `prohibited` or `ambiguous` invalidates the
+report permanently, including after an earlier assessment or when supplied in
+a malformed list-shaped assessment. An observed contradiction supplied in a
+malformed list-shaped statement collection is also retained. These malformed
+collections cannot establish readiness. This judgment depends on the
+coordinator, not a general shell parser. Returned bytes may establish diff
+coverage regardless of the command's spelling; they do not prove which command
+produced the output or that the reviewer understood it. Do not publish sensitive command
+contents. The observed task dispatch must name the `code-review` role as well
+as the reviewer start. Observed `view` and `rg` paths must be within the assigned checkout
+or exactly match an assigned blob input; a substring of the prompt is not a
+path assignment. An `rg` call must include explicit paths because an omitted
+path uses the tool's working directory, which the event does not establish.
+This lexical observation check is not filesystem isolation
+or a symlink-resolution guarantee. Inspecting or assessing a shell command
+does not prove its exit status, environment, side effects, complete event
+visibility, technical termination or enforced permissions.
 
-Lease retirement is distinct from report admission. `finish` reads actual
-task status even after the deadline. A still-running or unknown task retains
-ownership; a verified late terminal result closes the lease with
-`outcome: timed-out`, releases ownership and rejects the report. The deadline
-is checked after reading and again before admission, so completion observed
-across the deadline cannot supply review evidence.
+Admission binds the assigned reviewer and dispatch to the candidate SHA and
+scope and retains the reviewer's final natural-language report verbatim.
+The reviewer is instructed to inspect the complete diff; retaining a report
+does not itself establish that every path was inspected. The coordinator must
+assess the actual review evidence, including any missing coverage, rather than
+treating report retention as proof of a complete review. Missing byte-level
+coverage does not prevent retaining a completed report, but pre-review readiness
+requires observed coverage of every changed path at the assigned review head.
+An advance retains that original binding; it does not claim that the earlier
+review covered later changes.
+The `files` count includes observed paths and paths with matching diff sections,
+but is a lower bound when shell or search scope is unknown. The
+coordinator must assess the conservative distinct repository paths read by each
+shell command and each `rg` operation, supplying an exact-ID
+`file_scope_assessments` entry to report triage. The union with observed paths
+must fit the assigned file budget; a later over-budget assessment permanently
+invalidates the report. Three-dot Git diffs can include merge-base changes
+outside the frozen base-to-head changes and need the same assessment. If the scope
+cannot be bounded, native readiness remains unknown. These assessments are
+coordinator judgments, not proof of unobserved behavior or of complete review
+coverage.
+`CandidateDiffCoverage` records only paths covered by an observed complete diff
+that the coordinator compares with the immutable base/head trees. It includes
+deletions and mode changes, but neither a binary-change marker nor an encoded
+`git diff --binary` patch establishes content coverage. Use supplied binary
+blob materializations for those paths. These observations do not prove reviewer
+comprehension. Truncated, wrong-tree
+or incomplete diff observations do not cover the missing paths. Content is
+compared to the expected bytes, not searched for a warning phrase that could
+itself be part of a complete candidate. When a diff is too large for one tool
+result, the reviewer can use the suggested Git diff command followed by
+`| sed -n 'FIRST,LASTp'`, with positive inclusive line numbers. Each returned
+segment is matched against complete lines of the canonical frozen diff. Only
+uniquely matched segments count; their union must cover an entire file section
+to cover that path. A type change represented by two patch sections requires
+both. An incomplete result can still cover earlier complete sections.
+Ambiguous, mismatched or truncated segments do not cover the missing
+bytes and do not prevent later matching retries. Every command still requires
+coordinator assessment. The shell display's trailing `shellId` marker is
+removed while its preceding displayed line ending is retained; this compares
+displayed text, not the command's original stdout byte stream. A single diff line
+larger than the tool output limit cannot be proved by this line-range method;
+use independently observed blob coverage or leave that coverage unknown.
+Blob-only observations do not generate a diff. The canonical diff capture is
+limited to 4 MiB, unique matching inputs to 16 MiB and cumulative scans to
+1 GiB; exceeding a limit leaves diff coverage unknown and exposes
+`diff_coverage_limitation` on
+the retained report. Git and process failures remain errors rather than
+coverage. These bounds do not assert reviewer behavior or complete coverage.
+Explicit blob
+reads remain independently supported: compare observed UTF-8 or canonical
+base64 materializations to their immutable Git blobs, and retain typed
+`CandidateReadSummary` values. Supplied blob inputs are optional: they need
+not be read to retain a report. A finding on a modified path requires
+verified diff coverage or both its base and head blobs; an added or deleted
+path requires its present blob. Those same alternatives apply to readiness,
+including binary paths for which the diff only reports a change.
+`require_candidate_path_coverage` separately
+checks the selected immutable path requirements, including any stronger
+explicit side requirements. A coordinator reread alone cannot substitute
+for an observed diff or blob read.
 
-The explicit `session.abort(runtime)` operation uses the coordinator's
-optional existing `runtime.stop(task)` capability when the task is still
-running. It verifies the exact task/owner/role/head/scope, Boolean terminal
-`completed` state and terminal timestamp chronology. A stop request or
-acknowledgment alone never closes the lease: the operation reads the actual
-task again. Stop/read failure, missing stop capability, unknown status or
-malformed terminal metadata retains ownership until real terminal evidence
-is available. An already completed failed report can be abandoned without
-being accepted or stopping it again.
+Missing dispatch receipt or reviewer completion, inconsistent tool results,
+or a missing report rejects admission. Every attributed reviewer tool event
+must bind to the assigned interaction;
+when a CLI tool-start event omits `interactionId`, its `turnId` must match a
+turn observed within that interaction. Missing or contradictory identities
+reject admission. These are checks of actual observations, not dispatch-level
+permission controls. The coordinator triages the actual retained report and
+binds each finding to the task, candidate, subject, sibling family and
+observed source path before readiness. The immutable report also exposes the
+bounded reviewer commentary observed in the assigned interaction. The
+coordinator must assess that commentary as well as the final report and pass
+any exact observed contradictory text as `contradictory_statements`
+to `triage_report`. A nonempty substring may identify a statement within either
+source. Such a statement invalidates the assessment permanently,
+including when identified after initial triage or a candidate advance. An
+invented statement cannot be attributed to the reviewer; an observed
+contradiction remains invalidating even if another supplied statement is
+unobserved. Report and commentary
+triage are trusted coordinator decisions, not automatically proven absence of
+omitted findings or prohibited intent. The adapter does not classify natural
+language as permission: writing a report is not necessarily a repository write.
+Unsupported non-shell tools reject independently; unverified shell commands
+require the explicit coordinator assessment described above.
 
-Both paths use the same retirement helper. `finished` means the lease is
-closed, while `outcome` distinguishes an admitted `completed` review from
-`timed-out` or `aborted` work. Timeout/abort retains no report or local finding
-evidence and cannot satisfy independent pre-review admission. Completion
-releases the existing index for a fresh session; no polling loop, new task
-backend or cleanup service is added.
+`ReviewOwnership` logically closes the completed reviewer turn after the
+coordinator accepts its evidence. Each assigned task has one shared record for
+its frozen assignment, dispatch, terminal state, event baseline, report and
+invalidation. For the retrospective CLI adapter, bind the observed dispatch
+before changing runtime assignment fields or validating the candidate reader;
+after a successful binding, a setup failure retains the reservation. A rejected
+closed or already-owned dispatch does not leave a new reservation or overwrite
+the existing runtime's assignment. After registration, a failed start after possible
+dispatch retains an unknown reservation; a missing receipt cannot release it or admit
+a report. A rejected registration can nevertheless retain a distinct competitor
+already observed to have started; do not retry as though that reservation were
+absent. A terminal-only abort may retire a CLI assignment without admission only
+through CLI observations of the exact root, dispatch, reviewer start and
+completion. The first observed dispatch and start stay bound even when setup or
+receipt validation fails; if a start was not yet observed, a later unique start
+may establish it. Replaced or missing bound records reject retirement, and an
+ambiguous initial duplicate does not establish a unique binding. Contradictory
+later observations remain possible overlap in the shared ownership index even
+when the original task can be retired on its original evidence. An
+interaction-less completion cannot prove a conflicting interaction ended, and
+a completion cannot disambiguate a changed start time for the same interaction.
+An explicitly matched completion for a distinct interaction can bound that
+observation. Reviewer identity is scoped by the
+coordinator's root CLI session and reviewer agent ID; dispatch is scoped by
+root session and tool-call ID. It rejects reuse of either identity within that
+session. A rootless generic adapter can retire a verified terminal without
+admitting its report when its interaction identity is absent; a malformed
+non-null interaction still rejects. Admitted activity records retain their event-session association, so
+later user, assistant (including turn-start), tool and subagent events
+invalidate only the report they belong to; identical agent IDs in unrelated
+root sessions cannot invalidate or block one another. A violation is retained
+in the shared ownership index and invalidates only its owning
+`(root session, task, owner)` report; report fields are published only after
+all observations validate. Before that closure snapshot is captured, every
+reviewer activity record in the initial event snapshot must match the assigned
+interaction and dispatch and fall within the task chronology. A contradictory
+message or additional dispatch in that snapshot rejects admission instead of
+being absorbed as previously admitted activity. Logical closure is separate
+from technical task termination. A later event invalidates admission when
+observed, including in the same readiness assessment that detects it; the
+record does not claim that no unobserved event can occur. Exact
+reviewer identity, candidate binding and original chronology remain mandatory.
+Report retention does not establish complete read coverage; callers can require
+selected coverage separately. The reviewer must be distinct from implementation
+and coordination; those latter roles may be the same actual owner for
+coordinator-authored work.
+
+Requested duration (1–3,600 seconds), file count (1–200, default 200) and
+finding count (at most 50) are strict bounds. The measured completed-turn
+interval and distinct covered candidate paths and successful `view` paths
+must fit those bounds. A directory or `rg` observation does not establish
+how many files were actually accessed; these bounds are not filesystem
+isolation. Scope, actions and findings are validated collections; malformed or over-budget
+evidence cannot admit a report. There is no new task-retirement service,
+permission platform, polling loop, agent backend or generic event
+infrastructure.
 
 The coordinator and reviewed validator/test tools are trusted. Candidate
 requests are data and cannot choose Python programs, imports, commands,
@@ -775,29 +1044,129 @@ exclusion independently, even for disjoint scopes. A new head does not permit
 a second active reviewer on the same PR; another PR does not permit duplicate
 active review of the same candidate head. Only work with both a different
 repository/PR identity and a different head remains independent. Completion
-releases both exclusions for a subsequent bounded session.
+releases those active-review exclusions, but the coordinator permanently
+rejects reuse of the completed `(root session, reviewer)` identity or
+`(root session, task dispatch)` for review admission. Event invalidation uses
+the observed event-session plus reviewer identity, preventing identical agent
+IDs in unrelated sessions from cross-attributing activity.
+The CLI adapter accepts reviewer receipts and activity from the dispatch's
+shared root session only. A receipt in a distinct child session is unsupported
+and fails admission: the aggregate input does not establish that the child's
+untagged events belong exclusively to that reviewer. In the shared root,
+untagged activity is not attributed by turn or interaction ID, which can also
+identify coordinator activity. The adapter cannot prove ownership of untagged
+activity from this stream. Under the accepted instruction-based model, the
+assignment requires a read-only reviewer, but unobserved prohibited activity
+cannot be ruled out and technical dispatch-time restrictions are not claimed.
 `begin` requires `runtime.start` to return a nonblank string task identity,
-preserved unchanged. Missing, blank or wrong-type handles unwind the attempted
-reservation before any lease or local report can be created; a later valid
-acquisition remains possible.
-`advance` rejects while a lease is active, including after its deadline or
-a stop acknowledgment without terminal evidence. The existing observed
-completion/timeout/abort path must release it first. Subsequent head changes
-preserve the old report's origin rather than rebinding it to the new head.
+preserved unchanged. A trusted generic runtime may raise `ReviewNotDispatched`
+only when it knows dispatch was not attempted; that releases the attempted
+reservation. Other exceptions and missing, blank or wrong-type handles after
+the start call retain the reservation because dispatch is uncertain. A CLI
+adapter represents an already observed dispatch and cannot release it through
+that exception. Retained reservations do not establish a completed review.
+`advance` rejects while a review lease is active. The coordinator closes the
+lease after observing a completed turn and rejects a late result when its
+bounded duration is exceeded; it makes no task-termination claim. Subsequent
+head changes preserve the old report's origin rather than rebinding it to the
+new head. Every finish or abort must use the root session bound at `begin`.
+When `finish` is called after the deadline, it checks terminal-only evidence
+before report admission: a verified terminal retires the lease as timed out
+without publishing a report, even if review activity was invalid. A missing,
+wrong-root, or contradictory terminal leaves the reservation active. This
+also applies to a CLI review whose verified recorded duration exceeds its
+bound when admission fails before the local deadline. The terminal-only path
+still propagates attributable late activity to sibling reviews.
+Before a CLI runtime attempts either read, its observed aggregate events are
+applied to the shared ownership index, even if report validation then fails.
+An observed completed turn permits aborting an invalid review without
+admitting it; missing or contradictory completion keeps the lease active.
+An attributed competing start for the same PR or head is considered even
+when its terminal record is missing or contradictory. If it could overlap a
+closed report, that report is invalidated; a proven earlier completion or a
+start after the closed interval preserves sequential reviews. The index retains
+the earliest observed possible start and latest possible completion across
+explicit observations, including after invalidation or terminal-only abort;
+an unparseable or contradictory bound remains unbounded for that index.
+Changed timestamps do not prove which timeline occurred. If an already-started
+CLI task is rejected because another owner is active, its observed dispatch
+remains reserved for terminal-only retirement and participates in overlap
+checks; it cannot later be admitted as that assignment. This only accounts for
+supplied events and cannot prevent an unobserved task.
+Later activity
+still rejects admission and never proves technical task termination.
+The dispatched instructions, start and receipt must also match the records
+validated at `begin`, including when the coordinator supplies a replacement
+runtime. Its Git reader must match the session's frozen root, base and head.
+A changed snapshot cannot admit a report. For an assignment validated at
+`begin`, terminal-only abort and timeout also require the original dispatch and
+start records and a completion no earlier than the bound instruction receipt.
+A same-time contradictory owner or role without a completion leaves the
+possible end unbounded. A newly observed
+dispatch or lifecycle event reusing a closed dispatch in its root invalidates
+that report even if it names a different reviewer.
 
-`ReviewSession.finish` snapshots validated runtime fields into an internal
-frozen report before releasing ownership. Scope/actions are immutable sets,
+`ReviewSession.finish` validates every observation before publishing an
+internal frozen report and releasing ownership. Scope/actions are immutable sets,
 findings are a tuple of frozen typed values, and timestamps and bounds are
 copied values. Later runtime-record mutations cannot change the accepted
 report or its pre-review chronology. This is a value snapshot, not a receipt,
 signature, history service or protection against arbitrary malicious Python
 mutation of the trusted coordinator. Before handoff, call
+`session.triage_report(report, findings)` with the actual retained report and
+the coordinator's complete assessment. Then call
 `session.triage_local(finding_id, accepted=decision, reason=reason)` for every
-returned finding, with a Boolean decision. Accepted records enter the existing sibling sweep;
+finding, with a Boolean decision. Accepted records enter the existing sibling sweep;
 rejected records retain a nonblank coordinator reason. Omitted, duplicate,
 wrong-task or contradictory dispositions cannot establish eligibility, even
 after a later candidate passes its probes. This is coordinator-owned triage,
 not authenticated provenance from a JSON author.
+
+At logical closure, the shared ownership index captures the exact review
+activity records validated for that task. The initial reviewer snapshot is
+checked against the assigned interaction, dispatch and task interval before
+any activity enters this baseline. Supply an owning complete snapshot through
+`observe_cli_events(events, complete=True)`, or
+`review_state(..., cli_events=events, cli_events_complete=True)`, or pass the
+same explicit arguments to `assess_candidate` or `assess_observed`. It compares
+captured records against the validated closure snapshot; ordinary observations
+are incremental and cannot establish that a record is missing. Completeness is
+a trusted coordinator assertion, not proof that the live source exposed every
+event. A prohibited or
+malformed tool start attributed to an active CLI reviewer is retained when
+observed and prevents report admission even if a later runtime snapshot omits
+it. Other observed reviewer tool starts must appear unchanged in the terminal
+snapshot so the existing action and read validation can evaluate them.
+The same applies to each observed completion receipt for the assigned task
+dispatch, even when it belongs to the coordinator rather than the reviewer.
+An older successful receipt cannot erase an observed failed or duplicate
+receipt; unrelated dispatches do not participate.
+Repeated observations do not consume additional distinct-record budget. The
+existing request-byte-derived limit independently bounds retained distinct
+records; exhausting it invalidates admission without growing the retained set
+further. It is not derived from candidate file count. A failed admission
+still propagates newly supplied activity to sibling reviews.
+Terminal-only abort may still retire the task without admitting a report.
+An
+older sibling snapshot cannot establish that a newer review lost records.
+The session checks a complete snapshot when supplied and retains the bounded
+event identities and invalidation state rather than a copy of the entire
+aggregate history. To assess later changes, supply the new observation
+explicitly; mutating an already submitted input does not silently rewrite
+accepted evidence or monitor the source log.
+Later aggregate observations still propagate attributable new activity to
+the owning review. Previously unseen review
+activity invalidates only its owning `(task, owner)`, including an in-turn
+event with the same interaction and a timestamp equal to completion; unrelated
+sessions carrying the event do not fail. Each session checks its own task's
+invalidation after lease retirement, so another review can complete while the
+affected report loses eligibility. An unchanged previously admitted event is
+not treated as late activity.
+The index retains compact event digests and closure/ownership metadata, not
+the `ReviewSession` object or its aggregate event sources. Dropping a session
+does not release an active reservation or permit reuse of a closed owner or
+dispatch. Closure metadata still grows with the number of reviews; this is
+not a claim of a fixed memory bound.
 
 For diagnostic planning/checking, use the closed launcher mode:
 
@@ -986,6 +1355,18 @@ The shipped unrelated subject uses are:
   request code executed as a registered subject with finite lifecycle/wire
   controls. This explicit binding never redirects unrelated findings to
   workflow-governance code.
+- **`TC-TEST-QUALITY-001 / build-workflow-topology`:** the Build job and
+  ordered step declarations, the test-local topology validator and upstream
+  verifier through source-backed parser probes. Historical origins are tested
+  directly, so they need not contain candidate-added regression methods; the
+  candidate regression tests remain part of the normal Build suite. The wire
+  family exercises step boundaries and literal scripts per job, both order
+  parsers per mirrored worker, worker mapping permutations,
+  unsafe target contexts and the shallow-blank target script. The source
+  model checks the two declared worker lists and expected jobs, and rejects
+  ambiguous step identities or changed membership rather than guessing.
+  Staged Python dependencies and the archival helper are candidate inputs;
+  the fixed review-tool overlays are bound by `tool_revision`.
 
 `affected-fixed` requires the same reviewed semantic probe to find a contract
 violation at the actual finding origin and to pass the candidate. Unaffected
@@ -1056,6 +1437,18 @@ record instead of adding a round. Formal CHANGES_REQUESTED observations count
 before content triage, but do not emit actionable handoffs until triaged.
 The finalized `dismissed` outcome is permitted only for an actual DISMISSED
 fact; it completes historical triage without granting clean authority.
+The explicit `failed` outcome is limited to the authenticated Copilot
+COMMENTED review containing the exact observed execution-error response and
+no inline comments, unresolved threads or accepted findings. Unknown or
+mixed error content stays untriaged; a body containing the exact error response
+plus other content cannot be triaged clean. A failed review is never clean and
+does not reset change-request rounds or a sticky hold; readiness requires a
+fully triaged clean review of the current head with a strictly later submission
+timestamp. Equal timestamps do not prove review order. Changed review content
+invalidates the failed disposition normally, and a finding cannot be accepted
+against a review while its failed disposition remains current. The exact
+error text is an external response boundary: an unrecognized response fails
+closed.
 Previously accepted finding bindings remain required, including when newer
 content omits them. Retriage refreshes handoffs from that accepted set.
 
@@ -1331,7 +1724,7 @@ is required. See
 
 Issue [#177](https://github.com/laqieer/fireemblem8-expansion/issues/177)
 adds a no-checkout `event-identity` validator, parsed fail-closed
-`event-router`, and mode-specific classifier check ahead of the four expensive
+`event-router`, and mode-specific classifier check ahead of the expensive
 workers. For pull requests with complete identity,
 the router checks out
 the exact current `pull_request.base.sha` with the pinned checkout action, no
@@ -1353,18 +1746,18 @@ common setup only. Every normalized full or metadata run must contain exactly
 one successful identity context and one successful router setup context;
 missing, failed, skipped, renamed, duplicate, or
 unknown setup contexts are invalid. Full candidate runs
-expose `event-classifier`, `host-tests`, `build`,
-`extended-host-tests`, `legacy`, and `summary`. The running `summary` context
+expose `event-classifier`, `host-tests`, `workflow-pilot-tests`, `build`,
+`extended-host-tests`, `ownership-probe-tests`, `game-localization-tests`,
+`legacy`, and `summary`. The running `summary` context
 is the sole candidate attestation; it succeeds only after the same full run's
-classifier and all four workers succeed. Metadata-only runs expose the running
-`metadata-classifier` plus the same canonical worker checks `host-tests`,
-`build`, `extended-host-tests`, `legacy`, and `summary`.
+classifier and all seven workers succeed. Metadata-only runs expose the running
+`metadata-classifier` plus the same canonical worker checks and `summary`.
 Metadata-only mode requires runner-backed `success` for `host-tests`/`build`
 because those jobs run only the trusted continuity adapters, which
 independently revalidate the raw edited pull-request event and exact
 body/title-only `changes` payload from the runner-owned file-backed
 `GITHUB_EVENT_PATH` before succeeding, and exact `skipped` for
-`extended-host-tests`/`legacy`. Those adapters accept only a same-owner
+the other five workers. Those adapters accept only a same-owner
 regular event file up to 1 MiB, read at most one additional EOF byte, and do
 not env-copy large body/title/changes JSON. Repository branch protection
 therefore keeps the live canonical `host-tests`, `build`, and `summary`
@@ -1381,7 +1774,9 @@ skips only conclusively metadata-shaped runs, and confirms the newest
 conclusively full Build CI run for the same
 repository, PR number, authoritative base SHA, and immutable head SHA
 completed successfully. A newer failed, cancelled, in-progress, or malformed
-full run blocks older successes.
+full run blocks older successes. Pre-split eight-job runs are recognized as
+history, but a pre-split full run cannot authorize continuity: a fresh complete
+eleven-job full run is required. Partial current job shapes fail closed.
 `candidate_evidence.evaluate_candidate_runs()` still derives eligibility only
 from a matching full run, so a metadata-only run remains ineligible by itself
 even when the adapters and canonical `summary` succeed.
@@ -1408,8 +1803,8 @@ nonzero values that underflow to zero are rejected, including huge exponents;
 normal finite values, representable subnormals, and signed zero remain valid.
 The parsed tree receives a recursive finite-number check before
 classification, so an unused overflowing field cannot accompany an otherwise
-metadata-only event. An `edited` event suppresses `host-tests`, `build`,
-`extended-host-tests`, and `legacy` only when:
+metadata-only event. An `edited` event suppresses the seven workers' full
+commands only when:
 
 - the event has a complete pull-request base and exact head identity;
 - the event head/base equal the direct event identities used by every
@@ -1440,18 +1835,18 @@ DEL, space, `~`, `^`, `:`, `?`, `*`, `[`, backslash, `..`, `@{`,
 leading/trailing/repeated slash, leading-dot or `.lock` components, and a
 trailing dot are invalid. Git-valid slash, dash, and dot forms remain valid.
 An invalid base ref is incomplete base identity: a validated head runs all
-four workers at that exact head and summary fails; an invalid head runs none.
+seven workers at that exact head and summary fails; an invalid head runs none.
 
 Base-only edits, mixed edits, unknown fields, incomplete change records,
 unknown actions, `opened`, `synchronize`, `reopened`, and `master` pushes with
 complete identity select the complete required graph. A classifier
 parser/runtime failure (including malformed, duplicate-key, or non-finite
-JSON) on a PR with a validated authoritative PR head also runs all four
+JSON) on a PR with a validated authoritative PR head also runs all seven
 workers at that exact `pull_request.head.sha` under canonical worker names; it
 never uses merge `github.sha`. Summary verifies that every fallback worker
 succeeded, then summary still fails to
 surface the classifier defect. On a `master` push, classifier failure with a
-validated authoritative `github.sha` similarly runs all four workers and the
+validated authoritative `github.sha` similarly runs all seven workers and the
 master-only publisher at that exact push SHA, audits success, then fails
 summary. A classifier failure with no validated PR/push fallback SHA or another
 unsupported result starts no worker/publisher and fails summary. Missing
@@ -1463,7 +1858,7 @@ metadata-only edit, `summary` succeeds only
 when classification succeeded, the classified head still equals the event
 head, the classified base still equals the event base, suppression is exactly
 false, `host-tests`/`build` succeed through the no-checkout continuity
-adapters, `extended-host-tests`/`legacy` are exactly
+adapters, the other five workers are exactly
 `skipped`, and a trusted no-checkout Actions API query classifies exact prior
 runs newest-first so only the newest conclusively full run for the same
 repository, PR number, authoritative base SHA, and immutable head SHA can
@@ -1478,7 +1873,7 @@ evidence by itself. On a full event, normal workers check out the classifier's
 exact nonempty head output. Any
 missing, empty, malformed, or event-mismatched base ref/SHA with a valid exact
 PR head sets `head_valid=true`, `identity_valid=false`, and
-`full_fallback=true`. All four workers run at that exact head, then normal
+`full_fallback=true`. All seven workers run at that exact head, then normal
 `summary` audits them and fails because full base identity is unavailable or
 incoherent. A syntactically valid direct base SHA remains in
 `expected_base` for diagnostics even when another base component is invalid;
@@ -1530,8 +1925,8 @@ claimed to have passed their tests.
 Build workflow preserves the live branch-protection contract directly: metadata
 body/title edits run the distinct `metadata-classifier` attestation plus
 canonical `host-tests`/`build` continuity adapters and a canonical continuity
-`summary` that do not checkout or execute candidate code, while
-`extended-host-tests` and `legacy` remain platform-skipped. The adapters
+`summary` that do not checkout or execute candidate code, while the other five
+workers remain platform-skipped. The adapters
 independently reject missing, base-retarget, unknown, empty, duplicate, or
 unchanged raw `changes` payloads. The canonical metadata `summary` succeeds
 only after a trusted no-checkout Actions API proof confirms one prior
@@ -1542,7 +1937,7 @@ names, while metadata-only runs still remain ineligible candidate evidence by
 themselves even when those continuity attestations succeed.
 The current Build workflow also supports the input-free full
 `workflow_dispatch` described in [adaptive candidate gating](#adaptive-review-first-candidate-gates).
-That dispatch retains all eight jobs; preflight alone or an early/unbound run
+That dispatch retains all eleven jobs; preflight alone or an early/unbound run
 is not full candidate evidence, and publication remains master-push-only.
 
 A live metadata exercise must use a disposable validation-only PR whose base
@@ -1559,7 +1954,7 @@ created/event/branch/head fields before each exact-ID watcher, and installs
 idempotent compare-and-swap cleanup before remote mutation. The evaluator
 scans all raw REST jobs before normalization: metadata workers are admissible
 only when `host-tests`/`build` report runner-backed `success` from the trusted
-continuity adapters and `extended-host-tests`/`legacy` report `skipped` with
+continuity adapters and the other five workers report `skipped` with
 no assigned runner, including the documented platform-only `started_at`
 timestamp quirk for the skipped jobs.
 
@@ -2202,9 +2597,10 @@ safety, and override references. A fixture-authored SHA, parent, timestamp, or
 message cannot replace Git authority. The fixture, decision, and expected
 paths must resolve to the committed baseline inputs, including
 `.github/workflow-pilot-decisions.json` in that tree. Build CI passes
-`"$GITHUB_WORKSPACE"` explicitly, runs both the reporter/schema suite and the
-baseline/expected invocation in its required `host-tests` job, and the parsed
-workflow topology regression requires both pilot commands exactly. Appended
+`"$GITHUB_WORKSPACE"` explicitly, runs the reporter/schema suite in
+`workflow-pilot-tests` and the baseline/expected invocation in `host-tests`,
+and the parsed workflow topology regression requires both pilot commands
+exactly. Appended
 shell operators, wrappers, substitutions, or changed redirections cannot turn
 either command into advisory evidence.
 
@@ -2226,7 +2622,8 @@ The reporter remains offline and fails closed when any fixture commit object
 is absent. The development object database used to freeze the fixture already
 supplies this authority. A clean Actions
 exact-candidate checkout can omit older force-pushed commits, so the
-`host-tests` job runs one CI-only helper before reporter tests. The helper
+`host-tests` and `workflow-pilot-tests` jobs each run the CI-only helper
+before their respective baseline and reporter checks. The helper
 reads only the committed strict baseline fixture, derives its unique commit
 IDs and minimal maximal-tip set, and requires fixed `origin` to expose exactly
 the corresponding lightweight
@@ -2631,18 +3028,40 @@ Those SHAs are illustrative, not executable evidence. `load_assignment`,
 `load_result`, `parse_assignment(bytes)` and `parse_result(bytes)` reject
 over-1-MiB input **before** decoding/copying; duplicate keys, nonfinite values,
 unknown fields, invalid Unicode, excessive depth/nodes/strings and unsupported
-versions reject. Collections are bounded: 128 assignments/watchers, 256 scope
-entries, 32 checks/criteria, 16 upstream inputs and 16 inputs per protocol check.
+versions reject. Collections are bounded: 128 assignments and 128 active
+watchers, 256 scope entries, 32 checks/criteria, 16 upstream inputs and 16 inputs
+per protocol check. Retained watcher history shares the 1 MiB and
+65,536-node document bounds; it is not an unlimited archive. The separate
+retained-watcher and recovery-enumeration limits remain 32,768 each.
+Readers with the previous 32,768-node bound reject larger states: select a
+reviewed compatible reader before writing or reopening such a state. This
+finite headroom does not replace the longer-term compaction work in #462.
 There are five lifecycle states; text is at most 16 KiB. Keyed criteria/checks and unique
 arrays avoid duplicate wire identities. The independent Draft 2020-12 tests
 exercise structural/schema agreement. Git identity, cross-record correlation,
 chronology, ownership and evidence completeness require additional runtime
 checks, not a schema claim of authenticity.
 
-Assignment, owner, session and actual dispatch IDs are each unique across the
-retained state, including closed history. A successor or independent assignment
-needs a fresh dispatch identity; changing other IDs cannot reuse an old task
-correlation.
+Assignment, observed owner, owner session, dispatch and receipt-task IDs are
+each unique across the retained state, including closed history. The native
+task route may reserve an assignment before the runtime supplies those IDs.
+A successor or independent assignment needs a fresh dispatch identity;
+changing other IDs cannot reuse an old task correlation.
+For a new native reservation, the coordinator scans the fixed log snapshot
+and verifies the root session before observing later events. A complete
+oversized historical `tool.execution_complete` can be scanned with bounded
+memory when its single string exceeding 1 MiB in decoded UTF-8 bytes is
+`data.result.content` or `data.error.message`; the old payload is not admitted
+as evidence. Other
+oversized shapes, including strings oversized only in their encoding, fail
+closed. Partial records remain at the cursor and events
+appended after the snapshot remain observable. Active events still have the
+1 MiB limit, and malformed, replaced, truncated or changed-root logs reject.
+For a bound native owner, every observed event is checked against retained
+lifecycle source IDs before it can advance the state or cursor. Reusing one
+rejects regardless of event type. After the owner is closed, a later event
+matching its owner or bound owner-session identity also rejects without
+advancing the cursor; unrelated owners remain independent.
 
 Reusable text and path fields accept Unicode scalar values, including
 supplementary characters and valid JSON escapes. Escaped lone UTF-16
@@ -2761,27 +3180,71 @@ before creating a replacement assignment or PR.
   --state "$COORDINATOR_STATE" --run-id 123456
 ```
 
+```bash
+/usr/bin/python3 -I "$REVIEWED_SOURCE/scripts/workflow_pilot/isolated_launcher.py" agent-handoff compact \
+  --state "$COORDINATOR_STATE"
+```
+
 `assign` reserves ownership before dispatch; it does not launch agents.
 `observe` reads the existing native JSONL producer incrementally with no-follow
-file identity/cursors. Pass the coordinator dispatch log, then the matching
-owner session log (repeat `observe` as actual runtime notifications arrive).
-Include `[handoff:review-178-1]` in the actual assigned prompt. `dispatch_id`
-correlates the coordinator's task/write-agent/shell tool call and must equal
-the native receipt's `data.parentAgentTaskId`; `session_id` and `owner_id`
-identify the actual assigned session/runtime. A correlation marker alone is
-not receipt evidence. Missing, opaque or wrong task identity stays incomplete.
-Each event uses the session context established before it, starting from the
-previous cursor; a later `session.start` cannot retroactively attach earlier
-receipt, progress or delivery to that session. Incremental and bounded batches
-retain this context without storing another event history. An old session
-start may establish resumed context, but events predating the assignment do
-not acknowledge or count its work. Future-dated events reject.
+file identity/cursors. Include `[handoff:review-178-1]` in the actual assigned
+prompt. For the shared-root `task` producer, set `owner_id`, `session_id` and
+`dispatch_id` to `null` in the pre-dispatch assignment and add this object,
+using the actual root session, root event file and exact prompt:
+
+```json
+{
+  "native": {
+    "root_session_id": "actual-coordinator-session",
+    "events_path": "/absolute/path/to/events.jsonl",
+    "prompt": "[handoff:review-178-1] The complete assigned prompt"
+  }
+}
+```
+
+`assign` checks the root `session.start` and reserves a cursor after existing
+complete records, retaining an incomplete trailing record. It rejects a
+pre-bound native owner, owner session or dispatch. Pass that same root log to
+`observe` as actual events arrive. A matching root task call and exact prompt bind the
+generated dispatch ID; its `subagent.started` binds the actual owner and
+interaction. Only the matching owner's explicit message, root source,
+interaction and exact prompt bind receipt and its separate
+`parentAgentTaskId`. The owner's subsequent tool start binds the distinct
+`ownerNativeSessionId` as `session_id`. That observed owner session, not the
+root log session, is the `Copilot-Session` trailer identity. Two owners may
+share a root log and interaction, but cannot reuse owner, owner session,
+dispatch, receipt-task or lifecycle source identities. Missing, opaque,
+contradictory, duplicate or wrong observations remain incomplete or reject.
+Once an owner is bound, another start naming that owner with a different or
+missing dispatch rejects without advancing the native cursor; an unrelated
+owner and dispatch remain independent.
+Once bound, an explicitly present owner session on any correlated owner event
+must match; event types that omit the field remain supported.
+
+Existing separate-session v3 records keep their original dispatch/receipt
+correlation; their session and dispatch IDs must be known at reservation.
+A marker alone is never receipt evidence. Each event uses the session context
+established before it, starting from the previous cursor; a later
+`session.start` cannot retroactively attach earlier receipt, progress or
+delivery. Bounded batches retain this context without another event history.
+Events predating the assignment do not acknowledge or count its work;
+future-dated or reversed native task events reject. A repeated exact receipt
+rejects; matching follow-ups preserve the received parent task and advance the
+native chronology. Progress needs a complete tool name and call ID distinct
+from the dispatch.
+Shared-root validation consumes one bounded batch and refuses readiness or
+closure with `native-log-unread` while complete or partial bytes remain.
+Observe or validate again until caught up; contradictory records still reject.
+Candidate readiness and review-successor assignment recheck the native cursors
+through the accepted review-predecessor chain, even after a later handoff.
+Unread, missing, replaced or truncated logs block admission; observe unrelated
+events before retrying. An interrupted replacement starts a new accepted chain.
 
 | State | Actual observation |
 | --- | --- |
-| `assignment_sent` | Matching native `tool.execution_start` dispatch |
-| `assignment_received` | Matching session's native `user.message` with the assignment marker and matching `parentAgentTaskId` |
-| `progressing` | A separate post-receipt `tool.execution_start` |
+| `assignment_sent` | Matching native `tool.execution_start` dispatch; shared-root tasks also require the exact reserved prompt |
+| `assignment_received` | Explicit owner `user.message` bound to the dispatch; shared-root tasks use the started owner, root source, interaction, exact prompt and distinct observed `parentAgentTaskId` |
+| `progressing` | A separate post-receipt owner `tool.execution_start`; shared-root tasks also bind `ownerNativeSessionId` |
 | `committed` | Git observes the delivered SHA as real worktree HEAD |
 | `handed_off` | Native `assistant.message` delivers `{"handoff_result": ...}` after the commit observation |
 
@@ -2857,20 +3320,38 @@ not another `initial` assignment that bypasses retained-worktree recovery.
 Independent issue/PR roots remain separate. Only one coordinator manages the
 canonical state.
 
-Accepted completion requires a genuinely observed zero owner exit and complete
-owned RSS, not merely an exited process. Unknown exit evidence stays incomplete.
-An observed nonzero or signal exit after delivery uses the existing interruption
-preservation path before closing the owner; it is never accepted completion.
-The same eligibility check guards optional accepted reporting. Honest abnormal
-exit observations remain valid state. A committed WIP checkpoint is retained and
-may still be published immediately by the existing #207 coordinator workflow;
-WIP publication and accepted handoff completion are separate decisions.
+An OS-process-backed owner requires the runtime-owned process identity, an
+actually observed zero exit, and complete owned RSS; an exited process with
+unknown status or incomplete RSS remains ineligible. A native task's
+`tool.execution_complete` records its correlated task, owner, session,
+producer timestamp, recording time and actual success, not a Git snapshot.
+The delivered head is observed at delivery; logical release independently
+verifies the clean published candidate and worktree before removal. A legacy
+terminal record with its Git snapshot remains strictly validated.
 
-One pure owner-acceptance predicate covers zero completion, assignment-to-close
-wall-clock lifetime, process age and RSS in both live validation and reporting.
-A small process age cannot override an exceeded wall-clock limit. Validation
-rechecks eligibility after focused checks and records a new close and verdict
-at the same observation instant, so time spent checking cannot evade the limit.
+The terminal event alone does not revoke write access or prove background
+writers have stopped. A successful logical owner remains ineligible until the
+coordinator performs and verifies the worktree release described above.
+Do not set `closed_at` from task completion or a clean Git snapshot. A failed
+logical task remains rejected and open. Do not infer release from self-report.
+Process-backed completion does not wait for a task-terminal event, but a
+subsequently observed failed event invalidates current readiness, including
+review successors; the historical accepted verdict is not rewritten.
+
+Logical-task lifetime is measured through the trusted terminal-task timestamp,
+not the later coordinator validation time; validation delay does not consume
+the owner's execution budget. This lifetime observation does not establish
+write release. A process-backed owner remains governed by its actual process
+exit, age and complete owned RSS evidence; a task terminal event does not
+replace those observations. The logical record stores per-owner RSS as
+unavailable because the runtime does not expose it; no RSS value or
+process-budget compliance is inferred.
+WIP publication remains separate from accepted handoff completion.
+
+Process-backed ownership enforces the assignment-to-retirement wall-clock
+lifetime and also checks process age and available RSS. Validation rechecks
+eligibility after focused checks and records its verdict at the observation
+instant; this does not extend the logical task's execution lifetime.
 Future or negative owner/lifecycle/clock chronology is invalid, not zero elapsed
 time. Closed history uses its captured interval without requiring its worktree;
 an open report whose recorded clock predates assignment is incomplete rather
@@ -2880,6 +3361,27 @@ Register the existing direct shell watcher with `reserve_watcher`, binding
 repository/run/attempt/head and an actually running process. Boot/PID/start
 identity is unique across all owners and watchers regardless of runtime handle,
 run or attempt; an exited or unreaped zombie cannot be reserved as active.
+Only records without `ended_at` count toward the 128-active-watcher cap, even
+when their processes have since exited; finish them only after an actual exit
+observation. All rows stay in their original order, including old attempts,
+unknown exits and pending or failed runs. No row automatically leaves the
+document. If the overall document bound is reached, the update fails
+atomically; do not delete history, infer exits or create a competing coordinator
+to bypass it.
+
+After an explicitly coordinated transfer to the actual successor, first
+finish every old active watcher using real exit observations, including
+unknown exits, and renew stale availability. In the existing locked state
+transaction, validate the original state, set `coordinator_id` to the successor
+identity, and validate again before the transaction commits. Ended watchers
+retain their original coordinator IDs and all other observations; an active
+watcher belonging to another coordinator rejects the transfer. Prior
+coordinator-owned local checks remain stale and must be registered and
+captured again. Older readers reject retained watchers from different
+coordinators, so select a reviewed compatible reader before this transition.
+The lock serializes state updates; ownership transfer remains an operational
+responsibility, not proof that another same-UID process cannot act.
+
 Use the established
 `timeout 90m gh run watch <run-id> --interval 30 --exit-status` command through
 the shell runtime; no reasoning agent waits for it. `finish_watcher` consumes

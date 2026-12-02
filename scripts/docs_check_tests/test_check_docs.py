@@ -955,6 +955,24 @@ class TesterCaseRegistryTests(unittest.TestCase):
     def test_real_repository_complete_registry_passes(self):
         self.assertEqual(check_docs.check_test_case_registry(REAL_REPO_ROOT), [])
 
+    def test_native_grammar_case_is_indexed_with_automation(self):
+        registry, errors = check_docs.parse_test_case_registry(REAL_REPO_ROOT)
+        self.assertEqual(errors, [])
+        case_id = "TC-TEXT-NATIVE-GRAMMAR-001"
+        feature = next(item for item in registry["features"] if item["id"] == "modern-framework-build")
+        case, = [item for item in registry["cases"] if item["id"] == case_id]
+        self.assertEqual(feature["required_cases"].count(case_id), 1)
+        self.assertEqual(case["feature_id"], feature["id"])
+        self.assertIn("https://github.com/laqieer/fireemblem8-expansion/issues/374", case["issue_urls"])
+        self.assertTrue(
+            {
+                "scripts/texttools/tests/test_textprocess_publication.py",
+                "scripts/modernize/tests/test_expansion_config.py",
+                "scripts/localization/game_catalog/tests/test_modern_english_bundle.py",
+                "modern.mk",
+            } <= {item["evidence"] for item in case["automation"]},
+        )
+
     def test_runtime_inputs_case_is_indexed_with_focused_procedure(self):
         registry, errors = check_docs.parse_test_case_registry(REAL_REPO_ROOT)
         self.assertEqual(errors, [])
@@ -1087,6 +1105,36 @@ class TesterCaseRegistryTests(unittest.TestCase):
             "workflow-governance": {
                 "reference": ".github/skills/development-workflow/SKILL.md",
                 "cases": {
+                    "TC-WORKFLOW-REMOTE-COMPLETION-001": {
+                        "document": "docs/test-cases/workflow-governance.md",
+                        "commands": {
+                            "python3 -m unittest "
+                            "scripts.modernize.tests.test_build_default_lane.RemoteCompletionGateTests."
+                            "test_remote_completion_requires_successful_exact_master_push "
+                            "tests.workflows.test_build_ci_topology.ConsolidatedBuildTopologyTests."
+                            "test_pull_request_remote_completion_dependency_fails "
+                            "tests.workflows.test_build_ci_topology.ConsolidatedBuildTopologyTests."
+                            "test_remote_completion_query_option_order_is_semantic -v",
+                        },
+                    },
+                    "TC-WORKFLOW-BUILD-CI-SPLIT-001": {
+                        "document": "docs/test-cases/workflow-governance.md",
+                        "commands": {
+                            "python3 -m unittest tests.workflows.test_build_ci_topology "
+                            "tests.workflows.test_build_ci_checkout "
+                            "tests.workflows.test_ownership_probe "
+                            "tests.upstream_port.test_verify -v",
+                            "python3 -m unittest scripts.workflow_pilot.tests.test_candidate_evidence "
+                            "scripts.workflow_pilot.tests.test_pr_metadata "
+                            "scripts.workflow_pilot.tests.test_summary_continuity_contract -v",
+                            "python3 -m unittest scripts.workflow_pilot.tests.test_adaptive_gate."
+                            "GateTests.test_latest_full_requires_the_current_shape -v",
+                            "python3 -m unittest scripts.workflow_pilot.tests.test_adaptive_gate."
+                            "GateTests.test_historical_preflight_preserves_lane_without_current_authority "
+                            "scripts.workflow_pilot.tests.test_pr_metadata.PullRequestMetadataTests."
+                            "test_historical_lightweight_history_allows_current_pre_full_preparation -v",
+                        },
+                    },
                     "TC-WORKFLOW-PRIVATE-CI-001": {
                         "document": "docs/test-cases/workflow-governance.md",
                         "commands": {
@@ -1212,11 +1260,8 @@ class TesterCaseRegistryTests(unittest.TestCase):
                             "ExactHandoffTests.test_successor_binds_published_pr_to_new_root_lineage "
                             "scripts.workflow_pilot.tests.test_agent_handoff."
                             "ExactHandoffTests.test_preflight_cli_queries_live_inventory_and_fails_closed -v",
-                            "build/host-python/bin/python3 -I -c "
-                            "'import sys, unittest; sys.path.insert(0, \".\"); "
-                            "unittest.main(module=None)' "
-                            "scripts.workflow_pilot.tests.test_agent_handoff "
-                            "scripts.workflow_pilot.tests.test_coordinator_observations -v",
+                            "build/host-python/bin/python3 -I "
+                            "scripts/workflow_pilot/isolated_launcher.py reporter-tests",
                         },
                     },
                     "TC-WORKFLOW-LEGACY-BUILD-BOUNDED-001": {
@@ -1332,6 +1377,15 @@ class TesterCaseRegistryTests(unittest.TestCase):
                             "scripts.workflow_pilot.tests.test_coordinator_observations -v",
                             "python3 -m unittest scripts.docs_check_tests.test_development_workflow_skill."
                             "DevelopmentWorkflowSkillTests.test_bounded_exact_sha_agent_handoff_is_indexed -v",
+                        },
+                    },
+                    "TC-WORKFLOW-CLI-HISTORY-001": {
+                        "document": "docs/test-cases/workflow-governance.md",
+                        "commands": {
+                            "build/host-python/bin/python3 -I -c "
+                            "'import sys, unittest; sys.path.insert(0, \".\"); unittest.main(module=None)' "
+                            "scripts.workflow_pilot.tests.test_coordinator_observations."
+                            "NativeObservationTests.test_native_reservation_accepts_oversized_historical_tool_output -v",
                         },
                     },
                     "TC-WORKFLOW-PILOT-BASELINE-001": {

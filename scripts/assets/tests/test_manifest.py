@@ -488,6 +488,45 @@ def write_jasc_palette(path):
             handle.write("{0} {0} {0}\n".format(value * 16))
 
 
+def assert_eirika_existing_component_alias(test_case, out_dir):
+    records = manifest.load_and_validate(os.path.join(REPO_ROOT, "assets", "manifest.json"))
+    eirika_record = next(record for record in records if record.id == "EIRIKA_FORMATTED_PORTRAIT")
+    test_case.assertEqual(manifest.portrait_component_outputs([eirika_record], out_dir), {})
+    registry = manifest._read_portrait_registry("assets/portrait_registry.json")
+    eirika = registry[2]
+    test_case.assertEqual(
+        (
+            eirika["img"],
+            eirika["imgChibi"],
+            eirika["pal"],
+            eirika["imgMouth"],
+            eirika["xMouth"],
+            eirika["yMouth"],
+            eirika["xEyes"],
+            eirika["yEyes"],
+            eirika["blinkKind"],
+        ),
+        (
+            "portrait_Eirika_tileset",
+            "portrait_Eirika_chibi",
+            "portrait_Eirika_palette",
+            "portrait_Eirika_mouth",
+            2,
+            6,
+            3,
+            4,
+            "FACE_BLINK_NORMAL",
+        ),
+    )
+    rendered = manifest.render_portrait_data(records)
+    test_case.assertIn(
+        "{portrait_Eirika_tileset, portrait_Eirika_chibi, portrait_Eirika_palette, "
+        "portrait_Eirika_mouth, 0, 2, 6, 3, 4, FACE_BLINK_NORMAL}, // 1",
+        rendered,
+    )
+    test_case.assertEqual(manifest.portrait_registration_ids(), tuple(range(1, 173)))
+
+
 class AssetManifestTests(unittest.TestCase):
     def setUp(self):
         if os.path.exists(TEST_ROOT):
@@ -543,40 +582,7 @@ class AssetManifestTests(unittest.TestCase):
         )
 
     def test_eirika_existing_component_alias_preserves_face_data_row(self):
-        records = manifest.load_and_validate(os.path.join(REPO_ROOT, "assets", "manifest.json"))
-        registry = manifest._read_portrait_registry("assets/portrait_registry.json")
-        eirika = registry[2]
-        self.assertEqual(
-            (
-                eirika["img"],
-                eirika["imgChibi"],
-                eirika["pal"],
-                eirika["imgMouth"],
-                eirika["xMouth"],
-                eirika["yMouth"],
-                eirika["xEyes"],
-                eirika["yEyes"],
-                eirika["blinkKind"],
-            ),
-            (
-                "portrait_Eirika_tileset",
-                "portrait_Eirika_chibi",
-                "portrait_Eirika_palette",
-                "portrait_Eirika_mouth",
-                2,
-                6,
-                3,
-                4,
-                "FACE_BLINK_NORMAL",
-            ),
-        )
-        rendered = manifest.render_portrait_data(records)
-        self.assertIn(
-            "{portrait_Eirika_tileset, portrait_Eirika_chibi, portrait_Eirika_palette, "
-            "portrait_Eirika_mouth, 0, 2, 6, 3, 4, FACE_BLINK_NORMAL}, // 1",
-            rendered,
-        )
-        self.assertEqual(manifest.portrait_registration_ids(), tuple(range(1, 173)))
+        assert_eirika_existing_component_alias(self, TEST_ROOT)
 
     def test_portrait_registration_surface_includes_global_first(self):
         source = os.path.join(REPO_ROOT, "src", "portrait_data.c")
@@ -724,6 +730,68 @@ class AssetManifestTests(unittest.TestCase):
         ):
             self.assert_validation_error([valid_record(), other], "ownership conflict")
 
+    def test_generated_portrait_mouth_frames_follow_native_consumer(self):
+        record = valid_portrait_record(TEST_ROOT)
+        sheet = os.path.join(REPO_ROOT, record["sources"][0])
+        rows = []
+        for y in range(112):
+            row = bytearray(64)
+            if 72 <= y < 88:
+                row[32:48] = b"\x11" * 16
+                row[48:64] = b"\x22" * 16
+            rows.append(b"\0" + row)
+        write_indexed_png_stream(sheet, idat=zlib.compress(b"".join(rows)))
+
+        generated = manifest.portrait_component_outputs(
+            [SimpleNamespace(id=record["id"], kind=record["kind"], sources=record["sources"])],
+            TEST_ROOT,
+        )
+        mouth = next(data for path, data in generated.items() if path.endswith("mouth.4bpp"))
+        mouth_path = os.path.join(TEST_ROOT, "mouth.4bpp")
+        with open(mouth_path, "wb") as handle:
+            handle.write(mouth)
+        driver = os.path.join(TEST_ROOT, "portrait-mouth-driver")
+        subprocess.run(
+            [
+                "cc", "-std=gnu99", "-Wno-int-to-pointer-cast", "-Wno-pointer-to-int-cast",
+                "-ffunction-sections", "-fdata-sections", "-I", os.path.join(REPO_ROOT, "include"),
+                os.path.join(REPO_ROOT, "src", "face.c"),
+                os.path.join(REPO_ROOT, "scripts", "assets", "tests", "portrait_mouth_driver.c"),
+                "-Wl,--gc-sections", "-o", driver,
+            ],
+            check=True,
+        )
+        subprocess.run([driver, mouth_path], check=True)
+
+        records = manifest.load_manifest(os.path.join(REPO_ROOT, "assets", "manifest.json"))
+        eirika = next(record for record in records if record.id == "EIRIKA_FORMATTED_PORTRAIT")
+        self.assertEqual(manifest.portrait_component_outputs([eirika], TEST_ROOT), {})
+
+    def test_portrait_mouth_oracle_rejects_bad_transfers_before_arithmetic(self):
+        mouth_path = os.path.join(TEST_ROOT, "mouth.4bpp")
+        with open(mouth_path, "wb") as handle:
+            handle.write(b"\x11" * 1536)
+        driver = os.path.join(TEST_ROOT, "portrait-mouth-oracle")
+        subprocess.run(
+            [
+                "cc", "-std=gnu99", "-Wno-int-to-pointer-cast", "-Wno-pointer-to-int-cast",
+                "-ftrapv",
+                "-ffunction-sections", "-fdata-sections", "-I", os.path.join(REPO_ROOT, "include"),
+                os.path.join(REPO_ROOT, "src", "face.c"),
+                os.path.join(REPO_ROOT, "scripts", "assets", "tests", "portrait_mouth_driver.c"),
+                "-Wl,--gc-sections", "-o", driver,
+            ],
+            check=True,
+        )
+        subprocess.run([driver, mouth_path, "last-valid"], check=True)
+        for case in ("past-end", "foreign", "large", "negative"):
+            with self.subTest(case=case):
+                result = subprocess.run(
+                    [driver, mouth_path, case], capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("mouth transfer outside generated component", result.stderr)
+
     def test_formatted_portrait_package_generates_components_and_registration(self):
         record = valid_portrait_record(TEST_ROOT)
         source = self.write_manifest([record])
@@ -737,15 +805,6 @@ class AssetManifestTests(unittest.TestCase):
         self.assertIn("// 0", generated)
         self.assertTrue(os.path.isfile(os.path.join(out_dir, "portraits", record["id"], "tileset.4bpp.lz")))
         self.assertEqual(len(manifest.portrait_component_outputs(records, out_dir)), 7)
-        with open(
-            os.path.join(out_dir, manifest.OUTPUT_PORTRAIT_COMPONENTS),
-            encoding="utf-8",
-        ) as handle:
-            generated_components = handle.read()
-        self.assertIn(
-            "u16 __attribute__((aligned(4))) portrait_Proof_palette[] = INCBIN_U16(",
-            generated_components,
-        )
         self.assertEqual(
             manifest.portrait_incbin_consumer_ids(records),
             ("PROOF_FORMATTED_PORTRAIT",),

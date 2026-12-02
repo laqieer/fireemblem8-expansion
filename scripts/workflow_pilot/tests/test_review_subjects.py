@@ -42,6 +42,7 @@ class SubjectTestCase(unittest.TestCase):
             "aoe": ("TC-GAMEPLAY-006", "aoe-item-dispatch"),
             "generated": ("TC-CORE-004", "generated-eventlists"),
             "session": ("TC-WORKFLOW-REVIEW-FAMILY-001", "review-session"),
+            "ci": ("TC-WORKFLOW-BUILD-CI-SPLIT-001", "ci-lane-history"),
         }
         case, subject = cases[kind]
         return request(case, subject, self.repo.base, head or self.repo.base)
@@ -58,6 +59,337 @@ class SubjectTestCase(unittest.TestCase):
                if item.verdict != "satisfied"]
         self.assertEqual(bad, [])
         self.assertTrue(all(item.checks > 0 for item in observations))
+
+
+class BuildTopologyFamilyTests(SubjectTestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        subjects = cls.tools.subjects
+        source = GitTree(ROOT, git(ROOT, "rev-parse", "HEAD"))
+        paths = set(subjects.local_python_inputs(
+            source, (subjects.BUILD_TOPOLOGY, subjects.BUILD_VERIFY,
+                     subjects.BUILD_UPSTREAM_TEST)))
+        paths.update({
+            subjects.BUILD_WORKFLOW, subjects.BUILD_ARCHIVAL_HELPER,
+            "tests/workflows/__init__.py", "tests/upstream_port/__init__.py",
+        })
+        for name in paths:
+            target = cls.repo.root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / name, target)
+        git(cls.repo.root, "add", ".")
+        git(cls.repo.root, "commit", "-qm", "source-backed Build topology")
+        cls.repo.base = git(cls.repo.root, "rev-parse", "HEAD")
+        cls.tools = ReviewTools(GitTree(cls.repo.root, cls.repo.base), cls.repo.root)
+        cls.model = cls.tools.model
+
+    def build_scope(self, head=None, base=None):
+        return request("TC-TEST-QUALITY-001", "build-workflow-topology",
+                       base or self.repo.base, head or self.repo.base)
+
+    def historical_sources(self, revision):
+        origin = GitTree(ROOT, revision)
+        roots = (
+            self.tools.subjects.BUILD_TOPOLOGY,
+            self.tools.subjects.BUILD_VERIFY,
+            self.tools.subjects.BUILD_UPSTREAM_TEST,
+        )
+        paths = set(self.tools.subjects.local_python_inputs(origin, roots))
+        paths.update({
+            self.tools.subjects.BUILD_WORKFLOW,
+            self.tools.subjects.BUILD_ARCHIVAL_HELPER,
+            "tests/workflows/__init__.py",
+        })
+        return {path: origin.read(path) for path in paths}
+
+    def selected(self, members, *names):
+        self.assertEqual({item.member for item in members if item.member in names}, set(names))
+        chosen = {item.identity: item for item in members if item.member in names}
+        for role in self.model.FAMILIES["wire"]:
+            item = next(item for item in members if item.role == role)
+            chosen[item.identity] = item
+        return tuple(chosen.values())
+
+    def selected_observations(self, members, revision, *names):
+        observed = self.run_members(members, revision)
+        return tuple(item for item in observed if item.obligation.member in names)
+
+    def test_complete_source_family_inputs_are_closed(self):
+        members = self.tools.members(self.build_scope())
+        self.assertEqual({item.role for item in members},
+                         set(self.model.FAMILIES["wire"]))
+        self.assertTrue(all(self.tools.subjects.BUILD_ARCHIVAL_HELPER in item.source_inputs
+                            for item in members))
+        self.assertTrue(all("scripts/workflow_pilot/review_subjects.py" not in item.source_inputs
+                            for item in members))
+
+    def test_original_ascii_and_unicode_boundaries_are_independent_controls(self):
+        path = self.tools.subjects.BUILD_TOPOLOGY
+        original = (self.repo.root / path).read_text()
+        fixed = r'(?=[^\s#-])'
+        self.assertIn(fixed, original)
+        for predicate in (r'(?=[^ \t#-])', r'(?=[^ \t#\r\n-])'):
+            with self.subTest(predicate=predicate):
+                before = self.repo.commit({path: original.replace(fixed, predicate, 1)})
+                after = self.repo.commit({path: original}, parent=before)
+                members = self.selected(
+                    self.tools.members(self.build_scope(after), (before,)),
+                    "validators:boundary-extended-host-tests")
+                prior = self.selected_observations(
+                    members, before, "validators:boundary-extended-host-tests")[0]
+                self.assertEqual((prior.verdict, prior.checks), ("contract-violation", 1))
+                self.assert_satisfied(self.selected_observations(
+                    members, after, "validators:boundary-extended-host-tests"))
+
+    def test_historical_order_origins_have_source_backed_observations(self):
+        revision = "355dd69dbe0cad0250bfdc5589b2134577359c18"
+        historical = self.historical_sources(revision)
+        candidate = {path: (ROOT / path).read_bytes() for path in historical}
+        before = self.repo.commit(historical)
+        after = self.repo.commit(candidate, parent=before)
+        workers, _ = self.tools.subjects.build_source_model(
+            historical[self.tools.subjects.BUILD_WORKFLOW].decode(),
+            historical[self.tools.subjects.BUILD_TOPOLOGY],
+            historical[self.tools.subjects.BUILD_VERIFY],
+        )
+        names = tuple(
+            f"validators:{kind}-{worker}"
+            for worker in workers
+            for kind in ("topology-order", "upstream-order")
+        )
+        members = self.tools.members(self.build_scope(before, before))
+        prior = self.run_members(members, before)
+        by_name = {item.obligation.member: item for item in prior}
+        self.assertEqual(len(by_name), len(members))
+        self.assertEqual(
+            {name for name, item in by_name.items() if item.verdict == "unavailable"},
+            {"validators:source-test-topology-order", "validators:source-test-upstream-order"},
+        )
+        self.assertTrue(
+            all(by_name[name].verdict == "contract-violation" and by_name[name].checks > 0
+                for name in names),
+            [(name, by_name[name].verdict, by_name[name].checks, by_name[name].detail)
+             for name in names],
+        )
+        current = self.tools.members(self.build_scope(after))
+        self.assert_satisfied(self.run_members(current, after))
+
+    def test_worker_order_source_tests_fail_at_historical_origin_and_pass_on_candidate(self):
+        revision = "4f88c0e1a0f5569d4dd0cf37b6cd01083760d081"
+        historical = self.historical_sources(revision)
+        candidate = {path: (ROOT / path).read_bytes() for path in historical}
+        before = self.repo.commit(historical)
+        after = self.repo.commit(candidate, parent=before)
+        members = self.tools.members(self.build_scope(before, before))
+        names = {
+            "validators:source-test-topology-order",
+            "validators:source-test-upstream-order",
+        }
+        by_name = {item.member: item for item in members}
+        self.assertTrue(names <= set(by_name))
+        self.assertTrue(all(path in by_name[next(iter(names))].source_inputs
+                            for path in (self.tools.subjects.BUILD_TOPOLOGY,
+                                         self.tools.subjects.BUILD_UPSTREAM_TEST)))
+
+        prior = {item.obligation.member: item
+                 for item in self.selected_observations(members, before, *names)}
+        self.assertEqual(set(prior), names)
+        self.assertTrue(all(item.verdict == "contract-violation" and item.checks > 0
+                            for item in prior.values()),
+                        [(name, item.verdict, item.checks, item.detail)
+                         for name, item in prior.items()])
+
+        current_members = self.tools.members(self.build_scope(after))
+        current = {item.obligation.member: item
+                   for item in self.selected_observations(current_members, after, *names)}
+        self.assertEqual(set(current), names)
+        self.assertTrue(all(item.verdict == "satisfied" and item.checks > 0
+                            for item in current.values()),
+                        [(name, item.verdict, item.checks, item.detail)
+                         for name, item in current.items()])
+
+        workflow_path = self.tools.subjects.BUILD_WORKFLOW
+        workflow = candidate[workflow_path].decode()
+        job = self.tools.subjects.build_job_blocks(workflow)["host-tests"]
+        fields = list(re.finditer(r"^    ([A-Za-z_][A-Za-z0-9_-]*):", job, re.MULTILINE))
+        steps_index = next(index for index, match in enumerate(fields)
+                           if match.group(1) == "steps")
+        steps_first_job = (job if steps_index == 0
+                           else self.tools.subjects.build_reorder_field(job, "steps"))
+        first_fields = list(re.finditer(
+            r"^    ([A-Za-z_][A-Za-z0-9_-]*):", steps_first_job, re.MULTILINE))
+        self.assertEqual(first_fields[0].group(1), "steps")
+        steps_first_candidate = dict(candidate)
+        steps_first_candidate[workflow_path] = workflow.replace(
+            job, steps_first_job, 1).encode()
+        steps_first = self.repo.commit(steps_first_candidate, parent=before)
+        steps_first_members = self.tools.members(self.build_scope(steps_first, steps_first))
+        observations = {
+            item.obligation.member: item
+            for item in self.selected_observations(steps_first_members, steps_first, *names)
+        }
+        self.assertEqual(set(observations), names)
+        self.assertTrue(all(item.verdict == "satisfied" and item.checks > 0
+                            for item in observations.values()),
+                        [(name, item.verdict, item.checks, item.detail)
+                         for name, item in observations.items()])
+
+    def test_source_test_skips_and_expected_failures_are_not_positive_evidence(self):
+        from tests.workflows import test_build_ci_topology as topology
+
+        test_class = topology.ConsolidatedBuildTopologyTests
+        probe = "build-topology:source-test:topology-order"
+
+        @unittest.expectedFailure
+        def expected_failure(self):
+            self.fail("controlled expected failure")
+
+        @unittest.skip("controlled skip")
+        def skipped(self):
+            self.fail("controlled skip")
+
+        @unittest.expectedFailure
+        def unexpected_success(self):
+            pass
+
+        for outcome, test_method in (
+            ("expected-failure", expected_failure),
+            ("skipped", skipped),
+            ("unexpected-success", unexpected_success),
+        ):
+            with self.subTest(outcome=outcome):
+                with patch.object(
+                    test_class, "test_worker_blocks_can_precede_other_job_fields", test_method
+                ):
+                    observed = self.tools.subjects._build_topology(probe)
+                self.assertEqual((observed["verdict"], observed["checks"]),
+                                 ("unavailable", 0))
+
+    def test_target_consumers_detect_original_order_sensitive_predicate(self):
+        historical = self.historical_sources("355dd69dbe0cad0250bfdc5589b2134577359c18")
+        candidate = {path: (ROOT / path).read_bytes() for path in historical}
+        before = self.repo.commit(historical)
+        after = self.repo.commit(candidate, parent=before)
+        names = tuple("consumers:" + name for name in (
+            "host-tests", "extended-host-tests", "build", "legacy"))
+        members = self.selected(self.tools.members(self.build_scope(before, before)), *names)
+        prior = self.selected_observations(members, before, *names)
+        self.assertEqual(len(prior), len(names))
+        self.assertTrue(all(item.verdict == "contract-violation" and item.checks > 0
+                            for item in prior))
+        current = self.selected(self.tools.members(self.build_scope(after)), *names)
+        self.assert_satisfied(self.selected_observations(current, after, *names))
+
+    def test_target_boundary_binds_every_source_job(self):
+        verifier = self.tools.subjects.BUILD_VERIFY
+        original = (self.repo.root / verifier).read_text()
+        bypass = '''
+_original_job_context = _parse_job_context
+_original_job_steps = _parse_job_steps
+def _without_shallow_lines(body):
+    return "".join(line for line in body.splitlines(keepends=True)
+                   if not line.strip() or line.lstrip().startswith("#")
+                   or len(line) - len(line.lstrip(" ")) >= 4)
+def _parse_job_context(job_name, body):
+    return _original_job_context(job_name, _without_shallow_lines(body))
+def _parse_job_steps(job_name, body, repository_root=None):
+    return _original_job_steps(job_name, _without_shallow_lines(body), repository_root)
+'''
+        before = self.repo.commit({verifier: original + bypass})
+        after = self.repo.commit({verifier: original}, parent=before)
+        workflow = (self.repo.root / self.tools.subjects.BUILD_WORKFLOW).read_text()
+        names = tuple("validators:target-boundary-" + name
+                      for name in self.tools.subjects.build_job_blocks(workflow))
+        members = self.selected(self.tools.members(self.build_scope(after), (before,)), *names)
+        prior = self.selected_observations(members, before, *names)
+        self.assertEqual(len(prior), len(names))
+        self.assertTrue(all(item.verdict == "contract-violation" for item in prior))
+        self.assert_satisfied(self.selected_observations(members, after, *names))
+
+    def test_unsafe_target_and_shallow_literal_mutations_are_rejected(self):
+        path = self.tools.subjects.BUILD_VERIFY
+        original = (self.repo.root / path).read_text()
+        broken = original.replace(
+            "def _require_target_gate_equivalence(repository_root):\n",
+            "def _require_target_gate_equivalence(repository_root):\n    return\n", 1)
+        self.assertNotEqual(original, broken)
+        before = self.repo.commit({path: broken})
+        after = self.repo.commit({path: original}, parent=before)
+        members = self.selected(
+            self.tools.members(self.build_scope(after), (before,)),
+            "consumers:host-tests", "stale-bindings:width-script")
+        names = ("consumers:host-tests", "stale-bindings:width-script")
+        prior = self.selected_observations(members, before, *names)
+        self.assertEqual([item.verdict for item in prior],
+                         ["contract-violation", "contract-violation"])
+        self.assert_satisfied(self.selected_observations(members, after, *names))
+
+    def test_literal_extractors_each_retain_commands_after_shallow_blank(self):
+        for path in (self.tools.subjects.BUILD_TOPOLOGY, self.tools.subjects.BUILD_VERIFY):
+            with self.subTest(path=path):
+                original = (self.repo.root / path).read_text()
+                if path == self.tools.subjects.BUILD_VERIFY:
+                    broken = original.replace(
+                        '        unindented = line.lstrip(" ")\n',
+                        '        if line and not line.startswith("        "):\n'
+                        '            break\n'
+                        '        unindented = line.lstrip(" ")\n', 1)
+                else:
+                    broken = original.replace(
+                        'if line.strip() and not line.startswith("        "):',
+                        'if line and not line.startswith("        "):', 1)
+                self.assertNotEqual(original, broken)
+                before = self.repo.commit({path: broken})
+                after = self.repo.commit({path: original}, parent=before)
+                name = "replay:extended-host-tests"
+                members = self.selected(self.tools.members(self.build_scope(after), (before,)), name)
+                prior = self.selected_observations(members, before, name)[0]
+                self.assertEqual((prior.verdict, prior.checks), ("contract-violation", 1))
+                self.assert_satisfied(self.selected_observations(members, after, name))
+
+    def test_literal_and_adapter_findings_use_actual_review_origins(self):
+        cases = (
+            ("1dc5f099a437d23be8733613822606914f796ae6", "replay:host-tests"),
+            ("a041839e0b6e91febceb6ef5abdccbccf8f2ee0b", "replay:host-tests"),
+            ("7f86a19872fcbe384a00995cad0e868ce9707731", "validators:source-test-adapter"),
+        )
+        for revision, name in cases:
+            with self.subTest(revision=revision, member=name):
+                before = self.repo.commit(self.historical_sources(revision))
+                prior_members = self.selected(
+                    self.tools.members(self.build_scope(before, before)), name)
+                prior = self.selected_observations(prior_members, before, name)[0]
+                self.assertEqual((prior.verdict, prior.checks), ("contract-violation", 1), prior.detail)
+                current_members = self.selected(self.tools.members(self.build_scope()), name)
+                self.assert_satisfied(self.selected_observations(current_members, self.repo.base, name))
+                if revision != cases[-1][0]:
+                    with self.assertRaisesRegex(ValueError, "added/deleted members"):
+                        self.tools.members(self.build_scope(), (before,))
+
+    def test_model_preserves_step_sequence_and_rejects_ambiguous_source(self):
+        subjects = self.tools.subjects
+        path = subjects.BUILD_WORKFLOW
+        original = (self.repo.root / path).read_text()
+        jobs = subjects.build_job_blocks(original)
+        job = jobs["host-tests"]
+        reordered = original.replace(job, subjects.build_reorder_field(job, "steps"), 1)
+        topology = (self.repo.root / subjects.BUILD_TOPOLOGY).read_bytes()
+        verifier = (self.repo.root / subjects.BUILD_VERIFY).read_bytes()
+        self.assertEqual(subjects.build_source_model(original, topology, verifier),
+                         subjects.build_source_model(reordered, topology, verifier))
+        step, next_step, *_ = subjects.build_step_blocks(job)
+        changed_job = job.replace(step + next_step, next_step + step, 1)
+        self.assertNotEqual(job, changed_job)
+        swapped = self.repo.commit({path: original.replace(job, changed_job, 1)})
+        with self.assertRaisesRegex(ValueError, "production mapping changed"):
+            self.tools.members(self.build_scope(swapped), (self.repo.base,))
+        ambiguous = original.replace(step, step + step, 1)
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            subjects.build_source_model(ambiguous, topology, verifier)
+        missing = self.repo.commit({subjects.BUILD_ARCHIVAL_HELPER: None})
+        with self.assertRaises(ValueError):
+            self.tools.members(self.build_scope(missing))
 
 
 class AuthoredCaseFamilyTests(SubjectTestCase):
@@ -824,6 +1156,8 @@ class SubjectTests(SubjectTestCase):
                 for member in members:
                     self.assertEqual(set(member.source_inputs), copied, member.member)
                     self.assertTrue(set(member.inputs) <= copied)
+                for path in copied:
+                    self.assertEqual((root / path).read_bytes(), tree.read(path), path)
                 observations = self.run_members(members, self.repo.base)
                 self.assert_satisfied(observations)
                 for item in observations:
@@ -832,7 +1166,6 @@ class SubjectTests(SubjectTestCase):
                 narrowed = replace(members[0], execution_inputs=members[0].execution_inputs[1:])
                 with self.assertRaisesRegex(ValueError, "candidate inputs"):
                     self.tools.run_obligations((narrowed, *members[1:]), self.repo.base)
-
     def test_optional_owner_semantic_invalid_data_is_rejected(self):
         for path, owner in (
             ("src/data/autoplay_strategies.json", "autoplaystrategies"),
@@ -987,6 +1320,63 @@ class SubjectTests(SubjectTestCase):
         unknown = self.tools.subjects.worker(["not-a-probe"])[0]
         self.assertEqual((unknown["verdict"], unknown["kind"], unknown["checks"]),
                          ("unavailable", None, 0))
+
+    def test_session_terminal_subject_checks_valid_and_late_activity(self):
+        members = self.tools.members(self.scope("session"))
+        lifecycle = tuple(item for item in members if item.family == "lifecycle")
+        observed = self.run_members(lifecycle, self.repo.base)
+        terminal = tuple(item for item in observed if item.obligation.probe == "lifecycle:terminals")
+        self.assertEqual(len(terminal), 1)
+        self.assert_satisfied(terminal)
+
+    def test_terminal_subject_accepts_equivalent_source_without_prompt_helper(self):
+        path = "scripts/workflow_pilot/review_family.py"
+        source = (self.repo.root / path).read_text()
+        renamed = source.replace("_review_instructions", "_legacy_review_instructions")
+        self.assertNotEqual(source, renamed)
+        revision = self.repo.commit({path: renamed})
+        members = self.tools.members(self.scope("session", revision))
+        lifecycle = tuple(item for item in members if item.family == "lifecycle")
+        observed = self.run_members(lifecycle, revision)
+        terminal = tuple(item for item in observed if item.obligation.probe == "lifecycle:terminals")
+        self.assertEqual(len(terminal), 1)
+        self.assert_satisfied(terminal)
+
+    def test_terminal_subject_rejects_broken_valid_cli_finish(self):
+        path = "scripts/workflow_pilot/review_family.py"
+        source = (self.repo.root / path).read_text()
+        original = ("        try:\n"
+                    "            result = self._read_task(runtime)\n")
+        self.assertEqual(source.count(original), 1)
+        broken = source.replace(
+            original, original + '            if isinstance(runtime, CliReviewRuntime):\n'
+            '                raise ReviewError("valid CLI finish broken")\n')
+        self.assertNotEqual(source, broken)
+        revision = self.repo.commit({path: broken})
+        lifecycle = tuple(item for item in self.tools.members(self.scope("session", revision))
+                          if item.family == "lifecycle")
+        observed = self.run_members(lifecycle, revision)
+        terminal = tuple(item for item in observed if item.obligation.probe == "lifecycle:terminals")
+        self.assertEqual(len(terminal), 1)
+        self.assertEqual(terminal[0].verdict, "contract-violation", terminal[0].detail)
+
+    def test_terminal_subject_rejects_lost_shared_late_activity(self):
+        path = "scripts/workflow_pilot/review_family.py"
+        source = (self.repo.root / path).read_text()
+        original = "    def validate_closed_events(self, events, *, snapshot_namespace=None, snapshot_owner=None):\n"
+        self.assertEqual(source.count(original), 1)
+        broken = source.replace(
+            original, original + '        if snapshot_namespace == "root-b" or (\n'
+            '                snapshot_namespace is None and any(item[0] == "root-b" for item in events)):\n'
+            '            return\n')
+        self.assertNotEqual(source, broken)
+        revision = self.repo.commit({path: broken})
+        lifecycle = tuple(item for item in self.tools.members(self.scope("session", revision))
+                          if item.family == "lifecycle")
+        observed = self.run_members(lifecycle, revision)
+        terminal = tuple(item for item in observed if item.obligation.probe == "lifecycle:terminals")
+        self.assertEqual(len(terminal), 1)
+        self.assertEqual(terminal[0].verdict, "contract-violation", terminal[0].detail)
 
     def test_immutable_git_bytes_not_reopened_worktree_and_no_fsmonitor(self):
         tree = GitTree(self.repo.root, self.repo.base)
@@ -1207,6 +1597,96 @@ class SubjectTests(SubjectTestCase):
         self.assertEqual({(item.verdict, item.kind, item.checks) for item in observations},
                          {("unavailable", None, 0)})
         self.assertTrue(all("process failed" in item.detail for item in observations))
+
+
+class CIHistoryFamilyTests(SubjectTestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        source = GitTree(ROOT, git(ROOT, "rev-parse", "HEAD"))
+        for name in cls.tools.subjects.local_python_inputs(
+                source, cls.tools.subjects.CI_HISTORY_SOURCES):
+            target = cls.repo.root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / name, target)
+        git(cls.repo.root, "add", "scripts")
+        git(cls.repo.root, "commit", "-qm", "source-backed CI history predicates")
+        cls.repo.base = git(cls.repo.root, "rev-parse", "HEAD")
+        cls.tools = ReviewTools(GitTree(cls.repo.root, cls.repo.base), cls.repo.root)
+        cls.model = cls.tools.model
+
+    def history_scope(self, head=None):
+        return request("TC-WORKFLOW-BUILD-CI-SPLIT-001", "ci-lane-history",
+                       self.repo.base, head or self.repo.base)
+
+    def test_complete_source_backed_lifecycle_and_wire_family(self):
+        members = self.tools.members(self.history_scope())
+        self.assertEqual({(item.family, item.role) for item in members}, {
+            (family, role) for family in ("lifecycle", "wire")
+            for role in self.model.FAMILIES[family]
+        })
+        self.assertEqual(len(members), 9)
+        self.assertTrue(all(
+            set(item.source_inputs).isdisjoint(self.tools.subjects.STAGED_TOOL_PATHS)
+            for item in members))
+        tree = self.tools.tree(self.repo.base)
+        self.assertEqual(self.tools.subjects.fixture_inputs(
+            tree, {item.probe for item in members}), set())
+        build = self.repo.root / "build"
+        build.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=build) as directory:
+            root = Path(directory)
+            self.tools._stage(tree, root, members)
+            for input_path in members[0].source_inputs:
+                self.assertEqual((root / input_path).read_bytes(), tree.read(input_path))
+        observations = self.run_members(members, self.repo.base)
+        self.assert_satisfied(observations)
+        self.assertTrue(all(item.checks > 1 for item in observations))
+        for observation in observations:
+            self.assertEqual(
+                dict(observation.source_objects),
+                {input_path: tree.oid(input_path)
+                 for input_path in observation.obligation.source_inputs})
+
+    def test_origin_and_candidate_bind_their_staged_python_closure(self):
+        path = "scripts/workflow_pilot/adaptive_gate.py"
+        source = (self.repo.root / path).read_text()
+        signature = "def _history_lane(pr, base, runs):"
+        self.assertIn(signature, source)
+        mutated = source.replace(
+            signature, signature + "\n    raise ValueError('invalid history')", 1)
+        origin = self.repo.commit({path: mutated})
+        candidate = self.repo.commit({path: source}, parent=origin)
+        members = self.tools.members(self.history_scope(candidate), (origin,))
+        self.assertEqual(len(members), 9)
+        self.assertTrue(all(set(item.inputs) <= set(item.source_inputs) for item in members))
+        self.assertTrue(all(
+            set(item.source_inputs).isdisjoint(self.tools.subjects.STAGED_TOOL_PATHS)
+            for item in members))
+
+        origin_tree = self.tools.tree(origin)
+        build = self.repo.root / "build"
+        build.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=build) as directory:
+            root = Path(directory)
+            self.tools._stage(origin_tree, root, members)
+            for input_path in members[0].source_inputs:
+                self.assertEqual((root / input_path).read_bytes(), origin_tree.read(input_path))
+
+        observed = {
+            revision: self.run_members(members, revision)
+            for revision in (origin, candidate)
+        }
+        for revision, observations in observed.items():
+            tree = self.tools.tree(revision)
+            for observation in observations:
+                self.assertEqual(
+                    dict(observation.source_objects),
+                    {input_path: tree.oid(input_path)
+                     for input_path in observation.obligation.source_inputs})
+        entry = next(item for item in observed[origin] if item.obligation.role == "entries")
+        self.assertEqual(entry.verdict, "contract-violation", entry.detail)
+        self.assert_satisfied(observed[candidate])
 
 
 if __name__ == "__main__":

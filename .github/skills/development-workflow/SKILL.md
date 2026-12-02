@@ -626,14 +626,16 @@ a gate.
 ### Sibling-family review convergence
 
 Before the first remote review of a high-risk or large change, the coordinator
-uses one fresh bounded read-only reviewer through the existing task/tool
-interfaces. The reviewer must differ from both coordinator and implementer;
-those two may be the same actual owner for coordinator-authored work. Never
-create aliases or a pretend delegate to satisfy an inequality. Reject
-overlapping reviewer ownership. Only reading the exact candidate,
-reading supplied evidence and returning the report are permitted; deny edit,
-push, comment, request-review, CI dispatch, merge and arbitrary commands at the
-tool dispatch boundary.
+uses one fresh bounded reviewer through the existing task/tool interfaces. The
+reviewer must differ from both coordinator and implementer; those two may be
+the same actual owner for coordinator-authored work. Never create aliases or a
+pretend delegate to satisfy an inequality. Reject overlapping reviewer
+ownership. Assign a read-only review of the exact candidate, base and scope;
+inspect actual task and diff observations and triage the verbatim report.
+Reject observed prohibited or contradictory activity. The coordinator closes
+the completed turn and rejects reviewer reuse and later contradictory events.
+This instruction-based model does not claim enforced permissions, complete
+event visibility or task termination.
 
 Use the [review-family API](../../../docs/workflow-pilot.md#sibling-family-review-convergence)
 to bind accepted findings to existing cases, actual production predicates and
@@ -665,7 +667,7 @@ agent backend or protected installation is a prerequisite.
 The indexed case is
 [`TC-WORKFLOW-REVIEW-FAMILY-001`](../../../docs/test-cases/workflow-governance.md#tc-workflow-review-family-001-expand-valid-findings-across-complete-sibling-families).
 
-- **Reviewer:** distinct-from-coordinator, distinct-from-implementer, read-only, bounded
+- **Reviewer:** distinct-from-coordinator, distinct-from-implementer, instruction-committed, bounded
 - **Coordinator implementation:** same-actual-owner-permitted, no-aliases
 - **Delegated local proof:** terminal-owner-handoff, descendant-and-trailers, assigned-scope-and-resources
 - **Coordinator local proof:** exact-git-and-worktree, registered-complete-native-checks,
@@ -764,7 +766,7 @@ Concurrent, unknown and paused decisions retain the broader full workflow.
 Preflight is not candidate Build evidence. Accepted findings abandon the
 exact head before any cancellation, and stale/duplicate evidence never grants
 merge. Preserve #179 local/family review, every final objective/manual gate,
-all eight full Build jobs and automatic exact-master publication/completion.
+all eleven full Build jobs and automatic exact-master publication/completion.
 The coordinator alone owns the state, dispatch and existing run watchers.
 
 ### Trusted push ownership

@@ -118,6 +118,68 @@ Only the regression's owned temporary fixture/index are removed; stock files
 and the real index remain unchanged. No emulator, linguistic judgment or
 production glyph/resource acceptance is established by this host case.
 
+## TC-CI-POPUP-EVIDENCE-001: Verify localized popup composition
+
+- **Feature / originating issue:** `localized-text-input-ui` /
+  [#464](https://github.com/laqieer/fireemblem8-expansion/issues/464).
+- **Supported configuration or artifact:** the modern host-native text-consumer
+  profile with Japanese and Simplified Chinese message stubs.
+- **Prerequisites and clean starting state:** use a clean, isolated source
+  checkout with Python 3 and a host C compiler. Do not run another text-consumer
+  test in that checkout concurrently: its temporary build directory is shared.
+
+### Actions
+
+1. Run:
+
+   ```sh
+   python3 -m unittest scripts.texttools.tests.test_text_consumers_native.TextConsumerNativeTests.test_popup_prefixes_compose_before_actual_item_names -v
+   ```
+
+2. In separate disposable copies, change each got/stole prefix to the other
+   prefix in `src/popup.c`; change each drop/send wrapper prefix to the other
+   in `src/popup2.c`, retaining the original IDs in a comment; and change each
+   got/stole/drop/send punctuation ID to the other of `0x011` and `0x022`.
+   Run the same command after each single change.
+3. In a clean disposable copy, change `POPUP_MSG(0x008)` to `POPUP_MSG(0x8)`
+   and the drop wrapper's `0x00F` to `0xF`. Run the same command.
+
+### Expected result
+
+The clean and equivalent-format copies pass. In both languages, actual
+got/stole instruction arrays and drop/send wrappers compose the expected
+prefix, item and suffix, select the expected message IDs, and forward the
+item and parent to the wrapper's consumers.
+
+### Negative control
+
+Every changed prefix or punctuation ID fails the native command, including
+wrapper changes hidden by comments. The two punctuation IDs produce the same
+stubbed glyph, so the recorded message IDs distinguish them. Before this
+change, the source audit and native test both accepted the wrong drop/send
+prefixes hidden in comments.
+
+### Interactions and save compatibility
+
+The existing native compiler, popup sources and text-consumer driver are
+required. Other localization, generated-data, feature and save contracts are
+unchanged; no save migration, ROM/RAM or archival behavior change is involved.
+Concurrent changes to the popup sources or localization test recipe must
+preserve the same compiled behavior.
+
+### Automation
+
+The command above compiles the real popup sources and asserts their output,
+message lookups, item argument and wrapper parent in both stub locales.
+The mutation copies exercise the same compiled test; no source spelling is
+used as behavior evidence. There is no subjective manual criterion.
+
+### Cleanup and limitations
+
+Remove only the disposable copies created for these controls. The unittest
+removes its own build directory. This is host evidence with stubbed messages,
+not target-ROM, glyph rendering or linguistic-quality evidence.
+
 ## Issue #104 semantic evidence mapping
 
 Issue [#104](https://github.com/laqieer/fireemblem8-expansion/issues/104)
@@ -139,7 +201,7 @@ or unsafe runtime behavior fails the listed check.
 | `scripts/localization/tests/test_ja_raw_origin.py`, `test_raw_surface_closure.py`, and `test_schema.py` (eight records) | Provenance is checked through parsed Merkle/object records and catalog resolution; the native resolver exercises locale fallback and runtime selection. |
 | `scripts/localization/tests/test_localized_ui_graphics.py` (seven records) | `extract_ui_graphics.check()` regenerates and byte-compares the registry, decodes each indexed PNG/TSA asset, and validates source hashes and surfaces. The named CJK runtime fingerprint is a target-ROM behavioral oracle, including its rejected zh-Hans pre-fix value. |
 | `scripts/localization/tests/test_sio_localization.py` (one record) | The host executable compiles the real transfer path and verifies its locale-independent shared-buffer behavior. |
-| `scripts/texttools/tests/test_text_consumer_audit.py` and `test_text_consumers_native.py` (twelve records) | `test_text_consumers_native.py` compiles real dialogue, CG, help-box, popup, SIO, class, and tactician consumers and executes valid, malformed, overflow, locale, and guard-byte controls. It replaces source walking and fixed-slot spelling checks. |
+| Retired `scripts/texttools/tests/test_text_consumer_audit.py` and `test_text_consumers_native.py` (twelve records) | `test_text_consumers_native.py` compiles real dialogue, CG, help-box, popup, SIO, class, and tactician consumers and executes valid, malformed, overflow, locale, and guard-byte controls. Its popup test exercises actual wrappers and message IDs, replacing the source-order assertion as well as earlier source walking and fixed-slot spelling checks. |
 | `scripts/texttools/tests/test_legacy_text_source.py` (one record) | The `## MSG_*` records are the documented externally consumed legacy text-source grammar. Its parser result is the named static-format exception: the test proves the emitted legacy source excludes only the declared modern suffix. |
 
 ## TC-LOCALIZATION-001: Default English and single-locale auto-select
@@ -258,7 +320,8 @@ menu routes; it does not evaluate translation quality.
 
 - **Feature / originating issue:** `full-game-localization` /
   [#18](https://github.com/laqieer/fireemblem8-expansion/issues/18) and
-  [#56](https://github.com/laqieer/fireemblem8-expansion/issues/56).
+  [#56](https://github.com/laqieer/fireemblem8-expansion/issues/56);
+  host test reuse: [#387](https://github.com/laqieer/fireemblem8-expansion/issues/387).
 - **Supported configuration or artifact:** named 32 MiB CJK, European, and
   all-locale modern AAPCS profiles.
 - **Prerequisites and clean starting state:** repository root, host compiler,
@@ -269,10 +332,13 @@ menu routes; it does not evaluate translation quality.
 
 1. Run `make game-localization-check` and `make game-localization-test`.
 2. Run
+   `python3 -m unittest scripts.localization.game_catalog.tests.test_generate_real.DefaultCatalogFixtureTests -v`
+   to check the host fixture's class-run lifetime and failure handling.
+3. Run
    `make expansion-modern-localization-runtime-cjk-check MODERN_CONFIG=debug MODERN_ABI=aapcs`
    and
    `make expansion-modern-localization-runtime-eu-check MODERN_CONFIG=debug MODERN_ABI=aapcs`.
-3. In the named profile, select English, Japanese, Simplified Chinese, French,
+4. In the named profile, select English, Japanese, Simplified Chinese, French,
    German, Spanish, and Italian in turn; inspect one expansion UI surface and
    one ordinary full-game message route for the selected profile.
 
@@ -287,7 +353,8 @@ from five rows. English remains the explicit fallback locale.
 
 The 16 MiB English-only ROM deliberately contains no real-locale game
 payload. A disabled or absent locale is unavailable rather than silently
-selecting an unintended catalog.
+selecting an unintended catalog. A failed catalog construction is not cached,
+and a later class run rebuilds from changed inputs.
 
 ### Interactions and save compatibility
 
@@ -299,6 +366,8 @@ message ID, locale ID, save layout, or compatibility epoch changes.
 
 - `python3 -m unittest scripts.localization.tests.test_catalog scripts.localization.tests.test_eu_localization tools.gba-playtest.tests.test_locale_tester_cases -v`
   — `scripts/localization/tests/test_eu_localization.py`.
+- `python3 -m unittest scripts.localization.game_catalog.tests.test_generate_real.DefaultCatalogFixtureTests -v`
+  — immutable projection, class-run reuse, fresh inputs, and failure controls.
 - `make expansion-modern-localization-runtime-cjk-check MODERN_CONFIG=debug MODERN_ABI=aapcs`
   — `tools/gba-playtest/scenarios/locale-cjk-first-start-ja-modern-debug.json`.
 - `make expansion-modern-localization-runtime-eu-check MODERN_CONFIG=debug MODERN_ABI=aapcs`
@@ -308,6 +377,9 @@ message ID, locale ID, save layout, or compatibility epoch changes.
 
 Use a separate blank SRAM image for each selected locale. The deterministic
 checks prove catalog selection and coverage, not linguistic editorial review.
+The three read-only default-catalog checks share only immutable projected
+entries during one class run; independent generation and profile tests remain
+separate. Do not edit catalog inputs concurrently with that class run.
 
 ## TC-LOCALIZATION-004: Preference repair, no-wipe behavior, and soft-reset persistence
 

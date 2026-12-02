@@ -24,13 +24,20 @@ from scripts.workflow_pilot import agent_handoff as handoff
 from scripts.workflow_pilot import candidate_evidence
 from scripts.workflow_pilot import coordinator_observations as observations
 from scripts.workflow_pilot import pr_metadata as github
+from scripts.workflow_pilot import raw_diff_check as raw
 from scripts.workflow_pilot import reporter, review_family as review
+from scripts.workflow_pilot import trusted_review_gate
 from scripts.workflow_pilot import event_classifier
-from scripts.workflow_pilot.tests.review_support import Runtime
+from scripts.workflow_pilot.tests.review_support import diff_scope_assessments
 from scripts.workflow_pilot.tests.test_agent_handoff import GitFixture, at_offset, write_json, git
 
 
 ROOT = Path(__file__).resolve().parents[3]
+
+
+def git_commit_utc(root, revision):
+    seconds = int(git(root, "show", "-s", "--format=%ct", revision))
+    return datetime.fromtimestamp(seconds, timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def decisions(number=191, risks=("none",), mode="concurrent", *, paused=False):
@@ -40,6 +47,60 @@ def decisions(number=191, risks=("none",), mode="concurrent", *, paused=False):
         "stack": {"depth": 0, "parent_pr": None, "exception_reason": None},
         "pilot": {"included": False, "disposition": "paused" if paused else "excluded"},
     }]}
+
+
+def completed_cli_review(root, base, head, scope, identity, *, implementer, time_scale=1,
+                         diff_limit=None):
+    reader = trusted_review_gate.CandidateReader(root, base, head)
+    instructions = review._review_instructions(
+        head, scope, "[]", base=base, checkout=str(root))
+    diff = reader.base_tree.git(
+        "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
+        "--unified=3", base, head, "--").decode()
+    if diff_limit is not None:
+        diff = diff[:diff_limit]
+    anchor = datetime.now(timezone.utc)
+
+    def event(kind, seconds, owner, data):
+        recorded_at = (anchor + timedelta(seconds=seconds * time_scale)).isoformat().replace("+00:00", "Z")
+        return ("root", {"type": kind, "timestamp": recorded_at,
+                         "agentId": owner, "data": data})
+
+    events = (
+        event("tool.execution_start", -100, "coordinator", {
+            "toolCallId": "review-task", "toolName": "task",
+            "arguments": {"agent_type": "code-review", "prompt": instructions}}),
+        event("subagent.started", -99, "reviewer", {
+            "toolCallId": "review-task", "interactionId": "review-turn",
+            "agentType": "code-review"}),
+        event("user.message", -98, "reviewer", {
+            "source": "agent-root", "interactionId": "review-turn", "turnId": "turn-1",
+            "transformedContent": instructions}),
+        event("tool.execution_start", -97, "reviewer", {
+            "turnId": "turn-1", "toolCallId": "review-diff",
+            "toolName": "bash", "arguments": {
+                "command": f"git -C {root} diff {base}..{head}"}}),
+        event("tool.execution_complete", -96, "reviewer", {
+            "interactionId": "review-turn", "turnId": "turn-1", "toolCallId": "review-diff",
+            "success": True, "result": {"content": diff}}),
+        event("assistant.message", -95, "reviewer", {
+            "interactionId": "review-turn", "turnId": "turn-1",
+            "phase": "final_answer", "content": "No findings."}),
+        event("subagent.completed", -90, "reviewer", {"toolCallId": "review-task"}),
+        event("tool.execution_complete", -98, "coordinator", {
+            "toolCallId": "review-task", "success": True}),
+    )
+    session = review.ReviewSession(
+        "coordinator", implementer, scope, head, identity=identity,
+        owners=review.ReviewOwnership(), readers={"read-candidate": reader})
+    runtime = review.CliReviewRuntime(
+        events, dispatch_id="review-task", root_session_id="root", candidate_reader=reader)
+    session.begin(runtime, "reviewer")
+    session.finish(runtime)
+    session.triage_report(
+        session.report, (), shell_assessments=(("review-diff", "read-only"),),
+        file_scope_assessments=diff_scope_assessments(reader))
+    return session
 
 
 def model_control(decision, pr):
@@ -270,7 +331,7 @@ class OverrideScopeTests(unittest.TestCase):
             comparison["files"][-1]["status"] = "claimed-generated"
         elif fault == "wrong-count":
             comparison["files"][-1]["changes"] += 1
-        committed = git(root, "show", "-s", "--format=%cI", head).replace("+00:00", "Z")
+        committed = git_commit_utc(root, head)
         submitted = (reporter.parse_time(committed, "commit") + timedelta(seconds=1)).isoformat().replace("+00:00", "Z")
         if fault == "late":
             submitted = committed
@@ -325,9 +386,33 @@ class OverrideScopeTests(unittest.TestCase):
         result, selected, _ = gate.route_event(
             github.GitHubClient("/usr/bin/gh", runner=transport), event, payload, m.REPOSITORY)
         self.observed = {"category": category, "risk": risk, "fault": fault, "base": base, "head": head,
+                         "root": root, "committed": committed,
                          "files": files, "calls": calls, "decision": asdict(selected),
                          "classification": result.classification}
         return result, selected
+
+    def test_scope_route_uses_the_same_commit_instant_in_different_git_timezones(self):
+        git_environment = raw.git_environment
+        expected_epoch = 1704164645
+        for zone, offsets in (("UTC", ("Z", "+00:00")), ("UTC-8", ("+08:00",))):
+            with self.subTest(zone=zone), patch.object(
+                raw, "git_environment", side_effect=lambda: {
+                    **git_environment(), "TZ": zone,
+                    "GIT_AUTHOR_DATE": f"@{expected_epoch}",
+                    "GIT_COMMITTER_DATE": f"@{expected_epoch}",
+                }
+            ):
+                result, selected = self.route("docs", risk="security")
+                self.assertEqual((selected.reason, result.classification), ("named-risk", "review-first"))
+                root, head = self.observed["root"], self.observed["head"]
+                native = git(root, "show", "-s", "--format=%cI", head)
+                epoch = int(git(root, "show", "-s", "--format=%ct", head))
+                self.assertTrue(native.endswith(offsets), native)
+                self.assertEqual(epoch, expected_epoch)
+                self.assertEqual(
+                    reporter.parse_time(self.observed["committed"], "commit").timestamp(),
+                    epoch,
+                )
 
     def test_only_actual_eligible_categories_honor_a_timely_override(self):
         for category, fault in (("generated", None), ("localization", None), ("docs", None),
@@ -398,14 +483,9 @@ class GateTests(unittest.TestCase):
         self.record = gate.begin_candidate(self.state, self.pr, self.fixture.parent, self.decision, runs=())
         self.record["created_at"] = at_offset(-120)
         self.scope = frozenset({"TC-WORKFLOW-REVIEW-FAMILY-001/review-session"})
-        self.session = review.ReviewSession(
-            "coordinator", "implementer", self.scope, self.pr.head_sha,
-            identity=(self.pr.repository, self.pr.number, self.fixture.parent),
-            owners=review.ReviewOwnership())
-        runtime = Runtime(self.pr.head_sha, self.scope)
-        runtime.result.started_at, runtime.result.completed_at = at_offset(-100), at_offset(-90)
-        self.session.begin(runtime, "reviewer")
-        self.session.finish(runtime)
+        self.session = completed_cli_review(
+            self.fixture.worktree, self.fixture.parent, self.pr.head_sha, self.scope,
+            (self.pr.repository, self.pr.number, self.fixture.parent), implementer="implementer")
         self.fact = review.ReviewFact(
             "review-1", self.pr.head_sha, "BOT_kgDOCnlnWA", "APPROVED", at_offset(-60),
             "Complete coordinator-triaged content", ())
@@ -424,7 +504,7 @@ class GateTests(unittest.TestCase):
         jobs = []
         for index, job_id in enumerate(sorted(candidate_evidence.KNOWN_JOB_IDS)):
             name = classifier if job_id == "event-classifier" else job_id
-            verdict = ("skipped" if mode == "review-first" and job_id in {"legacy", "extended-host-tests"}
+            verdict = ("skipped" if mode == "review-first" and job_id in candidate_evidence.METADATA_SKIPPED_JOB_IDS
                        else "failure" if mode == "review-first" and job_id == "summary" else "success")
             jobs.append(github.JobState(
                 index + 1, run_id, name, "completed", verdict,
@@ -513,6 +593,224 @@ class GateTests(unittest.TestCase):
         self.assertEqual(body.count(github.EVIDENCE_MARKER), 1)
         self.assertIn("Preserved local/runtime evidence.", body)
         self.assertTrue(report["final_master_build_required"])
+
+    def test_candidate_assessment_forwards_explicit_snapshot_completeness(self):
+        captured = []
+        original_read = review.CliReviewRuntime.read
+
+        def capture(runtime, task):
+            result = original_read(runtime, task)
+            captured.append(runtime.events)
+            return result
+
+        with patch.object(review.CliReviewRuntime, "read", capture):
+            self.session = completed_cli_review(
+                self.fixture.worktree, self.fixture.parent, self.pr.head_sha, self.scope,
+                (self.pr.repository, self.pr.number, self.fixture.parent), implementer="implementer")
+        self.session.triage(review.Triage(self.fact, "clean"))
+        events = captured[0]
+        final = next(event for _, event in events
+                     if event.get("agentId") == "reviewer"
+                     and event.get("type") == "assistant.message"
+                     and event.get("data", {}).get("phase") == "final_answer")
+        partial = tuple(record for record in events if record[1] is not final)
+        self.assertTrue(self.assess(cli_events=partial)["dispatchable"])
+        self.assertTrue(self.assess(cli_events=events, cli_events_complete=True)["dispatchable"])
+        changed = copy.deepcopy(events)
+        next(event for _, event in changed
+             if event.get("agentId") == "reviewer"
+             and event.get("type") == "assistant.message"
+             and event.get("data", {}).get("phase") == "final_answer")["agentId"] = "other"
+        self.assertFalse(self.assess(cli_events=changed, cli_events_complete=True)["dispatchable"])
+
+    def test_review_report_must_match_the_closed_ownership_record(self):
+        original = self.session.report
+        self.assertTrue(self.assess()["dispatchable"])
+        self.session.report = replace(original, owner="different-reviewer")
+        report = self.assess()
+        self.assertFalse(report["dispatchable"])
+        self.assertFalse(report["merge_eligible"])
+        self.session.report = original
+        self.assertTrue(self.assess()["dispatchable"])
+
+    def test_incomplete_pre_review_diff_cannot_dispatch_or_merge(self):
+        self.assertTrue(self.assess()["dispatchable"])
+        self.session = completed_cli_review(
+            self.fixture.worktree, self.fixture.parent, self.pr.head_sha, self.scope,
+            (self.pr.repository, self.pr.number, self.fixture.parent),
+            implementer="implementer", diff_limit=0)
+        self.session.triage(review.Triage(self.fact, "clean"))
+        result = self.assess()
+        self.assertFalse(result["dispatchable"])
+        self.assertFalse(result["merge_eligible"])
+        self.assertTrue(any("candidate path coverage" in reason for reason in result["missing"]))
+
+    def test_latest_full_requires_the_current_shape(self):
+        def historical(run_id):
+            run = self.workflow_run(run_id)
+            jobs = tuple(job for job in run.jobs
+                         if job.name not in candidate_evidence.NEW_WORKER_JOB_IDS)
+            self.assertEqual(
+                github._run_mode(jobs, run_id=run_id, status="completed"), "historical-full")
+            return replace(run, mode="historical-full", jobs=jobs)
+
+        old = historical(10)
+        self.runs.append(old)
+        old_only = self.assess()
+        self.assertFalse(old_only["merge_eligible"])
+        self.assertTrue(old_only["dispatchable"])
+
+        self.dispatched()
+        self.runs[-1] = self.workflow_run(20)
+        preflight, _, current = self.runs
+        self.assertTrue(self.assess()["merge_eligible"])
+        self.assertTrue(self.assess(runs=(current, old, preflight))["merge_eligible"])
+
+        newer = historical(30)
+        result = self.assess(runs=(preflight, newer, old, current))
+        self.assertFalse(result["merge_eligible"], result)
+        self.assertIn("newer-historical-full", result["missing"])
+        self.assertFalse(self.assess(runs=(
+            preflight, old, current, replace(newer, run_number=current.run_number)))["merge_eligible"])
+        self.assertFalse(self.assess(runs=(
+            preflight, old, current, replace(newer, candidate_binding=None)))["merge_eligible"])
+        self.assertTrue(self.assess(runs=(
+            preflight, old, current, replace(newer, head_branch="another-branch")))["merge_eligible"])
+        self.assertTrue(self.assess(runs=(
+            preflight, old, current, replace(newer, candidate_base_ref="another-base")))["merge_eligible"])
+        self.assertTrue(self.assess(runs=(
+            preflight, old, current,
+            replace(newer, candidate_binding=(self.pr.number, self.pr.head_sha, "b" * 40))))["merge_eligible"])
+        self.assertFalse(self.assess(runs=(
+            preflight, old, current, self.workflow_run(40)))["merge_eligible"])
+
+    def test_historical_preflight_preserves_lane_without_current_authority(self):
+        run = self.workflow_run(10, "review-first")
+        jobs = tuple(job for job in run.jobs
+                     if job.name not in candidate_evidence.NEW_WORKER_JOB_IDS)
+        self.assertEqual(
+            github._run_mode(jobs, run_id=run.run_id, status="completed"),
+            "historical-review-first")
+        old = replace(run, mode="historical-review-first", jobs=jobs)
+        current_pr_full = self.workflow_run(20, event="pull_request")
+        with self.assertRaises(ValueError):
+            gate._history_lane(self.pr, self.fixture.parent, (old, current_pr_full))
+        self.assertEqual(gate._history_lane(self.pr, self.fixture.parent, (old,)), "review-first")
+        skipped_publisher = replace(
+            old.jobs[0], job_id=1000, name="patch-release", conclusion="skipped",
+            runner_name=None, started_at=None)
+        old_with_publisher = replace(old, jobs=(*old.jobs, skipped_publisher))
+        self.assertEqual(gate._history_lane(
+            self.pr, self.fixture.parent, (old_with_publisher,)), "review-first")
+        with self.assertRaises(ValueError):
+            gate._history_lane(self.pr, self.fixture.parent, (
+                replace(old_with_publisher, jobs=(*old.jobs, replace(
+                    skipped_publisher, conclusion="success"))), current_pr_full))
+        for worker in candidate_evidence.NEW_WORKER_JOB_IDS:
+            with self.subTest(unexpected_worker=worker):
+                extra = next(job for job in run.jobs if job.name == worker)
+                with self.assertRaises(ValueError):
+                    gate._history_lane(
+                        self.pr, self.fixture.parent,
+                        (replace(old, jobs=(*old.jobs, extra)), current_pr_full))
+        old_only = self.assess(runs=(old,))
+        self.assertFalse(old_only["dispatchable"])
+        self.assertFalse(old_only["merge_eligible"])
+        self.assertIn("exact-preflight", old_only["missing"])
+
+        current_preflight = self.runs[0]
+        self.assertEqual(
+            gate._history_lane(self.pr, self.fixture.parent, (old, current_preflight)),
+            "review-first")
+        self.assertTrue(self.assess(runs=(old, current_preflight))["dispatchable"])
+
+        for preflight in (
+            old,
+            replace(old, candidate_binding=None),
+            replace(old, jobs=tuple(replace(job, conclusion="failure")
+                                    if job.name == "event-identity" else job
+                                    for job in old.jobs)),
+            replace(old, jobs=tuple(replace(job, conclusion="success")
+                                    if job.name == "summary" else job
+                                    for job in old.jobs)),
+            replace(current_preflight, jobs=tuple(replace(job, conclusion="failure")
+                                                  if job.name == "event-router" else job
+                                                  for job in current_preflight.jobs)),
+            replace(current_preflight, mode="active-review-first", status="in_progress"),
+        ):
+            with self.subTest(mode=preflight.mode, binding=preflight.candidate_binding):
+                with self.assertRaises(ValueError):
+                    gate._history_lane(self.pr, self.fixture.parent, (preflight, current_pr_full))
+                result = self.assess(runs=(preflight, current_pr_full))
+                self.assertFalse(result["merge_eligible"], result)
+
+        self.runs = [old, current_preflight]
+        self.dispatched()
+        self.runs[-1] = self.workflow_run(20)
+        self.assertTrue(self.assess()["merge_eligible"])
+
+    def test_failed_preflight_history_does_not_block_a_successful_retry(self):
+        for mode in ("review-first", "historical-review-first"):
+            for worker in candidate_evidence.METADATA_ADAPTER_JOB_IDS:
+                for conclusion in ("failure", "cancelled", "timed_out"):
+                    with self.subTest(mode=mode, worker=worker, conclusion=conclusion):
+                        failed = self.workflow_run(10, "review-first")
+                        jobs = tuple(
+                            replace(job, conclusion=conclusion) if job.name == worker else job
+                            for job in failed.jobs
+                            if mode == "review-first"
+                            or job.name not in candidate_evidence.NEW_WORKER_JOB_IDS)
+                        failed = replace(failed, mode=mode, jobs=jobs)
+                        retry = self.workflow_run(20, "review-first")
+                        for runs in ((failed, retry), (retry, failed)):
+                            self.assertEqual(
+                                gate._history_lane(self.pr, self.fixture.parent, runs), "review-first")
+                            result = self.assess(runs=runs)
+                            self.assertTrue(result["dispatchable"], result)
+                            self.assertFalse(result["merge_eligible"])
+                        with self.assertRaises(ValueError):
+                            gate._history_lane(self.pr, self.fixture.parent, (failed,))
+                        with self.assertRaises(ValueError):
+                            gate._history_lane(self.pr, self.fixture.parent, (
+                                failed, self.workflow_run(30, event="pull_request")))
+
+        self.runs = [failed, retry]
+        self.dispatched()
+        self.runs[-1] = self.workflow_run(30)
+        self.assertTrue(self.assess()["merge_eligible"])
+
+    def test_failed_preflight_retry_still_rejects_unproven_history(self):
+        run = self.workflow_run(10, "review-first")
+        failed = replace(run, jobs=tuple(
+            replace(job, conclusion="failure") if job.name == "host-tests" else job
+            for job in run.jobs))
+        retry = self.workflow_run(20, "review-first")
+        variants = (
+            replace(failed, candidate_binding=None),
+            replace(failed, candidate_base_ref=None),
+            replace(failed, mode="active-review-first", status="in_progress"),
+            replace(failed, status="in_progress"),
+            replace(failed, conclusion="success"),
+            replace(failed, event="workflow_dispatch"),
+            replace(failed, jobs=(*failed.jobs, failed.jobs[0])),
+            replace(failed, jobs=tuple(
+                replace(job, conclusion="failure") if job.name == "event-identity" else job
+                for job in failed.jobs)),
+            replace(failed, jobs=tuple(
+                replace(job, conclusion="success") if job.name == "summary" else job
+                for job in failed.jobs)),
+            replace(failed, jobs=tuple(
+                replace(job, conclusion="skipped") if job.name == "host-tests" else job
+                for job in failed.jobs)),
+        )
+        for invalid in variants:
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(ValueError):
+                    gate._history_lane(self.pr, self.fixture.parent, (invalid, retry))
+                self.assertFalse(self.assess(runs=(invalid, retry))["dispatchable"])
+        with self.assertRaises(ValueError):
+            gate._history_lane(self.pr, self.fixture.parent, (
+                failed, retry, self.workflow_run(30, event="pull_request")))
 
     def test_registered_local_criteria_are_not_hidden_by_an_accepted_delegate(self):
         self.assertTrue(gate._local_ready(self.state, self.pr, self.record))
@@ -1217,11 +1515,18 @@ class AdapterTests(unittest.TestCase):
         ):
             with self.subTest(lines=lines, expected=expected):
                 client, payload, decision = self.route_client(raw, lines=lines)
+                absent = not any(item["pull_request"] == m.PR_NUMBER
+                                 for item in raw["pull_requests"])
+                if absent:
+                    client.add("GET", m._endpoint(f"git/commits/{m.HEAD}"),
+                               OSError("candidate commit unavailable"))
                 result, selected, binding = gate.route_event(client, decision, payload, m.REPOSITORY)
                 self.assertEqual(result.classification, expected)
                 self.assertEqual(result.expected_head, m.HEAD)
                 self.assertEqual(binding, gate.binding_name(m.PR_NUMBER, m.HEAD, m.BASE, "master"))
                 self.assertEqual(selected.decision_oid, self.content(raw)["sha"])
+                if absent:
+                    self.assertFalse(selected.known)
                 self.assertTrue(all(method == "GET" for method, _, _ in client.calls))
         raw = decisions(m.PR_NUMBER, ("protocol",))
         raw["pull_requests"][0]["program"] = "invented success"
@@ -1278,8 +1583,7 @@ class AdapterTests(unittest.TestCase):
                             "sha": hashlib.sha1(f"blob {len(content)}\0".encode() + content).hexdigest(),
                             "content": base64.b64encode(content).decode(),
                         })
-                    committed = fixtures.git_run(
-                        root, "show", "-s", "--format=%cI", revision).stdout.decode().strip().replace("+00:00", "Z")
+                    committed = git_commit_utc(root, revision)
                     client.add("GET", m._endpoint(f"git/commits/{revision}"),
                                {"sha": revision, "committer": {"date": committed}})
                 for anchor in {base, first["commit_sha"]}:

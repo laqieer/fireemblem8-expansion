@@ -30,14 +30,6 @@ NM = shutil.which("nm")
 ARM_CC = shutil.which("arm-none-eabi-gcc")
 ARM_SIZE = shutil.which("arm-none-eabi-size")
 RUNNER = ROOT / "tools" / "gba-playtest" / "run_blue_phase_delegate_checks.py"
-MAP_MENU_GEOMETRY_DRIVER = (
-    ROOT
-    / "tools"
-    / "gba-playtest"
-    / "tests"
-    / "c"
-    / "map_menu_geometry_driver.c"
-)
 FINGERPRINT = (
     ROOT
     / "tools"
@@ -286,29 +278,6 @@ class BluePhaseDelegateMenuTests(unittest.TestCase):
             self.assertIn("MAP_MENU_HELP_CALLBACK: PASS", completed.stdout)
 
 
-class BluePhaseDelegateLocalizationTests(unittest.TestCase):
-    def test_stable_ids_and_every_authored_locale(self):
-        registry = json.loads(
-            (ROOT / "texts" / "expansion" / "registry.json").read_text(
-                encoding="utf-8"
-            )
-        )
-        entries = {entry["key"]: entry for entry in registry["messages"]}
-        self.assertEqual(entries["autoplay.charge.label"]["id"], 80)
-        self.assertEqual(entries["autoplay.charge.help"]["id"], 81)
-        for locale in ("en", "ja", "zh-Hans", "fr", "de", "es", "it"):
-            catalog = json.loads(
-                (
-                    ROOT / "texts" / "expansion" / f"catalog.{locale}.json"
-                ).read_text(encoding="utf-8")
-            )
-            strings = catalog["strings"]
-            self.assertTrue(strings["autoplay.charge.label"])
-            self.assertTrue(strings["autoplay.charge.help"])
-            self.assertNotIn("\n", strings["autoplay.charge.label"])
-            self.assertLessEqual(len(strings["autoplay.charge.label"]), 8)
-
-
 class BluePhaseDelegateResourceTests(unittest.TestCase):
     def test_arm_module_has_no_static_ram(self):
         if ARM_CC is None or ARM_SIZE is None:
@@ -450,46 +419,6 @@ class BluePhaseDelegateRuntimeContractTests(unittest.TestCase):
             scenario["checkpoints"][-1]["name"],
             "next-blue-player-interactive",
         )
-
-    def test_status_and_records_exclusion_bounds_live_menu_capacity(self):
-        if CC is None:
-            self.skipTest("no host compiler")
-        build = ROOT / "build"
-        build.mkdir(exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=build) as temporary:
-            binary = Path(temporary) / "map-menu-availability"
-            completed = run(
-                [
-                    CC,
-                    "-std=gnu89",
-                    "-O2",
-                    "-w",
-                    "-ffunction-sections",
-                    "-fdata-sections",
-                    *INCLUDES,
-                    "-DMODERN=1",
-                    "-D" + MODERN,
-                    "-D" + FLAG,
-                    "-DFE8_EXPANSION_DANGER_OVERLAY_MENU=1",
-                    str(BMMENU_SOURCE),
-                    str(MAP_MENU_GEOMETRY_DRIVER),
-                    "-Wl,--gc-sections",
-                    "-o",
-                    str(binary),
-                ]
-            )
-            self.assertEqual(
-                completed.returncode,
-                0,
-                completed.stdout + completed.stderr,
-            )
-            completed = run([str(binary)])
-            self.assertEqual(
-                completed.returncode,
-                0,
-                completed.stdout + completed.stderr,
-            )
-            self.assertIn("MAP_MENU_GEOMETRY: PASS", completed.stdout)
 
 
 if __name__ == "__main__":

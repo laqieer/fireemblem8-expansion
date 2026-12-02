@@ -66,6 +66,31 @@ def reporter_test_cases(suite: unittest.TestSuite):
             yield test
 
 
+def partition_reporter_ids(test_ids: list[str]) -> tuple[list[str], list[str]]:
+    ranked = sorted(
+        test_ids,
+        key=lambda name: (hashlib.sha256(name.encode("utf-8", "surrogatepass")).digest(), name),
+    )
+    first = set(ranked[: (len(ranked) + 1) // 2])
+    # Rank for assignment only; preserve unittest fixture order within each worker.
+    return (
+        [name for name in test_ids if name in first],
+        [name for name in test_ids if name not in first],
+    )
+
+
+def discover_reporter_cases():
+    loader = unittest.TestLoader()
+    suite = loader.discover(
+        str(ROOT / "scripts" / "workflow_pilot" / "tests"),
+        pattern="test_*.py",
+        top_level_dir=str(ROOT),
+    )
+    if loader.errors:
+        raise ValueError("\n".join(loader.errors))
+    return list(reporter_test_cases(suite))
+
+
 class ReporterOutput:
     def __init__(self, connection: Connection):
         self.connection = connection
@@ -140,15 +165,7 @@ def run_reporter_shard(
     clear_ambient_git_environment()
     os.chdir(ROOT)
     sys.path.insert(0, str(ROOT))
-    loader = unittest.TestLoader()
-    discovered = loader.discover(
-        str(ROOT / "scripts" / "workflow_pilot" / "tests"),
-        pattern="test_*.py",
-        top_level_dir=str(ROOT),
-    )
-    if loader.errors:
-        raise ValueError("\n".join(loader.errors))
-    cases = list(reporter_test_cases(discovered))
+    cases = discover_reporter_cases()
     actual_ids = [case.id() for case in cases]
     if len(actual_ids) != len(set(actual_ids)) or set(actual_ids) != set(discovered_ids):
         raise ValueError("reporter child discovery differs from the assigned complete test set")
@@ -181,15 +198,7 @@ def run_reporter_shard(
 def run_reporter_tests(arguments: list[str]) -> int:
     if arguments:
         raise ValueError("reporter-tests mode accepts no arguments")
-    loader = unittest.TestLoader()
-    suite = loader.discover(
-        str(ROOT / "scripts" / "workflow_pilot" / "tests"),
-        pattern="test_*.py",
-        top_level_dir=str(ROOT),
-    )
-    if loader.errors:
-        raise ValueError("\n".join(loader.errors))
-    test_ids = [test.id() for test in reporter_test_cases(suite)]
+    test_ids = [test.id() for test in discover_reporter_cases()]
     if not test_ids or len(test_ids) != len(set(test_ids)):
         raise ValueError("reporter discovery must contain nonempty unique test IDs")
     print(
@@ -200,7 +209,7 @@ def run_reporter_tests(arguments: list[str]) -> int:
     context = multiprocessing.get_context("spawn")
     workers = []
     try:
-        for shard in (test_ids[::2], test_ids[1::2]):
+        for shard in partition_reporter_ids(test_ids):
             if shard:
                 receiving, sending = context.Pipe(duplex=False)
                 worker = context.Process(
