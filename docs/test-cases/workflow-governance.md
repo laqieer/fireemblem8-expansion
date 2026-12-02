@@ -652,10 +652,10 @@ the consumers' independent protected-principal/deployment requirements.
    required workers and scrubbed environments. All eleven jobs, full-mode
    conditions, exact checkout and summary dependencies remain; host/build
    bounds are 90 minutes and legacy remains 60 minutes. The local upstream
-   verifier mirrors all 34 commands in their current workflow order. Real child
-   probes check that all three pilot gates
-   receive their parsed CI step environment despite hostile inherited values,
-   while inline command assignments retain shell precedence. Parsed
+   verifier mirrors all 37 commands in their current workflow order, including
+   the optional Grado allocation probe. Real child probes check that all three
+   pilot gates receive their parsed CI step environment despite hostile
+   inherited values, while inline command assignments retain shell precedence. Parsed
    ownership/order is scheduling evidence;
    collect actual candidate and automatic exact-master job durations and
    complete native successes before claiming the end-to-end fix.

@@ -543,6 +543,7 @@ class VerifyGatesMirrorWorkflowTests(unittest.TestCase):
         self.assertTrue(names)
         self.assertTrue(all(names))
         self.assertEqual(len(names), len(set(names)))
+        self.assertIn("grado-native-state", names)
         # The merged CI runs the fast `host-tests` lane textually before the
         # ROM `build` job, so the host-only gates are first. The first six
         # remain pure Python/native checks. Full-game host checks use their
