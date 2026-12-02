@@ -7159,8 +7159,9 @@ required.
 - **Feature / originating issue:** `workflow-governance` /
   [issue #178](https://github.com/laqieer/fireemblem8-expansion/issues/178),
   [issue #367](https://github.com/laqieer/fireemblem8-expansion/issues/367),
-  [issue #486](https://github.com/laqieer/fireemblem8-expansion/issues/486)
-  and snapshot regression [issue #462](https://github.com/laqieer/fireemblem8-expansion/issues/462).
+  [issue #446](https://github.com/laqieer/fireemblem8-expansion/issues/446)
+  and snapshot regression [issue #462](https://github.com/laqieer/fireemblem8-expansion/issues/462),
+  and [issue #486](https://github.com/laqieer/fireemblem8-expansion/issues/486).
 - **Supported configuration or artifact:** source-only Linux checkout with the
   [locked host Python environment](../workflow-pilot.md#isolated-host-python-dependencies),
   Git and the reviewed v3 handoff tools. No token/live workflow, ROM or emulator.
@@ -7489,6 +7490,38 @@ required.
    Distinct live processes pass; an owned unreaped zombie cannot reserve a
    watcher. Running/ended records must agree with process state and exit data;
    completed observations with unknown exit/RSS remain valid and reconcilable.
+   In temporary v3 state, retain 128 ended records with unknown exits and
+   failed, pending and successful run observations. Reserve a real new
+   watcher, including a nonoverlapping retry of an actually exited process;
+   verify every prior record remains identical after restart. A duplicate
+   live run or process still rejects, as does a 129th active watcher.
+   Attempt an explicitly coordinated successor transition with an old active
+   watcher: validation rejects and the locked file remains unchanged. Observe
+   that watcher exit, then retain both watcher records, their coordinator
+   identities and pending run observations through the successor transition.
+   Old local proof becomes non-ready; real fresh registration and captures
+   restore readiness. A new watcher belongs to the successor and duplicate run
+   or process ownership remains rejected. Invalid historical coordinator IDs
+   fail schema and runtime.
+   These fixture histories are synthetic except for explicitly observed child
+   processes.
+   Run the capacity and recovery controls with the same interpreter:
+
+   ```bash
+   build/host-python/bin/python3 -I -c 'import sys, unittest; sys.path.insert(0, "."); unittest.main(module=None)' \
+     scripts.workflow_pilot.tests.test_coordinator_local.CoordinatorLocalTests.test_locked_state_preserves_local_proof_beyond_previous_node_limit \
+     scripts.workflow_pilot.tests.test_coordinator_local.CoordinatorLocalTests.test_successor_preserves_ended_watcher_owners_and_recaptures_local_proof \
+     scripts.workflow_pilot.tests.test_coordinator_observations.RecoveryObservationTests.test_recovery_enumeration_is_independent_of_json_node_budget \
+     scripts.workflow_pilot.tests.test_coordinator_observations.WatcherObservationTests.test_retained_watcher_limit_matches_schema_independently_of_json_budget -v
+   ```
+
+   A synthetic history containing real fixture check captures reloads with its
+   previous records intact beyond 32,768 JSON nodes. The previous node limit
+   rejects that same update without changing the state file; 65,536 nodes
+   pass and overflow rejects atomically. A reduced recovery scan
+   limit still rejects independently of the JSON budget; the runtime and
+   schema retain the 32,768-record watcher bound. Older readers cannot
+   reopen expanded states; select a reviewed compatible reader first.
    Migrate repeated and deliberately different stale local-check definition
    snapshots with `agent-handoff compact`, reload the state and compare the
    expanded records with the original. Current complete checks remain ready;
@@ -7576,13 +7609,18 @@ first-parent commits carry both Copilot trailers; authorized imported upstream
 history does not need this session's trailers. Each lifecycle state has a
 separate actual observation. Ownership and watcher reservations are exclusive,
 the implementation owner retires, and one interrupted-worktree replacement is
-bounded. GitHub remains CI authority. No validation result publishes anything
-or satisfies the separate full-PR/final delivery gates. Exact local-check
-snapshots survive compaction and restart within the existing document bounds.
+bounded. Retained watcher history survives restart without weakening the
+active cap or document bounds. GitHub remains CI authority. No validation
+result publishes anything or satisfies the separate full-PR/final delivery
+gates. Exact local-check snapshots survive compaction and restart within the
+existing document bounds.
 
 ### Negative control
 
 Each adversary above fails or remains explicitly unknown/incomplete.
+Before #446, a 129th watcher is rejected even when prior watchers have ended.
+The former 32,768-node bound also rejects the preserved local-proof update.
+The former validator rejects a successor while retaining even one ended watcher.
 Before #462, a further candidate cannot be serialized at the node limit.
 Runtime-check mutation must fail even if command/pass labels are preserved.
 Equivalent source/JSON wording or order does not affect semantic evidence.
