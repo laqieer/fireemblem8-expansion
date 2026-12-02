@@ -12,6 +12,7 @@ import io
 import json
 import os
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 from contextlib import redirect_stdout, redirect_stderr
@@ -153,6 +154,29 @@ class GitHubReviewTests(unittest.TestCase):
         github = ObservedGitHub(response(self.repo.base, head, body))
         _, facts = github.snapshot("owner/repo", 1, self.model)
         return data, session, runtime, github, facts
+
+    def test_fixture_commit_excludes_unrelated_untracked_inputs(self):
+        build = self.repo.root / "build"
+        build.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="untracked-input-", dir=build) as directory:
+            unrelated = Path(directory) / "huge.json"
+            unrelated.write_bytes(b"\0untracked binary input")
+            selected = "fixture/selected[1].txt"
+            with self.assertRaisesRegex(ValueError, "at least one requested change"):
+                self.repo.commit({})
+            self.assertEqual(unrelated.read_bytes(), b"\0untracked binary input")
+
+            first = self.repo.commit({selected: "initial\n"})
+            self.assertCountEqual(
+                git(self.repo.root, "diff", "--name-only", self.repo.base, first, "--").splitlines(),
+                [selected])
+            self.assertEqual(unrelated.read_bytes(), b"\0untracked binary input")
+
+            second = self.repo.commit({selected: None, "fixture/new.txt": "next\n"}, parent=first)
+            self.assertCountEqual(
+                git(self.repo.root, "diff", "--name-status", first, second, "--").splitlines(),
+                ["A\tfixture/new.txt", f"D\t{selected}"])
+            self.assertEqual(unrelated.read_bytes(), b"\0untracked binary input")
 
     def test_post_finish_runtime_mutation_cannot_rewrite_pre_review_chronology(self):
         for recorded, changed, eligible in (("01", "59", True), ("20", "01", False)):
@@ -737,8 +761,11 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         self.assertLessEqual(len(result.stderr), 1200)
 
     def test_real_cli_request_size_bound_precedes_allocation(self):
-        root = self.repo.root / "build/intake-size"
-        root.mkdir(parents=True, exist_ok=True)
+        build = self.repo.root / "build"
+        build.mkdir(exist_ok=True)
+        directory = tempfile.TemporaryDirectory(prefix="intake-size-", dir=build)
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
         raw = json.dumps(request(base=self.repo.base, head=self.repo.base)).encode()
         exact = root / "exact.json"
         exact.write_bytes(raw.ljust(1024 * 1024, b" "))
@@ -761,8 +788,11 @@ runpy.run_path(sys.argv[0], run_name="__main__")
                     self.assertIn("size bound", result.stderr)
 
     def test_real_cli_invalid_and_nonregular_request_ingress_is_bounded(self):
-        root = self.repo.root / "build/intake-invalid"
-        root.mkdir(parents=True, exist_ok=True)
+        build = self.repo.root / "build"
+        build.mkdir(exist_ok=True)
+        directory = tempfile.TemporaryDirectory(prefix="intake-invalid-", dir=build)
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
         payloads = [b"", b"{", b"\xff", b"[" * 2000 + b"]" * 2000]
         key = json.dumps("x" * 5000).encode()
         payloads.append(b"{" + key + b":1," + key + b":2}")

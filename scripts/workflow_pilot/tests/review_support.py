@@ -135,6 +135,8 @@ class Snapshot:
         self.base = git(root, "rev-parse", "HEAD")
 
     def commit(self, changes, *, parent=None):
+        if not changes:
+            raise ValueError("fixture commit requires at least one requested change")
         git(self.root, "reset", "--hard", parent or self.base)
         for name, value in changes.items():
             path = self.root / name
@@ -143,7 +145,7 @@ class Snapshot:
             else:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(value.encode() if isinstance(value, str) else value)
-        git(self.root, "add", ".")
+        git(self.root, "--literal-pathspecs", "add", "-A", "--", *changes)
         git(self.root, "commit", "-qm", "controlled production mutation")
         revision = git(self.root, "rev-parse", "HEAD")
         git(self.root, "reset", "--hard", self.base)

@@ -1142,7 +1142,9 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
   ordinary subprocess cleanup regression
   [#223](https://github.com/laqieer/fireemblem8-expansion/issues/223);
   failed-review triage regression
-  [#445](https://github.com/laqieer/fireemblem8-expansion/issues/445).
+  [#445](https://github.com/laqieer/fireemblem8-expansion/issues/445);
+  reporter fixture isolation regression
+  [#476](https://github.com/laqieer/fireemblem8-expansion/issues/476).
 - **Supported configuration:** Linux source checkout, the existing #216 locked
   CPython 3.12 host environment, Git and native GCC for host coverage; the
   existing modern Build lane's ARM GCC/binutils for mandatory object positives.
@@ -1163,6 +1165,24 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    build/host-python/bin/python3 -I -m unittest discover \
      -s scripts/workflow_pilot/tests -t . -p 'test_*review*.py' -v
    ```
+
+   For the #476 reporter fixture isolation regression, run these tests in
+   order with Python 3 and Git from the repository root:
+
+   ```bash
+   python3 -m unittest -v \
+     scripts.workflow_pilot.tests.test_github_review.GitHubReviewTests.test_fixture_commit_excludes_unrelated_untracked_inputs \
+     scripts.workflow_pilot.tests.test_github_review.GitHubReviewTests.test_real_cli_request_size_bound_precedes_allocation \
+     scripts.workflow_pilot.tests.test_github_review.GitHubReviewTests.test_reported_member_cannot_borrow_a_real_sibling_origin_failure
+   ```
+
+   Only explicitly selected additions and deletions enter fixture commits;
+   empty selections are rejected, and unrelated binary inputs remain untracked
+   and unchanged. After the size-bound test, both review entrypoints reach the
+   reported-member rejection. Before the fix, the binary input entered a later
+   commit and caused an unrelated missing-path-coverage rejection. The tests
+   clean up their own inputs and require no credentials, ROM, saved game or
+   manual judgment.
 
    For the #223 lifetime regression alone, select:
 
