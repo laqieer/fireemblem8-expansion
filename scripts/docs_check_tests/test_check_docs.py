@@ -1087,6 +1087,18 @@ class TesterCaseRegistryTests(unittest.TestCase):
             "workflow-governance": {
                 "reference": ".github/skills/development-workflow/SKILL.md",
                 "cases": {
+                    "TC-WORKFLOW-REMOTE-COMPLETION-001": {
+                        "document": "docs/test-cases/workflow-governance.md",
+                        "commands": {
+                            "python3 -m unittest "
+                            "scripts.modernize.tests.test_build_default_lane.RemoteCompletionGateTests."
+                            "test_remote_completion_requires_successful_exact_master_push "
+                            "tests.workflows.test_build_ci_topology.ConsolidatedBuildTopologyTests."
+                            "test_pull_request_remote_completion_dependency_fails "
+                            "tests.workflows.test_build_ci_topology.ConsolidatedBuildTopologyTests."
+                            "test_remote_completion_query_option_order_is_semantic -v",
+                        },
+                    },
                     "TC-WORKFLOW-BUILD-CI-SPLIT-001": {
                         "document": "docs/test-cases/workflow-governance.md",
                         "commands": {
@@ -1347,6 +1359,15 @@ class TesterCaseRegistryTests(unittest.TestCase):
                             "scripts.workflow_pilot.tests.test_coordinator_observations -v",
                             "python3 -m unittest scripts.docs_check_tests.test_development_workflow_skill."
                             "DevelopmentWorkflowSkillTests.test_bounded_exact_sha_agent_handoff_is_indexed -v",
+                        },
+                    },
+                    "TC-WORKFLOW-CLI-HISTORY-001": {
+                        "document": "docs/test-cases/workflow-governance.md",
+                        "commands": {
+                            "build/host-python/bin/python3 -I -c "
+                            "'import sys, unittest; sys.path.insert(0, \".\"); unittest.main(module=None)' "
+                            "scripts.workflow_pilot.tests.test_coordinator_observations."
+                            "NativeObservationTests.test_native_reservation_accepts_oversized_historical_tool_output -v",
                         },
                     },
                     "TC-WORKFLOW-PILOT-BASELINE-001": {
