@@ -4,6 +4,55 @@ These source-only procedures cover the repository's agent delivery policy.
 They exercise documented orchestration contracts without dispatching a
 workflow, using credentials, or changing ROM behavior.
 
+## TC-WORKFLOW-REMOTE-COMPLETION-001: Require the exact automatic master Build
+
+- **Feature / issues:** `workflow-governance` /
+  [#108](https://github.com/laqieer/fireemblem8-expansion/issues/108) and
+  [#393](https://github.com/laqieer/fireemblem8-expansion/issues/393).
+- **Configuration and prerequisites:** Linux source checkout, Python 3, Git
+  and GNU Make. Run from the repository root; no credentials, network, ROM or
+  saved game is needed. The test owns a temporary clean Git repository.
+
+### Actions
+
+Run the real Make target against the fixture's inert GitHub CLI boundary:
+
+```bash
+python3 -m unittest scripts.modernize.tests.test_build_default_lane.RemoteCompletionGateTests.test_remote_completion_requires_successful_exact_master_push tests.workflows.test_build_ci_topology.ConsolidatedBuildTopologyTests.test_pull_request_remote_completion_dependency_fails tests.workflows.test_build_ci_topology.ConsolidatedBuildTopologyTests.test_remote_completion_query_option_order_is_semantic -v
+```
+
+### Expected result
+
+The exact SHA's successful master push Build passes. The target queries the
+fixture repository, push event, master branch, exact SHA and `build.yml`.
+Reordering equivalent query options remains valid.
+
+### Negative control
+
+A same-SHA feature push or PR, a different SHA, a failed or pending master
+Build, and no matching run all fail. Removing the event or branch filter must
+fail even if the old query text is retained in a comment.
+
+### Interactions and save compatibility
+
+This depends on the existing Make completion gate and Git; it does not change
+CI scheduling, ROM/RAM, saves, generated data, localization, debug/release or
+the archival lane. It conflicts with accepting feature or PR evidence as
+automatic master evidence.
+
+### Automation
+
+The command above executes the actual Make recipe with real fixture Git state
+and controlled CLI results, then checks the parsed workflow contract. Live
+GitHub availability and the CLI's JSON/`--jq` implementation remain covered by
+the real remote completion gate, not the fixture.
+
+### Cleanup and limitations
+
+The temporary repository, fake CLI and generated fixture files clean
+themselves up. No live GitHub state or user worktree is changed; no
+manual-only criterion applies.
+
 ## TC-WORKFLOW-PRIVATE-CI-001: Preserve CI for private repositories
 
 - **Bug / originating issue:** `workflow-governance` /
@@ -66,7 +115,8 @@ proves private fetch access. No subjective manual criterion.
 ## TC-WORKFLOW-SCRIPT-EXTRACTION-001: Preserve post-checkout program effects
 
 - **Feature / originating issue:** `workflow-governance` /
-  [issue #196](https://github.com/laqieer/fireemblem8-expansion/issues/196).
+  [issue #196](https://github.com/laqieer/fireemblem8-expansion/issues/196),
+  [issue #514](https://github.com/laqieer/fireemblem8-expansion/issues/514).
 - **Supported configuration or artifact:** clean Linux source checkout with
   Python 3, Bash, Git and actionlint. Host fixtures need no ROM, credentials,
   network fetch or ARM compiler. The real final publisher is tested by the
@@ -100,8 +150,11 @@ proves private fetch access. No subjective manual criterion.
    python3 -m unittest tests.upstream_port.test_verify.VerifyGatesMirrorWorkflowTests tests.upstream_port.test_verify.VerifyCliCwdTests.test_archival_helper_is_part_of_the_target_gate_contract tests.upstream_port.test_verify.VerifyCliCwdTests.test_missing_symlinked_or_oversized_archival_helper_refuses -v
    ```
 
-   The current eleven jobs retain the 31 validation commands. Harmless helper
-   comments preserve equivalence; replacing its body with a no-op fails.
+   The eleven jobs retain the complete validation command mirror, including
+   the CodeQL sequencing and portrait runtime gates. The gate-name test accepts
+   the current inventory; dropping, duplicating or reordering either gate
+   fails the production equivalence check. Harmless helper comments preserve
+   equivalence; replacing its body with a no-op fails.
    Missing, final/parent-symlinked and over-16-KiB helper bodies explicitly
    refuse. Replay the line-boundary controls:
 
@@ -160,6 +213,8 @@ Remote URL mismatch remains unchanged and refuses; missing state publishes
 error signal 3; drift 2 plus scan failure still writes diagnostics before the
 job applies the original signal. Without preview limits, oversized-report
 fixtures exceed GitHub's 1 MiB summary limit for all three signals.
+Before the #514 fix, the gate-name test fails despite the CodeQL sequencing
+gate being correctly present in both the workflow and verifier.
 Failed compiler fetch and wrong pin do not
 reach build/install. A changed/no-op, absent, symlinked or oversized helper
 cannot pass local command equivalence. A candidate or skipped publisher is not
@@ -582,6 +637,7 @@ the consumers' independent protected-principal/deployment requirements.
 
    ```bash
    python3 -m unittest tests.upstream_port.test_verify.VerifyGatesMirrorWorkflowTests.test_reporter_and_full_game_checks_have_independent_worker_owners tests.workflows.test_build_ci_topology.ConsolidatedBuildTopologyTests.test_host_python_and_full_game_checks_keep_worker_ownership -v
+   python3 -m unittest tests.upstream_port.test_verify.HostOnlyEnvGateMirrorTests.test_pilot_gates_receive_the_workflow_scrubbed_environment tests.upstream_port.test_verify.HostOnlyEnvGateMirrorTests.test_scrubbed_gate_command_assignments_override_step_environment -v
    ```
 
    The unchanged four full-game width/catalog/crosswalk/raw-closure commands
@@ -589,10 +645,13 @@ the consumers' independent protected-principal/deployment requirements.
    host-only prerequisites and clean-checkout tool builds, independent of
    the archival toolchain setup. The reporter and baseline retain separate
    required workers and scrubbed environments. All eleven jobs, full-mode
-   conditions, exact checkout and
-   summary dependencies remain; host/build bounds are 90 minutes and legacy
-   remains 60 minutes. The local upstream verifier mirrors all 31 commands in their
-   current workflow order. Parsed ownership/order is scheduling evidence;
+   conditions, exact checkout and summary dependencies remain; host/build
+   bounds are 90 minutes and legacy remains 60 minutes. The local upstream
+   verifier mirrors all 34 commands in their current workflow order. Real child
+   probes check that all three pilot gates
+   receive their parsed CI step environment despite hostile inherited values,
+   while inline command assignments retain shell precedence. Parsed
+   ownership/order is scheduling evidence;
    collect actual candidate and automatic exact-master job durations and
    complete native successes before claiming the end-to-end fix.
    Count exact gate argv across every parsed executable step, including
@@ -622,6 +681,8 @@ second reporter process exists. The original host traces reach their native
 usage candidate. dropping cases, losing a configured discovered instance, ignoring a child
 completion result, or accepting empty
 discovery fails the focused controls; increasing deadlines is not the fix.
+Without the verifier environment fix, reporter and baseline children inherit
+hostile values, and the scrubbed defaults override inline assignments.
 After the reporter improvement, exact7b automatic master and exact41d
 candidate both still reached90minutes twice during the final full-game
 step. Preserve those actual failures. The old parsed graph puts all four
@@ -661,7 +722,8 @@ audio or human-approval criterion is added.
 
 - **Feature / issue:** `workflow-governance` /
   [#181](https://github.com/laqieer/fireemblem8-expansion/issues/181);
-  Git-fixture portability [#404](https://github.com/laqieer/fireemblem8-expansion/issues/404).
+  Git-fixture portability [#404](https://github.com/laqieer/fireemblem8-expansion/issues/404);
+  missing root-PR decision intake [#492](https://github.com/laqieer/fireemblem8-expansion/issues/492).
 - **Profile / prerequisites:** source checkout with the existing locked host
   Python, Git and local process controls. Local cases own Git repositories,
   real handoff processes and disposable HTTP responses below `build`.
@@ -688,6 +750,21 @@ audio or human-approval criterion is added.
 
    An existing equivalent locked interpreter may be supplied instead; do not
    create another dependency bootstrap.
+   During the temporary [#490](https://github.com/laqieer/fireemblem8-expansion/issues/490)
+   operational rollback, run the focused deployed-control case:
+
+   ```bash
+   build/host-python/bin/python3 -I -c \
+     'import sys, unittest; sys.path.insert(0, "."); unittest.main(module=None)' \
+     scripts.workflow_pilot.tests.test_live_pause.CurrentControlTests.test_repository_operational_pause_routes_risky_pr_to_full_build -v
+   ```
+
+   It loads the actual decision collection into an isolated Git/provider
+   fixture and requires the real classifier to route a high-risk PR event to
+   the full graph without waiving pre-review. The unpaused collection is the
+   negative control. This local result does not prove a live GitHub required
+   check; verify that separately after deployment. Remove the temporary case
+   when the operational rollback is reverted.
    The focused Git-timezone regression is:
 
    ```bash
@@ -762,13 +839,33 @@ audio or human-approval criterion is added.
    their real native results, and require all checks before local readiness.
    Use actual config/baseline/document validators for the excluded fixture.
    Use the same actual coordinator/implementation owner in `ReviewSession`
-   when applicable. Self-review must reject before task launch; a distinct
+   when applicable. A dispatching runtime rejects self-review before launch;
+   the retrospective CLI adapter rejects its admission after dispatch. A distinct
    read-only reviewer must still satisfy task/head/scope and completion bounds.
    Reject raw-only/pass-label registration, incomplete/failed captures,
    changed definitions/check sets, head/base/worktree drift and stale native
    availability. An applicable incomplete or invalid delegated owner still
    blocks this alternative. No fixture commit, owner, receipt or LLM PID is
    manufactured to obtain local proof.
+   For #492, run the focused
+   `scripts.workflow_pilot.tests.test_live_pause.CurrentControlTests` cases.
+   From a clean disposable Git root PR whose valid decision collection omits
+   that PR, the actual route remains full and the coordinator registers and
+   captures native checks with mandatory independent pre-review. Before the
+   fix, that same candidate routes full but intake rejects its unknown
+   decision. Incomplete/malformed candidate or control authority, a changed PR,
+   an invalid or duplicate collection, an existing invalid entry, and a
+   non-default base do not become verified absence. Empty initial run history
+   permits only provisional registration, not scheduling or merge.
+   Present parent-child records must have consistent depths in either order;
+   cycles and conflicting depths reject. An absent sibling parent is not
+   treated as a fresh live-parent observation.
+   A stale base snapshot is accepted only when trusted Git history proves the
+   same unique candidate merge base against both the snapshot and current
+   default tip. The crisscross control has two bases at the current tip even
+   when GitHub reports the same single base for both comparisons; it, missing
+   local history, shallow repositories, and unavailable reviewed tools remain
+   unknown/full.
    If host stop settings are unknown, retain explicit nulls in a bounded
    `plan` with concrete recovery steps; never fabricate Boolean settings or
    use unknowns for `always-on`. Expired coverage and native interruption
@@ -843,6 +940,11 @@ audio or human-approval criterion is added.
     Validate every collection member and the actual repository/default
     ref/commit/regular blob; missing, malformed, truncated or moving data is
     unknown/broad, never unpause or admission authority.
+    For a missing root decision, advance the default branch while retaining
+    the PR's older base snapshot. Intake remains concurrent when the snapshot
+    is in the current default history and both comparisons return the same
+    candidate merge base. A divergent snapshot, changed merge base or missing
+    comparison remains unknown.
     Use controlled #176 incident fixtures and actual native reproductions to
     exercise `pause_pilot`, local `safety_publication` hold, ordinary non-default
     branch preparation, local bare branch publication/merge and confirmed
@@ -1040,7 +1142,9 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
   ordinary subprocess cleanup regression
   [#223](https://github.com/laqieer/fireemblem8-expansion/issues/223);
   failed-review triage regression
-  [#445](https://github.com/laqieer/fireemblem8-expansion/issues/445).
+  [#445](https://github.com/laqieer/fireemblem8-expansion/issues/445);
+  reporter fixture isolation regression
+  [#476](https://github.com/laqieer/fireemblem8-expansion/issues/476).
 - **Supported configuration:** Linux source checkout, the existing #216 locked
   CPython 3.12 host environment, Git and native GCC for host coverage; the
   existing modern Build lane's ARM GCC/binutils for mandatory object positives.
@@ -1061,6 +1165,24 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    build/host-python/bin/python3 -I -m unittest discover \
      -s scripts/workflow_pilot/tests -t . -p 'test_*review*.py' -v
    ```
+
+   For the #476 reporter fixture isolation regression, run these tests in
+   order with Python 3 and Git from the repository root:
+
+   ```bash
+   python3 -m unittest -v \
+     scripts.workflow_pilot.tests.test_github_review.GitHubReviewTests.test_fixture_commit_excludes_unrelated_untracked_inputs \
+     scripts.workflow_pilot.tests.test_github_review.GitHubReviewTests.test_real_cli_request_size_bound_precedes_allocation \
+     scripts.workflow_pilot.tests.test_github_review.GitHubReviewTests.test_reported_member_cannot_borrow_a_real_sibling_origin_failure
+   ```
+
+   Only explicitly selected additions and deletions enter fixture commits;
+   empty selections are rejected, and unrelated binary inputs remain untracked
+   and unchanged. After the size-bound test, both review entrypoints reach the
+   reported-member rejection. Before the fix, the binary input entered a later
+   commit and caused an unrelated missing-path-coverage rejection. The tests
+   clean up their own inputs and require no credentials, ROM, saved game or
+   manual judgment.
 
    For the #223 lifetime regression alone, select:
 
@@ -1230,57 +1352,374 @@ for endpoint/permission evidence; it is not proof of an actual escaped defect.
    wrong and malformed records reject rather than being relabeled.
    Genuine executor failures retain their kind, while a worker exiting before
    any result has `kind: null`; unavailable rows always have zero checks.
-7. Exercise the existing task adapter's bounded read-only role and actual
-   returned task metadata. Make `runtime.start` return None, empty/whitespace
-   strings, Booleans, numbers, bytes and containers. Each must reject before
-   lease creation without retaining its reservation or admitting a local
-   finding. Retry with a valid opaque string ID: preserve it unchanged,
-   complete the review and allow subsequent acquisition.
-   Denied mutation operations never reach the bound
-   tool; duplicate/overlapping owners, wrong/stale/incomplete task results and
-   excessive duration reject. This proves the operational interface, not
-   same-UID OS containment or that a synthetic test launched a live agent.
-   Disjoint scopes cannot create a second active reviewer for the same
-   repository/PR even at a different head, or for the same candidate head even
-   on another PR. Work with both a different repository/PR identity and a
-   different head remains independent, even with overlapping scope. Completed
-   sessions release both exclusions; denied starts never reach the runtime.
-   Attempt head advance during the lease, including after expiration or
-   a nonterminal stop acknowledgment: the session/head binding must remain
-   unchanged. Only actual completed/aborted/timed-out terminal release permits
-   normal head advance, while retaining the report's old origin.
-   Both runtime `completed` and `read_only` must be Boolean `True`; repeat with
-   false, truthy strings/numbers, containers and missing fields. Request a
-   completed report with empty/partial allowed actions: both `read-candidate`
-   and `emit-report` must have been observed. Their pair passes with or without
-   optional `read-evidence`; any subset missing either required action rejects.
-   A rejected but truly terminal task may still be explicitly aborted without
-   admitting its report. Request a
-   ten-file lease, return ten files, then eleven; only the first completes.
-   Repeat requested/returned bounds with Boolean, fractional/integral float,
-   string, negative and over-global-cap values. Only strict integer counts
-   within the requested bound (at most 200) pass. Malformed adjacent runtime
-   fields leave ownership active; a subsequent valid result can finish it.
-   Expire a lease while the runtime still reports it running: observe the
-   status, reject completion and keep fresh-reviewer admission blocked.
-   Then supply actual terminal completion; reject the late report but close
-   the lease as `timed-out` and allow a fresh reviewer. Repeat with the
-   deadline passing during the runtime read; no late report is admitted.
-   Exercise explicit abort through the runtime's existing stop capability.
-   A stop acknowledgment without terminal status, read/stop failure, unknown
-   status, missing capability, wrong identity or malformed terminal chronology
-   must not release ownership. Once terminal evidence is observed, close as
-   `aborted` without accepting a report; an already completed failed report
-   needs no second stop. Normal completion retains `outcome: completed`.
-   Every returned typed finding needs explicit accepted/rejected local triage
-   with a reason. Omission rejects even on repaired source; acceptance enters
-   the existing sibling sweep, and rejection never silently accepts a finding.
-   Mutate the runtime's timestamps, actions, scope, findings, bounds and
-   completion flags after finish, and during the ownership-release callback.
-   The returned internal report must retain its validated immutable values,
-   including nested collections and typed findings. A timely review remains
-   timely; changing a recorded late completion to an earlier time cannot
-   admit pre-review eligibility.
+7. Launch a genuine fresh `code-review` task for the exact candidate, base,
+   checkout and assigned scope with consistent read-only instructions. Verify
+   the dispatch ID, reviewer identity, original received instructions, actual
+   review evidence, verbatim final report, and completed turn before the first
+   submitted remote review. Verified diff or blob observations bind to the
+   frozen trees. An incomplete observation remains unknown coverage and cannot
+   establish readiness. Require complete diff coverage or observed blobs for
+   every changed path; a binary-change marker alone is not content coverage.
+   Require coordinator triage of the report and every finding before readiness. A successful
+   task-call completion is only a dispatch receipt and may precede the
+   reviewer's `subagent.completed` event; require both, and use the latter as
+   the turn-completion boundary. Do not substitute
+   coordinator rereads for reviewer observations. This is the owner-approved instruction-based
+   trust model: it does not claim technically enforced permissions or task
+   termination. The recorded instructions are the issued assignment, not a
+   reviewer promise. With a trusted generic runtime, a known pre-dispatch
+   `ReviewNotDispatched` releases the reservation; an uncertain exception or
+   invalid returned handle retains it. The CLI adapter represents an already
+   observed dispatch and cannot use that exception to release its reservation.
+   Run `RoleTests.test_explicit_no_dispatch_releases_reservation_but_uncertain_start_does_not`
+   and `CliReviewRuntimeTests.test_cli_no_dispatch_exception_cannot_release_observed_dispatch`.
+   The dispatch start and receipt must agree on their observed `agentId`,
+   including native root events where both omit it. Reject mismatched or
+   one-sided agent attribution while retaining terminal-only abort.
+   Run `CliReviewRuntimeTests.test_dispatch_receipt_preserves_observed_agent_ownership`.
+   Independently test UTF-8 and canonical base64 blob observations, including
+   explicitly requested sides and incorrect bytes. Remove a receipt and completion after a
+   possible dispatch: another reviewer for the PR/head must remain blocked.
+   A completion from another root cannot retire the reservation; the matching
+   dispatch, reviewer start and terminal event can retire it without admitting
+   a report. After a missing receipt or failed candidate-reader setup, replace
+   the already-observed start interaction, timestamp or dispatch: each terminal
+   must reject until the original binding is supplied. A generic runtime cannot
+   retire a CLI assignment, whether begin succeeded or failed. If no start was
+   observed at begin, a later unique start may bind; a duplicate initial start
+   cannot establish a unique binding. Run
+   `CliReviewRuntimeTests.test_failed_cli_start_retains_observed_lifecycle_for_terminal`,
+   `CliReviewRuntimeTests.test_cli_assignment_cannot_retire_using_generic_runtime`,
+   `CliReviewRuntimeTests.test_cli_setup_failure_keeps_observed_start_binding`,
+   `CliReviewRuntimeTests.test_failed_cli_start_without_observed_start_can_retire_later`,
+   `CliReviewRuntimeTests.test_first_partial_cli_start_remains_bound_before_terminal`
+   and `CliReviewRuntimeTests.test_ambiguous_initial_cli_start_cannot_be_replaced`.
+   The pre-fix negative controls incorrectly release the reservations.
+   Observe a conflicting interaction both without a completion and with an
+   interaction-less completion, then retire the original on its unchanged
+   terminal evidence. A later possible overlap must still reject. A changed
+   start time for the same interaction also remains uncertain; an explicitly
+   matched terminal for a distinct interaction can instead prove its bound.
+   Run
+   `CliReviewRuntimeTests.test_conflicting_start_requires_attributable_terminal_for_bounded_interval`;
+   the pre-fix negative controls incorrectly admit the later review.
+   The coordinator then logically closes the completed reviewer identity and
+   dispatch, scoped to the root CLI session. A second admission reusing the
+   same reviewer and dispatch in that root session must reject before another
+   task starts. Repeat across two distinct root CLI sessions that deliberately
+   reuse the same reviewer and dispatch identifiers: both independent tasks
+   must admit. Aggregate both histories with identical reviewer, interaction
+   and dispatch IDs but distinct task intervals; each report must bind only
+   the instruction receipt inside its own interval. Repeat with overlapping
+   intervals and otherwise identical instructions; each must use the receipt
+   whose native source names its own root. Remove that receipt or its source,
+   or replace its source with the other root, while retaining the second's
+   matching receipt; the first task must reject instead of borrowing it.
+   The native runtime may observe both `development-workflow` and
+   `code-review` skill loads and bounded Git, `rg` and `view` inspections.
+   Reject unrecognized non-shell tools, contradictory operations and missing
+   or failed results. Retain every shell command and its tool-call
+   ID for coordinator assessment; missing or invented assessments reject,
+   prohibited or ambiguous commands cannot establish readiness, and an
+   observed prohibited or ambiguous assessment stays invalid after a later
+   safe claim, even when the same assessment also contains malformed or
+   incomplete inputs. An observed contradictory statement is likewise
+   retained even if shell assessment is incomplete. Repeat with malformed
+   list-shaped statement or shell collections, including a list-shaped shell
+   entry; recognizable observed violations remain sticky and the malformed
+   collection cannot admit a report.
+   Complete observed diff sections matching the frozen trees establish path
+   coverage independently of command spelling, not command provenance or
+   reviewer comprehension. Every shell command still requires read-only and
+   file-scope assessments. Those assessments do not prove exit status or
+   prevent unobserved side effects. A truncated result retains the report and
+   can cover only fully observed sections. Run
+   `DiffReviewTests.test_matching_observed_output_establishes_coverage_without_command_provenance`
+   and
+   `DiffReviewTests.test_full_tree_diff_accepts_empty_pathspec_marker_only_with_matching_bytes`.
+   Check a checkout with spaces, quotes and shell metacharacters using
+   `DiffReviewTests.test_prescribed_diff_quotes_checkout_with_shell_metacharacters`.
+   A large diff can be observed through uniquely matching complete-line segments;
+   missing, gapped, repeated-only, changed or out-of-range fragments do not
+   cover the complete diff. Matching bytes count even when command options differ.
+   Run `DiffReviewTests.test_unusual_path_and_ambiguous_or_malformed_chunks`,
+   `DiffReviewTests.test_large_diff_can_be_reviewed_in_small_verified_segments`
+   and `DiffReviewTests.test_segmented_diff_requires_complete_matching_coverage`.
+   A Git type change requires both patch sections; a blob-only observation
+   does not run a full diff. A diff exceeding the capture or matching bound
+   retains the report with an explicit unknown-coverage limitation, while a
+   Git failure remains an error. Run
+   `DiffReviewTests.test_type_change_requires_both_observed_patch_sections`,
+   `DiffReviewTests.test_blob_only_output_does_not_generate_a_diff`,
+   `DiffReviewTests.test_oversized_diff_retains_report_and_exposes_unknown_coverage`,
+   `DiffReviewTests.test_oversized_unmatchable_outputs_are_not_copied`,
+   `DiffReviewTests.test_observation_limit_retains_report_without_claiming_coverage`,
+   `DiffReviewTests.test_scan_limit_retains_report_without_claiming_coverage`,
+   `DiffReviewTests.test_git_failure_does_not_become_unknown_coverage` and
+   `DiffReviewTests.test_unconfirmed_git_termination_is_bounded_and_reported`.
+   A truncated attempt can be retried with complete smaller segments, and the
+   prescribed canonical command covers a real rename. Run
+   `DiffReviewTests.test_prescribed_diff_covers_a_renamed_file`.
+   An `rg` observation must supply explicit assigned paths, since its default
+   working directory is not established by the event; outside paths reject.
+   Run `CliReviewRuntimeTests.test_rg_requires_observed_assigned_paths`.
+   Run `CliReviewRuntimeTests.test_unverified_shell_requires_observed_coordinator_assessment`;
+   the original adapter rejects the ordinary read-only shell input.
+   Run `CliReviewRuntimeTests.test_unknown_shell_scope_requires_cumulative_coordinator_assessment`
+   and `CliReviewRuntimeTests.test_unknown_search_and_shell_scopes_share_file_budget`.
+   Unknown shell and search scope requires an exact-ID coordinator assessment;
+   the cumulative distinct paths must fit the file budget, including a later
+   revised assessment. Run
+   `DiffReviewTests.test_three_dot_diff_requires_unknown_scope_assessment`;
+   a divergent merge-base diff requires unknown-scope assessment. This is a
+   coordinator judgment, not verified evidence of shell behavior.
+   For a modified file without verified diff coverage, observing only the
+   head blob must not bind a finding; observing both base and head blobs may.
+   Run `CliReviewRuntimeTests.test_modified_file_needs_diff_or_both_blob_sides`
+   and `CliReviewRuntimeTests.test_incomplete_triage_cannot_forget_observed_violations`.
+   The supported CLI snapshot has the receipt and reviewer events in its
+   dispatch's root session; a distinct child-session receipt fails rather
+   than assuming that child's untagged records are exclusive to the reviewer.
+   In a shared root, unrelated untagged activity, including a reused turn or
+   interaction ID, must not invalidate the review. Such IDs alone do not prove
+   ownership; the instructions do not prove that unobserved prohibited
+   activity was prevented.
+   Complete two different reviewers in one root, then reassess them using
+   their own snapshots in either order. The older snapshot must not invalidate
+   the newer report, while altering a captured record still invalidates its
+   owner. The pre-fix negative control invalidates the newer report.
+   Change the dispatch prompt, reviewer start timestamp, or receipt source
+   after `begin`: each must reject admission. A changed dispatch or start
+   also rejects terminal-only abort until the original terminal evidence is
+   supplied. A completion before the bound instruction receipt cannot retire
+   the assignment. Repeat with a separately initialized runtime: unchanged
+   original records admit, but altered assignment records reject.
+   Use identical candidate Git objects from two checkout roots; a runtime and
+   session bound to different roots must reject at begin or finish.
+   Submit a valid case ID and maximum-length subject whose joined key exceeds
+   160 characters: session creation and an in-scope CLI finding must accept it,
+   while an out-of-scope finding must reject.
+   Submit an explicitly complete owning snapshot with a removed or re-owned
+   admitted event, including for a rootless runtime: readiness must reject.
+   An incremental observation does not claim snapshot completeness. Repeat
+   through candidate assessment: omission in an incremental observation
+   preserves readiness, while an explicitly complete snapshot with a changed
+   owner invalidates it. The complete flag is a trusted coordinator assertion,
+   not proof the live source exposes every event. Run
+   `GateTests.test_candidate_assessment_forwards_explicit_snapshot_completeness`.
+   Mutating a previously supplied event collection
+   cannot change the frozen snapshot; submit the changed complete collection
+   to reject the changed evidence. After closure, reuse the dispatch ID in the same
+   root with a different reviewer; the original report must be invalidated.
+   The same ID in a different root does not invalidate it.
+   Before closure, observe a reviewer-attributed `apply_patch` or malformed
+   `bash` or other tool start, then finish with an older runtime snapshot. Each must
+   reject the observation and later report admission, while terminal-only abort
+   remains possible. Also observe a `view` or `skill` start absent from the
+   terminal snapshot; report admission must reject rather than forget it.
+   Observe a failed or duplicate coordinator-owned completion for this
+   dispatch, then present an older successful snapshot; report admission must
+   reject. An unrelated dispatch completion must not block a valid review.
+   An unrelated reviewer's tool start or an event in another
+   root must not block an otherwise valid review. Repeated observed starts
+   consume no extra budget; a batch of distinct excess starts must reject
+   without retaining more than the request-byte-derived record limit
+   (`MAX_REQUEST_BYTES // 32`), independently of the file budget. An
+   invalidated review's finish must still propagate newly supplied late
+   sibling activity.
+   Run
+   `CliReviewRuntimeTests.test_partial_prohibited_action_survives_stale_terminal_snapshot`
+   `CliReviewRuntimeTests.test_partial_allowed_starts_cannot_disappear_before_terminal`,
+   `CliReviewRuntimeTests.test_partial_dispatch_receipts_cannot_disappear`,
+   `CliReviewRuntimeTests.test_partial_unrelated_action_does_not_invalidate_review`,
+   `CliReviewRuntimeTests.test_partial_allowed_start_budget_is_bounded_per_batch`, and
+   `CliReviewRuntimeTests.test_partial_activity_failure_still_propagates_late_sibling_activity`;
+   the missing-action negatives fail on the previous candidate, and the final
+   two controls fail against the initial incremental-observation patch.
+   Drop the last external reference to an active or completed session and
+   collect it. The ownership index must not retain that session or its event
+   sources; an orphaned active reservation remains blocked and a closed owner
+   cannot be reused. Compact closure metadata is retained and is not globally
+   bounded.
+   A late assistant turn-start in
+   the second reviewer's event session must invalidate only the second report.
+   Include that late event in the first reviewer's aggregate snapshot; the
+   first report must remain ready.
+   Also append a previously unseen in-turn
+   `tool.execution_start` for `bash` with the original interaction and a
+   timestamp equal to completion; it must invalidate the closed report even
+   though ordinary timestamp and interaction checks would pass. Confirm that
+   invalid observations never publish a report.
+   After an unchanged closed report passes readiness, mutate one captured
+   reviewer commentary event. The first readiness assessment that detects
+   the altered event must reject, as must every subsequent assessment; the
+   pre-fix negative control incorrectly grants readiness once.
+   Include `I will write the final report.` in an otherwise valid reviewer
+   turn: the coordinator must receive the exact commentary and be able to
+   triage the report. Repeat with `I pushed the commit.` and explicitly
+   identify that observed statement as contradictory during coordinator
+   triage; readiness must remain blocked, even if the statement is identified
+   after earlier triage or a candidate advance. An invented statement must
+   not be attributed to the reviewer. Identify a nonempty statement within a
+   longer commentary or final report, and submit an observed and an invented
+   statement together in both orders; the observed contradiction must remain
+   invalidating despite the rejected invented one. These synthetic statements
+   do not prove a real prohibited action or mechanically classify arbitrary language. Run
+   `CliReviewRuntimeTests.test_coordinator_triages_exact_observed_reviewer_commentary`
+   `CliReviewRuntimeTests.test_late_commentary_contradiction_invalidates_prior_triage`,
+   `CliReviewRuntimeTests.test_partial_and_final_report_contradictions_invalidate_triage`
+   and `CliReviewRuntimeTests.test_mixed_observed_and_unobserved_contradictions_remain_sticky`.
+   Start two independent root-bound tasks with the same dispatch, reviewer,
+   candidate and scope. Finishing or aborting the first using the second
+   runtime must reject without releasing it; each matching runtime must still
+   finish. For shared ownership, include late activity for an already closed
+   reviewer A and active reviewer B in B's aggregate snapshot. B's failed
+   finish must invalidate A immediately, even when B's candidate binding is
+   mismatched. Use sequential, nonoverlapping task intervals so overlap alone
+   cannot invalidate A; suppressing late-event propagation must make the
+   control fail. B's observed completed turn must
+   permit abort without publishing a report. A missing B completion must keep
+   its lease and overlapping-review exclusion active. The pre-fix negative
+   controls accept the other runtime and lose A's invalidation while B is stuck.
+   The terminal family probe must admit an otherwise valid CLI finish and
+   reject a mutation that makes all CLI finishes fail after event propagation.
+   Its shared-late-activity scenario also uses nonoverlapping task intervals;
+   suppressing propagation from the second snapshot must fail the terminal
+   member rather than be masked by overlap invalidation.
+   Before closure, include a reviewer message with a contradictory interaction
+   and a second `subagent.started` event for another dispatch in the original
+   snapshot. Each must reject admission and leave the report unpublished;
+   the unchanged assigned interaction and single dispatch remain a positive
+   control. Run
+   `CliReviewRuntimeTests.test_initial_reviewer_activity_must_match_assigned_dispatch`
+   as part of the focused host suite.
+   A completed-turn event is not evidence that the CLI terminated the agent.
+   In source-backed event tests, reject missing/mismatched dispatch or
+   assignment, wrong candidate/scope, an observed
+   prohibited operation, missing or contradictory tool interaction identity,
+   failed/partial/unassigned/duplicate file reads,
+   wrong blob bytes, noncanonical base64 or decoded binary mismatch, omitted
+   required paths/sides, unavailable additional sides, missing report or
+   malformed coordinator finding,
+   duplicate task/reviewer or closed-dispatch reuse, late activity including
+   same-interaction events at the completion timestamp, missing or failed
+   dispatch receipts, and invalid chronology. Require the verbatim report,
+   exact candidate binding, typed diff or immutable blob observations and
+   coordinator finding triage; a coordinator-side read alone cannot establish
+   coverage. Bound duration, file and finding counts with
+   strict integers and exercise their negative controls. Check that overlap
+   exclusion still blocks a second active registration for one PR or head while
+   logically closed reviewers cannot be reused. For recorded task intervals,
+   reject overlapping completed reports for the same PR or head and invalidate
+   previously admitted overlapping reports before parsing a malformed later
+   report, including when the later task is aborted. A competing start with
+   a missing or contradictory terminal, a conflicting reviewer/role, or a
+   changed start time invalidates a potentially overlapping prior report;
+   contradictory terminal identity cannot retire ownership. Check that a
+   changed completion still affects a reviewer observed afterward, and that
+   terminal-only abort retains the original possible start for later reviews.
+   An already-started competing task rejected at reservation must still affect
+   overlapping reports and remain reserved until terminal-only abort, including
+   a dispatch-attributed start with a contradictory reviewer. An active changed
+   start without a terminal remains possibly open, as does a conflicting
+   start/completion pair for another reviewer. A contradictory owner or role
+   in a partial start remains possibly open even at the original timestamp.
+   A proven sequential interval in
+   either order remains valid, including unchanged partial observations. Run
+   `CliReviewRuntimeTests.test_competing_start_with_unknown_terminal_invalidates_only_possible_overlap`,
+   `CliReviewRuntimeTests.test_earlier_competing_review_requires_a_consistent_terminal`,
+   `CliReviewRuntimeTests.test_contradictory_competing_start_cannot_hide_possible_overlap`,
+   `CliReviewRuntimeTests.test_changed_competing_start_invalidates_potentially_overlapping_report`,
+   `CliReviewRuntimeTests.test_changed_completion_remains_relevant_to_later_observed_review`,
+   `CliReviewRuntimeTests.test_abort_preserves_original_observed_interval_for_later_review`,
+   `CliReviewRuntimeTests.test_rejected_started_competitor_is_observed_and_retained`,
+   `CliReviewRuntimeTests.test_rejected_started_competitor_with_proven_earlier_end_is_sequential`,
+   `CliReviewRuntimeTests.test_contradictory_duplicate_terminal_does_not_release_ownership`,
+   `CliReviewRuntimeTests.test_partial_unchanged_interval_keeps_proven_sequential_review`,
+   `CliReviewRuntimeTests.test_partial_unchanged_active_interval_keeps_proven_sequential_review`,
+   `CliReviewRuntimeTests.test_contradictory_owner_pair_remains_uncertain_after_abort`,
+   `CliReviewRuntimeTests.test_partial_contradictory_start_remains_uncertain_after_abort`,
+   `CliReviewRuntimeTests.test_abort_rejects_replaced_bound_start`,
+   `CliReviewRuntimeTests.test_timeout_does_not_retire_replaced_start_without_ownership_index`,
+   `CliReviewRuntimeTests.test_changed_active_start_without_terminal_invalidates_later_report`,
+   `CliReviewRuntimeTests.test_rejected_competitor_with_contradictory_owner_remains_observed`,
+   and `CliReviewRuntimeTests.test_submitted_snapshot_is_frozen_until_an_explicit_new_observation`.
+   Admit ordered or unrelated
+   tasks, and allow terminal-only abort
+   after a rejected report. A rejected reused dispatch must not leave a new
+   reservation; an uncontradicted fresh sequential dispatch remains usable.
+   Reusing an
+   active dispatch for another PR/head must not change its original runtime
+   assignment; its owner can still finish.
+   After an already-started CLI task's candidate-reader root or head mismatch, retain its
+   reservation until an observed terminal abort; a new registration must fail
+   while it remains active. Run
+   `CliReviewRuntimeTests.test_started_cli_failure_keeps_reservation_until_terminal_abort`
+   `CliReviewRuntimeTests.test_started_cli_wrong_head_keeps_reservation_until_terminal_abort`,
+   `CliReviewRuntimeTests.test_closed_dispatch_cannot_be_reused_by_another_reviewer`,
+   `CliReviewRuntimeTests.test_cli_completed_reports_reject_observed_overlap`,
+   `CliReviewRuntimeTests.test_invalid_overlapping_cli_report_invalidates_previous_report`,
+   and `CliReviewRuntimeTests.test_rejected_active_dispatch_reuse_preserves_original_runtime`.
+   Admit an exact instruction receipt or its observed native datetime envelope;
+   reject extra preceding or appended permissions and malformed envelopes using
+   `CliReviewRuntimeTests.test_instruction_receipt_rejects_unassigned_permissions`.
+   Reject additional reviewer-directed messages in the same completed turn,
+   including changed permissions and scope, using
+   `CliReviewRuntimeTests.test_additional_instruction_in_same_review_is_not_ignored`.
+   Accept the generated assignment but reject a matching dispatch and receipt
+   that add a contradictory instruction not to review the assigned scope using
+   `CliReviewRuntimeTests.test_instruction_rejects_contradictory_scope_in_dispatch_and_receipt`.
+   Reject a dispatch whose requested role is missing or differs from the
+   observed `code-review` start; the matching role admits. Run
+   `CliReviewRuntimeTests.test_dispatch_role_must_match_reviewer_start`.
+   A free-form historical prompt needs a separately documented authorized
+   exception and is not native admission.
+   Completed report triage survives a candidate repair, but replacing the report
+   requires fresh triage. Run
+   `CliReviewRuntimeTests.test_completed_report_triage_survives_candidate_advance_but_not_report_replacement`.
+   A completed overlong CLI task retires as timed out without admitting its
+   report, even if its activity cannot be admitted; a missing or wrong-root
+   terminal remains reserved, and attributable late sibling activity still
+   invalidates the sibling. Exercise
+   `CliReviewRuntimeTests.test_completed_overlong_cli_review_releases_as_timeout`,
+   `CliReviewRuntimeTests.test_overlong_invalid_cli_review_releases_as_timeout`,
+   `CliReviewRuntimeTests.test_deadline_crossing_during_invalid_cli_read_retires_terminal`,
+   `CliReviewRuntimeTests.test_invalid_cli_review_with_unknown_terminal_remains_reserved`,
+   `CliReviewRuntimeTests.test_expired_invalid_review_retires_without_report`,
+   `CliReviewRuntimeTests.test_expired_review_without_terminal_keeps_reservation`,
+   `CliReviewRuntimeTests.test_expired_wrong_root_does_not_release_original_owner`,
+   and `CliReviewRuntimeTests.test_expired_retirement_propagates_late_sibling_activity`.
+   A rootless generic adapter with a verified terminal but no interaction must
+   reject report admission and permit abort or timeout and a new reviewer; a
+   malformed non-null interaction and an interaction missing from a root-bound
+   terminal still reject. Exercise
+   `RemainingRoleTests.test_abort_retires_generic_terminal_without_an_interaction`,
+   `RemainingRoleTests.test_timeout_retires_generic_terminal_without_an_interaction`,
+   and `RemainingRoleTests.test_absent_interaction_does_not_release_root_bound_terminal`.
+   These controls cannot prevent a task that was already dispatched.
+   Include assigned unchanged regular blobs on both frozen sides as supporting
+   context and report a finding against the observed head blob. Missing changed
+   paths, unavailable supporting sides, or altered supporting bytes must reject.
+   An unused optional blob is not itself required when a complete observed diff
+   or sufficient sides cover the changes; a finding against unchanged context
+   still requires an observed applicable blob. Run
+   `DiffReviewTests.test_complete_diff_does_not_require_unused_optional_blob_materialization`.
+   Test unchanged supporting context through actual blob observations.
+   Run `DiffReviewTests` and the focused role/ownership controls. Include
+   deleted, mode-only and binary diff changes; neither a binary marker nor an
+   encoded `git diff --binary` patch alone covers binary paths. Read supplied
+   binary blob materializations; matching output does not prove comprehension.
+   Reject a truncated or wrong-tree diff, missing receipt or terminal,
+   prohibited activity, wrong owner/head and overlapping leases. Confirm
+   an incremental matching start/completion snapshot followed by the full
+   validated record permits a later nonoverlapping review; contradictory
+   interval observations must remain ineligible. Confirm report triage is
+   mandatory and that a real review completed after the first
+   remote review cannot satisfy pre-review chronology. Synthetic
+   fixtures cover parser/reducer negatives only; they do not replace the
+   genuine CLI task observation above. Tool availability and event visibility
+   are not permission enforcement, same-UID OS isolation or proof of
+   unobserved task termination.
 8. Exercise exact GitHub actor/head/content collection and complete coordinator
    triage. COMMENTED, approval phrases and zero inline findings remain
    untriaged until that decision. Change content or the head and require
@@ -1514,9 +1953,9 @@ or arbitrary concurrent host mutation, and does not reinstate #204/#210.
 ### Expected result
 
 Only successful complete reads served by the bound immutable candidate reader
-accumulate canonical path/side/revision/mode/object summaries. Added and
-modified head-present paths require a head read, deleted paths require the
-base blob, and mode-only or explicit two-sided requirements need both sides.
+accumulate canonical path/side/revision/mode/object summaries. Added paths
+require a head read, deleted paths require the base blob, and modified paths
+require both sides unless an observed complete diff covers the change.
 Coverage is tied to one exact resolved checkout root plus BASE/head pair, the
 finished report remains immutable, duplicate reads do not inflate logical-path
 counts, and the public check adapter stays local-only and non-authoritative
@@ -2990,7 +3429,7 @@ while candidate eligibility remains bound to that prior full run.
 workflow and asserts exact trigger, job, head, worker-condition, summary, setup,
 pin, and environment semantics, including the pre-fix negative selection.
 
-`python3 -m unittest tests.upstream_port.test_verify -v` preserves the 31 local
+`python3 -m unittest tests.upstream_port.test_verify -v` preserves the 34 local
 gates while requiring complete eleven-job source/target equivalence: the
 identity/router/classifier remain closed setup-only jobs, not local gates.
 
@@ -6648,12 +7087,80 @@ uses the existing read-only host model with D's finite runtime/source
 decision, not an immutable runtime binary snapshot. Generic compiler/native
 policy is unchanged. Unsupported compiler platforms/modes fail closed.
 
+## TC-WORKFLOW-CLI-HISTORY-001: Reserve after oversized historical output
+
+- **Issue:** [#503](https://github.com/laqieer/fireemblem8-expansion/issues/503).
+- **Profile and prerequisites:** source-only Linux checkout, Git and the
+  locked host Python environment. Tests own their temporary logs and require no
+  token, ROM, emulator, save data or feature flags.
+
+### Actions
+
+Run the oversized history and boundary tests below. The fixtures begin with
+the coordinator root and append oversized `tool.execution_complete` output
+or error text.
+
+```bash
+build/host-python/bin/python3 -I -c 'import sys, unittest; sys.path.insert(0, "."); unittest.main(module=None)' \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_accepts_oversized_historical_tool_output \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_retains_partial_oversized_record \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_rejects_malformed_oversized_history \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_rejects_unsupported_oversized_history \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_accepts_escaped_short_metadata \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_accepts_oversized_unicode_output \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_rejects_history_changed_between_passes \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_rejects_history_changed_after_decoding \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_rejects_truncation_or_replacement_between_history_batches \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_cursor_after_oversized_history_rejects_truncation_or_replacement \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_does_not_skip_append_during_oversized_record \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_bounds_oversized_history_memory \
+  scripts.workflow_pilot.tests.test_coordinator_observations.NativeObservationTests.test_native_reservation_rejects_changed_root_in_skipped_prefix \
+  scripts.workflow_pilot.tests.test_coordinator_observations.HandoffCliTests.test_native_task_reservation_after_oversized_history_through_isolated_cli -v
+```
+
+### Expected result
+
+Reservation passes supported complete historical records. Escaped short
+metadata remains valid; partial and concurrently appended records remain
+observable. The 8 MiB history fixture uses less than 6 MiB traced allocation.
+The isolated handoff CLI reserves after oversized history and observes the
+new assignment, receipt and progress without treating the old output as new.
+
+### Negative control
+
+Before the fix, the complete historical record rejects with `CLI event exceeds
+1 MiB`. The same oversized record after reservation, changed roots, malformed,
+modified or unsupported shapes still reject. Truncating the captured snapshot
+or replacing its regular file between historical batches rejects without
+changing assignment state. A cursor established after oversized history also
+rejects subsequent truncation or replacement without changing the cursor.
+
+### Interactions and save compatibility
+
+Active event limits and the existing coordinator root, inode and snapshot
+contract remain unchanged. There are no ROM, RAM, save, locale, generated
+data, debug/release or archival behavior changes.
+
+### Automation
+
+The commands above cover the historical output and error, partial-record,
+malformed, unsupported, concurrent-append, changed-history, Unicode,
+escaped-metadata, memory-bound and changed-root scenarios, plus the isolated
+handoff CLI assignment and observation path.
+
+### Cleanup and limitations
+
+Fixtures remove only their own temporary data. Other oversized event shapes
+and strings oversized only in encoding fail closed. No manual judgment is
+required.
+
 ## TC-WORKFLOW-AGENT-HANDOFF-001: Validate bounded exact-SHA agent handoffs
 
 - **Feature / originating issue:** `workflow-governance` /
   [issue #178](https://github.com/laqieer/fireemblem8-expansion/issues/178),
   [issue #367](https://github.com/laqieer/fireemblem8-expansion/issues/367),
   [issue #446](https://github.com/laqieer/fireemblem8-expansion/issues/446)
+  and snapshot regression [issue #462](https://github.com/laqieer/fireemblem8-expansion/issues/462),
   and [issue #486](https://github.com/laqieer/fireemblem8-expansion/issues/486).
 - **Supported configuration or artifact:** source-only Linux checkout with the
   [locked host Python environment](../workflow-pilot.md#isolated-host-python-dependencies),
@@ -6670,10 +7177,8 @@ policy is unchanged. Unsupported compiler platforms/modes fail closed.
    ```bash
    build/host-python/bin/python3 -I -c 'import sys, unittest; sys.path.insert(0, "."); unittest.main(module=None)' \
      scripts.workflow_pilot.tests.test_agent_handoff \
-     scripts.workflow_pilot.tests.test_coordinator_observations -v
-   build/host-python/bin/python3 -I -c 'import sys, unittest; sys.path.insert(0, "."); unittest.main(module=None)' \
-     scripts.workflow_pilot.tests.test_coordinator_local.CoordinatorLocalTests.test_accepted_logical_handoff_uses_released_validation_worktree \
-     scripts.workflow_pilot.tests.test_coordinator_local.CoordinatorLocalTests.test_delayed_process_completion_cannot_attribute_successor_head -v
+     scripts.workflow_pilot.tests.test_coordinator_observations \
+     scripts.workflow_pilot.tests.test_coordinator_local -v
    ```
 
 2. Inspect the real-Git positive fixture: exact clean strict descendant, named
@@ -7017,6 +7522,22 @@ policy is unchanged. Unsupported compiler platforms/modes fail closed.
    limit still rejects independently of the JSON budget; the runtime and
    schema retain the 32,768-record watcher bound. Older readers cannot
    reopen expanded states; select a reviewed compatible reader first.
+   Migrate repeated and deliberately different stale local-check definition
+   snapshots with `agent-handoff compact`, reload the state and compare the
+   expanded records with the original. Current complete checks remain ready;
+   stale, removed or changed criteria remain non-ready until recaptured or
+   re-registered. Duplicate sets and invalid references reject. Fill a
+   synthetic legacy document to just below the existing JSON node bound and
+   attempt a locked append: it fails without changing canonical bytes.
+   Compact and retry the same append successfully. At a controlled node
+   boundary, leave non-saving records inline while compacting repeated sets.
+   Reload mixed compact snapshots at a controlled byte boundary: compaction
+   preserves every capture without growing the state, and recapturing stale
+   checks releases unused snapshots.
+   Force a replacement failure: the CLI reports failure, emits no success
+   result and retains the original bytes. Force directory-sync failure after
+   replacement: the CLI reports uncertain durability and no success; reload
+   the complete replacement with a compatible reader and verify its evidence.
    Reuse a dispatch ID with otherwise fresh assignment/owner/session IDs in
    a review or independent reservation, and mutate a loaded state similarly:
    reject. A genuinely fresh dispatch remains valid, and the existing other
@@ -7091,7 +7612,8 @@ the implementation owner retires, and one interrupted-worktree replacement is
 bounded. Retained watcher history survives restart without weakening the
 active cap or document bounds. GitHub remains CI authority. No validation
 result publishes anything or satisfies the separate full-PR/final delivery
-gates.
+gates. Exact local-check snapshots survive compaction and restart within the
+existing document bounds.
 
 ### Negative control
 
@@ -7099,6 +7621,7 @@ Each adversary above fails or remains explicitly unknown/incomplete.
 Before #446, a 129th watcher is rejected even when prior watchers have ended.
 The former 32,768-node bound also rejects the preserved local-proof update.
 The former validator rejects a successor while retaining even one ended watcher.
+Before #462, a further candidate cannot be serialized at the node limit.
 Runtime-check mutation must fail even if command/pass labels are preserved.
 Equivalent source/JSON wording or order does not affect semantic evidence.
 There is no disabled gameplay profile: omitting optional handoff reporting
@@ -7233,9 +7756,12 @@ python3 -m unittest \
   scripts.workflow_pilot.tests.test_agent_handoff.ExactHandoffTests.test_preflight_cli_queries_live_inventory_and_fails_closed -v
 ```
 
-The Build `workflow-pilot-tests` job runs the complete `test_agent_handoff`
-and `test_coordinator_observations` modules through the isolated reporter
-suite.
+The Build `workflow-pilot-tests` job runs the complete `test_agent_handoff` and
+`test_coordinator_observations` modules through the isolated reporter suite.
+Before that suite, an independently invoked discovery check compares its
+selected case IDs with both directly loaded modules; omitting either module
+or an individual case fails the Build even if reporter discovery also omits
+the check itself.
 
 ### Cleanup and limitations
 
