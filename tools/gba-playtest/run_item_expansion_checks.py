@@ -176,9 +176,11 @@ def boot_frames() -> list[dict]:
         {"start": frame, "end": frame + 6, "keys": ["L"]}
         for frame in BOOT_WORLDMAP_JUMP_FRAMES
     )
+    # An A just before the first jump can open the world-map general menu.
     frames.extend(
         {"start": frame, "end": frame + 4, "keys": ["A"]}
         for frame in range(BOOT_TAP_FIRST_FRAME, BOOT_TAP_LAST_FRAME + 1, BOOT_TAP_PERIOD)
+        if frame != BOOT_WORLDMAP_JUMP_FRAMES[0] - BOOT_TAP_PERIOD
         if not any(jump <= frame <= jump + 6 for jump in BOOT_WORLDMAP_JUMP_FRAMES)
     )
     frames.sort(key=lambda entry: entry["start"])

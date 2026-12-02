@@ -260,6 +260,105 @@ It does not fix or qualify invalid-ID handling, English control/width safety,
 Huffman corpus coverage, production translations, glyphs or Grado gameplay.
 There is no material manual-only criterion.
 
+## TC-TEXT-NATIVE-TRANSFORM-001: Preserve native control operands and substitutions
+
+- **Bug / issue:** [#377](https://github.com/laqieer/fireemblem8-expansion/issues/377),
+  part of [#314](https://github.com/laqieer/fireemblem8-expansion/issues/314).
+- **Profiles and prerequisites:** modern ARM7TDMI Thumb/AAPCS English and
+  English/qps module ROMs, existing ARM GCC/binutils, Python and libmGBA; a
+  host C compiler for the localized-profile comparison. No base ROM, save,
+  GUI or new package is needed.
+- **Starting state:** preserve user work. The native harness generates its own
+  text and boots with cleared RAM; its temporary inputs and artifacts are
+  removed after each scenario.
+
+### Actions and expected result
+
+1. Run the native cases with host-only mode unset:
+
+   ```bash
+   env -u GBA_PLAYTEST_HOST_ONLY python3 -m unittest scripts.localization.game_catalog.tests.runtime.initial_cache_native.InitialMessageCacheNativeTests.test_native_transforms_preserve_control_operands_and_boundaries scripts.localization.game_catalog.tests.runtime.initial_cache_native.InitialMessageCacheNativeTests.test_native_transform_capacity_and_guard -v
+   ```
+
+   The actual generated ARM decoder yields `41 10 10 00 42 80 20 00`.
+   With tactician name `T`, both transforms yield
+   `41 10 10 00 42 54 00`; prefixing `P` to the corresponding face-containing
+   text yields `50 41 10 10 00 42 00`. Check the captured bytes and lengths
+   for face and color payloads, a trailing `0x1f` operand, ordinary text,
+   legacy glyph/spacing tokens, all four character slots, item and nested
+   substitutions, and controls whose operands resemble `[Tact]`.
+   Prefixes `50 80 01 00 51` and `50 10 10 00 51` retain the bytes
+   after their zero-valued operands as well as the following text. Both
+   transforms preserve ASCII boundary bytes `20` and `7f` alongside a
+   `1f` control, a zero-valued operand and a tactician substitution.
+   Terminator stripping retains an internal `1f` when followed by ASCII
+   `20` or `7f`, while terminating the string at a trailing run of `1f`
+   controls.
+2. The same native cases use glyph/control collisions, such as
+   `c2 80 20` and `e9 93 80 20`: preserve the legacy glyph bytes and
+   expand the actual `[Tact]`. Check both transforms, prefix insertion and
+   terminator stripping when a zero-valued color argument follows a glyph.
+3. Check exact-fit and overflowing scratch/output cases. Overflow produces
+   `<!LOC_OVF!>`; a bounded unterminated control produces `<!LOC_BAD!>`.
+   The adjacent native output and linker-defined end-of-buffer guards remain
+   unchanged. A contiguous ASCII special-transform output also succeeds at
+   the exact output capacity and reports overflow one byte beyond it; an
+   unterminated all-ASCII cache reports corruption without changing the guard.
+4. Compare the localized profile:
+
+   ```bash
+   python3 -m unittest scripts.localization.game_catalog.tests.runtime.test_localized_game_text_runtime.LocalizedGameTextRuntimeTests.test_runtime_driver scripts.localization.game_catalog.tests.runtime.test_localized_game_text_runtime.LocalizedGameTextRuntimeTests.test_profile_compiles_and_layout_probes -v
+   ```
+
+   The same leading bytes `e9 93 80 20` are a UTF-8 scalar and a space
+   there; both transforms retain them and expand only the following actual
+   `[Tact]`. A prefix containing a zero-valued color argument and text
+   containing a zero-valued face byte are preserved together. All four
+   character IDs are read in order under bounds sanitization. The existing
+   CJK runtime/layout assertions continue to pass.
+5. Run `make expansion-modern-debugtools-phase-control-check MODERN_CONFIG=debug MODERN_ABI=aapcs`
+   and `make expansion-modern-autoplay-accelerated-fidelity-check MODERN_CONFIG=debug MODERN_ABI=aapcs`.
+   The unchanged phase-control SRAM fingerprints and autoplay frame and
+   semantic controls pass with the native bounded scan.
+6. Run `make expansion-modern-starter-qol-check MODERN_CONFIG=debug MODERN_ABI=aapcs`.
+   The unchanged clean-boot danger-overlay scenario reaches the normal
+   difficulty map and shows 39 danger tiles; its default-profile negative
+   control remains inactive. Before the terminator scan optimization, the
+   normal-mode selection and subsequent map and overlay checkpoints fail.
+7. Run the expanded item runtime gate with bundled content:
+
+   ```sh
+   FE8_ITEM_ID_CAP=0xCE FE8_EXPANSION_ITEMTEST=1 make expansion-modern-itemexpansion-check MODERN_CONFIG=debug MODERN_ABI=aapcs EXPANSION_STARTER_CONTENT=1 EXPANSION_MECHANICS_HOOKS=1 EXPANSION_MECHANICS_SAMPLE=1
+   ```
+
+   The production item, event, UI, link and save paths and the content
+   mechanic all pass. Before removing the premature A input, this native
+   transform candidate opened the world-map menu before the L jump and
+   failed to reach player phase. The gate's assertions remain unchanged.
+
+### Negative control and interactions
+
+Before the fix, the real native decoder emits the complete face-containing
+stream but both transforms stop at the zero operand; prefix insertion loses
+the tail. A UTF-8-only iterator also mistakes native high-byte glyph/control
+combinations for Unicode scalars and misses substitutions. These are byte
+observations from the actual transform functions, not a phase marker. Before
+the review correction, a zero-valued operand in a native prefix truncated that
+prefix, and indexing the two-byte character array for slots 2 or 3 triggered
+the bounds sanitizer.
+Before the native ASCII length-scan optimization, the real debug
+phase-control progression saved both suspend timestamps two frames later
+and failed the unchanged normalized SRAM fingerprints.
+
+No save field, configuration flag, locale, registry, generated-content format
+or archival behavior changes. English/qps uses native single-byte glyphs;
+localized profiles retain strict UTF-8. #374 owns input/reference and final
+storage admission, while #375 owns renderer/resource qualification. There
+is no additional feature conflict. The existing native decoder and the
+capacity-free public `InsertPrefix` caller ABI remain unbounded; this case
+does not qualify arbitrary inputs or a complete game. There is no
+material manual-only criterion.
+
 ## TC-TEXT-NATIVE-TERMINATOR-001: Preserve native Huffman terminators
 
 - **Issue:** [#512](https://github.com/laqieer/fireemblem8-expansion/issues/512).
@@ -606,6 +705,10 @@ Erase, ordinary save/load, and Suspend/Resume through real engine paths.
 Back leaves synthetic SRAM unchanged. Corrupt, older, newer, and
 configuration-incompatible inputs are diagnosed rather than silently wiped;
 Erase occurs only after its confirmation action.
+For the debug Suspend/Resume route, adding an A pulse at frames 1590-1594
+in a disposable copy of the scenario reproduces the missing suspend and
+resumed-state probes on the #377 native-transform candidate. Earlier ROMs
+may ignore that pulse during the preceding transition.
 
 ### Interactions and save compatibility
 
@@ -620,7 +723,8 @@ documents and bumps the format or epoch.
 - `GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -p "test_save_compat_scenarios.py" -v`
   — `tools/gba-playtest/tests/test_save_compat_scenarios.py`.
 - `make expansion-modern-savefmt-check MODERN_CONFIG=debug MODERN_ABI=aapcs`
-  — `tools/gba-playtest/run_save_compat_checks.py`.
+  — `tools/gba-playtest/run_save_compat_checks.py`; its suspend scenario
+  checks both saved slots, restored state, framebuffer and normalized SRAM.
 
 ### Cleanup and limitations
 
