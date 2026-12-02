@@ -21,6 +21,14 @@ to the input file. An absolute script path also works from another working direc
 including paths with spaces; the sibling `huffman` import does not require
 installing another package.
 
+For native UTF-8 output, an unpaired final literal before `[X]` is emitted
+separately from the zero terminator. The native Huffman decoder omits a zero
+high byte, so combining them would decode beyond the authored message.
+`TC-TEXT-NATIVE-TERMINATOR-001` in the
+[core framework cases](test-cases/core-framework.md#tc-text-native-terminator-001-preserve-native-huffman-terminators)
+exercises the generated stream and the ARM consumer. General control and
+selected-source admission remain separate; this fix adds no project flag.
+
 ## Publication contract
 
 [Issue #268](https://github.com/laqieer/fireemblem8-expansion/issues/268) fixes

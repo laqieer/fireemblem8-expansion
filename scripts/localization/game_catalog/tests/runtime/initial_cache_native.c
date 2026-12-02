@@ -94,7 +94,7 @@ void AgbMain(void)
     RecordLookup(2, MSG_CACHE_ONE);
     RecordLookup(3, MSG_CACHE_ZERO);
     RecordLookup(4, MSG_ODD);
-#ifdef NATIVE_SINGLETON_TEXT
+#if defined(NATIVE_SINGLETON_TEXT) || defined(NATIVE_TERMINATOR_TEXT)
     RecordLookup(5, MSG_FACE_AFTER_ODD);
 #else
     RecordRawLookup(5, MSG_FACE_AFTER_ODD, 5);

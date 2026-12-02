@@ -395,6 +395,58 @@ capacity-free public `InsertPrefix` caller ABI remain unbounded; this case
 does not qualify arbitrary inputs or a complete game. There is no
 material manual-only criterion.
 
+## TC-TEXT-NATIVE-TERMINATOR-001: Preserve native Huffman terminators
+
+- **Issue:** [#512](https://github.com/laqieer/fireemblem8-expansion/issues/512).
+- **Profiles and prerequisites:** modern debug/AAPCS English source build,
+  ARM GCC/binutils, Python and libmGBA. No base ROM or GUI is required.
+- **Starting state:** use owned temporary test outputs and the existing
+  generated save-format fixtures; preserve unrelated builds and save data.
+
+### Actions
+
+1. Run the real generator and compressed-data decoder control:
+
+   ```bash
+   python3 -m unittest scripts.texttools.tests.test_textprocess_publication.TextPublicationTests.test_terminal_zero_after_unpaired_literal_is_encoded scripts.texttools.tests.test_textprocess_publication.TextPublicationTests.test_make_regenerates_default_text_when_generator_changes -v
+   ```
+
+2. Run the actual ARM decoder and consumer:
+
+   ```bash
+   env -u GBA_PLAYTEST_HOST_ONLY python3 -m unittest scripts.localization.game_catalog.tests.runtime.initial_cache_native.InitialMessageCacheNativeTests.test_odd_and_even_literals_terminate_on_native_arm -v
+   ```
+
+3. Run `make expansion-modern-savefmt-check MODERN_CONFIG=debug MODERN_ABI=aapcs`
+   for the actual game ROM and existing save diagnostics. The helper owns its
+   fixture outputs and checks complete SRAM hashes through display and Back.
+
+### Expected result and negative control
+
+Odd- and even-length literals, a multibyte literal and a control-prefixed
+message decode to their authored bytes followed by a zero. A changed generator
+causes the default Make target to run it again, even with a configured-wrapper
+and configuration fragment present in the disposable fixture, without touching
+their source sentinel. Before the fixture isolation fix, the wrapper redirected
+Make and overwrote that sentinel. The ARM module reports `END`
+with length3 and `PAIR` with length4; its existing cache records stay unchanged.
+Before the fix the same generator omitted the final symbol and the ARM module
+returned `ENDchchchchchch` with length15. Save diagnostics show their authored
+text and leave SRAM unchanged through Back.
+
+### Interactions and limits
+
+This fixes terminal pairing only; #374 retains general source/control and
+post-transform storage admission. The archival filter excludes the five
+affected modern-only diagnostics. Huffman frequencies and compressed bytes
+can change; unaffected decoded symbols, message IDs, save formats and
+per-file publication remain unchanged. The four corrupt, older and newer
+save-diagnostic framebuffer fingerprints change because the text now ends at
+its authored terminator; Back and erase SRAM checks remain unchanged. No flag,
+persistent RAM or manual-only criterion is added. The automation removes only
+its owned temporary fixtures. The shared-output stamps avoid repeated generator
+invocations when regenerated outputs are unchanged.
+
 ## TC-CORE-001: Modern default build and archival split
 
 - **Feature / originating issue:** `modern-framework-build` /
@@ -1234,8 +1286,11 @@ generated-homebrew capture validates the harness, not a production game ROM.
 ## TC-CORE-008: Upstream scan records a human decision
 
 - **Feature / originating issue:** `upstream-port-tooling` /
-  [#12](https://github.com/laqieer/fireemblem8-expansion/issues/12) and
-  [#416](https://github.com/laqieer/fireemblem8-expansion/issues/416).
+  [#12](https://github.com/laqieer/fireemblem8-expansion/issues/12),
+  [#402](https://github.com/laqieer/fireemblem8-expansion/issues/402),
+  [#415](https://github.com/laqieer/fireemblem8-expansion/issues/415),
+  [#416](https://github.com/laqieer/fireemblem8-expansion/issues/416), and
+  [#419](https://github.com/laqieer/fireemblem8-expansion/issues/419).
 - **Supported configuration or artifact:** a local source checkout with a
   verified canonical `decomp` remote and ignored `build/upstream-port/` output;
   the state tests also run in a disposable Linux/Python fixture without a remote.
@@ -1252,21 +1307,28 @@ generated-homebrew capture validates the harness, not a production game ROM.
 3. Review the report and manually record each port/skip/supersede/conflict
    decision with rationale and validation evidence, then run `verify`.
 4. Run `python3 -m unittest tests.upstream_port.test_state -v` to exercise
-   loaded and upserted decision statuses with and without evidence.
-5. From the source repository root, invoke the documented
-   `python3 -m scripts.upstream_port verify --dry-run`. Exercise implicit
-   source-checkout selection and explicit `--repo <target-root>` selection.
+   loaded and upserted decision statuses with and without evidence, including
+   an existing pending record transitioning to pending and ported.
+5. From the source repository root, run
+   `python3 -m scripts.upstream_port verify --dry-run` and
+   `python3 -m scripts.upstream_port --repo "$PWD" verify --dry-run`.
+6. Run `python3 -m unittest discover -s tests/upstream_port -p test_classify.py -v`.
 
 ### Expected result
 
 Scan and drift are read-only and deterministic. Report output contains only
 the explicitly selected local commits; an accepted human decision is recorded
 with its rationale/evidence before the port boundary can advance.
-Both public `verify` paths execute repository-relative gates at the resolved
-target Git top level. That same root supplies `$GITHUB_WORKSPACE` expansion
-and workflow-pilot repository authority, and no gate has a separate working
-directory. The source-tree module is launched from its source repository root;
-it is not an installed nested/external entrypoint.
+An existing pending record can remain pending or become ported; the ported
+record retains the decision rationale and validation evidence.
+Both dry runs list every gate as skipped without launching any gate command;
+Git may run to discover the repository root. Normal `verify` executes
+repository-relative gates at the resolved target Git top level. That same
+root supplies `$GITHUB_WORKSPACE` expansion and workflow-pilot repository
+authority, and no gate has a separate working directory. The source-tree
+module is launched from its source repository root; it is not an installed
+nested/external entrypoint.
+The overlapping `linker/example.mk` path is classified as linker, not build.
 
 ### Negative control
 
@@ -1276,6 +1338,41 @@ attempt to mutate upstream source. A non-root target cannot become gate
 authority or execution cwd. Both loaded records and upserts reject missing
 rationale or validation evidence for every non-pending status; pending
 records may leave those fields empty.
+
+The following in-memory reversal of linker/build priority must report one
+failure in the focused priority test without changing source files. Reordering
+patterns within the linker family must still pass because precedence is unchanged:
+
+```sh
+python3 - <<'PY'
+import sys, unittest
+from unittest.mock import patch
+from scripts.upstream_port import classify
+sys.path.insert(0, "tests/upstream_port")
+from test_classify import ClassifyPathTests
+
+rules = classify._RULES
+with patch.object(classify, "_RULES", (rules[1], rules[0], *rules[2:])):
+    result = unittest.TextTestRunner().run(
+        ClassifyPathTests("test_priority_linker_before_build"))
+if len(result.failures) != 1 or result.errors:
+    raise SystemExit("priority mutation was not rejected as expected")
+
+reordered = ((rules[0][0], tuple(reversed(rules[0][1]))), *rules[1:])
+with patch.object(classify, "_RULES", reordered):
+    result = unittest.TextTestRunner().run(
+        ClassifyPathTests("test_priority_linker_before_build"))
+if not result.wasSuccessful():
+    raise SystemExit("semantics-preserving pattern reorder was rejected")
+PY
+```
+
+In a disposable Python process, replace the permitted pending transitions
+with an empty set; both existing-pending transition tests must fail:
+
+```sh
+python3 -c 'import unittest; from scripts.upstream_port import constants; constants.ALLOWED_TRANSITIONS["pending"] = set(); unittest.main(module="tests.upstream_port.test_state", defaultTest="UpsertCommitStatusTests", verbosity=2)'
+```
 
 In a disposable Python process, weaken the evidence-required status set.
 The loader and upsert missing-evidence controls must fail for skipped,
@@ -1295,6 +1392,12 @@ compatibility impact.
 
 - `python3 -m unittest discover -s tests/upstream_port -v`
   — `tests/upstream_port/test_cli_readonly.py`.
+- `python3 -m unittest discover -s tests/upstream_port -p test_classify.py -v`
+  — `tests/upstream_port/test_classify.py`.
+- `python3 -m unittest tests.upstream_port.test_verify.VerifyGatesMirrorWorkflowTests.test_dry_run_never_executes_gate_commands`
+  — observes API and both CLI paths with Git root discovery stubbed.
+- `python3 -m unittest tests.upstream_port.test_verify.VerifyCliCwdTests.test_documented_source_root_module_dry_run_is_real`
+  — checks both real module invocations and their skipped-gate output.
 - `python3 -m unittest tests.upstream_port.test_state -v`
   — `tests/upstream_port/test_state.py`.
 - `python3 -m scripts.upstream_port verify --dry-run`

@@ -23,6 +23,11 @@ from host_mode import host_only_enabled
 _NATIVE_TOOLS = (
     ("MODERN_CC", "gcc"), ("MODERN_NM", "nm"), ("MODERN_OBJCOPY", "objcopy"),
 )
+_EXPECTED_CACHE_RECORDS = [
+    (0, 10, b"Cache zero"), (0, 10, b"Cache zero"),
+    (1, 9, b"Cache one"), (0, 10, b"Cache zero"),
+    (2, 3, b"END"), (3, 4, b"PAIR"),
+]
 
 
 def _selected_tools(environment):
@@ -105,7 +110,7 @@ class InitialMessageCacheNativeTests(unittest.TestCase):
         return result.stdout
 
     def run_cache_scenario(self, *, mode="cache", generator=None, capacity=False, locale_mask=1):
-        if mode not in ("cache", "singleton", "controls", "localized", "transform"):
+        if mode not in ("cache", "singleton", "controls", "localized", "transform", "terminator"):
             raise ValueError(f"unknown native text scenario {mode!r}")
         transform = mode == "transform"
         tools = _selected_tools(os.environ)
@@ -162,6 +167,13 @@ class InitialMessageCacheNativeTests(unittest.TestCase):
                         ("MSG_COLOR_ZERO", "[COLOR_ZERO][X]"),
                         ("MSG_COLOR_ARG_ZERO", "[COLOR_ARG_ZERO]B[X]"),
                     )
+                elif mode == "terminator":
+                    messages = (
+                        ("MSG_CACHE_ZERO", "Cache zero[.][X]"),
+                        ("MSG_CACHE_ONE", "Cache one[.][X]"),
+                        ("MSG_ODD", "END[X]"),
+                        ("MSG_FACE_AFTER_ODD", "PAIR[X]"),
+                    )
                 else:
                     messages = (
                         ("MSG_CACHE_ZERO", "Cache zero[.][X]"),
@@ -203,6 +215,8 @@ class InitialMessageCacheNativeTests(unittest.TestCase):
             ]
             if mode == "singleton":
                 flags.append("-DNATIVE_SINGLETON_TEXT=1")
+            elif mode == "terminator":
+                flags.append("-DNATIVE_TERMINATOR_TEXT=1")
             elif mode == "controls":
                 flags.append("-DNATIVE_CONTROL_TEXT=1")
             elif localized:
@@ -402,6 +416,9 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
             (1, 9, b"Cache one"), (0, 10, b"Cache zero"),
             (2, 3, b"Odd"), (3, 5, b"A\x10\x00\x01\x00"),
         ])
+
+    def test_odd_and_even_literals_terminate_on_native_arm(self):
+        self.assertEqual(self.run_cache_scenario(mode="terminator"), _EXPECTED_CACHE_RECORDS)
 
     def test_singleton_huffman_messages_decode_on_native_arm(self):
         self.assertEqual(self.run_cache_scenario(mode="singleton"), [

@@ -1,10 +1,13 @@
 """Real coordinator-owned checks, without a delegated owner or new result commit."""
 
 import copy
+import io
 import json
 import os
-import sys
 from pathlib import Path
+import stat
+import subprocess
+import sys
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -33,6 +36,15 @@ if value != {'value': 7}:
     raise SystemExit(7)
 print(json.dumps({'protocol_changes': 1}))
 """
+
+
+def legacy_local(local):
+    local = copy.deepcopy(local)
+    definitions = local.pop("definition_sets", None)
+    if definitions is not None:
+        for captured in local["checks"].values():
+            captured["definitions"] = copy.deepcopy(definitions[captured.pop("definition_index")])
+    return local
 
 
 class CoordinatorLocalTests(unittest.TestCase):
@@ -86,6 +98,154 @@ class CoordinatorLocalTests(unittest.TestCase):
         self.assertIsNone(self.record["full_run_id"])
         self.assertIsNone(self.record["dispatch_requested_at"])
 
+    def test_successor_preserves_ended_watcher_owners_and_recaptures_local_proof(self):
+        self.complete()
+        previous_local = copy.deepcopy(self.record["local_validation"])
+        ended = self.fixture.waiting_process()
+        old_watcher = handoff.reserve_watcher(self.state, "old-ended", 91, 1, self.head, ended.pid)
+        ended.stdin.write(b"done\n")
+        ended.stdin.flush()
+        os.waitid(os.P_PID, ended.pid, os.WEXITED | os.WNOWAIT)
+        handoff.finish_watcher(self.state, old_watcher["id"])
+        ended.wait()
+        self.assertIsNone(old_watcher["exit_code"])
+        old_watcher["run"] = {
+            "repository": self.state["repository"], "run_id": 91, "attempt": 1,
+            "head_sha": self.head, "workflow_id": 17, "status": "in_progress",
+            "conclusion": None, "observed_at": observations.utc_now(),
+        }
+        live = self.fixture.waiting_process()
+        handoff.reserve_watcher(self.state, "old-live", 92, 1, self.head, live.pid)
+        path = self.fixture.home / "restart-state.json"
+        path.write_bytes(observations.json_bytes(self.state))
+        original_bytes = path.read_bytes()
+        with self.assertRaisesRegex(handoff.HandoffDataError, "coordinator"):
+            with observations.locked_state(path) as current:
+                current["coordinator_id"] = "coordinator-successor"
+                handoff.validate_state(current)
+        self.assertEqual(path.read_bytes(), original_bytes)
+
+        live.stdin.write(b"done\n")
+        live.stdin.flush()
+        os.waitid(os.P_PID, live.pid, os.WEXITED | os.WNOWAIT)
+        handoff.finish_watcher(self.state, "old-live")
+        live.wait()
+        old_history = copy.deepcopy(self.state["watchers"])
+        path.write_bytes(observations.json_bytes(self.state))
+        with observations.locked_state(path) as current:
+            current["coordinator_id"] = "coordinator-successor"
+            handoff.validate_state(current)
+        current = observations.load_json(path)
+        handoff.validate_state(current)
+        validator = Draft202012Validator(json.loads(
+            (ROOT / "scripts/workflow_pilot/agent_handoff.schema.json").read_text()))
+        self.assertTrue(validator.is_valid(current))
+        self.assertEqual(current["watchers"], old_history)
+        self.assertEqual(current["candidates"][0]["local_validation"], previous_local)
+        self.assertFalse(gate._local_ready(current, self.pr, current["candidates"][0]))
+
+        malformed = copy.deepcopy(current)
+        malformed["watchers"][0]["coordinator_id"] = ""
+        self.assertFalse(validator.is_valid(malformed))
+        with self.assertRaises(handoff.HandoffDataError):
+            handoff.validate_state(malformed)
+        successor = self.fixture.waiting_process()
+        with observations.locked_state(path) as current:
+            candidate = current["candidates"][0]
+            gate.register_local_validation(current, candidate, self.pr, self.fixture.worktree, CHECKS)
+            gate.capture_local_check(current, candidate, self.pr, "raw")
+            gate.capture_local_check(current, candidate, self.pr, "config", self.executor)
+            self.assertTrue(gate._local_ready(current, self.pr, candidate))
+            handoff.reserve_watcher(current, "new-live", 93, 1, self.head, successor.pid)
+            with self.assertRaisesRegex(handoff.HandoffDataError, "previous watcher"):
+                handoff.reserve_watcher(current, "new-duplicate", 93, 1, self.head,
+                                        self.fixture.waiting_process().pid)
+            with self.assertRaisesRegex(handoff.HandoffDataError, "process reused"):
+                handoff.reserve_watcher(current, "new-alias", 94, 1, self.head, successor.pid)
+            handoff.validate_state(current)
+        current = observations.load_json(path)
+        handoff.validate_state(current)
+        self.assertTrue(validator.is_valid(current))
+        self.assertEqual(current["watchers"][:-1], old_history)
+        self.assertEqual(current["watchers"][-1]["coordinator_id"], "coordinator-successor")
+        self.assertTrue(gate._local_ready(current, self.pr, current["candidates"][0]))
+
+    def test_locked_state_preserves_local_proof_beyond_previous_node_limit(self):
+        self.complete()
+        actual = copy.deepcopy(self.record)
+        seed = copy.deepcopy(actual)
+        local = seed["local_validation"]
+        # This fixture constructs legacy inline snapshots, not compact references.
+        local.pop("definition_sets", None)
+        definitions = {
+            "raw": CHECKS["raw"],
+            **{f"case-{index}": {**CHECKS["config"], "evidence_id": f"case-{index}"}
+               for index in range(12)},
+        }
+        captures = {}
+        for check_id, definition in definitions.items():
+            observation = copy.deepcopy(
+                local["checks"]["raw" if check_id == "raw" else "config"]["observation"])
+            observation.update(id=check_id, evidence_id=definition["evidence_id"])
+            captures[check_id] = {"definitions": copy.deepcopy(definitions), "observation": observation}
+        local.update(required_checks=copy.deepcopy(definitions), checks=captures)
+        state = copy.deepcopy(self.state)
+        state["candidates"] = []
+
+        def append_candidate(source, number):
+            candidate = copy.deepcopy(source)
+            candidate["pr_number"] = candidate["local_validation"]["pr_number"] = number
+            state["candidates"].append(candidate)
+            return candidate
+
+        number = 200
+        with mock.patch.object(observations, "MAX_NODES", 32768):
+            while True:
+                append_candidate(seed, number)
+                try:
+                    observations.json_bytes(state)
+                except ValueError:
+                    state["candidates"].pop()
+                    break
+                number += 1
+            while True:
+                append_candidate(actual, number)
+                try:
+                    observations.json_bytes(state)
+                except ValueError:
+                    state["candidates"].pop()
+                    break
+                number += 1
+            handoff.validate_state(state)
+            path = self.fixture.home / "capacity.json"
+            before = observations.json_bytes(state)
+            path.write_bytes(before)
+            with self.assertRaisesRegex(ValueError, "node limit"):
+                with observations.locked_state(path) as current:
+                    current["candidates"].append(actual)
+            self.assertEqual(path.read_bytes(), before)
+
+        with observations.locked_state(path) as current:
+            candidate = copy.deepcopy(actual)
+            del candidate["local_validation"]
+            current["candidates"].append(candidate)
+            gate.register_local_validation(current, candidate, self.pr, self.fixture.worktree, CHECKS)
+            gate.capture_local_check(current, candidate, self.pr, "raw")
+            gate.capture_local_check(current, candidate, self.pr, "config", self.executor)
+            handoff.validate_state(current)
+        restored = observations.load_json(path)
+        self.assertEqual(restored["candidates"][:-1], state["candidates"])
+        restored_record = gate.find_candidate(restored, gate.candidate_identity(actual))
+        self.assertTrue(gate._local_ready(restored, self.pr, restored_record))
+        before = path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "node limit"):
+            with observations.locked_state(path) as current:
+                current["overflow"] = [None] * 65536
+        self.assertEqual(path.read_bytes(), before)
+        boundary = [None] * 65535
+        self.assertEqual(observations.parse_bytes(observations.json_bytes(boundary)), boundary)
+        with self.assertRaisesRegex(ValueError, "node limit"):
+            observations.parse_bytes(json.dumps(boundary + [None]).encode())
     def test_accepted_logical_handoff_uses_released_validation_worktree(self):
         f = GitFixture(assign=False)
         self.addCleanup(f.close)
@@ -542,6 +702,255 @@ class CoordinatorLocalTests(unittest.TestCase):
         del local["checks"]["second"]
         self.assertFalse(gate._local_ready(self.state, self.pr, self.record))
 
+    def test_locked_migration_preserves_complete_stale_and_incomplete_captures(self):
+        definitions = {
+            **CHECKS,
+            "second": {**CHECKS["config"], "evidence_id": "second"},
+            "third": {**CHECKS["config"], "evidence_id": "third"},
+        }
+        gate.register_local_validation(self.state, self.record, self.pr, self.fixture.worktree, definitions)
+        for check_id in definitions:
+            gate.capture_local_check(self.state, self.record, self.pr, check_id,
+                                     self.executor if check_id != "raw" else None)
+        self.assertTrue(gate._local_ready(self.state, self.pr, self.record))
+        original = copy.deepcopy(self.state)
+        original["candidates"][0]["local_validation"] = legacy_local(
+            original["candidates"][0]["local_validation"])
+        path = self.fixture.home / "coordinator.json"
+
+        for condition in ("current", "stale", "failed", "unfinished"):
+            with self.subTest(condition=condition):
+                old = copy.deepcopy(original)
+                local = old["candidates"][0]["local_validation"]
+                if condition == "stale":
+                    local["checks"]["raw"]["definitions"]["config"]["evidence_id"] = "old-config"
+                elif condition == "failed":
+                    local["checks"]["config"]["observation"]["exit_code"] = 7
+                elif condition == "unfinished":
+                    local["checks"]["config"]["observation"].update(completed_at=None, exit_code=None)
+                self.assertEqual(gate._local_ready(old, self.pr, old["candidates"][0]),
+                                 condition == "current")
+                self.assertTrue(Draft202012Validator(json.loads(
+                    (ROOT / "scripts/workflow_pilot/agent_handoff.schema.json").read_text()
+                )).is_valid(old))
+                path.write_bytes(observations.json_bytes(old))
+                result = subprocess.run(
+                    [sys.executable, "-I", str(ROOT / "scripts/workflow_pilot/isolated_launcher.py"),
+                     "agent-handoff", "compact", "--state", str(path)],
+                    cwd=ROOT, env=raw.git_environment(), capture_output=True, timeout=30,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr.decode())
+                loaded = observations.load_json(path)
+                handoff.validate_state(loaded)
+                self.assertTrue(Draft202012Validator(json.loads(
+                    (ROOT / "scripts/workflow_pilot/agent_handoff.schema.json").read_text()
+                )).is_valid(loaded))
+                compact = loaded["candidates"][0]["local_validation"]
+                self.assertEqual(len(compact["definition_sets"]), 2 if condition == "stale" else 1)
+                self.assertEqual(legacy_local(compact), local)
+                self.assertEqual(gate._local_ready(loaded, self.pr, loaded["candidates"][0]),
+                                 condition == "current")
+                expanded = copy.deepcopy(loaded)
+                expanded["candidates"][0]["local_validation"] = legacy_local(compact)
+                expanded["clock"]["at"] = old["clock"]["at"]
+                self.assertEqual(expanded, old)
+                if condition == "stale":
+                    gate.capture_local_check(loaded, loaded["candidates"][0], self.pr, "raw")
+                    self.assertTrue(gate._local_ready(loaded, self.pr, loaded["candidates"][0]))
+                    self.assertEqual(len(compact["definition_sets"]), 1)
+
+    def test_legacy_capture_compacts_only_when_repeated_sets_save_space(self):
+        self.complete()
+        local = legacy_local(self.record["local_validation"])
+        del local["checks"]["config"]
+        self.record["local_validation"] = local
+        handoff.compact_state(self.state)
+        self.assertNotIn("definition_sets", local)
+        gate.capture_local_check(self.state, self.record, self.pr, "config", self.executor)
+        self.assertIn("definition_sets", local)
+        self.assertTrue(gate._local_ready(self.state, self.pr, self.record))
+
+    def test_in_memory_compaction_keeps_current_candidate_and_registration_references(self):
+        local = self.complete()
+        handoff.compact_state(self.state)
+        self.assertIs(self.state["candidates"][0], self.record)
+        self.assertIs(self.record["local_validation"], local)
+        gate.capture_local_check(self.state, self.record, self.pr, "config", self.executor)
+        self.assertTrue(gate._local_ready(self.state, self.pr, self.state["candidates"][0]))
+
+    def test_snapshot_compaction_recovers_a_real_locked_node_budget_failure(self):
+        self.complete()
+        seed = copy.deepcopy(self.record)
+        local = legacy_local(seed["local_validation"])
+        definitions = {
+            "raw": CHECKS["raw"],
+            **{f"case-{index}": {**CHECKS["config"], "evidence_id": f"case-{index}"}
+               for index in range(12)},
+        }
+        captures = {}
+        for check_id, definition in definitions.items():
+            observation = copy.deepcopy(local["checks"]["raw" if check_id == "raw" else "config"]["observation"])
+            observation.update(id=check_id, evidence_id=definition["evidence_id"])
+            captures[check_id] = {"definitions": copy.deepcopy(definitions), "observation": observation}
+        local.update(required_checks=copy.deepcopy(definitions), checks=captures)
+        seed["local_validation"] = local
+        state = copy.deepcopy(self.state)
+        state["candidates"] = []
+
+        for number in range(200, 300):
+            candidate = copy.deepcopy(seed)
+            candidate["pr_number"] = candidate["local_validation"]["pr_number"] = number
+            state["candidates"].append(candidate)
+            try:
+                observations.json_bytes(state)
+            except ValueError as error:
+                self.assertIn("node limit", str(error))
+                overflow = state["candidates"].pop()
+                break
+        else:
+            self.fail("fixture did not reach the existing node bound")
+
+        handoff.validate_state(state)
+        path = self.fixture.home / "budget.json"
+        before = observations.json_bytes(state)
+        path.write_bytes(before)
+        with self.assertRaisesRegex(ValueError, "node limit"):
+            with observations.locked_state(path) as current:
+                current["candidates"].append(overflow)
+        self.assertEqual(path.read_bytes(), before)
+
+        with observations.locked_state(path) as current:
+            handoff.compact_state(current)
+        compacted = observations.load_json(path)
+        handoff.validate_state(compacted)
+        self.assertLess(len(path.read_bytes()), len(before))
+        with observations.locked_state(path) as current:
+            current["candidates"].append(overflow)
+            handoff.validate_state(current)
+        self.assertEqual(len(observations.load_json(path)["candidates"]), len(state["candidates"]) + 1)
+
+    def test_compaction_skips_growing_records_at_the_node_boundary(self):
+        self.complete()
+        legacy = legacy_local(self.record["local_validation"])
+        state = copy.deepcopy(self.state)
+        state["candidates"] = []
+        for number in range(200, 217):
+            candidate = copy.deepcopy(self.record)
+            candidate["pr_number"] = number
+            local = copy.deepcopy(legacy)
+            local["pr_number"] = number
+            if number != 216:
+                del local["checks"]["config"]
+            candidate["local_validation"] = local
+            state["candidates"].append(candidate)
+
+        def count_nodes(value):
+            if isinstance(value, dict):
+                return 1 + sum(count_nodes(key) + count_nodes(child) for key, child in value.items())
+            if isinstance(value, list):
+                return 1 + sum(count_nodes(child) for child in value)
+            return 1
+
+        handoff.validate_state(state)
+        original = copy.deepcopy(state)
+        path = self.fixture.home / "selective-compaction.json"
+        with mock.patch.object(observations, "MAX_NODES", count_nodes(state)):
+            path.write_bytes(observations.json_bytes(state))
+            with observations.locked_state(path) as current:
+                result = handoff.compact_state(current)
+            reloaded = observations.load_json(path)
+            handoff.validate_state(reloaded)
+        self.assertEqual(result["compacted_candidates"], 1)
+        for before, after in zip(original["candidates"][:-1], reloaded["candidates"][:-1]):
+            self.assertEqual(after, before)
+            self.assertNotIn("definition_sets", after["local_validation"])
+        final = reloaded["candidates"][-1]["local_validation"]
+        self.assertIn("definition_sets", final)
+        self.assertEqual(legacy_local(final), original["candidates"][-1]["local_validation"])
+        self.assertLess(count_nodes(reloaded), count_nodes(original))
+
+    def test_compacting_reloaded_snapshots_never_grows_a_byte_limited_state(self):
+        local = self.complete()
+        raw_observation = local["checks"]["raw"]["observation"]
+        semantic_observation = local["checks"]["config"]["observation"]
+        definitions = {
+            "raw": CHECKS["raw"],
+            **{f"z-{index:02}": {**CHECKS["config"], "evidence_id": f"z-{index:02}"}
+               for index in range(20)},
+            **{f"a-{index:02}": {**CHECKS["config"], "evidence_id": f"a-{index:02}"}
+               for index in range(10)},
+        }
+        snapshots = [copy.deepcopy(definitions)]
+        for index in range(10):
+            snapshot = copy.deepcopy(definitions)
+            snapshot["raw"]["evidence_id"] = f"raw-version-{index}"
+            snapshots.append(snapshot)
+
+        checks = {}
+        for check_id in definitions:
+            observation = copy.deepcopy(raw_observation if check_id == "raw" else semantic_observation)
+            observation.update(id=check_id, evidence_id=definitions[check_id]["evidence_id"])
+            index = int(check_id[2:]) + 1 if check_id.startswith("a-") else 0
+            checks[check_id] = {"definition_index": index, "observation": observation}
+        local.update(required_checks=copy.deepcopy(definitions), definition_sets=snapshots, checks=checks)
+        handoff.validate_state(self.state)
+        path = self.fixture.home / "byte-limited-compaction.json"
+        before = observations.json_bytes(self.state)
+        path.write_bytes(before)
+        with (mock.patch.object(observations, "MAX_JSON_BYTES", len(before)),
+              mock.patch.object(observations, "utc_now", return_value=self.state["clock"]["at"])):
+            with observations.locked_state(path) as current:
+                result = handoff.compact_state(current)
+            self.assertEqual(path.read_bytes(), before)
+            reloaded = observations.load_json(path)
+        self.assertEqual(result["compacted_candidates"], 0)
+        self.assertEqual(legacy_local(reloaded["candidates"][0]["local_validation"]), legacy_local(local))
+
+    def test_failed_migration_never_replaces_the_original_state(self):
+        self.complete()
+        old = copy.deepcopy(self.state)
+        old["candidates"][0]["local_validation"] = legacy_local(
+            old["candidates"][0]["local_validation"])
+        path = self.fixture.home / "failed-migration.json"
+        before = observations.json_bytes(old)
+        path.write_bytes(before)
+        output, error = io.StringIO(), io.StringIO()
+        with (mock.patch.object(observations.os, "replace", side_effect=OSError("replace unavailable")),
+              mock.patch.object(sys, "stdout", output), mock.patch.object(sys, "stderr", error)):
+            self.assertEqual(handoff.main(["compact", "--state", str(path)]), 2)
+        self.assertEqual(output.getvalue(), "")
+        self.assertIn("replace unavailable", error.getvalue())
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_directory_sync_failure_reports_uncertain_replacement(self):
+        self.complete()
+        old = copy.deepcopy(self.state)
+        old["candidates"][0]["local_validation"] = legacy_local(
+            old["candidates"][0]["local_validation"])
+        path = self.fixture.home / "uncertain-migration.json"
+        before = observations.json_bytes(old)
+        path.write_bytes(before)
+        real_fsync = os.fsync
+
+        def sync(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                raise OSError("directory sync unavailable")
+            return real_fsync(fd)
+
+        output, error = io.StringIO(), io.StringIO()
+        with (mock.patch.object(observations.os, "fsync", side_effect=sync),
+              mock.patch.object(sys, "stdout", output), mock.patch.object(sys, "stderr", error)):
+            self.assertEqual(handoff.main(["compact", "--state", str(path)]), 2)
+        self.assertEqual(output.getvalue(), "")
+        self.assertIn("durability is uncertain", error.getvalue())
+        self.assertIn("directory sync unavailable", error.getvalue())
+        self.assertNotEqual(path.read_bytes(), before)
+        reloaded = observations.load_json(path)
+        handoff.validate_state(reloaded)
+        self.assertEqual(legacy_local(reloaded["candidates"][0]["local_validation"]),
+                         old["candidates"][0]["local_validation"])
+        self.assertTrue(gate._local_ready(reloaded, self.pr, reloaded["candidates"][0]))
+
     def test_schema_and_runtime_reuse_closed_check_types(self):
         self.complete()
         validator = Draft202012Validator(json.loads(
@@ -549,9 +958,31 @@ class CoordinatorLocalTests(unittest.TestCase):
         self.assertTrue(validator.is_valid(self.state))
         handoff.validate_state(self.state)
         for field, value in (("local_ready", True), ("program", "success"), ("checks", []),
-                             ("required_checks", {"raw": CHECKS["raw"]})):
+                             ("required_checks", {"raw": CHECKS["raw"]}), ("definition_sets", None)):
             state = copy.deepcopy(self.state)
             state["candidates"][0]["local_validation"][field] = value
             self.assertFalse(validator.is_valid(state))
             with self.assertRaises(ValueError):
                 handoff.validate_state(state)
+        for index in (-1, True, 32):
+            state = copy.deepcopy(self.state)
+            state["candidates"][0]["local_validation"]["checks"]["raw"]["definition_index"] = index
+            self.assertFalse(validator.is_valid(state))
+            with self.assertRaises(ValueError):
+                handoff.validate_state(state)
+        state = copy.deepcopy(self.state)
+        state["candidates"][0]["local_validation"]["checks"]["raw"]["definition_index"] = 31
+        self.assertTrue(validator.is_valid(state))
+        with self.assertRaisesRegex(ValueError, "definition index"):
+            handoff.validate_state(state)
+        state = copy.deepcopy(self.state)
+        definitions = state["candidates"][0]["local_validation"]["definition_sets"]
+        definitions.append(copy.deepcopy(definitions[0]))
+        self.assertFalse(validator.is_valid(state))
+        with self.assertRaisesRegex(ValueError, "duplicate captured definition set"):
+            handoff.validate_state(state)
+        state = copy.deepcopy(self.state)
+        del state["candidates"][0]["local_validation"]["definition_sets"]
+        self.assertFalse(validator.is_valid(state))
+        with self.assertRaises(ValueError):
+            handoff.validate_state(state)
