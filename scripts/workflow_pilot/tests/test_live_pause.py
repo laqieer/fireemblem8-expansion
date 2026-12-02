@@ -24,7 +24,6 @@ from scripts.workflow_pilot.tests import test_pr_metadata as metadata
 from scripts.workflow_pilot.tests import test_reporter as reporting
 from scripts.workflow_pilot.tests.test_adaptive_gate import decisions
 from scripts.workflow_pilot.tests.test_agent_handoff import GitFixture, at_offset, git, write_json
-from scripts.workflow_pilot.tests.review_support import Runtime
 
 
 def control_routes(root, repository, repository_id, revisions):
@@ -1200,13 +1199,9 @@ class SafetyProducerTests(unittest.TestCase):
             self.assertEqual(record["decision_oid"], initial.decision_oid)
             self.assertEqual(record["mode"], "review-first")
         scope = frozenset({"TC-WORKFLOW-REVIEW-FAMILY-001/review-session"})
-        session = review.ReviewSession("coordinator", "coordinator", scope, head,
-                                       identity=(f.repository, pr.number, f.cause), owners=review.ReviewOwnership())
-        runtime = Runtime(head, scope)
-        runtime.result.started_at = observations.utc_now()
-        session.begin(runtime, "reviewer")
-        runtime.result.completed_at = observations.utc_now()
-        session.finish(runtime)
+        session = test_adaptive_gate.completed_cli_review(
+            f.root, f.cause, head, scope, (f.repository, pr.number, f.cause),
+            implementer="coordinator", time_scale=0.001)
         gate.pause_pilot(f, f.state_path, f.data, "test-escaped-defect", f.root, f.root, f.executor)
         f.publish("publish-pause")
         gate.confirm_safety_publication(f, f.state_path)

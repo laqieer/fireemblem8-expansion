@@ -26,8 +26,9 @@ from scripts.workflow_pilot import coordinator_observations as observations
 from scripts.workflow_pilot import pr_metadata as github
 from scripts.workflow_pilot import raw_diff_check as raw
 from scripts.workflow_pilot import reporter, review_family as review
+from scripts.workflow_pilot import trusted_review_gate
 from scripts.workflow_pilot import event_classifier
-from scripts.workflow_pilot.tests.review_support import Runtime
+from scripts.workflow_pilot.tests.review_support import diff_scope_assessments
 from scripts.workflow_pilot.tests.test_agent_handoff import GitFixture, at_offset, write_json, git
 
 
@@ -46,6 +47,60 @@ def decisions(number=191, risks=("none",), mode="concurrent", *, paused=False):
         "stack": {"depth": 0, "parent_pr": None, "exception_reason": None},
         "pilot": {"included": False, "disposition": "paused" if paused else "excluded"},
     }]}
+
+
+def completed_cli_review(root, base, head, scope, identity, *, implementer, time_scale=1,
+                         diff_limit=None):
+    reader = trusted_review_gate.CandidateReader(root, base, head)
+    instructions = review._review_instructions(
+        head, scope, "[]", base=base, checkout=str(root))
+    diff = reader.base_tree.git(
+        "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
+        "--unified=3", base, head, "--").decode()
+    if diff_limit is not None:
+        diff = diff[:diff_limit]
+    anchor = datetime.now(timezone.utc)
+
+    def event(kind, seconds, owner, data):
+        recorded_at = (anchor + timedelta(seconds=seconds * time_scale)).isoformat().replace("+00:00", "Z")
+        return ("root", {"type": kind, "timestamp": recorded_at,
+                         "agentId": owner, "data": data})
+
+    events = (
+        event("tool.execution_start", -100, "coordinator", {
+            "toolCallId": "review-task", "toolName": "task",
+            "arguments": {"agent_type": "code-review", "prompt": instructions}}),
+        event("subagent.started", -99, "reviewer", {
+            "toolCallId": "review-task", "interactionId": "review-turn",
+            "agentType": "code-review"}),
+        event("user.message", -98, "reviewer", {
+            "source": "agent-root", "interactionId": "review-turn", "turnId": "turn-1",
+            "transformedContent": instructions}),
+        event("tool.execution_start", -97, "reviewer", {
+            "turnId": "turn-1", "toolCallId": "review-diff",
+            "toolName": "bash", "arguments": {
+                "command": f"git -C {root} diff {base}..{head}"}}),
+        event("tool.execution_complete", -96, "reviewer", {
+            "interactionId": "review-turn", "turnId": "turn-1", "toolCallId": "review-diff",
+            "success": True, "result": {"content": diff}}),
+        event("assistant.message", -95, "reviewer", {
+            "interactionId": "review-turn", "turnId": "turn-1",
+            "phase": "final_answer", "content": "No findings."}),
+        event("subagent.completed", -90, "reviewer", {"toolCallId": "review-task"}),
+        event("tool.execution_complete", -98, "coordinator", {
+            "toolCallId": "review-task", "success": True}),
+    )
+    session = review.ReviewSession(
+        "coordinator", implementer, scope, head, identity=identity,
+        owners=review.ReviewOwnership(), readers={"read-candidate": reader})
+    runtime = review.CliReviewRuntime(
+        events, dispatch_id="review-task", root_session_id="root", candidate_reader=reader)
+    session.begin(runtime, "reviewer")
+    session.finish(runtime)
+    session.triage_report(
+        session.report, (), shell_assessments=(("review-diff", "read-only"),),
+        file_scope_assessments=diff_scope_assessments(reader))
+    return session
 
 
 def model_control(decision, pr):
@@ -428,14 +483,9 @@ class GateTests(unittest.TestCase):
         self.record = gate.begin_candidate(self.state, self.pr, self.fixture.parent, self.decision, runs=())
         self.record["created_at"] = at_offset(-120)
         self.scope = frozenset({"TC-WORKFLOW-REVIEW-FAMILY-001/review-session"})
-        self.session = review.ReviewSession(
-            "coordinator", "implementer", self.scope, self.pr.head_sha,
-            identity=(self.pr.repository, self.pr.number, self.fixture.parent),
-            owners=review.ReviewOwnership())
-        runtime = Runtime(self.pr.head_sha, self.scope)
-        runtime.result.started_at, runtime.result.completed_at = at_offset(-100), at_offset(-90)
-        self.session.begin(runtime, "reviewer")
-        self.session.finish(runtime)
+        self.session = completed_cli_review(
+            self.fixture.worktree, self.fixture.parent, self.pr.head_sha, self.scope,
+            (self.pr.repository, self.pr.number, self.fixture.parent), implementer="implementer")
         self.fact = review.ReviewFact(
             "review-1", self.pr.head_sha, "BOT_kgDOCnlnWA", "APPROVED", at_offset(-60),
             "Complete coordinator-triaged content", ())
@@ -543,6 +593,57 @@ class GateTests(unittest.TestCase):
         self.assertEqual(body.count(github.EVIDENCE_MARKER), 1)
         self.assertIn("Preserved local/runtime evidence.", body)
         self.assertTrue(report["final_master_build_required"])
+
+    def test_candidate_assessment_forwards_explicit_snapshot_completeness(self):
+        captured = []
+        original_read = review.CliReviewRuntime.read
+
+        def capture(runtime, task):
+            result = original_read(runtime, task)
+            captured.append(runtime.events)
+            return result
+
+        with patch.object(review.CliReviewRuntime, "read", capture):
+            self.session = completed_cli_review(
+                self.fixture.worktree, self.fixture.parent, self.pr.head_sha, self.scope,
+                (self.pr.repository, self.pr.number, self.fixture.parent), implementer="implementer")
+        self.session.triage(review.Triage(self.fact, "clean"))
+        events = captured[0]
+        final = next(event for _, event in events
+                     if event.get("agentId") == "reviewer"
+                     and event.get("type") == "assistant.message"
+                     and event.get("data", {}).get("phase") == "final_answer")
+        partial = tuple(record for record in events if record[1] is not final)
+        self.assertTrue(self.assess(cli_events=partial)["dispatchable"])
+        self.assertTrue(self.assess(cli_events=events, cli_events_complete=True)["dispatchable"])
+        changed = copy.deepcopy(events)
+        next(event for _, event in changed
+             if event.get("agentId") == "reviewer"
+             and event.get("type") == "assistant.message"
+             and event.get("data", {}).get("phase") == "final_answer")["agentId"] = "other"
+        self.assertFalse(self.assess(cli_events=changed, cli_events_complete=True)["dispatchable"])
+
+    def test_review_report_must_match_the_closed_ownership_record(self):
+        original = self.session.report
+        self.assertTrue(self.assess()["dispatchable"])
+        self.session.report = replace(original, owner="different-reviewer")
+        report = self.assess()
+        self.assertFalse(report["dispatchable"])
+        self.assertFalse(report["merge_eligible"])
+        self.session.report = original
+        self.assertTrue(self.assess()["dispatchable"])
+
+    def test_incomplete_pre_review_diff_cannot_dispatch_or_merge(self):
+        self.assertTrue(self.assess()["dispatchable"])
+        self.session = completed_cli_review(
+            self.fixture.worktree, self.fixture.parent, self.pr.head_sha, self.scope,
+            (self.pr.repository, self.pr.number, self.fixture.parent),
+            implementer="implementer", diff_limit=0)
+        self.session.triage(review.Triage(self.fact, "clean"))
+        result = self.assess()
+        self.assertFalse(result["dispatchable"])
+        self.assertFalse(result["merge_eligible"])
+        self.assertTrue(any("candidate path coverage" in reason for reason in result["missing"]))
 
     def test_latest_full_requires_the_current_shape(self):
         def historical(run_id):
