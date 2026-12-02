@@ -364,9 +364,16 @@ def _parse_job_steps(job_name, body, repository_root=None):
         for path in (self.tools.subjects.BUILD_TOPOLOGY, self.tools.subjects.BUILD_VERIFY):
             with self.subTest(path=path):
                 original = (self.repo.root / path).read_text()
-                broken = original.replace(
-                    'if line.strip() and not line.startswith("        "):',
-                    'if line and not line.startswith("        "):', 1)
+                if path == self.tools.subjects.BUILD_VERIFY:
+                    broken = original.replace(
+                        '        unindented = line.lstrip(" ")\n',
+                        '        if line and not line.startswith("        "):\n'
+                        '            break\n'
+                        '        unindented = line.lstrip(" ")\n', 1)
+                else:
+                    broken = original.replace(
+                        'if line.strip() and not line.startswith("        "):',
+                        'if line and not line.startswith("        "):', 1)
                 self.assertNotEqual(original, broken)
                 before = self.repo.commit({path: broken})
                 after = self.repo.commit({path: original}, parent=before)
@@ -375,6 +382,25 @@ def _parse_job_steps(job_name, body, repository_root=None):
                 prior = self.selected_observations(members, before, name)[0]
                 self.assertEqual((prior.verdict, prior.checks), ("contract-violation", 1))
                 self.assert_satisfied(self.selected_observations(members, after, name))
+
+    def test_literal_and_adapter_findings_use_actual_review_origins(self):
+        cases = (
+            ("1dc5f099a437d23be8733613822606914f796ae6", "replay:host-tests"),
+            ("a041839e0b6e91febceb6ef5abdccbccf8f2ee0b", "replay:host-tests"),
+            ("7f86a19872fcbe384a00995cad0e868ce9707731", "validators:source-test-adapter"),
+        )
+        for revision, name in cases:
+            with self.subTest(revision=revision, member=name):
+                before = self.repo.commit(self.historical_sources(revision))
+                prior_members = self.selected(
+                    self.tools.members(self.build_scope(before, before)), name)
+                prior = self.selected_observations(prior_members, before, name)[0]
+                self.assertEqual((prior.verdict, prior.checks), ("contract-violation", 1), prior.detail)
+                current_members = self.selected(self.tools.members(self.build_scope()), name)
+                self.assert_satisfied(self.selected_observations(current_members, self.repo.base, name))
+                if revision != cases[-1][0]:
+                    with self.assertRaisesRegex(ValueError, "added/deleted members"):
+                        self.tools.members(self.build_scope(), (before,))
 
     def test_model_preserves_step_sequence_and_rejects_ambiguous_source(self):
         subjects = self.tools.subjects
@@ -1334,6 +1360,63 @@ class SubjectTests(SubjectTestCase):
         unknown = self.tools.subjects.worker(["not-a-probe"])[0]
         self.assertEqual((unknown["verdict"], unknown["kind"], unknown["checks"]),
                          ("unavailable", None, 0))
+
+    def test_session_terminal_subject_checks_valid_and_late_activity(self):
+        members = self.tools.members(self.scope("session"))
+        lifecycle = tuple(item for item in members if item.family == "lifecycle")
+        observed = self.run_members(lifecycle, self.repo.base)
+        terminal = tuple(item for item in observed if item.obligation.probe == "lifecycle:terminals")
+        self.assertEqual(len(terminal), 1)
+        self.assert_satisfied(terminal)
+
+    def test_terminal_subject_accepts_equivalent_source_without_prompt_helper(self):
+        path = "scripts/workflow_pilot/review_family.py"
+        source = (self.repo.root / path).read_text()
+        renamed = source.replace("_review_instructions", "_legacy_review_instructions")
+        self.assertNotEqual(source, renamed)
+        revision = self.repo.commit({path: renamed})
+        members = self.tools.members(self.scope("session", revision))
+        lifecycle = tuple(item for item in members if item.family == "lifecycle")
+        observed = self.run_members(lifecycle, revision)
+        terminal = tuple(item for item in observed if item.obligation.probe == "lifecycle:terminals")
+        self.assertEqual(len(terminal), 1)
+        self.assert_satisfied(terminal)
+
+    def test_terminal_subject_rejects_broken_valid_cli_finish(self):
+        path = "scripts/workflow_pilot/review_family.py"
+        source = (self.repo.root / path).read_text()
+        original = ("        try:\n"
+                    "            result = self._read_task(runtime)\n")
+        self.assertEqual(source.count(original), 1)
+        broken = source.replace(
+            original, original + '            if isinstance(runtime, CliReviewRuntime):\n'
+            '                raise ReviewError("valid CLI finish broken")\n')
+        self.assertNotEqual(source, broken)
+        revision = self.repo.commit({path: broken})
+        lifecycle = tuple(item for item in self.tools.members(self.scope("session", revision))
+                          if item.family == "lifecycle")
+        observed = self.run_members(lifecycle, revision)
+        terminal = tuple(item for item in observed if item.obligation.probe == "lifecycle:terminals")
+        self.assertEqual(len(terminal), 1)
+        self.assertEqual(terminal[0].verdict, "contract-violation", terminal[0].detail)
+
+    def test_terminal_subject_rejects_lost_shared_late_activity(self):
+        path = "scripts/workflow_pilot/review_family.py"
+        source = (self.repo.root / path).read_text()
+        original = "    def validate_closed_events(self, events, *, snapshot_namespace=None, snapshot_owner=None):\n"
+        self.assertEqual(source.count(original), 1)
+        broken = source.replace(
+            original, original + '        if snapshot_namespace == "root-b" or (\n'
+            '                snapshot_namespace is None and any(item[0] == "root-b" for item in events)):\n'
+            '            return\n')
+        self.assertNotEqual(source, broken)
+        revision = self.repo.commit({path: broken})
+        lifecycle = tuple(item for item in self.tools.members(self.scope("session", revision))
+                          if item.family == "lifecycle")
+        observed = self.run_members(lifecycle, revision)
+        terminal = tuple(item for item in observed if item.obligation.probe == "lifecycle:terminals")
+        self.assertEqual(len(terminal), 1)
+        self.assertEqual(terminal[0].verdict, "contract-violation", terminal[0].detail)
 
     def test_immutable_git_bytes_not_reopened_worktree_and_no_fsmonitor(self):
         tree = GitTree(self.repo.root, self.repo.base)

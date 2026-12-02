@@ -955,6 +955,24 @@ class TesterCaseRegistryTests(unittest.TestCase):
     def test_real_repository_complete_registry_passes(self):
         self.assertEqual(check_docs.check_test_case_registry(REAL_REPO_ROOT), [])
 
+    def test_native_grammar_case_is_indexed_with_automation(self):
+        registry, errors = check_docs.parse_test_case_registry(REAL_REPO_ROOT)
+        self.assertEqual(errors, [])
+        case_id = "TC-TEXT-NATIVE-GRAMMAR-001"
+        feature = next(item for item in registry["features"] if item["id"] == "modern-framework-build")
+        case, = [item for item in registry["cases"] if item["id"] == case_id]
+        self.assertEqual(feature["required_cases"].count(case_id), 1)
+        self.assertEqual(case["feature_id"], feature["id"])
+        self.assertIn("https://github.com/laqieer/fireemblem8-expansion/issues/374", case["issue_urls"])
+        self.assertTrue(
+            {
+                "scripts/texttools/tests/test_textprocess_publication.py",
+                "scripts/modernize/tests/test_expansion_config.py",
+                "scripts/localization/game_catalog/tests/test_modern_english_bundle.py",
+                "modern.mk",
+            } <= {item["evidence"] for item in case["automation"]},
+        )
+
     def test_runtime_inputs_case_is_indexed_with_focused_procedure(self):
         registry, errors = check_docs.parse_test_case_registry(REAL_REPO_ROOT)
         self.assertEqual(errors, [])
@@ -1087,6 +1105,18 @@ class TesterCaseRegistryTests(unittest.TestCase):
             "workflow-governance": {
                 "reference": ".github/skills/development-workflow/SKILL.md",
                 "cases": {
+                    "TC-WORKFLOW-REMOTE-COMPLETION-001": {
+                        "document": "docs/test-cases/workflow-governance.md",
+                        "commands": {
+                            "python3 -m unittest "
+                            "scripts.modernize.tests.test_build_default_lane.RemoteCompletionGateTests."
+                            "test_remote_completion_requires_successful_exact_master_push "
+                            "tests.workflows.test_build_ci_topology.ConsolidatedBuildTopologyTests."
+                            "test_pull_request_remote_completion_dependency_fails "
+                            "tests.workflows.test_build_ci_topology.ConsolidatedBuildTopologyTests."
+                            "test_remote_completion_query_option_order_is_semantic -v",
+                        },
+                    },
                     "TC-WORKFLOW-BUILD-CI-SPLIT-001": {
                         "document": "docs/test-cases/workflow-governance.md",
                         "commands": {
@@ -1347,6 +1377,15 @@ class TesterCaseRegistryTests(unittest.TestCase):
                             "scripts.workflow_pilot.tests.test_coordinator_observations -v",
                             "python3 -m unittest scripts.docs_check_tests.test_development_workflow_skill."
                             "DevelopmentWorkflowSkillTests.test_bounded_exact_sha_agent_handoff_is_indexed -v",
+                        },
+                    },
+                    "TC-WORKFLOW-CLI-HISTORY-001": {
+                        "document": "docs/test-cases/workflow-governance.md",
+                        "commands": {
+                            "build/host-python/bin/python3 -I -c "
+                            "'import sys, unittest; sys.path.insert(0, \".\"); unittest.main(module=None)' "
+                            "scripts.workflow_pilot.tests.test_coordinator_observations."
+                            "NativeObservationTests.test_native_reservation_accepts_oversized_historical_tool_output -v",
                         },
                     },
                     "TC-WORKFLOW-PILOT-BASELINE-001": {

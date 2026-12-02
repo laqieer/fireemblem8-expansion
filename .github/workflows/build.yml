@@ -936,19 +936,10 @@ jobs:
       if: ${{ needs.event-classifier.result == 'failure' || needs.event-classifier.outputs.classification == 'full' }}
       run: python3 -m unittest discover -s tests/upstream_port -v
 
-    # Consolidated Build CI topology contract: candidate/master triggers,
-    # combined workers, evidence ownership, and fail-closed summary. Pure
-    # stdlib/YAML-text parsing; no ROM/toolchain.
+    # Consolidated Build CI topology uses stdlib/YAML-text parsing.
     - name: Run workflow contract test suite
       if: ${{ needs.event-classifier.result == 'failure' || needs.event-classifier.outputs.classification == 'full' }}
       run: python3 -m unittest discover -s tests/workflows -p "test_*.py" -v
-
-    - name: Run agent-handoff regression suite (issue #381)
-      if: ${{ needs.event-classifier.result == 'failure' || needs.event-classifier.outputs.classification == 'full' }}
-      run: |
-        "$GITHUB_WORKSPACE/build/host-python/bin/python3" -I -c 'import sys, unittest; sys.path.insert(0, "."); unittest.main(module=None)' \
-          scripts.workflow_pilot.tests.test_agent_handoff \
-          scripts.workflow_pilot.tests.test_coordinator_observations -v
 
     - name: Validate workflow-pilot baseline against checked-out Git history
       if: ${{ needs.event-classifier.result == 'failure' || needs.event-classifier.outputs.classification == 'full' }}
@@ -1076,6 +1067,7 @@ jobs:
         PATH: /usr/bin:/bin
         PYTHONPATH: ''
       run: |
+        "$GITHUB_WORKSPACE/build/host-python/bin/python3" -I -c 'import sys, unittest; sys.path.insert(0, "."); unittest.main(module=None)' scripts.workflow_pilot.tests.test_host_python.ReporterExecutionTests.test_real_discovery_includes_complete_handoff_modules -v
         "$GITHUB_WORKSPACE/build/host-python/bin/python3" -I scripts/workflow_pilot/isolated_launcher.py reporter-tests
 
   # Ubuntu libmGBA ROM/runtime gate: builds the full modern object/ELF/ROM
@@ -1518,7 +1510,9 @@ jobs:
 
     - name: Run CodeQL alert regression suite (issue #84)
       if: ${{ needs.event-classifier.result == 'failure' || needs.event-classifier.outputs.classification == 'full' }}
-      run: make codeql-alerts-test CODEQL_REQUIRE_FANALYZER=1
+      run: |
+        make codeql-alerts-test CODEQL_REQUIRE_FANALYZER=1
+        python3 tests/codeql/test_make_sequencing.py -v
 
     # Issues #15/#236 closure: a bare `make`/`make all` must unconditionally
     # resolve to the modern release AAPCS boot-check chain, and the scoped
@@ -1568,6 +1562,7 @@ jobs:
       run: |
         make expansion-modern-linker-check MODERN_CONFIG=debug MODERN_ABI=aapcs -j2 -o expansion-modern-review-arm-check
         make expansion-modern-linker-check MODERN_CONFIG=release MODERN_ABI=aapcs -j2 -o expansion-modern-review-arm-check
+        GBA_PLAYTEST_HOST_ONLY=0 python3 -m unittest tools.gba-playtest.tests.test_portrait_generated_mouth_runtime
 
     # Issue #10 acceptance ("Boundary, serialization, and migration tests
     # gate CI"): runs the real, booted expansion ROM's item-ID-expansion

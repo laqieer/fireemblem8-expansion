@@ -460,17 +460,35 @@
             {"not": {"additionalProperties": {"properties": {"contract": {"enum": ["git-diff-check", "protocol-json"]}}}}}
           ]
         },
+        "definition_sets": {
+          "type": "array", "maxItems": 32, "uniqueItems": true,
+          "items": {"$ref": "#/$defs/coordinatorLocal/properties/required_checks"}
+        },
         "checks": {
           "type": "object", "maxProperties": 32, "propertyNames": {"$ref": "#/$defs/id"},
           "additionalProperties": {
-            "type": "object", "additionalProperties": false, "required": ["definitions", "observation"],
-            "properties": {
-              "definitions": {"$ref": "#/$defs/coordinatorLocal/properties/required_checks"},
-              "observation": {"$ref": "#/$defs/check"}
-            }
+            "oneOf": [
+              {
+                "type": "object", "additionalProperties": false, "required": ["definitions", "observation"],
+                "properties": {
+                  "definitions": {"$ref": "#/$defs/coordinatorLocal/properties/required_checks"},
+                  "observation": {"$ref": "#/$defs/check"}
+                }
+              },
+              {
+                "type": "object", "additionalProperties": false, "required": ["definition_index", "observation"],
+                "properties": {
+                  "definition_index": {"$ref": "#/$defs/integer", "maximum": 31},
+                  "observation": {"$ref": "#/$defs/check"}
+                }
+              }
+            ]
           }
         }
-      }
+      },
+      "if": {"required": ["definition_sets"]},
+      "then": {"properties": {"checks": {"additionalProperties": {"required": ["definition_index"]}}}},
+      "else": {"properties": {"checks": {"additionalProperties": {"required": ["definitions"]}}}}
     },
     "pilotControl": {
       "type": "object", "additionalProperties": false,
@@ -596,12 +614,10 @@
           "type": "array", "maxItems": 128, "uniqueItems": true, "items": {"$ref": "#/$defs/entry"}
         },
         "watchers": {
-          "description": "Runtime also enforces at most 128 active watchers and unique boot/PID/start identities across owners and all watchers.",
-          "type": "array", "maxItems": 32768, "uniqueItems": true,
-          "contains": {"type": "object", "properties": {"ended_at": {"type": "null"}},
-                       "required": ["ended_at"]},
-          "minContains": 0, "maxContains": 128,
-          "items": {"$ref": "#/$defs/watcher"}
+          "description": "At most 128 active watchers; retained history shares the overall bounded JSON budget. Runtime also enforces unique boot/PID/start identities across owners and all watchers.",
+          "type": "array", "maxItems": 32768, "uniqueItems": true, "items": {"$ref": "#/$defs/watcher"},
+          "contains": {"type": "object", "required": ["ended_at"], "properties": {"ended_at": {"type": "null"}}},
+          "minContains": 0, "maxContains": 128
         }
       }
     }

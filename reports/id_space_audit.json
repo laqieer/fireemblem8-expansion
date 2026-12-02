@@ -8588,7 +8588,7 @@
       "domain": "event",
       "key": "tools/gba-playtest/tests/test_accelerated_fidelity.py|tool-symbol|event|test_profile_covers_all_factions_events_flags_and_objective_result",
       "kind": "tool-symbol",
-      "line": 165,
+      "line": 185,
       "path": "tools/gba-playtest/tests/test_accelerated_fidelity.py",
       "reason": "a unittest method name containing 'events' for profile coverage; it neither stores nor consumes an event ID",
       "record_count": null,
@@ -21734,7 +21734,7 @@
   "contract_note": "Committed DEFAULT contract: the vanilla cap/count every checkout and the archival lane compile against. It is deliberately env-independent -- a build that opts into FE8_ITEM_ID_CAP>=0xCE reads the build-local ACTIVE contract (build/generated/data/id_space_active_audit.json and id_space_active.h) instead, and never rewrites this file.",
   "default_item_cap": 205,
   "default_item_record_count": 206,
-  "digest": "6b9019351c81572255f9a3ac20af97d17cf1395f3080aafef479def1a6de626c",
+  "digest": "a4d552576c047bdc06ac8a7db1e1319c717c5b2929689089109b9f6e9ad3557d",
   "domain_record_counts": {
     "chapter": {
       "default_record_count": null,

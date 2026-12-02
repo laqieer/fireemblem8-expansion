@@ -1047,7 +1047,6 @@ _WORKFLOW_PILOT_TEST_STEP_NAME = (
 _WORKFLOW_PILOT_BASELINE_STEP_NAME = (
     "Validate workflow-pilot baseline against checked-out Git history"
 )
-_AGENT_HANDOFF_TEST_STEP_NAME = "Run agent-handoff regression suite (issue #381)"
 _FULL_MODE_ONLY_JOB_STEPS = {
     ("host-tests", "Verify checked-out revision"),
     ("host-tests", "Hydrate workflow-pilot Git authority"),
@@ -1055,7 +1054,6 @@ _FULL_MODE_ONLY_JOB_STEPS = {
     ("host-tests", "Run gba-playtest host test suite"),
     ("host-tests", "Run upstream-port tooling test suite"),
     ("host-tests", "Run workflow contract test suite"),
-    ("host-tests", _AGENT_HANDOFF_TEST_STEP_NAME),
     ("host-tests", _WORKFLOW_PILOT_BASELINE_STEP_NAME),
     ("host-tests", "Run localization host test suite (issue #18)"),
     ("build", "Verify checked-out revision"),
@@ -1122,7 +1120,6 @@ _EXPECTED_STEP_ROLES = {
         ("gate", "Run gba-playtest host test suite"),
         ("gate", "Run upstream-port tooling test suite"),
         ("gate", "Run workflow contract test suite"),
-        ("gate", _AGENT_HANDOFF_TEST_STEP_NAME),
         ("gate", _WORKFLOW_PILOT_BASELINE_STEP_NAME),
         ("gate", "Run localization host test suite (issue #18)"),
     ),
@@ -1691,11 +1688,39 @@ def _literal_run_script(lines, start, end, value, step_label):
     if value != "|":
         raise ValueError(f"{step_label} must use a literal run block")
     script = []
+    content_indent = None
+    leading_blank_indent = 0
+    ended = False
     for line in lines[start:end]:
-        if line.strip() and not line.startswith("        "):
-            break
-        script.append(line[8:] if line else "")
-    return "\n".join(script) + "\n"
+        line = line.removesuffix("\r")
+        unindented = line.lstrip(" ")
+        if unindented:
+            indent = len(line) - len(unindented)
+            if ended:
+                if not unindented.startswith("#"):
+                    raise ValueError(f"{step_label} has content after its literal block")
+                continue
+            if indent < 7:
+                if unindented.startswith("\t"):
+                    raise ValueError(f"{step_label} uses a tab in literal block indentation")
+                if unindented.startswith("#"):
+                    ended = True
+                    continue
+                raise ValueError(f"{step_label} uses insufficient literal block indentation")
+            if content_indent is None:
+                if leading_blank_indent > indent:
+                    raise ValueError(f"{step_label} has over-indented leading blank lines")
+                content_indent = indent
+            elif indent < content_indent:
+                if unindented.startswith("#"):
+                    ended = True
+                    continue
+                raise ValueError(f"{step_label} uses insufficient literal block indentation")
+        elif content_indent is None:
+            leading_blank_indent = max(leading_blank_indent, len(line))
+        if not ended:
+            script.append(line)
+    return "\n".join(line[content_indent or 8:] for line in script) + "\n"
 
 
 def _bash_line_state(line, state):
@@ -1809,7 +1834,9 @@ def _parse_step(block, job_name, index, repository_root=None):
                     f"{step_label} uses unsupported direct mapping-key syntax"
                 )
             direct.append((match.group(1), match.group(2), line_index))
-        elif indent < 8:
+        elif indent < 8 and not (
+            indent == 7 and direct[-1][0] == "run" and direct[-1][1].strip() == "|"
+        ):
             raise ValueError(f"{step_label} uses unsupported step indentation")
 
     direct_names = [name for name, _, _ in direct]
@@ -2231,6 +2258,7 @@ def _semantic_run_commands(fields):
 
 
 def _parse_workflow_structure_text(text, repository_root=None):
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
     workflow_context = _parse_workflow_context(text)
     jobs = _workflow_job_entries(text)
     names = tuple(name for name, _ in jobs)
@@ -2340,6 +2368,7 @@ class Gate:
     name: str
     command: List[str]
     applicable_note: str
+    scrubbed_pilot_environment: bool = False
 
 
 def gates(jobs: int = 2) -> List[Gate]:
@@ -2421,22 +2450,6 @@ def gates(jobs: int = 2) -> List[Gate]:
             ),
         ),
         Gate(
-            name="agent-handoff-tests",
-            command=[
-                "$GITHUB_WORKSPACE/build/host-python/bin/python3",
-                "-I",
-                "-c",
-                'import sys, unittest; sys.path.insert(0, "."); unittest.main(module=None)',
-                "scripts.workflow_pilot.tests.test_agent_handoff",
-                "scripts.workflow_pilot.tests.test_coordinator_observations",
-                "-v",
-            ],
-            applicable_note=(
-                "issue #381 host lane: validates exact open-PR matching, "
-                "continuation binding and duplicate-root rejection"
-            ),
-        ),
-        Gate(
             name="workflow-pilot-baseline",
             command=[
                 "/usr/bin/python3",
@@ -2458,6 +2471,7 @@ def gates(jobs: int = 2) -> List[Gate]:
                 "issue #176 host lane: validates the frozen workflow-pilot "
                 "baseline against checked-out Git history"
             ),
+            scrubbed_pilot_environment=True,
         ),
         Gate(
             name="localization-host-suite",
@@ -2484,6 +2498,23 @@ def gates(jobs: int = 2) -> List[Gate]:
             ),
         ),
         Gate(
+            name="workflow-pilot-discovery-coverage",
+            command=[
+                "$GITHUB_WORKSPACE/build/host-python/bin/python3",
+                "-I",
+                "-c",
+                'import sys, unittest; sys.path.insert(0, "."); unittest.main(module=None)',
+                "scripts.workflow_pilot.tests.test_host_python."
+                "ReporterExecutionTests.test_real_discovery_includes_complete_handoff_modules",
+                "-v",
+            ],
+            applicable_note=(
+                "checks reporter discovery independently of its selector, "
+                "including every directly loaded handoff and observation test"
+            ),
+            scrubbed_pilot_environment=True,
+        ),
+        Gate(
             name="workflow-pilot-reporter-tests",
             command=[
                 "$GITHUB_WORKSPACE/build/host-python/bin/python3",
@@ -2498,6 +2529,7 @@ def gates(jobs: int = 2) -> List[Gate]:
                 "-I scripts/host_python.py create; verification never installs "
                 "packages or relies on system/user-site jsonschema"
             ),
+            scrubbed_pilot_environment=True,
         ),
         Gate(
             name="artifact-guard-tests",
@@ -2531,6 +2563,11 @@ def gates(jobs: int = 2) -> List[Gate]:
                 "SIO, runtime-bound, and PNG harnesses, required GCC analyzer "
                 "checks in this CI-equivalent mirror, and affected host-tool builds"
             ),
+        ),
+        Gate(
+            name="codeql-make-sequencing-test",
+            command=["python3", "tests/codeql/test_make_sequencing.py", "-v"],
+            applicable_note="issue #471 real-compiler harness sequencing regression",
         ),
         Gate(
             name="default-lane-check",
@@ -2654,6 +2691,15 @@ def gates(jobs: int = 2) -> List[Gate]:
                 "debugtools-disabled negative scenarios. Runtime scenarios are "
                 "covered here, not re-run individually by verify"
             ),
+        ),
+        Gate(
+            name="portrait-generated-mouth-runtime",
+            command=[
+                "GBA_PLAYTEST_HOST_ONLY=0",
+                "python3", "-m", "unittest",
+                "tools.gba-playtest.tests.test_portrait_generated_mouth_runtime",
+            ],
+            applicable_note="exercises generated portrait mouth frames through the ARM face consumer",
         ),
         Gate(
             name="modern-itemexpansion-check-debug",
@@ -2890,6 +2936,10 @@ def run_gates(
         env_overrides, argv = _split_env_prefix(gate.command)
         argv, stdout = _split_stdout_redirect(argv)
         argv = _expand_workspace(argv, repository_root)
+        if gate.scrubbed_pilot_environment:
+            for entry in _SCRUBBED_PILOT_ENV:
+                name, value = entry.split(": ", 1)
+                env_overrides.setdefault(name, shlex.split(value)[0])
         child_env = None
         if env_overrides:
             child_env = dict(os.environ)

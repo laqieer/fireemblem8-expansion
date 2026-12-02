@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -18,6 +19,14 @@ ENV = {
     "GIT_AUTHOR_NAME": "Review fixture", "GIT_AUTHOR_EMAIL": "review@example.invalid",
     "GIT_COMMITTER_NAME": "Review fixture", "GIT_COMMITTER_EMAIL": "review@example.invalid",
 }
+
+
+def diff_scope_assessments(reader):
+    base = reader.base_tree.entries
+    head = reader.head_tree.entries
+    paths = tuple(sorted(path for path in set(base) | set(head)
+                         if base.get(path) != head.get(path)))
+    return (("review-diff", paths),)
 
 
 def git(root, *args):
@@ -45,17 +54,41 @@ class Runtime:
         self.calls = []
         self.result = SimpleNamespace(
             task="task-1", owner="reviewer", role="code-review", head=head,
-            subjects=subjects, completed=True, read_only=True,
-            actions=("read-candidate", "emit-report"),
+            subjects=subjects, completed=True,
+            actions=("view",),
             files=3, findings=(), started_at="2026-01-01T00:00:00Z",
-            completed_at="2026-01-01T00:00:01Z")
+            completed_at="2026-01-01T00:00:01Z", interaction_id="interaction-1",
+            instructions=None,
+            logical_closed=False, candidate_reads=())
 
     def start(self, **arguments):
         self.calls.append(("start", arguments))
+        self.result.owner = arguments["owner"]
+        self.result.instructions = arguments["instructions"]
         return self.result.task
 
     def read(self, task):
         self.calls.append(("read", task))
+        if self.result is None or not all(hasattr(self.result, name) for name in
+                                          ("head", "subjects", "findings")):
+            return self.result
+        if (not isinstance(self.result.head, str)
+                or not isinstance(self.result.subjects, (tuple, list, set, frozenset))
+                or not isinstance(self.result.findings, (tuple, list))
+                or any(not all(hasattr(item, name) for name in
+                               ("id", "subject", "family", "member", "source_path", "detail"))
+                       for item in self.result.findings)):
+            self.result.report = ""
+            return self.result
+        self.result.report = json.dumps({
+            "candidate_sha": self.result.head,
+            "scope": sorted(self.result.subjects),
+            "findings": [{
+                "id": item.id, "subject": item.subject, "family": item.family,
+                "member": item.member, "source_path": item.source_path,
+                "detail": item.detail,
+            } for item in self.result.findings],
+        })
         return self.result
 
     def stop(self, task):
@@ -102,6 +135,8 @@ class Snapshot:
         self.base = git(root, "rev-parse", "HEAD")
 
     def commit(self, changes, *, parent=None):
+        if not changes:
+            raise ValueError("fixture commit requires at least one requested change")
         git(self.root, "reset", "--hard", parent or self.base)
         for name, value in changes.items():
             path = self.root / name
@@ -110,7 +145,7 @@ class Snapshot:
             else:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(value.encode() if isinstance(value, str) else value)
-        git(self.root, "add", ".")
+        git(self.root, "--literal-pathspecs", "add", "-A", "--", *changes)
         git(self.root, "commit", "-qm", "controlled production mutation")
         revision = git(self.root, "rev-parse", "HEAD")
         git(self.root, "reset", "--hard", self.base)

@@ -11,11 +11,12 @@ from unittest.mock import patch
 from scripts.workflow_pilot import adaptive_gate as gate, agent_handoff as handoff
 from scripts.workflow_pilot import candidate_evidence, coordinator_observations as observations
 from scripts.workflow_pilot import pr_metadata as github, review_family as review
+from scripts.workflow_pilot import trusted_review_gate
 from scripts.workflow_pilot.tests import test_pr_metadata as api
-from scripts.workflow_pilot.tests.review_support import Runtime
 from scripts.workflow_pilot.tests.test_adaptive_gate import decisions, model_control
 from scripts.workflow_pilot.tests.test_agent_handoff import GitFixture, at_offset, git, write_json
 from scripts.workflow_pilot.tests import test_coordinator_local as local_tests
+from scripts.workflow_pilot.tests.review_support import diff_scope_assessments
 
 
 class CandidateIdentityFixture:
@@ -45,8 +46,8 @@ class CandidateIdentityFixture:
         self.old = gate.begin_candidate(self.state, self.pr, self.fixture.parent, self.decision, runs=())
         self.owners = review.ReviewOwnership()
         # Both immutable Git bases exist and are reviewed before the first remote fixture review.
-        self.old_session = self.session(self.fixture.parent)
-        self.new_session = self.session(self.middle)
+        self.old_session = self.session(self.fixture.parent, "reviewer-old")
+        self.new_session = self.session(self.middle, "reviewer-new")
         self.complete_local(self.old, self.pr)
         self.old_fact = self.fact("review-old")
         self.old_session.triage(review.Triage(self.old_fact, "clean"))
@@ -71,17 +72,54 @@ class CandidateIdentityFixture:
         raw["head"]["ref"] = "agent/test"
         return raw
 
-    def session(self, base):
+    def session(self, base, reviewer):
         scope = frozenset({"TC-WORKFLOW-REVIEW-FAMILY-001/review-session"})
         owner = self.state["coordinator_id"]
+        reader = trusted_review_gate.CandidateReader(self.fixture.worktree, base, self.head)
+        instructions = review._review_instructions(
+            self.head, scope, "[]", base=base, checkout=str(self.fixture.worktree))
+        diff = reader.base_tree.git(
+            "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
+            "--unified=3", base, self.head, "--").decode()
+        dispatch = "review-" + base[:12]
+        start = -100 if reviewer == "reviewer-old" else -80
+
+        def event(kind, seconds, agent, data):
+            return ("root", {"type": kind, "timestamp": at_offset(start + seconds),
+                             "agentId": agent, "data": data})
+
+        events = (
+            event("tool.execution_start", 0, owner, {
+                "toolCallId": dispatch, "toolName": "task",
+                "arguments": {"agent_type": "code-review", "prompt": instructions}}),
+            event("subagent.started", 1, reviewer, {
+                "toolCallId": dispatch, "interactionId": dispatch, "agentType": "code-review"}),
+            event("user.message", 2, reviewer, {
+                "source": "agent-root", "interactionId": dispatch, "turnId": "turn-1",
+                "transformedContent": instructions}),
+            event("tool.execution_start", 3, reviewer, {
+                "turnId": "turn-1", "toolCallId": "review-diff", "toolName": "bash",
+                "arguments": {"command": f"git -C {self.fixture.worktree} diff {base}..{self.head}"}}),
+            event("tool.execution_complete", 4, reviewer, {
+                "interactionId": dispatch, "turnId": "turn-1", "toolCallId": "review-diff",
+                "success": True, "result": {"content": diff}}),
+            event("assistant.message", 5, reviewer, {
+                "interactionId": dispatch, "turnId": "turn-1",
+                "phase": "final_answer", "content": "No findings."}),
+            event("subagent.completed", 10, reviewer, {"toolCallId": dispatch}),
+            event("tool.execution_complete", 2, owner, {
+                "toolCallId": dispatch, "success": True}),
+        )
         session = review.ReviewSession(owner, owner, scope, self.head,
-                                       identity=(api.REPOSITORY, api.PR_NUMBER, base), owners=self.owners)
-        runtime = Runtime(self.head, scope)
-        runtime.result.task = "review-" + base[:12]
-        runtime.result.started_at = observations.utc_now()
-        session.begin(runtime, "reviewer")
-        runtime.result.completed_at = observations.utc_now()
+                                       identity=(api.REPOSITORY, api.PR_NUMBER, base), owners=self.owners,
+                                       readers={"read-candidate": reader})
+        runtime = review.CliReviewRuntime(
+            events, dispatch_id=dispatch, root_session_id="root", candidate_reader=reader)
+        session.begin(runtime, reviewer)
         session.finish(runtime)
+        session.triage_report(
+            session.report, (), shell_assessments=(("review-diff", "read-only"),),
+            file_scope_assessments=diff_scope_assessments(reader))
         return session
 
     def fact(self, name):
