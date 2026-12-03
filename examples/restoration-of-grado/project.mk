@@ -1,5 +1,18 @@
-FE8_PROJECT_PROFILES := reference
+FE8_PROJECT_PROFILES := primary reference
 FE8_PROJECT_DEFAULT_PROFILE := reference
+
+ifeq ($(or $(FE8_PROJECT_PROFILE),$(FE8_PROJECT_DEFAULT_PROFILE)),primary)
+FE8_PROJECT_REQUIRED_SETTINGS :=
+FE8_PROJECT_REPLACE := assets code
+FE8_PROJECT_INHERIT := $(filter-out $(FE8_PROJECT_REPLACE),$(FE8_PROJECT_MODULES))
+
+FE8_PROJECT_SOURCE_assets := examples/restoration-of-grado/assets/manifest.json
+FE8_PROJECT_CODE_REPLACEMENTS := \
+	src/cg.c=examples/restoration-of-grado/providers/cg.c \
+	src/eventscr2.c=examples/restoration-of-grado/providers/eventscr2.c \
+	src/data/data_bg.c=examples/restoration-of-grado/providers/data_bg.c \
+	src/data/ending/ending_cg.c=examples/restoration-of-grado/providers/ending_cg.c
+else
 FE8_PROJECT_REQUIRED_SETTINGS := EXPANSION_SAVE_COMPAT_EPOCH
 FE8_PROJECT_reference_EXPANSION_SAVE_COMPAT_EPOCH := 256
 
@@ -21,3 +34,4 @@ FE8_PROJECT_C_SOURCES := \
 	examples/restoration-of-grado/src/lifecycle.c \
 	examples/restoration-of-grado/src/native_save_load.c \
 	examples/restoration-of-grado/src/native_save_load_ui.c
+endif

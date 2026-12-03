@@ -87,14 +87,14 @@ if str(PLAYTEST_DIR) not in sys.path:
 import gba_playtest  # noqa: E402
 
 
-def modern_rom(config: str) -> Path:
+def modern_rom(config: str, *, build_root: Path = MODERN_BUILD_ROOT) -> Path:
     """Built modern ROM for a config -- the live-integration input."""
-    return MODERN_BUILD_ROOT / config / MODERN_ABI / "fireemblem8.gba"
+    return build_root / config / MODERN_ABI / "fireemblem8.gba"
 
 
-def modern_elf(config: str) -> Path:
+def modern_elf(config: str, *, build_root: Path = MODERN_BUILD_ROOT) -> Path:
     """Built modern ELF for a config -- the live-integration input."""
-    return MODERN_BUILD_ROOT / config / MODERN_ABI / "fireemblem8.elf"
+    return build_root / config / MODERN_ABI / "fireemblem8.elf"
 
 
 LEGACY_ROM = REPO_ROOT / "fireemblem8.gba"
@@ -128,6 +128,7 @@ LIVE_TEST_CLASSES = (
     ("test_combat_scenario", "CombatRuntimeTests"),
     ("test_debug_save_fixture", "DebugSaveFixtureLayoutEmissionTests"),
     ("test_grado_save_menu_selected_native", "GradoSelectedSaveMenuTests"),
+    ("test_grado_visuals_native", "GradoVisualNativeTests"),
     ("test_new_game_scenario", "NewGameRuntimeTests"),
     ("test_portrait_generated_mouth_runtime", "GeneratedMouthRuntimeTests"),
     ("test_portrait_package_runtime", "PortraitPackageRuntimeTests"),

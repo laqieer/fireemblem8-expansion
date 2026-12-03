@@ -5,7 +5,8 @@ This is the optional reference implementation for
 It now provides a selectable `reference` project profile, but is not yet a
 qualified playable Grado campaign. Build it with
 `make FE8_PROJECT=restoration-of-grado`; the unselected default framework
-build remains unchanged.
+build remains unchanged. The separate `primary` profile selects the visual
+asset providers instead and does not select this native-state implementation.
 
 The allocation tracer implements `GradoState_ValidateAllocation`: a read-only C
 check over typed Boolean, one-hot and bounded-counter descriptors. It rejects

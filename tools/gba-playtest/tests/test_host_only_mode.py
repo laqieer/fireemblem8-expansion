@@ -60,6 +60,10 @@ _STAGED_ARTIFACT_RELATIVE_PATHS = (
     "build/expansion-modern/debug/aapcs/fireemblem8.elf",
     "build/expansion-modern/release/aapcs/fireemblem8.elf",
     "build/expansion-modern/debug/aapcs/debugtools-fixtures/debugtools-current.sav",
+    "build/debug/aapcs/fireemblem8.gba",
+    "build/debug/aapcs/fireemblem8.elf",
+    "build/projects/restoration-of-grado/primary/debug/aapcs/fireemblem8.gba",
+    "build/projects/restoration-of-grado/primary/debug/aapcs/fireemblem8.elf",
 )
 
 _HOST_MODE_ARTIFACT_APIS = frozenset({"capture_live_or_skip", "modern_elf", "modern_rom", "require_built_rom"})
@@ -703,6 +707,68 @@ class HostOnlyEnvContractTests(unittest.TestCase):
 
 class HostOnlyClassificationTests(unittest.TestCase):
     """Category A vs. Category B is explicit, complete and enforced."""
+
+    def test_grado_visuals_guard_uses_execution_time_mode(self):
+        module = importlib.import_module("test_grado_visuals_native")
+        try:
+            with _host_only():
+                importlib.reload(module)
+            test_class = module.GradoVisualNativeTests
+            with mock.patch.object(test_class, "check_static_consumers") as check:
+                with _host_only():
+                    skipped = unittest.TestResult()
+                    unittest.TestSuite(
+                        [test_class("test_default_static_consumers")]
+                    ).run(skipped)
+                self.assertEqual(skipped.testsRun, 0)
+                self.assertTrue(skipped.skipped)
+                self.assertFalse(skipped.errors or skipped.failures)
+                check.assert_not_called()
+
+                with _normal_mode():
+                    normal = unittest.TestResult()
+                    unittest.TestSuite(
+                        [test_class("test_default_static_consumers")]
+                    ).run(normal)
+                self.assertEqual(normal.testsRun, 1)
+                self.assertEqual(normal.skipped, [])
+                self.assertTrue(normal.wasSuccessful(), (normal.errors, normal.failures))
+                check.assert_called_once_with(selected=False)
+        finally:
+            importlib.reload(module)
+
+    def test_grado_visuals_select_matching_build_artifacts(self):
+        module = importlib.import_module("test_grado_visuals_native")
+
+        class SelectionObserved(Exception):
+            pass
+
+        for selected, project, profile, output in (
+            (False, "default", "default", REPO_ROOT / "build/debug/aapcs"),
+            (
+                True,
+                "restoration-of-grado",
+                "primary",
+                REPO_ROOT / "build/projects/restoration-of-grado/primary/debug/aapcs",
+            ),
+        ):
+            with self.subTest(selected=selected):
+                case = module.GradoVisualNativeTests()
+                with (
+                    mock.patch.object(case, "run_command") as run,
+                    mock.patch.object(
+                        case, "assert_static_profile", side_effect=SelectionObserved
+                    ) as check,
+                ):
+                    with self.assertRaises(SelectionObserved):
+                        case.check_static_consumers(selected=selected)
+                command = run.call_args.args[0]
+                self.assertIn(f"FE8_PROJECT={project}", command)
+                self.assertIn(f"FE8_PROJECT_PROFILE={profile}", command)
+                self.assertIn("MODERN_BUILD_ROOT=build", command)
+                check.assert_called_once_with(
+                    output / "fireemblem8.elf", output / "fireemblem8.gba", selected
+                )
 
     def test_every_registered_live_class_exists_and_is_guarded(self):
         for module_name, class_name in host_mode.LIVE_TEST_CLASSES:
