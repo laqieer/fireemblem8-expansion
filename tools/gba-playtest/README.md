@@ -317,10 +317,13 @@ classes and the enforcement tests live in
 `tools/gba-playtest/tests/host_mode.py` and
 `tools/gba-playtest/tests/test_host_only_mode.py`: a new live test must obtain
 its repository ROM or ELF path through `host_mode`, register its class, and
-use the live-artifact guard. The ownership check recognizes the existing
-file-relative repository-root expression and direct aliases alongside its
-existing helper and temporary/homebrew checks. It is not a general Python
-analyzer; broader helper-origin forms are tracked separately in #405.
+use the live-artifact guard. For a non-default build root, pass the
+project-scoped root (including `projects/<project>/<profile>` when selected)
+to `modern_rom` and `modern_elf` via `build_root`. The ownership check
+recognizes the existing file-relative repository-root expression and direct
+aliases alongside its existing helper and temporary/homebrew checks. It is not
+a general Python analyzer; broader helper-origin forms are tracked separately
+in #405.
 
 ## Scenario format
 

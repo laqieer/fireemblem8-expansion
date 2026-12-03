@@ -13,19 +13,17 @@ import sys
 import tempfile
 import unittest
 
-from scripts.localization.game_catalog.tests.runtime.initial_cache_native import _selected_tools
-from scripts.generated_data.validators import extract_enum_constants
 from scripts.modernize import gdb_smoke
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools/gba-playtest"))
 sys.path.insert(0, str(ROOT / "tools/gba-playtest/tests"))
 
-from host_mode import host_only_enabled
+from host_mode import live_artifact_testcase, modern_elf, modern_rom
 from probe_bindings import resolve_elf_symbol, resolve_elf_symbol_address
 
 
-@unittest.skipIf(host_only_enabled(), "explicit host-only lane excludes ARM/libmGBA execution")
+@live_artifact_testcase("Grado native visual runtime coverage")
 class GradoVisualNativeTests(unittest.TestCase):
     def run_command(self, command, *, cwd, timeout=90):
         result = subprocess.run(
@@ -95,6 +93,9 @@ class GradoVisualNativeTests(unittest.TestCase):
         return bytes(result)
 
     def test_native_map_binding_and_terrain_consumers(self):
+        from scripts.generated_data.validators import extract_enum_constants
+        from scripts.localization.game_catalog.tests.runtime.initial_cache_native import _selected_tools
+
         tools = _selected_tools(os.environ)
         paths = {
             name: str((ROOT / os.environ[name]).absolute())
@@ -500,6 +501,8 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
             print(json.dumps({"actual_native_records": observed}, sort_keys=True))
 
     def assert_static_profile(self, elf, rom, selected):
+        from scripts.localization.game_catalog.tests.runtime.initial_cache_native import _selected_tools
+
         tools = _selected_tools(os.environ)
         result = subprocess.run(
             [tools["MODERN_NM"], "-S", "--defined-only", "--format=posix", str(elf)],
@@ -554,16 +557,16 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
     def check_static_consumers(self, *, selected):
         project = "restoration-of-grado" if selected else "default"
         profile = "primary" if selected else "default"
-        output = ROOT / (
-            "build/projects/restoration-of-grado/primary/debug/aapcs"
-            if selected else "build/debug/aapcs"
-        )
+        artifact_root = ROOT / "build"
+        if selected:
+            artifact_root = artifact_root / "projects" / project / profile
         self.run_command([
             "make", "--no-print-directory", "-j2", "FE8_PROJECT=" + project,
             "FE8_PROJECT_PROFILE=" + profile, "MODERN_BUILD_ROOT=build",
             "MODERN_CONFIG=debug", "MODERN_ABI=aapcs", "expansion-modern-rom",
         ], cwd=ROOT, timeout=900)
-        elf, rom = output / "fireemblem8.elf", output / "fireemblem8.gba"
+        elf = modern_elf("debug", build_root=artifact_root)
+        rom = modern_rom("debug", build_root=artifact_root)
         resources = self.assert_static_profile(elf, rom, selected)
         if selected:
             with self.assertRaisesRegex(AssertionError, "project carrier symbols linked in default"):
