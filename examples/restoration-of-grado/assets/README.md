@@ -210,6 +210,8 @@ after changing only the converter or its module, without touching the source.
 The `restoration-of-grado/primary` project replaces only the four existing BG/CG
 code/data owners; default consumers and ROM data are unchanged. The data-slot
 replacements retain native INCBIN preprocessing and asset dependencies.
+Select `primary` explicitly: the project's default `reference` profile selects
+the native-state providers instead, and does not select these visual assets.
 Additional ordinary C sources do not provide that preprocessing, so these raw
 owners cannot be moved to `FE8_PROJECT_C_SOURCES`.
 

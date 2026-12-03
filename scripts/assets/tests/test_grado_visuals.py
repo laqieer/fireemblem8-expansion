@@ -17,6 +17,44 @@ ASSETS = ROOT / "examples/restoration-of-grado/assets"
 
 
 class GradoVisualAssetTests(unittest.TestCase):
+    def test_project_profiles_keep_visual_and_state_providers_separate(self):
+        for profile in ("primary", "reference"):
+            with self.subTest(profile=profile):
+                result = subprocess.run(
+                    [
+                        "make", "-sf", "project_selection.mk",
+                        "--eval=probe:;@printf '%s\\n' '$(FE8_PROJECT_CODE_REPLACEMENTS)'",
+                        "probe", "FE8_PROJECT=restoration-of-grado",
+                        "FE8_PROJECT_PROFILE=" + profile,
+                    ],
+                    cwd=ROOT, capture_output=True, text=True, check=True, timeout=30,
+                )
+                replacements = dict(item.split("=", 1) for item in result.stdout.split())
+                if profile == "primary":
+                    self.assertIn("src/cg.c", replacements)
+                    self.assertNotIn("src/savemenu.c", replacements)
+                else:
+                    self.assertIn("src/savemenu.c", replacements)
+                    self.assertNotIn("src/cg.c", replacements)
+                config = subprocess.run(
+                    [
+                        "make", "-sf", "project_selection.mk", "project-selection-config",
+                        "FE8_PROJECT=restoration-of-grado", "FE8_PROJECT_PROFILE=" + profile,
+                    ],
+                    cwd=ROOT, capture_output=True, text=True, check=True, timeout=30,
+                )
+                selection = json.loads(config.stdout)
+                self.assertEqual(selection["profile"], profile)
+                self.assertEqual(
+                    selection["asset_manifest"],
+                    "examples/restoration-of-grado/assets/manifest.json"
+                    if profile == "primary" else None,
+                )
+                self.assertEqual(
+                    selection["settings"],
+                    {} if profile == "primary" else {"EXPANSION_SAVE_COMPAT_EPOCH": "256"},
+                )
+
     def test_early_portrait_packages_alias_complete_live_entries(self):
         registry = json.loads((ROOT / "assets/portrait_registry.json").read_text())["entries"]
         expected = {

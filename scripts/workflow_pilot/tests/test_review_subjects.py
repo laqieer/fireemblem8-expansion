@@ -23,6 +23,41 @@ from scripts.workflow_pilot.trusted_review_gate import GitTree, ReviewTools
 from scripts.workflow_pilot.tests.review_support import ROOT, ENV, TRUSTED_LAUNCHER, git, request, snapshot
 
 
+class GradoNativeDiscoveryTests(unittest.TestCase):
+    def test_selected_save_menu_regression_is_discovered_by_arm_target(self):
+        result = subprocess.run(
+            ["make", "--no-print-directory", "-rR", "-n", "-p",
+             "MODERN_CONFIG=debug", "MODERN_ABI=aapcs",
+             "__issue179_review_profile_probe__"],
+            cwd=ROOT, env=ENV, capture_output=True, text=True, timeout=60)
+        rule = make_database_rule(result.stdout, "expansion-modern-linker-check")
+        self.assertIsNotNone(rule, result.stderr)
+        commands = [shlex.split(line.lstrip("\t").lstrip("@+"))
+                    for line in rule.replace("\\\n", " ").splitlines()
+                    if line.startswith("\t")]
+        discoveries = [command for command in commands
+                       if "discover" in command and "tools/gba-playtest/tests" in command]
+        self.assertEqual(len(discoveries), 1)
+        pattern = discoveries[0][discoveries[0].index("-p") + 1]
+        code = (
+            "import unittest\n"
+            "def ids(suite):\n"
+            " for item in suite:\n"
+            "  if isinstance(item, unittest.TestSuite): yield from ids(item)\n"
+            "  else: yield item.id()\n"
+            "print('\\n'.join(ids(unittest.TestLoader().discover("
+            "'tools/gba-playtest/tests', pattern=" + repr(pattern) + "))))\n"
+        )
+        environment = dict(ENV, GBA_PLAYTEST_HOST_ONLY="1",
+                           PYTHONPATH="tools/gba-playtest:tools/gba-playtest/tests")
+        discovered = subprocess.run(
+            [sys.executable, "-B", "-c", code], cwd=ROOT, env=environment,
+            capture_output=True, text=True, check=True, timeout=60)
+        self.assertTrue(any(
+            item.endswith(".test_conflicting_normal_save_refusal_preserves_menu_entry_sram")
+            for item in discovered.stdout.splitlines()), discovered.stdout)
+
+
 class SubjectTestCase(unittest.TestCase):
     maxDiff = None
     @classmethod
@@ -761,15 +796,20 @@ class SubjectTests(SubjectTestCase):
                         for line in rule.replace("\\\n", " ").splitlines()
                         if line.startswith("\t")
                     ]
-                    native_maps = [
+                    native_save = [
                         command for command in commands
-                        if "tools.gba-playtest.tests.test_grado_visuals_native" in command
+                        if "tools/gba-playtest/tests" in command
                     ]
-                    self.assertEqual(len(native_maps), 1)
-                    self.assertEqual(native_maps[0][0], "env")
+                    self.assertEqual(len(native_save), 1)
+                    self.assertEqual(native_save[0][0], "env")
+                    self.assertIn("discover", native_save[0])
+                    self.assertIn("-s", native_save[0])
+                    self.assertIn("tools/gba-playtest/tests", native_save[0])
+                    self.assertIn("-p", native_save[0])
+                    self.assertIn("test_grado_*_native.py", native_save[0])
                     self.assertIn(
                         ("-u", "GBA_PLAYTEST_HOST_ONLY"),
-                        tuple(zip(native_maps[0], native_maps[0][1:])),
+                        tuple(zip(native_save[0], native_save[0][1:])),
                     )
                     publication = [
                         command for command in commands

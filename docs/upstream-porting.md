@@ -223,7 +223,8 @@ environment, metadata-only/nonempty conditions, and reviewed command sequences.
 The producer's missing-base and failure branches leave no proof; the verifier
 does not replace those holds with a local invocation or fabricated fingerprint.
 Missing, duplicate, relinked, or unreviewed producer/marker steps fail before
-gate execution. The local gate count and argv remain exactly 34.
+gate execution. The mirrored gate set and argv remain unchanged; the Grado
+native-state gate is part of the merged 37-command inventory.
 The same structure closes execution context before step comparison:
 workflow-level keys are exactly reviewed `name`, triggers, read-only
 permissions, and jobs, with workflow `env`, `defaults`, and `concurrency`
@@ -317,8 +318,8 @@ worker needs, Ubuntu/five-minute context, exact classifier/result
 env, metadata-skip and full-run validation, and missing/stale identity
 failure, plus its single fail-closed command. Runner, condition, needs,
 permission, env, step, command, action, container/default, or unknown-field
-drift in these jobs or packaging steps fails before local dry-run even though neither job becomes
-one of the 34 locally executed gates.
+drift in these jobs or packaging steps fails before local dry-run even though
+neither job becomes one of the 37 locally executed gates.
 Candidate-evidence normalization independently requires one canonical
 successful `event-identity` job context in both full and metadata runs;
 missing, failed, skipped, renamed, duplicate, or unknown setup contexts reject
@@ -384,44 +385,47 @@ it does in the workflow shell.
 12. `python3 -m unittest discover -s scripts/modernize/tests -p test_build_default_lane.py -v`
 13. `python3 -m unittest scripts.modernize.tests.test_archival_dependencies -v`
 14. `python3 -m unittest discover -s scripts/modernize/tests -p test_quickstart.py -v`
-15. `make generated-data-test`
-16. `make generated-data-check`
-17. `make expansion-modern-linker-check MODERN_CONFIG=debug MODERN_ABI=aapcs -j2 -o expansion-modern-review-arm-check`
-18. `make expansion-modern-linker-check MODERN_CONFIG=release MODERN_ABI=aapcs -j2 -o expansion-modern-review-arm-check`
-19. `GBA_PLAYTEST_HOST_ONLY=0 python3 -m unittest tools.gba-playtest.tests.test_portrait_generated_mouth_runtime`
-20. `FE8_ITEM_ID_CAP=0xCE FE8_EXPANSION_ITEMTEST=1 make expansion-modern-itemexpansion-check MODERN_CONFIG=debug MODERN_ABI=aapcs EXPANSION_STARTER_CONTENT=1 EXPANSION_MECHANICS_HOOKS=1 EXPANSION_MECHANICS_SAMPLE=1 -j2`
-21. `FE8_ITEM_ID_CAP=0xCE FE8_EXPANSION_ITEMTEST=1 make expansion-modern-itemexpansion-check MODERN_CONFIG=release MODERN_ABI=aapcs EXPANSION_STARTER_CONTENT=1 EXPANSION_MECHANICS_HOOKS=1 EXPANSION_MECHANICS_SAMPLE=1 -j2`
-22. `make expansion-modern-map-menu-presentation-check -j1`
+15. `python3 -m unittest scripts.modernize.tests.test_grado_state_native -v`
+    (optional Grado reference allocation/guide consumers and ARM object routing;
+    no selectable game, save/lifecycle or target-ROM qualification is implied)
+16. `make generated-data-test`
+17. `make generated-data-check`
+18. `make expansion-modern-linker-check MODERN_CONFIG=debug MODERN_ABI=aapcs -j2 -o expansion-modern-review-arm-check`
+19. `make expansion-modern-linker-check MODERN_CONFIG=release MODERN_ABI=aapcs -j2 -o expansion-modern-review-arm-check`
+20. `GBA_PLAYTEST_HOST_ONLY=0 python3 -m unittest tools.gba-playtest.tests.test_portrait_generated_mouth_runtime`
+21. `FE8_ITEM_ID_CAP=0xCE FE8_EXPANSION_ITEMTEST=1 make expansion-modern-itemexpansion-check MODERN_CONFIG=debug MODERN_ABI=aapcs EXPANSION_STARTER_CONTENT=1 EXPANSION_MECHANICS_HOOKS=1 EXPANSION_MECHANICS_SAMPLE=1 -j2`
+22. `FE8_ITEM_ID_CAP=0xCE FE8_EXPANSION_ITEMTEST=1 make expansion-modern-itemexpansion-check MODERN_CONFIG=release MODERN_ABI=aapcs EXPANSION_STARTER_CONTENT=1 EXPANSION_MECHANICS_HOOKS=1 EXPANSION_MECHANICS_SAMPLE=1 -j2`
+23. `make expansion-modern-map-menu-presentation-check -j1`
     (builds the all-locales/all-features profile once, then verifies the
     localized Danger map-menu/help framebuffer and semantic overlay lifecycle)
-23. `make -f cjk_fonts.mk cjk-fonts-check cjk-fonts-test`
-24. `python3 -m unittest discover -s scripts/texttools/tests -p 'test_multilang_codec*.py' -v`
-25. `python3 -m unittest scripts.texttools.tests.test_textprocess_publication -v`
+24. `make -f cjk_fonts.mk cjk-fonts-check cjk-fonts-test`
+25. `python3 -m unittest discover -s scripts/texttools/tests -p 'test_multilang_codec*.py' -v`
+26. `python3 -m unittest scripts.texttools.tests.test_textprocess_publication -v`
     (atomic shared text publication with real buffered producers, complete-file
     compiler readers, forced same-input overlap and failure cleanup)
-26. `python3 -m unittest discover -s scripts/modernize/tests -p 'test_expansion_config.py' -v`
-27. `python3 -m unittest discover -s scripts/linker_report/tests -p 'test_*.py' -v`
-28. `make -f scripts/validation_ownership/foundation.mk ownership-probe-test`
+27. `python3 -m unittest discover -s scripts/modernize/tests -p 'test_expansion_config.py' -v`
+28. `python3 -m unittest discover -s scripts/linker_report/tests -p 'test_*.py' -v`
+29. `make -f scripts/validation_ownership/foundation.mk ownership-probe-test`
     (the complete native probe suite, owned once by the independent ownership
     worker rather than duplicated in serial workflow discovery)
-29. `make game-localization-test`
-30. `python3 -m scripts.localization.game_locales check`
-31. `python3 -m scripts.localization.game_locales check-crosswalk`
-32. `python3 -m scripts.localization.game_locales check-raw-closure`
-33. `make expansion-modern-review-arm-check MODERN_CONFIG=debug MODERN_ABI=aapcs`
-34. `make expansion-modern-review-arm-check MODERN_CONFIG=release MODERN_ABI=aapcs`
-35. `make legacy -j2`
-36. `make -C mgfembp compare`
+30. `make game-localization-test`
+31. `python3 -m scripts.localization.game_locales check`
+32. `python3 -m scripts.localization.game_locales check-crosswalk`
+33. `python3 -m scripts.localization.game_locales check-raw-closure`
+34. `make expansion-modern-review-arm-check MODERN_CONFIG=debug MODERN_ABI=aapcs`
+35. `make expansion-modern-review-arm-check MODERN_CONFIG=release MODERN_ABI=aapcs`
+36. `make legacy -j2`
+37. `make -C mgfembp compare`
 
-Gates 17-18 aggregate the complete modern debug/release ROM, linker, budget,
+Gates 18-19 aggregate the complete modern debug/release ROM, linker, budget,
 shift, save, starter-feature, and localization runtime matrices through
-`expansion-modern-linker-check`. Gates 20-21 reuse the item-expansion runtime
+`expansion-modern-linker-check`. Gates 21-22 reuse the item-expansion runtime
 probe at cap `0xCE`; the three issue #6 arguments make the same ROM also prove
 the typed starter-content record and both registered mechanics. No additional
 item-expansion ROM build or gate is added.
 
-Gates 33-34 retain the existing native ARM review contract on the required,
-already ARM-equipped archival worker. Gates 17-18 mark only that shared
+Gates 34-35 retain the existing native ARM review contract on the required,
+already ARM-equipped archival worker. Gates 18-19 mark only that shared
 prerequisite already made; standalone public linker checks still require it.
 The mirror preserves both profiles and the same complete combined join.
 The archival worker preserves the original host-package installation and
@@ -430,7 +434,7 @@ APT recommendations disabled. Target C++ newlib is not used by these C/assembly
 contracts and must not consume their existing deadline through an implicit
 recommended download. No explicit prerequisite, check or deadline is removed.
 
-Gates 29-32 run on the independent `game-localization-tests` CI worker with the
+Gates 30-33 run on the independent `game-localization-tests` CI worker with the
 original host-only dependencies and fresh owned environment.
 They remain independent of the reporter's worker and do not require agbcc.
 Both groups keep their original commands and the existing 90/90/60-minute
