@@ -112,11 +112,10 @@ def _verify_clean_git_checkout(repo_dir: Path, label: str) -> str:
 
 
 def _non_ascii_glyphs(text: str) -> Set[int]:
-    """Extract normalized, non-spacing, rendering non-ASCII Unicode scalars."""
+    """Extract preserved, non-whitespace, rendering non-ASCII Unicode scalars without NFC folding."""
     text = _CONTROL_TOKEN_RE.sub("", _EDITORIAL_TAG_RE.sub("", _EDITORIAL_CUE_RE.sub("", text)))
-    normalized = unicodedata.normalize("NFC", text)
     scalars: Set[int] = set()
-    for ch in normalized:
+    for ch in text:
         cp = ord(ch)
         if cp <= 0x7F:
             continue
@@ -603,6 +602,36 @@ def _run_febuilder_gates(
         return febuilder_payloads, gates_doc, gen_report_bytes
 
 
+def _verify_independent_febuilder_determinism(
+    first_payloads: Mapping[str, Mapping[int, Tuple[int, bytes]]],
+    first_gates: Mapping[str, Any],
+    first_report_bytes: bytes,
+    second_payloads: Mapping[str, Mapping[int, Tuple[int, bytes]]],
+    second_gates: Mapping[str, Any],
+    second_report_bytes: bytes,
+) -> None:
+    """Reject any divergence in decoded glyph widths/bitmaps or gate reports across independent generations."""
+    if set(first_payloads) != set(second_payloads):
+        raise CjkFontError("FEBuilder independent generations produced different job sets")
+    for prefix in sorted(first_payloads):
+        p1 = first_payloads[prefix]
+        p2 = second_payloads[prefix]
+        if set(p1) != set(p2):
+            raise CjkFontError(
+                f"FEBuilder independent generations produced different scalar sets for {prefix}"
+            )
+        for sc in sorted(p1):
+            w1, b1 = p1[sc]
+            w2, b2 = p2[sc]
+            if w1 != w2 or b1 != b2:
+                raise CjkFontError(
+                    f"FEBuilder independent generation non-determinism for {prefix} "
+                    f"{scalar_text(sc)}: width {w1} vs {w2}"
+                )
+    if first_report_bytes != second_report_bytes or first_gates != second_gates:
+        raise CjkFontError("FEBuilder independent generation reports diverged")
+
+
 def _assemble_fehrr_first_outputs(
     *,
     repo_root: Path,
@@ -888,11 +917,28 @@ def generate_grado_fonts(
         gen_report_bytes=gen_report_bytes,
         inventory_doc=inventory_doc,
     )
-    # Determinism check: re-extract corpus & re-assemble to verify byte-identical outputs.
+    # Determinism check: re-extract corpus, run a second independent FEBuilder generation,
+    # compare decoded fallback payloads, and re-assemble to verify byte-identical outputs.
     repeated_design, _ = _extract_design_corpus(design_root)
     repeated_extra = _extract_extra_catalogs(extra_catalog_dir)
     if repeated_design != design_sets or repeated_extra != extra_sets:
         raise CjkFontError("Grado corpus extraction is not deterministic")
+    febuilder_payloads_2, gates_doc_2, gen_report_bytes_2 = _run_febuilder_gates(
+        repo_root=repo_root,
+        manifest_bytes=manifest_bytes,
+        fallback_corpora_bytes=fallback_corpora_bytes,
+        dotnet_bin=dotnet_bin,
+        febuilder_dll=febuilder_dll,
+        febuilder_repo_dir=febuilder_repo_dir,
+    )
+    _verify_independent_febuilder_determinism(
+        febuilder_payloads,
+        gates_doc,
+        gen_report_bytes,
+        febuilder_payloads_2,
+        gates_doc_2,
+        gen_report_bytes_2,
+    )
     repeated = _assemble_fehrr_first_outputs(
         repo_root=repo_root,
         fehrr_lock=fehrr_lock,
@@ -900,9 +946,9 @@ def generate_grado_fonts(
         manifest_doc=manifest_doc,
         corpora_bytes=corpora_bytes,
         fallback_corpora_bytes=fallback_corpora_bytes,
-        febuilder_payloads=febuilder_payloads,
-        gates_doc=gates_doc,
-        gen_report_bytes=gen_report_bytes,
+        febuilder_payloads=febuilder_payloads_2,
+        gates_doc=gates_doc_2,
+        gen_report_bytes=gen_report_bytes_2,
         inventory_doc=inventory_doc,
     )
     if outputs != repeated:

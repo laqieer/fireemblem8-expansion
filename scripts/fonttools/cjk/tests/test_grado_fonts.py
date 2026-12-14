@@ -382,6 +382,55 @@ class GradoCjkFontTests(unittest.TestCase):
             self.assertEqual(sets["zh-Hans"]["system"], expected_zh_system)
             self.assertEqual(sets["zh-Hans"]["talk"], expected_zh_talk)
 
+    def test_non_nfc_scalars_preserved_and_independent_generation_determinism_checked(self):
+        # 1. Non-NFC input preserves raw runtime-encoded scalars (U+304B, U+3099), never NFC-folds to U+304C.
+        non_nfc = "か\u3099"
+        self.assertEqual(self.mod._non_ascii_glyphs(non_nfc), {0x304B, 0x3099})
+        with tempfile.TemporaryDirectory() as tmp:
+            cat_dir = Path(tmp)
+            (cat_dir / "bindings.json").write_text(
+                json.dumps({"segments": [{"segment_id": "SCN-NON-NFC", "renderer": "talk_dialogue_240"}]}),
+                encoding="utf-8",
+            )
+            (cat_dir / "catalog.ja.json").write_text(
+                json.dumps({"strings": {"SCN-NON-NFC": non_nfc}}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            (cat_dir / "catalog.zh-Hans.json").write_text(
+                json.dumps({"strings": {"SCN-NON-NFC": "光"}}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            extra = self.mod._extract_extra_catalogs(cat_dir)
+            self.assertEqual(extra["ja"]["talk"], {0x304B, 0x3099})
+            self.assertNotIn(0x304C, extra["ja"]["talk"])
+
+        # 2. Independent-generation determinism check passes when two independent generations match
+        #    and rejects width, bitmap, or report divergence in the second generation.
+        tile_a = bytes([0x55] * 64)
+        tile_b = bytes([0x55] * 63 + [0xAA])
+        p1 = {"ja.talk": {0x9949: (12, tile_a)}}
+        p2_same = {"ja.talk": {0x9949: (12, bytes(tile_a))}}
+        p2_diff_width = {"ja.talk": {0x9949: (13, tile_a)}}
+        p2_diff_bitmap = {"ja.talk": {0x9949: (12, tile_b)}}
+        gates = {"schema_version": 1, "gates": {"generate": {"full_tree_sha256": "a" * 64}}}
+        report_bytes = b'{"schemaVersion":1,"fullTreeSha256":"' + (b"a" * 64) + b'"}'
+
+        self.mod._verify_independent_febuilder_determinism(
+            p1, gates, report_bytes, p2_same, dict(gates), bytes(report_bytes)
+        )
+        with self.assertRaisesRegex(self.mod.CjkFontError, "non-determinism"):
+            self.mod._verify_independent_febuilder_determinism(
+                p1, gates, report_bytes, p2_diff_width, dict(gates), bytes(report_bytes)
+            )
+        with self.assertRaisesRegex(self.mod.CjkFontError, "non-determinism"):
+            self.mod._verify_independent_febuilder_determinism(
+                p1, gates, report_bytes, p2_diff_bitmap, dict(gates), bytes(report_bytes)
+            )
+        with self.assertRaisesRegex(self.mod.CjkFontError, "reports diverged"):
+            self.mod._verify_independent_febuilder_determinism(
+                p1, gates, report_bytes, p2_same, dict(gates), report_bytes + b" "
+            )
+
 
 @unittest.skipUnless(
     _resolve_tool("MODERN_CC", "arm-none-eabi-gcc")
