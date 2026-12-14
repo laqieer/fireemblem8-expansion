@@ -1605,6 +1605,38 @@ class RendererQualificationTests(unittest.TestCase):
                 substitution_bounds=ja_bounds,
             )
 
+        # 6. _collect_renderer_observations tracks UnitListScreenField.labelString,
+        #    mutable <global>:: table writes (preserving static isolation), and casts/base_casts!
+        from scripts.localization.game_catalog.compiled_inputs import (
+            extract_renderer_observations,
+        )
+        obs_synth = [
+            {
+                "selected_source": "src/a.c",
+                "integer_arrays": {"gTalkIds": [1], "gCastIds": [257]},
+                "global_integer_arrays": {"gTalkIds": [1], "gCastIds": [257]},
+                "local_integer_arrays": {"<global>::gTalkIds": [2]},
+                "retained_fields": [
+                    {"struct": "UnitListScreenField", "field": "labelString", "value": 1},
+                ],
+                "direct_calls": [],
+                "array_call_refs": [
+                    {"caller": "F", "function": "StartTalkMsg", "arg_index": 2, "symbol": "gTalkIds", "local_key": None, "is_shop": False, "offset_delta": 0},
+                    {"caller": "G", "function": "StartTalkMsg", "arg_index": 2, "symbol": "gCastIds", "local_key": None, "is_shop": False, "offset_delta": 0, "base_casts": [[8, False]]},
+                ],
+                "shop_calls": [],
+                "subtitle_help_targets": [],
+                "event_messages": [],
+                "event_slot_c_targets": [],
+            }
+        ]
+        robs = extract_renderer_observations(obs_synth, target_count=5)
+        self.assertIn(1, robs["direct_system"])
+        self.assertIn(1, robs["direct_talk"])
+        self.assertIn(2, robs["direct_talk"])  # from <global>::gTalkIds write!
+        # (u8)257 == 1 also resolved through base_casts!
+        self.assertTrue(any("src/a.c" in r for r in robs["direct_talk"][1]))
+
 
 if __name__ == "__main__":
     unittest.main()

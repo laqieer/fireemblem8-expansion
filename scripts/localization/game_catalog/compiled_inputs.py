@@ -141,10 +141,12 @@ CALL_ARG_RENDERER_FAMILIES: Mapping[tuple[str, int], str] = {
 HELPBOX_STRUCT_FIELDS: frozenset[tuple[str, str]] = frozenset((
     ("MenuItemDef", "helpMsgId"),
     ("UnitListScreenField", "helpTextId"),
+    ("PrepMenuItem", "msg_rtext"),
 ))
 SYSTEM_STRUCT_FIELDS: frozenset[tuple[str, str]] = frozenset((
     ("MenuItemDef", "nameMsgId"),
-    ("UnitListScreenField", "nameTextId"),
+    ("UnitListScreenField", "labelString"),
+    ("LATeamListConfig", "menuTextId"),
 ))
 ENDING_STRUCT_FIELDS: frozenset[tuple[str, str]] = frozenset((
     ("EndingTitleEnt", "titleTextId"),
@@ -3176,9 +3178,22 @@ def extract_renderer_observations(
 ) -> dict[str, Any]:
     """Derive renderer surface, description, and direct talk/box/cg/subtitle sets from compiled observations."""
     global_arrays: dict[str, list[int]] = {}
+    global_const_writes: dict[str, list[int]] = {}
     for obs in observations:
-        for sym, vals in obs.get("global_integer_arrays", {}).items():
-            global_arrays[sym] = vals
+        obs_unit_arrays = obs.get("integer_arrays", {})
+        obs_global_arrays = obs.get("global_integer_arrays", {})
+        for sym, vals in obs_global_arrays.items():
+            global_arrays[sym] = list(vals)
+        for gkey, gvals in obs.get("local_integer_arrays", {}).items():
+            if gkey.startswith("<global>::"):
+                gsym = gkey[len("<global>::"):]
+                # Preserve static-symbol isolation: unit-local static writes never cross units.
+                if gsym in obs_unit_arrays and gsym not in obs_global_arrays:
+                    continue
+                bucket = global_const_writes.setdefault(gsym, [])
+                for val in gvals:
+                    if val not in bucket:
+                        bucket.append(val)
 
     surface_targets: dict[str, set[int]] = {
         "character_name_40": set(),
@@ -3297,34 +3312,55 @@ def extract_renderer_observations(
             caller = ref.get("caller")
             delta = int(ref.get("offset_delta", 0))
             guarded = set(ref.get("guarded_sentinels", ()))
+            base_casts = ref.get("base_casts", ())
+            outer_casts = ref.get("casts", ())
             if "local_key" in ref:
                 local_key = ref["local_key"]
             else:
                 local_key = f"{caller}::{sym}" if caller else None
-            values = (
-                local_arrays.get(local_key)
-                if local_key is not None and local_key in local_arrays
-                else unit_arrays.get(sym, global_arrays.get(sym))
-            )
+            if local_key is not None and local_key in local_arrays:
+                values = local_arrays[local_key]
+            elif sym in unit_arrays:
+                gkey = f"<global>::{sym}"
+                is_external = sym in obs.get("global_integer_arrays", {})
+                extra = (
+                    global_const_writes.get(sym, ())
+                    if is_external
+                    else local_arrays.get(gkey, ())
+                )
+                values = list(unit_arrays[sym]) + [v for v in extra if v not in unit_arrays[sym]]
+            elif sym in global_arrays:
+                base_vals = global_arrays[sym]
+                values = list(base_vals) + [v for v in global_const_writes.get(sym, ()) if v not in base_vals]
+            elif f"<global>::{sym}" in local_arrays:
+                values = [0] + [v for v in local_arrays[f"<global>::{sym}"] if v != 0]
+            else:
+                values = None
             if values is None:
                 continue
             if ref.get("is_shop"):
                 _, offset_table_name = WRAPPER_OFFSET_CALLS[fn]
                 offsets = unit_arrays.get(offset_table_name, global_arrays.get(offset_table_name, [0, 1, 2]))
-                for base in values:
-                    if base in guarded:
+                for raw_base in values:
+                    if raw_base in guarded:
                         continue
+                    cast_base = _apply_c_int_casts(
+                        _apply_c_int_casts(raw_base, base_casts) + delta, outer_casts
+                    )
                     for offset in offsets:
-                        tid = base + delta + offset
+                        tid = cast_base + offset
                         if 0 <= tid < target_count:
                             direct_talk.setdefault(tid, set()).add(f"shop talk consumer in {src}")
             else:
-                for val in values:
-                    if val in guarded:
+                for raw_val in values:
+                    if raw_val in guarded:
                         continue
+                    eff_val = _apply_c_int_casts(
+                        _apply_c_int_casts(raw_val, base_casts) + delta, outer_casts
+                    )
                     _record_renderer_call(
                         fn,
-                        val + delta,
+                        eff_val,
                         src,
                         arg_index=ref.get("arg_index"),
                         viewport_px=ref.get("viewport_px"),
