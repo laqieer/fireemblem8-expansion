@@ -876,7 +876,9 @@ def validate_token_widths(
             saw_visible = True
             max_physical_row_used = max(max_physical_row_used, physical_row + 1)
             continue
-        if _is_substitution_token(token):
+        if _is_substitution_token(token) and not (
+            renderer == TextRenderer.TEXT and metrics.is_native_english
+        ):
             sub_px = _substitution_advance(
                 token,
                 metrics=metrics,
@@ -891,7 +893,9 @@ def validate_token_widths(
             # Non-UTF-8 HelpBoxTextScroll_OnLoop (src/helpbox.c:328-348) only handles
             # 0x00 ([X]), 0x01 ([NL]), and 0x04 ([....]); 0x1F ([.]) is a 0px spacer glyph,
             # while HelpBoxDescriptionHasVisibleContent -> GetStringTextLenASCII dereferences
-            # gActiveFont->glyphs[b] directly without a NULL guard. Reject unsupported controls.
+            # gActiveFont->glyphs[b] directly without a NULL guard. Supported substitutions
+            # (0x80 0x12..0x15/0x20/0x22) are expanded first by StringInsertSpecialPrefixIfNeeded
+            # and handled above; reject all other controls.
             if token.kind == "control" and token.control not in (0x01, 0x04, 0x1F):
                 raise TextWidthContractError(
                     f"{source_name}: control opcode 0x{token.control:02X} is unsupported "
@@ -904,7 +908,8 @@ def validate_token_widths(
                 )
         elif renderer == TextRenderer.TEXT and metrics.is_native_english:
             # Non-UTF-8 Text_DrawStringASCII (src/fontgrp.c:1196-1204) stops only at 0x00/0x01
-            # and draws every other byte via Text_DrawCharacterAscii (glyphs[b] ?? glyphs['?']).
+            # and draws every other byte (including 0x04 and unexpanded 0x80 xx substitutions)
+            # via Text_DrawCharacterAscii (glyphs[b] ?? glyphs['?']).
             def _native_text_byte_width(byte_val: int) -> int:
                 if byte_val in metrics.ascii_widths:
                     return metrics.ascii_widths[byte_val]
@@ -914,7 +919,7 @@ def validate_token_widths(
                     f"{source_name}: fallback glyph '?' (U+003F) is absent from runtime font"
                 )
 
-            if token.kind == "control" and token.control not in (0x01, 0x04):
+            if token.kind == "control" and token.control != 0x01:
                 adv = _native_text_byte_width(token.control)
                 if adv:
                     width += adv
@@ -991,12 +996,19 @@ def validate_payload_width(
     """Reject any control-delimited rendered line exceeding its VWF or row limit."""
 
     if renderer == TextRenderer.HELPBOX and metrics.is_native_english:
-        # Validate the raw non-UTF-8 byte stream before tokenization so extended sequences
-        # like 0x80 0x01 cannot hide newlines/argument bytes from HelpBoxTextScroll_OnLoop
-        # or trigger a NULL glyph dereference in GetStringTextLenASCII.
+        # Validate the raw non-UTF-8 byte stream before tokenization: allow supported
+        # special-transform substitutions (0x80 0x12..0x15, 0x20 [Tact], 0x22 [Item],
+        # expanded by StringInsertSpecialPrefixIfNeeded before measurement/drawing),
+        # while rejecting all other extended controls (e.g. 0x80 0x01) and unsupported
+        # single-byte controls that trigger NULL glyph dereference in GetStringTextLenASCII.
         body = payload[:-1] if payload.endswith(b"\x00") else payload
-        for b in body:
+        pos = 0
+        while pos < len(body):
+            b = body[pos]
             if b == 0x80:
+                if pos + 1 < len(body) and body[pos + 1] in (0x12, 0x13, 0x14, 0x15, 0x20, 0x22):
+                    pos += 2
+                    continue
                 raise TextWidthContractError(
                     f"{source_name}: extended control 0x80 is unsupported in non-UTF-8 HelpBox"
                 )
@@ -1004,6 +1016,7 @@ def validate_payload_width(
                 raise TextWidthContractError(
                     f"{source_name}: control opcode 0x{b:02X} is unsupported in non-UTF-8 HelpBox"
                 )
+            pos += 1
 
     return validate_token_widths(
         _tokenize_payload(

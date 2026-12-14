@@ -2368,6 +2368,117 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, "DISPLAYFACE speaker slot 9"):
                 validate_compiled_references(ctx, target_count=4)
 
+    def test_pr530_round14_prep_rtext_attr_incbin_byte_struct_arr_call_slots_aliased_idx_and_partial_write(self):
+        """PR #530 Round-14: SetPrepScreenMenuItem arg4 transform, attributed INCBIN, byte struct arrays, CALL slot propagation, aliased sentinel index, and partial write preserving unresolved."""
+        with tempfile.TemporaryDirectory(prefix="pr530-r14-") as tmp:
+            work = Path(tmp)
+            src = work / "probe_r14.c"
+            ctx = _write_context(
+                work / "ctx_r14.json",
+                [_unit_dict(
+                    self.compiler,
+                    logical_source="src/probe_r14.c",
+                    source_path=src,
+                    object_path=work / "probe_r14.o",
+                    extra_flags=("-O0", "-g2"),
+                )],
+            )
+
+            # 1. SetPrepScreenMenuItem arg4 (help message) added to special_transform_targets, NOT arg3 (label)!
+            src.write_text(
+                '#include "global.h"\n'
+                "void SetPrepScreenMenuItem(int idx, void (*onIdle)(void), int color, int msgLabel, int msgHelp);\n"
+                "void SetupMenu(int i) {\n"
+                "    const u16 helps[2] = { 2, 3 };\n"
+                "    SetPrepScreenMenuItem(0, 0, 0, 1, helps[i]);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, summary = validate_compiled_references(ctx, target_count=4)
+            self.assertNotIn(1, summary["special_transform_targets"])
+            self.assertIn(2, summary["special_transform_targets"])
+            self.assertIn(3, summary["special_transform_targets"])
+
+            # 2. Attributed INCBIN declaration (aligned(4) after declarator) still tracked as INCBIN-backed!
+            unit_inc = _unit_dict(
+                self.compiler,
+                logical_source="src/probe_r14.c",
+                source_path=src,
+                object_path=work / "probe_r14.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            unit_inc["preprocessor_argv"] = ["dummy-preproc"]
+            ctx_inc = _write_context(work / "ctx_r14_inc.json", [unit_inc])
+            src.write_text(
+                '#include "global.h"\n'
+                'const u16 gAttrIds[] __attribute__((aligned(4))) = INCBIN_U16("ids.bin");\n'
+                "void UseAttr(int i) { GetStringFromIndex(gAttrIds[i]); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "INCBIN-backed message table gAttrIds"):
+                validate_compiled_references(ctx_inc, target_count=4)
+
+            # 3. Byte-sized arrays in registered message struct fields (both retained and local) validated!
+            src.write_text(
+                '#include "global.h"\n'
+                "struct ByteMsgRow { u8 msgId[2]; };\n"
+                "const struct ByteMsgRow gByteRow = { { 1, 99 } };\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+            src.write_text(
+                '#include "global.h"\n'
+                "struct ByteMsgRow { u8 msgId[2]; };\n"
+                "void LocalByteRow(void) { struct ByteMsgRow r = { { 1, 99 } }; (void)r; }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 4. SVAL(2, 99); CALL(NoOp); TEXTSHOW(-1) preserves slot 2 across CALL and rejects 99!
+            src.write_text(
+                '#include "global.h"\n'
+                '#include "event.h"\n'
+                '#include "eventscript.h"\n'
+                "const EventScr gNoOp[] = { EvtReturn };\n"
+                "const EventScr gCaller[] = {\n"
+                "    EvtSetSlot(2, 99)\n"
+                "    EvtCall(gNoOp)\n"
+                "    EvtTextShow(0xFFFF)\n"
+                "    EvtReturn\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=4)
+
+            # 5. Escaped index variable (`int *p = &i; *p = 1;`) disables sentinel exemption!
+            src.write_text(
+                '#include "global.h"\n'
+                "void AliasedIdx(int i) {\n"
+                "    const u16 ids[2] = { 1, 99 };\n"
+                "    int *p = &i;\n"
+                "    if (ids[i] != 99) { *p = 1; GetStringFromIndex(ids[i]); }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 6. Partial constant write does NOT clear unresolved initializer state!
+            src.write_text(
+                '#include "global.h"\n'
+                "void PartialUnresolved(int i, u16 dyn) {\n"
+                "    u16 ids[2] = { 1, dyn };\n"
+                "    ids[0] = 1;\n"
+                "    GetStringFromIndex(ids[i]);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved non-constant initializer"):
+                validate_compiled_references(ctx, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()
