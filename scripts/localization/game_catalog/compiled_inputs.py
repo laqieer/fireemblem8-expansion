@@ -1297,6 +1297,9 @@ def _decode_eventscr_bytecode(
                 slot = extra[0] & 0xFFFF
                 fid = (extra[0] >> 16) & 0xFFFF
                 portraits.add(("WM_SHOWPORTRAIT", slot, fid))
+        elif cmd == 0xC5:  # EV_CMD_WM_CLEARPORTRAIT
+            # EventC5_WmClearPortrait indexes WMFaceHolderProc.faceWrapper[arg0] (2 entries).
+            portraits.add(("WM_CLEARPORTRAIT", arg0, -1))
         elif cmd == 0x01:  # EV_CMD_END (ENDA / ENDB)
             _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
             continue
@@ -1351,7 +1354,12 @@ def _decode_eventscr_bytecode(
             for k, tid, dyn in sorted(messages)
         ],
         [
-            {"symbol": symbol, "kind": k, "slot": sl, "portrait_id": fid}
+            {
+                "symbol": symbol,
+                "kind": k,
+                "slot": sl,
+                "portrait_id": (None if fid < 0 else fid),
+            }
             for k, sl, fid in sorted(portraits)
         ],
         [
@@ -1905,8 +1913,59 @@ _LOCAL_ARRAY_ELEM_ASSIGN_RE = re.compile(
 )
 
 
+def _compute_lexical_scopes(block: str) -> list[tuple[int, int]]:
+    """Return all statement-block `{ ... }` spans (excluding `= { ... }` initializers)."""
+    scopes: list[tuple[int, int]] = []
+    stack: list[tuple[int, bool]] = []
+    in_string: str | None = None
+    escaped = False
+    last_nonws = ""
+    for pos, ch in enumerate(block):
+        if in_string is not None:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == in_string:
+                in_string = None
+            continue
+        if ch in ('"', "'"):
+            in_string = ch
+            last_nonws = ch
+            continue
+        if ch == "{":
+            parent_init = bool(stack and stack[-1][1])
+            is_init = parent_init or last_nonws in ("=", ",", "(")
+            stack.append((pos, is_init))
+            last_nonws = ch
+            continue
+        if ch == "}":
+            if stack:
+                start, is_init = stack.pop()
+                if not is_init:
+                    scopes.append((start, pos))
+            last_nonws = ch
+            continue
+        if not ch.isspace():
+            last_nonws = ch
+    scopes.sort(key=lambda s: (s[1] - s[0], s[0]))
+    return scopes
+
+
+def _enclosing_scopes(scopes: Sequence[tuple[int, int]], pos: int) -> list[tuple[int, int]]:
+    """Return statement-block scopes enclosing `pos`, ordered innermost to outermost."""
+    return [span for span in scopes if span[0] <= pos <= span[1]]
+
+
 def _dominating_excluded_sentinels(
-    block: str, call_pos: int, sym: str, norm_index: str
+    block: str,
+    call_pos: int,
+    sym: str,
+    norm_index: str,
+    *,
+    min_guard_pos: int = 0,
+    enclosing_call_scopes: Sequence[tuple[int, int]] = (),
+    ident_decl_scopes: Mapping[str, Sequence[tuple[int, int]]] | None = None,
 ) -> list[int]:
     """Return sentinel values provably excluded for the exact indexed operand reaching call_pos."""
     excluded: set[int] = set()
@@ -1924,6 +1983,19 @@ def _dominating_excluded_sentinels(
         )
         + r")"
     )
+    decl_scopes_map = ident_decl_scopes or {}
+    call_scope_set = set(enclosing_call_scopes)
+
+    def _is_shadowed_between(guard_pos: int) -> bool:
+        if guard_pos < min_guard_pos:
+            return True
+        if not decl_scopes_map or not call_scope_set:
+            return False
+        for ident in tracked_idents:
+            for span in decl_scopes_map.get(ident, ()):
+                if span in call_scope_set and span[0] > guard_pos:
+                    return True
+        return False
 
     def _stmt_span(start: int) -> tuple[int, int] | None:
         pos = start
@@ -1949,6 +2021,8 @@ def _dominating_excluded_sentinels(
         return bool(stmts) and bool(re.match(r"^return\b", stmts[-1]))
 
     for cm in cond_re.finditer(block, 0, call_pos):
+        if _is_shadowed_between(cm.start()):
+            continue
         raw_subs = re.findall(r"\[([^\[\]]+)\]", cm.group(1))
         cond_norm = "][".join(_normalize_index_expr(s) for s in raw_subs)
         if cond_norm != norm_index:
@@ -2038,14 +2112,184 @@ def _parse_tree_original(
     ordered_map = ordered_struct_members or {}
 
     # Split into function blocks so calls and local automatic arrays/structs keep
-    # exact function-local identity.
+    # exact function-local and lexical-scope identity.
+    _local_scalar_decl_re = re.compile(
+        r"^\s*(?:const\s+|volatile\s+|register\s+|static\s+|unsigned\s+|signed\s+)*"
+        r"(?:int|short|long|char|s8|u8|s16|u16|s32|u32|int8_t|uint8_t|int16_t|uint16_t|int32_t|uint32_t|size_t|ssize_t)\s+"
+        r"([A-Za-z_]\w*)\b"
+    )
     func_blocks = re.split(r"(?m)^;; Function ", dump_text)
     for block in func_blocks[1:]:
         first_line = block.split("\n", 1)[0]
         fn_match = re.match(r"([A-Za-z_]\w*)", first_line)
         caller_fn = fn_match.group(1) if fn_match else "<anon>"
 
-        # 1. Inspect direct text/shop calls within this function block.
+        scopes = _compute_lexical_scopes(block)
+        default_scope = (0, len(block))
+
+        def _innermost_scope(pos: int) -> tuple[int, int]:
+            enc = _enclosing_scopes(scopes, pos)
+            return enc[0] if enc else default_scope
+
+        # 1. Extract function-local automatic integer arrays, scalar/index decl scopes,
+        #    and struct declarations/initializers FIRST so every call, write, and sentinel
+        #    guard binds to its exact enclosing lexical declaration.
+        scope_struct_types: dict[tuple[tuple[int, int], str], str] = {}
+        scope_array_keys: dict[tuple[tuple[int, int], str], str] = {}
+        ident_decl_scopes: dict[str, list[tuple[int, int]]] = {}
+        declared_local_array_keys: set[str] = set()
+        elem_assigned_arrays: dict[str, list[int]] = {}
+        elem_nonconst_arrays: set[str] = set()
+
+        for decl in _LOCAL_DECL_STRUCT_RE.finditer(block):
+            s_span = _innermost_scope(decl.start())
+            vname = decl.group(3)
+            scope_struct_types[(s_span, vname)] = decl.group(1)
+            ident_decl_scopes.setdefault(vname, []).append(s_span)
+
+        # Capture local struct/union brace initializers with exact nested DWARF types.
+        seen_init_spans: set[tuple[int, int]] = set()
+        for init_decl in re.finditer(
+            r"\b(?:struct|union)\s+([A-Za-z_]\w*)\s+([A-Za-z_]\w*)\s*(?:\[[^\]]*\]\s*)*=\s*\{",
+            block,
+        ):
+            sname, vname = init_decl.group(1), init_decl.group(2)
+            s_span = _innermost_scope(init_decl.start())
+            scope_struct_types[(s_span, vname)] = sname
+            ident_decl_scopes.setdefault(vname, []).append(s_span)
+            brace_start = init_decl.end() - 1
+            brace_end = _matching_brace(block, brace_start)
+            if brace_end is None:
+                continue
+            span = (brace_start, brace_end)
+            if span in seen_init_spans:
+                continue
+            seen_init_spans.add(span)
+            is_arr = "[" in init_decl.group(0)
+            _walk_struct_initializer(
+                block[brace_start : brace_end + 1],
+                struct_name=sname,
+                vname=vname,
+                valid_map=valid_map,
+                excluded_map=excluded_map,
+                member_struct_types=nested_types,
+                ordered_members=ordered_map,
+                out_fields=local_fields,
+                is_array_of_struct=is_arr,
+            )
+
+        # Pass 1a: collect every local finite integer array & scalar declaration with its exact scope.
+        line_spans: list[tuple[int, str]] = []
+        offset = 0
+        for raw_line in block.splitlines(keepends=True):
+            line_text = raw_line.rstrip("\r\n")
+            line_spans.append((offset, line_text))
+            arr_decl = _LOCAL_INT_ARRAY_DECL_RE.match(line_text)
+            if arr_decl:
+                vname = arr_decl.group("name")
+                init_brace = arr_decl.group("brace")
+                init_str = arr_decl.group("str")
+                decl_type = arr_decl.group("type")
+                s_span = _innermost_scope(offset)
+                key = f"{caller_fn}::@{s_span[0]}:{s_span[1]}::{vname}"
+                scope_array_keys[(s_span, vname)] = key
+                ident_decl_scopes.setdefault(vname, []).append(s_span)
+                declared_local_array_keys.add(key)
+                if init_brace is not None:
+                    vals = _extract_brace_int_values(init_brace)
+                    if vals is not None:
+                        local_integer_arrays[key] = vals
+                    else:
+                        unresolved_local_arrays.add(key)
+                elif init_str is not None:
+                    is_signed_byte = decl_type in ("s8", "int8_t") or "signed" in decl_type
+                    local_integer_arrays[key] = _decode_c_byte_string(
+                        init_str, signed=is_signed_byte
+                    )
+            else:
+                scalar_decl = _local_scalar_decl_re.match(line_text)
+                if scalar_decl:
+                    vname = scalar_decl.group(1)
+                    ident_decl_scopes.setdefault(vname, []).append(_innermost_scope(offset))
+            offset += len(raw_line)
+
+        def _resolve_local_array(pos: int, name: str) -> tuple[str | None, int]:
+            for s_span in _enclosing_scopes(scopes, pos):
+                key = scope_array_keys.get((s_span, name))
+                if key is not None:
+                    return key, s_span[0]
+            key = scope_array_keys.get((default_scope, name))
+            return (key, default_scope[0]) if key is not None else (None, 0)
+
+        def _resolve_local_struct(pos: int, name: str) -> str | None:
+            for s_span in _enclosing_scopes(scopes, pos):
+                sname = scope_struct_types.get((s_span, name))
+                if sname is not None:
+                    return sname
+            return scope_struct_types.get((default_scope, name))
+
+        # Pass 1b: track element writes & member assignments bound to exact lexical scopes.
+        for line_off, line_text in line_spans:
+            if _LOCAL_INT_ARRAY_DECL_RE.match(line_text):
+                continue
+
+            for em in _LOCAL_ARRAY_ELEM_ASSIGN_RE.finditer(line_text):
+                vname, _idx_expr, rhs = em.group(1), em.group(2), em.group(3)
+                key, _ = _resolve_local_array(line_off + em.start(), vname)
+                if key is not None:
+                    cleaned = _strip_tree_casts(rhs)
+                    if _INT_LITERAL_RE.fullmatch(cleaned):
+                        elem_assigned_arrays.setdefault(key, []).append(int(cleaned, 0))
+                    else:
+                        elem_nonconst_arrays.add(key)
+
+            for cm in _LOCAL_CHAIN_ASSIGN_RE.finditer(line_text):
+                vname, chain_str, rhs = cm.group(1), cm.group(2), cm.group(3)
+                cleaned = _strip_tree_casts(rhs)
+                if not _INT_LITERAL_RE.fullmatch(cleaned):
+                    continue
+                parts = [p for p in re.split(r"\.|->", chain_str) if p]
+                if not parts:
+                    continue
+                fname = parts[-1]
+                if fname not in MESSAGE_FIELD_NAMES:
+                    continue
+                cur_struct: str | None = _resolve_local_struct(line_off + cm.start(), vname)
+                for mid_field in parts[:-1]:
+                    info = (
+                        nested_types.get((cur_struct, mid_field))
+                        if cur_struct is not None
+                        else None
+                    )
+                    cur_struct = info[0] if info is not None else None
+                if not _struct_type_accepts_field(
+                    cur_struct, fname, valid_map, excluded_map, ordered_map
+                ):
+                    continue
+                local_fields.append({
+                    "symbol": f"<local:{vname}>",
+                    "struct": cur_struct or "<local>",
+                    "field": fname,
+                    "value": int(cleaned, 0),
+                })
+
+        # Finalize local finite arrays: always include reachable writes into initialized
+        # arrays and fail closed on any non-constant write.
+        for key in declared_local_array_keys:
+            if key in elem_nonconst_arrays:
+                local_integer_arrays.pop(key, None)
+                unresolved_local_arrays.add(key)
+            elif key in elem_assigned_arrays:
+                existing = list(local_integer_arrays.get(key, ()))
+                for val in elem_assigned_arrays[key]:
+                    if val not in existing:
+                        existing.append(val)
+                local_integer_arrays[key] = existing
+            elif key not in local_integer_arrays:
+                unresolved_local_arrays.add(key)
+
+        # 2. Inspect direct text/shop calls within this function block, binding each
+        #    array operand and sentinel guard to its exact lexical declaration.
         for match in _CALL_NAME_RE.finditer(block):
             func_name = match.group(1)
             line_start = block.rfind("\n", 0, match.start()) + 1
@@ -2083,6 +2327,8 @@ def _parse_tree_original(
                 item_expr = _strip_tree_casts(raw_args[0])
                 if _INT_LITERAL_RE.fullmatch(item_expr):
                     helpbox_item_arg = int(item_expr, 0) & 0xFFFF
+            call_pos = match.start()
+            call_enclosing = _enclosing_scopes(scopes, call_pos)
 
             def _inspect_operand(arg_index: int, raw_operand: str, is_shop: bool) -> None:
                 operand = _strip_tree_casts(raw_operand)
@@ -2108,14 +2354,22 @@ def _parse_tree_original(
                 arr_parsed = _parse_full_array_operand(operand)
                 if arr_parsed is not None:
                     sym, offset_delta, norm_index = arr_parsed
+                    local_key, min_guard_pos = _resolve_local_array(call_pos, sym)
                     sentinels = _dominating_excluded_sentinels(
-                        block, match.start(), sym, norm_index
+                        block,
+                        call_pos,
+                        sym,
+                        norm_index,
+                        min_guard_pos=min_guard_pos,
+                        enclosing_call_scopes=call_enclosing,
+                        ident_decl_scopes=ident_decl_scopes,
                     )
                     ref_entry: dict[str, Any] = {
                         "caller": caller_fn,
                         "function": func_name,
                         "arg_index": arg_index,
                         "symbol": sym,
+                        "local_key": local_key,
                         "is_shop": is_shop,
                         "offset_delta": offset_delta,
                     }
@@ -2136,7 +2390,7 @@ def _parse_tree_original(
                 if arg_index < len(raw_args):
                     _inspect_operand(arg_index, raw_args[arg_index], True)
 
-        # 1b. Capture StartSubtitleHelp(..., GetStringFromIndex(CONST)) and SetEventSlotC(CONST).
+        # 2b. Capture StartSubtitleHelp(..., GetStringFromIndex(CONST)) and SetEventSlotC(CONST).
         for sub_m in re.finditer(
             r"\bStartSubtitleHelp\s*\([^;{}]*?GetStringFromIndex\s*\(\s*"
             r"(?:\([^)]*\)\s*)*(0[xX][0-9A-Fa-f]+|\d+)\s*\)",
@@ -2148,125 +2402,6 @@ def _parse_tree_original(
             block,
         ):
             event_slot_c_targets.add(int(slotc_m.group(1), 0))
-
-        # 2. Extract function-local automatic integer arrays and struct declarations/initializers.
-        var_types: dict[str, str] = {}
-        declared_local_arrays: set[str] = set()
-        elem_assigned_arrays: dict[str, list[int]] = {}
-        elem_nonconst_arrays: set[str] = set()
-
-        # Scan full block for brace-initialized local declarations (including multi-line).
-        for decl in _LOCAL_DECL_STRUCT_RE.finditer(block):
-            var_types[decl.group(3)] = decl.group(1)
-
-        # Capture local struct/union brace initializers with exact nested DWARF types.
-        seen_init_spans: set[tuple[int, int]] = set()
-        for init_decl in re.finditer(
-            r"\b(?:struct|union)\s+([A-Za-z_]\w*)\s+([A-Za-z_]\w*)\s*(?:\[[^\]]*\]\s*)*=\s*\{",
-            block,
-        ):
-            sname, vname = init_decl.group(1), init_decl.group(2)
-            var_types[vname] = sname
-            brace_start = init_decl.end() - 1
-            brace_end = _matching_brace(block, brace_start)
-            if brace_end is None:
-                continue
-            span = (brace_start, brace_end)
-            if span in seen_init_spans:
-                continue
-            seen_init_spans.add(span)
-            is_arr = "[" in init_decl.group(0)
-            _walk_struct_initializer(
-                block[brace_start : brace_end + 1],
-                struct_name=sname,
-                vname=vname,
-                valid_map=valid_map,
-                excluded_map=excluded_map,
-                member_struct_types=nested_types,
-                ordered_members=ordered_map,
-                out_fields=local_fields,
-                is_array_of_struct=is_arr,
-            )
-
-        # Capture local finite integer array declarations (with brace or C-string initializers).
-        for line in block.splitlines():
-            arr_decl = _LOCAL_INT_ARRAY_DECL_RE.match(line)
-            if arr_decl:
-                vname = arr_decl.group("name")
-                init_brace = arr_decl.group("brace")
-                init_str = arr_decl.group("str")
-                decl_type = arr_decl.group("type")
-                key = f"{caller_fn}::{vname}"
-                declared_local_arrays.add(vname)
-                if init_brace is not None:
-                    vals = _extract_brace_int_values(init_brace)
-                    if vals is not None:
-                        local_integer_arrays[key] = vals
-                    else:
-                        unresolved_local_arrays.add(key)
-                elif init_str is not None:
-                    is_signed_byte = decl_type in ("s8", "int8_t") or "signed" in decl_type
-                    local_integer_arrays[key] = _decode_c_byte_string(
-                        init_str, signed=is_signed_byte
-                    )
-                continue
-
-            # Track element-by-element writes to local finite arrays (both initialized and uninitialized).
-            for em in _LOCAL_ARRAY_ELEM_ASSIGN_RE.finditer(line):
-                vname, _idx_expr, rhs = em.group(1), em.group(2), em.group(3)
-                if vname in declared_local_arrays:
-                    cleaned = _strip_tree_casts(rhs)
-                    if _INT_LITERAL_RE.fullmatch(cleaned):
-                        elem_assigned_arrays.setdefault(vname, []).append(int(cleaned, 0))
-                    else:
-                        elem_nonconst_arrays.add(vname)
-
-            # Track dotted/arrow member assignments resolving nested declaring struct types.
-            for cm in _LOCAL_CHAIN_ASSIGN_RE.finditer(line):
-                vname, chain_str, rhs = cm.group(1), cm.group(2), cm.group(3)
-                cleaned = _strip_tree_casts(rhs)
-                if not _INT_LITERAL_RE.fullmatch(cleaned):
-                    continue
-                parts = [p for p in re.split(r"\.|->", chain_str) if p]
-                if not parts:
-                    continue
-                fname = parts[-1]
-                if fname not in MESSAGE_FIELD_NAMES:
-                    continue
-                cur_struct: str | None = var_types.get(vname)
-                for mid_field in parts[:-1]:
-                    info = (
-                        nested_types.get((cur_struct, mid_field))
-                        if cur_struct is not None
-                        else None
-                    )
-                    cur_struct = info[0] if info is not None else None
-                if not _struct_type_accepts_field(
-                    cur_struct, fname, valid_map, excluded_map, ordered_map
-                ):
-                    continue
-                local_fields.append({
-                    "symbol": f"<local:{vname}>",
-                    "struct": cur_struct or "<local>",
-                    "field": fname,
-                    "value": int(cleaned, 0),
-                })
-
-        # Finalize local finite arrays: always include reachable writes into initialized
-        # arrays and fail closed on any non-constant write.
-        for vname in declared_local_arrays:
-            key = f"{caller_fn}::{vname}"
-            if vname in elem_nonconst_arrays:
-                local_integer_arrays.pop(key, None)
-                unresolved_local_arrays.add(key)
-            elif vname in elem_assigned_arrays:
-                existing = list(local_integer_arrays.get(key, ()))
-                for val in elem_assigned_arrays[vname]:
-                    if val not in existing:
-                        existing.append(val)
-                local_integer_arrays[key] = existing
-            elif key not in local_integer_arrays:
-                unresolved_local_arrays.add(key)
 
     # Deduplicate local_fields preserving order (GCC prints declarations twice in -tree-original).
     dedup_local: list[dict[str, Any]] = []
@@ -2801,7 +2936,10 @@ def extract_renderer_observations(
             caller = ref.get("caller")
             delta = int(ref.get("offset_delta", 0))
             guarded = set(ref.get("guarded_sentinels", ()))
-            local_key = f"{caller}::{sym}" if caller else None
+            if "local_key" in ref:
+                local_key = ref["local_key"]
+            else:
+                local_key = f"{caller}::{sym}" if caller else None
             values = (
                 local_arrays.get(local_key)
                 if local_key is not None and local_key in local_arrays
@@ -2935,7 +3073,10 @@ def validate_compiled_references(
             sym = ref["symbol"]
             caller = ref.get("caller")
             delta = int(ref.get("offset_delta", 0))
-            local_key = f"{caller}::{sym}" if caller else None
+            if "local_key" in ref:
+                local_key = ref["local_key"]
+            else:
+                local_key = f"{caller}::{sym}" if caller else None
             local_arrays = obs.get("local_integer_arrays", {})
             unresolved_locals = set(obs.get("unresolved_local_arrays", ()))
             values = None
@@ -3006,7 +3147,16 @@ def validate_compiled_references(
                     f"{src}: event {ep['symbol']} DISPLAYFACE speaker slot {ep['slot']} "
                     "is outside 0..7"
                 )
-            if valid_portrait_ids is not None and ep["portrait_id"] not in valid_portrait_ids:
+            if ep["kind"] in ("WM_SHOWPORTRAIT", "WM_CLEARPORTRAIT") and not (0 <= ep["slot"] <= 1):
+                raise CompiledInputError(
+                    f"{src}: event {ep['symbol']} {ep['kind']} world-map face slot "
+                    f"{ep['slot']} is outside 0..1"
+                )
+            if (
+                valid_portrait_ids is not None
+                and ep["portrait_id"] is not None
+                and ep["portrait_id"] not in valid_portrait_ids
+            ):
                 raise CompiledInputError(
                     f"{src}: event {ep['symbol']} {ep['kind']} portrait operand "
                     f"0x{ep['portrait_id']:04X} is not an active portrait"
@@ -3065,7 +3215,10 @@ def validate_compiled_references(
             caller = ref.get("caller")
             delta = int(ref.get("offset_delta", 0))
             guarded = set(ref.get("guarded_sentinels", ()))
-            local_key = f"{caller}::{sym}" if caller else None
+            if "local_key" in ref:
+                local_key = ref["local_key"]
+            else:
+                local_key = f"{caller}::{sym}" if caller else None
             values = (
                 local_arrays.get(local_key)
                 if local_key is not None and local_key in local_arrays
