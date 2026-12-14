@@ -1358,7 +1358,7 @@ def _resolve_description_target_ids(
                                     "is outside the active set"
                                 )
                             found.add(value)
-            else:
+            elif compiled_description_targets is None:
                 c_path = repo_root / default_c
                 if c_path.is_file():
                     source_text = c_path.read_text(encoding="utf-8")
@@ -1807,6 +1807,21 @@ def build_game_catalog(
             if renderer_observations is not None
             else None
         )
+        compiled_ending_title_targets = (
+            renderer_observations.get("ending_title_targets")
+            if renderer_observations is not None
+            else None
+        )
+        compiled_ending_body_targets = (
+            renderer_observations.get("ending_body_targets")
+            if renderer_observations is not None
+            else None
+        )
+        compiled_direct_single_line_system = (
+            renderer_observations.get("direct_single_line_system")
+            if renderer_observations is not None
+            else None
+        )
         compiled_helpbox_max_lines = (
             renderer_observations["helpbox_max_lines"]
             if renderer_observations is not None
@@ -1822,6 +1837,7 @@ def build_game_catalog(
             event_root=event_root_path,
             compiled_models=compiled_models,
             compiled_direct_system=compiled_direct_system,
+            compiled_direct_single_line_system=compiled_direct_single_line_system,
             compiled_direct_talk=compiled_direct_talk,
             compiled_direct_box=compiled_direct_box,
             compiled_direct_helpbox=compiled_direct_helpbox,
@@ -1829,6 +1845,8 @@ def build_game_catalog(
             compiled_direct_cg_widths=compiled_direct_cg_widths,
             compiled_direct_subtitle=compiled_direct_subtitle,
             compiled_ending_targets=compiled_ending_targets,
+            compiled_ending_title_targets=compiled_ending_title_targets,
+            compiled_ending_body_targets=compiled_ending_body_targets,
             compiled_helpbox_max_lines=compiled_helpbox_max_lines,
             fixed_label_ids=fixed_label_ids,
             description_target_ids=description_label_ids,
@@ -1850,6 +1868,7 @@ def build_game_catalog(
                 event_root=event_root_path,
                 compiled_models=compiled_models,
                 compiled_direct_system=compiled_direct_system,
+                compiled_direct_single_line_system=compiled_direct_single_line_system,
                 compiled_direct_talk=compiled_direct_talk,
                 compiled_direct_box=compiled_direct_box,
                 compiled_direct_helpbox=compiled_direct_helpbox,
@@ -1857,6 +1876,8 @@ def build_game_catalog(
                 compiled_direct_cg_widths=compiled_direct_cg_widths,
                 compiled_direct_subtitle=compiled_direct_subtitle,
                 compiled_ending_targets=compiled_ending_targets,
+                compiled_ending_title_targets=compiled_ending_title_targets,
+                compiled_ending_body_targets=compiled_ending_body_targets,
                 compiled_helpbox_max_lines=compiled_helpbox_max_lines,
                 fixed_label_ids=fixed_label_ids,
                 description_target_ids=description_label_ids,
@@ -2273,6 +2294,11 @@ def admit_english_catalog(
                 if renderer_observations is not None
                 else None
             ),
+            compiled_direct_single_line_system=(
+                renderer_observations.get("direct_single_line_system")
+                if renderer_observations is not None
+                else None
+            ),
             compiled_direct_talk=(
                 renderer_observations["direct_talk"]
                 if renderer_observations is not None
@@ -2305,6 +2331,16 @@ def admit_english_catalog(
             ),
             compiled_ending_targets=(
                 renderer_observations["ending_targets"]
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_ending_title_targets=(
+                renderer_observations.get("ending_title_targets")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_ending_body_targets=(
+                renderer_observations.get("ending_body_targets")
                 if renderer_observations is not None
                 else None
             ),

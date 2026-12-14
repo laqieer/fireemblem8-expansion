@@ -889,9 +889,23 @@ def validate_token_widths(
             continue
         if renderer == TextRenderer.HELPBOX and metrics.is_native_english:
             # Non-UTF-8 HelpBoxTextScroll_OnLoop (src/helpbox.c:328-348) only handles
-            # 0x00 ([X]), 0x01 ([NL]), and 0x04 ([....]). Any other byte falls into
-            # Text_DrawCharacterAscii (src/fontgrp.c), drawing glyphs[b] ?? glyphs['?'].
-            def _native_hb_byte_width(byte_val: int) -> int:
+            # 0x00 ([X]), 0x01 ([NL]), and 0x04 ([....]); 0x1F ([.]) is a 0px spacer glyph,
+            # while HelpBoxDescriptionHasVisibleContent -> GetStringTextLenASCII dereferences
+            # gActiveFont->glyphs[b] directly without a NULL guard. Reject unsupported controls.
+            if token.kind == "control" and token.control not in (0x01, 0x04, 0x1F):
+                raise TextWidthContractError(
+                    f"{source_name}: control opcode 0x{token.control:02X} is unsupported "
+                    "in non-UTF-8 HelpBox"
+                )
+            if token.kind == "extended":
+                raise TextWidthContractError(
+                    f"{source_name}: extended control 0x80 0x{token.scalar:02X} is unsupported "
+                    "in non-UTF-8 HelpBox"
+                )
+        elif renderer == TextRenderer.TEXT and metrics.is_native_english:
+            # Non-UTF-8 Text_DrawStringASCII (src/fontgrp.c:1196-1204) stops only at 0x00/0x01
+            # and draws every other byte via Text_DrawCharacterAscii (glyphs[b] ?? glyphs['?']).
+            def _native_text_byte_width(byte_val: int) -> int:
                 if byte_val in metrics.ascii_widths:
                     return metrics.ascii_widths[byte_val]
                 if 0x3F in metrics.ascii_widths:
@@ -901,7 +915,7 @@ def validate_token_widths(
                 )
 
             if token.kind == "control" and token.control not in (0x01, 0x04):
-                adv = _native_hb_byte_width(token.control)
+                adv = _native_text_byte_width(token.control)
                 if adv:
                     width += adv
                     saw_visible = True
@@ -913,7 +927,7 @@ def validate_token_widths(
                         )
                 continue
             if token.kind == "extended" and token.scalar is not None:
-                adv = _native_hb_byte_width(0x80) + _native_hb_byte_width(token.scalar)
+                adv = _native_text_byte_width(0x80) + _native_text_byte_width(token.scalar)
                 if adv:
                     width += adv
                     saw_visible = True
@@ -975,6 +989,21 @@ def validate_payload_width(
     max_lines: int | None = None,
 ) -> Dict[str, int]:
     """Reject any control-delimited rendered line exceeding its VWF or row limit."""
+
+    if renderer == TextRenderer.HELPBOX and metrics.is_native_english:
+        # Validate the raw non-UTF-8 byte stream before tokenization so extended sequences
+        # like 0x80 0x01 cannot hide newlines/argument bytes from HelpBoxTextScroll_OnLoop
+        # or trigger a NULL glyph dereference in GetStringTextLenASCII.
+        body = payload[:-1] if payload.endswith(b"\x00") else payload
+        for b in body:
+            if b == 0x80:
+                raise TextWidthContractError(
+                    f"{source_name}: extended control 0x80 is unsupported in non-UTF-8 HelpBox"
+                )
+            if b < 0x20 and b not in (0x01, 0x04, 0x1F):
+                raise TextWidthContractError(
+                    f"{source_name}: control opcode 0x{b:02X} is unsupported in non-UTF-8 HelpBox"
+                )
 
     return validate_token_widths(
         _tokenize_payload(
@@ -1302,6 +1331,7 @@ def classify_targets(
     event_root: Path | None = None,
     compiled_models: Mapping[int, Tuple[EventContinuationModel, ...]] | None = None,
     compiled_direct_system: Mapping[int, Tuple[str, ...]] | None = None,
+    compiled_direct_single_line_system: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_talk: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_box: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_helpbox: Mapping[int, Tuple[str, ...]] | None = None,
@@ -1309,6 +1339,8 @@ def classify_targets(
     compiled_direct_cg_widths: Mapping[int, int] | None = None,
     compiled_direct_subtitle: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_ending_targets: Iterable[int] | None = None,
+    compiled_ending_title_targets: Iterable[int] | None = None,
+    compiled_ending_body_targets: Iterable[int] | None = None,
     compiled_helpbox_max_lines: Mapping[int, int] | None = None,
     fixed_label_ids: Iterable[int] | None = None,
     description_target_ids: Iterable[int] | None = None,
@@ -1370,6 +1402,39 @@ def classify_targets(
             measure_only=True,
         )
 
+    # Native ending allocations in src/ending_details.c:447-453:
+    # title = 15 tiles (120px) x 2 rows; solo/paired body = 26 tiles (208px) x 5 rows.
+    ending_title_ids: frozenset[int]
+    ending_body_ids: frozenset[int]
+    if compiled_ending_title_targets is not None or compiled_ending_body_targets is not None:
+        ending_title_ids = frozenset(compiled_ending_title_targets or ()) & uses.keys()
+        ending_body_ids = frozenset(compiled_ending_body_targets or ()) & uses.keys()
+    elif compiled_ending_targets is None and target_count == 3414 and compiled_models is None:
+        from .ending_metrics import _ending_contract
+        ec = _ending_contract(repo_root)
+        ending_title_ids = frozenset(ec["title_ids"]) & uses.keys()
+        ending_body_ids = (frozenset(ec["solo_ids"]) | frozenset(ec["paired_ids"])) & uses.keys()
+    else:
+        ending_title_ids = frozenset()
+        ending_body_ids = frozenset()
+    for target_id in ending_title_ids:
+        add(
+            target_id,
+            registry.ending_context,
+            TextRenderer.TEXT,
+            "ending-details title allocation (120px x 2 rows)",
+            max_pixels=120,
+            max_lines=2,
+        )
+    for target_id in ending_body_ids:
+        add(
+            target_id,
+            registry.ending_context,
+            TextRenderer.TEXT,
+            "ending-details body allocation (208px x 5 rows)",
+            max_pixels=208,
+            max_lines=5,
+        )
     ending_ids = (
         frozenset(compiled_ending_targets) & uses.keys()
         if compiled_ending_targets is not None
@@ -1378,7 +1443,7 @@ def classify_targets(
             if target_count == 3414 and compiled_models is None
             else frozenset()
         )
-    )
+    ) - ending_title_ids - ending_body_ids
     for target_id in ending_ids:
         add(
             target_id,
@@ -1479,13 +1544,37 @@ def classify_targets(
                 add(target_id, registry.talk_context, TextRenderer.TALK, source)
 
     if compiled_direct_system is not None:
+        single_line_map = compiled_direct_single_line_system or {}
         for target_id, reasons in compiled_direct_system.items():
             if target_id in uses:
+                is_single = target_id in single_line_map
                 for reason in reasons:
-                    add(target_id, registry.default_context, TextRenderer.TEXT, reason)
+                    add(
+                        target_id,
+                        registry.default_context,
+                        TextRenderer.TEXT,
+                        reason,
+                        max_lines=1 if is_single else None,
+                    )
+        for target_id, reasons in single_line_map.items():
+            if target_id in uses and target_id not in compiled_direct_system:
+                for reason in reasons:
+                    add(
+                        target_id,
+                        registry.default_context,
+                        TextRenderer.TEXT,
+                        reason,
+                        max_lines=1,
+                    )
     else:
         for target_id, reason in _direct_system_target_ids(repo_root, target_count).items():
-            add(target_id, registry.default_context, TextRenderer.TEXT, reason)
+            add(
+                target_id,
+                registry.default_context,
+                TextRenderer.TEXT,
+                reason,
+                max_lines=1,
+            )
 
     if compiled_direct_talk is not None:
         for target_id, reasons in compiled_direct_talk.items():
@@ -1632,6 +1721,7 @@ def apply_width_contract(
     event_root: Path | None = None,
     compiled_models: Mapping[int, Tuple[EventContinuationModel, ...]] | None = None,
     compiled_direct_system: Mapping[int, Tuple[str, ...]] | None = None,
+    compiled_direct_single_line_system: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_talk: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_box: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_helpbox: Mapping[int, Tuple[str, ...]] | None = None,
@@ -1639,6 +1729,8 @@ def apply_width_contract(
     compiled_direct_cg_widths: Mapping[int, int] | None = None,
     compiled_direct_subtitle: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_ending_targets: Iterable[int] | None = None,
+    compiled_ending_title_targets: Iterable[int] | None = None,
+    compiled_ending_body_targets: Iterable[int] | None = None,
     compiled_helpbox_max_lines: Mapping[int, int] | None = None,
     fixed_label_ids: Iterable[int] | None = None,
     description_target_ids: Iterable[int] | None = None,
@@ -1668,6 +1760,7 @@ def apply_width_contract(
         event_root=event_root,
         compiled_models=compiled_models,
         compiled_direct_system=compiled_direct_system,
+        compiled_direct_single_line_system=compiled_direct_single_line_system,
         compiled_direct_talk=compiled_direct_talk,
         compiled_direct_box=compiled_direct_box,
         compiled_direct_helpbox=compiled_direct_helpbox,
@@ -1675,6 +1768,8 @@ def apply_width_contract(
         compiled_direct_cg_widths=compiled_direct_cg_widths,
         compiled_direct_subtitle=compiled_direct_subtitle,
         compiled_ending_targets=compiled_ending_targets,
+        compiled_ending_title_targets=compiled_ending_title_targets,
+        compiled_ending_body_targets=compiled_ending_body_targets,
         compiled_helpbox_max_lines=compiled_helpbox_max_lines,
         fixed_label_ids=fixed_label_ids,
         description_target_ids=description_target_ids,
@@ -1731,6 +1826,7 @@ def apply_width_contract(
         inserted = 0
         may_wrap = rewrite and not fallback and all(
             registry.contexts[item.context].allow_generated_wrap
+            and item.max_lines != 1
             for item in requirements
             if not item.measure_only
         )
