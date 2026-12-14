@@ -1302,6 +1302,114 @@ class RendererQualificationTests(unittest.TestCase):
             )
             self.assertTrue(any("算" in s for s in style_strings["system"]))
 
+            # 6. Round-5 edge cases:
+            # 6a. Leading blank lines ([NL][NL][NL]A[X]) advance physical row past 3-row capacity!
+            from scripts.localization.game_locales.width_contract import (
+                WidthMetrics,
+                _split_cg_name_prefix,
+                validate_payload_width,
+            )
+
+            metrics_r5 = _synthetic_font_metrics(ascii_system={ord("W"): 8})
+            with self.assertRaisesRegex(TextWidthContractError, r"rendered row 4, exceeding 3-row"):
+                validate_payload_width(
+                    b"\x01\x01\x01A\x00",
+                    metrics=WidthMetrics(
+                        locale="en",
+                        style="talk",
+                        ascii_widths=metrics_r5["ascii"]["talk"],
+                        cjk_widths={},
+                    ),
+                    renderer=TextRenderer.TEXT,
+                    max_pixels=192,
+                    max_lines=3,
+                    source_name="blank-row-overflow",
+                )
+            # 6b. StartHelpBoxTextInit(0xFFFE, msg) (HB_EXTINFO_SAVEINFO) caps to 2 rows!
+            src.write_text(
+                '#include "global.h"\n#include "helpbox.h"\n'
+                "void ShowSaveHelp(void) { StartHelpBoxTextInit(0xFFFE, 1); }\n",
+                encoding="ascii",
+            )
+            fixture_save_hb = _write_minimal_fixture(
+                work / "save_helpbox_2rows",
+                en_texts=[("MSG_000", "[X]"), ("MSG_001", "L1[NL]L2[NL]L3[X]")],
+            )
+            with self.assertRaisesRegex(GameCatalogError, r"exceeding 2-row capacity"):
+                build_game_catalog(
+                    english_texts_path=fixture_save_hb["texts"],
+                    english_definitions_path=fixture_save_hb["defs"],
+                    target_header_path=fixture_save_hb["header"],
+                    mapping_path=fixture_save_hb["mapping"],
+                    ja_indexed_path=fixture_save_hb["ja_indexed"],
+                    ja_raw_path=fixture_save_hb["ja_raw"],
+                    zh_indexed_path=fixture_save_hb["zh_indexed"],
+                    zh_raw_path=fixture_save_hb["zh_raw"],
+                    compile_context_path=ctx,
+                    event_root_path=fixture_save_hb["events"],
+                    fixed_width_aliases_path=fixture_save_hb["aliases"],
+                    font_metrics=metrics_r5,
+                    enabled_locales=("ja",),
+                )
+            # 6c. CG [SetName] box enforces 48px cap (CgText_DrawNameBox GetStringTextCenteredPos(48)).
+            src.write_text(
+                '#include "global.h"\n#include "cgtext.h"\n'
+                "void ShowCgName(void) { StartCgText(0, 0, 20, 4, 1, 0, -1, 0); }\n",
+                encoding="ascii",
+            )
+            fixture_cg_48 = _write_minimal_fixture(
+                work / "cg_name_48px",
+                en_texts=[("MSG_000", "[X]"), ("MSG_001", "CgBody[X]")],
+                ja_texts=["", "[CTRL:0080][CTRL:0023]WWWWWWW[CTRL:0001]あ"],
+            )
+            # 'W' is 8px in synthetic metrics -> 7 * 8 = 56px > 48px (previously passed 64px!).
+            with self.assertRaisesRegex(GameCatalogError, r"exceeding 48px"):
+                build_game_catalog(
+                    english_texts_path=fixture_cg_48["texts"],
+                    english_definitions_path=fixture_cg_48["defs"],
+                    target_header_path=fixture_cg_48["header"],
+                    mapping_path=fixture_cg_48["mapping"],
+                    ja_indexed_path=fixture_cg_48["ja_indexed"],
+                    ja_raw_path=fixture_cg_48["ja_raw"],
+                    zh_indexed_path=fixture_cg_48["zh_indexed"],
+                    zh_raw_path=fixture_cg_48["zh_raw"],
+                    compile_context_path=ctx,
+                    event_root_path=fixture_cg_48["events"],
+                    fixed_width_aliases_path=fixture_cg_48["aliases"],
+                    font_metrics=metrics_r5,
+                    enabled_locales=("ja",),
+                )
+            # 6d. Unterminated [SetName] without [NL] is rejected as corrupt input.
+            fixture_cg_unterm = _write_minimal_fixture(
+                work / "cg_name_unterminated",
+                en_texts=[("MSG_000", "[X]"), ("MSG_001", "CgBody[X]")],
+                ja_texts=["", "[CTRL:0080][CTRL:0023]あああ"],
+            )
+            with self.assertRaisesRegex(GameCatalogError, r"unterminated \[SetName\]"):
+                build_game_catalog(
+                    english_texts_path=fixture_cg_unterm["texts"],
+                    english_definitions_path=fixture_cg_unterm["defs"],
+                    target_header_path=fixture_cg_unterm["header"],
+                    mapping_path=fixture_cg_unterm["mapping"],
+                    ja_indexed_path=fixture_cg_unterm["ja_indexed"],
+                    ja_raw_path=fixture_cg_unterm["ja_raw"],
+                    zh_indexed_path=fixture_cg_unterm["zh_indexed"],
+                    zh_raw_path=fixture_cg_unterm["zh_raw"],
+                    compile_context_path=ctx,
+                    event_root_path=fixture_cg_unterm["events"],
+                    fixed_width_aliases_path=fixture_cg_unterm["aliases"],
+                    font_metrics=metrics_r5,
+                    enabled_locales=("ja",),
+                )
+            # 6e. _split_cg_name_prefix splits on tokenized [NL], NOT raw 0x01 inside control operands!
+            from scripts.localization.game_locales.width_contract import _split_cg_name_prefix
+
+            # 0x80 0x23 ('A') (0x10 0x01 0x02 = LoadFace operand containing 0x01) 0x01 ('B') 0x00
+            raw_cg = b"\x80\x23A\x10\x01\x02\x01B\x00"
+            name_part, _, body_part = _split_cg_name_prefix(raw_cg, native_english=True)
+            self.assertEqual(name_part, b"A\x10\x01\x02\x00")
+            self.assertEqual(body_part, b"B\x00")
+
 
 if __name__ == "__main__":
     unittest.main()

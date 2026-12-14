@@ -44,7 +44,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 8
+OBSERVATION_SCHEMA_VERSION = 9
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 
@@ -889,6 +889,9 @@ def _collect_struct_fields(
                         if eff_idx is not None:
                             entry["item_index"] = eff_idx
                     elif struct_name == "ItemData" and member_name == "descTextId":
+                        eff_idx = array_index if array_index is not None else item_number_value
+                        if eff_idx is not None:
+                            entry["item_index"] = eff_idx
                         if item_attributes_value is not None:
                             entry["item_attributes"] = item_attributes_value
                     out_fields.append(entry)
@@ -2069,12 +2072,17 @@ def _parse_tree_original(
                     raw_args.append(part)
 
             cg_viewport_px: int | None = None
+            helpbox_item_arg: int | None = None
             if func_name == "StartCgText" and len(raw_args) > 2:
                 width_expr = _strip_tree_casts(raw_args[2])
                 if _INT_LITERAL_RE.fullmatch(width_expr):
                     width_tiles = int(width_expr, 0)
                     if width_tiles > 0:
                         cg_viewport_px = width_tiles * 8
+            elif func_name == "StartHelpBoxTextInit" and len(raw_args) > 0:
+                item_expr = _strip_tree_casts(raw_args[0])
+                if _INT_LITERAL_RE.fullmatch(item_expr):
+                    helpbox_item_arg = int(item_expr, 0) & 0xFFFF
 
             def _inspect_operand(arg_index: int, raw_operand: str, is_shop: bool) -> None:
                 operand = _strip_tree_casts(raw_operand)
@@ -2093,6 +2101,8 @@ def _parse_tree_original(
                         }
                         if cg_viewport_px is not None:
                             call_entry["viewport_px"] = cg_viewport_px
+                        if helpbox_item_arg is not None:
+                            call_entry["helpbox_item"] = helpbox_item_arg
                         direct_calls.append(call_entry)
                     return
                 arr_parsed = _parse_full_array_operand(operand)
@@ -2113,6 +2123,8 @@ def _parse_tree_original(
                         ref_entry["guarded_sentinels"] = sentinels
                     if cg_viewport_px is not None:
                         ref_entry["viewport_px"] = cg_viewport_px
+                    if helpbox_item_arg is not None:
+                        ref_entry["helpbox_item"] = helpbox_item_arg
                     array_call_refs.append(ref_entry)
 
             if func_name in DIRECT_MESSAGE_CALLS:
@@ -2701,6 +2713,7 @@ def extract_renderer_observations(
         *,
         arg_index: int | None = None,
         viewport_px: int | None = None,
+        helpbox_item: int | None = None,
     ) -> None:
         if not (0 <= tid < target_count):
             return
@@ -2716,6 +2729,15 @@ def extract_renderer_observations(
             direct_box.setdefault(tid, set()).add(f"{fn} consumer in {src}")
         elif family == "helpbox":
             direct_helpbox.setdefault(tid, set()).add(f"{fn} consumer in {src}")
+            if isinstance(helpbox_item, int):
+                if helpbox_item == 0xFFFE:  # HB_EXTINFO_SAVEINFO (pretext_lines = 1 -> 2 rows)
+                    rows = 2
+                elif (helpbox_item & 0xFF) in item_attrs_by_index:
+                    rows = _helpbox_rows_for_item_attributes(item_attrs_by_index[helpbox_item & 0xFF])
+                else:
+                    rows = 3
+                prev_rows = helpbox_max_lines.get(tid)
+                helpbox_max_lines[tid] = rows if prev_rows is None else min(prev_rows, rows)
         elif family == "cg":
             direct_cg.setdefault(tid, set()).add(f"{fn} consumer in {src}")
             if isinstance(viewport_px, int) and viewport_px > 0:
@@ -2723,6 +2745,16 @@ def extract_renderer_observations(
                 direct_cg_widths[tid] = (
                     viewport_px if prev is None else min(prev, viewport_px)
                 )
+
+    # First collect ItemData attributes by item index so StartHelpBoxTextInit(item, msg) resolves rows.
+    item_attrs_by_index: dict[int, int] = {}
+    for obs in observations:
+        for item in obs.get("retained_fields", ()):
+            if item.get("struct") == "ItemData" and item.get("field") == "descTextId":
+                idx = item.get("item_index")
+                attrs = item.get("item_attributes")
+                if isinstance(idx, int) and isinstance(attrs, int):
+                    item_attrs_by_index[idx] = attrs
 
     for obs in observations:
         src = obs["selected_source"]
@@ -2760,6 +2792,7 @@ def extract_renderer_observations(
                 src,
                 arg_index=call.get("arg_index"),
                 viewport_px=call.get("viewport_px"),
+                helpbox_item=call.get("helpbox_item"),
             )
 
         for ref in obs.get("array_call_refs", ()):
@@ -2796,6 +2829,7 @@ def extract_renderer_observations(
                         src,
                         arg_index=ref.get("arg_index"),
                         viewport_px=ref.get("viewport_px"),
+                        helpbox_item=ref.get("helpbox_item"),
                     )
 
         for call in obs.get("shop_calls", ()):
