@@ -555,12 +555,12 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             )
             inherited.write_text(
                 '#include "global.h"\n#include "bmunit.h"\n'
-                "const struct ClassData gInheritedClasses[] = {{.nameTextId = 2, .descTextId = 1}};\n",
+                "const struct ClassData gInheritedClasses[] = {{.nameTextId = 2, .descTextId = 2}};\n",
                 encoding="ascii",
             )
             replaced.write_text(
                 '#include "global.h"\n#include "bmunit.h"\n'
-                "const struct CharacterData gProjectChars[] = {{.nameTextId = 0, .descTextId = 1}};\n",
+                "const struct CharacterData gProjectChars[] = {{.nameTextId = 0, .descTextId = 2}};\n",
                 encoding="ascii",
             )
             report = admit_english_catalog(

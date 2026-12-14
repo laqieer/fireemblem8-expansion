@@ -175,6 +175,18 @@ CALL_ARG_RENDERER_FAMILIES: Mapping[tuple[str, int], str] = {
     ("ChangeClassDescription", 0): "talk",
 }
 
+# System consumers that invoke Text_DrawString / PutDrawText on a single row (stops at first [NL]).
+SINGLE_LINE_SYSTEM_CALLS: frozenset[tuple[str, int]] = frozenset((
+    ("PutSioText", 0),
+    ("NewPopup_VerySimple", 0),
+    ("NewPopup2_PlanC", 2),
+    ("SetPrepScreenMenuItem", 3),
+    ("StartBrownTextBox", 0),
+    ("StartBrownTextBoxCore", 2),
+    ("PrepItemUseBooster_OnDraw", 3),
+    ("SaveMenuDrawSubSelBoxExt", 0),
+))
+
 # Retained struct fields whose consumers are known System or Talk-helpbox renderers.
 HELPBOX_STRUCT_FIELDS: frozenset[tuple[str, str]] = frozenset((
     ("MenuItemDef", "helpMsgId"),
@@ -189,10 +201,15 @@ SYSTEM_STRUCT_FIELDS: frozenset[tuple[str, str]] = frozenset((
     ("LATeamListConfig", "menuTextId"),
     ("PopupInstruction", "data"),
 ))
-ENDING_STRUCT_FIELDS: frozenset[tuple[str, str]] = frozenset((
+ENDING_TITLE_STRUCT_FIELDS: frozenset[tuple[str, str]] = frozenset((
     ("EndingTitleEnt", "titleTextId"),
+))
+ENDING_BODY_STRUCT_FIELDS: frozenset[tuple[str, str]] = frozenset((
     ("CharacterEndingEnt", "textId"),
 ))
+ENDING_STRUCT_FIELDS: frozenset[tuple[str, str]] = (
+    ENDING_TITLE_STRUCT_FIELDS | ENDING_BODY_STRUCT_FIELDS
+)
 # Item attribute bits matching include/bmitem.h & src/helpbox.c:GetHelpBoxItemInfoKind.
 _IA_WEAPON = 0x00000001
 _IA_STAFF = 0x00000004
@@ -3137,6 +3154,16 @@ def _parse_tree_original(
             if gkey.startswith("<global>::"):
                 unresolved_local_arrays.add(gkey)
 
+        # Pre-compute StartSubtitleHelp(...) call spans so any GetStringFromIndex(...)
+        # inside StartSubtitleHelp carries the Talk-font subtitle role across both
+        # literals and finite tables (e.g. StartSubtitleHelp(proc, GetStringFromIndex(ids[i]))).
+        subtitle_call_spans: list[tuple[int, int]] = []
+        for sub_call in re.finditer(r"\bStartSubtitleHelp\s*\(", masked_block):
+            s_open = sub_call.end() - 1
+            s_close = _matching_paren(block, s_open)
+            if s_close is not None:
+                subtitle_call_spans.append((s_open, s_close))
+
         # 2. Inspect direct text/shop calls within this function block (scanning masked_block
         #    so quoted string literals never match as calls), binding each array operand,
         #    integer cast conversion, and sentinel guard to its exact lexical declaration.
@@ -3179,6 +3206,10 @@ def _parse_tree_original(
                     helpbox_item_arg = int(item_expr, 0) & 0xFFFF
             call_pos = match.start()
             call_enclosing = _enclosing_scopes(scopes, call_pos)
+            in_subtitle_help = (
+                func_name == "GetStringFromIndex"
+                and any(s_open < call_pos < s_close for s_open, s_close in subtitle_call_spans)
+            )
 
             def _inspect_operand(
                 arg_index: int,
@@ -3222,6 +3253,8 @@ def _parse_tree_original(
                         call_entry: dict[str, Any] = {
                             "function": func_name, "arg_index": arg_index, "value": val,
                         }
+                        if in_subtitle_help:
+                            call_entry["is_subtitle"] = True
                         if cg_viewport_px is not None:
                             call_entry["viewport_px"] = cg_viewport_px
                         if helpbox_item_arg is not None:
@@ -3276,6 +3309,8 @@ def _parse_tree_original(
                         "is_shop": is_shop,
                         "offset_delta": offset_delta,
                     }
+                    if in_subtitle_help:
+                        ref_entry["is_subtitle"] = True
                     if base_casts:
                         ref_entry["base_casts"] = base_casts
                     if eff_outer_casts:
@@ -3921,9 +3956,12 @@ def extract_renderer_observations(
         "item_name_56": set(),
     }
     description_targets: set[int] = set()
+    ending_title_targets: set[int] = set()
+    ending_body_targets: set[int] = set()
     ending_targets: set[int] = set()
     helpbox_max_lines: dict[int, int] = {}
     direct_system: dict[int, set[str]] = {}
+    direct_single_line_system: dict[int, set[str]] = {}
     direct_talk: dict[int, set[str]] = {}
     direct_box: dict[int, set[str]] = {}
     direct_helpbox: dict[int, set[str]] = {}
@@ -3945,8 +3983,14 @@ def extract_renderer_observations(
         arg_index: int | None = None,
         viewport_px: int | None = None,
         helpbox_item: int | None = None,
+        is_subtitle: bool = False,
     ) -> None:
         if not (0 <= tid < target_count):
+            return
+        if is_subtitle:
+            direct_subtitle.setdefault(tid, set()).add(
+                f"StartSubtitleHelp({fn}) consumer in {src}"
+            )
             return
         if arg_index is None:
             args = DIRECT_MESSAGE_CALLS.get(fn, ())
@@ -3959,6 +4003,10 @@ def extract_renderer_observations(
         family = CALL_ARG_RENDERER_FAMILIES.get((fn, arg_index))
         if family == "system":
             direct_system.setdefault(tid, set()).add(f"{fn} system consumer in {src}")
+            if (fn, arg_index) in SINGLE_LINE_SYSTEM_CALLS:
+                direct_single_line_system.setdefault(tid, set()).add(
+                    f"{fn} single-line system consumer in {src}"
+                )
         elif family == "talk":
             direct_talk.setdefault(tid, set()).add(f"{fn} consumer in {src}")
         elif family == "box":
@@ -3982,9 +4030,15 @@ def extract_renderer_observations(
                     viewport_px if prev is None else min(prev, viewport_px)
                 )
 
-    # First collect ItemData attributes by item index so StartHelpBoxTextInit(item, msg) resolves rows.
+    # First collect ItemData attributes by item index and cross-unit dynamic event-text consumers.
     item_attrs_by_index: dict[int, int] = {}
+    any_dynamic_event_text = False
     for obs in observations:
+        if any(
+            ev.get("dynamic") and ev.get("kind") in ("TEXTSHOW", "EvtTextShow2")
+            for ev in obs.get("event_messages", ())
+        ):
+            any_dynamic_event_text = True
         for item in obs.get("retained_fields", ()):
             if item.get("struct") == "ItemData" and item.get("field") == "descTextId":
                 idx = item.get("item_index")
@@ -4010,7 +4064,11 @@ def extract_renderer_observations(
                     rows = _helpbox_rows_for_item_attributes(item.get("item_attributes"))
                     prev_rows = helpbox_max_lines.get(val)
                     helpbox_max_lines[val] = rows if prev_rows is None else min(prev_rows, rows)
-            elif (sname, fname) in ENDING_STRUCT_FIELDS and val != 0:
+            elif (sname, fname) in ENDING_TITLE_STRUCT_FIELDS and val != 0:
+                ending_title_targets.add(val)
+                ending_targets.add(val)
+            elif (sname, fname) in ENDING_BODY_STRUCT_FIELDS and val != 0:
+                ending_body_targets.add(val)
                 ending_targets.add(val)
             elif (sname, fname) in HELPBOX_STRUCT_FIELDS and val != 0:
                 direct_helpbox.setdefault(val, set()).add(
@@ -4019,6 +4077,9 @@ def extract_renderer_observations(
             elif (sname, fname) in SYSTEM_STRUCT_FIELDS and val != 0:
                 direct_system.setdefault(val, set()).add(
                     f"{sname}.{fname} system consumer in {src}"
+                )
+                direct_single_line_system.setdefault(val, set()).add(
+                    f"{sname}.{fname} single-line system consumer in {src}"
                 )
 
         for call in obs.get("direct_calls", ()):
@@ -4029,6 +4090,7 @@ def extract_renderer_observations(
                 arg_index=call.get("arg_index"),
                 viewport_px=call.get("viewport_px"),
                 helpbox_item=call.get("helpbox_item"),
+                is_subtitle=bool(call.get("is_subtitle", False)),
             )
 
         for ref in obs.get("array_call_refs", ()):
@@ -4092,14 +4154,30 @@ def extract_renderer_observations(
                         arg_index=ref.get("arg_index"),
                         viewport_px=ref.get("viewport_px"),
                         helpbox_item=ref.get("helpbox_item"),
+                        is_subtitle=bool(ref.get("is_subtitle", False)),
                     )
 
         for call in obs.get("shop_calls", ()):
             base = call["base_value"]
             _, offset_table_name = WRAPPER_OFFSET_CALLS[call["function"]]
-            offsets = unit_arrays.get(offset_table_name)
-            if offsets is None:
-                offsets = global_arrays.get(offset_table_name, [0, 1, 2])
+            if offset_table_name in unit_arrays:
+                gkey = f"<global>::{offset_table_name}"
+                is_ext = offset_table_name in obs.get("global_integer_arrays", {})
+                extra = (
+                    global_const_writes.get(offset_table_name, ())
+                    if is_ext
+                    else local_arrays.get(gkey, ())
+                )
+                offsets = list(unit_arrays[offset_table_name]) + [
+                    v for v in extra if v not in unit_arrays[offset_table_name]
+                ]
+            elif offset_table_name in global_arrays:
+                base_off = global_arrays[offset_table_name]
+                offsets = list(base_off) + [
+                    v for v in global_const_writes.get(offset_table_name, ()) if v not in base_off
+                ]
+            else:
+                offsets = [0, 1, 2]
             for offset in offsets:
                 tid = base + offset
                 if 0 <= tid < target_count:
@@ -4109,11 +4187,7 @@ def extract_renderer_observations(
             if 0 <= tid < target_count:
                 direct_subtitle.setdefault(tid, set()).add(f"StartSubtitleHelp consumer in {src}")
 
-        has_dynamic_event_text = any(
-            ev.get("dynamic") and ev.get("kind") in ("TEXTSHOW", "EvtTextShow2")
-            for ev in obs.get("event_messages", ())
-        )
-        if has_dynamic_event_text:
+        if any_dynamic_event_text:
             for tid in obs.get("event_slot_c_targets", ()):
                 if 0 <= tid < target_count:
                     direct_box.setdefault(tid, set()).add(f"SetEventSlotC box consumer in {src}")
@@ -4122,8 +4196,13 @@ def extract_renderer_observations(
         "surface_targets": {k: frozenset(v) for k, v in surface_targets.items()},
         "description_targets": frozenset(description_targets),
         "ending_targets": frozenset(ending_targets),
+        "ending_title_targets": frozenset(ending_title_targets),
+        "ending_body_targets": frozenset(ending_body_targets),
         "helpbox_max_lines": dict(sorted(helpbox_max_lines.items())),
         "direct_system": {k: tuple(sorted(v)) for k, v in sorted(direct_system.items())},
+        "direct_single_line_system": {
+            k: tuple(sorted(v)) for k, v in sorted(direct_single_line_system.items())
+        },
         "direct_talk": {k: tuple(sorted(v)) for k, v in sorted(direct_talk.items())},
         "direct_box": {k: tuple(sorted(v)) for k, v in sorted(direct_box.items())},
         "direct_helpbox": {k: tuple(sorted(v)) for k, v in sorted(direct_helpbox.items())},

@@ -34,8 +34,44 @@ def _root(value: str) -> Path:
     return Path(value).resolve()
 
 
+def _inventory_selected_kwargs(args: argparse.Namespace) -> dict:
+    overrides: dict[str, object] = {}
+    if getattr(args, "english_texts", None) is not None:
+        overrides["english_texts_path"] = args.english_texts
+    if getattr(args, "english_definitions", None) is not None:
+        overrides["english_definitions_path"] = args.english_definitions
+    if getattr(args, "target_header", None) is not None:
+        overrides["target_header_path"] = args.target_header
+    if getattr(args, "mapping", None) is not None:
+        overrides["mapping_path"] = args.mapping
+    authored_pairs = getattr(args, "authored", None) or ()
+    if authored_pairs:
+        authored_map: dict[str, Path] = {}
+        for item in authored_pairs:
+            if "=" not in item:
+                raise CjkFontError(f"--authored expects LOCALE=PATH, got {item!r}")
+            loc, path_s = item.split("=", 1)
+            authored_map[loc] = Path(path_s)
+        overrides["authored_paths"] = authored_map
+    return {
+        "compile_context_path": getattr(args, "compile_context", None),
+        "observations_dir": getattr(args, "observations_dir", None),
+        "catalog_overrides": overrides or None,
+    }
+
+
+def _add_selected_input_args(subparser: argparse.ArgumentParser) -> None:
+    subparser.add_argument("--compile-context", type=Path, default=None)
+    subparser.add_argument("--observations-dir", type=Path, default=None)
+    subparser.add_argument("--english-texts", type=Path, default=None)
+    subparser.add_argument("--english-definitions", type=Path, default=None)
+    subparser.add_argument("--target-header", type=Path, default=None)
+    subparser.add_argument("--mapping", type=Path, default=None)
+    subparser.add_argument("--authored", action="append", default=None)
+
+
 def _generate_inventory(args: argparse.Namespace) -> int:
-    generated = write_generated_files(args.root)
+    generated = write_generated_files(args.root, **_inventory_selected_kwargs(args))
     inventory = generated["fonts/cjk/inventory.json"]
     print(
         f"generated deterministic CJK inventory: {len(generated)} files, "
@@ -118,7 +154,7 @@ def _split_runtime_corpora(args: argparse.Namespace) -> int:
 
 
 def _check(args: argparse.Namespace) -> int:
-    inventory = check_generated_files(args.root)
+    inventory = check_generated_files(args.root, **_inventory_selected_kwargs(args))
     assets = check_compact_assets(args.root)
     if (
         (args.root / "texts/locales/mapping/fixed_width_label_metrics.json").is_file()
@@ -181,6 +217,7 @@ def build_parser() -> argparse.ArgumentParser:
         "generate-inventory",
         help="write deterministic corpora, maps, provenance, and FEBuilder manifest",
     )
+    _add_selected_input_args(inventory)
     inventory.set_defaults(handler=_generate_inventory)
 
     bootstrap = subparsers.add_parser(
@@ -276,6 +313,7 @@ def build_parser() -> argparse.ArgumentParser:
         "check",
         help="verify inventory, gate evidence, compact assets, hashes, and coverage",
     )
+    _add_selected_input_args(check)
     check.set_defaults(handler=_check)
     return parser
 

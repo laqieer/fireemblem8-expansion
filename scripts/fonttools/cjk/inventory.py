@@ -761,8 +761,19 @@ def _febuilder_job(
     }
 
 
-def build_generated_files(root: Path) -> Dict[str, bytes]:
-    inventory = collect_inventory(root)
+def build_generated_files(
+    root: Path,
+    *,
+    compile_context_path: Path | None = None,
+    observations_dir: Path | None = None,
+    catalog_overrides: Mapping[str, object] | None = None,
+) -> Dict[str, bytes]:
+    inventory = collect_inventory(
+        root,
+        compile_context_path=compile_context_path,
+        observations_dir=observations_dir,
+        catalog_overrides=catalog_overrides,
+    )
     locale_glyphs = inventory["locale_glyphs"]
     generated: Dict[str, bytes] = {}
 
@@ -878,8 +889,19 @@ def build_generated_files(root: Path) -> Dict[str, bytes]:
     return generated
 
 
-def write_generated_files(root: Path) -> Dict[str, bytes]:
-    generated = build_generated_files(root)
+def write_generated_files(
+    root: Path,
+    *,
+    compile_context_path: Path | None = None,
+    observations_dir: Path | None = None,
+    catalog_overrides: Mapping[str, object] | None = None,
+) -> Dict[str, bytes]:
+    generated = build_generated_files(
+        root,
+        compile_context_path=compile_context_path,
+        observations_dir=observations_dir,
+        catalog_overrides=catalog_overrides,
+    )
     for relative_path, data in generated.items():
         path = root / relative_path
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -887,8 +909,19 @@ def write_generated_files(root: Path) -> Dict[str, bytes]:
     return generated
 
 
-def check_generated_files(root: Path) -> Dict[str, bytes]:
-    generated = build_generated_files(root)
+def check_generated_files(
+    root: Path,
+    *,
+    compile_context_path: Path | None = None,
+    observations_dir: Path | None = None,
+    catalog_overrides: Mapping[str, object] | None = None,
+) -> Dict[str, bytes]:
+    generated = build_generated_files(
+        root,
+        compile_context_path=compile_context_path,
+        observations_dir=observations_dir,
+        catalog_overrides=catalog_overrides,
+    )
     mismatches = []
     for relative_path, expected in generated.items():
         path = root / relative_path

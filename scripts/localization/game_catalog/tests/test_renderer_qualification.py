@@ -986,7 +986,7 @@ class RendererQualificationTests(unittest.TestCase):
                 ja_texts=["", "あ", "あ", "あ"],
             )
             metrics_ok = _synthetic_font_metrics()
-            with self.assertRaisesRegex(GameCatalogError, "exceeding 192px"):
+            with self.assertRaisesRegex(GameCatalogError, "unsupported in non-UTF-8 HelpBox|exceeding 192px"):
                 admit_english_catalog(
                     english_texts_path=fixture_hb["texts"],
                     english_definitions_path=fixture_hb["defs"],
@@ -1761,16 +1761,15 @@ class RendererQualificationTests(unittest.TestCase):
                     native_english=True,
                 )
 
-        # 5. Non-UTF-8 HelpBoxTextScroll_OnLoop advances fallback glyph '?' on [2NL] (0x02) and [A] (0x03):
-        #    a 192px line (32 * 6px) followed by 0x02 or 0x03 becomes 198px and fails 192px, while [....] (0x04)
-        #    and [.] (0x1F, width 0 in stock font) add 0px.
+        # 5. Non-UTF-8 HelpBox rejects unsupported controls ([2NL] 0x02, [A] 0x03, 0x80 0x01)
+        #    at the complete raw byte stream level, while accepting [NL] (0x01), [....] (0x04), and [.] (0x1F).
         ascii_hb = dict(ascii_only)
         ascii_hb[0x1F] = 0
         en_hb = WidthMetrics(
             locale="en", style="talk", ascii_widths=ascii_hb, cjk_widths={}, native_english=True
         )
-        for bad_ctrl in (b"A" * 32 + b"\x02\x00", b"A" * 32 + b"\x03\x00"):
-            with self.assertRaisesRegex(TextWidthContractError, "exceeding 192px"):
+        for bad_ctrl in (b"AB\x02C\x00", b"A" * 32 + b"\x03\x00", b"\x80\x01A\x00"):
+            with self.assertRaisesRegex(TextWidthContractError, "unsupported in non-UTF-8 HelpBox"):
                 validate_payload_width(
                     bad_ctrl,
                     metrics=en_hb,
@@ -1785,6 +1784,189 @@ class RendererQualificationTests(unittest.TestCase):
             source_name="hb-good-ctrl",
             renderer=TextRenderer.HELPBOX,
         )
+
+    def test_pr531_round12_all_eight_findings(self):
+        """PR #531 Round-12: native TEXT control advance, ending title/body limits, single-line no-wrap, subtitle table, cross-unit SlotC, no stock desc fallback, and inventory CLI threading."""
+        from scripts.localization.game_catalog.build import _resolve_description_target_ids
+        from scripts.localization.game_catalog.compiled_inputs import (
+            _parse_tree_original,
+            extract_renderer_observations,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            TextRenderer,
+            WidthMetrics,
+            load_width_registry,
+            validate_payload_width,
+        )
+        from scripts.fonttools.cjk.cli import build_parser, _inventory_selected_kwargs
+
+        ascii_6 = {c: 6 for c in range(0x20, 0x7F)}
+        ascii_6[0x1F] = 0
+        en_sys = WidthMetrics(
+            locale="en", style="system", ascii_widths=ascii_6, cjk_widths={}, native_english=True
+        )
+        # 1. Native TextRenderer.TEXT counts unhandled [A] (0x03) as fallback '?' (6px): 40*6=240 + 6 = 246 > 240!
+        with self.assertRaisesRegex(TextWidthContractError, "exceeding 240px"):
+            validate_payload_width(
+                b"A" * 40 + b"\x03\x00",
+                metrics=en_sys,
+                max_pixels=240,
+                source_name="native-text-ctrl-a",
+                renderer=TextRenderer.TEXT,
+            )
+
+        # 2. Ending title (120px x 2 rows) and body (208px x 5 rows) enforced for selected locales!
+        registry = load_width_registry(ROOT / "texts/locales/mapping/text_width_contexts.json")
+        synth_metrics = _synthetic_font_metrics()
+        with self.assertRaisesRegex(TextWidthContractError, "exceeding 120px"):
+            apply_width_contract(
+                repo_root=ROOT,
+                locale="en",
+                target_payloads=(b"\x00", b"A" * 21 + b"\x00"),  # 21 * 6 = 126px > 120px
+                registry=registry,
+                compiled_models={},
+                compiled_direct_system={},
+                compiled_direct_talk={},
+                compiled_direct_box={},
+                compiled_direct_helpbox={},
+                compiled_direct_cg={},
+                compiled_direct_cg_widths={},
+                compiled_direct_subtitle={},
+                compiled_ending_targets=(1,),
+                compiled_ending_title_targets=(1,),
+                compiled_ending_body_targets=(),
+                compiled_helpbox_max_lines={},
+                fixed_label_ids=(),
+                description_target_ids=(),
+                character_name_targets=(),
+                item_name_targets=(),
+                font_metrics=synth_metrics,
+                rewrite=False,
+                native_english=True,
+            )
+        with self.assertRaisesRegex(TextWidthContractError, "exceeding 5-row capacity"):
+            apply_width_contract(
+                repo_root=ROOT,
+                locale="en",
+                target_payloads=(b"\x00", b"A\x01B\x01C\x01D\x01E\x01F\x00"),  # 6 rows > 5
+                registry=registry,
+                compiled_models={},
+                compiled_direct_system={},
+                compiled_direct_talk={},
+                compiled_direct_box={},
+                compiled_direct_helpbox={},
+                compiled_direct_cg={},
+                compiled_direct_cg_widths={},
+                compiled_direct_subtitle={},
+                compiled_ending_targets=(1,),
+                compiled_ending_title_targets=(),
+                compiled_ending_body_targets=(1,),
+                compiled_helpbox_max_lines={},
+                fixed_label_ids=(),
+                description_target_ids=(),
+                character_name_targets=(),
+                item_name_targets=(),
+                font_metrics=synth_metrics,
+                rewrite=False,
+                native_english=True,
+            )
+
+        # 3. Single-line TEXT consumer (PutSioText) disables generated wrapping and rejects overflow!
+        with self.assertRaisesRegex(TextWidthContractError, "exceeding 240px"):
+            apply_width_contract(
+                repo_root=ROOT,
+                locale="fr",
+                target_payloads=(b"\x00", ("word " * 15).encode("utf-8") + b"\x00"),
+                registry=registry,
+                fallback_payloads=(b"\x00", b"ok\x00"),
+                compiled_models={},
+                compiled_direct_system={1: ("PutSioText system consumer in src/sio.c",)},
+                compiled_direct_single_line_system={1: ("PutSioText single-line system consumer in src/sio.c",)},
+                compiled_direct_talk={},
+                compiled_direct_box={},
+                compiled_direct_helpbox={},
+                compiled_direct_cg={},
+                compiled_direct_cg_widths={},
+                compiled_direct_subtitle={},
+                compiled_ending_targets=(),
+                compiled_ending_title_targets=(),
+                compiled_ending_body_targets=(),
+                compiled_helpbox_max_lines={},
+                fixed_label_ids=(),
+                description_target_ids=(),
+                character_name_targets=(),
+                item_name_targets=(),
+                font_metrics=synth_metrics,
+                rewrite=True,
+                native_english=False,
+            )
+
+        # 4. _resolve_description_target_ids skips stock C scraping when compiled observations exist!
+        class _EmptyInputs:
+            sources = {}
+        resolved_descs = _resolve_description_target_ids(
+            ROOT,
+            target_count=3414,
+            schema_inputs=_EmptyInputs(),
+            compiled_description_targets=frozenset((1,)),
+        )
+        self.assertEqual(resolved_descs, frozenset((1,)))
+
+        # 5. StartSubtitleHelp(proc, GetStringFromIndex(ids[i])) propagates is_subtitle on finite table!
+        _, _, sub_refs, _, _, _, _, _, _ = _parse_tree_original(
+            ";; Function SubTest\n{\n  StartSubtitleHelp (proc, GetStringFromIndex (ids[i]));\n}\n"
+        )
+        self.assertTrue(any(r.get("symbol") == "ids" and r.get("is_subtitle") for r in sub_refs))
+        robs = extract_renderer_observations(
+            [
+                {
+                    "selected_source": "src/sub.c",
+                    "integer_arrays": {"ids": [1, 2]},
+                    "global_integer_arrays": {},
+                    "local_integer_arrays": {},
+                    "retained_fields": [],
+                    "direct_calls": [],
+                    "array_call_refs": sub_refs,
+                    "shop_calls": [],
+                    "subtitle_help_targets": [],
+                    "event_messages": [],
+                    "event_slot_c_targets": [3],
+                },
+                {
+                    "selected_source": "src/ev_other.c",
+                    "integer_arrays": {},
+                    "global_integer_arrays": {},
+                    "local_integer_arrays": {},
+                    "retained_fields": [],
+                    "direct_calls": [],
+                    "array_call_refs": [],
+                    "shop_calls": [],
+                    "subtitle_help_targets": [],
+                    "event_messages": [{"symbol": "gEv", "kind": "TEXTSHOW", "target_id": 0xFFFF, "dynamic": True}],
+                    "event_slot_c_targets": [],
+                },
+            ],
+            target_count=5,
+        )
+        self.assertIn(1, robs["direct_subtitle"])
+        self.assertIn(2, robs["direct_subtitle"])
+        # 6. Cross-unit SetEventSlotC (src/sub.c) + dynamic TEXTSHOW (src/ev_other.c) classifies target 3 as direct_box!
+        self.assertIn(3, robs["direct_box"])
+
+        # 7. CJK inventory CLI threads selected-input flags cleanly!
+        parser = build_parser()
+        parsed = parser.parse_args([
+            "check",
+            "--compile-context", "/tmp/ctx.json",
+            "--observations-dir", "/tmp/obs",
+            "--mapping", "/tmp/map.json",
+            "--authored", "ja=/tmp/ja.json",
+        ])
+        kwargs = _inventory_selected_kwargs(parsed)
+        self.assertEqual(kwargs["compile_context_path"], Path("/tmp/ctx.json"))
+        self.assertEqual(kwargs["observations_dir"], Path("/tmp/obs"))
+        self.assertEqual(kwargs["catalog_overrides"]["mapping_path"], Path("/tmp/map.json"))
+        self.assertEqual(kwargs["catalog_overrides"]["authored_paths"], {"ja": Path("/tmp/ja.json")})
 
 
 if __name__ == "__main__":
