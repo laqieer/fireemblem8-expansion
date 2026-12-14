@@ -286,7 +286,7 @@ def _scalar_width(scalar: int, metrics: WidthMetrics) -> int:
         return 0
     if scalar == LEGACY_SJIS_SPACE_SCALAR:
         return LEGACY_SJIS_SPACE_WIDTH
-    if scalar in metrics.ascii_widths:
+    if (scalar < 0x80 or metrics.locale == "en") and scalar in metrics.ascii_widths:
         return metrics.ascii_widths[scalar]
     if scalar < 0x80:
         fallback = _NATIVE_ENGLISH_LEGACY_FALLBACK_ASCII.get(scalar)
@@ -365,6 +365,14 @@ def _renderer_line_boundaries(
                 bubble_open = False
             elif token.control == 0x15:
                 bubble_open = False
+        elif (
+            token.kind == "extended"
+            and token.scalar is not None
+            and 0x0A <= token.scalar <= 0x11
+        ):
+            # Talk face-move controls (0x80 0x0A..0x11) change activeFace (src/scene.c:1126-1127,2434-2443).
+            active_speaker = token.scalar - 0x0A
+            pending_selection = token.offset
         elif _visible_scalar(token):
             if not bubble_open or active_speaker != bubble_speaker:
                 if pending_selection is not None:
@@ -495,6 +503,34 @@ def _tactician_grid_scalars(repo_root: Path, locale: str) -> Tuple[int, ...]:
     return tuple(sorted(scalars))
 
 
+_DEFAULT_PERMITTED_ASCII_TACT_SCALARS: Tuple[int, ...] = tuple(
+    ord(ch)
+    for ch in " !&,-./0123456789:?ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+)
+
+
+def _tactician_ascii_scalars(repo_root: Path) -> Tuple[int, ...]:
+    """Read the permitted ASCII tactician name-entry characters independently of font coverage."""
+    src_path = repo_root / "src/sio_tactician.c"
+    if not src_path.is_file():
+        return _DEFAULT_PERMITTED_ASCII_TACT_SCALARS
+    text = src_path.read_text(encoding="utf-8")
+    match = re.search(
+        r"const struct TacticianTextConf gTacticianTextConf\[\]\s*=\s*\{(.*?)\n\};",
+        text,
+        re.DOTALL,
+    )
+    if not match:
+        return _DEFAULT_PERMITTED_ASCII_TACT_SCALARS
+    scalars = {
+        ord(ch)
+        for literal in re.findall(r'"([^"]*)"', match.group(1))
+        for ch in literal
+        if 0x20 <= ord(ch) < 0x7F
+    }
+    return tuple(sorted(scalars)) if scalars else _DEFAULT_PERMITTED_ASCII_TACT_SCALARS
+
+
 def compute_substitution_bounds(
     repo_root: Path,
     *,
@@ -508,10 +544,13 @@ def compute_substitution_bounds(
     digit_widths = [metrics.ascii_widths[s] for s in digit_scalars if s in metrics.ascii_widths]
     number_px = (max(digit_widths) * _GOLD_NUMBER_MAX_DIGITS) if digit_widths else 0
 
-    ascii_tact_scalars = tuple(
-        s for s in range(0x20, 0x7F) if s in metrics.ascii_widths
+    # Permitted replacement scalars must NEVER be filtered by font coverage so
+    # _substitution_advance fails loudly whenever a selected font lacks a permitted glyph.
+    permitted_ascii_tact = _tactician_ascii_scalars(repo_root)
+    max_ascii_tact = max(
+        (metrics.ascii_widths[s] for s in permitted_ascii_tact if s in metrics.ascii_widths),
+        default=0,
     )
-    max_ascii_tact = max((metrics.ascii_widths[s] for s in ascii_tact_scalars), default=0)
     tact_grid = _tactician_grid_scalars(repo_root, metrics.locale)
     max_grid_by_utf8_len: dict[int, int] = {}
     for s in tact_grid:
@@ -534,7 +573,7 @@ def compute_substitution_bounds(
                 best = dp[b - blen] + w
         dp[b] = best
     tact_px = dp[_TACTICIAN_NAME_MAX_BYTES]
-    tact_scalars = tact_grid if metrics.locale in ("ja", "zh-Hans") else ascii_tact_scalars
+    tact_scalars = tuple(sorted(set(permitted_ascii_tact) | set(tact_grid)))
 
     def _measure_name_set(ids: Iterable[int]) -> Tuple[int, Tuple[int, ...]]:
         if target_payloads is None:

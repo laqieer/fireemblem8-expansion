@@ -398,7 +398,9 @@ def tokenize_payload(
             )
             offset += 2
             continue
-        if native_english and first in _NATIVE_ENGLISH_LEGACY_PRINTABLES:
+        if native_english:
+            # Match TextUtf8_NextLegacy (src/text_utf8.c): consume remaining high bytes individually
+            # so embedded 0x80 control sequences inside non-ASCII byte runs receive exact runtime checks.
             tokens.append(StreamToken("scalar", offset, 1, scalar=first))
             offset += 1
             continue
@@ -525,6 +527,7 @@ def validate_substitution_bounds(
     strict_opcodes: bool = True,
     force_tact_transform: bool = False,
     force_special_transform: bool = False,
+    conditional_special_transform: bool = False,
     item_article_kind: str | None = None,
     char_substitution_max_bytes: int | None = None,
     item_substitution_max_bytes: int | None = None,
@@ -602,12 +605,16 @@ def validate_substitution_bounds(
             )
 
     article_prefix_bytes = item_article_prefix_bytes(payload, item_article_kind)
-    if (
-        not substitutions
-        and not force_tact_transform
-        and not force_special_transform
-        and article_prefix_bytes == 0
-    ):
+    has_special = (
+        any(scalar in _SPECIAL_SUBSTITUTION_EXTENDED_CONTROLS for scalar in substitutions)
+        or force_special_transform
+        or (conditional_special_transform and (0x20 in substitutions))
+    )
+    # Only actual StrInsertTact consumers (e.g. GetItemName / article-prefixed item names)
+    # pass through the 0x100-byte Tact scratch/output path; ordinary Talk dialogue streams
+    # [Tact] directly from GetTacticianNameString() (src/scene.c:1100-1107).
+    has_tact = force_tact_transform or (article_prefix_bytes > 0)
+    if not has_special and not has_tact:
         return len(payload)
 
     canonical_vanilla_box_overflow = (
@@ -620,11 +627,6 @@ def validate_substitution_bounds(
     )
 
     if english_native_buffers:
-        has_special = (
-            any(scalar in _SPECIAL_SUBSTITUTION_EXTENDED_CONTROLS for scalar in substitutions)
-            or force_special_transform
-        )
-        has_tact = (0x20 in substitutions) or force_tact_transform or (article_prefix_bytes > 0)
         worst = len(payload)
         if has_special and not canonical_vanilla_box_overflow:
             if len(payload) > ENGLISH_SPECIAL_SCRATCH_BYTES:
@@ -708,6 +710,7 @@ def validate_final_payload_storage(
     strict_opcodes: bool = True,
     force_tact_transform: bool = False,
     force_special_transform: bool = False,
+    conditional_special_transform: bool = False,
     item_article_kind: str | None = None,
     char_substitution_max_bytes: int | None = None,
     item_substitution_max_bytes: int | None = None,
@@ -742,6 +745,7 @@ def validate_final_payload_storage(
         strict_opcodes=strict_opcodes,
         force_tact_transform=force_tact_transform,
         force_special_transform=force_special_transform,
+        conditional_special_transform=conditional_special_transform,
         item_article_kind=item_article_kind,
         char_substitution_max_bytes=char_substitution_max_bytes,
         item_substitution_max_bytes=item_substitution_max_bytes,

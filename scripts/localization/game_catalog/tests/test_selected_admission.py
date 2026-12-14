@@ -243,12 +243,21 @@ class SelectedTextAdmissionHostTests(unittest.TestCase):
                 post_wrap, source_name="post-wrap", max_storage_bytes=31,
             )
 
-        # EN/qps substitution overflow (Tact buffer 0x100 and Special buffer 0x356).
+        # EN/qps substitution overflow (Tact buffer 0x100 for StrInsertTact consumers,
+        # normal dialogue [Tact] fits 0x1000 cache directly, and Special buffer 0x356).
         tact_ok = b"A" * 20 + b"\x80\x20\x00"
         tact_over = b"A" * 250 + b"\x80\x20\x00"
         validate_final_payload_storage(
             tact_ok,
             source_name="tact-ok",
+            max_storage_bytes=ENGLISH_STORAGE_BYTES,
+            english_native_buffers=True,
+            force_tact_transform=True,
+        )
+        # Ordinary dialogue with [Tact] (> 256 B) passes without StrInsertTact limit.
+        validate_final_payload_storage(
+            tact_over,
+            source_name="tact-dialogue-ok",
             max_storage_bytes=ENGLISH_STORAGE_BYTES,
             english_native_buffers=True,
         )
@@ -258,6 +267,7 @@ class SelectedTextAdmissionHostTests(unittest.TestCase):
                 source_name="tact-over",
                 max_storage_bytes=ENGLISH_STORAGE_BYTES,
                 english_native_buffers=True,
+                force_tact_transform=True,
             )
 
         item_over_en = b"\x80\x22" * 4 + b"\x00"
@@ -1574,6 +1584,117 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                 encoding="ascii",
             )
             validate_compiled_references(ctx, target_count=3, valid_portrait_ids={2})
+
+    def test_pr530_round7_cg_conditional_casts_dwarf_die_strings_legacy_high_bytes_and_tact_consumers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            defs = work / "defs.txt"
+            defs.write_text("[X] = 0x00\n[Tact] = 0x80, 0x20\n", encoding="ascii")
+            hdr = work / "msg.h"
+            hdr.write_text(
+                "#ifndef MSG_H\n#define MSG_H\n"
+                "#define MSG_000 0x0000\n#define MSG_001 0x0001\n#define MSG_002 0x0002\n"
+                "#define MSG_COUNT 0x0003\n#endif\n",
+                encoding="ascii",
+            )
+            texts = work / "texts.txt"
+            src = work / "probe_r7.c"
+            ctx = _write_context(
+                work / "ctx_r7.json",
+                [_unit_dict(self.compiler, logical_source="src/probe_r7.c", source_path=src,
+                            object_path=work / "probe_r7.o", extra_flags=("-O0", "-g2"))],
+            )
+
+            # 1. StartCgText only triggers special-transform limits when payload contains [Tact].
+            src.write_text(
+                '#include "global.h"\n#include "cgtext.h"\n'
+                "void ShowCg(void) { StartCgText(0, 0, 20, 4, 1, 0, 0, 0); }\n",
+                encoding="ascii",
+            )
+            texts.write_text(
+                "## MSG_000\nOk[X]\n## MSG_001\n" + "C" * 900 + "[X]\n## MSG_002\nOk[X]\n",
+                encoding="ascii",
+            )
+            admit_english_catalog(
+                english_texts_path=texts,
+                english_definitions_path=defs,
+                target_header_path=hdr,
+                compile_context_path=ctx,
+                event_root_path=work,
+            )
+            texts.write_text(
+                "## MSG_000\nOk[X]\n## MSG_001\n" + "C" * 852 + "[Tact][X]\n## MSG_002\nOk[X]\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(GameCatalogError, "0x356-byte transform output buffer"):
+                admit_english_catalog(
+                    english_texts_path=texts,
+                    english_definitions_path=defs,
+                    target_header_path=hdr,
+                    compile_context_path=ctx,
+                    event_root_path=work,
+                )
+
+            # 2. Narrowing/sign casts on table references ((s8)255 == -1) are preserved!
+            src.write_text(
+                '#include "global.h"\n'
+                "const u16 gIds[2] = { 1, 255 };\n"
+                "void CastNarrow(int i) { GetStringFromIndex((s8)gIds[i]); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=256)
+
+            # 3. Distinct block-local structs sharing tag `struct R` across two functions
+            #    (one with u16 msgId, one with ExpansionMsgId msgId) keep separate DWARF identities!
+            src.write_text(
+                '#include "global.h"\n'
+                "typedef u16 ExpansionMsgId;\n"
+                "void ExcludedFn(void) {\n"
+                "    struct R { ExpansionMsgId msgId; };\n"
+                "    struct R r = { .msgId = 99 };\n"
+                "    (void)r;\n"
+                "}\n"
+                "void ValidFn(void) {\n"
+                "    struct R { u16 msgId; };\n"
+                "    struct R r = { .msgId = 99 };\n"
+                "    (void)r;\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 4. Call-looking text inside quoted string literals is ignored!
+            src.write_text(
+                '#include "global.h"\n'
+                "void DummySink(const char *s);\n"
+                'void QuotedOnly(void) { DummySink("GetStringFromIndex(99)"); }\n',
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
+            # 5. Native English consumes high bytes byte-by-byte (0xC4 then invalid 0x80 0x42 -> FAIL!).
+            from scripts.localization.game_catalog.control_streams import tokenize_payload
+            with self.assertRaisesRegex(ControlStreamError, "unsupported extended control 0x80 0x42"):
+                tokenize_payload(b"\xc4\x80B\x00", source_name="native-high-byte", native_english=True)
+
+            # 6. Normal Talk dialogue (> 256 B) with [Tact] passes both EN and localized admission;
+            #    item-name (StrInsertTact) consumer with [Tact] (> 256 B) still fails.
+            validate_final_payload_storage(
+                b"D" * 500 + b"\x80\x20\x00",
+                source_name="talk-tact-en",
+                max_storage_bytes=ENGLISH_STORAGE_BYTES,
+                english_native_buffers=True,
+                native_english=True,
+            )
+            validate_final_payload_storage(
+                b"D" * 1200 + b"\x80\x20\x00",
+                source_name="talk-tact-loc",
+                max_storage_bytes=0x1600,
+                english_native_buffers=False,
+                native_english=False,
+            )
 
 
 if __name__ == "__main__":

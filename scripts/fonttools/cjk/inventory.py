@@ -431,7 +431,8 @@ def _runtime_catalog_usage(
     tact_grids = _tactician_grid_strings(root, locale)
     for style in STYLES:
         subs = style_substitutions[style]
-        if 0x20 in subs:
+        if 0x20 in subs and style != "system":
+            # system always receives tact_grids unconditionally below (avoid duplicate corpus entries).
             for _name, text in tact_grids:
                 strings[style].append(text)
         if 0x22 in subs:
