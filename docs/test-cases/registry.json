@@ -498,12 +498,14 @@
       "title": "Save format and compatibility gate",
       "issue_urls": [
         "https://github.com/laqieer/fireemblem8-expansion/issues/2",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/57"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/57",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/453"
       ],
       "reference": "docs/save_format.md",
       "status": "current",
       "required_cases": [
-        "TC-CORE-003"
+        "TC-CORE-003",
+        "TC-PLAYTEST-ERASE-WARNING-001"
       ]
     },
     {
@@ -2868,6 +2870,45 @@
         {
           "command": "python3 -m unittest scripts.modernize.tests.test_save_format_tool -v && GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -p \"test_save_compat_scenarios.py\" -v",
           "evidence": "tools/gba-playtest/tests/test_save_compat_scenarios.py"
+        },
+        {
+          "command": "make expansion-modern-savefmt-check MODERN_CONFIG=debug MODERN_ABI=aapcs && make expansion-modern-savefmt-check MODERN_CONFIG=release MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/run_save_compat_checks.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-PLAYTEST-ERASE-WARNING-001",
+      "title": "Verify save-erase warning lifecycle",
+      "feature_id": "save-compatibility",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/453",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/400",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/391"
+      ],
+      "document": "docs/test-cases/core-framework.md",
+      "anchor": "tc-playtest-erase-warning-001-verify-save-erase-warning-lifecycle",
+      "profiles": [
+        "Host-only compiled C driver against src/save_compat_menu.c (default and -DMODERN=1)",
+        "Modern AAPCS debug and release ROMs via expansion-modern-savefmt-check"
+      ],
+      "purpose": "Prove the real save-compatibility proc flow displays MSG_SAVE_COMPAT_ERASE_CONFIRM exactly once before destructive confirmation and closes the warning HelpBox unconditionally on Yes, No, and B cancel.",
+      "prerequisites": "Repository root with Python 3 and a host C compiler (-std=gnu11) under GBA_PLAYTEST_HOST_ONLY=1; no built ROM or arm-none-eabi-gcc required for host checks.",
+      "actions": "Run EraseConfirmWarningActiveTests on clean src/save_compat_menu.c, run the six disposable mutation/refactor controls against the compiled host driver, and keep target-ROM verification on expansion-modern-savefmt-check for debug and release.",
+      "expected_result": "Clean and harmless-refactor sources pass in both default and -DMODERN=1 builds: MSG_SAVE_COMPAT_ERASE_CONFIRM is shown once before confirmation/erase, Yes closes HelpBox before InitGlobalSaveInfodata() and re-enters StartSaveMenu(), and No/B close HelpBox without erasing; target-ROM debug/release gates verify confirm-shown framebuffer and post-erase SRAM fingerprints.",
+      "negative_control": "Commenting out PROC_CALL(SaveCompatMenu_ShowEraseConfirm), passing a wrong message ID, embedding call-like text in a C string, duplicating the warning call, or making CloseHelpBox() conditional on Yes all fail the compiled host driver.",
+      "interactions": "Exercises src/save_compat_menu.c and generated message IDs in host-only mode while preserving SaveCompatCompiledBoundaryTests and existing savecompat-erase ROM fingerprints.",
+      "save_compatibility": "Host-only test evidence change; no production save bytes, format version, compatibility epoch, or ROM/RAM behavior changes.",
+      "cleanup": "The host test cleans its owned temporary directory under build/; remove only manual disposable mutation copies.",
+      "limitations": "Host stubs verify compiled proc routing, message ID/cardinality, and HelpBox open/close cleanup, not GBA VRAM/font rendering or physical SRAM wipes; those remain owned by expansion-modern-savefmt-check.",
+      "automation": [
+        {
+          "command": "GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_save_compat_gate_safety.EraseConfirmWarningActiveTests",
+          "evidence": "tools/gba-playtest/tests/c/save_compat_erase_warning_driver.c"
+        },
+        {
+          "command": "GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_save_compat_gate_safety",
+          "evidence": "tools/gba-playtest/tests/test_save_compat_gate_safety.py"
         },
         {
           "command": "make expansion-modern-savefmt-check MODERN_CONFIG=debug MODERN_ABI=aapcs && make expansion-modern-savefmt-check MODERN_CONFIG=release MODERN_ABI=aapcs",

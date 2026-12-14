@@ -1025,12 +1025,16 @@ no legacy-only carve-out.
   diagnostic-field independence, CLI `inspect`/`validate`/`migrate` exit
   codes, migration source preservation on failure, and successful
   out-of-place v0 -> v1 migration.
-* `tools/gba-playtest/tests/test_save_compat_gate_safety.py` -- static
-  proof that `StartSaveMenu()` is the sole gate into `ProcScr_SaveMenu`,
-  that `src/save_compat_menu.c` never calls any slot/block/current-struct
-  accessor, and that the erase-confirm warning message
-  (`MSG_SAVE_COMPAT_ERASE_CONFIRM`) is actually rendered (not dead code)
-  strictly before the destructive erase step in script order.
+* `tools/gba-playtest/tests/test_save_compat_gate_safety.py` -- compiled
+  boundary proof that `StartSaveMenu()` is the sole gate into
+  `ProcScr_SaveMenu` and that `src/save_compat_menu.c` never calls any
+  slot/block/current-struct accessor, plus a compiled host-C behavioral
+  driver (`tools/gba-playtest/tests/c/save_compat_erase_warning_driver.c`)
+  that executes `src/save_compat_menu.c`'s real proc script and menu
+  callbacks in both default and `-DMODERN=1` builds to prove
+  `MSG_SAVE_COMPAT_ERASE_CONFIRM` is displayed once before destructive
+  confirmation and closed unconditionally by `CloseHelpBox()` on Yes, No,
+  and B cancel.
 * `tools/gba-playtest/tests/test_sram_fixture.py` -- the synthetic SRAM
   fixture generator itself (every `SaveCompatState`, plus migration).
 * `tools/gba-playtest/tests/test_save_compat_scenarios.py` -- all eight
@@ -1078,3 +1082,7 @@ make expansion-modern-savefmt-check MODERN_CONFIG=release MODERN_ABI=aapcs
 [`TC-CORE-003`](test-cases/core-framework.md#tc-core-003-save-compatibility-preserves-data)
 documents synthetic-SRAM CURRENT, Back, confirmed Erase, migration,
 save/load, and Suspend/Resume checks with their host and live-ROM controls.
+[`TC-PLAYTEST-ERASE-WARNING-001`](test-cases/core-framework.md#tc-playtest-erase-warning-001-verify-save-erase-warning-lifecycle)
+documents the compiled host-C behavioral proof for the irreversible-erase
+warning lifecycle and its boundary with the `expansion-modern-savefmt-check`
+target-ROM gate.
