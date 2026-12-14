@@ -1495,8 +1495,35 @@ def _apply_c_int_casts(value: int, casts: Sequence[Sequence[Any]]) -> int:
     return result
 
 
+def _has_top_level_additive(expr: str) -> bool:
+    """Return True if expr has a binary '+' or '-' at top-level paren/bracket depth."""
+    depth = 0
+    in_string: str | None = None
+    escaped = False
+    for idx, ch in enumerate(expr):
+        if in_string is not None:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == in_string:
+                in_string = None
+            continue
+        if ch in ('"', "'"):
+            in_string = ch
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif depth == 0 and ch in "+-" and idx > 0:
+            prev = expr[:idx].rstrip()
+            if prev and prev[-1] not in "(,[+-*/%&|^?:=!<>":
+                return True
+    return False
+
+
 def _strip_tree_casts_with_info(expr: str) -> tuple[str, list[list[Any]]]:
-    """Strip outer parentheses and C casts, returning (inner_expr, outer_to_inner_int_casts)."""
+    """Strip outer parentheses and C casts that bind to the whole expression."""
     text = expr.strip()
     casts: list[list[Any]] = []
     while True:
@@ -1508,10 +1535,15 @@ def _strip_tree_casts_with_info(expr: str) -> tuple[str, list[list[Any]]]:
         if cast_match:
             inner = cast_match.group(0).strip()[1:-1].strip()
             if inner and not any(ch in inner for ch in ("(", ")", ";", "==", "!=", "+", "?")):
+                rest = text[cast_match.end() :].strip()
+                # C cast precedence is tighter than binary +/-: in `(u8)gIds[i] + 1`,
+                # `(u8)` binds only to `gIds[i]`, not to the outer sum!
+                if _has_top_level_additive(rest):
+                    break
                 spec = _parse_c_int_cast(inner)
                 if spec is not None:
                     casts.append([spec[0], spec[1]])
-                text = text[cast_match.end() :].strip()
+                text = rest
                 continue
         break
     return text, casts
@@ -1582,23 +1614,50 @@ def _split_top_level_ternary(expr: str) -> tuple[str, str] | None:
     return None
 
 
-def _parse_full_array_operand(operand: str) -> tuple[str, int, str, list[list[Any]]] | None:
-    """Match a full-operand array subscript '[(cast)...]sym[idx]...' with optional '+/- CONST'."""
-    text = operand.strip()
-    base_casts: list[list[Any]] = []
-    # Allow casts directly on the array element before an additive offset, e.g. '(s8)ids[i] + 1'.
-    while True:
-        cast_match = _LEADING_CAST_RE.match(text)
-        if not cast_match:
-            break
-        inner = cast_match.group(0).strip()[1:-1].strip()
-        if inner and not any(ch in inner for ch in ("(", ")", ";", "==", "!=", "+", "?")):
-            spec = _parse_c_int_cast(inner)
-            if spec is not None:
-                base_casts.append([spec[0], spec[1]])
-            text = text[cast_match.end() :].strip()
+def _split_top_level_additive_offset(expr: str) -> tuple[str, int] | None:
+    """Split a trailing top-level '+/- INT_CONST' from expr, returning (lhs, delta)."""
+    depth = 0
+    in_string: str | None = None
+    escaped = False
+    last_op: tuple[int, str] | None = None
+    for idx, ch in enumerate(expr):
+        if in_string is not None:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == in_string:
+                in_string = None
             continue
-        break
+        if ch in ('"', "'"):
+            in_string = ch
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif depth == 0 and ch in "+-" and idx > 0:
+            prev = expr[:idx].rstrip()
+            if prev and prev[-1] not in "(,[+-*/%&|^?:=!<>":
+                last_op = (idx, ch)
+    if last_op is None:
+        return None
+    op_idx, op_ch = last_op
+    rhs = expr[op_idx + 1 :].strip()
+    if not re.fullmatch(r"0[xX][0-9A-Fa-f]+|\d+", rhs):
+        return None
+    sign = 1 if op_ch == "+" else -1
+    return expr[:op_idx].strip(), sign * int(rhs, 0)
+
+
+def _parse_full_array_operand(operand: str) -> tuple[str, int, str, list[list[Any]]] | None:
+    """Match a full-operand array subscript '[(cast)...]sym[idx]...' (or parenthesized) with optional '+/- CONST'."""
+    text = operand.strip()
+    delta = 0
+    split = _split_top_level_additive_offset(text)
+    if split is not None:
+        text, delta = split
+    # Peel any parentheses and C casts that bind strictly to the array element (before + delta).
+    text, base_casts = _strip_tree_casts_with_info(text)
     ident = re.match(r"^([A-Za-z_]\w*)\s*\[", text)
     if not ident:
         return None
@@ -1622,21 +1681,21 @@ def _parse_full_array_operand(operand: str) -> tuple[str, int, str, list[list[An
         pos = end + 1
         while pos < len(text) and text[pos].isspace():
             pos += 1
-    rest = text[pos:].strip()
-    norm_idx = "][".join(_normalize_index_expr(s) for s in subscripts)
-    if not rest:
-        return sym, 0, norm_idx, base_casts
-    delta_match = re.fullmatch(r"([+-])\s*(0[xX][0-9A-Fa-f]+|\d+)", rest)
-    if not delta_match:
+    if text[pos:].strip():
         return None
-    sign = 1 if delta_match.group(1) == "+" else -1
-    return sym, sign * int(delta_match.group(2), 0), norm_idx, base_casts
+    norm_idx = "][".join(_normalize_index_expr(s) for s in subscripts)
+    return sym, delta, norm_idx, base_casts
 
 
 def _normalize_index_expr(expr: str) -> str:
-    """Canonicalize an array subscript expression by stripping casts and collapsing whitespace."""
-    cleaned = _strip_tree_casts(expr)
-    return re.sub(r"\s+", "", cleaned)
+    """Canonicalize an array subscript expression while preserving value-changing casts."""
+    text = expr.strip()
+    while text.startswith("(") and text.endswith(")"):
+        if _matching_paren(text, 0) == len(text) - 1:
+            text = text[1:-1].strip()
+        else:
+            break
+    return re.sub(r"\s+", "", text)
 
 
 def _matching_brace(text: str, opening: int) -> int | None:
@@ -2444,14 +2503,14 @@ def _parse_tree_original(
             for em in _LOCAL_ARRAY_ELEM_ASSIGN_RE.finditer(masked_text):
                 vname, _idx_expr, rhs = em.group(1), em.group(2), em.group(3)
                 key, _ = _resolve_local_array(line_off + em.start(), vname)
-                if key is not None:
-                    cleaned, rhs_casts = _strip_tree_casts_with_info(rhs)
-                    if _INT_LITERAL_RE.fullmatch(cleaned):
-                        elem_assigned_arrays.setdefault(key, []).append(
-                            _apply_c_int_casts(int(cleaned, 0), rhs_casts)
-                        )
-                    else:
-                        elem_nonconst_arrays.add(key)
+                target_key = key if key is not None else f"<global>::{vname}"
+                cleaned, rhs_casts = _strip_tree_casts_with_info(rhs)
+                if _INT_LITERAL_RE.fullmatch(cleaned):
+                    elem_assigned_arrays.setdefault(target_key, []).append(
+                        _apply_c_int_casts(int(cleaned, 0), rhs_casts)
+                    )
+                else:
+                    elem_nonconst_arrays.add(target_key)
 
             for cm in _LOCAL_CHAIN_ASSIGN_RE.finditer(masked_text):
                 vname, chain_str, rhs = cm.group(1), cm.group(2), cm.group(3)
@@ -2486,8 +2545,9 @@ def _parse_tree_original(
                         "value": val_cast,
                     })
 
-        # Finalize local finite arrays: always include reachable writes into initialized
-        # arrays and fail closed on any non-constant write.
+        # Finalize local finite arrays and file-scope/global table element writes:
+        # always include reachable writes into initialized arrays and fail closed on
+        # any non-constant write.
         for key in declared_local_array_keys:
             if key in elem_nonconst_arrays:
                 local_integer_arrays.pop(key, None)
@@ -2500,6 +2560,20 @@ def _parse_tree_original(
                 local_integer_arrays[key] = existing
             elif key not in local_integer_arrays:
                 unresolved_local_arrays.add(key)
+        for gkey, gvals in elem_assigned_arrays.items():
+            if not gkey.startswith("<global>::"):
+                continue
+            if gkey in elem_nonconst_arrays:
+                unresolved_local_arrays.add(gkey)
+                continue
+            existing = list(local_integer_arrays.get(gkey, ()))
+            for val in gvals:
+                if val not in existing:
+                    existing.append(val)
+            local_integer_arrays[gkey] = existing
+        for gkey in elem_nonconst_arrays:
+            if gkey.startswith("<global>::"):
+                unresolved_local_arrays.add(gkey)
 
         # 2. Inspect direct text/shop calls within this function block (scanning masked_block
         #    so quoted string literals never match as calls), binding each array operand,
@@ -2574,6 +2648,17 @@ def _parse_tree_original(
                 arr_parsed = _parse_full_array_operand(operand)
                 if arr_parsed is not None:
                     sym, offset_delta, norm_index, base_casts = arr_parsed
+                    eff_outer_casts = list(all_casts)
+                    if (
+                        eff_outer_casts
+                        and base_casts
+                        and offset_delta != 0
+                        and base_casts[0][0] < 32
+                        and base_casts[0][1] is False
+                    ):
+                        # GCC shorten_binary_op prints `(u8)(x + 1)` as `(int) ((u8) x + 1)`,
+                        # where the parenthesized PLUS_EXPR itself wraps at `base_casts[0]` width.
+                        eff_outer_casts.append(base_casts[0])
                     local_key, min_guard_pos = _resolve_local_array(call_pos, sym)
                     sentinels = _dominating_excluded_sentinels(
                         masked_block,
@@ -2595,8 +2680,8 @@ def _parse_tree_original(
                     }
                     if base_casts:
                         ref_entry["base_casts"] = base_casts
-                    if all_casts:
-                        ref_entry["casts"] = all_casts
+                    if eff_outer_casts:
+                        ref_entry["casts"] = eff_outer_casts
                     if sentinels:
                         ref_entry["guarded_sentinels"] = sentinels
                     if cg_viewport_px is not None:
@@ -3256,9 +3341,22 @@ def validate_compiled_references(
     )
 
     global_arrays: dict[str, tuple[str, list[int]]] = {}
+    global_const_writes: dict[str, list[int]] = {}
+    global_nonconst_writes: dict[str, str] = {}
     for obs in observations:
         for sym, values in obs.get("global_integer_arrays", {}).items():
-            global_arrays[sym] = (obs["selected_source"], values)
+            global_arrays[sym] = (obs["selected_source"], list(values))
+        for gkey, gvals in obs.get("local_integer_arrays", {}).items():
+            if gkey.startswith("<global>::"):
+                gsym = gkey[len("<global>::"):]
+                bucket = global_const_writes.setdefault(gsym, [])
+                for val in gvals:
+                    if val not in bucket:
+                        bucket.append(val)
+        for gkey in obs.get("unresolved_local_arrays", ()):
+            if gkey.startswith("<global>::"):
+                gsym = gkey[len("<global>::"):]
+                global_nonconst_writes.setdefault(gsym, obs["selected_source"])
 
     def _require_active(value: int, source: str, desc: str) -> None:
         if not (0 <= value < target_count):
@@ -3319,9 +3417,36 @@ def validate_compiled_references(
                     f"{ref['function']} has an unresolved non-constant initializer"
                 )
             elif sym in unit_arrays:
-                values = unit_arrays[sym]
+                gkey = f"<global>::{sym}"
+                is_external = sym in global_arrays
+                if gkey in unresolved_locals or (is_external and sym in global_nonconst_writes):
+                    raise CompiledInputError(
+                        f"{src}: mutable integer table {sym} passed to "
+                        f"{ref['function']} has an unresolved non-constant write"
+                    )
+                values = list(unit_arrays[sym])
+                extra_writes = (
+                    global_const_writes.get(sym, ())
+                    if is_external
+                    else local_arrays.get(gkey, ())
+                )
+                for wval in extra_writes:
+                    if wval not in values:
+                        values.append(wval)
             elif sym in global_arrays:
-                owner_src, values = global_arrays[sym]
+                if sym in global_nonconst_writes:
+                    raise CompiledInputError(
+                        f"{src}: mutable integer table {sym} passed to "
+                        f"{ref['function']} has an unresolved non-constant write"
+                    )
+                owner_src, base_values = global_arrays[sym]
+                values = list(base_values)
+                for wval in global_const_writes.get(sym, ()):
+                    if wval not in values:
+                        values.append(wval)
+            elif f"<global>::{sym}" in local_arrays:
+                # Zero-initialized (.bss) file-scope table with constant writes.
+                values = [0] + [v for v in local_arrays[f"<global>::{sym}"] if v != 0]
             if values is None:
                 continue
             guarded = set(ref.get("guarded_sentinels", ()))
@@ -3465,11 +3590,23 @@ def validate_compiled_references(
                 local_key = ref["local_key"]
             else:
                 local_key = f"{caller}::{sym}" if caller else None
-            values = (
-                local_arrays.get(local_key)
-                if local_key is not None and local_key in local_arrays
-                else unit_arrays.get(sym, global_arrays.get(sym, ("", None))[1])
-            )
+            if local_key is not None and local_key in local_arrays:
+                values = local_arrays[local_key]
+            elif sym in unit_arrays:
+                gkey = f"<global>::{sym}"
+                extra = (
+                    global_const_writes.get(sym, ())
+                    if sym in global_arrays
+                    else local_arrays.get(gkey, ())
+                )
+                values = list(unit_arrays[sym]) + [v for v in extra if v not in unit_arrays[sym]]
+            elif sym in global_arrays:
+                base_vals = global_arrays[sym][1]
+                values = list(base_vals) + [v for v in global_const_writes.get(sym, ()) if v not in base_vals]
+            elif f"<global>::{sym}" in local_arrays:
+                values = [0] + [v for v in local_arrays[f"<global>::{sym}"] if v != 0]
+            else:
+                values = None
             dest = (
                 special_transform_targets
                 if fn in _SPECIAL_TRANSFORM_CALLS
