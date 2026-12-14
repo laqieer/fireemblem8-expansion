@@ -301,7 +301,9 @@ def load_portrait_operand_map(
 
 # Exact engine-supported control opcodes from src/scene.c + src/msg.c + texts/textdefs.txt.
 SUPPORTED_SINGLE_CONTROLS = frozenset(range(0x00, 0x1E)) | frozenset((0x1F,))
-SUPPORTED_EXTENDED_CONTROLS = frozenset(range(0x00, 0x26))
+# 0x09 has no handler in TalkInterpret (src/scene.c:1198-1199 takes default: return 0)
+# or any msg/cg/helpbox consumer, so exclude it from supported extended opcodes.
+SUPPORTED_EXTENDED_CONTROLS = frozenset(range(0x00, 0x26)) - frozenset((0x09,))
 _NATIVE_ENGLISH_LEGACY_PRINTABLES = frozenset((0x93, 0x94, 0xE9))
 
 

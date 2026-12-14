@@ -1658,6 +1658,96 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                 native_english=False,
             )
 
+    def test_pr530_round8_guard_cast_subscripts_mutable_globals_cast_offset_opcode09_and_suffix(self):
+        from scripts.localization.game_catalog.control_streams import tokenize_payload
+        from scripts.localization.game_locales.coverage import load_fe8u_target_ids
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            # 1. MSG_COUNT accepts standard C integer suffixes (0x0003u / 0x0003UL).
+            for suffix in ("u", "U", "ul", "ULL"):
+                hdr = work / f"msg_{suffix}.h"
+                hdr.write_text(
+                    f"#define MSG_000 0x0000\n#define MSG_001 0x0001\n#define MSG_002 0x0002\n"
+                    f"#define MSG_COUNT 0x0003{suffix}\n",
+                    encoding="ascii",
+                )
+                self.assertEqual(len(load_fe8u_target_ids(hdr)), 3)
+
+            # 2. Undefined extended opcode 0x80 0x09 is rejected in strict tokenization.
+            with self.assertRaisesRegex(ControlStreamError, "unsupported extended control 0x80 0x09"):
+                tokenize_payload(b"\x80\x09\x00", source_name="bad-0x09", strict_opcodes=True)
+            with self.assertRaisesRegex(ControlStreamError, "unsupported extended control 0x80 0x09"):
+                tokenize_payload(b"\x80\x09\x00", source_name="bad-0x09-en", native_english=True)
+
+            src = work / "probe_r8.c"
+            ctx = _write_context(
+                work / "ctx_r8.json",
+                [_unit_dict(self.compiler, logical_source="src/probe_r8.c", source_path=src,
+                            object_path=work / "probe_r8.o", extra_flags=("-O0", "-g2"))],
+            )
+
+            # 3. Value-changing cast in guard subscript (ids[(u8)i] != 99) does NOT exempt ids[i].
+            src.write_text(
+                '#include "global.h"\n'
+                "void GuardCastSubscript(int i) {\n"
+                "    u16 ids[257] = { [0] = 1, [256] = 99 };\n"
+                "    if (ids[(u8)i] != 99) { GetStringFromIndex(ids[i]); }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 4a. Constant write to mutable global table is included in reference validation!
+            src.write_text(
+                '#include "global.h"\n'
+                "u16 gMutIds[2] = { 1, 2 };\n"
+                "void MutGlobalConst(int i) { gMutIds[1] = 99; GetStringFromIndex(gMutIds[i]); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 4b. Non-constant write to mutable global table fails closed!
+            src.write_text(
+                '#include "global.h"\n'
+                "u16 gMutIds2[2] = { 1, 2 };\n"
+                "void MutGlobalDyn(int i, u16 dyn) { gMutIds2[1] = dyn; GetStringFromIndex(gMutIds2[i]); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved non-constant write"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 5a. Element cast applied BEFORE additive offset: (unsigned char)gIds[i] + 1 == 256 -> FAIL!
+            src.write_text(
+                '#include "global.h"\n'
+                "const u16 gOffIds[1] = { 255 };\n"
+                "void CastBeforeOffset(int i) { GetStringFromIndex((unsigned char)gOffIds[i] + 1); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=256)
+
+            # 5b. Parenthesized element cast before offset: ((unsigned char)gIds[i]) + 1 == 256 -> FAIL!
+            src.write_text(
+                '#include "global.h"\n'
+                "const u16 gOffIds2[1] = { 255 };\n"
+                "void ParenCastBeforeOffset(int i) { GetStringFromIndex(((unsigned char)gOffIds2[i]) + 1); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=256)
+
+            # 5c. Outer cast wrapping sum: (unsigned char)(gIds[i] + 1) == 0 -> PASS!
+            src.write_text(
+                '#include "global.h"\n'
+                "const u16 gOffIds3[1] = { 255 };\n"
+                "void OuterCastAfterOffset(int i) { GetStringFromIndex((unsigned char)(gOffIds3[i] + 1)); }\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=256)
+
 
 if __name__ == "__main__":
     unittest.main()
