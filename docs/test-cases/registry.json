@@ -232,12 +232,14 @@
       "id": "starter-generated-content",
       "title": "Starter generated-content example",
       "issue_urls": [
-        "https://github.com/laqieer/fireemblem8-expansion/issues/6"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/6",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/454"
       ],
       "reference": "docs/starter_features.md",
       "status": "current",
       "required_cases": [
-        "TC-GAMEPLAY-004"
+        "TC-GAMEPLAY-004",
+        "TC-PLAYTEST-CAP-DIAGNOSTIC-001"
       ]
     },
     {
@@ -1827,6 +1829,45 @@
         {
           "command": "FE8_ITEM_ID_CAP=0xCE EXPANSION_STARTER_CONTENT=1 make generated-data-content-text && FE8_ITEM_ID_CAP=0xCE FE8_EXPANSION_ITEMTEST=1 make VPATH=build/generated/data expansion-modern-itemexpansion-check MODERN_CONFIG=debug MODERN_ABI=aapcs EXPANSION_STARTER_CONTENT=1 EXPANSION_MECHANICS_HOOKS=1 EXPANSION_MECHANICS_SAMPLE=1",
           "evidence": "tools/gba-playtest/run_item_expansion_checks.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-PLAYTEST-CAP-DIAGNOSTIC-001",
+      "title": "Starter content invalid-cap diagnostic remains actionable",
+      "feature_id": "starter-generated-content",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/6",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/158",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/454"
+      ],
+      "document": "docs/test-cases/optional-gameplay.md",
+      "anchor": "tc-playtest-cap-diagnostic-001-starter-content-invalid-cap-diagnostic-remains-actionable",
+      "profiles": [
+        "Clean source checkout with Python 3, arm-none-eabi-gcc, and generated-data dependencies",
+        "Host-only CI discovery (GBA_PLAYTEST_HOST_ONLY=1)"
+      ],
+      "purpose": "Verify that starter content at the default item cap fails real ARM compilation with both actionable diagnostic elements while removing the redundant helper-only test and preserving the #158 / TC-TEST-QUALITY-001 evidence mapping.",
+      "prerequisites": "Repository root with Python 3, arm-none-eabi-gcc, and generated-data dependencies; no ROM, emulator, save, or savestate is required.",
+      "actions": "Run CompileTimeDependencyTests with and without GBA_PLAYTEST_HOST_ONLY=1, run TestQualityAuditMappingTests, and optionally run the step-4 disposable mocked-_compile verification command documented in optional-gameplay.md against the retained test_content_at_default_cap_fails method.",
+      "expected_result": "When arm-none-eabi-gcc (ARM_CC) is available, CompileTimeDependencyTests runs and passes all four real ARM-compiler cases (both normally and with GBA_PLAYTEST_HOST_ONLY=1): default-cap content fails with both 'expanded item cap' and 'FE8_ITEM_ID_CAP=0xCE', content without hooks fails with 'FE8_EXPANSION_MECHANICS_HOOKS=1', and the full content and default disabled profiles compile cleanly. When ARM_CC is unavailable (including Build host-only CI), CompileTimeDependencyTests skips without claiming compile coverage. All 18 #158 audit mappings stay green.",
+      "negative_control": "The committed real-compiler negative control test_content_at_default_cap_fails compiles src/expansion_starter_content.c at default cap 0xCD and requires a failing exit naming both 'expanded item cap' and 'FE8_ITEM_ID_CAP=0xCE'; the documented step-4 disposable command in optional-gameplay.md also reproduces mocked-_compile rejection of generic-only output, missing 'expanded item cap', and exit code 0 without re-adding a committed mock-helper test.",
+      "interactions": "Preserves starter-generated-content (TC-GAMEPLAY-004), typed-id-item-cap (TC-CORE-005), and the #158 / TC-TEST-QUALITY-001 audit mapping without changing Build host discovery or unrelated default, enabled, or overlong controls.",
+      "save_compatibility": "Test-only cleanup; no gameplay, config, save, locale, generated-data, ROM/RAM, or archival behavior changes.",
+      "cleanup": "Remove only temporary test artifacts after disposable controls; unittest cleans up its own temporary directories.",
+      "limitations": "Without arm-none-eabi-gcc on PATH (such as Build host-only CI), CompileTimeDependencyTests skips via its ARM_CC guard; real compile proof requires an ARM toolchain and no CI speedup is claimed.",
+      "automation": [
+        {
+          "command": "PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_expansion_starter_content.CompileTimeDependencyTests",
+          "evidence": "tools/gba-playtest/tests/test_expansion_starter_content.py"
+        },
+        {
+          "command": "GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_expansion_starter_content.CompileTimeDependencyTests",
+          "evidence": "tools/gba-playtest/tests/test_expansion_starter_content.py"
+        },
+        {
+          "command": "PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_expansion_starter_content.TestQualityAuditMappingTests",
+          "evidence": "tools/gba-playtest/tests/test_expansion_starter_content.py"
         }
       ]
     },
