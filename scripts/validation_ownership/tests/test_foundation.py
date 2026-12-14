@@ -17344,11 +17344,13 @@ class PolicyResolveTests(unittest.TestCase):
         if self.directory.exists():
             _remove_owned_tree(self.directory)
 
-    def make_policy(self, *, root=None, mode="command", **extra):
+    _DEFAULT_ROOT = object()
+
+    def make_policy(self, *, root=_DEFAULT_ROOT, mode="command", **extra):
         from scripts.validation_ownership.syscall_guard import Policy
 
         config = {
-            "root": str(self.root if root is None else root),
+            "root": str(self.root) if root is self._DEFAULT_ROOT else root,
             "mode": mode,
             "code": [],
             "sources": [],
@@ -17739,6 +17741,33 @@ class PolicyResolveTests(unittest.TestCase):
         ):
             with self.assertRaises(AssertionError):
                 self.assert_resolve_parity(policy, "/usr/share/zoneinfo/UTC")
+
+        # 4. Invalid config["root"] = None fails closed with TypeError (never host CWD).
+        with self.assertRaises(TypeError):
+            self.make_policy(root=None, executables=["/usr/bin/python3"])
+        none_root_policy = self.make_policy(root=None)
+        with self.assertRaises(TypeError):
+            none_root_policy.resolve("/a")
+
+        # 5. Non-iterable falsy runtime_aliases (None/0/False) fail closed with TypeError.
+        for bad_aliases in (None, 0, False):
+            with self.subTest(bad_aliases=bad_aliases):
+                with self.assertRaises(TypeError):
+                    self.make_policy(
+                        mode="make",
+                        executables=["/usr/bin/make"],
+                        runtime_aliases=bad_aliases,
+                    )
+                bad_policy = self.make_policy(mode="make", executables=["/usr/bin/make"])
+                bad_policy.config["runtime_aliases"] = bad_aliases
+                with self.assertRaises(TypeError):
+                    bad_policy.resolve("/bin/other")
+
+        # 6. PosixPath root stays PosixPath and hits the PosixPath cache path.
+        path_policy = self.make_policy(root=self.root)
+        self.assertIsInstance(path_policy.config["root"], Path)
+        self.assertEqual(self.assert_resolve_parity(path_policy, "/a/b")[0], ("ok", "/a/b"))
+        self.assertIs(path_policy._cached_root_raw, self.root)
 
 
 if __name__ == "__main__":
