@@ -1994,6 +1994,101 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, "unsupported expression.*ids"):
                 validate_compiled_references(ctx, target_count=3)
 
+    def test_pr530_round11_drawbox_popup_signed_char_incdec_call_guard_and_partial_init_zeros(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            src = work / "probe_r11.c"
+            ctx = _write_context(
+                work / "ctx_r11.json",
+                [_unit_dict(self.compiler, logical_source="src/probe_r11.c", source_path=src,
+                            object_path=work / "probe_r11.o", extra_flags=("-O0", "-g2"))],
+            )
+
+            # 1. DrawBoxDialogueText(x, y, msg) validates msg and registers special_transform_targets!
+            src.write_text(
+                '#include "global.h"\n#include "helpbox.h"\n'
+                "void DrawBoxDialogueText(int x, int y, int msg);\n"
+                "void CallDrawBoxBad(void) { DrawBoxDialogueText(0, 0, 99); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+            src.write_text(
+                '#include "global.h"\n#include "helpbox.h"\n'
+                "void DrawBoxDialogueText(int x, int y, int msg);\n"
+                "void CallDrawBoxOk(void) { DrawBoxDialogueText(0, 0, 1); }\n",
+                encoding="ascii",
+            )
+            _, summary = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, summary["special_transform_targets"])
+
+            # 2. struct PopupInstruction POPUP_MSG(99) is validated; non-MSG opcodes (POPUP_SOUND(99)) ignored!
+            src.write_text(
+                '#include "global.h"\n#include "popup.h"\n'
+                "const struct PopupInstruction gPopOk[] = { POPUP_SOUND(99), POPUP_MSG(1), POPUP_END };\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+            src.write_text(
+                '#include "global.h"\n#include "popup.h"\n'
+                "const struct PopupInstruction gPopBad[] = { POPUP_MSG(99), POPUP_END };\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 3. Plain `char` signedness follows -fsigned-char vs default (-funsigned-char)!
+            src.write_text(
+                '#include "global.h"\n'
+                "const u16 gIds[1] = { 255 };\n"
+                "void PlainCharCast(int i) { GetStringFromIndex((char)gIds[i]); }\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=256)  # ARM default: unsigned char -> 255 OK
+            ctx_signed = _write_context(
+                work / "ctx_r11_signed.json",
+                [_unit_dict(self.compiler, logical_source="src/probe_r11.c", source_path=src,
+                            object_path=work / "probe_r11_s.o",
+                            extra_flags=("-O0", "-g2", "-fsigned-char"))],
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx_signed, target_count=256)  # -fsigned-char -> -1 FAIL!
+
+            # 4. ++gIds[1] / gIds[1] += 1 marks mutable table unresolved and fails closed!
+            src.write_text(
+                '#include "global.h"\n'
+                "u16 gIncIds[2] = { 1, 2 };\n"
+                "void IncTable(int i) { ++gIncIds[1]; GetStringFromIndex(gIncIds[i]); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved non-constant write"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 5. Intervening potentially mutating call invalidates sentinel exemption!
+            src.write_text(
+                '#include "global.h"\n'
+                "void Mutate(void);\n"
+                "u16 gCallIds[2] = { 1, 99 };\n"
+                "void GuardCall(int i) {\n"
+                "    if (gCallIds[i] != 99) { Mutate(); GetStringFromIndex(gCallIds[i]); }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 6. Partially initialized automatic array preserves implicit zero element!
+            src.write_text(
+                '#include "global.h"\n'
+                "void PartialZero(int i) {\n"
+                "    const s16 ids[2] = { -1 };\n"
+                "    GetStringFromIndex(ids[i] + 1);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=1)
+
 
 if __name__ == "__main__":
     unittest.main()
