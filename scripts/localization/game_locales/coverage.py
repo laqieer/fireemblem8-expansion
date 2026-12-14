@@ -35,7 +35,9 @@ def _strip_c_comments_for_header(text: str, header_path: Path) -> str:
             end = text.find("*/", i + 2)
             if end < 0:
                 raise MappingError(f"{header_path}: unterminated block comment")
-            out.extend("\n" for ch in text[i : end + 2] if ch == "\n")
+            newlines = [ch for ch in text[i : end + 2] if ch == "\n"]
+            out.append(" ")
+            out.extend(newlines)
             i = end + 2
         else:
             out.append(text[i])

@@ -41,7 +41,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 3
+OBSERVATION_SCHEMA_VERSION = 4
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 
 # Authoritative typed native message-ID consumer registry.
@@ -100,6 +100,7 @@ MESSAGE_FIELD_NAMES: frozenset[str] = frozenset((
     "helpMsgId",
     "textId",
     "msgId",
+    "msgid",
     "messageId",
     "itemName",
     "goalWindowTextId",
@@ -1197,14 +1198,15 @@ def _split_top_level_ternary(expr: str) -> tuple[str, str] | None:
     return None
 
 
-def _parse_full_array_operand(operand: str) -> tuple[str, int] | None:
-    """Match a full-operand array subscript 'sym[...][...]' with optional '+/- CONST'."""
+def _parse_full_array_operand(operand: str) -> tuple[str, int, str] | None:
+    """Match a full-operand array subscript 'sym[idx]...' with optional '+/- CONST'."""
     text = operand.strip()
     ident = re.match(r"^([A-Za-z_]\w*)\s*\[", text)
     if not ident:
         return None
     sym = ident.group(1)
     pos = ident.end() - 1
+    subscripts: list[str] = []
     while pos < len(text) and text[pos] == "[":
         depth = 0
         end = None
@@ -1218,17 +1220,25 @@ def _parse_full_array_operand(operand: str) -> tuple[str, int] | None:
                     break
         if end is None:
             return None
+        subscripts.append(text[pos + 1 : end])
         pos = end + 1
         while pos < len(text) and text[pos].isspace():
             pos += 1
     rest = text[pos:].strip()
+    norm_idx = "][".join(_normalize_index_expr(s) for s in subscripts)
     if not rest:
-        return sym, 0
+        return sym, 0, norm_idx
     delta_match = re.fullmatch(r"([+-])\s*(0[xX][0-9A-Fa-f]+|\d+)", rest)
     if not delta_match:
         return None
     sign = 1 if delta_match.group(1) == "+" else -1
-    return sym, sign * int(delta_match.group(2), 0)
+    return sym, sign * int(delta_match.group(2), 0), norm_idx
+
+
+def _normalize_index_expr(expr: str) -> str:
+    """Canonicalize an array subscript expression by stripping casts and collapsing whitespace."""
+    cleaned = _strip_tree_casts(expr)
+    return re.sub(r"\s+", "", cleaned)
 
 
 def _matching_brace(text: str, opening: int) -> int | None:
@@ -1619,12 +1629,24 @@ _LOCAL_ARRAY_ELEM_ASSIGN_RE = re.compile(
 )
 
 
-def _dominating_excluded_sentinels(block: str, call_pos: int, sym: str) -> list[int]:
-    """Return sentinel values provably excluded on every control path reaching call_pos."""
+def _dominating_excluded_sentinels(
+    block: str, call_pos: int, sym: str, norm_index: str
+) -> list[int]:
+    """Return sentinel values provably excluded for the exact indexed operand reaching call_pos."""
     excluded: set[int] = set()
     cond_re = re.compile(
-        rf"\bif\s*\(\s*(?:\([^)]*\)\s*)*\b{re.escape(sym)}\s*\[[^\]]+\]\s*"
+        rf"\bif\s*\(\s*(?:\([^)]*\)\s*)*\b{re.escape(sym)}\s*(\[(?:[^\[\]]+)\](?:\s*\[(?:[^\[\]]+)\])*)\s*"
         rf"(==|!=)\s*(?:\([^)]*\)\s*)*(-?(?:0[xX][0-9A-Fa-f]+|\d+))\s*\)"
+    )
+    tracked_idents = {sym} | set(re.findall(r"\b[A-Za-z_]\w*\b", norm_index))
+    write_re = re.compile(
+        r"(?:"
+        + "|".join(
+            rf"(?:\b{re.escape(ident)}\b(?:\s*\[[^\]]*\])*\s*(?:=(?!=)|[+\-*/%&|^]=|\+\+|--))"
+            rf"|(?:(?:\+\+|--|&)\s*\b{re.escape(ident)}\b)"
+            for ident in sorted(tracked_idents)
+        )
+        + r")"
     )
 
     def _stmt_span(start: int) -> tuple[int, int] | None:
@@ -1639,21 +1661,34 @@ def _dominating_excluded_sentinels(block: str, call_pos: int, sym: str) -> list[
         semi = block.find(";", pos)
         return (pos, semi) if semi >= 0 else None
 
+    def _is_unconditional_exit(stmt_text: str) -> bool:
+        body = stmt_text.strip()
+        if body.startswith("{") and body.endswith("}"):
+            body = body[1:-1].strip()
+        # Reject any nested branch/loop so partial exits (e.g. `if (flag) return;`) never match.
+        if re.search(r"\b(?:if|switch|for|while|do)\b|\?", body):
+            return False
+        stmts = [s.strip() for s in body.split(";") if s.strip()]
+        return bool(stmts) and bool(re.match(r"^(?:return|goto)\b", stmts[-1]))
+
     for cm in cond_re.finditer(block, 0, call_pos):
-        op = cm.group(1)
-        val = int(cm.group(2), 0)
+        raw_subs = re.findall(r"\[([^\[\]]+)\]", cm.group(1))
+        cond_norm = "][".join(_normalize_index_expr(s) for s in raw_subs)
+        if cond_norm != norm_index:
+            continue
+        op = cm.group(2)
+        val = int(cm.group(3), 0)
         then_span = _stmt_span(cm.end())
         if then_span is None:
             continue
         then_start, then_end = then_span
         if op == "!=":
-            # Case B: call_pos is inside the 'then' branch of `if (sym[...] != K)`.
             if then_start <= call_pos <= then_end:
-                excluded.add(val)
+                if not write_re.search(block[then_start:call_pos]):
+                    excluded.add(val)
             continue
         # op == "=="
         if then_start <= call_pos <= then_end:
-            # Call is inside `if (sym[...] == K) { ... }` -- K reaches the call, never exclude!
             continue
         after = then_end + 1
         while after < len(block) and block[after].isspace():
@@ -1663,13 +1698,11 @@ def _dominating_excluded_sentinels(block: str, call_pos: int, sym: str) -> list[
         ):
             else_span = _stmt_span(after + 4)
             if else_span is not None and else_span[0] <= call_pos <= else_span[1]:
-                # Case A: call_pos is inside the `else` branch of `if (sym[...] == K)`.
-                excluded.add(val)
+                if not write_re.search(block[else_span[0]:call_pos]):
+                    excluded.add(val)
         else:
-            # Case C: early-exit guard `if (sym[...] == K) { ... return/goto ...; }`
-            # at the same brace depth directly preceding call_pos.
             then_body = block[then_start : then_end + 1]
-            if re.search(r"\b(?:return|goto)\b", then_body):
+            if _is_unconditional_exit(then_body):
                 between = block[then_end + 1 : call_pos]
                 depth = 0
                 fell_out = False
@@ -1681,7 +1714,7 @@ def _dominating_excluded_sentinels(block: str, call_pos: int, sym: str) -> list[
                         if depth < 0:
                             fell_out = True
                             break
-                if not fell_out and depth == 0:
+                if not fell_out and depth == 0 and not write_re.search(between):
                     excluded.add(val)
     return sorted(excluded)
 _LOCAL_CHAIN_ASSIGN_RE = re.compile(
@@ -1767,8 +1800,10 @@ def _parse_tree_original(
                     return
                 arr_parsed = _parse_full_array_operand(operand)
                 if arr_parsed is not None:
-                    sym, offset_delta = arr_parsed
-                    sentinels = _dominating_excluded_sentinels(block, match.start(), sym)
+                    sym, offset_delta, norm_index = arr_parsed
+                    sentinels = _dominating_excluded_sentinels(
+                        block, match.start(), sym, norm_index
+                    )
                     ref_entry: dict[str, Any] = {
                         "caller": caller_fn,
                         "function": func_name,
@@ -2508,15 +2543,21 @@ def validate_compiled_references(
                         special_transform_targets.add(val + delta)
         for item in obs["retained_fields"]:
             val = item["value"]
-            if val <= 0 or val >= target_count:
+            if val < 0 or val >= target_count:
                 continue
             if item["field"] == "nameTextId":
+                # Message ID 0 is a valid nameTextId allocation (not a universal sentinel).
                 if item["struct"] == "ItemData":
                     item_name_targets.add(val)
                 elif item["struct"] == "CharacterData":
                     character_name_targets.add(val)
-            elif item["field"] in _SPECIAL_TRANSFORM_FIELDS:
+            elif val > 0 and item["field"] in _SPECIAL_TRANSFORM_FIELDS:
                 special_transform_targets.add(val)
+        for ec in obs["event_continuations"]:
+            # Event modes 3/4/5 (TUTORIAL_BOX / SOLO_BOX / BOX_TYPE5) invoke StartBoxDialogue
+            # -> StringInsertSpecialPrefixByCtrl unconditionally (src/eventscr.c, src/helpbox.c).
+            if ec.get("text_mode", 0) >= 3 and 0 <= ec["target_id"] < target_count:
+                special_transform_targets.add(ec["target_id"])
 
     return continuations, {
         "observed_unit_count": len(observations),

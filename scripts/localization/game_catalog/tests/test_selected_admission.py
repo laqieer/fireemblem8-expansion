@@ -1172,6 +1172,113 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, "unresolved non-constant initializer"):
                 validate_compiled_references(ctx, target_count=3)
 
+    def test_pr530_round4_choice_msgid_exact_sentinel_exit_event_box_zero_name_and_block_comments(self):
+        from scripts.localization.game_locales.coverage import load_fe8u_target_ids
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            # 1. Block comments act as token separators per ISO C (#define MSG_COUNT/**/0x0003)!
+            hdr = work / "msg_comment.h"
+            hdr.write_text(
+                "#ifndef MSG_H\n#define MSG_H\n"
+                "#define MSG_000/**/0x0000\n#define MSG_001/**/0x0001\n#define MSG_002/**/0x0002\n"
+                "#define MSG_COUNT/**/0x0003\n#endif\n",
+                encoding="ascii",
+            )
+            self.assertEqual(len(load_fe8u_target_ids(hdr)), 3)
+
+            defs = work / "defs.txt"
+            defs.write_text("[X] = 0x00\n[NL] = 0x01\n", encoding="ascii")
+            src = work / "probe_r4.c"
+            ctx = _write_context(
+                work / "ctx_r4.json",
+                [_unit_dict(self.compiler, logical_source="src/probe_r4.c", source_path=src,
+                            object_path=work / "probe_r4.o", extra_flags=("-O0", "-g2"))],
+            )
+
+            # 2. ChoiceEntryInfo.msgid is registered and bounds-checked!
+            src.write_text(
+                '#include "global.h"\n#include "scene.h"\n'
+                "const struct ChoiceEntryInfo gChoices[1] = {{ .msgid = 99 }};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 3. Sentinel guard bound to exact indexed operand & unchanged index!
+            src.write_text(
+                '#include "global.h"\n'
+                "void WrongIdx(int i, int j) {\n"
+                "    const u16 ids[2] = { 1, 99 };\n"
+                "    if (ids[j] != 99) { GetStringFromIndex(ids[i]); }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 4. Conditional nested return in Case C is NOT an unconditional exit!
+            src.write_text(
+                '#include "global.h"\n'
+                "void PartialExit(int i, int flag) {\n"
+                "    const u16 ids[2] = { 1, 99 };\n"
+                "    if (ids[i] == 99) { if (flag) return; }\n"
+                "    GetStringFromIndex(ids[i]);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 5. Event-box mode 3 (TUTORIALTEXTBOXSTART; TEXTSHOW(1)) with 854B+NUL -> FAIL!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "EAstdlib.h"\n'
+                "CONST_DATA EventListScr EventScr_TutBox[] = {\n"
+                "    TUTORIALTEXTBOXSTART\n"
+                "    TEXTSHOW(1)\n"
+                "    TEXTEND\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            texts = work / "texts.txt"
+            texts.write_text(
+                "## MSG_000\nOk[X]\n"
+                "## MSG_001\n" + "B" * 854 + "[X]\n"
+                "## MSG_002\nOk[X]\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(GameCatalogError, "0x356-byte transform output buffer"):
+                admit_english_catalog(
+                    english_texts_path=texts,
+                    english_definitions_path=defs,
+                    target_header_path=hdr,
+                    compile_context_path=ctx,
+                    event_root_path=work,
+                )
+
+            # 6. Zero-valued ItemData.nameTextId == 0 with 256B+NUL -> FAIL 0x100 Tact limit!
+            src.write_text(
+                '#include "global.h"\n#include "bmitem.h"\n'
+                "const struct ItemData gTestItems[1] = {{ .nameTextId = 0 }};\n",
+                encoding="ascii",
+            )
+            texts.write_text(
+                "## MSG_000\n" + "I" * 256 + "[X]\n"
+                "## MSG_001\nOk[X]\n"
+                "## MSG_002\nOk[X]\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(GameCatalogError, "Tact transform scratch buffer"):
+                admit_english_catalog(
+                    english_texts_path=texts,
+                    english_definitions_path=defs,
+                    target_header_path=hdr,
+                    compile_context_path=ctx,
+                    event_root_path=work,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -446,6 +446,16 @@ _SPECIAL_SUBSTITUTION_EXTENDED_CONTROLS = frozenset((0x12, 0x13, 0x14, 0x15, 0x2
 _CHAR_SUBSTITUTION_EXTENDED_CONTROLS = frozenset((0x12, 0x13, 0x14, 0x15))
 
 
+# Exact SHA-256 digests of the single unmodified vanilla FE8U/FE8J Chapter 3
+# support-tutorial box (0x09A1, 1081B EN / 1141B JA, zero substitution tokens)
+# which exceeds legacy buffer3 (0x356) / localized output (0x400) in stock ROMs.
+# Any modified or newly authored box/help message > 0x356/0x400 fails loudly.
+CANONICAL_VANILLA_SPECIAL_TRANSFORM_OVERFLOW_SHA256: frozenset[str] = frozenset((
+    "7817f1f93f8f89fccff7bd1da6b0a93912e27548ca49e19a782cb45bc4b40b5f",  # vanilla FE8U 0x09A1 (1081B)
+    "485e410b40222730c6b889ab758a4c105ba013d1f66b23c848b1a23221075eca",  # vanilla FE8J 0x09A1 (1141B)
+))
+
+
 def expanded_replacement_length(
     payload: bytes,
     *,
@@ -558,6 +568,14 @@ def validate_substitution_bounds(
     if not substitutions and not force_tact_transform and not force_special_transform:
         return len(payload)
 
+    canonical_vanilla_box_overflow = (
+        not substitutions
+        and force_special_transform
+        and not force_tact_transform
+        and hashlib.sha256(payload).hexdigest()
+        in CANONICAL_VANILLA_SPECIAL_TRANSFORM_OVERFLOW_SHA256
+    )
+
     if english_native_buffers:
         has_special = (
             any(scalar in _SPECIAL_SUBSTITUTION_EXTENDED_CONTROLS for scalar in substitutions)
@@ -565,7 +583,7 @@ def validate_substitution_bounds(
         )
         has_tact = (0x20 in substitutions) or force_tact_transform
         worst = len(payload)
-        if has_special:
+        if has_special and not canonical_vanilla_box_overflow:
             if len(payload) > ENGLISH_SPECIAL_SCRATCH_BYTES:
                 raise ControlStreamError(
                     f"{source_name}: payload ({len(payload)} bytes) exceeds the "
@@ -613,7 +631,7 @@ def validate_substitution_bounds(
         )
         for scalar in substitutions
     )
-    if expanded > transform_output_bytes:
+    if expanded > transform_output_bytes and not canonical_vanilla_box_overflow:
         raise ControlStreamError(
             f"{source_name}: expanded substitutions ({expanded} bytes) exceed the "
             f"0x{transform_output_bytes:X}-byte transform buffer"
