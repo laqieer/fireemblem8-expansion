@@ -925,20 +925,39 @@ release `expansion-modern-savefmt-check` ROM gates.
 
    This executes both `test_complete_production_reverse_reference_census`
    (preprocessing all tracked `src/*.c` units with `arm-none-eabi-gcc -E`,
-   compiling every matched translation unit, and inspecting `.text` and
-   menu `.data` relocations via `arm-none-eabi-objdump`) and
+   folding adjacent C string literals and selecting `asm`/`weakref` units,
+   compiling every matched translation unit, and inspecting `.text` plus
+   section-scoped non-code `.data`/`.rodata`/`ewram_data`/`iwram_data`
+   relocations for both `_SAVE_INTERNAL_APIS` and `_MENU_ENTRY_SYMBOLS` via
+   `arm-none-eabi-objdump`) and
    `test_census_catches_direct_quoted_angle_and_token_paste_callers`
    (temporary fixture controls for direct `WriteGameSave(0)`, quoted
    `#include "save_macro.h"`, angle-bracket `#include <save_macro.h>`,
    in-place `"..."` -> `<...>` include-form swap, `AUDIT_JOIN(WriteGame,
-   Save)(0)` `##` token concatenation, angle/token-paste `ProcScr_SaveMenu`
-   bypasses, and comment-only / declaration-only non-callers).
+   Save)(0)` `##` token concatenation, split-string `__asm__` / `weakref`
+   references, non-code `.data`/`.rodata`/`ewram_data`/`iwram_data`/static/
+   multi-section save-API and menu-entry relocations, angle/token-paste
+   `ProcScr_SaveMenu` bypasses, and comment-only / declaration-only
+   non-callers).
 2. Simulate the `host-tests` CI environment (no `arm-none-eabi-*` binaries
-   on `PATH`, with `GBA_PLAYTEST_HOST_ONLY=1`):
+   on `PATH`, with `GBA_PLAYTEST_HOST_ONLY=1`). On a workstation where
+   `arm-none-eabi-*` shares `/usr/bin` with `python3` and `gcc`, construct a
+   disposable ARM-free `PATH` directory under `build/` containing only the
+   host Python/C tools:
 
    ```sh
-   GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_save_compat_gate_safety
-   GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_host_only_mode
+   (
+     set -e
+     bin="$PWD/build/.arm-free-bin-$$"
+     mkdir -p "$bin"
+     trap 'rm -rf "$bin"' EXIT
+     for cmd in python3 gcc cc as ld; do
+       p="$(command -v "$cmd" 2>/dev/null || true)"
+       [ -n "$p" ] && ln -s "$p" "$bin/$cmd"
+     done
+     PATH="$bin" GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_save_compat_gate_safety
+     PATH="$bin" GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_host_only_mode
+   )
    ```
 
 3. For target-ROM runtime save-format verification (separate from the
@@ -956,19 +975,26 @@ release `expansion-modern-savefmt-check` ROM gates.
   `test_save_compat_gate_safety` pass across both `default` and `-DMODERN=1`
   modes. Every tracked `src/*.c` file preprocesses cleanly with
   `arm-none-eabi-gcc -E`, the unmodified corpus matches
-  `_SAVE_API_MULTIPLICITY`, `expected_menu_edges`, and the sole
-  `gProcScr_GameControl -> StartSaveMenu` `.data` relocation, and temporary
-  direct, quoted-include macro, angle-bracket-include macro, and
-  `##` token-paste fixtures all yield the identical
+  `_SAVE_API_MULTIPLICITY`, `_EXPECTED_MENU_EDGES`, and the sole
+  `gProcScr_GameControl -> StartSaveMenu` non-code relocation (with zero
+  non-code `_SAVE_INTERNAL_APIS` relocations), and temporary direct,
+  quoted-include macro, angle-bracket-include macro, `##` token-paste, and
+  split-string `__asm__`/`weakref` fixtures all yield the identical
   `AuditSaveCaller -> WriteGameSave` relocation and are rejected when added
   to `_SAVE_API_MULTIPLICITY`. Replacing `#include "save_macro.h"` with
   `#include <save_macro.h>` produces identical relocations and does not hide
-  the caller. Comment-only and declaration-only fixtures emit zero edges.
-- **In `host-tests` CI (no ARM cross-toolchain, `GBA_PLAYTEST_HOST_ONLY=1`):**
-  all six methods of `SaveCompatCompiledBoundaryTests` skip cleanly with
+  the caller. Non-code `.data`/`.rodata`/`ewram_data`/`iwram_data`, static,
+  anonymous, and multi-section fixtures are detected and attributed to their
+  exact owning symbol (or `<section>+0x<offset>`). Comment-only and
+  declaration-only fixtures emit zero edges.
+- **In `host-tests` CI or the Action 2 ARM-free `PATH` subshell
+  (`GBA_PLAYTEST_HOST_ONLY=1`):** `test_save_compat_gate_safety` reports
+  `Ran 11 tests ... OK (skipped=6)` — all six methods of
+  `SaveCompatCompiledBoundaryTests` skip cleanly with
   `"no arm-none-eabi compiler/binutils"`, while
   `SaveCompatDialogBackSemanticTests`, `EraseConfirmWarningActiveTests`, and
-  `DiagnosticProbeGlobalsTests` pass.
+  `DiagnosticProbeGlobalsTests` pass, followed by `test_host_only_mode`
+  passing.
 - **In the `build` CI job (`expansion-modern-savefmt-check`):** proves live
   target-ROM `SaveCompatState` classification, Back SRAM preservation,
   confirmed Erase, migrated-v1 load, and debug Suspend/Resume in libmGBA; it
@@ -978,11 +1004,15 @@ release `expansion-modern-savefmt-check` ROM gates.
 
 ### Negative control
 
-Adding any unexpected direct, quoted-macro, angle-macro, or token-pasted
-`WriteGameSave` caller to the expected-edge comparison fails
-`Counter(...) == _SAVE_API_MULTIPLICITY`, and adding an angle-bracket or
-token-pasted `ProcScr_SaveMenu` bypass fails `expected_menu_edges`. Before
-issue #455, the regex-based `_candidate_sources` prefilter omitted both
+Adding any unexpected direct, quoted-macro, angle-macro, token-pasted,
+split-string `__asm__`/`weakref`, or non-code `.data`/`.rodata`/`iwram_data`
+`WriteGameSave` reference to the expected-edge comparison fails
+`Counter(...) == _SAVE_API_MULTIPLICITY`, adding an angle-bracket or
+token-pasted `ProcScr_SaveMenu` bypass fails `_EXPECTED_MENU_EDGES`, and
+adding `.rodata`/`ewram_data`/static/multi-section menu relocations fails
+the sole `gProcScr_GameControl -> StartSaveMenu` non-code relocation check
+without misattributing them to `gInnocent` or `gEwramProc`. Before
+issue #455, the regex-based `_candidate_sources` prefilter omitted
 angle-bracket macro callers (`#include <save_macro.h>`), `-I` quoted header
 macro callers, and `AUDIT_JOIN(WriteGame, Save)(0)` token-pasted callers
 even though their compiled ARM objects emitted real `WriteGameSave`

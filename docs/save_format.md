@@ -1048,8 +1048,10 @@ no legacy-only carve-out.
   `ProcScr_SaveMenu`, that `src/save_compat_menu.c` never calls any
   slot/block/current-struct accessor, and that the `arm-none-eabi-gcc -E`
   preprocessed reverse-reference census over all tracked `src/*.c` units
-  catches direct, quoted-include, angle-bracket-include, and `##`
-  token-pasted callers in both `default` and `-DMODERN=1` modes; plus a
+  catches direct, quoted-include, angle-bracket-include, `##` token-pasted,
+  split-string `__asm__`/`weakref`, and section-scoped non-code
+  (`.data`/`.rodata`/`ewram_data`/`iwram_data`) references in both `default`
+  and `-DMODERN=1` modes; plus a
   host-only compiled C behavioral driver
   (`tools/gba-playtest/tests/c/save_compat_erase_warning_driver.c`, runs in
   `host-tests`) that executes `src/save_compat_menu.c`'s real proc script
