@@ -342,7 +342,7 @@ class GradoNarrativeHostTests(unittest.TestCase):
                 cat = json.loads(p.read_text(encoding="utf-8"))
                 cat["strings"]["SCN-CH00-OMEN-FLAG"] = "[G][X]"
                 p.write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
-            with self.assertRaisesRegex(GradoNarrativeError, "substitution 0x80 0x05 is unsupported by renderer 'box_dialogue_192'"):
+            with self.assertRaisesRegex(GradoNarrativeError, "extended control 0x80 0x05 is unsupported by renderer 'box_dialogue_192'"):
                 self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
             # Eye/blink control without a loaded face in the active slot (including after [ClearFace]) must be rejected.
@@ -445,7 +445,7 @@ class GradoNarrativeHostTests(unittest.TestCase):
 
             d = _copy_text_dir(root_tmp / "load_ow_faces")
             cat = json.loads((d / "catalog.ja.json").read_text(encoding="utf-8"))
-            cat["strings"]["SCN-CH00-OMEN-FLAG"] = "テスト[LoadOverworldFaces][A][X]"
+            cat["strings"]["SCN-WM-CH00.PART1"] = "テスト[LoadOverworldFaces][A][X]"
             (d / "catalog.ja.json").write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
             with self.assertRaisesRegex(GradoNarrativeError, r"\[BreakTalk\] count 1 != declared continuations 0"):
                 self.adapter.validate_grado_bindings(d, repo_root=ROOT)
