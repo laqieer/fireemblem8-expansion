@@ -150,6 +150,11 @@ _SPECIAL_TRANSFORM_CALLS = frozenset((
     "DrawBoxDialogueText",
     "EventText_StartBoxDialogueMsg",
 ))
+# Direct (function, arg_index) pairs whose message ID reaches StringInsertSpecialPrefixByCtrl
+# (and not sibling label arguments such as SetPrepScreenMenuItem arg 3).
+_SPECIAL_TRANSFORM_CALL_ARGS: frozenset[tuple[str, int]] = frozenset((
+    ("SetPrepScreenMenuItem", 4),
+))
 # StartCgText / EventText_StartCgTextMsg call StringInsertSpecialPrefixByCtrl only when DoesStringContainTact() succeeds (src/cgtext.c:608,671).
 _CONDITIONAL_SPECIAL_TRANSFORM_CALLS = frozenset(("StartCgText", "EventText_StartCgTextMsg"))
 # include/popup.h enum popup_opcode_index: POPUP_OP_MSG == 6 stores a message ID in PopupInstruction.data.
@@ -346,14 +351,74 @@ _INCBIN_DECL_RE = re.compile(
 )
 
 
+def _resolve_incbin_decl_symbol(text: str, marker_pos: int) -> str | None:
+    """Resolve the declared symbol owning `= __FE8_INCBIN_STUB__(...)` across trailing attributes/extents."""
+    pos = marker_pos - 1
+    while pos >= 0 and text[pos].isspace():
+        pos -= 1
+    if pos < 0 or text[pos] != "=":
+        return None
+    pos -= 1
+    while pos >= 0:
+        while pos >= 0 and text[pos].isspace():
+            pos -= 1
+        if pos < 0 or text[pos] in ";{}":
+            return None
+        if text[pos] in ")]":
+            close_ch = text[pos]
+            open_ch = "(" if close_ch == ")" else "["
+            depth = 1
+            pos -= 1
+            while pos >= 0 and depth > 0:
+                if text[pos] == close_ch:
+                    depth += 1
+                elif text[pos] == open_ch:
+                    depth -= 1
+                pos -= 1
+            if depth != 0:
+                return None
+            # Skip attribute/asm keyword immediately preceding balanced `(...)` (e.g. `__attribute__((...))`).
+            if close_ch == ")":
+                kw_end = pos + 1
+                while pos >= 0 and text[pos].isspace():
+                    pos -= 1
+                kw_stop = pos + 1
+                while pos >= 0 and (text[pos].isalnum() or text[pos] == "_"):
+                    pos -= 1
+                kw = text[pos + 1 : kw_stop]
+                if kw not in ("__attribute__", "__attribute", "__asm__", "__asm", "asm"):
+                    pos = kw_end - 1
+            continue
+        if text[pos].isalnum() or text[pos] == "_":
+            end = pos + 1
+            while pos >= 0 and (text[pos].isalnum() or text[pos] == "_"):
+                pos -= 1
+            ident = text[pos + 1 : end]
+            if ident in ("const", "volatile", "restrict", "__restrict__", "__restrict"):
+                continue
+            return ident
+        return None
+    return None
+
+
 def _extract_and_strip_incbin_stubs(pre_path: Path) -> set[str]:
     """Record every active symbol whose initializer was stubbed from INCBIN_* and strip the marker."""
     text = pre_path.read_text(encoding="utf-8", errors="replace")
     if _INCBIN_STUB_MARKER not in text:
         return set()
-    stubbed = {m.group(1) for m in _INCBIN_DECL_RE.finditer(text)}
-    # Also catch any anonymous/non-assignment INCBIN stub occurrences cleanly.
+    stubbed: set[str] = set()
+    for match in re.finditer(rf"\b{_INCBIN_STUB_MARKER}\s*\(", text):
+        sym = _resolve_incbin_decl_symbol(text, match.start())
+        if sym is None:
+            raise CompiledInputError(
+                f"{pre_path}: cannot resolve owning symbol for INCBIN stubbed declaration"
+            )
+        stubbed.add(sym)
     cleaned = text.replace(f"{_INCBIN_STUB_MARKER}({{0}})", "{0}")
+    if _INCBIN_STUB_MARKER in cleaned:
+        raise CompiledInputError(
+            f"{pre_path}: unexpected unstripped INCBIN stub marker"
+        )
     pre_path.write_text(cleaned, encoding="utf-8")
     return stubbed
 
@@ -926,6 +991,7 @@ def _collect_struct_fields(
                     member_type_off,
                     raw[abs_off : abs_off + member_size],
                     shifted_rel,
+                    allow_byte_elements=True,
                 )
                 if arr_vals is not None:
                     for idx, value in enumerate(arr_vals):
@@ -1033,13 +1099,100 @@ def _extract_integer_array(
     return values
 
 
+def _summarize_eventscr_slots(
+    raw: bytes,
+    rel_map: Mapping[int, str],
+    *,
+    event_typedef: str = "EventScr",
+) -> dict[str, Any]:
+    """Summarize whether an EventScr overwrites slots 2/3, writes constants to them, or calls sub-scripts."""
+    empty = {
+        "writes_slot2": False,
+        "const_slot2": [],
+        "writes_slot3": False,
+        "const_slot3": [],
+        "calls": [],
+    }
+    if len(raw) < 4 or (len(raw) % 4) != 0:
+        return empty
+    words = [struct.unpack_from("<I", raw, off)[0] for off in range(0, len(raw), 4)]
+    if event_typedef == "EventListScr" and _is_valid_event_list_table(words, rel_map):
+        return empty
+    writes2 = False
+    writes3 = False
+    const2: set[int] = set()
+    const3: set[int] = set()
+    calls: set[str] = set()
+    index = 0
+    while index < len(words):
+        if (index * 4) in rel_map:
+            break
+        w0 = words[index]
+        header = w0 & 0xFFFF
+        arg0 = (w0 >> 16) & 0xFFFF
+        cmd = (header >> 8) & 0xFF
+        hlen = (header >> 4) & 0xF
+        sub = header & 0xF
+        if hlen == 0 or (hlen % 2) != 0 or not (cmd <= 0x45 or 0x80 <= cmd <= 0xCF):
+            break
+        wlen = hlen // 2
+        if index + wlen > len(words):
+            break
+        has_rel = any(((index + k) * 4) in rel_map for k in range(1, wlen))
+        extra = words[index + 1 : index + wlen]
+        if cmd == 0x05:  # EV_CMD_SVAL
+            if arg0 == 2:
+                writes2 = True
+                if not has_rel and extra:
+                    const2.add(extra[0])
+            elif arg0 == 3:
+                writes3 = True
+                if not has_rel and extra:
+                    const3.add(extra[0])
+        elif cmd == 0x06:  # EV_CMD_SLOT_OP
+            dest = arg0 & 0xF
+            if dest == 2:
+                writes2 = True
+            elif dest == 3:
+                writes3 = True
+        elif cmd == 0x07 and sub == 2:  # SDEQUEUE
+            if arg0 == 2:
+                writes2 = True
+            elif arg0 == 3:
+                writes3 = True
+        elif cmd == 0x0A:  # EV_CMD_CALL
+            target = rel_map.get((index + 1) * 4) if wlen >= 2 else None
+            if target:
+                calls.add(target)
+            else:
+                writes2 = True
+                writes3 = True
+        elif cmd in (0x0B, 0x0D):  # ASMC / dynamic call
+            writes2 = True
+            writes3 = True
+        index += wlen
+    return {
+        "writes_slot2": writes2,
+        "const_slot2": sorted(const2),
+        "writes_slot3": writes3,
+        "const_slot3": sorted(const3),
+        "calls": sorted(calls),
+    }
+
+
 def _decode_eventscr_bytecode(
     symbol: str,
     raw: bytes,
     rel_map: Mapping[int, str],
     *,
     event_typedef: str = "EventScr",
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]] | None:
+    callee_slot_summaries: Mapping[str, Mapping[str, Any]] | None = None,
+) -> tuple[
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+] | None:
     if len(raw) < 4 or (len(raw) % 4) != 0:
         raise CompiledInputError(
             f"event {symbol}: {event_typedef} byte length {len(raw)} is not a non-empty multiple of 4"
@@ -1097,18 +1250,40 @@ def _decode_eventscr_bytecode(
         if cmd == 0x08:  # EV_CMD_LABEL
             labels[arg0] = pos
 
-    # Bounded CFG traversal for event message operands, portraits, and continuations.
-    # State: (pc, target_id, start_kind, continuations, dialogue_skipped, active_mode, text_mode, slot2, slot3)
+    # Bounded CFG traversal for event message operands, portraits, continuations, and CALL slot effects.
+    # State: (pc, target_id, start_kind, cont, skipped, active_mode, text_mode,
+    #         slot2, slot3, pre_slot2, calls2, pre_slot3, calls3)
     initial = (
-        0, None, None, 0, False, int(EventTextMode.TALK), int(EventTextMode.TALK), None, None,
+        0, None, None, 0, False, int(EventTextMode.TALK), int(EventTextMode.TALK),
+        None, None, None, (), None, (),
     )
     stack = [initial]
     visited: set[tuple[Any, ...]] = set()
     messages: set[tuple[str, int, bool]] = set()
     portraits: set[tuple[str, int, int]] = set()
     continuations_found: set[tuple[int, str, int, bool, int]] = set()
+    pending_slot_reads: list[dict[str, Any]] = []
+    seen_pending_reads: set[tuple[str, int, int | None, tuple[str, ...]]] = set()
+    summaries = callee_slot_summaries or {}
     max_steps = max(256, len(instructions) * 64)
     steps = 0
+
+    def _record_pending_slot_read(
+        kind: str, slot_num: int, pre_val: int | None, call_chain: tuple[str, ...]
+    ) -> None:
+        if not call_chain:
+            return
+        sig = (kind, slot_num, pre_val, call_chain)
+        if sig in seen_pending_reads:
+            return
+        seen_pending_reads.add(sig)
+        pending_slot_reads.append({
+            "symbol": symbol,
+            "kind": kind,
+            "slot": slot_num,
+            "pre_val": pre_val,
+            "call_chain": list(call_chain),
+        })
 
     def _emit_continuation(
         tid: int | None, kind: str | None, cont: int, skipped: bool, mode: int
@@ -1117,11 +1292,14 @@ def _decode_eventscr_bytecode(
             continuations_found.add((tid, kind, cont, skipped, mode))
 
     while stack:
-        pc, target_id, start_kind, cont, skipped, active_mode, text_mode, slot2, slot3 = stack.pop()
-        state = (pc, target_id, start_kind, cont, skipped, active_mode, text_mode, slot2, slot3)
+        state = stack.pop()
         if state in visited:
             continue
         visited.add(state)
+        (
+            pc, target_id, start_kind, cont, skipped, active_mode, text_mode,
+            slot2, slot3, pre_slot2, calls2, pre_slot3, calls3,
+        ) = state
         steps += 1
         if steps > max_steps:
             raise CompiledInputError(
@@ -1138,31 +1316,69 @@ def _decode_eventscr_bytecode(
             continue
         _, cmd, sub, arg0, extra, has_rel, call_target = instructions[pc]
 
-        # Track constant EVT_SLOT_2 (slot 2) and EVT_SLOT_3 (slot 3) across SVAL and clobbers.
+        # Track constant EVT_SLOT_2 (slot 2) and EVT_SLOT_3 (slot 3) across SVAL, CALL, and clobbers.
         # Event check opcodes (0x03, 0x04, 0x19, 0x2E, 0x33) write only gEventSlots[0xC],
         # never clobbering slots 2/3 (src/eventscr.c).
         next_slot2, next_slot3 = slot2, slot3
+        next_pre2, next_calls2 = pre_slot2, calls2
+        next_pre3, next_calls3 = pre_slot3, calls3
         if cmd == 0x05:  # EV_CMD_SVAL
             val = None if (has_rel or not extra) else extra[0]
             if arg0 == 2:
-                next_slot2 = val
+                next_slot2, next_pre2, next_calls2 = val, None, ()
             elif arg0 == 3:
-                next_slot3 = val
+                next_slot3, next_pre3, next_calls3 = val, None, ()
         elif cmd == 0x06:  # EV_CMD_SLOT_OP (writes arg0 & 0xF)
             dest_slot = arg0 & 0xF
             if dest_slot == 2:
-                next_slot2 = None
+                next_slot2, next_pre2, next_calls2 = None, None, ()
             elif dest_slot == 3:
-                next_slot3 = None
+                next_slot3, next_pre3, next_calls3 = None, None, ()
         elif cmd == 0x07:  # EV_CMD_SLOT_QUEUE (SDEQUEUE=sub 2 writes arg0)
             if sub == 2:
                 if arg0 == 2:
-                    next_slot2 = None
+                    next_slot2, next_pre2, next_calls2 = None, None, ()
                 elif arg0 == 3:
+                    next_slot3, next_pre3, next_calls3 = None, None, ()
+        elif cmd == 0x0A:  # EV_CMD_CALL
+            if call_target in (
+                "Event_TextWithBG",
+                "EventScr_SetBackground",
+                "EventScr_TextShowWithFadeIn",
+            ):
+                next_slot2, next_pre2, next_calls2 = None, None, ()
+                next_slot3, next_pre3, next_calls3 = None, None, ()
+            elif call_target and call_target in summaries and not summaries[call_target]["calls"]:
+                cs = summaries[call_target]
+                if not cs["writes_slot2"]:
+                    next_slot2, next_pre2, next_calls2 = slot2, pre_slot2, calls2
+                elif len(cs["const_slot2"]) == 1:
+                    next_slot2, next_pre2, next_calls2 = cs["const_slot2"][0], None, ()
+                else:
+                    next_slot2 = None
+                    next_pre2 = slot2 if not calls2 else pre_slot2
+                    next_calls2 = (*calls2, call_target)
+                if not cs["writes_slot3"]:
+                    next_slot3, next_pre3, next_calls3 = slot3, pre_slot3, calls3
+                elif len(cs["const_slot3"]) == 1:
+                    next_slot3, next_pre3, next_calls3 = cs["const_slot3"][0], None, ()
+                else:
                     next_slot3 = None
-        elif cmd in (0x0A, 0x0B, 0x0D):  # CALL / ASMC
-            next_slot2 = None
-            next_slot3 = None
+                    next_pre3 = slot3 if not calls3 else pre_slot3
+                    next_calls3 = (*calls3, call_target)
+            elif call_target:
+                next_pre2 = slot2 if not calls2 else pre_slot2
+                next_calls2 = (*calls2, call_target)
+                next_slot2 = None
+                next_pre3 = slot3 if not calls3 else pre_slot3
+                next_calls3 = (*calls3, call_target)
+                next_slot3 = None
+            else:
+                next_slot2, next_pre2, next_calls2 = None, None, ()
+                next_slot3, next_pre3, next_calls3 = None, None, ()
+        elif cmd in (0x0B, 0x0D):  # ASMC
+            next_slot2, next_pre2, next_calls2 = None, None, ()
+            next_slot3, next_pre3, next_calls3 = None, None, ()
 
         if cmd == 0x0A and call_target == "Event_TextWithBG":
             # Text_BG(bg, msg) / HouseEvent(msg, bg): SVAL(2, bg); SVAL(3, msg); CALL(Event_TextWithBG)
@@ -1172,6 +1388,8 @@ def _decode_eventscr_bytecode(
             if slot3 is not None and slot3 != 0:
                 messages.add(("Text_BG", slot3, False))
                 _emit_continuation(slot3, "Text_BG", 0, False, int(EventTextMode.TALK))
+            elif calls3:
+                _record_pending_slot_read("Text_BG", 3, pre_slot3, calls3)
         elif cmd == 0x0A and call_target == "EventScr_SetBackground":
             _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
             target_id, start_kind, cont, skipped = None, None, 0, False
@@ -1199,6 +1417,8 @@ def _decode_eventscr_bytecode(
                 if dynamic and slot2 is not None:
                     resolved_id = slot2
                     dynamic = False
+                elif dynamic and calls2:
+                    _record_pending_slot_read(kind, 2, pre_slot2, calls2)
                 if resolved_id != 0:
                     messages.add((kind, resolved_id, dynamic))
                 target_id = resolved_id if (not dynamic and resolved_id != 0) else None
@@ -1228,6 +1448,8 @@ def _decode_eventscr_bytecode(
                 if dynamic and slot2 is not None:
                     resolved_id = slot2
                     dynamic = False
+                elif dynamic and calls2:
+                    _record_pending_slot_read(kind, 2, pre_slot2, calls2)
                 if resolved_id != 0:
                     messages.add((kind, resolved_id, dynamic))
         elif cmd == 0xC6:  # EV_CMD_WM_TEXT
@@ -1260,7 +1482,8 @@ def _decode_eventscr_bytecode(
             if dest is not None:
                 stack.append((
                     dest + 1, target_id, start_kind, cont, skipped,
-                    active_mode, text_mode, next_slot2, next_slot3,
+                    active_mode, text_mode,
+                    next_slot2, next_slot3, next_pre2, next_calls2, next_pre3, next_calls3,
                 ))
             else:
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
@@ -1286,18 +1509,21 @@ def _decode_eventscr_bytecode(
                 stack.append((
                     dest + 1, target_id, start_kind, cont,
                     skipped or (taken_skip is True),
-                    active_mode, text_mode, next_slot2, next_slot3,
+                    active_mode, text_mode,
+                    next_slot2, next_slot3, next_pre2, next_calls2, next_pre3, next_calls3,
                 ))
             stack.append((
                 pc + 1, target_id, start_kind, cont,
                 skipped or (taken_skip is False),
-                active_mode, text_mode, next_slot2, next_slot3,
+                active_mode, text_mode,
+                next_slot2, next_slot3, next_pre2, next_calls2, next_pre3, next_calls3,
             ))
             continue
 
         stack.append((
             pc + 1, target_id, start_kind, cont, skipped,
-            active_mode, text_mode, next_slot2, next_slot3,
+            active_mode, text_mode,
+            next_slot2, next_slot3, next_pre2, next_calls2, next_pre3, next_calls3,
         ))
 
     return (
@@ -1325,6 +1551,7 @@ def _decode_eventscr_bytecode(
             }
             for tid, k, c, sk, m in sorted(continuations_found)
         ],
+        pending_slot_reads,
     )
 
 
@@ -2028,7 +2255,7 @@ def _build_dwarf_struct_field_map(
                         else:
                             break
                     espec = _scalar_int_spec(dies, eoff)
-                    is_valid = espec is not None and espec[0] >= 2
+                    is_valid = espec is not None and espec[0] >= 1
             if is_valid:
                 valid.setdefault(tkey, set()).add(mname)
             else:
@@ -2224,6 +2451,23 @@ def _walk_struct_initializer(
                                 "field": f"{fname}[{idx}]",
                                 "value": val,
                             })
+                continue
+            if (
+                rhs.startswith('"')
+                and rhs.endswith('"')
+                and len(rhs) >= 2
+                and fname in MESSAGE_FIELD_NAMES
+                and _struct_type_accepts_field(
+                    struct_name, fname, valid_map, excluded_map, ordered_members
+                )
+            ):
+                for idx, val in enumerate(_decode_c_byte_string(rhs, signed=False)):
+                    out_fields.append({
+                        "symbol": f"<local:{vname}>",
+                        "struct": struct_label,
+                        "field": f"{fname}[{idx}]",
+                        "value": val,
+                    })
                 continue
             cleaned, rhs_casts = _strip_tree_casts_with_info(rhs)
             if (
@@ -2463,6 +2707,15 @@ def _dominating_excluded_sentinels(
         rf"(==|!=)\s*(?:\([^)]*\)\s*)*(-?(?:0[xX][0-9A-Fa-f]+|\d+))\s*\)"
     )
     tracked_idents = {sym} | set(re.findall(r"\b[A-Za-z_]\w*\b", norm_index))
+    # If the address of the table or any index variable is taken anywhere in the function
+    # (e.g. `int *p = &i; ... *p = 1;`), alias writes can mutate it between guard and call.
+    escaped_ident_re = re.compile(
+        r"&\s*(?:\(\s*)*\b(?:"
+        + "|".join(re.escape(ident) for ident in sorted(tracked_idents))
+        + r")\b"
+    )
+    if escaped_ident_re.search(block):
+        return []
     write_re = re.compile(
         r"(?:"
         + "|".join(
@@ -2941,7 +3194,7 @@ def _parse_tree_original(
         # always include reachable writes into initialized arrays and fail closed on
         # any non-constant write.
         for key in declared_local_array_keys:
-            if key in elem_nonconst_arrays:
+            if key in elem_nonconst_arrays or key in unresolved_local_arrays:
                 local_integer_arrays.pop(key, None)
                 unresolved_local_arrays.add(key)
             elif key in elem_assigned_arrays:
@@ -3083,6 +3336,7 @@ def _parse_tree_original(
                     ref_entry: dict[str, Any] = {
                         "caller": caller_fn,
                         "function": func_name,
+                        "arg_index": arg_index,
                         "symbol": sym,
                         "local_key": local_key,
                         "is_shop": is_shop,
@@ -3370,6 +3624,9 @@ def observe_compile_unit(
         event_messages: list[dict[str, Any]] = []
         event_portraits: list[dict[str, Any]] = []
         event_continuations: list[dict[str, Any]] = []
+        event_slot_summaries: dict[str, dict[str, Any]] = {}
+        pending_call_slot_reads: list[dict[str, Any]] = []
+        raw_event_scripts: list[tuple[str, bytes, dict[int, str], str]] = []
         seen_locations: set[tuple[int, int, int]] = set()
 
         for die in dies.values():
@@ -3438,15 +3695,11 @@ def observe_compile_unit(
                 continue
 
             if event_typedef is not None:
-                decoded = _decode_eventscr_bytecode(
-                    name, raw, rmap, event_typedef=event_typedef,
+                event_slot_summaries[name] = _summarize_eventscr_slots(
+                    raw, rmap, event_typedef=event_typedef,
                 )
-                if decoded is not None:
-                    ev_msgs, ev_ports, ev_conts = decoded
-                    event_messages.extend(ev_msgs)
-                    event_portraits.extend(ev_ports)
-                    event_continuations.extend(ev_conts)
-                    continue
+                raw_event_scripts.append((name, raw, rmap, event_typedef))
+                continue
 
             if name in referenced_arrays or (is_global and name not in _EXCLUDED_GLOBAL_ARRAYS):
                 arr_vals = _extract_integer_array(
@@ -3476,6 +3729,22 @@ def observe_compile_unit(
                 retained_fields,
                 max_bytes=len(raw),
             )
+
+        # Second pass: decode all unit EventScr bytecode using the unit's callee slot summaries.
+        for ev_name, ev_raw, ev_rmap, ev_typedef in raw_event_scripts:
+            decoded = _decode_eventscr_bytecode(
+                ev_name,
+                ev_raw,
+                ev_rmap,
+                event_typedef=ev_typedef,
+                callee_slot_summaries=event_slot_summaries,
+            )
+            if decoded is not None:
+                ev_msgs, ev_ports, ev_conts, ev_pending = decoded
+                event_messages.extend(ev_msgs)
+                event_portraits.extend(ev_ports)
+                event_continuations.extend(ev_conts)
+                pending_call_slot_reads.extend(ev_pending)
 
         # Include file-scope data-initializer relocations (e.g. `u16 *p = gIds;`)
         # in mutable-table escape analysis while preserving local/global symbol binding.
@@ -3562,6 +3831,8 @@ def observe_compile_unit(
         "event_messages": event_messages,
         "event_portraits": event_portraits,
         "event_continuations": event_continuations,
+        "event_slot_summaries": event_slot_summaries,
+        "pending_call_slot_reads": pending_call_slot_reads,
     }
 
 
@@ -3810,6 +4081,32 @@ def validate_compiled_references(
             return [0] + [v for v in local_arrays[gkey] if v != 0]
         return [0, 1, 2]
 
+    global_event_slot_summaries: dict[str, Mapping[str, Any]] = {}
+    for obs in observations:
+        for ev_sym, ev_sum in obs.get("event_slot_summaries", {}).items():
+            global_event_slot_summaries[ev_sym] = ev_sum
+
+    def _callee_slot_effect(
+        sym_name: str, slot_num: int, visited: set[str] | None = None
+    ) -> tuple[bool, set[int]]:
+        """Return (can_overwrite_slot, const_values_written) transitively across CALL targets."""
+        seen = set() if visited is None else visited
+        if sym_name in seen:
+            return False, set()
+        seen.add(sym_name)
+        info = global_event_slot_summaries.get(sym_name)
+        if info is None:
+            return False, set()
+        w_key = "writes_slot2" if slot_num == 2 else "writes_slot3"
+        c_key = "const_slot2" if slot_num == 2 else "const_slot3"
+        writes = bool(info.get(w_key, False))
+        consts = set(info.get(c_key, ()))
+        for sub_callee in info.get("calls", ()):
+            sub_w, sub_c = _callee_slot_effect(sub_callee, slot_num, seen)
+            writes = writes or sub_w
+            consts.update(sub_c)
+        return writes, consts
+
     for obs in observations:
         src = obs["selected_source"]
         unit_arrays = obs["integer_arrays"]
@@ -3819,6 +4116,32 @@ def validate_compiled_references(
                 f"{src}: INCBIN-backed {stub_rec['kind']} symbol {stub_rec['symbol']} "
                 "cannot be validated through stubbed observation"
             )
+
+        for pending in obs.get("pending_call_slot_reads", ()):
+            slot_num = int(pending["slot"])
+            pre_val = pending.get("pre_val")
+            overwritten = False
+            written_consts: set[int] = set()
+            for callee in pending.get("call_chain", ()):
+                cw, cc = _callee_slot_effect(callee, slot_num)
+                if cw:
+                    overwritten = True
+                written_consts.update(cc)
+            for cval in sorted(written_consts):
+                if cval != 0:
+                    _require_active(
+                        cval,
+                        src,
+                        f"event {pending['symbol']} {pending['kind']} (via CALL)",
+                    )
+                    event_msg_count += 1
+            if not overwritten and pre_val is not None and pre_val != 0:
+                _require_active(
+                    pre_val,
+                    src,
+                    f"event {pending['symbol']} {pending['kind']} (preserved across CALL)",
+                )
+                event_msg_count += 1
 
         for call in obs["direct_calls"]:
             _require_active(call["value"], src, f"{call['function']}(arg{call['arg_index']})")
@@ -4031,15 +4354,22 @@ def validate_compiled_references(
         for call in obs["direct_calls"]:
             if not (0 <= call["value"] < target_count):
                 continue
-            if call["function"] in _SPECIAL_TRANSFORM_CALLS:
+            fn = call["function"]
+            arg_idx = call.get("arg_index")
+            if fn in _SPECIAL_TRANSFORM_CALLS or (fn, arg_idx) in _SPECIAL_TRANSFORM_CALL_ARGS:
                 special_transform_targets.add(call["value"])
-            elif call["function"] in _CONDITIONAL_SPECIAL_TRANSFORM_CALLS:
+            elif fn in _CONDITIONAL_SPECIAL_TRANSFORM_CALLS:
                 conditional_special_transform_targets.add(call["value"])
         for ref in obs["array_call_refs"]:
             if ref.get("unresolved_expr"):
                 continue
             fn = ref["function"]
-            if fn not in _SPECIAL_TRANSFORM_CALLS and fn not in _CONDITIONAL_SPECIAL_TRANSFORM_CALLS:
+            arg_idx = ref.get("arg_index")
+            is_uncond = (
+                fn in _SPECIAL_TRANSFORM_CALLS
+                or (fn, arg_idx) in _SPECIAL_TRANSFORM_CALL_ARGS
+            )
+            if not is_uncond and fn not in _CONDITIONAL_SPECIAL_TRANSFORM_CALLS:
                 continue
             sym = ref["symbol"]
             caller = ref.get("caller")
@@ -4071,7 +4401,7 @@ def validate_compiled_references(
                 values = None
             dest = (
                 special_transform_targets
-                if fn in _SPECIAL_TRANSFORM_CALLS
+                if is_uncond
                 else conditional_special_transform_targets
             )
             if values is not None:
