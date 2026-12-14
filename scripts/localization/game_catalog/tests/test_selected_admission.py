@@ -119,6 +119,19 @@ def _write_context(path: Path, units: list[dict]) -> Path:
     return path
 
 
+def _wrapped_ascii(ch: str, total: int) -> str:
+    out = []
+    rem = total
+    while rem > 0:
+        if rem <= 24:
+            out.append(ch * rem)
+            rem = 0
+        else:
+            out.append(ch * 23 + "[NL]")
+            rem -= 24
+    return "".join(out)
+
+
 class SelectedTextAdmissionHostTests(unittest.TestCase):
     def test_selected_header_rejects_retired_rebound_conditional_and_unowned_allocations(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -891,7 +904,7 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                 )
             texts.write_text(
                 "## MSG_000\n" + _wrapped_ascii("D", 2000) + "[X]\n"
-                "## MSG_001\n" + _wrapped_ascii("I", 255) + "[X]\n"
+                "## MSG_001\n" + _wrapped_ascii("I", 252) + "[X]\n"
                 "## MSG_002\nOk[X]\n",
                 encoding="ascii",
             )
@@ -1303,6 +1316,165 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                     compile_context_path=ctx,
                     event_root_path=work,
                 )
+
+    def test_pr530_round5_article_prefix_event_padding_goto_and_validator_deps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            defs = work / "defs.txt"
+            defs.write_text("[X] = 0x00\n[NL] = 0x01\n[Tact] = 0x80, 0x20\n", encoding="ascii")
+            hdr = work / "msg.h"
+            hdr.write_text(
+                "#ifndef MSG_H\n#define MSG_H\n"
+                "#define MSG_000 0x0000\n#define MSG_001 0x0001\n#define MSG_002 0x0002\n"
+                "#define MSG_COUNT 0x0003\n#endif\n",
+                encoding="ascii",
+            )
+            texts = work / "texts.txt"
+            src = work / "probe_r5.c"
+            ctx = _write_context(
+                work / "ctx_r5.json",
+                [_unit_dict(self.compiler, logical_source="src/probe_r5.c", source_path=src,
+                            object_path=work / "probe_r5.o", extra_flags=("-O0", "-g2"))],
+            )
+
+            # 1a. Normal vowel-initial item: 255 'I' bytes + NUL + "an " (3B) = 259B > 0x100 -> FAIL!
+            src.write_text(
+                '#include "global.h"\n#include "bmitem.h"\n'
+                "const struct ItemData gTestItem = { .nameTextId = 1, .number = 0x01 };\n",
+                encoding="ascii",
+            )
+            _, ref_info = validate_compiled_references(ctx, target_count=3)
+            self.assertEqual(ref_info["item_article_kinds"]["0x0001"], "indefinite")
+            texts.write_text(
+                "## MSG_000\nOk[X]\n## MSG_001\n" + "I" * 255 + "[X]\n## MSG_002\nOk[X]\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(GameCatalogError, "article prefix"):
+                admit_english_catalog(
+                    english_texts_path=texts,
+                    english_definitions_path=defs,
+                    target_header_path=hdr,
+                    compile_context_path=ctx,
+                    event_root_path=work,
+                )
+            # 252 'I' bytes + NUL + "an " (3B) = 256B == 0x100 fits storage (while #375 rejects overwide labels).
+            validate_final_payload_storage(
+                b"I" * 252 + b"\x00",
+                source_name="item-indef-fit",
+                max_storage_bytes=0x1000,
+                english_native_buffers=True,
+                native_english=True,
+                force_tact_transform=True,
+                item_article_kind="indefinite",
+            )
+
+            # 1b. ITEM_JUNAFRUIT (0xB7): "Some " (5B) -> 251 'J' + NUL + 5 = 257 > 0x100 -> FAIL!
+            src.write_text(
+                '#include "global.h"\n#include "bmitem.h"\n'
+                "const struct ItemData gTestJuna = { .nameTextId = 1, .number = 0xB7 };\n",
+                encoding="ascii",
+            )
+            _, ref_info = validate_compiled_references(ctx, target_count=3)
+            self.assertEqual(ref_info["item_article_kinds"]["0x0001"], "juna_fruit")
+            texts.write_text(
+                "## MSG_000\nOk[X]\n## MSG_001\n" + "J" * 251 + "[X]\n## MSG_002\nOk[X]\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(GameCatalogError, "5-byte article prefix"):
+                admit_english_catalog(
+                    english_texts_path=texts,
+                    english_definitions_path=defs,
+                    target_header_path=hdr,
+                    compile_context_path=ctx,
+                    event_root_path=work,
+                )
+            # 250 'J' + NUL + 5 = 256 == 0x100 fits storage.
+            validate_final_payload_storage(
+                b"J" * 250 + b"\x00",
+                source_name="item-juna-fit",
+                max_storage_bytes=0x1000,
+                english_native_buffers=True,
+                native_english=True,
+                force_tact_transform=True,
+                item_article_kind="juna_fruit",
+            )
+
+            # 1c. No-article exemption (ITEM_LANCE_REGINLEIF = 0x78): 255 'R' + NUL = 256 fits storage!
+            src.write_text(
+                '#include "global.h"\n#include "bmitem.h"\n'
+                "const struct ItemData gTestReg = { .nameTextId = 1, .number = 0x78 };\n",
+                encoding="ascii",
+            )
+            _, ref_info = validate_compiled_references(ctx, target_count=3)
+            self.assertEqual(ref_info["item_article_kinds"]["0x0001"], "none")
+            validate_final_payload_storage(
+                b"R" * 255 + b"\x00",
+                source_name="item-no-article-fit",
+                max_storage_bytes=0x1000,
+                english_native_buffers=True,
+                native_english=True,
+                force_tact_transform=True,
+                item_article_kind="none",
+            )
+
+            # 2a. Fixed-size EventScr with trailing zero padding still catches invalid message 99!
+            src.write_text(
+                '#include "global.h"\n#include "eventscript.h"\n'
+                "CONST_DATA EventScr ev[4] = { EvtTextShow(99) EvtReturn };\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 2b. Undecodable reachable EventScr fails closed instead of silently returning None!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n'
+                "CONST_DATA EventScr ev_bad[2] = { 0xDEADBEEF, 0 };\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "undecodable EventScr bytecode"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 3. Unconditional goto to label before consumer does NOT exclude guarded value 99!
+            src.write_text(
+                '#include "global.h"\n'
+                "void GotoUse(int i) {\n"
+                "    const u16 ids[2] = { 1, 99 };\n"
+                "    if (ids[i] == 99) { goto use; }\n"
+                "use:\n"
+                "    GetStringFromIndex(ids[i]);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 4. modern.mk admission report lists validator modules as normal prerequisites.
+            db = subprocess.run(
+                [
+                    "make",
+                    "-pn",
+                    "MODERN_BUILD_ROOT=build/r5-dep-check",
+                    "expansion-modern-text-admit",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=60,
+            )
+            report_line = ""
+            for line in db.stdout.splitlines():
+                if line.startswith("build/r5-dep-check/") and "english-text-admission.json:" in line:
+                    report_line = line
+                    break
+            self.assertTrue(report_line, "expected admission report prerequisite line in make -pn")
+            for mod in (
+                "scripts/localization/game_catalog/build.py",
+                "scripts/localization/game_catalog/control_streams.py",
+                "scripts/localization/game_catalog/english_source.py",
+            ):
+                self.assertIn(mod, report_line)
 
 
 if __name__ == "__main__":

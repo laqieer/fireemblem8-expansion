@@ -17,6 +17,9 @@ from .constants import OUTPUT_SOURCE_NAME
 from .control_streams import (
     EventContinuationModel,
     EventTextMode,
+    ITEM_ARTICLE_INDEFINITE,
+    ITEM_ARTICLE_JUNA_FRUIT,
+    ITEM_ARTICLE_NONE,
     is_dynamic_event_message,
 )
 from .model import GameCatalogError
@@ -41,8 +44,54 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 4
+OBSERVATION_SCHEMA_VERSION = 5
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
+
+# Exact item-index article rules from src/bmitem.c:GetItemNameWithArticle.
+ITEM_NO_ARTICLE_INDICES: frozenset[int] = frozenset((
+    0x3C,  # ITEM_ANIMA_FIMBULVETR
+    0x3E,  # ITEM_ANIMA_EXCALIBUR
+    0x49,  # ITEM_DARK_FENRIR
+    0x4A,  # ITEM_DARK_GLEIPNIR
+    0x77,  # ITEM_GOLD
+    0x78,  # ITEM_LANCE_REGINLEIF
+    0x85,  # ITEM_SWORD_SIEGLINDE
+    0x87,  # ITEM_LIGHT_IVALDI
+    0x89,  # ITEM_METISSTOME
+    0x8C,  # ITEM_STAFF_LATONA
+    0x8E,  # ITEM_LANCE_VIDOFNIR
+    0x8F,  # ITEM_DARK_NAGLFAR
+    0x91,  # ITEM_SWORD_AUDHULMA
+    0x92,  # ITEM_LANCE_SIEGMUND
+    0x93,  # ITEM_AXE_GARM
+    0x94,  # ITEM_BOW_NIDHOGG
+    0x9A,  # ITEM_1G
+    0x9B,  # ITEM_5G
+    0x9C,  # ITEM_10G
+    0x9D,  # ITEM_50G
+    0x9E,  # ITEM_100G
+    0x9F,  # ITEM_3000G
+    0xA0,  # ITEM_5000G
+    0xB6,  # ITEM_ANIMA_AIRCALIBUR
+    0xB8,  # ITEM_150G
+    0xB9,  # ITEM_200G
+))
+ITEM_JUNAFRUIT_INDEX = 0xB7
+_ARTICLE_KIND_RANK: Mapping[str, int] = {
+    ITEM_ARTICLE_NONE: 0,
+    ITEM_ARTICLE_INDEFINITE: 1,
+    ITEM_ARTICLE_JUNA_FRUIT: 2,
+}
+
+
+def _article_kind_for_item_index(item_index: int | None) -> str:
+    if item_index is None:
+        return ITEM_ARTICLE_INDEFINITE
+    if item_index in ITEM_NO_ARTICLE_INDICES:
+        return ITEM_ARTICLE_NONE
+    if item_index == ITEM_JUNAFRUIT_INDEX:
+        return ITEM_ARTICLE_JUNA_FRUIT
+    return ITEM_ARTICLE_INDEFINITE
 
 # Authoritative typed native message-ID consumer registry.
 DIRECT_MESSAGE_CALLS: Mapping[str, tuple[int, ...]] = {
@@ -693,6 +742,7 @@ def _collect_struct_fields(
     out_fields: list[dict[str, Any]],
     *,
     max_bytes: int,
+    array_index: int | None = None,
 ) -> None:
     die, typedefs = _unwrap_type(dies, type_offset)
     if die is None or any(name in _EXCLUDED_TYPEDEFS for name in typedefs):
@@ -727,11 +777,28 @@ def _collect_struct_fields(
             _collect_struct_fields(
                 dies, elem_type_off, raw, rel_offsets, elem_off, symbol, out_fields,
                 max_bytes=elem_off + elem_size,
+                array_index=index,
             )
         return
     if tag not in ("DW_TAG_structure_type", "DW_TAG_union_type"):
         return
     struct_name = _die_name(dies, die) or (typedefs[0] if typedefs else "<anon>")
+    item_number_value: int | None = None
+    if struct_name == "ItemData":
+        for child_off in die["children"]:
+            child = dies[child_off]
+            if child["tag"] != "DW_TAG_member" or "DW_AT_bit_size" in child["attrs"]:
+                continue
+            if _die_name(dies, child) != "number":
+                continue
+            m_off_raw = child["attrs"].get("DW_AT_data_member_location")
+            m_off = _parse_dwarf_int(m_off_raw) if m_off_raw is not None else 0
+            spec = _scalar_int_spec(dies, _die_ref(child, "DW_AT_type"))
+            if m_off is not None and spec is not None:
+                abs_m = base_offset + m_off
+                if abs_m + spec[0] <= max_bytes and not _has_reloc(rel_offsets, abs_m, spec[0]):
+                    item_number_value = _read_int(raw, abs_m, spec[0], spec[1])
+            break
     for child_off in die["children"]:
         child = dies[child_off]
         if child["tag"] != "DW_TAG_member":
@@ -752,12 +819,17 @@ def _collect_struct_fields(
                 size, signed = spec
                 if abs_off + size <= max_bytes and not _has_reloc(rel_offsets, abs_off, size):
                     value = _read_int(raw, abs_off, size, signed)
-                    out_fields.append({
+                    entry: dict[str, Any] = {
                         "symbol": symbol,
                         "struct": struct_name,
                         "field": member_name,
                         "value": value,
-                    })
+                    }
+                    if struct_name == "ItemData" and member_name == "nameTextId":
+                        eff_idx = array_index if array_index is not None else item_number_value
+                        if eff_idx is not None:
+                            entry["item_index"] = eff_idx
+                    out_fields.append(entry)
                 continue
             member_size = _type_byte_size(dies, member_type_off)
             if member_size is not None and abs_off + member_size <= max_bytes:
@@ -790,13 +862,47 @@ def _collect_struct_fields(
             )
 
 
-def _is_event_array_type(dies: Mapping[int, dict[str, Any]], type_offset: int | None) -> bool:
+def _event_array_typedef(dies: Mapping[int, dict[str, Any]], type_offset: int | None) -> str | None:
     die, typedefs = _unwrap_type(dies, type_offset)
-    if any(name in _EVENT_TYPEDEFS for name in typedefs):
-        return True
+    for name in typedefs:
+        if name in _EVENT_TYPEDEFS:
+            return name
     if die is not None and die["tag"] == "DW_TAG_array_type":
         _, elem_typedefs = _unwrap_type(dies, _die_ref(die, "DW_AT_type"))
-        return any(name in _EVENT_TYPEDEFS for name in elem_typedefs)
+        for name in elem_typedefs:
+            if name in _EVENT_TYPEDEFS:
+                return name
+    return None
+
+
+def _is_event_array_type(dies: Mapping[int, dict[str, Any]], type_offset: int | None) -> bool:
+    return _event_array_typedef(dies, type_offset) is not None
+
+
+# Exact word lengths from src/eventinfo.c:gEventListCmdInfoTable.
+_EVENT_LIST_CMD_WORD_LENGTHS: Mapping[int, int] = {
+    0x00: 1,
+    0x01: 3, 0x02: 3, 0x03: 4, 0x04: 4, 0x05: 3, 0x06: 3, 0x07: 3, 0x08: 3,
+    0x09: 3, 0x0A: 3, 0x0B: 3, 0x0C: 3, 0x0D: 3, 0x0E: 3, 0x0F: 4, 0x10: 4,
+}
+
+
+def _is_valid_event_list_table(words: Sequence[int], rel_map: Mapping[int, str]) -> bool:
+    """Return True iff words form a valid FE8U EventListScr trigger table ending in END_MAIN."""
+    pos = 0
+    while pos < len(words):
+        if (pos * 4) in rel_map:
+            return False
+        cmd_id = words[pos] & 0xFFFF
+        wlen = _EVENT_LIST_CMD_WORD_LENGTHS.get(cmd_id)
+        if wlen is None or pos + wlen > len(words):
+            return False
+        pos += wlen
+        if cmd_id == 0x00:
+            return all(
+                words[k] == 0 and (k * 4) not in rel_map
+                for k in range(pos, len(words))
+            )
     return False
 
 
@@ -839,26 +945,46 @@ def _decode_eventscr_bytecode(
     symbol: str,
     raw: bytes,
     rel_map: Mapping[int, str],
+    *,
+    event_typedef: str = "EventScr",
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]] | None:
     if len(raw) < 4 or (len(raw) % 4) != 0:
-        return None
+        raise CompiledInputError(
+            f"event {symbol}: {event_typedef} byte length {len(raw)} is not a non-empty multiple of 4"
+        )
     words = [struct.unpack_from("<I", raw, off)[0] for off in range(0, len(raw), 4)]
+    if event_typedef == "EventListScr" and _is_valid_event_list_table(words, rel_map):
+        return None
     instructions: list[tuple[int, int, int, int, list[int], bool, str | None]] = []
     index = 0
+    undecodable_word: int | None = None
     while index < len(words):
+        if instructions and all(
+            words[k] == 0 and (k * 4) not in rel_map
+            for k in range(index, len(words))
+        ):
+            # Fixed-size EventScr arrays may have zero-initialized trailing padding after ENDA.
+            break
         if (index * 4) in rel_map:
-            return None
+            undecodable_word = index
+            break
         w0 = words[index]
         header = w0 & 0xFFFF
         arg0 = (w0 >> 16) & 0xFFFF
         cmd = (header >> 8) & 0xFF
         hlen = (header >> 4) & 0xF
         sub = header & 0xF
-        if hlen == 0 or (hlen % 2) != 0:
-            return None
+        if (
+            hlen == 0
+            or (hlen % 2) != 0
+            or not (cmd <= 0x45 or 0x80 <= cmd <= 0xCF)
+        ):
+            undecodable_word = index
+            break
         wlen = hlen // 2
         if index + wlen > len(words):
-            return None
+            undecodable_word = index
+            break
         has_rel = any(((index + k) * 4) in rel_map for k in range(1, wlen))
         call_target = rel_map.get((index + 1) * 4) if wlen >= 2 else None
         instructions.append(
@@ -866,11 +992,13 @@ def _decode_eventscr_bytecode(
         )
         index += wlen
 
-    # Verify this is an EventScr instruction stream rather than an EventListScr trigger table.
-    # Valid EventScr commands use low cmds 0x00..0x45 or WM cmds 0x80..0xCF.
-    for _, cmd, _, _, _, _, _ in instructions:
-        if not (cmd <= 0x45 or 0x80 <= cmd <= 0xCF):
+    if not instructions:
+        if all(w == 0 and (k * 4) not in rel_map for k, w in enumerate(words)):
             return None
+        raise CompiledInputError(
+            f"event {symbol}: undecodable {event_typedef} bytecode at word 0 "
+            f"(0x{words[0]:08X})"
+        )
 
     labels: dict[int, int] = {}
     for pos, (_, cmd, _, arg0, _, _, _) in enumerate(instructions):
@@ -914,6 +1042,12 @@ def _decode_eventscr_bytecode(
                 f"event {symbol}: EventScr continuation analysis exceeded bound ({max_steps} steps)"
             )
         if pc >= len(instructions):
+            if undecodable_word is not None:
+                raise CompiledInputError(
+                    f"event {symbol}: reachable execution fell into undecodable "
+                    f"{event_typedef} bytecode at word {undecodable_word} "
+                    f"(0x{words[undecodable_word]:08X})"
+                )
             _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
             continue
         _, cmd, sub, arg0, extra, has_rel, call_target = instructions[pc]
@@ -1723,10 +1857,11 @@ def _dominating_excluded_sentinels(
         if body.startswith("{") and body.endswith("}"):
             body = body[1:-1].strip()
         # Reject any nested branch/loop so partial exits (e.g. `if (flag) return;`) never match.
+        # Only `return` unconditionally exits the function; `goto` can jump to a label reaching call_pos.
         if re.search(r"\b(?:if|switch|for|while|do)\b|\?", body):
             return False
         stmts = [s.strip() for s in body.split(";") if s.strip()]
-        return bool(stmts) and bool(re.match(r"^(?:return|goto)\b", stmts[-1]))
+        return bool(stmts) and bool(re.match(r"^return\b", stmts[-1]))
 
     for cm in cond_re.finditer(block, 0, call_pos):
         raw_subs = re.findall(r"\[([^\[\]]+)\]", cm.group(1))
@@ -1771,7 +1906,15 @@ def _dominating_excluded_sentinels(
                         if depth < 0:
                             fell_out = True
                             break
-                if not fell_out and depth == 0 and not write_re.search(between):
+                if (
+                    not fell_out
+                    and depth == 0
+                    and not write_re.search(between)
+                    and not re.search(
+                        r"(?:^|[;{}])\s*(?:[A-Za-z_]\w*|case\b[^:]*|default)\s*:",
+                        between,
+                    )
+                ):
                     excluded.add(val)
     return sorted(excluded)
 _LOCAL_CHAIN_ASSIGN_RE = re.compile(
@@ -2254,8 +2397,11 @@ def observe_compile_unit(
             }
             rset = set(rmap)
 
-            if _is_event_array_type(dies, type_off):
-                decoded = _decode_eventscr_bytecode(name, raw, rmap)
+            event_typedef = _event_array_typedef(dies, type_off)
+            if event_typedef is not None:
+                decoded = _decode_eventscr_bytecode(
+                    name, raw, rmap, event_typedef=event_typedef,
+                )
                 if decoded is not None:
                     ev_msgs, ev_ports, ev_conts = decoded
                     event_messages.extend(ev_msgs)
@@ -2720,6 +2866,7 @@ def validate_compiled_references(
         for tid, models in cont_by_target.items()
     }
     item_name_targets: set[int] = set()
+    item_article_kinds: dict[int, str] = {}
     character_name_targets: set[int] = set()
     special_transform_targets: set[int] = set()
     for obs in observations:
@@ -2753,6 +2900,10 @@ def validate_compiled_references(
                 # Message ID 0 is a valid nameTextId allocation (not a universal sentinel).
                 if item["struct"] == "ItemData":
                     item_name_targets.add(val)
+                    kind = _article_kind_for_item_index(item.get("item_index"))
+                    prev = item_article_kinds.get(val)
+                    if prev is None or _ARTICLE_KIND_RANK[kind] > _ARTICLE_KIND_RANK[prev]:
+                        item_article_kinds[val] = kind
                 elif item["struct"] == "CharacterData":
                     character_name_targets.add(val)
             elif val > 0 and item["field"] in _SPECIAL_TRANSFORM_FIELDS:
@@ -2773,6 +2924,10 @@ def validate_compiled_references(
         "event_portrait_count": event_portrait_count,
         "event_continuation_target_count": len(continuations),
         "item_name_targets": sorted(item_name_targets),
+        "item_article_kinds": {
+            f"0x{tid:04X}": item_article_kinds[tid]
+            for tid in sorted(item_article_kinds)
+        },
         "character_name_targets": sorted(character_name_targets),
         "special_transform_targets": sorted(special_transform_targets),
     }
