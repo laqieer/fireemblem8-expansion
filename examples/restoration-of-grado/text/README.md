@@ -1,0 +1,66 @@
+# Restoration of Grado — Typed Narrative Bindings (`#316`)
+
+This directory owns the project-level typed narrative text bindings and
+representative CH00/CH02 trilingual drafts for **Restoration of Grado**
+(issue `#316`). It keeps all campaign text strictly under
+`examples/restoration-of-grado/text/` and compiles through the existing
+`scripts/texttools/textprocess.py` and `scripts.localization.game_catalog`
+toolchain without duplicating encoders, Huffman tables, or runtime decoders,
+and without mutating tracked `include/constants/msg.h` or default ROM builds.
+
+## Authoritative files
+
+- `bindings.json` — single authoritative typed registry (`schema_version: 1`,
+  `target_count: 112`: retained empty sentinel `0x0000` / `MSG_000` plus 111
+  CH00/CH02 scene, branch, choice, and short-UI segments). Declares:
+  - retained slot `0x0000` (`MSG_000`);
+  - reserved namespaces (`SCN-`, `CHOICE-`, `UI-`, `SUP-`, `END-`) so later
+    support (`#322`/`#323`) and ending (`#324`) expansions never collide;
+  - immutable `retired_identities` that cannot be reused;
+  - typed speaker bindings validated against `texts/textdefs.txt` and
+    `assets/portrait_registry.json` (`shipped-alias` for Amelia/Duessel/Natasha/Knoll,
+    explicit `provisional-standin` for original characters pending `#325`);
+  - typed branch/choice conditions validated against
+    `examples/restoration-of-grado/include/grado_campaign_state.def` and
+    `grado_state.h`;
+  - `short_ui_resources` explicitly declaring `graphic_carrier: false`,
+    keeping short text surfaces separate from graphic title/BG/portrait assets.
+- `catalog.en.json`, `catalog.ja.json`, `catalog.zh-Hans.json` — 1:1 keyed
+  trilingual catalogs in real FE8 control syntax (`[OpenMidLeft]`,
+  `[LoadFace][FID_*]`, `[NL]`, `[NL2]`, `[A]`, `[.]`, `[BreakTalk]`, `[X]`).
+  Locale-specific page breaks (`[A]`/`[NL2]`) vary naturally across languages
+  while `[BreakTalk]` continuation counts match `segment.continuations`
+  identically across all three locales.
+- `adapter.py` — fail-closed validator and build-local emitter producing
+  `grado_texts.txt`, `grado_msg_aliases.h`, `grado_mapping.json`,
+  `grado_authored_{ja,zh_hans}.json`, `grado_aliases.json`, and
+  `grado_consumers.c` into any caller-owned temporary/build directory
+  (reusing the canonical shared `texts/locales/mapping/text_width_contexts.json`
+  for `#375` renderer width policy).
+
+## Boundaries and non-goals
+
+- **LQA boundary (`draft-unreviewed`):** These CH00/CH02 trilingual catalogs
+  are mechanically validated against FE8 control, portrait, continuation,
+  width, and storage contracts; human target-language `TEST-I18N-LQA` prose
+  acceptance remains an explicit downstream hold on the Design content PRs.
+- **Font boundary (`#326`):** Measured against the stock FE8U split CJK
+  runtime atlases (`graphics/fonts/cjk/`) under `#375`'s renderer style
+  requirements (`character_name_40`/`system_default_240` -> `system`,
+  `talk_dialogue_240` -> `talk`, `box_dialogue_192` -> `system` + `talk`),
+  Grado CH00/CH02 requires **32 unique missing JA codepoints** (16 `system`,
+  22 `talk`, e.g. `U+846C` `葬`) and **42 unique missing ZH-Hans codepoints**
+  (19 `system`, 27 `talk`). `test_grado_narrative_bindings.py` explicitly
+  verifies that compiling against the unmodified stock CJK atlas fails loudly
+  on missing glyphs, keeping project CJK font generation owned by `#326`.
+
+## Commands
+
+```bash
+# Validate bindings.json and en/ja/zh-Hans catalogs
+python3 examples/restoration-of-grado/text/adapter.py validate
+
+# Run full TC-GRADO-NARRATIVE-001 positive + negative suite (real textprocess.py,
+# ARM GCC admission #374, renderer qualification #375, and stock-atlas control)
+python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings -v
+```

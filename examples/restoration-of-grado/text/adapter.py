@@ -1,0 +1,916 @@
+#!/usr/bin/env python3
+"""Project-owned typed narrative validator and FE8 text-pipeline adapter for Restoration of Grado.
+
+Consumes the single authoritative binding document (`bindings.json`) and its
+per-locale catalogs (`catalog.en.json`, `catalog.ja.json`, `catalog.zh-Hans.json`)
+and emits deterministic build-local inputs for the existing `textprocess.py`
+and `scripts.localization.game_catalog` toolchain without duplicating any
+encoder, Huffman codec, or runtime decoder.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+from typing import Any, Mapping, Sequence
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.localization.game_catalog.compiled_inputs import load_valid_portrait_ids
+from scripts.localization.game_catalog.control_streams import tokenize_payload
+from scripts.localization.game_catalog.english_source import (
+    encode_english_source_text,
+    load_english_definitions,
+)
+
+SUPPORTED_LOCALES: tuple[str, ...] = ("en", "ja", "zh-Hans")
+ALLOWED_RENDERERS: frozenset[str] = frozenset((
+    "talk_dialogue_240",
+    "box_dialogue_192",
+    "character_name_40",
+    "system_default_240",
+))
+ALLOWED_KINDS: frozenset[str] = frozenset((
+    "scene",
+    "branch",
+    "choice_label",
+    "choice_confirm",
+    "ui_title",
+    "ui_name",
+    "ui_objective",
+    "ui_notice",
+    "support",
+    "ending",
+))
+PORTRAIT_REQUIRED_STATUSES: frozenset[str] = frozenset((
+    "shipped-alias",
+    "provisional-standin",
+    "engine-active-unit",
+))
+PORTRAIT_FORBIDDEN_STATUSES: frozenset[str] = frozenset((
+    "narration-no-face",
+    "system-notice",
+))
+ALLOWED_PORTRAIT_STATUSES: frozenset[str] = (
+    PORTRAIT_REQUIRED_STATUSES | PORTRAIT_FORBIDDEN_STATUSES
+)
+META_SPEAKERS: frozenset[str] = frozenset(("NARRATION", "SYSTEM"))
+BOOLEAN_FIELD_KINDS: frozenset[str] = frozenset((
+    "GRADO_STATE_BOOLEAN",
+    "GRADO_STATE_MONOTONIC",
+))
+FORBIDDEN_PLACEHOLDER_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\b(?:TODO|TBD|FIXME|PLACEHOLDER|UNTRANSLATED)\b", re.IGNORECASE),
+    re.compile(r"\[(?:TODO|TBD|MT|MISSING)[^\]]*\]", re.IGNORECASE),
+    re.compile(r"待译|未翻译|占位符|未翻訳|プレースホルダ"),
+)
+# Representative vanilla FE8U story signatures that must never leak into Grado narrative catalogs.
+VANILLA_FE8U_STORY_SNIPPETS: tuple[str, ...] = (
+    "In an age long past, evil flooded over the land.",
+    "The Fall of Renais",
+    "Escape from Castle Renais",
+    "Seth, take Eirika and flee to Frelia",
+    "General Seth, please! Wait for me!",
+    "Eirika, you must flee to Frelia",
+    "Prince Ephraim has gone missing",
+    "Our sacred stones are our only hope",
+)
+_HEX_MSG_ID_RE = re.compile(r"^0x[0-9A-Fa-f]{4}$")
+_CONTROL_TOKEN_RE = re.compile(r"\[([^\[\]]+)\]")
+_STATE_FIELD_RE = re.compile(
+    r"GRADO_FIELD\(\s*([A-Z0-9_]+)\s*,\s*\d+\s*,\s*\d+\s*,\s*(GRADO_STATE_[A-Z0-9_]+)\s*,",
+    re.DOTALL,
+)
+_STATE_COUNT_RE = re.compile(r"GRADO_COUNT\(\s*([A-Z0-9_]+)\s*,")
+_STATE_ALIAS_RE = re.compile(r"GRADO_ALIAS\(\s*([A-Z0-9_]+)\s*,\s*([A-Z0-9_]+)\s*,\s*(\d+)\s*\)")
+_RECOVERY_ENUM_RE = re.compile(r"\b(GRADO_STATE_RECOVERY_[A-Z0-9_]+)\b")
+
+
+class GradoNarrativeError(ValueError):
+    """Raised when Grado narrative bindings or locale catalogs violate the contract."""
+
+
+def _is_strict_int(value: Any) -> bool:
+    return type(value) is int
+
+
+def _load_json(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise GradoNarrativeError(f"{path}: failed to load JSON: {error}") from error
+
+
+def _load_grado_state_symbols(
+    repo_root: Path,
+) -> tuple[dict[str, str], dict[str, tuple[str, int]], frozenset[str]]:
+    def_path = repo_root / "examples/restoration-of-grado/include/grado_campaign_state.def"
+    hdr_path = repo_root / "examples/restoration-of-grado/include/grado_state.h"
+    if not def_path.is_file() or not hdr_path.is_file():
+        raise GradoNarrativeError(
+            f"missing Grado state contract headers under {def_path.parent}"
+        )
+    def_text = def_path.read_text(encoding="utf-8")
+    hdr_text = hdr_path.read_text(encoding="utf-8")
+    fields: dict[str, str] = {
+        name: kind for name, kind in _STATE_FIELD_RE.findall(def_text)
+    }
+    for name in _STATE_COUNT_RE.findall(def_text):
+        fields[name] = "GRADO_STATE_COUNTER"
+    aliases = {
+        alias: (field, int(value))
+        for alias, field, value in _STATE_ALIAS_RE.findall(def_text)
+    }
+    recoveries = frozenset(_RECOVERY_ENUM_RE.findall(hdr_text))
+    return fields, aliases, recoveries
+
+
+def _load_portrait_fid_map(repo_root: Path) -> dict[str, int]:
+    defs = load_english_definitions(repo_root / "texts/textdefs.txt")
+    fid_map: dict[str, int] = {}
+    for name, raw in defs.items():
+        if not name.startswith("FID_") or len(raw) != 2:
+            continue
+        lo, hi = raw
+        if lo == 0xFF and hi == 0xFF:
+            fid_map[name] = 0xFFFF
+        elif hi >= 1:
+            fid_map[name] = lo | ((hi - 1) << 8)
+    return fid_map
+
+
+def _validate_condition(
+    cond: Any,
+    *,
+    seg_id: str,
+    fields: Mapping[str, str],
+    aliases: Mapping[str, tuple[str, int]],
+    recoveries: frozenset[str],
+    unit_ids: frozenset[str],
+    allow_none: bool = True,
+) -> None:
+    if cond is None:
+        if allow_none:
+            return
+        raise GradoNarrativeError(f"{seg_id}: nested condition predicate cannot be null")
+    if not isinstance(cond, dict):
+        raise GradoNarrativeError(f"{seg_id}: condition must be an object or null")
+    kind = cond.get("kind")
+    if kind == "all_of":
+        preds = cond.get("predicates")
+        if not isinstance(preds, list) or len(preds) < 2:
+            raise GradoNarrativeError(f"{seg_id}: all_of condition requires >= 2 predicates")
+        for sub in preds:
+            _validate_condition(
+                sub,
+                seg_id=seg_id,
+                fields=fields,
+                aliases=aliases,
+                recoveries=recoveries,
+                unit_ids=unit_ids,
+                allow_none=False,
+            )
+        return
+    if kind in ("state_equals", "choice_option"):
+        field = cond.get("field")
+        alias = cond.get("alias")
+        value = cond.get("value")
+        if field not in fields:
+            raise GradoNarrativeError(f"{seg_id}: unknown Grado state field {field!r}")
+        if alias not in aliases:
+            raise GradoNarrativeError(f"{seg_id}: unknown Grado state alias {alias!r}")
+        if not _is_strict_int(value):
+            raise GradoNarrativeError(f"{seg_id}: condition value must be an integer, got {value!r}")
+        expected_field, expected_val = aliases[alias]
+        if expected_field != field or expected_val != value:
+            raise GradoNarrativeError(
+                f"{seg_id}: alias {alias!r} resolves to ({expected_field}, {expected_val}), "
+                f"not ({field}, {value})"
+            )
+        return
+    if kind in ("flag_set", "flag_clear"):
+        field = cond.get("field")
+        if field not in fields:
+            raise GradoNarrativeError(f"{seg_id}: unknown Grado flag field {field!r}")
+        if fields[field] not in BOOLEAN_FIELD_KINDS:
+            raise GradoNarrativeError(
+                f"{seg_id}: {kind} requires boolean/monotonic field, but {field!r} is {fields[field]}"
+            )
+        return
+    if kind == "state_recovery":
+        field = cond.get("field")
+        recovery = cond.get("recovery")
+        if field not in fields:
+            raise GradoNarrativeError(f"{seg_id}: unknown recovery field {field!r}")
+        if recovery not in recoveries:
+            raise GradoNarrativeError(f"{seg_id}: unknown recovery enum {recovery!r}")
+        return
+    if kind in ("unit_match", "unit_defeated", "unit_alive", "unit_unavailable"):
+        unit = cond.get("unit")
+        if unit != "ANY_OTHER_ALLY" and unit not in unit_ids:
+            raise GradoNarrativeError(f"{seg_id}: unknown unit operand {unit!r}")
+        return
+    if kind == "unit_defeated_any":
+        units = cond.get("units")
+        if not isinstance(units, list) or not units:
+            raise GradoNarrativeError(f"{seg_id}: unit_defeated_any requires non-empty units list")
+        for unit in units:
+            if unit not in unit_ids:
+                raise GradoNarrativeError(f"{seg_id}: unknown unit operand {unit!r}")
+        return
+    raise GradoNarrativeError(f"{seg_id}: unsupported condition kind {kind!r}")
+
+
+def _check_payload_controls(
+    text: str,
+    *,
+    seg_id: str,
+    locale: str,
+    continuations: int,
+    declared_pids: frozenset[int],
+    valid_fid_map: Mapping[str, int],
+    valid_portrait_ids: frozenset[int],
+    definitions: Mapping[str, tuple[int, ...]],
+) -> dict[str, Any]:
+    if not isinstance(text, str) or not text.strip():
+        raise GradoNarrativeError(f"{locale}:{seg_id}: payload must be a non-empty string")
+    if "\n" in text or "\r" in text:
+        raise GradoNarrativeError(
+            f"{locale}:{seg_id}: physical newlines are forbidden; use [NL] or [NL2]"
+        )
+    if "//" in text or "/*" in text or "*/" in text:
+        raise GradoNarrativeError(
+            f"{locale}:{seg_id}: C comment markers are forbidden in catalog strings"
+        )
+    if not text.endswith("[X]"):
+        raise GradoNarrativeError(f"{locale}:{seg_id}: payload must end with [X]")
+
+    # Reject placeholder / machine-translation markers and copied vanilla FE8U story.
+    for pat in FORBIDDEN_PLACEHOLDER_PATTERNS:
+        if pat.search(text):
+            raise GradoNarrativeError(
+                f"{locale}:{seg_id}: forbidden placeholder/MT marker matched ({pat.pattern})"
+            )
+    for snippet in VANILLA_FE8U_STORY_SNIPPETS:
+        if snippet in text:
+            raise GradoNarrativeError(
+                f"{locale}:{seg_id}: copied base-game FE8U story text is forbidden"
+            )
+
+    # Reject editorial markdown tags left unconverted.
+    if re.search(r"<(?:换行|分页|停顿)>|\[肖像:", text):
+        raise GradoNarrativeError(
+            f"{locale}:{seg_id}: unconverted editorial tag found; use real FE8 control syntax"
+        )
+
+    # Enforce strict balanced bracket syntax, symbolic [LoadFace][FID_*] pairing,
+    # and no bare [FID_*] tokens or raw [LoadFace] literal bytes.
+    pos = 0
+    expect_fid_at: int | None = None
+    while pos < len(text):
+        ch = text[pos]
+        if ch == "]":
+            raise GradoNarrativeError(f"{locale}:{seg_id}: stray closing bracket ']' at offset {pos}")
+        if ch != "[":
+            if expect_fid_at is not None:
+                raise GradoNarrativeError(
+                    f"{locale}:{seg_id}: [LoadFace] must be immediately followed by [FID_*] operand"
+                )
+            if locale == "en" and ord(ch) >= 0x80:
+                raise GradoNarrativeError(
+                    f"{locale}:{seg_id}: non-ASCII character U+{ord(ch):04X} is forbidden in English catalog"
+                )
+            pos += 1
+            continue
+        close = text.find("]", pos + 1)
+        if close < 0:
+            raise GradoNarrativeError(f"{locale}:{seg_id}: unclosed control bracket '[' at offset {pos}")
+        tok = text[pos + 1 : close]
+        if "[" in tok or not tok:
+            raise GradoNarrativeError(f"{locale}:{seg_id}: malformed control token [{tok}]")
+        if expect_fid_at is not None:
+            if tok not in valid_fid_map:
+                raise GradoNarrativeError(
+                    f"{locale}:{seg_id}: unknown portrait operand [{tok}] after [LoadFace]"
+                )
+            expect_fid_at = None
+        else:
+            if tok in valid_fid_map:
+                raise GradoNarrativeError(
+                    f"{locale}:{seg_id}: bare portrait operand [{tok}] without preceding [LoadFace]"
+                )
+            if tok not in definitions:
+                raise GradoNarrativeError(
+                    f"{locale}:{seg_id}: unsupported FE8 control token [{tok}]"
+                )
+            if tok == "LoadFace":
+                expect_fid_at = close + 1
+        pos = close + 1
+    if expect_fid_at is not None:
+        raise GradoNarrativeError(
+            f"{locale}:{seg_id}: trailing [LoadFace] missing [FID_*] operand"
+        )
+
+    # Encode and tokenize ALL locales through the real FE8 control-stream tokenizer.
+    try:
+        encoded = encode_english_source_text(
+            text,
+            definitions,
+            source_name=f"grado:{locale}:{seg_id}",
+        )
+        if encoded[:-1].find(b"\x00") != -1:
+            raise GradoNarrativeError(
+                f"{locale}:{seg_id}: embedded [X]/NUL terminator before end of payload"
+            )
+        tokens = tokenize_payload(
+            encoded,
+            source_name=f"grado:{locale}:{seg_id}",
+            native_english=(locale == "en"),
+            strict_opcodes=True,
+        )
+    except GradoNarrativeError:
+        raise
+    except Exception as error:
+        raise GradoNarrativeError(f"{locale}:{seg_id}: {error}") from error
+
+    face_operands: list[int] = []
+    break_count = 0
+    mouth_toggles = 0
+    page_breaks = 0
+    for token in tokens:
+        if token.kind == "control":
+            if token.control == 0x10 and token.argument is not None:
+                arg = token.argument
+                pid = 0xFFFF if arg == 0xFFFF else (arg - 0x0100 if arg >= 0x0100 else -1)
+                if pid < 0 or (pid != 0xFFFF and pid not in valid_portrait_ids):
+                    raise GradoNarrativeError(
+                        f"{locale}:{seg_id}: portrait operand 0x{arg:04X} missing from portrait_registry.json"
+                    )
+                if pid not in declared_pids:
+                    raise GradoNarrativeError(
+                        f"{locale}:{seg_id}: portrait ID 0x{pid:04X} is not bound by segment speakers"
+                    )
+                face_operands.append(pid)
+            elif token.control == 0x16:  # [ToggleMouthMove]
+                mouth_toggles += 1
+            elif token.control == 0x03:  # [A]
+                page_breaks += 1
+        elif token.kind == "extended" and token.scalar == 0x04:
+            break_count += 1
+
+    if mouth_toggles % 2 != 0:
+        raise GradoNarrativeError(
+            f"{locale}:{seg_id}: unbalanced [ToggleMouthMove] count ({mouth_toggles})"
+        )
+    if break_count != continuations:
+        raise GradoNarrativeError(
+            f"{locale}:{seg_id}: [BreakTalk] count {break_count} != declared continuations {continuations}"
+        )
+
+    return {
+        "face_operands": tuple(face_operands),
+        "break_count": break_count,
+        "page_breaks": page_breaks,
+    }
+
+
+def validate_grado_bindings(
+    text_dir: Path,
+    *,
+    repo_root: Path = REPO_ROOT,
+) -> dict[str, Any]:
+    """Validate Grado's typed bindings and all three locale catalogs end-to-end."""
+    bindings_path = text_dir / "bindings.json"
+    bindings = _load_json(bindings_path)
+    if not isinstance(bindings, dict):
+        raise GradoNarrativeError(f"{bindings_path}: root must be an object")
+    if bindings.get("schema_version") != 1 or bindings.get("kind") != "grado-typed-narrative-bindings":
+        raise GradoNarrativeError(f"{bindings_path}: unsupported schema_version or kind")
+
+    # 1. Required retained slots (always includes 0x0000 / MSG_000).
+    req_slots = bindings.get("required_slots")
+    if not isinstance(req_slots, dict) or "0x0000" not in req_slots:
+        raise GradoNarrativeError(f"{bindings_path}: required_slots must retain 0x0000")
+    required_slot_ids: dict[int, str] = {}
+    for raw_slot_id, slot_meta in req_slots.items():
+        if not isinstance(raw_slot_id, str) or not _HEX_MSG_ID_RE.fullmatch(raw_slot_id):
+            raise GradoNarrativeError(f"{bindings_path}: invalid required_slots key {raw_slot_id!r}")
+        if not isinstance(slot_meta, dict) or slot_meta.get("retained") is not True:
+            raise GradoNarrativeError(f"{bindings_path}: required_slots[{raw_slot_id!r}] must set retained=true")
+        macro = slot_meta.get("macro")
+        if not isinstance(macro, str) or not re.fullmatch(r"[A-Z0-9_]+", macro):
+            raise GradoNarrativeError(f"{bindings_path}: required_slots[{raw_slot_id!r}] has invalid macro {macro!r}")
+        required_slot_ids[int(raw_slot_id, 16)] = macro
+    if required_slot_ids.get(0) != "MSG_000":
+        raise GradoNarrativeError(f"{bindings_path}: required_slots['0x0000'] must retain MSG_000")
+
+    # 2. Namespaces & retired identities.
+    namespaces = bindings.get("reserved_namespaces")
+    required_ns = ("scene", "choice", "ui", "support", "ending")
+    if not isinstance(namespaces, dict) or not set(required_ns).issubset(namespaces):
+        raise GradoNarrativeError(
+            f"{bindings_path}: reserved_namespaces must declare {', '.join(required_ns)}"
+        )
+    allowed_prefixes_list: list[str] = []
+    for ns_name, ns_meta in namespaces.items():
+        if not isinstance(ns_meta, dict) or not isinstance(ns_meta.get("prefix"), str) or not ns_meta["prefix"]:
+            raise GradoNarrativeError(
+                f"{bindings_path}: reserved_namespaces[{ns_name!r}] must declare a non-empty string prefix"
+            )
+        allowed_prefixes_list.append(ns_meta["prefix"])
+    allowed_prefixes = tuple(allowed_prefixes_list)
+
+    raw_retired = bindings.get("retired_identities", [])
+    if not isinstance(raw_retired, list):
+        raise GradoNarrativeError(f"{bindings_path}: retired_identities must be a list")
+    retired_seg_ids: set[str] = set()
+    retired_msg_ids: dict[int, str] = {}
+    for idx, rec in enumerate(raw_retired):
+        if not isinstance(rec, dict):
+            raise GradoNarrativeError(f"{bindings_path}: retired_identities[{idx}] must be an object")
+        r_seg = rec.get("segment_id")
+        r_mid = rec.get("msg_id")
+        if not isinstance(r_seg, str) or not r_seg:
+            raise GradoNarrativeError(f"{bindings_path}: retired_identities[{idx}] missing valid segment_id")
+        if not isinstance(r_mid, str) or not _HEX_MSG_ID_RE.fullmatch(r_mid):
+            raise GradoNarrativeError(
+                f"{bindings_path}: retired_identities[{idx}] msg_id must be 4-digit hex (got {r_mid!r})"
+            )
+        mid_int = int(r_mid, 16)
+        if mid_int in required_slot_ids:
+            raise GradoNarrativeError(
+                f"{bindings_path}: retired_identities[{idx}] cannot retire required slot 0x{mid_int:04X}"
+            )
+        if r_seg in retired_seg_ids or mid_int in retired_msg_ids:
+            raise GradoNarrativeError(
+                f"{bindings_path}: duplicate retired identity {r_seg!r} / 0x{mid_int:04X}"
+            )
+        retired_seg_ids.add(r_seg)
+        retired_msg_ids[mid_int] = r_seg
+
+    # 3. Speaker / portrait registry bindings.
+    valid_portrait_ids = load_valid_portrait_ids(repo_root)
+    valid_fid_map = _load_portrait_fid_map(repo_root)
+    speakers = bindings.get("speakers")
+    if not isinstance(speakers, dict) or not speakers:
+        raise GradoNarrativeError(f"{bindings_path}: speakers must be a non-empty object")
+    for sp_id, sp_meta in speakers.items():
+        if not isinstance(sp_meta, dict):
+            raise GradoNarrativeError(f"{bindings_path}: speaker {sp_id!r} must be an object")
+        status = sp_meta.get("portrait_status")
+        if status not in ALLOWED_PORTRAIT_STATUSES:
+            raise GradoNarrativeError(f"{bindings_path}: speaker {sp_id!r} has invalid portrait_status {status!r}")
+        fid_tok = sp_meta.get("fid_token")
+        pid = sp_meta.get("portrait_id")
+        if status in PORTRAIT_REQUIRED_STATUSES:
+            if not isinstance(fid_tok, str) or fid_tok not in valid_fid_map:
+                raise GradoNarrativeError(
+                    f"{bindings_path}: speaker {sp_id!r} ({status}) requires a valid fid_token, got {fid_tok!r}"
+                )
+            if not _is_strict_int(pid) or valid_fid_map[fid_tok] != pid:
+                raise GradoNarrativeError(
+                    f"{bindings_path}: speaker {sp_id!r} portrait_id {pid!r} != registry {valid_fid_map[fid_tok]!r}"
+                )
+            if pid != 0xFFFF and pid not in valid_portrait_ids:
+                raise GradoNarrativeError(
+                    f"{bindings_path}: speaker {sp_id!r} portrait_id 0x{pid:04X} not in portrait_registry.json"
+                )
+        else:
+            if fid_tok is not None or pid is not None:
+                raise GradoNarrativeError(
+                    f"{bindings_path}: speaker {sp_id!r} ({status}) must set fid_token=null and portrait_id=null"
+                )
+    unit_ids = frozenset(sp for sp in speakers if sp not in META_SPEAKERS)
+
+    # 4. State contract symbols from grado_campaign_state.def + grado_state.h.
+    state_fields, state_aliases, state_recoveries = _load_grado_state_symbols(repo_root)
+    definitions = load_english_definitions(repo_root / "texts/textdefs.txt")
+
+    # 5. Load and validate headers of all 3 locale catalogs.
+    catalogs: dict[str, dict[str, str]] = {}
+    for locale in SUPPORTED_LOCALES:
+        cat_path = text_dir / f"catalog.{locale}.json"
+        cat_doc = _load_json(cat_path)
+        if not isinstance(cat_doc, dict):
+            raise GradoNarrativeError(f"{cat_path}: root must be an object")
+        if cat_doc.get("schema_version") != 1 or cat_doc.get("kind") != "grado-narrative-locale-catalog":
+            raise GradoNarrativeError(f"{cat_path}: invalid schema_version or kind")
+        if cat_doc.get("locale") != locale:
+            raise GradoNarrativeError(f"{cat_path}: catalog locale {cat_doc.get('locale')!r} != {locale!r}")
+        if not isinstance(cat_doc.get("lqa_status"), str) or not cat_doc["lqa_status"]:
+            raise GradoNarrativeError(f"{cat_path}: missing lqa_status")
+        strings = cat_doc.get("strings")
+        if not isinstance(strings, dict):
+            raise GradoNarrativeError(f"{cat_path}: strings must be an object")
+        seg_count_hdr = cat_doc.get("segment_count")
+        if not _is_strict_int(seg_count_hdr) or seg_count_hdr != len(strings):
+            raise GradoNarrativeError(
+                f"{cat_path}: segment_count {seg_count_hdr!r} != actual string count {len(strings)}"
+            )
+        catalogs[locale] = strings
+
+    # 6. Validate every active segment.
+    raw_segments = bindings.get("segments")
+    if not isinstance(raw_segments, list) or not raw_segments:
+        raise GradoNarrativeError(f"{bindings_path}: segments must be a non-empty array")
+
+    seen_seg_ids: set[str] = set()
+    seen_macros: set[str] = set(required_slot_ids.values())
+    seen_msg_ids: set[int] = set()
+    segments_by_id: dict[str, dict[str, Any]] = {}
+    page_counts: dict[str, dict[str, int]] = {loc: {} for loc in SUPPORTED_LOCALES}
+
+    for idx, seg in enumerate(raw_segments):
+        if not isinstance(seg, dict):
+            raise GradoNarrativeError(f"{bindings_path}: segment[{idx}] must be an object")
+        seg_id = seg.get("segment_id")
+        if not isinstance(seg_id, str) or not seg_id:
+            raise GradoNarrativeError(f"{bindings_path}: segment[{idx}] missing segment_id")
+        if not seg_id.startswith(allowed_prefixes):
+            raise GradoNarrativeError(
+                f"{bindings_path}: segment {seg_id!r} does not use a reserved namespace prefix {allowed_prefixes}"
+            )
+        if seg_id in retired_seg_ids:
+            raise GradoNarrativeError(f"{bindings_path}: retired segment_id {seg_id!r} cannot be reused")
+        if seg_id in seen_seg_ids:
+            raise GradoNarrativeError(f"{bindings_path}: duplicate segment_id {seg_id!r}")
+        seen_seg_ids.add(seg_id)
+
+        kind = seg.get("kind")
+        if kind not in ALLOWED_KINDS:
+            raise GradoNarrativeError(f"{seg_id}: invalid kind {kind!r}")
+        renderer = seg.get("renderer")
+        if renderer not in ALLOWED_RENDERERS:
+            raise GradoNarrativeError(f"{seg_id}: invalid renderer {renderer!r}")
+        macro = seg.get("macro")
+        if not isinstance(macro, str) or not re.fullmatch(r"GRADO_MSG_[A-Z0-9_]+", macro):
+            raise GradoNarrativeError(f"{seg_id}: invalid macro name {macro!r}")
+        if macro in seen_macros:
+            raise GradoNarrativeError(f"{seg_id}: duplicate macro {macro!r}")
+        seen_macros.add(macro)
+
+        msg_id_raw = seg.get("msg_id")
+        if not isinstance(msg_id_raw, str) or not _HEX_MSG_ID_RE.fullmatch(msg_id_raw):
+            raise GradoNarrativeError(f"{seg_id}: msg_id must be 4-digit hex (got {msg_id_raw!r})")
+        msg_id = int(msg_id_raw, 16)
+        if msg_id in required_slot_ids:
+            raise GradoNarrativeError(f"{seg_id}: cannot claim retained required slot 0x{msg_id:04X}")
+        if msg_id in retired_msg_ids:
+            raise GradoNarrativeError(f"{seg_id}: retired msg_id 0x{msg_id:04X} cannot be reused")
+        if msg_id in seen_msg_ids:
+            raise GradoNarrativeError(f"{seg_id}: duplicate msg_id 0x{msg_id:04X}")
+        seen_msg_ids.add(msg_id)
+
+        continuations = seg.get("continuations")
+        if not _is_strict_int(continuations) or continuations < 0:
+            raise GradoNarrativeError(f"{seg_id}: continuations must be a non-negative integer")
+
+        seg_speakers = seg.get("speakers")
+        if not isinstance(seg_speakers, list) or not seg_speakers:
+            raise GradoNarrativeError(f"{seg_id}: speakers must be a non-empty list")
+        declared_pids: set[int] = set()
+        for sp in seg_speakers:
+            if sp not in speakers:
+                raise GradoNarrativeError(f"{seg_id}: unknown speaker {sp!r}")
+            pid = speakers[sp].get("portrait_id")
+            if _is_strict_int(pid):
+                declared_pids.add(pid)
+
+        _validate_condition(
+            seg.get("condition"),
+            seg_id=seg_id,
+            fields=state_fields,
+            aliases=state_aliases,
+            recoveries=state_recoveries,
+            unit_ids=unit_ids,
+        )
+
+        # Validate every locale catalog entry and assert cross-locale portrait-operand parity.
+        en_faces: tuple[int, ...] | None = None
+        for locale in SUPPORTED_LOCALES:
+            if seg_id not in catalogs[locale]:
+                raise GradoNarrativeError(f"catalog.{locale}.json: missing translation for {seg_id!r}")
+            stats = _check_payload_controls(
+                catalogs[locale][seg_id],
+                seg_id=seg_id,
+                locale=locale,
+                continuations=continuations,
+                declared_pids=frozenset(declared_pids),
+                valid_fid_map=valid_fid_map,
+                valid_portrait_ids=valid_portrait_ids,
+                definitions=definitions,
+            )
+            page_counts[locale][seg_id] = stats["page_breaks"]
+            if locale == "en":
+                en_faces = stats["face_operands"]
+            elif stats["face_operands"] != en_faces:
+                raise GradoNarrativeError(
+                    f"{locale}:{seg_id}: portrait sequence {stats['face_operands']} != en {en_faces}"
+                )
+
+        segments_by_id[seg_id] = seg
+
+    # Enforce dense target_count coverage over required slots + active segments + in-range retired tombstones.
+    target_count = bindings.get("target_count")
+    if not _is_strict_int(target_count) or target_count <= 0:
+        raise GradoNarrativeError(f"{bindings_path}: target_count must be a positive integer")
+    in_range_retired = {mid for mid in retired_msg_ids if mid < target_count}
+    occupied_ids = set(required_slot_ids) | seen_msg_ids | in_range_retired
+    if occupied_ids != set(range(target_count)):
+        raise GradoNarrativeError(
+            f"{bindings_path}: required + active + in-range retired msg_id set must densely cover "
+            f"0x0000..0x{target_count - 1:04X} (target_count={target_count!r})"
+        )
+    for locale in SUPPORTED_LOCALES:
+        extra = sorted(set(catalogs[locale]) - seen_seg_ids)
+        if extra:
+            raise GradoNarrativeError(
+                f"catalog.{locale}.json: unexpected or retired unreferenced segment keys: {extra[:5]}"
+            )
+
+    # Enforce exact 1:1 coverage of all UI-* segments in short_ui_resources with graphic_carrier=false.
+    short_ui = bindings.get("short_ui_resources")
+    if not isinstance(short_ui, list) or not short_ui:
+        raise GradoNarrativeError(f"{bindings_path}: short_ui_resources must be a non-empty list")
+    seen_ui_res: set[str] = set()
+    for res in short_ui:
+        if not isinstance(res, dict):
+            raise GradoNarrativeError(f"{bindings_path}: short_ui_resources entries must be objects")
+        r_seg = res.get("segment_id")
+        if r_seg not in segments_by_id or not str(r_seg).startswith("UI-"):
+            raise GradoNarrativeError(f"{bindings_path}: short_ui_resource {r_seg!r} must reference a UI-* segment")
+        if r_seg in seen_ui_res:
+            raise GradoNarrativeError(f"{bindings_path}: duplicate short_ui_resource for {r_seg!r}")
+        if res.get("graphic_carrier") is not False:
+            raise GradoNarrativeError(
+                f"{bindings_path}: short_ui_resource {r_seg!r} must explicitly declare graphic_carrier=false"
+            )
+        expected_surface = segments_by_id[r_seg].get("short_ui_surface")
+        if res.get("surface") != expected_surface:
+            raise GradoNarrativeError(
+                f"{bindings_path}: short_ui_resource {r_seg!r} surface {res.get('surface')!r} != {expected_surface!r}"
+            )
+        seen_ui_res.add(r_seg)
+    expected_ui_segs = {sid for sid in segments_by_id if sid.startswith("UI-")}
+    if seen_ui_res != expected_ui_segs:
+        missing_ui = sorted(expected_ui_segs - seen_ui_res)
+        raise GradoNarrativeError(
+            f"{bindings_path}: short_ui_resources missing UI-* segment(s): {missing_ui[:5]}"
+        )
+
+    return {
+        "target_count": target_count,
+        "segment_count": len(raw_segments),
+        "in_range_retired_ids": sorted(in_range_retired),
+        "required_slot_ids": required_slot_ids,
+        "locales": list(SUPPORTED_LOCALES),
+        "bindings": bindings,
+        "catalogs": catalogs,
+        "page_counts": page_counts,
+    }
+
+
+def emit_grado_build_inputs(
+    text_dir: Path,
+    out_dir: Path,
+    *,
+    repo_root: Path = REPO_ROOT,
+) -> dict[str, Path]:
+    """Validate and emit deterministic build-local FE8 text-pipeline inputs."""
+    validated = validate_grado_bindings(text_dir, repo_root=repo_root)
+    bindings = validated["bindings"]
+    catalogs = validated["catalogs"]
+    target_count = validated["target_count"]
+    required_slot_ids = validated["required_slot_ids"]
+    segments_by_mid = {int(s["msg_id"], 16): s for s in bindings["segments"]}
+    retired_by_mid = {
+        int(rec["msg_id"], 16): rec["segment_id"]
+        for rec in bindings.get("retired_identities", ())
+        if int(rec["msg_id"], 16) < target_count
+    }
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    # 1. Build-local textprocess.py source, C macro header, schema-v2 mapping, and authored CJK catalogs
+    #    covering every slot 0x0000..target_count-1 (required sentinels, active segments, and retired tombstones).
+    txt_lines: list[str] = []
+    hdr_lines = [
+        "#ifndef GUARD_GRADO_MSG_ALIASES_H",
+        "#define GUARD_GRADO_MSG_ALIASES_H",
+        "",
+        "/* Generated build-local header from examples/restoration-of-grado/text/bindings.json. */",
+    ]
+    map_rows: list[dict[str, Any]] = []
+    authored_strings: dict[str, dict[str, str]] = {"ja": {}, "zh-Hans": {}}
+
+    for mid in range(target_count):
+        hex_id = f"0x{mid:04X}"
+        if mid in required_slot_ids:
+            macro = required_slot_ids[mid]
+            key = f"GRADO-SLOT-{mid:04X}"
+            txt_lines.extend([f"## {macro}", "[X]", ""])
+            hdr_lines.append(f"#define {macro} {hex_id}")
+            authored_strings["ja"][key] = "[X]"
+            authored_strings["zh-Hans"][key] = "[X]"
+            map_rows.append({
+                "target_id": hex_id,
+                "state": "verified",
+                "source": {"kind": "authored", "translation_key": key},
+                "verification": {
+                    "method": "grado-typed-narrative-bindings",
+                    "evidence": f"Required retained slot {hex_id} ({macro})",
+                    "evidence_kind": "project-narrative-binding",
+                    "source_table": "examples/restoration-of-grado/text/bindings.json",
+                    "source_symbol": macro,
+                    "source_key": key,
+                    "subsystem": "system",
+                    "rationale": f"Retained FE8 slot {hex_id}.",
+                    "confidence": "explicit",
+                },
+            })
+        elif mid in retired_by_mid:
+            macro = f"GRADO_RETIRED_{mid:04X}"
+            key = f"GRADO-RETIRED-{mid:04X}"
+            txt_lines.extend([f"## {macro}", "[X]", ""])
+            hdr_lines.append(f"#define {macro} {hex_id} /* retired: {retired_by_mid[mid]} */")
+            authored_strings["ja"][key] = "[X]"
+            authored_strings["zh-Hans"][key] = "[X]"
+            map_rows.append({
+                "target_id": hex_id,
+                "state": "verified",
+                "source": {"kind": "authored", "translation_key": key},
+                "verification": {
+                    "method": "grado-typed-narrative-bindings",
+                    "evidence": f"Retired tombstone for {retired_by_mid[mid]} ({hex_id})",
+                    "evidence_kind": "project-narrative-binding",
+                    "source_table": "examples/restoration-of-grado/text/bindings.json",
+                    "source_symbol": macro,
+                    "source_key": key,
+                    "subsystem": "retired",
+                    "rationale": "Immutable retired slot tombstone preventing ID renumbering.",
+                    "confidence": "explicit",
+                },
+            })
+        else:
+            seg = segments_by_mid[mid]
+            seg_id = seg["segment_id"]
+            txt_lines.extend([f"## {seg['macro']}", catalogs["en"][seg_id], ""])
+            hdr_lines.append(f"#define {seg['macro']} {hex_id} /* {seg_id} */")
+            authored_strings["ja"][seg_id] = catalogs["ja"][seg_id]
+            authored_strings["zh-Hans"][seg_id] = catalogs["zh-Hans"][seg_id]
+            map_rows.append({
+                "target_id": hex_id,
+                "state": "verified",
+                "source": {"kind": "authored", "translation_key": seg_id},
+                "verification": {
+                    "method": "grado-typed-narrative-bindings",
+                    "evidence": seg["source_ref"],
+                    "evidence_kind": "project-narrative-binding",
+                    "source_table": "examples/restoration-of-grado/text/bindings.json",
+                    "source_symbol": seg["macro"],
+                    "source_key": seg_id,
+                    "subsystem": seg["kind"],
+                    "rationale": f"Typed Restoration of Grado narrative segment {seg_id}.",
+                    "confidence": "explicit",
+                },
+            })
+
+    texts_path = out_dir / "grado_texts.txt"
+    texts_path.write_text("\n".join(txt_lines), encoding="utf-8")
+
+    hdr_lines.append(f"#define MSG_COUNT 0x{target_count:04X}")
+    hdr_lines.append("")
+    hdr_lines.append("#endif /* GUARD_GRADO_MSG_ALIASES_H */")
+    hdr_lines.append("")
+    aliases_h_path = out_dir / "grado_msg_aliases.h"
+    aliases_h_path.write_text("\n".join(hdr_lines), encoding="utf-8")
+
+    mapping_doc = {
+        "schema_version": 2,
+        "kind": "fe8u-locale-mapping",
+        "authority": "verified",
+        "authoritative": True,
+        "locale_ids": ["ja", "zh-Hans"],
+        "note": "Build-local authoritative mapping generated from Restoration of Grado typed narrative bindings.",
+        "rows": map_rows,
+    }
+    mapping_path = out_dir / "grado_mapping.json"
+    mapping_path.write_text(json.dumps(mapping_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    authored_paths: dict[str, Path] = {}
+    for locale, fname in (("ja", "grado_authored_ja.json"), ("zh-Hans", "grado_authored_zh_hans.json")):
+        doc = {
+            "schema_version": 1,
+            "kind": "fe8u-game-authored-catalog",
+            "locale": locale,
+            "strings": authored_strings[locale],
+        }
+        p = out_dir / fname
+        p.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        authored_paths[locale] = p
+
+    # 2. Build-local fixed-width display aliases document matching FE8U schema v1.
+    #    Width-context policies reuse the canonical shared texts/locales/mapping/text_width_contexts.json.
+    aliases_doc = {
+        "schema_version": 1,
+        "kind": "fe8u-fixed-width-display-aliases",
+        "policy": {
+            "aliases_are_surface_specific": True,
+            "canonical_catalog_payloads_unchanged": True,
+            "every_canonical_overflow_requires_alias": True,
+            "non_overflow_aliases_forbidden": True,
+        },
+        "aliases": {
+            "ja": {"character_name_40": {}, "class_name_64": {}, "item_name_56": {}},
+            "zh-Hans": {"character_name_40": {}, "class_name_64": {}, "item_name_56": {}},
+        },
+    }
+    aliases_json_path = out_dir / "grado_aliases.json"
+    aliases_json_path.write_text(json.dumps(aliases_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    # 3. Build-local C consumer probe binding every active segment to its real FE8 engine consumer
+    #    (CharacterData.nameTextId, StartBoxDialogue, EventScr TEXTSHOW/TEXTCONT, GetStringFromIndex)
+    #    so selected-text admission (#374) and renderer qualification (#375) verify all active targets.
+    segments = [segments_by_mid[mid] for mid in sorted(segments_by_mid)]
+    c_lines = [
+        '#include "global.h"',
+        '#include "bmunit.h"',
+        '#include "event.h"',
+        '#include "EAstdlib.h"',
+        '#include "helpbox.h"',
+        f'#include "{aliases_h_path.name}"',
+        "",
+    ]
+    char_segs = [s for s in segments if s["renderer"] == "character_name_40"]
+    c_lines.append(f"const struct CharacterData gGradoTestChars[{max(1, len(char_segs))}] = {{")
+    for idx, seg in enumerate(char_segs):
+        c_lines.append(f"    [{idx}] = {{ .nameTextId = {seg['macro']} }},")
+    c_lines.append("};")
+    c_lines.append("")
+    for seg in segments:
+        if seg["renderer"] == "talk_dialogue_240":
+            c_lines.append(f"CONST_DATA EventScr EventScr_{seg['macro']}[] = {{")
+            c_lines.append("    TEXTSTART")
+            c_lines.append(f"    TEXTSHOW({seg['macro']})")
+            c_lines.append("    TEXTEND")
+            for _ in range(seg["continuations"]):
+                c_lines.append("    TEXTCONT")
+                c_lines.append("    TEXTEND")
+            c_lines.append("    REMA")
+            c_lines.append("    ENDA")
+            c_lines.append("};")
+    c_lines.append("")
+    c_lines.append("void GradoTestTextConsumers(void) {")
+    for seg in segments:
+        if seg["renderer"] == "box_dialogue_192":
+            c_lines.append(f"    StartBoxDialogue(0, 0, {seg['macro']}, 0);")
+        elif seg["renderer"] == "system_default_240":
+            c_lines.append(f"    GetStringFromIndex({seg['macro']});")
+    c_lines.append("}")
+    c_lines.append("")
+    consumers_c_path = out_dir / "grado_consumers.c"
+    consumers_c_path.write_text("\n".join(c_lines), encoding="utf-8")
+
+    return {
+        "texts": texts_path,
+        "aliases_header": aliases_h_path,
+        "mapping": mapping_path,
+        "authored_ja": authored_paths["ja"],
+        "authored_zh_hans": authored_paths["zh-Hans"],
+        "aliases_json": aliases_json_path,
+        "consumers_c": consumers_c_path,
+    }
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Validate and emit Restoration of Grado FE8 text inputs.")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    p_val = sub.add_parser("validate", help="Validate bindings.json and locale catalogs.")
+    p_val.add_argument("--text-dir", type=Path, default=Path(__file__).resolve().parent)
+    p_emit = sub.add_parser("emit", help="Emit build-local FE8 text-pipeline inputs.")
+    p_emit.add_argument("--text-dir", type=Path, default=Path(__file__).resolve().parent)
+    p_emit.add_argument("--out-dir", type=Path, required=True)
+    args = parser.parse_args(argv)
+    try:
+        if args.cmd == "validate":
+            info = validate_grado_bindings(args.text_dir, repo_root=REPO_ROOT)
+            print(
+                f"OK: validated {info['segment_count']} Grado segments "
+                f"(target_count={info['target_count']}, locales={','.join(info['locales'])})"
+            )
+        else:
+            outputs = emit_grado_build_inputs(args.text_dir, args.out_dir, repo_root=REPO_ROOT)
+            print(f"OK: emitted {len(outputs)} build-local files under {args.out_dir}")
+    except GradoNarrativeError as error:
+        print(f"ERROR: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

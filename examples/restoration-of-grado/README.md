@@ -879,3 +879,51 @@ The suites remove only their own temporary files. Default linking, the
 native buffers/envelope and framework epoch remain unchanged; complete
 Grado normal/Suspend/legacy loading, schema 1/epoch 256, atomic checkpoints,
 producer-sensitive recovery, retirement, profiles and ROM/RAM remain open.
+
+## TC-GRADO-NARRATIVE-001
+
+This case covers the project-owned typed narrative bindings and representative
+CH00/CH02 trilingual drafts owned by issue `#316`
+(`examples/restoration-of-grado/text/`).
+
+Prerequisites: Python 3 and the supported `arm-none-eabi-gcc` toolchain from
+quickstart; no clean ROM, user save, or GUI is required.
+
+1. Run `python3 examples/restoration-of-grado/text/adapter.py validate` and
+   `python3 -B -m unittest scripts.localization.game_catalog.tests.test_grado_narrative_bindings -v`.
+2. Confirm `bindings.json` retains slot `0x0000` (`MSG_000`), declares
+   immutable retired identities (including in-range tombstone emission without
+   renumbering), reserves `SUP-` and `END-` namespaces, keeps every `UI-*`
+   segment in `short_ui_resources` distinct from graphic carriers
+   (`graphic_carrier: false`), and binds all 111 CH00/CH02 segments with 1:1
+   key parity across `en`, `ja`, and `zh-Hans`, valid `texts/textdefs.txt` +
+   `assets/portrait_registry.json` portrait operands, cross-locale portrait
+   parity, and real `grado_campaign_state.def` / `grado_state.h` branch
+   conditions. Confirm `SCN-CH00-OPEN-01` preserves identical `[BreakTalk]`
+   continuation counts (`1 == 1 == 1`) while locales paginate `[A]`/`[NL2]`
+   independently.
+3. Confirm all build-local `adapter.py emit`, real `scripts/texttools/textprocess.py`,
+   and `write_build` C-catalog outputs are byte-identical across two
+   independent temporary directories and leave tracked `include/constants/msg.h`
+   untouched.
+4. Confirm real ARM GCC compiler-selected admission (`admit_english_catalog`)
+   admits all 112 targets (72 `EventScr` messages/continuations, 27 direct
+   calls, 12 `CharacterData` names) and real `build_game_catalog` +
+   `write_build` succeed for `en`, `ja`, and `zh-Hans` with complete
+   font metrics and zero fallbacks.
+5. Confirm negative controls: unmodified stock CJK runtime font atlases fail
+   loudly on missing Grado glyphs owned by `#326` (e.g. `U+846C`), and
+   mutated copies with missing locale keys, reused retired `segment_id` or
+   `msg_id`, missing/claimed slot `0x0000`, omitted `short_ui_resources` or
+   `graphic_carrier: true`, unknown or unbound `FID_*` operands, invalid
+   state/unit/null conditions, placeholder/MT text, copied vanilla FE8U story,
+   control-stream/newline corruption (`[LoadOverworldFaces]`, raw `[LoadFace]`,
+   stray `]`, embedded `[X]`, cross-locale FID mismatch, physical `\n`),
+   `[BreakTalk]` mismatches, or overwide English/localized labels each fail
+   loudly.
+
+**Boundary:** This case proves structural, control-stream, portrait-operand,
+continuation, width, storage, and build-pipeline validity of representative
+CH00/CH02 drafts (`lqa_status: draft-unreviewed`). Human target-language
+`TEST-I18N-LQA` prose acceptance, project CJK font generation (`#326`), and
+original portrait art (`#325`) remain explicitly separate.
