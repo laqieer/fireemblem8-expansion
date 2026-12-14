@@ -446,13 +446,24 @@ _SPECIAL_SUBSTITUTION_EXTENDED_CONTROLS = frozenset((0x12, 0x13, 0x14, 0x15, 0x2
 _CHAR_SUBSTITUTION_EXTENDED_CONTROLS = frozenset((0x12, 0x13, 0x14, 0x15))
 
 
-# Exact SHA-256 digests of the single unmodified vanilla FE8U/FE8J Chapter 3
-# support-tutorial box (0x09A1, 1081B EN / 1141B JA, zero substitution tokens)
-# which exceeds legacy buffer3 (0x356) / localized output (0x400) in stock ROMs.
+# Exact SHA-256 digests of unmodified vanilla FE8U/FE8J/FE8EU tutorial/world-map
+# box messages (zero substitution tokens) that exceed legacy buffer3 (0x356) or
+# localized transform output (0x400) in stock ROMs (0x08E5 Tower of Valni,
+# 0x09A1 Ch3 support tutorial, 0x0B54/0x0B59/0x0BCE chapter tutorial boxes).
 # Any modified or newly authored box/help message > 0x356/0x400 fails loudly.
 CANONICAL_VANILLA_SPECIAL_TRANSFORM_OVERFLOW_SHA256: frozenset[str] = frozenset((
     "7817f1f93f8f89fccff7bd1da6b0a93912e27548ca49e19a782cb45bc4b40b5f",  # vanilla FE8U 0x09A1 (1081B)
+    "46173c32e983374494b990d4877a7484eb0ca83f81794eb0c91e39a465e3e671",  # vanilla FE8U 0x0B54 (955B)
+    "7addae50679c174ff336fc66b92f85258c562611b0884d337eed96446c3bf62c",  # vanilla FE8U 0x0B59 (867B)
+    "43304038fd8c83c813d4cbc238fa596794759632999655c31a49c79351927d63",  # vanilla FE8U 0x0BCE (918B)
+    "3b8faf3fb674c79ff136df4d18baa300d483fa48fd0cd520ea6eb142f39ffb9c",  # vanilla FE8J 0x08E5 (1090B)
     "485e410b40222730c6b889ab758a4c105ba013d1f66b23c848b1a23221075eca",  # vanilla FE8J 0x09A1 (1141B)
+    "5b57a75582869f5c05bd318b20573ebc9acd399d33065523ef5b7ebdbd082daa",  # vanilla FE8J 0x0B59 (1036B)
+    "0d9527e3b51067dd7c04dee93ea80eba8d8adfbd2bf512015814bd539b82068c",  # vanilla FE8EU fr 0x0BCE (1046B)
+    "7aed782aa5d2c464c7aebbd4d1a75887ca382b9cbe29f4918aed9e2b520d67a5",  # vanilla FE8EU de 0x08E5 (1095B)
+    "20bdb9ab0cb5c550616dd6c015fdc1c8311850d3c9e25508b91b1dae7df17583",  # vanilla FE8EU de 0x0B54 (1125B)
+    "a3926d198f8961c514479d81fbc1b65cb75a647be90bc97715f977002198fd6c",  # vanilla FE8EU de 0x0B59 (1044B)
+    "0e5135fc5e5567529105026e515de86c0c3920a788eff94a43197c0568f6d350",  # vanilla FE8EU de 0x0BCE (1104B)
 ))
 
 

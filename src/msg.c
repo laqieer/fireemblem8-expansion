@@ -45,6 +45,7 @@ EWRAM_DATA int sActiveMsg = 0;
 
 #if defined(MODERN) && !FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
 static EWRAM_DATA bool8 sActiveMsgValid = FALSE;
+static EWRAM_DATA bool8 sActiveMsgSpillsBuffer1 = FALSE;
 #endif
 
 #if FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
@@ -107,7 +108,7 @@ static void WriteBoundedMsgMarker(
 #endif
 
 #if defined(MODERN) && !FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
-static bool NativeMsgDecodeBounded(int index, char *buffer, u32 capacity)
+static bool NativeMsgDecodeBounded(int index, char *buffer, u32 capacity, u32 *decodedLength)
 {
     const u8 *input;
     const u32 *current;
@@ -117,6 +118,9 @@ static bool NativeMsgDecodeBounded(int index, char *buffer, u32 capacity)
     u32 bits;
     u32 remainingBits;
     u32 needed;
+
+    if (decodedLength != NULL)
+        *decodedLength = 0;
 
     if (buffer == NULL || capacity == 0)
         return FALSE;
@@ -159,7 +163,11 @@ static bool NativeMsgDecodeBounded(int index, char *buffer, u32 capacity)
         if (needed == 2)
             buffer[length++] = symbol >> 8;
         else if (symbol == 0)
+        {
+            if (decodedLength != NULL)
+                *decodedLength = length;
             return TRUE;
+        }
     }
 }
 #endif
@@ -1108,7 +1116,7 @@ InsertPrefix(char *str, const char *prefix, bool capital)
     selectedPrefix = prefix == NULL ? GetStrPrefix((s8 *)str, capital) : prefix;
     prefixLength = NativeMsgUnboundedLength(selectedPrefix);
     capacity = str == (char *)MSG_BUFFER5 ? sizeof(sMsgString.buffer5) : 0;
-    if (capacity != 0)
+    if (capacity != 0 && sActiveMsgSpillsBuffer1)
         sActiveMsgValid = FALSE;
 
     if (capacity == 0)
@@ -1280,21 +1288,25 @@ char * GetStringFromIndexInBuffer(int index, char *buffer)
 char * GetStringFromIndex(int index)
 {
 #ifdef MODERN
+    u32 decodedLength = 0;
+    bool ok;
+
     if (sActiveMsgValid && index == sActiveMsg)
 #else
     if (index == sActiveMsg)
 #endif
         return (char *)MSG_BUFFER1;
 #ifdef MODERN
-    if (NativeMsgDecodeBounded(index, (char *)&sMsgString, sizeof(sMsgString)))
+    ok = NativeMsgDecodeBounded(index, (char *)&sMsgString, sizeof(sMsgString), &decodedLength);
+    if (ok)
         SetMsgTerminator((signed char *)MSG_BUFFER1);
+    sActiveMsg = index;
+    sActiveMsgValid = ok;
+    sActiveMsgSpillsBuffer1 = ok && (decodedLength > sizeof(sMsgString.buffer1));
 #else
     CallARM_DecompText((const char *)gMsgTable[index], (char *)MSG_BUFFER1);
     SetMsgTerminator((signed char *)MSG_BUFFER1);
-#endif
     sActiveMsg = index;
-#ifdef MODERN
-    sActiveMsgValid = TRUE;
 #endif
     return (char *)MSG_BUFFER1;
 }
@@ -1302,7 +1314,7 @@ char * GetStringFromIndex(int index)
 #ifdef MODERN
 char * GetStringFromIndexInBufferWithLimit(int index, char *buffer, u32 bufferCapacity)
 {
-    if (NativeMsgDecodeBounded(index, buffer, bufferCapacity))
+    if (NativeMsgDecodeBounded(index, buffer, bufferCapacity, NULL))
         SetMsgTerminator((signed char *)buffer);
     return buffer;
 }
@@ -1433,7 +1445,8 @@ char * StringInsertSpecialPrefixByCtrl(void)
     char *result = NativeMsgTransform(
         MSG_BUFFER2, sizeof(sMsgString.buffer2),
         MSG_BUFFER3, sizeof(sMsgString.buffer3), TRUE);
-    sActiveMsgValid = FALSE;
+    if (sActiveMsgSpillsBuffer1)
+        sActiveMsgValid = FALSE;
     return result;
 #else
     u8 * r5 = MSG_BUFFER2;
@@ -1545,7 +1558,8 @@ char * StrInsertTact(void)
     char *result = NativeMsgTransform(
         MSG_BUFFER4, sizeof(sMsgString.buffer4),
         MSG_BUFFER5, sizeof(sMsgString.buffer5), FALSE);
-    sActiveMsgValid = FALSE;
+    if (sActiveMsgSpillsBuffer1)
+        sActiveMsgValid = FALSE;
     return result;
 #else
     u8 * r5 = MSG_BUFFER4;
