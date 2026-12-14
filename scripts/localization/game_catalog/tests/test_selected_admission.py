@@ -2441,6 +2441,94 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, "unresolved non-constant initializer"):
                 validate_compiled_references(ctx, target_count=3)
 
+    def test_pr530_round15_call_conditional_preserve_callee_reads_and_deferred_cont_transforms(self):
+        """PR #530 Round-15: conditional-write callee preserves incoming slot, callee reads caller slot, and deferred CALL IDs join continuations & special_transform_targets."""
+        with tempfile.TemporaryDirectory(prefix="pr530-r15-") as tmp:
+            work = Path(tmp)
+            src = work / "probe_r15.c"
+            src_ext = work / "ext_r15.c"
+            ctx = _write_context(
+                work / "ctx_r15.json",
+                [
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/probe_r15.c",
+                        source_path=src,
+                        object_path=work / "probe_r15.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/ext_r15.c",
+                        source_path=src_ext,
+                        object_path=work / "ext_r15.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                ],
+            )
+            src_ext.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n'
+                "const EventScr gExtNoOp[] = { EvtReturn };\n",
+                encoding="ascii",
+            )
+
+            # 1. Conditional write in callee preserves incoming slot 2 = 99 on the non-writing path!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gCondChild[] = {\n"
+                "    BEQ(1, 0, 0xC)\n"
+                "    SVAL(2, 1)\n"
+                "    LABEL(1)\n"
+                "    ENDA\n"
+                "};\n"
+                "const EventScr gCondCaller[] = {\n"
+                "    SVAL(2, 99)\n"
+                "    CALL(gCondChild)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 2. Callee reading incoming caller slot (`SVAL(2, 99); CALL(Show);`) rejects dangling 99!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gShowSlot2[] = {\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    ENDA\n"
+                "};\n"
+                "const EventScr gCallShow[] = {\n"
+                "    SVAL(2, 99)\n"
+                "    CALL(gShowSlot2)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 3. Deferred cross-unit CALL slot ID joins BOTH continuation models AND special_transform_targets!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern const EventScr gExtNoOp[];\n"
+                "const EventScr gBoxAfterExtCall[] = {\n"
+                "    SVAL(2, 1)\n"
+                "    CALL(gExtNoOp)\n"
+                "    TUTORIALTEXTBOXSTART\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    TEXTCONT\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            conts, summary = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, summary["special_transform_targets"])
+            self.assertIn(1, conts)
+            self.assertTrue(any(m.continuation_count == 1 and int(m.text_mode) == 3 for m in conts[1]))
+
 
 if __name__ == "__main__":
     unittest.main()
