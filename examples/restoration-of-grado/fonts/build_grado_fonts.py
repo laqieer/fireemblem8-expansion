@@ -1026,13 +1026,17 @@ def check_grado_fonts(repo_root: Path) -> Dict[str, Any]:
                 f"fallback-corpora files {sorted(actual_fb_files)} != manifest {sorted(expected_fb_files)}"
             )
 
-    # 3. Verify all 4 FEBuilder schema-v1 gates passed and match manifest SHA-256, job/row counts, and 64-hex tree hashes.
+    # 3. Verify all 4 FEBuilder schema-v1 gates passed and match manifest SHA-256,
+    #    generation-report tree hashes, job/row counts, and 64-hex digests.
     fb_manifest_sha = sources["febuilder_manifest"]["sha256"]
+    fb_gen_report_sha = sources["febuilder_generation_report"]["sha256"]
     expected_total_fb_rows = sum(len(s) for s in fb_fallback_scalars.values())
     if gates.get("schema_version") != 1 or gates.get("result") != "all FEBuilder schema-v1 gates exited 0":
         raise CjkFontError("febuilder-gates.json schema_version or result invalid")
     if gates.get("files", {}).get("manifest_sha256") != fb_manifest_sha:
         raise CjkFontError("febuilder-gates.json manifest_sha256 mismatch")
+    if gates.get("files", {}).get("generation_report_sha256") != fb_gen_report_sha:
+        raise CjkFontError("febuilder-gates.json generation_report_sha256 mismatch")
     gen_gate = gates.get("gates", {}).get("generate")
     if not isinstance(gen_gate, dict):
         raise CjkFontError("febuilder-gates.json missing generate gate")
@@ -1040,6 +1044,17 @@ def check_grado_fonts(repo_root: Path) -> Dict[str, Any]:
     gen_payload_sha = gen_gate.get("payload_tree_sha256", "")
     if not _HEX64_RE.fullmatch(gen_full_sha) or not _HEX64_RE.fullmatch(gen_payload_sha):
         raise CjkFontError("febuilder-gates.json generate tree SHA-256 must be valid 64-hex digest")
+    if (
+        gen_report.get("fullTreeSha256") != gen_full_sha
+        or gen_report.get("payloadTreeSha256") != gen_payload_sha
+    ):
+        raise CjkFontError("febuilder-gates.json generate tree SHA-256 diverged from generation report")
+    for rep_job in gen_report.get("jobs", ()):
+        jid = rep_job.get("id", "")
+        loc, style = jid.rsplit("-", 1)
+        prefix = f"{loc}.{style}"
+        if prefix not in fb_jobs_by_prefix or rep_job.get("corpusSha256") != fb_jobs_by_prefix[prefix]["corpus"].get("sha256"):
+            raise CjkFontError(f"febuilder-generation-report.json {prefix}: corpusSha256 diverged from manifest")
     for mode_key, mode_name in (
         ("dry_run", "dry-run"),
         ("generate", "generate"),

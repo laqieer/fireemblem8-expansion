@@ -246,6 +246,24 @@ class GradoCjkFontTests(unittest.TestCase):
             with self.assertRaisesRegex(CjkFontError, "roundtrip.*failed"):
                 self.mod.check_grado_fonts(d)
 
+            # 5b. Replacing generate/validate/roundtrip tree hashes with matching fake 64-hex
+            #     values + refreshing the outer gate-file digest still fails against gen_report.
+            d = base / "fake_gate_tree_hashes"
+            _copy_grado_font_tree(d)
+            gates_p = d / "examples/restoration-of-grado/fonts/febuilder-gates.json"
+            gdoc = json.loads(gates_p.read_text(encoding="utf-8"))
+            for mode_key in ("generate", "validate", "roundtrip"):
+                gdoc["gates"][mode_key]["full_tree_sha256"] = "a" * 64
+                gdoc["gates"][mode_key]["payload_tree_sha256"] = "b" * 64
+            gates_raw = self.mod.json_bytes(gdoc)
+            gates_p.write_bytes(gates_raw)
+            mp = d / "graphics/fonts/grado/manifest.json"
+            mdoc = json.loads(mp.read_text(encoding="utf-8"))
+            mdoc["sources"]["febuilder_gates"]["sha256"] = self.mod.sha256_bytes(gates_raw)
+            mp.write_bytes(self.mod.json_bytes(mdoc))
+            with self.assertRaisesRegex(CjkFontError, "diverged from generation report"):
+                self.mod.check_grado_fonts(d)
+
             # 6. Dropping a framework baseline scalar fails superset check.
             d = base / "missing_fw_base"
             _copy_grado_font_tree(d)
@@ -320,25 +338,49 @@ class GradoCjkFontTests(unittest.TestCase):
             self.assertEqual(meta["zh_files"], 3)
             self.assertEqual(meta["ui_rows"], 1)
 
-            # JA positive controls: title (饉/冬), ＜系统＞ (島), un-backticked choice (築/抑/料), UI (儀), colon narration (夜/明/曙), dialogue (光).
-            for ch in ("饉", "冬", "築", "島", "儀"):
-                self.assertIn(ord(ch), sets["ja"]["system"])
-            for ch in ("島", "光", "抑", "料", "夜", "明", "曙"):
-                self.assertIn(ord(ch), sets["ja"]["talk"])
-            # JA negative controls: header metadata (稿/既), inline editorial (旁/沉/痛), control tags.
-            for ch in ("稿", "既", "旁", "沉", "痛"):
-                self.assertNotIn(ord(ch), sets["ja"]["talk"])
-                self.assertNotIn(ord(ch), sets["ja"]["system"])
-
-            # ZH positive controls: in-dialogue choice (擒), 选项与分支 choice (枢), ＜系统＞ (广), §2 lore (赔), UI (葬), colon narration (黎/明/曙).
-            for ch in ("擒", "枢", "广", "赔", "葬"):
-                self.assertIn(ord(ch), sets["zh-Hans"]["system"])
-            for ch in ("脚", "黎", "明", "曙"):
-                self.assertIn(ord(ch), sets["zh-Hans"]["talk"])
-            # ZH negative controls: scene metadata (闸/§/→/≈/移), §7 internal table (內), （默认） editorial suffix (默).
-            for ch in ("闸", "§", "→", "≈", "移", "內", "默"):
-                self.assertNotIn(ord(ch), sets["zh-Hans"]["talk"])
-                self.assertNotIn(ord(ch), sets["zh-Hans"]["system"])
+            # Exact style-specific scalar sets (positive coverage + strict exclusion of metadata/editorial/controls).
+            expected_ja_system = {
+                ord(ch)
+                for ch in (
+                    "飢饉の冬"  # chapter title
+                    "築城"  # un-backticked choice label
+                    "半島の被災地が救済候補になった。"  # ＜系统＞ notice
+                    "葬儀"  # EARLY_UI_TEXT ja column
+                )
+            }
+            expected_ja_talk = expected_ja_system | {
+                ord(ch)
+                for ch in (
+                    "抑止料"  # un-backticked choice preview
+                    "夜明け：曙光。"  # colon narration after （旁白）
+                    "アメリア！光。"  # dialogue after speaker[肖像:沉痛]： with <停顿>（旁白）<换行> stripped
+                )
+            }
+            expected_zh_system = {
+                ord(ch)
+                for ch in (
+                    "摄政之终"  # chapter title
+                    "目标：守住广场。"  # ＜系统＞ notice
+                    "生擒"  # in-dialogue · choice
+                    "强枢续存"  # 选项与分支 · choice with （默认） stripped
+                    "是否"  # ＜复确认＞
+                    "葬礼"  # EARLY_UI_TEXT zh-Hans column
+                    "赔款"  # TERMINOLOGY_AND_NAMING §2 lore term (§7 excluded)
+                )
+            }
+            expected_zh_talk = expected_zh_system | {
+                ord(ch)
+                for ch in (
+                    "黎明：曙光。"  # colon narration after 〔通用〕（旁白）
+                    "前路在脚下。"  # dialogue with [肖像:凝重] and <换行> stripped
+                    "好。"  # support dialogue
+                    "终。"  # ending narration
+                )
+            }
+            self.assertEqual(sets["ja"]["system"], expected_ja_system)
+            self.assertEqual(sets["ja"]["talk"], expected_ja_talk)
+            self.assertEqual(sets["zh-Hans"]["system"], expected_zh_system)
+            self.assertEqual(sets["zh-Hans"]["talk"], expected_zh_talk)
 
 
 @unittest.skipUnless(
@@ -427,6 +469,8 @@ class GradoCjkFontNativeTests(unittest.TestCase):
             default_sizes, _ = self._build_and_inspect_object(
                 build_root=def_root,
                 extra_make_args=[
+                    "FE8_PROJECT=default",
+                    "FE8_PROJECT_PROFILE=default",
                     "MODERN_ROM_SIZE=32M",
                     "EXPANSION_ENABLED_LOCALES=en,ja,zh-Hans",
                 ],
