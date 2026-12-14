@@ -395,13 +395,16 @@ intentionally unset, and this single example is not a content pack.
 
 ### Expected result
 
+When `arm-none-eabi-gcc` (`ARM_CC`) is available on `PATH`,
 `CompileTimeDependencyTests` runs four real ARM-compiler tests and passes both
 normally and under `GBA_PLAYTEST_HOST_ONLY=1`: `test_content_at_default_cap_fails`
 compiles `src/expansion_starter_content.c` at the default item cap and confirms
 a nonzero exit whose diagnostic names both `expanded item cap` and
 `FE8_ITEM_ID_CAP=0xCE`; `test_content_without_hooks_fails` fails with
 `FE8_EXPANSION_MECHANICS_HOOKS=1`; and both `test_full_content_profile_compiles`
-and `test_default_build_compiles` compile cleanly. `TestQualityAuditMappingTests`
+and `test_default_build_compiles` compile cleanly. When `ARM_CC` is unavailable
+(including the Build host-only job), `CompileTimeDependencyTests` skips cleanly
+without claiming compile coverage. `TestQualityAuditMappingTests`
 verifies all 18 `#158` audit records map to executable evidence, including
 `SourceHygieneTests.test_cap_dependency_error_stays_actionable` ->
 `CompileTimeDependencyTests.test_content_at_default_cap_fails`. The
