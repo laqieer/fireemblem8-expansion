@@ -880,6 +880,7 @@ def validate_token_widths(
     renderer: TextRenderer = TextRenderer.TEXT,
     substitution_bounds: SubstitutionBounds | None = None,
     max_lines: int | None = None,
+    raw_payload: bytes | None = None,
 ) -> Dict[str, int]:
     boundaries = _renderer_line_boundaries(tokens, renderer)
     width = 0
@@ -931,8 +932,9 @@ def validate_token_widths(
                 )
         elif renderer == TextRenderer.TEXT and metrics.is_native_english:
             # Non-UTF-8 Text_DrawStringASCII (src/fontgrp.c:1196-1204) stops only at 0x00/0x01
-            # and draws every other byte (including 0x04 and unexpanded 0x80 xx substitutions)
-            # via Text_DrawCharacterAscii (glyphs[b] ?? glyphs['?']).
+            # and draws every other raw byte (including 0x04, 3-byte LoadFace 0x10 xx yy,
+            # 2-byte 0x80 xx substitutions, and 3-byte 0x80 0x00..0x03 <arg> sequences) via
+            # Text_DrawCharacterAscii (glyphs[b] ?? glyphs['?']).
             def _native_text_byte_width(byte_val: int) -> int:
                 if byte_val in metrics.ascii_widths:
                     return metrics.ascii_widths[byte_val]
@@ -942,20 +944,17 @@ def validate_token_widths(
                     f"{source_name}: fallback glyph '?' (U+003F) is absent from runtime font"
                 )
 
-            if token.kind == "control" and token.control != 0x01:
-                adv = _native_text_byte_width(token.control)
-                if adv:
-                    width += adv
-                    saw_visible = True
-                    max_physical_row_used = max(max_physical_row_used, physical_row + 1)
-                    max_width = max(max_width, width)
-                    if max_pixels is not None and width > max_pixels:
-                        raise TextWidthContractError(
-                            f"{source_name}: rendered line is {width}px, exceeding {max_pixels}px"
-                        )
-                continue
-            if token.kind == "extended" and token.scalar is not None:
-                adv = _native_text_byte_width(0x80) + _native_text_byte_width(token.scalar)
+            if (token.kind == "control" and token.control != 0x01) or (
+                token.kind == "extended" and token.scalar is not None
+            ):
+                if raw_payload is not None and token.offset + token.length <= len(raw_payload):
+                    token_bytes = raw_payload[token.offset : token.offset + token.length]
+                elif token.kind == "control" and token.control is not None:
+                    token_bytes = bytes((token.control,))
+                else:
+                    assert token.scalar is not None
+                    token_bytes = bytes((0x80, token.scalar))
+                adv = sum(_native_text_byte_width(b) for b in token_bytes)
                 if adv:
                     width += adv
                     saw_visible = True
@@ -1035,7 +1034,7 @@ def validate_payload_width(
                 raise TextWidthContractError(
                     f"{source_name}: extended control 0x80 is unsupported in non-UTF-8 HelpBox"
                 )
-            if b < 0x20 and b not in (0x01, 0x04, 0x1F):
+            if b < 0x20 and b not in (0x01, 0x1F):
                 raise TextWidthContractError(
                     f"{source_name}: control opcode 0x{b:02X} is unsupported in non-UTF-8 HelpBox"
                 )
@@ -1051,6 +1050,7 @@ def validate_payload_width(
         renderer=renderer,
         substitution_bounds=substitution_bounds,
         max_lines=max_lines,
+        raw_payload=payload,
     )
 
 

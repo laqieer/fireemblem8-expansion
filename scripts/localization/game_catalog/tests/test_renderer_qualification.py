@@ -2402,6 +2402,162 @@ class RendererQualificationTests(unittest.TestCase):
             self.assertIn(4, robs["direct_system"])
             self.assertIn(4, robs["direct_single_line_system"])
 
+    def test_pr531_round16_selected_tut_ir_ternary_cg_hb_local_var_slotc_table_and_raw_text_bytes(self):
+        """PR #531 Round-16: selected EventScr_Tutorial_Exec0 IR, ternary StartCgText/StartHelpBoxTextInit, local var GetStringFromIndex propagation, SetEventSlotC(ids[i]) & unresolved fail-closed, and 3-byte native TEXT tokens."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            CompiledInputError,
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            TextRenderer,
+            WidthMetrics,
+            validate_payload_width,
+        )
+
+        # 1. Native TextRenderer.TEXT counts ALL 3 bytes of 0x80 0x03 0x41 AND 3-byte LoadFace 0x10 0x01 0x01!
+        ascii_6 = {c: 6 for c in range(0x20, 0x7F)}
+        ascii_6[0x1F] = 0
+        en_sys = WidthMetrics(
+            locale="en", style="system", ascii_widths=ascii_6, cjk_widths={}, native_english=True
+        )
+        for three_byte_tok in (b"\x80\x03\x41", b"\x10\x01\x01"):
+            with self.assertRaisesRegex(TextWidthContractError, "exceeding 240px"):
+                validate_payload_width(
+                    b"A" * 38 + three_byte_tok + b"\x00",  # 38*6=228 + 3*6=18 = 246 > 240!
+                    metrics=en_sys,
+                    max_pixels=240,
+                    source_name="native-text-3byte",
+                    renderer=TextRenderer.TEXT,
+                )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if compiler is None:
+            self.skipTest("arm-none-eabi-gcc is required for compiled renderer observations")
+        with tempfile.TemporaryDirectory(prefix="pr531-r16-") as tmp:
+            work = Path(tmp)
+            src_a = work / "r16_a.c"
+            src_b = work / "r16_b.c"
+            ctx = _write_context(
+                work / "ctx_r16.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/r16_a.c",
+                        source_path=src_a,
+                        object_path=work / "r16_a.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/r16_b.c",
+                        source_path=src_b,
+                        object_path=work / "r16_b.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                ],
+            )
+
+            # 2. Custom selected EventScr_Tutorial_Exec0 containing TEXTSHOW(-1) executes its real IR
+            #    and rejects caller's dangling slot 2 = 99!
+            src_b.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr EventScr_Tutorial_Exec0[] = { TEXTSHOW(0xFFFF) REMA ENDA };\n",
+                encoding="ascii",
+            )
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern const EventScr EventScr_Tutorial_Exec0[];\n"
+                "const EventScr gCallCustomTut[] = {\n"
+                "    SVAL(2, 99)\n"
+                "    CALL(EventScr_Tutorial_Exec0)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 3. Ternary StartCgText width (`small ? 10 : 12` -> 80px min), ternary StartHelpBoxTextInit
+            #    (`saveInfo ? 0xFFFE : 0` -> 2 rows min), and local-var GetStringFromIndex propagation!
+            src_b.write_text('#include "global.h"\n', encoding="ascii")
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n#include "helpbox.h"\n'
+                "void StartCgText(int x, int y, int width, int height, int stringId, void *vram, int pal, ProcPtr p);\n"
+                "void ProbeRenderers(int small, int saveInfo, struct Text *th) {\n"
+                "    const char *str;\n"
+                "    StartCgText(0, 0, small ? 10 : 12, 4, 1, 0, -1, 0);\n"
+                "    StartHelpBoxTextInit(saveInfo ? 0xFFFE : 0, 2);\n"
+                "    str = GetStringFromIndex(3);\n"
+                "    Text_InsertDrawString(th, 0, 0, str);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs = validate_compiled_references(
+                ctx, target_count=5, return_renderer_observations=True
+            )
+            self.assertEqual(robs["direct_cg_widths"].get(1), 80)
+            self.assertEqual(robs["helpbox_max_lines"].get(2), 2)
+            self.assertIn(3, robs["direct_system"])
+            self.assertIn(3, robs["direct_single_line_system"])
+
+            # Unresolved non-constant StartCgText width / StartHelpBoxTextInit item fail closed!
+            src_a.write_text(
+                '#include "global.h"\n'
+                "void StartCgText(int x, int y, int width, int height, int stringId, void *vram, int pal, ProcPtr p);\n"
+                "void BadCgWidth(int dynW) { StartCgText(0, 0, dynW, 4, 1, 0, -1, 0); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved viewport width"):
+                validate_compiled_references(ctx, target_count=5, return_renderer_observations=True)
+
+            src_a.write_text(
+                '#include "global.h"\n#include "helpbox.h"\n'
+                "void BadHbItem(int dynItem) { StartHelpBoxTextInit(dynItem, 1); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved item capacity"):
+                validate_compiled_references(ctx, target_count=5, return_renderer_observations=True)
+
+            # 4. SetEventSlotC(ids[i]) finite table catches dangling 99, and unresolved SetEventSlotC(dyn) fails closed!
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "static const u16 sPickIds[] = { 1, 99 };\n"
+                "static int gPickIdx;\n"
+                "static void PickFromTable(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(sPickIds[gPickIdx]); }\n"
+                "const EventScr gTableSlotC[] = {\n"
+                "    ASMC(PickFromTable)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TUTORIALTEXTBOXSTART\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "int ComputeUnknownId(void);\n"
+                "static void PickUnresolved(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(ComputeUnknownId()); }\n"
+                "const EventScr gUnresSlotC[] = {\n"
+                "    ASMC(PickUnresolved)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TUTORIALTEXTBOXSTART\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved non-constant operand"):
+                validate_compiled_references(ctx, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()
