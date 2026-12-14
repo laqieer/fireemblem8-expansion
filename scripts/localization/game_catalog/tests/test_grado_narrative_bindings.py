@@ -205,6 +205,44 @@ class GradoNarrativeHostTests(unittest.TestCase):
             ret_files = self.adapter.emit_grado_build_inputs(ret_dir, ret_out, repo_root=ROOT)
             self.assertIn("GRADO_RETIRED_0001", ret_files["aliases_header"].read_text(encoding="utf-8"))
             self.assertIn("0x0002", ret_files["aliases_header"].read_text(encoding="utf-8"))
+            # Parse the retired text stream through real textprocess.py + english_source loader and assert
+            # slot 0x0001 is an empty tombstone while every surviving segment keeps its exact unchanged ID.
+            ret_tp = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "scripts/texttools/textprocess.py"),
+                    str(ret_files["texts"]),
+                    str(ROOT / "texts/textdefs.txt"),
+                    str(ret_out / "msg_data.c"),
+                    str(ret_out / "msg.h"),
+                    "utf8",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(ret_tp.returncode, 0, ret_tp.stdout + ret_tp.stderr)
+            from scripts.localization.game_catalog.english_source import load_english_source_entries
+            orig_entries = load_english_source_entries(
+                files_a["texts"], ROOT / "texts/textdefs.txt", target_count=122
+            )
+            ret_entries = load_english_source_entries(
+                ret_files["texts"], ROOT / "texts/textdefs.txt", target_count=122
+            )
+            self.assertEqual(len(ret_entries), 122)
+            self.assertEqual(ret_entries[1].encoded_bytes, b"\x00")
+            for seg in b_ret["segments"]:
+                tid = int(seg["msg_id"], 16)
+                self.assertEqual(
+                    ret_entries[tid].encoded_bytes,
+                    orig_entries[tid].encoded_bytes,
+                    f"segment {seg['segment_id']} shifted or drifted at 0x{tid:04X}",
+                )
+            ret_hdr = (ret_out / "msg.h").read_text(encoding="utf-8")
+            self.assertIn("#define GRADO_RETIRED_0001 0x0001", ret_hdr)
+            self.assertIn("#define GRADO_MSG_UI_TITLE_CH_02 0x0002", ret_hdr)
+            self.assertIn("#define MSG_COUNT 0x007A", ret_hdr)
 
     def test_negative_controls_reject_invalid_bindings_and_catalogs(self):
         GradoNarrativeError = self.adapter.GradoNarrativeError
