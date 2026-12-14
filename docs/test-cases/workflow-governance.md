@@ -733,6 +733,7 @@ audio or human-approval criterion is added.
   [#181](https://github.com/laqieer/fireemblem8-expansion/issues/181);
   Git-fixture portability [#404](https://github.com/laqieer/fireemblem8-expansion/issues/404);
   same-run Build rerun reconciliation [#443](https://github.com/laqieer/fireemblem8-expansion/issues/443);
+  duplicate automatic concurrent full-Build admission [#467](https://github.com/laqieer/fireemblem8-expansion/issues/467);
   missing root-PR decision intake [#492](https://github.com/laqieer/fireemblem8-expansion/issues/492).
 - **Profile / prerequisites:** source checkout with the existing locked host
   Python, Git and local process controls. Local cases own Git repositories,
@@ -932,6 +933,28 @@ audio or human-approval criterion is added.
    state without `prior_full_attempts` valid. Only full **"Re-run all jobs"**
    attempts are accepted; partial **"Re-run failed jobs"** attempts remain
    intentionally fail-closed in `pr_metadata.list_candidate_runs`.
+   For [#467](https://github.com/laqieer/fireemblem8-expansion/issues/467),
+   exercise `assess_candidate` in **concurrent** mode with 2 (in both orders)
+   and 3 distinct, terminal, complete successful automatic `pull_request` full
+   Build runs sharing the exact PR/head/branch/frozen-base/base-ref binding and
+   single `workflow_id`, including unpatched `pr_metadata.list_candidate_runs`
+   provider parsing, provisional intake finalization, and preservation of an
+   already-bound older `(full_run_id, full_attempt)` (including a reconciled
+   rerun with `prior_full_attempts`) without silent rebinding. Verify
+   `merge_eligible=True` only when review, security, local, pre-review (when
+   required) and objective/manual gates all pass. Negative controls must emit
+   `duplicate-full-run` (or the applicable hold) and refuse admission for two
+   active runs, active+success in either order, success+failed,
+   success+cancelled/timed-out (reproducing #466's real timeout pair both
+   unbound and with the passing run already bound), two failed runs,
+   incomplete/unbacked job graphs, duplicate `run_id` (same or conflicting
+   attempt), mismatched `workflow_id`, `workflow_dispatch` or unbound/ref-less/
+   mismatched binding, absent bound `full_run_id` or `full_attempt` mismatch,
+   contradictory watcher history (wrong head, conflicting conclusion, newer
+   attempt, wrong workflow, or `prior_full_attempts` conflict), newer/
+   interleaved `historical-full`, stale/unclassified runs, abandoned
+   candidates, sibling run ownership, `reconcile_full_rerun`/`cancel_abandoned`
+   ambiguity, and **review-first** mode with 2 successful runs.
 8. Compile actual Git ancestry for an unrelated master advance. The frozen
    merge base remains valid and no candidate is cancelled. A changed head,
    base ref or unique merge base supersedes the old binding.
