@@ -430,22 +430,39 @@ _TACTICIAN_GRID_RE = re.compile(
 # include/bmio.h & src/bmio.c:TrySetTacticianName: sizeof(playerName) - 1 = 10 encoded bytes.
 _TACTICIAN_NAME_MAX_BYTES = 10
 _GOLD_NUMBER_MAX_DIGITS = 6
-# src/cgtext.c:CgText_DrawNameBox renders [SetName]...[NL] in System font inside an 8-tile (64px) sprite box.
-_CG_NAME_BOX_MAX_PIXELS = 64
+# src/cgtext.c:CgText_DrawNameBox centers [SetName]...[NL] with GetStringTextCenteredPos(48, buf)
+# and stores the result in unsigned Text.x; >48px wraps to 255 and draws out-of-bounds.
+_CG_NAME_BOX_MAX_PIXELS = 48
 
 
-def _split_cg_name_prefix(payload: bytes) -> Tuple[bytes | None, bytes, bytes]:
-    """Split a leading [SetName]...[NL] segment (0x80 0x23 ... 0x01) from a CG payload.
+def _split_cg_name_prefix(
+    payload: bytes,
+    *,
+    native_english: bool = False,
+    source_name: str = "CG payload",
+) -> Tuple[bytes | None, bytes, bytes]:
+    """Split a leading [SetName]...[NL] segment on token boundaries matching CgText_CopyName.
 
+    Raises TextWidthContractError when a leading [SetName] lacks a terminating [NL]
+    (which CgText_CopyName treats as corrupt input).
     Returns (name_payload_or_None, raw_prefix_bytes, body_payload).
     """
-    if len(payload) >= 2 and payload[0] == 0x80 and payload[1] == 0x23:
-        nl_idx = payload.find(b"\x01", 2)
-        if nl_idx >= 0:
-            name_bytes = payload[2:nl_idx] + b"\x00"
-            return name_bytes, payload[: nl_idx + 1], payload[nl_idx + 1 :]
-        return payload[2:], payload, b"\x00"
-    return None, b"", payload
+    tokens = _tokenize_payload(
+        payload, source_name=source_name, native_english=native_english
+    )
+    if not tokens or tokens[0].kind != "extended" or tokens[0].scalar != 0x23:
+        return None, b"", payload
+    name_start = tokens[0].offset + tokens[0].length
+    for token in tokens[1:]:
+        if token.kind == "control" and token.control == 0x01:
+            nl_off = token.offset
+            nl_end = token.offset + token.length
+            return payload[name_start:nl_off] + b"\x00", payload[:nl_end], payload[nl_end:]
+        if token.kind == "end":
+            break
+    raise TextWidthContractError(
+        f"{source_name}: unterminated [SetName] prefix missing terminating [NL]"
+    )
 
 
 def _tactician_grid_scalars(repo_root: Path, locale: str) -> Tuple[int, ...]:
@@ -790,6 +807,8 @@ def validate_token_widths(
     boundaries = _renderer_line_boundaries(tokens, renderer)
     width = 0
     line_count = 0
+    physical_row = 0
+    max_physical_row_used = 0
     max_width = 0
     saw_visible = False
     for token in tokens:
@@ -800,6 +819,7 @@ def validate_token_widths(
             except TextWidthContractError as error:
                 raise TextWidthContractError(f"{source_name}: {error}") from error
             saw_visible = True
+            max_physical_row_used = max(max_physical_row_used, physical_row + 1)
             continue
         if _is_substitution_token(token):
             sub_px = _substitution_advance(
@@ -810,14 +830,17 @@ def validate_token_widths(
             )
             width += sub_px
             saw_visible = True
+            max_physical_row_used = max(max_physical_row_used, physical_row + 1)
             continue
         inline_adv = _inline_control_advance(token, renderer)
         if inline_adv:
             width += inline_adv
             saw_visible = True
+            max_physical_row_used = max(max_physical_row_used, physical_row + 1)
         padding = _caret_padding(token, renderer)
         if padding:
             saw_visible = True
+            max_physical_row_used = max(max_physical_row_used, physical_row + 1)
         if not padding and not inline_adv and token.offset not in boundaries:
             continue
         measured_width = width + padding
@@ -832,13 +855,15 @@ def validate_token_widths(
             continue
         if saw_visible:
             line_count += 1
+        if token.kind == "control" and token.control == 0x01:
+            physical_row += 1
         width = 0
         saw_visible = False
         if _ends_rendering(token, renderer):
             break
-    if max_lines is not None and line_count > max_lines:
+    if max_lines is not None and max_physical_row_used > max_lines:
         raise TextWidthContractError(
-            f"{source_name}: rendered {line_count} line(s), exceeding "
+            f"{source_name}: rendered row {max_physical_row_used}, exceeding "
             f"{max_lines}-row capacity"
         )
     return {
@@ -1159,6 +1184,21 @@ def _stock_item_desc_max_lines(repo_root: Path, target_count: int) -> Dict[int, 
             cap = 3
         prev = limits.get(did)
         limits[did] = cap if prev is None else min(prev, cap)
+    # Also scan static StartHelpBoxTextInit(0xFFFE / -2, msg) calls (HB_EXTINFO_SAVEINFO -> 2 rows).
+    macros = _msg_macro_values(repo_root)
+    for path in sorted((repo_root / "src").glob("*.c")):
+        source = path.read_text(encoding="utf-8", errors="replace")
+        for item_tok, msg_tok in re.findall(
+            r"\bStartHelpBoxTextInit\s*\(\s*([^,;{}]+?)\s*,\s*(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*\)",
+            source,
+        ):
+            tid = macros.get(msg_tok) if msg_tok.startswith("MSG_") else int(msg_tok, 0)
+            if tid is None or not (0 < tid < target_count):
+                continue
+            item_s = item_tok.strip()
+            if item_s in ("-2", "0xFFFE", "0xfffe", "0xFFFFFFFE", "HB_EXTINFO_SAVEINFO"):
+                prev = limits.get(tid)
+                limits[tid] = 2 if prev is None else min(prev, 2)
     return limits
 
 
@@ -1401,7 +1441,7 @@ def classify_targets(
     else:
         helpbox_items = list(_direct_helpbox_target_ids(repo_root, target_count).items())
     for target_id, reason in helpbox_items:
-        _add_helpbox(target_id, reason)
+        _add_helpbox(target_id, reason, max_lines=hb_line_caps.get(target_id, 3))
 
     if compiled_direct_cg is not None:
         cg_items = [
@@ -1603,7 +1643,11 @@ def apply_width_contract(
                     item.max_pixels if item.max_pixels is not None else context.max_pixels
                 )
                 if item.renderer == TextRenderer.CG:
-                    cg_name, cg_prefix, cg_body = _split_cg_name_prefix(rewritten)
+                    cg_name, cg_prefix, cg_body = _split_cg_name_prefix(
+                        rewritten,
+                        native_english=(locale == "en" or fallback),
+                        source_name=f"{locale} target 0x{target_id:04X} ({item.context})",
+                    )
                     if cg_name is not None:
                         wrapped_body, added = insert_safe_line_breaks(
                             cg_body,
@@ -1646,7 +1690,11 @@ def apply_width_contract(
                 max_pixels = None
             eval_payload = rewritten
             if item.renderer in (TextRenderer.CG, TextRenderer.CG_MEASURE):
-                cg_name, _cg_prefix, cg_body = _split_cg_name_prefix(rewritten)
+                cg_name, _cg_prefix, cg_body = _split_cg_name_prefix(
+                    rewritten,
+                    native_english=(locale == "en" or fallback),
+                    source_name=f"{locale} target 0x{target_id:04X} ({item.context})",
+                )
                 if cg_name is not None:
                     # src/cgtext.c:CgText_DrawNameBox renders [SetName]...[NL] in System font.
                     if item.renderer == TextRenderer.CG:
