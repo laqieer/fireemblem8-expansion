@@ -335,9 +335,22 @@ class GradoNarrativeHostTests(unittest.TestCase):
             with self.assertRaisesRegex(GradoNarrativeError, r"\[LoadFace\] must be immediately followed"):
                 self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
-            # 6. Invalid conditions: unknown field, one-hot used in flag_set, null inside all_of, meta-speaker unit.
+            # 6. Invalid conditions: unknown field, one-hot used in flag_set, null inside all_of,
+            #    meta-speaker unit, and cross-chapter chapter-scoped flags (top-level and nested in all_of).
             for label, bad_cond, expected_re in (
                 ("unknown_flag", {"kind": "flag_set", "field": "GRADO_FLAG_DOES_NOT_EXIST"}, "unknown Grado flag field"),
+                ("cross_chapter_flag", {"kind": "flag_set", "field": "GRADO_FLAG_CH02_CIVIC"}, "GRADO_STATE_VALUE_CHAPTER"),
+                (
+                    "cross_chapter_all_of",
+                    {
+                        "kind": "all_of",
+                        "predicates": [
+                            {"kind": "flag_set", "field": "GRADO_FLAG_CH00_WARN"},
+                            {"kind": "flag_set", "field": "GRADO_FLAG_CH02_CIVIC"},
+                        ],
+                    },
+                    "GRADO_STATE_VALUE_CHAPTER",
+                ),
                 ("onehot_flag", {"kind": "flag_set", "field": "GRADO_STATE_LEGITIMACY"}, "boolean/monotonic"),
                 ("null_all_of", {"kind": "all_of", "predicates": [None, None]}, "cannot be null"),
                 ("meta_unit", {"kind": "unit_alive", "unit": "NARRATION"}, "unknown unit operand"),

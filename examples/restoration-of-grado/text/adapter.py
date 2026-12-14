@@ -163,12 +163,20 @@ VANILLA_FE8U_STORY_SNIPPETS: tuple[str, ...] = (
 _HEX_MSG_ID_RE = re.compile(r"^0x[0-9A-Fa-f]{4}$")
 _CONTROL_TOKEN_RE = re.compile(r"\[([^\[\]]+)\]")
 _STATE_FIELD_RE = re.compile(
-    r"GRADO_FIELD\(\s*([A-Z0-9_]+)\s*,\s*\d+\s*,\s*\d+\s*,\s*(GRADO_STATE_[A-Z0-9_]+)\s*,",
+    r"GRADO_FIELD\(\s*([A-Z0-9_]+)\s*,\s*\d+\s*,\s*\d+\s*,\s*(GRADO_STATE_[A-Z0-9_]+)\s*,"
+    r"\s*\d+\s*,\s*([A-Z0-9_]+)\s*,\s*(GRADO_STATE_[A-Z0-9_]+)\s*\)",
     re.DOTALL,
 )
 _STATE_COUNT_RE = re.compile(r"GRADO_COUNT\(\s*([A-Z0-9_]+)\s*,")
 _STATE_ALIAS_RE = re.compile(r"GRADO_ALIAS\(\s*([A-Z0-9_]+)\s*,\s*([A-Z0-9_]+)\s*,\s*(\d+)\s*\)")
 _RECOVERY_ENUM_RE = re.compile(r"\b(GRADO_STATE_RECOVERY_[A-Z0-9_]+)\b")
+# Exact chapter-index ownership matching examples/restoration-of-grado/include/grado_campaign_state.def.
+_GRADO_CHAPTER_INDICES: Mapping[str, int] = {
+    "CH-00": 0, "CH-01": 1, "CH-02": 2, "CH-03": 3, "CH-04": 4, "CH-05": 5,
+    "CH-05X": 6, "CH-06": 7, "CH-07": 8, "CH-08": 9, "CH-09": 10, "CH-10": 11,
+    "CH-11": 12, "CH-12": 13, "CH-13": 14, "CH-14": 15, "CH-15": 16, "CH-16": 17,
+    "CH-17": 18, "CH-18": 19, "CH-18X": 20, "CH-19": 21, "CH-FINAL": 21, "FINAL": 21,
+}
 
 
 class GradoNarrativeError(ValueError):
@@ -188,7 +196,7 @@ def _load_json(path: Path) -> Any:
 
 def _load_grado_state_symbols(
     repo_root: Path,
-) -> tuple[dict[str, str], dict[str, tuple[str, int]], frozenset[str]]:
+) -> tuple[dict[str, str], dict[str, int | None], dict[str, tuple[str, int]], frozenset[str]]:
     def_path = repo_root / "examples/restoration-of-grado/include/grado_campaign_state.def"
     hdr_path = repo_root / "examples/restoration-of-grado/include/grado_state.h"
     if not def_path.is_file() or not hdr_path.is_file():
@@ -197,17 +205,27 @@ def _load_grado_state_symbols(
         )
     def_text = def_path.read_text(encoding="utf-8")
     hdr_text = hdr_path.read_text(encoding="utf-8")
-    fields: dict[str, str] = {
-        name: kind for name, kind in _STATE_FIELD_RE.findall(def_text)
-    }
+    fields: dict[str, str] = {}
+    field_chapters: dict[str, int | None] = {}
+    for name, kind, chapter_tok, scope in _STATE_FIELD_RE.findall(def_text):
+        fields[name] = kind
+        if scope == "GRADO_STATE_CHAPTER":
+            if not chapter_tok.isdigit():
+                raise GradoNarrativeError(
+                    f"{def_path}: chapter-scoped field {name!r} has non-numeric chapter {chapter_tok!r}"
+                )
+            field_chapters[name] = int(chapter_tok)
+        else:
+            field_chapters[name] = None
     for name in _STATE_COUNT_RE.findall(def_text):
         fields[name] = "GRADO_STATE_COUNTER"
+        field_chapters[name] = None
     aliases = {
         alias: (field, int(value))
         for alias, field, value in _STATE_ALIAS_RE.findall(def_text)
     }
     recoveries = frozenset(_RECOVERY_ENUM_RE.findall(hdr_text))
-    return fields, aliases, recoveries
+    return fields, field_chapters, aliases, recoveries
 
 
 def _load_portrait_fid_map(repo_root: Path) -> dict[str, int]:
@@ -229,11 +247,29 @@ def _validate_condition(
     *,
     seg_id: str,
     fields: Mapping[str, str],
+    field_chapters: Mapping[str, int | None],
+    segment_chapter: str | None,
     aliases: Mapping[str, tuple[str, int]],
     recoveries: frozenset[str],
     unit_ids: frozenset[str],
     allow_none: bool = True,
 ) -> None:
+    def _check_field_chapter(field_name: str) -> None:
+        required_chapter = field_chapters.get(field_name)
+        if required_chapter is None:
+            return
+        seg_chapter_idx = (
+            _GRADO_CHAPTER_INDICES.get(segment_chapter)
+            if isinstance(segment_chapter, str)
+            else None
+        )
+        if seg_chapter_idx != required_chapter:
+            raise GradoNarrativeError(
+                f"{seg_id}: chapter-scoped field {field_name!r} belongs to chapter "
+                f"{required_chapter}, incompatible with segment chapter {segment_chapter!r} "
+                "(GRADO_STATE_VALUE_CHAPTER)"
+            )
+
     if cond is None:
         if allow_none:
             return
@@ -250,6 +286,8 @@ def _validate_condition(
                 sub,
                 seg_id=seg_id,
                 fields=fields,
+                field_chapters=field_chapters,
+                segment_chapter=segment_chapter,
                 aliases=aliases,
                 recoveries=recoveries,
                 unit_ids=unit_ids,
@@ -262,6 +300,7 @@ def _validate_condition(
         value = cond.get("value")
         if field not in fields:
             raise GradoNarrativeError(f"{seg_id}: unknown Grado state field {field!r}")
+        _check_field_chapter(field)
         if alias not in aliases:
             raise GradoNarrativeError(f"{seg_id}: unknown Grado state alias {alias!r}")
         if not _is_strict_int(value):
@@ -281,12 +320,14 @@ def _validate_condition(
             raise GradoNarrativeError(
                 f"{seg_id}: {kind} requires boolean/monotonic field, but {field!r} is {fields[field]}"
             )
+        _check_field_chapter(field)
         return
     if kind == "state_recovery":
         field = cond.get("field")
         recovery = cond.get("recovery")
         if field not in fields:
             raise GradoNarrativeError(f"{seg_id}: unknown recovery field {field!r}")
+        _check_field_chapter(field)
         if recovery not in recoveries:
             raise GradoNarrativeError(f"{seg_id}: unknown recovery enum {recovery!r}")
         return
@@ -687,7 +728,9 @@ def validate_grado_bindings(
     unit_ids = frozenset(sp for sp in speakers if sp not in META_SPEAKERS)
 
     # 4. State contract symbols from grado_campaign_state.def + grado_state.h.
-    state_fields, state_aliases, state_recoveries = _load_grado_state_symbols(repo_root)
+    state_fields, state_field_chapters, state_aliases, state_recoveries = _load_grado_state_symbols(
+        repo_root
+    )
     definitions = load_english_definitions(repo_root / "texts/textdefs.txt")
 
     # 5. Load and validate headers of all 3 locale catalogs.
@@ -813,6 +856,8 @@ def validate_grado_bindings(
             seg.get("condition"),
             seg_id=seg_id,
             fields=state_fields,
+            field_chapters=state_field_chapters,
+            segment_chapter=seg.get("chapter"),
             aliases=state_aliases,
             recoveries=state_recoveries,
             unit_ids=unit_ids,
