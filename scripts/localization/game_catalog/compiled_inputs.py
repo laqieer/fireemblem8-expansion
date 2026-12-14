@@ -3158,7 +3158,7 @@ def _parse_tree_original(
         struct_decl_matches = list(_LOCAL_DECL_STRUCT_RE.finditer(masked_block))
         struct_init_matches = list(
             re.finditer(
-                r"\b(?:struct|union)\s+([A-Za-z_]\w*)\s+([A-Za-z_]\w*)\s*(?:\[[^\]]*\]\s*)*=\s*\{",
+                r"\b(?:struct|union)\s+([A-Za-z_]\w*)\s+(?:(?:const|volatile|restrict)\s+)*([A-Za-z_][\w.]*)\s*(?:\[[^\]]*\]\s*)*=\s*\{",
                 masked_block,
             )
         )
@@ -4254,9 +4254,9 @@ def write_unit_observation(
 
 
 def _depfile_prereqs_are_fresh(depfile_path: Path, obs_mtime_ns: int, source_root: Path) -> bool:
-    """Return False if any prerequisite in the first Make .d rule is missing or newer than obs."""
+    """Return False if the sibling Make .d depfile is missing or any prerequisite in its first rule is missing/newer than obs."""
     if not depfile_path.is_file():
-        return True
+        return False
     try:
         raw = depfile_path.read_text(encoding="utf-8", errors="replace")
     except OSError:
