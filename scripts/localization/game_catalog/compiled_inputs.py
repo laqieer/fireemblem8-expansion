@@ -113,9 +113,25 @@ DIRECT_MESSAGE_CALLS: Mapping[str, tuple[int, ...]] = {
     "StartBoxDialogue": (2,),
     "StartBoxDialogueExt": (2,),
     "StartBoxDialogueDrawText": (0,),
+    "DrawBoxDialogueText": (2,),
+    "StartHelpoxDirect": (0,),
+    "StartBonusClaimHelpBox": (2,),
+    "StartPopupHelpBox": (2,),
+    "MenuFrozenHelpBox": (1,),
+    "StartLockingHelpBox_Unused": (0,),
+    "EventText_StartBoxDialogueMsg": (1,),
+    "EventText_StartCgTextMsg": (1,),
+    "EventText_StartTalkMsg": (1,),
+    "StartWmTextMsg": (0,),
     "NewPopup_VerySimple": (0,),
+    "NewPopup2_PlanC": (2,),
     "StartBrownTextBox": (0,),
     "StartBrownTextBoxCore": (2,),
+    "ChangeClassDescription": (0,),
+    "StartPrepMenuDesc": (0,),
+    "ParsePrepMenuDescTexts": (0,),
+    "PrepItemUseBooster_OnDraw": (3,),
+    "SaveMenuDrawSubSelBoxExt": (0,),
 }
 
 # Authoritative 1:1 renderer-family classification for every (func, arg_index) in DIRECT_MESSAGE_CALLS.
@@ -125,6 +141,7 @@ CALL_ARG_RENDERER_FAMILIES: Mapping[tuple[str, int], str] = {
     ("GetStringFromIndexInBufferWithLimit", 0): "decoder",
     ("PutSioText", 0): "system",
     ("NewPopup_VerySimple", 0): "system",
+    ("NewPopup2_PlanC", 2): "system",
     ("SetPrepScreenMenuItem", 3): "system",
     ("SetPrepScreenMenuItem", 4): "helpbox",
     ("StartHelpBox", 2): "helpbox",
@@ -132,15 +149,30 @@ CALL_ARG_RENDERER_FAMILIES: Mapping[tuple[str, int], str] = {
     ("StartHelpBoxExt_Unk", 2): "helpbox",
     ("StartHelpBoxTextInit", 1): "helpbox",
     ("StartPrepErrorHelpbox", 2): "helpbox",
+    ("StartHelpoxDirect", 0): "helpbox",
+    ("StartBonusClaimHelpBox", 2): "helpbox",
+    ("StartPopupHelpBox", 2): "helpbox",
+    ("MenuFrozenHelpBox", 1): "helpbox",
+    ("StartLockingHelpBox_Unused", 0): "helpbox",
     ("StartBoxDialogue", 2): "box",
     ("StartBoxDialogueExt", 2): "box",
     ("StartBoxDialogueDrawText", 0): "box",
+    ("DrawBoxDialogueText", 2): "box",
+    ("EventText_StartBoxDialogueMsg", 1): "box",
     ("StartBrownTextBox", 0): "system",
     ("StartBrownTextBoxCore", 2): "system",
+    ("StartPrepMenuDesc", 0): "system",
+    ("ParsePrepMenuDescTexts", 0): "system",
+    ("PrepItemUseBooster_OnDraw", 3): "system",
+    ("SaveMenuDrawSubSelBoxExt", 0): "system",
     ("StartCgText", 4): "cg",
+    ("EventText_StartCgTextMsg", 1): "cg",
     ("StartTalkMsg", 2): "talk",
     ("StartTalkMsgExt", 2): "talk",
     ("StartArenaDialogue", 0): "talk",
+    ("EventText_StartTalkMsg", 1): "talk",
+    ("StartWmTextMsg", 0): "talk",
+    ("ChangeClassDescription", 0): "talk",
 }
 
 # Retained struct fields whose consumers are known System or Talk-helpbox renderers.
@@ -153,6 +185,7 @@ SYSTEM_STRUCT_FIELDS: frozenset[tuple[str, str]] = frozenset((
     ("MenuItemDef", "nameMsgId"),
     ("UnitListScreenField", "labelString"),
     ("LATeamListConfig", "menuTextId"),
+    ("PopupInstruction", "data"),
 ))
 ENDING_STRUCT_FIELDS: frozenset[tuple[str, str]] = frozenset((
     ("EndingTitleEnt", "titleTextId"),
@@ -182,12 +215,21 @@ _SPECIAL_TRANSFORM_CALLS = frozenset((
     "StartHelpBoxExt_Unk",
     "StartHelpBoxTextInit",
     "StartPrepErrorHelpbox",
+    "StartHelpoxDirect",
+    "StartBonusClaimHelpBox",
+    "StartPopupHelpBox",
+    "MenuFrozenHelpBox",
+    "StartLockingHelpBox_Unused",
     "StartBoxDialogue",
     "StartBoxDialogueExt",
     "StartBoxDialogueDrawText",
+    "DrawBoxDialogueText",
+    "EventText_StartBoxDialogueMsg",
 ))
-# StartCgText calls StringInsertSpecialPrefixByCtrl only when DoesStringContainTact() succeeds (src/cgtext.c:608,671).
-_CONDITIONAL_SPECIAL_TRANSFORM_CALLS = frozenset(("StartCgText",))
+# StartCgText / EventText_StartCgTextMsg call StringInsertSpecialPrefixByCtrl only when DoesStringContainTact() succeeds (src/cgtext.c:608,671).
+_CONDITIONAL_SPECIAL_TRANSFORM_CALLS = frozenset(("StartCgText", "EventText_StartCgTextMsg"))
+# include/popup.h enum popup_opcode_index: POPUP_OP_MSG == 6 stores a message ID in PopupInstruction.data.
+_POPUP_OP_MSG = 6
 _SPECIAL_TRANSFORM_FIELDS = frozenset((
     "descTextId",
     "useDescTextId",
@@ -867,6 +909,37 @@ def _collect_struct_fields(
     if tag not in ("DW_TAG_structure_type", "DW_TAG_union_type"):
         return
     struct_name = _die_name(dies, die) or (typedefs[0] if typedefs else "<anon>")
+    if struct_name == "PopupInstruction":
+        # include/popup.h: PopupInstruction.data holds a message ID iff opcode == POPUP_OP_MSG (6).
+        op_val: int | None = None
+        data_val: int | None = None
+        for child_off in die["children"]:
+            child = dies[child_off]
+            if child["tag"] != "DW_TAG_member" or "DW_AT_bit_size" in child["attrs"]:
+                continue
+            cname = _die_name(dies, child)
+            if cname not in ("opcode", "data"):
+                continue
+            m_off_raw = child["attrs"].get("DW_AT_data_member_location")
+            m_off = _parse_dwarf_int(m_off_raw) if m_off_raw is not None else 0
+            spec = _scalar_int_spec(dies, _die_ref(child, "DW_AT_type"))
+            if m_off is None or spec is None:
+                continue
+            abs_m = base_offset + m_off
+            if abs_m + spec[0] <= max_bytes and not _has_reloc(rel_offsets, abs_m, spec[0]):
+                val = _read_int(raw, abs_m, spec[0], spec[1])
+                if cname == "opcode":
+                    op_val = val
+                else:
+                    data_val = val
+        if op_val == _POPUP_OP_MSG and data_val is not None:
+            out_fields.append({
+                "symbol": symbol,
+                "struct": "PopupInstruction",
+                "field": "data",
+                "value": data_val,
+            })
+        return
     item_number_value: int | None = None
     item_attributes_value: int | None = None
     if struct_name == "ItemData":
@@ -1515,11 +1588,43 @@ _C_INT_CAST_SPECS: Mapping[str, tuple[int, bool]] = {
 }
 
 
-def _parse_c_int_cast(type_text: str) -> tuple[int, bool] | None:
+def _parse_c_int_cast(
+    type_text: str, *, plain_char_signed: bool = False
+) -> tuple[int, bool] | None:
     """Return (bit_width, is_signed) for a C integer cast type, or None if non-integer/unknown."""
     cleaned = re.sub(r"\b(?:const|volatile|restrict)\b", " ", type_text)
     cleaned = " ".join(cleaned.split())
+    if cleaned == "char":
+        return (8, plain_char_signed)
     return _C_INT_CAST_SPECS.get(cleaned)
+
+
+def _detect_plain_char_signed(
+    dies: Mapping[int, dict[str, Any]], argv: Sequence[str] = ()
+) -> bool:
+    """Determine plain `char` signedness from DWARF base-type encoding or compiler flags."""
+    for die in dies.values():
+        if die["tag"] != "DW_TAG_base_type":
+            continue
+        if _die_name(dies, die) != "char":
+            continue
+        enc = die["attrs"].get("DW_AT_encoding", "")
+        if "unsigned" in enc:
+            return False
+        if "signed" in enc:
+            return True
+        code = _parse_dwarf_int(enc)
+        if code in (5, 6):
+            return True
+        if code in (7, 8):
+            return False
+    signed = False
+    for arg in argv:
+        if arg == "-fsigned-char":
+            signed = True
+        elif arg == "-funsigned-char":
+            signed = False
+    return signed
 
 
 def _apply_c_int_casts(value: int, casts: Sequence[Sequence[Any]]) -> int:
@@ -1560,7 +1665,9 @@ def _has_top_level_additive(expr: str) -> bool:
     return False
 
 
-def _strip_tree_casts_with_info(expr: str) -> tuple[str, list[list[Any]]]:
+def _strip_tree_casts_with_info(
+    expr: str, *, plain_char_signed: bool = False
+) -> tuple[str, list[list[Any]]]:
     """Strip outer parentheses and C casts that bind to the whole expression."""
     text = expr.strip()
     casts: list[list[Any]] = []
@@ -1578,7 +1685,7 @@ def _strip_tree_casts_with_info(expr: str) -> tuple[str, list[list[Any]]]:
                 # `(u8)` binds only to `gIds[i]`, not to the outer sum!
                 if _has_top_level_additive(rest):
                     break
-                spec = _parse_c_int_cast(inner)
+                spec = _parse_c_int_cast(inner, plain_char_signed=plain_char_signed)
                 if spec is not None:
                     casts.append([spec[0], spec[1]])
                 text = rest
@@ -1687,7 +1794,9 @@ def _split_top_level_additive_offset(expr: str) -> tuple[str, int] | None:
     return expr[:op_idx].strip(), sign * int(rhs, 0)
 
 
-def _parse_full_array_operand(operand: str) -> tuple[str, int, str, list[list[Any]]] | None:
+def _parse_full_array_operand(
+    operand: str, *, plain_char_signed: bool = False
+) -> tuple[str, int, str, list[list[Any]]] | None:
     """Match a full-operand array subscript '[(cast)...]sym[idx]...' (or parenthesized) with optional '+/- CONST'."""
     text = operand.strip()
     delta = 0
@@ -1695,7 +1804,7 @@ def _parse_full_array_operand(operand: str) -> tuple[str, int, str, list[list[An
     if split is not None:
         text, delta = split
     # Peel any parentheses and C casts that bind strictly to the array element (before + delta).
-    text, base_casts = _strip_tree_casts_with_info(text)
+    text, base_casts = _strip_tree_casts_with_info(text, plain_char_signed=plain_char_signed)
     ident = re.match(r"^([A-Za-z_]\w*)\s*\[", text)
     if not ident:
         return None
@@ -1999,6 +2108,42 @@ def _walk_struct_initializer(
         if struct_name is not None
         else "<local>"
     )
+    if struct_label == "PopupInstruction" and not is_array_of_struct:
+        # Decode local struct PopupInstruction { .opcode = POPUP_OP_MSG (6), .data = msgId }.
+        pop_op: int | None = None
+        pop_data: int | None = None
+        pos_i = 0
+        for raw_item in _split_top_level(inner, ","):
+            it = raw_item.strip()
+            if not it:
+                continue
+            fm = re.match(r"^\.([A-Za-z_]\w*)\s*=\s*(.*)$", it, re.DOTALL)
+            if fm:
+                fn, val_s = fm.group(1), fm.group(2).strip()
+                cl, cl_c = _strip_tree_casts_with_info(val_s)
+                if _INT_LITERAL_RE.fullmatch(cl):
+                    iv = _apply_c_int_casts(int(cl, 0), cl_c)
+                    if fn == "opcode":
+                        pop_op = iv
+                    elif fn == "data":
+                        pop_data = iv
+            else:
+                cl, cl_c = _strip_tree_casts_with_info(it)
+                if _INT_LITERAL_RE.fullmatch(cl):
+                    iv = _apply_c_int_casts(int(cl, 0), cl_c)
+                    if pos_i == 0:
+                        pop_op = iv
+                    elif pos_i == 1:
+                        pop_data = iv
+                pos_i += 1
+        if pop_op == _POPUP_OP_MSG and pop_data is not None:
+            out_fields.append({
+                "symbol": f"<local:{vname}>",
+                "struct": "PopupInstruction",
+                "field": "data",
+                "value": pop_data,
+            })
+        return
     members = ordered_members.get(struct_name, []) if struct_name is not None else []
     pos_idx = 0
     for raw_item in _split_top_level(inner, ","):
@@ -2152,7 +2297,7 @@ _LOCAL_INT_ARRAY_DECL_RE = re.compile(
     r"int8_t|uint8_t|int16_t|uint16_t|int32_t|uint32_t|"
     r"unsigned\s+char|signed\s+char|"
     r"unsigned\s+short|signed\s+short|unsigned\s+int|signed\s+int)\s+"
-    r"(?:const\s+)?(?P<name>[A-Za-z_]\w*)\s*(?:\[[^\]]*\]\s*)+\s*"
+    r"(?:const\s+)?(?P<name>[A-Za-z_]\w*)\s*(?P<dims>(?:\[[^\]]*\]\s*)+)\s*"
     r"(?:=\s*(?:(?P<brace>\{.*\})|(?P<str>\"(?:\\.|[^\"\\])*\")))?\s*;",
     re.DOTALL,
 )
@@ -2160,10 +2305,26 @@ _LOCAL_INT_ARRAY_DECL_RE = re.compile(
 _LOCAL_TYPEDEF_ARRAY_DECL_RE = re.compile(
     r"^\s*(?:(?:static|const|volatile|register)\s+)*"
     r"(?P<type>[A-Za-z_]\w*)\s+"
-    r"(?:const\s+)?(?P<name>[A-Za-z_]\w*)\s*(?:\[[^\]]*\]\s*)+\s*"
+    r"(?:const\s+)?(?P<name>[A-Za-z_]\w*)\s*(?P<dims>(?:\[[^\]]*\]\s*)+)\s*"
     r"(?:=\s*(?:(?P<brace>\{.*\})|(?P<str>\"(?:\\.|[^\"\\])*\")))?\s*;",
     re.DOTALL,
 )
+
+
+def _parse_declared_array_extent(dims_text: str) -> tuple[int | None, bool]:
+    """Return (total_element_count_or_None, has_nonconst_dimension) from C '[N]...' dimensions."""
+    raw_dims = re.findall(r"\[([^\]]*)\]", dims_text)
+    if not raw_dims:
+        return None, False
+    total = 1
+    for dim_expr in raw_dims:
+        cleaned = dim_expr.strip()
+        if not cleaned:
+            return None, False
+        if not re.fullmatch(r"(?:0[xX][0-9A-Fa-f]+|\d+)[uUlL]*", cleaned):
+            return None, True
+        total *= int(re.sub(r"[uUlL]+$", "", cleaned), 0)
+    return total, False
 
 
 def _decode_c_byte_string(literal: str, *, signed: bool = False) -> list[int]:
@@ -2205,7 +2366,15 @@ def _decode_c_byte_string(literal: str, *, signed: bool = False) -> list[int]:
         values.append(byte - 256 if (signed and byte >= 128) else byte)
     return values
 _LOCAL_ARRAY_ELEM_ASSIGN_RE = re.compile(
-    r"\b([A-Za-z_]\w*)\s*\[([^\]]+)\]\s*=\s*([^;]+);"
+    r"\b([A-Za-z_]\w*)\s*\[([^\]]+)\]\s*=(?!=)\s*([^;]+);"
+)
+# Non-plain mutating operations on array elements: compound assignments (+=, -=, ...),
+# prefix/postfix ++/--, and taking the address of an element (&arr[idx]).
+_ARRAY_ELEM_MUTATE_RE = re.compile(
+    r"(?:"
+    r"(?:\+\+|--|&)\s*\b([A-Za-z_]\w*)\s*\["
+    r"|\b([A-Za-z_]\w*)\s*(?:\[[^\]]+\])+\s*(?:\+\+|--|[+\-*/%&|^]=|<<=|>>=)"
+    r")"
 )
 
 
@@ -2323,6 +2492,11 @@ def _dominating_excluded_sentinels(
     label_re = re.compile(
         r"(?:^|[;{}])\s*(?:[A-Za-z_]\w*|case\b[^:]*|default)\s*:"
     )
+    # Any intervening call between a guard and the consumer can mutate file-scope/aliased
+    # tables or indices (e.g. `if (gIds[i] != 99) { Mutate(); GetStringFromIndex(gIds[i]); }`).
+    call_re = re.compile(
+        r"\b(?!(?:if|else|for|while|switch|return|sizeof)\b)[A-Za-z_]\w*\s*\("
+    )
 
     for cm in cond_re.finditer(block, 0, call_pos):
         if _is_shadowed_between(cm.start()):
@@ -2340,7 +2514,11 @@ def _dominating_excluded_sentinels(
         if op == "!=":
             if then_start <= call_pos <= then_end:
                 region = block[then_start:call_pos]
-                if not write_re.search(region) and not label_re.search(region):
+                if (
+                    not write_re.search(region)
+                    and not label_re.search(region)
+                    and not call_re.search(region)
+                ):
                     excluded.add(val)
             continue
         # op == "=="
@@ -2355,7 +2533,11 @@ def _dominating_excluded_sentinels(
             else_span = _stmt_span(after + 4)
             if else_span is not None and else_span[0] <= call_pos <= else_span[1]:
                 region = block[else_span[0]:call_pos]
-                if not write_re.search(region) and not label_re.search(region):
+                if (
+                    not write_re.search(region)
+                    and not label_re.search(region)
+                    and not call_re.search(region)
+                ):
                     excluded.add(val)
         else:
             then_body = block[then_start : then_end + 1]
@@ -2376,6 +2558,7 @@ def _dominating_excluded_sentinels(
                     and depth == 0
                     and not write_re.search(between)
                     and not label_re.search(between)
+                    and not call_re.search(between)
                 ):
                     excluded.add(val)
     return sorted(excluded)
@@ -2395,6 +2578,7 @@ def _parse_tree_original(
     local_var_types: Mapping[tuple[str, str], Sequence[str]] | None = None,
     local_int_array_vars: Mapping[tuple[str, str], tuple[int, bool]] | None = None,
     display_names: Mapping[str, str] | None = None,
+    plain_char_signed: bool = False,
 ) -> tuple[
     list[dict[str, Any]],
     list[dict[str, Any]],
@@ -2545,18 +2729,23 @@ def _parse_tree_original(
                     display_names=disp_map,
                 )
 
-        def _match_local_int_array_decl(text_line: str) -> tuple[str, str | None, str | None, bool] | None:
+        def _match_local_int_array_decl(
+            text_line: str,
+        ) -> tuple[str, str, str | None, str | None, bool] | None:
             m = _LOCAL_INT_ARRAY_DECL_RE.match(text_line)
             if m:
                 decl_type = m.group("type")
-                is_signed_byte = decl_type in ("s8", "int8_t") or "signed" in decl_type
-                return m.group("name"), m.group("brace"), m.group("str"), is_signed_byte
+                if decl_type == "char":
+                    is_signed_byte = plain_char_signed
+                else:
+                    is_signed_byte = decl_type in ("s8", "int8_t") or "signed" in decl_type
+                return m.group("name"), m.group("dims"), m.group("brace"), m.group("str"), is_signed_byte
             tm = _LOCAL_TYPEDEF_ARRAY_DECL_RE.match(text_line)
             if tm:
                 vname = tm.group("name")
                 aspec = int_arr_vars_map.get((caller_fn, vname))
                 if aspec is not None:
-                    return vname, tm.group("brace"), tm.group("str"), aspec[1]
+                    return vname, tm.group("dims"), tm.group("brace"), tm.group("str"), aspec[1]
             return None
 
         # Pass 1a: collect every local finite integer array & scalar declaration with its exact scope.
@@ -2570,23 +2759,31 @@ def _parse_tree_original(
             line_spans.append((offset, line_text, masked_text))
             arr_info = _match_local_int_array_decl(line_text)
             if arr_info is not None:
-                vname, init_brace, init_str, is_signed_byte = arr_info
+                vname, dims_text, init_brace, init_str, is_signed_byte = arr_info
                 s_span = _innermost_scope(offset)
                 key = f"{caller_fn}::@{s_span[0]}:{s_span[1]}::{vname}"
                 scope_array_keys[(s_span, vname)] = key
                 ident_decl_scopes.setdefault(vname, []).append(s_span)
                 declared_local_array_keys.add(key)
                 declared_local_array_names.add(vname)
-                if init_brace is not None:
+                declared_count, nonconst_dim = _parse_declared_array_extent(dims_text)
+                if nonconst_dim:
+                    unresolved_local_arrays.add(key)
+                elif init_brace is not None:
                     vals = _extract_brace_int_values(init_brace)
                     if vals is not None:
+                        # Preserve C implicit zero-initialization for partially initialized arrays.
+                        if declared_count is not None and len(vals) < declared_count and 0 not in vals:
+                            vals = list(vals) + [0]
                         local_integer_arrays[key] = vals
                     else:
                         unresolved_local_arrays.add(key)
                 elif init_str is not None:
-                    local_integer_arrays[key] = _decode_c_byte_string(
-                        init_str, signed=is_signed_byte
-                    )
+                    vals = _decode_c_byte_string(init_str, signed=is_signed_byte)
+                    # Preserve C string NUL terminator and any zero-padded tail bytes.
+                    if (declared_count is None or len(vals) < declared_count) and 0 not in vals:
+                        vals = list(vals) + [0]
+                    local_integer_arrays[key] = vals
             else:
                 scalar_decl = _local_scalar_decl_re.match(masked_text)
                 if scalar_decl:
@@ -2620,7 +2817,7 @@ def _parse_tree_original(
                 return tkeys
             return _resolve_dwarf_type_keys(caller_fn, name, None)
 
-        # Pass 1b: track element writes & member assignments bound to exact lexical scopes.
+        # Pass 1b: track element writes (plain, compound, ++/--, &arr[idx]) & member assignments.
         for line_off, line_text, masked_text in line_spans:
             if _match_local_int_array_decl(line_text) is not None:
                 continue
@@ -2629,13 +2826,23 @@ def _parse_tree_original(
                 vname, _idx_expr, rhs = em.group(1), em.group(2), em.group(3)
                 key, _ = _resolve_local_array(line_off + em.start(), vname)
                 target_key = key if key is not None else f"<global>::{vname}"
-                cleaned, rhs_casts = _strip_tree_casts_with_info(rhs)
+                cleaned, rhs_casts = _strip_tree_casts_with_info(
+                    rhs, plain_char_signed=plain_char_signed
+                )
                 if _INT_LITERAL_RE.fullmatch(cleaned):
                     elem_assigned_arrays.setdefault(target_key, []).append(
                         _apply_c_int_casts(int(cleaned, 0), rhs_casts)
                     )
                 else:
                     elem_nonconst_arrays.add(target_key)
+
+            for mm in _ARRAY_ELEM_MUTATE_RE.finditer(masked_text):
+                vname = mm.group(1) or mm.group(2)
+                if not vname:
+                    continue
+                key, _ = _resolve_local_array(line_off + mm.start(), vname)
+                target_key = key if key is not None else f"<global>::{vname}"
+                elem_nonconst_arrays.add(target_key)
 
             for cm in _LOCAL_CHAIN_ASSIGN_RE.finditer(masked_text):
                 vname, chain_str, rhs = cm.group(1), cm.group(2), cm.group(3)
@@ -2749,7 +2956,9 @@ def _parse_tree_original(
                 is_shop: bool,
                 outer_casts: Sequence[Sequence[Any]] = (),
             ) -> None:
-                operand, local_casts = _strip_tree_casts_with_info(raw_operand)
+                operand, local_casts = _strip_tree_casts_with_info(
+                    raw_operand, plain_char_signed=plain_char_signed
+                )
                 all_casts = list(outer_casts) + local_casts
                 ternary = _split_top_level_ternary(operand)
                 if ternary is not None:
@@ -2770,7 +2979,9 @@ def _parse_tree_original(
                             call_entry["helpbox_item"] = helpbox_item_arg
                         direct_calls.append(call_entry)
                     return
-                arr_parsed = _parse_full_array_operand(operand)
+                arr_parsed = _parse_full_array_operand(
+                    operand, plain_char_signed=plain_char_signed
+                )
                 if arr_parsed is not None:
                     sym, offset_delta, norm_index, base_casts = arr_parsed
                     eff_outer_casts = list(all_casts)
@@ -3035,6 +3246,7 @@ def observe_compile_unit(
             display_names,
         ) = _build_dwarf_struct_field_map(dies)
 
+        plain_char_signed = _detect_plain_char_signed(dies, unit.get("argv", ()))
         dump_text = dump_path.read_text(encoding="utf-8", errors="replace") if dump_path.is_file() else ""
         (
             direct_calls,
@@ -3055,6 +3267,7 @@ def observe_compile_unit(
             local_var_types=local_var_types,
             local_int_array_vars=local_int_array_vars,
             display_names=display_names,
+            plain_char_signed=plain_char_signed,
         )
         referenced_arrays = {ref["symbol"] for ref in array_call_refs} | _GLOBAL_TRACKED_ARRAYS
 
