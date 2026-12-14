@@ -83,7 +83,9 @@ _LOCALE_LAYOUT_CONTROLS: frozenset[int] = frozenset((
     0x1F,  # [.]
 ))
 # Extended controls that produce runtime rendered text via substitution.
-_SUBSTITUTION_EXTENDED_CONTROLS: frozenset[int] = frozenset((0x12, 0x13, 0x14, 0x15, 0x20, 0x22))
+_SUBSTITUTION_EXTENDED_CONTROLS: frozenset[int] = frozenset((0x05, 0x06, 0x12, 0x13, 0x14, 0x15, 0x20, 0x22))
+# Renderers whose emitted consumer generates continuation resume calls (TEXTCONT/TEXTEND).
+_CONTINUATION_CAPABLE_RENDERERS: frozenset[str] = frozenset(("talk_dialogue_240",))
 FORBIDDEN_PLACEHOLDER_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\b(?:TODO|TBD|FIXME|PLACEHOLDER|UNTRANSLATED)\b", re.IGNORECASE),
     re.compile(r"\[(?:TODO|TBD|MT|MISSING)[^\]]*\]", re.IGNORECASE),
@@ -620,6 +622,11 @@ def validate_grado_bindings(
         continuations = seg.get("continuations")
         if not _is_strict_int(continuations) or continuations < 0:
             raise GradoNarrativeError(f"{seg_id}: continuations must be a non-negative integer")
+        if continuations > 0 and renderer not in _CONTINUATION_CAPABLE_RENDERERS:
+            raise GradoNarrativeError(
+                f"{seg_id}: renderer {renderer!r} does not emit a continuation resume sequence "
+                f"(continuations must be 0, got {continuations})"
+            )
 
         seg_speakers = seg.get("speakers")
         if not isinstance(seg_speakers, list) or not seg_speakers:
@@ -817,7 +824,9 @@ def emit_grado_build_inputs(
         else:
             seg = segments_by_mid[mid]
             seg_id = seg["segment_id"]
-            txt_lines.extend([f"## {seg['macro']}", catalogs["en"][seg_id], ""])
+            # Escape literal '#' as [HASH] so English text never becomes a textprocess.py directive.
+            en_text_line = catalogs["en"][seg_id].replace("#", "[HASH]")
+            txt_lines.extend([f"## {seg['macro']}", en_text_line, ""])
             hdr_lines.append(f"#define {seg['macro']} {hex_id} /* {seg_id} */")
             authored_strings["ja"][seg_id] = catalogs["ja"][seg_id]
             authored_strings["zh-Hans"][seg_id] = catalogs["zh-Hans"][seg_id]

@@ -326,6 +326,42 @@ class GradoNarrativeHostTests(unittest.TestCase):
             with self.assertRaisesRegex(GradoNarrativeError, "no rendered content"):
                 self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
+            # [G]-only rendered number substitution must be accepted as non-empty rendered content.
+            d = _copy_text_dir(root_tmp / "g_only_active")
+            for loc in ("en", "ja", "zh-Hans"):
+                p = d / f"catalog.{loc}.json"
+                cat = json.loads(p.read_text(encoding="utf-8"))
+                cat["strings"]["SCN-CH00-OMEN-FLAG"] = "[G][X]"
+                p.write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+            self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
+            # Nonzero continuations on a non-talk renderer (no resume call emitted) must be rejected.
+            d = _copy_text_dir(root_tmp / "box_continuation")
+            b = json.loads((d / "bindings.json").read_text(encoding="utf-8"))
+            for seg in b["segments"]:
+                if seg["segment_id"] == "SCN-CH00-OMEN-FLAG":
+                    seg["continuations"] = 1
+                    break
+            (d / "bindings.json").write_text(json.dumps(b, ensure_ascii=False), encoding="utf-8")
+            for loc in ("en", "ja", "zh-Hans"):
+                p = d / f"catalog.{loc}.json"
+                cat = json.loads(p.read_text(encoding="utf-8"))
+                cat["strings"]["SCN-CH00-OMEN-FLAG"] = "Line A[BreakTalk]Line B[X]"
+                p.write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaisesRegex(GradoNarrativeError, "does not emit a continuation resume sequence"):
+                self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
+            # Leading '#' in English text must be escaped as [HASH] so textprocess preserves exact target_count.
+            d = _copy_text_dir(root_tmp / "leading_hash")
+            cat = json.loads((d / "catalog.en.json").read_text(encoding="utf-8"))
+            cat["strings"]["UI-TITLE-CH-00"] = "#1 Funeral of an Empire[X]"
+            (d / "catalog.en.json").write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+            emitted_hash = self.adapter.emit_grado_build_inputs(d, root_tmp / "out_hash", repo_root=ROOT)
+            from scripts.texttools.textprocess import parse_source_messages
+            parsed_msgs = parse_source_messages(str(emitted_hash["texts"]))
+            self.assertEqual(len(parsed_msgs), 112)
+            self.assertIn("[HASH]1 Funeral of an Empire[X]", emitted_hash["texts"].read_text(encoding="utf-8"))
+
             d = _copy_text_dir(root_tmp / "vanilla_copy")
             cat = json.loads((d / "catalog.en.json").read_text(encoding="utf-8"))
             cat["strings"]["SCN-CH00-OMEN-FLAG"] = "In an age long past, evil flooded over the land.[A][X]"
