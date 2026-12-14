@@ -423,16 +423,19 @@ def _check_payload_controls(
     mouth_toggles = 0
     page_breaks = 0
     rendered_units = 0
+    def _check_talk_active_face() -> None:
+        if renderer == "talk_dialogue_240" and (
+            (declared_pids and (active_slot is None or active_slot not in loaded_slots))
+            or (active_slot is not None and active_slot not in loaded_slots)
+        ):
+            raise GradoNarrativeError(
+                f"{locale}:{seg_id}: talk_dialogue_240 rendered output requires an active loaded face"
+            )
+
     for token in tokens:
         if token.kind == "scalar" and token.scalar is not None:
             if not chr(token.scalar).isspace():
-                if renderer == "talk_dialogue_240" and (
-                    (declared_pids and (active_slot is None or active_slot not in loaded_slots))
-                    or (active_slot is not None and active_slot not in loaded_slots)
-                ):
-                    raise GradoNarrativeError(
-                        f"{locale}:{seg_id}: talk_dialogue_240 rendered text requires an active loaded face"
-                    )
+                _check_talk_active_face()
                 rendered_units += 1
         elif token.kind == "control" and token.control is not None:
             ctrl = token.control
@@ -531,8 +534,14 @@ def _check_payload_controls(
                         raise GradoNarrativeError(
                             f"{locale}:{seg_id}: substitution 0x80 0x{ext:02X} is unsupported by renderer {renderer!r}"
                         )
+                    _check_talk_active_face()
                     rendered_units += 1
             semantic_controls.append(("ext", ext))
+
+    if renderer == "talk_dialogue_240" and active_slot is not None and active_slot not in loaded_slots:
+        raise GradoNarrativeError(
+            f"{locale}:{seg_id}: talk_dialogue_240 cannot leave an unloaded face slot selected"
+        )
 
     if rendered_units == 0:
         raise GradoNarrativeError(
