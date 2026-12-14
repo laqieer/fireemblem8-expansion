@@ -2400,7 +2400,7 @@
       ],
       "purpose": "Prove deterministic text/PNG package generation, fail-closed validation, and bounded runtime consumption through existing battle-animation seams.",
       "prerequisites": "Use the committed project-owned LORM_SP1_PROOF package without hand-editing generated output; ordinary builds must omit the runtime-test macro.",
-      "actions": "Validate/generate/check assets, run the package and lifecycle host tests, then run the isolated libmGBA runtime gate.",
+      "actions": "Validate/generate/check assets, run the package, lifecycle, and runner-control host tests, then run the isolated libmGBA runtime gate.",
       "expected_result": "Generated package/class/linker payloads validate and the scripted Chapter 4 battle asserts the class, five modes, timing, sound, OAM, and palette data while selecting, entering, consuming, and completing the proof alias exactly once.",
       "negative_control": "Default mappings and pre-FIGHT probes remain unchanged/zero; malformed packages, commands, resources, paths, ownership, and output state fail closed.",
       "interactions": "Depends on the sole asset manifest, existing banim/class/linker seams, issue #67 publication lock, and libmGBA; conflicts with manual or custom-runtime ownership of those seams.",
