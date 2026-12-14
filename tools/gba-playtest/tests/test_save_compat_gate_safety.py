@@ -416,11 +416,6 @@ _C_SIMPLE_ESCAPES = {
     "?": "?",
 }
 _C_ESCAPE_RE = re.compile(r"\\(?:x([0-9a-fA-F]+)|([0-7]{1,3})|(.))")
-_C_CHAR_OR_STRINGS_RE = re.compile(
-    r"'(?:[^'\\]+|\\.)*'"
-    r"|(\"(?:[^\"\\]+|\\.)*\"(?:\s*(?:u8|[LuU])?\"(?:[^\"\\]+|\\.)*\")*)"
-)
-_C_STRING_PART_RE = re.compile(r'(?:u8|[LuU])?"((?:[^"\\]+|\\.)*)"')
 _ASM_OR_WEAKREF_RE = re.compile(
     r"\b(?:__asm__|__asm|asm)\b"
     r"(?:\s+(?:__volatile__|__volatile|volatile|__inline__|__inline|inline|goto)\b)*"
@@ -451,23 +446,97 @@ def _decode_c_string_body(raw: str) -> str:
     return _C_ESCAPE_RE.sub(replace, raw)
 
 
+def _scan_quoted_literal_end(text: str, quote_idx: int, quote: str) -> int:
+    """Return index of the closing unescaped quote on the same line, or -1."""
+    n = len(text)
+    j = quote_idx + 1
+    while j < n:
+        ch = text[j]
+        if ch == "\\":
+            j += 2
+            continue
+        if ch == "\n":
+            return -1
+        if ch == quote:
+            return j
+        j += 1
+    return -1
+
+
+def _next_adjacent_c_string_quote(text: str, pos: int) -> int:
+    """Return index of the opening '"' of an adjacent C string literal after pos, or -1."""
+    n = len(text)
+    k = pos
+    while k < n and text[k].isspace():
+        k += 1
+    if k >= n:
+        return -1
+    if text[k] == '"':
+        return k
+    if text.startswith('u8"', k):
+        return k + 2
+    if k + 1 < n and text[k] in "LuU" and text[k + 1] == '"':
+        return k + 1
+    return -1
+
+
 def _fold_c_string_literals(text: str) -> str:
     """Fold adjacent C string literals (translation phase 6) and decode
-    escapes (phase 5) so split string literals in __asm__/weakref/alias
-    cannot hide symbol names from preprocessed candidate selection."""
+    escapes (phase 5) in linear time so split string literals in
+    __asm__/weakref/alias cannot hide symbol names from preprocessed
+    candidate selection."""
     if '"' not in text:
         return text
 
-    def replace(match: re.Match) -> str:
-        group = match.group(1)
-        if group is None:
-            return match.group(0)
-        if "\\" not in group and group.count('"') == 2:
-            return group
-        parts = _C_STRING_PART_RE.findall(group)
-        return '"' + "".join(_decode_c_string_body(part) for part in parts) + '"'
+    n = len(text)
+    i = 0
+    skip_sq_until = -1
+    out = []
+    while i < n:
+        next_dq = text.find('"', i)
+        if next_dq == -1:
+            out.append(text[i:])
+            break
+        next_sq = text.find("'", max(i, skip_sq_until))
+        if next_sq != -1 and next_sq < next_dq:
+            end_sq = _scan_quoted_literal_end(text, next_sq, "'")
+            if end_sq == -1:
+                nl = text.find("\n", next_sq + 1)
+                skip_sq_until = n if nl == -1 else nl + 1
+                out.append(text[i : next_sq + 1])
+                i = next_sq + 1
+                continue
+            out.append(text[i : end_sq + 1])
+            i = end_sq + 1
+            continue
 
-    return _C_CHAR_OR_STRINGS_RE.sub(replace, text)
+        if next_dq > i:
+            out.append(text[i:next_dq])
+        end_dq = _scan_quoted_literal_end(text, next_dq, '"')
+        if end_dq == -1:
+            out.append(text[next_dq : next_dq + 1])
+            i = next_dq + 1
+            continue
+
+        parts = [text[next_dq + 1 : end_dq]]
+        cursor = end_dq + 1
+        while True:
+            adj_quote = _next_adjacent_c_string_quote(text, cursor)
+            if adj_quote == -1:
+                break
+            adj_end = _scan_quoted_literal_end(text, adj_quote, '"')
+            if adj_end == -1:
+                break
+            parts.append(text[adj_quote + 1 : adj_end])
+            cursor = adj_end + 1
+
+        if len(parts) == 1 and "\\" not in parts[0]:
+            out.append('"' + parts[0] + '"')
+        else:
+            out.append('"' + "".join(_decode_c_string_body(p) for p in parts) + '"')
+        i = cursor
+
+    return "".join(out)
 
 
 def _prepare_preprocessed_text(text: str) -> tuple[str, bool]:
