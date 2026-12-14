@@ -130,8 +130,8 @@ class GradoNarrativeHostTests(unittest.TestCase):
 
     def test_positive_bindings_deterministic_emission_textprocess_and_in_range_retirement(self):
         info = self.adapter.validate_grado_bindings(GRADO_TEXT_DIR, repo_root=ROOT)
-        self.assertEqual(info["target_count"], 112)
-        self.assertEqual(info["segment_count"], 111)
+        self.assertEqual(info["target_count"], 122)
+        self.assertEqual(info["segment_count"], 121)
 
         # Verify reserved support/ending namespaces & short UI graphic-carrier separation.
         namespaces = info["bindings"]["reserved_namespaces"]
@@ -424,7 +424,7 @@ class GradoNarrativeHostTests(unittest.TestCase):
             emitted_hash = self.adapter.emit_grado_build_inputs(d, root_tmp / "out_hash", repo_root=ROOT)
             from scripts.texttools.textprocess import parse_source_messages
             parsed_msgs = parse_source_messages(str(emitted_hash["texts"]))
-            self.assertEqual(len(parsed_msgs), 112)
+            self.assertEqual(len(parsed_msgs), 122)
             self.assertIn("[HASH]1 Funeral of an Empire[X]", emitted_hash["texts"].read_text(encoding="utf-8"))
 
             d = _copy_text_dir(root_tmp / "vanilla_copy")
@@ -464,7 +464,7 @@ class GradoNarrativeHostTests(unittest.TestCase):
                 ("embedded_nul", "ja", "UI-TITLE-CH-00", "帝国の[X]葬儀[X]", "embedded NUL"),
                 ("newline_inject", "en", "UI-TITLE-CH-00", "Title\n## INJECTED\nBad[X]", "physical newlines"),
                 ("en_non_ascii", "en", "UI-TITLE-CH-00", "Funeral — 葬礼[X]", "non-ASCII"),
-                ("ja_fid_drift", "ja", "SCN-CH00-RETREAT-DUESSEL", "顔なし[A][X]", "portrait sequence"),
+                ("ja_fid_drift", "ja", "SCN-CH00-END-01.PART1", "[OpenMidLeft][LoadFace][FID_Amelia]顔違い[A][X]", "portrait sequence"),
             ):
                 d = _copy_text_dir(root_tmp / f"ctrl_{label}")
                 cat = json.loads((d / f"catalog.{loc}.json").read_text(encoding="utf-8"))
@@ -524,6 +524,28 @@ class GradoNarrativeHostTests(unittest.TestCase):
                 (d / f"catalog.{loc}.json").write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
             self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
+            # 9e. Negative controls: mixing NARRATION/SYSTEM with portrait speakers or rendering
+            #     talk_dialogue_240 text without an active loaded face fails closed (4913131690).
+            d = _copy_text_dir(root_tmp / "mixed_narration_speaker")
+            b = json.loads((d / "bindings.json").read_text(encoding="utf-8"))
+            for seg in b["segments"]:
+                if seg["segment_id"] == "SCN-CH00-OPEN-01":
+                    seg["speakers"] = ["NARRATION", *seg["speakers"]]
+                    break
+            (d / "bindings.json").write_text(json.dumps(b, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaisesRegex(GradoNarrativeError, r"cannot mix speakerless"):
+                self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
+            d = _copy_text_dir(root_tmp / "talk_text_without_face")
+            for loc in ("en", "ja", "zh-Hans"):
+                cat = json.loads((d / f"catalog.{loc}.json").read_text(encoding="utf-8"))
+                cat["strings"]["SCN-CH00-RETREAT-DUESSEL"] = (
+                    "Narration before face.[A][OpenFarLeft][LoadFace][FID_Duessel]Hello[A][X]"
+                )
+                (d / f"catalog.{loc}.json").write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaisesRegex(GradoNarrativeError, r"requires an active loaded face"):
+                self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
 
 @unittest.skipUnless(
     shutil.which("arm-none-eabi-gcc"),
@@ -568,10 +590,10 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 event_root_path=out_a,
                 fixed_width_aliases_path=files_a["aliases_json"],
             )
-            self.assertEqual(en_report["target_count"], 112)
+            self.assertEqual(en_report["target_count"], 122)
             self.assertEqual(en_report["reference_admission"]["event_message_count"], 72)
             self.assertEqual(en_report["reference_admission"]["event_continuation_target_count"], 72)
-            self.assertEqual(en_report["reference_admission"]["direct_call_count"], 27)
+            self.assertEqual(en_report["reference_admission"]["direct_call_count"], 37)
             self.assertEqual(len(en_report["reference_admission"]["character_name_targets"]), 12)
 
             # Negative control for #326 font boundary: unmodified stock CJK runtime atlas
@@ -609,10 +631,10 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 font_metrics=font_metrics,
                 enabled_locales=("ja", "zh-Hans"),
             )
-            self.assertEqual(build.target_count, 112)
+            self.assertEqual(build.target_count, 122)
             self.assertEqual([b.locale for b in build.locales], ["ja", "zh-Hans"])
             for bundle in build.locales:
-                self.assertEqual(len(bundle.entries), 112)
+                self.assertEqual(len(bundle.entries), 122)
                 self.assertTrue(all(e.present for e in bundle.entries))
                 self.assertTrue(all(e.fallback_kind == "none" for e in bundle.entries))
 
@@ -628,7 +650,7 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                     f"non-deterministic write_build output {key}",
                 )
             rep_json = json.loads((gen_a / "game_localization_report.json").read_text(encoding="utf-8"))
-            self.assertEqual(rep_json["target_count"], 112)
+            self.assertEqual(rep_json["target_count"], 122)
 
             # Overwide English (>40px) AND localized JA (>40px) character names fail real #375 admission.
             d = _copy_text_dir(work / "overwide_name")

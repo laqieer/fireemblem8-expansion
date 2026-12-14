@@ -291,7 +291,7 @@
       "note": "Text surface only; separate from any graphic chapter-title or portrait asset carrier."
     }
   ],
-  "target_count": 112,
+  "target_count": 122,
   "segments": [
     {
       "segment_id": "UI-TITLE-CH-00",
@@ -765,13 +765,11 @@
       "continuations": 1,
       "condition": null,
       "speakers": [
-        "NARRATION",
         "NPC-HERALD",
         "CHAR-DUESSEL",
         "CHAR-NATASHA",
         "CHAR-AMELIA",
-        "BOSS-CH00-RAIDER",
-        "SYSTEM"
+        "BOSS-CH00-RAIDER"
       ],
       "source_ref": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-OPEN-01",
       "lqa_status": "draft-unreviewed"
@@ -801,8 +799,7 @@
       "continuations": 0,
       "condition": null,
       "speakers": [
-        "BOSS-CH00-RAIDER",
-        "NARRATION"
+        "BOSS-CH00-RAIDER"
       ],
       "source_ref": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-REINFORCE-WARN",
       "lqa_status": "draft-unreviewed"
@@ -951,7 +948,6 @@
       "continuations": 0,
       "condition": null,
       "speakers": [
-        "NARRATION",
         "CHAR-AMELIA"
       ],
       "source_ref": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-CORTEGE-LOST",
@@ -1004,7 +1000,6 @@
       "condition": null,
       "speakers": [
         "BOSS-CH00-RAIDER",
-        "NARRATION",
         "CHAR-AMELIA"
       ],
       "source_ref": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-END-01",
@@ -1301,7 +1296,6 @@
       "condition": null,
       "speakers": [
         "CHAR-RODERICH",
-        "NARRATION",
         "CHAR-AMELIA"
       ],
       "source_ref": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-OMEN-OATH",
@@ -1546,8 +1540,7 @@
       "condition": null,
       "speakers": [
         "CHAR-RODERICH",
-        "CHAR-DUESSEL",
-        "NARRATION"
+        "CHAR-DUESSEL"
       ],
       "source_ref": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-RODERICH-WITHDRAW",
       "lqa_status": "draft-unreviewed"
@@ -1879,7 +1872,6 @@
         "unit": "NPC-CH02-INGRID"
       },
       "speakers": [
-        "NARRATION",
         "CHAR-AMELIA"
       ],
       "source_ref": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-DEATH-ORDINARY",
@@ -1965,8 +1957,7 @@
       "condition": null,
       "speakers": [
         "CHAR-KNOLL",
-        "CHAR-AMELIA",
-        "SYSTEM"
+        "CHAR-AMELIA"
       ],
       "source_ref": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-END-KNOLL",
       "lqa_status": "draft-unreviewed"
@@ -2332,6 +2323,169 @@
       ],
       "source_ref": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-WM-CH02",
       "lqa_status": "draft-unreviewed"
+    },
+    {
+      "segment_id": "SCN-CH00-OPEN-01.INTRO_NARRATION",
+      "kind": "scene",
+      "chapter": "CH-00",
+      "msg_id": "0x0070",
+      "macro": "GRADO_MSG_SCN_CH00_OPEN_01_INTRO_NARRATION",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-OPEN-01",
+      "lqa_status": "draft-unreviewed",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH00-OPEN-01.BANNER_NARRATION",
+      "kind": "scene",
+      "chapter": "CH-00",
+      "msg_id": "0x0071",
+      "macro": "GRADO_MSG_SCN_CH00_OPEN_01_BANNER_NARRATION",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-OPEN-01",
+      "lqa_status": "draft-unreviewed",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH00-OPEN-01.OBJECTIVE_NOTICE",
+      "kind": "scene",
+      "chapter": "CH-00",
+      "msg_id": "0x0072",
+      "macro": "GRADO_MSG_SCN_CH00_OPEN_01_OBJECTIVE_NOTICE",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-OPEN-01",
+      "lqa_status": "draft-unreviewed",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH00-REINFORCE-WARN.NARRATION",
+      "kind": "scene",
+      "chapter": "CH-00",
+      "msg_id": "0x0073",
+      "macro": "GRADO_MSG_SCN_CH00_REINFORCE_WARN_NARRATION",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-REINFORCE-WARN",
+      "lqa_status": "draft-unreviewed",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH00-CORTEGE-LOST.NARRATION",
+      "kind": "scene",
+      "chapter": "CH-00",
+      "msg_id": "0x0074",
+      "macro": "GRADO_MSG_SCN_CH00_CORTEGE_LOST_NARRATION",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-CORTEGE-LOST",
+      "lqa_status": "draft-unreviewed",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH00-END-01.WITHDRAW_NARRATION",
+      "kind": "scene",
+      "chapter": "CH-00",
+      "msg_id": "0x0075",
+      "macro": "GRADO_MSG_SCN_CH00_END_01_WITHDRAW_NARRATION",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-END-01",
+      "lqa_status": "draft-unreviewed",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH02-OMEN-OATH.NARRATION",
+      "kind": "scene",
+      "chapter": "CH-02",
+      "msg_id": "0x0076",
+      "macro": "GRADO_MSG_SCN_CH02_OMEN_OATH_NARRATION",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-OMEN-OATH",
+      "lqa_status": "draft-unreviewed",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH02-RODERICH-WITHDRAW.NARRATION",
+      "kind": "scene",
+      "chapter": "CH-02",
+      "msg_id": "0x0077",
+      "macro": "GRADO_MSG_SCN_CH02_RODERICH_WITHDRAW_NARRATION",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-RODERICH-WITHDRAW",
+      "lqa_status": "draft-unreviewed",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH02-DEATH-ORDINARY.INGRID_NARRATION",
+      "kind": "branch",
+      "chapter": "CH-02",
+      "msg_id": "0x0078",
+      "macro": "GRADO_MSG_SCN_CH02_DEATH_ORDINARY_INGRID_NARRATION",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "unit_defeated",
+        "unit": "NPC-CH02-INGRID"
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-DEATH-ORDINARY",
+      "lqa_status": "draft-unreviewed",
+      "short_ui_surface": null
+    },
+    {
+      "segment_id": "SCN-CH02-END-KNOLL.RECRUIT_NOTICE",
+      "kind": "scene",
+      "chapter": "CH-02",
+      "msg_id": "0x0079",
+      "macro": "GRADO_MSG_SCN_CH02_END_KNOLL_RECRUIT_NOTICE",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-END-KNOLL",
+      "lqa_status": "draft-unreviewed",
+      "short_ui_surface": null
     }
   ]
 }

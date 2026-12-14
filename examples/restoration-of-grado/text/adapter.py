@@ -112,17 +112,18 @@ _SUBSTITUTION_EXTENDED_CONTROLS: frozenset[int] = frozenset((0x05, 0x06, 0x12, 0
 # StartTalkMsg passes GetStringFromIndex directly to TalkInterpret without special-prefix String_ExpandNames).
 # BoxDialogueInterpreter_Main (src/helpbox.c:1799-1826) ignores 0x05 ([G]) and 0x06 (userString).
 _RENDERER_ALLOWED_SUBSTITUTIONS: Mapping[str, frozenset[int]] = {
-    "talk_dialogue_240": frozenset((0x05, 0x06, 0x20)),
+    "talk_dialogue_240": frozenset((0x05, 0x20)),
     "box_dialogue_192": frozenset((0x12, 0x13, 0x14, 0x15, 0x20, 0x22)),
     "system_default_240": frozenset((0x20,)),
     "character_name_40": frozenset(),
 }
 # Renderer-specific supported extended opcodes (excluding face-move/eye/blink handled separately).
-# TalkInterpret (src/scene.c) has no handlers for 0x12..0x15, 0x22 ([Item]), or 0x23 ([SetName]).
+# TalkInterpret (src/scene.c) has no handlers for 0x12..0x15, 0x22 ([Item]), or 0x23 ([SetName]);
+# 0x06 (userString) is rejected as unqualified dynamic substitution.
 _RENDERER_ALLOWED_EXTENDED_CONTROLS: Mapping[str, frozenset[int]] = {
     "talk_dialogue_240": frozenset((
         0x04,  # [BreakTalk]
-        0x05, 0x06, 0x20,  # [G], userString, [Tact]
+        0x05, 0x20,  # [G], [Tact]
         0x21, 0x25,  # [ToggleRed], [ToggleColorInvert]
     )),
     "box_dialogue_192": frozenset((
@@ -424,6 +425,14 @@ def _check_payload_controls(
     for token in tokens:
         if token.kind == "scalar" and token.scalar is not None:
             if not chr(token.scalar).isspace():
+                if (
+                    renderer == "talk_dialogue_240"
+                    and declared_pids
+                    and (active_slot is None or active_slot not in loaded_slots)
+                ):
+                    raise GradoNarrativeError(
+                        f"{locale}:{seg_id}: talk_dialogue_240 rendered text requires an active loaded face"
+                    )
                 rendered_units += 1
         elif token.kind == "control" and token.control is not None:
             ctrl = token.control
@@ -759,12 +768,23 @@ def validate_grado_bindings(
         if not isinstance(seg_speakers, list) or not seg_speakers:
             raise GradoNarrativeError(f"{seg_id}: speakers must be a non-empty list")
         declared_pids: set[int] = set()
+        meta_speakers_in_seg: list[str] = []
+        char_speakers_in_seg: list[str] = []
         for sp in seg_speakers:
             if sp not in speakers:
                 raise GradoNarrativeError(f"{seg_id}: unknown speaker {sp!r}")
+            if sp in META_SPEAKERS:
+                meta_speakers_in_seg.append(sp)
+            else:
+                char_speakers_in_seg.append(sp)
             pid = speakers[sp].get("portrait_id")
             if _is_strict_int(pid):
                 declared_pids.add(pid)
+        if meta_speakers_in_seg and char_speakers_in_seg:
+            raise GradoNarrativeError(
+                f"{seg_id}: cannot mix speakerless {meta_speakers_in_seg} with portrait speakers "
+                f"{char_speakers_in_seg} in one segment (use separate box_dialogue_192 segments)"
+            )
 
         _validate_condition(
             seg.get("condition"),
