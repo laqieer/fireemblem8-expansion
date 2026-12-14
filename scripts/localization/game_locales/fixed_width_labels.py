@@ -663,15 +663,21 @@ def build_fixed_width_label_metrics(
                         )
                     # Native English GetStringTextLenASCII treats any remaining control byte
                     # (< 0x20 or 0x80 ..) as a raw glyph-table index (null deref on missing glyph),
-                    # except a single trailing 0x1F ([.]) which SetMsgTerminator strips to NUL on decode;
-                    # localized DrawTextInline only permits color formatting controls (0x80 0x21/0x25).
+                    # except any trailing run of 0x1F ([.]) which SetMsgTerminator strips to NUL
+                    # on decode (src/msg.c:1152-1185); localized DrawTextInline only permits color
+                    # formatting controls (0x80 0x21/0x25).
+                    trailing_1f_start = (
+                        len(tokens) - 1 if (tokens and tokens[-1].kind == "end") else len(tokens)
+                    )
+                    while (
+                        trailing_1f_start > 0
+                        and tokens[trailing_1f_start - 1].kind == "control"
+                        and tokens[trailing_1f_start - 1].control == 0x1F
+                    ):
+                        trailing_1f_start -= 1
                     for tok_idx, token in enumerate(tokens):
                         if token.kind == "control":
-                            if (
-                                token.control == 0x1F
-                                and tok_idx == len(tokens) - 2
-                                and tokens[-1].kind == "end"
-                            ):
+                            if token.control == 0x1F and tok_idx >= trailing_1f_start:
                                 continue
                             raise FixedWidthLabelError(
                                 f"name 0x{target:04X}: control opcode 0x{token.control:02X} "
@@ -697,9 +703,15 @@ def build_fixed_width_label_metrics(
                         if token.kind == "scalar" and token.scalar is not None
                     )
                     try:
-                        payload_widths[target] = sum(
-                            _scalar_width(scalar, metrics) for scalar in scalars
-                        )
+                        total_px = 0
+                        for scalar in scalars:
+                            if is_native_en and scalar == LEGACY_SJIS_SPACE_SCALAR:
+                                # Non-Talk native English GetStringTextLenASCII indexes glyphs[0x81]
+                                # directly without a NULL guard; require both raw bytes in the font.
+                                total_px += _scalar_width(0x81, metrics) + _scalar_width(0x40, metrics)
+                            else:
+                                total_px += _scalar_width(scalar, metrics)
+                        payload_widths[target] = total_px
                     except TextWidthContractError as error:
                         raise FixedWidthLabelError(
                             f"{locale}/{surface}/0x{target:04X}: {error}"

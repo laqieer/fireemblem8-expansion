@@ -281,11 +281,33 @@ def load_width_metrics(
     )
 
 
-def _scalar_width(scalar: int, metrics: WidthMetrics) -> int:
+def _scalar_width(
+    scalar: int,
+    metrics: WidthMetrics,
+    *,
+    renderer: TextRenderer | None = None,
+) -> int:
     if scalar < 0x20:
         return 0
     if scalar == LEGACY_SJIS_SPACE_SCALAR:
-        return LEGACY_SJIS_SPACE_WIDTH
+        if not metrics.is_native_english or renderer in (None, TextRenderer.TALK):
+            return LEGACY_SJIS_SPACE_WIDTH
+        if renderer == TextRenderer.TEXT:
+            # Non-UTF-8 Text_DrawStringASCII (src/fontgrp.c:1196-1204) draws 0x81 and 0x40
+            # as two raw bytes via glyphs[b] ?? glyphs['?'] rather than a Talk 6px space.
+            def _fallback_w(b: int) -> int:
+                if b in metrics.ascii_widths:
+                    return metrics.ascii_widths[b]
+                if 0x3F in metrics.ascii_widths:
+                    return metrics.ascii_widths[0x3F]
+                raise TextWidthContractError(
+                    f"{metrics.locale}/{metrics.style}: fallback glyph '?' (U+003F) "
+                    "is absent from the runtime font"
+                )
+            return _fallback_w(0x81) + _fallback_w(0x40)
+        # Non-Talk native premeasurement (GetStringTextLenASCII) indexes glyphs[0x81] directly
+        # without a NULL guard; require both 0x81 and 0x40 in the selected native font.
+        return _scalar_width(0x81, metrics) + _scalar_width(0x40, metrics)
     if (scalar < 0x80 or metrics.locale == "en") and scalar in metrics.ascii_widths:
         return metrics.ascii_widths[scalar]
     if scalar < 0x80:
@@ -726,7 +748,7 @@ def _wrap_one_line(
             if previous_visible is not None and _safe_break(previous_visible, token):
                 last_safe = (token.offset, token)
             try:
-                width += _scalar_width(token.scalar, metrics)
+                width += _scalar_width(token.scalar, metrics, renderer=renderer)
             except TextWidthContractError as error:
                 raise TextWidthContractError(f"{source_name}: {error}") from error
             previous_visible = token
@@ -790,7 +812,7 @@ def insert_safe_line_breaks(
                 else:
                     last_safe_idx = idx
             try:
-                width += _scalar_width(token.scalar, metrics)
+                width += _scalar_width(token.scalar, metrics, renderer=renderer)
             except TextWidthContractError as error:
                 raise TextWidthContractError(f"{source_name}: {error}") from error
             previous_visible = token
@@ -870,7 +892,7 @@ def validate_token_widths(
         if _visible_scalar(token):
             assert token.scalar is not None
             try:
-                width += _scalar_width(token.scalar, metrics)
+                width += _scalar_width(token.scalar, metrics, renderer=renderer)
             except TextWidthContractError as error:
                 raise TextWidthContractError(f"{source_name}: {error}") from error
             saw_visible = True
@@ -1210,13 +1232,21 @@ def _direct_helpbox_target_ids(repo_root: Path, target_count: int) -> Mapping[in
                         found[target] = f"{field_name} help-box consumer in {path.name}"
             if path.name == "menu_def.c":
                 for token in re.findall(
-                    r'\{\s*(?:"[^"]*"|0|NULL)\s*,\s*(?:0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*,\s*'
+                    r'\{\s*"[^"]*"\s*,\s*(?:0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*,\s*'
                     r'(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*,',
                     source,
                 ):
                     target = macros.get(token) if token.startswith("MSG_") else int(token, 0)
                     if target is not None and 0 < target < target_count:
                         found[target] = f"MenuItemDef.helpMsgId help-box consumer in {path.name}"
+        if "HelpBoxProc" in source or "HelpBoxInfo" in source:
+            for token in re.findall(
+                r"(?:->|\.)mid\s*=\s*(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)",
+                source,
+            ):
+                target = macros.get(token) if token.startswith("MSG_") else int(token, 0)
+                if target is not None and 0 < target < target_count:
+                    found[target] = f"HelpBoxProc.mid help-box consumer in {path.name}"
         if "StartHelpBox" in source:
             cleaned = re.sub(r"/\*.*?\*/", "", source, flags=re.DOTALL)
             cleaned = re.sub(r"//[^\n]*", "", cleaned)

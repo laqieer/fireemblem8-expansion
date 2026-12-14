@@ -12,9 +12,9 @@
     },
     "zh-Hans": {
       "codepoints_path": "graphics/fonts/cjk/zh-Hans.system.codepoints.u32le",
-      "codepoints_sha256": "f383732810d5f919da436d5f1ab0d851abcb9e103e08d903701d6103c3a73cd6",
+      "codepoints_sha256": "6aa09438878583a4bf27f4ed3083aff71e466d7843efab39a21b00d2bd946e7f",
       "widths_path": "graphics/fonts/cjk/zh-Hans.system.widths.u8",
-      "widths_sha256": "67959122a15ab7b2ea672e7e0d53d2b67fede39ff9d222d03642ad78737fe192"
+      "widths_sha256": "f196779991bf47edad655da7f19219c6be1d40a1e611025949e2f37e6cd482d0"
     }
   },
   "kind": "fe8u-fixed-width-label-metrics",
