@@ -1637,6 +1637,155 @@ class RendererQualificationTests(unittest.TestCase):
         # (u8)257 == 1 also resolved through base_casts!
         self.assertTrue(any("src/a.c" in r for r in robs["direct_talk"][1]))
 
+    def test_pr531_round11_strict_native_glyphs_utf8_english_schema_zero_union_and_helpbox_controls(self):
+        """PR #531 Round-11: strict native glyphs, UTF-8 shared EN [TAB], schema ID-0 + compiled union, and non-UTF-8 helpbox controls."""
+        from types import SimpleNamespace
+        from scripts.localization.game_locales.width_contract import (
+            TextRenderer,
+            WidthMetrics,
+            _scalar_width,
+            load_width_registry,
+            validate_payload_width,
+        )
+
+        # 1. Require exact native glyph entry for English (no silent fallback from 0xE9->'e' or 0x7F->'-').
+        ascii_only = {c: 6 for c in range(0x20, 0x7F)}  # excludes 0x7F and 0xE9!
+        en_strict = WidthMetrics(
+            locale="en", style="talk", ascii_widths=ascii_only, cjk_widths={}, native_english=True
+        )
+        with self.assertRaisesRegex(TextWidthContractError, r"U\+00E9.*absent"):
+            _scalar_width(0xE9, en_strict)
+        with self.assertRaisesRegex(TextWidthContractError, r"U\+007F.*absent"):
+            _scalar_width(0x7F, en_strict)
+
+        # 2. Shared UTF-8 English bundle decodes [TAB] (U+3000 = E3 80 80) as UTF-8, NOT 80 80 control!
+        registry = load_width_registry(ROOT / "texts/locales/mapping/text_width_contexts.json")
+        utf8_tab_payload = "A\u3000B\x00".encode("utf-8")
+        _, report_utf8 = apply_width_contract(
+            repo_root=ROOT,
+            locale="en",
+            target_payloads=(b"\x00", utf8_tab_payload),
+            registry=registry,
+            compiled_models={},
+            compiled_direct_system={1: ("test",)},
+            compiled_direct_talk={},
+            compiled_direct_box={},
+            compiled_direct_helpbox={},
+            compiled_direct_cg={},
+            compiled_direct_cg_widths={},
+            compiled_direct_subtitle={},
+            compiled_ending_targets=(),
+            compiled_helpbox_max_lines={},
+            fixed_label_ids=(),
+            description_target_ids=(),
+            character_name_targets=(),
+            item_name_targets=(),
+            rewrite=False,
+            native_english=False,
+        )
+        self.assertGreaterEqual(report_utf8["max_line_width"], 16)
+
+        # 3 & 4. SchemaInputs retains name_text_id == 0 AND unions with compiled_surface_targets!
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            aliases = tdir / "aliases.json"
+            aliases.write_text(
+                json.dumps({
+                    "schema_version": 1,
+                    "kind": "fe8u-fixed-width-display-aliases",
+                    "policy": {
+                        "aliases_are_surface_specific": True,
+                        "canonical_catalog_payloads_unchanged": True,
+                        "every_canonical_overflow_requires_alias": True,
+                        "non_overflow_aliases_forbidden": True,
+                    },
+                    "aliases": {
+                        "ja": {"character_name_40": {}, "class_name_64": {}, "item_name_56": {}},
+                        "zh-Hans": {"character_name_40": {}, "class_name_64": {}, "item_name_56": {}},
+                    },
+                }),
+                encoding="utf-8",
+            )
+            fake_src = tdir / "fake_items.json"
+            fake_src.write_text("[]", encoding="utf-8")
+
+            class _FakeSchema:
+                def __init__(self, recs):
+                    self._recs = recs
+                def load_records(self, _path):
+                    return self._recs
+
+            class _FakeInputs:
+                def __init__(self, mapping):
+                    self.sources = mapping
+                def resolve(self, table):
+                    return self.sources[table]
+                def source(self, _schema):
+                    return str(fake_src)
+
+            # 3a. Nonempty overwide payload at item name_text_id == 0 must fail 56px limit!
+            zero_item_inputs = _FakeInputs({
+                "items": _FakeSchema([SimpleNamespace(name_text_id=0, name_text_loc=None)]),
+            })
+            with self.assertRaisesRegex(FixedWidthLabelError, r"0x0000.*exceeds 56px"):
+                build_fixed_width_label_metrics(
+                    ROOT,
+                    localized_payloads={"en": {0: b"WWWWWWWWWWWW\x00"}},
+                    aliases_path=aliases,
+                    fallback_payloads={0: b"WWWWWWWWWWWW\x00"},
+                    schema_inputs=zero_item_inputs,
+                    compiled_surface_targets={
+                        "character_name_40": frozenset(),
+                        "class_name_64": frozenset(),
+                        "item_name_56": frozenset(),
+                    },
+                    native_english=True,
+                )
+
+            # 3b. Compiler-observed target ID 2 is preserved (unioned) alongside schema target ID 1!
+            union_char_inputs = _FakeInputs({
+                "characters": _FakeSchema([SimpleNamespace(name_text_id=1, name_text_loc=None)]),
+            })
+            with self.assertRaisesRegex(FixedWidthLabelError, r"0x0002.*exceeds 40px"):
+                build_fixed_width_label_metrics(
+                    ROOT,
+                    localized_payloads={"en": {1: b"Ada\x00", 2: b"WWWWWWWWWW\x00"}},
+                    aliases_path=aliases,
+                    fallback_payloads={1: b"Ada\x00", 2: b"WWWWWWWWWW\x00"},
+                    schema_inputs=union_char_inputs,
+                    compiled_surface_targets={
+                        "character_name_40": frozenset((2,)),
+                        "class_name_64": frozenset(),
+                        "item_name_56": frozenset(),
+                    },
+                    native_english=True,
+                )
+
+        # 5. Non-UTF-8 HelpBoxTextScroll_OnLoop advances fallback glyph '?' on [2NL] (0x02) and [A] (0x03):
+        #    a 192px line (32 * 6px) followed by 0x02 or 0x03 becomes 198px and fails 192px, while [....] (0x04)
+        #    and [.] (0x1F, width 0 in stock font) add 0px.
+        ascii_hb = dict(ascii_only)
+        ascii_hb[0x1F] = 0
+        en_hb = WidthMetrics(
+            locale="en", style="talk", ascii_widths=ascii_hb, cjk_widths={}, native_english=True
+        )
+        for bad_ctrl in (b"A" * 32 + b"\x02\x00", b"A" * 32 + b"\x03\x00"):
+            with self.assertRaisesRegex(TextWidthContractError, "exceeding 192px"):
+                validate_payload_width(
+                    bad_ctrl,
+                    metrics=en_hb,
+                    max_pixels=192,
+                    source_name="hb-bad-ctrl",
+                    renderer=TextRenderer.HELPBOX,
+                )
+        validate_payload_width(
+            b"A" * 32 + b"\x1f\x01" + b"B" * 32 + b"\x04\x00",
+            metrics=en_hb,
+            max_pixels=192,
+            source_name="hb-good-ctrl",
+            renderer=TextRenderer.HELPBOX,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

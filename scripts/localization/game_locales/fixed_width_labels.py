@@ -479,6 +479,7 @@ def build_fixed_width_label_metrics(
     schema_inputs: SchemaInputs | None = None,
     compiled_surface_targets: Mapping[str, frozenset[int]] | None = None,
     font_metrics: SelectedFontMetrics | None = None,
+    native_english: bool = True,
 ) -> Dict[str, Any]:
     repo_root = Path(repo_root)
     aliases_path = (
@@ -516,14 +517,21 @@ def build_fixed_width_label_metrics(
             targets = {
                 record.name_text_id
                 for record in records
-                if record.name_text_id or record.name_text_loc is not None
+                if (record.name_text_id is not None and record.name_text_id >= 0)
+                or record.name_text_loc is not None
             }
             if fallback_payloads is not None and not targets <= set(fallback_payloads):
                 raise FixedWidthLabelError(
                     f"{table}: selected name IDs are outside the active set"
                 )
+            existing = (
+                {int(t, 16) for t in source_contract[surface]["target_ids"]}
+                if compiled_surface_targets is not None
+                and compiled_surface_targets.get(surface) is not None
+                else set()
+            )
             source_contract[surface]["target_ids"] = [
-                f"0x{target:04X}" for target in sorted(targets)
+                f"0x{target:04X}" for target in sorted(existing | targets)
             ]
             source_contract[surface]["data_source"] = {
                 "path": str(schema_inputs.source(schema)),
@@ -627,11 +635,12 @@ def build_fixed_width_label_metrics(
                         _scalar_width,
                     )
 
+                    is_native_en = native_english and (locale == "en" or used_fallback)
                     try:
                         tokens = tokenize_payload(
                             payload,
                             source_name=f"name 0x{target:04X}",
-                            native_english=(locale == "en" or used_fallback),
+                            native_english=is_native_en,
                         )
                     except (ControlStreamError, ValueError) as error:
                         raise FixedWidthLabelError(
@@ -656,7 +665,6 @@ def build_fixed_width_label_metrics(
                     # (< 0x20 or 0x80 ..) as a raw glyph-table index (null deref on missing glyph),
                     # except a single trailing 0x1F ([.]) which SetMsgTerminator strips to NUL on decode;
                     # localized DrawTextInline only permits color formatting controls (0x80 0x21/0x25).
-                    is_native_en = locale == "en" or used_fallback
                     for tok_idx, token in enumerate(tokens):
                         if token.kind == "control":
                             if (
@@ -681,6 +689,7 @@ def build_fixed_width_label_metrics(
                         style="system",
                         ascii_widths=ascii_widths,
                         cjk_widths=cjk_widths,
+                        native_english=is_native_en,
                     )
                     scalars = tuple(
                         token.scalar

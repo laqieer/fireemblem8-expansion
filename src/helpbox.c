@@ -813,7 +813,13 @@ void ApplyHelpBoxContentSize_bug(struct HelpBoxProc * proc, int w, int h) {
 
     switch (GetHelpBoxItemInfoKind_bug(proc->item)) {
         case 1:
+#ifdef MODERN
+            if (w < 0xA0) {
+                w = 0xA0;
+            }
+#else
             w = 0xA0;
+#endif
             if (HelpBoxDescriptionHasVisibleContent(
                     GetStringFromIndex(proc->mid)))
                 h = h + 0x20;

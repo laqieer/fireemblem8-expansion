@@ -2127,6 +2127,141 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
                 validate_compiled_references(ctx, target_count=1)
 
+    def test_pr530_round12_helpbox_mid_typedef_casts_multidim_signed_char_aliases_and_static_binding(self):
+        """PR #530 Round-12: HelpBoxInfo.mid, typedef/unknown casts, multidim writes, explicit signed char, aliases, and static ELF binding."""
+        with tempfile.TemporaryDirectory(prefix="pr530-r12-") as tmp:
+            work = Path(tmp)
+            src = work / "probe_r12.c"
+            src_other = work / "other_r12.c"
+
+            def _make_ctx(extra_flags=(), include_other=False):
+                units = [
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/probe_r12.c",
+                        source_path=src,
+                        object_path=work / "probe_r12.o",
+                        extra_flags=("-O0", "-g2", *extra_flags),
+                    )
+                ]
+                if include_other:
+                    units.append(
+                        _unit_dict(
+                            self.compiler,
+                            logical_source="src/other_r12.c",
+                            source_path=src_other,
+                            object_path=work / "other_r12.o",
+                            extra_flags=("-O0", "-g2", *extra_flags),
+                        )
+                    )
+                return _write_context(work / "ctx_r12.json", units)
+
+            ctx = _make_ctx()
+
+            # 1. HelpBoxInfo.mid registered as both retained reference and special-transform consumer!
+            src.write_text(
+                '#include "global.h"\n'
+                '#include "statscreen.h"\n'
+                "const struct HelpBoxInfo gBadHelpBox = { .mid = 4 };\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=4)
+            src.write_text(
+                '#include "global.h"\n'
+                '#include "statscreen.h"\n'
+                "const struct HelpBoxInfo gGoodHelpBox = { .mid = 2 };\n",
+                encoding="ascii",
+            )
+            _, summary_hb = validate_compiled_references(ctx, target_count=4)
+            self.assertIn(2, summary_hb["special_transform_targets"])
+
+            # 2a. Typedef signed-char cast resolved via DWARF rejects (Tiny)255 == -1!
+            src.write_text(
+                '#include "global.h"\n'
+                "typedef signed char Tiny;\n"
+                "const u16 gCastIds[] = { 255 };\n"
+                "void BadTinyCast(int i) { GetStringFromIndex((Tiny)gCastIds[i]); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=256)
+
+            # 2b. Unresolved unknown cast fails closed instead of silently dropping the cast!
+            from scripts.localization.game_catalog.compiled_inputs import _parse_tree_original
+            refs = _parse_tree_original(
+                ";; Function UnknownCast\n{\n  GetStringFromIndex ((MysteryType) gCastIds[i]);\n}\n"
+            )[2]
+            self.assertTrue(any(r.get("unresolved_expr") for r in refs))
+
+            # 3. Multidimensional plain writes (both constant and dynamic) caught!
+            src.write_text(
+                '#include "global.h"\n'
+                "u16 gMat[1][2] = { { 1, 2 } };\n"
+                "void WriteMat(int i) { gMat[0][1] = 99; GetStringFromIndex(gMat[0][i]); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 4a. Explicit `signed char` string initializer preserves signedness on unsigned-char ARM!
+            src.write_text(
+                '#include "global.h"\n'
+                'void SignedCharStr(int i) { signed char ids[1] = "\\377"; GetStringFromIndex(ids[i]); }\n',
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=256)
+
+            # 4b. Explicit `unsigned char` string initializer stays unsigned under -fsigned-char!
+            ctx_sc = _make_ctx(extra_flags=("-fsigned-char",))
+            src.write_text(
+                '#include "global.h"\n'
+                'void UnsignedCharStr(int i) { unsigned char ids[1] = "\\377"; GetStringFromIndex(ids[i]); }\n',
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx_sc, target_count=256)
+
+            # 5. Pointer alias of mutable table fails closed, while const table passes!
+            ctx = _make_ctx()
+            src.write_text(
+                '#include "global.h"\n'
+                "u16 gAliasIds[2] = { 1, 2 };\n"
+                "void MutateViaAlias(int i) {\n"
+                "    u16 *p = gAliasIds;\n"
+                "    p[1] = 99;\n"
+                "    GetStringFromIndex(gAliasIds[i]);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved non-constant write"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "void ReadConstPtr(const u16 *p);\n"
+                "const u16 gRoIds[2] = { 1, 2 };\n"
+                "void PassConst(int i) { ReadConstPtr(gRoIds); GetStringFromIndex(gRoIds[i]); }\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
+            # 6. Unit A's `static` written table (without text consumers) never poisons Unit B's unrelated global!
+            ctx_two = _make_ctx(include_other=True)
+            src_other.write_text(
+                '#include "global.h"\n'
+                "static u16 gShared[2] = { 0, 0 };\n"
+                "void TouchPrivate(int idx, u16 v) { gShared[idx] = v; }\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n'
+                "u16 gShared[2] = { 1, 2 };\n"
+                "void UsePublic(int i) { GetStringFromIndex(gShared[i]); }\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx_two, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()

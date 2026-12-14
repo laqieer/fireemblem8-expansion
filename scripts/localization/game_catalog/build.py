@@ -1323,8 +1323,6 @@ def _resolve_description_target_ids(
     compiled_description_targets: frozenset[int] | None = None,
 ) -> frozenset[int] | None:
     """Return the complete union of inherited and replaced description IDs."""
-    from scripts.localization.game_locales.width_contract import _description_target_ids
-
     if schema_inputs is None and compiled_description_targets is None:
         return None
     found: set[int] = set()
@@ -1720,6 +1718,7 @@ def build_game_catalog(
                 else standalone_surface_targets
             ),
             font_metrics=font_metrics,
+            native_english=False,
         )
         all_aliases = load_fixed_width_aliases(alias_path)
     except (FixedWidthLabelError, ControlStreamError) as error:
@@ -1837,6 +1836,7 @@ def build_game_catalog(
             item_name_targets=width_item_targets,
             font_metrics=font_metrics,
             rewrite=False,
+            native_english=False,
         )
         width_validation: Dict[str, Any] = {"en": english_width_validation}
         rewritten_bundles = []
@@ -1863,6 +1863,7 @@ def build_game_catalog(
                 character_name_targets=width_char_targets,
                 item_name_targets=width_item_targets,
                 font_metrics=font_metrics,
+                native_english=False,
             )
             entries = tuple(
                 replace(entry, encoded_bytes=payload)
@@ -2226,6 +2227,7 @@ def admit_english_catalog(
                 else standalone_surface_targets
             ),
             font_metrics=font_metrics,
+            native_english=True,
         )
     except (FixedWidthLabelError, ControlStreamError) as error:
         raise GameCatalogError(str(error)) from error
@@ -2317,6 +2319,7 @@ def admit_english_catalog(
             item_name_targets=en_surface_targets.get("item_name_56", ()),
             font_metrics=font_metrics,
             rewrite=False,
+            native_english=True,
         )
     except TextWidthContractError as error:
         raise GameCatalogError(str(error)) from error
