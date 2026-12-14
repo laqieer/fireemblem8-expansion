@@ -4643,7 +4643,8 @@
       "feature_id": "expansion-locale-selection",
       "issue_urls": [
         "https://github.com/laqieer/fireemblem8-expansion/issues/18",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/56"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/56",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/448"
       ],
       "document": "docs/test-cases/localization.md",
       "anchor": "tc-localization-002-selector-inline-configuration-more-and-pseudo-locale",
@@ -4663,6 +4664,10 @@
       "automation": [
         {
           "command": "python3 -m unittest tools.gba-playtest.tests.test_expansion_language_menu.ExpansionLanguageMenuDecisionHostTests tools.gba-playtest.tests.test_locale_tester_cases -v",
+          "evidence": "tools/gba-playtest/tests/test_expansion_language_menu.py"
+        },
+        {
+          "command": "python3 -m unittest tools.gba-playtest.tests.test_expansion_language_menu.GameOptionAbiUnchangedTests -v",
           "evidence": "tools/gba-playtest/tests/test_expansion_language_menu.py"
         },
         {
