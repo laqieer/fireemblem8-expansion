@@ -1795,6 +1795,7 @@ class RendererQualificationTests(unittest.TestCase):
         from scripts.localization.game_locales.width_contract import (
             TextRenderer,
             WidthMetrics,
+            compute_substitution_bounds,
             load_width_registry,
             validate_payload_width,
         )
@@ -1805,15 +1806,40 @@ class RendererQualificationTests(unittest.TestCase):
         en_sys = WidthMetrics(
             locale="en", style="system", ascii_widths=ascii_6, cjk_widths={}, native_english=True
         )
-        # 1. Native TextRenderer.TEXT counts unhandled [A] (0x03) as fallback '?' (6px): 40*6=240 + 6 = 246 > 240!
-        with self.assertRaisesRegex(TextWidthContractError, "exceeding 240px"):
-            validate_payload_width(
-                b"A" * 40 + b"\x03\x00",
-                metrics=en_sys,
-                max_pixels=240,
-                source_name="native-text-ctrl-a",
-                renderer=TextRenderer.TEXT,
-            )
+        # 1. Native TextRenderer.TEXT counts unhandled [A] (0x03) AND [....] (0x04) as fallback '?' (6px):
+        #    40*6=240 + 6 = 246 > 240! And unexpanded [Tact] (0x80 0x20) draws '?' + ' ' (6+6=12px),
+        #    NOT a 10-char name, so 38*6=228 + 12 = 240px fits!
+        for bad_byte in (b"\x03", b"\x04"):
+            with self.assertRaisesRegex(TextWidthContractError, "exceeding 240px"):
+                validate_payload_width(
+                    b"A" * 40 + bad_byte + b"\x00",
+                    metrics=en_sys,
+                    max_pixels=240,
+                    source_name="native-text-ctrl",
+                    renderer=TextRenderer.TEXT,
+                )
+        tact_bounds = compute_substitution_bounds(ROOT, metrics=en_sys)
+        validate_payload_width(
+            b"A" * 38 + b"\x80\x20\x00",
+            metrics=en_sys,
+            max_pixels=240,
+            source_name="native-text-raw-tact",
+            renderer=TextRenderer.TEXT,
+            substitution_bounds=tact_bounds,
+        )
+        # Supported helpbox substitution `Hi [Tact]` is allowed and bounded by replacement width!
+        en_hb_tact = WidthMetrics(
+            locale="en", style="talk", ascii_widths=ascii_6, cjk_widths={}, native_english=True
+        )
+        hb_bounds = compute_substitution_bounds(ROOT, metrics=en_hb_tact)
+        validate_payload_width(
+            b"Hi \x80\x20\x00",
+            metrics=en_hb_tact,
+            max_pixels=192,
+            source_name="native-hb-tact-ok",
+            renderer=TextRenderer.HELPBOX,
+            substitution_bounds=hb_bounds,
+        )
 
         # 2. Ending title (120px x 2 rows) and body (208px x 5 rows) enforced for selected locales!
         registry = load_width_registry(ROOT / "texts/locales/mapping/text_width_contexts.json")
