@@ -7933,3 +7933,113 @@ parser covers the YAML 1.2 subset used by GitHub issue forms and fails closed
 on unsupported YAML directives, anchors/aliases, or multi-document streams. No
 manual-only criterion applies; live GitHub UI rendering of issue forms remains
 outside local host tests.
+
+## TC-CI-CHECKOUT-EVIDENCE-001: Verify Build checkout contract and shell verification behavior
+
+- **Feature / originating issue:** `workflow-governance` /
+  [#461](https://github.com/laqieer/fireemblem8-expansion/issues/461)
+  (part of [#399](https://github.com/laqieer/fireemblem8-expansion/issues/399),
+  [#391](https://github.com/laqieer/fireemblem8-expansion/issues/391), and
+  [#386](https://github.com/laqieer/fireemblem8-expansion/issues/386)).
+- **Supported configuration or artifact:** Linux source checkout with Python 3,
+  Bash, and Git. No ROM, emulator, ARM toolchain, network checkout, or GitHub
+  credentials are required.
+- **Prerequisites and clean starting state:** start at the repository root on a
+  clean checkout with `.github/workflows/build.yml` unchanged. The suite owns
+  disposable temporary Git checkouts under ignored `build/test-artifacts/`.
+
+### Actions
+
+1. Run the focused checkout contract suite on the current seven-worker Build
+   job graph (`host-tests`, `workflow-pilot-tests`, `build`,
+   `extended-host-tests`, `ownership-probe-tests`, `game-localization-tests`,
+   and `legacy`):
+
+   ```bash
+   python3 -m unittest tests.workflows.test_build_ci_checkout -v
+   ```
+
+2. Run the related workflow topology and upstream-verifier suites:
+
+   ```bash
+   python3 -m unittest tests.workflows.test_build_ci_topology tests.upstream_port.test_verify -v
+   ```
+
+3. Exercise the disposable refactor and negative controls against
+   `.github/workflows/build.yml` (then restore any modified copy):
+   - Change `printf 'checkout.sha=%s\n' "$ACTUAL_SHA"` to equivalent double
+     quoting (`printf "checkout.sha=%s\n" "$ACTUAL_SHA"`) or equivalent
+     formatting (`printf '%s=%s\n' checkout.sha "$ACTUAL_SHA"`).
+   - Mutate shell verification semantics to single-quoted variables
+     (`test '$ACTUAL_SHA' = '$EXPECTED_BUILD_SHA'`), single-quoted command
+     substitution (`ACTUAL_SHA='$(git rev-parse HEAD)'`), unquoted variables
+     (`test $ACTUAL_SHA = $EXPECTED_BUILD_SHA`), no-op self-comparison
+     (`test "$ACTUAL_SHA" = "$ACTUAL_SHA"`), or bypass (`|| true`, `run: true`,
+     hardcoded SHA, empty-expected bypass).
+   - Mutate checkout structure to hide the pinned `actions/checkout` SHA in an
+     inline or preceding comment while using `actions/checkout@main`, change
+     action/ref/job/fetch-depth/submodules/persist-credentials, omit or
+     disable verification with `if: false` or `continue-on-error: true`, drop
+     or misplace full-mode conditions, misorder checkout and verification, or
+     substitute raw event/merge-ref fallbacks.
+
+### Expected result
+
+The clean workflow passes parsed structural checks for every required worker
+(exact event-derived `EXPECTED_BUILD_SHA`, pinned `actions/checkout` SHA, ref,
+`fetch-depth: 0`, `submodules: recursive`, `persist-credentials: false`,
+applicable full/metadata step conditions on `host-tests` and `build`, and
+immediately following `Verify checked-out revision`) plus behavioral execution
+of each worker's actual extracted shell script against a two-commit detached
+temporary Git checkout. Matching actual and expected Git heads exit `0` with
+exact `checkout.sha=<HEAD>\n` stdout, empty stderr, and no `GITHUB_ENV`,
+`GITHUB_PATH`, or worktree side effects. Semantically equivalent `printf`
+quote and formatting refactors pass the checkout contract and workflow parser
+(and pass topology checks on workers outside `host-tests`'s independent
+pre-pilot mask-prevention lock).
+
+### Negative control
+
+Mismatched actual versus expected Git heads, empty `EXPECTED_BUILD_SHA`,
+word-splitting mismatch inputs, and non-Git directories each exit non-zero.
+Every shell-semantics mutation (including single-quoted `'$ACTUAL_SHA'`,
+single-quoted command substitution, unquoted `test`, no-op self-comparison,
+hardcoded SHA, `|| true`, `run: true`, spoofed stdout, and `GITHUB_ENV`
+writes) fails when executing the extracted script even when `shlex`-normalized
+command tokens remain identical. A checkout pin hidden in a comment, wrong
+action/ref/job/parameter, absent/disabled (`if: false`)/skipped/misordered
+verification step, missing or misplaced full-mode condition, and wrong SHA or
+raw event/merge-ref fallback each fail the maintained suite.
+
+### Interactions and save compatibility
+
+Depends on `scripts/upstream_port/verify.py`'s existing parsed workflow
+structure and literal run-script extractor, plus `tests/workflows/test_build_ci_topology.py`'s
+independent `host-tests` pre-pilot mask-prevention boundary and summary/remote
+completion gates. Introduces no new CI gate, service, feature flag, or network
+checkout. This is a host/workflow test-evidence case with no target-ROM,
+RAM, save/migration, generated-data, localization, modern debug/release,
+gameplay, or archival behavior change.
+
+### Automation
+
+- `python3 -m unittest tests.workflows.test_build_ci_checkout -v`
+  -- `tests/workflows/test_build_ci_checkout.py`: validates parsed workflow
+  structure for all seven workers plus `event-router` and executes every
+  worker's extracted verification shell script against isolated real temporary
+  Git checkouts, including equivalent `printf` refactors and shell/structural
+  negative controls.
+- `python3 -m unittest tests.workflows.test_build_ci_topology tests.upstream_port.test_verify -v`
+  -- `tests/workflows/test_build_ci_topology.py` and
+  `tests/upstream_port/test_verify.py`: preserve full workflow topology,
+  pre-pilot mask isolation, and closed source/target verifier equivalence.
+
+### Cleanup and limitations
+
+The test class removes its own temporary Git checkout directory under
+`build/test-artifacts/` during `tearDownClass`; reset any disposable workflow
+mutation copies afterward. Host execution proves extracted verification script
+semantics against real local Git checkouts and parsed workflow contracts, not
+live GitHub Actions runner availability or target-ROM behavior. No subjective
+manual criterion applies.
+
