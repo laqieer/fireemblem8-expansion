@@ -1490,6 +1490,7 @@ class RendererQualificationTests(unittest.TestCase):
         from scripts.localization.game_locales.width_contract import (
             _scalar_width,
             compute_substitution_bounds,
+            validate_payload_width,
         )
 
         # 1. IA_LOCK_3 is 0x0400 (1 << 10, monster weapon -> 3 rows); 0x4000 is IA_NEGATE_FLYING
@@ -1498,11 +1499,28 @@ class RendererQualificationTests(unittest.TestCase):
         self.assertEqual(_helpbox_rows_for_item_attributes(0x0001 | 0x4000), 1)
         self.assertEqual(_helpbox_rows_for_item_attributes(0x0004), 2)
 
-        # 2. Fixed English names reject unsupported control opcodes such as [....] (0x04).
+        # 2. Fixed English names reject unsupported control opcodes such as [....] (0x04)
+        #    and interior 0x1F, while accepting a single trailing 0x1F stripped by SetMsgTerminator.
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             aliases = work / "aliases.json"
-            aliases.write_text('{"schema_version": 1, "locales": {}}\n', encoding="ascii")
+            aliases.write_text(
+                json.dumps({
+                    "kind": "fe8u-fixed-width-display-aliases",
+                    "schema_version": 1,
+                    "policy": {
+                        "aliases_are_surface_specific": True,
+                        "canonical_catalog_payloads_unchanged": True,
+                        "every_canonical_overflow_requires_alias": True,
+                        "non_overflow_aliases_forbidden": True,
+                    },
+                    "aliases": {
+                        "ja": {"character_name_40": {}, "class_name_64": {}, "item_name_56": {}},
+                        "zh-Hans": {"character_name_40": {}, "class_name_64": {}, "item_name_56": {}},
+                    },
+                }),
+                encoding="ascii",
+            )
             with self.assertRaisesRegex(FixedWidthLabelError, "control opcode 0x04"):
                 build_fixed_width_label_metrics(
                     ROOT,
@@ -1515,6 +1533,29 @@ class RendererQualificationTests(unittest.TestCase):
                         "item_name_56": frozenset(),
                     },
                 )
+            with self.assertRaisesRegex(FixedWidthLabelError, "control opcode 0x1F"):
+                build_fixed_width_label_metrics(
+                    ROOT,
+                    localized_payloads={"en": {1: b"A\x1fB\x00"}},
+                    aliases_path=aliases,
+                    fallback_payloads={1: b"A\x1fB\x00"},
+                    compiled_surface_targets={
+                        "character_name_40": frozenset((1,)),
+                        "class_name_64": frozenset(),
+                        "item_name_56": frozenset(),
+                    },
+                )
+            build_fixed_width_label_metrics(
+                ROOT,
+                localized_payloads={"en": {1: b"AB\x1f\x00"}},
+                aliases_path=aliases,
+                fallback_payloads={1: b"AB\x1f\x00"},
+                compiled_surface_targets={
+                    "character_name_40": frozenset((1,)),
+                    "class_name_64": frozenset(),
+                    "item_name_56": frozenset(),
+                },
+            )
 
         # 3. Non-English locales must NOT resolve scalar > 0x7F via ascii_widths (e.g. 0xE9).
         ascii_with_e9 = {c: 6 for c in range(0x20, 0x7F)}
