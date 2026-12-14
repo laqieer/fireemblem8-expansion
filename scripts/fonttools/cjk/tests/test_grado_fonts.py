@@ -200,6 +200,37 @@ class GradoCjkFontTests(unittest.TestCase):
             with self.assertRaisesRegex(CjkFontError, "fallback corpus SHA-256 drift"):
                 self.mod.check_grado_fonts(d)
 
+            # 4b. FEBuilder fallback .2bpp tamper WITH updated manifest SHA-256 hits generation-report check!
+            d = base / "tamper_fallback_bitmap_report"
+            _copy_grado_font_tree(d)
+            cp_bytes = (d / "graphics/fonts/grado/ja.system.codepoints.u32le").read_bytes()
+            scalars = struct.unpack(f"<{len(cp_bytes) // 4}I", cp_bytes)
+            fb_idx = scalars.index(0x9949)  # 饉: FEBuilder fallback glyph in ja.system
+            bm_path = d / "graphics/fonts/grado/ja.system.glyphs.2bpp"
+            raw = bytearray(bm_path.read_bytes())
+            raw[fb_idx * 64] ^= 0xFF
+            bm_path.write_bytes(bytes(raw))
+            mp = d / "graphics/fonts/grado/manifest.json"
+            mdoc = json.loads(mp.read_text(encoding="utf-8"))
+            mdoc["assets"]["ja.system"]["bitmap"]["sha256"] = self.mod.sha256_bytes(bytes(raw))
+            mp.write_bytes(self.mod.json_bytes(mdoc))
+            with self.assertRaisesRegex(CjkFontError, r"FEBuilder fallback glyph U\+9949 drifted from generation report"):
+                self.mod.check_grado_fonts(d)
+
+            # 4c. FEBuilder fallback .widths.u8 tamper WITH updated manifest SHA-256 hits generation-report check!
+            d = base / "tamper_fallback_width_report"
+            _copy_grado_font_tree(d)
+            w_path = d / "graphics/fonts/grado/ja.system.widths.u8"
+            wraw = bytearray(w_path.read_bytes())
+            wraw[fb_idx] = 16 if wraw[fb_idx] != 16 else 15
+            w_path.write_bytes(bytes(wraw))
+            mp = d / "graphics/fonts/grado/manifest.json"
+            mdoc = json.loads(mp.read_text(encoding="utf-8"))
+            mdoc["assets"]["ja.system"]["widths"]["sha256"] = self.mod.sha256_bytes(bytes(wraw))
+            mp.write_bytes(self.mod.json_bytes(mdoc))
+            with self.assertRaisesRegex(CjkFontError, r"FEBuilder fallback glyph U\+9949 drifted from generation report"):
+                self.mod.check_grado_fonts(d)
+
             # 5. Corrupted FEBuilder gate outcome fails loudly.
             d = base / "bad_gate"
             _copy_grado_font_tree(d)
@@ -222,6 +253,89 @@ class GradoCjkFontTests(unittest.TestCase):
             fw_p.write_text(fw_p.read_text(encoding="utf-8") + "\u9F9F", encoding="utf-8")
             with self.assertRaisesRegex(CjkFontError, "framework baseline scalar"):
                 self.mod.check_grado_fonts(d)
+
+    def test_extractor_covers_required_surfaces_and_excludes_editorial_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "design"
+            (repo / "docs/05_scripts/locales/ja/chapters").mkdir(parents=True)
+            (repo / "docs/05_scripts/chapters").mkdir(parents=True)
+            (repo / "docs/05_scripts/supports").mkdir(parents=True)
+            (repo / "docs/01_reference").mkdir(parents=True)
+
+            # JA chapter with heading title, header metadata (excluded), fenced dialogue + ＜系统＞ + inline （旁白）, and un-backticked choice table.
+            (repo / "docs/05_scripts/locales/ja/chapters/CH11_SCRIPT.md").write_text(
+                "# CH11 - 飢饉の冬\n"
+                "状態：草稿（既読対象外）\n\n"
+                "| Direction | Label | Preview |\n|---|---|---|\n"
+                "| CENTRAL | 築城 | 抑止料 |\n\n"
+                "```text\n"
+                "＜系统＞半島の被災地が救済候補になった。\n"
+                "杜塞尔[肖像:沉痛]：アメリア！<停顿>（旁白）<换行>光。\n"
+                "```\n",
+                encoding="utf-8",
+            )
+            # ZH chapter with scene metadata (excluded), fenced 对白 (＜系统＞ + in-dialogue · choice), and 选项与分支.
+            (repo / "docs/05_scripts/chapters/CH18_SCRIPT.md").write_text(
+                "# CH-18 摄政之终\n\n"
+                "```text\n"
+                "场景 ID：SCN-TEST\n"
+                "镜头／单位动作：镜头移至北闸§→≈\n"
+                "对白：\n"
+                "  ＜系统＞目标：守住广场。\n"
+                "  ＜选择＞\n"
+                "    · 生擒 → 设:STATE-X=CAPTURED\n"
+                "  阿米莉娅[肖像:凝重]：前路在脚下。<换行>\n"
+                "选项与分支：\n"
+                "  ＜选择＞\n"
+                "    · 强枢续存（默认） → 设:STATE-DIR=CENTRAL\n"
+                "  ＜复确认＞是/否（不可逆）\n"
+                "事件效果：移除单位\n"
+                "```\n",
+                encoding="utf-8",
+            )
+            (repo / "docs/05_scripts/supports/SUPPORT_001.md").write_text("```text\n对白：\n  友：好。\n```\n", encoding="utf-8")
+            (repo / "docs/05_scripts/ENDING_SCRIPTS.md").write_text("```text\n对白：\n  （旁白）终。\n```\n", encoding="utf-8")
+            (repo / "docs/05_scripts/locales/EARLY_UI_TEXT.md").write_text(
+                "| Owner | Surface | zh-Hans | en | ja |\n|---|---|---|---|---|\n"
+                "| `CH-00` | Title | 葬礼 | Funeral | 葬儀 |\n",
+                encoding="utf-8",
+            )
+            # §2 player-facing lore term included; §7 internal system table excluded.
+            (repo / "docs/01_reference/TERMINOLOGY_AND_NAMING.md").write_text(
+                "## 2. 世界与国家\n| 术语 | 英文 |\n|---|---|\n| 赔款 | Reparations |\n\n"
+                "## 7. 游戏与系统术语\n| 术语 | 英文 |\n|---|---|\n| 內部键 | InternalKey |\n",
+                encoding="utf-8",
+            )
+
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.email", "test@example.invalid"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True)
+            subprocess.run(["git", "add", "."], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "fixture"], cwd=repo, check=True)
+
+            sets, meta = self.mod._extract_design_corpus(repo)
+            self.assertEqual(meta["ja_files"], 1)
+            self.assertEqual(meta["zh_files"], 3)
+            self.assertEqual(meta["ui_rows"], 1)
+
+            # JA positive controls: title (饉/冬), ＜系统＞ (島), un-backticked choice (築/抑/料), UI (儀), dialogue (光).
+            for ch in ("饉", "冬", "築", "島", "儀"):
+                self.assertIn(ord(ch), sets["ja"]["system"])
+            for ch in ("島", "光", "抑", "料"):
+                self.assertIn(ord(ch), sets["ja"]["talk"])
+            # JA negative controls: header metadata (稿/既), inline editorial (旁/沉/痛), control tags.
+            for ch in ("稿", "既", "旁", "沉", "痛"):
+                self.assertNotIn(ord(ch), sets["ja"]["talk"])
+                self.assertNotIn(ord(ch), sets["ja"]["system"])
+
+            # ZH positive controls: in-dialogue choice (擒), 选项与分支 choice (枢), ＜系统＞ (广), §2 lore (赔), UI (葬).
+            for ch in ("擒", "枢", "广", "赔", "葬"):
+                self.assertIn(ord(ch), sets["zh-Hans"]["system"])
+            self.assertIn(ord("脚"), sets["zh-Hans"]["talk"])
+            # ZH negative controls: scene metadata (闸/§/→/≈/移), §7 internal table (內), （默认） editorial suffix (默).
+            for ch in ("闸", "§", "→", "≈", "移", "內", "默"):
+                self.assertNotIn(ord(ch), sets["zh-Hans"]["talk"])
+                self.assertNotIn(ord(ch), sets["zh-Hans"]["system"])
 
 
 @unittest.skipUnless(
@@ -264,8 +378,9 @@ class GradoCjkFontNativeTests(unittest.TestCase):
             parts = line.split()
             if len(parts) >= 4 and parts[3].startswith("gLocalizedFont"):
                 sizes[parts[3]] = int(parts[1])
-        sections: set[str] = set()
+        sections: set[str] | None = None
         if objdump_bin:
+            sections = set()
             sec_out = subprocess.check_output(
                 [objdump_bin, "-h", str(obj_path)],
                 cwd=ROOT,
@@ -332,7 +447,7 @@ class GradoCjkFontNativeTests(unittest.TestCase):
                 self.assertEqual(default_sizes[f"gLocalizedFont{sym_stem}Codepoints"], d_count * 4)
                 self.assertEqual(default_sizes[f"gLocalizedFont{sym_stem}Widths"], d_count)
                 self.assertEqual(default_sizes[f"gLocalizedFont{sym_stem}Bitmaps"], d_count * 64)
-                if grado_sections:
+                if grado_sections is not None:
                     for suffix in (".codepoints", ".widths", ".bitmaps"):
                         self.assertIn(sec_base + suffix, grado_sections)
 

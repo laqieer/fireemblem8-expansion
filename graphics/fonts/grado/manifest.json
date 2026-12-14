@@ -148,6 +148,10 @@
       "path": "examples/restoration-of-grado/fonts/febuilder-gates.json",
       "sha256": "160b4dc9ff4bbc0d82f1863d22dd3ca8a55db15e221b6f2b66907aa093452a62"
     },
+    "febuilder_generation_report": {
+      "path": "examples/restoration-of-grado/fonts/febuilder-generation-report.json",
+      "sha256": "23922ba7242088aa2d1c4dff2b658262494f5b9beae3a92a05e0935f5fbd3132"
+    },
     "febuilder_manifest": {
       "path": "examples/restoration-of-grado/fonts/febuilder-manifest.json",
       "sha256": "0dc76822a637353733441f8ca8abc001762049da63cf66f5eb8598e094c4849e"

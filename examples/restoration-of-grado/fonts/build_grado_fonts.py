@@ -593,7 +593,7 @@ def _run_febuilder_gates(
             "result": "all FEBuilder schema-v1 gates exited 0",
             "schema_version": 1,
         }
-        return febuilder_payloads, gates_doc, gen_doc
+        return febuilder_payloads, gates_doc, gen_report_bytes
 
 
 def _assemble_fehrr_first_outputs(
@@ -606,6 +606,7 @@ def _assemble_fehrr_first_outputs(
     fallback_corpora_bytes: Mapping[str, bytes],
     febuilder_payloads: Mapping[str, Mapping[int, Tuple[int, bytes]]],
     gates_doc: Mapping[str, Any],
+    gen_report_bytes: bytes,
     inventory_doc: Mapping[str, Any],
 ) -> Dict[str, bytes]:
     """Combine FEHRR (priority 1) + FEBuilderGBA (fallback-only) into compact Grado font binaries."""
@@ -618,6 +619,7 @@ def _assemble_fehrr_first_outputs(
 
     outputs[(GRADO_FONT_META_ROOT / "febuilder-manifest.json").as_posix()] = manifest_bytes
     outputs[(GRADO_FONT_META_ROOT / "febuilder-gates.json").as_posix()] = gates_bytes
+    outputs[(GRADO_FONT_META_ROOT / "febuilder-generation-report.json").as_posix()] = gen_report_bytes
     outputs[(GRADO_FONT_META_ROOT / "inventory.json").as_posix()] = inventory_bytes
     outputs[(GRADO_FONT_META_ROOT / "fehrr-sources.json").as_posix()] = fehrr_lock_bytes
     for job_id, cdata in corpora_bytes.items():
@@ -739,6 +741,10 @@ def _assemble_fehrr_first_outputs(
                 "path": (GRADO_FONT_META_ROOT / "febuilder-gates.json").as_posix(),
                 "sha256": sha256_bytes(gates_bytes),
             },
+            "febuilder_generation_report": {
+                "path": (GRADO_FONT_META_ROOT / "febuilder-generation-report.json").as_posix(),
+                "sha256": sha256_bytes(gen_report_bytes),
+            },
             "fehrr_priority": {
                 "path": (GRADO_FONT_META_ROOT / "fehrr-sources.json").as_posix(),
                 "sha256": sha256_bytes(fehrr_lock_bytes),
@@ -854,7 +860,7 @@ def generate_grado_fonts(
     manifest_doc = _build_febuilder_manifest(repo_root, fallback_corpora_bytes)
     manifest_bytes = json_bytes(manifest_doc)
 
-    febuilder_payloads, gates_doc, _ = _run_febuilder_gates(
+    febuilder_payloads, gates_doc, gen_report_bytes = _run_febuilder_gates(
         repo_root=repo_root,
         manifest_bytes=manifest_bytes,
         fallback_corpora_bytes=fallback_corpora_bytes,
@@ -872,6 +878,7 @@ def generate_grado_fonts(
         fallback_corpora_bytes=fallback_corpora_bytes,
         febuilder_payloads=febuilder_payloads,
         gates_doc=gates_doc,
+        gen_report_bytes=gen_report_bytes,
         inventory_doc=inventory_doc,
     )
     # Determinism check: re-extract corpus & re-assemble to verify byte-identical outputs.
@@ -888,6 +895,7 @@ def generate_grado_fonts(
         fallback_corpora_bytes=fallback_corpora_bytes,
         febuilder_payloads=febuilder_payloads,
         gates_doc=gates_doc,
+        gen_report_bytes=gen_report_bytes,
         inventory_doc=inventory_doc,
     )
     if outputs != repeated:
@@ -918,11 +926,11 @@ def check_grado_fonts(repo_root: Path) -> Dict[str, Any]:
     if manifest.get("kind") != "grado-project-cjk-font-assets" or manifest.get("schema_version") != 2:
         raise CjkFontError(f"{manifest_path}: unsupported schema or kind")
 
-    # 1. Verify all four source metadata files match recorded SHA-256 digests.
+    # 1. Verify all five source metadata files match recorded SHA-256 digests.
     sources = manifest.get("sources")
     if not isinstance(sources, dict):
         raise CjkFontError(f"{manifest_path}: missing sources")
-    for key in ("inventory", "febuilder_manifest", "febuilder_gates", "fehrr_priority"):
+    for key in ("inventory", "febuilder_manifest", "febuilder_gates", "febuilder_generation_report", "fehrr_priority"):
         rec = sources.get(key)
         if not isinstance(rec, dict) or not isinstance(rec.get("path"), str):
             raise CjkFontError(f"{manifest_path}: missing source record {key!r}")
@@ -936,6 +944,7 @@ def check_grado_fonts(repo_root: Path) -> Dict[str, Any]:
     inventory = json.loads((repo_root / sources["inventory"]["path"]).read_text(encoding="utf-8"))
     fb_manifest = json.loads((repo_root / sources["febuilder_manifest"]["path"]).read_text(encoding="utf-8"))
     gates = json.loads((repo_root / sources["febuilder_gates"]["path"]).read_text(encoding="utf-8"))
+    gen_report = json.loads((repo_root / sources["febuilder_generation_report"]["path"]).read_text(encoding="utf-8"))
     try:
         fehrr_lock = decode_index(read_index_bytes(repo_root / sources["fehrr_priority"]["path"]))
     except ResourceIndexError as exc:
@@ -945,6 +954,32 @@ def check_grado_fonts(repo_root: Path) -> Dict[str, Any]:
         raise CjkFontError("manifest fehrr_priority.policy does not match FEHRR_PRIORITY_POLICY")
     if fehrr_lock.get("selection_policy") != FEHRR_PRIORITY_POLICY:
         raise CjkFontError("fehrr-sources.json selection_policy does not match FEHRR_PRIORITY_POLICY")
+
+    # Verify febuilder-generation-report.json matches febuilder-gates.json and index per-scalar fallback rows.
+    gen_report_sha = sources["febuilder_generation_report"]["sha256"]
+    if gates.get("files", {}).get("generation_report_sha256") != gen_report_sha:
+        raise CjkFontError("febuilder-gates.json generation_report_sha256 mismatch")
+    if (
+        gen_report.get("schemaVersion") != 1
+        or gen_report.get("mode") != "generate"
+        or gen_report.get("outcomes") != []
+        or gen_report.get("manifestSha256") != sources["febuilder_manifest"]["sha256"]
+    ):
+        raise CjkFontError("febuilder-generation-report.json header/manifest/outcomes invalid")
+    gen_rows_by_prefix: Dict[str, Dict[int, Tuple[int, str]]] = {}
+    for rep_job in gen_report.get("jobs", ()):
+        jid = rep_job.get("id", "")
+        loc, style = jid.rsplit("-", 1)
+        prefix = f"{loc}.{style}"
+        per_sc: Dict[int, Tuple[int, str]] = {}
+        for row in rep_job.get("rows", rep_job.get("glyphs", ())):
+            sc = int(row["unicodeScalar"]) if "unicodeScalar" in row else int(str(row["scalar"])[2:], 16)
+            w = int(row["width"])
+            h = str(row["packedSha256"] if "packedSha256" in row else row["packed_sha256"])
+            if not _HEX64_RE.fullmatch(h):
+                raise CjkFontError(f"febuilder-generation-report.json {prefix}: invalid packed hash for U+{sc:04X}")
+            per_sc[sc] = (w, h)
+        gen_rows_by_prefix[prefix] = per_sc
 
     # 2. Verify fb_manifest schema, pinned Noto/OFL hashes, and fallback-corpora files.
     if fb_manifest.get("schemaVersion") != 1 or not isinstance(fb_manifest.get("jobs"), list):
@@ -1120,6 +1155,17 @@ def check_grado_fonts(repo_root: Path) -> Dict[str, Any]:
         manifest_fallbacks = fb_fallback_scalars.get(prefix, ())
         if manifest_fallbacks != expected_fallbacks:
             raise CjkFontError(f"{prefix}: fallback-corpora scalars do not match FEHRR-missing partition")
+        # Verify EVERY FEBuilder fallback glyph's width and 64-byte packed_sha256 against the qualified generation report.
+        rep_rows = gen_rows_by_prefix.get(prefix, {})
+        if tuple(sorted(rep_rows)) != expected_fallbacks:
+            raise CjkFontError(f"{prefix}: febuilder-generation-report scalars do not match fallback partition")
+        for sc in expected_fallbacks:
+            i = idx_map[sc]
+            exp_w, exp_hash = rep_rows[sc]
+            if w_bytes[i] != exp_w or sha256_bytes(bm_bytes[i * 64:(i + 1) * 64]) != exp_hash:
+                raise CjkFontError(
+                    f"{prefix}: FEBuilder fallback glyph {scalar_text(sc)} drifted from generation report"
+                )
 
         # Verify Grado corpus is a strict superset of framework baseline corpus for this locale/style.
         fw_base = (repo_root / f"fonts/cjk/corpora/{loc}.{style}.txt").read_text(encoding="utf-8")
