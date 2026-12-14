@@ -1658,16 +1658,24 @@ def assess_candidate(state, record, decision, pr, session, facts, triage, checks
     if len(full) == 1:
         run = full[0]
         prior_workflows = {item["workflow_id"] for item in record.get("prior_full_attempts", ())}
+        prior_conclusions = {item["attempt"]: item["conclusion"]
+                             for item in record.get("prior_full_attempts", ())}
         watchers_for_run = [item for item in state["watchers"] if item["run_id"] == run.run_id]
         watcher_workflows = {item["run"]["workflow_id"] for item in watchers_for_run
                              if item["run"] is not None}
         expected_workflows = prior_workflows | watcher_workflows
         watcher_conflict = (
             any(item["head_sha"] != pr.head_sha for item in watchers_for_run)
+            or any(item["attempt"] > run.run_attempt for item in watchers_for_run)
             or any(
                 item["attempt"] == run.run_attempt and item["run"] is not None
                 and item["run"]["status"] == "completed"
                 and (run.status != "completed" or item["run"]["conclusion"] != run.conclusion)
+                for item in watchers_for_run)
+            or any(
+                item["attempt"] in prior_conclusions and item["run"] is not None
+                and item["run"]["status"] == "completed"
+                and item["run"]["conclusion"] != prior_conclusions[item["attempt"]]
                 for item in watchers_for_run)
         )
         if record["full_run_id"] not in (None, run.run_id):
@@ -1961,14 +1969,21 @@ def reconcile_full_rerun(client, state_path, pr):
         if (any(item["workflow_id"] != workflow.workflow_id for item in existing_prior)
                 or len(existing_prior) + (run.run_attempt - record["full_attempt"]) > MAX_PRIOR_FULL_ATTEMPTS):
             return {"state": "rerun-uncertain", "head_sha": pr.head_sha}
+        prior_conclusions = {item["attempt"]: item["conclusion"] for item in existing_prior}
         watchers_for_run = [item for item in state["watchers"] if item["run_id"] == run.run_id]
         if (any(item["head_sha"] != pr.head_sha for item in watchers_for_run)
+                or any(item["attempt"] > run.run_attempt for item in watchers_for_run)
                 or any(item["run"] is not None and item["run"]["workflow_id"] != workflow.workflow_id
                        for item in watchers_for_run)
                 or any(
                     item["attempt"] == run.run_attempt and item["run"] is not None
                     and item["run"]["status"] == "completed"
                     and (run.status != "completed" or item["run"]["conclusion"] != run.conclusion)
+                    for item in watchers_for_run)
+                or any(
+                    item["attempt"] in prior_conclusions and item["run"] is not None
+                    and item["run"]["status"] == "completed"
+                    and item["run"]["conclusion"] != prior_conclusions[item["attempt"]]
                     for item in watchers_for_run)):
             return {"state": "rerun-uncertain", "head_sha": pr.head_sha}
         try:

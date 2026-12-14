@@ -922,12 +922,16 @@ audio or human-approval criterion is added.
    (`wrong-full-run`), older or equal attempts, wrong head/base/base-ref/
    branch/workflow/event, unknown/unclassified/stale/duplicate/newer-historical
    runs, incomplete/mismatched/unavailable prior attempts, watcher/provider
-   conclusion contradictions, unacknowledged review-first dispatch, abandoned
+   conclusion contradictions (including a newer recorded attempt in
+   `state["watchers"]` or a completed watcher contradicting stored
+   `prior_full_attempts`), unacknowledged review-first dispatch, abandoned
    candidates (`accepted-review-or-security-finding` and
    `superseded-head-or-base`), live PR drift (marking abandonment without
    promoting), sibling-candidate run hijacking, and invalid
    `prior_full_attempts` schema/runtime mutations while keeping legacy v3
-   state without `prior_full_attempts` valid.
+   state without `prior_full_attempts` valid. Only full **"Re-run all jobs"**
+   attempts are accepted; partial **"Re-run failed jobs"** attempts remain
+   intentionally fail-closed in `pr_metadata.list_candidate_runs`.
 8. Compile actual Git ancestry for an unrelated master advance. The frozen
    merge base remains valid and no candidate is cancelled. A changed head,
    base ref or unique merge base supersedes the old binding.

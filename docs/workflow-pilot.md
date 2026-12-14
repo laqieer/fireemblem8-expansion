@@ -423,6 +423,14 @@ watchers. The existing assignment/handoff and watcher schemas remain valid.
    are never promoted (live drift records `superseded-head-or-base`). Binding
    a rerun never waives complete full-job success or any review, security,
    local, objective/manual, master-Build or remote-completion gate.
+   Only complete **"Re-run all jobs"** attempts (`actions/runs/<run_id>/rerun`)
+   are reconcilable: partial **"Re-run failed jobs"** attempts reuse prior
+   jobs with `runner_group_id: null` and pre-rerun job timestamps, and remain
+   intentionally fail-closed in `pr_metadata.list_candidate_runs`. Both
+   `assess_candidate` and `reconcile_full_rerun` also reject stale attempts
+   when `state["watchers"]` already records a newer attempt (`attempt >
+   run.run_attempt`) or a completed watcher contradicting any stored entry in
+   `prior_full_attempts`.
 6. When a run becomes visible, use the existing #178 `reserve_watcher` /
    `finish_watcher` / `reconcile_run` interfaces and exactly one attached
    bounded shell watcher per run/attempt. A reasoning agent never waits.

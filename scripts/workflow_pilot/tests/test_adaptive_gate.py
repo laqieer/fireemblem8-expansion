@@ -1949,6 +1949,53 @@ class GateTests(unittest.TestCase):
             gate.cancel_abandoned(cancel_client, path, saved["candidates"][0], good2)
         self.assertEqual(len(cancel_calls), 1)
 
+        # Watcher recording a newer attempt (> run.run_attempt) blocks stale attempt
+        # admission in both assess_candidate and reconcile_full_rerun.
+        newer_watcher_state = copy.deepcopy(self.state)
+        newer_proc = self.fixture.waiting_process()
+        handoff.reserve_watcher(newer_watcher_state, "watch-newer-attempt-3", 2, 3,
+                                self.pr.head_sha, newer_proc.pid)
+        self._finish_test_watcher(newer_watcher_state, "watch-newer-attempt-3", newer_proc)
+        with patch.object(observations, "github_run", return_value={
+            "repository": self.pr.repository, "run_id": 2, "attempt": 3,
+            "head_sha": self.pr.head_sha, "workflow_id": good2.workflow_id,
+            "status": "completed", "conclusion": "failure", "observed_at": observations.utc_now(),
+        }):
+            handoff.reconcile_run(newer_watcher_state, 2)
+        write_json(path, newer_watcher_state)
+        with patch.object(github, "list_candidate_runs", return_value=(good2,)), \
+             patch.object(github, "fetch_pull_request", return_value=self.pr):
+            self.assertEqual(gate.reconcile_full_rerun(client, path, self.pr)["state"], "rerun-uncertain")
+        newer_watcher_state["candidates"][0]["full_attempt"] = 2
+        stale_assess = self.assess(state=newer_watcher_state, record=newer_watcher_state["candidates"][0],
+                                   runs=(good2,))
+        self.assertFalse(stale_assess["merge_eligible"])
+        self.assertIn("unproven-full-run-ownership", stale_assess["missing"])
+
+        # Completed watcher contradicting an already-stored prior_full_attempts entry
+        # blocks both assess_candidate and subsequent reconcile_full_rerun (2 -> 3).
+        prior_conflict_state = copy.deepcopy(saved)
+        prior_conflict_state["candidates"][0]["abandoned_reason"] = None
+        conflict_proc = self.fixture.waiting_process()
+        handoff.reserve_watcher(prior_conflict_state, "watch-prior-conflict-1", 2, 1,
+                                self.pr.head_sha, conflict_proc.pid)
+        self._finish_test_watcher(prior_conflict_state, "watch-prior-conflict-1", conflict_proc)
+        with patch.object(observations, "github_run", return_value={
+            "repository": self.pr.repository, "run_id": 2, "attempt": 1,
+            "head_sha": self.pr.head_sha, "workflow_id": good2.workflow_id,
+            "status": "completed", "conclusion": "failure", "observed_at": observations.utc_now(),
+        }):
+            handoff.reconcile_run(prior_conflict_state, 2)
+        conflict_assess = self.assess(
+            state=prior_conflict_state, record=prior_conflict_state["candidates"][0], runs=(good2,))
+        self.assertFalse(conflict_assess["merge_eligible"])
+        self.assertIn("unproven-full-run-ownership", conflict_assess["missing"])
+        good3 = replace(good2, run_attempt=3)
+        write_json(path, prior_conflict_state)
+        with patch.object(github, "list_candidate_runs", return_value=(good3,)), \
+             patch.object(github, "fetch_pull_request", return_value=self.pr):
+            self.assertEqual(gate.reconcile_full_rerun(client, path, self.pr)["state"], "rerun-uncertain")
+
     def test_rerun_reconciliation_parses_unpatched_provider_run_and_attempt_responses(self):
         from scripts.workflow_pilot.tests import test_pr_metadata as fixtures
         self.decision = model_control(gate.select_mode(
