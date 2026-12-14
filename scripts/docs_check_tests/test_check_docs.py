@@ -1559,6 +1559,12 @@ class TesterCaseRegistryTests(unittest.TestCase):
                             "test_captured_source_digest_rejects_raced_fifo_without_blocking_or_leaking -v",
                         },
                     },
+                    "TC-CI-ISSUE-FORMS-001": {
+                        "document": "docs/test-cases/workflow-governance.md",
+                        "commands": {
+                            "python3 -m unittest tests.workflows.test_issue_templates -v",
+                        },
+                    },
                 },
             },
         }

@@ -647,6 +647,8 @@
         "https://github.com/laqieer/fireemblem8-expansion/issues/380",
         "https://github.com/laqieer/fireemblem8-expansion/issues/390",
         "https://github.com/laqieer/fireemblem8-expansion/issues/445",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/463",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/53",
         "https://github.com/laqieer/fireemblem8-expansion/issues/503"
       ],
       "reference": ".github/skills/development-workflow/SKILL.md",
@@ -690,7 +692,8 @@
         "TC-PROBE-PRODUCER-CACHE-LIFETIME-001",
         "TC-PROBE-CONTENT-PUBLICATION-001",
         "TC-PROBE-PENDING-ADMISSION-001",
-        "TC-PROBE-OBSERVATION-ALLOWANCE-001"
+        "TC-PROBE-OBSERVATION-ALLOWANCE-001",
+        "TC-CI-ISSUE-FORMS-001"
       ]
     },
     {
@@ -5616,6 +5619,36 @@
         {
           "command": "python3 -m unittest scripts.assets.tests.test_manifest.AssetManifestTests.test_captured_discovery_matches_git_validated_rendering scripts.assets.tests.test_manifest.AssetManifestTests.test_captured_discovery_rejects_missing_source_membership scripts.assets.tests.test_manifest.AssetManifestTests.test_captured_discovery_rejects_malformed_admission scripts.assets.tests.test_manifest.AssetManifestTests.test_captured_discovery_keeps_source_path_validation scripts.assets.tests.test_manifest.AssetManifestTests.test_discovery_artifact_uses_same_validation_rendering_and_logical_path scripts.assets.tests.test_manifest.AssetManifestTests.test_discovery_artifact_rejects_malformed_or_escaping_outputs scripts.assets.tests.test_manifest.AssetManifestTests.test_discovery_artifact_requires_complete_captured_identity scripts.assets.tests.test_manifest.AssetManifestTests.test_discovery_artifact_rejects_nonregular_identity_modes_before_opening_sources scripts.assets.tests.test_manifest.AssetManifestTests.test_discovery_artifact_rejects_manifest_fifo_before_parsing scripts.assets.tests.test_manifest.AssetManifestTests.test_discovery_artifact_parses_replaced_manifest_from_verified_bytes scripts.assets.tests.test_manifest.AssetManifestTests.test_discovery_artifact_does_not_require_new_hashlib_file_digest_api scripts.assets.tests.test_manifest.AssetManifestTests.test_discovery_artifact_make_behavior_uses_equivalent_input_metadata scripts.assets.tests.test_manifest.AssetManifestTests.test_captured_source_digest_rejects_raced_fifo_without_blocking_or_leaking -v",
           "evidence": "scripts/assets/tests/test_manifest.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-CI-ISSUE-FORMS-001",
+      "title": "Validate issue forms and chooser structurally",
+      "feature_id": "workflow-governance",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/463",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/53"
+      ],
+      "document": "docs/test-cases/workflow-governance.md",
+      "anchor": "tc-ci-issue-forms-001-validate-issue-forms-and-chooser-structurally",
+      "profiles": [
+        "Standalone Linux Python 3 stdlib checkout",
+        "Repository host-tests environment"
+      ],
+      "purpose": "Replace brittle raw-text issue-form checks with structural YAML evidence preserving #53's feature-case, bug-reproduction, regression-case, screenshot, unique-ID, and chooser contracts without adding third-party YAML dependencies.",
+      "prerequisites": "Clean source checkout with committed .github/ISSUE_TEMPLATE/{feature_request,bug_report,config}.yml; no credentials, network, ROM, or live GitHub issue creation required.",
+      "actions": "Run python3 -m unittest tests.workflows.test_issue_templates -v from the repository root to parse and validate the committed forms/chooser alongside disposable in-memory structural mutation, equivalent-formatting, equivalent-wording, and isolated python3 -I -S stdlib controls.",
+      "expected_result": "The committed feature form, bug form, and chooser pass structural validation on parsed YAML data, enforcing boolean validations.required on required fields and checkbox options, unique parsed field IDs, upload screenshots, meaningful #53 case-procedure guidance, and boolean blank_issues_enabled: false with Discussions routing; equivalent YAML quoting/spacing/styles and equivalent user-facing wording pass.",
+      "negative_control": "Disposable in-memory mutations fail explicitly for optional tester_cases or regression_case with literal required: true in placeholders/comments, quoted duplicate field IDs ('non_goals', \"logs\"), blank_issues_enabled: true with false in a comment, malformed YAML and duplicate block/flow mapping keys, missing required fields, optional submission_checks options, non-upload screenshots, wrong labels, and stripped case-procedure guidance.",
+      "interactions": "Depends on GitHub issue-form YAML files and the existing tests/workflows host-test runner; dependent #399; conflicts only with concurrent edits to the issue forms or test_issue_templates.py.",
+      "save_compatibility": "Host-only test and documentation change; no gameplay, profile, save/config, locale, generated game data, ROM/RAM, modern debug/release, or archival behavior impact.",
+      "cleanup": "All mutation and refactor fixtures run in memory; no repository file, temporary directory, or live GitHub state is modified.",
+      "limitations": "The stdlib parser covers the YAML 1.2 subset used by GitHub issue forms and rejects unsupported YAML directives, anchors/aliases, and multi-document streams. Live GitHub UI rendering is outside host tests; no manual-only criterion applies.",
+      "automation": [
+        {
+          "command": "python3 -m unittest tests.workflows.test_issue_templates -v",
+          "evidence": "tests/workflows/test_issue_templates.py"
         }
       ]
     },

@@ -1,8 +1,15 @@
-"""Static contract tests for repository issue forms."""
+"""Structural contract tests for repository GitHub issue forms and chooser.
+
+Uses a strict stdlib-only YAML 1.2 subset parser (zero external dependencies,
+preserving standalone local execution and the hash-locked host environment).
+"""
 
 from __future__ import annotations
 
+import inspect
 import re
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -12,46 +19,1138 @@ TEMPLATE_ROOT = ROOT / ".github" / "ISSUE_TEMPLATE"
 FEATURE = TEMPLATE_ROOT / "feature_request.yml"
 BUG = TEMPLATE_ROOT / "bug_report.yml"
 CONFIG = TEMPLATE_ROOT / "config.yml"
+DISCUSSIONS_URL = "https://github.com/laqieer/fireemblem8-expansion/discussions"
 ID_RE = re.compile(r"^[a-z][a-z0-9_]*$")
-BLOCK_RE = re.compile(r"(?m)^  - type: ")
+VALID_FIELD_TYPES = frozenset(
+    {"markdown", "input", "textarea", "dropdown", "checkboxes", "upload"}
+)
+BLOCK_HEADER_RE = re.compile(
+    r"^([|>])(?:([1-9])([-+])?|([-+])([1-9])?)?(?:[ \t]+#.*|[ \t]*)$"
+)
+INT_RE = re.compile(r"^[-+]?(?:0|[1-9][0-9]*)$")
+FLOAT_RE = re.compile(
+    r"^[-+]?(?:(?:[0-9]+\.[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?|[0-9]+[eE][-+]?[0-9]+)$"
+)
+FORBIDDEN_PLAIN_STARTS = frozenset("@`&*!%,]}?")
+DOUBLE_ESCAPES = {
+    "0": "\0",
+    "a": "\a",
+    "b": "\b",
+    "t": "\t",
+    "\t": "\t",
+    "n": "\n",
+    "v": "\v",
+    "f": "\f",
+    "r": "\r",
+    "e": "\x1b",
+    " ": " ",
+    '"': '"',
+    "/": "/",
+    "\\": "\\",
+    "N": "\u0085",
+    "_": "\u00a0",
+    "L": "\u2028",
+    "P": "\u2029",
+}
 
 
-def body_blocks(text: str) -> list[str]:
-    parts = BLOCK_RE.split(text)
-    return [part for part in parts[1:] if part.strip()]
+class YamlError(ValueError):
+    """Raised when YAML input is syntactically invalid or repeats a key."""
 
 
-def block_id(block: str) -> str | None:
-    match = re.search(r"(?m)^    id: ([a-z0-9_]+)$", block)
-    return match.group(1) if match else None
+def _is_document_marker(line: str, marker: str) -> bool:
+    return line == marker or (
+        line.startswith(marker) and line[3:4] in (" ", "\t")
+    )
 
 
-def fields(text: str) -> dict[str, str]:
-    result = {}
-    for block in body_blocks(text):
-        field_id = block_id(block)
-        if field_id is not None:
-            result[field_id] = block
-    return result
+def _strip_inline_comment(text: str) -> str:
+    for idx, ch in enumerate(text):
+        if ch == "#" and (idx == 0 or text[idx - 1] in (" ", "\t")):
+            return text[:idx].rstrip(" \t")
+    return text.rstrip(" \t")
 
 
-class IssueTemplateTests(unittest.TestCase):
-    def test_forms_have_required_top_level_shape_and_unique_ids(self):
-        for path in (FEATURE, BUG):
-            with self.subTest(path=path):
-                text = path.read_text(encoding="utf-8")
-                self.assertRegex(text, r"(?m)^name: .+$")
-                self.assertRegex(text, r"(?m)^description: .+$")
-                self.assertIn("\nbody:\n", text)
+def _resolve_plain_scalar(text: str) -> object:
+    if text in ("", "null", "Null", "NULL", "~"):
+        return None
+    if text in ("true", "True", "TRUE"):
+        return True
+    if text in ("false", "False", "FALSE"):
+        return False
+    if INT_RE.fullmatch(text):
+        return int(text)
+    if FLOAT_RE.fullmatch(text):
+        return float(text)
+    return text
 
-                ids = [field_id for block in body_blocks(text) if (field_id := block_id(block))]
-                self.assertEqual(len(ids), len(set(ids)))
-                self.assertTrue(all(ID_RE.fullmatch(field_id) for field_id in ids))
 
-    def test_feature_form_requires_review_contract(self):
-        text = FEATURE.read_text(encoding="utf-8")
-        form_fields = fields(text)
-        required = {
+def _check_plain_scalar_syntax(text: str, lineno: int) -> None:
+    if not text:
+        return
+    if text[0] in FORBIDDEN_PLAIN_STARTS:
+        raise YamlError(
+            f"line {lineno}: invalid leading indicator {text[0]!r} in plain scalar"
+        )
+    if text[0] in (":", "-") and (len(text) == 1 or text[1] in (" ", "\t")):
+        raise YamlError(
+            f"line {lineno}: invalid leading indicator {text[0]!r} in plain scalar"
+        )
+    for idx, ch in enumerate(text):
+        if ch == ":" and (idx + 1 == len(text) or text[idx + 1] in (" ", "\t")):
+            raise YamlError(
+                f"line {lineno}: unquoted ': ' is not valid inside a plain scalar"
+            )
+
+
+def _scan_single_quoted(text: str, start: int, lineno: int) -> tuple[str, int]:
+    idx = start + 1
+    out: list[str] = []
+    n = len(text)
+    while idx < n:
+        ch = text[idx]
+        if ch == "'":
+            if idx + 1 < n and text[idx + 1] == "'":
+                out.append("'")
+                idx += 2
+                continue
+            return "".join(out), idx + 1
+        out.append(ch)
+        idx += 1
+    raise YamlError(f"line {lineno}: unterminated single-quoted string")
+
+
+def _scan_double_quoted(text: str, start: int, lineno: int) -> tuple[str, int]:
+    idx = start + 1
+    out: list[str] = []
+    n = len(text)
+    while idx < n:
+        ch = text[idx]
+        if ch == '"':
+            return "".join(out), idx + 1
+        if ch == "\\":
+            idx += 1
+            if idx >= n:
+                raise YamlError(f"line {lineno}: unterminated escape sequence")
+            esc = text[idx]
+            if esc in DOUBLE_ESCAPES:
+                out.append(DOUBLE_ESCAPES[esc])
+                idx += 1
+            elif esc == "\n":
+                idx += 1
+                while idx < n and text[idx] in (" ", "\t"):
+                    idx += 1
+            elif esc in ("x", "u", "U"):
+                width = {"x": 2, "u": 4, "U": 8}[esc]
+                hex_part = text[idx + 1 : idx + 1 + width]
+                if len(hex_part) != width or not all(
+                    c in "0123456789abcdefABCDEF" for c in hex_part
+                ):
+                    raise YamlError(
+                        f"line {lineno}: invalid \\{esc} unicode escape"
+                    )
+                out.append(chr(int(hex_part, 16)))
+                idx += 1 + width
+            else:
+                raise YamlError(
+                    f"line {lineno}: unknown escape sequence '\\{esc}'"
+                )
+            continue
+        out.append(ch)
+        idx += 1
+    raise YamlError(f"line {lineno}: unterminated double-quoted string")
+
+
+def _check_trailing_comment(rest: str, lineno: int) -> None:
+    stripped = rest.lstrip(" \t")
+    if stripped and not stripped.startswith("#"):
+        raise YamlError(f"line {lineno}: unexpected trailing content {stripped!r}")
+
+
+def _split_mapping_entry(content: str, lineno: int) -> tuple[str, str] | None:
+    if not content or content[0] in ("[", "{"):
+        return None
+    if content[0] == "'":
+        key, pos = _scan_single_quoted(content, 0, lineno)
+        while pos < len(content) and content[pos] in (" ", "\t"):
+            pos += 1
+        if pos < len(content) and content[pos] == ":" and (
+            pos + 1 == len(content) or content[pos + 1] in (" ", "\t")
+        ):
+            return key, content[pos + 1 :]
+        return None
+    if content[0] == '"':
+        key, pos = _scan_double_quoted(content, 0, lineno)
+        while pos < len(content) and content[pos] in (" ", "\t"):
+            pos += 1
+        if pos < len(content) and content[pos] == ":" and (
+            pos + 1 == len(content) or content[pos + 1] in (" ", "\t")
+        ):
+            return key, content[pos + 1 :]
+        return None
+    if content[0] in FORBIDDEN_PLAIN_STARTS or content[0] == ":":
+        return None
+    for idx, ch in enumerate(content):
+        if ch == "#" and idx > 0 and content[idx - 1] in (" ", "\t"):
+            return None
+        if ch == ":" and (idx + 1 == len(content) or content[idx + 1] in (" ", "\t")):
+            key = content[:idx].rstrip(" \t")
+            if not key:
+                raise YamlError(f"line {lineno}: empty mapping key")
+            return key, content[idx + 1 :]
+    return None
+
+
+def _is_seq_content(content: str) -> bool:
+    return content == "-" or (content.startswith("-") and content[1] in (" ", "\t"))
+
+
+def _fold_block_lines(lines: list[str]) -> str:
+    if not lines:
+        return ""
+    parts: list[str] = []
+    prev_more_indented = False
+    empty_run = 0
+    for line in lines:
+        if line == "":
+            empty_run += 1
+            continue
+        more_indented = line[0] in (" ", "\t")
+        if parts:
+            if prev_more_indented or more_indented:
+                parts.append("\n" * (1 + empty_run))
+            elif empty_run > 0:
+                parts.append("\n" * empty_run)
+            else:
+                parts.append(" ")
+        elif empty_run > 0:
+            parts.append("\n" * empty_run)
+        parts.append(line)
+        prev_more_indented = more_indented
+        empty_run = 0
+    if empty_run > 0:
+        parts.append("\n" * empty_run)
+    return "".join(parts)
+
+
+class _FlowParser:
+    def __init__(self, text: str, lineno: int) -> None:
+        self.text = text
+        self.lineno = lineno
+        self.pos = 0
+        self.n = len(text)
+
+    def _skip_ws_and_comments(self) -> None:
+        while self.pos < self.n:
+            ch = self.text[self.pos]
+            if ch in (" ", "\t", "\n"):
+                if ch == "\n":
+                    self.lineno += 1
+                self.pos += 1
+            elif ch == "#":
+                while self.pos < self.n and self.text[self.pos] != "\n":
+                    self.pos += 1
+            else:
+                break
+
+    def parse(self) -> tuple[object, int]:
+        value = self._parse_value()
+        return value, self.pos
+
+    def _parse_value(self) -> object:
+        self._skip_ws_and_comments()
+        if self.pos >= self.n:
+            raise YamlError(f"line {self.lineno}: unexpected end of flow value")
+        ch = self.text[self.pos]
+        if ch == "[":
+            return self._parse_seq()
+        if ch == "{":
+            return self._parse_map()
+        if ch == "'":
+            val, self.pos = _scan_single_quoted(self.text, self.pos, self.lineno)
+            return val
+        if ch == '"':
+            val, self.pos = _scan_double_quoted(self.text, self.pos, self.lineno)
+            return val
+        return self._parse_plain()
+
+    def _parse_seq(self) -> list[object]:
+        start_line = self.lineno
+        self.pos += 1
+        items: list[object] = []
+        self._skip_ws_and_comments()
+        if self.pos < self.n and self.text[self.pos] == "]":
+            self.pos += 1
+            return items
+        while True:
+            self._skip_ws_and_comments()
+            if self.pos >= self.n:
+                raise YamlError(f"line {start_line}: unclosed flow sequence '['")
+            if self.text[self.pos] in (",", "]"):
+                raise YamlError(
+                    f"line {self.lineno}: unexpected {self.text[self.pos]!r} in flow sequence"
+                )
+            items.append(self._parse_value())
+            self._skip_ws_and_comments()
+            if self.pos >= self.n:
+                raise YamlError(f"line {start_line}: unclosed flow sequence '['")
+            ch = self.text[self.pos]
+            if ch == ",":
+                self.pos += 1
+                self._skip_ws_and_comments()
+                if self.pos < self.n and self.text[self.pos] == "]":
+                    self.pos += 1
+                    return items
+            elif ch == "]":
+                self.pos += 1
+                return items
+            else:
+                raise YamlError(
+                    f"line {self.lineno}: expected ',' or ']' in flow sequence, got {ch!r}"
+                )
+
+    def _parse_map(self) -> dict[object, object]:
+        start_line = self.lineno
+        self.pos += 1
+        mapping: dict[object, object] = {}
+        self._skip_ws_and_comments()
+        if self.pos < self.n and self.text[self.pos] == "}":
+            self.pos += 1
+            return mapping
+        while True:
+            self._skip_ws_and_comments()
+            if self.pos >= self.n:
+                raise YamlError(f"line {start_line}: unclosed flow mapping '{{'")
+            if self.text[self.pos] in (",", "}"):
+                raise YamlError(
+                    f"line {self.lineno}: unexpected {self.text[self.pos]!r} in flow mapping"
+                )
+            key = self._parse_value()
+            if isinstance(key, (list, dict)):
+                raise YamlError(f"line {self.lineno}: unhashable flow mapping key")
+            self._skip_ws_and_comments()
+            if self.pos >= self.n or self.text[self.pos] != ":":
+                raise YamlError(f"line {self.lineno}: expected ':' in flow mapping")
+            self.pos += 1
+            self._skip_ws_and_comments()
+            if self.pos < self.n and self.text[self.pos] in (",", "}"):
+                val = None
+            else:
+                val = self._parse_value()
+            if key in mapping:
+                raise YamlError(
+                    f"line {self.lineno}: duplicate mapping key {key!r}"
+                )
+            mapping[key] = val
+            self._skip_ws_and_comments()
+            if self.pos >= self.n:
+                raise YamlError(f"line {start_line}: unclosed flow mapping '{{'")
+            ch = self.text[self.pos]
+            if ch == ",":
+                self.pos += 1
+                self._skip_ws_and_comments()
+                if self.pos < self.n and self.text[self.pos] == "}":
+                    self.pos += 1
+                    return mapping
+            elif ch == "}":
+                self.pos += 1
+                return mapping
+            else:
+                raise YamlError(
+                    f"line {self.lineno}: expected ',' or '}}' in flow mapping, got {ch!r}"
+                )
+
+    def _parse_plain(self) -> object:
+        start = self.pos
+        while self.pos < self.n:
+            ch = self.text[self.pos]
+            if ch in (",", "]", "}", "[", "{"):
+                break
+            if ch == "#" and self.pos > start and self.text[self.pos - 1] in (
+                " ",
+                "\t",
+                "\n",
+            ):
+                break
+            if ch == ":" and (
+                self.pos + 1 == self.n
+                or self.text[self.pos + 1] in (" ", "\t", "\n", ",", "]", "}", "[", "{")
+            ):
+                break
+            if ch == "\n":
+                self.lineno += 1
+            self.pos += 1
+        raw = self.text[start : self.pos].strip(" \t\n")
+        if not raw:
+            raise YamlError(f"line {self.lineno}: expected value in flow collection")
+        if raw[0] in FORBIDDEN_PLAIN_STARTS:
+            raise YamlError(
+                f"line {self.lineno}: invalid indicator {raw[0]!r} in flow scalar"
+            )
+        raw = re.sub(r"[ \t]*\n[ \t]*", " ", raw)
+        return _resolve_plain_scalar(raw)
+
+
+class _YamlParser:
+    def __init__(self, text: str) -> None:
+        normalized = text.replace("\r\n", "\n")
+        if "\r" in normalized:
+            raise YamlError("bare carriage return is not allowed in YAML")
+        self.ended_with_newline = normalized.endswith("\n")
+        self.lines = (
+            normalized[:-1].split("\n")
+            if self.ended_with_newline
+            else normalized.split("\n")
+        )
+        self.n = len(self.lines)
+        self.pos = 0
+
+    def _indent_of(self, line: str, lineno: int) -> int:
+        indent = len(line) - len(line.lstrip(" "))
+        if indent < len(line) and line[indent] == "\t":
+            raise YamlError(
+                f"line {lineno}: tab character is not allowed in indentation"
+            )
+        return indent
+
+    def _skip_blank_and_comments(self) -> None:
+        while self.pos < self.n:
+            line = self.lines[self.pos]
+            if not line.strip(" \t"):
+                self.pos += 1
+                continue
+            indent = self._indent_of(line, self.pos + 1)
+            if line[indent] == "#":
+                self.pos += 1
+                continue
+            break
+
+    def parse_document(self) -> object:
+        self._skip_blank_and_comments()
+        if self.pos >= self.n:
+            raise YamlError("empty YAML document")
+        first = self.lines[self.pos]
+        if _is_document_marker(first, "---"):
+            _check_trailing_comment(first[3:], self.pos + 1)
+            self.pos += 1
+            self._skip_blank_and_comments()
+            if self.pos >= self.n:
+                raise YamlError("empty YAML document after '---'")
+        if _is_document_marker(self.lines[self.pos], "..."):
+            raise YamlError("empty YAML document before '...'")
+        root_indent = self._indent_of(self.lines[self.pos], self.pos + 1)
+        result = self._parse_block_node(root_indent)
+        self._skip_blank_and_comments()
+        if self.pos < self.n and _is_document_marker(self.lines[self.pos], "..."):
+            _check_trailing_comment(self.lines[self.pos][3:], self.pos + 1)
+            self.pos += 1
+            self._skip_blank_and_comments()
+        if self.pos < self.n:
+            raise YamlError(
+                f"line {self.pos + 1}: unexpected trailing content {self.lines[self.pos]!r}"
+            )
+        return result
+
+    def _parse_block_node(self, indent: int) -> object:
+        line = self.lines[self.pos]
+        lineno = self.pos + 1
+        content = line[indent:]
+        if _is_seq_content(content):
+            return self._parse_block_sequence(indent)
+        if content[0] in ("[", "{"):
+            return self._parse_flow_from(content, lineno, indent)
+        if _split_mapping_entry(content, lineno) is not None:
+            return self._parse_block_mapping(indent)
+        return self._parse_inline_value(
+            content, lineno, parent_indent=indent - 1, allow_same_indent_seq=False
+        )
+
+    def _parse_block_mapping(
+        self, indent: int, first_entry: tuple[str, str, int] | None = None
+    ) -> dict[str, object]:
+        mapping: dict[str, object] = {}
+        if first_entry is not None:
+            key, raw_val, lineno = first_entry
+            mapping[key] = self._parse_inline_value(
+                raw_val, lineno, parent_indent=indent, allow_same_indent_seq=True
+            )
+        while True:
+            self._skip_blank_and_comments()
+            if self.pos >= self.n:
+                break
+            line = self.lines[self.pos]
+            lineno = self.pos + 1
+            if _is_document_marker(line, "...") or _is_document_marker(line, "---"):
+                break
+            cur_indent = self._indent_of(line, lineno)
+            if cur_indent < indent:
+                break
+            if cur_indent > indent:
+                raise YamlError(
+                    f"line {lineno}: unexpected indentation (expected {indent}, got {cur_indent})"
+                )
+            content = line[cur_indent:]
+            if _is_seq_content(content):
+                break
+            entry = _split_mapping_entry(content, lineno)
+            if entry is None:
+                raise YamlError(
+                    f"line {lineno}: expected mapping entry 'key: value'"
+                )
+            key, raw_val = entry
+            if key in mapping:
+                raise YamlError(f"line {lineno}: duplicate mapping key {key!r}")
+            self.pos += 1
+            mapping[key] = self._parse_inline_value(
+                raw_val, lineno, parent_indent=indent, allow_same_indent_seq=True
+            )
+        return mapping
+
+    def _parse_block_sequence(self, indent: int) -> list[object]:
+        items: list[object] = []
+        while True:
+            self._skip_blank_and_comments()
+            if self.pos >= self.n:
+                break
+            line = self.lines[self.pos]
+            lineno = self.pos + 1
+            if _is_document_marker(line, "...") or _is_document_marker(line, "---"):
+                break
+            cur_indent = self._indent_of(line, lineno)
+            if cur_indent < indent:
+                break
+            if cur_indent > indent:
+                raise YamlError(
+                    f"line {lineno}: unexpected indentation in sequence (expected {indent}, got {cur_indent})"
+                )
+            content = line[cur_indent:]
+            if not _is_seq_content(content):
+                break
+            after_dash = content[1:]
+            self.pos += 1
+            stripped = after_dash.lstrip(" \t")
+            if not stripped or stripped.startswith("#"):
+                self._skip_blank_and_comments()
+                if self.pos >= self.n:
+                    items.append(None)
+                    continue
+                next_line = self.lines[self.pos]
+                next_lineno = self.pos + 1
+                if _is_document_marker(next_line, "...") or _is_document_marker(
+                    next_line, "---"
+                ):
+                    items.append(None)
+                    continue
+                next_indent = self._indent_of(next_line, next_lineno)
+                if next_indent > indent:
+                    items.append(self._parse_block_node(next_indent))
+                else:
+                    items.append(None)
+                continue
+            if "\t" in after_dash[: len(after_dash) - len(stripped)]:
+                raise YamlError(
+                    f"line {lineno}: tab character is not allowed after '-'"
+                )
+            item_indent = cur_indent + 1 + (len(after_dash) - len(stripped))
+            if _is_seq_content(stripped):
+                nested = self._parse_inline_nested_seq(stripped, item_indent, lineno)
+                items.append(nested)
+                continue
+            entry = _split_mapping_entry(stripped, lineno)
+            if entry is not None:
+                key, raw_val = entry
+                items.append(
+                    self._parse_block_mapping(
+                        item_indent, first_entry=(key, raw_val, lineno)
+                    )
+                )
+            else:
+                items.append(
+                    self._parse_inline_value(
+                        stripped,
+                        lineno,
+                        parent_indent=item_indent,
+                        allow_same_indent_seq=False,
+                    )
+                )
+        return items
+
+    def _parse_inline_nested_seq(
+        self, content: str, item_indent: int, lineno: int
+    ) -> list[object]:
+        # Synthetic line rewind so nested `- - item` uses the standard sequence parser.
+        saved = self.lines[self.pos - 1]
+        self.pos -= 1
+        self.lines[self.pos] = (" " * item_indent) + content
+        try:
+            return self._parse_block_sequence(item_indent)
+        finally:
+            self.lines[lineno - 1] = saved
+
+    def _parse_inline_value(
+        self,
+        raw_val: str,
+        lineno: int,
+        *,
+        parent_indent: int,
+        allow_same_indent_seq: bool,
+    ) -> object:
+        val = raw_val.lstrip(" \t")
+        if not val or val.startswith("#"):
+            self._skip_blank_and_comments()
+            if self.pos >= self.n:
+                return None
+            next_line = self.lines[self.pos]
+            next_lineno = self.pos + 1
+            if _is_document_marker(next_line, "...") or _is_document_marker(
+                next_line, "---"
+            ):
+                return None
+            next_indent = self._indent_of(next_line, next_lineno)
+            if (
+                allow_same_indent_seq
+                and next_indent == parent_indent
+                and _is_seq_content(next_line[next_indent:])
+            ):
+                return self._parse_block_sequence(next_indent)
+            if next_indent > parent_indent:
+                return self._parse_block_node(next_indent)
+            return None
+
+        if val[0] in ("|", ">"):
+            match = BLOCK_HEADER_RE.fullmatch(val)
+            if match is None:
+                raise YamlError(
+                    f"line {lineno}: invalid block scalar header {val!r}"
+                )
+            style = match.group(1)
+            indent_str = match.group(2) or match.group(5)
+            chomp = match.group(3) or match.group(4)
+            return self._parse_block_scalar(
+                style,
+                int(indent_str) if indent_str else None,
+                chomp,
+                parent_indent,
+                lineno,
+            )
+
+        if val[0] in ("[", "{"):
+            return self._parse_flow_from(val, lineno, parent_indent)
+
+        if val[0] in ("'", '"'):
+            return self._parse_quoted_scalar(val, lineno, parent_indent)
+
+        first = _strip_inline_comment(val)
+        _check_plain_scalar_syntax(first, lineno)
+        parts = [first]
+        empty_breaks = 0
+        while self.pos < self.n:
+            peek = self.lines[self.pos]
+            if not peek.strip(" \t"):
+                empty_breaks += 1
+                self.pos += 1
+                continue
+            if _is_document_marker(peek, "...") or _is_document_marker(peek, "---"):
+                break
+            peek_indent = self._indent_of(peek, self.pos + 1)
+            if peek[peek_indent] == "#":
+                break
+            if peek_indent <= parent_indent:
+                break
+            cont = peek[peek_indent:]
+            if _is_seq_content(cont):
+                break
+            cont_clean = _strip_inline_comment(cont)
+            _check_plain_scalar_syntax(cont_clean, self.pos + 1)
+            if empty_breaks > 0:
+                parts.append("\n" * empty_breaks + cont_clean)
+            else:
+                parts.append(" " + cont_clean)
+            empty_breaks = 0
+            self.pos += 1
+        combined = "".join(parts)
+        return _resolve_plain_scalar(combined)
+
+    def _parse_quoted_scalar(
+        self, first: str, lineno: int, parent_indent: int
+    ) -> str:
+        quote = first[0]
+        scanner = _scan_single_quoted if quote == "'" else _scan_double_quoted
+        buf = first
+        while True:
+            try:
+                value, end = scanner(buf, 0, lineno)
+                _check_trailing_comment(buf[end:], lineno)
+                return value
+            except YamlError as exc:
+                if "unterminated" not in str(exc) or self.pos >= self.n:
+                    raise
+                next_line = self.lines[self.pos]
+                if _is_document_marker(next_line, "...") or _is_document_marker(
+                    next_line, "---"
+                ):
+                    raise
+                if next_line.strip(" \t"):
+                    next_indent = self._indent_of(next_line, self.pos + 1)
+                    if next_indent <= parent_indent:
+                        raise
+                    cont = next_line.lstrip(" \t")
+                    trailing_slashes = len(buf) - len(buf.rstrip("\\"))
+                    if quote == '"' and trailing_slashes % 2 == 1:
+                        buf = buf + "\n" + cont
+                    elif buf.endswith("\n"):
+                        buf = buf + cont
+                    else:
+                        buf = buf.rstrip(" \t") + " " + cont
+                else:
+                    buf = buf + "\n"
+                self.pos += 1
+
+    def _parse_flow_from(
+        self, first: str, lineno: int, parent_indent: int
+    ) -> object:
+        # Gather enough lines to balance flow brackets while honoring quotes/comments.
+        chunks = [first]
+        while True:
+            joined = "\n".join(chunks)
+            parser = _FlowParser(joined, lineno)
+            try:
+                value, end = parser.parse()
+                _check_trailing_comment(joined[end:], parser.lineno)
+                return value
+            except YamlError as exc:
+                if "unclosed" not in str(exc) and "unexpected end" not in str(exc):
+                    raise
+                if self.pos >= self.n:
+                    raise
+                next_line = self.lines[self.pos]
+                if _is_document_marker(next_line, "...") or _is_document_marker(
+                    next_line, "---"
+                ):
+                    raise
+                if next_line.strip(" \t"):
+                    next_indent = self._indent_of(next_line, self.pos + 1)
+                    if next_indent < parent_indent:
+                        raise
+                chunks.append(next_line)
+                self.pos += 1
+
+    def _parse_block_scalar(
+        self,
+        style: str,
+        indent_indicator: int | None,
+        chomp: str | None,
+        parent_indent: int,
+        header_lineno: int,
+    ) -> str:
+        if indent_indicator is not None:
+            block_indent = parent_indent + indent_indicator
+        else:
+            block_indent = None
+            max_blank_spaces = 0
+            scan = self.pos
+            while scan < self.n:
+                raw = self.lines[scan]
+                if raw.strip(" ") == "":
+                    if len(raw) > max_blank_spaces:
+                        max_blank_spaces = len(raw)
+                    scan += 1
+                    continue
+                leading = len(raw) - len(raw.lstrip(" "))
+                if leading <= parent_indent:
+                    break
+                block_indent = leading
+                if max_blank_spaces > block_indent:
+                    raise YamlError(
+                        f"line {header_lineno}: leading blank line in block scalar "
+                        "has more spaces than first content line"
+                    )
+                break
+
+        raw_entries: list[tuple[bool, str]] = []
+        if block_indent is None:
+            while self.pos < self.n and self.lines[self.pos].strip(" ") == "":
+                raw_entries.append((True, ""))
+                self.pos += 1
+        else:
+            prefix = " " * block_indent
+            while self.pos < self.n:
+                raw = self.lines[self.pos]
+                if raw.strip(" ") == "":
+                    if len(raw) <= block_indent:
+                        raw_entries.append((True, ""))
+                    else:
+                        raw_entries.append((False, raw[block_indent:]))
+                    self.pos += 1
+                elif raw.startswith(prefix):
+                    raw_entries.append((False, raw[block_indent:]))
+                    self.pos += 1
+                else:
+                    break
+
+        trailing_empty = 0
+        while raw_entries and raw_entries[-1][0]:
+            raw_entries.pop()
+            trailing_empty += 1
+
+        if not raw_entries:
+            return "\n" * trailing_empty if chomp == "+" else ""
+
+        content_lines = [text for _, text in raw_entries]
+        if style == "|":
+            body = "\n".join(content_lines)
+        else:
+            body = _fold_block_lines(content_lines)
+
+        has_final_break = (
+            self.pos < self.n or self.ended_with_newline or trailing_empty > 0
+        )
+        if chomp == "-":
+            return body
+        if chomp == "+":
+            trailing = trailing_empty - (
+                0 if (self.pos < self.n or self.ended_with_newline) else 1
+            )
+            return body + "\n" * ((1 if has_final_break else 0) + max(0, trailing))
+        return body + ("\n" if has_final_break else "")
+
+
+def parse_yaml(text: str) -> object:
+    """Parse a YAML 1.2 document strictly, rejecting malformed syntax and duplicate keys."""
+    return _YamlParser(text).parse_document()
+
+
+# ---------------------------------------------------------------------------
+# Structural GitHub Issue Form & Chooser Contract Validators
+# ---------------------------------------------------------------------------
+
+
+def _is_non_empty_str(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _validate_common_form(data: object) -> tuple[dict[str, dict[str, object]], list[str]]:
+    errors: list[str] = []
+    fields_by_id: dict[str, dict[str, object]] = {}
+    if not isinstance(data, dict):
+        return fields_by_id, ["form root must be a YAML mapping"]
+
+    if not _is_non_empty_str(data.get("name")):
+        errors.append("top-level 'name' must be a non-empty string")
+    if not _is_non_empty_str(data.get("description")):
+        errors.append("top-level 'description' must be a non-empty string")
+
+    labels = data.get("labels")
+    if not isinstance(labels, list) or not labels or not all(
+        _is_non_empty_str(item) for item in labels
+    ):
+        errors.append("top-level 'labels' must be a non-empty sequence of strings")
+
+    body = data.get("body")
+    if not isinstance(body, list) or not body:
+        errors.append("top-level 'body' must be a non-empty sequence of field mappings")
+        return fields_by_id, errors
+
+    seen_ids: set[str] = set()
+    for idx, item in enumerate(body):
+        if not isinstance(item, dict):
+            errors.append(f"body[{idx}] must be a mapping")
+            continue
+        field_type = item.get("type")
+        if not isinstance(field_type, str) or field_type not in VALID_FIELD_TYPES:
+            errors.append(
+                f"body[{idx}] has invalid or missing type {field_type!r}"
+            )
+            continue
+        attributes = item.get("attributes")
+        if not isinstance(attributes, dict):
+            errors.append(f"body[{idx}] must define an 'attributes' mapping")
+            continue
+
+        if field_type == "markdown":
+            if not _is_non_empty_str(attributes.get("value")):
+                errors.append(f"body[{idx}] markdown block needs non-empty attributes.value")
+            if "id" in item and item["id"] is not None:
+                field_id = item["id"]
+                if not isinstance(field_id, str) or not ID_RE.fullmatch(field_id):
+                    errors.append(f"body[{idx}] has invalid id {field_id!r}")
+                elif field_id in seen_ids:
+                    errors.append(f"duplicate field id {field_id!r}")
+                else:
+                    seen_ids.add(field_id)
+                    fields_by_id[field_id] = item
+            continue
+
+        field_id = item.get("id")
+        if not isinstance(field_id, str) or not ID_RE.fullmatch(field_id):
+            errors.append(
+                f"body[{idx}] ({field_type}) must define a valid snake_case id, got {field_id!r}"
+            )
+            continue
+        if field_id in seen_ids:
+            errors.append(f"duplicate field id {field_id!r}")
+        else:
+            seen_ids.add(field_id)
+            fields_by_id[field_id] = item
+
+        if not _is_non_empty_str(attributes.get("label")):
+            errors.append(f"field {field_id!r} must define a non-empty attributes.label")
+
+        if "validations" in item and item["validations"] is not None:
+            validations = item["validations"]
+            if not isinstance(validations, dict):
+                errors.append(f"field {field_id!r} validations must be a mapping")
+            elif "required" in validations and not isinstance(
+                validations["required"], bool
+            ):
+                errors.append(
+                    f"field {field_id!r} validations.required must be a boolean"
+                )
+
+        if field_type == "checkboxes":
+            options = attributes.get("options")
+            if not isinstance(options, list) or not options:
+                errors.append(
+                    f"checkboxes field {field_id!r} must define non-empty attributes.options"
+                )
+            else:
+                for opt_idx, option in enumerate(options):
+                    if not isinstance(option, dict):
+                        errors.append(
+                            f"field {field_id!r} option[{opt_idx}] must be a mapping"
+                        )
+                        continue
+                    if not _is_non_empty_str(option.get("label")):
+                        errors.append(
+                            f"field {field_id!r} option[{opt_idx}] needs non-empty label"
+                        )
+                    if "required" in option and not isinstance(
+                        option["required"], bool
+                    ):
+                        errors.append(
+                            f"field {field_id!r} option[{opt_idx}].required must be a boolean"
+                        )
+
+    return fields_by_id, errors
+
+
+def _require_fields(
+    fields_by_id: dict[str, dict[str, object]],
+    required_ids: tuple[str, ...],
+    errors: list[str],
+) -> None:
+    for field_id in required_ids:
+        field = fields_by_id.get(field_id)
+        if field is None:
+            errors.append(f"missing required field {field_id!r}")
+            continue
+        validations = field.get("validations")
+        if not isinstance(validations, dict) or validations.get("required") is not True:
+            errors.append(
+                f"field {field_id!r} must set validations.required to boolean true"
+            )
+
+
+def _require_submission_checks(
+    fields_by_id: dict[str, dict[str, object]],
+    errors: list[str],
+    *,
+    is_bug: bool,
+) -> None:
+    field = fields_by_id.get("submission_checks")
+    if field is None:
+        errors.append("missing required field 'submission_checks'")
+        return
+    if field.get("type") != "checkboxes":
+        errors.append("field 'submission_checks' must have type 'checkboxes'")
+        return
+    options = field.get("attributes", {}).get("options")
+    if not isinstance(options, list) or not options:
+        errors.append("field 'submission_checks' must define non-empty options")
+        return
+
+    required_labels: list[str] = []
+    for idx, option in enumerate(options):
+        if not isinstance(option, dict):
+            continue
+        if option.get("required") is not True:
+            errors.append(
+                f"submission_checks option[{idx}] must set required to boolean true"
+            )
+            continue
+        label = option.get("label")
+        if isinstance(label, str):
+            required_labels.append(label.lower())
+
+    if not any(
+        re.search(r"\broms?\b", label) and re.search(r"\bcopyright", label)
+        for label in required_labels
+    ):
+        errors.append(
+            "submission_checks must include a required option prohibiting ROMs and copyrighted assets"
+        )
+    if is_bug:
+        if not any(
+            re.search(r"\bregression\s+case\b", label)
+            and re.search(r"\breproduction\b", label)
+            and re.search(r"\breplac", label)
+            for label in required_labels
+        ):
+            errors.append(
+                "bug submission_checks must include a required option affirming a regression case without replacing reproduction"
+            )
+    else:
+        if not any(
+            re.search(r"\bcase\b", label)
+            and re.search(r"\bautomat(?:ion|ed)\b", label)
+            and re.search(r"\bmanual[- ]only\b", label)
+            for label in required_labels
+        ):
+            errors.append(
+                "feature submission_checks must include a required option affirming tester-facing case and automation/manual-only mapping"
+            )
+
+
+def _validate_case_procedure_field(
+    fields_by_id: dict[str, dict[str, object]],
+    field_id: str,
+    errors: list[str],
+    *,
+    is_bug: bool,
+) -> None:
+    field = fields_by_id.get(field_id)
+    if field is None:
+        return
+    if field.get("type") != "textarea":
+        errors.append(f"field {field_id!r} must have type 'textarea'")
+    attributes = field.get("attributes")
+    if not isinstance(attributes, dict):
+        return
+    description = attributes.get("description")
+    if not _is_non_empty_str(description):
+        errors.append(f"field {field_id!r} must define a non-empty attributes.description")
+        return
+    placeholder = attributes.get("placeholder")
+    guidance = description
+    if isinstance(placeholder, str):
+        guidance = f"{description}\n{placeholder}"
+    text = guidance.lower()
+
+    checks: list[tuple[str, bool]] = [
+        (
+            "stable case ID",
+            bool(re.search(r"\bstable\b", text) and re.search(r"\bcase\s+id\b", text)),
+        ),
+        (
+            "supported configuration/profile",
+            bool(
+                re.search(
+                    r"\b(?:supported\b[^.\n]*\b(?:configuration|profile)"
+                    r"|(?:configuration|profile)\s*(?:/|or)\s*(?:profile|configuration|artifact))\b",
+                    text,
+                )
+            ),
+        ),
+        (
+            "prerequisites and starting state",
+            bool(
+                re.search(r"\bprerequisit(?:e|es)\b", text)
+                and re.search(r"\b(?:(?:clean\s+)?starting|initial)\s+state\b", text)
+            ),
+        ),
+        (
+            "exact actions and inputs",
+            bool(re.search(r"\bactions?\b", text) and re.search(r"\binputs?\b", text)),
+        ),
+        (
+            "observable result",
+            bool(
+                re.search(r"\bobservable\b", text)
+                and re.search(r"\b(?:results?|outcomes?)\b", text)
+            ),
+        ),
+        (
+            "negative control",
+            bool(re.search(r"\bnegative\s+control\b", text)),
+        ),
+        (
+            "dependencies/conflicts/interactions and save expectations",
+            bool(
+                re.search(r"\b(?:dependencies|conflicts|interactions)\b", text)
+                and re.search(r"\bsave(?:s|\b)", text)
+            ),
+        ),
+        (
+            "deterministic automation mapping",
+            bool(
+                re.search(r"\bautomat(?:ion|ed)\b", text)
+                and re.search(r"\b(?:mapping|deterministic|host|rom)\b", text)
+            ),
+        ),
+        (
+            "manual-only visual/audio/UX boundary",
+            bool(
+                re.search(r"\bmanual[- ]only\b", text)
+                and re.search(r"\bvisual\b", text)
+                and re.search(r"\baudio\b", text)
+                and re.search(r"\bux\b", text)
+            ),
+        ),
+        (
+            "reset and cleanup",
+            bool(
+                re.search(r"\breset\b", text)
+                and re.search(r"\bclean[- ]?up\b", text)
+            ),
+        ),
+        (
+            "limitations and unsupported configurations",
+            bool(
+                re.search(r"\blimitations?\b", text)
+                and re.search(r"\bunsupported\b", text)
+            ),
+        ),
+        (
+            "canonical catalog reference (#54)",
+            bool(re.search(r"(?:issue\s+#54|issues/54|(?<!\w)#54\b)", text)),
+        ),
+    ]
+    if is_bug:
+        checks.append(("pre-fix negative control", bool(re.search(r"\bpre[- ]?fix\b", text))))
+        checks.append(
+            (
+                "complements rather than replaces reproduction",
+                bool(
+                    re.search(r"\breproduction\b", text)
+                    and re.search(r"\breplac(?:e|es|ing)\b", text)
+                    and re.search(
+                        r"\b(?:complements?|in\s+addition\s+to|alongside|without\s+replacing"
+                        r"|does\s+not\s+replace|rather\s+than\s+replac(?:es|ing))\b",
+                        text,
+                    )
+                ),
+            )
+        )
+
+    for name, passed in checks:
+        if not passed:
+            errors.append(
+                f"field {field_id!r} guidance must cover {name}"
+            )
+
+
+def validate_feature_form_text(text: str) -> list[str]:
+    try:
+        data = parse_yaml(text)
+    except YamlError as exc:
+        return [f"malformed YAML: {exc}"]
+    fields_by_id, errors = _validate_common_form(data)
+    if isinstance(data, dict) and isinstance(data.get("labels"), list):
+        if "enhancement" not in data["labels"]:
+            errors.append("feature form labels must include 'enhancement'")
+    _require_fields(
+        fields_by_id,
+        (
             "feature_description",
             "request_reason",
             "use_cases",
@@ -59,19 +1158,26 @@ class IssueTemplateTests(unittest.TestCase):
             "configuration",
             "acceptance_criteria",
             "tester_cases",
-            "submission_checks",
-        }
-        self.assertTrue(required.issubset(form_fields))
-        for field_id in required - {"submission_checks"}:
-            with self.subTest(field_id=field_id):
-                self.assertIn("required: true", form_fields[field_id])
-        self.assertIn('labels: ["enhancement"]', text)
-        self.assert_case_contract(form_fields["tester_cases"], negative_control="negative control")
+        ),
+        errors,
+    )
+    _require_submission_checks(fields_by_id, errors, is_bug=False)
+    _validate_case_procedure_field(fields_by_id, "tester_cases", errors, is_bug=False)
+    return errors
 
-    def test_bug_form_requires_triage_evidence_and_screenshots(self):
-        text = BUG.read_text(encoding="utf-8")
-        form_fields = fields(text)
-        required = {
+
+def validate_bug_form_text(text: str) -> list[str]:
+    try:
+        data = parse_yaml(text)
+    except YamlError as exc:
+        return [f"malformed YAML: {exc}"]
+    fields_by_id, errors = _validate_common_form(data)
+    if isinstance(data, dict) and isinstance(data.get("labels"), list):
+        if "bug" not in data["labels"]:
+            errors.append("bug form labels must include 'bug'")
+    _require_fields(
+        fields_by_id,
+        (
             "commit",
             "build_config",
             "environment",
@@ -80,49 +1186,495 @@ class IssueTemplateTests(unittest.TestCase):
             "actual",
             "regression_case",
             "screenshots",
-            "submission_checks",
-        }
-        self.assertTrue(required.issubset(form_fields))
-        for field_id in required - {"submission_checks"}:
-            with self.subTest(field_id=field_id):
-                self.assertIn("required: true", form_fields[field_id])
-        self.assertTrue(form_fields["screenshots"].startswith("upload\n"))
-        self.assertIn('labels: ["bug"]', text)
-        self.assertIn("complements rather than replaces", form_fields["regression_case"])
-        self.assert_case_contract(
-            form_fields["regression_case"],
-            negative_control="pre-fix",
-        )
+        ),
+        errors,
+    )
+    screenshots = fields_by_id.get("screenshots")
+    if screenshots is not None and screenshots.get("type") != "upload":
+        errors.append("field 'screenshots' must have type 'upload'")
+    _require_submission_checks(fields_by_id, errors, is_bug=True)
+    _validate_case_procedure_field(fields_by_id, "regression_case", errors, is_bug=True)
+    return errors
 
-    def assert_case_contract(self, field: str, *, negative_control: str) -> None:
-        field_lower = field.lower()
-        requirements = (
-            "stable case ID",
-            "configuration/profile",
-            "prerequisites and clean starting state",
-            "exact actions/inputs",
-            "observable",
-            negative_control,
-            "dependencies/conflicts/interactions and save expectations",
-            "automation mapping",
-            "manual-only visual/audio/UX",
-            "reset/cleanup",
-            "limitations and unsupported configurations",
-            "issue #54",
-            "required: true",
+
+def validate_chooser_text(text: str) -> list[str]:
+    try:
+        data = parse_yaml(text)
+    except YamlError as exc:
+        return [f"malformed YAML: {exc}"]
+    if not isinstance(data, dict):
+        return ["template chooser root must be a YAML mapping"]
+
+    errors: list[str] = []
+    if data.get("blank_issues_enabled") is not False:
+        errors.append("blank_issues_enabled must be boolean false")
+
+    links = data.get("contact_links")
+    if not isinstance(links, list) or not links:
+        errors.append("contact_links must be a non-empty sequence of mappings")
+        return errors
+
+    has_discussions = False
+    for idx, link in enumerate(links):
+        if not isinstance(link, dict):
+            errors.append(f"contact_links[{idx}] must be a mapping")
+            continue
+        for key in ("name", "url", "about"):
+            if not _is_non_empty_str(link.get(key)):
+                errors.append(f"contact_links[{idx}].{key} must be a non-empty string")
+        url = link.get("url")
+        if isinstance(url, str) and url.rstrip("/") == DISCUSSIONS_URL:
+            has_discussions = True
+    if not has_discussions:
+        errors.append(
+            f"contact_links must include a Discussions link to {DISCUSSIONS_URL}"
         )
-        for requirement in requirements:
-            with self.subTest(requirement=requirement):
-                self.assertIn(requirement.lower(), field_lower)
+    return errors
+
+
+class IssueTemplateTests(unittest.TestCase):
+    def test_forms_have_required_top_level_shape_and_unique_ids(self):
+        for path in (FEATURE, BUG):
+            with self.subTest(path=path):
+                data = parse_yaml(path.read_text(encoding="utf-8"))
+                fields_by_id, errors = _validate_common_form(data)
+                self.assertEqual(errors, [])
+                self.assertTrue(fields_by_id)
+
+    def test_feature_form_requires_review_contract(self):
+        text = FEATURE.read_text(encoding="utf-8")
+        self.assertEqual(validate_feature_form_text(text), [])
+
+    def test_bug_form_requires_triage_evidence_and_screenshots(self):
+        text = BUG.read_text(encoding="utf-8")
+        self.assertEqual(validate_bug_form_text(text), [])
 
     def test_template_chooser_routes_unstructured_requests_to_discussions(self):
         text = CONFIG.read_text(encoding="utf-8")
-        self.assertIn("blank_issues_enabled: false", text)
-        self.assertIn(
-            "https://github.com/laqieer/fireemblem8-expansion/discussions",
-            text,
+        self.assertEqual(validate_chooser_text(text), [])
+
+    def test_optional_tester_cases_fails_even_with_required_true_in_placeholder(self):
+        text = FEATURE.read_text(encoding="utf-8")
+        target = (
+            "        Limitations/unsupported configurations:\n"
+            "    validations:\n"
+            "      required: true\n"
         )
+        mutated = text.replace(
+            target,
+            (
+                "        Limitations/unsupported configurations:\n"
+                "        required: true\n"
+                "    validations:\n"
+                "      required: false\n"
+            ),
+            1,
+        )
+        self.assertNotEqual(mutated, text)
+        errors = validate_feature_form_text(mutated)
+        self.assertTrue(
+            any("tester_cases" in err and "validations.required" in err for err in errors),
+            errors,
+        )
+
+        string_true = text.replace(
+            target,
+            (
+                "        Limitations/unsupported configurations:\n"
+                "    validations:\n"
+                '      required: "true"\n'
+            ),
+            1,
+        )
+        self.assertNotEqual(string_true, text)
+        string_errors = validate_feature_form_text(string_true)
+        self.assertTrue(
+            any("tester_cases" in err and "boolean" in err for err in string_errors),
+            string_errors,
+        )
+
+    def test_quoted_duplicate_field_id_fails(self):
+        duplicate_block = (
+            "  - type: textarea\n"
+            "    id: 'non_goals'\n"
+            "    attributes:\n"
+            "      label: Duplicate non-goals\n"
+        )
+        feature_mutated = FEATURE.read_text(encoding="utf-8") + duplicate_block
+        errors = validate_feature_form_text(feature_mutated)
+        self.assertTrue(
+            any("duplicate field id 'non_goals'" in err for err in errors),
+            errors,
+        )
+
+        bug_duplicate = (
+            "  - type: textarea\n"
+            '    id: "logs"\n'
+            "    attributes:\n"
+            "      label: Duplicate logs\n"
+        )
+        bug_mutated = BUG.read_text(encoding="utf-8") + bug_duplicate
+        bug_errors = validate_bug_form_text(bug_mutated)
+        self.assertTrue(
+            any("duplicate field id 'logs'" in err for err in bug_errors),
+            bug_errors,
+        )
+
+    def test_enabled_blank_issues_fails_even_with_false_in_comment(self):
+        text = CONFIG.read_text(encoding="utf-8")
+        mutated = text.replace(
+            "blank_issues_enabled: false",
+            "blank_issues_enabled: true # blank_issues_enabled: false",
+            1,
+        )
+        self.assertNotEqual(mutated, text)
+        errors = validate_chooser_text(mutated)
+        self.assertTrue(
+            any("blank_issues_enabled" in err for err in errors),
+            errors,
+        )
+
+        string_false = text.replace(
+            "blank_issues_enabled: false",
+            'blank_issues_enabled: "false"',
+            1,
+        )
+        self.assertNotEqual(string_false, text)
+        self.assertTrue(
+            any("blank_issues_enabled" in err for err in validate_chooser_text(string_false))
+        )
+
+        missing_discussions = text.replace(
+            DISCUSSIONS_URL,
+            "https://github.com/laqieer/fireemblem8-expansion/issues",
+            1,
+        )
+        self.assertNotEqual(missing_discussions, text)
+        self.assertTrue(
+            any("Discussions" in err for err in validate_chooser_text(missing_discussions))
+        )
+
+    def test_malformed_yaml_and_duplicate_mapping_keys_fail_explicitly(self):
+        feature_text = FEATURE.read_text(encoding="utf-8")
+        bug_text = BUG.read_text(encoding="utf-8")
+        config_text = CONFIG.read_text(encoding="utf-8")
+
+        malformed_feature_cases = {
+            "unclosed_flow_seq": feature_text.replace(
+                'labels: ["enhancement"]', 'labels: ["enhancement"', 1
+            ),
+            "unterminated_quote": feature_text.replace(
+                'title: "[Feature]: "', 'title: "[Feature]: ', 1
+            ),
+            "tab_indentation": feature_text.replace(
+                "    validations:\n", "\tvalidations:\n", 1
+            ),
+            "bad_dedent": feature_text.replace(
+                "    validations:\n      required: true\n",
+                "    validations:\n     required: true\n      extra: false\n",
+                1,
+            ),
+            "duplicate_validation_key": feature_text.replace(
+                "    validations:\n      required: true\n",
+                "    validations:\n      required: true\n      required: false\n",
+                1,
+            ),
+            "duplicate_flow_key": feature_text.replace(
+                "    validations:\n      required: true\n",
+                "    validations: {required: true, required: false}\n",
+                1,
+            ),
+            "unescaped_colon_in_plain_scalar": feature_text.replace(
+                "name: Feature request", "name: Feature: request", 1
+            ),
+        }
+        for case_name, mutated in malformed_feature_cases.items():
+            with self.subTest(surface="feature", case=case_name):
+                self.assertNotEqual(mutated, feature_text)
+                with self.assertRaises(YamlError):
+                    parse_yaml(mutated)
+                errors = validate_feature_form_text(mutated)
+                self.assertTrue(
+                    any(err.startswith("malformed YAML:") for err in errors),
+                    errors,
+                )
+
+        malformed_bug = bug_text.replace(
+            'labels: ["bug"]', 'labels: ["bug" "extra"]', 1
+        )
+        self.assertNotEqual(malformed_bug, bug_text)
+        with self.assertRaises(YamlError):
+            parse_yaml(malformed_bug)
+        self.assertTrue(
+            any(err.startswith("malformed YAML:") for err in validate_bug_form_text(malformed_bug))
+        )
+
+        duplicate_chooser = "blank_issues_enabled: false\n" + config_text
+        with self.assertRaises(YamlError):
+            parse_yaml(duplicate_chooser)
+        self.assertTrue(
+            any(err.startswith("malformed YAML:") for err in validate_chooser_text(duplicate_chooser))
+        )
+
+        self.assertTrue(
+            any("mapping" in err for err in validate_feature_form_text("- not-a-mapping\n"))
+        )
+        self.assertTrue(
+            any("mapping" in err for err in validate_chooser_text("- not-a-mapping\n"))
+        )
+
+    def test_missing_required_field_fails_on_feature_and_bug_forms(self):
+        feature_text = FEATURE.read_text(encoding="utf-8")
+        missing_acceptance = re.sub(
+            r"(?ms)^  - type: textarea\n    id: acceptance_criteria\n.*?(?=^  - type: )",
+            "",
+            feature_text,
+            count=1,
+        )
+        self.assertNotEqual(missing_acceptance, feature_text)
+        feature_errors = validate_feature_form_text(missing_acceptance)
+        self.assertTrue(
+            any("missing required field 'acceptance_criteria'" in err for err in feature_errors),
+            feature_errors,
+        )
+
+        bug_text = BUG.read_text(encoding="utf-8")
+        missing_screenshots = re.sub(
+            r"(?ms)^  - type: upload\n    id: screenshots\n.*?(?=^  - type: )",
+            "",
+            bug_text,
+            count=1,
+        )
+        self.assertNotEqual(missing_screenshots, bug_text)
+        bug_errors = validate_bug_form_text(missing_screenshots)
+        self.assertTrue(
+            any("missing required field 'screenshots'" in err for err in bug_errors),
+            bug_errors,
+        )
+
+    def test_non_required_bug_regression_case_and_checkbox_option_fail(self):
+        bug_text = BUG.read_text(encoding="utf-8")
+        target = (
+            "        Limitations/unsupported configurations:\n"
+            "    validations:\n"
+            "      required: true\n"
+        )
+        optional_regression = bug_text.replace(
+            target,
+            (
+                "        Limitations/unsupported configurations:\n"
+                "        required: true\n"
+                "    validations:\n"
+                "      required: false # required: true\n"
+            ),
+            1,
+        )
+        self.assertNotEqual(optional_regression, bug_text)
+        errors = validate_bug_form_text(optional_regression)
+        self.assertTrue(
+            any("regression_case" in err and "validations.required" in err for err in errors),
+            errors,
+        )
+
+        optional_option = bug_text.replace(
+            "        - label: I proposed a stable post-fix regression case without replacing the deterministic reproduction.\n"
+            "          required: true\n",
+            "        - label: I proposed a stable post-fix regression case without replacing the deterministic reproduction.\n"
+            "          required: false # required: true\n",
+            1,
+        )
+        self.assertNotEqual(optional_option, bug_text)
+        option_errors = validate_bug_form_text(optional_option)
+        self.assertTrue(
+            any("submission_checks option" in err for err in option_errors),
+            option_errors,
+        )
+
+        feature_text = FEATURE.read_text(encoding="utf-8")
+        feature_optional_option = feature_text.replace(
+            "        - label: I proposed at least one stable tester-facing case and mapped every deterministic assertion to automation or named a precise manual-only criterion.\n"
+            "          required: true\n",
+            "        - label: I proposed at least one stable tester-facing case and mapped every deterministic assertion to automation or named a precise manual-only criterion.\n"
+            "          required: false # required: true\n",
+            1,
+        )
+        self.assertNotEqual(feature_optional_option, feature_text)
+        self.assertTrue(
+            any(
+                "submission_checks option" in err
+                for err in validate_feature_form_text(feature_optional_option)
+            )
+        )
+
+    def test_weakened_case_procedure_guidance_or_screenshot_type_fails(self):
+        feature_text = FEATURE.read_text(encoding="utf-8")
+        stripped_feature = re.sub(
+            r"(?ms)^  - type: textarea\n    id: tester_cases\n.*?(?=^  - type: textarea\n    id: non_goals)",
+            (
+                "  - type: textarea\n"
+                "    id: tester_cases\n"
+                "    attributes:\n"
+                "      label: Proposed tester-facing cases\n"
+                "      description: Write test ideas here.\n"
+                "      # negative control, issue #54, manual-only visual/audio/UX\n"
+                "    validations:\n"
+                "      required: true\n"
+            ),
+            feature_text,
+            count=1,
+        )
+        self.assertNotEqual(stripped_feature, feature_text)
+        feature_errors = validate_feature_form_text(stripped_feature)
+        self.assertTrue(
+            any("negative control" in err for err in feature_errors),
+            feature_errors,
+        )
+        self.assertTrue(
+            any("#54" in err for err in feature_errors),
+            feature_errors,
+        )
+
+        bug_text = BUG.read_text(encoding="utf-8")
+        no_complement = bug_text.replace(
+            "This complements rather than replaces the\n        reproduction above. ",
+            "",
+            1,
+        )
+        self.assertNotEqual(no_complement, bug_text)
+        complement_errors = validate_bug_form_text(no_complement)
+        self.assertTrue(
+            any("complements rather than replaces reproduction" in err for err in complement_errors),
+            complement_errors,
+        )
+
+        wrong_screenshot_type = bug_text.replace(
+            "  - type: upload\n    id: screenshots\n",
+            "  - type: textarea\n    id: screenshots\n",
+            1,
+        )
+        self.assertNotEqual(wrong_screenshot_type, bug_text)
+        self.assertTrue(
+            any("screenshots" in err and "upload" in err for err in validate_bug_form_text(wrong_screenshot_type))
+        )
+
+        no_prefix_control = bug_text.replace("pre-fix", "default").replace("Pre-fix", "Default")
+        self.assertNotEqual(no_prefix_control, bug_text)
+        self.assertTrue(
+            any("pre-fix" in err for err in validate_bug_form_text(no_prefix_control))
+        )
+
+        wrong_feature_label = feature_text.replace('labels: ["enhancement"]', 'labels: ["docs"]', 1)
+        self.assertNotEqual(wrong_feature_label, feature_text)
+        self.assertTrue(
+            any("enhancement" in err for err in validate_feature_form_text(wrong_feature_label))
+        )
+
+        wrong_bug_label = bug_text.replace('labels: ["bug"]', 'labels: ["enhancement"]', 1)
+        self.assertNotEqual(wrong_bug_label, bug_text)
+        self.assertTrue(
+            any("bug" in err for err in validate_bug_form_text(wrong_bug_label))
+        )
+
+    def test_equivalent_yaml_formatting_and_equivalent_wording_pass(self):
+        feature_text = FEATURE.read_text(encoding="utf-8")
+        reformatted_feature = (
+            feature_text.replace('labels: ["enhancement"]', "labels: [enhancement]", 1)
+            .replace("    id: tester_cases\n", "    'id': \"tester_cases\"\n", 1)
+            .replace(
+                "    validations:\n      required: true\n",
+                "    validations: { required: true } # mandatory\n",
+                1,
+            )
+        )
+        self.assertIn("labels: [enhancement]", reformatted_feature)
+        self.assertIn("validations: { required: true } # mandatory", reformatted_feature)
+        self.assertEqual(validate_feature_form_text(reformatted_feature), [])
+
+        reworded_feature = re.sub(
+            r"(?ms)(^  - type: textarea\n    id: tester_cases\n    attributes:\n      label: Proposed tester-facing cases\n).*?(^    validations:\n      required: true\n)",
+            (
+                r"\1"
+                "      description: >-\n"
+                "        Provide at least one stable case ID linked to this issue.\n"
+                "        State the supported build profile or artifact, clean starting state and\n"
+                "        prerequisites, exact inputs and actions, observable expected outcome,\n"
+                "        disabled negative control, dependencies, conflicts, interactions and save\n"
+                "        compatibility, automated host/ROM test mapping or a specific manual-only\n"
+                "        visual, audio, or UX justification, cleanup and reset steps, and known\n"
+                "        limitations or unsupported build profiles.\n"
+                "        Canonical catalog: https://github.com/laqieer/fireemblem8-expansion/issues/54.\n"
+                r"\2"
+            ),
+            feature_text,
+            count=1,
+        )
+        self.assertNotEqual(reworded_feature, feature_text)
+        self.assertEqual(validate_feature_form_text(reworded_feature), [])
+
+        bug_text = BUG.read_text(encoding="utf-8")
+        reformatted_bug = bug_text.replace(
+            'labels: ["bug"]',
+            "labels:\n- 'bug' # bug triage label",
+            1,
+        ).replace(
+            "This complements rather than replaces the\n        reproduction above.",
+            "This is in addition to and does not replace the reproduction steps above.",
+            1,
+        )
+        self.assertEqual(validate_bug_form_text(reformatted_bug), [])
+
+        config_text = CONFIG.read_text(encoding="utf-8")
+        reformatted_config = (
+            "---\n"
+            + config_text.replace(
+                "blank_issues_enabled: false",
+                "'blank_issues_enabled': false # enforce forms",
+                1,
+            ).replace(
+                "url: https://github.com/laqieer/fireemblem8-expansion/discussions",
+                'url: "https://github.com/laqieer/fireemblem8-expansion/discussions/"',
+                1,
+            )
+            + "...\n"
+        )
+        self.assertEqual(validate_chooser_text(reformatted_config), [])
+
+    def test_module_runs_standalone_without_third_party_yaml(self):
+        script = inspect.cleandoc(
+            """
+            import importlib.abc
+            import sys
+
+            repo_root = sys.argv[1]
+
+            class BlockYaml(importlib.abc.MetaPathFinder):
+                def find_spec(self, fullname, path=None, target=None):
+                    if fullname == "yaml" or fullname.startswith("yaml."):
+                        raise ModuleNotFoundError("yaml dependency blocked")
+                    return None
+
+            sys.modules.pop("yaml", None)
+            sys.meta_path.insert(0, BlockYaml())
+            sys.path = [repo_root] + [entry for entry in sys.path if entry]
+
+            import tests.workflows.test_issue_templates as mod
+
+            assert mod.validate_feature_form_text(mod.FEATURE.read_text(encoding="utf-8")) == []
+            assert mod.validate_bug_form_text(mod.BUG.read_text(encoding="utf-8")) == []
+            assert mod.validate_chooser_text(mod.CONFIG.read_text(encoding="utf-8")) == []
+            print("STDLIB_OK")
+            """
+        )
+        completed = subprocess.run(
+            [sys.executable, "-I", "-S", "-c", script, str(ROOT)],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(completed.stdout, "STDLIB_OK\n")
 
 
 if __name__ == "__main__":
     unittest.main()
+
