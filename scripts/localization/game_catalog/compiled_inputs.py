@@ -180,6 +180,8 @@ HELPBOX_STRUCT_FIELDS: frozenset[tuple[str, str]] = frozenset((
     ("MenuItemDef", "helpMsgId"),
     ("UnitListScreenField", "helpTextId"),
     ("PrepMenuItem", "msg_rtext"),
+    ("HelpBoxInfo", "mid"),
+    ("HelpBoxProc", "mid"),
 ))
 SYSTEM_STRUCT_FIELDS: frozenset[tuple[str, str]] = frozenset((
     ("MenuItemDef", "nameMsgId"),
@@ -237,6 +239,7 @@ _SPECIAL_TRANSFORM_FIELDS = frozenset((
     "help_text_id",
     "helpMsgId",
     "msg_rtext",
+    "mid",
 ))
 
 # Wrapper functions whose message IDs are derived from a base ID plus a
@@ -258,6 +261,7 @@ MESSAGE_FIELD_NAMES: frozenset[str] = frozenset((
     "msgId",
     "msgid",
     "messageId",
+    "mid",
     "labelString",
     "menuTextId",
     "msg_rtext",
@@ -1589,14 +1593,114 @@ _C_INT_CAST_SPECS: Mapping[str, tuple[int, bool]] = {
 
 
 def _parse_c_int_cast(
-    type_text: str, *, plain_char_signed: bool = False
+    type_text: str,
+    *,
+    plain_char_signed: bool = False,
+    typedef_int_specs: Mapping[str, tuple[int, bool]] | None = None,
 ) -> tuple[int, bool] | None:
     """Return (bit_width, is_signed) for a C integer cast type, or None if non-integer/unknown."""
     cleaned = re.sub(r"\b(?:const|volatile|restrict)\b", " ", type_text)
     cleaned = " ".join(cleaned.split())
     if cleaned == "char":
         return (8, plain_char_signed)
-    return _C_INT_CAST_SPECS.get(cleaned)
+    spec = _C_INT_CAST_SPECS.get(cleaned)
+    if spec is not None:
+        return spec
+    if typedef_int_specs is not None:
+        return typedef_int_specs.get(cleaned)
+    return None
+
+
+def _collect_dwarf_int_typedefs(
+    dies: Mapping[int, dict[str, Any]],
+) -> dict[str, tuple[int, bool]]:
+    """Map integer/enum typedef and enum tag names in DWARF to (bit_width, is_signed)."""
+    specs: dict[str, tuple[int, bool]] = {}
+    for die in dies.values():
+        tag = die["tag"]
+        if tag not in ("DW_TAG_typedef", "DW_TAG_enumeration_type"):
+            continue
+        name = _die_name(dies, die)
+        if not name:
+            continue
+        if tag == "DW_TAG_enumeration_type":
+            bsize = _parse_dwarf_int(die["attrs"].get("DW_AT_byte_size", ""))
+            if not bsize or bsize <= 0:
+                continue
+            utype = _die_type_ref(dies, die)
+            is_signed = True
+            if utype is not None and utype in dies:
+                enc = dies[utype]["attrs"].get("DW_AT_encoding", "")
+                if "unsigned" in enc or _parse_dwarf_int(enc) in (7, 8):
+                    is_signed = False
+            specs[f"enum {name}"] = (bsize * 8, is_signed)
+            continue
+        cur: dict[str, Any] | None = die
+        seen: set[int] = set()
+        while cur is not None and cur["offset"] not in seen:
+            seen.add(cur["offset"])
+            ctag = cur["tag"]
+            if ctag in (
+                "DW_TAG_typedef",
+                "DW_TAG_const_type",
+                "DW_TAG_volatile_type",
+                "DW_TAG_restrict_type",
+            ):
+                nxt = _die_type_ref(dies, cur)
+                cur = dies.get(nxt) if nxt is not None else None
+                continue
+            if ctag == "DW_TAG_base_type":
+                bsize = _parse_dwarf_int(cur["attrs"].get("DW_AT_byte_size", ""))
+                enc = cur["attrs"].get("DW_AT_encoding", "")
+                code = _parse_dwarf_int(enc)
+                if bsize and bsize > 0 and (
+                    "signed" in enc
+                    or "unsigned" in enc
+                    or "boolean" in enc
+                    or code in (2, 5, 6, 7, 8)
+                ):
+                    is_signed = (
+                        False
+                        if ("unsigned" in enc or "boolean" in enc or code in (2, 7, 8))
+                        else True
+                    )
+                    specs[name] = (bsize * 8, is_signed)
+            elif ctag == "DW_TAG_enumeration_type":
+                bsize = _parse_dwarf_int(cur["attrs"].get("DW_AT_byte_size", ""))
+                if bsize and bsize > 0:
+                    utype = _die_type_ref(dies, cur)
+                    is_signed = True
+                    if utype is not None and utype in dies:
+                        enc = dies[utype]["attrs"].get("DW_AT_encoding", "")
+                        if "unsigned" in enc or _parse_dwarf_int(enc) in (7, 8):
+                            is_signed = False
+                    specs[name] = (bsize * 8, is_signed)
+            break
+    return specs
+
+
+def _is_dwarf_const_type(
+    dies: Mapping[int, dict[str, Any]], type_off: int | None
+) -> bool:
+    """Return True if a DWARF variable/array type (or its element type) is const-qualified."""
+    cur_off = type_off
+    seen: set[int] = set()
+    while cur_off is not None and cur_off in dies and cur_off not in seen:
+        seen.add(cur_off)
+        die = dies[cur_off]
+        tag = die["tag"]
+        if tag == "DW_TAG_const_type":
+            return True
+        if tag in (
+            "DW_TAG_array_type",
+            "DW_TAG_typedef",
+            "DW_TAG_volatile_type",
+            "DW_TAG_restrict_type",
+        ):
+            cur_off = _die_type_ref(dies, die)
+            continue
+        break
+    return False
 
 
 def _detect_plain_char_signed(
@@ -1665,12 +1769,16 @@ def _has_top_level_additive(expr: str) -> bool:
     return False
 
 
-def _strip_tree_casts_with_info(
-    expr: str, *, plain_char_signed: bool = False
-) -> tuple[str, list[list[Any]]]:
-    """Strip outer parentheses and C casts that bind to the whole expression."""
+def _strip_tree_casts_checked(
+    expr: str,
+    *,
+    plain_char_signed: bool = False,
+    typedef_int_specs: Mapping[str, tuple[int, bool]] | None = None,
+) -> tuple[str, list[list[Any]], bool]:
+    """Strip outer parentheses and C casts that bind to the whole expression, flagging unresolved casts."""
     text = expr.strip()
     casts: list[list[Any]] = []
+    had_unresolved = False
     while True:
         if text.startswith("(") and text.endswith(")"):
             if _matching_paren(text, 0) == len(text) - 1:
@@ -1685,12 +1793,32 @@ def _strip_tree_casts_with_info(
                 # `(u8)` binds only to `gIds[i]`, not to the outer sum!
                 if _has_top_level_additive(rest):
                     break
-                spec = _parse_c_int_cast(inner, plain_char_signed=plain_char_signed)
+                spec = _parse_c_int_cast(
+                    inner,
+                    plain_char_signed=plain_char_signed,
+                    typedef_int_specs=typedef_int_specs,
+                )
                 if spec is not None:
                     casts.append([spec[0], spec[1]])
+                else:
+                    had_unresolved = True
                 text = rest
                 continue
         break
+    return text, casts, had_unresolved
+
+
+def _strip_tree_casts_with_info(
+    expr: str,
+    *,
+    plain_char_signed: bool = False,
+    typedef_int_specs: Mapping[str, tuple[int, bool]] | None = None,
+) -> tuple[str, list[list[Any]]]:
+    text, casts, _ = _strip_tree_casts_checked(
+        expr,
+        plain_char_signed=plain_char_signed,
+        typedef_int_specs=typedef_int_specs,
+    )
     return text, casts
 
 
@@ -1795,8 +1923,11 @@ def _split_top_level_additive_offset(expr: str) -> tuple[str, int] | None:
 
 
 def _parse_full_array_operand(
-    operand: str, *, plain_char_signed: bool = False
-) -> tuple[str, int, str, list[list[Any]]] | None:
+    operand: str,
+    *,
+    plain_char_signed: bool = False,
+    typedef_int_specs: Mapping[str, tuple[int, bool]] | None = None,
+) -> tuple[str, int, str, list[list[Any]], bool] | None:
     """Match a full-operand array subscript '[(cast)...]sym[idx]...' (or parenthesized) with optional '+/- CONST'."""
     text = operand.strip()
     delta = 0
@@ -1804,7 +1935,11 @@ def _parse_full_array_operand(
     if split is not None:
         text, delta = split
     # Peel any parentheses and C casts that bind strictly to the array element (before + delta).
-    text, base_casts = _strip_tree_casts_with_info(text, plain_char_signed=plain_char_signed)
+    text, base_casts, base_unresolved = _strip_tree_casts_checked(
+        text,
+        plain_char_signed=plain_char_signed,
+        typedef_int_specs=typedef_int_specs,
+    )
     ident = re.match(r"^([A-Za-z_]\w*)\s*\[", text)
     if not ident:
         return None
@@ -1831,7 +1966,7 @@ def _parse_full_array_operand(
     if text[pos:].strip():
         return None
     norm_idx = "][".join(_normalize_index_expr(s) for s in subscripts)
-    return sym, delta, norm_idx, base_casts
+    return sym, delta, norm_idx, base_casts, base_unresolved
 
 
 def _normalize_index_expr(expr: str) -> str:
@@ -2292,20 +2427,20 @@ def _walk_struct_initializer(
 
 
 _LOCAL_INT_ARRAY_DECL_RE = re.compile(
-    r"^\s*(?:(?:static|const|volatile|register|unsigned|signed|short|long)\s+)*"
+    r"^\s*(?P<qual>(?:(?:static|const|volatile|register|unsigned|signed|short|long)\s+)*)"
     r"(?P<type>u8|s8|u16|s16|u32|s32|int|short|long|char|"
     r"int8_t|uint8_t|int16_t|uint16_t|int32_t|uint32_t|"
     r"unsigned\s+char|signed\s+char|"
     r"unsigned\s+short|signed\s+short|unsigned\s+int|signed\s+int)\s+"
-    r"(?:const\s+)?(?P<name>[A-Za-z_]\w*)\s*(?P<dims>(?:\[[^\]]*\]\s*)+)\s*"
+    r"(?P<post_qual>(?:(?:const|volatile)\s+)*)(?P<name>[A-Za-z_]\w*)\s*(?P<dims>(?:\[[^\]]*\]\s*)+)\s*"
     r"(?:=\s*(?:(?P<brace>\{.*\})|(?P<str>\"(?:\\.|[^\"\\])*\")))?\s*;",
     re.DOTALL,
 )
 # Typedef-based local integer arrays resolved via DWARF (e.g. `typedef u16 MessageId; const MessageId ids[2] = {1, 99};`).
 _LOCAL_TYPEDEF_ARRAY_DECL_RE = re.compile(
-    r"^\s*(?:(?:static|const|volatile|register)\s+)*"
+    r"^\s*(?P<qual>(?:(?:static|const|volatile|register)\s+)*)"
     r"(?P<type>[A-Za-z_]\w*)\s+"
-    r"(?:const\s+)?(?P<name>[A-Za-z_]\w*)\s*(?P<dims>(?:\[[^\]]*\]\s*)+)\s*"
+    r"(?P<post_qual>(?:(?:const|volatile)\s+)*)(?P<name>[A-Za-z_]\w*)\s*(?P<dims>(?:\[[^\]]*\]\s*)+)\s*"
     r"(?:=\s*(?:(?P<brace>\{.*\})|(?P<str>\"(?:\\.|[^\"\\])*\")))?\s*;",
     re.DOTALL,
 )
@@ -2366,8 +2501,15 @@ def _decode_c_byte_string(literal: str, *, signed: bool = False) -> list[int]:
         values.append(byte - 256 if (signed and byte >= 128) else byte)
     return values
 _LOCAL_ARRAY_ELEM_ASSIGN_RE = re.compile(
-    r"\b([A-Za-z_]\w*)\s*\[([^\]]+)\]\s*=(?!=)\s*([^;]+);"
+    r"\b([A-Za-z_]\w*)\s*((?:\[[^\]]+\])+)\s*=(?!=)\s*([^;]+);"
 )
+_C_KEYWORDS: frozenset[str] = frozenset((
+    "auto", "break", "case", "char", "const", "continue", "default", "do",
+    "double", "else", "enum", "extern", "float", "for", "goto", "if",
+    "inline", "int", "long", "register", "restrict", "return", "short",
+    "signed", "sizeof", "static", "struct", "switch", "typedef", "union",
+    "unsigned", "void", "volatile", "while", "NULL", "TRUE", "FALSE",
+))
 # Non-plain mutating operations on array elements: compound assignments (+=, -=, ...),
 # prefix/postfix ++/--, and taking the address of an element (&arr[idx]).
 _ARRAY_ELEM_MUTATE_RE = re.compile(
@@ -2579,12 +2721,14 @@ def _parse_tree_original(
     local_int_array_vars: Mapping[tuple[str, str], tuple[int, bool]] | None = None,
     display_names: Mapping[str, str] | None = None,
     plain_char_signed: bool = False,
+    typedef_int_specs: Mapping[str, tuple[int, bool]] | None = None,
 ) -> tuple[
     list[dict[str, Any]],
     list[dict[str, Any]],
     list[dict[str, Any]],
     list[dict[str, Any]],
     dict[str, list[int]],
+    list[str],
     list[str],
     list[int],
     list[int],
@@ -2595,6 +2739,7 @@ def _parse_tree_original(
     local_fields: list[dict[str, Any]] = []
     local_integer_arrays: dict[str, list[int]] = {}
     unresolved_local_arrays: set[str] = set()
+    escaped_global_idents: set[str] = set()
     subtitle_help_targets: set[int] = set()
     event_slot_c_targets: set[int] = set()
     valid_map = valid_struct_fields or {}
@@ -2656,6 +2801,7 @@ def _parse_tree_original(
         ident_decl_scopes: dict[str, list[tuple[int, int]]] = {}
         declared_local_array_keys: set[str] = set()
         declared_local_array_names: set[str] = set()
+        mutable_local_array_keys: set[str] = set()
         elem_assigned_arrays: dict[str, list[int]] = {}
         elem_nonconst_arrays: set[str] = set()
 
@@ -2731,21 +2877,36 @@ def _parse_tree_original(
 
         def _match_local_int_array_decl(
             text_line: str,
-        ) -> tuple[str, str, str | None, str | None, bool] | None:
+        ) -> tuple[str, str, str | None, str | None, bool, bool] | None:
             m = _LOCAL_INT_ARRAY_DECL_RE.match(text_line)
             if m:
+                qual_text = f"{m.group('qual')}{m.group('type')} {m.group('post_qual')}"
                 decl_type = m.group("type")
-                if decl_type == "char":
+                if re.search(r"\bunsigned\b", qual_text):
+                    is_signed_byte = False
+                elif re.search(r"\bsigned\b", qual_text):
+                    is_signed_byte = True
+                elif decl_type == "char":
                     is_signed_byte = plain_char_signed
                 else:
-                    is_signed_byte = decl_type in ("s8", "int8_t") or "signed" in decl_type
-                return m.group("name"), m.group("dims"), m.group("brace"), m.group("str"), is_signed_byte
+                    is_signed_byte = decl_type in ("s8", "int8_t")
+                is_const_decl = bool(re.search(r"\bconst\b", qual_text))
+                return (
+                    m.group("name"),
+                    m.group("dims"),
+                    m.group("brace"),
+                    m.group("str"),
+                    is_signed_byte,
+                    is_const_decl,
+                )
             tm = _LOCAL_TYPEDEF_ARRAY_DECL_RE.match(text_line)
             if tm:
                 vname = tm.group("name")
                 aspec = int_arr_vars_map.get((caller_fn, vname))
                 if aspec is not None:
-                    return vname, tm.group("dims"), tm.group("brace"), tm.group("str"), aspec[1]
+                    qual_text = f"{tm.group('qual')}{tm.group('post_qual')}"
+                    is_const_decl = bool(re.search(r"\bconst\b", qual_text))
+                    return vname, tm.group("dims"), tm.group("brace"), tm.group("str"), aspec[1], is_const_decl
             return None
 
         # Pass 1a: collect every local finite integer array & scalar declaration with its exact scope.
@@ -2759,13 +2920,15 @@ def _parse_tree_original(
             line_spans.append((offset, line_text, masked_text))
             arr_info = _match_local_int_array_decl(line_text)
             if arr_info is not None:
-                vname, dims_text, init_brace, init_str, is_signed_byte = arr_info
+                vname, dims_text, init_brace, init_str, is_signed_byte, is_const_decl = arr_info
                 s_span = _innermost_scope(offset)
                 key = f"{caller_fn}::@{s_span[0]}:{s_span[1]}::{vname}"
                 scope_array_keys[(s_span, vname)] = key
                 ident_decl_scopes.setdefault(vname, []).append(s_span)
                 declared_local_array_keys.add(key)
                 declared_local_array_names.add(vname)
+                if not is_const_decl:
+                    mutable_local_array_keys.add(key)
                 declared_count, nonconst_dim = _parse_declared_array_extent(dims_text)
                 if nonconst_dim:
                     unresolved_local_arrays.add(key)
@@ -2817,7 +2980,7 @@ def _parse_tree_original(
                 return tkeys
             return _resolve_dwarf_type_keys(caller_fn, name, None)
 
-        # Pass 1b: track element writes (plain, compound, ++/--, &arr[idx]) & member assignments.
+        # Pass 1b: track element writes (plain, compound, ++/--, &arr[idx]), address escapes, & member assignments.
         for line_off, line_text, masked_text in line_spans:
             if _match_local_int_array_decl(line_text) is not None:
                 continue
@@ -2826,10 +2989,12 @@ def _parse_tree_original(
                 vname, _idx_expr, rhs = em.group(1), em.group(2), em.group(3)
                 key, _ = _resolve_local_array(line_off + em.start(), vname)
                 target_key = key if key is not None else f"<global>::{vname}"
-                cleaned, rhs_casts = _strip_tree_casts_with_info(
-                    rhs, plain_char_signed=plain_char_signed
+                cleaned, rhs_casts, rhs_unresolved = _strip_tree_casts_checked(
+                    rhs,
+                    plain_char_signed=plain_char_signed,
+                    typedef_int_specs=typedef_int_specs,
                 )
-                if _INT_LITERAL_RE.fullmatch(cleaned):
+                if not rhs_unresolved and _INT_LITERAL_RE.fullmatch(cleaned):
                     elem_assigned_arrays.setdefault(target_key, []).append(
                         _apply_c_int_casts(int(cleaned, 0), rhs_casts)
                     )
@@ -2843,6 +3008,27 @@ def _parse_tree_original(
                 key, _ = _resolve_local_array(line_off + mm.start(), vname)
                 target_key = key if key is not None else f"<global>::{vname}"
                 elem_nonconst_arrays.add(target_key)
+
+            # Detect pointer-alias / address escapes of mutable arrays (e.g. `u16 *p = gIds;`,
+            # `foo(gIds);`, `gIds + 1`, `&gIds`), ignoring `sizeof(...)`, member accesses, and calls.
+            if not masked_text.lstrip().startswith(";;"):
+                scan_text = re.sub(r"\bsizeof\s*\([^()]*\)", " ", masked_text)
+                for im in re.finditer(r"(?<![.>\w])([A-Za-z_]\w*)\b", scan_text):
+                    ident = im.group(1)
+                    if ident in _C_KEYWORDS:
+                        continue
+                    tail = scan_text[im.end() :].lstrip()
+                    if tail.startswith(("[", "(", ":", ".", "->")):
+                        continue
+                    # Skip type-name tokens in declarations like `u16 *p` or `(u16 *)`.
+                    if re.match(r"^\*+\s*[A-Za-z_)]", tail):
+                        continue
+                    key, _ = _resolve_local_array(line_off + im.start(), ident)
+                    if key is not None:
+                        if key in mutable_local_array_keys:
+                            elem_nonconst_arrays.add(key)
+                    elif ident not in ident_decl_scopes:
+                        escaped_global_idents.add(ident)
 
             for cm in _LOCAL_CHAIN_ASSIGN_RE.finditer(masked_text):
                 vname, chain_str, rhs = cm.group(1), cm.group(2), cm.group(3)
@@ -2955,17 +3141,36 @@ def _parse_tree_original(
                 raw_operand: str,
                 is_shop: bool,
                 outer_casts: Sequence[Sequence[Any]] = (),
+                outer_unresolved_cast: bool = False,
             ) -> None:
-                operand, local_casts = _strip_tree_casts_with_info(
-                    raw_operand, plain_char_signed=plain_char_signed
+                operand, local_casts, local_unresolved_cast = _strip_tree_casts_checked(
+                    raw_operand,
+                    plain_char_signed=plain_char_signed,
+                    typedef_int_specs=typedef_int_specs,
                 )
                 all_casts = list(outer_casts) + local_casts
+                any_unresolved_cast = outer_unresolved_cast or local_unresolved_cast
                 ternary = _split_top_level_ternary(operand)
                 if ternary is not None:
-                    _inspect_operand(arg_index, ternary[0], is_shop, all_casts)
-                    _inspect_operand(arg_index, ternary[1], is_shop, all_casts)
+                    _inspect_operand(
+                        arg_index, ternary[0], is_shop, all_casts, any_unresolved_cast
+                    )
+                    _inspect_operand(
+                        arg_index, ternary[1], is_shop, all_casts, any_unresolved_cast
+                    )
                     return
                 if _INT_LITERAL_RE.fullmatch(operand):
+                    if any_unresolved_cast:
+                        array_call_refs.append({
+                            "caller": caller_fn,
+                            "function": func_name,
+                            "symbol": "<cast>",
+                            "local_key": None,
+                            "is_shop": is_shop,
+                            "offset_delta": 0,
+                            "unresolved_expr": raw_operand.strip(),
+                        })
+                        return
                     val = _apply_c_int_casts(int(operand, 0), all_casts)
                     if is_shop:
                         shop_calls.append({"function": func_name, "base_value": val})
@@ -2980,10 +3185,12 @@ def _parse_tree_original(
                         direct_calls.append(call_entry)
                     return
                 arr_parsed = _parse_full_array_operand(
-                    operand, plain_char_signed=plain_char_signed
+                    operand,
+                    plain_char_signed=plain_char_signed,
+                    typedef_int_specs=typedef_int_specs,
                 )
                 if arr_parsed is not None:
-                    sym, offset_delta, norm_index, base_casts = arr_parsed
+                    sym, offset_delta, norm_index, base_casts, base_unresolved_cast = arr_parsed
                     eff_outer_casts = list(all_casts)
                     if (
                         eff_outer_casts
@@ -2996,6 +3203,17 @@ def _parse_tree_original(
                         # where the parenthesized PLUS_EXPR itself wraps at `base_casts[0]` width.
                         eff_outer_casts.append(base_casts[0])
                     local_key, min_guard_pos = _resolve_local_array(call_pos, sym)
+                    if any_unresolved_cast or base_unresolved_cast:
+                        array_call_refs.append({
+                            "caller": caller_fn,
+                            "function": func_name,
+                            "symbol": sym,
+                            "local_key": local_key,
+                            "is_shop": is_shop,
+                            "offset_delta": offset_delta,
+                            "unresolved_expr": raw_operand.strip(),
+                        })
+                        return
                     sentinels = _dominating_excluded_sentinels(
                         masked_block,
                         call_pos,
@@ -3119,6 +3337,7 @@ def _parse_tree_original(
         dedup_local,
         local_integer_arrays,
         sorted(unresolved_local_arrays),
+        sorted(escaped_global_idents),
         sorted(subtitle_help_targets),
         sorted(event_slot_c_targets),
     )
@@ -3247,6 +3466,7 @@ def observe_compile_unit(
         ) = _build_dwarf_struct_field_map(dies)
 
         plain_char_signed = _detect_plain_char_signed(dies, unit.get("argv", ()))
+        typedef_int_specs = _collect_dwarf_int_typedefs(dies)
         dump_text = dump_path.read_text(encoding="utf-8", errors="replace") if dump_path.is_file() else ""
         (
             direct_calls,
@@ -3255,6 +3475,7 @@ def observe_compile_unit(
             local_fields,
             local_integer_arrays,
             unresolved_local_arrays,
+            escaped_global_idents,
             subtitle_help_targets,
             event_slot_c_targets,
         ) = _parse_tree_original(
@@ -3268,25 +3489,36 @@ def observe_compile_unit(
             local_int_array_vars=local_int_array_vars,
             display_names=display_names,
             plain_char_signed=plain_char_signed,
+            typedef_int_specs=typedef_int_specs,
         )
         referenced_arrays = {ref["symbol"] for ref in array_call_refs} | _GLOBAL_TRACKED_ARRAYS
 
-        # Index defined ELF OBJECT symbols by exact (shndx, offset) and exact name.
+        # Index defined ELF OBJECT symbols by exact (shndx, offset) and exact name,
+        # plus preserve STB_LOCAL binding and external symbol names independently of text refs.
         elf_by_loc: dict[tuple[int, int], dict[str, Any]] = {}
         elf_by_exact_name: dict[str, dict[str, Any]] = {}
+        unit_static_defined_names: set[str] = set()
+        elf_external_names: set[str] = set()
         for sym in symbols:
+            sname = sym["name"]
+            if not sname or sname.startswith("$"):
+                continue
+            if sym["bind"] == 1:
+                elf_external_names.add(sname)
             if sym["shndx"] == 0 or sym["shndx"] >= len(sections):
                 continue
             if sym["type"] not in (0, 1):  # STT_NOTYPE / STT_OBJECT
                 continue
-            if sym["size"] <= 0 or not sym["name"] or sym["name"].startswith("$"):
+            if sym["bind"] == 0:
+                unit_static_defined_names.add(sname)
+            if sym["size"] <= 0:
                 continue
             loc = (sym["shndx"], sym["value"])
             # Prefer STT_OBJECT over STT_NOTYPE at the same location.
             if loc not in elf_by_loc or sym["type"] == 1:
                 elf_by_loc[loc] = sym
-            if sym["name"] not in elf_by_exact_name or sym["bind"] == 1:
-                elf_by_exact_name[sym["name"]] = sym
+            if sname not in elf_by_exact_name or sym["bind"] == 1:
+                elf_by_exact_name[sname] = sym
 
         debug_info_relocs = (
             relocs.get(debug_info_shndx, {}) if debug_info_shndx is not None else {}
@@ -3295,6 +3527,8 @@ def observe_compile_unit(
         retained_fields: list[dict[str, Any]] = list(local_fields)
         integer_arrays: dict[str, list[int]] = {}
         global_integer_arrays: dict[str, list[int]] = {}
+        unit_mutable_arrays: set[str] = set()
+        global_mutable_arrays: set[str] = set()
         unit_incbin_arrays: set[str] = set()
         global_incbin_arrays: set[str] = set()
         event_messages: list[dict[str, Any]] = []
@@ -3379,10 +3613,17 @@ def observe_compile_unit(
                     allow_byte_elements=True,
                 )
                 if arr_vals is not None:
+                    is_mutable_arr = bool(sec["flags"] & 0x1) and not _is_dwarf_const_type(
+                        dies, type_off
+                    )
                     if name in referenced_arrays:
                         integer_arrays[name] = arr_vals
+                        if is_mutable_arr:
+                            unit_mutable_arrays.add(name)
                     if is_global and name not in _EXCLUDED_GLOBAL_ARRAYS:
                         global_integer_arrays[name] = arr_vals
+                        if is_mutable_arr:
+                            global_mutable_arrays.add(name)
 
             _collect_struct_fields(
                 dies,
@@ -3394,6 +3635,30 @@ def observe_compile_unit(
                 retained_fields,
                 max_bytes=len(raw),
             )
+
+        unresolved_set = set(unresolved_local_arrays)
+        escaped_set = set(escaped_global_idents)
+        for esc_name in escaped_set:
+            if esc_name in unit_mutable_arrays:
+                unresolved_set.add(f"<global>::{esc_name}")
+        unresolved_local_arrays = sorted(unresolved_set)
+        written_global_names = (
+            {
+                k[len("<global>::"):]
+                for k in local_integer_arrays
+                if k.startswith("<global>::")
+            }
+            | {
+                k[len("<global>::"):]
+                for k in unresolved_set
+                if k.startswith("<global>::")
+            }
+            | escaped_set
+        )
+        static_written_symbols = sorted(unit_static_defined_names & written_global_names)
+        escaped_globals = sorted(
+            (escaped_set & elf_external_names) - unit_static_defined_names
+        )
 
     return {
         "schema_version": OBSERVATION_SCHEMA_VERSION,
@@ -3410,6 +3675,9 @@ def observe_compile_unit(
         "subtitle_help_targets": subtitle_help_targets,
         "event_slot_c_targets": event_slot_c_targets,
         "global_integer_arrays": global_integer_arrays,
+        "mutable_global_arrays": sorted(global_mutable_arrays),
+        "escaped_globals": escaped_globals,
+        "static_written_symbols": static_written_symbols,
         "incbin_stubbed_arrays": sorted(unit_incbin_arrays),
         "global_incbin_stubbed_arrays": sorted(global_incbin_arrays),
         "retained_fields": retained_fields,
@@ -3542,13 +3810,16 @@ def extract_renderer_observations(
     for obs in observations:
         obs_unit_arrays = obs.get("integer_arrays", {})
         obs_global_arrays = obs.get("global_integer_arrays", {})
+        obs_static_syms = set(obs.get("static_written_symbols", ()))
         for sym, vals in obs_global_arrays.items():
             global_arrays[sym] = list(vals)
         for gkey, gvals in obs.get("local_integer_arrays", {}).items():
             if gkey.startswith("<global>::"):
                 gsym = gkey[len("<global>::"):]
                 # Preserve static-symbol isolation: unit-local static writes never cross units.
-                if gsym in obs_unit_arrays and gsym not in obs_global_arrays:
+                if gsym in obs_static_syms or (
+                    gsym in obs_unit_arrays and gsym not in obs_global_arrays
+                ):
                     continue
                 bucket = global_const_writes.setdefault(gsym, [])
                 for val in gvals:
@@ -3590,7 +3861,12 @@ def extract_renderer_observations(
             return
         if arg_index is None:
             args = DIRECT_MESSAGE_CALLS.get(fn, ())
-            arg_index = args[0] if len(args) == 1 else -1
+            if len(args) == 1:
+                arg_index = args[0]
+            else:
+                raise CompiledInputError(
+                    f"{src}: multi-argument consumer {fn} requires an explicit arg_index"
+                )
         family = CALL_ARG_RENDERER_FAMILIES.get((fn, arg_index))
         if family == "system":
             direct_system.setdefault(tid, set()).add(f"{fn} system consumer in {src}")
@@ -3785,21 +4061,34 @@ def validate_compiled_references(
     )
 
     global_arrays: dict[str, tuple[str, list[int]]] = {}
+    global_mutable_arrays: set[str] = set()
+    global_escaped_symbols: dict[str, str] = {}
     global_incbin_arrays_map: dict[str, str] = {}
     global_const_writes: dict[str, list[int]] = {}
     global_nonconst_writes: dict[str, str] = {}
     for obs in observations:
         obs_unit_arrays = obs.get("integer_arrays", {})
         obs_global_arrays = obs.get("global_integer_arrays", {})
+        obs_static_syms = set(obs.get("static_written_symbols", ()))
         for sym, values in obs_global_arrays.items():
             global_arrays[sym] = (obs["selected_source"], list(values))
+        for sym in obs.get("mutable_global_arrays", ()):
+            global_mutable_arrays.add(sym)
+        for sym in obs.get("escaped_globals", ()):
+            if sym in obs_static_syms or (
+                sym in obs_unit_arrays and sym not in obs_global_arrays
+            ):
+                continue
+            global_escaped_symbols.setdefault(sym, obs["selected_source"])
         for sym in obs.get("global_incbin_stubbed_arrays", ()):
             global_incbin_arrays_map[sym] = obs["selected_source"]
         for gkey, gvals in obs.get("local_integer_arrays", {}).items():
             if gkey.startswith("<global>::"):
                 gsym = gkey[len("<global>::"):]
                 # A unit-local static table's writes must never pollute an unrelated external global.
-                if gsym in obs_unit_arrays and gsym not in obs_global_arrays:
+                if gsym in obs_static_syms or (
+                    gsym in obs_unit_arrays and gsym not in obs_global_arrays
+                ):
                     continue
                 bucket = global_const_writes.setdefault(gsym, [])
                 for val in gvals:
@@ -3808,9 +4097,13 @@ def validate_compiled_references(
         for gkey in obs.get("unresolved_local_arrays", ()):
             if gkey.startswith("<global>::"):
                 gsym = gkey[len("<global>::"):]
-                if gsym in obs_unit_arrays and gsym not in obs_global_arrays:
+                if gsym in obs_static_syms or (
+                    gsym in obs_unit_arrays and gsym not in obs_global_arrays
+                ):
                     continue
                 global_nonconst_writes.setdefault(gsym, obs["selected_source"])
+    for sym in global_mutable_arrays & global_escaped_symbols.keys():
+        global_nonconst_writes.setdefault(sym, global_escaped_symbols[sym])
 
     def _require_active(value: int, source: str, desc: str) -> None:
         if not (0 <= value < target_count):
@@ -3919,7 +4212,7 @@ def validate_compiled_references(
                 is_known_table = True
                 values = [0] + [v for v in local_arrays[f"<global>::{sym}"] if v != 0]
             if ref.get("unresolved_expr"):
-                if is_known_table:
+                if is_known_table or sym == "<cast>":
                     raise CompiledInputError(
                         f"{src}: unsupported expression {ref['unresolved_expr']!r} over "
                         f"finite integer table {sym} passed to {ref['function']}"

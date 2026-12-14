@@ -57,6 +57,7 @@ class TextWidthContractError(ValueError):
 
 class TextRenderer(str, Enum):
     TEXT = "text"
+    HELPBOX = "helpbox"
     TALK = "talk"
     BOX = "box"
     BOX_MEASURE = "box_dimensions"
@@ -125,6 +126,11 @@ class WidthMetrics:
     style: str
     ascii_widths: Mapping[int, int]
     cjk_widths: Mapping[int, int]
+    native_english: bool | None = None
+
+    @property
+    def is_native_english(self) -> bool:
+        return (self.locale == "en") if self.native_english is None else self.native_english
 
 
 def _canonical_json_bytes(data: Any) -> bytes:
@@ -227,6 +233,7 @@ def load_width_metrics(
     locale: str,
     style: str,
     font_metrics: SelectedFontMetrics | None = None,
+    native_english: bool | None = None,
 ) -> WidthMetrics:
     """Read exactly the VWF assets that the selected runtime font uses."""
 
@@ -270,15 +277,8 @@ def load_width_metrics(
         style=style,
         ascii_widths=ascii_widths,
         cjk_widths=cjk_widths,
+        native_english=native_english,
     )
-
-
-_NATIVE_ENGLISH_LEGACY_FALLBACK_ASCII: Mapping[int, int] = {
-    0x7F: ord("-"),
-    0x93: ord('"'),
-    0x94: ord('"'),
-    0xE9: ord("e"),
-}
 
 
 def _scalar_width(scalar: int, metrics: WidthMetrics) -> int:
@@ -289,19 +289,17 @@ def _scalar_width(scalar: int, metrics: WidthMetrics) -> int:
     if (scalar < 0x80 or metrics.locale == "en") and scalar in metrics.ascii_widths:
         return metrics.ascii_widths[scalar]
     if scalar < 0x80:
-        fallback = _NATIVE_ENGLISH_LEGACY_FALLBACK_ASCII.get(scalar)
-        if fallback is not None and fallback in metrics.ascii_widths:
-            return metrics.ascii_widths[fallback]
         raise TextWidthContractError(
             f"{metrics.locale}/{metrics.style}: ASCII U+{scalar:04X} "
             "is absent from the runtime font"
         )
-    if scalar == 0x3000:
+    if scalar == 0x3000 and not metrics.is_native_english:
         return 16
     if metrics.locale == "en":
-        fallback = _NATIVE_ENGLISH_LEGACY_FALLBACK_ASCII.get(scalar)
-        if fallback is not None and fallback in metrics.ascii_widths:
-            return metrics.ascii_widths[fallback]
+        raise TextWidthContractError(
+            f"{metrics.locale}/{metrics.style}: native glyph U+{scalar:04X} "
+            "is absent from the runtime font"
+        )
     try:
         return metrics.cjk_widths[scalar]
     except KeyError as error:
@@ -320,7 +318,7 @@ def _hard_line_boundary(token, *, renderer: TextRenderer = TextRenderer.TEXT) ->
         token.kind == "end"
         or (token.kind == "control" and (
             token.control == 0x01
-            or (renderer != TextRenderer.TEXT and token.control == 0x02)
+            or (renderer not in (TextRenderer.TEXT, TextRenderer.HELPBOX) and token.control == 0x02)
             or (
                 renderer in (TextRenderer.BOX_MEASURE, TextRenderer.CG_MEASURE)
                 and token.control == 0x03
@@ -589,7 +587,7 @@ def compute_substitution_bounds(
             toks = _tokenize_payload(
                 payload,
                 source_name=f"substitution target 0x{tid:04X}",
-                native_english=(metrics.locale == "en"),
+                native_english=metrics.is_native_english,
             )
             px = 0
             for tok in toks:
@@ -763,7 +761,7 @@ def insert_safe_line_breaks(
     if not payload or payload[-1] != 0:
         raise TextWidthContractError(f"{source_name}: payload must be NUL terminated")
     tokens = _tokenize_payload(
-        payload, source_name=source_name, native_english=(metrics.locale == "en")
+        payload, source_name=source_name, native_english=metrics.is_native_english
     )
     boundaries = _renderer_line_boundaries(tokens, renderer)
     insert_offsets: list[int] = []
@@ -889,6 +887,43 @@ def validate_token_widths(
             saw_visible = True
             max_physical_row_used = max(max_physical_row_used, physical_row + 1)
             continue
+        if renderer == TextRenderer.HELPBOX and metrics.is_native_english:
+            # Non-UTF-8 HelpBoxTextScroll_OnLoop (src/helpbox.c:328-348) only handles
+            # 0x00 ([X]), 0x01 ([NL]), and 0x04 ([....]). Any other byte falls into
+            # Text_DrawCharacterAscii (src/fontgrp.c), drawing glyphs[b] ?? glyphs['?'].
+            def _native_hb_byte_width(byte_val: int) -> int:
+                if byte_val in metrics.ascii_widths:
+                    return metrics.ascii_widths[byte_val]
+                if 0x3F in metrics.ascii_widths:
+                    return metrics.ascii_widths[0x3F]
+                raise TextWidthContractError(
+                    f"{source_name}: fallback glyph '?' (U+003F) is absent from runtime font"
+                )
+
+            if token.kind == "control" and token.control not in (0x01, 0x04):
+                adv = _native_hb_byte_width(token.control)
+                if adv:
+                    width += adv
+                    saw_visible = True
+                    max_physical_row_used = max(max_physical_row_used, physical_row + 1)
+                    max_width = max(max_width, width)
+                    if max_pixels is not None and width > max_pixels:
+                        raise TextWidthContractError(
+                            f"{source_name}: rendered line is {width}px, exceeding {max_pixels}px"
+                        )
+                continue
+            if token.kind == "extended" and token.scalar is not None:
+                adv = _native_hb_byte_width(0x80) + _native_hb_byte_width(token.scalar)
+                if adv:
+                    width += adv
+                    saw_visible = True
+                    max_physical_row_used = max(max_physical_row_used, physical_row + 1)
+                    max_width = max(max_width, width)
+                    if max_pixels is not None and width > max_pixels:
+                        raise TextWidthContractError(
+                            f"{source_name}: rendered line is {width}px, exceeding {max_pixels}px"
+                        )
+                continue
         inline_adv = _inline_control_advance(token, renderer)
         if inline_adv:
             width += inline_adv
@@ -943,7 +978,7 @@ def validate_payload_width(
 
     return validate_token_widths(
         _tokenize_payload(
-            payload, source_name=source_name, native_english=(metrics.locale == "en")
+            payload, source_name=source_name, native_english=metrics.is_native_english
         ),
         metrics=metrics,
         max_pixels=max_pixels,
@@ -1326,7 +1361,7 @@ def classify_targets(
         # HelpBoxTextScroll_OnLoop) switch to Talk font (SetTextFontGlyphs(1)), clamp
         # width at 0xC0 (192px), break lines only on [NL] (0x01), and initialize only
         # 3 text rows (texts[0..2]) minus pretext_lines for weapon/staff stat headers.
-        add(target, registry.box_context, TextRenderer.TEXT, reason, max_lines=max_lines)
+        add(target, registry.box_context, TextRenderer.HELPBOX, reason, max_lines=max_lines)
         add(
             target,
             registry.box_context,
@@ -1611,9 +1646,13 @@ def apply_width_contract(
     item_name_targets: Iterable[int] | None = None,
     font_metrics: SelectedFontMetrics | None = None,
     rewrite: bool = True,
+    native_english: bool | None = None,
 ) -> Tuple[Tuple[bytes | None, ...], Dict[str, Any]]:
     """Wrap then validate a complete locale payload table against all contexts."""
 
+    effective_native_english = (
+        (locale == "en") if native_english is None else bool(native_english)
+    )
     effective: list[bytes] = []
     for target_id, payload in enumerate(target_payloads):
         if payload is None:
@@ -1640,11 +1679,15 @@ def apply_width_contract(
         fixed_label_ids=fixed_label_ids,
         description_target_ids=description_target_ids,
         target_payloads=effective,
-        native_english=(locale == "en"),
+        native_english=effective_native_english,
     )
     metrics_by_style = {
         style: load_width_metrics(
-            repo_root, locale=locale, style=style, font_metrics=font_metrics,
+            repo_root,
+            locale=locale,
+            style=style,
+            font_metrics=font_metrics,
+            native_english=effective_native_english,
         )
         for style in ("system", "talk")
     }
@@ -1702,7 +1745,7 @@ def apply_width_contract(
                 if item.renderer == TextRenderer.CG:
                     cg_name, cg_prefix, cg_body = _split_cg_name_prefix(
                         rewritten,
-                        native_english=(locale == "en" or fallback),
+                        native_english=effective_native_english,
                         source_name=f"{locale} target 0x{target_id:04X} ({item.context})",
                     )
                     if cg_name is not None:
@@ -1749,7 +1792,7 @@ def apply_width_contract(
             if item.renderer in (TextRenderer.CG, TextRenderer.CG_MEASURE):
                 cg_name, _cg_prefix, cg_body = _split_cg_name_prefix(
                     rewritten,
-                    native_english=(locale == "en" or fallback),
+                    native_english=effective_native_english,
                     source_name=f"{locale} target 0x{target_id:04X} ({item.context})",
                 )
                 if cg_name is not None:
