@@ -7781,3 +7781,102 @@ independent work or permits a duplicate root. Tests clean only their owned
 temporary repositories and processes. Live preflight does not create
 assignments, close PRs, or otherwise mutate GitHub. No manual-only acceptance
 criterion applies.
+
+## TC-CI-ISSUE-FORMS-001: Validate issue forms and chooser structurally
+
+- **Feature / originating issues:** `workflow-governance` /
+  [#463](https://github.com/laqieer/fireemblem8-expansion/issues/463) and
+  [#53](https://github.com/laqieer/fireemblem8-expansion/issues/53)
+  (preserves `TC-WORKFLOW-001` intake contract).
+- **Supported configuration or artifact:** clean Linux source checkout with
+  standalone Python 3 stdlib (no third-party YAML wheel or host-bootstrap
+  change required) and the repository's documented host test environment.
+- **Prerequisites and clean starting state:** run from the repository root
+  with committed `.github/ISSUE_TEMPLATE/feature_request.yml`,
+  `.github/ISSUE_TEMPLATE/bug_report.yml`, and `.github/ISSUE_TEMPLATE/config.yml`.
+  No GitHub credentials, network access, ROM, or live issue creation is needed;
+  all mutations operate on disposable in-memory copies.
+
+### Actions
+
+From the repository root, run the focused stdlib issue-form contract suite:
+
+```bash
+python3 -m unittest tests.workflows.test_issue_templates -v
+```
+
+Confirm standalone execution without third-party `yaml` by running with
+isolated site-disabled Python (`python3 -I -S` is exercised inside the suite).
+
+### Expected result
+
+The committed feature request form, bug report form, and template chooser pass
+structural YAML validation:
+
+- Both forms parse cleanly under the strict stdlib YAML 1.2 subset parser and
+  have valid top-level `name`, `description`, `labels` (`enhancement` / `bug`),
+  and unique snake-case `body` field IDs.
+- All required fields enforce boolean `validations.required: true` on the
+  parsed field mapping (`feature_description`, `request_reason`, `use_cases`,
+  `dependencies_conflicts`, `configuration`, `acceptance_criteria`, and
+  `tester_cases` on the feature form; `commit`, `build_config`, `environment`,
+  `reproduction`, `expected`, `actual`, `regression_case`, and `type: upload`
+  `screenshots` on the bug form), and every `submission_checks` checkbox option
+  sets boolean `required: true`.
+- `tester_cases` and `regression_case` retain the #53 case-procedure guidance
+  (stable case ID, supported configuration/profile, prerequisites and starting
+  state, exact actions and inputs, observable result, negative control and
+  pre-fix bug control, dependencies/conflicts/interactions and save
+  expectations, deterministic automation mapping, manual-only visual/audio/UX
+  boundary, reset/cleanup, limitations/unsupported configurations, canonical
+  catalog reference `#54`, and bug regression-case complement-not-replace
+  reproduction).
+- `config.yml` sets boolean `blank_issues_enabled: false` and routes
+  unstructured requests to the repository Discussions URL.
+- Equivalent YAML formatting (`labels: [enhancement]`, block sequences, flow
+  `validations: { required: true }`, quoted keys/IDs, inline comments) and
+  equivalent user-facing rewording pass.
+
+### Negative control
+
+In disposable in-memory copies, the suite fails explicitly when:
+
+- `tester_cases.validations.required` is `false` (or string `"true"`) while
+  literal `required: true` remains in `placeholder`;
+- a second optional field repeats an existing ID in quoted form (`'non_goals'`
+  or `"logs"`);
+- `blank_issues_enabled` is `true` (or string `"false"`) while `false` remains
+  in a YAML comment, or the Discussions contact link is removed;
+- YAML is syntactically malformed (unclosed flow sequence, unterminated quote,
+  tab indentation, invalid dedent, unescaped `: ` in plain scalar) or repeats a
+  block/flow mapping key;
+- a required field is omitted (`acceptance_criteria` or `screenshots`),
+  `regression_case.validations.required` is `false`, a `submission_checks`
+  checkbox option is `required: false`, `screenshots` is not `type: upload`,
+  form labels drop `enhancement`/`bug`, or meaningful case-procedure guidance
+  is removed even if the words remain in YAML comments.
+
+### Interactions and save compatibility
+
+Depends on `.github/ISSUE_TEMPLATE/{feature_request,bug_report,config}.yml` and
+the existing `tests/workflows` host-test runner. Dependent:
+[#399](https://github.com/laqieer/fireemblem8-expansion/issues/399). Conflicts
+only with concurrent edits to the issue forms or `test_issue_templates.py`. No
+gameplay, build profile, save/config, locale, generated game data, ROM/RAM,
+modern debug/release, or archival-lane behavior changes.
+
+### Automation
+
+`python3 -m unittest tests.workflows.test_issue_templates -v` executes the real
+forms and chooser plus all structural mutation, equivalent-formatting,
+equivalent-wording, and `python3 -I -S` stdlib-isolation controls. It runs as
+part of the `host-tests` workflow contract test step in Build CI.
+
+### Cleanup and limitations
+
+All negative and refactor controls mutate in-memory strings; no repository
+file, temporary directory, or live GitHub issue form is modified. The stdlib
+parser covers the YAML 1.2 subset used by GitHub issue forms and fails closed
+on unsupported YAML directives, anchors/aliases, or multi-document streams. No
+manual-only criterion applies; live GitHub UI rendering of issue forms remains
+outside local host tests.

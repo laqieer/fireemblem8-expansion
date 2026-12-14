@@ -4634,6 +4634,7 @@ printf '%s\t%s\t%s\n' "$result" \
             "TC-PROBE-CONTENT-PUBLICATION-001",
             "TC-PROBE-PENDING-ADMISSION-001",
             "TC-PROBE-OBSERVATION-ALLOWANCE-001",
+            "TC-CI-ISSUE-FORMS-001",
         ]
         self.assertEqual(
             [],
