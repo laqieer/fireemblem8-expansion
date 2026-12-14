@@ -703,6 +703,11 @@ static void VerifySelectorAndGameOptionFieldContracts(void)
         (u8)0,
         DummyOptionHandler,
     };
+    #pragma GCC diagnostic push
+    #pragma GCC diagnostic error "-Wpedantic"
+    struct Selector selArray[2];
+    struct GameOption optArray[2];
+    #pragma GCC diagnostic pop
     u16 *checkHelpTextId = &sel.helpTextId;
     u16 *checkOptionTextId = &sel.optionTextId;
     u8 *checkXPos = &sel.xPos;
@@ -712,6 +717,8 @@ static void VerifySelectorAndGameOptionFieldContracts(void)
     u8 *checkIcon = &opt.icon;
     bool (**checkFunc)(ProcPtr) = &opt.func;
 
+    (void)selArray;
+    (void)optArray;
     (void)checkHelpTextId;
     (void)checkOptionTextId;
     (void)checkXPos;
@@ -794,6 +801,29 @@ class GameOptionAbiUnchangedTests(unittest.TestCase):
             work = Path(tmp)
             probe = work / "field_contract_probe.c"
             probe.write_text(source_text, encoding="ascii")
+            header_includes = (
+                '#include "global.h"\n'
+                '#include "fontgrp.h"\n'
+                '#include "uiconfig.h"\n\n'
+            )
+            extra_arg_probe = work / "func_extra_arg_probe.c"
+            extra_arg_probe.write_text(
+                header_includes
+                + "void RejectExtraArg(struct GameOption *opt)\n"
+                "{\n"
+                "    (void)opt->func((ProcPtr)0, 0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            zero_arg_probe = work / "func_zero_arg_probe.c"
+            zero_arg_probe.write_text(
+                header_includes
+                + "void RejectZeroArgs(struct GameOption *opt)\n"
+                "{\n"
+                "    (void)opt->func();\n"
+                "}\n",
+                encoding="ascii",
+            )
             for label, defines in (("legacy", ()), ("modern", ("MODERN=1",))):
                 with self.subTest(mode=label):
                     rc, out, _ = _compile(
@@ -805,6 +835,32 @@ class GameOptionAbiUnchangedTests(unittest.TestCase):
                         suppress_warnings=False,
                     )
                     self.assertEqual(rc, 0, out)
+                    rc_extra, out_extra, _ = _compile(
+                        work,
+                        extra_arg_probe,
+                        f"func_extra_arg_{label}.o",
+                        defines=defines,
+                        extra_cflags=STRICT_ABI_WARNING_FLAGS,
+                        suppress_warnings=False,
+                    )
+                    self.assertNotEqual(
+                        rc_extra,
+                        0,
+                        f"GameOption.func must have a 1-arg prototype (rejected extra arg): {out_extra}",
+                    )
+                    rc_zero, out_zero, _ = _compile(
+                        work,
+                        zero_arg_probe,
+                        f"func_zero_arg_{label}.o",
+                        defines=defines,
+                        extra_cflags=STRICT_ABI_WARNING_FLAGS,
+                        suppress_warnings=False,
+                    )
+                    self.assertNotEqual(
+                        rc_zero,
+                        0,
+                        f"GameOption.func must have a 1-arg prototype (rejected 0 args): {out_zero}",
+                    )
 
     def test_game_option_language_is_appended_after_every_original_value(self):
         # GAME_OPTION_LANGUAGE must be a strictly-new, MODERN-guarded
