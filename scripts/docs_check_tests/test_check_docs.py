@@ -1559,6 +1559,13 @@ class TesterCaseRegistryTests(unittest.TestCase):
                             "test_captured_source_digest_rejects_raced_fifo_without_blocking_or_leaking -v",
                         },
                     },
+                    "TC-CI-CHECKOUT-EVIDENCE-001": {
+                        "document": "docs/test-cases/workflow-governance.md",
+                        "commands": {
+                            "python3 -m unittest tests.workflows.test_build_ci_checkout -v",
+                            "python3 -m unittest tests.workflows.test_build_ci_topology tests.upstream_port.test_verify -v",
+                        },
+                    },
                 },
             },
         }

@@ -647,6 +647,7 @@
         "https://github.com/laqieer/fireemblem8-expansion/issues/380",
         "https://github.com/laqieer/fireemblem8-expansion/issues/390",
         "https://github.com/laqieer/fireemblem8-expansion/issues/445",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/461",
         "https://github.com/laqieer/fireemblem8-expansion/issues/503"
       ],
       "reference": ".github/skills/development-workflow/SKILL.md",
@@ -687,6 +688,7 @@
         "TC-WORKFLOW-HOST-PLATFORM-001",
         "TC-WORKFLOW-REPORTER-RUNTIME-001",
         "TC-WORKFLOW-ASSET-DISCOVERY-001",
+        "TC-CI-CHECKOUT-EVIDENCE-001",
         "TC-PROBE-PRODUCER-CACHE-LIFETIME-001",
         "TC-PROBE-CONTENT-PUBLICATION-001",
         "TC-PROBE-PENDING-ADMISSION-001",
@@ -5616,6 +5618,38 @@
         {
           "command": "python3 -m unittest scripts.assets.tests.test_manifest.AssetManifestTests.test_captured_discovery_matches_git_validated_rendering scripts.assets.tests.test_manifest.AssetManifestTests.test_captured_discovery_rejects_missing_source_membership scripts.assets.tests.test_manifest.AssetManifestTests.test_captured_discovery_rejects_malformed_admission scripts.assets.tests.test_manifest.AssetManifestTests.test_captured_discovery_keeps_source_path_validation scripts.assets.tests.test_manifest.AssetManifestTests.test_discovery_artifact_uses_same_validation_rendering_and_logical_path scripts.assets.tests.test_manifest.AssetManifestTests.test_discovery_artifact_rejects_malformed_or_escaping_outputs scripts.assets.tests.test_manifest.AssetManifestTests.test_discovery_artifact_requires_complete_captured_identity scripts.assets.tests.test_manifest.AssetManifestTests.test_discovery_artifact_rejects_nonregular_identity_modes_before_opening_sources scripts.assets.tests.test_manifest.AssetManifestTests.test_discovery_artifact_rejects_manifest_fifo_before_parsing scripts.assets.tests.test_manifest.AssetManifestTests.test_discovery_artifact_parses_replaced_manifest_from_verified_bytes scripts.assets.tests.test_manifest.AssetManifestTests.test_discovery_artifact_does_not_require_new_hashlib_file_digest_api scripts.assets.tests.test_manifest.AssetManifestTests.test_discovery_artifact_make_behavior_uses_equivalent_input_metadata scripts.assets.tests.test_manifest.AssetManifestTests.test_captured_source_digest_rejects_raced_fifo_without_blocking_or_leaking -v",
           "evidence": "scripts/assets/tests/test_manifest.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-CI-CHECKOUT-EVIDENCE-001",
+      "title": "Verify Build checkout contract and shell verification behavior",
+      "feature_id": "workflow-governance",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/461"
+      ],
+      "document": "docs/test-cases/workflow-governance.md",
+      "anchor": "tc-ci-checkout-evidence-001-verify-build-checkout-contract-and-shell-verification-behavior",
+      "profiles": [
+        "Linux source checkout with Python 3, Bash, and Git (host/workflow only)"
+      ],
+      "purpose": "Replace brittle raw-text checkout-verification assertions with parsed workflow contracts plus real behavioral execution of each worker's extracted shell verification script against isolated temporary Git checkouts.",
+      "prerequisites": "Clean source checkout at the repository root with .github/workflows/build.yml unchanged; no ROM, emulator, ARM toolchain, credentials, or network access required.",
+      "actions": "Run the focused checkout contract, workflow topology, and upstream-verifier suites on the current seven-worker Build job graph, plus disposable controls for equivalent printf quote/formatting refactors, shell-semantics mutations, hidden comment pins, disabled/missing/misordered verification steps, and wrong refs or fallbacks.",
+      "expected_result": "Every required Build worker satisfies its parsed exact identity, pinned actions/checkout SHA, ref, fetch-depth 0, recursive submodules, persist-credentials false, applicable full/metadata conditions, and immediately following verification step; extracted verification scripts pass matching detached Git heads with exact checkout.sha output and no side effects, and semantically equivalent printf quote/formatting refactors pass.",
+      "negative_control": "Mismatched heads, empty expected SHA, word-splitting mismatch inputs, non-Git directories, single-quoted variables or command substitution, unquoted test, no-op self-comparison or bypass, spoofed stdout, GITHUB_ENV side effects, checkout pins hidden in comments, wrong action/ref/job/parameters, absent/disabled/skipped/misordered verification steps, and wrong SHA or raw event/merge-ref fallbacks each fail.",
+      "interactions": "Reuses scripts/upstream_port/verify.py's parsed workflow structure and literal run-script extractor while preserving tests/workflows/test_build_ci_topology.py's independent host-tests pre-pilot mask-prevention boundary and summary/remote completion gates; adds no new gate, service, or network checkout.",
+      "save_compatibility": "Host/workflow test-evidence case only; no target-ROM, RAM, save, generated-data, localization, modern debug/release, gameplay, or archival change.",
+      "cleanup": "The unittest class removes its own temporary Git checkout fixture under build/test-artifacts/ in tearDownClass; reset any disposable workflow mutation copies afterward.",
+      "limitations": "Proves parsed workflow structure and extracted verification script behavior against isolated local Git checkouts, not live GitHub Actions runner availability or target-ROM behavior. No subjective manual criterion applies.",
+      "automation": [
+        {
+          "command": "python3 -m unittest tests.workflows.test_build_ci_checkout -v",
+          "evidence": "tests/workflows/test_build_ci_checkout.py"
+        },
+        {
+          "command": "python3 -m unittest tests.workflows.test_build_ci_topology tests.upstream_port.test_verify -v",
+          "evidence": "tests/workflows/test_build_ci_topology.py"
         }
       ]
     },
