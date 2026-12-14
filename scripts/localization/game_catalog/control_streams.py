@@ -1157,7 +1157,7 @@ def _event_arrays(event_root: Path) -> Iterable[Tuple[Path, List[str]]]:
             path = Path(dirpath) / filename
             if path.suffix in (".c", ".h") and path.is_file():
                 paths.append(path)
-    for path in sorted(paths):
+    for path in paths:
         lines = path.read_text(encoding="utf-8").splitlines()
         current: Optional[List[str]] = None
         for line in lines:

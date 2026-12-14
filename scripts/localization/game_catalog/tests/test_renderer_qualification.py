@@ -751,6 +751,22 @@ class RendererQualificationTests(unittest.TestCase):
             description_target_ids=frozenset(),
         )
 
+    def test_standalone_non_3414_catalog_does_not_inherit_stock_fixed_width_ids(self):
+        # A non-3414 custom catalog with multi-line dialogue at 0x0025 must not inherit
+        # stock 3414-entry FE8U fixed_width_label IDs when no compile_context/schema_inputs exist.
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            en_texts = [(f"MSG_{i:03X}", "Line one[NL]Line two[X]") for i in range(0x30)]
+            fixture = _write_minimal_fixture(work, en_texts=en_texts)
+            report = admit_english_catalog(
+                english_texts_path=fixture["texts"],
+                english_definitions_path=fixture["defs"],
+                target_header_path=fixture["header"],
+                event_root_path=fixture["events"],
+                fixed_width_aliases_path=fixture["aliases"],
+            )
+            self.assertEqual(report["target_count"], 0x30)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -30,6 +30,7 @@ from scripts.localization.game_locales.mapping import (
 )
 from scripts.localization.game_locales.fixed_width_labels import (
     ALIASES_PATH as FIXED_WIDTH_ALIASES_PATH,
+    SURFACES as FIXED_WIDTH_SURFACES,
     FixedWidthLabelError,
     build_fixed_width_label_metrics,
     load_fixed_width_aliases,
@@ -1692,6 +1693,11 @@ def build_game_catalog(
             for bundle in locale_bundles
         },
     }
+    standalone_surface_targets = (
+        {surface: frozenset() for surface in FIXED_WIDTH_SURFACES}
+        if renderer_observations is None and schema_inputs is None and target_count != 3414
+        else None
+    )
     try:
         fixed_width_metrics = build_fixed_width_label_metrics(
             repo_root,
@@ -1702,7 +1708,7 @@ def build_game_catalog(
             compiled_surface_targets=(
                 renderer_observations["surface_targets"]
                 if renderer_observations is not None
-                else None
+                else standalone_surface_targets
             ),
             font_metrics=font_metrics,
         )
@@ -2133,6 +2139,11 @@ def admit_english_catalog(
     if not alias_path.is_absolute():
         alias_path = repo_root / alias_path
     english_by_id = {entry.target_id: entry.encoded_bytes for entry in english_entries}
+    standalone_surface_targets = (
+        {surface: frozenset() for surface in FIXED_WIDTH_SURFACES}
+        if renderer_observations is None and schema_inputs is None and target_count != 3414
+        else None
+    )
     try:
         fixed_width_metrics = build_fixed_width_label_metrics(
             repo_root,
@@ -2143,7 +2154,7 @@ def admit_english_catalog(
             compiled_surface_targets=(
                 renderer_observations["surface_targets"]
                 if renderer_observations is not None
-                else None
+                else standalone_surface_targets
             ),
             font_metrics=font_metrics,
         )

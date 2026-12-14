@@ -1005,6 +1005,16 @@ def _decode_eventscr_bytecode(
         if cmd == 0x08:  # EV_CMD_LABEL
             labels[arg0] = pos
 
+    has_tut_exec = any(
+        cmd == 0x0A and ct in ("EventScr_Tutorial_Exec0", "EventScr_Tutorial_Exec1")
+        for _, cmd, _, _, _, _, ct in instructions
+    )
+    has_dequeue = any(cmd == 0x07 and sub == 2 for _, cmd, sub, _, _, _, _ in instructions)
+    tracks_queue = has_tut_exec or has_dequeue
+    # TutEventExecType0 reads queue[2] and queue[4]; TutEventExecType1 reads queue[1].
+    tut_msg_positions = frozenset((1, 2, 4))
+    max_queue_len = 8 if has_dequeue else 5
+
     # Bounded CFG traversal for event message operands, portraits, and continuations.
     # State: (pc, target_id, start_kind, continuations, dialogue_skipped, active_mode, text_mode, slot1, slot2, slot3, queue)
     initial = (
@@ -1074,14 +1084,24 @@ def _decode_eventscr_bytecode(
                 next_slot2 = None
             elif dest_slot == 3:
                 next_slot3 = None
-        elif cmd == 0x07:  # EV_CMD_SLOT_QUEUE (SENQUEUE=0, SENQUEUE_S1=1, SDEQUEUE=2)
+        elif cmd == 0x07 and tracks_queue:  # EV_CMD_SLOT_QUEUE (SENQUEUE=0, SENQUEUE_S1=1, SDEQUEUE=2)
             if sub == 1:  # SAVETOQUEUE (push slot 1)
-                if len(next_queue) < 16:
-                    next_queue = (*next_queue, slot1)
+                if len(next_queue) < max_queue_len:
+                    pushed_val = (
+                        slot1
+                        if has_dequeue or len(next_queue) in tut_msg_positions
+                        else None
+                    )
+                    next_queue = (*next_queue, pushed_val)
             elif sub == 0:
                 pushed = slot1 if arg0 == 1 else (slot2 if arg0 == 2 else (slot3 if arg0 == 3 else None))
-                if len(next_queue) < 16:
-                    next_queue = (*next_queue, pushed)
+                if len(next_queue) < max_queue_len:
+                    pushed_val = (
+                        pushed
+                        if has_dequeue or len(next_queue) in tut_msg_positions
+                        else None
+                    )
+                    next_queue = (*next_queue, pushed_val)
             elif sub == 2:
                 popped = next_queue[0] if next_queue else None
                 next_queue = next_queue[1:] if next_queue else ()
