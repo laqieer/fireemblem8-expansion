@@ -473,6 +473,46 @@ class GradoNarrativeHostTests(unittest.TestCase):
                 with self.assertRaisesRegex(GradoNarrativeError, expected_re):
                     self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
+            # 9. Round-5 engine-fidelity controls:
+            # 9a. 5th concurrent face slot rejected (FACE_SLOT_COUNT == 4, include/face.h:4),
+            #     while replacing an already-loaded slot in a 4-face scene succeeds.
+            d = _copy_text_dir(root_tmp / "five_faces")
+            for loc in ("en", "ja", "zh-Hans"):
+                cat = json.loads((d / f"catalog.{loc}.json").read_text(encoding="utf-8"))
+                old_s = cat["strings"]["SCN-CH00-OPEN-01"]
+                new_s = old_s.replace(
+                    "[OpenMidRight][LoadFace][FID_ONeill]",
+                    "[OpenFarRight][LoadFace][FID_ONeill]",
+                    1,
+                )
+                self.assertNotEqual(new_s, old_s)
+                cat["strings"]["SCN-CH00-OPEN-01"] = new_s
+                (d / f"catalog.{loc}.json").write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaisesRegex(GradoNarrativeError, r"exceeds 4 physical face slots"):
+                self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
+            # 9b. Special-prefix-only substitution [Item] (0x80 0x22) rejected on talk_dialogue_240
+            #     (StartTalkMsg does not run String_ExpandNames; TalkInterpret drops remaining text).
+            d = _copy_text_dir(root_tmp / "talk_item")
+            for loc in ("en", "ja", "zh-Hans"):
+                cat = json.loads((d / f"catalog.{loc}.json").read_text(encoding="utf-8"))
+                cat["strings"]["SCN-CH00-RETREAT-DUESSEL"] = (
+                    "[OpenFarLeft][LoadFace][FID_Duessel]Before[Item]After[A][X]"
+                )
+                (d / f"catalog.{loc}.json").write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaisesRegex(GradoNarrativeError, r"extended control 0x80 0x22 is unsupported"):
+                self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
+            # 9c. Unsupported single-byte controls ([BuySell] 0x1A) rejected on box_dialogue_192 & system_default_240.
+            for label, seg_k in (("box_buysell", "SCN-CH00-OMEN-FLAG"), ("sys_buysell", "UI-TITLE-CH-00")):
+                d = _copy_text_dir(root_tmp / label)
+                for loc in ("en", "ja", "zh-Hans"):
+                    cat = json.loads((d / f"catalog.{loc}.json").read_text(encoding="utf-8"))
+                    cat["strings"][seg_k] = "Hello[BuySell][X]"
+                    (d / f"catalog.{loc}.json").write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+                with self.assertRaisesRegex(GradoNarrativeError, r"single-byte control 0x1A is unsupported"):
+                    self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
 
 @unittest.skipUnless(
     shutil.which("arm-none-eabi-gcc"),

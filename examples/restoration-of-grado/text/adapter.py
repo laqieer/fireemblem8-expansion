@@ -82,23 +82,47 @@ _LOCALE_LAYOUT_CONTROLS: frozenset[int] = frozenset((
     0x04, 0x05, 0x06, 0x07,  # [....]..[.......] pauses
     0x1F,  # [.]
 ))
+# Renderer-specific supported single-byte controls (include/scene.h, src/scene.c:TalkInterpret,
+# src/helpbox.c:BoxDialogueInterpreter_Main, src/fontgrp.c:DrawTextInline).
+_RENDERER_ALLOWED_SINGLE_BYTE_CONTROLS: Mapping[str, frozenset[int]] = {
+    "talk_dialogue_240": frozenset((
+        0x00, 0x01, 0x02, 0x03,  # [X], [NL], [NL2], [A]
+        0x04, 0x05, 0x06, 0x07,  # pauses
+        0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F,  # [Open*]
+        0x10, 0x11,  # [LoadFace], [ClearFace]
+        0x14, 0x15,  # [CloseSpeechFast], [CloseSpeechSlow]
+        0x16, 0x17,  # [ToggleMouthMove], [ToggleSmile]
+        0x18, 0x19, 0x1A, 0x1B,  # [Yes], [No], [BuySell], [ShopContinue]
+        0x1C, 0x1D, 0x1F,  # [SendToBack], [FastPrint], [.]
+    )),
+    "box_dialogue_192": frozenset((
+        0x00, 0x01, 0x02, 0x03,  # [X], [NL], [NL2], [A]
+        0x04, 0x05, 0x06, 0x07,  # pauses
+        0x12, 0x13, 0x14,  # [NormalPrint], [FastPrint], [CloseSpeechFast]
+        0x18, 0x19,  # [Yes], [No] (NOT [BuySell] 0x1A / [ShopContinue] 0x1B)
+    )),
+    "system_default_240": frozenset((0x00, 0x01)),
+    "character_name_40": frozenset((0x00,)),
+}
+# Physical face-slot capacity in FE8 (include/face.h:4: FACE_SLOT_COUNT = 4).
+_MAX_PHYSICAL_FACE_SLOTS = 4
 # Extended controls that produce runtime rendered text via substitution.
 _SUBSTITUTION_EXTENDED_CONTROLS: frozenset[int] = frozenset((0x05, 0x06, 0x12, 0x13, 0x14, 0x15, 0x20, 0x22))
-# Renderer-specific supported substitution opcodes (src/msg.c pre-expansion + src/scene.c TalkInterpret).
+# Renderer-specific supported substitution opcodes (src/msg.c:GetStringFromIndex runs StrInsertTact only;
+# StartTalkMsg passes GetStringFromIndex directly to TalkInterpret without special-prefix String_ExpandNames).
 # BoxDialogueInterpreter_Main (src/helpbox.c:1799-1826) ignores 0x05 ([G]) and 0x06 (userString).
 _RENDERER_ALLOWED_SUBSTITUTIONS: Mapping[str, frozenset[int]] = {
-    "talk_dialogue_240": frozenset((0x05, 0x06, 0x12, 0x13, 0x14, 0x15, 0x20, 0x22)),
+    "talk_dialogue_240": frozenset((0x05, 0x06, 0x20)),
     "box_dialogue_192": frozenset((0x12, 0x13, 0x14, 0x15, 0x20, 0x22)),
     "system_default_240": frozenset((0x20,)),
     "character_name_40": frozenset(),
 }
 # Renderer-specific supported extended opcodes (excluding face-move/eye/blink handled separately).
-# TalkInterpret (src/scene.c) has no handler for 0x23 ([SetName]) and ends dialogue on unknown opcodes.
+# TalkInterpret (src/scene.c) has no handlers for 0x12..0x15, 0x22 ([Item]), or 0x23 ([SetName]).
 _RENDERER_ALLOWED_EXTENDED_CONTROLS: Mapping[str, frozenset[int]] = {
     "talk_dialogue_240": frozenset((
         0x04,  # [BreakTalk]
-        0x05, 0x06,  # [G], userString
-        0x12, 0x13, 0x14, 0x15, 0x20, 0x22,  # [Char0..3], [Tact], [Item]
+        0x05, 0x06, 0x20,  # [G], userString, [Tact]
         0x21, 0x25,  # [ToggleRed], [ToggleColorInvert]
     )),
     "box_dialogue_192": frozenset((
@@ -403,6 +427,10 @@ def _check_payload_controls(
                 rendered_units += 1
         elif token.kind == "control" and token.control is not None:
             ctrl = token.control
+            if ctrl not in _RENDERER_ALLOWED_SINGLE_BYTE_CONTROLS[renderer]:
+                raise GradoNarrativeError(
+                    f"{locale}:{seg_id}: single-byte control 0x{ctrl:02X} is unsupported by renderer {renderer!r}"
+                )
             if 0x08 <= ctrl <= 0x0F:  # [OpenFarLeft]..[OpenFarFarRight]
                 if renderer != "talk_dialogue_240":
                     raise GradoNarrativeError(
@@ -428,6 +456,11 @@ def _check_payload_controls(
                 if pid not in declared_pids:
                     raise GradoNarrativeError(
                         f"{locale}:{seg_id}: portrait ID 0x{pid:04X} is not bound by segment speakers"
+                    )
+                if active_slot not in loaded_slots and len(loaded_slots) >= _MAX_PHYSICAL_FACE_SLOTS:
+                    raise GradoNarrativeError(
+                        f"{locale}:{seg_id}: [LoadFace] into slot {active_slot} exceeds "
+                        f"{_MAX_PHYSICAL_FACE_SLOTS} physical face slots (include/face.h:4)"
                     )
                 loaded_slots.add(active_slot)
                 face_operands.append(pid)
