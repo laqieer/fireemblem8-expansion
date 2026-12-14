@@ -3003,6 +3003,74 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, "widened across loop bound"):
                 validate_compiled_references(ctx, target_count=300)
 
+            # 25 (Round-22). Resolved high message ID 0x8001 produces continuation + special_transform_targets!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gHighResolved[] = {\n"
+                "    SVAL(2, 0x8001)\n"
+                "    TUTORIALTEXTBOXSTART\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    TEXTCONT\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            conts_hi, summary_hi = validate_compiled_references(ctx, target_count=0x8002)
+            self.assertIn(0x8001, conts_hi)
+            self.assertEqual({m.continuation_count for m in conts_hi[0x8001]}, {1})
+            self.assertIn(0x8001, summary_hi["special_transform_targets"])
+
+            # 26 (Round-22). Event1B_TEXTSHOW masks slot 2 to unsigned 16-bit (`0x10001` -> `1`),
+            # and Event3A_DisplayPopup converts slot 2 to signed 16-bit (`0x10001` -> `1`, `0x8001` -> `-32767`)!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gNarrowValid[] = {\n"
+                "    SVAL(2, 0x10001)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    NOTIFY(0xFFFF, 0)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            conts_n, _ = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, conts_n)
+
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gPopupSignedNeg[] = {\n"
+                "    SVAL(2, 0x8001)\n"
+                "    NOTIFY(0xFFFF, 0)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=0x8002)
+
+            # 27 (Round-22). Call-only bridge helper reaching external CALL (`Caller -> Bridge -> Ext`)
+            # suppresses Bridge's standalone replay so only continuation_count == {1} is emitted!
+            src_ext.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gExtLeaf[] = { TEXTSHOW(1) ENDA };\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern const EventScr gExtLeaf[];\n"
+                "const EventScr gMidBridge[] = { CALL(gExtLeaf) ENDA };\n",
+                encoding="ascii",
+            )
+            src_third.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern const EventScr gMidBridge[];\n"
+                "const EventScr gTopCaller[] = { CALL(gMidBridge) TEXTCONT REMA ENDA };\n",
+                encoding="ascii",
+            )
+            conts_chain, _ = validate_compiled_references(ctx_three, target_count=3)
+            self.assertEqual({m.continuation_count for m in conts_chain[1]}, {1})
+
 
 if __name__ == "__main__":
     unittest.main()

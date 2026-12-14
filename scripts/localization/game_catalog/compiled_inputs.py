@@ -44,7 +44,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 9
+OBSERVATION_SCHEMA_VERSION = 10
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 
 # Exact item-index article rules from src/bmitem.c:GetItemNameWithArticle.
@@ -1430,7 +1430,9 @@ def _decode_eventscr_ir(
     def _emit_continuation(
         tid: int | None, kind: str | None, cont: int, skipped: bool, mode: int
     ) -> None:
-        if tid is not None and kind is not None and not is_dynamic_event_message(kind, tid):
+        # Unresolved dynamic operands already leave target_id=None; resolved slot values
+        # in 0x8000..0xFFFE are real active message IDs when MSG_COUNT > 0x8000.
+        if tid is not None and kind is not None:
             continuations_found.add((tid, kind, cont, skipped, mode))
 
     while stack:
@@ -1539,9 +1541,11 @@ def _decode_eventscr_ir(
                         f"event {root_symbol}: Text_BG slot 3 operand widened across loop bound "
                         "and cannot be statically admitted"
                     )
-                if slot3 is not None and slot3 != 0:
-                    messages.add(("Text_BG", slot3, False))
-                    _emit_continuation(slot3, "Text_BG", 0, False, int(EventTextMode.TALK))
+                if slot3 is not None:
+                    slot3_id = slot3 & 0xFFFF
+                    if slot3_id != 0:
+                        messages.add(("Text_BG", slot3_id, False))
+                        _emit_continuation(slot3_id, "Text_BG", 0, False, int(EventTextMode.TALK))
                 next_slots = _slot_set(next_slots, 2, slot3, live_slots=live_slots)
             elif call_target == "EventScr_SetBackground":
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
@@ -1578,7 +1582,8 @@ def _decode_eventscr_ir(
                             "and cannot be statically admitted"
                         )
                     if slot2 is not None:
-                        resolved_id = slot2
+                        # Event1B_TEXTSHOW narrows gEventSlots[2] to unsigned 16-bit (src/eventscr.c:1030).
+                        resolved_id = slot2 & 0xFFFF
                         dynamic = False
                 if resolved_id != 0:
                     messages.add((kind, resolved_id, dynamic))
@@ -1619,7 +1624,9 @@ def _decode_eventscr_ir(
                             "and cannot be statically admitted"
                         )
                     if slot2 is not None:
-                        resolved_id = slot2
+                        # Event3A_DisplayPopup stores gEventSlots[2] in `s16 textId` (src/eventscr.c:3715).
+                        raw16 = slot2 & 0xFFFF
+                        resolved_id = raw16 - 0x10000 if (raw16 & 0x8000) else raw16
                         dynamic = False
                 if resolved_id != 0:
                     messages.add((kind, resolved_id, dynamic))
@@ -4049,7 +4056,6 @@ def observe_compile_unit(
         exported_event_ir: dict[str, dict[str, Any]] = {
             ev_name: unit_event_ir[ev_name] for ev_name in sorted(exported_names)
         }
-        external_call_event_roots = sorted(external_call_event_roots_set)
 
         # Decode entry points first; skip standalone decoding for call-only helpers
         # (called via CALL with no non-CALL reference) once visited in caller context.
@@ -4058,6 +4064,7 @@ def observe_compile_unit(
             for ev_name in unit_event_ir
             if ev_name not in local_callers or ev_name in unit_non_call_referenced_events
         ]
+        unit_entry_roots_set = set(unit_entry_roots)
         visited_via_call: set[tuple[int, str]] = set()
         for ev_name in unit_entry_roots:
             ev_msgs, ev_ports, ev_conts = _decode_eventscr_ir(
@@ -4067,12 +4074,19 @@ def observe_compile_unit(
             event_portraits.extend(ev_ports)
             event_continuations.extend(ev_conts)
         for ev_name in unit_event_ir:
-            if ev_name in unit_entry_roots or (0, ev_name) in visited_via_call:
+            if ev_name in unit_entry_roots_set or (0, ev_name) in visited_via_call:
                 continue
             ev_msgs, ev_ports, ev_conts = _decode_eventscr_ir(ev_name, unit_event_ir)
             event_messages.extend(ev_msgs)
             event_portraits.extend(ev_ports)
             event_continuations.extend(ev_conts)
+        # Only replay external-calling entry roots (or unvisited helpers), never
+        # same-unit call-only bridge helpers already covered via their callers.
+        external_call_event_roots = sorted(
+            ev_name
+            for ev_name in external_call_event_roots_set
+            if ev_name in unit_entry_roots_set or (0, ev_name) not in visited_via_call
+        )
 
         # Include file-scope data-initializer relocations (e.g. `u16 *p = gIds;`)
         # in mutable-table escape analysis while preserving local/global symbol binding.
@@ -4618,7 +4632,7 @@ def validate_compiled_references(
         eff_event_continuations = [
             ec for ec in obs["event_continuations"] if ec["symbol"] not in skip_standalone
         ]
-        for sym in sorted(redecoded_syms):
+        for sym in sorted(redecoded_syms - suppressed_syms):
             cm, cp, cc = cross_unit_event_results[(obs_idx, sym)]
             eff_event_messages.extend(cm)
             eff_event_portraits.extend(cp)
@@ -4795,7 +4809,7 @@ def validate_compiled_references(
         eff_conts = [
             ec for ec in obs["event_continuations"] if ec["symbol"] not in skip_standalone
         ]
-        for sym in sorted(redecoded_syms):
+        for sym in sorted(redecoded_syms - suppressed_syms):
             eff_conts.extend(cross_unit_event_results[(obs_idx, sym)][2])
         for ec in eff_conts:
             # Event modes 3/4/5 (TUTORIAL_BOX / SOLO_BOX / BOX_TYPE5) invoke StartBoxDialogue
