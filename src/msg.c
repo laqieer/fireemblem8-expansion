@@ -1478,6 +1478,69 @@ char * StringInsertSpecialPrefixByCtrl(void)
 #endif
 }
 
+#ifdef MODERN
+static bool NativeMsgHasSpecialSubstitution(const char *str, u32 capacity, u32 *outLength)
+{
+    struct TextUtf8Token token;
+    const char *cursor;
+    const char *next;
+    u32 remaining;
+
+    cursor = str;
+    remaining = capacity;
+    for (;;)
+    {
+#if FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
+        next = TextUtf8_NextBounded(cursor, remaining, &token);
+#else
+        next = TextUtf8_NextLegacyBounded(cursor, remaining, &token);
+#endif
+        if (token.kind == TEXT_UTF8_TOKEN_END)
+        {
+            if (outLength != NULL)
+                *outLength = (u32)(cursor - str);
+            return FALSE;
+        }
+        if (token.kind == TEXT_UTF8_TOKEN_INVALID || next == cursor)
+            return TRUE;
+        if (token.kind == TEXT_UTF8_TOKEN_EXTENDED_CONTROL)
+        {
+            switch (token.payload)
+            {
+            case 0x12:
+            case 0x13:
+            case 0x14:
+            case 0x15:
+            case 0x20:
+            case 0x22:
+                return TRUE;
+            }
+        }
+        remaining -= (u32)(next - cursor);
+        cursor = next;
+    }
+}
+
+char * StringInsertSpecialPrefixIfNeeded(void)
+{
+    u32 length = 0;
+#if FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
+    if (!NativeMsgHasSpecialSubstitution(
+            (const char *)MSG_LOCALIZED_STORAGE,
+            gLocalizedGameTextStorageCapacity,
+            &length)
+        && length >= MSG_TRANSFORM_OUTPUT_CAPACITY)
+        return (char *)MSG_LOCALIZED_STORAGE;
+#else
+    if (!NativeMsgHasSpecialSubstitution(
+            (const char *)&sMsgString, sizeof(sMsgString), &length)
+        && length >= sizeof(sMsgString.buffer3))
+        return (char *)MSG_BUFFER1;
+#endif
+    return StringInsertSpecialPrefixByCtrl();
+}
+#endif
+
 char * StrInsertTact(void)
 {
 #if FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED

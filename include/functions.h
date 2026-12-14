@@ -89,6 +89,9 @@ char *GetStringFromIndexInBuffer(int index, char *buffer);
 #endif
 
 char *StringInsertSpecialPrefixByCtrl(void);
+#ifdef MODERN
+char *StringInsertSpecialPrefixIfNeeded(void);
+#endif
 char* StrInsertTact(void);
 
 // ??? ReputConvoBg_unused(???);
