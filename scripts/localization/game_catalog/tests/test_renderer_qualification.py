@@ -1939,7 +1939,7 @@ class RendererQualificationTests(unittest.TestCase):
         self.assertEqual(resolved_descs, frozenset((1,)))
 
         # 5. StartSubtitleHelp(proc, GetStringFromIndex(ids[i])) propagates is_subtitle on finite table!
-        _, _, sub_refs, _, _, _, _, _, _, _, _ = _parse_tree_original(
+        _, _, sub_refs, *_ = _parse_tree_original(
             ";; Function SubTest\n{\n  StartSubtitleHelp (proc, GetStringFromIndex (ids[i]));\n}\n"
         )
         self.assertTrue(any(r.get("symbol") == "ids" and r.get("is_subtitle") for r in sub_refs))
@@ -2027,7 +2027,7 @@ class RendererQualificationTests(unittest.TestCase):
 
         # 1. Enclosing Text_DrawString/PutDrawText/Text_InsertDrawString/StartTalkExt propagate
         #    for both literals and finite tables, retaining every renderer when an ID has multiple consumers!
-        d_calls, _, a_refs, _, _, _, _, _, _, _, _ = _parse_tree_original(
+        d_calls, _, a_refs, *_ = _parse_tree_original(
             ";; Function MultiConsumers\n{\n"
             "  Text_DrawString (th, GetStringFromIndex (1));\n"
             "  PutDrawText (th, tm, 0, 0, 0, GetStringFromIndex (ids[i]));\n"
@@ -2557,6 +2557,219 @@ class RendererQualificationTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(CompiledInputError, "unresolved non-constant operand"):
                 validate_compiled_references(ctx, target_count=3)
+
+    def test_pr531_round17_slotc_arith_helper_bfs_high_id_cg_autosize_and_1row_ending_title(self):
+        """PR #531 Round-17: non-identity Slot-C arithmetic (and unsupported fail-closed), reachable helper SetEventSlotC producers, resolved 0x8001 compiled event models, StartCgText(-1) auto-size, and 1-row ending titles."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            CompiledInputError,
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.control_streams import (
+            EventContinuationModel,
+            EventTextMode,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            TextRenderer,
+            TextWidthContractError,
+            apply_width_contract,
+            classify_targets,
+            load_width_registry,
+        )
+
+        registry = load_width_registry(ROOT / "texts/locales/mapping/text_width_contexts.json")
+        synth_metrics = _synthetic_font_metrics()
+
+        # 1. Ending title enforces 1 row (PutDrawText stops at first [NL], matching ending_metrics.py)!
+        with self.assertRaisesRegex(TextWidthContractError, r"exceeding 1-row capacity"):
+            apply_width_contract(
+                repo_root=ROOT,
+                locale="en",
+                target_payloads=(b"\x00", b"First\x01Second\x00"),
+                registry=registry,
+                compiled_models={},
+                compiled_direct_system={},
+                compiled_direct_talk={},
+                compiled_direct_box={},
+                compiled_direct_helpbox={},
+                compiled_direct_cg={},
+                compiled_direct_cg_widths={},
+                compiled_direct_subtitle={},
+                compiled_ending_targets=(),
+                compiled_ending_title_targets=(1,),
+                compiled_ending_body_targets=(),
+                compiled_helpbox_max_lines={},
+                fixed_label_ids=(),
+                description_target_ids=(),
+                character_name_targets=(),
+                item_name_targets=(),
+                font_metrics=synth_metrics,
+                rewrite=False,
+                native_english=True,
+            )
+
+        # 2. Resolved high event ID 0x8001 in compiled_models retains Box/Talk/192px requirements!
+        reqs, _ = classify_targets(
+            ROOT,
+            target_count=0x8002,
+            registry=registry,
+            compiled_models={
+                0x8001: (
+                    EventContinuationModel(
+                        target_id=0x8001,
+                        start_kind="TEXTSHOW",
+                        continuation_count=0,
+                        source_path="src/high.c",
+                        text_mode=EventTextMode.TUTORIAL_BOX,
+                    ),
+                ),
+            },
+            compiled_direct_system={},
+            compiled_direct_talk={},
+            compiled_direct_box={},
+            compiled_direct_helpbox={},
+            compiled_direct_cg={},
+            compiled_direct_cg_widths={},
+            compiled_direct_subtitle={},
+            compiled_ending_targets=(),
+            compiled_ending_title_targets=(),
+            compiled_ending_body_targets=(),
+            compiled_helpbox_max_lines={},
+            fixed_label_ids=(),
+            description_target_ids=(),
+        )
+        self.assertIn(TextRenderer.BOX, {r.renderer for r in reqs[0x8001]})
+        self.assertIn("box_dialogue_192", {r.context for r in reqs[0x8001]})
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if compiler is None:
+            self.skipTest("arm-none-eabi-gcc is required for compiled renderer observations")
+        with tempfile.TemporaryDirectory(prefix="pr531-r17-") as tmp:
+            work = Path(tmp)
+            src_a = work / "r17_a.c"
+            src_b = work / "r17_b.c"
+            ctx = _write_context(
+                work / "ctx_r17.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/r17_a.c",
+                        source_path=src_a,
+                        object_path=work / "r17_a.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/r17_b.c",
+                        source_path=src_b,
+                        object_path=work / "r17_b.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                ],
+            )
+            src_b.write_text('#include "global.h"\n', encoding="ascii")
+
+            # 3a. Non-identity arithmetic over EVT_SLOT_C: SetEventSlotC(99) + SADD(2, EVT_SLOT_C, 1) -> 100 rejected!
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "static void PickMsg(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(99); }\n"
+                "const EventScr gArithSlotC[] = {\n"
+                "    ASMC(PickMsg)\n"
+                "    SVAL(EVT_SLOT_1, 1)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_1)\n"
+                "    TUTORIALTEXTBOXSTART\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "0x0064.*outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 3b. Valid non-identity Slot-C arithmetic (SetEventSlotC(1) + 1 -> 2) qualifies target 2 as BOX!
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "static void PickMsg(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(1); }\n"
+                "const EventScr gArithSlotCOk[] = {\n"
+                "    ASMC(PickMsg)\n"
+                "    SVAL(EVT_SLOT_1, 1)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_1)\n"
+                "    TUTORIALTEXTBOXSTART\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            conts, _, robs = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            self.assertIn(2, robs["direct_box"])
+            self.assertIn(2, conts)
+
+            # 3c. Unsupported arithmetic over EVT_SLOT_C (unknown slot 4) fails closed!
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "static void PickMsg(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(1); }\n"
+                "const EventScr gBadArithSlotC[] = {\n"
+                "    ASMC(PickMsg)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_4)\n"
+                "    TUTORIALTEXTBOXSTART\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported arithmetic over EVT_SLOT_C"):
+                validate_compiled_references(ctx, target_count=4)
+
+            # 4. Reachable non-inlined helper SetEventSlotC producer (same TU & cross-TU!) is collected and rejected!
+            src_b.write_text(
+                '#include "global.h"\n#include "event.h"\n'
+                "void CrossHelperSetSlotC(void) { SetEventSlotC(99); }\n",
+                encoding="ascii",
+            )
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern void CrossHelperSetSlotC(void);\n"
+                "static int gBranch;\n"
+                "static void PickMsg(struct EventEngineProc *proc) {\n"
+                "    (void)proc;\n"
+                "    if (gBranch) SetEventSlotC(1);\n"
+                "    else CrossHelperSetSlotC();\n"
+                "}\n"
+                "const EventScr gHelperSlotC[] = {\n"
+                "    ASMC(PickMsg)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TUTORIALTEXTBOXSTART\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "0x0063.*outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 5. StartCgText(..., -1, 4, msg, ...) is recognized as automatic sizing (<= 224px),
+            #    accepting valid short messages and rejecting genuinely unknown dynamic widths!
+            src_b.write_text('#include "global.h"\n', encoding="ascii")
+            src_a.write_text(
+                '#include "global.h"\n'
+                "void StartCgText(int x, int y, int width, int height, int stringId, void *vram, int pal, ProcPtr p);\n"
+                "void AutoSizeCg(void) { StartCgText(3, 18, -1, 4, 1, 0, -1, 0); }\n",
+                encoding="ascii",
+            )
+            _, _, robs_cg = validate_compiled_references(
+                ctx, target_count=3, return_renderer_observations=True
+            )
+            self.assertIn(1, robs_cg["direct_cg"])
+            self.assertEqual(robs_cg["direct_cg_widths"].get(1), 224)
 
 
 if __name__ == "__main__":
