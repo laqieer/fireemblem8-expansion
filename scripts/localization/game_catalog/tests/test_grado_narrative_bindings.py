@@ -326,14 +326,43 @@ class GradoNarrativeHostTests(unittest.TestCase):
             with self.assertRaisesRegex(GradoNarrativeError, "no rendered content"):
                 self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
-            # [G]-only rendered number substitution must be accepted as non-empty rendered content.
-            d = _copy_text_dir(root_tmp / "g_only_active")
+            # [G]-only rendered number substitution must be accepted on Talk segments
+            # and rejected on box_dialogue_192 (BoxDialogueInterpreter_Main ignores 0x05).
+            d = _copy_text_dir(root_tmp / "g_only_talk")
+            for loc in ("en", "ja", "zh-Hans"):
+                p = d / f"catalog.{loc}.json"
+                cat = json.loads(p.read_text(encoding="utf-8"))
+                cat["strings"]["SCN-WM-CH00.PART1"] = "[G][X]"
+                p.write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+            self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
+            d = _copy_text_dir(root_tmp / "g_in_box")
             for loc in ("en", "ja", "zh-Hans"):
                 p = d / f"catalog.{loc}.json"
                 cat = json.loads(p.read_text(encoding="utf-8"))
                 cat["strings"]["SCN-CH00-OMEN-FLAG"] = "[G][X]"
                 p.write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
-            self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+            with self.assertRaisesRegex(GradoNarrativeError, "substitution 0x80 0x05 is unsupported by renderer 'box_dialogue_192'"):
+                self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
+            # Eye/blink control without a loaded face in the active slot (including after [ClearFace]) must be rejected.
+            d = _copy_text_dir(root_tmp / "wink_unloaded")
+            for loc in ("en", "ja", "zh-Hans"):
+                p = d / f"catalog.{loc}.json"
+                cat = json.loads(p.read_text(encoding="utf-8"))
+                cat["strings"]["SCN-WM-CH00.PART1"] = "[OpenMidLeft][Wink]Hi[A][X]"
+                p.write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaisesRegex(GradoNarrativeError, "requires a loaded face in the active slot"):
+                self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
+            d = _copy_text_dir(root_tmp / "eyes_after_clear")
+            for loc in ("en", "ja", "zh-Hans"):
+                p = d / f"catalog.{loc}.json"
+                cat = json.loads(p.read_text(encoding="utf-8"))
+                cat["strings"]["SCN-CH00-RETREAT-DUESSEL"] = "[OpenFarLeft][LoadFace][FID_Duessel]Hi[ClearFace][CloseEyes]Bye[A][X]"
+                p.write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaisesRegex(GradoNarrativeError, "requires a loaded face in the active slot"):
+                self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
             # Nonzero continuations on a non-talk renderer (no resume call emitted) must be rejected.
             d = _copy_text_dir(root_tmp / "box_continuation")

@@ -84,6 +84,17 @@ _LOCALE_LAYOUT_CONTROLS: frozenset[int] = frozenset((
 ))
 # Extended controls that produce runtime rendered text via substitution.
 _SUBSTITUTION_EXTENDED_CONTROLS: frozenset[int] = frozenset((0x05, 0x06, 0x12, 0x13, 0x14, 0x15, 0x20, 0x22))
+# Renderer-specific supported substitution opcodes (src/msg.c pre-expansion + src/scene.c TalkInterpret).
+# BoxDialogueInterpreter_Main (src/helpbox.c:1799-1826) ignores 0x05 ([G]) and 0x06 (userString).
+_RENDERER_ALLOWED_SUBSTITUTIONS: Mapping[str, frozenset[int]] = {
+    "talk_dialogue_240": frozenset((0x05, 0x06, 0x12, 0x13, 0x14, 0x15, 0x20, 0x22)),
+    "box_dialogue_192": frozenset((0x12, 0x13, 0x14, 0x15, 0x20, 0x22)),
+    "system_default_240": frozenset((0x20,)),
+    "character_name_40": frozenset(),
+}
+# Extended controls that operate on sTalkState->faces[activeFaceSlot] (src/scene.c:1120-1205).
+_FACE_MOVE_EXTENDED_CONTROLS: frozenset[int] = frozenset(range(0x0A, 0x12))
+_FACE_EYE_BLINK_EXTENDED_CONTROLS: frozenset[int] = frozenset(range(0x16, 0x20))
 # Renderers whose emitted consumer generates continuation resume calls (TEXTCONT/TEXTEND).
 _CONTINUATION_CAPABLE_RENDERERS: frozenset[str] = frozenset(("talk_dialogue_240",))
 FORBIDDEN_PLACEHOLDER_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -253,6 +264,7 @@ def _check_payload_controls(
     *,
     seg_id: str,
     locale: str,
+    renderer: str,
     continuations: int,
     declared_pids: frozenset[int],
     valid_fid_map: Mapping[str, int],
@@ -362,6 +374,9 @@ def _check_payload_controls(
 
     face_operands: list[int] = []
     semantic_controls: list[tuple[str, int]] = []
+    allowed_subs = _RENDERER_ALLOWED_SUBSTITUTIONS[renderer]
+    active_slot: int | None = None
+    loaded_slots: set[int] = set()
     break_count = 0
     mouth_toggles = 0
     page_breaks = 0
@@ -371,7 +386,23 @@ def _check_payload_controls(
             if not chr(token.scalar).isspace():
                 rendered_units += 1
         elif token.kind == "control" and token.control is not None:
-            if token.control == 0x10 and token.argument is not None:
+            ctrl = token.control
+            if 0x08 <= ctrl <= 0x0F:  # [OpenFarLeft]..[OpenFarFarRight]
+                if renderer != "talk_dialogue_240":
+                    raise GradoNarrativeError(
+                        f"{locale}:{seg_id}: face slot control 0x{ctrl:02X} is unsupported by renderer {renderer!r}"
+                    )
+                active_slot = ctrl - 0x08
+                semantic_controls.append(("ctrl", ctrl))
+            elif ctrl == 0x10 and token.argument is not None:
+                if renderer != "talk_dialogue_240":
+                    raise GradoNarrativeError(
+                        f"{locale}:{seg_id}: [LoadFace] is unsupported by renderer {renderer!r}"
+                    )
+                if active_slot is None:
+                    raise GradoNarrativeError(
+                        f"{locale}:{seg_id}: [LoadFace] requires an active face slot ([Open*])"
+                    )
                 arg = token.argument
                 pid = 0xFFFF if arg == 0xFFFF else (arg - 0x0100 if arg >= 0x0100 else -1)
                 if pid < 0 or (pid != 0xFFFF and pid not in valid_portrait_ids):
@@ -382,21 +413,60 @@ def _check_payload_controls(
                     raise GradoNarrativeError(
                         f"{locale}:{seg_id}: portrait ID 0x{pid:04X} is not bound by segment speakers"
                     )
+                loaded_slots.add(active_slot)
                 face_operands.append(pid)
                 semantic_controls.append(("face", pid))
-            elif token.control == 0x16:  # [ToggleMouthMove]
+            elif ctrl == 0x11:  # [ClearFace]
+                if renderer != "talk_dialogue_240":
+                    raise GradoNarrativeError(
+                        f"{locale}:{seg_id}: [ClearFace] is unsupported by renderer {renderer!r}"
+                    )
+                if active_slot is None or active_slot not in loaded_slots:
+                    raise GradoNarrativeError(
+                        f"{locale}:{seg_id}: [ClearFace] requires a loaded face in the active slot"
+                    )
+                loaded_slots.discard(active_slot)
+                semantic_controls.append(("ctrl", ctrl))
+            elif ctrl == 0x16:  # [ToggleMouthMove]
                 mouth_toggles += 1
-                semantic_controls.append(("ctrl", token.control))
-            elif token.control == 0x03:  # [A]
+                semantic_controls.append(("ctrl", ctrl))
+            elif ctrl == 0x03:  # [A]
                 page_breaks += 1
-            elif token.control not in _LOCALE_LAYOUT_CONTROLS:
-                semantic_controls.append(("ctrl", token.control))
+            elif ctrl not in _LOCALE_LAYOUT_CONTROLS:
+                semantic_controls.append(("ctrl", ctrl))
         elif token.kind == "extended" and token.scalar is not None:
-            if token.scalar == 0x04:
+            ext = token.scalar
+            if ext == 0x04:
                 break_count += 1
-            if token.scalar in _SUBSTITUTION_EXTENDED_CONTROLS:
+            elif ext in _FACE_MOVE_EXTENDED_CONTROLS:
+                if renderer != "talk_dialogue_240":
+                    raise GradoNarrativeError(
+                        f"{locale}:{seg_id}: face move control 0x80 0x{ext:02X} is unsupported by renderer {renderer!r}"
+                    )
+                if active_slot is None or active_slot not in loaded_slots:
+                    raise GradoNarrativeError(
+                        f"{locale}:{seg_id}: face move control 0x80 0x{ext:02X} requires a loaded face in the active slot"
+                    )
+                dst_slot = ext - 0x0A
+                loaded_slots.discard(active_slot)
+                loaded_slots.add(dst_slot)
+                active_slot = dst_slot
+            elif ext in _FACE_EYE_BLINK_EXTENDED_CONTROLS:
+                if renderer != "talk_dialogue_240":
+                    raise GradoNarrativeError(
+                        f"{locale}:{seg_id}: eye/blink control 0x80 0x{ext:02X} is unsupported by renderer {renderer!r}"
+                    )
+                if active_slot is None or active_slot not in loaded_slots:
+                    raise GradoNarrativeError(
+                        f"{locale}:{seg_id}: eye/blink control 0x80 0x{ext:02X} requires a loaded face in the active slot"
+                    )
+            elif ext in _SUBSTITUTION_EXTENDED_CONTROLS:
+                if ext not in allowed_subs:
+                    raise GradoNarrativeError(
+                        f"{locale}:{seg_id}: substitution 0x80 0x{ext:02X} is unsupported by renderer {renderer!r}"
+                    )
                 rendered_units += 1
-            semantic_controls.append(("ext", token.scalar))
+            semantic_controls.append(("ext", ext))
 
     if rendered_units == 0:
         raise GradoNarrativeError(
@@ -658,6 +728,7 @@ def validate_grado_bindings(
                 catalogs[locale][seg_id],
                 seg_id=seg_id,
                 locale=locale,
+                renderer=renderer,
                 continuations=continuations,
                 declared_pids=frozenset(declared_pids),
                 valid_fid_map=valid_fid_map,
