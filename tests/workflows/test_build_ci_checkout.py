@@ -139,7 +139,7 @@ class _IsolatedGitCheckoutFixture:
         shutil.rmtree(self.root, ignore_errors=True)
 
 
-def _extract_step_run_script(text, job_name, step_index):
+def _job_step_span(text, job_name, step_index):
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
     job_body = dict(verify._workflow_job_entries(normalized))[job_name]
     lines = job_body.splitlines(keepends=True)
@@ -172,6 +172,11 @@ def _extract_step_run_script(text, job_name, step_index):
         if step_index + 1 < len(step_headers)
         else steps_end
     )
+    return normalized, job_body, lines, start, end
+
+
+def _extract_step_run_script(text, job_name, step_index):
+    _, _, lines, start, end = _job_step_span(text, job_name, step_index)
     block_lines = "".join(lines[start:end]).split("\n")
     step_label = f"job {job_name!r} step {step_index}"
     first_index = next(
@@ -389,6 +394,65 @@ def _replace_in_job(text, job_name, old, new, count=1):
     return text.replace(body, changed_body, 1)
 
 
+def _checkout_step_index(job_name):
+    return 2 if job_name in verify._METADATA_ADAPTER_JOBS else 0
+
+
+def _verify_step_index(job_name):
+    return _checkout_step_index(job_name) + 1
+
+
+def _replace_step(text, job_name, step_index, replacement):
+    normalized, job_body, lines, start, end = _job_step_span(text, job_name, step_index)
+    changed_body = "".join(lines[:start]) + replacement + "".join(lines[end:])
+    return normalized.replace(job_body, changed_body, 1)
+
+
+def _build_verify_step(
+    job_name,
+    run_block,
+    *,
+    include_if=None,
+    if_expr=FULL_MODE_STEP_IF,
+    extra_before_run="",
+    extra_after_run="",
+):
+    if include_if is None:
+        include_if = job_name in verify._METADATA_ADAPTER_JOBS
+    parts = [f"    - name: {VERIFY_STEP_NAME}\n"]
+    if include_if:
+        parts.append(f"      if: {if_expr}\n")
+    if extra_before_run:
+        parts.append(extra_before_run)
+    parts.append(run_block)
+    if extra_after_run:
+        parts.append(extra_after_run)
+    parts.append("\n")
+    return "".join(parts)
+
+
+def _run_block(body, header="run: |"):
+    return f"      {header}\n" + "".join(
+        f"        {line}\n" if line else "\n" for line in body.splitlines()
+    )
+
+
+def _replace_verify_run(text, job_name, run_block, **step_kwargs):
+    return _replace_step(
+        text,
+        job_name,
+        _verify_step_index(job_name),
+        _build_verify_step(job_name, run_block, **step_kwargs),
+    )
+
+
+_BASELINE_VERIFY_BODY = (
+    'ACTUAL_SHA="$(git rev-parse HEAD)"\n'
+    "printf 'checkout.sha=%s\\n' \"$ACTUAL_SHA\"\n"
+    'test "$ACTUAL_SHA" = "$EXPECTED_BUILD_SHA"\n'
+)
+
+
 class BuildCiCheckoutContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -415,93 +479,200 @@ class BuildCiCheckoutContractTests(unittest.TestCase):
         self.assertEqual(_contract_errors(self.workflow_text, self.fixture), [])
 
     def test_equivalent_printf_refactor_passes(self):
-        original_printf = "        printf 'checkout.sha=%s\\n' \"$ACTUAL_SHA\"\n"
         variants = (
-            ("double-quoted-legacy", "legacy", '        printf "checkout.sha=%s\\n" "$ACTUAL_SHA"\n'),
-            ("reformatted-legacy", "legacy", "        printf '%s=%s\\n' checkout.sha \"$ACTUAL_SHA\"\n"),
-            ("braced-var-host", "host-tests", "        printf 'checkout.sha=%s\\n' \"${ACTUAL_SHA}\"\n"),
+            (
+                "double-quoted-legacy",
+                "legacy",
+                'ACTUAL_SHA="$(git rev-parse HEAD)"\n'
+                'printf "checkout.sha=%s\\n" "$ACTUAL_SHA"\n'
+                'test "$ACTUAL_SHA" = "$EXPECTED_BUILD_SHA"\n',
+            ),
+            (
+                "reformatted-legacy",
+                "legacy",
+                'ACTUAL_SHA="$(git rev-parse HEAD)"\n'
+                "printf '%s=%s\\n' checkout.sha \"$ACTUAL_SHA\"\n"
+                'test "$ACTUAL_SHA" = "$EXPECTED_BUILD_SHA"\n',
+            ),
+            (
+                "braced-var-host",
+                "host-tests",
+                'ACTUAL_SHA="$(git rev-parse HEAD)"\n'
+                "printf 'checkout.sha=%s\\n' \"${ACTUAL_SHA}\"\n"
+                'test "$ACTUAL_SHA" = "$EXPECTED_BUILD_SHA"\n',
+            ),
             (
                 "comment-plus-double-quoted-build",
                 "build",
-                '        # Print exact checked-out commit\n'
-                '        printf "checkout.sha=%s\\n" "$ACTUAL_SHA"\n',
+                'ACTUAL_SHA="$(git rev-parse HEAD)"\n'
+                "# Print exact checked-out commit\n"
+                'printf "checkout.sha=%s\\n" "$ACTUAL_SHA"\n'
+                'test "$ACTUAL_SHA" = "$EXPECTED_BUILD_SHA"\n',
             ),
         )
-        for label, job_name, replacement in variants:
+        for label, job_name, body in variants:
             with self.subTest(variant=label):
-                changed = _replace_in_job(
-                    self.workflow_text, job_name, original_printf, replacement
+                changed = _replace_verify_run(
+                    self.workflow_text, job_name, _run_block(body)
                 )
                 self.assertEqual(_contract_errors(changed, self.fixture), [])
 
-        all_workers_double_quoted = self.workflow_text.replace(
-            original_printf, '        printf "checkout.sha=%s\\n" "$ACTUAL_SHA"\n'
+        double_quoted_block = _run_block(
+            'ACTUAL_SHA="$(git rev-parse HEAD)"\n'
+            'printf "checkout.sha=%s\\n" "$ACTUAL_SHA"\n'
+            'test "$ACTUAL_SHA" = "$EXPECTED_BUILD_SHA"\n'
         )
-        self.assertNotEqual(all_workers_double_quoted, self.workflow_text)
+        all_workers_double_quoted = self.workflow_text
+        for job_name in verify._COMBINED_JOBS:
+            all_workers_double_quoted = _replace_verify_run(
+                all_workers_double_quoted, job_name, double_quoted_block
+            )
         self.assertEqual(
             _contract_errors(all_workers_double_quoted, self.fixture), []
         )
 
     def test_verification_script_shell_semantics_mutations_are_rejected(self):
-        original_test = '        test "$ACTUAL_SHA" = "$EXPECTED_BUILD_SHA"\n'
-        original_assign = '        ACTUAL_SHA="$(git rev-parse HEAD)"\n'
-        original_printf = "        printf 'checkout.sha=%s\\n' \"$ACTUAL_SHA\"\n"
-        original_block = (
-            "      run: |\n"
-            + original_assign
-            + original_printf
-            + original_test
-        )
-
         # Explicitly prove normalized shlex tokens alone miss single-quoted
         # shell variables while behavioral execution rejects them.
-        single_quoted_test = _replace_in_job(
-            self.workflow_text,
-            "legacy",
-            original_test,
-            "        test '$ACTUAL_SHA' = '$EXPECTED_BUILD_SHA'\n",
+        baseline_legacy = _replace_verify_run(
+            self.workflow_text, "legacy", _run_block(_BASELINE_VERIFY_BODY)
+        )
+        single_quoted_body = (
+            'ACTUAL_SHA="$(git rev-parse HEAD)"\n'
+            "printf 'checkout.sha=%s\\n' \"$ACTUAL_SHA\"\n"
+            "test '$ACTUAL_SHA' = '$EXPECTED_BUILD_SHA'\n"
+        )
+        single_quoted_test = _replace_verify_run(
+            self.workflow_text, "legacy", _run_block(single_quoted_body)
         )
         self.assertEqual(
             verify._parse_workflow_structure_text(single_quoted_test),
-            verify._parse_workflow_structure_text(self.workflow_text),
+            verify._parse_workflow_structure_text(baseline_legacy),
         )
         self.assertTrue(_contract_errors(single_quoted_test, self.fixture))
 
         mutations = (
-            ("single-quoted-vars-host", "host-tests", original_test,
-             "        test '$ACTUAL_SHA' = '$EXPECTED_BUILD_SHA'\n"),
-            ("single-quoted-cmdsubst", "legacy", original_assign,
-             "        ACTUAL_SHA='$(git rev-parse HEAD)'\n"),
-            ("unquoted-vars", "legacy", original_test,
-             "        test $ACTUAL_SHA = $EXPECTED_BUILD_SHA\n"),
-            ("self-comparison-noop", "legacy", original_test,
-             '        test "$ACTUAL_SHA" = "$ACTUAL_SHA"\n'),
-            ("or-true-bypass", "legacy", original_test,
-             '        test "$ACTUAL_SHA" = "$EXPECTED_BUILD_SHA" || true\n'),
-            ("inline-true-bypass", "legacy", original_block, "      run: true\n"),
-            ("empty-expected-bypass", "legacy", original_test,
-             '        test -z "$EXPECTED_BUILD_SHA" || '
-             'test "$ACTUAL_SHA" = "$EXPECTED_BUILD_SHA"\n'),
-            ("hardcoded-commit-a", "legacy", original_assign,
-             f'        ACTUAL_SHA="{self.fixture.commit_a}"\n'),
-            ("copy-expected-sha-bypass", "legacy", original_assign,
-             '        ACTUAL_SHA="$EXPECTED_BUILD_SHA"\n'),
-            ("inverted-comparison", "legacy", original_test,
-             '        test "$ACTUAL_SHA" != "$EXPECTED_BUILD_SHA"\n'),
-            ("single-quoted-printf-var", "legacy", original_printf,
-             "        printf 'checkout.sha=%s\\n' '$ACTUAL_SHA'\n"),
-            ("spoofed-printf-expected", "legacy", original_printf,
-             "        printf 'checkout.sha=%s\\n' \"$EXPECTED_BUILD_SHA\"\n"),
-            ("git-failure-ignored", "legacy", original_assign,
-             '        ACTUAL_SHA="$(git rev-parse HEAD || true)"\n'),
-            ("github-env-side-effect", "legacy", original_test,
-             '        test "$ACTUAL_SHA" = "$EXPECTED_BUILD_SHA"\n'
-             '        echo "BASH_ENV=build/mask" >> "$GITHUB_ENV"\n'),
-            ("unsupported-block-chomping", "legacy", "      run: |\n", "      run: |-\n"),
+            ("single-quoted-vars-host", "host-tests", _run_block(single_quoted_body)),
+            (
+                "single-quoted-cmdsubst",
+                "legacy",
+                _run_block(
+                    "ACTUAL_SHA='$(git rev-parse HEAD)'\n"
+                    "printf 'checkout.sha=%s\\n' \"$ACTUAL_SHA\"\n"
+                    'test "$ACTUAL_SHA" = "$EXPECTED_BUILD_SHA"\n'
+                ),
+            ),
+            (
+                "unquoted-vars",
+                "legacy",
+                _run_block(
+                    'ACTUAL_SHA="$(git rev-parse HEAD)"\n'
+                    "printf 'checkout.sha=%s\\n' \"$ACTUAL_SHA\"\n"
+                    "test $ACTUAL_SHA = $EXPECTED_BUILD_SHA\n"
+                ),
+            ),
+            (
+                "self-comparison-noop",
+                "legacy",
+                _run_block(
+                    'ACTUAL_SHA="$(git rev-parse HEAD)"\n'
+                    "printf 'checkout.sha=%s\\n' \"$ACTUAL_SHA\"\n"
+                    'test "$ACTUAL_SHA" = "$ACTUAL_SHA"\n'
+                ),
+            ),
+            (
+                "or-true-bypass",
+                "legacy",
+                _run_block(
+                    'ACTUAL_SHA="$(git rev-parse HEAD)"\n'
+                    "printf 'checkout.sha=%s\\n' \"$ACTUAL_SHA\"\n"
+                    'test "$ACTUAL_SHA" = "$EXPECTED_BUILD_SHA" || true\n'
+                ),
+            ),
+            ("inline-true-bypass", "legacy", "      run: true\n"),
+            (
+                "empty-expected-bypass",
+                "legacy",
+                _run_block(
+                    'ACTUAL_SHA="$(git rev-parse HEAD)"\n'
+                    "printf 'checkout.sha=%s\\n' \"$ACTUAL_SHA\"\n"
+                    'test -z "$EXPECTED_BUILD_SHA" || '
+                    'test "$ACTUAL_SHA" = "$EXPECTED_BUILD_SHA"\n'
+                ),
+            ),
+            (
+                "hardcoded-commit-a",
+                "legacy",
+                _run_block(
+                    f'ACTUAL_SHA="{self.fixture.commit_a}"\n'
+                    "printf 'checkout.sha=%s\\n' \"$ACTUAL_SHA\"\n"
+                    'test "$ACTUAL_SHA" = "$EXPECTED_BUILD_SHA"\n'
+                ),
+            ),
+            (
+                "copy-expected-sha-bypass",
+                "legacy",
+                _run_block(
+                    'ACTUAL_SHA="$EXPECTED_BUILD_SHA"\n'
+                    "printf 'checkout.sha=%s\\n' \"$ACTUAL_SHA\"\n"
+                    'test "$ACTUAL_SHA" = "$EXPECTED_BUILD_SHA"\n'
+                ),
+            ),
+            (
+                "inverted-comparison",
+                "legacy",
+                _run_block(
+                    'ACTUAL_SHA="$(git rev-parse HEAD)"\n'
+                    "printf 'checkout.sha=%s\\n' \"$ACTUAL_SHA\"\n"
+                    'test "$ACTUAL_SHA" != "$EXPECTED_BUILD_SHA"\n'
+                ),
+            ),
+            (
+                "single-quoted-printf-var",
+                "legacy",
+                _run_block(
+                    'ACTUAL_SHA="$(git rev-parse HEAD)"\n'
+                    "printf 'checkout.sha=%s\\n' '$ACTUAL_SHA'\n"
+                    'test "$ACTUAL_SHA" = "$EXPECTED_BUILD_SHA"\n'
+                ),
+            ),
+            (
+                "spoofed-printf-expected",
+                "legacy",
+                _run_block(
+                    'ACTUAL_SHA="$(git rev-parse HEAD)"\n'
+                    "printf 'checkout.sha=%s\\n' \"$EXPECTED_BUILD_SHA\"\n"
+                    'test "$ACTUAL_SHA" = "$EXPECTED_BUILD_SHA"\n'
+                ),
+            ),
+            (
+                "git-failure-ignored",
+                "legacy",
+                _run_block(
+                    'ACTUAL_SHA="$(git rev-parse HEAD || true)"\n'
+                    "printf 'checkout.sha=%s\\n' \"$ACTUAL_SHA\"\n"
+                    'test "$ACTUAL_SHA" = "$EXPECTED_BUILD_SHA"\n'
+                ),
+            ),
+            (
+                "github-env-side-effect",
+                "legacy",
+                _run_block(
+                    'ACTUAL_SHA="$(git rev-parse HEAD)"\n'
+                    "printf 'checkout.sha=%s\\n' \"$ACTUAL_SHA\"\n"
+                    'test "$ACTUAL_SHA" = "$EXPECTED_BUILD_SHA"\n'
+                    'echo "BASH_ENV=build/mask" >> "$GITHUB_ENV"\n'
+                ),
+            ),
+            (
+                "unsupported-block-chomping",
+                "legacy",
+                _run_block(_BASELINE_VERIFY_BODY, header="run: |-"),
+            ),
         )
-        for label, job_name, old, new in mutations:
+        for label, job_name, run_block in mutations:
             with self.subTest(mutation=label):
-                changed = _replace_in_job(self.workflow_text, job_name, old, new)
+                changed = _replace_verify_run(self.workflow_text, job_name, run_block)
                 self.assertTrue(_contract_errors(changed, self.fixture))
 
     def test_checkout_pin_hidden_in_comment_and_wrong_action_or_parameters_are_rejected(self):
@@ -536,57 +707,94 @@ class BuildCiCheckoutContractTests(unittest.TestCase):
         self.assertTrue(_contract_errors(renamed_job, self.fixture))
 
     def test_verification_step_absence_condition_skip_and_misordering_are_rejected(self):
-        legacy_verify = (
-            "    - name: Verify checked-out revision\n"
-            "      run: |\n"
-            '        ACTUAL_SHA="$(git rev-parse HEAD)"\n'
-            "        printf 'checkout.sha=%s\\n' \"$ACTUAL_SHA\"\n"
-            '        test "$ACTUAL_SHA" = "$EXPECTED_BUILD_SHA"\n'
+        baseline_block = _run_block(_BASELINE_VERIFY_BODY)
+        _, _, legacy_lines, ck_start, ck_end = _job_step_span(
+            self.workflow_text, "legacy", _checkout_step_index("legacy")
         )
-        host_verify = (
-            "    - name: Verify checked-out revision\n"
-            f"      if: {FULL_MODE_STEP_IF}\n"
-            "      run: |\n"
-            '        ACTUAL_SHA="$(git rev-parse HEAD)"\n'
-            "        printf 'checkout.sha=%s\\n' \"$ACTUAL_SHA\"\n"
-            '        test "$ACTUAL_SHA" = "$EXPECTED_BUILD_SHA"\n'
+        _, _, _, vf_start, vf_end = _job_step_span(
+            self.workflow_text, "legacy", _verify_step_index("legacy")
         )
-        legacy_checkout = (
-            f"    - uses: {CHECKOUT_PIN} # v7.0.1\n"
-            "      with:\n"
-            f"        ref: {EXPECTED_SHA}\n"
-            "        fetch-depth: 0\n"
-            "        submodules: recursive\n"
-            "        persist-credentials: false\n"
-        )
-        verify_header = "    - name: Verify checked-out revision\n"
+        legacy_checkout = "".join(legacy_lines[ck_start:ck_end])
+        legacy_verify = "".join(legacy_lines[vf_start:vf_end])
         mutations = (
-            ("absent-legacy-verify", "legacy", legacy_verify, ""),
-            ("absent-host-verify", "host-tests", host_verify, ""),
-            ("if-false-before-run-legacy", "legacy", verify_header + "      run: |\n",
-             verify_header + "      if: false\n      run: |\n"),
-            ("if-false-after-run-legacy", "legacy", legacy_verify,
-             legacy_verify + "      if: false\n"),
-            ("if-false-host-verify", "host-tests",
-             f"{verify_header}      if: {FULL_MODE_STEP_IF}\n",
-             f"{verify_header}      if: ${{{{ false }}}}\n"),
-            ("missing-full-mode-if-build-verify", "build",
-             f"{verify_header}      if: {FULL_MODE_STEP_IF}\n", verify_header),
-            ("missing-full-mode-if-host-checkout", "host-tests",
-             f"    - uses: {CHECKOUT_PIN} # v7.0.1\n      if: {FULL_MODE_STEP_IF}\n",
-             f"    - uses: {CHECKOUT_PIN} # v7.0.1\n"),
-            ("unexpected-full-mode-if-legacy", "legacy", verify_header + "      run: |\n",
-             f"{verify_header}      if: {FULL_MODE_STEP_IF}\n      run: |\n"),
-            ("continue-on-error-verify", "legacy", verify_header + "      run: |\n",
-             verify_header + "      continue-on-error: true\n      run: |\n"),
-            ("intervening-step-before-verify", "legacy", legacy_verify,
-             "    - name: Intervening step\n      run: true\n\n" + legacy_verify),
-            ("verify-before-checkout", "legacy", legacy_checkout + "\n" + legacy_verify,
-             legacy_verify + "\n" + legacy_checkout),
+            (
+                "absent-legacy-verify",
+                _replace_step(self.workflow_text, "legacy", _verify_step_index("legacy"), ""),
+            ),
+            (
+                "absent-host-verify",
+                _replace_step(self.workflow_text, "host-tests", _verify_step_index("host-tests"), ""),
+            ),
+            (
+                "if-false-before-run-legacy",
+                _replace_verify_run(
+                    self.workflow_text, "legacy", baseline_block, include_if=True, if_expr="false"
+                ),
+            ),
+            (
+                "if-false-after-run-legacy",
+                _replace_verify_run(
+                    self.workflow_text, "legacy", baseline_block, extra_after_run="      if: false\n"
+                ),
+            ),
+            (
+                "if-false-host-verify",
+                _replace_verify_run(
+                    self.workflow_text, "host-tests", baseline_block, include_if=True, if_expr="${{ false }}"
+                ),
+            ),
+            (
+                "missing-full-mode-if-build-verify",
+                _replace_verify_run(
+                    self.workflow_text, "build", baseline_block, include_if=False
+                ),
+            ),
+            (
+                "missing-full-mode-if-host-checkout",
+                _replace_in_job(
+                    self.workflow_text,
+                    "host-tests",
+                    f"    - uses: {CHECKOUT_PIN} # v7.0.1\n      if: {FULL_MODE_STEP_IF}\n",
+                    f"    - uses: {CHECKOUT_PIN} # v7.0.1\n",
+                ),
+            ),
+            (
+                "unexpected-full-mode-if-legacy",
+                _replace_verify_run(
+                    self.workflow_text, "legacy", baseline_block, include_if=True
+                ),
+            ),
+            (
+                "continue-on-error-verify",
+                _replace_verify_run(
+                    self.workflow_text,
+                    "legacy",
+                    baseline_block,
+                    extra_before_run="      continue-on-error: true\n",
+                ),
+            ),
+            (
+                "intervening-step-before-verify",
+                _replace_step(
+                    self.workflow_text,
+                    "legacy",
+                    _verify_step_index("legacy"),
+                    "    - name: Intervening step\n      run: true\n\n" + legacy_verify,
+                ),
+            ),
+            (
+                "verify-before-checkout",
+                _replace_in_job(
+                    self.workflow_text,
+                    "legacy",
+                    legacy_checkout + legacy_verify,
+                    legacy_verify + legacy_checkout,
+                ),
+            ),
         )
-        for label, job_name, old, new in mutations:
+        for label, changed in mutations:
             with self.subTest(mutation=label):
-                changed = _replace_in_job(self.workflow_text, job_name, old, new)
+                self.assertNotEqual(changed, self.workflow_text)
                 self.assertTrue(_contract_errors(changed, self.fixture))
 
     def test_merge_ref_fallback_and_wrong_expected_sha_are_rejected(self):
