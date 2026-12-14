@@ -44,7 +44,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 12
+OBSERVATION_SCHEMA_VERSION = 13
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -1256,14 +1256,8 @@ def _extract_integer_array(
     return values
 
 
-# Only C-ASMC tutorial dispatchers (whose queue consumption lives in C code) remain
-# built-ins; Event_TextWithBG / EventScr_SetBackground / EventScr_TextShowWithFadeIn
-# execute their actual selected compiled EventScr bodies whenever present.
-_BUILTIN_EVENT_CALLS: frozenset[str] = frozenset((
-    "EventScr_Tutorial_Exec0",
-    "EventScr_Tutorial_Exec1",
-    "EventScr_FloorClearInTower",
-))
+# Always prefer selected compiled EventScr IR over name-based summaries.
+_BUILTIN_EVENT_CALLS: frozenset[str] = frozenset()
 _TRACKED_EVENT_SLOTS: frozenset[int] = frozenset(range(1, 0xE))
 # Opcodes from src/eventscr.c that overwrite gEventSlots[0xC] or gEventSlots[0xD].
 _SLOT_C_WRITE_CMDS: frozenset[int] = frozenset((0x03, 0x04, 0x0F, 0x19, 0x1D, 0x2E, 0x33, 0x36))
@@ -1598,7 +1592,7 @@ def _decode_eventscr_ir(
             return
         if isinstance(tid, tuple) and tid[0] == _SLOT_C_TAG:
             slot_c_continuations_found.add((tid[1], kind, cont, skipped, mode))
-        elif isinstance(tid, int) and not is_dynamic_event_message(kind, tid):
+        elif isinstance(tid, int):
             continuations_found.add((tid, kind, cont, skipped, mode))
 
     while stack:
@@ -1705,6 +1699,44 @@ def _decode_eventscr_ir(
             if arg0 == 0xC:
                 next_slot_c_asmc = None
         elif cmd == 0x0A:  # EV_CMD_CALL
+            # Always execute the actual selected compiled callee body when present;
+            # only fall back to stock summaries when no compiled definition exists.
+            resolved_callee = (
+                _resolve_call_target(cur_unit, call_target)
+                if call_target
+                else None
+            )
+            if (
+                resolved_callee is not None
+                and len(call_stack) < _MAX_EVENT_CALL_DEPTH
+                and resolved_callee != (cur_unit, cur_sym)
+                and all((frame[0], frame[1]) != resolved_callee for frame in call_stack)
+            ):
+                callee_unit, callee_sym = resolved_callee
+                entry_pc = 0
+                if call_entry_off:
+                    callee_offsets = _get_ir(callee_unit, callee_sym).get("inst_offsets", ())
+                    try:
+                        entry_pc = callee_offsets.index(call_entry_off)
+                    except ValueError as err:
+                        raise CompiledInputError(
+                            f"event {cur_sym}: CALL target {callee_sym}+{call_entry_off} "
+                            "does not land on an EventScr instruction boundary"
+                        ) from err
+                if called_targets_out is not None:
+                    called_targets_out.add(resolved_callee)
+                stack.append((
+                    callee_unit, callee_sym, entry_pc,
+                    (*call_stack, (cur_unit, cur_sym, pc + 1)),
+                    target_id, start_kind, cont, skipped,
+                    active_mode, text_mode, next_slots, next_queue, next_slot_c_asmc,
+                ))
+                continue
+            if call_entry_off and call_target:
+                raise CompiledInputError(
+                    f"event {cur_sym}: CALL target {call_target}+{call_entry_off} "
+                    "has an unresolvable nonzero entry offset"
+                )
             if call_target == "EventScr_Tutorial_Exec0":
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
                 target_id, start_kind, cont, skipped = None, None, 0, False
@@ -1717,15 +1749,17 @@ def _decode_eventscr_ir(
                                 f"event {root_symbol}: TutEventExecType0 queue[{q_idx}] operand "
                                 "widened across loop bound and cannot be statically admitted"
                             )
-                        if isinstance(q_msg, int) and q_msg != 0:
-                            messages.add((
-                                "TutEventExecType0", q_msg, False, False, None,
-                                int(EventTextMode.TUTORIAL_BOX),
-                            ))
-                            _emit_continuation(
-                                q_msg, "TutEventExecType0", 0, False,
-                                int(EventTextMode.TUTORIAL_BOX),
-                            )
+                        if isinstance(q_msg, int):
+                            q_id = q_msg & 0xFFFF
+                            if q_id != 0:
+                                messages.add((
+                                    "TutEventExecType0", q_id, False, False, None,
+                                    int(EventTextMode.TUTORIAL_BOX),
+                                ))
+                                _emit_continuation(
+                                    q_id, "TutEventExecType0", 0, False,
+                                    int(EventTextMode.TUTORIAL_BOX),
+                                )
                         elif isinstance(q_msg, tuple) and q_msg[0] == _SLOT_C_TAG:
                             messages.add((
                                 "TutEventExecType0", 0xFFFF, True, True, q_msg[1],
@@ -1747,15 +1781,17 @@ def _decode_eventscr_ir(
                             f"event {root_symbol}: TutEventExecType1 queue[1] operand "
                             "widened across loop bound and cannot be statically admitted"
                         )
-                    if isinstance(q_msg, int) and q_msg != 0:
-                        messages.add((
-                            "TutEventExecType1", q_msg, False, False, None,
-                            int(EventTextMode.TUTORIAL_BOX),
-                        ))
-                        _emit_continuation(
-                            q_msg, "TutEventExecType1", 0, False,
-                            int(EventTextMode.TUTORIAL_BOX),
-                        )
+                    if isinstance(q_msg, int):
+                        q_id = q_msg & 0xFFFF
+                        if q_id != 0:
+                            messages.add((
+                                "TutEventExecType1", q_id, False, False, None,
+                                int(EventTextMode.TUTORIAL_BOX),
+                            ))
+                            _emit_continuation(
+                                q_id, "TutEventExecType1", 0, False,
+                                int(EventTextMode.TUTORIAL_BOX),
+                            )
                     elif isinstance(q_msg, tuple) and q_msg[0] == _SLOT_C_TAG:
                         messages.add((
                             "TutEventExecType1", 0xFFFF, True, True, q_msg[1],
@@ -1771,74 +1807,37 @@ def _decode_eventscr_ir(
                 target_id, start_kind, cont, skipped = None, None, 0, False
                 active_mode = int(EventTextMode.TUTORIAL_BOX)
                 next_slots, next_queue, next_slot_c_asmc = (), (), None
-            else:
-                # Always execute the actual selected compiled callee body when present;
-                # only fall back to stock summaries when no compiled definition exists.
-                resolved_callee = (
-                    _resolve_call_target(cur_unit, call_target)
-                    if call_target
-                    else None
-                )
-                if (
-                    resolved_callee is not None
-                    and len(call_stack) < _MAX_EVENT_CALL_DEPTH
-                    and resolved_callee != (cur_unit, cur_sym)
-                    and all((frame[0], frame[1]) != resolved_callee for frame in call_stack)
-                ):
-                    callee_unit, callee_sym = resolved_callee
-                    entry_pc = 0
-                    if call_entry_off:
-                        callee_offsets = _get_ir(callee_unit, callee_sym).get("inst_offsets", ())
-                        try:
-                            entry_pc = callee_offsets.index(call_entry_off)
-                        except ValueError as err:
-                            raise CompiledInputError(
-                                f"event {cur_sym}: CALL target {callee_sym}+{call_entry_off} "
-                                "does not land on an EventScr instruction boundary"
-                            ) from err
-                    if called_targets_out is not None:
-                        called_targets_out.add(resolved_callee)
-                    stack.append((
-                        callee_unit, callee_sym, entry_pc,
-                        (*call_stack, (cur_unit, cur_sym, pc + 1)),
-                        target_id, start_kind, cont, skipped,
-                        active_mode, text_mode, next_slots, next_queue, next_slot_c_asmc,
-                    ))
-                    continue
-                if call_entry_off and call_target:
+            elif call_target == "Event_TextWithBG":
+                _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
+                target_id, start_kind, cont, skipped = None, None, 0, False
+                active_mode = int(EventTextMode.TALK)
+                if slot3 == _WIDENED_SLOT:
                     raise CompiledInputError(
-                        f"event {cur_sym}: CALL target {call_target}+{call_entry_off} "
-                        "has an unresolvable nonzero entry offset"
+                        f"event {root_symbol}: Text_BG slot 3 operand widened across loop bound "
+                        "and cannot be statically admitted"
                     )
-                if call_target == "Event_TextWithBG":
-                    _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
-                    target_id, start_kind, cont, skipped = None, None, 0, False
-                    active_mode = int(EventTextMode.TALK)
-                    if slot3 == _WIDENED_SLOT:
-                        raise CompiledInputError(
-                            f"event {root_symbol}: Text_BG slot 3 operand widened across loop bound "
-                            "and cannot be statically admitted"
-                        )
-                    if isinstance(slot3, int) and slot3 != 0:
-                        messages.add(("Text_BG", slot3, False, False, None, int(EventTextMode.TALK)))
-                        _emit_continuation(slot3, "Text_BG", 0, False, int(EventTextMode.TALK))
-                    elif isinstance(slot3, tuple) and slot3[0] == _SLOT_C_TAG:
-                        messages.add(("Text_BG", 0xFFFF, True, True, slot3[1], int(EventTextMode.TALK)))
-                        _emit_continuation(slot3, "Text_BG", 0, False, int(EventTextMode.TALK))
-                    next_slots = _slot_set(next_slots, 2, slot3, live_slots=live_slots)
-                    next_slot_c_asmc = None
-                elif call_target == "EventScr_SetBackground":
-                    _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
-                    target_id, start_kind, cont, skipped = None, None, 0, False
-                    active_mode = int(EventTextMode.TALK_WITHOUT_PORTRAITS)
-                    next_slot_c_asmc = None
-                elif call_target == "EventScr_TextShowWithFadeIn":
-                    _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
-                    target_id, start_kind, cont, skipped = None, None, 0, False
-                    active_mode = int(EventTextMode.TALK)
-                    next_slot_c_asmc = None
-                else:
-                    next_slots, next_queue, next_slot_c_asmc = (), (), None
+                if isinstance(slot3, int):
+                    slot3_id = slot3 & 0xFFFF
+                    if slot3_id != 0:
+                        messages.add(("Text_BG", slot3_id, False, False, None, int(EventTextMode.TALK)))
+                        _emit_continuation(slot3_id, "Text_BG", 0, False, int(EventTextMode.TALK))
+                elif isinstance(slot3, tuple) and slot3[0] == _SLOT_C_TAG:
+                    messages.add(("Text_BG", 0xFFFF, True, True, slot3[1], int(EventTextMode.TALK)))
+                    _emit_continuation(slot3, "Text_BG", 0, False, int(EventTextMode.TALK))
+                next_slots = _slot_set(next_slots, 2, slot3, live_slots=live_slots)
+                next_slot_c_asmc = None
+            elif call_target == "EventScr_SetBackground":
+                _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
+                target_id, start_kind, cont, skipped = None, None, 0, False
+                active_mode = int(EventTextMode.TALK_WITHOUT_PORTRAITS)
+                next_slot_c_asmc = None
+            elif call_target == "EventScr_TextShowWithFadeIn":
+                _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
+                target_id, start_kind, cont, skipped = None, None, 0, False
+                active_mode = int(EventTextMode.TALK)
+                next_slot_c_asmc = None
+            else:
+                next_slots, next_queue, next_slot_c_asmc = (), (), None
         elif cmd == 0x0D:  # ASMC (0x0B ENQUEUE_CALL queues an event without altering slots)
             next_slots, next_queue = (), ()
             next_slot_c_asmc = call_target
@@ -1867,7 +1866,8 @@ def _decode_eventscr_ir(
                             "and cannot be statically admitted"
                         )
                     if isinstance(slot2, int):
-                        resolved_id = slot2
+                        # Event1B_TEXTSHOW narrows gEventSlots[2] to unsigned 16-bit (src/eventscr.c:1030).
+                        resolved_id = slot2 & 0xFFFF
                         dynamic = False
                     elif isinstance(slot2, tuple) and slot2[0] == _SLOT_C_TAG:
                         slot_c_used = True
@@ -1922,7 +1922,9 @@ def _decode_eventscr_ir(
                             "and cannot be statically admitted"
                         )
                     if isinstance(slot2, int):
-                        resolved_id = slot2
+                        # Event3A_DisplayPopup stores gEventSlots[2] in `s16 textId` (src/eventscr.c:3715).
+                        raw16 = slot2 & 0xFFFF
+                        resolved_id = raw16 - 0x10000 if (raw16 & 0x8000) else raw16
                         dynamic = False
                     elif isinstance(slot2, tuple) and slot2[0] == _SLOT_C_TAG:
                         slot_c_used = True
@@ -3818,32 +3820,95 @@ def _parse_tree_original(
                 else:
                     raw_args.append(part)
 
+            def _eval_finite_int_expr(
+                raw_expr: str,
+                outer_casts: Sequence[Sequence[Any]] = (),
+            ) -> list[int] | None:
+                op, l_casts, unres = _strip_tree_casts_checked(
+                    raw_expr,
+                    plain_char_signed=plain_char_signed,
+                    typedef_int_specs=typedef_int_specs,
+                )
+                if unres:
+                    return None
+                all_c = list(outer_casts) + l_casts
+                tern = _split_top_level_ternary(op)
+                if tern is not None:
+                    lhs_vals = _eval_finite_int_expr(tern[0], all_c)
+                    rhs_vals = _eval_finite_int_expr(tern[1], all_c)
+                    if lhs_vals is None or rhs_vals is None:
+                        return None
+                    return lhs_vals + [v for v in rhs_vals if v not in lhs_vals]
+                if _INT_LITERAL_RE.fullmatch(op):
+                    return [_apply_c_int_casts(int(op, 0), all_c)]
+                return None
+
             cg_viewport_px: int | None = None
-            helpbox_item_arg: int | None = None
+            cg_viewport_unresolved: str | None = None
+            helpbox_items: list[int] | None = None
+            helpbox_item_unresolved: str | None = None
             if func_name == "StartCgText" and len(raw_args) > 2:
-                width_expr = _strip_tree_casts(raw_args[2])
-                if _INT_LITERAL_RE.fullmatch(width_expr):
-                    width_tiles = int(width_expr, 0)
-                    if width_tiles > 0:
-                        cg_viewport_px = width_tiles * 8
+                width_vals = _eval_finite_int_expr(raw_args[2])
+                if width_vals and all(w > 0 for w in width_vals):
+                    cg_viewport_px = min(width_vals) * 8
+                else:
+                    cg_viewport_unresolved = raw_args[2].strip()
             elif func_name == "StartHelpBoxTextInit" and len(raw_args) > 0:
-                item_expr = _strip_tree_casts(raw_args[0])
-                if _INT_LITERAL_RE.fullmatch(item_expr):
-                    helpbox_item_arg = int(item_expr, 0) & 0xFFFF
+                item_vals = _eval_finite_int_expr(raw_args[0])
+                if item_vals:
+                    helpbox_items = [v & 0xFFFF for v in item_vals]
+                else:
+                    helpbox_item_unresolved = raw_args[0].strip()
             call_pos = match.start()
             call_enclosing = _enclosing_scopes(scopes, call_pos)
-            enclosing_fn: str | None = None
-            enclosing_renderer: str | None = None
+            enclosing_renderers: list[list[str]] = []
             if func_name == "GetStringFromIndex":
                 best_span: int | None = None
+                direct_enc: tuple[str, str] | None = None
                 for s_open, s_close, e_fn, e_role in enclosing_getstring_spans:
                     if s_open < call_pos < s_close:
                         span_len = s_close - s_open
                         if best_span is None or span_len < best_span:
                             best_span = span_len
-                            enclosing_fn = e_fn
-                            enclosing_renderer = e_role
-            in_subtitle_help = enclosing_renderer == "subtitle"
+                            direct_enc = (e_fn, e_role)
+                if direct_enc is not None:
+                    enclosing_renderers.append([direct_enc[0], direct_enc[1]])
+                # Propagate local pointer assignments (e.g. `str = GetStringFromIndex(0x5AD);
+                # Text_InsertDrawString(th, x, c, str);` in src/uisupport.c:358-359).
+                stmt_sep = max(
+                    masked_block.rfind(";", 0, call_pos),
+                    masked_block.rfind("{", 0, call_pos),
+                    masked_block.rfind("}", 0, call_pos),
+                )
+                lhs_text = masked_block[stmt_sep + 1 : call_pos]
+                assign_m = re.search(
+                    r"\b([A-Za-z_]\w*)\s*=\s*(?:\([^)]*\)\s*)*$",
+                    lhs_text,
+                )
+                if assign_m is not None:
+                    assigned_var = assign_m.group(1)
+                    if assigned_var not in ("return", "case"):
+                        reassign_m = re.search(
+                            rf"(?<![.\w>])\b{re.escape(assigned_var)}\b\s*=(?!=)",
+                            masked_block[close_idx + 1 :],
+                        )
+                        use_limit = (
+                            close_idx + 1 + reassign_m.start()
+                            if reassign_m is not None
+                            else len(masked_block)
+                        )
+                        var_use_re = re.compile(
+                            rf"(?<![.\w>])\b{re.escape(assigned_var)}\b(?!\s*(?:\.|->|\())"
+                        )
+                        for s_open, s_close, e_fn, e_role in enclosing_getstring_spans:
+                            if close_idx < s_open < use_limit:
+                                if var_use_re.search(masked_block[s_open + 1 : s_close]):
+                                    pair = [e_fn, e_role]
+                                    if pair not in enclosing_renderers:
+                                        enclosing_renderers.append(pair)
+            enclosing_fn = enclosing_renderers[0][0] if enclosing_renderers else None
+            enclosing_renderer = enclosing_renderers[0][1] if enclosing_renderers else None
+            in_subtitle_help = any(r == "subtitle" for _, r in enclosing_renderers)
 
             def _inspect_operand(
                 arg_index: int,
@@ -3889,13 +3954,19 @@ def _parse_tree_original(
                         }
                         if in_subtitle_help:
                             call_entry["is_subtitle"] = True
-                        if enclosing_renderer is not None:
+                        if enclosing_renderers:
+                            call_entry["enclosing_renderers"] = enclosing_renderers
                             call_entry["enclosing_renderer"] = enclosing_renderer
                             call_entry["enclosing_function"] = enclosing_fn
                         if cg_viewport_px is not None:
                             call_entry["viewport_px"] = cg_viewport_px
-                        if helpbox_item_arg is not None:
-                            call_entry["helpbox_item"] = helpbox_item_arg
+                        if cg_viewport_unresolved is not None:
+                            call_entry["viewport_unresolved"] = cg_viewport_unresolved
+                        if helpbox_items is not None:
+                            call_entry["helpbox_items"] = helpbox_items
+                            call_entry["helpbox_item"] = helpbox_items[0]
+                        if helpbox_item_unresolved is not None:
+                            call_entry["helpbox_item_unresolved"] = helpbox_item_unresolved
                         direct_calls.append(call_entry)
                     return
                 arr_parsed = _parse_full_array_operand(
@@ -3948,7 +4019,8 @@ def _parse_tree_original(
                     }
                     if in_subtitle_help:
                         ref_entry["is_subtitle"] = True
-                    if enclosing_renderer is not None:
+                    if enclosing_renderers:
+                        ref_entry["enclosing_renderers"] = enclosing_renderers
                         ref_entry["enclosing_renderer"] = enclosing_renderer
                         ref_entry["enclosing_function"] = enclosing_fn
                     if base_casts:
@@ -3959,8 +4031,13 @@ def _parse_tree_original(
                         ref_entry["guarded_sentinels"] = sentinels
                     if cg_viewport_px is not None:
                         ref_entry["viewport_px"] = cg_viewport_px
-                    if helpbox_item_arg is not None:
-                        ref_entry["helpbox_item"] = helpbox_item_arg
+                    if cg_viewport_unresolved is not None:
+                        ref_entry["viewport_unresolved"] = cg_viewport_unresolved
+                    if helpbox_items is not None:
+                        ref_entry["helpbox_items"] = helpbox_items
+                        ref_entry["helpbox_item"] = helpbox_items[0]
+                    if helpbox_item_unresolved is not None:
+                        ref_entry["helpbox_item_unresolved"] = helpbox_item_unresolved
                     array_call_refs.append(ref_entry)
                 else:
                     # Detect unsupported arithmetic/bitwise expressions over finite integer tables
@@ -4035,30 +4112,97 @@ def _parse_tree_original(
         ):
             subtitle_help_targets.add(int(sub_m.group(1), 0))
         for slotc_call in re.finditer(r"\bSetEventSlotC\s*\(", masked_block):
+            sc_pos = slotc_call.start()
+            sc_line_start = masked_block.rfind("\n", 0, sc_pos) + 1
+            if masked_block[sc_line_start:sc_pos].lstrip().startswith(";;"):
+                continue
             sc_open = slotc_call.end() - 1
             sc_close = _matching_paren(block, sc_open)
             if sc_close is None:
                 continue
             sc_raw = block[sc_open + 1 : sc_close].strip()
+            sc_enclosing = _enclosing_scopes(scopes, sc_pos)
 
-            def _collect_slotc_vals(expr: str, outer_casts: Sequence[Sequence[Any]] = ()) -> None:
+            def _collect_slotc_vals(
+                expr: str,
+                outer_casts: Sequence[Sequence[Any]] = (),
+                outer_unres: bool = False,
+            ) -> None:
                 op, l_casts, unres = _strip_tree_casts_checked(
                     expr,
                     plain_char_signed=plain_char_signed,
                     typedef_int_specs=typedef_int_specs,
                 )
-                if unres:
-                    return
                 all_c = list(outer_casts) + l_casts
+                any_unres = outer_unres or unres
                 tern = _split_top_level_ternary(op)
                 if tern is not None:
-                    _collect_slotc_vals(tern[0], all_c)
-                    _collect_slotc_vals(tern[1], all_c)
+                    _collect_slotc_vals(tern[0], all_c, any_unres)
+                    _collect_slotc_vals(tern[1], all_c, any_unres)
                     return
                 if _INT_LITERAL_RE.fullmatch(op):
+                    if any_unres:
+                        event_slot_c_calls.append({
+                            "caller": caller_fn,
+                            "unresolved_expr": expr.strip(),
+                        })
+                        return
                     val = _apply_c_int_casts(int(op, 0), all_c)
                     event_slot_c_targets.add(val)
                     event_slot_c_calls.append({"caller": caller_fn, "value": val})
+                    return
+                arr_p = _parse_full_array_operand(
+                    op,
+                    plain_char_signed=plain_char_signed,
+                    typedef_int_specs=typedef_int_specs,
+                )
+                if arr_p is not None:
+                    sym, delta, norm_idx, b_casts, b_unres = arr_p
+                    local_key, min_gpos = _resolve_local_array(sc_pos, sym)
+                    if any_unres or b_unres:
+                        event_slot_c_calls.append({
+                            "caller": caller_fn,
+                            "symbol": sym,
+                            "local_key": local_key,
+                            "unresolved_expr": expr.strip(),
+                        })
+                        return
+                    eff_c = list(all_c)
+                    if (
+                        eff_c
+                        and b_casts
+                        and delta != 0
+                        and b_casts[0][0] < 32
+                        and b_casts[0][1] is False
+                    ):
+                        eff_c.append(b_casts[0])
+                    sentinels = _dominating_excluded_sentinels(
+                        masked_block,
+                        sc_pos,
+                        sym,
+                        norm_idx,
+                        min_guard_pos=min_gpos,
+                        enclosing_call_scopes=sc_enclosing,
+                        ident_decl_scopes=ident_decl_scopes,
+                    )
+                    rec: dict[str, Any] = {
+                        "caller": caller_fn,
+                        "symbol": sym,
+                        "local_key": local_key,
+                        "offset_delta": delta,
+                    }
+                    if b_casts:
+                        rec["base_casts"] = b_casts
+                    if eff_c:
+                        rec["casts"] = eff_c
+                    if sentinels:
+                        rec["guarded_sentinels"] = sentinels
+                    event_slot_c_calls.append(rec)
+                    return
+                event_slot_c_calls.append({
+                    "caller": caller_fn,
+                    "unresolved_expr": expr.strip(),
+                })
 
             _collect_slotc_vals(sc_raw)
 
@@ -4072,9 +4216,9 @@ def _parse_tree_original(
             dedup_local.append(item)
 
     dedup_slotc: list[dict[str, Any]] = []
-    seen_slotc: set[tuple[str, int]] = set()
+    seen_slotc: set[str] = set()
     for item in event_slot_c_calls:
-        sig_sc = (item["caller"], item["value"])
+        sig_sc = json.dumps(item, sort_keys=True)
         if sig_sc not in seen_slotc:
             seen_slotc.add(sig_sc)
             dedup_slotc.append(item)
@@ -4244,7 +4388,11 @@ def observe_compile_unit(
             plain_char_signed=plain_char_signed,
             typedef_int_specs=typedef_int_specs,
         )
-        referenced_arrays = {ref["symbol"] for ref in array_call_refs} | _GLOBAL_TRACKED_ARRAYS
+        referenced_arrays = (
+            {ref["symbol"] for ref in array_call_refs}
+            | {rec["symbol"] for rec in event_slot_c_calls if rec.get("symbol")}
+            | _GLOBAL_TRACKED_ARRAYS
+        )
 
         # Index defined ELF OBJECT symbols by exact (shndx, offset) and exact name,
         # plus preserve STB_LOCAL binding, defined functions, and external symbol names.
@@ -4510,13 +4658,13 @@ def observe_compile_unit(
         exported_event_ir: dict[str, dict[str, Any]] = {
             ev_name: unit_event_ir[ev_name] for ev_name in sorted(exported_names)
         }
-        external_call_event_roots = sorted(external_call_event_roots_set)
 
         unit_entry_roots = [
             ev_name
             for ev_name in unit_event_ir
             if ev_name not in local_callers or ev_name in unit_non_call_referenced_events
         ]
+        unit_entry_roots_set = set(unit_entry_roots)
         visited_via_call: set[tuple[int, str]] = set()
         for ev_name in unit_entry_roots:
             ev_msgs, ev_ports, ev_conts = _decode_eventscr_ir(
@@ -4526,12 +4674,17 @@ def observe_compile_unit(
             event_portraits.extend(ev_ports)
             event_continuations.extend(ev_conts)
         for ev_name in unit_event_ir:
-            if ev_name in unit_entry_roots or (0, ev_name) in visited_via_call:
+            if ev_name in unit_entry_roots_set or (0, ev_name) in visited_via_call:
                 continue
             ev_msgs, ev_ports, ev_conts = _decode_eventscr_ir(ev_name, unit_event_ir)
             event_messages.extend(ev_msgs)
             event_portraits.extend(ev_ports)
             event_continuations.extend(ev_conts)
+        external_call_event_roots = sorted(
+            ev_name
+            for ev_name in external_call_event_roots_set
+            if ev_name in unit_entry_roots_set or (0, ev_name) not in visited_via_call
+        )
 
         # Include file-scope data-initializer relocations (e.g. `u16 *p = gIds;`)
         # in mutable-table escape analysis while preserving local/global symbol binding.
@@ -4747,18 +4900,66 @@ def collect_compiled_observations(
 def _build_slot_c_callback_resolver(
     observations: Sequence[Mapping[str, Any]],
 ):
-    """Build a TU/linkage-scoped resolver mapping (consumer_obs_idx, asmc_name) -> [(call_src, val), ...]."""
-    calls_by_unit_fn: dict[tuple[int, str], list[tuple[str, int]]] = {}
-    calls_by_obs: dict[int, list[tuple[str, int]]] = {}
-    calls_by_fn_fallback: dict[str, list[tuple[str, int]]] = {}
+    """Build a TU/linkage-scoped resolver mapping (consumer_obs_idx, asmc_name) -> [(call_src, val), ...].
+
+    Supports literal values, finite compiler-observed tables (e.g. `SetEventSlotC(ids[i])`),
+    and fails closed with CompiledInputError if a text-bound callback has an unresolved producer.
+    """
+    global_arrays: dict[str, list[int]] = {}
+    global_mutable_arrays: set[str] = set()
+    global_escaped_symbols: dict[str, str] = {}
+    global_incbin_arrays_map: dict[str, str] = {}
+    global_const_writes: dict[str, list[int]] = {}
+    global_nonconst_writes: dict[str, str] = {}
+
+    for obs in observations:
+        obs_unit_arrays = obs.get("integer_arrays", {})
+        obs_global_arrays = obs.get("global_integer_arrays", {})
+        obs_static_syms = set(obs.get("static_written_symbols", ()))
+        for sym, vals in obs_global_arrays.items():
+            global_arrays[sym] = list(vals)
+        for sym in obs.get("mutable_global_arrays", ()):
+            global_mutable_arrays.add(sym)
+        for sym in obs.get("escaped_globals", ()):
+            if sym in obs_static_syms or (
+                sym in obs_unit_arrays and sym not in obs_global_arrays
+            ):
+                continue
+            global_escaped_symbols.setdefault(sym, obs["selected_source"])
+        for sym in obs.get("global_incbin_stubbed_arrays", ()):
+            global_incbin_arrays_map[sym] = obs["selected_source"]
+        for gkey, gvals in obs.get("local_integer_arrays", {}).items():
+            if gkey.startswith("<global>::"):
+                gsym = gkey[len("<global>::"):]
+                if gsym in obs_static_syms or (
+                    gsym in obs_unit_arrays and gsym not in obs_global_arrays
+                ):
+                    continue
+                bucket = global_const_writes.setdefault(gsym, [])
+                for val in gvals:
+                    if val not in bucket:
+                        bucket.append(val)
+        for gkey in obs.get("unresolved_local_arrays", ()):
+            if gkey.startswith("<global>::"):
+                gsym = gkey[len("<global>::"):]
+                if gsym in obs_static_syms or (
+                    gsym in obs_unit_arrays and gsym not in obs_global_arrays
+                ):
+                    continue
+                global_nonconst_writes.setdefault(gsym, obs["selected_source"])
+    for sym in global_mutable_arrays & global_escaped_symbols.keys():
+        global_nonconst_writes.setdefault(sym, global_escaped_symbols[sym])
+
+    recs_by_unit_fn: dict[tuple[int, str], list[tuple[int, Mapping[str, Any]]]] = {}
+    recs_by_obs: dict[int, list[tuple[int, Mapping[str, Any]]]] = {}
+    recs_by_fn_fallback: dict[str, list[tuple[int, Mapping[str, Any]]]] = {}
     unit_local_fns: dict[int, set[str]] = {}
     unit_global_fns: dict[int, set[str]] = {}
     global_fn_def_units: dict[str, list[int]] = {}
     legacy_fn_def_units: dict[str, list[int]] = {}
-    all_calls: list[tuple[str, int]] = []
+    all_recs: list[tuple[int, Mapping[str, Any]]] = []
 
     for obs_idx, obs in enumerate(observations):
-        src = obs["selected_source"]
         has_linkage = (
             "local_defined_functions" in obs or "global_defined_functions" in obs
         )
@@ -4776,51 +4977,117 @@ def _build_slot_c_callback_resolver(
         slot_c_calls = obs.get("event_slot_c_calls")
         if slot_c_calls is not None:
             for rec in slot_c_calls:
-                val = int(rec["value"])
                 caller = rec.get("caller")
                 if caller:
-                    calls_by_unit_fn.setdefault((obs_idx, caller), []).append((src, val))
+                    recs_by_unit_fn.setdefault((obs_idx, caller), []).append((obs_idx, rec))
                     if not has_linkage or caller in g_fns:
-                        calls_by_fn_fallback.setdefault(caller, []).append((src, val))
-                calls_by_obs.setdefault(obs_idx, []).append((src, val))
-                all_calls.append((src, val))
+                        recs_by_fn_fallback.setdefault(caller, []).append((obs_idx, rec))
+                recs_by_obs.setdefault(obs_idx, []).append((obs_idx, rec))
+                all_recs.append((obs_idx, rec))
         else:
             for val in obs.get("event_slot_c_targets", ()):
-                calls_by_obs.setdefault(obs_idx, []).append((src, int(val)))
-                all_calls.append((src, int(val)))
+                rec = {"value": int(val)}
+                recs_by_obs.setdefault(obs_idx, []).append((obs_idx, rec))
+                all_recs.append((obs_idx, rec))
+
+    def _expand_rec(oi: int, rec: Mapping[str, Any]) -> list[tuple[str, int]]:
+        obs = observations[oi]
+        src = obs["selected_source"]
+        if rec.get("unresolved_expr"):
+            raise CompiledInputError(
+                f"{src}: SetEventSlotC({rec['unresolved_expr']}) in {rec.get('caller', '<unknown>')} "
+                "feeds a dynamic event-text consumer with an unresolved non-constant operand"
+            )
+        if "value" in rec:
+            return [(src, int(rec["value"]))]
+        sym = rec.get("symbol")
+        if not sym:
+            return []
+        caller = rec.get("caller")
+        delta = int(rec.get("offset_delta", 0))
+        guarded = set(rec.get("guarded_sentinels", ()))
+        base_casts = rec.get("base_casts", ())
+        outer_casts = rec.get("casts", ())
+        local_key = rec.get("local_key")
+        local_arrays = obs.get("local_integer_arrays", {})
+        unresolved_locals = set(obs.get("unresolved_local_arrays", ()))
+        unit_incbin = set(obs.get("incbin_stubbed_arrays", ()))
+        unit_arrays = obs.get("integer_arrays", {})
+        if local_key is not None and local_key in local_arrays:
+            values = local_arrays[local_key]
+        elif local_key is not None and local_key in unresolved_locals:
+            raise CompiledInputError(
+                f"{src}: finite automatic array {sym} in {caller} passed to SetEventSlotC "
+                "has an unresolved non-constant initializer"
+            )
+        elif sym in unit_incbin:
+            raise CompiledInputError(
+                f"{src}: INCBIN-backed table {sym} passed to SetEventSlotC cannot be validated"
+            )
+        elif sym in unit_arrays:
+            gkey = f"<global>::{sym}"
+            is_ext = sym in obs.get("global_integer_arrays", {})
+            if gkey in unresolved_locals or (is_ext and sym in global_nonconst_writes):
+                raise CompiledInputError(
+                    f"{src}: mutable table {sym} passed to SetEventSlotC has an unresolved write"
+                )
+            extra = global_const_writes.get(sym, ()) if is_ext else local_arrays.get(gkey, ())
+            values = list(unit_arrays[sym]) + [v for v in extra if v not in unit_arrays[sym]]
+        elif sym in global_incbin_arrays_map:
+            raise CompiledInputError(
+                f"{src}: cross-unit INCBIN-backed table {sym} passed to SetEventSlotC cannot be validated"
+            )
+        elif sym in global_arrays:
+            if sym in global_nonconst_writes:
+                raise CompiledInputError(
+                    f"{src}: cross-unit mutable table {sym} passed to SetEventSlotC has an unresolved write"
+                )
+            base_vals = global_arrays[sym]
+            values = list(base_vals) + [v for v in global_const_writes.get(sym, ()) if v not in base_vals]
+        elif f"<global>::{sym}" in unresolved_locals or sym in global_nonconst_writes:
+            raise CompiledInputError(
+                f"{src}: mutable table {sym} passed to SetEventSlotC has an unresolved write"
+            )
+        elif f"<global>::{sym}" in local_arrays:
+            values = [0] + [v for v in local_arrays[f"<global>::{sym}"] if v != 0]
+        else:
+            raise CompiledInputError(
+                f"{src}: table {sym} passed to SetEventSlotC in {caller} could not be resolved"
+            )
+        out: list[tuple[str, int]] = []
+        for raw_val in values:
+            if raw_val in guarded:
+                continue
+            eff = _apply_c_int_casts(
+                _apply_c_int_casts(raw_val, base_casts) + delta, outer_casts
+            )
+            out.append((src, eff))
+        return out
 
     def _resolve(consumer_obs_idx: int, asmc: str | None) -> list[tuple[str, int]]:
-        if not all_calls:
+        if not all_recs:
             return []
+        selected: list[tuple[int, Mapping[str, Any]]] | None = None
         if asmc:
-            # 1. Exact owning translation unit definition (local static OR global in consumer TU).
             if asmc in unit_local_fns[consumer_obs_idx] or asmc in unit_global_fns[consumer_obs_idx]:
-                direct = calls_by_unit_fn.get((consumer_obs_idx, asmc))
-                if direct:
-                    return direct
-                tu_calls = calls_by_obs.get(consumer_obs_idx)
-                return tu_calls if tu_calls else []
-            # 2. Externally linked (STB_GLOBAL) definition in another selected TU.
-            g_units = global_fn_def_units.get(asmc)
-            if g_units:
-                direct: list[tuple[str, int]] = []
-                for oi in g_units:
-                    direct.extend(calls_by_unit_fn.get((oi, asmc), ()))
-                if direct:
-                    return direct
-                tu_calls: list[tuple[str, int]] = []
-                for oi in g_units:
-                    tu_calls.extend(calls_by_obs.get(oi, ()))
-                return tu_calls
-            # 3. Backward-compatible fallback for synthetic observations lacking ELF linkage metadata.
-            if asmc in calls_by_fn_fallback:
-                return calls_by_fn_fallback[asmc]
-            leg_units = legacy_fn_def_units.get(asmc)
-            if leg_units:
-                tu_calls = [c for oi in leg_units for c in calls_by_obs.get(oi, ())]
-                if tu_calls:
-                    return tu_calls
-        return all_calls
+                direct = recs_by_unit_fn.get((consumer_obs_idx, asmc))
+                selected = direct if direct else recs_by_obs.get(consumer_obs_idx, [])
+            elif asmc in global_fn_def_units:
+                g_units = global_fn_def_units[asmc]
+                direct = [r for oi in g_units for r in recs_by_unit_fn.get((oi, asmc), ())]
+                selected = direct if direct else [r for oi in g_units for r in recs_by_obs.get(oi, ())]
+            elif asmc in recs_by_fn_fallback:
+                selected = recs_by_fn_fallback[asmc]
+            elif asmc in legacy_fn_def_units:
+                tu_recs = [r for oi in legacy_fn_def_units[asmc] for r in recs_by_obs.get(oi, ())]
+                if tu_recs:
+                    selected = tu_recs
+        if selected is None:
+            selected = all_recs
+        expanded: list[tuple[str, int]] = []
+        for oi, rec in selected:
+            expanded.extend(_expand_rec(oi, rec))
+        return expanded
 
     return _resolve
 
@@ -4850,7 +5117,7 @@ def _resolve_slot_c_text_bindings(
             ev for ev in obs.get("event_messages", ())
             if ev.get("symbol") not in skip
         ]
-        for sym in sorted(redecoded_syms):
+        for sym in sorted(redecoded_syms - suppressed_syms):
             eff_msgs.extend(redecoded_map[(obs_idx, sym)][0])
         for ev in eff_msgs:
             if not ev.get("slot_c_consumer"):
@@ -4956,32 +5223,44 @@ def extract_renderer_observations(
         *,
         arg_index: int | None = None,
         viewport_px: int | None = None,
+        viewport_unresolved: str | None = None,
         helpbox_item: int | None = None,
+        helpbox_items: Sequence[int] | None = None,
+        helpbox_item_unresolved: str | None = None,
         is_subtitle: bool = False,
         enclosing_renderer: str | None = None,
         enclosing_function: str | None = None,
+        enclosing_renderers: Sequence[Sequence[str]] | None = None,
     ) -> None:
         if not (0 <= tid < target_count):
             return
-        eff_enclosing = enclosing_renderer or ("subtitle" if is_subtitle else None)
-        if eff_enclosing == "subtitle":
-            direct_subtitle.setdefault(tid, set()).add(
-                f"{enclosing_function or 'StartSubtitleHelp'}({fn}) consumer in {src}"
-            )
-            return
-        if eff_enclosing == "talk":
-            direct_talk.setdefault(tid, set()).add(
-                f"{enclosing_function or 'StartTalkExt'}({fn}) consumer in {src}"
-            )
-            return
-        if eff_enclosing == "single_line_system":
-            enc_label = enclosing_function or "Text_DrawString"
-            direct_system.setdefault(tid, set()).add(
-                f"{enc_label}({fn}) system consumer in {src}"
-            )
-            direct_single_line_system.setdefault(tid, set()).add(
-                f"{enc_label}({fn}) single-line system consumer in {src}"
-            )
+        enc_pairs: list[tuple[str | None, str]] = []
+        if enclosing_renderers:
+            for item_pair in enclosing_renderers:
+                if len(item_pair) == 2:
+                    enc_pairs.append((item_pair[0], item_pair[1]))
+        else:
+            eff_enc = enclosing_renderer or ("subtitle" if is_subtitle else None)
+            if eff_enc is not None:
+                enc_pairs.append((enclosing_function, eff_enc))
+        if enc_pairs:
+            for enc_fn_i, enc_role_i in enc_pairs:
+                if enc_role_i == "subtitle":
+                    direct_subtitle.setdefault(tid, set()).add(
+                        f"{enc_fn_i or 'StartSubtitleHelp'}({fn}) consumer in {src}"
+                    )
+                elif enc_role_i == "talk":
+                    direct_talk.setdefault(tid, set()).add(
+                        f"{enc_fn_i or 'StartTalkExt'}({fn}) consumer in {src}"
+                    )
+                elif enc_role_i == "single_line_system":
+                    enc_label = enc_fn_i or "Text_DrawString"
+                    direct_system.setdefault(tid, set()).add(
+                        f"{enc_label}({fn}) system consumer in {src}"
+                    )
+                    direct_single_line_system.setdefault(tid, set()).add(
+                        f"{enc_label}({fn}) single-line system consumer in {src}"
+                    )
             return
         if arg_index is None:
             args = DIRECT_MESSAGE_CALLS.get(fn, ())
@@ -5004,17 +5283,32 @@ def extract_renderer_observations(
             direct_box.setdefault(tid, set()).add(f"{fn} consumer in {src}")
         elif family == "helpbox":
             direct_helpbox.setdefault(tid, set()).add(f"{fn} consumer in {src}")
-            if isinstance(helpbox_item, int):
-                if helpbox_item == 0xFFFE:  # HB_EXTINFO_SAVEINFO (pretext_lines = 1 -> 2 rows)
+            if helpbox_item_unresolved:
+                raise CompiledInputError(
+                    f"{src}: {fn} target 0x{tid:04X} has unresolved item capacity "
+                    f"expression {helpbox_item_unresolved!r}"
+                )
+            eff_items: list[int] = (
+                [int(it) for it in helpbox_items]
+                if helpbox_items
+                else ([helpbox_item] if isinstance(helpbox_item, int) else [])
+            )
+            for it in eff_items:
+                if it == 0xFFFE:  # HB_EXTINFO_SAVEINFO (pretext_lines = 1 -> 2 rows)
                     rows = 2
-                elif (helpbox_item & 0xFF) in item_attrs_by_index:
-                    rows = _helpbox_rows_for_item_attributes(item_attrs_by_index[helpbox_item & 0xFF])
+                elif (it & 0xFF) in item_attrs_by_index:
+                    rows = _helpbox_rows_for_item_attributes(item_attrs_by_index[it & 0xFF])
                 else:
                     rows = 3
                 prev_rows = helpbox_max_lines.get(tid)
                 helpbox_max_lines[tid] = rows if prev_rows is None else min(prev_rows, rows)
         elif family == "cg":
             direct_cg.setdefault(tid, set()).add(f"{fn} consumer in {src}")
+            if viewport_unresolved:
+                raise CompiledInputError(
+                    f"{src}: {fn} target 0x{tid:04X} has unresolved viewport width "
+                    f"expression {viewport_unresolved!r}"
+                )
             if isinstance(viewport_px, int) and viewport_px > 0:
                 prev = direct_cg_widths.get(tid)
                 direct_cg_widths[tid] = (
@@ -5076,10 +5370,14 @@ def extract_renderer_observations(
                 src,
                 arg_index=call.get("arg_index"),
                 viewport_px=call.get("viewport_px"),
+                viewport_unresolved=call.get("viewport_unresolved"),
                 helpbox_item=call.get("helpbox_item"),
+                helpbox_items=call.get("helpbox_items"),
+                helpbox_item_unresolved=call.get("helpbox_item_unresolved"),
                 is_subtitle=bool(call.get("is_subtitle", False)),
                 enclosing_renderer=call.get("enclosing_renderer"),
                 enclosing_function=call.get("enclosing_function"),
+                enclosing_renderers=call.get("enclosing_renderers"),
             )
 
         for ref in obs.get("array_call_refs", ()):
@@ -5142,10 +5440,14 @@ def extract_renderer_observations(
                         src,
                         arg_index=ref.get("arg_index"),
                         viewport_px=ref.get("viewport_px"),
+                        viewport_unresolved=ref.get("viewport_unresolved"),
                         helpbox_item=ref.get("helpbox_item"),
+                        helpbox_items=ref.get("helpbox_items"),
+                        helpbox_item_unresolved=ref.get("helpbox_item_unresolved"),
                         is_subtitle=bool(ref.get("is_subtitle", False)),
                         enclosing_renderer=ref.get("enclosing_renderer"),
                         enclosing_function=ref.get("enclosing_function"),
+                        enclosing_renderers=ref.get("enclosing_renderers"),
                     )
 
         for call in obs.get("shop_calls", ()):
@@ -5174,7 +5476,7 @@ def extract_renderer_observations(
             ev for ev in obs.get("event_messages", ())
             if ev.get("symbol") not in skip
         ]
-        for sym in sorted(redecoded_syms):
+        for sym in sorted(redecoded_syms - suppressed_syms):
             eff_ev_msgs.extend(redecoded_map[(obs_idx, sym)][0])
         for ev in eff_ev_msgs:
             if ev.get("dynamic") or ev.get("kind") not in ("NOTIFY", "BROWNBOXTEXT"):
@@ -5568,7 +5870,7 @@ def validate_compiled_references(
         eff_event_continuations = [
             ec for ec in obs["event_continuations"] if ec["symbol"] not in skip_standalone
         ]
-        for sym in sorted(redecoded_syms):
+        for sym in sorted(redecoded_syms - suppressed_syms):
             cm, cp, cc = cross_unit_event_results[(obs_idx, sym)]
             eff_event_messages.extend(cm)
             eff_event_portraits.extend(cp)
@@ -5771,7 +6073,7 @@ def validate_compiled_references(
         eff_conts = [
             ec for ec in obs["event_continuations"] if ec["symbol"] not in skip_standalone
         ]
-        for sym in sorted(redecoded_syms):
+        for sym in sorted(redecoded_syms - suppressed_syms):
             eff_conts.extend(cross_unit_event_results[(obs_idx, sym)][2])
         for ec in eff_conts:
             # Event modes 3/4/5 (TUTORIAL_BOX / SOLO_BOX / BOX_TYPE5) invoke StartBoxDialogue
