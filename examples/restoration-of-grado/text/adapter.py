@@ -22,7 +22,10 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.localization.game_catalog.compiled_inputs import load_valid_portrait_ids
-from scripts.localization.game_catalog.control_streams import tokenize_payload
+from scripts.localization.game_catalog.control_streams import (
+    LEGACY_SJIS_SPACE_SCALAR,
+    tokenize_payload,
+)
 from scripts.localization.game_catalog.english_source import (
     _encode_preprocessed_native_english_text,
     _strip_comments,
@@ -445,7 +448,7 @@ def _check_payload_controls(
 
     for token in tokens:
         if token.kind == "scalar" and token.scalar is not None:
-            if not chr(token.scalar).isspace():
+            if token.scalar != LEGACY_SJIS_SPACE_SCALAR and not chr(token.scalar).isspace():
                 _check_talk_active_face()
                 rendered_units += 1
         elif token.kind == "control" and token.control is not None:
