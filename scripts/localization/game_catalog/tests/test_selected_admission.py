@@ -1786,6 +1786,123 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             )
             validate_compiled_references(ctx, target_count=256)
 
+    def test_pr530_round9_unitlist_teamlist_goto_label_sibling_structs_large_bytes_and_static_isolation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            src = work / "probe_r9.c"
+            ctx = _write_context(
+                work / "ctx_r9.json",
+                [_unit_dict(self.compiler, logical_source="src/probe_r9.c", source_path=src,
+                            object_path=work / "probe_r9.o", extra_flags=("-O0", "-g2"))],
+            )
+
+            # 1a. UnitListScreenField.labelString is validated.
+            src.write_text(
+                '#include "global.h"\n#include "unitlistscreen.h"\n'
+                "const struct UnitListScreenField gF[1] = {{ .labelString = 99 }};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 1b. LATeamListConfig.menuTextId is validated.
+            src.write_text(
+                '#include "global.h"\n'
+                "struct LATeamListConfig { u16 menuTextId; };\n"
+                "const struct LATeamListConfig gTeam[1] = {{ .menuTextId = 99 }};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 2a. goto-label inside `if (ids[i] != 99) { use: ... }` blocks sentinel exemption!
+            src.write_text(
+                '#include "global.h"\n'
+                "void GotoBypassNe(int i, int flag) {\n"
+                "    const u16 ids[2] = { 1, 99 };\n"
+                "    if (flag) goto use;\n"
+                "    if (ids[i] != 99) { use: GetStringFromIndex(ids[i]); }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 2b. goto-label inside `else { use: ... }` also blocks sentinel exemption!
+            src.write_text(
+                '#include "global.h"\n'
+                "void GotoBypassElse(int i, int flag) {\n"
+                "    const u16 ids[2] = { 1, 99 };\n"
+                "    if (flag) goto use;\n"
+                "    if (ids[i] == 99) { return; } else { use: GetStringFromIndex(ids[i]); }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 3. Sibling blocks declaring distinct local `struct R` and `r`:
+            #    block 1 has ExpansionMsgId msgId = 99 (excluded), block 2 has u16 msgId = 1 (valid) -> PASS!
+            src.write_text(
+                '#include "global.h"\n'
+                "typedef u16 ExpansionMsgId;\n"
+                "void SiblingStructsOk(void) {\n"
+                "    { struct R { ExpansionMsgId msgId; }; struct R r = { .msgId = 99 }; (void)r; }\n"
+                "    { struct R { u16 msgId; }; struct R r = { .msgId = 1 }; (void)r; }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+            #    Flip block 2 to invalid u16 msgId = 99 -> FAIL!
+            src.write_text(
+                '#include "global.h"\n'
+                "typedef u16 ExpansionMsgId;\n"
+                "void SiblingStructsBad(void) {\n"
+                "    { struct R { ExpansionMsgId msgId; }; struct R r = { .msgId = 99 }; (void)r; }\n"
+                "    { struct R { u16 msgId; }; struct R r = { .msgId = 99 }; (void)r; }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 4. Cross-unit byte table > 4096 bytes (`const u8 gBigBytes[4097]`) is retained and checked!
+            src_a = work / "unit_a.c"
+            src_b = work / "unit_b.c"
+            ctx_pair = _write_context(
+                work / "ctx_r9_pair.json",
+                [
+                    _unit_dict(self.compiler, logical_source="src/unit_a.c", source_path=src_a,
+                               object_path=work / "unit_a.o", extra_flags=("-O0", "-g2")),
+                    _unit_dict(self.compiler, logical_source="src/unit_b.c", source_path=src_b,
+                               object_path=work / "unit_b.o", extra_flags=("-O0", "-g2")),
+                ],
+            )
+            src_a.write_text(
+                '#include "global.h"\nconst u8 gBigBytes[4097] = { [4096] = 99 };\n',
+                encoding="ascii",
+            )
+            src_b.write_text(
+                '#include "global.h"\nextern const u8 gBigBytes[4097];\n'
+                "void UseBig(int i) { GetStringFromIndex(gBigBytes[i]); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx_pair, target_count=3)
+
+            # 5. Unrelated mutable global `gShared` in unit A must NOT poison valid `static const gShared` in unit B!
+            src_a.write_text(
+                '#include "global.h"\nu16 gShared[2] = { 1, 2 };\n'
+                "void MutA(int idx, u16 dyn) { gShared[idx] = dyn; }\n",
+                encoding="ascii",
+            )
+            src_b.write_text(
+                '#include "global.h"\nstatic const u16 gShared[2] = { 1, 2 };\n'
+                "void UseStaticB(int i) { GetStringFromIndex(gShared[i]); }\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx_pair, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()
