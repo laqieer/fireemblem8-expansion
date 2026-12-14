@@ -853,6 +853,7 @@ def _validate_final_catalog_payloads(
     item_name_targets: frozenset[int] | None = None,
     item_article_kinds: Mapping[int, str] | None = None,
     special_transform_targets: frozenset[int] | None = None,
+    conditional_special_transform_targets: frozenset[int] | None = None,
 ) -> Dict[str, int]:
     totals = Counter()
     max_talk_line_width = 0
@@ -901,6 +902,10 @@ def _validate_final_catalog_payloads(
                 force_special_transform=(
                     special_transform_targets is not None
                     and entry.target_id in special_transform_targets
+                ),
+                conditional_special_transform=(
+                    conditional_special_transform_targets is not None
+                    and entry.target_id in conditional_special_transform_targets
                 ),
                 item_article_kind=_article_kind_for_target(
                     entry.target_id, item_name_targets, item_article_kinds,
@@ -965,6 +970,10 @@ def _validate_final_catalog_payloads(
                     force_special_transform=(
                         special_transform_targets is not None
                         and entry.target_id in special_transform_targets
+                    ),
+                    conditional_special_transform=(
+                        conditional_special_transform_targets is not None
+                        and entry.target_id in conditional_special_transform_targets
                     ),
                     item_article_kind=(
                         _article_kind_for_target(
@@ -1539,6 +1548,11 @@ def build_game_catalog(
         if reference_validation is not None
         else None
     )
+    observed_conditional_special_targets = (
+        frozenset(reference_validation.get("conditional_special_transform_targets", ()))
+        if reference_validation is not None
+        else None
+    )
     final_payload_validation = _validate_final_catalog_payloads(
         locale_bundles=locale_bundles,
         english_entries=english_entries,
@@ -1550,6 +1564,7 @@ def build_game_catalog(
         item_name_targets=observed_item_names,
         item_article_kinds=observed_item_articles,
         special_transform_targets=observed_special_targets,
+        conditional_special_transform_targets=observed_conditional_special_targets,
     )
     try:
         control_validation = validate_event_continuations(
@@ -1669,6 +1684,7 @@ def admit_english_catalog(
     item_article_kinds: Mapping[Any, str] | None = None,
     character_name_targets: Sequence[int] | None = None,
     special_transform_targets: Sequence[int] | None = None,
+    conditional_special_transform_targets: Sequence[int] | None = None,
 ) -> Dict[str, Any]:
     """Run EN/qps-only source, allocation, control, storage, and reference admission."""
     target_count = len(load_fe8u_target_ids(target_header_path))
@@ -1732,6 +1748,15 @@ def admit_english_catalog(
             else ()
         )
     )
+    effective_conditional_special_targets = frozenset(
+        conditional_special_transform_targets
+        if conditional_special_transform_targets is not None
+        else (
+            reference_validation.get("conditional_special_transform_targets", ())
+            if reference_validation is not None
+            else ()
+        )
+    )
     raw_english_payloads = tuple(entry.raw_native_bytes for entry in english_entries)
 
     max_payload_bytes = 0
@@ -1763,6 +1788,9 @@ def admit_english_catalog(
                 strict_opcodes=True,
                 force_tact_transform=(entry.target_id in effective_item_names),
                 force_special_transform=(entry.target_id in effective_special_targets),
+                conditional_special_transform=(
+                    entry.target_id in effective_conditional_special_targets
+                ),
                 item_article_kind=_article_kind_for_target(
                     entry.target_id, effective_item_names, effective_item_articles,
                 ),
