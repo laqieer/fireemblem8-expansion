@@ -173,6 +173,110 @@ def _job_step_span(text, job_name, step_index):
     return normalized, job_body, lines, start, end
 
 
+_YAML_DOUBLE_ESCAPES = {
+    "0": "\0",
+    "a": "\a",
+    "b": "\b",
+    "t": "\t",
+    "\t": "\t",
+    "n": "\n",
+    "v": "\v",
+    "f": "\f",
+    "r": "\r",
+    "e": "\x1b",
+    " ": " ",
+    '"': '"',
+    "/": "/",
+    "\\": "\\",
+    "N": "\u0085",
+    "_": "\u00a0",
+    "L": "\u2028",
+    "P": "\u2029",
+}
+
+
+def _strip_yaml_trailing_comment(rest, step_label):
+    if not rest:
+        return
+    if rest[0] in (" ", "\t"):
+        trimmed = rest.lstrip(" \t")
+        if not trimmed or trimmed.startswith("#"):
+            return
+    raise ValueError(f"{step_label} has trailing content after quoted run scalar")
+
+
+def _decode_inline_yaml_scalar(value, step_label):
+    if not value:
+        raise ValueError(f"{step_label} uses unsupported run scalar syntax")
+    first = value[0]
+    if first == "'":
+        chars = []
+        i = 1
+        n = len(value)
+        while i < n:
+            if value[i] == "'":
+                if i + 1 < n and value[i + 1] == "'":
+                    chars.append("'")
+                    i += 2
+                    continue
+                _strip_yaml_trailing_comment(value[i + 1 :], step_label)
+                return "".join(chars)
+            chars.append(value[i])
+            i += 1
+        raise ValueError(f"{step_label} has an unterminated single-quoted run scalar")
+    if first == '"':
+        chars = []
+        i = 1
+        n = len(value)
+        while i < n:
+            ch = value[i]
+            if ch == '"':
+                _strip_yaml_trailing_comment(value[i + 1 :], step_label)
+                return "".join(chars)
+            if ch == "\\":
+                i += 1
+                if i >= n:
+                    raise ValueError(
+                        f"{step_label} has a truncated escape in double-quoted run scalar"
+                    )
+                esc = value[i]
+                if esc in _YAML_DOUBLE_ESCAPES:
+                    chars.append(_YAML_DOUBLE_ESCAPES[esc])
+                    i += 1
+                elif esc in ("x", "u", "U"):
+                    width = {"x": 2, "u": 4, "U": 8}[esc]
+                    hex_part = value[i + 1 : i + 1 + width]
+                    if len(hex_part) != width or any(
+                        c not in "0123456789abcdefABCDEF" for c in hex_part
+                    ):
+                        raise ValueError(
+                            f"{step_label} has an invalid \\{esc} escape in run scalar"
+                        )
+                    codepoint = int(hex_part, 16)
+                    if codepoint > 0x10FFFF or 0xD800 <= codepoint <= 0xDFFF:
+                        raise ValueError(
+                            f"{step_label} has an out-of-range \\{esc} escape in run scalar"
+                        )
+                    chars.append(chr(codepoint))
+                    i += 1 + width
+                else:
+                    raise ValueError(
+                        f"{step_label} has an unsupported escape \\{esc} in run scalar"
+                    )
+                continue
+            chars.append(ch)
+            i += 1
+        raise ValueError(f"{step_label} has an unterminated double-quoted run scalar")
+    if first in ("|", ">", "&", "*", "!", "{", "[", "?", "%", "@", "`"):
+        raise ValueError(f"{step_label} uses unsupported run scalar syntax")
+    comment_match = re.search(r"[ \t]#", value)
+    if comment_match is not None:
+        value = value[: comment_match.start()].rstrip(" \t")
+    if not value:
+        raise ValueError(f"{step_label} uses unsupported run scalar syntax")
+    return value
+
+
 def _extract_step_run_script(text, job_name, step_index):
     _, _, lines, start, end = _job_step_span(text, job_name, step_index)
     block_lines = "".join(lines[start:end]).split("\n")
@@ -229,7 +333,8 @@ def _extract_step_run_script(text, job_name, step_index):
         ]
         if nested or not value:
             raise ValueError(f"{step_label} uses unsupported run scalar syntax")
-        return value + "\n"
+        decoded = _decode_inline_yaml_scalar(value, step_label)
+        return decoded if decoded.endswith("\n") else decoded + "\n"
     raise ValueError(f"{step_label} lacks a run field")
 
 
@@ -559,6 +664,46 @@ class BuildCiCheckoutContractTests(unittest.TestCase):
         self.assertEqual(
             _contract_errors(all_workers_double_quoted, self.fixture), []
         )
+
+        inline_variants = (
+            (
+                "single-quoted-inline",
+                "legacy",
+                "      run: 'ACTUAL_SHA=\"$(git rev-parse HEAD)\"; "
+                "printf ''checkout.sha=%s\\n'' \"$ACTUAL_SHA\"; "
+                "test \"$ACTUAL_SHA\" = \"$EXPECTED_BUILD_SHA\"'  # inline\n",
+            ),
+            (
+                "double-quoted-inline",
+                "legacy",
+                '      run: "ACTUAL_SHA=\\"$(git rev-parse HEAD)\\"; '
+                "printf 'checkout.sha=%s\\\\n' \\\"$ACTUAL_SHA\\\"; "
+                'test \\"$ACTUAL_SHA\\" = \\"$EXPECTED_BUILD_SHA\\""\n',
+            ),
+            (
+                "plain-inline",
+                "legacy",
+                '      run: ACTUAL_SHA="$(git rev-parse HEAD)"; '
+                "printf 'checkout.sha=%s\\n' \"$ACTUAL_SHA\"; "
+                'test "$ACTUAL_SHA" = "$EXPECTED_BUILD_SHA"\n',
+            ),
+        )
+        for label, job_name, run_line in inline_variants:
+            with self.subTest(variant=label):
+                changed = _replace_verify_run(self.workflow_text, job_name, run_line)
+                self.assertEqual(_contract_errors(changed, self.fixture), [])
+
+        # Malformed or trailing-junk quoted inline scalars must fail closed.
+        for label, bad_scalar in (
+            ("unterminated-single", "'ACTUAL_SHA=1"),
+            ("trailing-after-single", "'ACTUAL_SHA=1' extra"),
+            ("unterminated-double", '"ACTUAL_SHA=1'),
+            ("invalid-double-escape", '"ACTUAL_SHA=\\q"'),
+            ("block-chomp-indicator", "|-"),
+        ):
+            with self.subTest(malformed_inline=label):
+                with self.assertRaises(ValueError):
+                    _decode_inline_yaml_scalar(bad_scalar, "job 'legacy' step 1")
 
     def test_verification_script_shell_semantics_mutations_are_rejected(self):
         # Explicitly prove normalized shlex tokens alone miss single-quoted
