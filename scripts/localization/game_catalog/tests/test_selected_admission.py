@@ -1438,6 +1438,105 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             ):
                 self.assertIn(mod, report_line)
 
+    def test_pr530_round6_lexical_scope_arrays_and_wm_face_slots(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            src = work / "probe_r6.c"
+            ctx = _write_context(
+                work / "ctx_r6.json",
+                [_unit_dict(self.compiler, logical_source="src/probe_r6.c", source_path=src,
+                            object_path=work / "probe_r6.o", extra_flags=("-O0", "-g2"))],
+            )
+
+            # 1a. Sibling blocks with same local array name must not overwrite each other.
+            src.write_text(
+                '#include "global.h"\n'
+                "void SiblingArrays(int i) {\n"
+                "    { const u16 ids[2] = { 1, 99 }; GetStringFromIndex(ids[i]); }\n"
+                "    { const u16 ids[2] = { 1, 2 }; GetStringFromIndex(ids[i]); }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 1b. Outer sentinel guard must not exempt a shadowed inner local array.
+            src.write_text(
+                '#include "global.h"\n'
+                "void ShadowedGuard(int i) {\n"
+                "    const u16 ids[2] = { 1, 2 };\n"
+                "    if (ids[i] != 99) {\n"
+                "        const u16 ids[2] = { 1, 99 };\n"
+                "        GetStringFromIndex(ids[i]);\n"
+                "    }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 1c. Sibling local array must not shadow a file-scope global array used outside the block.
+            src.write_text(
+                '#include "global.h"\n'
+                "static const u16 gSiblingIds[2] = { 1, 99 };\n"
+                "void GlobalAfterLocal(int i) {\n"
+                "    { const u16 gSiblingIds[2] = { 1, 2 }; GetStringFromIndex(gSiblingIds[i]); }\n"
+                "    GetStringFromIndex(gSiblingIds[i]);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 1d. Valid sibling blocks with distinct valid arrays pass cleanly.
+            src.write_text(
+                '#include "global.h"\n'
+                "void ValidSiblings(int i) {\n"
+                "    { const u16 ids[2] = { 0, 1 }; GetStringFromIndex(ids[i]); }\n"
+                "    { const u16 ids[2] = { 1, 2 }; GetStringFromIndex(ids[i]); }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
+            # 2a. WM_SHOWPORTRAIT slot 2 exceeds WMFaceHolderProc.faceWrapper[2] (0..1).
+            src.write_text(
+                '#include "global.h"\n#include "eventscript.h"\n'
+                "CONST_DATA EventScr ev_wm_show_oob[] = {\n"
+                "    WmEvtShowPortrait(2, 2, 0, 0)\n"
+                "    EvtReturn\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "WM_SHOWPORTRAIT.*0\\.\\.1"):
+                validate_compiled_references(ctx, target_count=3, valid_portrait_ids={2})
+
+            # 2b. WM_CLEARPORTRAIT slot 2 exceeds WMFaceHolderProc.faceWrapper[2] (0..1).
+            src.write_text(
+                '#include "global.h"\n#include "eventscript.h"\n'
+                "CONST_DATA EventScr ev_wm_clear_oob[] = {\n"
+                "    WmEvtClearPortrait(2, 0, 0)\n"
+                "    EvtReturn\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "WM_CLEARPORTRAIT.*0\\.\\.1"):
+                validate_compiled_references(ctx, target_count=3, valid_portrait_ids={2})
+
+            # 2c. Valid world-map face slots 0 and 1 pass cleanly.
+            src.write_text(
+                '#include "global.h"\n#include "eventscript.h"\n'
+                "CONST_DATA EventScr ev_wm_ok[] = {\n"
+                "    WmEvtShowPortrait(0, 2, 0, 0)\n"
+                "    WmEvtShowPortrait(1, 2, 0, 0)\n"
+                "    WmEvtClearPortrait(0, 0, 0)\n"
+                "    WmEvtClearPortrait(1, 0, 0)\n"
+                "    EvtReturn\n"
+                "};\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3, valid_portrait_ids={2})
+
 
 if __name__ == "__main__":
     unittest.main()
