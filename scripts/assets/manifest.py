@@ -2676,7 +2676,9 @@ def _pack_portrait_tileset_2d(rows, frames):
       - Right shoulder strip (col 9, rows 6..8)    -> 0x16, 0x36, 0x56
       - eyeOpen   (4x2 tiles)                      -> 0x18..0x1B, 0x38..0x3B
       - eyeClosed (4x2 tiles)                      -> 0x58..0x5B, 0x78..0x7B
-      - 0x1C..0x1F and 0x3C..0x3F remain zeroed for FaceMouth_Loop runtime DMA.
+      - mouthClosed (4x2 tiles)                    -> 0x1C..0x1F, 0x3C..0x3F
+        (rendered directly by BG PutFace80x72_* and safely overwritten in OBJ
+         VRAM at runtime by FaceMouth_Loop).
     """
     tiles = [b"\x00" * 32] * 128
     mx, my, _, _ = frames["main"]
@@ -2692,10 +2694,12 @@ def _pack_portrait_tileset_2d(rows, frames):
         tiles[idx * 32 + 0x16] = _pack_tile_4bpp(rows, mx + 9 * 8, my + src_row * 8)
     eox, eoy, _, _ = frames["eyeOpen"]
     ecx, ecy, _, _ = frames["eyeClosed"]
+    mcx, mcy, _, _ = frames["mouthClosed"]
     for dy in range(2):
         for dx in range(4):
             tiles[dy * 32 + 0x18 + dx] = _pack_tile_4bpp(rows, eox + dx * 8, eoy + dy * 8)
             tiles[(dy + 2) * 32 + 0x18 + dx] = _pack_tile_4bpp(rows, ecx + dx * 8, ecy + dy * 8)
+            tiles[dy * 32 + 0x1C + dx] = _pack_tile_4bpp(rows, mcx + dx * 8, mcy + dy * 8)
     return b"".join(tiles)
 
 

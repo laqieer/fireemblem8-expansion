@@ -223,7 +223,12 @@ class GradoVisualAssetTests(unittest.TestCase):
                                     decomp[ec_idx * 32:(ec_idx + 1) * 32],
                                     _tile_bytes(sheet, 4 + dx, 9 + dy),
                                 )
-                                self.assertEqual(decomp[m_idx * 32:(m_idx + 1) * 32], b"\x00" * 32)
+                                # 0x1C..0x1F and 0x3C..0x3F hold resting mouthClosed for BG PutFace80x72_*
+                                # and remain dedicated slots for OBJ FaceMouth_Loop runtime DMA.
+                                self.assertEqual(
+                                    decomp[m_idx * 32:(m_idx + 1) * 32],
+                                    _tile_bytes(sheet, 8 + dx, 9 + dy),
+                                )
                     self.assertIn(f"portrait_{symbol}_tileset", portrait_inc)
                     self.assertIn(f"portrait_{symbol}_mouth", portrait_inc)
                     self.assertIn(f"portrait_{symbol}_tileset", portrait_hdr)
