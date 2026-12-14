@@ -2692,6 +2692,24 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
                 validate_compiled_references(ctx_three, target_count=3)
 
+            # 11 (Round-17). Debug `-g3` builds emit `#define INCBIN_U8(...) __FE8_INCBIN_STUB__({0})`
+            # in `-E` output; directive lines must be ignored so real debug INCBIN units pass cleanly!
+            unit_g3 = _unit_dict(
+                self.compiler,
+                logical_source="src/probe_r15.c",
+                source_path=src,
+                object_path=work / "probe_r15.o",
+                extra_flags=("-Og", "-g3"),
+            )
+            unit_g3["preprocessor_argv"] = ["dummy-preproc"]
+            ctx_g3 = _write_context(work / "ctx_g3_incbin.json", [unit_g3])
+            src.write_text(
+                '#include "global.h"\n'
+                'const u8 gGfxBlob[] = INCBIN_U8("foo.4bpp");\n',
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx_g3, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()

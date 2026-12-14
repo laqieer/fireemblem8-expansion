@@ -406,16 +406,29 @@ def _extract_and_strip_incbin_stubs(pre_path: Path) -> set[str]:
     text = pre_path.read_text(encoding="utf-8", errors="replace")
     if _INCBIN_STUB_MARKER not in text:
         return set()
+    # Mask preprocessor directive lines (e.g. `-g3 -E` `#define INCBIN_U8(...) __FE8_INCBIN_STUB__({0})`
+    # and `#line` markers) with same-length spaces so offsets stay exact while only C code is scanned.
+    code_only = re.sub(
+        r"(?m)^[ \t]*#[^\n]*",
+        lambda m: " " * len(m.group(0)),
+        text,
+    )
     stubbed: set[str] = set()
-    for match in re.finditer(rf"\b{_INCBIN_STUB_MARKER}\s*\(", text):
-        sym = _resolve_incbin_decl_symbol(text, match.start())
+    for match in re.finditer(rf"\b{_INCBIN_STUB_MARKER}\s*\(", code_only):
+        sym = _resolve_incbin_decl_symbol(code_only, match.start())
         if sym is None:
             raise CompiledInputError(
                 f"{pre_path}: cannot resolve owning symbol for INCBIN stubbed declaration"
             )
         stubbed.add(sym)
-    cleaned = text.replace(f"{_INCBIN_STUB_MARKER}({{0}})", "{0}")
-    if _INCBIN_STUB_MARKER in cleaned:
+    cleaned = "".join(
+        line
+        if line.lstrip().startswith("#")
+        else line.replace(f"{_INCBIN_STUB_MARKER}({{0}})", "{0}")
+        for line in text.splitlines(keepends=True)
+    )
+    cleaned_code = re.sub(r"(?m)^[ \t]*#[^\n]*", "", cleaned)
+    if _INCBIN_STUB_MARKER in cleaned_code:
         raise CompiledInputError(
             f"{pre_path}: unexpected unstripped INCBIN stub marker"
         )
