@@ -3303,6 +3303,68 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             )
             validate_compiled_references(ctx, target_count=3)
 
+            # 30 (Round-25). (a) Whole-aggregate compound-literal assignments
+            # (`row = (struct MsgRow){99}`, `rows[i] = (const MsgRowT){99}`, anonymous typedefs)
+            # are admitted via GCC's `D.<id>` temporary initializers, while non-message aggregates pass;
+            # (b) a missing `.textobs.d` depfile is treated as a cache miss so header edits cannot bypass admission!
+            src.write_text(
+                '#include "global.h"\n'
+                "struct MsgRow { u16 msgId; };\n"
+                "void ReplaceAggregate(void) {\n"
+                "    struct MsgRow row = { 1 };\n"
+                "    row = (struct MsgRow){ 99 };\n"
+                "    GetStringFromIndex(row.msgId);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "typedef struct { u16 msgId; } AnonMsgRow;\n"
+                "void ReplaceAnonAggregate(int i) {\n"
+                "    AnonMsgRow rows[2] = { { 1 }, { 1 } };\n"
+                "    rows[i] = (const AnonMsgRow){ .msgId = 99 };\n"
+                "    GetStringFromIndex(rows[i].msgId);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "struct PtrAggRow { const char *msgId; };\n"
+                "void ReplacePtrAggregate(void) {\n"
+                "    struct PtrAggRow r = { 0 };\n"
+                "    r = (struct PtrAggRow){ (const char *)99 };\n"
+                "}\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
+            # (b) Observation written WITHOUT a sibling `.textobs.d` depfile is NOT reused after header edit!
+            hdr_file.write_text("#define STALE_MSG_ID 1\n", encoding="ascii")
+            src.write_text(
+                '#include "global.h"\n'
+                f'#include "{hdr_file}"\n'
+                "void ProbeNoDep(void) { GetStringFromIndex(STALE_MSG_ID); }\n",
+                encoding="ascii",
+            )
+            if dep_path.exists():
+                dep_path.unlink()
+            write_unit_observation(
+                cache_unit,
+                source_root=ROOT,
+                output_path=obs_path,
+                depfile_path=None,
+            )
+            self.assertFalse(dep_path.exists())
+            hdr_file.write_text("#define STALE_MSG_ID 99\n", encoding="ascii")
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx_cache, target_count=3, observations_dir=obs_dir)
+
 
 if __name__ == "__main__":
     unittest.main()
