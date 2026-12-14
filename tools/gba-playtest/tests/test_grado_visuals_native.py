@@ -525,10 +525,40 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
             f"cg_grado_{name}_{part}"
             for name in ("funeral_omen", "title")
             for part in ("tiles", "map", "palette", *(f"part_{i}_tiles" for i in range(10)))
+        } | {
+            f"portrait_Grado{name}_{part}"
+            for name in ("Odo", "Perrin", "Roderich", "Ingrid")
+            for part in ("tileset", "chibi", "palette", "mouth")
         }
         linked = carriers & symbols.keys()
         if selected:
             self.assertEqual(linked, carriers)
+            rom_bytes = rom.read_bytes()
+            table_off = symbols["portrait_data"][0] - 0x08000000
+            portrait_specs = {
+                "Odo": (110, 3, 3, 3, 1),
+                "Perrin": (112, 3, 3, 3, 1),
+                "Roderich": (113, 3, 3, 3, 1),
+                "Ingrid": (108, 3, 4, 3, 2),
+            }
+            for name, (fid, xm, ym, xe, ye) in portrait_specs.items():
+                self.assertEqual(symbols[f"portrait_Grado{name}_palette"][1], 32)
+                # #499 contract: ordinary stopped/non-smiling mouth path reads up to byte 1535.
+                self.assertEqual(symbols[f"portrait_Grado{name}_mouth"][1], 1536)
+                # Verify live FaceData table entry portrait_data[fid - 1] pointers, anchors, and 4,096B 2D LZ stream.
+                entry_off = table_off + (fid - 1) * 28
+                img, chibi, pal, mouth, card, rxm, rym, rxe, rye, blink = struct.unpack_from(
+                    "<5I5B3x", rom_bytes, entry_off
+                )
+                self.assertEqual(img, symbols[f"portrait_Grado{name}_tileset"][0])
+                self.assertEqual(chibi, symbols[f"portrait_Grado{name}_chibi"][0])
+                self.assertEqual(pal, symbols[f"portrait_Grado{name}_palette"][0])
+                self.assertEqual(mouth, symbols[f"portrait_Grado{name}_mouth"][0])
+                self.assertEqual(card, 0)
+                self.assertEqual((rxm, rym, rxe, rye, blink), (xm, ym, xe, ye, 1))
+                lz_off = img - 0x08000000
+                self.assertEqual(rom_bytes[lz_off], 0x10)
+                self.assertEqual(int.from_bytes(rom_bytes[lz_off + 1:lz_off + 4], "little"), 4096)
         else:
             self.assertFalse(linked, f"project carrier symbols linked in default: {sorted(linked)}")
         self.assertEqual(symbols["gConvoBackgroundData"][1], (58 if selected else 54) * 12)
