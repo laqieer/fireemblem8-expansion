@@ -2581,6 +2581,117 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             )
             validate_compiled_references(ctx, target_count=3)
 
+            # 7 (Round-17). Static helper relocated via STT_SECTION + addend (.rodata+N) still resolves CALL!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "static const EventScr sPad[] = { NoFade ENDA };\n"
+                "static const EventScr sStaticShow[] = { TEXTSHOW(0xFFFF) REMA ENDA };\n"
+                "const EventScr gStaticCaller[] = {\n"
+                "    CALL(sPad)\n"
+                "    SVAL(2, 99)\n"
+                "    CALL(sStaticShow)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 8 (Round-17). Transitive local replay root (`Caller -> static Bridge -> ExtShow`) catches dangling ID 99!
+            src_ext.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gExtShow[] = { TEXTSHOW(0xFFFF) REMA ENDA };\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern const EventScr gExtShow[];\n"
+                "static const EventScr sBridge[] = { CALL(gExtShow) ENDA };\n"
+                "const EventScr gTransitiveCaller[] = {\n"
+                "    SVAL(2, 99)\n"
+                "    CALL(sBridge)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 9 (Round-17). Exported global wrapper calling private local setter propagates slot & mode across units!
+            src_ext.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "static const EventScr sPrivateSet[] = { TUTORIALTEXTBOXSTART SVAL(2, 99) ENDA };\n"
+                "const EventScr gGlobalWrap[] = { CALL(sPrivateSet) ENDA };\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern const EventScr gGlobalWrap[];\n"
+                "const EventScr gCallWrap[] = {\n"
+                "    CALL(gGlobalWrap)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 10 (Round-17). Private `static Show` with an external CALL never shadows another unit's global `Show`!
+            src_third = work / "third_r17.c"
+            ctx_three = _write_context(
+                work / "ctx_r17_three.json",
+                [
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/ext_r15.c",
+                        source_path=src_ext,
+                        object_path=work / "ext_r15.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/probe_r15.c",
+                        source_path=src,
+                        object_path=work / "probe_r15.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/third_r17.c",
+                        source_path=src_third,
+                        object_path=work / "third_r17.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                ],
+            )
+            # Unit 0 defines external `gSharedShow` that sets dangling 99 and `gExtNoOp`.
+            src_ext.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gExtNoOp[] = { NoFade ENDA };\n"
+                "const EventScr gSharedShow[] = { SVAL(2, 99) ENDA };\n",
+                encoding="ascii",
+            )
+            # Unit 1 defines a PRIVATE `static gSharedShow` with an external CALL (so it is exported locally),
+            # placed AFTER Unit 0 in observation order — must NOT overwrite global `gSharedShow`!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern const EventScr gExtNoOp[];\n"
+                "static const EventScr gSharedShow[] = { CALL(gExtNoOp) SVAL(2, 1) ENDA };\n"
+                "const EventScr gUsePrivate[] = { CALL(gSharedShow) TEXTSHOW(0xFFFF) ENDA };\n",
+                encoding="ascii",
+            )
+            # Unit 2 calls external `gSharedShow` -> must resolve to Unit 0's global (99) and FAIL!
+            src_third.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern const EventScr gSharedShow[];\n"
+                "const EventScr gUseGlobal[] = { CALL(gSharedShow) TEXTSHOW(0xFFFF) ENDA };\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx_three, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()

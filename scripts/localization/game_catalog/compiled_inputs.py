@@ -44,7 +44,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 5
+OBSERVATION_SCHEMA_VERSION = 6
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 
 # Exact item-index article rules from src/bmitem.c:GetItemNameWithArticle.
@@ -1179,29 +1179,52 @@ def _parse_eventscr_ir(
 def _decode_eventscr_ir(
     root_symbol: str,
     ir_map: Mapping[str, Mapping[str, Any]],
+    *,
+    root_unit: int = 0,
+    unit_ir_maps: Mapping[int, Mapping[str, Mapping[str, Any]]] | None = None,
+    global_event_ir: Mapping[str, tuple[int, Mapping[str, Any]]] | None = None,
 ) -> tuple[
     list[dict[str, Any]],
     list[dict[str, Any]],
     list[dict[str, Any]],
 ]:
-    """Bounded interprocedural CFG traversal of EventScr IR with exact CALL-stack propagation."""
-    root_ir = ir_map[root_symbol]
-    labels_cache: dict[str, dict[int, int]] = {}
+    """Bounded interprocedural CFG traversal of EventScr IR with unit-scoped CALL-stack propagation."""
+    units = unit_ir_maps if unit_ir_maps is not None else {root_unit: ir_map}
+    globals_map = global_event_ir if global_event_ir is not None else {}
 
-    def _labels_for(sym: str) -> dict[int, int]:
-        cached = labels_cache.get(sym)
+    def _get_ir(unit_id: int, sym: str) -> Mapping[str, Any]:
+        u_map = units.get(unit_id)
+        if u_map is not None and sym in u_map:
+            return u_map[sym]
+        return globals_map[sym][1]
+
+    def _resolve_call_target(unit_id: int, target: str) -> tuple[int, str] | None:
+        u_map = units.get(unit_id)
+        if u_map is not None and target in u_map:
+            return (unit_id, target)
+        g_entry = globals_map.get(target)
+        if g_entry is not None:
+            return (g_entry[0], target)
+        return None
+
+    root_ir = _get_ir(root_unit, root_symbol)
+    labels_cache: dict[tuple[int, str], dict[int, int]] = {}
+
+    def _labels_for(unit_id: int, sym: str) -> dict[int, int]:
+        key = (unit_id, sym)
+        cached = labels_cache.get(key)
         if cached is not None:
             return cached
         tbl: dict[int, int] = {}
-        for pos, inst in enumerate(ir_map[sym]["insts"]):
+        for pos, inst in enumerate(_get_ir(unit_id, sym)["insts"]):
             if inst[0] == 0x08:  # EV_CMD_LABEL
                 tbl[inst[2]] = pos
-        labels_cache[sym] = tbl
+        labels_cache[key] = tbl
         return tbl
 
-    # State: (cur_sym, pc, call_stack, target_id, start_kind, cont, skipped, active_mode, text_mode, slot2, slot3)
+    # State: (cur_unit, cur_sym, pc, call_stack, target_id, start_kind, cont, skipped, active_mode, text_mode, slot2, slot3)
     initial = (
-        root_symbol, 0, (), None, None, 0, False,
+        root_unit, root_symbol, 0, (), None, None, 0, False,
         int(EventTextMode.TALK), int(EventTextMode.TALK), None, None,
     )
     stack = [initial]
@@ -1224,7 +1247,7 @@ def _decode_eventscr_ir(
             continue
         visited.add(state)
         (
-            cur_sym, pc, call_stack, target_id, start_kind, cont, skipped,
+            cur_unit, cur_sym, pc, call_stack, target_id, start_kind, cont, skipped,
             active_mode, text_mode, slot2, slot3,
         ) = state
         steps += 1
@@ -1232,7 +1255,7 @@ def _decode_eventscr_ir(
             raise CompiledInputError(
                 f"event {root_symbol}: EventScr continuation analysis exceeded bound ({max_steps} steps)"
             )
-        cur_ir = ir_map[cur_sym]
+        cur_ir = _get_ir(cur_unit, cur_sym)
         insts = cur_ir["insts"]
         if pc >= len(insts):
             if cur_ir["undecodable_word"] is not None:
@@ -1242,9 +1265,9 @@ def _decode_eventscr_ir(
                     f"(0x{cur_ir['undecodable_val']:08X})"
                 )
             if call_stack:
-                ret_sym, ret_pc = call_stack[-1]
+                ret_unit, ret_sym, ret_pc = call_stack[-1]
                 stack.append((
-                    ret_sym, ret_pc, call_stack[:-1], target_id, start_kind, cont, skipped,
+                    ret_unit, ret_sym, ret_pc, call_stack[:-1], target_id, start_kind, cont, skipped,
                     active_mode, text_mode, slot2, slot3,
                 ))
             else:
@@ -1290,21 +1313,26 @@ def _decode_eventscr_ir(
                 target_id, start_kind, cont, skipped = None, None, 0, False
                 active_mode = int(EventTextMode.TALK)
                 next_slot2, next_slot3 = None, None
-            elif (
-                call_target
-                and call_target in ir_map
-                and len(call_stack) < _MAX_EVENT_CALL_DEPTH
-                and call_target != cur_sym
-                and all(frame[0] != call_target for frame in call_stack)
-            ):
-                # Interprocedural CALL: push return site and enter callee with exact live mode & slots.
-                stack.append((
-                    call_target, 0, (*call_stack, (cur_sym, pc + 1)),
-                    target_id, start_kind, cont, skipped,
-                    active_mode, text_mode, next_slot2, next_slot3,
-                ))
-                continue
             else:
+                resolved_callee = (
+                    _resolve_call_target(cur_unit, call_target)
+                    if call_target
+                    else None
+                )
+                if (
+                    resolved_callee is not None
+                    and len(call_stack) < _MAX_EVENT_CALL_DEPTH
+                    and resolved_callee != (cur_unit, cur_sym)
+                    and all((frame[0], frame[1]) != resolved_callee for frame in call_stack)
+                ):
+                    callee_unit, callee_sym = resolved_callee
+                    stack.append((
+                        callee_unit, callee_sym, 0,
+                        (*call_stack, (cur_unit, cur_sym, pc + 1)),
+                        target_id, start_kind, cont, skipped,
+                        active_mode, text_mode, next_slot2, next_slot3,
+                    ))
+                    continue
                 next_slot2, next_slot3 = None, None
         elif cmd in (0x0B, 0x0D):  # ASMC
             next_slot2, next_slot3 = None, None
@@ -1380,19 +1408,19 @@ def _decode_eventscr_ir(
             portraits.add(("WM_CLEARPORTRAIT", arg0, -1))
         elif cmd == 0x01:  # EV_CMD_END (ENDA=sub 0 returns from CALL; ENDB=sub 1 exits all)
             if sub == 0 and call_stack:
-                ret_sym, ret_pc = call_stack[-1]
+                ret_unit, ret_sym, ret_pc = call_stack[-1]
                 stack.append((
-                    ret_sym, ret_pc, call_stack[:-1], target_id, start_kind, cont, skipped,
+                    ret_unit, ret_sym, ret_pc, call_stack[:-1], target_id, start_kind, cont, skipped,
                     active_mode, text_mode, next_slot2, next_slot3,
                 ))
             else:
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
             continue
         elif cmd == 0x09:  # EV_CMD_GOTO
-            dest = _labels_for(cur_sym).get(arg0)
+            dest = _labels_for(cur_unit, cur_sym).get(arg0)
             if dest is not None:
                 stack.append((
-                    cur_sym, dest + 1, call_stack, target_id, start_kind, cont, skipped,
+                    cur_unit, cur_sym, dest + 1, call_stack, target_id, start_kind, cont, skipped,
                     active_mode, text_mode, next_slot2, next_slot3,
                 ))
             else:
@@ -1414,22 +1442,22 @@ def _decode_eventscr_ir(
                         taken_skip = True
                     elif sub == 0:
                         taken_skip = False
-            dest = _labels_for(cur_sym).get(arg0)
+            dest = _labels_for(cur_unit, cur_sym).get(arg0)
             if dest is not None:
                 stack.append((
-                    cur_sym, dest + 1, call_stack, target_id, start_kind, cont,
+                    cur_unit, cur_sym, dest + 1, call_stack, target_id, start_kind, cont,
                     skipped or (taken_skip is True),
                     active_mode, text_mode, next_slot2, next_slot3,
                 ))
             stack.append((
-                cur_sym, pc + 1, call_stack, target_id, start_kind, cont,
+                cur_unit, cur_sym, pc + 1, call_stack, target_id, start_kind, cont,
                 skipped or (taken_skip is False),
                 active_mode, text_mode, next_slot2, next_slot3,
             ))
             continue
 
         stack.append((
-            cur_sym, pc + 1, call_stack, target_id, start_kind, cont, skipped,
+            cur_unit, cur_sym, pc + 1, call_stack, target_id, start_kind, cont, skipped,
             active_mode, text_mode, next_slot2, next_slot3,
         ))
 
@@ -3591,11 +3619,19 @@ def observe_compile_unit(
                 continue
             raw = sec["data"][offset : offset + size]
             sec_relocs = relocs.get(shndx, {})
-            rmap = {
-                off - offset: entry[1]
-                for off, entry in sec_relocs.items()
-                if offset <= off < offset + size
-            }
+            rmap: dict[int, str] = {}
+            for r_off, entry in sec_relocs.items():
+                if offset <= r_off < offset + size:
+                    rel_local = r_off - offset
+                    _r_sym_idx, r_sym_name, r_sym_type, r_sym_shndx, _r_sym_val = entry
+                    resolved_name = r_sym_name
+                    if r_sym_type == 3 and 0 < r_sym_shndx < len(sections):  # STT_SECTION
+                        if rel_local + 4 <= len(raw):
+                            (addend,) = struct.unpack_from("<I", raw, rel_local)
+                            target_sym = elf_by_loc.get((r_sym_shndx, addend))
+                            if target_sym is not None:
+                                resolved_name = target_sym["name"]
+                    rmap[rel_local] = resolved_name
             rset = set(rmap)
 
             event_typedef = _event_array_typedef(dies, type_off)
@@ -3649,23 +3685,50 @@ def observe_compile_unit(
                 max_bytes=len(raw),
             )
 
-        # Second pass: run exact interprocedural CFG decode within this unit, and
-        # retain compact IR for global scripts or scripts calling cross-unit callees.
-        exported_event_ir: dict[str, dict[str, Any]] = {}
-        external_call_event_roots: list[str] = []
+        # Second pass: run exact interprocedural CFG decode within this unit,
+        # compute transitive replay roots (any script reaching an external CALL
+        # directly or via local callees), and retain the complete reachable local
+        # closure for every replay root and exported global script.
+        local_callees: dict[str, set[str]] = {}
+        local_callers: dict[str, set[str]] = {}
+        direct_ext_callers: set[str] = set()
         for ev_name, ev_ir in unit_event_ir.items():
-            has_ext_call = any(
-                inst[0] == 0x0A
-                and inst[5]
-                and inst[5] not in _BUILTIN_EVENT_CALLS
-                and inst[5] not in unit_event_ir
-                for inst in ev_ir["insts"]
-            )
-            if has_ext_call:
-                external_call_event_roots.append(ev_name)
-                exported_event_ir[ev_name] = ev_ir
-            elif ev_name in global_event_ir_names:
-                exported_event_ir[ev_name] = ev_ir
+            for inst in ev_ir["insts"]:
+                if inst[0] == 0x0A and inst[5] and inst[5] not in _BUILTIN_EVENT_CALLS:
+                    callee = inst[5]
+                    if callee in unit_event_ir:
+                        local_callees.setdefault(ev_name, set()).add(callee)
+                        local_callers.setdefault(callee, set()).add(ev_name)
+                    else:
+                        direct_ext_callers.add(ev_name)
+
+        external_call_event_roots_set: set[str] = set()
+        rev_stack = list(direct_ext_callers)
+        while rev_stack:
+            cur_ev = rev_stack.pop()
+            if cur_ev in external_call_event_roots_set:
+                continue
+            external_call_event_roots_set.add(cur_ev)
+            for caller_ev in local_callers.get(cur_ev, ()):
+                if caller_ev not in external_call_event_roots_set:
+                    rev_stack.append(caller_ev)
+
+        exported_names: set[str] = set()
+        fwd_stack = list(external_call_event_roots_set | global_event_ir_names)
+        while fwd_stack:
+            cur_ev = fwd_stack.pop()
+            if cur_ev in exported_names or cur_ev not in unit_event_ir:
+                continue
+            exported_names.add(cur_ev)
+            for callee_ev in local_callees.get(cur_ev, ()):
+                if callee_ev not in exported_names:
+                    fwd_stack.append(callee_ev)
+
+        exported_event_ir: dict[str, dict[str, Any]] = {
+            ev_name: unit_event_ir[ev_name] for ev_name in sorted(exported_names)
+        }
+        external_call_event_roots = sorted(external_call_event_roots_set)
+        for ev_name in unit_event_ir:
             ev_msgs, ev_ports, ev_conts = _decode_eventscr_ir(ev_name, unit_event_ir)
             event_messages.extend(ev_msgs)
             event_portraits.extend(ev_ports)
@@ -3757,7 +3820,8 @@ def observe_compile_unit(
         "event_portraits": event_portraits,
         "event_continuations": event_continuations,
         "event_script_ir": exported_event_ir,
-        "external_call_event_roots": sorted(external_call_event_roots),
+        "global_event_script_names": sorted(global_event_ir_names),
+        "external_call_event_roots": external_call_event_roots,
     }
 
 
@@ -4006,24 +4070,33 @@ def validate_compiled_references(
             return [0] + [v for v in local_arrays[gkey] if v != 0]
         return [0, 1, 2]
 
-    # Build cross-unit EventScr IR map and re-decode any root script with external CALLs
-    # so cross-unit CALL chains get the exact same interprocedural slot/mode/portrait analysis.
-    global_event_ir: dict[str, Mapping[str, Any]] = {}
-    for obs in observations:
-        for ev_sym, ev_ir in obs.get("event_script_ir", {}).items():
-            global_event_ir[ev_sym] = ev_ir
+    # Build unit-scoped EventScr IR maps and external-only global index so private
+    # static scripts never collide across units and exported wrappers resolve their
+    # own private callees inside their defining unit's scope.
+    unit_ir_maps: dict[int, Mapping[str, Mapping[str, Any]]] = {}
+    global_event_ir: dict[str, tuple[int, Mapping[str, Any]]] = {}
+    for obs_idx, obs in enumerate(observations):
+        ev_ir_map = obs.get("event_script_ir", {})
+        unit_ir_maps[obs_idx] = ev_ir_map
+        global_names = set(obs.get("global_event_script_names", ()))
+        for ev_sym in global_names:
+            if ev_sym in ev_ir_map:
+                global_event_ir[ev_sym] = (obs_idx, ev_ir_map[ev_sym])
 
     cross_unit_event_results: dict[tuple[int, str], tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]] = {}
     for obs_idx, obs in enumerate(observations):
         ext_roots = obs.get("external_call_event_roots", ())
         if not ext_roots:
             continue
-        local_ir = dict(global_event_ir)
-        local_ir.update(obs.get("event_script_ir", {}))
+        u_map = unit_ir_maps[obs_idx]
         for root_sym in ext_roots:
-            if root_sym in local_ir:
+            if root_sym in u_map:
                 cross_unit_event_results[(obs_idx, root_sym)] = _decode_eventscr_ir(
-                    root_sym, local_ir
+                    root_sym,
+                    u_map,
+                    root_unit=obs_idx,
+                    unit_ir_maps=unit_ir_maps,
+                    global_event_ir=global_event_ir,
                 )
 
     for obs_idx, obs in enumerate(observations):
