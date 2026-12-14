@@ -894,6 +894,138 @@ GBA OBJ VRAM layout, glyph rendering, on-screen positioning, or physical
 cartridge SRAM mutation, all of which remain owned by the modern debug and
 release `expansion-modern-savefmt-check` ROM gates.
 
+## TC-PLAYTEST-SAVE-CENSUS-001: Verify save-reference census completeness
+
+- **Feature / originating issue:** `save-compatibility` /
+  [#455](https://github.com/laqieer/fireemblem8-expansion/issues/455), part of
+  [#400](https://github.com/laqieer/fireemblem8-expansion/issues/400) and
+  [#391](https://github.com/laqieer/fireemblem8-expansion/issues/391).
+- **Supported configuration or artifact:** clean source checkout with Python
+  3, `arm-none-eabi-gcc`, `arm-none-eabi-nm`, and `arm-none-eabi-objdump`
+  for the compiled reverse-reference census (`default` and `-DMODERN=1`);
+  host-only CI (`host-tests`, `GBA_PLAYTEST_HOST_ONLY=1`, no ARM toolchain)
+  for clean-skip verification; modern AAPCS `debug` and `release` ROMs via
+  `expansion-modern-savefmt-check` in the `build` CI job for target-ROM
+  runtime save scenarios.
+- **Prerequisites and clean starting state:** run from the repository root
+  with no prebuilt ROM or `.o` files required. The census generates its
+  required localization and asset headers into an owned temporary directory
+  under `build/` and cleans them up on exit. Keep all fixture mutations
+  temporary and leave tracked sources clean.
+
+### Actions
+
+1. With `arm-none-eabi-gcc`, `arm-none-eabi-nm`, and
+   `arm-none-eabi-objdump` on `PATH`, run the compiled save-boundary suite
+   for both supported modes (`default` and `-DMODERN=1`):
+
+   ```sh
+   PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_save_compat_gate_safety
+   ```
+
+   This executes both `test_complete_production_reverse_reference_census`
+   (preprocessing all tracked `src/*.c` units with `arm-none-eabi-gcc -E`,
+   compiling every matched translation unit, and inspecting `.text` and
+   menu `.data` relocations via `arm-none-eabi-objdump`) and
+   `test_census_catches_direct_quoted_angle_and_token_paste_callers`
+   (temporary fixture controls for direct `WriteGameSave(0)`, quoted
+   `#include "save_macro.h"`, angle-bracket `#include <save_macro.h>`,
+   in-place `"..."` -> `<...>` include-form swap, `AUDIT_JOIN(WriteGame,
+   Save)(0)` `##` token concatenation, angle/token-paste `ProcScr_SaveMenu`
+   bypasses, and comment-only / declaration-only non-callers).
+2. Simulate the `host-tests` CI environment (no `arm-none-eabi-*` binaries
+   on `PATH`, with `GBA_PLAYTEST_HOST_ONLY=1`):
+
+   ```sh
+   GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_save_compat_gate_safety
+   GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_host_only_mode
+   ```
+
+3. For target-ROM runtime save-format verification (separate from the
+   source-corpus census), run the existing modern debug and release ROM
+   gates executed by the `build` CI job:
+
+   ```sh
+   make expansion-modern-savefmt-check MODERN_CONFIG=debug MODERN_ABI=aapcs
+   make expansion-modern-savefmt-check MODERN_CONFIG=release MODERN_ABI=aapcs
+   ```
+
+### Expected result
+
+- **With the ARM cross-toolchain present:** all 11 tests in
+  `test_save_compat_gate_safety` pass across both `default` and `-DMODERN=1`
+  modes. Every tracked `src/*.c` file preprocesses cleanly with
+  `arm-none-eabi-gcc -E`, the unmodified corpus matches
+  `_SAVE_API_MULTIPLICITY`, `expected_menu_edges`, and the sole
+  `gProcScr_GameControl -> StartSaveMenu` `.data` relocation, and temporary
+  direct, quoted-include macro, angle-bracket-include macro, and
+  `##` token-paste fixtures all yield the identical
+  `AuditSaveCaller -> WriteGameSave` relocation and are rejected when added
+  to `_SAVE_API_MULTIPLICITY`. Replacing `#include "save_macro.h"` with
+  `#include <save_macro.h>` produces identical relocations and does not hide
+  the caller. Comment-only and declaration-only fixtures emit zero edges.
+- **In `host-tests` CI (no ARM cross-toolchain, `GBA_PLAYTEST_HOST_ONLY=1`):**
+  all six methods of `SaveCompatCompiledBoundaryTests` skip cleanly with
+  `"no arm-none-eabi compiler/binutils"`, while
+  `SaveCompatDialogBackSemanticTests`, `EraseConfirmWarningActiveTests`, and
+  `DiagnosticProbeGlobalsTests` pass.
+- **In the `build` CI job (`expansion-modern-savefmt-check`):** proves live
+  target-ROM `SaveCompatState` classification, Back SRAM preservation,
+  confirmed Erase, migrated-v1 load, and debug Suspend/Resume in libmGBA; it
+  does **not** run `SaveCompatCompiledBoundaryTests` or substitute for the
+  source-corpus reverse-reference census. Neither `extended-host-tests` nor
+  `legacy` runs `test_save_compat_gate_safety.py`.
+
+### Negative control
+
+Adding any unexpected direct, quoted-macro, angle-macro, or token-pasted
+`WriteGameSave` caller to the expected-edge comparison fails
+`Counter(...) == _SAVE_API_MULTIPLICITY`, and adding an angle-bracket or
+token-pasted `ProcScr_SaveMenu` bypass fails `expected_menu_edges`. Before
+issue #455, the regex-based `_candidate_sources` prefilter omitted both
+angle-bracket macro callers (`#include <save_macro.h>`), `-I` quoted header
+macro callers, and `AUDIT_JOIN(WriteGame, Save)(0)` token-pasted callers
+even though their compiled ARM objects emitted real `WriteGameSave`
+relocations.
+
+### Interactions and save compatibility
+
+Test-evidence repair only; no production C source, save-format layout,
+`SAVE_FORMAT_VERSION_CURRENT`, `EXPANSION_SAVE_COMPAT_EPOCH`, ROM/RAM
+layout, archival lane, or CI workflow topology changes. Preserves
+`EraseConfirmWarningActiveTests`, `SaveCompatDialogBackSemanticTests`,
+`DiagnosticProbeGlobalsTests`, and `expansion-modern-savefmt-check`.
+
+### Automation
+
+- Compiled ARM reverse-reference census and fixture controls (requires
+  `arm-none-eabi-gcc`, `arm-none-eabi-nm`, `arm-none-eabi-objdump`; skips in
+  `host-tests` CI):
+  `PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_save_compat_gate_safety.SaveCompatCompiledBoundaryTests`
+  — `tools/gba-playtest/tests/test_save_compat_gate_safety.py`.
+- Host-only skip and non-ARM safety suite (`host-tests` CI lane):
+  `GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_save_compat_gate_safety`
+  and
+  `GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_host_only_mode`
+  — `tools/gba-playtest/tests/test_save_compat_gate_safety.py` and
+  `tools/gba-playtest/tests/test_host_only_mode.py`.
+- Separate target-ROM runtime save-compatibility scenarios (`build` CI lane):
+  `make expansion-modern-savefmt-check MODERN_CONFIG=debug MODERN_ABI=aapcs`
+  and
+  `make expansion-modern-savefmt-check MODERN_CONFIG=release MODERN_ABI=aapcs`
+  — `tools/gba-playtest/run_save_compat_checks.py`.
+
+### Cleanup and limitations
+
+Each test method deletes its owned temporary directory under `build/` on
+exit (including generated headers and object files); remove only manual
+disposable fixtures. `SaveCompatCompiledBoundaryTests` intentionally skips
+in the `host-tests` CI job so host-only validation stays free of the ARM
+cross-toolchain; full enforcement of the compiled census therefore requires
+an environment with `arm-none-eabi-gcc`/`nm`/`objdump` installed, while
+`expansion-modern-savefmt-check` independently proves target-ROM runtime
+save behavior in the `build` CI job.
+
 ## TC-CORE-004: Generated data loop reports diagnostics
 
 - **Feature / originating issue:** `generated-data-platform` /
