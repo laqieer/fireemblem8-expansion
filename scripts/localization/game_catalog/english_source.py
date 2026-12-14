@@ -300,9 +300,6 @@ def load_english_source_entries(
             encoded_bytes=_encode_preprocessed_english_text(
                 message.text, definitions, source_name=source_name
             ),
-            native_bytes=_encode_preprocessed_native_english_text(
-                message.text, definitions, source_name=source_name
-            ),
         )
 
     expected = set(range(target_count))
