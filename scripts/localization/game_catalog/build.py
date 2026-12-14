@@ -98,6 +98,7 @@ from .control_streams import (
     DEFAULT_EVENT_ROOT,
     DEFAULT_PORTRAIT_MAP_PATH,
     ENGLISH_STORAGE_BYTES,
+    ITEM_ARTICLE_INDEFINITE,
     ControlStreamError,
     expanded_replacement_length,
     load_talk_font_metrics,
@@ -816,6 +817,30 @@ def _replacement_bounds(
     return raw_max, exp_max
 
 
+def _parse_item_article_kinds(
+    raw: Mapping[Any, str] | None,
+) -> dict[int, str]:
+    if not raw:
+        return {}
+    result: dict[int, str] = {}
+    for key, value in raw.items():
+        tid = key if isinstance(key, int) else int(str(key), 0)
+        result[tid] = value
+    return result
+
+
+def _article_kind_for_target(
+    target_id: int,
+    item_name_targets: frozenset[int] | None,
+    item_article_kinds: Mapping[int, str] | None,
+) -> str | None:
+    if item_article_kinds and target_id in item_article_kinds:
+        return item_article_kinds[target_id]
+    if item_name_targets is not None and target_id in item_name_targets:
+        return ITEM_ARTICLE_INDEFINITE
+    return None
+
+
 def _validate_final_catalog_payloads(
     *,
     locale_bundles: Sequence[LocaleCatalogBundle],
@@ -826,6 +851,7 @@ def _validate_final_catalog_payloads(
     max_storage_bytes: int | None = None,
     character_name_targets: frozenset[int] | None = None,
     item_name_targets: frozenset[int] | None = None,
+    item_article_kinds: Mapping[int, str] | None = None,
     special_transform_targets: frozenset[int] | None = None,
 ) -> Dict[str, int]:
     totals = Counter()
@@ -875,6 +901,9 @@ def _validate_final_catalog_payloads(
                 force_special_transform=(
                     special_transform_targets is not None
                     and entry.target_id in special_transform_targets
+                ),
+                item_article_kind=_article_kind_for_target(
+                    entry.target_id, item_name_targets, item_article_kinds,
                 ),
                 char_substitution_max_bytes=en_char_max,
                 item_substitution_max_bytes=en_item_max,
@@ -936,6 +965,13 @@ def _validate_final_catalog_payloads(
                     force_special_transform=(
                         special_transform_targets is not None
                         and entry.target_id in special_transform_targets
+                    ),
+                    item_article_kind=(
+                        _article_kind_for_target(
+                            entry.target_id, item_name_targets, item_article_kinds,
+                        )
+                        if entry.fallback_kind != FALLBACK_KIND_NONE
+                        else None
                     ),
                     char_substitution_max_bytes=loc_char_max,
                     item_substitution_max_bytes=loc_item_max,
@@ -1493,6 +1529,11 @@ def build_game_catalog(
         if reference_validation is not None
         else None
     )
+    observed_item_articles = (
+        _parse_item_article_kinds(reference_validation.get("item_article_kinds"))
+        if reference_validation is not None
+        else None
+    )
     observed_special_targets = (
         frozenset(reference_validation.get("special_transform_targets", ()))
         if reference_validation is not None
@@ -1507,6 +1548,7 @@ def build_game_catalog(
         max_storage_bytes=max_storage_bytes,
         character_name_targets=observed_char_names,
         item_name_targets=observed_item_names,
+        item_article_kinds=observed_item_articles,
         special_transform_targets=observed_special_targets,
     )
     try:
@@ -1624,6 +1666,7 @@ def admit_english_catalog(
     portrait_root_path: Path = Path("."),
     max_storage_bytes: int = ENGLISH_STORAGE_BYTES,
     item_name_targets: Sequence[int] | None = None,
+    item_article_kinds: Mapping[Any, str] | None = None,
     character_name_targets: Sequence[int] | None = None,
     special_transform_targets: Sequence[int] | None = None,
 ) -> Dict[str, Any]:
@@ -1660,6 +1703,15 @@ def admit_english_catalog(
             reference_validation.get("item_name_targets", ())
             if reference_validation is not None
             else ()
+        )
+    )
+    effective_item_articles = _parse_item_article_kinds(
+        item_article_kinds
+        if item_article_kinds is not None
+        else (
+            reference_validation.get("item_article_kinds")
+            if reference_validation is not None
+            else None
         )
     )
     effective_char_names = frozenset(
@@ -1711,6 +1763,9 @@ def admit_english_catalog(
                 strict_opcodes=True,
                 force_tact_transform=(entry.target_id in effective_item_names),
                 force_special_transform=(entry.target_id in effective_special_targets),
+                item_article_kind=_article_kind_for_target(
+                    entry.target_id, effective_item_names, effective_item_articles,
+                ),
                 char_substitution_max_bytes=char_sub_max,
                 item_substitution_max_bytes=item_sub_max,
                 char_raw_max_bytes=char_raw_max,

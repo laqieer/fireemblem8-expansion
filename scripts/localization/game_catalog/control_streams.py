@@ -479,6 +479,30 @@ def expanded_replacement_length(
     return raw_len + tact_count * (TACTICIAN_NAME_MAX_BYTES - 2)
 
 
+ITEM_ARTICLE_NONE = "none"
+ITEM_ARTICLE_INDEFINITE = "indefinite"
+ITEM_ARTICLE_JUNA_FRUIT = "juna_fruit"
+_ITEM_ARTICLE_VOWELS = frozenset(b"AEIOUaeiou")
+
+
+def item_article_prefix_bytes(payload: bytes, article_kind: str | None) -> int:
+    """Return worst-case byte growth from GetItemNameWithArticle -> InsertPrefix."""
+    if not article_kind or article_kind == ITEM_ARTICLE_NONE:
+        return 0
+    if article_kind == ITEM_ARTICLE_JUNA_FRUIT:
+        # "Some " / "some " (src/bmitem.c:118)
+        return 5
+    if article_kind == ITEM_ARTICLE_INDEFINITE:
+        # GetStrPrefix checks str[0] after StrInsertTact (src/msg.c:GetStrPrefix).
+        # A leading [Tact] (0x80 0x20) can expand to a vowel-initial player name -> "an " (3B).
+        if len(payload) >= 2 and payload[0] == 0x80 and payload[1] == 0x20:
+            return 3
+        if payload and payload[0] in _ITEM_ARTICLE_VOWELS:
+            return 3
+        return 2
+    raise ControlStreamError(f"unsupported item article kind {article_kind!r}")
+
+
 def validate_substitution_bounds(
     payload: bytes,
     *,
@@ -490,6 +514,7 @@ def validate_substitution_bounds(
     strict_opcodes: bool = True,
     force_tact_transform: bool = False,
     force_special_transform: bool = False,
+    item_article_kind: str | None = None,
     char_substitution_max_bytes: int | None = None,
     item_substitution_max_bytes: int | None = None,
     char_raw_max_bytes: int | None = None,
@@ -565,13 +590,20 @@ def validate_substitution_bounds(
                 f"0x{item_insertion_cap:X}-byte insertion buffer"
             )
 
-    if not substitutions and not force_tact_transform and not force_special_transform:
+    article_prefix_bytes = item_article_prefix_bytes(payload, item_article_kind)
+    if (
+        not substitutions
+        and not force_tact_transform
+        and not force_special_transform
+        and article_prefix_bytes == 0
+    ):
         return len(payload)
 
     canonical_vanilla_box_overflow = (
         not substitutions
         and force_special_transform
         and not force_tact_transform
+        and article_prefix_bytes == 0
         and hashlib.sha256(payload).hexdigest()
         in CANONICAL_VANILLA_SPECIAL_TRANSFORM_OVERFLOW_SHA256
     )
@@ -581,7 +613,7 @@ def validate_substitution_bounds(
             any(scalar in _SPECIAL_SUBSTITUTION_EXTENDED_CONTROLS for scalar in substitutions)
             or force_special_transform
         )
-        has_tact = (0x20 in substitutions) or force_tact_transform
+        has_tact = (0x20 in substitutions) or force_tact_transform or (article_prefix_bytes > 0)
         worst = len(payload)
         if has_special and not canonical_vanilla_box_overflow:
             if len(payload) > ENGLISH_SPECIAL_SCRATCH_BYTES:
@@ -612,11 +644,20 @@ def validate_substitution_bounds(
                     f"0x{ENGLISH_TACT_BUFFER_BYTES:X}-byte Tact transform scratch buffer"
                 )
             tact_count = sum(1 for scalar in substitutions if scalar == 0x20)
-            expanded = len(payload) + tact_count * (TACTICIAN_NAME_MAX_BYTES - 2)
+            expanded = (
+                len(payload)
+                + tact_count * (TACTICIAN_NAME_MAX_BYTES - 2)
+                + article_prefix_bytes
+            )
             if expanded > ENGLISH_TACT_BUFFER_BYTES:
+                detail = (
+                    f" (including {article_prefix_bytes}-byte article prefix)"
+                    if article_prefix_bytes
+                    else ""
+                )
                 raise ControlStreamError(
-                    f"{source_name}: expanded Tact substitutions ({expanded} bytes) exceed the "
-                    f"0x{ENGLISH_TACT_BUFFER_BYTES:X}-byte transform buffer"
+                    f"{source_name}: expanded Tact/article substitutions ({expanded} bytes{detail}) "
+                    f"exceed the 0x{ENGLISH_TACT_BUFFER_BYTES:X}-byte transform buffer"
                 )
             worst = max(worst, expanded)
         return worst
@@ -630,10 +671,15 @@ def validate_substitution_bounds(
             else (item_max - 2)
         )
         for scalar in substitutions
-    )
+    ) + article_prefix_bytes
     if expanded > transform_output_bytes and not canonical_vanilla_box_overflow:
+        detail = (
+            f" (including {article_prefix_bytes}-byte article prefix)"
+            if article_prefix_bytes
+            else ""
+        )
         raise ControlStreamError(
-            f"{source_name}: expanded substitutions ({expanded} bytes) exceed the "
+            f"{source_name}: expanded substitutions ({expanded} bytes{detail}) exceed the "
             f"0x{transform_output_bytes:X}-byte transform buffer"
         )
     return expanded
@@ -651,6 +697,7 @@ def validate_final_payload_storage(
     strict_opcodes: bool = True,
     force_tact_transform: bool = False,
     force_special_transform: bool = False,
+    item_article_kind: str | None = None,
     char_substitution_max_bytes: int | None = None,
     item_substitution_max_bytes: int | None = None,
     char_raw_max_bytes: int | None = None,
@@ -684,6 +731,7 @@ def validate_final_payload_storage(
         strict_opcodes=strict_opcodes,
         force_tact_transform=force_tact_transform,
         force_special_transform=force_special_transform,
+        item_article_kind=item_article_kind,
         char_substitution_max_bytes=char_substitution_max_bytes,
         item_substitution_max_bytes=item_substitution_max_bytes,
         char_raw_max_bytes=char_raw_max_bytes,

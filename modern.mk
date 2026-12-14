@@ -2556,6 +2556,11 @@ MODERN_TEXT_UNIT_SOURCE_src/bmb-weapontriangle.c := $(GENERATED_DATA_WEAPONTRIAN
 $(foreach t,$(GENERATED_DATA_LINKED_TABLES),$(eval MODERN_TEXT_UNIT_SOURCE_src/data_$(t).c := $(GENERATED_DATA_OUT_DIR)/data_$(t).c))
 modern_text_unit_source = $(or $(MODERN_TEXT_UNIT_SOURCE_$(1)),$(call modern_c_source,$(1)))
 
+MODERN_TEXT_ADMISSION_TOOL_DEPS := $(sort $(wildcard \
+	scripts/localization/game_catalog/*.py \
+	scripts/localization/game_locales/*.py \
+	scripts/texttools/*.py))
+
 MODERN_TEXT_OBSERVATION_COMMON_PREREQS := \
 	$(MODERN_TEXT_COMPILE_CONTEXT) \
 	$(if $(strip $(MODERN_GAME_LOCALIZATION_CATALOG_LOCALES)),$(MODERN_GAME_LOCALIZATION_DECLARATIONS_HEADER)) \
@@ -2563,7 +2568,10 @@ MODERN_TEXT_OBSERVATION_COMMON_PREREQS := \
 	$(if $(filter 1,$(EXPANSION_STARTER_CONTENT)),$(GENERATED_DATA_CONTENT_TEXT_HEADER)) \
 	$(if $(MODERN_LOCALIZATION_AVAILABLE),$(MODERN_LOCALIZATION_MSG_IDS_H)) \
 	graphics/debug_font.4bpp.h \
-	scripts/localization/game_catalog/compiled_inputs.py
+	scripts/localization/game_catalog/compiled_inputs.py \
+	scripts/localization/game_catalog/control_streams.py \
+	scripts/localization/game_catalog/model.py \
+	scripts/localization/game_locales/coverage.py
 
 $(filter-out $(if $(strip $(MODERN_GAME_LOCALIZATION_CATALOG_LOCALES)),$(MODERN_OUTPUT_DIR)/src/data/localized_font_data.textobs.json),$(MODERN_TEXT_OBSERVATION_FILES)): $(MODERN_OUTPUT_DIR)/%.textobs.json: $$(call modern_text_unit_source,$$*.c) \
 		$(MODERN_TEXT_OBSERVATION_COMMON_PREREQS) \
@@ -2633,6 +2641,7 @@ expansion-modern-text-admit: $(MODERN_TEXT_ADMISSION_REPORT)
 $(MODERN_TEXT_ADMISSION_REPORT): \
 		$(MODERN_TEXT_COMPILE_CONTEXT) \
 		$(MODERN_TEXT_OBSERVATION_FILES) \
+		$(MODERN_TEXT_ADMISSION_TOOL_DEPS) \
 		$$(or $$(FE8_PROJECT_TEXT_MAIN),$$(TEXT_MAIN) $$(TEXT_SRC)) \
 		$$(or $$(FE8_PROJECT_TEXT_DEFS),$$(TEXT_DEFS)) \
 		$$(or $$(MODERN_PROJECT_MSG_HEADER),$$(TEXT_HEADER)) \
