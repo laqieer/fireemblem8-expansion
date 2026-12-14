@@ -384,14 +384,29 @@ intentionally unset, and this single example is not a content pack.
 2. Repeat the same command with `GBA_PLAYTEST_HOST_ONLY=1`.
 3. Verify the `#158` / `TC-TEST-QUALITY-001` evidence mapping stays intact:
    `PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_expansion_starter_content.TestQualityAuditMappingTests`.
-4. Run disposable in-memory controls invoking the retained production
-   `CompileTimeDependencyTests("test_content_at_default_cap_fails")` method
-   with mocked `_compile` output for:
-   - a generic-only diagnostic missing `FE8_ITEM_ID_CAP=0xCE`,
-   - a diagnostic missing the `expanded item cap` phrase,
-   - a zero exit status (`0`) even when both required phrases appear, and
-   - a failing exit status with extra whitespace preserving both required
-     elements.
+4. Reproduce the disposable mocked-`_compile` diagnostic controls directly
+   against the retained `test_content_at_default_cap_fails` method without
+   reintroducing a committed mock-only helper test:
+
+   ```sh
+   PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -c '
+   import unittest
+   from unittest import mock
+   import test_expansion_starter_content as m
+
+   def run_with(rc, out):
+       with mock.patch.object(m.CompileTimeDependencyTests, "_compile", return_value=(rc, out)):
+           res = unittest.TestResult()
+           m.CompileTimeDependencyTests("test_content_at_default_cap_fails").run(res)
+           return res.wasSuccessful()
+
+   assert not run_with(1, "error: expanded item cap")
+   assert not run_with(1, "error: FE8_ITEM_ID_CAP=0xCE")
+   assert not run_with(0, "error: expanded item cap FE8_ITEM_ID_CAP=0xCE")
+   assert run_with(1, "error:  expanded item cap\n  FE8_ITEM_ID_CAP=0xCE ")
+   print("OK: all 4 diagnostic controls verified")
+   '
+   ```
 
 ### Expected result
 
@@ -407,18 +422,20 @@ and `test_default_build_compiles` compile cleanly. When `ARM_CC` is unavailable
 without claiming compile coverage. `TestQualityAuditMappingTests`
 verifies all 18 `#158` audit records map to executable evidence, including
 `SourceHygieneTests.test_cap_dependency_error_stays_actionable` ->
-`CompileTimeDependencyTests.test_content_at_default_cap_fails`. The
-extra-whitespace diagnostic control that preserves both required phrases passes.
+`CompileTimeDependencyTests.test_content_at_default_cap_fails`. Step 4 exits 0
+and confirms the extra-whitespace diagnostic control passes while all three
+invalid-diagnostic controls fail the retained method.
 
 ### Negative control
 
-In the disposable mocked-compiler controls against the retained
-`test_content_at_default_cap_fails` method:
-- a generic-only diagnostic (`error: expanded item cap`) fails,
-- a diagnostic naming only `FE8_ITEM_ID_CAP=0xCE` without `expanded item cap`
-  fails, and
-- a successful exit (`returncode == 0`) fails even when both required phrases
-  are present.
+The committed automated negative control is `test_content_at_default_cap_fails`,
+which compiles `src/expansion_starter_content.c` at the default item cap
+(`0xCD`) and asserts a failing compiler exit with both required phrases. The
+step 4 command additionally verifies on demand that the retained method rejects:
+- a generic-only diagnostic (`error: expanded item cap`),
+- a diagnostic naming only `FE8_ITEM_ID_CAP=0xCE` without `expanded item cap`,
+  and
+- a successful exit (`returncode == 0`) even when both required phrases appear.
 
 ### Interactions and save compatibility
 
