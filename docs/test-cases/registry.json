@@ -501,13 +501,15 @@
       "issue_urls": [
         "https://github.com/laqieer/fireemblem8-expansion/issues/2",
         "https://github.com/laqieer/fireemblem8-expansion/issues/57",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/453"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/453",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/455"
       ],
       "reference": "docs/save_format.md",
       "status": "current",
       "required_cases": [
         "TC-CORE-003",
-        "TC-PLAYTEST-ERASE-WARNING-001"
+        "TC-PLAYTEST-ERASE-WARNING-001",
+        "TC-PLAYTEST-SAVE-CENSUS-001"
       ]
     },
     {
@@ -2960,6 +2962,46 @@
         {
           "command": "GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_save_compat_gate_safety",
           "evidence": "tools/gba-playtest/tests/test_save_compat_gate_safety.py"
+        },
+        {
+          "command": "make expansion-modern-savefmt-check MODERN_CONFIG=debug MODERN_ABI=aapcs && make expansion-modern-savefmt-check MODERN_CONFIG=release MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/run_save_compat_checks.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-PLAYTEST-SAVE-CENSUS-001",
+      "title": "Verify save-reference census completeness",
+      "feature_id": "save-compatibility",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/455",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/400",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/391"
+      ],
+      "document": "docs/test-cases/core-framework.md",
+      "anchor": "tc-playtest-save-census-001-verify-save-reference-census-completeness",
+      "profiles": [
+        "Clean checkout with arm-none-eabi-gcc/nm/objdump (default and -DMODERN=1)",
+        "Host-only CI skip verification (host-tests, GBA_PLAYTEST_HOST_ONLY=1, no ARM toolchain)",
+        "Modern AAPCS debug and release ROMs via expansion-modern-savefmt-check (separate runtime gate)"
+      ],
+      "purpose": "Prove the compiled save-reference census preprocesses every tracked src/*.c unit with arm-none-eabi-gcc -E, folds adjacent C string literals, and inspects ARM code plus section-scoped non-code (.data/.rodata/ewram_data/iwram_data) relocations so direct calls, quoted/angle header macros, ## token-pasted callers, split-string __asm__/weakref references, and non-code save/menu relocations are all reported and unexpected edges rejected.",
+      "prerequisites": "Repository root with Python 3 and arm-none-eabi-gcc, arm-none-eabi-nm, and arm-none-eabi-objdump for the compiled census (no prebuilt ROM or .o artifacts required); host-only verification runs under GBA_PLAYTEST_HOST_ONLY=1 with an ARM-free PATH.",
+      "actions": "Run test_save_compat_gate_safety with the ARM toolchain to exercise the full tracked src/*.c census plus direct, quoted-macro, angle-macro, include-form-swap, ## token-paste, split-string __asm__/weakref, and section-scoped non-code relocation fixtures in default and -DMODERN=1 modes; verify clean skip (Ran 11 tests ... OK (skipped=6)) under an explicit ARM-free PATH subshell with GBA_PLAYTEST_HOST_ONLY=1 alongside test_host_only_mode; keep target-ROM runtime save checks on expansion-modern-savefmt-check.",
+      "expected_result": "With the ARM toolchain present, all 11 tests pass, all tracked src/*.c files preprocess cleanly, the unmodified corpus matches _SAVE_API_MULTIPLICITY and _EXPECTED_MENU_EDGES plus the sole gProcScr_GameControl non-code relocation (with zero non-code save-API relocations), direct/quoted/angle/token-paste/split-string __asm__/weakref fixtures produce identical WriteGameSave relocations, and non-code .data/.rodata/ewram_data/iwram_data/static/multi-section fixtures are attributed to their exact owning symbol and rejected; under an ARM-free PATH with GBA_PLAYTEST_HOST_ONLY=1, test_save_compat_gate_safety exits 0 with OK (skipped=6) while host-only tests pass; expansion-modern-savefmt-check separately verifies target-ROM runtime save behavior.",
+      "negative_control": "Any unexpected direct, quoted-include macro, angle-bracket-include macro, token-pasted, split-string __asm__/weakref, or non-code WriteGameSave reference fails _SAVE_API_MULTIPLICITY, angle/token-paste ProcScr_SaveMenu bypasses fail _EXPECTED_MENU_EDGES, and non-code .rodata/ewram_data/static/multi-section menu relocations fail the sole gProcScr_GameControl check without misattribution; replacing a quoted include with an angle-bracket include no longer hides the caller as it did before issue #455.",
+      "interactions": "Preprocesses all tracked production C sources with build-local generated localization and asset headers while preserving EraseConfirmWarningActiveTests, host-tests skip behavior, and expansion-modern-savefmt-check.",
+      "save_compatibility": "Test-evidence repair only; no production save bytes, format version, compatibility epoch, ROM/RAM layout, archival behavior, or CI topology changes.",
+      "cleanup": "Temporary directories under build/ (including generated headers and object files) are removed automatically by unittest on exit; remove only manual disposable fixtures.",
+      "limitations": "SaveCompatCompiledBoundaryTests intentionally skips in the host-tests CI job because that lane omits the ARM cross-toolchain; full census execution requires an environment with arm-none-eabi-gcc/nm/objdump, whereas expansion-modern-savefmt-check in the build CI job separately proves live target-ROM runtime behavior rather than the source-corpus census.",
+      "automation": [
+        {
+          "command": "PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_save_compat_gate_safety.SaveCompatCompiledBoundaryTests",
+          "evidence": "tools/gba-playtest/tests/test_save_compat_gate_safety.py"
+        },
+        {
+          "command": "GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_host_only_mode",
+          "evidence": "tools/gba-playtest/tests/test_host_only_mode.py"
         },
         {
           "command": "make expansion-modern-savefmt-check MODERN_CONFIG=debug MODERN_ABI=aapcs && make expansion-modern-savefmt-check MODERN_CONFIG=release MODERN_ABI=aapcs",
