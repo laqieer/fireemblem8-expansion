@@ -24,6 +24,8 @@ if str(REPO_ROOT) not in sys.path:
 from scripts.localization.game_catalog.compiled_inputs import load_valid_portrait_ids
 from scripts.localization.game_catalog.control_streams import tokenize_payload
 from scripts.localization.game_catalog.english_source import (
+    _encode_preprocessed_native_english_text,
+    _strip_comments,
     encode_english_source_text,
     load_english_definitions,
 )
@@ -393,12 +395,21 @@ def _check_payload_controls(
         )
 
     # Encode and tokenize ALL locales through the real FE8 control-stream tokenizer.
+    # Use native textprocess.py byte encoding for `en` (so tokens like [TAB] emit 0x81 0x40
+    # matching tokenize_payload(..., native_english=True)) and UTF-8 normalization for CJK.
     try:
-        encoded = encode_english_source_text(
-            text,
-            definitions,
-            source_name=f"grado:{locale}:{seg_id}",
-        )
+        if locale == "en":
+            encoded = _encode_preprocessed_native_english_text(
+                _strip_comments(text, source_name=f"grado:{locale}:{seg_id}"),
+                definitions,
+                source_name=f"grado:{locale}:{seg_id}",
+            )
+        else:
+            encoded = encode_english_source_text(
+                text,
+                definitions,
+                source_name=f"grado:{locale}:{seg_id}",
+            )
         if encoded[:-1].find(b"\x00") != -1:
             raise GradoNarrativeError(
                 f"{locale}:{seg_id}: embedded [X]/NUL terminator before end of payload"

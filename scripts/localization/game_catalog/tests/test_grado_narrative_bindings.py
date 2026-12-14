@@ -336,6 +336,13 @@ class GradoNarrativeHostTests(unittest.TestCase):
                 p.write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
             self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
+            # English [TAB] emits native 0x81 0x40 matching tokenize_payload(..., native_english=True).
+            d = _copy_text_dir(root_tmp / "en_tab_spacing")
+            cat = json.loads((d / "catalog.en.json").read_text(encoding="utf-8"))
+            cat["strings"]["SCN-CH00-RETREAT-DUESSEL"] = "[OpenFarLeft][LoadFace][FID_Duessel][TAB]Hello[A][X]"
+            (d / "catalog.en.json").write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+            self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
             d = _copy_text_dir(root_tmp / "g_in_box")
             for loc in ("en", "ja", "zh-Hans"):
                 p = d / f"catalog.{loc}.json"
