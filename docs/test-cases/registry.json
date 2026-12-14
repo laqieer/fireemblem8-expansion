@@ -548,12 +548,14 @@
       "title": "Bounded debug-tools subsystem",
       "issue_urls": [
         "https://github.com/laqieer/fireemblem8-expansion/issues/11",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/57"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/57",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/456"
       ],
       "reference": "docs/debugtools.md",
       "status": "current",
       "required_cases": [
-        "TC-CORE-006"
+        "TC-CORE-006",
+        "TC-DEBUGTOOLS-DEFAULT-DEDUP-001"
       ]
     },
     {
@@ -5828,6 +5830,43 @@
         {
           "command": "make expansion-modern-debugtools-diagnostics-check MODERN_CONFIG=release MODERN_ABI=aapcs",
           "evidence": "tools/gba-playtest/specs/debugtools-diagnostics-modern-release.json"
+        }
+      ]
+    },
+    {
+      "id": "TC-DEBUGTOOLS-DEFAULT-DEDUP-001",
+      "title": "Deduplicated default debug-hotkey compile",
+      "feature_id": "debug-tools",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/456",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/11"
+      ],
+      "document": "docs/test-cases/debugtools.md",
+      "anchor": "tc-debugtools-default-dedup-001-deduplicated-default-debug-hotkey-compile",
+      "profiles": [
+        "Build host-only Python 3 suite with host C compiler in supported GNU C11 mode"
+      ],
+      "purpose": "Remove the duplicate no-override default hotkey compile while retaining all three default-mask compile guards and every separate title, map, and prep invalid-mask and custom-mask check.",
+      "prerequisites": "Clean source checkout with Python 3 and a host C compiler; no ROM, emulator, or modified tracked headers.",
+      "actions": "Run DebugToolsHotkeyCollisionHostTests and DebugToolsMapPrepHotkeyCollisionHostTests in Build host-only mode, verify Build test discovery selects the retained default compile, and from a disposable temporary checkout whose include/expansion_debugtools.h is mutated, run test_default_mask_compiles after setting each default mask to 0 and after adding a harmless comment.",
+      "expected_result": "All 20 retained hotkey-collision host tests pass in GNU C11 mode, Build discovery selects test_default_mask_compiles and every separate invalid/custom mask test without test_default_map_and_prep_masks_compile, and the comment-only header inside the disposable checkout passes.",
+      "negative_control": "In a disposable temporary checkout, independently changing the title, map, or prep default hotkey mask in include/expansion_debugtools.h to (0) causes test_default_mask_compiles (run from that disposable checkout) to fail with the matching must not be 0 #error diagnostic.",
+      "interactions": "Preserves issue #11 title, map, and prep compile-time hotkey guards in include/expansion_debugtools.h; no new dependency, feature flag, or conflict.",
+      "save_compatibility": "Host-only test and documentation change; no gameplay, profile, save, locale, generated-data, ROM/RAM, or archival behavior change.",
+      "cleanup": "Remove only the disposable temporary checkout; keep the main checkout's tracked include/expansion_debugtools.h unchanged.",
+      "limitations": "Host preprocessor/compile guardrail evidence only; does not claim target-ROM execution or a material CI speedup from removing one small duplicate compile.",
+      "automation": [
+        {
+          "command": "GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_debugtools_registry.DebugToolsHotkeyCollisionHostTests test_debugtools_registry.DebugToolsMapPrepHotkeyCollisionHostTests",
+          "evidence": "tools/gba-playtest/tests/test_debugtools_registry.py"
+        },
+        {
+          "command": "GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -v",
+          "evidence": ".github/workflows/build.yml"
+        },
+        {
+          "command": "python3 scripts/check_docs.py --check",
+          "evidence": "scripts/check_docs.py"
         }
       ]
     }

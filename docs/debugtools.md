@@ -1351,7 +1351,10 @@ tools" above for what each proves.
 - **`DebugToolsHotkeyCollisionHostTests`** compiles small snippets against
   the real `include/expansion_debugtools.h`, proving its `#error` guards
   actually fire (zero mask, both reserved soft-reset combos) and that the
-  default and a legitimate custom mask still compile cleanly.
+  untouched default title/map/prep masks (covered once by
+  `test_default_mask_compiles`; see
+  [`TC-DEBUGTOOLS-DEFAULT-DEDUP-001`](test-cases/debugtools.md#tc-debugtools-default-dedup-001-deduplicated-default-debug-hotkey-compile))
+  and a legitimate custom mask still compile cleanly.
 - **`DebugToolsOneEntryPathTests`** greps the real sources to prove exactly
   one call site of `DebugTools_TitleHotkeyCheck()` (in `titlescreen.c`) and
   exactly one enabled + one disabled definition, and that
@@ -1464,7 +1467,9 @@ tools" above for what each proves.
   (the map/prep phases' own vanilla controls), proves both masks reject a
   collision against the title mask, proves the prep mask additionally
   rejects a collision against the map mask, and proves a legitimate custom
-  override of either still compiles cleanly.
+  override of either still compiles cleanly (relying on
+  `DebugToolsHotkeyCollisionHostTests.test_default_mask_compiles` for the
+  shared untouched default compile across all three masks).
 - **`DebugToolsMapPrepOneEntryPathTests`** mirrors
   `DebugToolsOneEntryPathTests` for the two new call sites: greps for
   exactly one call site each of `DebugTools_MapHotkeyCheck()`
