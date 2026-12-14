@@ -34,6 +34,14 @@ BINDING_PREFIX = "workflow-pilot-candidate:v1:"
 PREFLIGHT_CLASSIFIER = "review-first-classifier"
 MAX_CANDIDATES = 128
 MAX_PRIOR_FULL_ATTEMPTS = 64
+PRIOR_ATTEMPT_CONCLUSIONS = frozenset({
+    "action_required",
+    "cancelled",
+    "failure",
+    "stale",
+    "startup_failure",
+    "timed_out",
+})
 
 
 def require(condition, message):
@@ -1081,6 +1089,8 @@ def validate_candidate_records(records):
                                        maximum=MAX_PRIOR_FULL_ATTEMPTS, unique=True):
                 handoff.validate_run(prior)
                 require(prior["status"] == "completed", "prior full attempt must be completed")
+                require(prior["conclusion"] in PRIOR_ATTEMPT_CONCLUSIONS,
+                        "prior full attempt must be a non-passing terminal outcome")
                 require(prior["run_id"] == record["full_run_id"], "prior full attempt run ID mismatch")
                 require(prior["head_sha"] == record["head_sha"], "prior full attempt head mismatch")
                 if previous_attempt is not None:
@@ -1878,8 +1888,8 @@ def _prior_run_attempt(client, pr, workflow, run, attempt, *, previous_updated=N
             "prior Build attempt identity mismatch")
     require(raw.get("status") == "completed"
             and isinstance(raw.get("conclusion"), str)
-            and raw["conclusion"] in github.RUN_CONCLUSIONS,
-            "prior Build attempt is not a completed outcome")
+            and raw["conclusion"] in PRIOR_ATTEMPT_CONCLUSIONS,
+            "prior Build attempt is not a completed non-passing outcome")
     created_at = github._github_timestamp(raw.get("created_at"), "prior Build created_at")
     started_at = github._github_timestamp(raw.get("run_started_at"), "prior Build run_started_at",
                                           optional=True)

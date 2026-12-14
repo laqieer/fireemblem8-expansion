@@ -412,8 +412,9 @@ watchers. The existing assignment/handoff and watcher schemas remain valid.
    stale/unclassified/duplicate/newer-historical runs, initial lane history,
    exact PR/head/branch/frozen-base/base-ref/event identity, watcher
    consistency, and every superseded prior attempt through
-   `actions/runs/<run_id>/attempts/<attempt>` (requiring completed terminal
-   outcomes and consistent run/attempt chronology). Each superseded attempt is
+   `actions/runs/<run_id>/attempts/<attempt>` (requiring completed non-passing
+   terminal outcomes—rejecting `success`, `neutral`, and `skipped`—and
+   consistent run/attempt chronology). Each superseded attempt is
    preserved in the optional bounded `prior_full_attempts` list (reusing
    `#/$defs/run`; legacy v3 documents without the field remain valid), and
    `full_run_id` ownership remains unique across candidate records. Older or

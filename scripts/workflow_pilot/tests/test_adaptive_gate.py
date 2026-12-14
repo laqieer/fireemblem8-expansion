@@ -1846,6 +1846,12 @@ class GateTests(unittest.TestCase):
             ("empty", lambda s: s["candidates"][0].update(prior_full_attempts=[])),
             ("non-completed", lambda s: s["candidates"][0]["prior_full_attempts"][0].update(
                 status="in_progress", conclusion=None)),
+            ("passing-success", lambda s: s["candidates"][0]["prior_full_attempts"][0].update(
+                conclusion="success")),
+            ("passing-neutral", lambda s: s["candidates"][0]["prior_full_attempts"][0].update(
+                conclusion="neutral")),
+            ("passing-skipped", lambda s: s["candidates"][0]["prior_full_attempts"][0].update(
+                conclusion="skipped")),
             ("attempt-1-with-prior", lambda s: s["candidates"][0].update(full_attempt=1)),
             ("gap", lambda s: s["candidates"][0].update(full_attempt=3)),
             ("duplicate-attempt-diff-time", lambda s: s["candidates"][0].update(
@@ -1865,10 +1871,26 @@ class GateTests(unittest.TestCase):
             with self.subTest(schema_case=label):
                 bad = copy.deepcopy(reconciled_state)
                 mutate(bad)
-                if label in {"empty", "non-completed", "attempt-1-with-prior", "over-limit"}:
+                if label in {"empty", "non-completed", "passing-success", "passing-neutral",
+                             "passing-skipped", "attempt-1-with-prior", "over-limit"}:
                     self.assertFalse(schema.is_valid(bad), label)
                 with self.assertRaises(ValueError, msg=label):
                     handoff.validate_state(bad)
+
+        # Provider returning a passing/non-failing superseded attempt must not reconcile.
+        for bad_conclusion in ("success", "neutral", "skipped"):
+            with self.subTest(prior_conclusion=bad_conclusion):
+                write_json(path, self.state)
+                passing_prior_client = self._rerun_client({(2, 1): self._prior_attempt_payload(
+                    attempt1, attempt=1, conclusion=bad_conclusion,
+                    created_at=attempt1.created_at, started_at=attempt1.run_started_at,
+                    updated_at=attempt1.updated_at)})
+                with patch.object(github, "list_candidate_runs", return_value=(good2,)), \
+                     patch.object(github, "fetch_pull_request", return_value=self.pr):
+                    self.assertEqual(
+                        gate.reconcile_full_rerun(passing_prior_client, path, self.pr)["state"],
+                        "rerun-uncertain",
+                    )
 
         # Watcher for attempt 2 already completed contradicts active or different-conclusion attempt 2.
         a2_conflict = copy.deepcopy(self.state)

@@ -575,7 +575,10 @@
           "items": {
             "allOf": [
               {"$ref": "#/$defs/run"},
-              {"properties": {"status": {"const": "completed"}}}
+              {"properties": {
+                "status": {"const": "completed"},
+                "conclusion": {"enum": ["action_required", "cancelled", "failure", "stale", "startup_failure", "timed_out"]}
+              }}
             ]
           }
         },
