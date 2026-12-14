@@ -62,7 +62,27 @@ MORE_SETTINGS_FINGERPRINT = (
 TEST_WORK_ROOT = REPO_ROOT / ".test-work"
 
 CC = shutil.which("gcc") or shutil.which("cc")
+ARM_CC = shutil.which("arm-none-eabi-gcc")
 NM = shutil.which("nm")
+HOST_C_STANDARD_FLAGS = ("-std=gnu11",)
+ARM_AAPCS_CFLAGS = (
+    "-mcpu=arm7tdmi",
+    "-mthumb",
+    "-mthumb-interwork",
+    "-mabi=aapcs",
+    "-std=gnu11",
+    "-fgnu89-inline",
+    "-ffreestanding",
+)
+STRICT_ABI_WARNING_FLAGS = (
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-Werror=missing-field-initializers",
+    "-Werror=incompatible-pointer-types",
+    "-Werror=pointer-sign",
+    "-Werror=int-conversion",
+)
 HOST_C_RUNTIME_SYMBOLS = {"memset"}
 XMAP_POISON_SYMBOL = "fe8_xmap_dependency_forbidden"
 XMAP_DEPENDENCY_TOKENS = (
@@ -96,9 +116,17 @@ def _compile(
     extra_include_dirs=(),
     extra_includes=(),
     extra_cflags=(),
+    compiler=None,
+    base_cflags=None,
+    suppress_warnings=True,
 ):
     obj = work_dir / obj_name
-    cmd = [CC, "-c", "-w"] + _include_flags() + list(extra_cflags)
+    cc = CC if compiler is None else compiler
+    std_flags = HOST_C_STANDARD_FLAGS if base_cflags is None else base_cflags
+    cmd = [cc, *std_flags, "-c"]
+    if suppress_warnings:
+        cmd.append("-w")
+    cmd += _include_flags() + list(extra_cflags)
     for directory in (*extra_include_dirs, *extra_includes):
         cmd += ["-I", str(directory)]
     for d in defines:
@@ -639,80 +667,400 @@ class GameControlIntegrationStructureTests(unittest.TestCase):
         self.assertLess(selector_idx, opanim_idx,
             "selector must run before ProcScr_OpAnim")
 
+_ORIGINAL_GAME_OPTION_ENUM_VALUES = (
+    ("GAME_OPTION_ANIMATION", 0),
+    ("GAME_OPTION_TERRAIN", 1),
+    ("GAME_OPTION_UNIT", 2),
+    ("GAME_OPTION_AUTOCURSOR", 3),
+    ("GAME_OPTION_TEXT_SPEED", 4),
+    ("GAME_OPTION_GAME_SPEED", 5),
+    ("GAME_OPTION_MUSIC", 6),
+    ("GAME_OPTION_SOUND_EFFECTS", 7),
+    ("GAME_OPTION_WINDOW_COLOR", 8),
+    ("GAME_OPTION_CPU_LEVEL", 9),
+    ("GAME_OPTION_COMBAT", 10),
+    ("GAME_OPTION_SUBTITLE_HELP", 11),
+    ("GAME_OPTION_AUTOEND_TURNS", 12),
+    ("GAME_OPTION_UNIT_COLOR", 13),
+    ("GAME_OPTION_OBJECTIVE", 14),
+    ("GAME_OPTION_CONTROLLER", 15),
+    ("GAME_OPTION_RANK_DISPLAY", 16),
+)
+
+_GAME_OPTION_FIELD_CONTRACT_C = """\
+static bool DummyOptionHandler(ProcPtr proc)
+{
+    (void)proc;
+    return false;
+}
+
+static void VerifySelectorAndGameOptionFieldContracts(void)
+{
+    struct Selector sel = { (u16)0, (u16)0, (u8)0, (u8)0, { 0, 0 } };
+    struct GameOption opt = {
+        (u16)0,
+        { { 0 }, { 0 }, { 0 }, { 0 } },
+        (u8)0,
+        DummyOptionHandler,
+    };
+    u16 *checkHelpTextId = &sel.helpTextId;
+    u16 *checkOptionTextId = &sel.optionTextId;
+    u8 *checkXPos = &sel.xPos;
+    u8 *checkUnk05 = &sel.unk_05;
+    u16 *checkMsgId = &opt.msgId;
+    struct Selector (*checkSelectors)[4] = &opt.selectors;
+    u8 *checkIcon = &opt.icon;
+    bool (**checkFunc)(ProcPtr) = &opt.func;
+
+    (void)checkHelpTextId;
+    (void)checkOptionTextId;
+    (void)checkXPos;
+    (void)checkUnk05;
+    (void)checkMsgId;
+    (void)checkSelectors;
+    (void)checkIcon;
+    (void)checkFunc;
+}
+
+_Static_assert(
+    offsetof(struct Selector, helpTextId) < offsetof(struct Selector, optionTextId),
+    "Selector.helpTextId must precede optionTextId");
+_Static_assert(
+    offsetof(struct Selector, optionTextId) < offsetof(struct Selector, xPos),
+    "Selector.optionTextId must precede xPos");
+_Static_assert(
+    offsetof(struct Selector, xPos) < offsetof(struct Selector, unk_05),
+    "Selector.xPos must precede unk_05");
+_Static_assert(
+    offsetof(struct GameOption, msgId) < offsetof(struct GameOption, selectors),
+    "GameOption.msgId must precede selectors");
+_Static_assert(
+    offsetof(struct GameOption, selectors) < offsetof(struct GameOption, icon),
+    "GameOption.selectors must precede icon");
+_Static_assert(
+    offsetof(struct GameOption, icon) < offsetof(struct GameOption, func),
+    "GameOption.icon must precede func");
+"""
+
+
+_GAME_OPTION_COMMON_ABI_ASSERTS_C = """\
+_Static_assert(sizeof(struct Selector) == 8, "Selector must remain 8 bytes");
+_Static_assert(offsetof(struct Selector, helpTextId) == 0, "Selector.helpTextId offset");
+_Static_assert(offsetof(struct Selector, optionTextId) == 2, "Selector.optionTextId offset");
+_Static_assert(offsetof(struct Selector, xPos) == 4, "Selector.xPos offset");
+_Static_assert(offsetof(struct Selector, unk_05) == 5, "Selector.unk_05 offset");
+_Static_assert(sizeof(((struct Selector *)0)->helpTextId) == 2, "Selector.helpTextId size");
+_Static_assert(sizeof(((struct Selector *)0)->optionTextId) == 2, "Selector.optionTextId size");
+_Static_assert(sizeof(((struct Selector *)0)->xPos) == 1, "Selector.xPos size");
+_Static_assert(sizeof(((struct Selector *)0)->unk_05) == 1, "Selector.unk_05 size");
+_Static_assert(offsetof(struct GameOption, msgId) == 0, "GameOption.msgId offset");
+_Static_assert(sizeof(((struct GameOption *)0)->msgId) == 2, "GameOption.msgId size");
+_Static_assert(sizeof(((struct GameOption *)0)->selectors) == 32,
+    "GameOption.selectors must remain 32 bytes (4 * 8)");
+_Static_assert(sizeof(((struct GameOption *)0)->selectors) / sizeof(struct Selector) == 4,
+    "GameOption.selectors must remain fixed length 4");
+_Static_assert(offsetof(struct GameOption, icon) ==
+    offsetof(struct GameOption, selectors) + 32,
+    "GameOption.icon must follow 32-byte selectors");
+_Static_assert(sizeof(((struct GameOption *)0)->icon) == 1, "GameOption.icon size");
+"""
+
+
+def _align_up(value: int, alignment: int) -> int:
+    return ((value + alignment - 1) // alignment) * alignment
+
+
 class GameOptionAbiUnchangedTests(unittest.TestCase):
-    """struct GameOption's layout/size (in particular selectors[4]) must
-    stay exactly as-is -- the language settings entry is a real Config
-    Screen row (GAME_OPTION_LANGUAGE), never an expansion of
-    selectors[]."""
-
-    @classmethod
-    def setUpClass(cls):
-        _skip_if_no_host_compiler()
-        cls.header_text = UICONFIG_HEADER.read_text(encoding="utf-8")
-
-    def test_selectors_array_is_still_fixed_size_4(self):
-        self.assertIn("struct Selector selectors[4];", self.header_text)
+    """struct Selector and struct GameOption's ABI (sizes, field offsets,
+    field order/types, and fixed 4-element selectors bound) must stay
+    unchanged -- the language settings entry is a real Config Screen row
+    (GAME_OPTION_LANGUAGE), never an expansion of selectors[]."""
 
     def test_game_option_struct_field_count_and_order_unchanged(self):
-        stripped = _strip_c_comments(self.header_text)
-        match = re.search(r"struct GameOption\s*\{(.*?)\};", stripped, re.DOTALL)
-        self.assertIsNotNone(match)
-        body = match.group(1)
-        field_lines = [l.strip() for l in body.splitlines() if l.strip()]
-        self.assertEqual(
-            field_lines,
-            [
-                "u16 msgId;",
-                "struct Selector selectors[4];",
-                "u8 icon;",
-                "bool (*func)(ProcPtr);",
-            ],
+        _skip_if_no_host_compiler()
+        source_text = (
+            '#include "global.h"\n'
+            '#include <stddef.h>\n'
+            '#include "fontgrp.h"\n'
+            '#include "uiconfig.h"\n\n'
+            + _GAME_OPTION_FIELD_CONTRACT_C
+            + "\nint GameOptionFieldContractProbe(void)\n"
+            "{\n"
+            "    VerifySelectorAndGameOptionFieldContracts();\n"
+            "    return 0;\n"
+            "}\n"
         )
-
-    def test_game_option_language_is_appended_after_every_original_value(self):
-        # GAME_OPTION_LANGUAGE must be a strictly-new, appended enum value
-        # (17) -- never renumbering/displacing any pre-existing option
-        # (which would silently break gPlaySt.config's own persisted
-        # save-state field mapping via GetGameOption/SetGameOption).
-        stripped = _strip_c_comments(self.header_text)
-        match = re.search(r"enum\s*\{\s*GAME_OPTION_ANIMATION(.*?)\};", stripped, re.DOTALL)
-        self.assertIsNotNone(match)
-        body = match.group(1)
-
-        self.assertIn("GAME_OPTION_RANK_DISPLAY   = 16,", body)
-
-        guarded_match = re.search(r"#ifdef MODERN\s*(.*?)#endif", body, re.DOTALL)
-        self.assertIsNotNone(guarded_match, "GAME_OPTION_LANGUAGE must be #ifdef MODERN-guarded")
-        self.assertIn("GAME_OPTION_LANGUAGE       = 17,", guarded_match.group(1))
-
-    def test_language_row_never_added_to_selectors_or_struct_size(self):
-        # Compile a tiny probe against the real header and assert sizeof
-        # matches a hand-built reference layout (u16 + 4*struct Selector +
-        # u8 [+ pad] + function pointer) -- proves no field was widened.
-        import struct
         with _temporary_directory() as tmp:
             work = Path(tmp)
-            probe = work / "probe.c"
-            probe.write_text(
-                '#include <stdio.h>\n'
-                f'#include "{REPO_ROOT / "include" / "global.h"}"\n'
-                f'#include "{REPO_ROOT / "include" / "fontgrp.h"}"\n'
-                f'#include "{UICONFIG_HEADER}"\n'
-                'int main(void) {\n'
-                '    printf("%lu %lu\\n",\n'
-                '        (unsigned long)sizeof(struct GameOption),\n'
-                '        (unsigned long)(sizeof(((struct GameOption*)0)->selectors) / sizeof(struct Selector)));\n'
-                '    return 0;\n'
-                '}\n'
+            probe = work / "field_contract_probe.c"
+            probe.write_text(source_text, encoding="ascii")
+            for label, defines in (("legacy", ()), ("modern", ("MODERN=1",))):
+                with self.subTest(mode=label):
+                    rc, out, _ = _compile(
+                        work,
+                        probe,
+                        f"field_contract_{label}.o",
+                        defines=defines,
+                        extra_cflags=STRICT_ABI_WARNING_FLAGS,
+                        suppress_warnings=False,
+                    )
+                    self.assertEqual(rc, 0, out)
+
+    def test_game_option_language_is_appended_after_every_original_value(self):
+        # GAME_OPTION_LANGUAGE must be a strictly-new, MODERN-guarded
+        # appended enum value (17) -- never renumbering/displacing any
+        # pre-existing option (which would silently break gPlaySt.config's
+        # persisted save-state field mapping via GetGameOption/SetGameOption).
+        _skip_if_no_host_compiler()
+        original_asserts = "".join(
+            f'_Static_assert({name} == {value}, "{name} must equal {value}");\n'
+            for name, value in _ORIGINAL_GAME_OPTION_ENUM_VALUES
+        )
+        header_includes = (
+            '#include "global.h"\n'
+            '#include "fontgrp.h"\n'
+            '#include "uiconfig.h"\n\n'
+        )
+        with _temporary_directory() as tmp:
+            work = Path(tmp)
+
+            legacy_probe = work / "enum_legacy.c"
+            legacy_probe.write_text(
+                header_includes + original_asserts + "int enum_legacy_ok;\n",
+                encoding="ascii",
             )
-            rc, out, obj = _compile(work, probe, "probe.o")
+            rc, out, _ = _compile(
+                work,
+                legacy_probe,
+                "enum_legacy.o",
+                extra_cflags=STRICT_ABI_WARNING_FLAGS,
+                suppress_warnings=False,
+            )
             self.assertEqual(rc, 0, out)
-            rc, out, exe = _link(work, [obj], "probe_exe")
+
+            modern_probe = work / "enum_modern.c"
+            modern_probe.write_text(
+                header_includes
+                + original_asserts
+                + '_Static_assert(GAME_OPTION_LANGUAGE == 17, '
+                  '"GAME_OPTION_LANGUAGE must be appended at 17");\n'
+                + "int enum_modern_ok;\n",
+                encoding="ascii",
+            )
+            rc, out, _ = _compile(
+                work,
+                modern_probe,
+                "enum_modern.o",
+                defines=("MODERN=1",),
+                extra_cflags=STRICT_ABI_WARNING_FLAGS,
+                suppress_warnings=False,
+            )
             self.assertEqual(rc, 0, out)
-            rc, out = _run(exe)
-            self.assertEqual(rc, 0, out)
-            size_str, selector_count_str = out.split()
-            self.assertEqual(int(selector_count_str), 4)
+
+            legacy_guard_probe = work / "enum_legacy_guard.c"
+            legacy_guard_probe.write_text(
+                header_includes
+                + "int legacy_language_enum_must_be_undeclared = GAME_OPTION_LANGUAGE;\n",
+                encoding="ascii",
+            )
+            rc, out, _ = _compile(
+                work,
+                legacy_guard_probe,
+                "enum_legacy_guard.o",
+                extra_cflags=STRICT_ABI_WARNING_FLAGS,
+                suppress_warnings=False,
+            )
+            self.assertNotEqual(
+                rc,
+                0,
+                "GAME_OPTION_LANGUAGE must not be declared when MODERN is undefined",
+            )
+            self.assertIn("GAME_OPTION_LANGUAGE", out)
+
+    def test_language_row_never_added_to_selectors_or_struct_size(self):
+        # Compile and execute a host probe against the real header using an
+        # independent primitive ReferenceSelector/ReferenceGameOption layout
+        # (never reusing production struct Selector as its own size reference).
+        # Explicitly distinguishes host function-pointer size/alignment
+        # (48 bytes / func@40 on 64-bit LP64 hosts; 40 bytes / func@36 on
+        # 32-bit ILP32 hosts) from the ARM7TDMI AAPCS target check below.
+        _skip_if_no_host_compiler()
+        probe_source = (
+            '#include "global.h"\n'
+            '#include <stddef.h>\n'
+            '#include <stdio.h>\n'
+            '#include "fontgrp.h"\n'
+            '#include "uiconfig.h"\n\n'
+            "struct ReferenceSelector\n"
+            "{\n"
+            "    u16 helpTextId;\n"
+            "    u16 optionTextId;\n"
+            "    u8 xPos;\n"
+            "    u8 unk_05;\n"
+            "    u8 pad[2];\n"
+            "};\n\n"
+            "struct ReferenceGameOption\n"
+            "{\n"
+            "    u16 msgId;\n"
+            "    struct ReferenceSelector selectors[4];\n"
+            "    u8 icon;\n"
+            "    bool (*func)(ProcPtr);\n"
+            "};\n\n"
+            '_Static_assert(sizeof(struct ReferenceSelector) == 8, "reference Selector must be 8 bytes");\n'
+            + _GAME_OPTION_COMMON_ABI_ASSERTS_C
+            + '_Static_assert(_Alignof(struct Selector) == _Alignof(struct ReferenceSelector), '
+            '"Selector alignment changed");\n'
+            '_Static_assert(offsetof(struct GameOption, selectors) == '
+            'offsetof(struct ReferenceGameOption, selectors), "GameOption.selectors offset");\n'
+            '_Static_assert(offsetof(struct GameOption, icon) == '
+            'offsetof(struct ReferenceGameOption, icon), "GameOption.icon offset");\n'
+            '_Static_assert(offsetof(struct GameOption, func) == '
+            'offsetof(struct ReferenceGameOption, func), "GameOption.func offset");\n'
+            '_Static_assert(sizeof(((struct GameOption *)0)->func) == sizeof(bool (*)(ProcPtr)), '
+            '"GameOption.func size");\n'
+            '_Static_assert(sizeof(struct GameOption) == sizeof(struct ReferenceGameOption), '
+            '"GameOption size must match independent reference layout");\n'
+            '_Static_assert(_Alignof(struct GameOption) == _Alignof(struct ReferenceGameOption), '
+            '"GameOption alignment changed");\n\n'
+            + _GAME_OPTION_FIELD_CONTRACT_C
+            + "\nint main(void)\n"
+            "{\n"
+            "    VerifySelectorAndGameOptionFieldContracts();\n"
+            '    printf("selector_size=%lu\\n", (unsigned long)sizeof(struct Selector));\n'
+            '    printf("selector_align=%lu\\n", (unsigned long)_Alignof(struct Selector));\n'
+            '    printf("selector_helpTextId=%lu\\n", (unsigned long)offsetof(struct Selector, helpTextId));\n'
+            '    printf("selector_optionTextId=%lu\\n", (unsigned long)offsetof(struct Selector, optionTextId));\n'
+            '    printf("selector_xPos=%lu\\n", (unsigned long)offsetof(struct Selector, xPos));\n'
+            '    printf("selector_unk_05=%lu\\n", (unsigned long)offsetof(struct Selector, unk_05));\n'
+            '    printf("game_option_size=%lu\\n", (unsigned long)sizeof(struct GameOption));\n'
+            '    printf("game_option_align=%lu\\n", (unsigned long)_Alignof(struct GameOption));\n'
+            '    printf("reference_game_option_size=%lu\\n", (unsigned long)sizeof(struct ReferenceGameOption));\n'
+            '    printf("game_option_msgId=%lu\\n", (unsigned long)offsetof(struct GameOption, msgId));\n'
+            '    printf("game_option_selectors=%lu\\n", (unsigned long)offsetof(struct GameOption, selectors));\n'
+            '    printf("selectors_bytes=%lu\\n", (unsigned long)sizeof(((struct GameOption *)0)->selectors));\n'
+            '    printf("selector_count=%lu\\n",\n'
+            '        (unsigned long)(sizeof(((struct GameOption *)0)->selectors) / sizeof(struct Selector)));\n'
+            '    printf("game_option_icon=%lu\\n", (unsigned long)offsetof(struct GameOption, icon));\n'
+            '    printf("game_option_func=%lu\\n", (unsigned long)offsetof(struct GameOption, func));\n'
+            '    printf("func_size=%lu\\n", (unsigned long)sizeof(((struct GameOption *)0)->func));\n'
+            '    printf("func_align=%lu\\n", (unsigned long)_Alignof(bool (*)(ProcPtr)));\n'
+            "    return 0;\n"
+            "}\n"
+        )
+        observed_layouts = {}
+        with _temporary_directory() as tmp:
+            work = Path(tmp)
+            probe = work / "host_abi_probe.c"
+            probe.write_text(probe_source, encoding="ascii")
+            for label, defines in (("legacy", ()), ("modern", ("MODERN=1",))):
+                with self.subTest(mode=label):
+                    rc, out, obj = _compile(
+                        work,
+                        probe,
+                        f"host_abi_probe_{label}.o",
+                        defines=defines,
+                        extra_cflags=STRICT_ABI_WARNING_FLAGS,
+                        suppress_warnings=False,
+                    )
+                    self.assertEqual(rc, 0, out)
+                    rc, out, exe = _link(work, [obj], f"host_abi_probe_{label}")
+                    self.assertEqual(rc, 0, out)
+                    rc, out = _run(exe)
+                    self.assertEqual(rc, 0, out)
+
+                    layout = {}
+                    for line in out.strip().splitlines():
+                        key, _, value = line.partition("=")
+                        layout[key] = int(value)
+
+                    self.assertEqual(layout["selector_size"], 8)
+                    self.assertEqual(layout["selector_helpTextId"], 0)
+                    self.assertEqual(layout["selector_optionTextId"], 2)
+                    self.assertEqual(layout["selector_xPos"], 4)
+                    self.assertEqual(layout["selector_unk_05"], 5)
+                    self.assertEqual(layout["game_option_msgId"], 0)
+                    self.assertEqual(layout["selectors_bytes"], 32)
+                    self.assertEqual(layout["selector_count"], 4)
+
+                    expected_selectors_offset = _align_up(2, layout["selector_align"])
+                    expected_icon_offset = expected_selectors_offset + 32
+                    expected_func_offset = _align_up(
+                        expected_icon_offset + 1, layout["func_align"]
+                    )
+                    expected_struct_align = max(
+                        2, layout["selector_align"], layout["func_align"]
+                    )
+                    expected_game_option_size = _align_up(
+                        expected_func_offset + layout["func_size"],
+                        expected_struct_align,
+                    )
+
+                    self.assertEqual(
+                        layout["game_option_selectors"], expected_selectors_offset
+                    )
+                    self.assertEqual(layout["game_option_icon"], expected_icon_offset)
+                    self.assertEqual(layout["game_option_func"], expected_func_offset)
+                    self.assertEqual(
+                        layout["game_option_align"], expected_struct_align
+                    )
+                    self.assertEqual(
+                        layout["game_option_size"], expected_game_option_size
+                    )
+                    self.assertEqual(
+                        layout["game_option_size"],
+                        layout["reference_game_option_size"],
+                    )
+                    observed_layouts[label] = layout
+
+        if "legacy" in observed_layouts and "modern" in observed_layouts:
+            self.assertEqual(observed_layouts["modern"], observed_layouts["legacy"])
+
+    def test_arm_aapcs_selector_and_game_option_layout_unchanged(self):
+        # Verify the exact supported ARM7TDMI AAPCS target ABI directly when
+        # arm-none-eabi-gcc is installed (skips cleanly in host-only CI jobs).
+        if ARM_CC is None:
+            self.skipTest("arm-none-eabi-gcc not available")
+
+        arm_probe_source = (
+            '#include "global.h"\n'
+            '#include <stddef.h>\n'
+            '#include "fontgrp.h"\n'
+            '#include "uiconfig.h"\n\n'
+            + _GAME_OPTION_COMMON_ABI_ASSERTS_C
+            + '_Static_assert(sizeof(void *) == 4, "ARM7TDMI AAPCS pointer size must be 4");\n'
+            '_Static_assert(sizeof(bool (*)(ProcPtr)) == 4, "ARM7TDMI AAPCS func pointer size must be 4");\n'
+            '_Static_assert(_Alignof(bool (*)(ProcPtr)) == 4, "ARM7TDMI AAPCS func pointer align must be 4");\n'
+            '_Static_assert(_Alignof(struct Selector) == 2, "ARM AAPCS Selector alignment must be 2");\n'
+            '_Static_assert(sizeof(struct GameOption) == 40, "ARM AAPCS GameOption must be 40 bytes");\n'
+            '_Static_assert(_Alignof(struct GameOption) == 4, "ARM AAPCS GameOption alignment must be 4");\n'
+            '_Static_assert(offsetof(struct GameOption, selectors) == 2, "ARM AAPCS GameOption.selectors offset");\n'
+            '_Static_assert(offsetof(struct GameOption, icon) == 34, "ARM AAPCS GameOption.icon offset");\n'
+            '_Static_assert(offsetof(struct GameOption, func) == 36, "ARM AAPCS GameOption.func offset");\n'
+            '_Static_assert(sizeof(((struct GameOption *)0)->func) == 4, "ARM AAPCS GameOption.func size");\n\n'
+            + _GAME_OPTION_FIELD_CONTRACT_C
+            + "\nint ArmAapcsGameOptionLayoutProbe(void)\n"
+            "{\n"
+            "    VerifySelectorAndGameOptionFieldContracts();\n"
+            "    return 0;\n"
+            "}\n"
+        )
+        with _temporary_directory() as tmp:
+            work = Path(tmp)
+            probe = work / "arm_aapcs_abi_probe.c"
+            probe.write_text(arm_probe_source, encoding="ascii")
+            for label, defines in (("legacy", ()), ("modern", ("MODERN=1",))):
+                with self.subTest(mode=label):
+                    rc, out, _ = _compile(
+                        work,
+                        probe,
+                        f"arm_aapcs_abi_probe_{label}.o",
+                        defines=defines,
+                        compiler=ARM_CC,
+                        base_cflags=ARM_AAPCS_CFLAGS,
+                        extra_cflags=STRICT_ABI_WARNING_FLAGS,
+                        suppress_warnings=False,
+                    )
+                    self.assertEqual(rc, 0, out)
 
 
 class UiConfigLanguageEntryStructureTests(unittest.TestCase):
