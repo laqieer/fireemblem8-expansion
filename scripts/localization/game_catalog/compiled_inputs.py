@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -44,10 +45,19 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 13
+OBSERVATION_SCHEMA_VERSION = 14
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
+_SLOT_C_BAD_OP_TAG = "__slot_c_unsupported__"
+# CgText auto-size (src/cgtext.c:297-309): PutTalkBubbleTm renders (boxWidth + 2) tiles
+# on the 30-tile GBA screen, capping auto-sized inner width at 28 tiles (224px).
+_CG_AUTO_MAX_PIXELS = 224
+_C_CALL_KEYWORDS = frozenset((
+    "if", "else", "for", "while", "switch", "return", "sizeof", "do", "case",
+    "goto", "typedef", "struct", "union", "enum", "_Static_assert", "typeof",
+    "__typeof__", "__alignof__", "SetEventSlotC",
+))
 
 # Enclosing calls around GetStringFromIndex(...) that determine its runtime renderer
 # for both literal and finite-table operands (retaining every consumer when an ID has many).
@@ -1323,7 +1333,7 @@ def _slot_set(
 
 
 def _eval_event_slot_op(sub: int, v1: Any, v2: Any) -> Any:
-    if sub in (0, 6, 7):  # SADD / SORR / SXOR with 0 preserves symbolic (_SLOT_C_TAG, asmc)
+    if sub in (0, 6, 7):  # SADD / SORR / SXOR with 0 preserves symbolic Slot-C value
         if v1 == 0 and isinstance(v2, tuple):
             return v2
         if v2 == 0 and isinstance(v1, tuple):
@@ -1331,7 +1341,24 @@ def _eval_event_slot_op(sub: int, v1: Any, v2: Any) -> Any:
     elif sub == 1 and v2 == 0 and isinstance(v1, tuple):  # SSUB(dest, src, 0)
         return v1
     if isinstance(v1, tuple) or isinstance(v2, tuple):
-        return None
+        if (
+            isinstance(v1, tuple)
+            and v1[0] == _SLOT_C_TAG
+            and isinstance(v2, int)
+            and v2 != _WIDENED_SLOT
+            and len(v1[2]) < 8
+        ):
+            return (_SLOT_C_TAG, v1[1], v1[2] + ((sub, True, v2 & 0xFFFFFFFF),))
+        if (
+            isinstance(v2, tuple)
+            and v2[0] == _SLOT_C_TAG
+            and isinstance(v1, int)
+            and v1 != _WIDENED_SLOT
+            and len(v2[2]) < 8
+        ):
+            return (_SLOT_C_TAG, v2[1], v2[2] + ((sub, False, v1 & 0xFFFFFFFF),))
+        origin = v1[1] if isinstance(v1, tuple) else v2[1]
+        return (_SLOT_C_BAD_OP_TAG, origin)
     if v1 == _WIDENED_SLOT or v2 == _WIDENED_SLOT:
         return _WIDENED_SLOT
     if v1 is None or v2 is None:
@@ -1359,6 +1386,31 @@ def _eval_event_slot_op(sub: int, v1: Any, v2: Any) -> Any:
     if sub == 9:  # EVSUBCMD_SLSR
         return (a >> b) if b < 32 else 0
     return None
+
+
+def _apply_slot_c_ops(
+    val: int,
+    ops: Sequence[Sequence[Any]] | None,
+    *,
+    kind: str,
+    symbol: str,
+) -> int:
+    cur: Any = val
+    for op in ops or ():
+        sub, is_lhs, cval = int(op[0]), bool(op[1]), int(op[2])
+        cur = (
+            _eval_event_slot_op(sub, cur, cval)
+            if is_lhs
+            else _eval_event_slot_op(sub, cval, cur)
+        )
+        if not isinstance(cur, int) or cur == _WIDENED_SLOT:
+            raise CompiledInputError(
+                f"event {symbol}: {kind} EVT_SLOT_C arithmetic failed for callback value {val}"
+            )
+    raw16 = cur & 0xFFFF
+    if kind in ("NOTIFY", "BROWNBOXTEXT"):
+        return raw16 - 0x10000 if (raw16 & 0x8000) else raw16
+    return raw16
 
 
 def _parse_eventscr_ir(
@@ -1553,10 +1605,12 @@ def _decode_eventscr_ir(
     )
     stack = [initial]
     visited: set[tuple[Any, ...]] = set()
-    messages: set[tuple[str, int, bool, bool, str | None, int]] = set()
+    messages: set[tuple[str, int, bool, bool, str | None, tuple[Any, ...], int]] = set()
     portraits: set[tuple[str, int, int]] = set()
     continuations_found: set[tuple[int, str, int, bool, int]] = set()
-    slot_c_continuations_found: set[tuple[str | None, str, int, bool, int]] = set()
+    slot_c_continuations_found: set[
+        tuple[str | None, tuple[Any, ...], str, int, bool, int]
+    ] = set()
     loop_slot_seen: dict[tuple[int, str, int, tuple[Any, ...], int], set[int]] = {}
     max_steps = max(16384, len(root_ir["insts"]) * 256)
     steps = 0
@@ -1591,7 +1645,7 @@ def _decode_eventscr_ir(
         if tid is None or kind is None:
             return
         if isinstance(tid, tuple) and tid[0] == _SLOT_C_TAG:
-            slot_c_continuations_found.add((tid[1], kind, cont, skipped, mode))
+            slot_c_continuations_found.add((tid[1], tid[2], kind, cont, skipped, mode))
         elif isinstance(tid, int):
             continuations_found.add((tid, kind, cont, skipped, mode))
 
@@ -1661,7 +1715,7 @@ def _decode_eventscr_ir(
                 if v is not None:
                     return v
                 if s == 0xC:
-                    return (_SLOT_C_TAG, slot_c_asmc)
+                    return (_SLOT_C_TAG, slot_c_asmc, ())
                 return None
 
             op_res = _eval_event_slot_op(sub, _read_op_slot(src1), _read_op_slot(src2))
@@ -1680,7 +1734,7 @@ def _decode_eventscr_ir(
             elif sub == 0:  # SENQUEUE
                 pushed = _slot_get(slots, arg0)
                 if pushed is None and arg0 == 0xC:
-                    pushed = (_SLOT_C_TAG, slot_c_asmc)
+                    pushed = (_SLOT_C_TAG, slot_c_asmc, ())
                 if len(next_queue) < max_queue_len:
                     pushed_val = (
                         pushed
@@ -1749,11 +1803,16 @@ def _decode_eventscr_ir(
                                 f"event {root_symbol}: TutEventExecType0 queue[{q_idx}] operand "
                                 "widened across loop bound and cannot be statically admitted"
                             )
+                        if isinstance(q_msg, tuple) and q_msg[0] == _SLOT_C_BAD_OP_TAG:
+                            raise CompiledInputError(
+                                f"event {root_symbol}: TutEventExecType0 depends on unsupported "
+                                f"arithmetic over EVT_SLOT_C from {q_msg[1] or '<unknown>'}"
+                            )
                         if isinstance(q_msg, int):
                             q_id = q_msg & 0xFFFF
                             if q_id != 0:
                                 messages.add((
-                                    "TutEventExecType0", q_id, False, False, None,
+                                    "TutEventExecType0", q_id, False, False, None, (),
                                     int(EventTextMode.TUTORIAL_BOX),
                                 ))
                                 _emit_continuation(
@@ -1762,7 +1821,7 @@ def _decode_eventscr_ir(
                                 )
                         elif isinstance(q_msg, tuple) and q_msg[0] == _SLOT_C_TAG:
                             messages.add((
-                                "TutEventExecType0", 0xFFFF, True, True, q_msg[1],
+                                "TutEventExecType0", 0xFFFF, True, True, q_msg[1], q_msg[2],
                                 int(EventTextMode.TUTORIAL_BOX),
                             ))
                             _emit_continuation(
@@ -1781,11 +1840,16 @@ def _decode_eventscr_ir(
                             f"event {root_symbol}: TutEventExecType1 queue[1] operand "
                             "widened across loop bound and cannot be statically admitted"
                         )
+                    if isinstance(q_msg, tuple) and q_msg[0] == _SLOT_C_BAD_OP_TAG:
+                        raise CompiledInputError(
+                            f"event {root_symbol}: TutEventExecType1 depends on unsupported "
+                            f"arithmetic over EVT_SLOT_C from {q_msg[1] or '<unknown>'}"
+                        )
                     if isinstance(q_msg, int):
                         q_id = q_msg & 0xFFFF
                         if q_id != 0:
                             messages.add((
-                                "TutEventExecType1", q_id, False, False, None,
+                                "TutEventExecType1", q_id, False, False, None, (),
                                 int(EventTextMode.TUTORIAL_BOX),
                             ))
                             _emit_continuation(
@@ -1794,7 +1858,7 @@ def _decode_eventscr_ir(
                             )
                     elif isinstance(q_msg, tuple) and q_msg[0] == _SLOT_C_TAG:
                         messages.add((
-                            "TutEventExecType1", 0xFFFF, True, True, q_msg[1],
+                            "TutEventExecType1", 0xFFFF, True, True, q_msg[1], q_msg[2],
                             int(EventTextMode.TUTORIAL_BOX),
                         ))
                         _emit_continuation(
@@ -1816,13 +1880,18 @@ def _decode_eventscr_ir(
                         f"event {root_symbol}: Text_BG slot 3 operand widened across loop bound "
                         "and cannot be statically admitted"
                     )
+                if isinstance(slot3, tuple) and slot3[0] == _SLOT_C_BAD_OP_TAG:
+                    raise CompiledInputError(
+                        f"event {root_symbol}: Text_BG depends on unsupported arithmetic over "
+                        f"EVT_SLOT_C from {slot3[1] or '<unknown>'}"
+                    )
                 if isinstance(slot3, int):
                     slot3_id = slot3 & 0xFFFF
                     if slot3_id != 0:
-                        messages.add(("Text_BG", slot3_id, False, False, None, int(EventTextMode.TALK)))
+                        messages.add(("Text_BG", slot3_id, False, False, None, (), int(EventTextMode.TALK)))
                         _emit_continuation(slot3_id, "Text_BG", 0, False, int(EventTextMode.TALK))
                 elif isinstance(slot3, tuple) and slot3[0] == _SLOT_C_TAG:
-                    messages.add(("Text_BG", 0xFFFF, True, True, slot3[1], int(EventTextMode.TALK)))
+                    messages.add(("Text_BG", 0xFFFF, True, True, slot3[1], slot3[2], int(EventTextMode.TALK)))
                     _emit_continuation(slot3, "Text_BG", 0, False, int(EventTextMode.TALK))
                 next_slots = _slot_set(next_slots, 2, slot3, live_slots=live_slots)
                 next_slot_c_asmc = None
@@ -1859,11 +1928,17 @@ def _decode_eventscr_ir(
                 resolved_id = arg0
                 slot_c_used = False
                 slot_c_origin: str | None = None
+                slot_c_ops: tuple[Any, ...] = ()
                 if dynamic:
                     if slot2 == _WIDENED_SLOT:
                         raise CompiledInputError(
                             f"event {root_symbol}: {kind} slot 2 operand widened across loop bound "
                             "and cannot be statically admitted"
+                        )
+                    if isinstance(slot2, tuple) and slot2[0] == _SLOT_C_BAD_OP_TAG:
+                        raise CompiledInputError(
+                            f"event {root_symbol}: {kind} depends on unsupported arithmetic over "
+                            f"EVT_SLOT_C from {slot2[1] or '<unknown>'}"
                         )
                     if isinstance(slot2, int):
                         # Event1B_TEXTSHOW narrows gEventSlots[2] to unsigned 16-bit (src/eventscr.c:1030).
@@ -1872,12 +1947,14 @@ def _decode_eventscr_ir(
                     elif isinstance(slot2, tuple) and slot2[0] == _SLOT_C_TAG:
                         slot_c_used = True
                         slot_c_origin = slot2[1]
+                        slot_c_ops = slot2[2]
                 if resolved_id != 0:
                     messages.add((
-                        kind, resolved_id, dynamic, slot_c_used, slot_c_origin, active_mode,
+                        kind, resolved_id, dynamic, slot_c_used, slot_c_origin, slot_c_ops,
+                        active_mode,
                     ))
                 if slot_c_used:
-                    target_id = (_SLOT_C_TAG, slot_c_origin)
+                    target_id = (_SLOT_C_TAG, slot_c_origin, slot_c_ops)
                     start_kind = kind
                 elif not dynamic and resolved_id != 0:
                     target_id = resolved_id
@@ -1915,11 +1992,17 @@ def _decode_eventscr_ir(
                 resolved_id = arg0
                 slot_c_used = False
                 slot_c_origin = None
+                slot_c_ops = ()
                 if dynamic:
                     if slot2 == _WIDENED_SLOT:
                         raise CompiledInputError(
                             f"event {root_symbol}: {kind} slot 2 operand widened across loop bound "
                             "and cannot be statically admitted"
+                        )
+                    if isinstance(slot2, tuple) and slot2[0] == _SLOT_C_BAD_OP_TAG:
+                        raise CompiledInputError(
+                            f"event {root_symbol}: {kind} depends on unsupported arithmetic over "
+                            f"EVT_SLOT_C from {slot2[1] or '<unknown>'}"
                         )
                     if isinstance(slot2, int):
                         # Event3A_DisplayPopup stores gEventSlots[2] in `s16 textId` (src/eventscr.c:3715).
@@ -1929,16 +2012,17 @@ def _decode_eventscr_ir(
                     elif isinstance(slot2, tuple) and slot2[0] == _SLOT_C_TAG:
                         slot_c_used = True
                         slot_c_origin = slot2[1]
+                        slot_c_ops = slot2[2]
                 if resolved_id != 0:
                     messages.add((
-                        kind, resolved_id, dynamic, slot_c_used, slot_c_origin,
+                        kind, resolved_id, dynamic, slot_c_used, slot_c_origin, slot_c_ops,
                         int(EventTextMode.TALK),
                     ))
         elif cmd == 0xC6:  # EV_CMD_WM_TEXT
             if extra0 is not None and not has_rel:
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
                 val = (extra0 & 0xFFFF) | ((extra0 >> 16) & 0xFFFF)
-                messages.add(("WM_TEXT", val, False, False, None, int(EventTextMode.TALK)))
+                messages.add(("WM_TEXT", val, False, False, None, (), int(EventTextMode.TALK)))
                 target_id = val
                 start_kind = "WM_TEXT"
                 text_mode = int(EventTextMode.TALK)
@@ -2027,13 +2111,17 @@ def _decode_eventscr_ir(
             active_mode, text_mode, next_slots, next_queue, next_slot_c_asmc,
         ))
 
-    def _msg_rec(entry: tuple[str, int, bool, bool, str | None, int]) -> dict[str, Any]:
-        k, tid, dyn, sc_used, sc_asmc, tmode = entry
+    def _msg_rec(
+        entry: tuple[str, int, bool, bool, str | None, tuple[Any, ...], int]
+    ) -> dict[str, Any]:
+        k, tid, dyn, sc_used, sc_asmc, sc_ops, tmode = entry
         rec: dict[str, Any] = {"symbol": root_symbol, "kind": k, "target_id": tid, "dynamic": dyn}
         if sc_used:
             rec["slot_c_consumer"] = True
             rec["slot_c_asmc"] = sc_asmc
             rec["text_mode"] = tmode
+            if sc_ops:
+                rec["slot_c_ops"] = [[op[0], op[1], op[2]] for op in sc_ops]
         return rec
 
     cont_records: list[dict[str, Any]] = [
@@ -2047,11 +2135,11 @@ def _decode_eventscr_ir(
         }
         for tid, k, c, sk, m in sorted(continuations_found)
     ]
-    for sc_asmc, k, c, sk, m in sorted(
+    for sc_asmc, sc_ops, k, c, sk, m in sorted(
         slot_c_continuations_found,
-        key=lambda e: (e[0] or "", e[1], e[2], e[3], e[4]),
+        key=lambda e: (e[0] or "", e[1], e[2], e[3], e[4], e[5]),
     ):
-        cont_records.append({
+        crec: dict[str, Any] = {
             "symbol": root_symbol,
             "target_id": None,
             "slot_c_consumer": True,
@@ -2060,14 +2148,17 @@ def _decode_eventscr_ir(
             "continuation_count": c,
             "dialogue_skipped": sk,
             "text_mode": m,
-        })
+        }
+        if sc_ops:
+            crec["slot_c_ops"] = [[op[0], op[1], op[2]] for op in sc_ops]
+        cont_records.append(crec)
 
     return (
         [
             _msg_rec(entry)
             for entry in sorted(
                 messages,
-                key=lambda e: (e[0], e[1], e[2], e[3], e[4] or "", e[5]),
+                key=lambda e: (e[0], e[1], e[2], e[3], e[4] or "", e[5], e[6]),
             )
         ],
         [
@@ -3383,7 +3474,8 @@ def _dominating_excluded_sentinels(
                     excluded.add(val)
     return sorted(excluded)
 _LOCAL_CHAIN_ASSIGN_RE = re.compile(
-    r"\b([A-Za-z_]\w*)((?:(?:\.|->)[A-Za-z_]\w*)+)\s*=\s*([^;]+);"
+    r"(?:\(\s*([A-Za-z_]\w*)\s*[+-][^)]*\)|\b([A-Za-z_]\w*))"
+    r"((?:(?:\[[^\]]*\])|(?:\.|->)[A-Za-z_]\w*)+)\s*=\s*([^;]+);"
 )
 
 
@@ -3412,6 +3504,7 @@ def _parse_tree_original(
     list[int],
     list[dict[str, Any]],
     list[str],
+    dict[str, list[str]],
 ]:
     direct_calls: list[dict[str, Any]] = []
     shop_calls: list[dict[str, Any]] = []
@@ -3424,6 +3517,7 @@ def _parse_tree_original(
     event_slot_c_targets: set[int] = set()
     event_slot_c_calls: list[dict[str, Any]] = []
     defined_functions: list[str] = []
+    function_calls: dict[str, list[str]] = {}
     valid_map = valid_struct_fields or {}
     excluded_map = excluded_struct_fields or {}
     nested_types = member_struct_types or {}
@@ -3472,6 +3566,14 @@ def _parse_tree_original(
         # Mask C string/char literal contents with same-length spaces so regex scans
         # ignore call-looking text inside quoted strings while preserving exact offsets.
         masked_block = _mask_c_string_literals(block)
+        if caller_fn != "<anon>":
+            callees = sorted({
+                cm.group(1)
+                for cm in re.finditer(r"(?<![.\w>])\b([A-Za-z_]\w*)\s*\(", masked_block)
+                if cm.group(1) not in _C_CALL_KEYWORDS and cm.group(1) != caller_fn
+            })
+            if callees:
+                function_calls[caller_fn] = callees
         scopes = _compute_lexical_scopes(block)
         default_scope = (0, len(block))
 
@@ -3717,11 +3819,14 @@ def _parse_tree_original(
                         escaped_global_idents.add(ident)
 
             for cm in _LOCAL_CHAIN_ASSIGN_RE.finditer(masked_text):
-                vname, chain_str, rhs = cm.group(1), cm.group(2), cm.group(3)
+                vname = cm.group(1) or cm.group(2)
+                chain_str, rhs = cm.group(3), cm.group(4)
+                if "." not in chain_str and "->" not in chain_str:
+                    continue
                 cleaned, rhs_casts = _strip_tree_casts_with_info(rhs)
                 if not _INT_LITERAL_RE.fullmatch(cleaned):
                     continue
-                parts = [p for p in re.split(r"\.|->", chain_str) if p]
+                parts = [p for p in re.split(r"\.|->|\[[^\]]*\]", chain_str) if p]
                 if not parts:
                     continue
                 fname = parts[-1]
@@ -3849,10 +3954,28 @@ def _parse_tree_original(
             helpbox_item_unresolved: str | None = None
             if func_name == "StartCgText" and len(raw_args) > 2:
                 width_vals = _eval_finite_int_expr(raw_args[2])
-                if width_vals and all(w > 0 for w in width_vals):
-                    cg_viewport_px = min(width_vals) * 8
-                else:
+                height_vals = (
+                    _eval_finite_int_expr(raw_args[3]) if len(raw_args) > 3 else None
+                )
+                # CgText_Init (src/cgtext.c:297-309) recomputes both dimensions via
+                # GetCgTextBoxDimensions whenever either boxWidth < 0 or boxHeight < 0.
+                all_auto_height = bool(height_vals) and all(h < 0 for h in height_vals)
+                any_auto_height = bool(height_vals) and any(h < 0 for h in height_vals)
+                if width_vals is None:
+                    if all_auto_height:
+                        cg_viewport_px = _CG_AUTO_MAX_PIXELS
+                    else:
+                        cg_viewport_unresolved = raw_args[2].strip()
+                elif any(w == 0 for w in width_vals) and not all_auto_height:
                     cg_viewport_unresolved = raw_args[2].strip()
+                else:
+                    cand_px = [w * 8 for w in width_vals if w > 0]
+                    if any(w < 0 for w in width_vals) or any_auto_height:
+                        cand_px.append(_CG_AUTO_MAX_PIXELS)
+                    if cand_px:
+                        cg_viewport_px = min(cand_px)
+                    else:
+                        cg_viewport_unresolved = raw_args[2].strip()
             elif func_name == "StartHelpBoxTextInit" and len(raw_args) > 0:
                 item_vals = _eval_finite_int_expr(raw_args[0])
                 if item_vals:
@@ -4235,6 +4358,7 @@ def _parse_tree_original(
         sorted(event_slot_c_targets),
         dedup_slotc,
         sorted(set(defined_functions)),
+        function_calls,
     )
 
 
@@ -4375,6 +4499,7 @@ def observe_compile_unit(
             event_slot_c_targets,
             event_slot_c_calls,
             tree_defined_functions,
+            function_calls,
         ) = _parse_tree_original(
             dump_text,
             valid_struct_fields=valid_struct_fields,
@@ -4748,11 +4873,40 @@ def observe_compile_unit(
             - unit_static_defined_names
         )
 
+    effective_use_preprocessed = bool(use_preprocessed and unit["preprocessor_argv"])
+    selected_source_file = (
+        source_override
+        if source_override is not None
+        else (source_root / unit["selected_source"])
+    )
+    source_file = (
+        (source_root / unit["compiler_input"])
+        if effective_use_preprocessed
+        else selected_source_file
+    )
+    try:
+        selected_source_sha256 = hashlib.sha256(selected_source_file.read_bytes()).hexdigest()
+        source_sha256 = (
+            selected_source_sha256
+            if source_file == selected_source_file
+            else hashlib.sha256(source_file.read_bytes()).hexdigest()
+        )
+    except OSError as error:
+        raise CompiledInputError(
+            f"{unit['selected_source']}: cannot hash selected source {source_file}: {error}"
+        ) from error
+
     return {
         "schema_version": OBSERVATION_SCHEMA_VERSION,
         "kind": OBSERVATION_KIND,
         "logical_source": unit["logical_source"],
         "selected_source": unit["selected_source"],
+        "compiler_input": unit["compiler_input"],
+        "compiler_argv": list(unit["compiler_argv"]),
+        "preprocessor_argv": list(unit["preprocessor_argv"]),
+        "use_preprocessed": effective_use_preprocessed,
+        "selected_source_sha256": selected_source_sha256,
+        "source_sha256": source_sha256,
         "object": unit["object"],
         "direct_calls": direct_calls,
         "shop_calls": shop_calls,
@@ -4763,6 +4917,7 @@ def observe_compile_unit(
         "subtitle_help_targets": subtitle_help_targets,
         "event_slot_c_targets": event_slot_c_targets,
         "event_slot_c_calls": event_slot_c_calls,
+        "function_calls": function_calls,
         "defined_functions": sorted(defined_functions),
         "local_defined_functions": sorted(local_defined_functions),
         "global_defined_functions": sorted(global_defined_functions),
@@ -4823,10 +4978,64 @@ def write_unit_observation(
     return observation
 
 
-def _load_unit_observation(path: Path, unit: CompileUnit) -> dict[str, Any] | None:
+def _depfile_prereqs_are_fresh(depfile_path: Path, obs_mtime_ns: int, source_root: Path) -> bool:
+    """Return False if any prerequisite in the first Make .d rule is missing or newer than obs."""
+    if not depfile_path.is_file():
+        return True
+    try:
+        raw = depfile_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    # Join backslash-continued lines first, then parse ONLY the first logical Make rule
+    # so `-MP` phony target lines (e.g. `include/global.h:`) are ignored.
+    joined = re.sub(r"\\\r?\n", " ", raw)
+    first_rule = next((ln for ln in joined.splitlines() if ":" in ln), "")
+    if not first_rule:
+        return False
+    colon = first_rule.find(":")
+    # Split respecting backslash-escaped spaces in Make depfiles.
+    body = first_rule[colon + 1 :]
+    tokens: list[str] = []
+    cur: list[str] = []
+    idx = 0
+    while idx < len(body):
+        ch = body[idx]
+        if ch == "\\" and idx + 1 < len(body) and body[idx + 1] in (" ", "\\", "#"):
+            cur.append(body[idx + 1])
+            idx += 2
+            continue
+        if ch.isspace():
+            if cur:
+                tokens.append("".join(cur))
+                cur = []
+        else:
+            cur.append(ch)
+        idx += 1
+    if cur:
+        tokens.append("".join(cur))
+    for tok in tokens:
+        dep = Path(tok)
+        if not dep.is_absolute():
+            dep = source_root / dep
+        try:
+            if dep.stat().st_mtime_ns > obs_mtime_ns:
+                return False
+        except OSError:
+            return False
+    return True
+
+
+def _load_unit_observation(
+    path: Path,
+    unit: CompileUnit,
+    *,
+    source_root: Path,
+    generated_catalog_dir: Path | None = None,
+) -> dict[str, Any] | None:
     if not path.is_file():
         return None
     try:
+        obs_stat = path.stat()
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise CompiledInputError(f"{path}: malformed native text observation: {error}") from error
@@ -4836,7 +5045,45 @@ def _load_unit_observation(path: Path, unit: CompileUnit) -> dict[str, Any] | No
         or data.get("kind") != OBSERVATION_KIND
         or data.get("logical_source") != unit["logical_source"]
         or data.get("selected_source") != unit["selected_source"]
+        or data.get("compiler_input") != unit["compiler_input"]
+        or data.get("compiler_argv") != unit["compiler_argv"]
+        or data.get("preprocessor_argv") != unit["preprocessor_argv"]
     ):
+        return None
+    obs_use_pre = bool(data.get("use_preprocessed", False))
+    if obs_use_pre and not unit["preprocessor_argv"]:
+        return None
+    selected_source_file = (
+        (Path(generated_catalog_dir) / OUTPUT_SOURCE_NAME)
+        if (
+            generated_catalog_dir is not None
+            and unit["logical_source"] == "src/localized_game_text-catalog.c"
+        )
+        else (source_root / unit["selected_source"])
+    )
+    source_file = (
+        (source_root / unit["compiler_input"])
+        if obs_use_pre
+        else selected_source_file
+    )
+    if not selected_source_file.is_file() or not source_file.is_file():
+        return None
+    try:
+        cur_selected_sha = hashlib.sha256(selected_source_file.read_bytes()).hexdigest()
+        cur_sha = (
+            cur_selected_sha
+            if source_file == selected_source_file
+            else hashlib.sha256(source_file.read_bytes()).hexdigest()
+        )
+    except OSError:
+        return None
+    if (
+        data.get("selected_source_sha256") != cur_selected_sha
+        or data.get("source_sha256") != cur_sha
+    ):
+        return None
+    dep_path = Path(str(path)[: -len(".textobs.json")] + ".textobs.d") if str(path).endswith(".textobs.json") else path.with_suffix(".d")
+    if not _depfile_prereqs_are_fresh(dep_path, obs_stat.st_mtime_ns, source_root):
         return None
     return data
 
@@ -4856,25 +5103,44 @@ def collect_compiled_observations(
         or generated_catalog_dir is not None
     ]
     results: list[dict[str, Any] | None] = [None] * len(units)
-    pending: list[tuple[int, CompileUnit]] = []
+    pending: list[tuple[int, CompileUnit, bool]] = []
 
     for index, unit in enumerate(units):
         obs_path = observation_path_for_unit(unit, observations_dir=observations_dir)
-        loaded = _load_unit_observation(obs_path, unit)
+        loaded = _load_unit_observation(
+            obs_path,
+            unit,
+            source_root=root,
+            generated_catalog_dir=generated_catalog_dir,
+        )
         if loaded is not None:
             results[index] = loaded
         else:
-            pending.append((index, unit))
+            # Preserve preprocessed observation mode when refreshing units that have a
+            # fresh, distinct preprocessed compiler_input (e.g. build/.../data_fonts.c).
+            pre_path = root / unit["compiler_input"]
+            raw_path = root / unit["selected_source"]
+            refresh_use_pre = bool(
+                unit["preprocessor_argv"]
+                and unit["compiler_input"] != unit["selected_source"]
+                and pre_path.is_file()
+                and (
+                    not raw_path.is_file()
+                    or pre_path.stat().st_mtime_ns >= raw_path.stat().st_mtime_ns
+                )
+            )
+            pending.append((index, unit, refresh_use_pre))
 
     if pending:
         workers = max_workers or min(8, os.cpu_count() or 1, len(pending))
         if workers <= 1:
-            for index, unit in pending:
+            for index, unit, refresh_use_pre in pending:
                 results[index] = observe_compile_unit(
                     unit,
                     source_root=root,
                     linker=context["linker"],
                     generated_catalog_dir=generated_catalog_dir,
+                    use_preprocessed=refresh_use_pre,
                 )
         else:
             with ThreadPoolExecutor(max_workers=workers) as executor:
@@ -4887,9 +5153,10 @@ def collect_compiled_observations(
                             source_root=root,
                             linker=context["linker"],
                             generated_catalog_dir=generated_catalog_dir,
+                            use_preprocessed=refresh_use_pre,
                         ),
                     )
-                    for index, unit in pending
+                    for index, unit, refresh_use_pre in pending
                 ]
                 for index, future in futures:
                     results[index] = future.result()
@@ -5064,17 +5331,38 @@ def _build_slot_c_callback_resolver(
             out.append((src, eff))
         return out
 
+    def _collect_reachable_recs(start_nodes: Sequence[tuple[int, str]]) -> list[tuple[int, Mapping[str, Any]]]:
+        visited_fns: set[tuple[int, str]] = set()
+        queue_fns: list[tuple[int, str]] = list(start_nodes)
+        collected: list[tuple[int, Mapping[str, Any]]] = []
+        while queue_fns:
+            cur_oi, cur_fn = queue_fns.pop()
+            if (cur_oi, cur_fn) in visited_fns:
+                continue
+            visited_fns.add((cur_oi, cur_fn))
+            collected.extend(recs_by_unit_fn.get((cur_oi, cur_fn), ()))
+            callees = observations[cur_oi].get("function_calls", {}).get(cur_fn, ())
+            for callee in callees:
+                if callee in unit_local_fns[cur_oi] or callee in unit_global_fns[cur_oi]:
+                    if (cur_oi, callee) not in visited_fns:
+                        queue_fns.append((cur_oi, callee))
+                elif callee in global_fn_def_units:
+                    for g_oi in global_fn_def_units[callee]:
+                        if (g_oi, callee) not in visited_fns:
+                            queue_fns.append((g_oi, callee))
+        return collected
+
     def _resolve(consumer_obs_idx: int, asmc: str | None) -> list[tuple[str, int]]:
         if not all_recs:
             return []
         selected: list[tuple[int, Mapping[str, Any]]] | None = None
         if asmc:
             if asmc in unit_local_fns[consumer_obs_idx] or asmc in unit_global_fns[consumer_obs_idx]:
-                direct = recs_by_unit_fn.get((consumer_obs_idx, asmc))
+                direct = _collect_reachable_recs([(consumer_obs_idx, asmc)])
                 selected = direct if direct else recs_by_obs.get(consumer_obs_idx, [])
             elif asmc in global_fn_def_units:
                 g_units = global_fn_def_units[asmc]
-                direct = [r for oi in g_units for r in recs_by_unit_fn.get((oi, asmc), ())]
+                direct = _collect_reachable_recs([(oi, asmc) for oi in g_units])
                 selected = direct if direct else [r for oi in g_units for r in recs_by_obs.get(oi, ())]
             elif asmc in recs_by_fn_fallback:
                 selected = recs_by_fn_fallback[asmc]
@@ -5126,8 +5414,14 @@ def _resolve_slot_c_text_bindings(
             ev_sym = str(ev.get("symbol", ""))
             ev_kind = str(ev.get("kind", "TEXTSHOW"))
             tmode = int(ev.get("text_mode", int(EventTextMode.TUTORIAL_BOX)))
+            sc_ops = ev.get("slot_c_ops")
             for call_src, val in candidates:
-                sig = (call_src, val, ev_sym, ev_kind, tmode)
+                eff_val = (
+                    _apply_slot_c_ops(val, sc_ops, kind=ev_kind, symbol=ev_sym)
+                    if sc_ops
+                    else val
+                )
+                sig = (call_src, eff_val, ev_sym, ev_kind, tmode)
                 if sig not in seen:
                     seen.add(sig)
                     bound.append(sig)
@@ -5911,11 +6205,19 @@ def validate_compiled_references(
         resolve_slot_c_cb = _build_slot_c_callback_resolver(observations)
         for ec in eff_event_continuations:
             if ec.get("slot_c_consumer"):
+                sc_ops = ec.get("slot_c_ops")
                 for _call_src, bound_val in resolve_slot_c_cb(obs_idx, ec.get("slot_c_asmc")):
-                    if 0 <= bound_val < target_count:
-                        cont_by_target.setdefault(bound_val, []).append(
+                    eff_bound = (
+                        _apply_slot_c_ops(
+                            bound_val, sc_ops, kind=ec["start_kind"], symbol=str(ec.get("symbol", ""))
+                        )
+                        if sc_ops
+                        else bound_val
+                    )
+                    if 0 <= eff_bound < target_count:
+                        cont_by_target.setdefault(eff_bound, []).append(
                             EventContinuationModel(
-                                target_id=bound_val,
+                                target_id=eff_bound,
                                 start_kind=ec["start_kind"],
                                 continuation_count=ec["continuation_count"],
                                 source_path=src,

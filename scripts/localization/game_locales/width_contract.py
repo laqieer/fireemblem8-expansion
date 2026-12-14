@@ -1457,7 +1457,8 @@ def classify_targets(
         )
 
     # Native ending allocations in src/ending_details.c:447-453:
-    # title = 15 tiles (120px) x 2 rows; solo/paired body = 26 tiles (208px) x 5 rows.
+    # Two 15-tile (120px) single-row title Text objects (one per character, each
+    # drawn once by PutDrawText); solo/paired body = 26 tiles (208px) x 5 rows.
     ending_title_ids: frozenset[int]
     ending_body_ids: frozenset[int]
     if compiled_ending_title_targets is not None or compiled_ending_body_targets is not None:
@@ -1476,9 +1477,9 @@ def classify_targets(
             target_id,
             registry.ending_context,
             TextRenderer.TEXT,
-            "ending-details title allocation (120px x 2 rows)",
+            "ending-details title allocation (120px x 1 row)",
             max_pixels=120,
-            max_lines=2,
+            max_lines=1,
         )
     for target_id in ending_body_ids:
         add(
@@ -1555,13 +1556,15 @@ def classify_targets(
         )
     for target_id, models in event_models.items():
         if target_id not in uses:
-            if all(is_dynamic_event_message(m.start_kind, target_id) for m in models):
+            if compiled_models is None and all(
+                is_dynamic_event_message(m.start_kind, target_id) for m in models
+            ):
                 continue
             raise TextWidthContractError(
                 f"event target 0x{target_id:04X} is outside the active target set"
             )
         for model in models:
-            if is_dynamic_event_message(model.start_kind, target_id):
+            if compiled_models is None and is_dynamic_event_message(model.start_kind, target_id):
                 continue
             try:
                 rel_src = Path(os.path.relpath(model.source_path, repo_root)).as_posix()
