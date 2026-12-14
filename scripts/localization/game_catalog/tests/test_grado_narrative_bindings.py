@@ -343,6 +343,14 @@ class GradoNarrativeHostTests(unittest.TestCase):
             (d / "catalog.en.json").write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
             self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
+            # Unsupported internal [.] (0x1F) in Talk must be rejected (use [....]..[.......]).
+            d = _copy_text_dir(root_tmp / "talk_dot_pause")
+            cat = json.loads((d / "catalog.en.json").read_text(encoding="utf-8"))
+            cat["strings"]["SCN-CH00-RETREAT-DUESSEL"] = "[OpenFarLeft][LoadFace][FID_Duessel]Wait.[.]Go.[A][X]"
+            (d / "catalog.en.json").write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaisesRegex(GradoNarrativeError, r"0x1F|unsupported.*control"):
+                self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
             d = _copy_text_dir(root_tmp / "g_in_box")
             for loc in ("en", "ja", "zh-Hans"):
                 p = d / f"catalog.{loc}.json"

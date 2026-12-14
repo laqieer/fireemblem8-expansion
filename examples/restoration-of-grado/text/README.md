@@ -27,7 +27,7 @@ and without mutating tracked `include/constants/msg.h` or default ROM builds.
     keeping short text surfaces separate from graphic title/BG/portrait assets.
 - `catalog.en.json`, `catalog.ja.json`, `catalog.zh-Hans.json` — 1:1 keyed
   trilingual catalogs in real FE8 control syntax (`[OpenMidLeft]`,
-  `[LoadFace][FID_*]`, `[NL]`, `[NL2]`, `[A]`, `[.]`, `[BreakTalk]`, `[X]`).
+  `[LoadFace][FID_*]`, `[NL]`, `[NL2]`, `[A]`, `[....]`, `[BreakTalk]`, `[X]`).
   Locale-specific page breaks (`[A]`/`[NL2]`) vary naturally across languages
   while `[BreakTalk]` continuation counts match `segment.continuations`
   identically across all three locales.

@@ -85,10 +85,10 @@ _LOCALE_LAYOUT_CONTROLS: frozenset[int] = frozenset((
     0x02,  # [NL2]
     0x03,  # [A]
     0x04, 0x05, 0x06, 0x07,  # [....]..[.......] pauses
-    0x1F,  # [.]
 ))
 # Renderer-specific supported single-byte controls (include/scene.h, src/scene.c:TalkInterpret,
 # src/helpbox.c:BoxDialogueInterpreter_Main, src/fontgrp.c:DrawTextInline).
+# Note: 0x1F ([.]) has no TalkInterpret handler and falls through to Text_DrawCharacter.
 _RENDERER_ALLOWED_SINGLE_BYTE_CONTROLS: Mapping[str, frozenset[int]] = {
     "talk_dialogue_240": frozenset((
         0x00, 0x01, 0x02, 0x03,  # [X], [NL], [NL2], [A]
@@ -98,7 +98,7 @@ _RENDERER_ALLOWED_SINGLE_BYTE_CONTROLS: Mapping[str, frozenset[int]] = {
         0x12, 0x13, 0x14, 0x15,  # [NormalPrint], [FastPrint], [CloseSpeechFast], [CloseSpeechSlow]
         0x16, 0x17,  # [ToggleMouthMove], [ToggleSmile]
         0x18, 0x19, 0x1A, 0x1B,  # [Yes], [No], [BuySell], [ShopContinue]
-        0x1C, 0x1D, 0x1F,  # [SendToBack], [FastPrint], [.]
+        0x1C, 0x1D,  # [SendToBack], [FastPrint]
     )),
     "box_dialogue_192": frozenset((
         0x00, 0x01, 0x02, 0x03,  # [X], [NL], [NL2], [A]
