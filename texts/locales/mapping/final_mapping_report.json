@@ -3,9 +3,9 @@
   "inputs": {
     "audit_semantic_corrections_sha256": "0e75498919a1a984e6e3217c73a46de3289053789b48ceb601a0d7998e352352",
     "current_pre_authored_target_map_sha256": "8c9f2bc5ff9f69c472ba5fce886caa1437e8c9f09faebf0409fcbf3422e3853a",
-    "ending_layout_metrics_sha256": "12152bdf689eae4d394d7b6a3e05d2f9307733e69ec1ffca7746ba7e26211d4c",
+    "ending_layout_metrics_sha256": "bc9fbd11d4c9d723b2d65e62f1918e4f41c91cecf1b24ddabae43b67a61402da",
     "febuilder_alignment_evidence_sha256": "083a4e5c6ef7570830543e6b229c45f67af5d51f77fc70269169de5094183976",
-    "fixed_width_label_metrics_sha256": "c64aad8f40e91f910babc842f2cad21e5a4fc59cc27457c10dcffd8ff7e875ff",
+    "fixed_width_label_metrics_sha256": "5ffd18f8e144bef393bee56c1e02abe8373272f8663ea7713138ea59f90bebd9",
     "historical_pre_authored_target_map_sha256": "63b021274b7865c0d76cb1556fa84cc1dfdbcadab38037c8ccf6eeb9cdc3591a",
     "original_target_map_sha256": "0d6ee09ff2814b9dc8d5d26acb8ba1ea1f72b2f79a32a930d94091c9096116f7",
     "runtime_authored_catalog_sha256": {

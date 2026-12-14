@@ -891,6 +891,225 @@ class RendererQualificationTests(unittest.TestCase):
                     font_metrics=metrics_cg,
                 )
 
+    def test_pr531_round3_system_calls_help_fields_empty_zero_substitutions_helpbox_2nl_and_inventory(self):
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if compiler is None:
+            self.skipTest("arm-none-eabi-gcc is required for compiled renderer observations")
+        from scripts.localization.game_catalog.compiled_inputs import (
+            CALL_ARG_RENDERER_FAMILIES,
+            DIRECT_MESSAGE_CALLS,
+        )
+        from scripts.fonttools.cjk.inventory import _runtime_catalog_usage
+
+        # 0. Complete sibling-family invariant: every (func, arg_index) in DIRECT_MESSAGE_CALLS
+        #    is explicitly classified in CALL_ARG_RENDERER_FAMILIES.
+        expected_pairs = {
+            (fn, idx) for fn, indices in DIRECT_MESSAGE_CALLS.items() for idx in indices
+        }
+        self.assertEqual(set(CALL_ARG_RENDERER_FAMILIES), expected_pairs)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            src = work / "probe_r3.c"
+            obj = work / "probe_r3.o"
+            ctx = work / "ctx.json"
+            ctx.write_text(
+                json.dumps({
+                    "schema_version": 1,
+                    "kind": "fe8-selected-text-inputs",
+                    "source_root": str(ROOT),
+                    "linker": shutil.which("arm-none-eabi-ld") or "arm-none-eabi-ld",
+                    "units": [{
+                        "logical_source": "src/probe_r3.c",
+                        "selected_source": str(src),
+                        "compiler_input": str(src),
+                        "object": str(obj),
+                        "compiler_argv": [
+                            compiler, "-std=gnu99", "-mcpu=arm7tdmi", "-mthumb",
+                            "-mthumb-interwork", "-DMODERN=1", "-Iinclude", "-I.",
+                            "-O0", "-g2", "-c", str(src), "-o", str(obj),
+                        ],
+                        "preprocessor_argv": [],
+                    }],
+                }),
+                encoding="utf-8",
+            )
+
+            # 1. PutSioText preserves explicit System-font requirement even when StartTalkMsg
+            #    also uses the same message ID (missing System glyph MUST fail!).
+            src.write_text(
+                '#include "global.h"\n#include "scene.h"\n#include "sio.h"\n'
+                "void Both(void) { StartTalkMsg(0, 0, 1); PutSioText(1, 0); }\n",
+                encoding="ascii",
+            )
+            fixture_sys = _write_minimal_fixture(
+                work / "sys_talk",
+                en_texts=[("MSG_000", "[X]"), ("MSG_001", "Dual[X]")],
+                ja_texts=["", "あ"],
+            )
+            metrics_no_sys = _synthetic_font_metrics()
+            del metrics_no_sys["localized"]["ja"]["system"][0x3042]
+            with self.assertRaisesRegex(GameCatalogError, r"U\+3042 is absent"):
+                build_game_catalog(
+                    english_texts_path=fixture_sys["texts"],
+                    english_definitions_path=fixture_sys["defs"],
+                    target_header_path=fixture_sys["header"],
+                    mapping_path=fixture_sys["mapping"],
+                    ja_indexed_path=fixture_sys["ja_indexed"],
+                    ja_raw_path=fixture_sys["ja_raw"],
+                    zh_indexed_path=fixture_sys["zh_indexed"],
+                    zh_raw_path=fixture_sys["zh_raw"],
+                    compile_context_path=ctx,
+                    event_root_path=fixture_sys["events"],
+                    fixed_width_aliases_path=fixture_sys["aliases"],
+                    font_metrics=metrics_no_sys,
+                    enabled_locales=("ja",),
+                )
+
+            # 2. Retained MenuItemDef.helpMsgId & UnitListScreenField.helpTextId qualify as
+            #    192px Talk help boxes with [NL]-only line breaks ([2NL] ignored!).
+            src.write_text(
+                '#include "global.h"\n#include "uimenu.h"\n#include "unitlistscreen.h"\n'
+                "const struct MenuItemDef gMenuProbe[1] = {{ .nameMsgId = 1, .helpMsgId = 2 }};\n"
+                "const struct UnitListScreenField gListProbe[1] = {{ .helpTextId = 3 }};\n",
+                encoding="ascii",
+            )
+            # In synthetic font metrics (6px/ASCII): 20*6=120px + [2NL] + 20*6=120px = 240px > 192px!
+            fixture_hb = _write_minimal_fixture(
+                work / "hb_fields",
+                en_texts=[
+                    ("MSG_000", "[X]"),
+                    ("MSG_001", "Menu[X]"),
+                    ("MSG_002", "A" * 20 + "[2NL]" + "B" * 20 + "[X]"),
+                    ("MSG_003", "Short[X]"),
+                ],
+                ja_texts=["", "あ", "あ", "あ"],
+            )
+            metrics_ok = _synthetic_font_metrics()
+            with self.assertRaisesRegex(GameCatalogError, "exceeding 192px"):
+                admit_english_catalog(
+                    english_texts_path=fixture_hb["texts"],
+                    english_definitions_path=fixture_hb["defs"],
+                    target_header_path=fixture_hb["header"],
+                    compile_context_path=ctx,
+                    event_root_path=fixture_hb["events"],
+                    fixed_width_aliases_path=fixture_hb["aliases"],
+                    font_metrics=metrics_ok,
+                )
+
+            # 3. Stock empty 0x0000 sentinel in ItemData.nameTextId (ITEM_NONE) is excluded cleanly
+            #    from fixed-width label records, while ItemData.descTextId gets 192px Talk help-box limit.
+            src.write_text(
+                '#include "global.h"\n#include "bmitem.h"\n'
+                "const struct ItemData gDescProbe[2] = {\n"
+                "    { .nameTextId = 0, .number = 0 },\n"
+                "    { .nameTextId = 1, .descTextId = 2, .number = 1 },\n"
+                "};\n",
+                encoding="ascii",
+            )
+            # 35 * 6px = 210px (> 192px help-box, <= 240px system) -> MUST FAIL for descTextId!
+            fixture_desc = _write_minimal_fixture(
+                work / "desc_192",
+                en_texts=[
+                    ("MSG_000", "[X]"),
+                    ("MSG_001", "Sword[X]"),
+                    ("MSG_002", "A" * 35 + "[X]"),
+                ],
+            )
+            with self.assertRaisesRegex(GameCatalogError, "exceeding 192px"):
+                admit_english_catalog(
+                    english_texts_path=fixture_desc["texts"],
+                    english_definitions_path=fixture_desc["defs"],
+                    target_header_path=fixture_desc["header"],
+                    compile_context_path=ctx,
+                    event_root_path=fixture_desc["events"],
+                    fixed_width_aliases_path=fixture_desc["aliases"],
+                    font_metrics=metrics_ok,
+                )
+            # With a fitting description (<= 192px), ITEM_NONE nameTextId=0 empty sentinel MUST PASS!
+            fixture_ok = _write_minimal_fixture(
+                work / "item_none_ok",
+                en_texts=[("MSG_000", "[X]"), ("MSG_001", "Sword[X]"), ("MSG_002", "Sharp[X]")],
+            )
+            ok_rep = admit_english_catalog(
+                english_texts_path=fixture_ok["texts"],
+                english_definitions_path=fixture_ok["defs"],
+                target_header_path=fixture_ok["header"],
+                compile_context_path=ctx,
+                event_root_path=fixture_ok["events"],
+                fixed_width_aliases_path=fixture_ok["aliases"],
+                font_metrics=metrics_ok,
+            )
+            self.assertEqual(ok_rep["target_count"], 3)
+
+            # 4. Substitution width ([Tact]/[Item]) + Talk [A] (+12px) catch overflow!
+            src.write_text(
+                '#include "global.h"\n#include "scene.h"\n'
+                "void ShowTalk(void) { StartTalkMsg(0, 0, 1); }\n",
+                encoding="ascii",
+            )
+            # 39 * 6px = 234px <= 240px alone, but + 12px for Talk [A] = 246px > 240px!
+            fixture_a = _write_minimal_fixture(
+                work / "talk_a_12px",
+                en_texts=[("MSG_000", "[X]"), ("MSG_001", "A" * 39 + "[A][X]")],
+            )
+            with self.assertRaisesRegex(GameCatalogError, "exceeding 240px"):
+                admit_english_catalog(
+                    english_texts_path=fixture_a["texts"],
+                    english_definitions_path=fixture_a["defs"],
+                    target_header_path=fixture_a["header"],
+                    compile_context_path=ctx,
+                    event_root_path=fixture_a["events"],
+                    fixed_width_aliases_path=fixture_a["aliases"],
+                    font_metrics=metrics_ok,
+                )
+            # 34 * 6px = 204px + [Tact] (7 * 6px = 42px) = 246px > 240px!
+            fixture_tact = _write_minimal_fixture(
+                work / "talk_tact_sub",
+                en_texts=[("MSG_000", "[X]"), ("MSG_001", "A" * 34 + "[Tact][X]")],
+            )
+            with self.assertRaisesRegex(GameCatalogError, "exceeding 240px"):
+                admit_english_catalog(
+                    english_texts_path=fixture_tact["texts"],
+                    english_definitions_path=fixture_tact["defs"],
+                    target_header_path=fixture_tact["header"],
+                    compile_context_path=ctx,
+                    event_root_path=fixture_tact["events"],
+                    fixed_width_aliases_path=fixture_tact["aliases"],
+                    font_metrics=metrics_ok,
+                )
+
+            # 5. CJK inventory threads compiled observations so replacement events contribute Talk glyphs.
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "EAstdlib.h"\n'
+                "CONST_DATA EventScr EvTalkInv[] = {\n"
+                "    TEXTSTART\n    TEXTSHOW(1)\n    TEXTEND\n    REMA\n    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            fixture_inv = _write_minimal_fixture(
+                work / "cjk_inv",
+                en_texts=[("MSG_000", "[X]"), ("MSG_001", "Event[X]")],
+                ja_texts=["", "算"],
+            )
+            style_strings, _, _ = _runtime_catalog_usage(
+                ROOT,
+                "ja",
+                compile_context_path=ctx,
+                catalog_overrides={
+                    "english_texts_path": fixture_inv["texts"],
+                    "english_definitions_path": fixture_inv["defs"],
+                    "target_header_path": fixture_inv["header"],
+                    "mapping_path": fixture_inv["mapping"],
+                    "ja_indexed_path": fixture_inv["ja_indexed"],
+                    "ja_raw_path": fixture_inv["ja_raw"],
+                    "zh_indexed_path": fixture_inv["zh_indexed"],
+                    "zh_raw_path": fixture_inv["zh_raw"],
+                    "authored_paths": {},
+                },
+            )
+            self.assertTrue(any("算" in s for s in style_strings["talk"]))
+
 
 if __name__ == "__main__":
     unittest.main()

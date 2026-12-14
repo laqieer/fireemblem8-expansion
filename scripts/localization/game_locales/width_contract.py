@@ -383,16 +383,195 @@ def _ends_rendering(token, renderer: TextRenderer) -> bool:
 
 
 def _caret_padding(token, renderer: TextRenderer) -> int:
-    return 8 if (
+    if token.kind != "control" or token.control is None:
+        return 0
+    if (
         renderer in (
             TextRenderer.BOX,
             TextRenderer.BOX_MEASURE,
             TextRenderer.CG,
             TextRenderer.CG_MEASURE,
         )
-        and token.kind == "control"
         and token.control == 0x03
-    ) else 0
+    ):
+        return 8
+    return 0
+
+
+def _inline_control_advance(token, renderer: TextRenderer) -> int:
+    """Return permanent line-width advance added by engine controls (src/scene.c:GetStrTalkLenUtf8)."""
+    if renderer != TextRenderer.TALK or token.kind != "control" or token.control is None:
+        return 0
+    if token.control == 0x03:  # [A]
+        return 12
+    if token.control in (0x18, 0x19, 0x1A, 0x1B):  # [Yes]/[No]/[BuySell]/[ShopContinue]
+        return 0x80
+    return 0
+
+
+@dataclass(frozen=True)
+class SubstitutionBounds:
+    """Worst-case rendered widths and replacement glyph sets for dynamic text substitutions."""
+    tact_px: int = 0
+    item_px: int = 0
+    char_px: int = 0
+    number_px: int = 0
+    tact_scalars: Tuple[int, ...] = ()
+    item_scalars: Tuple[int, ...] = ()
+    char_scalars: Tuple[int, ...] = ()
+    number_scalars: Tuple[int, ...] = ()
+
+
+_TACTICIAN_GRID_RE = re.compile(
+    r'static const char (sTacticianGrid(?:Ja|ZhHans)[A-Za-z0-9_]+)\[\]\s*=\s*'
+    r'((?:\s*"[^"]*")+)[\s;]*'
+)
+_TACTICIAN_MAX_CHARS = 7
+_TACTICIAN_MAX_CJK_CHARS = 3  # floor(TACTICIAN_NAME_MAX_BYTES=11 / 3 UTF-8 bytes)
+_GOLD_NUMBER_MAX_DIGITS = 6
+
+
+def _tactician_grid_scalars(repo_root: Path, locale: str) -> Tuple[int, ...]:
+    if locale not in ("ja", "zh-Hans"):
+        return tuple(range(0x20, 0x7F))
+    tact_path = repo_root / "src/sio_tactician.c"
+    if not tact_path.is_file():
+        return ()
+    source = tact_path.read_text(encoding="utf-8")
+    prefix = "sTacticianGridJa" if locale == "ja" else "sTacticianGridZhHans"
+    scalars: set[int] = set()
+    for name, literals in _TACTICIAN_GRID_RE.findall(source):
+        if not name.startswith(prefix):
+            continue
+        for chunk in re.findall(r'"([^"]*)"', literals):
+            for ch in chunk:
+                scalars.add(ord(ch))
+    return tuple(sorted(scalars))
+
+
+def compute_substitution_bounds(
+    repo_root: Path,
+    *,
+    metrics: WidthMetrics,
+    target_payloads: Sequence[bytes] | None = None,
+    character_name_ids: Iterable[int] = (),
+    item_name_ids: Iterable[int] = (),
+) -> SubstitutionBounds:
+    """Compute bounded worst-case pixel widths and required glyphs for [Tact]/[Item]/[Char*]/[G]."""
+    digit_scalars = tuple(ord(ch) for ch in "0123456789")
+    digit_widths = [metrics.ascii_widths[s] for s in digit_scalars if s in metrics.ascii_widths]
+    number_px = (max(digit_widths) * _GOLD_NUMBER_MAX_DIGITS) if digit_widths else 0
+
+    ascii_tact_scalars = tuple(
+        s for s in range(0x20, 0x7F) if s in metrics.ascii_widths
+    )
+    max_ascii_tact = max((metrics.ascii_widths[s] for s in ascii_tact_scalars), default=0)
+    tact_grid = _tactician_grid_scalars(repo_root, metrics.locale)
+    max_grid_px = 0
+    for s in tact_grid:
+        w = metrics.ascii_widths.get(s) if s < 0x80 else metrics.cjk_widths.get(s)
+        if w is not None and w > max_grid_px:
+            max_grid_px = w
+    if metrics.locale in ("ja", "zh-Hans"):
+        tact_px = max(max_grid_px * _TACTICIAN_MAX_CJK_CHARS, max_ascii_tact * _TACTICIAN_MAX_CHARS)
+        tact_scalars = tact_grid
+    else:
+        tact_px = max_ascii_tact * _TACTICIAN_MAX_CHARS
+        tact_scalars = ascii_tact_scalars
+
+    def _measure_name_set(ids: Iterable[int]) -> Tuple[int, Tuple[int, ...]]:
+        if target_payloads is None:
+            return 0, ()
+        max_px = 0
+        scalars_seen: set[int] = set()
+        for tid in ids:
+            if not (0 <= tid < len(target_payloads)):
+                continue
+            payload = target_payloads[tid]
+            if tid == 0 and payload == b"\x00":
+                continue
+            toks = _tokenize_payload(
+                payload,
+                source_name=f"substitution target 0x{tid:04X}",
+                native_english=(metrics.locale == "en"),
+            )
+            px = 0
+            for tok in toks:
+                if _visible_scalar(tok):
+                    assert tok.scalar is not None
+                    scalars_seen.add(tok.scalar)
+                    w = (
+                        metrics.ascii_widths.get(tok.scalar)
+                        if tok.scalar < 0x80
+                        else metrics.cjk_widths.get(tok.scalar)
+                    )
+                    if w is None:
+                        w = _NATIVE_ENGLISH_LEGACY_FALLBACK_ASCII.get(tok.scalar)
+                        w = metrics.ascii_widths.get(w, 0) if w is not None else 0
+                    px += w
+                elif tok.kind == "extended" and tok.scalar == 0x20:
+                    px += tact_px
+            if px > max_px:
+                max_px = px
+        return max_px, tuple(sorted(scalars_seen))
+
+    char_px, char_scalars = _measure_name_set(character_name_ids)
+    item_px, item_scalars = _measure_name_set(item_name_ids)
+    return SubstitutionBounds(
+        tact_px=tact_px,
+        item_px=item_px,
+        char_px=char_px,
+        number_px=number_px,
+        tact_scalars=tact_scalars,
+        item_scalars=item_scalars,
+        char_scalars=char_scalars,
+        number_scalars=digit_scalars,
+    )
+
+
+def _substitution_advance(
+    token,
+    *,
+    metrics: WidthMetrics,
+    bounds: SubstitutionBounds | None,
+    source_name: str,
+) -> int:
+    """Return worst-case pixel width for rendered substitution tokens and verify replacement glyphs."""
+    if bounds is None or token.kind != "extended" or token.scalar is None:
+        return 0
+    if token.scalar == 0x20:  # [Tact]
+        for s in bounds.tact_scalars:
+            try:
+                _scalar_width(s, metrics)
+            except TextWidthContractError as error:
+                raise TextWidthContractError(f"{source_name} ([Tact] replacement): {error}") from error
+        return bounds.tact_px
+    if token.scalar == 0x22:  # [Item]
+        for s in bounds.item_scalars:
+            try:
+                _scalar_width(s, metrics)
+            except TextWidthContractError as error:
+                raise TextWidthContractError(f"{source_name} ([Item] replacement): {error}") from error
+        return bounds.item_px
+    if token.scalar in (0x12, 0x13, 0x14, 0x15):  # [Char0..3]
+        for s in bounds.char_scalars:
+            try:
+                _scalar_width(s, metrics)
+            except TextWidthContractError as error:
+                raise TextWidthContractError(f"{source_name} ([Char] replacement): {error}") from error
+        return bounds.char_px
+    if token.scalar == 0x05:  # [G]
+        for s in bounds.number_scalars:
+            try:
+                _scalar_width(s, metrics)
+            except TextWidthContractError as error:
+                raise TextWidthContractError(f"{source_name} ([G] replacement): {error}") from error
+        return bounds.number_px
+    return 0
+
+
+def _is_substitution_token(token) -> bool:
+    return token.kind == "extended" and token.scalar in (0x05, 0x12, 0x13, 0x14, 0x15, 0x20, 0x22)
 
 
 def _is_non_cjk_word_char(char: str) -> bool:
@@ -479,6 +658,7 @@ def insert_safe_line_breaks(
     max_pixels: int,
     source_name: str,
     renderer: TextRenderer = TextRenderer.TEXT,
+    substitution_bounds: SubstitutionBounds | None = None,
 ) -> Tuple[bytes, int]:
     """Wrap every physical rendering line in O(N) without modifying authored controls."""
 
@@ -498,13 +678,48 @@ def insert_safe_line_breaks(
         token = tokens[idx]
         if _visible_scalar(token):
             assert token.scalar is not None
-            if previous_visible is not None and _safe_break(previous_visible, token):
-                last_safe_idx = idx
+            if previous_visible is not None and (
+                _is_substitution_token(previous_visible)
+                or _safe_break(previous_visible, token)
+            ):
+                if _is_substitution_token(previous_visible):
+                    # Allow break after substitution before whitespace or CJK non-closing char.
+                    right_char = chr(token.scalar)
+                    if (
+                        token.scalar == LEGACY_SJIS_SPACE_SCALAR
+                        or right_char.isspace()
+                        or (not _is_non_cjk_word_char(right_char) and right_char not in _CJK_CLOSING_PUNCTUATION)
+                    ):
+                        last_safe_idx = idx
+                else:
+                    last_safe_idx = idx
             try:
                 width += _scalar_width(token.scalar, metrics)
             except TextWidthContractError as error:
                 raise TextWidthContractError(f"{source_name}: {error}") from error
             previous_visible = token
+        elif _is_substitution_token(token):
+            if previous_visible is not None:
+                if _is_substitution_token(previous_visible):
+                    last_safe_idx = idx
+                else:
+                    assert previous_visible.scalar is not None
+                    left_char = chr(previous_visible.scalar)
+                    if (
+                        previous_visible.scalar == LEGACY_SJIS_SPACE_SCALAR
+                        or left_char.isspace()
+                        or (not _is_non_cjk_word_char(left_char) and left_char not in _CJK_OPENING_PUNCTUATION)
+                    ):
+                        last_safe_idx = idx
+            width += _substitution_advance(
+                token,
+                metrics=metrics,
+                bounds=substitution_bounds,
+                source_name=source_name,
+            )
+            previous_visible = token
+        else:
+            width += _inline_control_advance(token, renderer)
         measured = width + _caret_padding(token, renderer)
         if measured > max_pixels:
             if last_safe_idx is None:
@@ -545,6 +760,7 @@ def validate_token_widths(
     max_pixels: int | None,
     source_name: str,
     renderer: TextRenderer = TextRenderer.TEXT,
+    substitution_bounds: SubstitutionBounds | None = None,
 ) -> Dict[str, int]:
     boundaries = _renderer_line_boundaries(tokens, renderer)
     width = 0
@@ -560,10 +776,24 @@ def validate_token_widths(
                 raise TextWidthContractError(f"{source_name}: {error}") from error
             saw_visible = True
             continue
+        if _is_substitution_token(token):
+            sub_px = _substitution_advance(
+                token,
+                metrics=metrics,
+                bounds=substitution_bounds,
+                source_name=source_name,
+            )
+            width += sub_px
+            saw_visible = True
+            continue
+        inline_adv = _inline_control_advance(token, renderer)
+        if inline_adv:
+            width += inline_adv
+            saw_visible = True
         padding = _caret_padding(token, renderer)
         if padding:
             saw_visible = True
-        if not padding and token.offset not in boundaries:
+        if not padding and not inline_adv and token.offset not in boundaries:
             continue
         measured_width = width + padding
         if saw_visible:
@@ -594,6 +824,7 @@ def validate_payload_width(
     max_pixels: int | None,
     source_name: str,
     renderer: TextRenderer = TextRenderer.TEXT,
+    substitution_bounds: SubstitutionBounds | None = None,
 ) -> Dict[str, int]:
     """Reject any control-delimited rendered line exceeding its VWF limit."""
 
@@ -605,6 +836,7 @@ def validate_payload_width(
         max_pixels=max_pixels,
         source_name=source_name,
         renderer=renderer,
+        substitution_bounds=substitution_bounds,
     )
 
 
@@ -722,8 +954,39 @@ def _direct_box_target_ids(repo_root: Path, target_count: int) -> Mapping[int, s
     return found
 
 
+def _direct_system_target_ids(repo_root: Path, target_count: int) -> Mapping[int, str]:
+    """Fallback source scan for explicit System-font direct Text consumers."""
+    found: Dict[int, str] = {}
+    macros = _msg_macro_values(repo_root)
+    call_patterns = (
+        ("PutSioText", r"\bPutSioText\s*\(\s*(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*,"),
+        ("NewPopup_VerySimple", r"\bNewPopup_VerySimple\s*\(\s*(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*,"),
+        ("SetPrepScreenMenuItem", r"\bSetPrepScreenMenuItem\s*\(\s*[^,;{}]+,\s*[^,;{}]+,\s*[^,;{}]+,\s*(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*,"),
+    )
+    for path in sorted((repo_root / "src").glob("*.c")):
+        source = path.read_text(encoding="utf-8", errors="replace")
+        for fn_name, pattern in call_patterns:
+            for token in re.findall(pattern, source):
+                target = macros.get(token) if token.startswith("MSG_") else int(token, 0)
+                if target is not None and 0 <= target < target_count:
+                    found[target] = f"{fn_name} system consumer in {path.name}"
+        if "PutSioText" in source or "gLinkArenaStatusMsg" in source:
+            cleaned = re.sub(r"/\*.*?\*/", "", source, flags=re.DOTALL)
+            cleaned = re.sub(r"//[^\n]*", "", cleaned)
+            for arr_match in re.finditer(
+                r"\bgLinkArenaStatusMsg\s*\[[^\]]*\]\s*=\s*\{([^}]+)\}",
+                cleaned,
+                re.DOTALL,
+            ):
+                for tok in re.findall(r"(?:0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)", arr_match.group(1)):
+                    val = macros.get(tok) if tok.startswith("MSG_") else int(tok, 0)
+                    if val is not None and 0 <= val < target_count:
+                        found[val] = f"PutSioText table gLinkArenaStatusMsg consumer in {path.name}"
+    return found
+
+
 def _direct_helpbox_target_ids(repo_root: Path, target_count: int) -> Mapping[int, str]:
-    """Fallback source scan for StartHelpBox* and StartPrepErrorHelpbox Talk-font consumers."""
+    """Fallback source scan for StartHelpBox*, StartPrepErrorHelpbox, SetPrepScreenMenuItem help, and menu/list help fields."""
     found: Dict[int, str] = {}
     macros = _msg_macro_values(repo_root)
     call_patterns = (
@@ -732,14 +995,26 @@ def _direct_helpbox_target_ids(repo_root: Path, target_count: int) -> Mapping[in
         ("StartHelpBoxExt_Unk", r"\bStartHelpBoxExt_Unk\s*\(\s*[^,;{}]+,\s*[^,;{}]+,\s*(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*\)"),
         ("StartHelpBoxTextInit", r"\bStartHelpBoxTextInit\s*\(\s*[^,;{}]+,\s*(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*\)"),
         ("StartPrepErrorHelpbox", r"\bStartPrepErrorHelpbox\s*\(\s*[^,;{}]+,\s*[^,;{}]+,\s*(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*,"),
+        ("SetPrepScreenMenuItem", r"\bSetPrepScreenMenuItem\s*\(\s*[^,;{}]+,\s*[^,;{}]+,\s*[^,;{}]+,\s*[^,;{}]+,\s*(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*\)"),
     )
     for path in sorted((repo_root / "src").glob("*.c")):
         source = path.read_text(encoding="utf-8", errors="replace")
         for fn_name, pattern in call_patterns:
             for token in re.findall(pattern, source):
                 target = macros.get(token) if token.startswith("MSG_") else int(token, 0)
-                if target is not None and 0 <= target < target_count:
+                if target is not None and 0 < target < target_count:
                     found[target] = f"{fn_name} consumer in {path.name}"
+        if "MenuItemDef" in source or "gUnitListScreenFields" in source:
+            for field_name in ("helpMsgId", "helpTextId"):
+                if path.name in ("uiconfig.c", "expansion_ui_prefs.c"):
+                    continue
+                for token in re.findall(
+                    rf"\.{field_name}\s*=\s*(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)",
+                    source,
+                ):
+                    target = macros.get(token) if token.startswith("MSG_") else int(token, 0)
+                    if target is not None and 0 < target < target_count:
+                        found[target] = f"{field_name} help-box consumer in {path.name}"
         if "StartHelpBox" in source:
             cleaned = re.sub(r"/\*.*?\*/", "", source, flags=re.DOTALL)
             cleaned = re.sub(r"//[^\n]*", "", cleaned)
@@ -751,7 +1026,7 @@ def _direct_helpbox_target_ids(repo_root: Path, target_count: int) -> Mapping[in
                 ):
                     for tok in re.findall(r"(?:0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)", arr_match.group(1)):
                         val = macros.get(tok) if tok.startswith("MSG_") else int(tok, 0)
-                        if val is not None and 0 <= val < target_count:
+                        if val is not None and 0 < val < target_count:
                             found[val] = f"StartHelpBox table {sym} consumer in {path.name}"
     return found
 
@@ -830,6 +1105,7 @@ def classify_targets(
     registry: WidthRegistry,
     event_root: Path | None = None,
     compiled_models: Mapping[int, Tuple[EventContinuationModel, ...]] | None = None,
+    compiled_direct_system: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_talk: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_box: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_helpbox: Mapping[int, Tuple[str, ...]] | None = None,
@@ -874,6 +1150,19 @@ def classify_targets(
         )
         uses[target].setdefault(key, set()).add(source)
 
+    def _add_helpbox(target: int, reason: str) -> None:
+        # Help-box consumers (src/statscreen.c, src/helpbox.c:HelpBoxTextScroll_OnLoop)
+        # switch to Talk font (SetTextFontGlyphs(1)), clamp width at 0xC0 (192px), and
+        # break lines only on [NL] (0x01) while ignoring [2NL] (0x02) in UTF-8 builds.
+        add(target, registry.box_context, TextRenderer.TEXT, reason)
+        add(
+            target,
+            registry.box_context,
+            TextRenderer.BOX_MEASURE,
+            reason + " Talk-font box measurement",
+            measure_only=True,
+        )
+
     for target_id in _ending_target_ids(repo_root) & uses.keys():
         add(
             target_id,
@@ -911,6 +1200,7 @@ def classify_targets(
             TextRenderer.TALK,
             "data description talk/text consumer",
         )
+        _add_helpbox(target_id, "data description Talk help-box consumer")
 
     if compiled_models is not None:
         if isinstance(compiled_models, Mapping):
@@ -968,6 +1258,15 @@ def classify_targets(
             else:
                 add(target_id, registry.talk_context, TextRenderer.TALK, source)
 
+    if compiled_direct_system is not None:
+        for target_id, reasons in compiled_direct_system.items():
+            if target_id in uses:
+                for reason in reasons:
+                    add(target_id, registry.default_context, TextRenderer.TEXT, reason)
+    else:
+        for target_id, reason in _direct_system_target_ids(repo_root, target_count).items():
+            add(target_id, registry.default_context, TextRenderer.TEXT, reason)
+
     if compiled_direct_talk is not None:
         for target_id, reasons in compiled_direct_talk.items():
             if target_id in uses:
@@ -1014,17 +1313,7 @@ def classify_targets(
     else:
         helpbox_items = list(_direct_helpbox_target_ids(repo_root, target_count).items())
     for target_id, reason in helpbox_items:
-        # Help-box APIs (src/statscreen.c, src/helpbox.c) set SetTextFontGlyphs(1)
-        # before both GetStringTextBox measurement and HelpBoxTextScroll drawing,
-        # and DisplayHelpBoxObj clamps box width at 0xC0 (192px).
-        add(target_id, registry.box_context, TextRenderer.BOX, reason)
-        add(
-            target_id,
-            registry.box_context,
-            TextRenderer.BOX_MEASURE,
-            reason + " Talk-font box measurement",
-            measure_only=True,
-        )
+        _add_helpbox(target_id, reason)
 
     if compiled_direct_cg is not None:
         cg_items = [
@@ -1122,6 +1411,7 @@ def apply_width_contract(
     fallback_payloads: Sequence[bytes] | None = None,
     event_root: Path | None = None,
     compiled_models: Mapping[int, Tuple[EventContinuationModel, ...]] | None = None,
+    compiled_direct_system: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_talk: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_box: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_helpbox: Mapping[int, Tuple[str, ...]] | None = None,
@@ -1130,6 +1420,8 @@ def apply_width_contract(
     compiled_direct_subtitle: Mapping[int, Tuple[str, ...]] | None = None,
     fixed_label_ids: Iterable[int] | None = None,
     description_target_ids: Iterable[int] | None = None,
+    character_name_targets: Iterable[int] | None = None,
+    item_name_targets: Iterable[int] | None = None,
     font_metrics: SelectedFontMetrics | None = None,
     rewrite: bool = True,
 ) -> Tuple[Tuple[bytes | None, ...], Dict[str, Any]]:
@@ -1149,6 +1441,7 @@ def apply_width_contract(
         registry=registry,
         event_root=event_root,
         compiled_models=compiled_models,
+        compiled_direct_system=compiled_direct_system,
         compiled_direct_talk=compiled_direct_talk,
         compiled_direct_box=compiled_direct_box,
         compiled_direct_helpbox=compiled_direct_helpbox,
@@ -1163,6 +1456,34 @@ def apply_width_contract(
     metrics_by_style = {
         style: load_width_metrics(
             repo_root, locale=locale, style=style, font_metrics=font_metrics,
+        )
+        for style in ("system", "talk")
+    }
+    char_ids = (
+        tuple(character_name_targets)
+        if character_name_targets is not None
+        else (
+            _message_ids(repo_root / SURFACES["character_name_40"]["data_path"])
+            if len(target_payloads) == 3414
+            else ()
+        )
+    )
+    item_ids = (
+        tuple(item_name_targets)
+        if item_name_targets is not None
+        else (
+            _message_ids(repo_root / SURFACES["item_name_56"]["data_path"])
+            if len(target_payloads) == 3414
+            else ()
+        )
+    )
+    sub_bounds_by_style = {
+        style: compute_substitution_bounds(
+            repo_root,
+            metrics=metrics_by_style[style],
+            target_payloads=effective,
+            character_name_ids=char_ids,
+            item_name_ids=item_ids,
         )
         for style in ("system", "talk")
     }
@@ -1195,6 +1516,7 @@ def apply_width_contract(
                     max_pixels=req_max_pixels,
                     source_name=f"{locale} target 0x{target_id:04X} ({item.context})",
                     renderer=item.renderer,
+                    substitution_bounds=sub_bounds_by_style[item.style],
                 )
                 inserted += added
 
@@ -1212,7 +1534,7 @@ def apply_width_contract(
             )
             if (
                 (locale == "en" or fallback)
-                and item.renderer == TextRenderer.BOX
+                and item.context == registry.box_context
                 and _is_canonical_english_box_exception(target_id, rewritten)
             ):
                 max_pixels = None
@@ -1225,6 +1547,7 @@ def apply_width_contract(
                     f"({item.context}/{item.style}/{item.renderer.value})"
                 ),
                 renderer=item.renderer,
+                substitution_bounds=sub_bounds_by_style[item.style],
             )
             observations.append({
                 "context": item.context,

@@ -44,7 +44,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 6
+OBSERVATION_SCHEMA_VERSION = 7
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 
@@ -114,6 +114,38 @@ DIRECT_MESSAGE_CALLS: Mapping[str, tuple[int, ...]] = {
     "StartBoxDialogueExt": (2,),
     "NewPopup_VerySimple": (0,),
 }
+
+# Authoritative 1:1 renderer-family classification for every (func, arg_index) in DIRECT_MESSAGE_CALLS.
+CALL_ARG_RENDERER_FAMILIES: Mapping[tuple[str, int], str] = {
+    ("GetStringFromIndex", 0): "decoder",
+    ("GetStringFromIndexInBuffer", 0): "decoder",
+    ("GetStringFromIndexInBufferWithLimit", 0): "decoder",
+    ("PutSioText", 0): "system",
+    ("NewPopup_VerySimple", 0): "system",
+    ("SetPrepScreenMenuItem", 3): "system",
+    ("SetPrepScreenMenuItem", 4): "helpbox",
+    ("StartHelpBox", 2): "helpbox",
+    ("StartHelpBox_Unk", 2): "helpbox",
+    ("StartHelpBoxExt_Unk", 2): "helpbox",
+    ("StartHelpBoxTextInit", 1): "helpbox",
+    ("StartPrepErrorHelpbox", 2): "helpbox",
+    ("StartBoxDialogue", 2): "box",
+    ("StartBoxDialogueExt", 2): "box",
+    ("StartCgText", 4): "cg",
+    ("StartTalkMsg", 2): "talk",
+    ("StartTalkMsgExt", 2): "talk",
+    ("StartArenaDialogue", 0): "talk",
+}
+
+# Retained struct fields whose consumers are known System or Talk-helpbox renderers.
+HELPBOX_STRUCT_FIELDS: frozenset[tuple[str, str]] = frozenset((
+    ("MenuItemDef", "helpMsgId"),
+    ("UnitListScreenField", "helpTextId"),
+))
+SYSTEM_STRUCT_FIELDS: frozenset[tuple[str, str]] = frozenset((
+    ("MenuItemDef", "nameMsgId"),
+    ("UnitListScreenField", "nameTextId"),
+))
 
 _SPECIAL_TRANSFORM_CALLS = frozenset((
     "StartHelpBox",
@@ -2043,6 +2075,7 @@ def _parse_tree_original(
                     ref_entry: dict[str, Any] = {
                         "caller": caller_fn,
                         "function": func_name,
+                        "arg_index": arg_index,
                         "symbol": sym,
                         "is_shop": is_shop,
                         "offset_delta": offset_delta,
@@ -2616,6 +2649,7 @@ def extract_renderer_observations(
         "item_name_56": set(),
     }
     description_targets: set[int] = set()
+    direct_system: dict[int, set[str]] = {}
     direct_talk: dict[int, set[str]] = {}
     direct_box: dict[int, set[str]] = {}
     direct_helpbox: dict[int, set[str]] = {}
@@ -2628,29 +2662,30 @@ def extract_renderer_observations(
         "ClassData": "class_name_64",
         "ItemData": "item_name_56",
     }
-    direct_talk_funcs = frozenset(("StartArenaDialogue", "StartTalkMsg", "StartTalkMsgExt"))
-    direct_box_funcs = frozenset(("StartBoxDialogue", "StartBoxDialogueExt"))
-    direct_helpbox_funcs = frozenset((
-        "StartHelpBox",
-        "StartHelpBox_Unk",
-        "StartHelpBoxExt_Unk",
-        "StartHelpBoxTextInit",
-        "StartPrepErrorHelpbox",
-    ))
-    direct_cg_funcs = frozenset(("StartCgText",))
 
     def _record_renderer_call(
-        fn: str, tid: int, src: str, *, viewport_px: int | None = None
+        fn: str,
+        tid: int,
+        src: str,
+        *,
+        arg_index: int | None = None,
+        viewport_px: int | None = None,
     ) -> None:
         if not (0 <= tid < target_count):
             return
-        if fn in direct_talk_funcs:
+        if arg_index is None:
+            args = DIRECT_MESSAGE_CALLS.get(fn, ())
+            arg_index = args[0] if len(args) == 1 else -1
+        family = CALL_ARG_RENDERER_FAMILIES.get((fn, arg_index))
+        if family == "system":
+            direct_system.setdefault(tid, set()).add(f"{fn} system consumer in {src}")
+        elif family == "talk":
             direct_talk.setdefault(tid, set()).add(f"{fn} consumer in {src}")
-        elif fn in direct_box_funcs:
+        elif family == "box":
             direct_box.setdefault(tid, set()).add(f"{fn} consumer in {src}")
-        elif fn in direct_helpbox_funcs:
+        elif family == "helpbox":
             direct_helpbox.setdefault(tid, set()).add(f"{fn} consumer in {src}")
-        elif fn in direct_cg_funcs:
+        elif family == "cg":
             direct_cg.setdefault(tid, set()).add(f"{fn} consumer in {src}")
             if isinstance(viewport_px, int) and viewport_px > 0:
                 prev = direct_cg_widths.get(tid)
@@ -2672,12 +2707,21 @@ def extract_renderer_observations(
                 surface_targets[struct_to_surface[sname]].add(val)
             elif fname in ("descTextId", "useDescTextId") and sname in struct_to_surface and val != 0:
                 description_targets.add(val)
+            elif (sname, fname) in HELPBOX_STRUCT_FIELDS and val != 0:
+                direct_helpbox.setdefault(val, set()).add(
+                    f"{sname}.{fname} help-box consumer in {src}"
+                )
+            elif (sname, fname) in SYSTEM_STRUCT_FIELDS and val != 0:
+                direct_system.setdefault(val, set()).add(
+                    f"{sname}.{fname} system consumer in {src}"
+                )
 
         for call in obs.get("direct_calls", ()):
             _record_renderer_call(
                 call["function"],
                 call["value"],
                 src,
+                arg_index=call.get("arg_index"),
                 viewport_px=call.get("viewport_px"),
             )
 
@@ -2713,6 +2757,7 @@ def extract_renderer_observations(
                         fn,
                         val + delta,
                         src,
+                        arg_index=ref.get("arg_index"),
                         viewport_px=ref.get("viewport_px"),
                     )
 
@@ -2743,6 +2788,7 @@ def extract_renderer_observations(
     return {
         "surface_targets": {k: frozenset(v) for k, v in surface_targets.items()},
         "description_targets": frozenset(description_targets),
+        "direct_system": {k: tuple(sorted(v)) for k, v in sorted(direct_system.items())},
         "direct_talk": {k: tuple(sorted(v)) for k, v in sorted(direct_talk.items())},
         "direct_box": {k: tuple(sorted(v)) for k, v in sorted(direct_box.items())},
         "direct_helpbox": {k: tuple(sorted(v)) for k, v in sorted(direct_helpbox.items())},

@@ -595,6 +595,7 @@ def build_fixed_width_label_metrics(
                 if fallback_payloads is None or int(target, 16) in fallback_payloads
             )
             payloads = localized_payloads[locale]
+            effective_target_ids: list[int] = []
             effective_payloads: Dict[int, str] = {}
             payload_widths: Dict[int, int] = {}
             raw_bytes_map: Dict[int, bytes] = {}
@@ -606,11 +607,13 @@ def build_fixed_width_label_metrics(
                     payload = fallback_payloads.get(target)
                     used_fallback = payload is not None
                 if payload is None:
+                    effective_target_ids.append(target)
                     continue
                 # Stock empty message 0x0000 is an unused placeholder sentinel in base tables,
                 # whereas any non-empty message allocated at 0x0000 must still satisfy surface bounds.
                 if target == 0 and payload in (b"\x00", ""):
                     continue
+                effective_target_ids.append(target)
                 if used_fallback:
                     used_fallback_ids.add(target)
                 if isinstance(payload, bytes):
@@ -687,7 +690,7 @@ def build_fixed_width_label_metrics(
                 surface=surface,
                 payloads=effective_payloads,
                 aliases=active_aliases,
-                target_ids=target_ids,
+                target_ids=tuple(effective_target_ids),
                 allocation_pixels=specification["allocation_pixels"],
                 ascii_widths=ascii_widths,
                 cjk_widths=cjk_widths,

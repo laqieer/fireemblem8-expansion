@@ -115,7 +115,7 @@ class RealGenerateTests(unittest.TestCase):
             self.assertIn("codec_budget", budget["locales"]["zh-Hans"])
             self.assertIn("codec_budget", budget["shared_english"])
             self.assertEqual(budget["compiled_locales"], ["en", "ja", "zh-Hans"])
-            for locale, inserted in (("ja", 1), ("zh-Hans", 8)):
+            for locale, inserted in (("ja", 2), ("zh-Hans", 10)):
                 width = report["width_validation"][locale]
                 self.assertEqual(width["target_count"], 3414)
                 self.assertEqual(width["unclassified_target_count"], 0)
@@ -123,12 +123,12 @@ class RealGenerateTests(unittest.TestCase):
                 self.assertEqual(
                     width["context_counts"],
                     {
-                        "box_dialogue_192": 110,
+                        "box_dialogue_192": 527,
                         "cg_dialogue_160": 15,
                         "ending_layout": 99,
                         "fixed_width_label": 331,
                         "subtitle_help_scroll": 22,
-                        "system_default_240": 1750,
+                        "system_default_240": 1705,
                         "talk_dialogue_240": 1460,
                     },
                 )
