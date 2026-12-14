@@ -114,12 +114,13 @@ _SUBSTITUTION_EXTENDED_CONTROLS: frozenset[int] = frozenset((0x05, 0x06, 0x12, 0
 _RENDERER_ALLOWED_SUBSTITUTIONS: Mapping[str, frozenset[int]] = {
     "talk_dialogue_240": frozenset((0x05, 0x20)),
     "box_dialogue_192": frozenset((0x12, 0x13, 0x14, 0x15, 0x20, 0x22)),
-    "system_default_240": frozenset((0x20,)),
+    "system_default_240": frozenset(),
     "character_name_40": frozenset(),
 }
 # Renderer-specific supported extended opcodes (excluding face-move/eye/blink handled separately).
 # TalkInterpret (src/scene.c) has no handlers for 0x12..0x15, 0x22 ([Item]), or 0x23 ([SetName]);
-# 0x06 (userString) is rejected as unqualified dynamic substitution.
+# 0x06 (userString) is rejected as unqualified dynamic substitution; System GetStringFromIndex does
+# not invoke StrInsertTact so 0x20 ([Tact]) is also excluded from system_default_240.
 _RENDERER_ALLOWED_EXTENDED_CONTROLS: Mapping[str, frozenset[int]] = {
     "talk_dialogue_240": frozenset((
         0x04,  # [BreakTalk]
@@ -130,7 +131,7 @@ _RENDERER_ALLOWED_EXTENDED_CONTROLS: Mapping[str, frozenset[int]] = {
         0x12, 0x13, 0x14, 0x15, 0x20, 0x22,
         0x21, 0x25,
     )),
-    "system_default_240": frozenset((0x20,)),
+    "system_default_240": frozenset(),
     "character_name_40": frozenset(),
 }
 # Extended controls that operate on sTalkState->faces[activeFaceSlot] (src/scene.c:1120-1205).
@@ -425,10 +426,9 @@ def _check_payload_controls(
     for token in tokens:
         if token.kind == "scalar" and token.scalar is not None:
             if not chr(token.scalar).isspace():
-                if (
-                    renderer == "talk_dialogue_240"
-                    and declared_pids
-                    and (active_slot is None or active_slot not in loaded_slots)
+                if renderer == "talk_dialogue_240" and (
+                    (declared_pids and (active_slot is None or active_slot not in loaded_slots))
+                    or (active_slot is not None and active_slot not in loaded_slots)
                 ):
                     raise GradoNarrativeError(
                         f"{locale}:{seg_id}: talk_dialogue_240 rendered text requires an active loaded face"

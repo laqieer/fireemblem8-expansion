@@ -546,6 +546,25 @@ class GradoNarrativeHostTests(unittest.TestCase):
             with self.assertRaisesRegex(GradoNarrativeError, r"requires an active loaded face"):
                 self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
+            # 9f. Negative controls (4913603794 & 4913603848):
+            #     - Speakerless narration selecting [OpenMidLeft] without a face is rejected.
+            #     - [Tact] on system_default_240 (GetStringFromIndex without StrInsertTact) is rejected.
+            d = _copy_text_dir(root_tmp / "speakerless_open_slot")
+            for loc in ("en", "ja", "zh-Hans"):
+                cat = json.loads((d / f"catalog.{loc}.json").read_text(encoding="utf-8"))
+                cat["strings"]["SCN-WM-CH00.PART1"] = "[OpenMidLeft]Hi[A][X]"
+                (d / f"catalog.{loc}.json").write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaisesRegex(GradoNarrativeError, r"requires an active loaded face"):
+                self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
+            d = _copy_text_dir(root_tmp / "system_tact")
+            for loc in ("en", "ja", "zh-Hans"):
+                cat = json.loads((d / f"catalog.{loc}.json").read_text(encoding="utf-8"))
+                cat["strings"]["UI-TITLE-CH-00"] = "[Tact][X]"
+                (d / f"catalog.{loc}.json").write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaisesRegex(GradoNarrativeError, r"extended control 0x80 0x20 is unsupported"):
+                self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
 
 @unittest.skipUnless(
     shutil.which("arm-none-eabi-gcc"),
