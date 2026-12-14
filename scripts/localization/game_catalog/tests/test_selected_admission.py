@@ -2619,6 +2619,273 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             )
             validate_compiled_references(ctx, target_count=3)
 
+            # 7 (Round-17). Static helper relocated via STT_SECTION + addend (.rodata+N) still resolves CALL!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "static const EventScr sPad[] = { NoFade ENDA };\n"
+                "static const EventScr sStaticShow[] = { TEXTSHOW(0xFFFF) REMA ENDA };\n"
+                "const EventScr gStaticCaller[] = {\n"
+                "    CALL(sPad)\n"
+                "    SVAL(2, 99)\n"
+                "    CALL(sStaticShow)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 8 (Round-17). Transitive local replay root (`Caller -> static Bridge -> ExtShow`) catches dangling ID 99!
+            src_ext.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gExtShow[] = { TEXTSHOW(0xFFFF) REMA ENDA };\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern const EventScr gExtShow[];\n"
+                "static const EventScr sBridge[] = { CALL(gExtShow) ENDA };\n"
+                "const EventScr gTransitiveCaller[] = {\n"
+                "    SVAL(2, 99)\n"
+                "    CALL(sBridge)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 9 (Round-17). Exported global wrapper calling private local setter propagates slot & mode across units!
+            src_ext.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "static const EventScr sPrivateSet[] = { TUTORIALTEXTBOXSTART SVAL(2, 99) ENDA };\n"
+                "const EventScr gGlobalWrap[] = { CALL(sPrivateSet) ENDA };\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern const EventScr gGlobalWrap[];\n"
+                "const EventScr gCallWrap[] = {\n"
+                "    CALL(gGlobalWrap)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 10 (Round-17). Private `static Show` with an external CALL never shadows another unit's global `Show`!
+            src_third = work / "third_r17.c"
+            ctx_three = _write_context(
+                work / "ctx_r17_three.json",
+                [
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/ext_r15.c",
+                        source_path=src_ext,
+                        object_path=work / "ext_r15.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/probe_r15.c",
+                        source_path=src,
+                        object_path=work / "probe_r15.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/third_r17.c",
+                        source_path=src_third,
+                        object_path=work / "third_r17.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                ],
+            )
+            # Unit 0 defines external `gSharedShow` that sets dangling 99 and `gExtNoOp`.
+            src_ext.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gExtNoOp[] = { NoFade ENDA };\n"
+                "const EventScr gSharedShow[] = { SVAL(2, 99) ENDA };\n",
+                encoding="ascii",
+            )
+            # Unit 1 defines a PRIVATE `static gSharedShow` with an external CALL (so it is exported locally),
+            # placed AFTER Unit 0 in observation order — must NOT overwrite global `gSharedShow`!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern const EventScr gExtNoOp[];\n"
+                "static const EventScr gSharedShow[] = { CALL(gExtNoOp) SVAL(2, 1) ENDA };\n"
+                "const EventScr gUsePrivate[] = { CALL(gSharedShow) TEXTSHOW(0xFFFF) ENDA };\n",
+                encoding="ascii",
+            )
+            # Unit 2 calls external `gSharedShow` -> must resolve to Unit 0's global (99) and FAIL!
+            src_third.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern const EventScr gSharedShow[];\n"
+                "const EventScr gUseGlobal[] = { CALL(gSharedShow) TEXTSHOW(0xFFFF) ENDA };\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx_three, target_count=3)
+
+            # 11 (Round-17). Debug `-g3` builds emit `#define INCBIN_U8(...) __FE8_INCBIN_STUB__({0})`
+            # in `-E` output; directive lines must be ignored so real debug INCBIN units pass cleanly!
+            unit_g3 = _unit_dict(
+                self.compiler,
+                logical_source="src/probe_r15.c",
+                source_path=src,
+                object_path=work / "probe_r15.o",
+                extra_flags=("-Og", "-g3"),
+            )
+            unit_g3["preprocessor_argv"] = ["dummy-preproc"]
+            ctx_g3 = _write_context(work / "ctx_g3_incbin.json", [unit_g3])
+            src.write_text(
+                '#include "global.h"\n'
+                'const u8 gGfxBlob[] = INCBIN_U8("foo.4bpp");\n',
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx_g3, target_count=3)
+
+            # 12 (Round-18). EventScr_TextShowWithFadeIn and EventScr_SetBackground preserve slots 2 & 3!
+            src_ext.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n'
+                "const EventScr gExtNoOp[] = { EvtReturn };\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern const EventScr EventScr_TextShowWithFadeIn[];\n"
+                "const EventScr gPreserveSlot2[] = {\n"
+                "    SVAL(2, 99)\n"
+                "    CALL(EventScr_TextShowWithFadeIn)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern const EventScr EventScr_SetBackground[];\n"
+                "extern const EventScr Event_TextWithBG[];\n"
+                "const EventScr gPreserveSlot3[] = {\n"
+                "    SVAL(3, 99)\n"
+                "    CALL(EventScr_SetBackground)\n"
+                "    CALL(Event_TextWithBG)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 13 (Round-18). Opcode 0x0B (EvtEnqueueCallDirectly) does NOT clear slot 2!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern const EventScr gExtNoOp[];\n"
+                "const EventScr gEnqueuePreservesSlot[] = {\n"
+                "    SVAL(2, 99)\n"
+                "    EvtEnqueueCallDirectly(gExtNoOp)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 14 (Round-18). Call-only helper (`TEXTSHOW(1); ENDA`) continued in caller (`TEXTCONT; REMA`)
+            # produces ONLY continuation_count == 1 (no spurious standalone 0-continuation requirement)!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gStartHelper[] = { TEXTSHOW(1) ENDA };\n"
+                "const EventScr gContinueCaller[] = {\n"
+                "    CALL(gStartHelper)\n"
+                "    TEXTCONT\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            conts_call, _ = validate_compiled_references(ctx, target_count=3)
+            self.assertEqual({m.continuation_count for m in conts_call[1]}, {1})
+
+            # Cross-unit call-only helper also validates ONLY in caller context!
+            src_ext.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gExtStartHelper[] = { TEXTSHOW(2) ENDA };\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern const EventScr gExtStartHelper[];\n"
+                "const EventScr gCrossContinueCaller[] = {\n"
+                "    CALL(gExtStartHelper)\n"
+                "    TEXTCONT\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            conts_xcall, _ = validate_compiled_references(ctx, target_count=3)
+            self.assertEqual({m.continuation_count for m in conts_xcall[2]}, {1})
+
+            # 15 (Round-18). Expansion-UI MenuItemDef entries (ExpansionMapMenuItem_Draw) hold
+            # ExpansionMsgId values, not gameplay MSG_* indices, so ID 99 passes a 3-target catalog!
+            src_ext.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n'
+                "const EventScr gExtNoOp[] = { EvtReturn };\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n#include "uimenu.h"\n'
+                "int ExpansionMapMenuItem_Draw(struct MenuProc *m, struct MenuItemProc *item);\n"
+                "const struct MenuItemDef gExpMenu[] = {\n"
+                "    { .nameMsgId = 99, .helpMsgId = 99, .onDraw = ExpansionMapMenuItem_Draw },\n"
+                "    { 0 }\n"
+                "};\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
+            # 16 (Round-19). CALL with nonzero relocation entry offset (`gHelper + 2`) skips
+            # the leading `SVAL(2, 1)` instruction and consumes caller's dangling slot 2 = 99!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gOffsetHelper[] = {\n"
+                "    SVAL(2, 1)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n"
+                "const EventScr gOffsetCaller[] = {\n"
+                "    SVAL(2, 99)\n"
+                "    CALL(gOffsetHelper + 2)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 17 (Round-19). Array-valued struct field `helpMsgId[1] = { 1 }` is recorded in
+            # `special_transform_targets` despite its indexed display name `helpMsgId[0]`!
+            src.write_text(
+                '#include "global.h"\n'
+                "struct HelpArrRow { u16 helpMsgId[2]; };\n"
+                "const struct HelpArrRow gHelpArr = { .helpMsgId = { 1, 2 } };\n",
+                encoding="ascii",
+            )
+            _, summary_arr = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, summary_arr["special_transform_targets"])
+            self.assertIn(2, summary_arr["special_transform_targets"])
+
 
 if __name__ == "__main__":
     unittest.main()
