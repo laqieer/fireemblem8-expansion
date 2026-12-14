@@ -2816,6 +2816,38 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             )
             validate_compiled_references(ctx, target_count=3)
 
+            # 16 (Round-19). CALL with nonzero relocation entry offset (`gHelper + 2`) skips
+            # the leading `SVAL(2, 1)` instruction and consumes caller's dangling slot 2 = 99!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gOffsetHelper[] = {\n"
+                "    SVAL(2, 1)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n"
+                "const EventScr gOffsetCaller[] = {\n"
+                "    SVAL(2, 99)\n"
+                "    CALL(gOffsetHelper + 2)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 17 (Round-19). Array-valued struct field `helpMsgId[1] = { 1 }` is recorded in
+            # `special_transform_targets` despite its indexed display name `helpMsgId[0]`!
+            src.write_text(
+                '#include "global.h"\n'
+                "struct HelpArrRow { u16 helpMsgId[2]; };\n"
+                "const struct HelpArrRow gHelpArr = { .helpMsgId = { 1, 2 } };\n",
+                encoding="ascii",
+            )
+            _, summary_arr = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, summary_arr["special_transform_targets"])
+            self.assertIn(2, summary_arr["special_transform_targets"])
+
 
 if __name__ == "__main__":
     unittest.main()

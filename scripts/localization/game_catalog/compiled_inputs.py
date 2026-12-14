@@ -44,7 +44,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 7
+OBSERVATION_SCHEMA_VERSION = 8
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 
 # Exact item-index article rules from src/bmitem.c:GetItemNameWithArticle.
@@ -1157,6 +1157,7 @@ def _parse_eventscr_ir(
     if event_typedef == "EventListScr" and _is_valid_event_list_table(words, rel_map):
         return None
     insts: list[list[Any]] = []
+    inst_offsets: list[int] = []
     call_reloc_offsets: list[int] = []
     index = 0
     undecodable_word: int | None = None
@@ -1191,11 +1192,16 @@ def _parse_eventscr_ir(
             undecodable_val = w0
             break
         has_rel = any(((index + k) * 4) in rel_map for k in range(1, wlen))
-        call_target = rel_map.get((index + 1) * 4) if wlen >= 2 else None
+        raw_rel = rel_map.get((index + 1) * 4) if wlen >= 2 else None
+        if isinstance(raw_rel, tuple):
+            call_target, call_entry_off = raw_rel
+        else:
+            call_target, call_entry_off = raw_rel, 0
         if cmd == 0x0A and call_target:
             call_reloc_offsets.append((index + 1) * 4)
         extra0 = words[index + 1] if wlen >= 2 else None
-        insts.append([cmd, sub, arg0, extra0, has_rel, call_target])
+        inst_offsets.append(index * 4)
+        insts.append([cmd, sub, arg0, extra0, has_rel, call_target, call_entry_off])
         index += wlen
 
     if not insts:
@@ -1208,6 +1214,7 @@ def _parse_eventscr_ir(
     return {
         "typedef": event_typedef,
         "insts": insts,
+        "inst_offsets": inst_offsets,
         "undecodable_word": undecodable_word,
         "undecodable_val": undecodable_val,
         "call_reloc_offsets": call_reloc_offsets,
@@ -1313,7 +1320,9 @@ def _decode_eventscr_ir(
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
             continue
 
-        cmd, sub, arg0, extra0, has_rel, call_target = insts[pc]
+        raw_inst = insts[pc]
+        cmd, sub, arg0, extra0, has_rel, call_target = raw_inst[:6]
+        call_entry_off = raw_inst[6] if len(raw_inst) > 6 else 0
         next_slot2, next_slot3 = slot2, slot3
 
         if cmd == 0x05:  # EV_CMD_SVAL
@@ -1366,15 +1375,30 @@ def _decode_eventscr_ir(
                     and all((frame[0], frame[1]) != resolved_callee for frame in call_stack)
                 ):
                     callee_unit, callee_sym = resolved_callee
+                    entry_pc = 0
+                    if call_entry_off:
+                        callee_offsets = _get_ir(callee_unit, callee_sym).get("inst_offsets", ())
+                        try:
+                            entry_pc = callee_offsets.index(call_entry_off)
+                        except ValueError as err:
+                            raise CompiledInputError(
+                                f"event {cur_sym}: CALL target {callee_sym}+{call_entry_off} "
+                                "does not land on an EventScr instruction boundary"
+                            ) from err
                     if called_targets_out is not None:
                         called_targets_out.add(resolved_callee)
                     stack.append((
-                        callee_unit, callee_sym, 0,
+                        callee_unit, callee_sym, entry_pc,
                         (*call_stack, (cur_unit, cur_sym, pc + 1)),
                         target_id, start_kind, cont, skipped,
                         active_mode, text_mode, next_slot2, next_slot3,
                     ))
                     continue
+                if call_entry_off and call_target:
+                    raise CompiledInputError(
+                        f"event {cur_sym}: CALL target {call_target}+{call_entry_off} "
+                        "has an unresolvable nonzero entry offset"
+                    )
                 next_slot2, next_slot3 = None, None
         elif cmd == 0x0D:  # ASMC (0x0B ENQUEUE_CALL only queues an event without altering slots)
             next_slot2, next_slot3 = None, None
@@ -1471,7 +1495,7 @@ def _decode_eventscr_ir(
         elif cmd == 0x0C:  # EV_CMD_BRANCH (BEQ/BNE/...)
             taken_skip: bool | None = None
             if pc > 0 and target_id is not None and extra0 is not None and not has_rel:
-                prev_cmd, prev_sub, prev_arg0, _, _, _ = insts[pc - 1]
+                prev_cmd, prev_sub, prev_arg0 = insts[pc - 1][:3]
                 s1 = extra0 & 0xFFFF
                 s2 = (extra0 >> 16) & 0xFFFF
                 if (
@@ -3667,11 +3691,13 @@ def observe_compile_unit(
             raw = sec["data"][offset : offset + size]
             sec_relocs = relocs.get(shndx, {})
             rmap: dict[int, str] = {}
+            ev_rmap: dict[int, tuple[str, int]] = {}
             for r_off, entry in sec_relocs.items():
                 if offset <= r_off < offset + size:
                     rel_local = r_off - offset
                     _r_sym_idx, r_sym_name, r_sym_type, r_sym_shndx, _r_sym_val = entry
                     resolved_name = r_sym_name
+                    entry_offset = 0
                     if r_sym_type == 3 and 0 < r_sym_shndx < len(sections):  # STT_SECTION
                         if rel_local + 4 <= len(raw):
                             (addend,) = struct.unpack_from("<I", raw, rel_local)
@@ -3679,9 +3705,19 @@ def observe_compile_unit(
                                 elf_by_loc.get((r_sym_shndx, addend))
                                 or elf_func_by_loc.get((r_sym_shndx, addend & ~1))
                             )
+                            if target_sym is None:
+                                # Match interior offset (`CALL(sStaticHelper + 2)`).
+                                for (t_shndx, t_off), cand in elf_by_loc.items():
+                                    if t_shndx == r_sym_shndx and t_off <= addend < t_off + cand["size"]:
+                                        target_sym = cand
+                                        entry_offset = addend - t_off
+                                        break
                             if target_sym is not None:
                                 resolved_name = target_sym["name"]
+                    elif rel_local + 4 <= len(raw):
+                        (entry_offset,) = struct.unpack_from("<I", raw, rel_local)
                     rmap[rel_local] = resolved_name
+                    ev_rmap[rel_local] = (resolved_name, entry_offset)
             rset = set(rmap)
 
             event_typedef = _event_array_typedef(dies, type_off)
@@ -3699,7 +3735,7 @@ def observe_compile_unit(
                 continue
 
             if event_typedef is not None:
-                ir = _parse_eventscr_ir(name, raw, rmap, event_typedef=event_typedef)
+                ir = _parse_eventscr_ir(name, raw, ev_rmap, event_typedef=event_typedef)
                 if ir is not None:
                     for rel_off in ir.pop("call_reloc_offsets", ()):
                         unit_call_target_relocs.add((shndx, offset + rel_off))
@@ -4511,7 +4547,8 @@ def validate_compiled_references(
             val = item["value"]
             if val < 0 or val >= target_count:
                 continue
-            if item["field"] == "nameTextId":
+            base_field = item["field"].split("[", 1)[0]
+            if base_field == "nameTextId":
                 # Message ID 0 is a valid nameTextId allocation (not a universal sentinel).
                 if item["struct"] == "ItemData":
                     item_name_targets.add(val)
@@ -4525,10 +4562,10 @@ def validate_compiled_references(
                 val > 0
                 or (
                     val == 0
-                    and item["field"] == "mid"
+                    and base_field == "mid"
                     and item.get("struct") in ("HelpBoxInfo", "HelpBoxProc")
                 )
-            ) and item["field"] in _SPECIAL_TRANSFORM_FIELDS:
+            ) and base_field in _SPECIAL_TRANSFORM_FIELDS:
                 special_transform_targets.add(val)
         redecoded_syms = {
             sym for (oi, sym) in cross_unit_event_results if oi == obs_idx
