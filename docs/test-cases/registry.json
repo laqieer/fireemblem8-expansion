@@ -552,14 +552,16 @@
         "https://github.com/laqieer/fireemblem8-expansion/issues/11",
         "https://github.com/laqieer/fireemblem8-expansion/issues/57",
         "https://github.com/laqieer/fireemblem8-expansion/issues/456",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/457"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/457",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/458"
       ],
       "reference": "docs/debugtools.md",
       "status": "current",
       "required_cases": [
         "TC-CORE-006",
         "TC-DEBUGTOOLS-DEFAULT-DEDUP-001",
-        "TC-DEBUGTOOLS-DORMANT-DEDUP-001"
+        "TC-DEBUGTOOLS-DORMANT-DEDUP-001",
+        "TC-DEBUGTOOLS-OVERRIDE-DEDUP-001"
       ]
     },
     {
@@ -6056,6 +6058,48 @@
         {
           "command": "python3 scripts/check_docs.py --check",
           "evidence": "scripts/check_docs.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-DEBUGTOOLS-OVERRIDE-DEDUP-001",
+      "title": "Real-guard debug override-ID registry and negative controls",
+      "feature_id": "debug-tools",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/458",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/11",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/124"
+      ],
+      "document": "docs/test-cases/debugtools.md",
+      "anchor": "tc-debugtools-override-dedup-001-real-guard-debug-override-id-registry-and-negative-controls",
+      "profiles": [
+        "Build host-only Python 3 suite with host C compiler in supported GNU C11 mode"
+      ],
+      "purpose": "Replace the standalone debug override-ID imitation test with a shared real production registry guard and maintained negative-control checks that actually invoke that guard on temporary mutated and whitespace-reformatted copies of src/debugtools_tools.c.",
+      "prerequisites": "Clean source checkout with Python 3 and a host C compiler; no ROM, emulator, or modified tracked debugtools/menu_def sources.",
+      "actions": "Run DebugToolsOverrideIdRegistryTests in Build host-only mode, verify Build test discovery selects the retained production guard and maintained negative-control test instead of the standalone imitation, and verify temporary copies of src/debugtools_tools.c with a 0xF6 collision and with equivalent whitespace formatting through the real guard.",
+      "expected_result": "Both tests in DebugToolsOverrideIdRegistryTests pass in GNU C11 mode: the unmodified repository sources satisfy all reserved-ID, uniqueness, menu-dispatch, and generated-switch compile checks, and the maintained negative-control test passes on equivalent whitespace formatting while rejecting every collision subtest via the same shared guard.",
+      "negative_control": "Invoking the shared real guard on temporary copies of src/debugtools_tools.c fails when DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID is mutated to reserved phase ID 0xF6 (including after whitespace reformatting), when DEBUGTOOLS_CONVOY_OVERRIDE_ID collides with DEBUGTOOLS_UNIT_OVERRIDE_ID (0xE2), or when DEBUGTOOLS_CONVOY_OVERRIDE_ID collides with src/menu_def.c dispatch ID 0x57; an already-colliding live source fails both tests.",
+      "interactions": "Preserves issue #11 and issue #124 debug-tools override-ID uniqueness, menu_def.c dispatch separation, reserved phase-ID ownership, and GNU C11 switch compilation contracts; no new feature flag, dependency, or conflict.",
+      "save_compatibility": "Host-only test, documentation, and id-space audit index update; no gameplay, profile, save, locale, generated-data, ROM/RAM, or archival behavior change.",
+      "cleanup": "Temporary copies created by the test are removed automatically by tempfile.TemporaryDirectory; remove any manual disposable fixture afterward and keep tracked sources unchanged.",
+      "limitations": "Host regex-parsing and GNU C11 switch-compile evidence only: regex parsing covers the explicit DEBUGTOOLS_*_OVERRIDE_ID = <int>, .overrideId = ..., and overrideId == <int> patterns in these four sources and does not claim arbitrary C syntax coverage, target-ROM execution, or a measured CI speedup.",
+      "automation": [
+        {
+          "command": "GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_debugtools_registry.DebugToolsOverrideIdRegistryTests",
+          "evidence": "tools/gba-playtest/tests/test_debugtools_registry.py"
+        },
+        {
+          "command": "GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -v",
+          "evidence": ".github/workflows/build.yml"
+        },
+        {
+          "command": "python3 scripts/check_docs.py --check",
+          "evidence": "scripts/check_docs.py"
+        },
+        {
+          "command": "python3 -m scripts.generated_data.idspace check",
+          "evidence": "scripts/generated_data/idspace.py"
         }
       ]
     }

@@ -581,3 +581,132 @@ provides host-compiled object symbol-table evidence only; it does not claim
 whole-file immutability, target-ROM execution (which remains separately
 covered by the existing debug and release ROM playtest gates), or a material
 end-to-end CI speedup from removing one duplicate source scan.
+
+## TC-DEBUGTOOLS-OVERRIDE-DEDUP-001: Real-guard debug override-ID registry and negative controls
+
+- **Feature / originating issue:** `debug-tools` /
+  [issue #458](https://github.com/laqieer/fireemblem8-expansion/issues/458)
+  (part of [issue #400](https://github.com/laqieer/fireemblem8-expansion/issues/400)
+  and [issue #391](https://github.com/laqieer/fireemblem8-expansion/issues/391),
+  preserving [issue #11](https://github.com/laqieer/fireemblem8-expansion/issues/11)
+  and [issue #124](https://github.com/laqieer/fireemblem8-expansion/issues/124)
+  debug-tools override-ID uniqueness and reserved phase-ID contracts).
+- **Supported configuration or artifact:** Build host-only Python 3 suite with
+  a host C compiler supporting GNU C11 (`-std=gnu11`, matching `modern.mk`).
+  No ROM, emulator, or downloadable artifact is required.
+- **Prerequisites and clean starting state:** clean source checkout with
+  Python 3 and a host C compiler (`gcc`/`cc`). Do not leave modified copies of
+  `src/debugtools_actions.c`, `src/debugtools_tools.c`,
+  `src/debugtools_music.c`, or `src/menu_def.c` in the checkout.
+
+### Actions
+
+1. Run the focused override-ID registry host test class in the Build host-only
+   configuration:
+
+   ```sh
+   GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests \
+     python3 -m unittest -v \
+     test_debugtools_registry.DebugToolsOverrideIdRegistryTests
+   ```
+
+2. Verify that complete Build host-test discovery
+   (`GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -v`)
+   selects
+   `DebugToolsOverrideIdRegistryTests.test_complete_override_registry_is_unique_and_compilable`
+   and
+   `DebugToolsOverrideIdRegistryTests.test_override_registry_guard_rejects_collisions_and_accepts_equivalent_whitespace`,
+   and no longer defines the standalone imitation
+   `test_override_registry_rejects_parsed_phase_constant_collision`.
+3. Optionally verify directly against temporary copies of `src/debugtools_tools.c`
+   (without editing tracked repository files): supply a temporary copy whose
+   `DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID` is mutated to `0xF6` and a second
+   temporary copy with semantically equivalent whitespace around that assignment
+   to `test_complete_override_registry_is_unique_and_compilable`, then remove
+   both temporary fixtures.
+
+### Expected result
+
+- Step 1 runs both host tests in `DebugToolsOverrideIdRegistryTests` and passes
+  in GNU C11 (`-std=gnu11`) mode:
+  - `test_complete_override_registry_is_unique_and_compilable` invokes the
+    shared real guard (`_assert_override_registry_valid`) on the unmodified
+    sources (`src/debugtools_actions.c`, `src/debugtools_tools.c`,
+    `src/debugtools_music.c`, and `src/menu_def.c`), confirming unique constant
+    names, defined `.overrideId` references, `DEBUGTOOLS_MUSIC_OVERRIDE_ID == 0xFB`,
+    issue #124's exact reserved phase-control block (`0xF6`--`0xFA`, `0xFC`),
+    uniqueness across all parsed override constants and live `menu_def.c`
+    dispatch IDs (`0x57`), and clean GNU C11 compilation of the generated C
+    `switch`.
+  - `test_override_registry_guard_rejects_collisions_and_accepts_equivalent_whitespace`
+    validates the live baseline first and then invokes that same shared guard on
+    temporary copies of `src/debugtools_tools.c` cleaned up via
+    `tempfile.TemporaryDirectory`, passing on semantically equivalent
+    multiline/spaced formatting around `DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID`
+    and confirming every collision subtest is rejected.
+- Step 2 discovers both retained tests under the Build host-only configuration.
+- Step 3 passes on the whitespace-only temporary copy and leaves `git status`
+  clean after fixture removal.
+
+### Negative control
+
+Through the shared production guard (`_assert_override_registry_valid`),
+mutating temporary copies of `src/debugtools_tools.c` produces three explicit
+failures:
+
+- Changing `DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID` from its parsed current
+  value (`0xFC`) to the already reserved phase ID `0xF6` fails at the exact
+  reserved phase-ID assertion (`exact reserved IDs`), including when applied to
+  a whitespace-reformatted source copy.
+- Changing non-reserved `DEBUGTOOLS_CONVOY_OVERRIDE_ID` to collide with
+  `DEBUGTOOLS_UNIT_OVERRIDE_ID` (`0xE2`) fails at the cross-source uniqueness
+  assertion (`shared by`).
+- Changing non-reserved `DEBUGTOOLS_CONVOY_OVERRIDE_ID` to collide with
+  `src/menu_def.c`'s live dispatch ID (`0x57`) fails at the menu-dispatch
+  uniqueness assertion (`shared by` with `MENU_DEF_DISPATCH_0x57`).
+
+If the live `src/debugtools_tools.c` already contains a `0xF6` collision, both
+`test_complete_override_registry_is_unique_and_compilable` and
+`test_override_registry_guard_rejects_collisions_and_accepts_equivalent_whitespace`
+fail rather than passing falsely.
+
+### Interactions and save compatibility
+
+This refactoring preserves issue #11's and issue #124's override-ID uniqueness,
+`src/menu_def.c` dispatch separation, reserved phase-ID ownership, and
+generated C `switch` compilation contracts, and touches only
+`tools/gba-playtest/tests/test_debugtools_registry.py`, tester-case/reference
+docs, and regenerated `reports/id_space_audit.{json,md}` line indices. It does
+not alter gameplay, profile configuration, saves, localization, generated data,
+ROM/RAM layout, or archival-lane behavior.
+
+### Automation
+
+- `GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_debugtools_registry.DebugToolsOverrideIdRegistryTests`
+  — `tools/gba-playtest/tests/test_debugtools_registry.py` (exercises the
+  shared production registry guard on unmodified sources and temporary mutated
+  and whitespace-reformatted copies of `src/debugtools_tools.c` with
+  `-std=gnu11`).
+- `GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -v`
+  — `.github/workflows/build.yml` (Build host-test discovery selects the
+  retained production guard and maintained negative-control test).
+- `python3 scripts/check_docs.py --check` — `scripts/check_docs.py` (verifies
+  catalog indexing, anchor integrity, and reference links).
+- `python3 -m scripts.generated_data.idspace check` —
+  `scripts/generated_data/idspace.py` (verifies `reports/id_space_audit.{json,md}`
+  line indices stay synchronized with `test_debugtools_registry.py`).
+
+No manual-only visual, audio, or UX criterion applies.
+
+### Cleanup and limitations
+
+Temporary mutated copies created by the test live inside
+`tempfile.TemporaryDirectory()` and are removed automatically; remove any
+manual disposable fixture created in step 3 and leave tracked source files
+untouched. This is host source-parsing and GNU C11 generated-`switch` compile
+evidence only: regex parsing covers the explicit
+`DEBUGTOOLS_*_OVERRIDE_ID = <int>`, `.overrideId = ...`, and
+`overrideId == <int>` patterns in these four sources and does not claim to
+parse arbitrary C syntax or preprocessor expressions. Host evidence is reported
+separately from target-ROM execution and does not claim a measured CI
+performance win.
