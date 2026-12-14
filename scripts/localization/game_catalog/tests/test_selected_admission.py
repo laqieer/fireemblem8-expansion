@@ -2567,6 +2567,58 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             self.assertIn(1, conts)
             self.assertTrue(any(m.continuation_count == 1 and int(m.text_mode) == 3 for m in conts[1]))
 
+            # 4 (Round-16). Caller TUTORIALTEXTBOXSTART propagates text_mode into callee Show AND callee mode returns to caller!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gShowOne[] = { TEXTSHOW(1) REMA ENDA };\n"
+                "const EventScr gSetBoxMode[] = { TUTORIALTEXTBOXSTART ENDA };\n"
+                "const EventScr gModeCaller[] = {\n"
+                "    TUTORIALTEXTBOXSTART\n"
+                "    CALL(gShowOne)\n"
+                "    CALL(gSetBoxMode)\n"
+                "    TEXTSHOW(2)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            _, summary_mode = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, summary_mode["special_transform_targets"])
+            self.assertIn(2, summary_mode["special_transform_targets"])
+
+            # 5 (Round-16). DISPLAYFACE(0, -1) after CALL(NoOp) validates portrait ID 0x01FE!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern const EventScr gExtNoOp[];\n"
+                "const EventScr gFaceAfterCall[] = {\n"
+                "    SVAL(2, 0x01FE)\n"
+                "    CALL(gExtNoOp)\n"
+                "    EvtDisplayFace(0, -1)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "0x01FE.*not an active portrait"):
+                validate_compiled_references(
+                    ctx, target_count=3, valid_portrait_ids=frozenset((1, 2))
+                )
+
+            # 6 (Round-16). Nested unconditional setter `Parent = { CALL(SetSlot2To1); ENDA }`
+            # replaces incoming slot 2 = 99 with valid ID 1 so valid caller PASSES!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gSetter[] = { SVAL(2, 1) ENDA };\n"
+                "const EventScr gParent[] = { CALL(gSetter) ENDA };\n"
+                "const EventScr gValidNested[] = {\n"
+                "    SVAL(2, 99)\n"
+                "    CALL(gParent)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()
