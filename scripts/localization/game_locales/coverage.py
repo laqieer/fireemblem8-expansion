@@ -16,7 +16,10 @@ CATEGORY_BY_SOURCE_KIND = {
 }
 CATEGORIES = tuple(CATEGORY_BY_SOURCE_KIND.values()) + ("unresolved",)
 
-_MSG_COUNT_RE = re.compile(r"(?m)^\s*(?:#|%:)\s*define\s+MSG_COUNT\s+0[xX]([0-9A-Fa-f]+)\b")
+_MSG_COUNT_RE = re.compile(
+    r"(?m)^\s*(?:#|%:)\s*define\s+MSG_COUNT\s+0[xX]([0-9A-Fa-f]+)"
+    r"(?:[uU](?:ll|LL|[lL])?|(?:ll|LL|[lL])[uU]?)?\b"
+)
 
 
 def _strip_c_comments_for_header(text: str, header_path: Path) -> str:
