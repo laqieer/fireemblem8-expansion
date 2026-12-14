@@ -48,9 +48,9 @@ and without mutating tracked `include/constants/msg.h` or default ROM builds.
   runtime atlases (`graphics/fonts/cjk/`) under `#375`'s renderer style
   requirements (`character_name_40`/`system_default_240` -> `system`,
   `talk_dialogue_240` -> `talk`, `box_dialogue_192` -> `system` + `talk`),
-  Grado CH00/CH02 requires **32 unique missing JA codepoints** (16 `system`,
-  22 `talk`, e.g. `U+846C` `葬`) and **42 unique missing ZH-Hans codepoints**
-  (19 `system`, 27 `talk`). `test_grado_narrative_bindings.py` explicitly
+  Grado CH00/CH02 requires **37 unique missing JA codepoints** (27 `system`,
+  22 `talk`, e.g. `U+846C` `葬`) and **49 unique missing ZH-Hans codepoints**
+  (34 `system`, 27 `talk`). `test_grado_narrative_bindings.py` explicitly
   verifies that compiling against the unmodified stock CJK atlas fails loudly
   on missing glyphs, keeping project CJK font generation owned by `#326`.
 
