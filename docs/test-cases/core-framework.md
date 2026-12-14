@@ -9,7 +9,8 @@ second registry, harness, generated-data schema, or project ruleset.
 
 - **Feature / issue:** `modern-framework-build` /
   [#365](https://github.com/laqieer/fireemblem8-expansion/issues/365), extracted
-  from [#314](https://github.com/laqieer/fireemblem8-expansion/issues/314).
+  from [#314](https://github.com/laqieer/fireemblem8-expansion/issues/314), and
+  [#411](https://github.com/laqieer/fireemblem8-expansion/issues/411).
 - **Profiles and prerequisites:** supported ARM GCC/AAPCS source build, Python
   and existing repository build helpers. Run at the repository root. No ROM,
   save, external asset, libmGBA session or manual judgment is needed for this
@@ -44,7 +45,12 @@ second registry, harness, generated-data schema, or project ruleset.
 
 The actual native object inventory appears exactly once after a late dependency
 file. Warm input dependency bytes remain unchanged during pure capture.
-An implicit main Makefile still loads with preloaded `MAKEFILES`.
+An implicit main Makefile still loads with preloaded `MAKEFILES`, and an actual
+preloaded target-private compiler flag (`src/fontgrp-data.o`) appears only in
+that target's captured native compiler recipe while keeping missing tools
+unexecuted and emitting no `.o` or leftover `.makefiles` files. Dropping
+inherited `MAKEFILES` during inner Make replay fails the check; an equivalent
+Make spelling for the same preloaded target setting stays green.
 direct/inherited and recursive callers at levels 0/1/2 retain the original
 level and ordinary environment origin, not the recipe child's incremented
 level. Top-level-conditioned native font flags, real objects and measured
