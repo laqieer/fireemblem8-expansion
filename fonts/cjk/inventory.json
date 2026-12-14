@@ -76,11 +76,11 @@
       "contributions": {
         "system": {
           "non_ascii_scalar_count": 1185,
-          "record_count": 2514
+          "record_count": 2500
         },
         "talk": {
-          "non_ascii_scalar_count": 1739,
-          "record_count": 1862
+          "non_ascii_scalar_count": 1740,
+          "record_count": 1876
         }
       },
       "expansion": {
@@ -103,8 +103,8 @@
       "runtime_usage": {
         "classifications": {
           "both": 467,
-          "system": 1873,
-          "talk": 1221
+          "system": 1859,
+          "talk": 1235
         },
         "expansion_key_count": 145,
         "game_target_count": 3414,
@@ -123,7 +123,7 @@
         },
         "talk": {
           "corpus": "fonts/cjk/corpora/ja.talk.txt",
-          "glyph_scalar_count": 1738,
+          "glyph_scalar_count": 1739,
           "runtime_contract": "talk/text"
         }
       }
@@ -136,12 +136,12 @@
       },
       "contributions": {
         "system": {
-          "non_ascii_scalar_count": 1487,
-          "record_count": 2514
+          "non_ascii_scalar_count": 1484,
+          "record_count": 2500
         },
         "talk": {
           "non_ascii_scalar_count": 2398,
-          "record_count": 1862
+          "record_count": 1876
         }
       },
       "expansion": {
@@ -164,8 +164,8 @@
       "runtime_usage": {
         "classifications": {
           "both": 467,
-          "system": 1873,
-          "talk": 1221
+          "system": 1859,
+          "talk": 1235
         },
         "expansion_key_count": 145,
         "game_target_count": 3414,
@@ -179,7 +179,7 @@
       "styles": {
         "system": {
           "corpus": "fonts/cjk/corpora/zh-Hans.system.txt",
-          "glyph_scalar_count": 1486,
+          "glyph_scalar_count": 1483,
           "runtime_contract": "system/item"
         },
         "talk": {
@@ -197,16 +197,16 @@
       "sha256": "3e30ac3698bb1329ade010172387bb00e4a53dda3b7cb12e92f987c3f11d7df3"
     },
     "fonts/cjk/corpora/ja.talk.txt": {
-      "byte_count": 5213,
-      "sha256": "105dd1eb86fcbc62e78600ba1f19fcbb6c94fdb93e05216b260c91cb533b4f2f"
+      "byte_count": 5216,
+      "sha256": "056fe6e5acdd15c52922113f764e997fb57eea4f11bd57c7390b29c98ae3d0cc"
     },
     "fonts/cjk/corpora/union.txt": {
       "byte_count": 9763,
       "sha256": "1cc85beec05e487680a34b1df921793b3ade4b0be24cd6fe360eab8240ae20d8"
     },
     "fonts/cjk/corpora/zh-Hans.system.txt": {
-      "byte_count": 4456,
-      "sha256": "9cd0f6bed2720ba8812142c1db51a9f4f2810ba57a4c149be20fd87d7df38678"
+      "byte_count": 4447,
+      "sha256": "7e73d04874ac6bd70f3550ae5363c3d829f487b7d69bdcb25ecbe568b9c80e98"
     },
     "fonts/cjk/corpora/zh-Hans.talk.txt": {
       "byte_count": 7189,
@@ -214,7 +214,7 @@
     },
     "fonts/cjk/febuilder-manifest.json": {
       "byte_count": 5363,
-      "sha256": "890b5247bacdf6564219c6e23d4d945e2bb174810c210506db613cd7d615d249"
+      "sha256": "63fa21f63b9363dab585fd3c1fbb98d95c34933c2e0c6e1f0c6bfa8bd713f0f6"
     },
     "fonts/cjk/font-sources.json": {
       "byte_count": 2491,
@@ -233,8 +233,8 @@
       "sha256": "a58c41c11d3c387f9884b0c8539ba729bfdcc26bf6a0540bf3f38e74d6f991d6"
     },
     "fonts/cjk/runtime_usage.json": {
-      "byte_count": 16483,
-      "sha256": "7340ae0e07f0fc01b37b234e031bc8cf64c3c31d5451c94020d8555fe0de7e33"
+      "byte_count": 16567,
+      "sha256": "f667700b6e4e0c0b4767894328005b01156c83ba30ffc907c34a9bceef1863fb"
     }
   },
   "schema_version": 1,

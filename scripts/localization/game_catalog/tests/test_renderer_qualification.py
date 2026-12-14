@@ -2220,6 +2220,188 @@ class RendererQualificationTests(unittest.TestCase):
                 native_english=True,
             )
 
+    def test_pr531_round15_slotc_continuations_native_8140_static_asmc_popups_and_trailing_1f(self):
+        """PR #531 Round-15: Slot-C continuations, native 0x81 0x40 per-renderer width/premeasurement, static ASMC TU isolation, NOTIFY/BROWNBOXTEXT system requirements, and multi-trailing 0x1F labels."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+        from scripts.localization.game_locales.fixed_width_labels import (
+            FixedWidthLabelError,
+            build_fixed_width_label_metrics,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            TextRenderer,
+            WidthMetrics,
+            validate_payload_width,
+        )
+
+        # 1. Native English 0x81 0x40 ([TAB]): Talk = 6px space; TEXT = '?' + '@' (two glyphs);
+        #    HelpBox premeasurement rejects missing 0x81 glyph (NULL deref in GetStringTextLenASCII)!
+        ascii_6 = {c: 6 for c in range(0x20, 0x7F)}
+        ascii_6[0x1F] = 0
+        en_talk = WidthMetrics(
+            locale="en", style="talk", ascii_widths=ascii_6, cjk_widths={}, native_english=True
+        )
+        en_sys = WidthMetrics(
+            locale="en", style="system", ascii_widths=ascii_6, cjk_widths={}, native_english=True
+        )
+        # Talk: 39*6 + 6 = 240px fits!
+        validate_payload_width(
+            b"A" * 39 + b"\x81\x40\x00",
+            metrics=en_talk,
+            max_pixels=240,
+            source_name="native-talk-8140",
+            renderer=TextRenderer.TALK,
+        )
+        # Text_DrawStringASCII: 39*6 + (6 + 6) = 246px > 240px fails!
+        with self.assertRaisesRegex(TextWidthContractError, "exceeding 240px"):
+            validate_payload_width(
+                b"A" * 39 + b"\x81\x40\x00",
+                metrics=en_sys,
+                max_pixels=240,
+                source_name="native-text-8140",
+                renderer=TextRenderer.TEXT,
+            )
+        # HelpBox premeasurement (GetStringTextLenASCII): missing 0x81 rejected!
+        with self.assertRaisesRegex(TextWidthContractError, "U\\+0081.*absent"):
+            validate_payload_width(
+                b"A\x81\x40\x00",
+                metrics=en_talk,
+                max_pixels=192,
+                source_name="native-hb-8140",
+                renderer=TextRenderer.HELPBOX,
+            )
+
+        # 2. Fixed-width labels allow an entire trailing run of 0x1F ([.][.]) matching SetMsgTerminator,
+        #    while still rejecting interior 0x1F!
+        synth_metrics = _synthetic_font_metrics()
+        with tempfile.TemporaryDirectory(prefix="pr531-r15-fw-") as fw_tmp:
+            alias_path = Path(fw_tmp) / "aliases.json"
+            alias_path.write_text(
+                json.dumps({
+                    "kind": "fe8u-fixed-width-display-aliases",
+                    "schema_version": 1,
+                    "policy": {
+                        "aliases_are_surface_specific": True,
+                        "canonical_catalog_payloads_unchanged": True,
+                        "every_canonical_overflow_requires_alias": True,
+                        "non_overflow_aliases_forbidden": True,
+                    },
+                    "aliases": {
+                        "ja": {"character_name_40": {}, "class_name_64": {}, "item_name_56": {}},
+                        "zh-Hans": {"character_name_40": {}, "class_name_64": {}, "item_name_56": {}},
+                    },
+                }),
+                encoding="ascii",
+            )
+            build_fixed_width_label_metrics(
+                ROOT,
+                aliases_path=alias_path,
+                localized_payloads={"en": {1: b"AB\x1f\x1f\x00"}},
+                fallback_payloads={1: b"AB\x1f\x1f\x00"},
+                compiled_surface_targets={
+                    "character_name_40": frozenset((1,)),
+                    "class_name_64": frozenset(),
+                    "item_name_56": frozenset(),
+                },
+                font_metrics=synth_metrics,
+                native_english=True,
+            )
+            with self.assertRaisesRegex(FixedWidthLabelError, "0x1F.*unsupported"):
+                build_fixed_width_label_metrics(
+                    ROOT,
+                    aliases_path=alias_path,
+                    localized_payloads={"en": {1: b"A\x1fB\x00"}},
+                    fallback_payloads={1: b"A\x1fB\x00"},
+                    compiled_surface_targets={
+                        "character_name_40": frozenset((1,)),
+                        "class_name_64": frozenset(),
+                        "item_name_56": frozenset(),
+                    },
+                    font_metrics=synth_metrics,
+                    native_english=True,
+                )
+
+        # 3, 4, 5. Real GCC compile:
+        #    - Deferred Slot-C TEXTSHOW + TEXTCONT emits EventContinuationModel(continuation_count=1)
+        #    - Two distinct `static PickMsg` callbacks in separate TUs do NOT merge (box vs talk!)
+        #    - NOTIFY and BROWNBOXTEXT (both direct and Slot-C bound) add direct_system + direct_single_line_system!
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if compiler is None:
+            self.skipTest("arm-none-eabi-gcc is required for compiled renderer observations")
+        with tempfile.TemporaryDirectory(prefix="pr531-r15-") as tmp:
+            work = Path(tmp)
+            src_a = work / "unit_a.c"
+            src_b = work / "unit_b.c"
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "static void PickMsg(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(1); }\n"
+                "const EventScr gUnitABox[] = {\n"
+                "    ASMC(PickMsg)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TUTORIALTEXTBOXSTART\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    TEXTCONT\n"
+                "    REMA\n"
+                "    NOTIFY(3, 0)\n"
+                "    BROWNBOXTEXT(4, 16, 16)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            src_b.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "static void PickMsg(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(2); }\n"
+                "const EventScr gUnitBTalk[] = {\n"
+                "    ASMC(PickMsg)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TEXTSTART\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            ctx = _write_context(
+                work / "ctx_r15.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/unit_a.c",
+                        source_path=src_a,
+                        object_path=work / "unit_a.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/unit_b.c",
+                        source_path=src_b,
+                        object_path=work / "unit_b.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                ],
+            )
+            conts, _, robs = validate_compiled_references(
+                ctx, target_count=6, return_renderer_observations=True
+            )
+            # Slot-C continuation model emitted for ID 1 with continuation_count == 1!
+            self.assertIn(1, conts)
+            self.assertEqual({m.continuation_count for m in conts[1]}, {1})
+            # TU-isolated static PickMsg: ID 1 is box ONLY (not talk), ID 2 is talk ONLY (not box)!
+            self.assertIn(1, robs["direct_box"])
+            self.assertNotIn(1, robs["direct_talk"])
+            self.assertIn(2, robs["direct_talk"])
+            self.assertNotIn(2, robs["direct_box"])
+            # NOTIFY (3) and BROWNBOXTEXT (4) add single-line system requirements!
+            self.assertIn(3, robs["direct_system"])
+            self.assertIn(3, robs["direct_single_line_system"])
+            self.assertIn(4, robs["direct_system"])
+            self.assertIn(4, robs["direct_single_line_system"])
+
 
 if __name__ == "__main__":
     unittest.main()
