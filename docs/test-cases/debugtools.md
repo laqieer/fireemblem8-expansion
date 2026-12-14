@@ -399,15 +399,20 @@ fixture after testing.
    still selects `DebugToolsHotkeyCollisionHostTests.test_default_mask_compiles`
    and every retained map/prep invalid-mask and custom-mask case, and no longer
    defines `test_default_map_and_prep_masks_compile`.
-3. Against disposable temporary copies of `include/expansion_debugtools.h`
-   (without modifying the tracked header):
-   - Independently change each of the three default definitions
+3. In a disposable temporary checkout/worktree of the repository (leaving the
+   main checkout's tracked `include/expansion_debugtools.h` untouched, since
+   `_compile_snippet` reads `INCLUDE_DIRS` under `REPO_ROOT/include`):
+   - Independently change each of the three default definitions in the
+     disposable checkout's `include/expansion_debugtools.h`
      (`FE8_EXPANSION_DEBUGTOOLS_HOTKEY_MASK`,
      `FE8_EXPANSION_DEBUGTOOLS_MAP_HOTKEY_MASK`,
      `FE8_EXPANSION_DEBUGTOOLS_PREP_HOTKEY_MASK`) to `(0)` and run
-     `DebugToolsHotkeyCollisionHostTests.test_default_mask_compiles`.
-   - Add a harmless C comment to a disposable copy of the header and run
-     `DebugToolsHotkeyCollisionHostTests.test_default_mask_compiles`.
+     `DebugToolsHotkeyCollisionHostTests.test_default_mask_compiles` from that
+     disposable checkout.
+   - Restore the disposable checkout's `include/expansion_debugtools.h`, add a
+     harmless C comment to it, and run
+     `DebugToolsHotkeyCollisionHostTests.test_default_mask_compiles` from that
+     disposable checkout.
 
 ### Expected result
 
@@ -419,12 +424,13 @@ fixture after testing.
   cross-mask collisions) and custom-mask test passes.
 - Step 2 discovers the retained default compile and all separate invalid/custom
   mask cases under the Build host-only configuration.
-- Step 3 passes on the comment-only copy.
+- Step 3 passes on the comment-only header inside the disposable checkout.
 
 ### Negative control
 
-In the disposable header copies from step 3, changing any one of the three
-default masks (title, map, or prep) to `(0)` independently causes the retained
+In the disposable checkout from step 3, changing any one of the three default
+masks (title, map, or prep) to `(0)` in its `include/expansion_debugtools.h`
+independently causes the retained
 `DebugToolsHotkeyCollisionHostTests.test_default_mask_compiles` to fail with
 the corresponding `must not be 0` `#error` diagnostic.
 
@@ -452,7 +458,7 @@ No manual-only visual, audio, or UX criterion applies.
 
 ### Cleanup and limitations
 
-Remove only the disposable temporary header copies; leave the tracked
+Remove only the disposable temporary checkout used for step 3; leave the tracked
 `include/expansion_debugtools.h` untouched. This host compile check verifies
 preprocessor `#error` guardrails only; it does not claim target-ROM execution
 or a material CI speedup from removing one small duplicate compile.
