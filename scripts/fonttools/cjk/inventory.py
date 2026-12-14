@@ -221,36 +221,55 @@ def _tactician_grid_strings(root: Path, locale: str) -> Tuple[Tuple[str, str], .
 
 
 def _runtime_catalog_usage(
-    root: Path, locale: str
+    root: Path,
+    locale: str,
+    *,
+    compile_context_path: Path | None = None,
+    observations_dir: Path | None = None,
+    catalog_overrides: Mapping[str, object] | None = None,
 ) -> Tuple[Dict[str, List[str]], List[Dict[str, object]], Dict[str, int]]:
     """Classify every emitted runtime string before deriving a font corpus.
 
     Width checking and glyph inventory share the complete native requirement
-    set. A payload used by several renderers contributes to every required
-    font, including inherited-font premeasurement before Talk-font drawing.
+    set (including compiler-selected observations when provided) and propagate
+    dynamic substitution glyph sets ([Tact], [Item], [Char0..3]) into every
+    consuming font style.
     """
 
     root = root.resolve()
     from scripts.localization.game_catalog import build as catalog
+    from scripts.localization.game_catalog.compiled_inputs import (
+        load_valid_portrait_ids,
+        validate_compiled_references,
+    )
+    from scripts.localization.game_catalog.control_streams import tokenize_payload
+    from scripts.localization.game_locales.fixed_width_labels import (
+        SURFACES as FIXED_SURFACES,
+        _message_ids as _fixed_message_ids,
+    )
 
-    build = catalog.compose_game_catalog(
-        enabled_locales=(locale,),
-        english_texts_path=root / catalog.DEFAULT_ENGLISH_TEXTS_PATH,
-        english_definitions_path=root / catalog.DEFAULT_ENGLISH_DEFINITIONS_PATH,
-        ja_indexed_path=root / catalog.DEFAULT_JA_INDEXED_PATH,
-        ja_raw_path=root / catalog.DEFAULT_JA_RAW_PATH,
-        zh_indexed_path=root / catalog.DEFAULT_ZH_INDEXED_PATH,
-        zh_raw_path=root / catalog.DEFAULT_ZH_RAW_PATH,
-        mapping_path=root / catalog.DEFAULT_MAPPING_PATH,
-        eu_mapping_path=root / catalog.DEFAULT_EU_MAPPING_PATH,
-        target_header_path=root / catalog.DEFAULT_TARGET_HEADER_PATH,
-        authored_paths={
+    compose_kwargs: Dict[str, object] = {
+        "enabled_locales": (locale,),
+        "english_texts_path": root / catalog.DEFAULT_ENGLISH_TEXTS_PATH,
+        "english_definitions_path": root / catalog.DEFAULT_ENGLISH_DEFINITIONS_PATH,
+        "ja_indexed_path": root / catalog.DEFAULT_JA_INDEXED_PATH,
+        "ja_raw_path": root / catalog.DEFAULT_JA_RAW_PATH,
+        "zh_indexed_path": root / catalog.DEFAULT_ZH_INDEXED_PATH,
+        "zh_raw_path": root / catalog.DEFAULT_ZH_RAW_PATH,
+        "mapping_path": root / catalog.DEFAULT_MAPPING_PATH,
+        "eu_mapping_path": root / catalog.DEFAULT_EU_MAPPING_PATH,
+        "target_header_path": root / catalog.DEFAULT_TARGET_HEADER_PATH,
+        "authored_paths": {
             name: root / path for name, path in catalog.DEFAULT_AUTHORED_PATHS.items()
         },
-        engine_root_path=root,
-        portrait_map_path=root / catalog.DEFAULT_PORTRAIT_MAP_PATH,
-        portrait_root_path=root,
-    )
+        "engine_root_path": root,
+        "portrait_map_path": root / catalog.DEFAULT_PORTRAIT_MAP_PATH,
+        "portrait_root_path": root,
+    }
+    if catalog_overrides:
+        compose_kwargs.update(catalog_overrides)
+        compose_kwargs["enabled_locales"] = (locale,)
+    build = catalog.compose_game_catalog(**compose_kwargs)
     registry = load_width_registry(root / WIDTH_REGISTRY_PATH)
     bundle = next(item for item in build.locales if item.locale == locale)
     for entry in bundle.entries:
@@ -258,15 +277,82 @@ def _runtime_catalog_usage(
             raise CjkFontError(
                 f"{locale} 0x{entry.target_id:04X}: runtime catalog payload is absent"
             )
+
+    compiled_models = None
+    renderer_observations = None
+    if compile_context_path is not None:
+        valid_portraits = load_valid_portrait_ids(root)
+        compiled_models, _, renderer_observations = validate_compiled_references(
+            compile_context_path,
+            target_count=build.target_count,
+            valid_portrait_ids=valid_portraits,
+            observations_dir=observations_dir,
+            return_renderer_observations=True,
+        )
+
+    fixed_label_ids = (
+        frozenset(
+            tid
+            for ids in renderer_observations["surface_targets"].values()
+            for tid in ids
+        )
+        if renderer_observations is not None
+        else None
+    )
+    description_target_ids = (
+        renderer_observations["description_targets"]
+        if renderer_observations is not None
+        else None
+    )
     classifications, _ = classify_targets(
         root,
         target_count=build.target_count,
         registry=registry,
+        compiled_models=compiled_models,
+        compiled_direct_system=(
+            renderer_observations["direct_system"]
+            if renderer_observations is not None
+            else None
+        ),
+        compiled_direct_talk=(
+            renderer_observations["direct_talk"]
+            if renderer_observations is not None
+            else None
+        ),
+        compiled_direct_box=(
+            renderer_observations["direct_box"]
+            if renderer_observations is not None
+            else None
+        ),
+        compiled_direct_helpbox=(
+            renderer_observations["direct_helpbox"]
+            if renderer_observations is not None
+            else None
+        ),
+        compiled_direct_cg=(
+            renderer_observations["direct_cg"]
+            if renderer_observations is not None
+            else None
+        ),
+        compiled_direct_cg_widths=(
+            renderer_observations["direct_cg_widths"]
+            if renderer_observations is not None
+            else None
+        ),
+        compiled_direct_subtitle=(
+            renderer_observations["direct_subtitle"]
+            if renderer_observations is not None
+            else None
+        ),
+        fixed_label_ids=fixed_label_ids,
+        description_target_ids=description_target_ids,
         target_payloads=tuple(entry.encoded_bytes for entry in bundle.entries),
     )
     strings = {style: [] for style in STYLES}
     records: List[Dict[str, object]] = []
     counts = {"system": 0, "talk": 0, "both": 0}
+    style_substitutions: Dict[str, Set[int]] = {style: set() for style in STYLES}
+    entry_by_id = {entry.target_id: entry for entry in bundle.entries}
     for entry in bundle.entries:
         requirements = classifications[entry.target_id]
         styles = tuple(
@@ -276,8 +362,18 @@ def _runtime_catalog_usage(
         reason = "; ".join(sorted({
             source for requirement in requirements for source in requirement.sources
         }))
+        sub_ops = {
+            tok.scalar
+            for tok in tokenize_payload(
+                entry.encoded_bytes,
+                source_name=f"{locale} 0x{entry.target_id:04X}",
+                native_english=False,
+            )
+            if tok.kind == "extended" and tok.scalar in (0x12, 0x13, 0x14, 0x15, 0x20, 0x22)
+        }
         for style in styles:
             strings[style].append(entry.source_text)
+            style_substitutions[style].update(sub_ops)
         counts[category] += 1
         records.append(
             {
@@ -287,6 +383,42 @@ def _runtime_catalog_usage(
                 "styles": list(styles),
             }
         )
+
+    # Propagate dynamic substitution glyph sets into every font style that renders them.
+    char_ids = (
+        renderer_observations["surface_targets"].get("character_name_40", frozenset())
+        if renderer_observations is not None
+        else (
+            frozenset(_fixed_message_ids(root / FIXED_SURFACES["character_name_40"]["data_path"]))
+            if build.target_count == 3414
+            else frozenset()
+        )
+    )
+    item_ids = (
+        renderer_observations["surface_targets"].get("item_name_56", frozenset())
+        if renderer_observations is not None
+        else (
+            frozenset(_fixed_message_ids(root / FIXED_SURFACES["item_name_56"]["data_path"]))
+            if build.target_count == 3414
+            else frozenset()
+        )
+    )
+    tact_grids = _tactician_grid_strings(root, locale)
+    for style in STYLES:
+        subs = style_substitutions[style]
+        if 0x20 in subs:
+            for _name, text in tact_grids:
+                strings[style].append(text)
+        if 0x22 in subs:
+            for tid in sorted(item_ids):
+                ent = entry_by_id.get(tid)
+                if ent is not None and ent.source_text:
+                    strings[style].append(ent.source_text)
+        if subs & {0x12, 0x13, 0x14, 0x15}:
+            for tid in sorted(char_ids):
+                ent = entry_by_id.get(tid)
+                if ent is not None and ent.source_text:
+                    strings[style].append(ent.source_text)
 
     expansion, expansion_metadata = _load_expansion_strings(root, locale)
     for key, text in zip(
@@ -310,7 +442,7 @@ def _runtime_catalog_usage(
         )
         counts["system"] += 1
 
-    for name, text in _tactician_grid_strings(root, locale):
+    for name, text in tact_grids:
         strings["system"].append(text)
         records.append(
             {
@@ -327,7 +459,13 @@ def _runtime_catalog_usage(
     return strings, records, counts
 
 
-def collect_inventory(root: Path) -> Dict[str, object]:
+def collect_inventory(
+    root: Path,
+    *,
+    compile_context_path: Path | None = None,
+    observations_dir: Path | None = None,
+    catalog_overrides: Mapping[str, object] | None = None,
+) -> Dict[str, object]:
     locale_records: Dict[str, object] = {}
     locale_glyphs: Dict[str, Dict[str, Tuple[int, ...]]] = {}
     runtime_usage: Dict[str, object] = {}
@@ -336,7 +474,13 @@ def collect_inventory(root: Path) -> Dict[str, object]:
     union_spacing: Set[int] = set()
 
     for locale in LOCALES:
-        style_strings, usage_records, usage_counts = _runtime_catalog_usage(root, locale)
+        style_strings, usage_records, usage_counts = _runtime_catalog_usage(
+            root,
+            locale,
+            compile_context_path=compile_context_path,
+            observations_dir=observations_dir,
+            catalog_overrides=catalog_overrides,
+        )
         _, locale_metadata = _locale_texts(root, locale)
         contribution_sets = {
             style: _scalar_sets(texts, expansion=True)

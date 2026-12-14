@@ -1759,6 +1759,11 @@ def build_game_catalog(
         registry_path = repo_root / registry_path
     try:
         width_registry = load_width_registry(registry_path)
+        compiled_direct_system = (
+            renderer_observations["direct_system"]
+            if renderer_observations is not None
+            else None
+        )
         compiled_direct_talk = (
             renderer_observations["direct_talk"]
             if renderer_observations is not None
@@ -1789,6 +1794,8 @@ def build_game_catalog(
             if renderer_observations is not None
             else None
         )
+        width_char_targets = surface_target_ids.get("character_name_40", ())
+        width_item_targets = surface_target_ids.get("item_name_56", ())
         _, english_width_validation = apply_width_contract(
             repo_root=repo_root,
             locale="en",
@@ -1796,6 +1803,7 @@ def build_game_catalog(
             registry=width_registry,
             event_root=event_root_path,
             compiled_models=compiled_models,
+            compiled_direct_system=compiled_direct_system,
             compiled_direct_talk=compiled_direct_talk,
             compiled_direct_box=compiled_direct_box,
             compiled_direct_helpbox=compiled_direct_helpbox,
@@ -1804,6 +1812,8 @@ def build_game_catalog(
             compiled_direct_subtitle=compiled_direct_subtitle,
             fixed_label_ids=fixed_label_ids,
             description_target_ids=description_label_ids,
+            character_name_targets=width_char_targets,
+            item_name_targets=width_item_targets,
             font_metrics=font_metrics,
             rewrite=False,
         )
@@ -1818,6 +1828,7 @@ def build_game_catalog(
                 fallback_payloads=tuple(entry.encoded_bytes for entry in english_entries),
                 event_root=event_root_path,
                 compiled_models=compiled_models,
+                compiled_direct_system=compiled_direct_system,
                 compiled_direct_talk=compiled_direct_talk,
                 compiled_direct_box=compiled_direct_box,
                 compiled_direct_helpbox=compiled_direct_helpbox,
@@ -1826,6 +1837,8 @@ def build_game_catalog(
                 compiled_direct_subtitle=compiled_direct_subtitle,
                 fixed_label_ids=fixed_label_ids,
                 description_target_ids=description_label_ids,
+                character_name_targets=width_char_targets,
+                item_name_targets=width_item_targets,
                 font_metrics=font_metrics,
             )
             entries = tuple(
@@ -2196,6 +2209,14 @@ def admit_english_catalog(
         registry_path = repo_root / registry_path
     try:
         width_registry = load_width_registry(registry_path)
+        en_surface_targets = {
+            surface: tuple(
+                int(target, 16)
+                for target in contract["target_ids"]
+                if int(target, 16) < target_count
+            )
+            for surface, contract in fixed_width_metrics["source_contract"].items()
+        }
         _, english_width_validation = apply_width_contract(
             repo_root=repo_root,
             locale="en",
@@ -2203,6 +2224,11 @@ def admit_english_catalog(
             registry=width_registry,
             event_root=event_root_path,
             compiled_models=compiled_models,
+            compiled_direct_system=(
+                renderer_observations["direct_system"]
+                if renderer_observations is not None
+                else None
+            ),
             compiled_direct_talk=(
                 renderer_observations["direct_talk"]
                 if renderer_observations is not None
@@ -2235,6 +2261,8 @@ def admit_english_catalog(
             ),
             fixed_label_ids=fixed_label_ids,
             description_target_ids=description_label_ids,
+            character_name_targets=en_surface_targets.get("character_name_40", ()),
+            item_name_targets=en_surface_targets.get("item_name_56", ()),
             font_metrics=font_metrics,
             rewrite=False,
         )
