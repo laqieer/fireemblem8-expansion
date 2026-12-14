@@ -31,7 +31,7 @@ INT_RE = re.compile(r"^[-+]?(?:0|[1-9][0-9]*)$")
 FLOAT_RE = re.compile(
     r"^[-+]?(?:(?:[0-9]+\.[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?|[0-9]+[eE][-+]?[0-9]+)$"
 )
-FORBIDDEN_PLAIN_STARTS = frozenset("@`&*!%,]}?")
+FORBIDDEN_PLAIN_STARTS = frozenset("@`&*!%,]}?|>")
 DOUBLE_ESCAPES = {
     "0": "\0",
     "a": "\a",
@@ -64,11 +64,19 @@ def _is_document_marker(line: str, marker: str) -> bool:
     )
 
 
-def _strip_inline_comment(text: str) -> str:
+def _strip_inline_comment(text: str) -> tuple[str, bool]:
     for idx, ch in enumerate(text):
         if ch == "#" and (idx == 0 or text[idx - 1] in (" ", "\t")):
-            return text[:idx].rstrip(" \t")
-    return text.rstrip(" \t")
+            return text[:idx].rstrip(" \t"), True
+    return text.rstrip(" \t"), False
+
+
+def _fold_flow_lines(text: str) -> str:
+    def _replace(match: re.Match[str]) -> str:
+        breaks = match.group(0).count("\n")
+        return " " if breaks == 1 else "\n" * (breaks - 1)
+
+    return re.sub(r"[ \t]*\n(?:[ \t]*\n)*[ \t]*", _replace, text)
 
 
 def _resolve_plain_scalar(text: str) -> object:
@@ -85,17 +93,20 @@ def _resolve_plain_scalar(text: str) -> object:
     return text
 
 
-def _check_plain_scalar_syntax(text: str, lineno: int) -> None:
+def _check_plain_scalar_syntax(
+    text: str, lineno: int, *, first_line: bool = True
+) -> None:
     if not text:
         return
-    if text[0] in FORBIDDEN_PLAIN_STARTS:
-        raise YamlError(
-            f"line {lineno}: invalid leading indicator {text[0]!r} in plain scalar"
-        )
-    if text[0] in (":", "-") and (len(text) == 1 or text[1] in (" ", "\t")):
-        raise YamlError(
-            f"line {lineno}: invalid leading indicator {text[0]!r} in plain scalar"
-        )
+    if first_line:
+        if text[0] in FORBIDDEN_PLAIN_STARTS:
+            raise YamlError(
+                f"line {lineno}: invalid leading indicator {text[0]!r} in plain scalar"
+            )
+        if text[0] in (":", "-") and (len(text) == 1 or text[1] in (" ", "\t")):
+            raise YamlError(
+                f"line {lineno}: invalid leading indicator {text[0]!r} in plain scalar"
+            )
     for idx, ch in enumerate(text):
         if ch == ":" and (idx + 1 == len(text) or text[idx + 1] in (" ", "\t")):
             raise YamlError(
@@ -115,6 +126,20 @@ def _scan_single_quoted(text: str, start: int, lineno: int) -> tuple[str, int]:
                 idx += 2
                 continue
             return "".join(out), idx + 1
+        if ch == "\n":
+            while out and out[-1] in (" ", "\t"):
+                out.pop()
+            breaks = 0
+            while idx < n:
+                if text[idx] == "\n":
+                    breaks += 1
+                    idx += 1
+                elif text[idx] in (" ", "\t"):
+                    idx += 1
+                else:
+                    break
+            out.append(" " if breaks == 1 else "\n" * (breaks - 1))
+            continue
         out.append(ch)
         idx += 1
     raise YamlError(f"line {lineno}: unterminated single-quoted string")
@@ -123,12 +148,29 @@ def _scan_single_quoted(text: str, start: int, lineno: int) -> tuple[str, int]:
 def _scan_double_quoted(text: str, start: int, lineno: int) -> tuple[str, int]:
     idx = start + 1
     out: list[str] = []
+    plain_ws_run = 0
     n = len(text)
     while idx < n:
         ch = text[idx]
         if ch == '"':
             return "".join(out), idx + 1
+        if ch == "\n":
+            if plain_ws_run:
+                del out[-plain_ws_run:]
+                plain_ws_run = 0
+            breaks = 0
+            while idx < n:
+                if text[idx] == "\n":
+                    breaks += 1
+                    idx += 1
+                elif text[idx] in (" ", "\t"):
+                    idx += 1
+                else:
+                    break
+            out.append(" " if breaks == 1 else "\n" * (breaks - 1))
+            continue
         if ch == "\\":
+            plain_ws_run = 0
             idx += 1
             if idx >= n:
                 raise YamlError(f"line {lineno}: unterminated escape sequence")
@@ -140,6 +182,17 @@ def _scan_double_quoted(text: str, start: int, lineno: int) -> tuple[str, int]:
                 idx += 1
                 while idx < n and text[idx] in (" ", "\t"):
                     idx += 1
+                if idx < n and text[idx] == "\n":
+                    extra_breaks = 0
+                    while idx < n:
+                        if text[idx] == "\n":
+                            extra_breaks += 1
+                            idx += 1
+                        elif text[idx] in (" ", "\t"):
+                            idx += 1
+                        else:
+                            break
+                    out.append("\n" * extra_breaks)
             elif esc in ("x", "u", "U"):
                 width = {"x": 2, "u": 4, "U": 8}[esc]
                 hex_part = text[idx + 1 : idx + 1 + width]
@@ -149,7 +202,12 @@ def _scan_double_quoted(text: str, start: int, lineno: int) -> tuple[str, int]:
                     raise YamlError(
                         f"line {lineno}: invalid \\{esc} unicode escape"
                     )
-                out.append(chr(int(hex_part, 16)))
+                cp = int(hex_part, 16)
+                if not (0 <= cp <= 0x10FFFF) or 0xD800 <= cp <= 0xDFFF:
+                    raise YamlError(
+                        f"line {lineno}: invalid unicode code point U+{cp:04X} in \\{esc} escape"
+                    )
+                out.append(chr(cp))
                 idx += 1 + width
             else:
                 raise YamlError(
@@ -157,6 +215,10 @@ def _scan_double_quoted(text: str, start: int, lineno: int) -> tuple[str, int]:
                 )
             continue
         out.append(ch)
+        if ch in (" ", "\t"):
+            plain_ws_run += 1
+        else:
+            plain_ws_run = 0
         idx += 1
     raise YamlError(f"line {lineno}: unterminated double-quoted string")
 
@@ -171,7 +233,12 @@ def _split_mapping_entry(content: str, lineno: int) -> tuple[str, str] | None:
     if not content or content[0] in ("[", "{"):
         return None
     if content[0] == "'":
-        key, pos = _scan_single_quoted(content, 0, lineno)
+        try:
+            key, pos = _scan_single_quoted(content, 0, lineno)
+        except YamlError as exc:
+            if "unterminated" in str(exc):
+                return None
+            raise
         while pos < len(content) and content[pos] in (" ", "\t"):
             pos += 1
         if pos < len(content) and content[pos] == ":" and (
@@ -180,7 +247,12 @@ def _split_mapping_entry(content: str, lineno: int) -> tuple[str, str] | None:
             return key, content[pos + 1 :]
         return None
     if content[0] == '"':
-        key, pos = _scan_double_quoted(content, 0, lineno)
+        try:
+            key, pos = _scan_double_quoted(content, 0, lineno)
+        except YamlError as exc:
+            if "unterminated" in str(exc):
+                return None
+            raise
         while pos < len(content) and content[pos] in (" ", "\t"):
             pos += 1
         if pos < len(content) and content[pos] == ":" and (
@@ -267,10 +339,14 @@ class _FlowParser:
         if ch == "{":
             return self._parse_map()
         if ch == "'":
+            start = self.pos
             val, self.pos = _scan_single_quoted(self.text, self.pos, self.lineno)
+            self.lineno += self.text[start : self.pos].count("\n")
             return val
         if ch == '"':
+            start = self.pos
             val, self.pos = _scan_double_quoted(self.text, self.pos, self.lineno)
+            self.lineno += self.text[start : self.pos].count("\n")
             return val
         return self._parse_plain()
 
@@ -383,11 +459,13 @@ class _FlowParser:
         raw = self.text[start : self.pos].strip(" \t\n")
         if not raw:
             raise YamlError(f"line {self.lineno}: expected value in flow collection")
-        if raw[0] in FORBIDDEN_PLAIN_STARTS:
+        if raw[0] in FORBIDDEN_PLAIN_STARTS or (
+            raw[0] == "-" and (len(raw) == 1 or raw[1] in (" ", "\t", "\n"))
+        ):
             raise YamlError(
                 f"line {self.lineno}: invalid indicator {raw[0]!r} in flow scalar"
             )
-        raw = re.sub(r"[ \t]*\n[ \t]*", " ", raw)
+        raw = _fold_flow_lines(raw)
         return _resolve_plain_scalar(raw)
 
 
@@ -451,18 +529,20 @@ class _YamlParser:
             )
         return result
 
-    def _parse_block_node(self, indent: int) -> object:
+    def _parse_block_node(self, indent: int, parent_indent: int = -1) -> object:
         line = self.lines[self.pos]
         lineno = self.pos + 1
         content = line[indent:]
         if _is_seq_content(content):
             return self._parse_block_sequence(indent)
         if content[0] in ("[", "{"):
-            return self._parse_flow_from(content, lineno, indent)
+            self.pos += 1
+            return self._parse_flow_from(content, lineno, parent_indent)
         if _split_mapping_entry(content, lineno) is not None:
             return self._parse_block_mapping(indent)
+        self.pos += 1
         return self._parse_inline_value(
-            content, lineno, parent_indent=indent - 1, allow_same_indent_seq=False
+            content, lineno, parent_indent=parent_indent, allow_same_indent_seq=False
         )
 
     def _parse_block_mapping(
@@ -543,7 +623,9 @@ class _YamlParser:
                     continue
                 next_indent = self._indent_of(next_line, next_lineno)
                 if next_indent > indent:
-                    items.append(self._parse_block_node(next_indent))
+                    items.append(
+                        self._parse_block_node(next_indent, parent_indent=indent)
+                    )
                 else:
                     items.append(None)
                 continue
@@ -569,7 +651,7 @@ class _YamlParser:
                     self._parse_inline_value(
                         stripped,
                         lineno,
-                        parent_indent=item_indent,
+                        parent_indent=cur_indent,
                         allow_same_indent_seq=False,
                     )
                 )
@@ -614,7 +696,7 @@ class _YamlParser:
             ):
                 return self._parse_block_sequence(next_indent)
             if next_indent > parent_indent:
-                return self._parse_block_node(next_indent)
+                return self._parse_block_node(next_indent, parent_indent=parent_indent)
             return None
 
         if val[0] in ("|", ">"):
@@ -640,11 +722,11 @@ class _YamlParser:
         if val[0] in ("'", '"'):
             return self._parse_quoted_scalar(val, lineno, parent_indent)
 
-        first = _strip_inline_comment(val)
-        _check_plain_scalar_syntax(first, lineno)
+        first, has_comment = _strip_inline_comment(val)
+        _check_plain_scalar_syntax(first, lineno, first_line=True)
         parts = [first]
         empty_breaks = 0
-        while self.pos < self.n:
+        while not has_comment and self.pos < self.n:
             peek = self.lines[self.pos]
             if not peek.strip(" \t"):
                 empty_breaks += 1
@@ -658,10 +740,8 @@ class _YamlParser:
             if peek_indent <= parent_indent:
                 break
             cont = peek[peek_indent:]
-            if _is_seq_content(cont):
-                break
-            cont_clean = _strip_inline_comment(cont)
-            _check_plain_scalar_syntax(cont_clean, self.pos + 1)
+            cont_clean, has_comment = _strip_inline_comment(cont)
+            _check_plain_scalar_syntax(cont_clean, self.pos + 1, first_line=False)
             if empty_breaks > 0:
                 parts.append("\n" * empty_breaks + cont_clean)
             else:
@@ -676,11 +756,12 @@ class _YamlParser:
     ) -> str:
         quote = first[0]
         scanner = _scan_single_quoted if quote == "'" else _scan_double_quoted
-        buf = first
+        chunks = [first]
         while True:
+            buf = "\n".join(chunks)
             try:
                 value, end = scanner(buf, 0, lineno)
-                _check_trailing_comment(buf[end:], lineno)
+                _check_trailing_comment(buf[end:], lineno + len(chunks) - 1)
                 return value
             except YamlError as exc:
                 if "unterminated" not in str(exc) or self.pos >= self.n:
@@ -694,16 +775,7 @@ class _YamlParser:
                     next_indent = self._indent_of(next_line, self.pos + 1)
                     if next_indent <= parent_indent:
                         raise
-                    cont = next_line.lstrip(" \t")
-                    trailing_slashes = len(buf) - len(buf.rstrip("\\"))
-                    if quote == '"' and trailing_slashes % 2 == 1:
-                        buf = buf + "\n" + cont
-                    elif buf.endswith("\n"):
-                        buf = buf + cont
-                    else:
-                        buf = buf.rstrip(" \t") + " " + cont
-                else:
-                    buf = buf + "\n"
+                chunks.append(next_line)
                 self.pos += 1
 
     def _parse_flow_from(
@@ -719,7 +791,12 @@ class _YamlParser:
                 _check_trailing_comment(joined[end:], parser.lineno)
                 return value
             except YamlError as exc:
-                if "unclosed" not in str(exc) and "unexpected end" not in str(exc):
+                msg = str(exc)
+                if (
+                    "unclosed" not in msg
+                    and "unexpected end" not in msg
+                    and "unterminated" not in msg
+                ):
                     raise
                 if self.pos >= self.n:
                     raise
@@ -744,13 +821,15 @@ class _YamlParser:
         header_lineno: int,
     ) -> str:
         if indent_indicator is not None:
-            block_indent = parent_indent + indent_indicator
+            block_indent = max(parent_indent, 0) + indent_indicator
         else:
             block_indent = None
             max_blank_spaces = 0
             scan = self.pos
             while scan < self.n:
                 raw = self.lines[scan]
+                if _is_document_marker(raw, "...") or _is_document_marker(raw, "---"):
+                    break
                 if raw.strip(" ") == "":
                     if len(raw) > max_blank_spaces:
                         max_blank_spaces = len(raw)
@@ -776,6 +855,8 @@ class _YamlParser:
             prefix = " " * block_indent
             while self.pos < self.n:
                 raw = self.lines[self.pos]
+                if _is_document_marker(raw, "...") or _is_document_marker(raw, "---"):
+                    break
                 if raw.strip(" ") == "":
                     if len(raw) <= block_indent:
                         raw_entries.append((True, ""))
@@ -870,6 +951,8 @@ def _validate_common_form(data: object) -> tuple[dict[str, dict[str, object]], l
         if field_type == "markdown":
             if not _is_non_empty_str(attributes.get("value")):
                 errors.append(f"body[{idx}] markdown block needs non-empty attributes.value")
+            if "validations" in item:
+                errors.append(f"body[{idx}] markdown block must not define 'validations'")
             if "id" in item and item["id"] is not None:
                 field_id = item["id"]
                 if not isinstance(field_id, str) or not ID_RE.fullmatch(field_id):
@@ -934,6 +1017,22 @@ def _validate_common_form(data: object) -> tuple[dict[str, dict[str, object]], l
     return fields_by_id, errors
 
 
+_NON_REPLACE_RE = re.compile(
+    r"\b(?:"
+    r"(?:(?:does|do|did|must|should|can|will|is|are)\s+not"
+    r"|(?:doesn't|don't|didn't|mustn't|shouldn't|cannot|can't|won't|isn't|aren't)"
+    r"|never|without|rather\s+than|instead\s+of)\s+replac(?:e|es|ing)"
+    r"|not\s+replacing"
+    r"|not\s+a\s+replacement\s+for"
+    r")\b(?:(?!\b(?:and|but|while|whereas|replac(?:e|es|ing|ed))\b|\n\s*\n)[^.;:!?]){0,60}\breproduction\b"
+    r"|\breproduction\b(?:(?!\b(?:and|but|while|whereas|replac(?:e|es|ing|ed))\b|\n\s*\n)[^.;:!?]){0,60}\b(?:"
+    r"(?:must|should|will|is|are)\s+not\s+be\s+replaced"
+    r"|(?:mustn't|shouldn't|won't|isn't|aren't)\s+be\s+replaced"
+    r"|not\s+replaced"
+    r")\b"
+)
+
+
 def _require_fields(
     fields_by_id: dict[str, dict[str, object]],
     required_ids: tuple[str, ...],
@@ -943,6 +1042,11 @@ def _require_fields(
         field = fields_by_id.get(field_id)
         if field is None:
             errors.append(f"missing required field {field_id!r}")
+            continue
+        if field.get("type") == "markdown":
+            errors.append(
+                f"required field {field_id!r} must be a user-input field, not 'markdown'"
+            )
             continue
         validations = field.get("validations")
         if not isinstance(validations, dict) or validations.get("required") is not True:
@@ -992,8 +1096,7 @@ def _require_submission_checks(
     if is_bug:
         if not any(
             re.search(r"\bregression\s+case\b", label)
-            and re.search(r"\breproduction\b", label)
-            and re.search(r"\breplac", label)
+            and _NON_REPLACE_RE.search(label)
             for label in required_labels
         ):
             errors.append(
@@ -1039,14 +1142,14 @@ def _validate_case_procedure_field(
     checks: list[tuple[str, bool]] = [
         (
             "stable case ID",
-            bool(re.search(r"\bstable\b", text) and re.search(r"\bcase\s+id\b", text)),
+            bool(re.search(r"\bstable\b", text) and re.search(r"\bcase\s+ids?\b", text)),
         ),
         (
             "supported configuration/profile",
             bool(
                 re.search(
-                    r"\b(?:supported\b[^.\n]*\b(?:configuration|profile)"
-                    r"|(?:configuration|profile)\s*(?:/|or)\s*(?:profile|configuration|artifact))\b",
+                    r"\b(?:supported\b[^.\n]*\b(?:configurations?|profiles?)"
+                    r"|(?:configurations?|profiles?)\s*(?:/|or)\s*(?:profiles?|configurations?|artifacts?))\b",
                     text,
                 )
             ),
@@ -1071,7 +1174,7 @@ def _validate_case_procedure_field(
         ),
         (
             "negative control",
-            bool(re.search(r"\bnegative\s+control\b", text)),
+            bool(re.search(r"\bnegative\s+controls?\b", text)),
         ),
         (
             "dependencies/conflicts/interactions and save expectations",
@@ -1112,7 +1215,7 @@ def _validate_case_procedure_field(
         ),
         (
             "canonical catalog reference (#54)",
-            bool(re.search(r"(?:issue\s+#54|issues/54|(?<!\w)#54\b)", text)),
+            bool(re.search(r"(?:\bissue\s+#54\b|\bissues/54\b|(?<!\w)#54\b)", text)),
         ),
     ]
     if is_bug:
@@ -1120,15 +1223,7 @@ def _validate_case_procedure_field(
         checks.append(
             (
                 "complements rather than replaces reproduction",
-                bool(
-                    re.search(r"\breproduction\b", text)
-                    and re.search(r"\breplac(?:e|es|ing)\b", text)
-                    and re.search(
-                        r"\b(?:complements?|in\s+addition\s+to|alongside|without\s+replacing"
-                        r"|does\s+not\s+replace|rather\s+than\s+replac(?:es|ing))\b",
-                        text,
-                    )
-                ),
+                bool(_NON_REPLACE_RE.search(text)),
             )
         )
 
@@ -1638,6 +1733,425 @@ class IssueTemplateTests(unittest.TestCase):
             + "...\n"
         )
         self.assertEqual(validate_chooser_text(reformatted_config), [])
+
+    def test_next_line_values_explicit_block_indents_and_json_root_parse_and_validate(self):
+        cases = {
+            "next_line_bool": ("blank_issues_enabled:\n  false\n", {"blank_issues_enabled": False}),
+            "next_line_seq_item": ("labels:\n  -\n    enhancement\n", {"labels": ["enhancement"]}),
+            "next_line_block_scalar": (
+                "description:\n  |\n    hello\n    world\n",
+                {"description": "hello\nworld\n"},
+            ),
+            "explicit_indent_mapping": (
+                "description:\n  |2\n  hello\n  world\n",
+                {"description": "hello\nworld\n"},
+            ),
+            "explicit_indent_leading_spaces": (
+                "description:\n  |2\n    hello\n    world\n",
+                {"description": "  hello\n  world\n"},
+            ),
+            "explicit_indent_nested_mapping": (
+                "x:\n  description:\n    |2\n    hello\n",
+                {"x": {"description": "hello\n"}},
+            ),
+            "explicit_indent_next_line_seq": (
+                "labels:\n  -\n    |2\n    hello\n",
+                {"labels": ["hello\n"]},
+            ),
+            "explicit_indent_root": ("|2\n  hello\n", "hello\n"),
+            "next_line_flow_seq": (
+                'labels:\n  ["enhancement"]\n',
+                {"labels": ["enhancement"]},
+            ),
+            "next_line_quoted": ('title:\n  "[Feature]: "\n', {"title": "[Feature]: "}),
+            "next_line_flow_map": (
+                "validations:\n  { required: true }\n",
+                {"validations": {"required": True}},
+            ),
+        }
+        for name, (doc, expected) in cases.items():
+            with self.subTest(case=name):
+                self.assertEqual(parse_yaml(doc), expected)
+
+        feature_text = FEATURE.read_text(encoding="utf-8")
+        next_line_feature = (
+            feature_text.replace('labels: ["enhancement"]', "labels:\n  -\n    enhancement", 1)
+            .replace('title: "[Feature]: "', 'title:\n  "[Feature]: "', 1)
+            .replace(
+                "description: Propose a reusable capability for the expansion framework.",
+                "description:\n  |\n    Propose a reusable capability\n    for the expansion framework.",
+                1,
+            )
+            .replace(
+                "    validations:\n      required: true\n",
+                "    validations:\n      { required: true }\n",
+                1,
+            )
+        )
+        self.assertEqual(validate_feature_form_text(next_line_feature), [])
+
+        next_line_flow_feature = feature_text.replace(
+            'labels: ["enhancement"]', 'labels:\n  ["enhancement"]', 1
+        )
+        self.assertEqual(validate_feature_form_text(next_line_flow_feature), [])
+
+        config_text = CONFIG.read_text(encoding="utf-8")
+        next_line_config = config_text.replace(
+            "blank_issues_enabled: false", "blank_issues_enabled:\n  false", 1
+        )
+        self.assertEqual(validate_chooser_text(next_line_config), [])
+
+        json_chooser_single = (
+            '{"blank_issues_enabled": false, "contact_links": ['
+            '{"name": "General project discussion", '
+            f'"url": "{DISCUSSIONS_URL}", '
+            '"about": "Use Discussions for questions."}]}\n'
+        )
+        self.assertEqual(validate_chooser_text(json_chooser_single), [])
+
+        json_chooser_multiline = (
+            "{\n"
+            '  "blank_issues_enabled": false,\n'
+            '  "contact_links": [\n'
+            "    {\n"
+            '      "name": "General project discussion",\n'
+            f'      "url": "{DISCUSSIONS_URL}",\n'
+            '      "about": "Use Discussions for questions."\n'
+            "    }\n"
+            "  ]\n"
+            "}\n"
+        )
+        self.assertEqual(validate_chooser_text(json_chooser_multiline), [])
+
+    def test_multiline_sequence_items_parse_cleanly(self):
+        cases = {
+            "block_scalar_item": (
+                "labels:\n  - |-\n    enhancement\n",
+                {"labels": ["enhancement"]},
+            ),
+            "explicit_indent_seq_item": (
+                "labels:\n  - |2\n    enhancement\n",
+                {"labels": ["enhancement\n"]},
+            ),
+            "multiline_plain_item": (
+                "items:\n  - hello\n    world\n",
+                {"items": ["hello world"]},
+            ),
+            "multiline_double_quoted_item": (
+                'items:\n  - "hello\n    world"\n',
+                {"items": ["hello world"]},
+            ),
+            "multiline_single_quoted_item": (
+                "items:\n  - 'hello\n    world'\n",
+                {"items": ["hello world"]},
+            ),
+            "escaped_newline_double_quoted_item": (
+                'items:\n  - "enhance\\\n    ment"\n',
+                {"items": ["enhancement"]},
+            ),
+            "next_line_multiline_double_quoted": (
+                'title:\n  "hello\n  world"\n',
+                {"title": "hello world"},
+            ),
+        }
+        for name, (doc, expected) in cases.items():
+            with self.subTest(case=name):
+                self.assertEqual(parse_yaml(doc), expected)
+
+        feature_text = FEATURE.read_text(encoding="utf-8")
+        mutated = feature_text.replace(
+            'labels: ["enhancement"]', "labels:\n  - |-\n    enhancement", 1
+        )
+        self.assertEqual(validate_feature_form_text(mutated), [])
+
+    def test_invalid_comment_continuations_and_forbidden_indicators_raise_yaml_error(self):
+        invalid_docs = {
+            "comment_terminated_mapping_scalar": (
+                "name: Feature request # comment\n  garbage_invalid_yaml\n"
+            ),
+            "comment_terminated_seq_mapping_scalar": (
+                "contact_links:\n"
+                "  - name: General project discussion # c\n"
+                "      garbage_invalid_yaml\n"
+            ),
+            "comment_on_plain_continuation": "description: Foo\n  bar # comment\n  baz\n",
+            "leading_pipe_key_root": "|bogus: 1\n",
+            "leading_gt_key_root": ">bogus: 1\n",
+            "leading_pipe_key_mapping": "name: ok\n|bogus: 1\n",
+            "leading_gt_key_mapping": "name: ok\n>bogus: 1\n",
+            "flow_leading_pipe": 'labels: ["enhancement", |]\n',
+            "flow_leading_gt": "[>]\n",
+            "flow_leading_pipe_word": "[|bogus]\n",
+            "flow_map_leading_pipe": "{|bogus: 1}\n",
+            "flow_leading_dash_space": 'labels: ["enhancement", - bogus]\n',
+            "flow_bare_dash": 'labels: ["enhancement", -]\n',
+            "flow_dash_newline": 'labels: ["enhancement", -\n  bogus]\n',
+        }
+        for name, doc in invalid_docs.items():
+            with self.subTest(case=name):
+                with self.assertRaises(YamlError):
+                    parse_yaml(doc)
+
+        feature_text = FEATURE.read_text(encoding="utf-8")
+        bad_feature = feature_text.replace(
+            "name: Feature request",
+            "name: Feature request # comment\n  garbage_invalid_yaml",
+            1,
+        )
+        self.assertTrue(
+            any(err.startswith("malformed YAML:") for err in validate_feature_form_text(bad_feature))
+        )
+
+        config_text = CONFIG.read_text(encoding="utf-8")
+        bad_config = config_text.replace(
+            "name: General project discussion",
+            "name: General project discussion # c\n      garbage_invalid_yaml",
+            1,
+        )
+        self.assertTrue(
+            any(err.startswith("malformed YAML:") for err in validate_chooser_text(bad_config))
+        )
+
+        self.assertEqual(
+            parse_yaml("labels: [-1, -2.5, -flag]\n"),
+            {"labels": [-1, -2.5, "-flag"]},
+        )
+
+    def test_out_of_range_and_surrogate_unicode_escapes_raise_yaml_error(self):
+        for escape in ("\\U00110000", "\\UFFFFFFFF", "\\uD800", "\\uDFFF", "\\U0000D800"):
+            with self.subTest(escape=escape):
+                with self.assertRaises(YamlError):
+                    parse_yaml(f'title: "{escape}"\n')
+
+        feature_text = FEATURE.read_text(encoding="utf-8")
+        bad_unicode = feature_text.replace('title: "[Feature]: "', 'title: "\\U00110000"', 1)
+        errors = validate_feature_form_text(bad_unicode)
+        self.assertTrue(
+            any(err.startswith("malformed YAML:") for err in errors),
+            errors,
+        )
+
+        self.assertEqual(
+            parse_yaml('title: "\\x41\\u0042\\uD7FF\\uE000\\U0001F600\\U0010FFFF"\n'),
+            {"title": "AB\ud7ff\ue000\U0001f600\U0010ffff"},
+        )
+
+    def test_flow_multiline_scalars_blank_line_folding_and_plain_continuations(self):
+        cases = {
+            "flow_escaped_newline_quoted": (
+                'labels: [\n  "enhance\\\n  ment"\n]\n',
+                {"labels": ["enhancement"]},
+            ),
+            "flow_multiline_double_quoted": (
+                'labels: [\n  "hello\n  world"\n]\n',
+                {"labels": ["hello world"]},
+            ),
+            "flow_multiline_single_quoted": (
+                "labels: [\n  'hello\n  world'\n]\n",
+                {"labels": ["hello world"]},
+            ),
+            "flow_plain_blank_line": (
+                "labels: [\n  foo\n\n  bar\n]\n",
+                {"labels": ["foo\nbar"]},
+            ),
+            "flow_plain_two_blank_lines": (
+                "labels: [\n  foo   \n\n\n  bar\n]\n",
+                {"labels": ["foo\n\nbar"]},
+            ),
+            "block_double_quoted_trailing_ws_before_blank": (
+                'a: "hello   \n\n  world"\n',
+                {"a": "hello\nworld"},
+            ),
+            "block_single_quoted_trailing_ws_before_blank": (
+                "a: 'hello   \n\n  world'\n",
+                {"a": "hello\nworld"},
+            ),
+            "flow_double_quoted_trailing_ws_before_blank": (
+                'labels: [\n  "hello   \n\n  world"\n]\n',
+                {"labels": ["hello\nworld"]},
+            ),
+            "double_quoted_escaped_trailing_space": (
+                'a: "hello\\ \n  world"\n',
+                {"a": "hello  world"},
+            ),
+            "double_quoted_escaped_space_plus_plain_space": (
+                'a: "hello\\  \n  world"\n',
+                {"a": "hello  world"},
+            ),
+            "double_quoted_escaped_backslash_before_space": (
+                'a: "hello\\\\ \n  world"\n',
+                {"a": "hello\\ world"},
+            ),
+            "double_quoted_escaped_space_before_blank_line": (
+                'a: "hello\\ \n\n  world"\n',
+                {"a": "hello \nworld"},
+            ),
+            "double_quoted_blank_line_after_escaped_newline": (
+                'a: "foo\\\n\n  bar"\n',
+                {"a": "foo\nbar"},
+            ),
+            "double_quoted_ws_blank_line_after_escaped_newline": (
+                'a: "foo\\\n  \n  bar"\n',
+                {"a": "foo\nbar"},
+            ),
+            "double_quoted_two_blank_lines_after_escaped_newline": (
+                'a: "foo\\\n\n\n  bar"\n',
+                {"a": "foo\n\nbar"},
+            ),
+            "double_quoted_spaces_before_escaped_newline": (
+                'a: "foo  \\\n  bar"\n',
+                {"a": "foo  bar"},
+            ),
+            "flow_blank_line_after_escaped_newline": (
+                'labels: [\n  "foo\\\n\n  bar"\n]\n',
+                {"labels": ["foo\nbar"]},
+            ),
+            "plain_continuation_leading_percent": (
+                "description: Achieve\n  %100 coverage\n",
+                {"description": "Achieve %100 coverage"},
+            ),
+            "plain_continuation_leading_dash_space": (
+                "description: Foo\n  - bar\n",
+                {"description": "Foo - bar"},
+            ),
+        }
+        for name, (doc, expected) in cases.items():
+            with self.subTest(case=name):
+                self.assertEqual(parse_yaml(doc), expected)
+
+        with self.assertRaises(YamlError):
+            parse_yaml("description: Foo\n  bar: baz\n")
+        with self.assertRaises(YamlError):
+            parse_yaml("description: Foo\n  : bar\n")
+
+        feature_text = FEATURE.read_text(encoding="utf-8")
+        flow_feature = feature_text.replace(
+            'labels: ["enhancement"]',
+            'labels: [\n  "enhance\\\n  ment"\n]',
+            1,
+        )
+        self.assertEqual(validate_feature_form_text(flow_feature), [])
+
+    def test_markdown_block_cannot_have_validations_or_satisfy_required_field(self):
+        feature_text = FEATURE.read_text(encoding="utf-8")
+        markdown_acceptance = re.sub(
+            r"(?ms)^  - type: textarea\n    id: acceptance_criteria\n.*?(?=^  - type: )",
+            (
+                "  - type: markdown\n"
+                "    id: acceptance_criteria\n"
+                "    attributes:\n"
+                "      value: Provide observable acceptance criteria.\n"
+                "    validations:\n"
+                "      required: true\n"
+            ),
+            feature_text,
+            count=1,
+        )
+        self.assertNotEqual(markdown_acceptance, feature_text)
+        errors = validate_feature_form_text(markdown_acceptance)
+        self.assertTrue(
+            any("markdown block must not define 'validations'" in err for err in errors),
+            errors,
+        )
+        self.assertTrue(
+            any("acceptance_criteria" in err and "markdown" in err for err in errors),
+            errors,
+        )
+
+        markdown_without_validations = re.sub(
+            r"(?ms)^  - type: textarea\n    id: acceptance_criteria\n.*?(?=^  - type: )",
+            (
+                "  - type: markdown\n"
+                "    id: acceptance_criteria\n"
+                "    attributes:\n"
+                "      value: Provide observable acceptance criteria.\n"
+            ),
+            feature_text,
+            count=1,
+        )
+        no_val_errors = validate_feature_form_text(markdown_without_validations)
+        self.assertTrue(
+            any("acceptance_criteria" in err and "markdown" in err for err in no_val_errors),
+            no_val_errors,
+        )
+
+        intro_with_validations = feature_text.replace(
+            "  - type: markdown\n    attributes:\n",
+            "  - type: markdown\n    validations:\n      required: true\n    attributes:\n",
+            1,
+        )
+        intro_errors = validate_feature_form_text(intro_with_validations)
+        self.assertTrue(
+            any("markdown block must not define 'validations'" in err for err in intro_errors),
+            intro_errors,
+        )
+
+    def test_case_procedure_plurals_issue_54_boundary_and_local_non_replacement(self):
+        feature_text = FEATURE.read_text(encoding="utf-8")
+        plural_feature = re.sub(
+            r"(?ms)(^  - type: textarea\n    id: tester_cases\n    attributes:\n      label: Proposed tester-facing cases\n).*?(^    validations:\n      required: true\n)",
+            (
+                r"\1"
+                "      description: >-\n"
+                "        Define stable case IDs linked to this issue. Include supported configurations\n"
+                "        and supported profiles, prerequisites and initial state, exact actions and inputs,\n"
+                "        observable outcomes, disabled negative controls, dependencies and save expectations,\n"
+                "        deterministic automation mapping or a manual-only visual, audio, and UX boundary,\n"
+                "        reset and cleanup, and limitations with unsupported profiles.\n"
+                "        Canonical catalog: https://github.com/laqieer/fireemblem8-expansion/issues/54.\n"
+                r"\2"
+            ),
+            feature_text,
+            count=1,
+        )
+        self.assertNotEqual(plural_feature, feature_text)
+        self.assertEqual(validate_feature_form_text(plural_feature), [])
+
+        issue_540_url = plural_feature.replace(
+            "Canonical catalog: https://github.com/laqieer/fireemblem8-expansion/issues/54.",
+            "Canonical catalog: https://github.com/laqieer/fireemblem8-expansion/issues/540.",
+            1,
+        )
+        self.assertNotEqual(issue_540_url, plural_feature)
+        url_errors = validate_feature_form_text(issue_540_url)
+        self.assertTrue(any("#54" in err for err in url_errors), url_errors)
+
+        issue_540_hash = feature_text.replace("issue #54.", "issue #540.", 1)
+        self.assertNotEqual(issue_540_hash, feature_text)
+        hash_errors = validate_feature_form_text(issue_540_hash)
+        self.assertTrue(any("#54" in err for err in hash_errors), hash_errors)
+
+        bug_text = BUG.read_text(encoding="utf-8")
+        for valid_clause in (
+            "This must not replace the reproduction above.",
+            "Do not replace the reproduction steps above.",
+        ):
+            with self.subTest(valid_clause=valid_clause):
+                mutated = bug_text.replace(
+                    "This complements rather than replaces the\n        reproduction above.",
+                    valid_clause,
+                    1,
+                )
+                self.assertNotEqual(mutated, bug_text)
+                self.assertEqual(validate_bug_form_text(mutated), [])
+
+        for invalid_clause in (
+            "This replaces the reproduction above and sits alongside expected behavior.",
+            "This must not replace the logs. It replaces the reproduction above.",
+            "Do not replace screenshots, and replace the reproduction above.",
+        ):
+            with self.subTest(invalid_clause=invalid_clause):
+                mutated = bug_text.replace(
+                    "This complements rather than replaces the\n        reproduction above.",
+                    invalid_clause,
+                    1,
+                )
+                self.assertNotEqual(mutated, bug_text)
+                errors = validate_bug_form_text(mutated)
+                self.assertTrue(
+                    any("complements rather than replaces reproduction" in err for err in errors),
+                    errors,
+                )
 
     def test_module_runs_standalone_without_third_party_yaml(self):
         script = inspect.cleandoc(
