@@ -44,7 +44,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 6
+OBSERVATION_SCHEMA_VERSION = 7
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 
 # Exact item-index article rules from src/bmitem.c:GetItemNameWithArticle.
@@ -211,6 +211,14 @@ MESSAGE_FIELD_NAMES: frozenset[str] = frozenset((
 
 # Non-gameplay typedefs that must never be validated against MSG_COUNT.
 _EXCLUDED_TYPEDEFS: frozenset[str] = frozenset(("ExpansionMsgId",))
+
+# MenuItemDef.onDraw callbacks that interpret nameMsgId/helpMsgId as ExpansionMsgId,
+# not gameplay MSG_* indices (src/bmmenu.c, src/debugtools_tools.c, src/debugtools_registry.c).
+_EXPANSION_MENU_DRAW_FUNCS: frozenset[str] = frozenset((
+    "ExpansionMapMenuItem_Draw",
+    "DebugToolsTools_LocalizedMenuItemDraw",
+    "DebugToolsHub_BuiltinActionRowDraw",
+))
 
 # Known globally defined integer offset/message tables exported across units.
 _GLOBAL_TRACKED_ARRAYS: frozenset[str] = frozenset((
@@ -873,6 +881,7 @@ def _collect_struct_fields(
     *,
     max_bytes: int,
     array_index: int | None = None,
+    rel_map: Mapping[int, str] | None = None,
 ) -> None:
     die, typedefs = _unwrap_type(dies, type_offset)
     if die is None or any(name in _EXCLUDED_TYPEDEFS for name in typedefs):
@@ -908,11 +917,23 @@ def _collect_struct_fields(
                 dies, elem_type_off, raw, rel_offsets, elem_off, symbol, out_fields,
                 max_bytes=elem_off + elem_size,
                 array_index=index,
+                rel_map=rel_map,
             )
         return
     if tag not in ("DW_TAG_structure_type", "DW_TAG_union_type"):
         return
     struct_name = _die_name(dies, die) or (typedefs[0] if typedefs else "<anon>")
+    if struct_name == "MenuItemDef" and rel_map:
+        for child_off in die["children"]:
+            child = dies[child_off]
+            if child["tag"] != "DW_TAG_member" or "DW_AT_bit_size" in child["attrs"]:
+                continue
+            if _die_name(dies, child) == "onDraw":
+                m_off_raw = child["attrs"].get("DW_AT_data_member_location")
+                m_off = _parse_dwarf_int(m_off_raw) if m_off_raw is not None else 0
+                if m_off is not None and rel_map.get(base_offset + m_off) in _EXPANSION_MENU_DRAW_FUNCS:
+                    return
+                break
     if struct_name == "PopupInstruction":
         # include/popup.h: PopupInstruction.data holds a message ID iff opcode == POPUP_OP_MSG (6).
         op_val: int | None = None
@@ -1136,6 +1157,7 @@ def _parse_eventscr_ir(
     if event_typedef == "EventListScr" and _is_valid_event_list_table(words, rel_map):
         return None
     insts: list[list[Any]] = []
+    call_reloc_offsets: list[int] = []
     index = 0
     undecodable_word: int | None = None
     undecodable_val: int | None = None
@@ -1170,6 +1192,8 @@ def _parse_eventscr_ir(
             break
         has_rel = any(((index + k) * 4) in rel_map for k in range(1, wlen))
         call_target = rel_map.get((index + 1) * 4) if wlen >= 2 else None
+        if cmd == 0x0A and call_target:
+            call_reloc_offsets.append((index + 1) * 4)
         extra0 = words[index + 1] if wlen >= 2 else None
         insts.append([cmd, sub, arg0, extra0, has_rel, call_target])
         index += wlen
@@ -1186,6 +1210,7 @@ def _parse_eventscr_ir(
         "insts": insts,
         "undecodable_word": undecodable_word,
         "undecodable_val": undecodable_val,
+        "call_reloc_offsets": call_reloc_offsets,
     }
 
 
@@ -1196,6 +1221,7 @@ def _decode_eventscr_ir(
     root_unit: int = 0,
     unit_ir_maps: Mapping[int, Mapping[str, Mapping[str, Any]]] | None = None,
     global_event_ir: Mapping[str, tuple[int, Mapping[str, Any]]] | None = None,
+    called_targets_out: set[tuple[int, str]] | None = None,
 ) -> tuple[
     list[dict[str, Any]],
     list[dict[str, Any]],
@@ -1309,23 +1335,24 @@ def _decode_eventscr_ir(
                 next_slot3 = None
         elif cmd == 0x0A:  # EV_CMD_CALL
             if call_target == "Event_TextWithBG":
+                # src/events_script_utils.c: Event_TextWithBG copies slot3 -> slot2 and preserves slot3.
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
                 target_id, start_kind, cont, skipped = None, None, 0, False
                 active_mode = int(EventTextMode.TALK)
                 if slot3 is not None and slot3 != 0:
                     messages.add(("Text_BG", slot3, False))
                     _emit_continuation(slot3, "Text_BG", 0, False, int(EventTextMode.TALK))
-                next_slot2, next_slot3 = None, None
+                next_slot2, next_slot3 = slot3, slot3
             elif call_target == "EventScr_SetBackground":
+                # src/events_script_utils.c:224-236 preserves slots 2 and 3.
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
                 target_id, start_kind, cont, skipped = None, None, 0, False
                 active_mode = int(EventTextMode.TALK_WITHOUT_PORTRAITS)
-                next_slot2, next_slot3 = None, None
             elif call_target == "EventScr_TextShowWithFadeIn":
+                # src/events_script_utils.c:212-222 preserves slots 2 and 3.
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
                 target_id, start_kind, cont, skipped = None, None, 0, False
                 active_mode = int(EventTextMode.TALK)
-                next_slot2, next_slot3 = None, None
             else:
                 resolved_callee = (
                     _resolve_call_target(cur_unit, call_target)
@@ -1339,6 +1366,8 @@ def _decode_eventscr_ir(
                     and all((frame[0], frame[1]) != resolved_callee for frame in call_stack)
                 ):
                     callee_unit, callee_sym = resolved_callee
+                    if called_targets_out is not None:
+                        called_targets_out.add(resolved_callee)
                     stack.append((
                         callee_unit, callee_sym, 0,
                         (*call_stack, (cur_unit, cur_sym, pc + 1)),
@@ -1347,7 +1376,7 @@ def _decode_eventscr_ir(
                     ))
                     continue
                 next_slot2, next_slot3 = None, None
-        elif cmd in (0x0B, 0x0D):  # ASMC
+        elif cmd == 0x0D:  # ASMC (0x0B ENQUEUE_CALL only queues an event without altering slots)
             next_slot2, next_slot3 = None, None
         elif cmd == 0x1A:  # EV_CMD_SETTEXTTYPE
             next_mode = sub if sub <= 5 else int(EventTextMode.TALK)
@@ -3542,9 +3571,10 @@ def observe_compile_unit(
         )
         referenced_arrays = {ref["symbol"] for ref in array_call_refs} | _GLOBAL_TRACKED_ARRAYS
 
-        # Index defined ELF OBJECT symbols by exact (shndx, offset) and exact name,
+        # Index defined ELF OBJECT and FUNC symbols by exact (shndx, offset) and exact name,
         # plus preserve STB_LOCAL binding and external symbol names independently of text refs.
         elf_by_loc: dict[tuple[int, int], dict[str, Any]] = {}
+        elf_func_by_loc: dict[tuple[int, int], dict[str, Any]] = {}
         elf_by_exact_name: dict[str, dict[str, Any]] = {}
         unit_static_defined_names: set[str] = set()
         elf_external_names: set[str] = set()
@@ -3555,6 +3585,9 @@ def observe_compile_unit(
             if sym["bind"] == 1:
                 elf_external_names.add(sname)
             if sym["shndx"] == 0 or sym["shndx"] >= len(sections):
+                continue
+            if sym["type"] == 2:  # STT_FUNC (Thumb bit masked for section+addend lookup)
+                elf_func_by_loc[(sym["shndx"], sym["value"] & ~1)] = sym
                 continue
             if sym["type"] not in (0, 1):  # STT_NOTYPE / STT_OBJECT
                 continue
@@ -3585,6 +3618,7 @@ def observe_compile_unit(
         event_portraits: list[dict[str, Any]] = []
         event_continuations: list[dict[str, Any]] = []
         unit_event_ir: dict[str, dict[str, Any]] = {}
+        unit_call_target_relocs: set[tuple[int, int]] = set()
         global_event_ir_names: set[str] = set()
         seen_locations: set[tuple[int, int, int]] = set()
 
@@ -3641,7 +3675,10 @@ def observe_compile_unit(
                     if r_sym_type == 3 and 0 < r_sym_shndx < len(sections):  # STT_SECTION
                         if rel_local + 4 <= len(raw):
                             (addend,) = struct.unpack_from("<I", raw, rel_local)
-                            target_sym = elf_by_loc.get((r_sym_shndx, addend))
+                            target_sym = (
+                                elf_by_loc.get((r_sym_shndx, addend))
+                                or elf_func_by_loc.get((r_sym_shndx, addend & ~1))
+                            )
                             if target_sym is not None:
                                 resolved_name = target_sym["name"]
                     rmap[rel_local] = resolved_name
@@ -3664,6 +3701,8 @@ def observe_compile_unit(
             if event_typedef is not None:
                 ir = _parse_eventscr_ir(name, raw, rmap, event_typedef=event_typedef)
                 if ir is not None:
+                    for rel_off in ir.pop("call_reloc_offsets", ()):
+                        unit_call_target_relocs.add((shndx, offset + rel_off))
                     unit_event_ir[name] = ir
                     if is_global:
                         global_event_ir_names.add(name)
@@ -3696,7 +3735,33 @@ def observe_compile_unit(
                 name,
                 retained_fields,
                 max_bytes=len(raw),
+                rel_map=rmap,
             )
+
+        # Collect symbols referenced by any ELF relocation outside EventScr 0x0A CALL
+        # operands (e.g. CallEvent(...) in .text, EventListScr/ChapterEventGroup tables,
+        # ENQUEUE_CALL) so real entry points are distinguished from call-only helpers.
+        non_call_referenced_events: set[str] = set()
+        for sec_idx, sec_rmap in relocs.items():
+            if not (0 < sec_idx < len(sections)):
+                continue
+            rsec = sections[sec_idx]
+            if rsec["type"] != 1 or not (rsec["flags"] & 0x2):
+                continue
+            rsec_data = rsec["data"]
+            for r_off, (r_sym_idx, r_sym_name, r_sym_type, r_sym_shndx, _r_sym_val) in sec_rmap.items():
+                if (sec_idx, r_off) in unit_call_target_relocs:
+                    continue
+                if r_sym_type == 3 and 0 < r_sym_shndx < len(sections):
+                    if r_off + 4 <= len(rsec_data):
+                        (addend,) = struct.unpack_from("<I", rsec_data, r_off)
+                        target_sym = elf_by_loc.get((r_sym_shndx, addend))
+                        if target_sym is not None and target_sym["name"] in unit_event_ir:
+                            non_call_referenced_events.add(target_sym["name"])
+                elif r_sym_name and not r_sym_name.startswith("$"):
+                    sym_rec = symbols[r_sym_idx] if r_sym_idx < len(symbols) else None
+                    if sym_rec is not None and sym_rec["type"] in (0, 1):
+                        non_call_referenced_events.add(r_sym_name)
 
         # Second pass: run exact interprocedural CFG decode within this unit,
         # compute transitive replay roots (any script reaching an external CALL
@@ -3741,7 +3806,25 @@ def observe_compile_unit(
             ev_name: unit_event_ir[ev_name] for ev_name in sorted(exported_names)
         }
         external_call_event_roots = sorted(external_call_event_roots_set)
+
+        # Decode entry points first; skip standalone decoding for call-only helpers
+        # (called via CALL with no non-CALL reference) once visited in caller context.
+        unit_entry_roots = [
+            ev_name
+            for ev_name in unit_event_ir
+            if ev_name not in local_callers or ev_name in non_call_referenced_events
+        ]
+        visited_via_call: set[tuple[int, str]] = set()
+        for ev_name in unit_entry_roots:
+            ev_msgs, ev_ports, ev_conts = _decode_eventscr_ir(
+                ev_name, unit_event_ir, called_targets_out=visited_via_call
+            )
+            event_messages.extend(ev_msgs)
+            event_portraits.extend(ev_ports)
+            event_continuations.extend(ev_conts)
         for ev_name in unit_event_ir:
+            if ev_name in unit_entry_roots or (0, ev_name) in visited_via_call:
+                continue
             ev_msgs, ev_ports, ev_conts = _decode_eventscr_ir(ev_name, unit_event_ir)
             event_messages.extend(ev_msgs)
             event_portraits.extend(ev_ports)
@@ -3835,6 +3918,7 @@ def observe_compile_unit(
         "event_script_ir": exported_event_ir,
         "global_event_script_names": sorted(global_event_ir_names),
         "external_call_event_roots": external_call_event_roots,
+        "non_call_referenced_events": sorted(non_call_referenced_events),
     }
 
 
@@ -4088,14 +4172,17 @@ def validate_compiled_references(
     # own private callees inside their defining unit's scope.
     unit_ir_maps: dict[int, Mapping[str, Mapping[str, Any]]] = {}
     global_event_ir: dict[str, tuple[int, Mapping[str, Any]]] = {}
+    program_non_call_refs: set[str] = set()
     for obs_idx, obs in enumerate(observations):
         ev_ir_map = obs.get("event_script_ir", {})
         unit_ir_maps[obs_idx] = ev_ir_map
+        program_non_call_refs.update(obs.get("non_call_referenced_events", ()))
         global_names = set(obs.get("global_event_script_names", ()))
         for ev_sym in global_names:
             if ev_sym in ev_ir_map:
                 global_event_ir[ev_sym] = (obs_idx, ev_ir_map[ev_sym])
 
+    cross_unit_called_targets: set[tuple[int, str]] = set()
     cross_unit_event_results: dict[tuple[int, str], tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]] = {}
     for obs_idx, obs in enumerate(observations):
         ext_roots = obs.get("external_call_event_roots", ())
@@ -4110,7 +4197,13 @@ def validate_compiled_references(
                     root_unit=obs_idx,
                     unit_ir_maps=unit_ir_maps,
                     global_event_ir=global_event_ir,
+                    called_targets_out=cross_unit_called_targets,
                 )
+    suppressed_cross_unit_helpers: set[tuple[int, str]] = {
+        (oi, sym)
+        for (oi, sym) in cross_unit_called_targets
+        if sym not in program_non_call_refs
+    }
 
     for obs_idx, obs in enumerate(observations):
         src = obs["selected_source"]
@@ -4258,14 +4351,18 @@ def validate_compiled_references(
         redecoded_syms = {
             sym for (oi, sym) in cross_unit_event_results if oi == obs_idx
         }
+        suppressed_syms = {
+            sym for (oi, sym) in suppressed_cross_unit_helpers if oi == obs_idx
+        }
+        skip_standalone = redecoded_syms | suppressed_syms
         eff_event_messages = [
-            ev for ev in obs["event_messages"] if ev["symbol"] not in redecoded_syms
+            ev for ev in obs["event_messages"] if ev["symbol"] not in skip_standalone
         ]
         eff_event_portraits = [
-            ep for ep in obs["event_portraits"] if ep["symbol"] not in redecoded_syms
+            ep for ep in obs["event_portraits"] if ep["symbol"] not in skip_standalone
         ]
         eff_event_continuations = [
-            ec for ec in obs["event_continuations"] if ec["symbol"] not in redecoded_syms
+            ec for ec in obs["event_continuations"] if ec["symbol"] not in skip_standalone
         ]
         for sym in sorted(redecoded_syms):
             cm, cp, cc = cross_unit_event_results[(obs_idx, sym)]
@@ -4436,8 +4533,12 @@ def validate_compiled_references(
         redecoded_syms = {
             sym for (oi, sym) in cross_unit_event_results if oi == obs_idx
         }
+        suppressed_syms = {
+            sym for (oi, sym) in suppressed_cross_unit_helpers if oi == obs_idx
+        }
+        skip_standalone = redecoded_syms | suppressed_syms
         eff_conts = [
-            ec for ec in obs["event_continuations"] if ec["symbol"] not in redecoded_syms
+            ec for ec in obs["event_continuations"] if ec["symbol"] not in skip_standalone
         ]
         for sym in sorted(redecoded_syms):
             eff_conts.extend(cross_unit_event_results[(obs_idx, sym)][2])

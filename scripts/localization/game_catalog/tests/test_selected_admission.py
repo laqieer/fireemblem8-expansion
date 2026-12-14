@@ -2710,6 +2710,112 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             )
             validate_compiled_references(ctx_g3, target_count=3)
 
+            # 12 (Round-18). EventScr_TextShowWithFadeIn and EventScr_SetBackground preserve slots 2 & 3!
+            src_ext.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n'
+                "const EventScr gExtNoOp[] = { EvtReturn };\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern const EventScr EventScr_TextShowWithFadeIn[];\n"
+                "const EventScr gPreserveSlot2[] = {\n"
+                "    SVAL(2, 99)\n"
+                "    CALL(EventScr_TextShowWithFadeIn)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern const EventScr EventScr_SetBackground[];\n"
+                "extern const EventScr Event_TextWithBG[];\n"
+                "const EventScr gPreserveSlot3[] = {\n"
+                "    SVAL(3, 99)\n"
+                "    CALL(EventScr_SetBackground)\n"
+                "    CALL(Event_TextWithBG)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 13 (Round-18). Opcode 0x0B (EvtEnqueueCallDirectly) does NOT clear slot 2!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern const EventScr gExtNoOp[];\n"
+                "const EventScr gEnqueuePreservesSlot[] = {\n"
+                "    SVAL(2, 99)\n"
+                "    EvtEnqueueCallDirectly(gExtNoOp)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 14 (Round-18). Call-only helper (`TEXTSHOW(1); ENDA`) continued in caller (`TEXTCONT; REMA`)
+            # produces ONLY continuation_count == 1 (no spurious standalone 0-continuation requirement)!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gStartHelper[] = { TEXTSHOW(1) ENDA };\n"
+                "const EventScr gContinueCaller[] = {\n"
+                "    CALL(gStartHelper)\n"
+                "    TEXTCONT\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            conts_call, _ = validate_compiled_references(ctx, target_count=3)
+            self.assertEqual({m.continuation_count for m in conts_call[1]}, {1})
+
+            # Cross-unit call-only helper also validates ONLY in caller context!
+            src_ext.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gExtStartHelper[] = { TEXTSHOW(2) ENDA };\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern const EventScr gExtStartHelper[];\n"
+                "const EventScr gCrossContinueCaller[] = {\n"
+                "    CALL(gExtStartHelper)\n"
+                "    TEXTCONT\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            conts_xcall, _ = validate_compiled_references(ctx, target_count=3)
+            self.assertEqual({m.continuation_count for m in conts_xcall[2]}, {1})
+
+            # 15 (Round-18). Expansion-UI MenuItemDef entries (ExpansionMapMenuItem_Draw) hold
+            # ExpansionMsgId values, not gameplay MSG_* indices, so ID 99 passes a 3-target catalog!
+            src_ext.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n'
+                "const EventScr gExtNoOp[] = { EvtReturn };\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n#include "uimenu.h"\n'
+                "int ExpansionMapMenuItem_Draw(struct MenuProc *m, struct MenuItemProc *item);\n"
+                "const struct MenuItemDef gExpMenu[] = {\n"
+                "    { .nameMsgId = 99, .helpMsgId = 99, .onDraw = ExpansionMapMenuItem_Draw },\n"
+                "    { 0 }\n"
+                "};\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()
