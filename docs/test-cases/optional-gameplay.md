@@ -362,6 +362,88 @@ bare generated-header dependency resolvable from a clean checkout. The name is
 shown through the typed production name path; description/help text remains
 intentionally unset, and this single example is not a content pack.
 
+## TC-PLAYTEST-CAP-DIAGNOSTIC-001: Starter content invalid-cap diagnostic remains actionable
+
+- **Feature / originating issue:** `starter-generated-content` /
+  [#454](https://github.com/laqieer/fireemblem8-expansion/issues/454) (part of
+  [#400](https://github.com/laqieer/fireemblem8-expansion/issues/400) and
+  [#391](https://github.com/laqieer/fireemblem8-expansion/issues/391); preserves
+  [#6](https://github.com/laqieer/fireemblem8-expansion/issues/6) and
+  [#158](https://github.com/laqieer/fireemblem8-expansion/issues/158) /
+  [`TC-TEST-QUALITY-001`](foundation.md#tc-test-quality-001-meaningful-test-evidence-policy-rejects-semantic-mutations)).
+- **Supported configuration or artifact:** clean source checkout with Python 3,
+  `arm-none-eabi-gcc`, and the repository's generated-data dependencies; also
+  host-only discovery (`GBA_PLAYTEST_HOST_ONLY=1`).
+- **Prerequisites and clean starting state:** repository root with no modified
+  source files; no ROM, emulator, save, or savestate is required.
+
+### Actions
+
+1. Run the focused compile-time dependency suite with a real ARM compiler:
+   `PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_expansion_starter_content.CompileTimeDependencyTests`.
+2. Repeat the same command with `GBA_PLAYTEST_HOST_ONLY=1`.
+3. Verify the `#158` / `TC-TEST-QUALITY-001` evidence mapping stays intact:
+   `PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_expansion_starter_content.TestQualityAuditMappingTests`.
+4. Run disposable in-memory controls invoking the retained production
+   `CompileTimeDependencyTests("test_content_at_default_cap_fails")` method
+   with mocked `_compile` output for:
+   - a generic-only diagnostic missing `FE8_ITEM_ID_CAP=0xCE`,
+   - a diagnostic missing the `expanded item cap` phrase,
+   - a zero exit status (`0`) even when both required phrases appear, and
+   - a failing exit status with extra whitespace preserving both required
+     elements.
+
+### Expected result
+
+`CompileTimeDependencyTests` runs four real ARM-compiler tests and passes both
+normally and under `GBA_PLAYTEST_HOST_ONLY=1`: `test_content_at_default_cap_fails`
+compiles `src/expansion_starter_content.c` at the default item cap and confirms
+a nonzero exit whose diagnostic names both `expanded item cap` and
+`FE8_ITEM_ID_CAP=0xCE`; `test_content_without_hooks_fails` fails with
+`FE8_EXPANSION_MECHANICS_HOOKS=1`; and both `test_full_content_profile_compiles`
+and `test_default_build_compiles` compile cleanly. `TestQualityAuditMappingTests`
+verifies all 18 `#158` audit records map to executable evidence, including
+`SourceHygieneTests.test_cap_dependency_error_stays_actionable` ->
+`CompileTimeDependencyTests.test_content_at_default_cap_fails`. The
+extra-whitespace diagnostic control that preserves both required phrases passes.
+
+### Negative control
+
+In the disposable mocked-compiler controls against the retained
+`test_content_at_default_cap_fails` method:
+- a generic-only diagnostic (`error: expanded item cap`) fails,
+- a diagnostic naming only `FE8_ITEM_ID_CAP=0xCE` without `expanded item cap`
+  fails, and
+- a successful exit (`returncode == 0`) fails even when both required phrases
+  are present.
+
+### Interactions and save compatibility
+
+Preserves `starter-generated-content` (`TC-GAMEPLAY-004`), `typed-id-item-cap`
+(`TC-CORE-005`), and the `#158` / `TC-TEST-QUALITY-001` audit mapping without
+altering starter hooks, generated data, localization, Build host discovery, or
+save layout/epoch. No gameplay, config, save, locale, generated-data, ROM/RAM,
+or archival behavior changes are intended.
+
+### Automation
+
+- `PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_expansion_starter_content.CompileTimeDependencyTests`
+  — `tools/gba-playtest/tests/test_expansion_starter_content.py`.
+- `GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_expansion_starter_content.CompileTimeDependencyTests`
+  — `tools/gba-playtest/tests/test_expansion_starter_content.py`.
+- `PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_expansion_starter_content.TestQualityAuditMappingTests`
+  — `tools/gba-playtest/tests/test_expansion_starter_content.py`.
+
+### Cleanup and limitations
+
+Remove only temporary test artifacts after running disposable controls; the
+focused unittest commands clean up their own temporary directories. When
+`arm-none-eabi-gcc` is absent (for example in the Build host-only job),
+`CompileTimeDependencyTests` skips via its `ARM_CC` guard, so removing the
+helper-only method claims no CI speedup and real compile verification requires
+an ARM compiler. Build host discovery and all normal candidate/master gates
+remain required.
+
 ## TC-GAMEPLAY-005: Casual defeat restores ordinary player defeats only
 
 - **Feature / originating issue:** `casual-defeat-policy` /
