@@ -1381,6 +1381,743 @@ class GateTests(unittest.TestCase):
             gate.cancel_abandoned(client, path, self.record, replace(run, head_sha="a" * 40))
         self.assertEqual(len(calls), 1)
 
+    def _finish_test_watcher(self, state, watcher_id, process):
+        process.stdin.write(b"done\n")
+        process.stdin.flush()
+        os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
+        handoff.finish_watcher(state, watcher_id, process)
+
+    def _prior_attempt_payload(self, run, *, attempt, status="completed", conclusion="cancelled",
+                               created_at=None, started_at=None, updated_at=None, **overrides):
+        created = (created_at or run.created_at).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+        started = (None if started_at is False else
+                   (started_at or run.created_at).replace(microsecond=0).isoformat().replace("+00:00", "Z"))
+        updated = (updated_at or run.updated_at).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+        payload = {
+            "id": run.run_id, "run_number": run.run_number, "run_attempt": attempt,
+            "workflow_id": run.workflow_id, "event": run.event,
+            "head_sha": run.head_sha, "head_branch": run.head_branch,
+            "status": status, "conclusion": conclusion,
+            "path": github.WORKFLOW_PATH,
+            "url": github._api_url(github._endpoint(self.pr.repository, f"actions/runs/{run.run_id}")),
+            "repository": {"id": self.pr.repository_id, "full_name": self.pr.repository},
+            "created_at": created, "run_started_at": started, "updated_at": updated,
+        }
+        payload.update(overrides)
+        return payload
+
+    def _rerun_client(self, prior_payloads, *, workflow_id=None, pr_compare=None):
+        from scripts.workflow_pilot.tests import test_pr_metadata as fixtures
+        wf = fixtures._workflow(id=workflow_id or fixtures.WORKFLOW_ID)
+        for field in ("url", "html_url", "badge_url"):
+            wf[field] = wf[field].replace(fixtures.REPOSITORY, self.pr.repository)
+        base_sha = self.fixture.parent
+
+        def request(method, endpoint, **kwargs):
+            self.assertEqual(method, "GET", f"rerun reconciliation must be read-only: {method} {endpoint}")
+            if endpoint == github._endpoint(self.pr.repository, "actions/workflows/build.yml"):
+                return SimpleNamespace(payload=copy.deepcopy(wf), headers={})
+            if endpoint.startswith(github._endpoint(self.pr.repository, "compare/")):
+                left, right = endpoint.rsplit("/", 1)[1].split("...")
+                merge_base = pr_compare(left, right) if pr_compare is not None else base_sha
+                return SimpleNamespace(payload={
+                    "base_commit": {"sha": left}, "merge_base_commit": {"sha": merge_base},
+                }, headers={})
+            for (run_id, attempt), payload in prior_payloads.items():
+                if endpoint == github._endpoint(self.pr.repository, f"actions/runs/{run_id}/attempts/{attempt}"):
+                    if isinstance(payload, Exception):
+                        raise payload
+                    return SimpleNamespace(payload=copy.deepcopy(payload), headers={})
+            raise AssertionError(f"unexpected rerun client request: {method} {endpoint}")
+
+        return SimpleNamespace(request=request)
+
+    def test_concurrent_same_run_rerun_reconciles_and_preserves_prior_attempt_and_watchers(self):
+        schema = Draft202012Validator(json.loads(
+            (ROOT / "scripts/workflow_pilot/agent_handoff.schema.json").read_text()))
+        self.decision = model_control(gate.select_mode(
+            decisions(), number=191, head_sha=self.pr.head_sha,
+            decision_oid=self.record["decision_oid"], changed_lines=30), self.pr)
+        self.record["mode"] = "concurrent"
+        base_time = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=40)
+        attempt1 = replace(
+            self.workflow_run(2, event="pull_request", conclusion="cancelled", attempt=1),
+            created_at=base_time, run_started_at=base_time,
+            updated_at=base_time + timedelta(seconds=10),
+        )
+        attempt2 = replace(
+            self.workflow_run(2, event="pull_request", conclusion="success", attempt=2),
+            created_at=base_time, run_started_at=base_time + timedelta(seconds=15),
+            updated_at=base_time + timedelta(seconds=25),
+        )
+        self.runs = [attempt1]
+        failed = self.assess()
+        self.assertEqual(failed["state"], "build-failed")
+        self.assertFalse(failed["merge_eligible"])
+        self.assertIn("full-Build-cancelled", failed["missing"])
+        self.assertEqual((self.record["full_run_id"], self.record["full_attempt"]), (2, 1))
+        self.assertNotIn("prior_full_attempts", self.record)
+        self.assertTrue(schema.is_valid(self.state))
+
+        # Retain attempt 1 watcher history alongside attempt 2 watcher.
+        proc1 = self.fixture.waiting_process()
+        handoff.reserve_watcher(self.state, "watch-a1", 2, 1, self.pr.head_sha, proc1.pid)
+        self._finish_test_watcher(self.state, "watch-a1", proc1)
+        with patch.object(observations, "github_run", return_value={
+            "repository": self.pr.repository, "run_id": 2, "attempt": 1,
+            "head_sha": self.pr.head_sha, "workflow_id": attempt1.workflow_id,
+            "status": "completed", "conclusion": "cancelled", "observed_at": observations.utc_now(),
+        }):
+            handoff.reconcile_run(self.state, 2)
+
+        # Before explicit reconciliation, attempt 2 must not be silently promoted.
+        unreconciled = self.assess(runs=(attempt2,))
+        self.assertFalse(unreconciled["merge_eligible"])
+        self.assertIn("unbound-run-attempt", unreconciled["missing"])
+        self.assertIn("full-Build-missing", unreconciled["missing"])
+        self.assertEqual(self.record["full_attempt"], 1)
+
+        proc2 = self.fixture.waiting_process()
+        handoff.reserve_watcher(self.state, "watch-a2", 2, 2, self.pr.head_sha, proc2.pid)
+        duplicate_proc = self.fixture.waiting_process()
+        with self.assertRaises(ValueError):
+            handoff.reserve_watcher(self.state, "watch-a2-dup", 2, 2, self.pr.head_sha, duplicate_proc.pid)
+        self._finish_test_watcher(self.state, "watch-a2", proc2)
+        with patch.object(observations, "github_run", return_value={
+            "repository": self.pr.repository, "run_id": 2, "attempt": 2,
+            "head_sha": self.pr.head_sha, "workflow_id": attempt2.workflow_id,
+            "status": "completed", "conclusion": "success", "observed_at": observations.utc_now(),
+        }):
+            handoff.reconcile_run(self.state, 2)
+
+        path = self.fixture.home / "concurrent-rerun.json"
+        write_json(path, self.state)
+        client = self._rerun_client({(2, 1): self._prior_attempt_payload(
+            attempt1, attempt=1, conclusion="cancelled",
+            created_at=attempt1.created_at, started_at=attempt1.run_started_at,
+            updated_at=attempt1.updated_at)})
+        with patch.object(github, "list_candidate_runs", return_value=(attempt2,)), \
+             patch.object(github, "fetch_pull_request", return_value=self.pr):
+            reconciled = gate.reconcile_full_rerun(client, path, self.pr)
+        self.assertEqual(reconciled, {
+            "state": "rerun-observed", "head_sha": self.pr.head_sha,
+            "run_id": 2, "attempt": 2, "prior_attempts": [1],
+        })
+        saved = observations.load_json(path)
+        self.assertTrue(schema.is_valid(saved))
+        handoff.validate_state(saved)
+        record = saved["candidates"][0]
+        self.assertEqual((record["full_run_id"], record["full_attempt"]), (2, 2))
+        self.assertEqual(len(record["prior_full_attempts"]), 1)
+        self.assertEqual(
+            (record["prior_full_attempts"][0]["attempt"],
+             record["prior_full_attempts"][0]["status"],
+             record["prior_full_attempts"][0]["conclusion"]),
+            (1, "completed", "cancelled"),
+        )
+        self.assertEqual(
+            [(item["id"], item["attempt"], item["run"]["conclusion"]) for item in saved["watchers"]],
+            [("watch-a1", 1, "cancelled"), ("watch-a2", 2, "success")],
+        )
+        self.assertEqual(
+            handoff.summarize_handoffs(saved)["runs"],
+            [{"run_id": 2, "attempt": 1, "ci_state": "failure"},
+             {"run_id": 2, "attempt": 2, "ci_state": "success"}],
+        )
+
+        ready = self.assess(state=saved, record=record, runs=(attempt2,))
+        self.assertEqual(ready["state"], "merge-ready")
+        self.assertTrue(ready["merge_eligible"], ready)
+        self.assertIn("prior_full_attempts", gate.evidence_comment(ready))
+        for changes in ({"facts": ()}, {"checks": ()}, {"criteria_ready": False}):
+            self.assertFalse(self.assess(state=saved, record=record, runs=(attempt2,), **changes)["merge_eligible"])
+        no_handoff = {**copy.deepcopy(saved), "assignments": []}
+        self.assertFalse(self.assess(
+            state=no_handoff, record=no_handoff["candidates"][0], runs=(attempt2,))["merge_eligible"])
+
+    def test_review_first_reserved_dispatch_rerun_preserves_ack_and_lost_ack_provenance(self):
+        schema = Draft202012Validator(json.loads(
+            (ROOT / "scripts/workflow_pilot/agent_handoff.schema.json").read_text()))
+        for ack in ("sent", "observed"):
+            with self.subTest(ack=ack):
+                state = copy.deepcopy(self.state)
+                record = state["candidates"][0]
+                preflight = self.runs[0]
+                with patch.object(observations, "utc_now", return_value=at_offset(-45)):
+                    gate.reserve_full_dispatch(state, record, self.assess(state=state, record=record), [preflight])
+                base_time = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=35)
+                attempt1 = replace(
+                    self.workflow_run(2, event="workflow_dispatch", conclusion="failure", attempt=1),
+                    created_at=base_time, run_started_at=base_time,
+                    updated_at=base_time + timedelta(seconds=10),
+                )
+                attempt2 = replace(
+                    self.workflow_run(2, event="workflow_dispatch", conclusion="success", attempt=2),
+                    created_at=base_time, run_started_at=base_time + timedelta(seconds=15),
+                    updated_at=base_time + timedelta(seconds=25),
+                )
+                path = self.fixture.home / f"review-first-rerun-{ack}.json"
+                if ack == "sent":
+                    record["dispatch_sent_at"] = at_offset(-44)
+                    failed = self.assess(state=state, record=record, runs=(preflight, attempt1))
+                    self.assertEqual(failed["state"], "build-failed")
+                    self.assertFalse(failed["merge_eligible"])
+                    write_json(path, state)
+                else:
+                    write_json(path, state)
+                    client0 = self._rerun_client({})
+                    with patch.object(github, "list_candidate_runs", return_value=(preflight, attempt1)), \
+                         patch.object(github, "fetch_pull_request", return_value=self.pr):
+                        self.assertEqual(gate.reconcile_full_dispatch(client0, path, self.pr)["state"],
+                                         "dispatch-observed")
+                    state = observations.load_json(path)
+                    record = state["candidates"][0]
+                    self.assertIsNone(record["dispatch_sent_at"])
+                    self.assertIn("dispatch_observed_at", record)
+
+                # Unreconciled attempt 2 must stay held for both assess and reconcile_full_dispatch.
+                held = self.assess(state=state, record=record, runs=(preflight, attempt2))
+                self.assertFalse(held["merge_eligible"])
+                self.assertIn("unbound-run-attempt", held["missing"])
+                client = self._rerun_client({(2, 1): self._prior_attempt_payload(
+                    attempt1, attempt=1, conclusion="failure",
+                    created_at=attempt1.created_at, started_at=attempt1.run_started_at,
+                    updated_at=attempt1.updated_at)})
+                with patch.object(github, "list_candidate_runs", return_value=(preflight, attempt2)):
+                    self.assertEqual(gate.reconcile_full_dispatch(client, path, self.pr)["state"],
+                                     "dispatch-uncertain")
+                with patch.object(github, "list_candidate_runs", return_value=(preflight, attempt2)), \
+                     patch.object(github, "fetch_pull_request", return_value=self.pr):
+                    reconciled = gate.reconcile_full_rerun(client, path, self.pr)
+                self.assertEqual(reconciled["state"], "rerun-observed")
+                saved = observations.load_json(path)
+                self.assertTrue(schema.is_valid(saved))
+                handoff.validate_state(saved)
+                updated = saved["candidates"][0]
+                self.assertEqual((updated["full_run_id"], updated["full_attempt"]), (2, 2))
+                if ack == "observed":
+                    self.assertIsNone(updated["dispatch_sent_at"])
+                    self.assertEqual(updated["dispatch_observed_at"], record["dispatch_observed_at"])
+                else:
+                    self.assertEqual(updated["dispatch_sent_at"], record["dispatch_sent_at"])
+                self.assertEqual(updated["prior_full_attempts"][0]["conclusion"], "failure")
+                ready = self.assess(state=saved, record=updated, runs=(preflight, attempt2))
+                self.assertTrue(ready["merge_eligible"], ready)
+                self.assertFalse(self.assess(state=saved, record=updated, runs=(preflight, attempt2),
+                                             checks=())["merge_eligible"])
+
+    def test_multi_attempt_rerun_progression_building_failed_and_skipped_intermediate(self):
+        self.decision = model_control(gate.select_mode(
+            decisions(), number=191, head_sha=self.pr.head_sha,
+            decision_oid=self.record["decision_oid"], changed_lines=30), self.pr)
+        self.record["mode"] = "concurrent"
+        base_time = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=60)
+        attempt1 = replace(
+            self.workflow_run(2, event="pull_request", conclusion="failure", attempt=1),
+            created_at=base_time, run_started_at=base_time,
+            updated_at=base_time + timedelta(seconds=10),
+        )
+        active2 = replace(
+            self.workflow_run(2, mode="active-full", event="pull_request", attempt=2),
+            status="in_progress", conclusion=None,
+            created_at=base_time, run_started_at=base_time + timedelta(seconds=15),
+            updated_at=base_time + timedelta(seconds=20),
+        )
+        failed2 = replace(
+            self.workflow_run(2, event="pull_request", conclusion="failure", attempt=2),
+            created_at=base_time, run_started_at=base_time + timedelta(seconds=15),
+            updated_at=base_time + timedelta(seconds=25),
+        )
+        attempt3 = replace(
+            self.workflow_run(2, event="pull_request", conclusion="success", attempt=3),
+            created_at=base_time, run_started_at=base_time + timedelta(seconds=30),
+            updated_at=base_time + timedelta(seconds=45),
+        )
+        self.assertEqual(self.assess(runs=(attempt1,))["state"], "build-failed")
+        path = self.fixture.home / "multi-rerun.json"
+        write_json(path, self.state)
+
+        # Step 1: attempt 1 failed -> active attempt 2 (building, not eligible).
+        prior1 = self._prior_attempt_payload(
+            attempt1, attempt=1, conclusion="failure",
+            created_at=attempt1.created_at, started_at=attempt1.run_started_at,
+            updated_at=attempt1.updated_at)
+        # Real GitHub /attempts/2 can report created_at > run.created_at and run_started_at 1s earlier.
+        prior2 = self._prior_attempt_payload(
+            failed2, attempt=2, conclusion="failure",
+            created_at=base_time + timedelta(seconds=16),
+            started_at=base_time + timedelta(seconds=15),
+            updated_at=failed2.updated_at)
+        client = self._rerun_client({(2, 1): prior1, (2, 2): prior2})
+        with patch.object(github, "list_candidate_runs", return_value=(active2,)), \
+             patch.object(github, "fetch_pull_request", return_value=self.pr):
+            self.assertEqual(gate.reconcile_full_rerun(client, path, self.pr)["attempt"], 2)
+        saved = observations.load_json(path)
+        building = self.assess(state=saved, record=saved["candidates"][0], runs=(active2,))
+        self.assertEqual(building["state"], "building")
+        self.assertFalse(building["merge_eligible"])
+
+        # Step 2: attempt 2 fails -> build-failed, not eligible.
+        second_fail = self.assess(state=saved, record=saved["candidates"][0], runs=(failed2,))
+        self.assertEqual(second_fail["state"], "build-failed")
+        self.assertIn("full-Build-failure", second_fail["missing"])
+        self.assertFalse(second_fail["merge_eligible"])
+
+        # Step 3: attempt 3 succeeds -> reconcile preserves [1, 2] and becomes eligible.
+        with patch.object(github, "list_candidate_runs", return_value=(attempt3,)), \
+             patch.object(github, "fetch_pull_request", return_value=self.pr):
+            res3 = gate.reconcile_full_rerun(client, path, self.pr)
+        self.assertEqual(res3["prior_attempts"], [1, 2])
+        saved = observations.load_json(path)
+        record = saved["candidates"][0]
+        self.assertEqual(record["full_attempt"], 3)
+        self.assertEqual([item["attempt"] for item in record["prior_full_attempts"]], [1, 2])
+        self.assertTrue(self.assess(state=saved, record=record, runs=(attempt3,))["merge_eligible"])
+
+        # Skipped intermediate observation: bound at 1, provider already at attempt 3.
+        skipped_path = self.fixture.home / "skipped-rerun.json"
+        write_json(skipped_path, self.state)
+        with patch.object(github, "list_candidate_runs", return_value=(attempt3,)), \
+             patch.object(github, "fetch_pull_request", return_value=self.pr):
+            skipped = gate.reconcile_full_rerun(client, skipped_path, self.pr)
+        self.assertEqual(skipped["prior_attempts"], [1, 2])
+        self.assertEqual(observations.load_json(skipped_path)["candidates"][0]["full_attempt"], 3)
+
+    def test_rerun_reconciliation_negative_controls_and_abandonment_stay_closed(self):
+        schema = Draft202012Validator(json.loads(
+            (ROOT / "scripts/workflow_pilot/agent_handoff.schema.json").read_text()))
+        self.decision = model_control(gate.select_mode(
+            decisions(), number=191, head_sha=self.pr.head_sha,
+            decision_oid=self.record["decision_oid"], changed_lines=30), self.pr)
+        self.record["mode"] = "concurrent"
+        base_time = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=40)
+        attempt1 = replace(
+            self.workflow_run(2, event="pull_request", conclusion="cancelled", attempt=1),
+            created_at=base_time, run_started_at=base_time,
+            updated_at=base_time + timedelta(seconds=10),
+        )
+        good2 = replace(
+            self.workflow_run(2, event="pull_request", conclusion="success", attempt=2),
+            created_at=base_time, run_started_at=base_time + timedelta(seconds=15),
+            updated_at=base_time + timedelta(seconds=25),
+        )
+        self.assertEqual(self.assess(runs=(attempt1,))["state"], "build-failed")
+        prior1 = self._prior_attempt_payload(
+            attempt1, attempt=1, conclusion="cancelled",
+            created_at=attempt1.created_at, started_at=attempt1.run_started_at,
+            updated_at=attempt1.updated_at)
+        path = self.fixture.home / "negative-rerun.json"
+
+        # Different run_id with higher attempt reports wrong-full-run (not unbound-run-attempt).
+        other_run = replace(good2, run_id=3, run_number=3)
+        wrong_id_report = self.assess(runs=(other_run,))
+        self.assertIn("wrong-full-run", wrong_id_report["missing"])
+        self.assertNotIn("unbound-run-attempt", wrong_id_report["missing"])
+        self.assertFalse(wrong_id_report["merge_eligible"])
+
+        # Reconcile negative controls on run snapshot and prior attempt payload.
+        historical = replace(
+            good2, run_id=9, run_number=9, mode="historical-full",
+            jobs=tuple(job for job in good2.jobs if job.name not in candidate_evidence.NEW_WORKER_JOB_IDS),
+        )
+        queued = replace(good2, run_id=4, run_number=4, mode="active-unknown",
+                         status="queued", conclusion=None, candidate_binding=None,
+                         candidate_base_ref=None, jobs=())
+        bad_run_cases = (
+            ("wrong-run-id", (other_run,), prior1),
+            ("same-attempt", (attempt1,), prior1),
+            ("wrong-head", (replace(good2, head_sha="a" * 40),), prior1),
+            ("wrong-base", (replace(good2, candidate_binding=(191, self.pr.head_sha, "b" * 40)),), prior1),
+            ("wrong-base-ref", (replace(good2, candidate_base_ref="other-base"),), prior1),
+            ("wrong-branch", (replace(good2, head_branch="other-branch"),), prior1),
+            ("wrong-workflow", (replace(good2, workflow_id=good2.workflow_id + 1),), prior1),
+            ("wrong-event", (replace(good2, event="workflow_dispatch"),), prior1),
+            ("unknown-binding", (replace(good2, candidate_binding=None),), prior1),
+            ("missing-base-ref", (replace(good2, candidate_base_ref=None),), prior1),
+            ("unclassified-active", (good2, queued), prior1),
+            ("stale-run", (good2, replace(other_run, head_sha="a" * 40)), prior1),
+            ("duplicate-full", (good2, other_run), prior1),
+            ("newer-historical-full", (good2, historical), prior1),
+            ("prior-active", (good2,), {**prior1, "status": "in_progress", "conclusion": None}),
+            ("prior-wrong-workflow", (good2,), {**prior1, "workflow_id": good2.workflow_id + 1}),
+            ("prior-wrong-event", (good2,), {**prior1, "event": "workflow_dispatch"}),
+            ("prior-wrong-repo-id", (good2,), {**prior1, "repository": {
+                "id": self.pr.repository_id + 1, "full_name": self.pr.repository}}),
+            ("prior-wrong-url", (good2,), {**prior1, "url": "https://api.github.com/repos/other/repo/actions/runs/2"}),
+            ("prior-wrong-path", (good2,), {**prior1, "path": ".github/workflows/other.yml"}),
+            ("prior-bad-chronology", (good2,), {**prior1, "updated_at": (
+                good2.updated_at + timedelta(seconds=5)).isoformat().replace("+00:00", "Z")}),
+            ("prior-unavailable", (good2,), github.MetadataEditError("prior attempt unavailable")),
+        )
+        for label, runs_arg, prior_arg in bad_run_cases:
+            with self.subTest(case=label):
+                write_json(path, self.state)
+                client = self._rerun_client({(2, 1): prior_arg})
+                with patch.object(github, "list_candidate_runs", return_value=runs_arg), \
+                     patch.object(github, "fetch_pull_request", return_value=self.pr):
+                    result = gate.reconcile_full_rerun(client, path, self.pr)
+                self.assertEqual(result["state"], "rerun-uncertain", label)
+                self.assertEqual(observations.load_json(path)["candidates"], self.state["candidates"])
+
+        # Older attempt rollback must reject in both reconcile_full_rerun and assess_candidate.
+        reconciled_state = copy.deepcopy(self.state)
+        reconciled_state["candidates"][0]["full_attempt"] = 2
+        reconciled_state["candidates"][0]["prior_full_attempts"] = [{
+            "repository": self.pr.repository, "run_id": 2, "attempt": 1,
+            "head_sha": self.pr.head_sha, "workflow_id": attempt1.workflow_id,
+            "status": "completed", "conclusion": "cancelled", "observed_at": observations.utc_now(),
+        }]
+        write_json(path, reconciled_state)
+        client = self._rerun_client({(2, 1): prior1})
+        with patch.object(github, "list_candidate_runs", return_value=(attempt1,)):
+            self.assertEqual(gate.reconcile_full_rerun(client, path, self.pr)["state"], "rerun-uncertain")
+        self.assertEqual(observations.load_json(path)["candidates"][0]["full_attempt"], 2)
+        rollback = self.assess(state=reconciled_state, record=reconciled_state["candidates"][0], runs=(attempt1,))
+        self.assertIn("unbound-run-attempt", rollback["missing"])
+        self.assertFalse(rollback["merge_eligible"])
+        # Wrong workflow_id in assess_candidate against prior_full_attempts must reject.
+        wrong_wf = self.assess(
+            state=reconciled_state, record=reconciled_state["candidates"][0],
+            runs=(replace(good2, workflow_id=good2.workflow_id + 1),),
+        )
+        self.assertIn("unproven-full-run-ownership", wrong_wf["missing"])
+        self.assertFalse(wrong_wf["merge_eligible"])
+
+        # Watcher conclusion contradiction must reject reconciliation and assessment.
+        conflict_state = copy.deepcopy(self.state)
+        proc = self.fixture.waiting_process()
+        handoff.reserve_watcher(conflict_state, "watch-conflict", 2, 1, self.pr.head_sha, proc.pid)
+        self._finish_test_watcher(conflict_state, "watch-conflict", proc)
+        conflict_state["watchers"][-1]["run"] = {
+            "repository": self.pr.repository, "run_id": 2, "attempt": 1,
+            "head_sha": self.pr.head_sha, "workflow_id": attempt1.workflow_id,
+            "status": "completed", "conclusion": "failure", "observed_at": observations.utc_now(),
+        }
+        write_json(path, conflict_state)
+        with patch.object(github, "list_candidate_runs", return_value=(good2,)), \
+             patch.object(github, "fetch_pull_request", return_value=self.pr):
+            self.assertEqual(gate.reconcile_full_rerun(client, path, self.pr)["state"], "rerun-uncertain")
+        self.assertEqual(observations.load_json(path)["candidates"][0]["full_attempt"], 1)
+
+        # Abandoned candidates (both review-abandoned and superseded) must never be promoted.
+        for reason in ("accepted-review-or-security-finding", "superseded-head-or-base"):
+            with self.subTest(abandoned=reason):
+                abandoned = copy.deepcopy(self.state)
+                abandoned["candidates"][0]["abandoned_reason"] = reason
+                write_json(path, abandoned)
+                with patch.object(github, "list_candidate_runs", return_value=(good2,)), \
+                     patch.object(github, "fetch_pull_request", return_value=self.pr):
+                    res = gate.reconcile_full_rerun(client, path, self.pr)
+                self.assertEqual(res["state"], "rerun-abandoned")
+                saved = observations.load_json(path)
+                self.assertEqual(saved["candidates"][0]["full_attempt"], 1)
+                self.assertNotIn("prior_full_attempts", saved["candidates"][0])
+                self.assertFalse(self.assess(
+                    state=saved, record=saved["candidates"][0], runs=(good2,))["merge_eligible"])
+
+        # Live PR drift during reconcile_full_rerun marks abandoned without promoting.
+        write_json(path, self.state)
+        with patch.object(github, "list_candidate_runs", return_value=(good2,)), \
+             patch.object(github, "fetch_pull_request", return_value=replace(self.pr, head_sha="a" * 40)):
+            drifted = gate.reconcile_full_rerun(client, path, self.pr)
+        self.assertEqual(drifted["state"], "rerun-abandoned")
+        saved = observations.load_json(path)
+        self.assertEqual(saved["candidates"][0]["abandoned_reason"], "superseded-head-or-base")
+        self.assertEqual(saved["candidates"][0]["full_attempt"], 1)
+        self.assertNotIn("prior_full_attempts", saved["candidates"][0])
+
+        # Sibling candidate cannot hijack run 2 or its newer attempt.
+        sibling_state = copy.deepcopy(self.state)
+        sibling_pr = replace(self.pr, base_ref="alternate-base")
+        sibling = gate.begin_candidate(sibling_state, sibling_pr, self.fixture.parent, self.decision, runs=())
+        with self.assertRaisesRegex(ValueError, "contradicts recorded candidate ownership"):
+            gate._candidate_runs(sibling_state, sibling, sibling_pr,
+                                 (replace(good2, candidate_base_ref="alternate-base"),))
+        duplicate_bound = copy.deepcopy(sibling_state)
+        duplicate_bound["candidates"][1].update(full_run_id=2, full_attempt=2)
+        with self.assertRaisesRegex(ValueError, "duplicate bound full run"):
+            handoff.validate_state(duplicate_bound)
+
+        # Schema & runtime parity for prior_full_attempts.
+        self.assertTrue(schema.is_valid(reconciled_state))
+        handoff.validate_state(reconciled_state)
+        valid_prior = reconciled_state["candidates"][0]["prior_full_attempts"][0]
+        for label, mutate in (
+            ("empty", lambda s: s["candidates"][0].update(prior_full_attempts=[])),
+            ("non-completed", lambda s: s["candidates"][0]["prior_full_attempts"][0].update(
+                status="in_progress", conclusion=None)),
+            ("passing-success", lambda s: s["candidates"][0]["prior_full_attempts"][0].update(
+                conclusion="success")),
+            ("passing-neutral", lambda s: s["candidates"][0]["prior_full_attempts"][0].update(
+                conclusion="neutral")),
+            ("passing-skipped", lambda s: s["candidates"][0]["prior_full_attempts"][0].update(
+                conclusion="skipped")),
+            ("attempt-1-with-prior", lambda s: s["candidates"][0].update(full_attempt=1)),
+            ("gap", lambda s: s["candidates"][0].update(full_attempt=3)),
+            ("duplicate-attempt-diff-time", lambda s: s["candidates"][0].update(
+                full_attempt=3,
+                prior_full_attempts=[valid_prior, {**valid_prior, "observed_at": at_offset(-5)}])),
+            ("wrong-run-id", lambda s: s["candidates"][0]["prior_full_attempts"][0].update(run_id=99)),
+            ("wrong-head", lambda s: s["candidates"][0]["prior_full_attempts"][0].update(head_sha="a" * 40)),
+            ("wrong-repo", lambda s: s["candidates"][0]["prior_full_attempts"][0].update(repository="other/repo")),
+            ("wrong-workflow", lambda s: s["candidates"][0].update(
+                full_attempt=3,
+                prior_full_attempts=[valid_prior, {**valid_prior, "attempt": 2,
+                                                   "workflow_id": valid_prior["workflow_id"] + 1}])),
+            ("over-limit", lambda s: s["candidates"][0].update(
+                full_attempt=66,
+                prior_full_attempts=[{**valid_prior, "attempt": i} for i in range(1, 66)])),
+        ):
+            with self.subTest(schema_case=label):
+                bad = copy.deepcopy(reconciled_state)
+                mutate(bad)
+                if label in {"empty", "non-completed", "passing-success", "passing-neutral",
+                             "passing-skipped", "attempt-1-with-prior", "over-limit"}:
+                    self.assertFalse(schema.is_valid(bad), label)
+                with self.assertRaises(ValueError, msg=label):
+                    handoff.validate_state(bad)
+
+        # Provider returning a passing/non-failing superseded attempt must not reconcile.
+        for bad_conclusion in ("success", "neutral", "skipped"):
+            with self.subTest(prior_conclusion=bad_conclusion):
+                write_json(path, self.state)
+                passing_prior_client = self._rerun_client({(2, 1): self._prior_attempt_payload(
+                    attempt1, attempt=1, conclusion=bad_conclusion,
+                    created_at=attempt1.created_at, started_at=attempt1.run_started_at,
+                    updated_at=attempt1.updated_at)})
+                with patch.object(github, "list_candidate_runs", return_value=(good2,)), \
+                     patch.object(github, "fetch_pull_request", return_value=self.pr):
+                    self.assertEqual(
+                        gate.reconcile_full_rerun(passing_prior_client, path, self.pr)["state"],
+                        "rerun-uncertain",
+                    )
+
+        # Watcher for attempt 2 already completed contradicts active or different-conclusion attempt 2.
+        a2_conflict = copy.deepcopy(self.state)
+        proc2 = self.fixture.waiting_process()
+        handoff.reserve_watcher(a2_conflict, "watch-a2-conflict", 2, 2, self.pr.head_sha, proc2.pid)
+        self._finish_test_watcher(a2_conflict, "watch-a2-conflict", proc2)
+        a2_conflict["watchers"][-1]["run"] = {
+            "repository": self.pr.repository, "run_id": 2, "attempt": 2,
+            "head_sha": self.pr.head_sha, "workflow_id": attempt1.workflow_id,
+            "status": "completed", "conclusion": "failure", "observed_at": observations.utc_now(),
+        }
+        write_json(path, a2_conflict)
+        with patch.object(github, "list_candidate_runs", return_value=(good2,)), \
+             patch.object(github, "fetch_pull_request", return_value=self.pr):
+            self.assertEqual(gate.reconcile_full_rerun(client, path, self.pr)["state"], "rerun-uncertain")
+        a2_conflict_bound = copy.deepcopy(a2_conflict)
+        a2_conflict_bound["candidates"][0]["full_attempt"] = 2
+        a2_conflict_bound["candidates"][0]["prior_full_attempts"] = [valid_prior]
+        self.assertIn("unproven-full-run-ownership", self.assess(
+            state=a2_conflict_bound, record=a2_conflict_bound["candidates"][0], runs=(good2,))["missing"])
+
+        # Review-first unacknowledged dispatch and wrong event stay uncertain.
+        rf_state = copy.deepcopy(self.state)
+        rf_state["candidates"][0].update(
+            mode="review-first", watermark=1, dispatch_requested_at=at_offset(-45),
+            dispatch_sent_at=None, full_run_id=2, full_attempt=1,
+        )
+        rf_state["candidates"][0].pop("dispatch_observed_at", None)
+        preflight = self.workflow_run(1, "review-first")
+        rf_attempt2 = replace(good2, event="workflow_dispatch")
+        write_json(path, rf_state)
+        rf_client = self._rerun_client({(2, 1): {**prior1, "event": "workflow_dispatch"}})
+        with patch.object(github, "list_candidate_runs", return_value=(preflight, rf_attempt2)), \
+             patch.object(github, "fetch_pull_request", return_value=self.pr):
+            self.assertEqual(gate.reconcile_full_rerun(rf_client, path, self.pr)["state"], "rerun-uncertain")
+        rf_state["candidates"][0]["dispatch_sent_at"] = at_offset(-44)
+        write_json(path, rf_state)
+        with patch.object(github, "list_candidate_runs", return_value=(preflight, good2)), \
+             patch.object(github, "fetch_pull_request", return_value=self.pr):
+            self.assertEqual(gate.reconcile_full_rerun(rf_client, path, self.pr)["state"], "rerun-uncertain")
+
+        # Unbound candidate and mismatched repository fail preconditions.
+        unbound_state = copy.deepcopy(self.state)
+        unbound_state["candidates"][0].update(full_run_id=None, full_attempt=None)
+        write_json(path, unbound_state)
+        with self.assertRaisesRegex(ValueError, "no bound full Build"):
+            gate.reconcile_full_rerun(client, path, self.pr)
+        write_json(path, self.state)
+        with self.assertRaisesRegex(ValueError, "repository changed"):
+            gate.reconcile_full_rerun(client, path, replace(self.pr, repository="other/repo"))
+
+        # Unrelated master advance (same frozen base) still permits rerun reconciliation,
+        # and cancel_abandoned respects the reconciled attempt and workflow_id.
+        root = self.fixture.repository
+        (root / "docs/unrelated-rerun.txt").write_text("Unrelated advance\n")
+        git(root, "add", ".")
+        git(root, "commit", "-m", "Unrelated advance during rerun")
+        advanced_base = git(root, "rev-parse", "HEAD")
+        write_json(path, self.state)
+        with patch.object(github, "list_candidate_runs", return_value=(good2,)), \
+             patch.object(github, "fetch_pull_request", return_value=replace(self.pr, base_sha=advanced_base)):
+            self.assertEqual(gate.reconcile_full_rerun(client, path, self.pr)["state"], "rerun-observed")
+        saved = observations.load_json(path)
+        saved["candidates"][0]["abandoned_reason"] = "accepted-review-or-security-finding"
+        write_json(path, saved)
+        cancel_calls = []
+        cancel_client = SimpleNamespace(request=lambda *args, **kwargs: cancel_calls.append((args, kwargs)))
+        with self.assertRaises(ValueError):
+            gate.cancel_abandoned(cancel_client, path, saved["candidates"][0], attempt1)
+        with self.assertRaises(ValueError):
+            gate.cancel_abandoned(cancel_client, path, saved["candidates"][0],
+                                  replace(good2, workflow_id=good2.workflow_id + 1))
+        with patch.object(observations, "github_run", return_value={
+            "repository": self.pr.repository, "run_id": 2, "attempt": 2,
+            "head_sha": self.pr.head_sha, "workflow_id": good2.workflow_id,
+            "status": "in_progress", "conclusion": None,
+        }):
+            gate.cancel_abandoned(cancel_client, path, saved["candidates"][0], good2)
+        self.assertEqual(len(cancel_calls), 1)
+
+        # Watcher recording a newer attempt (> run.run_attempt) blocks stale attempt
+        # admission in both assess_candidate and reconcile_full_rerun.
+        newer_watcher_state = copy.deepcopy(self.state)
+        newer_proc = self.fixture.waiting_process()
+        handoff.reserve_watcher(newer_watcher_state, "watch-newer-attempt-3", 2, 3,
+                                self.pr.head_sha, newer_proc.pid)
+        self._finish_test_watcher(newer_watcher_state, "watch-newer-attempt-3", newer_proc)
+        with patch.object(observations, "github_run", return_value={
+            "repository": self.pr.repository, "run_id": 2, "attempt": 3,
+            "head_sha": self.pr.head_sha, "workflow_id": good2.workflow_id,
+            "status": "completed", "conclusion": "failure", "observed_at": observations.utc_now(),
+        }):
+            handoff.reconcile_run(newer_watcher_state, 2)
+        write_json(path, newer_watcher_state)
+        with patch.object(github, "list_candidate_runs", return_value=(good2,)), \
+             patch.object(github, "fetch_pull_request", return_value=self.pr):
+            self.assertEqual(gate.reconcile_full_rerun(client, path, self.pr)["state"], "rerun-uncertain")
+        newer_watcher_state["candidates"][0]["full_attempt"] = 2
+        stale_assess = self.assess(state=newer_watcher_state, record=newer_watcher_state["candidates"][0],
+                                   runs=(good2,))
+        self.assertFalse(stale_assess["merge_eligible"])
+        self.assertIn("unproven-full-run-ownership", stale_assess["missing"])
+
+        # Completed watcher contradicting an already-stored prior_full_attempts entry
+        # blocks both assess_candidate and subsequent reconcile_full_rerun (2 -> 3).
+        prior_conflict_state = copy.deepcopy(saved)
+        prior_conflict_state["candidates"][0]["abandoned_reason"] = None
+        conflict_proc = self.fixture.waiting_process()
+        handoff.reserve_watcher(prior_conflict_state, "watch-prior-conflict-1", 2, 1,
+                                self.pr.head_sha, conflict_proc.pid)
+        self._finish_test_watcher(prior_conflict_state, "watch-prior-conflict-1", conflict_proc)
+        with patch.object(observations, "github_run", return_value={
+            "repository": self.pr.repository, "run_id": 2, "attempt": 1,
+            "head_sha": self.pr.head_sha, "workflow_id": good2.workflow_id,
+            "status": "completed", "conclusion": "failure", "observed_at": observations.utc_now(),
+        }):
+            handoff.reconcile_run(prior_conflict_state, 2)
+        conflict_assess = self.assess(
+            state=prior_conflict_state, record=prior_conflict_state["candidates"][0], runs=(good2,))
+        self.assertFalse(conflict_assess["merge_eligible"])
+        self.assertIn("unproven-full-run-ownership", conflict_assess["missing"])
+        good3 = replace(good2, run_attempt=3)
+        write_json(path, prior_conflict_state)
+        with patch.object(github, "list_candidate_runs", return_value=(good3,)), \
+             patch.object(github, "fetch_pull_request", return_value=self.pr):
+            self.assertEqual(gate.reconcile_full_rerun(client, path, self.pr)["state"], "rerun-uncertain")
+
+    def test_rerun_reconciliation_parses_unpatched_provider_run_and_attempt_responses(self):
+        from scripts.workflow_pilot.tests import test_pr_metadata as fixtures
+        self.decision = model_control(gate.select_mode(
+            decisions(), number=191, head_sha=self.pr.head_sha,
+            decision_oid=self.record["decision_oid"], changed_lines=30), self.pr)
+        self.record["mode"] = "concurrent"
+        start = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=30)
+        attempt1_end = start + timedelta(seconds=10)
+        attempt2_start = start + timedelta(seconds=15)
+        attempt2_end = start + timedelta(seconds=25)
+        start_s = start.isoformat().replace("+00:00", "Z")
+        a1_end_s = attempt1_end.isoformat().replace("+00:00", "Z")
+        a2_start_s = attempt2_start.isoformat().replace("+00:00", "Z")
+        a2_end_s = attempt2_end.isoformat().replace("+00:00", "Z")
+
+        raw2, jobs2 = fixtures._run(2, 2, mode="full", attempt=2)
+        raw2.update(
+            event="pull_request", head_sha=self.pr.head_sha, head_branch=self.pr.head_ref,
+            path=f".github/workflows/build.yml@refs/pull/{self.pr.number}/merge",
+            created_at=start_s, run_started_at=a2_start_s, updated_at=a2_end_s,
+            status="completed", conclusion="success",
+            pull_requests=[{"number": self.pr.number, "head": {"sha": self.pr.head_sha},
+                            "base": {"sha": self.pr.base_sha}}],
+        )
+        raw2["url"] = raw2["url"].replace(fixtures.REPOSITORY, self.pr.repository)
+        jobs2 = [job for job in jobs2 if job["name"] != "patch-release"]
+        for job in jobs2:
+            job.update(event="pull_request", head_sha=self.pr.head_sha, head_branch=self.pr.head_ref,
+                       run_attempt=2, created_at=a2_start_s, started_at=a2_start_s, completed_at=a2_end_s)
+            for field in ("url", "run_url", "check_run_url", "html_url"):
+                job[field] = job[field].replace(fixtures.REPOSITORY, self.pr.repository)
+            if job["name"] == "event-classifier":
+                job["steps"] = [{
+                    "name": gate.binding_name(self.pr.number, self.pr.head_sha,
+                                              self.fixture.parent, self.pr.base_ref),
+                    "status": "completed", "conclusion": "success",
+                }]
+        prior1 = {
+            **raw2, "run_attempt": 1, "status": "completed", "conclusion": "cancelled",
+            "run_started_at": start_s, "updated_at": a1_end_s,
+            "repository": {"id": self.pr.repository_id, "full_name": self.pr.repository},
+        }
+        pr_payload = fixtures._pr(head=self.pr.head_sha, base=self.pr.base_sha)
+        pr_payload.update(number=self.pr.number, id=self.pr.pull_request_id,
+                          node_id=self.pr.pull_request_node_id, title=self.pr.title, body=self.pr.body)
+        pr_payload["url"] = github._api_url(github._endpoint(self.pr.repository, f"pulls/{self.pr.number}"))
+        pr_payload["head"]["ref"] = self.pr.head_ref
+        pr_payload["base"]["ref"] = self.pr.base_ref
+        owner, repo_name = self.pr.repository.split("/", 1)
+        pr_payload["base"]["repo"].update(
+            id=self.pr.repository_id, name=repo_name, full_name=self.pr.repository,
+            url=github._api_url(github._endpoint(self.pr.repository, "")).rstrip("/"),
+            html_url=f"https://github.com/{self.pr.repository}",
+        )
+        pr_payload["base"]["repo"]["owner"].update(id=self.pr.repository_owner_id, login=owner)
+        workflow = fixtures._workflow()
+        for field in ("url", "html_url", "badge_url"):
+            workflow[field] = workflow[field].replace(fixtures.REPOSITORY, self.pr.repository)
+
+        routes = {
+            github._endpoint(self.pr.repository, "actions/workflows/build.yml"): workflow,
+            github._query_endpoint(self.pr.repository, "actions/workflows/build.yml/runs",
+                                   [("head_sha", self.pr.head_sha), ("per_page", "100"), ("page", "1")]):
+                {"total_count": 1, "workflow_runs": [raw2]},
+            github._endpoint(self.pr.repository, "actions/runs/2"): raw2,
+            github._query_endpoint(self.pr.repository, "actions/runs/2/attempts/2/jobs",
+                                   [("per_page", "100"), ("page", "1")]):
+                {"total_count": len(jobs2), "jobs": jobs2},
+            github._endpoint(self.pr.repository, "actions/runs/2/attempts/1"): prior1,
+            github._endpoint(self.pr.repository, f"pulls/{self.pr.number}"): pr_payload,
+            github._endpoint(self.pr.repository, f"compare/{self.pr.base_sha}...{self.pr.head_sha}"):
+                {"base_commit": {"sha": self.pr.base_sha},
+                 "merge_base_commit": {"sha": self.fixture.parent}},
+        }
+        client = SimpleNamespace(request=lambda method, endpoint, **kwargs: (
+            self.assertEqual(method, "GET"),
+            SimpleNamespace(payload=copy.deepcopy(routes[endpoint]), headers={}),
+        )[1])
+
+        # Bind attempt 1 first, then reconcile and assess using unpatched list_candidate_runs & fetch_pull_request.
+        attempt1 = replace(
+            self.workflow_run(2, event="pull_request", conclusion="cancelled", attempt=1),
+            created_at=start, run_started_at=start, updated_at=attempt1_end,
+        )
+        self.assertEqual(self.assess(runs=(attempt1,))["state"], "build-failed")
+        path = self.fixture.home / "e2e-rerun.json"
+        write_json(path, self.state)
+        reconciled = gate.reconcile_full_rerun(client, path, self.pr)
+        self.assertEqual(reconciled, {
+            "state": "rerun-observed", "head_sha": self.pr.head_sha,
+            "run_id": 2, "attempt": 2, "prior_attempts": [1],
+        })
+        saved = observations.load_json(path)
+        parsed_runs = github.list_candidate_runs(client, self.pr, include_dispatch=True)
+        self.assertEqual([(item.run_id, item.run_attempt, item.mode) for item in parsed_runs],
+                         [(2, 2, "full")])
+        ready = self.assess(state=saved, record=saved["candidates"][0], runs=parsed_runs)
+        self.assertEqual(ready["state"], "merge-ready")
+        self.assertTrue(ready["merge_eligible"], ready)
+
 
 class SecurityTests(unittest.TestCase):
     def collect(self, rows):

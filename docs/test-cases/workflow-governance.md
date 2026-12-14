@@ -732,6 +732,7 @@ audio or human-approval criterion is added.
 - **Feature / issue:** `workflow-governance` /
   [#181](https://github.com/laqieer/fireemblem8-expansion/issues/181);
   Git-fixture portability [#404](https://github.com/laqieer/fireemblem8-expansion/issues/404);
+  same-run Build rerun reconciliation [#443](https://github.com/laqieer/fireemblem8-expansion/issues/443);
   missing root-PR decision intake [#492](https://github.com/laqieer/fireemblem8-expansion/issues/492).
 - **Profile / prerequisites:** source checkout with the existing locked host
   Python, Git and local process controls. Local cases own Git repositories,
@@ -902,6 +903,35 @@ audio or human-approval criterion is added.
    the provider's same-second run creation: retain both actual values and
    accept the legitimate correlation, while earlier seconds, old watermarks,
    changed attempts and duplicate identities still reject.
+   For [#443](https://github.com/laqieer/fireemblem8-expansion/issues/443),
+   exercise host-only disposable coordinator state with a recorded cancelled
+   or failed attempt 1 (`build-failed`) followed by a same-run rerun attempt 2
+   for both concurrent `pull_request` and review-first reserved
+   `workflow_dispatch` (acknowledged and lost-ack) candidates, plus unpatched
+   provider run/attempt JSON parsing. Require `assess_candidate` to refuse
+   silent attempt promotion (`unbound-run-attempt`), then explicitly call
+   `reconcile_full_rerun(client, state_path, pr)` to verify prior attempt(s)
+   via `actions/runs/<run_id>/attempts/<attempt>`, retain them in
+   `prior_full_attempts` alongside attempt-specific watcher history (at most
+   one active watcher per `(run_id, attempt)`), and bind the newer attempt.
+   Progress attempt 1 failed -> active attempt 2 (`building`, ineligible) ->
+   failed attempt 2 (`build-failed`, ineligible) -> successful attempt 3
+   (eligible only when review, security, local and objective/manual gates are
+   all satisfied), plus skipped intermediate attempt reconciliation (`1 -> 3`).
+   Negative controls must reject different run IDs even with higher attempts
+   (`wrong-full-run`), older or equal attempts, wrong head/base/base-ref/
+   branch/workflow/event, unknown/unclassified/stale/duplicate/newer-historical
+   runs, incomplete/mismatched/unavailable prior attempts, watcher/provider
+   conclusion contradictions (including a newer recorded attempt in
+   `state["watchers"]` or a completed watcher contradicting stored
+   `prior_full_attempts`), unacknowledged review-first dispatch, abandoned
+   candidates (`accepted-review-or-security-finding` and
+   `superseded-head-or-base`), live PR drift (marking abandonment without
+   promoting), sibling-candidate run hijacking, and invalid
+   `prior_full_attempts` schema/runtime mutations while keeping legacy v3
+   state without `prior_full_attempts` valid. Only full **"Re-run all jobs"**
+   attempts are accepted; partial **"Re-run failed jobs"** attempts remain
+   intentionally fail-closed in `pr_metadata.list_candidate_runs`.
 8. Compile actual Git ancestry for an unrelated master advance. The frozen
    merge base remains valid and no candidate is cancelled. A changed head,
    base ref or unique merge base supersedes the old binding.
