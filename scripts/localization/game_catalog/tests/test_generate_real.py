@@ -123,12 +123,12 @@ class RealGenerateTests(unittest.TestCase):
                 self.assertEqual(
                     width["context_counts"],
                     {
-                        "box_dialogue_192": 94,
+                        "box_dialogue_192": 110,
                         "cg_dialogue_160": 15,
                         "ending_layout": 99,
                         "fixed_width_label": 331,
                         "subtitle_help_scroll": 22,
-                        "system_default_240": 1766,
+                        "system_default_240": 1750,
                         "talk_dialogue_240": 1460,
                     },
                 )
