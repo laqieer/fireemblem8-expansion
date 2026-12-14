@@ -99,6 +99,7 @@ from .control_streams import (
     DEFAULT_PORTRAIT_MAP_PATH,
     ENGLISH_STORAGE_BYTES,
     ControlStreamError,
+    expanded_replacement_length,
     load_talk_font_metrics,
     load_portrait_operand_map,
     remap_fe8j_portrait_operands,
@@ -786,6 +787,35 @@ def _build_eu_locale_bundle(
     )
 
 
+def _replacement_bounds(
+    payloads: Sequence[bytes],
+    targets: frozenset[int] | None,
+    *,
+    source_prefix: str,
+    native_english: bool,
+    expand_tact: bool,
+) -> tuple[int | None, int | None]:
+    """Return (max_raw_bytes_with_nul, max_expanded_bytes_without_nul) for targets."""
+    if not targets:
+        return None, None
+    raw_max: int | None = None
+    exp_max: int | None = None
+    for tid in targets:
+        if not (0 <= tid < len(payloads)):
+            continue
+        payload = payloads[tid]
+        raw_len = len(payload)
+        exp_len = expanded_replacement_length(
+            payload,
+            source_name=f"{source_prefix} 0x{tid:04X}",
+            native_english=native_english,
+            expand_tact=expand_tact,
+        )
+        raw_max = raw_len if raw_max is None else max(raw_max, raw_len)
+        exp_max = exp_len if exp_max is None else max(exp_max, exp_len)
+    return raw_max, exp_max
+
+
 def _validate_final_catalog_payloads(
     *,
     locale_bundles: Sequence[LocaleCatalogBundle],
@@ -796,6 +826,7 @@ def _validate_final_catalog_payloads(
     max_storage_bytes: int | None = None,
     character_name_targets: frozenset[int] | None = None,
     item_name_targets: frozenset[int] | None = None,
+    special_transform_targets: frozenset[int] | None = None,
 ) -> Dict[str, int]:
     totals = Counter()
     max_talk_line_width = 0
@@ -813,31 +844,22 @@ def _validate_final_catalog_payloads(
             ),
         )
     )
-    en_char_max = (
-        max(
-            (
-                len(english_entries[tid].encoded_bytes) - 1
-                for tid in character_name_targets
-                if 0 <= tid < len(english_entries)
-            ),
-            default=None,
-        )
-        if character_name_targets
-        else None
-    )
-    en_item_max = (
-        max(
-            (
-                len(english_entries[tid].encoded_bytes) - 1
-                for tid in item_name_targets
-                if 0 <= tid < len(english_entries)
-            ),
-            default=None,
-        )
-        if item_name_targets
-        else None
-    )
+    en_payloads = tuple(entry.encoded_bytes for entry in english_entries)
     try:
+        en_char_raw, en_char_max = _replacement_bounds(
+            en_payloads,
+            character_name_targets,
+            source_prefix="English target",
+            native_english=False,
+            expand_tact=True,
+        )
+        en_item_raw, en_item_max = _replacement_bounds(
+            en_payloads,
+            item_name_targets,
+            source_prefix="English target",
+            native_english=False,
+            expand_tact=True,
+        )
         for entry in english_entries:
             validate_final_payload_storage(
                 entry.encoded_bytes,
@@ -845,12 +867,19 @@ def _validate_final_catalog_payloads(
                 max_storage_bytes=storage_limit,
                 english_native_buffers=False,
                 native_english=False,
+                strict_opcodes=True,
                 force_tact_transform=(
                     item_name_targets is not None
                     and entry.target_id in item_name_targets
                 ),
+                force_special_transform=(
+                    special_transform_targets is not None
+                    and entry.target_id in special_transform_targets
+                ),
                 char_substitution_max_bytes=en_char_max,
                 item_substitution_max_bytes=en_item_max,
+                char_raw_max_bytes=en_char_raw,
+                item_raw_max_bytes=en_item_raw,
             )
             validate_english_control_stream(
                 entry.encoded_bytes,
@@ -867,40 +896,27 @@ def _validate_final_catalog_payloads(
             )
         except ControlStreamError as error:
             raise GameCatalogError(str(error)) from error
-        loc_char_max = (
-            max(
-                (
-                    len(
-                        bundle.entries[tid].encoded_bytes
-                        if bundle.entries[tid].encoded_bytes is not None
-                        else english_entries[tid].encoded_bytes
-                    )
-                    - 1
-                    for tid in character_name_targets
-                    if 0 <= tid < len(bundle.entries)
-                ),
-                default=None,
-            )
-            if character_name_targets
-            else None
+        loc_payloads = tuple(
+            entry.encoded_bytes if entry.encoded_bytes is not None else english_entries[entry.target_id].encoded_bytes
+            for entry in bundle.entries
         )
-        loc_item_max = (
-            max(
-                (
-                    len(
-                        bundle.entries[tid].encoded_bytes
-                        if bundle.entries[tid].encoded_bytes is not None
-                        else english_entries[tid].encoded_bytes
-                    )
-                    - 1
-                    for tid in item_name_targets
-                    if 0 <= tid < len(bundle.entries)
-                ),
-                default=None,
+        try:
+            loc_char_raw, loc_char_max = _replacement_bounds(
+                loc_payloads,
+                character_name_targets,
+                source_prefix=f"{bundle.locale} target",
+                native_english=False,
+                expand_tact=True,
             )
-            if item_name_targets
-            else None
-        )
+            loc_item_raw, loc_item_max = _replacement_bounds(
+                loc_payloads,
+                item_name_targets,
+                source_prefix=f"{bundle.locale} target",
+                native_english=False,
+                expand_tact=True,
+            )
+        except ControlStreamError as error:
+            raise GameCatalogError(str(error)) from error
         for entry in bundle.entries:
             if entry.encoded_bytes is None:
                 continue
@@ -912,12 +928,19 @@ def _validate_final_catalog_payloads(
                     max_storage_bytes=storage_limit,
                     english_native_buffers=False,
                     native_english=False,
+                    strict_opcodes=True,
                     force_tact_transform=(
                         item_name_targets is not None
                         and entry.target_id in item_name_targets
                     ),
+                    force_special_transform=(
+                        special_transform_targets is not None
+                        and entry.target_id in special_transform_targets
+                    ),
                     char_substitution_max_bytes=loc_char_max,
                     item_substitution_max_bytes=loc_item_max,
+                    char_raw_max_bytes=loc_char_raw,
+                    item_raw_max_bytes=loc_item_raw,
                 )
                 stats = validate_final_payload(
                     entry.encoded_bytes,
@@ -1470,6 +1493,11 @@ def build_game_catalog(
         if reference_validation is not None
         else None
     )
+    observed_special_targets = (
+        frozenset(reference_validation.get("special_transform_targets", ()))
+        if reference_validation is not None
+        else None
+    )
     final_payload_validation = _validate_final_catalog_payloads(
         locale_bundles=locale_bundles,
         english_entries=english_entries,
@@ -1479,6 +1507,7 @@ def build_game_catalog(
         max_storage_bytes=max_storage_bytes,
         character_name_targets=observed_char_names,
         item_name_targets=observed_item_names,
+        special_transform_targets=observed_special_targets,
     )
     try:
         control_validation = validate_event_continuations(
@@ -1596,6 +1625,7 @@ def admit_english_catalog(
     max_storage_bytes: int = ENGLISH_STORAGE_BYTES,
     item_name_targets: Sequence[int] | None = None,
     character_name_targets: Sequence[int] | None = None,
+    special_transform_targets: Sequence[int] | None = None,
 ) -> Dict[str, Any]:
     """Run EN/qps-only source, allocation, control, storage, and reference admission."""
     target_count = len(load_fe8u_target_ids(target_header_path))
@@ -1641,35 +1671,35 @@ def admit_english_catalog(
             else ()
         )
     )
-    char_sub_max = (
-        max(
-            (
-                len(english_entries[tid].raw_native_bytes) - 1
-                for tid in effective_char_names
-                if 0 <= tid < target_count
-            ),
-            default=None,
+    effective_special_targets = frozenset(
+        special_transform_targets
+        if special_transform_targets is not None
+        else (
+            reference_validation.get("special_transform_targets", ())
+            if reference_validation is not None
+            else ()
         )
-        if effective_char_names
-        else None
     )
-    item_sub_max = (
-        max(
-            (
-                len(english_entries[tid].raw_native_bytes) - 1
-                for tid in effective_item_names
-                if 0 <= tid < target_count
-            ),
-            default=None,
-        )
-        if effective_item_names
-        else None
-    )
+    raw_english_payloads = tuple(entry.raw_native_bytes for entry in english_entries)
 
     max_payload_bytes = 0
     max_expanded_bytes = 0
     total_face_operands = 0
     try:
+        char_raw_max, char_sub_max = _replacement_bounds(
+            raw_english_payloads,
+            effective_char_names,
+            source_prefix="English target",
+            native_english=True,
+            expand_tact=False,
+        )
+        item_raw_max, item_sub_max = _replacement_bounds(
+            raw_english_payloads,
+            effective_item_names,
+            source_prefix="English target",
+            native_english=True,
+            expand_tact=True,
+        )
         for entry in english_entries:
             payload = entry.raw_native_bytes
             storage = validate_final_payload_storage(
@@ -1678,9 +1708,13 @@ def admit_english_catalog(
                 max_storage_bytes=max_storage_bytes,
                 english_native_buffers=True,
                 native_english=True,
+                strict_opcodes=True,
                 force_tact_transform=(entry.target_id in effective_item_names),
+                force_special_transform=(entry.target_id in effective_special_targets),
                 char_substitution_max_bytes=char_sub_max,
                 item_substitution_max_bytes=item_sub_max,
+                char_raw_max_bytes=char_raw_max,
+                item_raw_max_bytes=item_raw_max,
             )
             stream = validate_english_control_stream(
                 payload,

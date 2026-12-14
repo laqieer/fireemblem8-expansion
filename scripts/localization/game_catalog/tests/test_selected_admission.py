@@ -1019,6 +1019,159 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             )
             validate_compiled_references(ctx_dbg, target_count=3)
 
+    def test_pr530_round3_tact_item_raw_insertion_helpbox_opcodes_byte_tables_and_dominating_guards(self):
+        # 1. Localized reusable validator rejects unsupported 0x80 FF opcode by default!
+        with self.assertRaisesRegex(ControlStreamError, "unsupported extended control 0x80 0xFF"):
+            validate_final_payload_storage(
+                b"\x80\xff\x00",
+                source_name="loc-bad-opcode",
+                max_storage_bytes=0x1600,
+                english_native_buffers=False,
+            )
+
+        # 2. Raw replacement size vs localized 0x100 insertion-buffer capacity:
+        #    single [Char0] with 300B name fits 0x400 output (301B) but overflows 0x100 insertion buffer!
+        with self.assertRaisesRegex(ControlStreamError, "0x100-byte insertion buffer"):
+            validate_final_payload_storage(
+                b"\x80\x12\x00",
+                source_name="loc-char-insertion",
+                max_storage_bytes=0x1600,
+                english_native_buffers=False,
+                char_substitution_max_bytes=300,
+                char_raw_max_bytes=301,
+            )
+
+        # 3. Post-Tact item replacement expansion: item = "[Tact][X]", 200x [Item] exceeds 0x356!
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            defs = work / "defs.txt"
+            defs.write_text(
+                "[X] = 0x00\n[Tact] = 0x80, 0x20\n[Item] = 0x80, 0x22\n",
+                encoding="ascii",
+            )
+            hdr = work / "msg.h"
+            hdr.write_text(
+                "#ifndef MSG_H\n#define MSG_H\n"
+                "#define MSG_000 0x0000\n#define MSG_001 0x0001\n#define MSG_002 0x0002\n"
+                "#define MSG_COUNT 0x0003\n#endif\n",
+                encoding="ascii",
+            )
+            texts = work / "texts.txt"
+            texts.write_text(
+                "## MSG_000\n" + "[Item]" * 200 + "[X]\n"
+                "## MSG_001\n[Tact][X]\n## MSG_002\nOk[X]\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(GameCatalogError, "0x356-byte transform output buffer"):
+                admit_english_catalog(
+                    english_texts_path=texts,
+                    english_definitions_path=defs,
+                    target_header_path=hdr,
+                    event_root_path=work,
+                    item_name_targets=(1,),
+                )
+
+            # 4. Help-box consumer without substitution tokens: 854 ASCII + NUL (855B > 0x356) -> FAIL!
+            #    Unrelated 2000B dialogue passes!
+            texts.write_text(
+                "## MSG_000\n" + "H" * 854 + "[X]\n"
+                "## MSG_001\n" + "D" * 2000 + "[X]\n"
+                "## MSG_002\nOk[X]\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(GameCatalogError, "0x356-byte transform output buffer"):
+                admit_english_catalog(
+                    english_texts_path=texts,
+                    english_definitions_path=defs,
+                    target_header_path=hdr,
+                    event_root_path=work,
+                    special_transform_targets=(0,),
+                )
+            texts.write_text(
+                "## MSG_000\n" + "H" * 853 + "[X]\n"
+                "## MSG_001\n" + "D" * 2000 + "[X]\n"
+                "## MSG_002\nOk[X]\n",
+                encoding="ascii",
+            )
+            admit_english_catalog(
+                english_texts_path=texts,
+                english_definitions_path=defs,
+                target_header_path=hdr,
+                event_root_path=work,
+                special_transform_targets=(0,),
+            )
+
+            # 5. Byte-sized (u8) finite message-ID tables (global AND automatic) are admitted!
+            src = work / "probe_r3.c"
+            ctx = _write_context(
+                work / "ctx_r3.json",
+                [_unit_dict(self.compiler, logical_source="src/probe_r3.c", source_path=src,
+                            object_path=work / "probe_r3.o", extra_flags=("-O0", "-g2"))],
+            )
+            src.write_text(
+                '#include "global.h"\nconst u8 gIds[2] = { 1, 99 };\n'
+                "void ByteGlobal(int i) { GetStringFromIndex(gIds[i]); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "void ByteLocal(int i) { const u8 ids[2] = { 1, 99 }; GetStringFromIndex(ids[i]); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 6. Non-dominating comparison must NOT act as an excluding sentinel guard!
+            src.write_text(
+                '#include "global.h"\n'
+                "void NonDom(int i) {\n"
+                "    const u16 ids[2] = { 1, 99 };\n"
+                "    if (ids[i] == 99) GetStringFromIndex(ids[i]);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            #    True dominating else-guard excludes ONLY the guarded sentinel!
+            src.write_text(
+                '#include "global.h"\n'
+                "void DomElse(int i) {\n"
+                "    const u16 ids[2] = { 1, 0xFFFF };\n"
+                "    if (ids[i] == 0xFFFF) { return; } else { GetStringFromIndex(ids[i]); }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
+            # 7. Reachable writes to initialized automatic arrays are included in value analysis!
+            src.write_text(
+                '#include "global.h"\n'
+                "void WrittenInit(int i) {\n"
+                "    u16 ids[2] = { 1, 2 };\n"
+                "    ids[1] = 99;\n"
+                "    GetStringFromIndex(ids[i]);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "void WrittenNonConst(int i, u16 dyn) {\n"
+                "    u16 ids[2] = { 1, 2 };\n"
+                "    ids[1] = dyn;\n"
+                "    GetStringFromIndex(ids[i]);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved non-constant initializer"):
+                validate_compiled_references(ctx, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()

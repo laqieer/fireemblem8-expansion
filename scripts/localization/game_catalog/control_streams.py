@@ -446,6 +446,29 @@ _SPECIAL_SUBSTITUTION_EXTENDED_CONTROLS = frozenset((0x12, 0x13, 0x14, 0x15, 0x2
 _CHAR_SUBSTITUTION_EXTENDED_CONTROLS = frozenset((0x12, 0x13, 0x14, 0x15))
 
 
+def expanded_replacement_length(
+    payload: bytes,
+    *,
+    source_name: str,
+    native_english: bool = False,
+    expand_tact: bool = True,
+) -> int:
+    """Return worst-case substituted byte length (excluding NUL) for a name replacement."""
+    tokens = tokenize_payload(
+        payload,
+        source_name=source_name,
+        native_english=native_english,
+        strict_opcodes=True,
+    )
+    raw_len = len(payload) - 1
+    if not expand_tact:
+        return raw_len
+    tact_count = sum(
+        1 for token in tokens if token.kind == "extended" and token.scalar == 0x20
+    )
+    return raw_len + tact_count * (TACTICIAN_NAME_MAX_BYTES - 2)
+
+
 def validate_substitution_bounds(
     payload: bytes,
     *,
@@ -454,16 +477,20 @@ def validate_substitution_bounds(
     transform_insertion_bytes: int = LOCALIZED_TRANSFORM_INSERTION_BYTES,
     english_native_buffers: bool = False,
     native_english: bool = False,
+    strict_opcodes: bool = True,
     force_tact_transform: bool = False,
+    force_special_transform: bool = False,
     char_substitution_max_bytes: int | None = None,
     item_substitution_max_bytes: int | None = None,
+    char_raw_max_bytes: int | None = None,
+    item_raw_max_bytes: int | None = None,
 ) -> int:
     """Validate worst-case post-substitution size against native transform buffers."""
     tokens = tokenize_payload(
         payload,
         source_name=source_name,
         native_english=native_english,
-        strict_opcodes=native_english,
+        strict_opcodes=strict_opcodes,
     )
     substitutions = [
         token.scalar
@@ -480,13 +507,61 @@ def validate_substitution_bounds(
         if item_substitution_max_bytes is not None
         else transform_insertion_bytes
     )
+    effective_char_raw = (
+        char_raw_max_bytes
+        if char_raw_max_bytes is not None
+        else (
+            char_substitution_max_bytes + 1
+            if char_substitution_max_bytes is not None
+            else None
+        )
+    )
+    effective_item_raw = (
+        item_raw_max_bytes
+        if item_raw_max_bytes is not None
+        else (
+            item_substitution_max_bytes + 1
+            if item_substitution_max_bytes is not None
+            else None
+        )
+    )
 
-    if not substitutions and not force_tact_transform:
+    # Validate referenced raw replacement sizes against their runtime insertion buffers
+    # independently of final expanded-output bounds.
+    has_char_sub = any(s in _CHAR_SUBSTITUTION_EXTENDED_CONTROLS for s in substitutions)
+    has_item_sub = 0x22 in substitutions
+    if has_char_sub and effective_char_raw is not None:
+        char_insertion_cap = (
+            ENGLISH_SPECIAL_SCRATCH_BYTES
+            if english_native_buffers
+            else transform_insertion_bytes
+        )
+        if effective_char_raw > char_insertion_cap:
+            raise ControlStreamError(
+                f"{source_name}: referenced character-name replacement "
+                f"({effective_char_raw} raw bytes) exceeds the "
+                f"0x{char_insertion_cap:X}-byte insertion buffer"
+            )
+    if has_item_sub and effective_item_raw is not None:
+        item_insertion_cap = (
+            ENGLISH_TACT_BUFFER_BYTES
+            if english_native_buffers
+            else transform_insertion_bytes
+        )
+        if effective_item_raw > item_insertion_cap:
+            raise ControlStreamError(
+                f"{source_name}: referenced item-name replacement "
+                f"({effective_item_raw} raw bytes) exceeds the "
+                f"0x{item_insertion_cap:X}-byte insertion buffer"
+            )
+
+    if not substitutions and not force_tact_transform and not force_special_transform:
         return len(payload)
 
     if english_native_buffers:
-        has_special = any(
-            scalar in _SPECIAL_SUBSTITUTION_EXTENDED_CONTROLS for scalar in substitutions
+        has_special = (
+            any(scalar in _SPECIAL_SUBSTITUTION_EXTENDED_CONTROLS for scalar in substitutions)
+            or force_special_transform
         )
         has_tact = (0x20 in substitutions) or force_tact_transform
         worst = len(payload)
@@ -555,9 +630,13 @@ def validate_final_payload_storage(
     transform_insertion_bytes: int = LOCALIZED_TRANSFORM_INSERTION_BYTES,
     english_native_buffers: bool = False,
     native_english: bool = False,
+    strict_opcodes: bool = True,
     force_tact_transform: bool = False,
+    force_special_transform: bool = False,
     char_substitution_max_bytes: int | None = None,
     item_substitution_max_bytes: int | None = None,
+    char_raw_max_bytes: int | None = None,
+    item_raw_max_bytes: int | None = None,
 ) -> Dict[str, int]:
     """Reusable final-payload storage and control-stream validator for published bytes.
 
@@ -570,7 +649,7 @@ def validate_final_payload_storage(
         payload,
         source_name=source_name,
         native_english=native_english,
-        strict_opcodes=native_english,
+        strict_opcodes=strict_opcodes,
     )
     if len(payload) > max_storage_bytes:
         raise ControlStreamError(
@@ -584,9 +663,13 @@ def validate_final_payload_storage(
         transform_insertion_bytes=transform_insertion_bytes,
         english_native_buffers=english_native_buffers,
         native_english=native_english,
+        strict_opcodes=strict_opcodes,
         force_tact_transform=force_tact_transform,
+        force_special_transform=force_special_transform,
         char_substitution_max_bytes=char_substitution_max_bytes,
         item_substitution_max_bytes=item_substitution_max_bytes,
+        char_raw_max_bytes=char_raw_max_bytes,
+        item_raw_max_bytes=item_raw_max_bytes,
     )
     return {
         "payload_bytes": len(payload),

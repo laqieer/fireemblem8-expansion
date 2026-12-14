@@ -41,7 +41,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 2
+OBSERVATION_SCHEMA_VERSION = 3
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 
 # Authoritative typed native message-ID consumer registry.
@@ -60,8 +60,28 @@ DIRECT_MESSAGE_CALLS: Mapping[str, tuple[int, ...]] = {
     "StartTalkMsg": (2,),
     "StartTalkMsgExt": (2,),
     "StartArenaDialogue": (0,),
+    "StartBoxDialogue": (2,),
+    "StartBoxDialogueExt": (2,),
     "NewPopup_VerySimple": (0,),
 }
+
+_SPECIAL_TRANSFORM_CALLS = frozenset((
+    "StartHelpBox",
+    "StartHelpBox_Unk",
+    "StartHelpBoxExt_Unk",
+    "StartHelpBoxTextInit",
+    "StartPrepErrorHelpbox",
+    "StartBoxDialogue",
+    "StartBoxDialogueExt",
+    "StartCgText",
+))
+_SPECIAL_TRANSFORM_FIELDS = frozenset((
+    "descTextId",
+    "useDescTextId",
+    "helpTextId",
+    "help_text_id",
+    "helpMsgId",
+))
 
 # Wrapper functions whose message IDs are derived from a base ID plus a
 # finite compiled offset table (e.g. StartShopDialogue + gShopDialogueOffsetLut).
@@ -784,6 +804,8 @@ def _extract_integer_array(
     type_offset: int | None,
     raw: bytes,
     rel_offsets: set[int],
+    *,
+    allow_byte_elements: bool = False,
 ) -> list[int] | None:
     die, _ = _unwrap_type(dies, type_offset)
     if die is None or die["tag"] != "DW_TAG_array_type":
@@ -800,8 +822,9 @@ def _extract_integer_array(
     if spec is None:
         return None
     size, signed = spec
-    if size < 2:
-        # Ignore byte/char arrays (strings/graphics/flag byte tables)
+    if size < 2 and not allow_byte_elements:
+        # Ignore unreferenced byte/char arrays (strings/graphics/flag tables);
+        # preserve byte-sized tables when explicitly referenced by a message consumer.
         return None
     values: list[int] = []
     for off in range(0, len(raw) - (len(raw) % size), size):
@@ -918,9 +941,18 @@ def _decode_eventscr_bytecode(
             # Text_BG(bg, msg) / HouseEvent(msg, bg): SVAL(2, bg); SVAL(3, msg); CALL(Event_TextWithBG)
             _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
             target_id, start_kind, cont, skipped = None, None, 0, False
+            active_mode = int(EventTextMode.TALK)
             if slot3 is not None and slot3 != 0:
                 messages.add(("Text_BG", slot3, False))
                 _emit_continuation(slot3, "Text_BG", 0, False, int(EventTextMode.TALK))
+        elif cmd == 0x0A and call_target == "EventScr_SetBackground":
+            _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
+            target_id, start_kind, cont, skipped = None, None, 0, False
+            active_mode = int(EventTextMode.TALK_WITHOUT_PORTRAITS)
+        elif cmd == 0x0A and call_target == "EventScr_TextShowWithFadeIn":
+            _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
+            target_id, start_kind, cont, skipped = None, None, 0, False
+            active_mode = int(EventTextMode.TALK)
         elif cmd == 0x1A:  # EV_CMD_SETTEXTTYPE
             next_mode = sub if sub <= 5 else int(EventTextMode.TALK)
             if (
@@ -1534,14 +1566,124 @@ def _walk_struct_initializer(
 
 _LOCAL_INT_ARRAY_DECL_RE = re.compile(
     r"^\s*(?:(?:static|const|volatile|register|unsigned|signed|short|long)\s+)*"
-    r"(?:u16|s16|u32|s32|int|short|long|int16_t|uint16_t|int32_t|uint32_t|"
+    r"(?P<type>u8|s8|u16|s16|u32|s32|int|short|long|char|"
+    r"int8_t|uint8_t|int16_t|uint16_t|int32_t|uint32_t|"
+    r"unsigned\s+char|signed\s+char|"
     r"unsigned\s+short|signed\s+short|unsigned\s+int|signed\s+int)\s+"
-    r"(?:const\s+)?([A-Za-z_]\w*)\s*(?:\[[^\]]*\]\s*)+\s*(?:=\s*(\{.*\}))?\s*;",
+    r"(?:const\s+)?(?P<name>[A-Za-z_]\w*)\s*(?:\[[^\]]*\]\s*)+\s*"
+    r"(?:=\s*(?:(?P<brace>\{.*\})|(?P<str>\"(?:\\.|[^\"\\])*\")))?\s*;",
     re.DOTALL,
 )
+
+
+def _decode_c_byte_string(literal: str, *, signed: bool = False) -> list[int]:
+    """Decode a GCC -fdump-tree-original C string literal byte array into integer values."""
+    inner = literal[1:-1]
+    simple = {
+        "a": 0x07, "b": 0x08, "f": 0x0C, "n": 0x0A, "r": 0x0D,
+        "t": 0x09, "v": 0x0B, "\\": 0x5C, "'": 0x27, '"': 0x22, "?": 0x3F,
+    }
+    values: list[int] = []
+    pos = 0
+    while pos < len(inner):
+        ch = inner[pos]
+        if ch != "\\":
+            byte = ord(ch) & 0xFF
+            pos += 1
+        else:
+            pos += 1
+            if pos >= len(inner):
+                break
+            esc = inner[pos]
+            if esc in simple:
+                byte = simple[esc]
+                pos += 1
+            elif esc == "x":
+                pos += 1
+                start = pos
+                while pos < len(inner) and inner[pos] in "0123456789abcdefABCDEF":
+                    pos += 1
+                byte = int(inner[start:pos], 16) & 0xFF if pos > start else 0
+            elif esc in "01234567":
+                start = pos
+                while pos < len(inner) and pos - start < 3 and inner[pos] in "01234567":
+                    pos += 1
+                byte = int(inner[start:pos], 8) & 0xFF
+            else:
+                byte = ord(esc) & 0xFF
+                pos += 1
+        values.append(byte - 256 if (signed and byte >= 128) else byte)
+    return values
 _LOCAL_ARRAY_ELEM_ASSIGN_RE = re.compile(
-    r"\b([A-Za-z_]\w*)\s*\[\s*(\d+)\s*\]\s*=\s*([^;]+);"
+    r"\b([A-Za-z_]\w*)\s*\[([^\]]+)\]\s*=\s*([^;]+);"
 )
+
+
+def _dominating_excluded_sentinels(block: str, call_pos: int, sym: str) -> list[int]:
+    """Return sentinel values provably excluded on every control path reaching call_pos."""
+    excluded: set[int] = set()
+    cond_re = re.compile(
+        rf"\bif\s*\(\s*(?:\([^)]*\)\s*)*\b{re.escape(sym)}\s*\[[^\]]+\]\s*"
+        rf"(==|!=)\s*(?:\([^)]*\)\s*)*(-?(?:0[xX][0-9A-Fa-f]+|\d+))\s*\)"
+    )
+
+    def _stmt_span(start: int) -> tuple[int, int] | None:
+        pos = start
+        while pos < len(block) and block[pos].isspace():
+            pos += 1
+        if pos >= len(block):
+            return None
+        if block[pos] == "{":
+            end = _matching_brace(block, pos)
+            return (pos, end) if end is not None else None
+        semi = block.find(";", pos)
+        return (pos, semi) if semi >= 0 else None
+
+    for cm in cond_re.finditer(block, 0, call_pos):
+        op = cm.group(1)
+        val = int(cm.group(2), 0)
+        then_span = _stmt_span(cm.end())
+        if then_span is None:
+            continue
+        then_start, then_end = then_span
+        if op == "!=":
+            # Case B: call_pos is inside the 'then' branch of `if (sym[...] != K)`.
+            if then_start <= call_pos <= then_end:
+                excluded.add(val)
+            continue
+        # op == "=="
+        if then_start <= call_pos <= then_end:
+            # Call is inside `if (sym[...] == K) { ... }` -- K reaches the call, never exclude!
+            continue
+        after = then_end + 1
+        while after < len(block) and block[after].isspace():
+            after += 1
+        if block.startswith("else", after) and (
+            after + 4 == len(block) or not (block[after + 4].isalnum() or block[after + 4] == "_")
+        ):
+            else_span = _stmt_span(after + 4)
+            if else_span is not None and else_span[0] <= call_pos <= else_span[1]:
+                # Case A: call_pos is inside the `else` branch of `if (sym[...] == K)`.
+                excluded.add(val)
+        else:
+            # Case C: early-exit guard `if (sym[...] == K) { ... return/goto ...; }`
+            # at the same brace depth directly preceding call_pos.
+            then_body = block[then_start : then_end + 1]
+            if re.search(r"\b(?:return|goto)\b", then_body):
+                between = block[then_end + 1 : call_pos]
+                depth = 0
+                fell_out = False
+                for ch in between:
+                    if ch == "{":
+                        depth += 1
+                    elif ch == "}":
+                        depth -= 1
+                        if depth < 0:
+                            fell_out = True
+                            break
+                if not fell_out and depth == 0:
+                    excluded.add(val)
+    return sorted(excluded)
 _LOCAL_CHAIN_ASSIGN_RE = re.compile(
     r"\b([A-Za-z_]\w*)((?:(?:\.|->)[A-Za-z_]\w*)+)\s*=\s*([^;]+);"
 )
@@ -1626,14 +1768,7 @@ def _parse_tree_original(
                 arr_parsed = _parse_full_array_operand(operand)
                 if arr_parsed is not None:
                     sym, offset_delta = arr_parsed
-                    sentinels = sorted({
-                        int(m.group(1), 0)
-                        for m in re.finditer(
-                            rf"\b{re.escape(sym)}\s*\[[^\]]+\]\s*(?:==|!=)\s*"
-                            rf"(?:\([^)]*\)\s*)*(-?(?:0[xX][0-9A-Fa-f]+|\d+))",
-                            block,
-                        )
-                    })
+                    sentinels = _dominating_excluded_sentinels(block, match.start(), sym)
                     ref_entry: dict[str, Any] = {
                         "caller": caller_fn,
                         "function": func_name,
@@ -1657,7 +1792,7 @@ def _parse_tree_original(
         # 2. Extract function-local automatic integer arrays and struct declarations/initializers.
         var_types: dict[str, str] = {}
         declared_local_arrays: set[str] = set()
-        elem_assigned_arrays: dict[str, dict[int, int]] = {}
+        elem_assigned_arrays: dict[str, list[int]] = {}
         elem_nonconst_arrays: set[str] = set()
 
         # Scan full block for brace-initialized local declarations (including multi-line).
@@ -1693,12 +1828,14 @@ def _parse_tree_original(
                 is_array_of_struct=is_arr,
             )
 
-        # Capture local finite integer array declarations (with or without brace initializers).
+        # Capture local finite integer array declarations (with brace or C-string initializers).
         for line in block.splitlines():
             arr_decl = _LOCAL_INT_ARRAY_DECL_RE.match(line)
             if arr_decl:
-                vname = arr_decl.group(1)
-                init_brace = arr_decl.group(2)
+                vname = arr_decl.group("name")
+                init_brace = arr_decl.group("brace")
+                init_str = arr_decl.group("str")
+                decl_type = arr_decl.group("type")
                 key = f"{caller_fn}::{vname}"
                 declared_local_arrays.add(vname)
                 if init_brace is not None:
@@ -1707,17 +1844,20 @@ def _parse_tree_original(
                         local_integer_arrays[key] = vals
                     else:
                         unresolved_local_arrays.add(key)
+                elif init_str is not None:
+                    is_signed_byte = decl_type in ("s8", "int8_t") or "signed" in decl_type
+                    local_integer_arrays[key] = _decode_c_byte_string(
+                        init_str, signed=is_signed_byte
+                    )
                 continue
 
-            # Track constant element-by-element assignments to local finite arrays.
+            # Track element-by-element writes to local finite arrays (both initialized and uninitialized).
             for em in _LOCAL_ARRAY_ELEM_ASSIGN_RE.finditer(line):
-                vname, idx_str, rhs = em.group(1), em.group(2), em.group(3)
+                vname, _idx_expr, rhs = em.group(1), em.group(2), em.group(3)
                 if vname in declared_local_arrays:
                     cleaned = _strip_tree_casts(rhs)
                     if _INT_LITERAL_RE.fullmatch(cleaned):
-                        elem_assigned_arrays.setdefault(vname, {})[int(idx_str, 10)] = int(
-                            cleaned, 0
-                        )
+                        elem_assigned_arrays.setdefault(vname, []).append(int(cleaned, 0))
                     else:
                         elem_nonconst_arrays.add(vname)
 
@@ -1752,17 +1892,20 @@ def _parse_tree_original(
                     "value": int(cleaned, 0),
                 })
 
-        # Finalize local finite arrays populated via element assignments or left unresolved.
+        # Finalize local finite arrays: always include reachable writes into initialized
+        # arrays and fail closed on any non-constant write.
         for vname in declared_local_arrays:
             key = f"{caller_fn}::{vname}"
-            if key in local_integer_arrays:
-                continue
             if vname in elem_nonconst_arrays:
+                local_integer_arrays.pop(key, None)
                 unresolved_local_arrays.add(key)
             elif vname in elem_assigned_arrays:
-                assigned = elem_assigned_arrays[vname]
-                local_integer_arrays[key] = [assigned[i] for i in sorted(assigned)]
-            else:
+                existing = list(local_integer_arrays.get(key, ()))
+                for val in elem_assigned_arrays[vname]:
+                    if val not in existing:
+                        existing.append(val)
+                local_integer_arrays[key] = existing
+            elif key not in local_integer_arrays:
                 unresolved_local_arrays.add(key)
 
     # Deduplicate local_fields preserving order (GCC prints declarations twice in -tree-original).
@@ -2008,7 +2151,10 @@ def observe_compile_unit(
                     continue
 
             if name in referenced_arrays or (is_global and name not in _EXCLUDED_GLOBAL_ARRAYS):
-                arr_vals = _extract_integer_array(dies, type_off, raw, rset)
+                arr_vals = _extract_integer_array(
+                    dies, type_off, raw, rset,
+                    allow_byte_elements=(name in referenced_arrays or (is_global and len(raw) <= 4096)),
+                )
                 if arr_vals is not None:
                     if name in referenced_arrays:
                         integer_arrays[name] = arr_vals
@@ -2336,14 +2482,41 @@ def validate_compiled_references(
     }
     item_name_targets: set[int] = set()
     character_name_targets: set[int] = set()
+    special_transform_targets: set[int] = set()
     for obs in observations:
-        for item in obs["retained_fields"]:
-            if item["field"] != "nameTextId" or item["value"] <= 0:
+        unit_arrays = obs["integer_arrays"]
+        local_arrays = obs.get("local_integer_arrays", {})
+        for call in obs["direct_calls"]:
+            if call["function"] in _SPECIAL_TRANSFORM_CALLS and 0 <= call["value"] < target_count:
+                special_transform_targets.add(call["value"])
+        for ref in obs["array_call_refs"]:
+            if ref["function"] not in _SPECIAL_TRANSFORM_CALLS:
                 continue
-            if item["struct"] == "ItemData":
-                item_name_targets.add(item["value"])
-            elif item["struct"] == "CharacterData":
-                character_name_targets.add(item["value"])
+            sym = ref["symbol"]
+            caller = ref.get("caller")
+            delta = int(ref.get("offset_delta", 0))
+            guarded = set(ref.get("guarded_sentinels", ()))
+            local_key = f"{caller}::{sym}" if caller else None
+            values = (
+                local_arrays.get(local_key)
+                if local_key is not None and local_key in local_arrays
+                else unit_arrays.get(sym, global_arrays.get(sym, ("", None))[1])
+            )
+            if values is not None:
+                for val in values:
+                    if val not in guarded and 0 <= val + delta < target_count:
+                        special_transform_targets.add(val + delta)
+        for item in obs["retained_fields"]:
+            val = item["value"]
+            if val <= 0 or val >= target_count:
+                continue
+            if item["field"] == "nameTextId":
+                if item["struct"] == "ItemData":
+                    item_name_targets.add(val)
+                elif item["struct"] == "CharacterData":
+                    character_name_targets.add(val)
+            elif item["field"] in _SPECIAL_TRANSFORM_FIELDS:
+                special_transform_targets.add(val)
 
     return continuations, {
         "observed_unit_count": len(observations),
@@ -2356,4 +2529,5 @@ def validate_compiled_references(
         "event_continuation_target_count": len(continuations),
         "item_name_targets": sorted(item_name_targets),
         "character_name_targets": sorted(character_name_targets),
+        "special_transform_targets": sorted(special_transform_targets),
     }
