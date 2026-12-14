@@ -1283,6 +1283,105 @@ when finished. Screenshots are supplementary only; semantic probes, not
 pointer/timing/source-text coincidences, are the behavioral oracle. The
 generated-homebrew capture validates the harness, not a production game ROM.
 
+## TC-PLAYTEST-STUB-AUDIT-001: Dedicated former-stub scenario checks and retained stub guards
+
+- **Feature / originating issue:** `runtime-playtest-harness` /
+  [#13](https://github.com/laqieer/fireemblem8-expansion/issues/13),
+  [#391](https://github.com/laqieer/fireemblem8-expansion/issues/391),
+  [#400](https://github.com/laqieer/fireemblem8-expansion/issues/400),
+  [#451](https://github.com/laqieer/fireemblem8-expansion/issues/451).
+- **Supported configuration or artifact:** Python 3 host-only playtest suite
+  (`GBA_PLAYTEST_HOST_ONLY=1`) from a clean source checkout; no ROM, save, or
+  toolchain is required for these host-fixture checks.
+- **Prerequisites and clean starting state:** clean source checkout with
+  committed `tools/gba-playtest/scenarios/combat.json`,
+  `tools/gba-playtest/scenarios/save-load.json`,
+  `tools/gba-playtest/fingerprints/combat-modern-debug.json`, and
+  `tools/gba-playtest/fingerprints/save-load-modern-debug.json`. Keep mutation
+  controls strictly in disposable temporary copies and delete only those copies
+  afterward.
+
+### Actions
+
+1. Run the focused host-only selection covering the retained stub guards and
+   the dedicated combat and save/load file tests:
+
+   ```sh
+   GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests \
+     python3 -m unittest -v test_stub_scenarios \
+     test_combat_scenario.CombatScenarioFilesTests \
+     test_save_load_scenario.SaveLoadScenarioFilesTests
+   ```
+
+2. In disposable temporary copies, repeat the scenario and fingerprint mutation
+   controls for both `combat` and `save-load`:
+   - missing, disabled, wrong-name, and empty-checkpoint scenarios against
+     `CombatScenarioFilesTests` and `SaveLoadScenarioFilesTests`;
+   - missing, malformed, and wrong-name fingerprints against
+     `CombatScenarioFilesTests.test_committed_fingerprint_matches` and
+     `SaveLoadScenarioFilesTests.test_committed_fingerprint_matches`;
+   - a formatting-only rewrite (re-indented / re-ordered JSON keys) of the
+     scenarios and fingerprints;
+   - a framebuffer-only checkpoint mutation against
+     `FormerlyStubbedScenariosAreEnabledTests.test_each_proves_semantic_state_not_framebuffer_only`.
+3. In disposable temporary scenario-directory copies, verify that both an
+   ordinary `stubs/combat.stub.json` directory and a symlinked `stubs`
+   directory containing `combat.stub.json` are rejected by
+   `NoStubsRemainTests`.
+4. Run the normal complete host discovery
+   `GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -v`
+   (and Build CI's host lane) and verify that the dedicated methods and all
+   four retained `test_stub_scenarios` guards are selected together.
+
+### Expected result
+
+The focused host-only command passes all 16 retained tests (4 in
+`test_stub_scenarios`, 5 in `CombatScenarioFilesTests`, and 7 in
+`SaveLoadScenarioFilesTests`) for the committed scenarios. A formatting-only
+rewrite continues to pass. Complete host discovery selects both dedicated file
+test classes alongside the surviving stub guards.
+
+### Negative control
+
+Each missing, disabled, wrong-name, and empty-checkpoint scenario fails its
+dedicated `CombatScenarioFilesTests` or `SaveLoadScenarioFilesTests` check;
+each missing, malformed, and wrong-name fingerprint fails its dedicated
+`test_committed_fingerprint_matches`. A framebuffer-only checkpoint fails the
+retained `test_each_proves_semantic_state_not_framebuffer_only` guard. Both an
+ordinary `stubs/combat.stub.json` directory and a symlinked `stubs` directory
+containing `combat.stub.json` fail the retained
+`NoStubsRemainTests.test_the_former_combat_and_save_stubs_are_gone`
+specific-path guard (even though `Path.rglob("*.stub.json")` does not traverse
+a symlinked directory).
+
+### Interactions and save compatibility
+
+Removes only the two grouped methods in `test_stub_scenarios.py` that
+duplicated stronger checks in `CombatScenarioFilesTests` and
+`SaveLoadScenarioFilesTests`. Preserves all three `NoStubsRemainTests` checks,
+the semantic checkpoint guard, the live combat/save/load runtime gates, and
+every candidate/master Build, security, review, and remote-completion gate.
+No gameplay, configuration, save, locale, generated-data, ROM/RAM, or archival
+behavior changes.
+
+### Automation
+
+- `GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_stub_scenarios test_combat_scenario.CombatScenarioFilesTests test_save_load_scenario.SaveLoadScenarioFilesTests`
+  — `tools/gba-playtest/tests/test_stub_scenarios.py`.
+- `GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -p "test_combat_scenario.py" -v`
+  — `tools/gba-playtest/tests/test_combat_scenario.py`.
+- `GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -p "test_save_load_scenario.py" -v`
+  — `tools/gba-playtest/tests/test_save_load_scenario.py`.
+- `GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -v`
+  — `tools/gba-playtest/tests/host_mode.py`.
+
+### Cleanup and limitations
+
+Delete only the disposable temporary copies used for mutation controls; do not
+mutate committed scenarios or fingerprints. These are host-fixture checks only:
+do not infer live-ROM execution from host-only tests, and do not claim a
+material CI speedup from test-count reduction alone.
+
 ## TC-PLAYTEST-SRAM-EXCLUSION-001: Reject null SRAM hash exclusion ranges
 
 - **Feature / originating issue:** `runtime-playtest-harness` /
