@@ -262,7 +262,7 @@ class GradoCjkFontTests(unittest.TestCase):
             (repo / "docs/05_scripts/supports").mkdir(parents=True)
             (repo / "docs/01_reference").mkdir(parents=True)
 
-            # JA chapter with heading title, header metadata (excluded), fenced dialogue + ＜系统＞ + inline （旁白）, and un-backticked choice table.
+            # JA chapter with heading title, header metadata (excluded), fenced dialogue + ＜系统＞ + inline （旁白） + colon narration, and un-backticked choice table.
             (repo / "docs/05_scripts/locales/ja/chapters/CH11_SCRIPT.md").write_text(
                 "# CH11 - 飢饉の冬\n"
                 "状態：草稿（既読対象外）\n\n"
@@ -270,11 +270,12 @@ class GradoCjkFontTests(unittest.TestCase):
                 "| CENTRAL | 築城 | 抑止料 |\n\n"
                 "```text\n"
                 "＜系统＞半島の被災地が救済候補になった。\n"
+                "（旁白）夜明け：曙光。\n"
                 "杜塞尔[肖像:沉痛]：アメリア！<停顿>（旁白）<换行>光。\n"
                 "```\n",
                 encoding="utf-8",
             )
-            # ZH chapter with scene metadata (excluded), fenced 对白 (＜系统＞ + in-dialogue · choice), and 选项与分支.
+            # ZH chapter with scene metadata (excluded), fenced 对白 (＜系统＞ + in-dialogue · choice + colon narration), and 选项与分支.
             (repo / "docs/05_scripts/chapters/CH18_SCRIPT.md").write_text(
                 "# CH-18 摄政之终\n\n"
                 "```text\n"
@@ -282,6 +283,7 @@ class GradoCjkFontTests(unittest.TestCase):
                 "镜头／单位动作：镜头移至北闸§→≈\n"
                 "对白：\n"
                 "  ＜系统＞目标：守住广场。\n"
+                "  〔通用〕（旁白）黎明：曙光。\n"
                 "  ＜选择＞\n"
                 "    · 生擒 → 设:STATE-X=CAPTURED\n"
                 "  阿米莉娅[肖像:凝重]：前路在脚下。<换行>\n"
@@ -318,20 +320,21 @@ class GradoCjkFontTests(unittest.TestCase):
             self.assertEqual(meta["zh_files"], 3)
             self.assertEqual(meta["ui_rows"], 1)
 
-            # JA positive controls: title (饉/冬), ＜系统＞ (島), un-backticked choice (築/抑/料), UI (儀), dialogue (光).
+            # JA positive controls: title (饉/冬), ＜系统＞ (島), un-backticked choice (築/抑/料), UI (儀), colon narration (夜/明/曙), dialogue (光).
             for ch in ("饉", "冬", "築", "島", "儀"):
                 self.assertIn(ord(ch), sets["ja"]["system"])
-            for ch in ("島", "光", "抑", "料"):
+            for ch in ("島", "光", "抑", "料", "夜", "明", "曙"):
                 self.assertIn(ord(ch), sets["ja"]["talk"])
             # JA negative controls: header metadata (稿/既), inline editorial (旁/沉/痛), control tags.
             for ch in ("稿", "既", "旁", "沉", "痛"):
                 self.assertNotIn(ord(ch), sets["ja"]["talk"])
                 self.assertNotIn(ord(ch), sets["ja"]["system"])
 
-            # ZH positive controls: in-dialogue choice (擒), 选项与分支 choice (枢), ＜系统＞ (广), §2 lore (赔), UI (葬).
+            # ZH positive controls: in-dialogue choice (擒), 选项与分支 choice (枢), ＜系统＞ (广), §2 lore (赔), UI (葬), colon narration (黎/明/曙).
             for ch in ("擒", "枢", "广", "赔", "葬"):
                 self.assertIn(ord(ch), sets["zh-Hans"]["system"])
-            self.assertIn(ord("脚"), sets["zh-Hans"]["talk"])
+            for ch in ("脚", "黎", "明", "曙"):
+                self.assertIn(ord(ch), sets["zh-Hans"]["talk"])
             # ZH negative controls: scene metadata (闸/§/→/≈/移), §7 internal table (內), （默认） editorial suffix (默).
             for ch in ("闸", "§", "→", "≈", "移", "內", "默"):
                 self.assertNotIn(ord(ch), sets["zh-Hans"]["talk"])

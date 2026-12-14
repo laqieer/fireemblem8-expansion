@@ -66,6 +66,7 @@ FEBUILDER_REPOSITORY = "https://github.com/laqieer/FEBuilderGBA"
 
 _EDITORIAL_CUE_RE = re.compile(r"<(?:换行|分页|停顿)>")
 _EDITORIAL_TAG_RE = re.compile(r"＜[^＞\r\n]+＞|〔[^〕\r\n]+〕|（旁白）")
+_LEADING_NARRATION_RE = re.compile(r"^(?:〔[^〕\r\n]+〕\s*)*（旁白）")
 _CONTROL_TOKEN_RE = re.compile(r"\[[^\[\]\r\n]+\]")
 _STYLE_FONT_SIZE: Mapping[str, int] = {"system": 12, "talk": 11}
 _STYLE_FEBUILDER: Mapping[str, str] = {"system": "item", "talk": "text"}
@@ -175,6 +176,9 @@ def _extract_design_corpus(design_root: Path) -> Tuple[Dict[str, Dict[str, Set[i
                     g = _non_ascii_glyphs(body)
                     sets["ja"]["talk"].update(g)
                     sets["ja"]["system"].update(g)
+                elif _LEADING_NARRATION_RE.match(stripped):
+                    body = _LEADING_NARRATION_RE.sub("", stripped, count=1)
+                    sets["ja"]["talk"].update(_non_ascii_glyphs(body))
                 elif "：" in stripped:
                     body = stripped.split("：", 1)[1]
                     sets["ja"]["talk"].update(_non_ascii_glyphs(body))
@@ -278,6 +282,9 @@ def _extract_design_corpus(design_root: Path) -> Tuple[Dict[str, Dict[str, Set[i
                         sets["zh-Hans"]["talk"].update(_non_ascii_glyphs(body))
                     else:
                         sets["zh-Hans"]["talk"].update(_non_ascii_glyphs(stripped))
+                elif _LEADING_NARRATION_RE.match(stripped):
+                    body = _LEADING_NARRATION_RE.sub("", stripped, count=1)
+                    sets["zh-Hans"]["talk"].update(_non_ascii_glyphs(body))
                 elif "：" in stripped:
                     body = stripped.split("：", 1)[1]
                     sets["zh-Hans"]["talk"].update(_non_ascii_glyphs(body))
