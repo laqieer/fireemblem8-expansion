@@ -131,6 +131,7 @@ _SPECIAL_TRANSFORM_FIELDS = frozenset((
     "helpTextId",
     "help_text_id",
     "helpMsgId",
+    "msg_rtext",
 ))
 
 # Wrapper functions whose message IDs are derived from a base ID plus a
@@ -152,6 +153,9 @@ MESSAGE_FIELD_NAMES: frozenset[str] = frozenset((
     "msgId",
     "msgid",
     "messageId",
+    "labelString",
+    "menuTextId",
+    "msg_rtext",
     "itemName",
     "goalWindowTextId",
     "goalTextId",
@@ -934,6 +938,15 @@ def _extract_integer_array(
         # Ignore unreferenced byte/char arrays (strings/graphics/flag tables);
         # preserve byte-sized tables when explicitly referenced by a message consumer.
         return None
+    if size == 1:
+        # Deduplicate byte tables to at most 256 unique byte values so arbitrarily
+        # large cross-unit byte tables (>4096 B) stay compact and lossless.
+        seen_bytes: set[int] = set()
+        for off in range(0, len(raw)):
+            if off in rel_offsets:
+                continue
+            seen_bytes.add(_read_int(raw, off, 1, signed))
+        return sorted(seen_bytes)
     values: list[int] = []
     for off in range(0, len(raw) - (len(raw) % size), size):
         if _has_reloc(rel_offsets, off, size):
@@ -1644,7 +1657,7 @@ def _build_dwarf_struct_field_map(
                 return (_die_type_key(cur_die), is_array)
             return None
 
-    for die_off, die in dies.items():
+    for die_off, die in sorted(dies.items()):
         tag = die["tag"]
         if tag == "DW_TAG_typedef":
             tname = _die_name(dies, die)
@@ -2108,6 +2121,10 @@ def _dominating_excluded_sentinels(
         stmts = [s.strip() for s in body.split(";") if s.strip()]
         return bool(stmts) and bool(re.match(r"^return\b", stmts[-1]))
 
+    label_re = re.compile(
+        r"(?:^|[;{}])\s*(?:[A-Za-z_]\w*|case\b[^:]*|default)\s*:"
+    )
+
     for cm in cond_re.finditer(block, 0, call_pos):
         if _is_shadowed_between(cm.start()):
             continue
@@ -2123,7 +2140,8 @@ def _dominating_excluded_sentinels(
         then_start, then_end = then_span
         if op == "!=":
             if then_start <= call_pos <= then_end:
-                if not write_re.search(block[then_start:call_pos]):
+                region = block[then_start:call_pos]
+                if not write_re.search(region) and not label_re.search(region):
                     excluded.add(val)
             continue
         # op == "=="
@@ -2137,7 +2155,8 @@ def _dominating_excluded_sentinels(
         ):
             else_span = _stmt_span(after + 4)
             if else_span is not None and else_span[0] <= call_pos <= else_span[1]:
-                if not write_re.search(block[else_span[0]:call_pos]):
+                region = block[else_span[0]:call_pos]
+                if not write_re.search(region) and not label_re.search(region):
                     excluded.add(val)
         else:
             then_body = block[then_start : then_end + 1]
@@ -2157,10 +2176,7 @@ def _dominating_excluded_sentinels(
                     not fell_out
                     and depth == 0
                     and not write_re.search(between)
-                    and not re.search(
-                        r"(?:^|[;{}])\s*(?:[A-Za-z_]\w*|case\b[^:]*|default)\s*:",
-                        between,
-                    )
+                    and not label_re.search(between)
                 ):
                     excluded.add(val)
     return sorted(excluded)
@@ -2253,21 +2269,51 @@ def _parse_tree_original(
         elem_assigned_arrays: dict[str, list[int]] = {}
         elem_nonconst_arrays: set[str] = set()
 
-        for decl in _LOCAL_DECL_STRUCT_RE.finditer(masked_block):
+        # Collect distinct lexical scopes per (vname, sname) in source order so sibling
+        # blocks declaring distinct local structs with the same tag/variable name bind 1:1
+        # to their exact DWARF DIEs instead of merging across sibling scopes.
+        struct_decl_scopes_by_var: dict[tuple[str, str], list[tuple[int, int]]] = {}
+        struct_decl_matches = list(_LOCAL_DECL_STRUCT_RE.finditer(masked_block))
+        struct_init_matches = list(
+            re.finditer(
+                r"\b(?:struct|union)\s+([A-Za-z_]\w*)\s+([A-Za-z_]\w*)\s*(?:\[[^\]]*\]\s*)*=\s*\{",
+                masked_block,
+            )
+        )
+        for decl in struct_decl_matches:
             s_span = _innermost_scope(decl.start())
             sname, vname = decl.group(1), decl.group(3)
-            scope_struct_types[(s_span, vname)] = _resolve_dwarf_type_keys(caller_fn, vname, sname)
+            bucket = struct_decl_scopes_by_var.setdefault((vname, sname), [])
+            if s_span not in bucket:
+                bucket.append(s_span)
+        for init_decl in struct_init_matches:
+            s_span = _innermost_scope(init_decl.start())
+            sname, vname = init_decl.group(1), init_decl.group(2)
+            bucket = struct_decl_scopes_by_var.setdefault((vname, sname), [])
+            if s_span not in bucket:
+                bucket.append(s_span)
+
+        def _scoped_dwarf_type_keys(
+            s_span: tuple[int, int], vname: str, sname: str
+        ) -> list[str]:
+            tkeys = _resolve_dwarf_type_keys(caller_fn, vname, sname)
+            decl_scopes = struct_decl_scopes_by_var.get((vname, sname), ())
+            if len(tkeys) > 1 and len(decl_scopes) == len(tkeys) and s_span in decl_scopes:
+                return [tkeys[decl_scopes.index(s_span)]]
+            return tkeys
+
+        for decl in struct_decl_matches:
+            s_span = _innermost_scope(decl.start())
+            sname, vname = decl.group(1), decl.group(3)
+            scope_struct_types[(s_span, vname)] = _scoped_dwarf_type_keys(s_span, vname, sname)
             ident_decl_scopes.setdefault(vname, []).append(s_span)
 
         # Capture local struct/union brace initializers with exact nested DWARF DIE types.
         seen_init_spans: set[tuple[int, int]] = set()
-        for init_decl in re.finditer(
-            r"\b(?:struct|union)\s+([A-Za-z_]\w*)\s+([A-Za-z_]\w*)\s*(?:\[[^\]]*\]\s*)*=\s*\{",
-            masked_block,
-        ):
+        for init_decl in struct_init_matches:
             sname, vname = init_decl.group(1), init_decl.group(2)
             s_span = _innermost_scope(init_decl.start())
-            tkeys = _resolve_dwarf_type_keys(caller_fn, vname, sname)
+            tkeys = _scoped_dwarf_type_keys(s_span, vname, sname)
             scope_struct_types[(s_span, vname)] = tkeys
             ident_decl_scopes.setdefault(vname, []).append(s_span)
             brace_start = init_decl.end() - 1
@@ -2785,7 +2831,7 @@ def observe_compile_unit(
             if name in referenced_arrays or (is_global and name not in _EXCLUDED_GLOBAL_ARRAYS):
                 arr_vals = _extract_integer_array(
                     dies, type_off, raw, rset,
-                    allow_byte_elements=(name in referenced_arrays or (is_global and len(raw) <= 4096)),
+                    allow_byte_elements=True,
                 )
                 if arr_vals is not None:
                     if name in referenced_arrays:
@@ -2955,11 +3001,16 @@ def validate_compiled_references(
     global_const_writes: dict[str, list[int]] = {}
     global_nonconst_writes: dict[str, str] = {}
     for obs in observations:
-        for sym, values in obs.get("global_integer_arrays", {}).items():
+        obs_unit_arrays = obs.get("integer_arrays", {})
+        obs_global_arrays = obs.get("global_integer_arrays", {})
+        for sym, values in obs_global_arrays.items():
             global_arrays[sym] = (obs["selected_source"], list(values))
         for gkey, gvals in obs.get("local_integer_arrays", {}).items():
             if gkey.startswith("<global>::"):
                 gsym = gkey[len("<global>::"):]
+                # A unit-local static table's writes must never pollute an unrelated external global.
+                if gsym in obs_unit_arrays and gsym not in obs_global_arrays:
+                    continue
                 bucket = global_const_writes.setdefault(gsym, [])
                 for val in gvals:
                     if val not in bucket:
@@ -2967,6 +3018,8 @@ def validate_compiled_references(
         for gkey in obs.get("unresolved_local_arrays", ()):
             if gkey.startswith("<global>::"):
                 gsym = gkey[len("<global>::"):]
+                if gsym in obs_unit_arrays and gsym not in obs_global_arrays:
+                    continue
                 global_nonconst_writes.setdefault(gsym, obs["selected_source"])
 
     def _require_active(value: int, source: str, desc: str) -> None:
@@ -3029,7 +3082,7 @@ def validate_compiled_references(
                 )
             elif sym in unit_arrays:
                 gkey = f"<global>::{sym}"
-                is_external = sym in global_arrays
+                is_external = sym in obs.get("global_integer_arrays", {})
                 if gkey in unresolved_locals or (is_external and sym in global_nonconst_writes):
                     raise CompiledInputError(
                         f"{src}: mutable integer table {sym} passed to "
@@ -3205,9 +3258,10 @@ def validate_compiled_references(
                 values = local_arrays[local_key]
             elif sym in unit_arrays:
                 gkey = f"<global>::{sym}"
+                is_external = sym in obs.get("global_integer_arrays", {})
                 extra = (
                     global_const_writes.get(sym, ())
-                    if sym in global_arrays
+                    if is_external
                     else local_arrays.get(gkey, ())
                 )
                 values = list(unit_arrays[sym]) + [v for v in extra if v not in unit_arrays[sym]]
