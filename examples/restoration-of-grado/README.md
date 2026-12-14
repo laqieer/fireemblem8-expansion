@@ -895,7 +895,7 @@ quickstart; no clean ROM, user save, or GUI is required.
    immutable retired identities (including in-range tombstone emission without
    renumbering), reserves `SUP-` and `END-` namespaces, keeps every `UI-*`
    segment in `short_ui_resources` distinct from graphic carriers
-   (`graphic_carrier: false`), and binds all 111 CH00/CH02 segments with 1:1
+   (`graphic_carrier: false`), and binds all 121 CH00/CH02 segments with 1:1
    key parity across `en`, `ja`, and `zh-Hans`, valid `texts/textdefs.txt` +
    `assets/portrait_registry.json` portrait operands, cross-locale portrait
    parity, and real `grado_campaign_state.def` / `grado_state.h` branch
@@ -907,7 +907,7 @@ quickstart; no clean ROM, user save, or GUI is required.
    independent temporary directories and leave tracked `include/constants/msg.h`
    untouched.
 4. Confirm real ARM GCC compiler-selected admission (`admit_english_catalog`)
-   admits all 112 targets (72 `EventScr` messages/continuations, 27 direct
+   admits all 122 targets (72 `EventScr` messages/continuations, 37 direct
    calls, 12 `CharacterData` names) and real `build_game_catalog` +
    `write_build` succeed for `en`, `ja`, and `zh-Hans` with complete
    font metrics and zero fallbacks.
