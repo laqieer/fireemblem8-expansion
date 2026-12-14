@@ -198,6 +198,174 @@
       }
     },
     {
+      "id": "GRADO_ODO_PORTRAIT",
+      "kind": "formatted-portrait-package",
+      "sources": [
+        "graphics/portraits/grado/odo/odo.png",
+        "graphics/portraits/grado/odo/metadata.json",
+        "graphics/portraits/grado/odo/odo.pal"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "fe7-fe8-formatted-png",
+        "adapterVersion": 1,
+        "jascSidecar": true
+      },
+      "ownership": {
+        "seam": "portrait-data-table",
+        "tableSource": "src/portrait_data.c",
+        "registrySource": "assets/portrait_registry.json",
+        "portraitId": 110,
+        "symbol": "GradoOdo",
+        "consumer": "GetPortraitData"
+      },
+      "resources": {
+        "sheetWidth": 128,
+        "sheetHeight": 112,
+        "paletteColors": 16,
+        "mainBytes": 2880,
+        "minimugBytes": 512,
+        "eyeFrameBytes": 256,
+        "mouthFrameBytes": 256
+      },
+      "provenance": {
+        "origin": "Newly created original AI-assisted and pixel-polished GBA portrait artwork for CHAR-ODO, authorized by issue #534 (not historical original artwork).",
+        "license": "Repository provenance is recorded separately; this is not legal clearance.",
+        "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with 1-pixel verified talk, half-blink, full-blink, and 32x32 minimug frames.",
+        "tools": [
+          "image_generation",
+          "Pillow",
+          "scripts.assets"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_PERRIN_PORTRAIT",
+      "kind": "formatted-portrait-package",
+      "sources": [
+        "graphics/portraits/grado/perrin/perrin.png",
+        "graphics/portraits/grado/perrin/metadata.json",
+        "graphics/portraits/grado/perrin/perrin.pal"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "fe7-fe8-formatted-png",
+        "adapterVersion": 1,
+        "jascSidecar": true
+      },
+      "ownership": {
+        "seam": "portrait-data-table",
+        "tableSource": "src/portrait_data.c",
+        "registrySource": "assets/portrait_registry.json",
+        "portraitId": 112,
+        "symbol": "GradoPerrin",
+        "consumer": "GetPortraitData"
+      },
+      "resources": {
+        "sheetWidth": 128,
+        "sheetHeight": 112,
+        "paletteColors": 16,
+        "mainBytes": 2880,
+        "minimugBytes": 512,
+        "eyeFrameBytes": 256,
+        "mouthFrameBytes": 256
+      },
+      "provenance": {
+        "origin": "Newly created original AI-assisted and pixel-polished GBA portrait artwork for CHAR-PERRIN, authorized by issue #534 (not historical original artwork).",
+        "license": "Repository provenance is recorded separately; this is not legal clearance.",
+        "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with 1-pixel verified talk, half-blink, full-blink, and 32x32 minimug frames.",
+        "tools": [
+          "image_generation",
+          "Pillow",
+          "scripts.assets"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_RODERICH_PORTRAIT",
+      "kind": "formatted-portrait-package",
+      "sources": [
+        "graphics/portraits/grado/roderich/roderich.png",
+        "graphics/portraits/grado/roderich/metadata.json",
+        "graphics/portraits/grado/roderich/roderich.pal"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "fe7-fe8-formatted-png",
+        "adapterVersion": 1,
+        "jascSidecar": true
+      },
+      "ownership": {
+        "seam": "portrait-data-table",
+        "tableSource": "src/portrait_data.c",
+        "registrySource": "assets/portrait_registry.json",
+        "portraitId": 113,
+        "symbol": "GradoRoderich",
+        "consumer": "GetPortraitData"
+      },
+      "resources": {
+        "sheetWidth": 128,
+        "sheetHeight": 112,
+        "paletteColors": 16,
+        "mainBytes": 2880,
+        "minimugBytes": 512,
+        "eyeFrameBytes": 256,
+        "mouthFrameBytes": 256
+      },
+      "provenance": {
+        "origin": "Newly created original AI-assisted and pixel-polished GBA portrait artwork for CHAR-RODERICH, authorized by issue #534 (not historical original artwork).",
+        "license": "Repository provenance is recorded separately; this is not legal clearance.",
+        "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with 1-pixel verified talk, half-blink, full-blink, and 32x32 minimug frames.",
+        "tools": [
+          "image_generation",
+          "Pillow",
+          "scripts.assets"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_INGRID_PORTRAIT",
+      "kind": "formatted-portrait-package",
+      "sources": [
+        "graphics/portraits/grado/ingrid/ingrid.png",
+        "graphics/portraits/grado/ingrid/metadata.json",
+        "graphics/portraits/grado/ingrid/ingrid.pal"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "fe7-fe8-formatted-png",
+        "adapterVersion": 1,
+        "jascSidecar": true
+      },
+      "ownership": {
+        "seam": "portrait-data-table",
+        "tableSource": "src/portrait_data.c",
+        "registrySource": "assets/portrait_registry.json",
+        "portraitId": 108,
+        "symbol": "GradoIngrid",
+        "consumer": "GetPortraitData"
+      },
+      "resources": {
+        "sheetWidth": 128,
+        "sheetHeight": 112,
+        "paletteColors": 16,
+        "mainBytes": 2880,
+        "minimugBytes": 512,
+        "eyeFrameBytes": 256,
+        "mouthFrameBytes": 256
+      },
+      "provenance": {
+        "origin": "Newly created original AI-assisted and pixel-polished GBA portrait artwork for CHAR-INGRID, authorized by issue #534 (not historical original artwork).",
+        "license": "Repository provenance is recorded separately; this is not legal clearance.",
+        "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with 1-pixel verified talk, half-blink, full-blink, and 32x32 minimug frames.",
+        "tools": [
+          "image_generation",
+          "Pillow",
+          "scripts.assets"
+        ]
+      }
+    },
+    {
       "id": "CH2_MAIN_MAP",
       "kind": "tiled-tmx-map-layout",
       "sources": [

@@ -955,6 +955,29 @@ class TesterCaseRegistryTests(unittest.TestCase):
     def test_real_repository_complete_registry_passes(self):
         self.assertEqual(check_docs.check_test_case_registry(REAL_REPO_ROOT), [])
 
+    def test_starter_host_only_case_is_indexed_with_automation(self):
+        registry, errors = check_docs.parse_test_case_registry(REAL_REPO_ROOT)
+        self.assertEqual(errors, [])
+        case_id = "TC-PLAYTEST-STARTER-HOST-001"
+        feature = next(
+            item for item in registry["features"]
+            if item["id"] == "runtime-playtest-harness"
+        )
+        case, = [item for item in registry["cases"] if item["id"] == case_id]
+        self.assertEqual(feature["required_cases"].count(case_id), 1)
+        self.assertEqual(case["feature_id"], feature["id"])
+        self.assertIn(
+            "https://github.com/laqieer/fireemblem8-expansion/issues/452",
+            case["issue_urls"],
+        )
+        self.assertTrue(
+            {
+                "tools/gba-playtest/tests/test_starter_features_scenarios.py",
+                "tools/gba-playtest/tests/test_host_only_mode.py",
+                "tools/gba-playtest/tests/test_probe_bindings.py",
+            } <= {item["evidence"] for item in case["automation"]},
+        )
+
     def test_native_grammar_case_is_indexed_with_automation(self):
         registry, errors = check_docs.parse_test_case_registry(REAL_REPO_ROOT)
         self.assertEqual(errors, [])
@@ -1746,6 +1769,40 @@ class TesterCaseRegistryTests(unittest.TestCase):
             {
                 "tools/gba-playtest/tests/c/save_compat_erase_warning_driver.c",
                 "tools/gba-playtest/tests/test_save_compat_gate_safety.py",
+                "tools/gba-playtest/run_save_compat_checks.py",
+            }
+            <= {item["evidence"] for item in case["automation"]},
+        )
+        with open(os.path.join(REAL_REPO_ROOT, case["document"]), encoding="utf-8") as stream:
+            section = markdown_section(stream.read(), case_id + ": " + case["title"])
+        for heading in (
+            "Actions",
+            "Expected result",
+            "Negative control",
+            "Interactions and save compatibility",
+            "Automation",
+            "Cleanup and limitations",
+        ):
+            self.assertTrue(markdown_section(section, heading), heading)
+
+    def test_save_reference_census_case_is_indexed_with_complete_procedure(self):
+        registry, errors = check_docs.parse_test_case_registry(REAL_REPO_ROOT)
+        self.assertEqual(errors, [])
+        case_id = "TC-PLAYTEST-SAVE-CENSUS-001"
+        feature = next(
+            entry for entry in registry["features"] if entry["id"] == "save-compatibility"
+        )
+        case, = [entry for entry in registry["cases"] if entry["id"] == case_id]
+        self.assertEqual(feature["required_cases"].count(case_id), 1)
+        self.assertEqual(case["feature_id"], feature["id"])
+        self.assertIn(
+            "https://github.com/laqieer/fireemblem8-expansion/issues/455",
+            case["issue_urls"],
+        )
+        self.assertTrue(
+            {
+                "tools/gba-playtest/tests/test_save_compat_gate_safety.py",
+                "tools/gba-playtest/tests/test_host_only_mode.py",
                 "tools/gba-playtest/run_save_compat_checks.py",
             }
             <= {item["evidence"] for item in case["automation"]},

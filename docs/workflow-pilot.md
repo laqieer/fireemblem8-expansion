@@ -432,6 +432,27 @@ watchers. The existing assignment/handoff and watcher schemas remain valid.
    when `state["watchers"]` already records a newer attempt (`attempt >
    run.run_attempt`) or a completed watcher contradicting any stored entry in
    `prior_full_attempts`.
+   In **concurrent** mode (`record.mode == "concurrent"`, finalized with no
+   provisional `intake_control`), GitHub may automatically emit multiple
+   `pull_request` full Build runs for the exact same candidate head/base/ref
+   (e.g., `pull-request-opened` and `pull-request-synchronize` seconds apart).
+   `assess_candidate` admits such a set only when **every** run in `full` has a
+   distinct `run_id`, is terminal (`mode == "full"`, `status == "completed"`),
+   has `event == "pull_request"`, matches the exact PR/head/branch/frozen-base/
+   base-ref binding, shares one `workflow_id` with zero watcher or
+   `prior_full_attempts` contradictions, is not owned by another candidate
+   record, and individually passes `pr_metadata.require_full_success` (complete
+   11-job runner-backed success). When `record.full_run_id` is already bound,
+   that exact `(full_run_id, full_attempt)` must appear in `full` and is
+   preserved without silent rebinding; otherwise `assess_candidate`
+   deterministically selects the highest `(run_number, run_id)` once scheduling
+   holds are clear. Any active, failed, cancelled/timed-out (such as a
+   success+timeout pair), incomplete, unbound, wrong-event, wrong-workflow,
+   duplicate-`run_id`, or watcher-contradictory run still holds with
+   `duplicate-full-run` and admits nothing. **Review-first** mode stays
+   strictly unchanged (`len(full) > 1` always holds with `duplicate-full-run`),
+   and `reconcile_full_rerun` / `cancel_abandoned` remain fail-closed on
+   duplicate ambiguity.
 6. When a run becomes visible, use the existing #178 `reserve_watcher` /
    `finish_watcher` / `reconcile_run` interfaces and exactly one attached
    bounded shell watcher per run/attempt. A reasoning agent never waits.

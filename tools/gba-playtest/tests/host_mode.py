@@ -78,6 +78,7 @@ FALSE_VALUES = frozenset({"", "0", "false", "no", "off"})
 REPO_ROOT = Path(__file__).resolve().parents[3]
 PLAYTEST_DIR = REPO_ROOT / "tools" / "gba-playtest"
 MODERN_BUILD_ROOT = REPO_ROOT / "build" / "expansion-modern"
+MODERN_STARTER_BUILD_ROOT = REPO_ROOT / "build" / "expansion-modern-starter"
 MODERN_ABI = "aapcs"
 MODERN_CONFIGS = ("debug", "release")
 
@@ -108,8 +109,13 @@ LIVE_ROMS = {
 }
 
 # Every repository build artifact a host-only run must leave byte-identical.
-LIVE_ARTIFACTS = tuple(LIVE_ROMS.values()) + tuple(
-    modern_elf(config) for config in MODERN_CONFIGS
+LIVE_ARTIFACTS = (
+    tuple(LIVE_ROMS.values())
+    + tuple(modern_elf(config) for config in MODERN_CONFIGS)
+    + tuple(
+        modern_elf(config, build_root=MODERN_STARTER_BUILD_ROOT)
+        for config in MODERN_CONFIGS
+    )
 )
 
 # Backend/toolchain unavailability diagnostics that mean *this environment
@@ -139,6 +145,7 @@ LIVE_TEST_CLASSES = (
     ("test_save_load_scenario", "SaveLoadRuntimeTests"),
     ("test_savesuspend_resume_scenario", "SavesuspendResumeRuntimeTests"),
     ("test_starter_features_scenarios", "StarterHookRuntimeTests"),
+    ("test_starter_features_scenarios", "StarterProbeBindingTests"),
     ("test_tools_scenario", "ToolsRuntimeTests"),
 )
 

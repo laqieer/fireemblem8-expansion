@@ -894,6 +894,168 @@ GBA OBJ VRAM layout, glyph rendering, on-screen positioning, or physical
 cartridge SRAM mutation, all of which remain owned by the modern debug and
 release `expansion-modern-savefmt-check` ROM gates.
 
+## TC-PLAYTEST-SAVE-CENSUS-001: Verify save-reference census completeness
+
+- **Feature / originating issue:** `save-compatibility` /
+  [#455](https://github.com/laqieer/fireemblem8-expansion/issues/455), part of
+  [#400](https://github.com/laqieer/fireemblem8-expansion/issues/400) and
+  [#391](https://github.com/laqieer/fireemblem8-expansion/issues/391).
+- **Supported configuration or artifact:** clean source checkout with Python
+  3, `arm-none-eabi-gcc`, `arm-none-eabi-nm`, and `arm-none-eabi-objdump`
+  for the compiled reverse-reference census (`default` and `-DMODERN=1`);
+  host-only CI (`host-tests`, `GBA_PLAYTEST_HOST_ONLY=1`, no ARM toolchain)
+  for clean-skip verification; modern AAPCS `debug` and `release` ROMs via
+  `expansion-modern-savefmt-check` in the `build` CI job for target-ROM
+  runtime save scenarios.
+- **Prerequisites and clean starting state:** run from the repository root
+  with no prebuilt ROM or `.o` files required. The census generates its
+  required localization and asset headers into an owned temporary directory
+  under `build/` and cleans them up on exit. Keep all fixture mutations
+  temporary and leave tracked sources clean.
+
+### Actions
+
+1. With `arm-none-eabi-gcc`, `arm-none-eabi-nm`, and
+   `arm-none-eabi-objdump` on `PATH`, run the compiled save-boundary suite
+   for both supported modes (`default` and `-DMODERN=1`):
+
+   ```sh
+   PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_save_compat_gate_safety
+   ```
+
+   This executes both `test_complete_production_reverse_reference_census`
+   (preprocessing all tracked `src/*.c` units with `arm-none-eabi-gcc -E`,
+   folding adjacent C string literals and selecting `asm`/`weakref` units,
+   compiling every matched translation unit, and inspecting `.text` plus
+   section-scoped non-code `.data`/`.rodata`/`ewram_data`/`iwram_data`
+   relocations for both `_SAVE_INTERNAL_APIS` and `_MENU_ENTRY_SYMBOLS` via
+   `arm-none-eabi-objdump`) and
+   `test_census_catches_direct_quoted_angle_and_token_paste_callers`
+   (temporary fixture controls for direct `WriteGameSave(0)`, quoted
+   `#include "save_macro.h"`, angle-bracket `#include <save_macro.h>`,
+   in-place `"..."` -> `<...>` include-form swap, `AUDIT_JOIN(WriteGame,
+   Save)(0)` `##` token concatenation, split-string `__asm__` / `weakref`
+   references, non-code `.data`/`.rodata`/`ewram_data`/`iwram_data`/static/
+   multi-section save-API and menu-entry relocations, angle/token-paste
+   `ProcScr_SaveMenu` bypasses, and comment-only / declaration-only
+   non-callers).
+2. Simulate the `host-tests` CI environment (no `arm-none-eabi-*` binaries
+   on `PATH`, with `GBA_PLAYTEST_HOST_ONLY=1`). On a workstation where
+   `arm-none-eabi-*` shares `/usr/bin` with `python3` and `gcc`, construct a
+   disposable ARM-free `PATH` directory under `build/` containing only the
+   host Python/C tools:
+
+   ```sh
+   (
+     set -e
+     bin="$PWD/build/.arm-free-bin-$$"
+     mkdir -p "$bin"
+     trap 'rm -rf "$bin"' EXIT
+     for cmd in python3 gcc cc as ld; do
+       p="$(command -v "$cmd" 2>/dev/null || true)"
+       [ -n "$p" ] && ln -s "$p" "$bin/$cmd"
+     done
+     PATH="$bin" GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_save_compat_gate_safety
+     PATH="$bin" GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_host_only_mode
+   )
+   ```
+
+3. For target-ROM runtime save-format verification (separate from the
+   source-corpus census), run the existing modern debug and release ROM
+   gates executed by the `build` CI job:
+
+   ```sh
+   make expansion-modern-savefmt-check MODERN_CONFIG=debug MODERN_ABI=aapcs
+   make expansion-modern-savefmt-check MODERN_CONFIG=release MODERN_ABI=aapcs
+   ```
+
+### Expected result
+
+- **With the ARM cross-toolchain present:** all 11 tests in
+  `test_save_compat_gate_safety` pass across both `default` and `-DMODERN=1`
+  modes. Every tracked `src/*.c` file preprocesses cleanly with
+  `arm-none-eabi-gcc -E`, the unmodified corpus matches
+  `_SAVE_API_MULTIPLICITY`, `_EXPECTED_MENU_EDGES`, and the sole
+  `gProcScr_GameControl -> StartSaveMenu` non-code relocation (with zero
+  non-code `_SAVE_INTERNAL_APIS` relocations), and temporary direct,
+  quoted-include macro, angle-bracket-include macro, `##` token-paste, and
+  split-string `__asm__`/`weakref` fixtures all yield the identical
+  `AuditSaveCaller -> WriteGameSave` relocation and are rejected when added
+  to `_SAVE_API_MULTIPLICITY`. Replacing `#include "save_macro.h"` with
+  `#include <save_macro.h>` produces identical relocations and does not hide
+  the caller. Non-code `.data`/`.rodata`/`ewram_data`/`iwram_data`, static,
+  anonymous, and multi-section fixtures are detected and attributed to their
+  exact owning symbol (or `<section>+0x<offset>`). Comment-only and
+  declaration-only fixtures emit zero edges.
+- **In `host-tests` CI or the Action 2 ARM-free `PATH` subshell
+  (`GBA_PLAYTEST_HOST_ONLY=1`):** `test_save_compat_gate_safety` reports
+  `Ran 11 tests ... OK (skipped=6)` — all six methods of
+  `SaveCompatCompiledBoundaryTests` skip cleanly with
+  `"no arm-none-eabi compiler/binutils"`, while
+  `SaveCompatDialogBackSemanticTests`, `EraseConfirmWarningActiveTests`, and
+  `DiagnosticProbeGlobalsTests` pass, followed by `test_host_only_mode`
+  passing.
+- **In the `build` CI job (`expansion-modern-savefmt-check`):** proves live
+  target-ROM `SaveCompatState` classification, Back SRAM preservation,
+  confirmed Erase, migrated-v1 load, and debug Suspend/Resume in libmGBA; it
+  does **not** run `SaveCompatCompiledBoundaryTests` or substitute for the
+  source-corpus reverse-reference census. Neither `extended-host-tests` nor
+  `legacy` runs `test_save_compat_gate_safety.py`.
+
+### Negative control
+
+Adding any unexpected direct, quoted-macro, angle-macro, token-pasted,
+split-string `__asm__`/`weakref`, or non-code `.data`/`.rodata`/`iwram_data`
+`WriteGameSave` reference to the expected-edge comparison fails
+`Counter(...) == _SAVE_API_MULTIPLICITY`, adding an angle-bracket or
+token-pasted `ProcScr_SaveMenu` bypass fails `_EXPECTED_MENU_EDGES`, and
+adding `.rodata`/`ewram_data`/static/multi-section menu relocations fails
+the sole `gProcScr_GameControl -> StartSaveMenu` non-code relocation check
+without misattributing them to `gInnocent` or `gEwramProc`. Before
+issue #455, the regex-based `_candidate_sources` prefilter omitted
+angle-bracket macro callers (`#include <save_macro.h>`), `-I` quoted header
+macro callers, and `AUDIT_JOIN(WriteGame, Save)(0)` token-pasted callers
+even though their compiled ARM objects emitted real `WriteGameSave`
+relocations.
+
+### Interactions and save compatibility
+
+Test-evidence repair only; no production C source, save-format layout,
+`SAVE_FORMAT_VERSION_CURRENT`, `EXPANSION_SAVE_COMPAT_EPOCH`, ROM/RAM
+layout, archival lane, or CI workflow topology changes. Preserves
+`EraseConfirmWarningActiveTests`, `SaveCompatDialogBackSemanticTests`,
+`DiagnosticProbeGlobalsTests`, and `expansion-modern-savefmt-check`.
+
+### Automation
+
+- Compiled ARM reverse-reference census and fixture controls (requires
+  `arm-none-eabi-gcc`, `arm-none-eabi-nm`, `arm-none-eabi-objdump`; skips in
+  `host-tests` CI):
+  `PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_save_compat_gate_safety.SaveCompatCompiledBoundaryTests`
+  — `tools/gba-playtest/tests/test_save_compat_gate_safety.py`.
+- Host-only skip and non-ARM safety suite (`host-tests` CI lane):
+  `GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_save_compat_gate_safety`
+  and
+  `GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_host_only_mode`
+  — `tools/gba-playtest/tests/test_save_compat_gate_safety.py` and
+  `tools/gba-playtest/tests/test_host_only_mode.py`.
+- Separate target-ROM runtime save-compatibility scenarios (`build` CI lane):
+  `make expansion-modern-savefmt-check MODERN_CONFIG=debug MODERN_ABI=aapcs`
+  and
+  `make expansion-modern-savefmt-check MODERN_CONFIG=release MODERN_ABI=aapcs`
+  — `tools/gba-playtest/run_save_compat_checks.py`.
+
+### Cleanup and limitations
+
+Each test method deletes its owned temporary directory under `build/` on
+exit (including generated headers and object files); remove only manual
+disposable fixtures. `SaveCompatCompiledBoundaryTests` intentionally skips
+in the `host-tests` CI job so host-only validation stays free of the ARM
+cross-toolchain; full enforcement of the compiled census therefore requires
+an environment with `arm-none-eabi-gcc`/`nm`/`objdump` installed, while
+`expansion-modern-savefmt-check` independently proves target-ROM runtime
+save behavior in the `build` CI job.
+
 ## TC-CORE-004: Generated data loop reports diagnostics
 
 - **Feature / originating issue:** `generated-data-platform` /
@@ -1529,6 +1691,100 @@ Delete only the disposable temporary copies used for mutation controls; do not
 mutate committed scenarios or fingerprints. These are host-fixture checks only:
 do not infer live-ROM execution from host-only tests, and do not claim a
 material CI speedup from test-count reduction alone.
+
+## TC-PLAYTEST-STARTER-HOST-001: Honor host-only mode in starter ELF binding tests
+
+- **Feature / originating issue:** `runtime-playtest-harness` /
+  [#452](https://github.com/laqieer/fireemblem8-expansion/issues/452).
+- **Supported configuration or artifact:** clean source checkout with Python 3
+  running the host-only playtest lane (`GBA_PLAYTEST_HOST_ONLY=1`) and normal
+  mode with disposable synthetic ELF paths and a test-owned `MODERN_NM` script;
+  live ELF binding remains covered by `expansion-modern-starter-hook-check` and
+  `expansion-modern-starter-qol-check`.
+- **Prerequisites and clean starting state:** clean repository checkout with no
+  required pre-built ROM or ELF; each test creates and cleans up only its own
+  disposable files under ignored `build/`.
+
+### Actions
+
+1. Run the starter scenario and host-only regression modules in explicit
+   host-only mode:
+
+   ```sh
+   GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests \
+     python3 -m unittest -v test_starter_features_scenarios test_host_only_mode
+   ```
+
+2. Run the focused starter host-only and normal-mode controls in
+   `test_host_only_mode.py`:
+   - Under `GBA_PLAYTEST_HOST_ONLY=1`, execute both methods on
+     `StarterProbeBindingTests` across absent, partially built, and fully
+     staged synthetic starter/default debug/release ELF sets with
+     `host_mode.modern_elf`, `Path.is_file`, `Path.stat`, `Path.open`,
+     `os.stat`, `builtins.open`, and
+     `check_starter_probe_addresses.check_bindings` poisoned, while also
+     running `StarterHookScenarioSchemaTests`.
+   - With `GBA_PLAYTEST_HOST_ONLY` unset, execute both methods across absent
+     (0/4), partially built (2/4), and fully present (4/4) synthetic ELF sets
+     using a disposable `MODERN_NM` script so the real
+     `check_starter_probe_addresses.check_bindings` validates all four committed
+     debug/release enabled/default scenario and fingerprint pairs per method.
+3. Run the existing focused probe-binding tool suite to retain real symbol
+   resolution, configured `nm`, and Make-threading evidence:
+
+   ```sh
+   PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests \
+     python3 -m unittest -v test_probe_bindings
+   ```
+
+### Expected result
+
+In host-only mode, `StarterProbeBindingTests` skips before any path lookup,
+stat, open, or checker invocation across absent, partial, and full artifact
+states (and leaves every staged ELF byte-, size-, and mtime-identical), while
+all four host-safe tests in `StarterHookScenarioSchemaTests` still run and pass.
+In normal mode, absent and partial ELF sets skip explicitly without invoking
+`check_bindings`, and all four supplied ELFs per method reach the real
+`check_starter_probe_addresses.check_bindings` checker and validate all eight
+committed scenario/fingerprint pairs.
+
+### Negative control
+
+On pre-fix `StarterHookScenarioSchemaTests` (and when bypassing
+`StarterProbeBindingTests.setUpClass`), both binding methods probe
+`Path.is_file` under `GBA_PLAYTEST_HOST_ONLY=1` and fail against the poisoned
+probe. Removing `StarterProbeBindingTests` from `host_mode.LIVE_TEST_CLASSES`
+or removing its `@host_mode.live_artifact_testcase` guard fails
+`test_host_only_mode.py`. Supplying a mismatched symbol size through
+`MODERN_NM` in normal mode raises `ProbeBindingError` from the real binding
+checker. Owned temporary and generated-homebrew paths remain classified as
+host-safe without claiming arbitrary Python origin analysis (`#405` is
+separate).
+
+### Interactions and save compatibility
+
+Reuses the existing `host_mode.py` central guard, registry, and `modern_elf`
+path seam with no new service, feature flag, or final gate. No gameplay, save
+layout or epoch, localization, configuration identity, generated game data,
+ROM/RAM, or archival build behavior changes.
+
+### Automation
+
+- `GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_starter_features_scenarios test_host_only_mode`
+  — `tools/gba-playtest/tests/test_starter_features_scenarios.py`.
+- `PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_host_only_mode.HostOnlyClassificationTests.test_starter_elf_binding_owner_requires_registration_and_guard test_host_only_mode.HostOnlyLiveClassArtifactTimingTests.test_starter_probe_binding_skips_before_access_in_host_only_mode test_host_only_mode.HostOnlyLiveClassArtifactTimingTests.test_starter_probe_binding_normal_mode_missing_partial_and_present_paths`
+  — `tools/gba-playtest/tests/test_host_only_mode.py`.
+- `PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_probe_bindings`
+  — `tools/gba-playtest/tests/test_probe_bindings.py`.
+
+### Cleanup and limitations
+
+Each test automatically deletes only its own disposable `TemporaryDirectory`
+fixtures under ignored `build/`. This host regression proves pre-access
+host-only isolation, guard/registration enforcement, and normal-mode real
+binding-checker dispatch against synthetic ELFs; live linked ARM ELF
+verification remains owned by `expansion-modern-starter-hook-check` and
+`expansion-modern-starter-qol-check`.
 
 ## TC-CORE-008: Upstream scan records a human decision
 

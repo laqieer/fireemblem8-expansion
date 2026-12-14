@@ -1541,6 +1541,88 @@ def _candidate_runs(state, record, pr, runs):
     return tuple(result)
 
 
+def _run_ownership_conflict(state, record, pr, run, *, expected_workflow=None):
+    prior_attempts = record.get("prior_full_attempts", ())
+    prior_workflows = {item["workflow_id"] for item in prior_attempts}
+    prior_conclusions = (
+        {item["attempt"]: item["conclusion"] for item in prior_attempts}
+        if record["full_run_id"] == run.run_id else {}
+    )
+    watchers_for_run = [item for item in state["watchers"] if item["run_id"] == run.run_id]
+    watcher_workflows = {item["run"]["workflow_id"] for item in watchers_for_run
+                         if item["run"] is not None}
+    expected_workflows = prior_workflows | watcher_workflows
+    if expected_workflow is not None:
+        expected_workflows |= {expected_workflow}
+    if expected_workflows and expected_workflows != {run.workflow_id}:
+        return True
+    return (
+        any(item["head_sha"] != pr.head_sha for item in watchers_for_run)
+        or any(item["attempt"] > run.run_attempt for item in watchers_for_run)
+        or any(
+            item["attempt"] == run.run_attempt and item["run"] is not None
+            and item["run"]["status"] == "completed"
+            and (run.status != "completed" or item["run"]["conclusion"] != run.conclusion)
+            for item in watchers_for_run)
+        or any(
+            item["attempt"] in prior_conclusions and item["run"] is not None
+            and item["run"]["status"] == "completed"
+            and item["run"]["conclusion"] != prior_conclusions[item["attempt"]]
+            for item in watchers_for_run)
+    )
+
+
+def _complete_full_success(run):
+    if run.mode != "full" or run.status != "completed":
+        return False
+    names = [job.name for job in run.jobs if job.name != "patch-release"]
+    if (len(names) != len(github.FULL_JOB_NAMES)
+            or frozenset(names) != github.FULL_JOB_NAMES
+            or sum(job.name == "patch-release" for job in run.jobs) > 1):
+        return False
+    try:
+        github.require_full_success(run)
+    except (github.MetadataEditError, KeyError):
+        return False
+    return True
+
+
+def _select_concurrent_duplicate_full(state, record, pr, full, expected_binding):
+    """Admit multiple concurrent automatic pull_request full runs only when every run is
+    a distinct, terminal, complete successful exact-candidate Build with consistent ownership."""
+    if record["mode"] != "concurrent" or "intake_control" in record or len(full) <= 1:
+        return None
+    if any(type(value) is not int or value < 1 for run in full
+           for value in (run.run_id, run.run_number, run.run_attempt, run.workflow_id)):
+        return None
+    run_ids = {run.run_id for run in full}
+    if len(run_ids) != len(full):
+        return None
+    identity = candidate_identity(record)
+    if any(candidate_identity(item) != identity and item["full_run_id"] in run_ids
+           for item in state["candidates"]):
+        return None
+    workflows = {run.workflow_id for run in full}
+    if len(workflows) != 1:
+        return None
+    workflow_id = next(iter(workflows))
+    for run in full:
+        if (run.event != "pull_request"
+                or run.head_sha != pr.head_sha
+                or run.head_branch != pr.head_ref
+                or run.candidate_binding != expected_binding
+                or run.candidate_base_ref != record["base_ref"]
+                or not _complete_full_success(run)
+                or _run_ownership_conflict(state, record, pr, run, expected_workflow=workflow_id)):
+            return None
+    if record["full_run_id"] is not None:
+        matched = [run for run in full if run.run_id == record["full_run_id"]]
+        if len(matched) != 1 or matched[0].run_attempt != record["full_attempt"]:
+            return None
+        return matched[0]
+    return max(full, key=lambda run: (run.run_number, run.run_id))
+
+
 def assess_candidate(state, record, decision, pr, session, facts, triage, checks, runs,
                      *, family_evidence=None, accepted_security=(), criteria_ready=False,
                      cli_events=(), cli_events_complete=False):
@@ -1642,11 +1724,9 @@ def assess_candidate(state, record, decision, pr, session, facts, triage, checks
     full = [run for run in current_runs if run.mode in {"full", "active-full"}]
     if any(run.head_sha != pr.head_sha for run in runs):
         scheduling.append("stale-run")
-    if len({run.run_id for run in full}) != len(full) or len(full) > 1:
-        scheduling.append("duplicate-full-run")
     if full and any(
         run.mode == "historical-full" and
-        run.run_number >= max(current.run_number for current in full)
+        run.run_number >= min(current.run_number for current in full)
         for run in current_runs
     ):
         scheduling.append("newer-historical-full")
@@ -1667,32 +1747,11 @@ def assess_candidate(state, record, decision, pr, session, facts, triage, checks
     admitted = None
     if len(full) == 1:
         run = full[0]
-        prior_workflows = {item["workflow_id"] for item in record.get("prior_full_attempts", ())}
-        prior_conclusions = {item["attempt"]: item["conclusion"]
-                             for item in record.get("prior_full_attempts", ())}
-        watchers_for_run = [item for item in state["watchers"] if item["run_id"] == run.run_id]
-        watcher_workflows = {item["run"]["workflow_id"] for item in watchers_for_run
-                             if item["run"] is not None}
-        expected_workflows = prior_workflows | watcher_workflows
-        watcher_conflict = (
-            any(item["head_sha"] != pr.head_sha for item in watchers_for_run)
-            or any(item["attempt"] > run.run_attempt for item in watchers_for_run)
-            or any(
-                item["attempt"] == run.run_attempt and item["run"] is not None
-                and item["run"]["status"] == "completed"
-                and (run.status != "completed" or item["run"]["conclusion"] != run.conclusion)
-                for item in watchers_for_run)
-            or any(
-                item["attempt"] in prior_conclusions and item["run"] is not None
-                and item["run"]["status"] == "completed"
-                and item["run"]["conclusion"] != prior_conclusions[item["attempt"]]
-                for item in watchers_for_run)
-        )
         if record["full_run_id"] not in (None, run.run_id):
             missing.append("wrong-full-run")
         elif record["full_attempt"] not in (None, run.run_attempt):
             missing.append("unbound-run-attempt")
-        elif (expected_workflows and expected_workflows != {run.workflow_id}) or watcher_conflict:
+        elif _run_ownership_conflict(state, record, pr, run):
             missing.append("unproven-full-run-ownership")
         elif record["mode"] == "review-first":
             # GitHub creation times have second precision; retain the native reservation.
@@ -1708,6 +1767,13 @@ def assess_candidate(state, record, decision, pr, session, facts, triage, checks
             admitted = run
         else:
             missing.append("unproven-full-run-ownership")
+    elif len(full) > 1:
+        selected = _select_concurrent_duplicate_full(state, record, pr, full, expected_binding)
+        if selected is None:
+            scheduling.append("duplicate-full-run")
+        elif not scheduling:
+            record["full_run_id"], record["full_attempt"] = selected.run_id, selected.run_attempt
+            admitted = selected
     complete = False
     if admitted is not None:
         try:
