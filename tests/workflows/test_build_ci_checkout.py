@@ -116,8 +116,6 @@ class _IsolatedGitCheckoutFixture:
                 "--noprofile",
                 "--norc",
                 "-e",
-                "-o",
-                "pipefail",
                 "-c",
                 script,
             ],
@@ -446,6 +444,37 @@ def _replace_verify_run(text, job_name, run_block, **step_kwargs):
     )
 
 
+def _build_checkout_step(
+    job_name,
+    *,
+    uses=CHECKOUT_PIN,
+    include_if=None,
+    with_fields=None,
+    prefix="",
+    uses_suffix="",
+):
+    if include_if is None:
+        include_if = job_name in verify._METADATA_ADAPTER_JOBS
+    fields = dict(EXPECTED_CHECKOUT_WITH if with_fields is None else with_fields)
+    parts = [prefix, f"    - uses: {uses}{uses_suffix}\n"]
+    if include_if:
+        parts.append(f"      if: {FULL_MODE_STEP_IF}\n")
+    parts.append("      with:\n")
+    for key, value in fields.items():
+        parts.append(f"        {key}: {value}\n")
+    parts.append("\n")
+    return "".join(parts)
+
+
+def _replace_checkout_step(text, job_name, **step_kwargs):
+    return _replace_step(
+        text,
+        job_name,
+        _checkout_step_index(job_name),
+        _build_checkout_step(job_name, **step_kwargs),
+    )
+
+
 _BASELINE_VERIFY_BODY = (
     'ACTUAL_SHA="$(git rev-parse HEAD)"\n'
     "printf 'checkout.sha=%s\\n' \"$ACTUAL_SHA\"\n"
@@ -665,6 +694,15 @@ class BuildCiCheckoutContractTests(unittest.TestCase):
                 ),
             ),
             (
+                "pipeline-cat-bypass",
+                "legacy",
+                _run_block(
+                    'ACTUAL_SHA="$(git rev-parse HEAD)"\n'
+                    "printf 'checkout.sha=%s\\n' \"$ACTUAL_SHA\"\n"
+                    'test "$ACTUAL_SHA" = "$EXPECTED_BUILD_SHA" | cat\n'
+                ),
+            ),
+            (
                 "unsupported-block-chomping",
                 "legacy",
                 _run_block(_BASELINE_VERIFY_BODY, header="run: |-"),
@@ -676,30 +714,99 @@ class BuildCiCheckoutContractTests(unittest.TestCase):
                 self.assertTrue(_contract_errors(changed, self.fixture))
 
     def test_checkout_pin_hidden_in_comment_and_wrong_action_or_parameters_are_rejected(self):
-        pinned_uses = f"    - uses: {CHECKOUT_PIN} # v7.0.1\n"
+        # Removing a nonfunctional trailing annotation comment must stay green.
+        comment_removed = self.workflow_text
+        for job_name in verify._COMBINED_JOBS:
+            comment_removed = _replace_checkout_step(comment_removed, job_name)
+        self.assertEqual(_contract_errors(comment_removed, self.fixture), [])
+
         mutations = (
-            ("pin-hidden-in-inline-comment", "legacy", pinned_uses,
-             f"    - uses: actions/checkout@main # {CHECKOUT_PIN}\n"),
-            ("pin-hidden-in-preceding-comment", "legacy", pinned_uses,
-             f"    # - uses: {CHECKOUT_PIN}\n    - uses: actions/checkout@main\n"),
-            ("wrong-action-name", "build", pinned_uses,
-             f"    - uses: actions/other@{CHECKOUT_PIN.split('@', 1)[1]}\n"),
-            ("wrong-checkout-sha", "extended-host-tests", pinned_uses,
-             "    - uses: actions/checkout@" + "0" * 40 + "\n"),
-            ("missing-fetch-depth", "host-tests", "        fetch-depth: 0\n", ""),
-            ("shallow-fetch-depth", "ownership-probe-tests",
-             "        fetch-depth: 0\n", "        fetch-depth: 1\n"),
-            ("missing-submodules", "game-localization-tests", "        submodules: recursive\n", ""),
-            ("disabled-submodules", "workflow-pilot-tests",
-             "        submodules: recursive\n", "        submodules: false\n"),
-            ("persist-credentials-true", "legacy",
-             "        persist-credentials: false\n", "        persist-credentials: true\n"),
-            ("checkout-ref-github-sha", "legacy",
-             f"        ref: {EXPECTED_SHA}\n", "        ref: ${{ github.sha }}\n"),
+            (
+                "pin-hidden-in-inline-comment",
+                _replace_checkout_step(
+                    self.workflow_text,
+                    "legacy",
+                    uses="actions/checkout@main",
+                    uses_suffix=f" # {CHECKOUT_PIN}",
+                ),
+            ),
+            (
+                "pin-hidden-in-preceding-comment",
+                _replace_checkout_step(
+                    self.workflow_text,
+                    "legacy",
+                    uses="actions/checkout@main",
+                    prefix=f"    # - uses: {CHECKOUT_PIN}\n",
+                ),
+            ),
+            (
+                "wrong-action-name",
+                _replace_checkout_step(
+                    self.workflow_text,
+                    "build",
+                    uses=f"actions/other@{CHECKOUT_PIN.split('@', 1)[1]}",
+                ),
+            ),
+            (
+                "wrong-checkout-sha",
+                _replace_checkout_step(
+                    self.workflow_text,
+                    "extended-host-tests",
+                    uses="actions/checkout@" + "0" * 40,
+                ),
+            ),
+            (
+                "missing-fetch-depth",
+                _replace_checkout_step(
+                    self.workflow_text,
+                    "host-tests",
+                    with_fields={k: v for k, v in EXPECTED_CHECKOUT_WITH.items() if k != "fetch-depth"},
+                ),
+            ),
+            (
+                "shallow-fetch-depth",
+                _replace_checkout_step(
+                    self.workflow_text,
+                    "ownership-probe-tests",
+                    with_fields={**EXPECTED_CHECKOUT_WITH, "fetch-depth": "1"},
+                ),
+            ),
+            (
+                "missing-submodules",
+                _replace_checkout_step(
+                    self.workflow_text,
+                    "game-localization-tests",
+                    with_fields={k: v for k, v in EXPECTED_CHECKOUT_WITH.items() if k != "submodules"},
+                ),
+            ),
+            (
+                "disabled-submodules",
+                _replace_checkout_step(
+                    self.workflow_text,
+                    "workflow-pilot-tests",
+                    with_fields={**EXPECTED_CHECKOUT_WITH, "submodules": "false"},
+                ),
+            ),
+            (
+                "persist-credentials-true",
+                _replace_checkout_step(
+                    self.workflow_text,
+                    "legacy",
+                    with_fields={**EXPECTED_CHECKOUT_WITH, "persist-credentials": "true"},
+                ),
+            ),
+            (
+                "checkout-ref-github-sha",
+                _replace_checkout_step(
+                    self.workflow_text,
+                    "legacy",
+                    with_fields={**EXPECTED_CHECKOUT_WITH, "ref": "${{ github.sha }}"},
+                ),
+            ),
         )
-        for label, job_name, old, new in mutations:
+        for label, changed in mutations:
             with self.subTest(mutation=label):
-                changed = _replace_in_job(self.workflow_text, job_name, old, new)
+                self.assertNotEqual(changed, self.workflow_text)
                 self.assertTrue(_contract_errors(changed, self.fixture))
 
         renamed_job = self.workflow_text.replace("\n  legacy:\n", "\n  legacy-alt:\n", 1)
@@ -751,12 +858,7 @@ class BuildCiCheckoutContractTests(unittest.TestCase):
             ),
             (
                 "missing-full-mode-if-host-checkout",
-                _replace_in_job(
-                    self.workflow_text,
-                    "host-tests",
-                    f"    - uses: {CHECKOUT_PIN} # v7.0.1\n      if: {FULL_MODE_STEP_IF}\n",
-                    f"    - uses: {CHECKOUT_PIN} # v7.0.1\n",
-                ),
+                _replace_checkout_step(self.workflow_text, "host-tests", include_if=False),
             ),
             (
                 "unexpected-full-mode-if-legacy",
