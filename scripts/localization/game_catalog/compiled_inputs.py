@@ -905,6 +905,7 @@ def _decode_eventscr_bytecode(
         elif cmd == 0xC6:  # EV_CMD_WM_TEXT
             if extra and not has_rel:
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
+                # Mirrors src/eventscr_gmap.c EventC6_WmDisplayText: StartWmTextMsg(a | b).
                 val = (extra[0] & 0xFFFF) | ((extra[0] >> 16) & 0xFFFF)
                 messages.add(("WM_TEXT", val, False))
                 target_id = val
