@@ -1136,8 +1136,34 @@ def _extract_integer_array(
 
 
 _BUILTIN_EVENT_CALLS: frozenset[str] = frozenset()
-_TRACKED_EVENT_SLOTS: frozenset[int] = frozenset(range(1, 0xB))
+_TRACKED_EVENT_SLOTS: frozenset[int] = frozenset(range(1, 0xE))
+# Opcodes from src/eventscr.c that overwrite gEventSlots[0xC] or gEventSlots[0xD].
+_SLOT_C_WRITE_CMDS: frozenset[int] = frozenset((0x03, 0x04, 0x0F, 0x19, 0x1D, 0x2E, 0x33, 0x36))
+_SLOT_D_WRITE_CMDS: frozenset[int] = frozenset((0x07, 0x27, 0x2F, 0x3E, 0x3F))
+_WIDENED_SLOT = -1
+_MAX_LOOP_SLOT_VALUES = 256
 _MAX_EVENT_CALL_DEPTH = 8
+
+
+def _eval_event_branch(sub: int, v1: int | None, v2: int | None) -> bool | None:
+    """Evaluate Event0C_Branch (src/eventscr.c:381-435) when both operands are known constants."""
+    if v1 is None or v2 is None or v1 == _WIDENED_SLOT or v2 == _WIDENED_SLOT:
+        return None
+    a = v1 - 0x100000000 if (v1 & 0x80000000) else v1
+    b = v2 - 0x100000000 if (v2 & 0x80000000) else v2
+    if sub == 0:  # BEQ
+        return a == b
+    if sub == 1:  # BNE
+        return a != b
+    if sub == 2:  # BGE
+        return a >= b
+    if sub == 3:  # BGT
+        return a > b
+    if sub == 4:  # BLE
+        return a <= b
+    if sub == 5:  # BLT
+        return a < b
+    return None
 
 
 def _slot_get(slots: tuple[tuple[int, int], ...], idx: int) -> int | None:
@@ -1150,18 +1176,25 @@ def _slot_get(slots: tuple[tuple[int, int], ...], idx: int) -> int | None:
 
 
 def _slot_set(
-    slots: tuple[tuple[int, int], ...], idx: int, val: int | None
+    slots: tuple[tuple[int, int], ...],
+    idx: int,
+    val: int | None,
+    *,
+    live_slots: frozenset[int] = _TRACKED_EVENT_SLOTS,
 ) -> tuple[tuple[int, int], ...]:
-    if idx not in _TRACKED_EVENT_SLOTS:
+    if idx not in live_slots:
         return slots
     filtered = [(k, v) for k, v in slots if k != idx]
     if val is not None:
-        filtered.append((idx, val & 0xFFFFFFFF))
+        stored = _WIDENED_SLOT if val == _WIDENED_SLOT else (val & 0xFFFFFFFF)
+        filtered.append((idx, stored))
         filtered.sort()
     return tuple(filtered)
 
 
 def _eval_event_slot_op(sub: int, v1: int | None, v2: int | None) -> int | None:
+    if v1 == _WIDENED_SLOT or v2 == _WIDENED_SLOT:
+        return _WIDENED_SLOT
     if v1 is None or v2 is None:
         return None
     a = v1 & 0xFFFFFFFF
@@ -1316,6 +1349,44 @@ def _decode_eventscr_ir(
         labels_cache[key] = tbl
         return tbl
 
+    # Compute exact live slots feeding message/portrait consumers (slots 2/3 and any
+    # transitive EV_CMD_SLOT_OP inputs) across all scripts reachable from root_symbol.
+    reachable_scripts: set[tuple[int, str]] = set()
+    rstack = [(root_unit, root_symbol)]
+    while rstack:
+        runit, rsym = rstack.pop()
+        if (runit, rsym) in reachable_scripts:
+            continue
+        reachable_scripts.add((runit, rsym))
+        for rinst in _get_ir(runit, rsym)["insts"]:
+            if rinst[0] == 0x0A and rinst[5]:
+                rcallee = _resolve_call_target(runit, rinst[5])
+                if rcallee is not None and rcallee not in reachable_scripts:
+                    rstack.append(rcallee)
+
+    live_set: set[int] = {2, 3}
+    changed = True
+    while changed:
+        changed = False
+        for runit, rsym in reachable_scripts:
+            for rinst in _get_ir(runit, rsym)["insts"]:
+                if rinst[0] == 0x06:  # EV_CMD_SLOT_OP
+                    d_s = rinst[2] & 0xF
+                    if d_s in live_set:
+                        for src_s in ((rinst[2] >> 4) & 0xF, (rinst[2] >> 8) & 0xF):
+                            if src_s in _TRACKED_EVENT_SLOTS and src_s not in live_set:
+                                live_set.add(src_s)
+                                changed = True
+                elif rinst[0] == 0x0C and rinst[3] is not None and not rinst[4]:  # EV_CMD_BRANCH
+                    bs1 = rinst[3] & 0xFFFF
+                    bs2 = (rinst[3] >> 16) & 0xFFFF
+                    if bs1 in live_set or bs2 in live_set:
+                        for src_s in (bs1, bs2):
+                            if src_s in _TRACKED_EVENT_SLOTS and src_s not in live_set:
+                                live_set.add(src_s)
+                                changed = True
+    live_slots = frozenset(live_set)
+
     # State: (cur_unit, cur_sym, pc, call_stack, target_id, start_kind, cont, skipped, active_mode, text_mode, slots)
     initial = (
         root_unit, root_symbol, 0, (), None, None, 0, False,
@@ -1326,29 +1397,35 @@ def _decode_eventscr_ir(
     messages: set[tuple[str, int, bool]] = set()
     portraits: set[tuple[str, int, int]] = set()
     continuations_found: set[tuple[int, str, int, bool, int]] = set()
-    pc_slot_seen: dict[tuple[int, str, int, tuple[Any, ...], int], set[int]] = {}
-    max_steps = max(8192, len(root_ir["insts"]) * 128)
+    # Loop-header value history (applied ONLY on backward edges so finite acyclic branches
+    # preserve every value without loss; widened loop slots fail closed if consumed).
+    loop_slot_seen: dict[tuple[int, str, int, tuple[Any, ...], int], set[int]] = {}
+    max_steps = max(16384, len(root_ir["insts"]) * 256)
     steps = 0
 
-    def _widen_slots(
-        u: int, s: str, p: int, cs: tuple[Any, ...], sl: tuple[tuple[int, int], ...]
+    def _widen_backedge_slots(
+        u: int, s: str, dest_pc: int, cs: tuple[Any, ...], sl: tuple[tuple[int, int], ...]
     ) -> tuple[tuple[int, int], ...]:
         if not sl:
             return sl
-        kept: list[tuple[int, int]] = []
+        out: list[tuple[int, int]] = []
         for k, v in sl:
-            key = (u, s, p, cs, k)
-            bucket = pc_slot_seen.get(key)
+            if v == _WIDENED_SLOT:
+                out.append((k, _WIDENED_SLOT))
+                continue
+            key = (u, s, dest_pc, cs, k)
+            bucket = loop_slot_seen.get(key)
             if bucket is None:
-                pc_slot_seen[key] = {v}
-                kept.append((k, v))
+                loop_slot_seen[key] = {v}
+                out.append((k, v))
             elif v in bucket:
-                kept.append((k, v))
-            elif len(bucket) < 4:
+                out.append((k, v))
+            elif len(bucket) < _MAX_LOOP_SLOT_VALUES:
                 bucket.add(v)
-                kept.append((k, v))
-            # >=4 distinct values for the same slot at the same PC/callstack -> loop counter; widen to None.
-        return tuple(kept)
+                out.append((k, v))
+            else:
+                out.append((k, _WIDENED_SLOT))
+        return tuple(out)
 
     def _emit_continuation(
         tid: int | None, kind: str | None, cont: int, skipped: bool, mode: int
@@ -1358,18 +1435,13 @@ def _decode_eventscr_ir(
 
     while stack:
         state = stack.pop()
+        if state in visited:
+            continue
+        visited.add(state)
         (
             cur_unit, cur_sym, pc, call_stack, target_id, start_kind, cont, skipped,
             active_mode, text_mode, slots,
         ) = state
-        slots = _widen_slots(cur_unit, cur_sym, pc, call_stack, slots)
-        state = (
-            cur_unit, cur_sym, pc, call_stack, target_id, start_kind, cont, skipped,
-            active_mode, text_mode, slots,
-        )
-        if state in visited:
-            continue
-        visited.add(state)
         steps += 1
         if steps > max_steps:
             raise CompiledInputError(
@@ -1401,9 +1473,14 @@ def _decode_eventscr_ir(
         slot2 = _slot_get(slots, 2)
         slot3 = _slot_get(slots, 3)
 
+        if cmd in _SLOT_C_WRITE_CMDS or 0x80 <= cmd <= 0xCF:
+            next_slots = _slot_set(next_slots, 0xC, None, live_slots=live_slots)
+        if cmd in _SLOT_D_WRITE_CMDS:
+            next_slots = _slot_set(next_slots, 0xD, None, live_slots=live_slots)
+
         if cmd == 0x05:  # EV_CMD_SVAL
             val = None if (has_rel or extra0 is None) else extra0
-            next_slots = _slot_set(slots, arg0, val)
+            next_slots = _slot_set(next_slots, arg0, val, live_slots=live_slots)
         elif cmd == 0x06:  # EV_CMD_SLOT_OP (dest=arg0&F, src1=(arg0>>4)&F, src2=(arg0>>8)&F)
             dest_slot = arg0 & 0xF
             src1 = (arg0 >> 4) & 0xF
@@ -1411,9 +1488,9 @@ def _decode_eventscr_ir(
             op_res = _eval_event_slot_op(
                 sub, _slot_get(slots, src1), _slot_get(slots, src2)
             )
-            next_slots = _slot_set(slots, dest_slot, op_res)
+            next_slots = _slot_set(next_slots, dest_slot, op_res, live_slots=live_slots)
         elif cmd == 0x07 and sub == 2:  # SDEQUEUE
-            next_slots = _slot_set(slots, arg0, None)
+            next_slots = _slot_set(next_slots, arg0, None, live_slots=live_slots)
         elif cmd == 0x0A:  # EV_CMD_CALL
             # Always execute the actual selected compiled callee body when present;
             # only fall back to stock summaries when no compiled definition exists in the build.
@@ -1457,10 +1534,15 @@ def _decode_eventscr_ir(
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
                 target_id, start_kind, cont, skipped = None, None, 0, False
                 active_mode = int(EventTextMode.TALK)
+                if slot3 == _WIDENED_SLOT:
+                    raise CompiledInputError(
+                        f"event {root_symbol}: Text_BG slot 3 operand widened across loop bound "
+                        "and cannot be statically admitted"
+                    )
                 if slot3 is not None and slot3 != 0:
                     messages.add(("Text_BG", slot3, False))
                     _emit_continuation(slot3, "Text_BG", 0, False, int(EventTextMode.TALK))
-                next_slots = _slot_set(slots, 2, slot3)
+                next_slots = _slot_set(next_slots, 2, slot3, live_slots=live_slots)
             elif call_target == "EventScr_SetBackground":
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
                 target_id, start_kind, cont, skipped = None, None, 0, False
@@ -1489,9 +1571,15 @@ def _decode_eventscr_ir(
                 kind = "TEXTSHOW" if sub == 0 else "EvtTextShow2"
                 dynamic = is_dynamic_event_message(kind, arg0)
                 resolved_id = arg0
-                if dynamic and slot2 is not None:
-                    resolved_id = slot2
-                    dynamic = False
+                if dynamic:
+                    if slot2 == _WIDENED_SLOT:
+                        raise CompiledInputError(
+                            f"event {root_symbol}: {kind} slot 2 operand widened across loop bound "
+                            "and cannot be statically admitted"
+                        )
+                    if slot2 is not None:
+                        resolved_id = slot2
+                        dynamic = False
                 if resolved_id != 0:
                     messages.add((kind, resolved_id, dynamic))
                 target_id = resolved_id if (not dynamic and resolved_id != 0) else None
@@ -1507,8 +1595,14 @@ def _decode_eventscr_ir(
                 cont += 1
         elif cmd == 0x1E:  # EV_CMD_DISPLAYFACE
             fid = arg0
-            if fid == 0xFFFF and slot2 is not None:
-                fid = slot2 & 0xFFFF
+            if fid == 0xFFFF:
+                if slot2 == _WIDENED_SLOT:
+                    raise CompiledInputError(
+                        f"event {root_symbol}: DISPLAYFACE slot 2 operand widened across loop bound "
+                        "and cannot be statically admitted"
+                    )
+                if slot2 is not None:
+                    fid = slot2 & 0xFFFF
             if fid in (0xFFFF, 0xFFFE, 0xFFFD):
                 portraits.add(("DISPLAYFACE", sub, -1))
             else:
@@ -1518,9 +1612,15 @@ def _decode_eventscr_ir(
                 kind = "NOTIFY" if sub == 0 else "BROWNBOXTEXT"
                 dynamic = 0x8000 <= arg0 <= 0xFFFF
                 resolved_id = arg0
-                if dynamic and slot2 is not None:
-                    resolved_id = slot2
-                    dynamic = False
+                if dynamic:
+                    if slot2 == _WIDENED_SLOT:
+                        raise CompiledInputError(
+                            f"event {root_symbol}: {kind} slot 2 operand widened across loop bound "
+                            "and cannot be statically admitted"
+                        )
+                    if slot2 is not None:
+                        resolved_id = slot2
+                        dynamic = False
                 if resolved_id != 0:
                     messages.add((kind, resolved_id, dynamic))
         elif cmd == 0xC6:  # EV_CMD_WM_TEXT
@@ -1556,41 +1656,59 @@ def _decode_eventscr_ir(
         elif cmd == 0x09:  # EV_CMD_GOTO
             dest = _labels_for(cur_unit, cur_sym).get(arg0)
             if dest is not None:
+                dest_pc = dest + 1
+                edge_slots = (
+                    _widen_backedge_slots(cur_unit, cur_sym, dest_pc, call_stack, next_slots)
+                    if dest <= pc
+                    else next_slots
+                )
                 stack.append((
-                    cur_unit, cur_sym, dest + 1, call_stack, target_id, start_kind, cont, skipped,
-                    active_mode, text_mode, next_slots,
+                    cur_unit, cur_sym, dest_pc, call_stack, target_id, start_kind, cont, skipped,
+                    active_mode, text_mode, edge_slots,
                 ))
             else:
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
             continue
-        elif cmd == 0x0C:  # EV_CMD_BRANCH (BEQ/BNE/...)
+        elif cmd == 0x0C:  # EV_CMD_BRANCH (BEQ/BNE/BGE/BGT/BLE/BLT)
             taken_skip: bool | None = None
-            if pc > 0 and target_id is not None and extra0 is not None and not has_rel:
-                prev_cmd, prev_sub, prev_arg0 = insts[pc - 1][:3]
+            known_branch: bool | None = None
+            if extra0 is not None and not has_rel:
                 s1 = extra0 & 0xFFFF
                 s2 = (extra0 >> 16) & 0xFFFF
-                if (
-                    prev_cmd == 0x03
-                    and prev_sub == 0
-                    and prev_arg0 in (2, 3)
-                    and {s1, s2} == {0, 0xC}
-                ):
-                    if sub == 1:
-                        taken_skip = True
-                    elif sub == 0:
-                        taken_skip = False
+                known_branch = _eval_event_branch(
+                    sub, _slot_get(slots, s1), _slot_get(slots, s2)
+                )
+                if pc > 0 and target_id is not None:
+                    prev_cmd, prev_sub, prev_arg0 = insts[pc - 1][:3]
+                    if (
+                        prev_cmd == 0x03
+                        and prev_sub == 0
+                        and prev_arg0 in (2, 3)
+                        and {s1, s2} == {0, 0xC}
+                    ):
+                        if sub == 1:
+                            taken_skip = True
+                        elif sub == 0:
+                            taken_skip = False
             dest = _labels_for(cur_unit, cur_sym).get(arg0)
-            if dest is not None:
+            if known_branch is not False and dest is not None:
+                dest_pc = dest + 1
+                edge_slots = (
+                    _widen_backedge_slots(cur_unit, cur_sym, dest_pc, call_stack, next_slots)
+                    if dest <= pc
+                    else next_slots
+                )
                 stack.append((
-                    cur_unit, cur_sym, dest + 1, call_stack, target_id, start_kind, cont,
+                    cur_unit, cur_sym, dest_pc, call_stack, target_id, start_kind, cont,
                     skipped or (taken_skip is True),
+                    active_mode, text_mode, edge_slots,
+                ))
+            if known_branch is not True:
+                stack.append((
+                    cur_unit, cur_sym, pc + 1, call_stack, target_id, start_kind, cont,
+                    skipped or (taken_skip is False),
                     active_mode, text_mode, next_slots,
                 ))
-            stack.append((
-                cur_unit, cur_sym, pc + 1, call_stack, target_id, start_kind, cont,
-                skipped or (taken_skip is False),
-                active_mode, text_mode, next_slots,
-            ))
             continue
 
         stack.append((

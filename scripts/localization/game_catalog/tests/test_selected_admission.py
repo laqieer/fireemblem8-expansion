@@ -2924,6 +2924,85 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             conts_iso, _ = validate_compiled_references(ctx_three, target_count=3)
             self.assertEqual({m.continuation_count for m in conts_iso[1]}, {1})
 
+            # 22 (Round-21). Slots B, C, and D propagate constant values into TEXTSHOW(-1),
+            # while check opcodes invalidate EVT_SLOT_C!
+            src_ext.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n'
+                "const EventScr gExtNoOp[] = { EvtReturn };\n",
+                encoding="ascii",
+            )
+            for slot_macro in ("EVT_SLOT_B", "EVT_SLOT_C", "EVT_SLOT_D"):
+                src.write_text(
+                    '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                    "const EventScr gHighSlotDangling[] = {\n"
+                    f"    SVAL({slot_macro}, 99)\n"
+                    f"    SADD(2, {slot_macro}, 0)\n"
+                    "    TEXTSHOW(0xFFFF)\n"
+                    "    REMA\n"
+                    "    ENDA\n"
+                    "};\n",
+                    encoding="ascii",
+                )
+                with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                    validate_compiled_references(ctx, target_count=3)
+
+            # Check opcode (0x33 CHECK_ALIVE) invalidates EVT_SLOT_C so prior 99 is NOT falsely blamed!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gCheckClobbersSlotC[] = {\n"
+                "    SVAL(EVT_SLOT_C, 99)\n"
+                "    CHECK_ALIVE(1)\n"
+                "    SADD(2, EVT_SLOT_C, 0)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
+            # 23 (Round-21). Five acyclic branches setting slot 2 to 1, 2, 3, 4, and 99
+            # before a shared TEXTSHOW(-1) preserve ALL five values and reject 99!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gFiveBranches[] = {\n"
+                "    SVAL(2, 1)\n"
+                "    BEQ(10, 0, 0xC)\n"
+                "    SVAL(2, 2)\n"
+                "    BEQ(10, 0, 0xC)\n"
+                "    SVAL(2, 3)\n"
+                "    BEQ(10, 0, 0xC)\n"
+                "    SVAL(2, 4)\n"
+                "    BEQ(10, 0, 0xC)\n"
+                "    SVAL(2, 99)\n"
+                "LABEL(10)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=5)
+
+            # 24 (Round-21). Unbounded loop incrementing slot 2 fails closed when widened!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gWidenedLoop[] = {\n"
+                "    SVAL(1, 1)\n"
+                "    SVAL(2, 1)\n"
+                "LABEL(0)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    SADD(2, 2, 1)\n"
+                "    BNE(0, 0, 0xC)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "widened across loop bound"):
+                validate_compiled_references(ctx, target_count=300)
+
 
 if __name__ == "__main__":
     unittest.main()
