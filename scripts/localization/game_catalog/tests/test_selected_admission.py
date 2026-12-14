@@ -2848,6 +2848,82 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             self.assertIn(1, summary_arr["special_transform_targets"])
             self.assertIn(2, summary_arr["special_transform_targets"])
 
+            # 18 (Round-20). Constant slot-op propagation (`SVAL(3,99); SVAL(2,0); SADD(2,3,2); TEXTSHOW(-1)`)!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gSlotOpDangling[] = {\n"
+                "    SVAL(3, 99)\n"
+                "    SVAL(2, 0)\n"
+                "    SADD(2, 3, 2)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 19 (Round-20). Selected compiled helper body overrides stock name summary:
+            # replacing EventScr_SetBackground with `SVAL(2, 99); ENDA` MUST catch 99!
+            src_ext.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr EventScr_SetBackground[] = { SVAL(2, 99) ENDA };\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern const EventScr EventScr_SetBackground[];\n"
+                "const EventScr gCallCustomBg[] = {\n"
+                "    SVAL(2, 1)\n"
+                "    CALL(EventScr_SetBackground)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 20 (Round-20). Pointer/parameter ExpansionMsgId receiver `p->msgId = 99` is excluded!
+            src_ext.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n'
+                "const EventScr gExtNoOp[] = { EvtReturn };\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n'
+                "typedef u16 ExpansionMsgId;\n"
+                "struct ExpUiRow { ExpansionMsgId msgId; };\n"
+                "static struct ExpUiRow *gExpRowPtr;\n"
+                "void SetExpParam(struct ExpUiRow *p) { p->msgId = 99; gExpRowPtr->msgId = 99; }\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
+            # 21 (Round-20). Unit C's non-CALL reference to its own `static gCrossShow` never blocks
+            # suppression of Unit A's external call-only `gCrossShow` continued in Unit B!
+            src_ext.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gCrossShow[] = { TEXTSHOW(1) ENDA };\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern const EventScr gCrossShow[];\n"
+                "const EventScr gCrossCaller[] = { CALL(gCrossShow) TEXTCONT REMA ENDA };\n",
+                encoding="ascii",
+            )
+            src_third.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "static const EventScr gCrossShow[] = { TEXTSHOW(2) REMA ENDA };\n"
+                "const void *const gTakePrivShow = gCrossShow;\n",
+                encoding="ascii",
+            )
+            conts_iso, _ = validate_compiled_references(ctx_three, target_count=3)
+            self.assertEqual({m.continuation_count for m in conts_iso[1]}, {1})
+
 
 if __name__ == "__main__":
     unittest.main()
