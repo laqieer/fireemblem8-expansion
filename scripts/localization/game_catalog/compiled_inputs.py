@@ -55,10 +55,11 @@ _UNKNOWN_QUEUE_TAG = "__unknown_queue__"
 # on the 30-tile GBA screen, capping auto-sized inner width at 28 tiles (224px).
 _CG_AUTO_MAX_PIXELS = 224
 # Direct System-font callers whose backing Text allocation is narrower than 30 tiles:
-# PutSioText draws into gSioTexts[text_idx], initialized with 24 tiles (192px)
-# in src/sio_main2.c:105-106 and src/sio_term.c:45-46.
+# - PutSioText draws into gSioTexts[text_idx] (24 tiles = 192px, src/sio_main2.c:105-106)
+# - SetPrepScreenMenuItem draws arg3 label into InitText(..., 7) (7 tiles = 56px, src/prep_menuproc.c:599)
 _DIRECT_SYSTEM_PIXEL_LIMITS: Mapping[str, int] = {
     "PutSioText": 192,
+    "SetPrepScreenMenuItem": 56,
 }
 _QUEUE_MUTATION_RE = re.compile(
     r"\b(?:gEventSlotQueue|SlotQueuePush|SlotQueuePop)\b"
@@ -4066,16 +4067,32 @@ def _parse_tree_original(
             helpbox_items: list[int] | None = None
             helpbox_item_unresolved: str | None = None
             if func_name == "StartCgText" and len(raw_args) > 2:
-                width_vals = _eval_finite_int_expr(raw_args[2])
-                height_vals = (
+                def _to_s8(v: int) -> int:
+                    b = v & 0xFF
+                    return b - 0x100 if (b & 0x80) else b
+
+                raw_w_vals = _eval_finite_int_expr(raw_args[2])
+                raw_h_vals = (
                     _eval_finite_int_expr(raw_args[3]) if len(raw_args) > 3 else None
                 )
-                # CgText_Init (src/cgtext.c:297-309) recomputes both dimensions via
-                # GetCgTextBoxDimensions whenever either boxWidth < 0 or boxHeight < 0,
-                # completely ignoring the supplied width when boxHeight < 0.
+                # StartCgText stores width/height into s8 boxWidth/boxHeight (include/cgtext.h,
+                # src/cgtext.c:651-652) before CgText_Init checks `< 0` and initializes
+                # `for (i = 0; i <= boxHeight / 2; i++) InitSpriteText(proc->pTexts[i])`
+                # over the 6-entry gCgTextSt.texts[6] array (src/cgtext.c:356-358).
+                width_vals = [_to_s8(w) for w in raw_w_vals] if raw_w_vals is not None else None
+                height_vals = [_to_s8(h) for h in raw_h_vals] if raw_h_vals is not None else None
+                all_auto_width = bool(width_vals) and all(w < 0 for w in width_vals)
                 all_auto_height = bool(height_vals) and all(h < 0 for h in height_vals)
                 any_auto_height = bool(height_vals) and any(h < 0 for h in height_vals)
-                if all_auto_height:
+                if not all_auto_width and height_vals is None and len(raw_args) > 3:
+                    cg_viewport_unresolved = f"height {raw_args[3].strip()}"
+                elif not all_auto_width and height_vals is not None and any(
+                    h >= 0 and (h // 2) >= 6 for h in height_vals
+                ):
+                    cg_viewport_unresolved = (
+                        f"height {raw_args[3].strip()} (exceeds 6-slot CgTextSt.texts capacity)"
+                    )
+                elif all_auto_height:
                     cg_viewport_px = _CG_AUTO_MAX_PIXELS
                     cg_auto_size = True
                 elif width_vals is None or any(w == 0 for w in width_vals):
@@ -4124,21 +4141,40 @@ def _parse_tree_original(
                 if assign_m is not None:
                     assigned_var = assign_m.group(1)
                     if assigned_var not in ("return", "case"):
-                        reassign_m = re.search(
-                            rf"(?<![.\w>])\b{re.escape(assigned_var)}\b\s*=(?!=)",
-                            masked_block[close_idx + 1 :],
+                        call_scope_set = set(call_enclosing)
+                        assign_inner = call_enclosing[0] if call_enclosing else default_scope
+                        use_limit = len(masked_block)
+                        reassign_re = re.compile(
+                            rf"(?<![.\w>])\b{re.escape(assigned_var)}\b\s*=(?!=)"
                         )
-                        use_limit = (
-                            close_idx + 1 + reassign_m.start()
-                            if reassign_m is not None
-                            else len(masked_block)
-                        )
+                        for rm in reassign_re.finditer(masked_block, close_idx + 1):
+                            rm_abs = rm.start()
+                            rm_scope = _innermost_scope(rm_abs)
+                            if rm_scope not in call_scope_set:
+                                # Reassignment in a sibling branch (e.g. `else { str = ...; }`)
+                                # does not kill this reaching definition at the post-branch join.
+                                continue
+                            rm_sep = max(
+                                masked_block.rfind(";", 0, rm_abs),
+                                masked_block.rfind("{", 0, rm_abs),
+                                masked_block.rfind("}", 0, rm_abs),
+                            )
+                            if re.match(r"^\s*else\b", masked_block[rm_sep + 1 : rm_abs]):
+                                continue
+                            use_limit = rm_abs
+                            break
                         var_use_re = re.compile(
                             rf"(?<![.\w>])\b{re.escape(assigned_var)}\b(?!\s*(?:\.|->|\())"
                         )
                         for s_open, s_close, e_fn, e_role in enclosing_getstring_spans:
                             if close_idx < s_open < use_limit:
-                                if var_use_re.search(masked_block[s_open + 1 : s_close]):
+                                use_scope = _innermost_scope(s_open)
+                                # Reachable if in the same/inner block OR in an enclosing scope
+                                # after our branch joins (never inside a disjoint sibling branch).
+                                if (
+                                    use_scope in call_scope_set
+                                    or (assign_inner[0] <= s_open <= assign_inner[1])
+                                ) and var_use_re.search(masked_block[s_open + 1 : s_close]):
                                     pair = [e_fn, e_role]
                                     if pair not in enclosing_renderers:
                                         enclosing_renderers.append(pair)
@@ -5567,11 +5603,7 @@ def _resolve_slot_c_text_bindings(
             tmode = int(ev.get("text_mode", int(EventTextMode.TUTORIAL_BOX)))
             sc_ops = ev.get("slot_c_ops")
             for call_src, val in candidates:
-                eff_val = (
-                    _apply_slot_c_ops(val, sc_ops, kind=ev_kind, symbol=ev_sym)
-                    if sc_ops
-                    else val
-                )
+                eff_val = _apply_slot_c_ops(val, sc_ops, kind=ev_kind, symbol=ev_sym)
                 sig = (call_src, eff_val, ev_sym, ev_kind, tmode)
                 if sig not in seen:
                     seen.add(sig)
@@ -6436,12 +6468,11 @@ def validate_compiled_references(
             if ec.get("slot_c_consumer"):
                 sc_ops = ec.get("slot_c_ops")
                 for _call_src, bound_val in resolve_slot_c_cb(obs_idx, ec.get("slot_c_asmc")):
-                    eff_bound = (
-                        _apply_slot_c_ops(
-                            bound_val, sc_ops, kind=ec["start_kind"], symbol=str(ec.get("symbol", ""))
-                        )
-                        if sc_ops
-                        else bound_val
+                    eff_bound = _apply_slot_c_ops(
+                        bound_val,
+                        sc_ops,
+                        kind=ec["start_kind"],
+                        symbol=str(ec.get("symbol", "")),
                     )
                     if 0 <= eff_bound < target_count:
                         cont_by_target.setdefault(eff_bound, []).append(

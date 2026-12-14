@@ -730,6 +730,10 @@ _NATIVE_BOX_HANDLED_CONTROLS = frozenset((
     0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
     0x12, 0x13, 0x14, 0x18, 0x19, 0x1F,
 ))
+_NATIVE_CG_HANDLED_CONTROLS = frozenset((
+    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+    0x16, 0x17, 0x18, 0x19, 0x1F,
+))
 
 
 def _native_raw_control_width(
@@ -740,10 +744,16 @@ def _native_raw_control_width(
     raw_payload: bytes | None,
     source_name: str,
 ) -> int:
-    """Return raw glyph advance drawn for unhandled native-English controls in TEXT/BOX/BOX_MEASURE."""
+    """Return raw glyph advance drawn for unhandled native-English controls in TEXT/BOX/CG."""
     if not metrics.is_native_english:
         return 0
-    if renderer not in (TextRenderer.TEXT, TextRenderer.BOX, TextRenderer.BOX_MEASURE):
+    if renderer not in (
+        TextRenderer.TEXT,
+        TextRenderer.BOX,
+        TextRenderer.BOX_MEASURE,
+        TextRenderer.CG,
+        TextRenderer.CG_MEASURE,
+    ):
         return 0
 
     def _byte_w(byte_val: int) -> int:
@@ -771,12 +781,16 @@ def _native_raw_control_width(
             return sum(_byte_w(b) for b in token_bytes)
         return 0
 
-    # Native English BoxDialogueInterpreter_Main / GetBoxDialogueSize (src/helpbox.c):
-    # unhandled single-byte controls (e.g. 0x16 [ToggleMouthMove], 0x10 LoadFace) fall
-    # through to Text_DrawCharacter / GetCharTextLen as raw glyphs, and 3-byte 0x80
-    # controls (str += 2) draw their trailing 3rd byte as a raw glyph.
+    # Native English BoxDialogue (src/helpbox.c) and CgText (src/cgtext.c):
+    # unhandled single-byte controls fall through to Text_DrawCharacter / GetCharTextLen
+    # as raw glyphs, and 3-byte 0x80 controls (str += 2) draw their trailing 3rd byte.
+    handled = (
+        _NATIVE_CG_HANDLED_CONTROLS
+        if renderer in (TextRenderer.CG, TextRenderer.CG_MEASURE)
+        else _NATIVE_BOX_HANDLED_CONTROLS
+    )
     if token.kind == "control" and token.control is not None:
-        if token.control not in _NATIVE_BOX_HANDLED_CONTROLS:
+        if token.control not in handled:
             return sum(_byte_w(b) for b in token_bytes)
     elif token.kind == "extended" and len(token_bytes) > 2:
         return sum(_byte_w(b) for b in token_bytes[2:])
@@ -1000,7 +1014,13 @@ def validate_token_widths(
                     f"{source_name}: extended control 0x80 0x{token.scalar:02X} is unsupported "
                     "in non-UTF-8 HelpBox"
                 )
-        elif renderer in (TextRenderer.TEXT, TextRenderer.BOX, TextRenderer.BOX_MEASURE) and metrics.is_native_english:
+        elif renderer in (
+            TextRenderer.TEXT,
+            TextRenderer.BOX,
+            TextRenderer.BOX_MEASURE,
+            TextRenderer.CG,
+            TextRenderer.CG_MEASURE,
+        ) and metrics.is_native_english:
             adv = _native_raw_control_width(
                 token,
                 metrics=metrics,

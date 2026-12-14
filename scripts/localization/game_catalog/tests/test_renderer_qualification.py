@@ -3132,6 +3132,97 @@ class RendererQualificationTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, "0x0063.*outside the active message set"):
                 validate_compiled_references(ctx, target_count=3)
 
+            # 11 (Round-20).
+            # (a) SetPrepScreenMenuItem arg3 enforces 56px limit (InitText 7 tiles, src/prep_menuproc.c:599),
+            # (b) StartCgText(0, 0, 20, 12, ...) & StartCgText(0, 0, 20, dynH, ...) fail closed on height,
+            # (c) StartCgText(0, 0, 255, 4, ...) normalizes width 255 -> s8(-1) auto-size (224px + cg_auto_size),
+            # (d) if (flag) str = GetStringFromIndex(1); else str = GetStringFromIndex(2); Text_DrawString(th, str);
+            #     propagates single_line_system to BOTH 1 and 2 across the branch join,
+            # (e) SetEventSlotC(0x10001) without Slot-C ops still applies native unsigned 16-bit narrowing -> 1,
+            # (f) Native English CG & CG_MEASURE count unhandled 0x1C as raw '?' (26*6 + 6 = 162 > 160px)!
+            src_b.write_text('#include "global.h"\n', encoding="ascii")
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void SetPrepScreenMenuItem(int idx, const void *fn, int col, int msg, int rtext);\n"
+                "void StartCgText(int x, int y, int w, int h, int id, void *v, int p, ProcPtr pr);\n"
+                "void ProbeR20(int flag, struct Text *th) {\n"
+                "    const char *str;\n"
+                "    SetPrepScreenMenuItem(0, 0, 0, 1, 2);\n"
+                "    StartCgText(0, 0, 255, 4, 2, 0, -1, 0);\n"
+                "    if (flag) { str = GetStringFromIndex(1); }\n"
+                "    else { str = GetStringFromIndex(2); }\n"
+                "    Text_DrawString(th, str);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r20 = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r20["direct_system_widths"].get(1), 56)
+            self.assertEqual(robs_r20["direct_cg_widths"].get(2), 224)
+            self.assertIn(2, robs_r20["direct_cg_auto_size"])
+            self.assertIn(1, robs_r20["direct_single_line_system"])
+            self.assertIn(2, robs_r20["direct_single_line_system"])
+
+            # Explicit CG height 12 (12 // 2 == 6 >= 6 slots) fails closed!
+            src_a.write_text(
+                '#include "global.h"\n'
+                "void StartCgText(int x, int y, int w, int h, int id, void *v, int p, ProcPtr pr);\n"
+                "void BadCgH12(void) { StartCgText(0, 0, 20, 12, 1, 0, -1, 0); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"6-slot CgTextSt\.texts"):
+                validate_compiled_references(ctx, target_count=3, return_renderer_observations=True)
+
+            # Unresolved CG height with positive fixed width fails closed!
+            src_a.write_text(
+                '#include "global.h"\n'
+                "void StartCgText(int x, int y, int w, int h, int id, void *v, int p, ProcPtr pr);\n"
+                "void BadCgDynH(int dynH) { StartCgText(0, 0, 20, dynH, 1, 0, -1, 0); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved viewport width"):
+                validate_compiled_references(ctx, target_count=3, return_renderer_observations=True)
+
+            # SetEventSlotC(0x10001) narrows to unsigned 16-bit target 1 in BOTH admission & continuations!
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "static void PickWide(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(0x10001); }\n"
+                "const EventScr gWideSlotC[] = {\n"
+                "    ASMC(PickWide)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TUTORIALTEXTBOXSTART\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    TEXTCONT\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            conts_w, _, robs_w = validate_compiled_references(
+                ctx, target_count=3, return_renderer_observations=True
+            )
+            self.assertIn(1, conts_w)
+            self.assertEqual({m.continuation_count for m in conts_w[1]}, {1})
+            self.assertIn(1, robs_w["direct_box"])
+
+            # Native English CG & CG_MEASURE count unhandled 0x1C as raw '?' (26*6 + 6 = 162 > 160px)!
+            for cg_rend in (TextRenderer.CG, TextRenderer.CG_MEASURE):
+                with self.assertRaisesRegex(TextWidthContractError, r"exceeding 160px"):
+                    validate_payload_width(
+                        b"A" * 26 + b"\x1c\x00",
+                        metrics=WidthMetrics(
+                            locale="en",
+                            style="talk",
+                            ascii_widths={c: 6 for c in range(0x20, 0x7F)},
+                            cjk_widths={},
+                            native_english=True,
+                        ),
+                        max_pixels=160,
+                        source_name="native-cg-0x1c",
+                        renderer=cg_rend,
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()
