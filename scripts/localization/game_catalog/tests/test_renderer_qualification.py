@@ -767,6 +767,130 @@ class RendererQualificationTests(unittest.TestCase):
             )
             self.assertEqual(report["target_count"], 0x30)
 
+    def test_pr531_round2_queue_capacity_helpbox_cg_viewport_and_zero_name_id(self):
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if compiler is None:
+            self.skipTest("arm-none-eabi-gcc is required for compiled renderer observations")
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            src = work / "probe_r2.c"
+            obj = work / "probe_r2.o"
+            ctx = work / "ctx.json"
+            ctx.write_text(
+                json.dumps({
+                    "schema_version": 1,
+                    "kind": "fe8-selected-text-inputs",
+                    "source_root": str(ROOT),
+                    "linker": shutil.which("arm-none-eabi-ld") or "arm-none-eabi-ld",
+                    "units": [{
+                        "logical_source": "src/probe_r2.c",
+                        "selected_source": str(src),
+                        "compiler_input": str(src),
+                        "object": str(obj),
+                        "compiler_argv": [
+                            compiler, "-std=gnu99", "-mcpu=arm7tdmi", "-mthumb",
+                            "-mthumb-interwork", "-DMODERN=1", "-Iinclude", "-I.",
+                            "-O0", "-g2", "-c", str(src), "-o", str(obj),
+                        ],
+                        "preprocessor_argv": [],
+                    }],
+                }),
+                encoding="utf-8",
+            )
+
+            # 1. Native 30-entry slot queue (9 pushes + 9 dequeues into slot 2 -> TEXTSHOW(-1) catches 99!).
+            pushes = "\n".join(f"    SVAL(1, {1 if i < 8 else 99})\n    SAVETOQUEUE" for i in range(9))
+            pops = "\n".join("    SDEQUEUE(2)" for _ in range(9))
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "EAstdlib.h"\n'
+                "CONST_DATA EventScr EvQueue9[] = {\n"
+                "    SVAL(0xD, 0)\n" + pushes + "\n" + pops + "\n"
+                "    TEXTSTART\n    TEXTSHOW(-1)\n    TEXTEND\n    REMA\n    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            from scripts.localization.game_catalog.compiled_inputs import (
+                CompiledInputError,
+                validate_compiled_references,
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=4)
+
+            # 2. Help-box API family (StartHelpBoxExt_Unk) qualifies Talk-font glyphs (fails if missing Talk glyph!).
+            src.write_text(
+                '#include "global.h"\n#include "helpbox.h"\n'
+                "void ShowHb(void) { StartHelpBoxExt_Unk(0, 0, 1); }\n",
+                encoding="ascii",
+            )
+            fixture = _write_minimal_fixture(
+                work / "hb",
+                en_texts=[("MSG_000", "[X]"), ("MSG_001", "Help[X]"), ("MSG_002", "Ok[X]")],
+                ja_texts=["", "あ", "あ"],
+            )
+            metrics = _synthetic_font_metrics()
+            # Keep 'あ' (U+3042) in system font, remove from ja talk font -> MUST FAIL!
+            del metrics["localized"]["ja"]["talk"][0x3042]
+            with self.assertRaisesRegex(GameCatalogError, r"U\+3042 is absent"):
+                build_game_catalog(
+                    english_texts_path=fixture["texts"],
+                    english_definitions_path=fixture["defs"],
+                    target_header_path=fixture["header"],
+                    mapping_path=fixture["mapping"],
+                    ja_indexed_path=fixture["ja_indexed"],
+                    ja_raw_path=fixture["ja_raw"],
+                    zh_indexed_path=fixture["zh_indexed"],
+                    zh_raw_path=fixture["zh_raw"],
+                    compile_context_path=ctx,
+                    event_root_path=fixture["events"],
+                    fixed_width_aliases_path=fixture["aliases"],
+                    font_metrics=metrics,
+                    enabled_locales=("ja",),
+                )
+
+            # 3. Direct StartCgText carries compiled viewport width (18 tiles = 144px rejects 150px line!).
+            src.write_text(
+                '#include "global.h"\n#include "cgtext.h"\n'
+                "void ShowCg18(void) { StartCgText(0, 0, 18, 4, 1, 0, -1, 0); }\n",
+                encoding="ascii",
+            )
+            # In synthetic font metrics every ASCII char is 6px: 25 chars = 150px (> 144px, <= 160px).
+            fixture_cg = _write_minimal_fixture(
+                work / "cg18",
+                en_texts=[("MSG_000", "[X]"), ("MSG_001", "A" * 25 + "[X]"), ("MSG_002", "Ok[X]")],
+            )
+            metrics_cg = _synthetic_font_metrics()
+            with self.assertRaisesRegex(GameCatalogError, "exceeding 144px"):
+                admit_english_catalog(
+                    english_texts_path=fixture_cg["texts"],
+                    english_definitions_path=fixture_cg["defs"],
+                    target_header_path=fixture_cg["header"],
+                    compile_context_path=ctx,
+                    event_root_path=fixture_cg["events"],
+                    fixed_width_aliases_path=fixture_cg["aliases"],
+                    font_metrics=metrics_cg,
+                )
+
+            # 4. Zero-valued ItemData.nameTextId == 0 with non-empty overwide name (> 56px) MUST FAIL!
+            src.write_text(
+                '#include "global.h"\n#include "bmitem.h"\n'
+                "const struct ItemData gZeroItem[1] = {{ .nameTextId = 0, .number = 1 }};\n",
+                encoding="ascii",
+            )
+            fixture_z = _write_minimal_fixture(
+                work / "zero_name",
+                en_texts=[("MSG_000", "A" * 12 + "[X]"), ("MSG_001", "Ok[X]")],
+            )
+            with self.assertRaisesRegex(GameCatalogError, "exceeds 56px"):
+                admit_english_catalog(
+                    english_texts_path=fixture_z["texts"],
+                    english_definitions_path=fixture_z["defs"],
+                    target_header_path=fixture_z["header"],
+                    compile_context_path=ctx,
+                    event_root_path=fixture_z["events"],
+                    fixed_width_aliases_path=fixture_z["aliases"],
+                    font_metrics=metrics_cg,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

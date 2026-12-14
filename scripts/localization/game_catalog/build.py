@@ -1769,8 +1769,18 @@ def build_game_catalog(
             if renderer_observations is not None
             else None
         )
+        compiled_direct_helpbox = (
+            renderer_observations["direct_helpbox"]
+            if renderer_observations is not None
+            else None
+        )
         compiled_direct_cg = (
             renderer_observations["direct_cg"]
+            if renderer_observations is not None
+            else None
+        )
+        compiled_direct_cg_widths = (
+            renderer_observations["direct_cg_widths"]
             if renderer_observations is not None
             else None
         )
@@ -1788,7 +1798,9 @@ def build_game_catalog(
             compiled_models=compiled_models,
             compiled_direct_talk=compiled_direct_talk,
             compiled_direct_box=compiled_direct_box,
+            compiled_direct_helpbox=compiled_direct_helpbox,
             compiled_direct_cg=compiled_direct_cg,
+            compiled_direct_cg_widths=compiled_direct_cg_widths,
             compiled_direct_subtitle=compiled_direct_subtitle,
             fixed_label_ids=fixed_label_ids,
             description_target_ids=description_label_ids,
@@ -1808,7 +1820,9 @@ def build_game_catalog(
                 compiled_models=compiled_models,
                 compiled_direct_talk=compiled_direct_talk,
                 compiled_direct_box=compiled_direct_box,
+                compiled_direct_helpbox=compiled_direct_helpbox,
                 compiled_direct_cg=compiled_direct_cg,
+                compiled_direct_cg_widths=compiled_direct_cg_widths,
                 compiled_direct_subtitle=compiled_direct_subtitle,
                 fixed_label_ids=fixed_label_ids,
                 description_target_ids=description_label_ids,
@@ -2199,8 +2213,18 @@ def admit_english_catalog(
                 if renderer_observations is not None
                 else None
             ),
+            compiled_direct_helpbox=(
+                renderer_observations["direct_helpbox"]
+                if renderer_observations is not None
+                else None
+            ),
             compiled_direct_cg=(
                 renderer_observations["direct_cg"]
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_cg_widths=(
+                renderer_observations["direct_cg_widths"]
                 if renderer_observations is not None
                 else None
             ),

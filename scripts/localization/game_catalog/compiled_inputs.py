@@ -44,8 +44,9 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 5
+OBSERVATION_SCHEMA_VERSION = 6
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
+EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 
 # Exact item-index article rules from src/bmitem.c:GetItemNameWithArticle.
 ITEM_NO_ARTICLE_INDICES: frozenset[int] = frozenset((
@@ -1013,7 +1014,7 @@ def _decode_eventscr_bytecode(
     tracks_queue = has_tut_exec or has_dequeue
     # TutEventExecType0 reads queue[2] and queue[4]; TutEventExecType1 reads queue[1].
     tut_msg_positions = frozenset((1, 2, 4))
-    max_queue_len = 8 if has_dequeue else 5
+    max_queue_len = EVENT_SLOT_QUEUE_COUNT if has_dequeue else 5
 
     # Bounded CFG traversal for event message operands, portraits, and continuations.
     # State: (pc, target_id, start_kind, continuations, dialogue_skipped, active_mode, text_mode, slot1, slot2, slot3, queue)
@@ -2006,6 +2007,14 @@ def _parse_tree_original(
                 else:
                     raw_args.append(part)
 
+            cg_viewport_px: int | None = None
+            if func_name == "StartCgText" and len(raw_args) > 2:
+                width_expr = _strip_tree_casts(raw_args[2])
+                if _INT_LITERAL_RE.fullmatch(width_expr):
+                    width_tiles = int(width_expr, 0)
+                    if width_tiles > 0:
+                        cg_viewport_px = width_tiles * 8
+
             def _inspect_operand(arg_index: int, raw_operand: str, is_shop: bool) -> None:
                 operand = _strip_tree_casts(raw_operand)
                 ternary = _split_top_level_ternary(operand)
@@ -2018,9 +2027,12 @@ def _parse_tree_original(
                     if is_shop:
                         shop_calls.append({"function": func_name, "base_value": val})
                     else:
-                        direct_calls.append({
+                        call_entry: dict[str, Any] = {
                             "function": func_name, "arg_index": arg_index, "value": val,
-                        })
+                        }
+                        if cg_viewport_px is not None:
+                            call_entry["viewport_px"] = cg_viewport_px
+                        direct_calls.append(call_entry)
                     return
                 arr_parsed = _parse_full_array_operand(operand)
                 if arr_parsed is not None:
@@ -2037,6 +2049,8 @@ def _parse_tree_original(
                     }
                     if sentinels:
                         ref_entry["guarded_sentinels"] = sentinels
+                    if cg_viewport_px is not None:
+                        ref_entry["viewport_px"] = cg_viewport_px
                     array_call_refs.append(ref_entry)
 
             if func_name in DIRECT_MESSAGE_CALLS:
@@ -2604,7 +2618,9 @@ def extract_renderer_observations(
     description_targets: set[int] = set()
     direct_talk: dict[int, set[str]] = {}
     direct_box: dict[int, set[str]] = {}
+    direct_helpbox: dict[int, set[str]] = {}
     direct_cg: dict[int, set[str]] = {}
+    direct_cg_widths: dict[int, int] = {}
     direct_subtitle: dict[int, set[str]] = {}
 
     struct_to_surface = {
@@ -2614,17 +2630,33 @@ def extract_renderer_observations(
     }
     direct_talk_funcs = frozenset(("StartArenaDialogue", "StartTalkMsg", "StartTalkMsgExt"))
     direct_box_funcs = frozenset(("StartBoxDialogue", "StartBoxDialogueExt"))
+    direct_helpbox_funcs = frozenset((
+        "StartHelpBox",
+        "StartHelpBox_Unk",
+        "StartHelpBoxExt_Unk",
+        "StartHelpBoxTextInit",
+        "StartPrepErrorHelpbox",
+    ))
     direct_cg_funcs = frozenset(("StartCgText",))
 
-    def _record_renderer_call(fn: str, tid: int, src: str) -> None:
+    def _record_renderer_call(
+        fn: str, tid: int, src: str, *, viewport_px: int | None = None
+    ) -> None:
         if not (0 <= tid < target_count):
             return
         if fn in direct_talk_funcs:
             direct_talk.setdefault(tid, set()).add(f"{fn} consumer in {src}")
         elif fn in direct_box_funcs:
             direct_box.setdefault(tid, set()).add(f"{fn} consumer in {src}")
+        elif fn in direct_helpbox_funcs:
+            direct_helpbox.setdefault(tid, set()).add(f"{fn} consumer in {src}")
         elif fn in direct_cg_funcs:
             direct_cg.setdefault(tid, set()).add(f"{fn} consumer in {src}")
+            if isinstance(viewport_px, int) and viewport_px > 0:
+                prev = direct_cg_widths.get(tid)
+                direct_cg_widths[tid] = (
+                    viewport_px if prev is None else min(prev, viewport_px)
+                )
 
     for obs in observations:
         src = obs["selected_source"]
@@ -2636,13 +2668,18 @@ def extract_renderer_observations(
                 continue
             sname = item.get("struct", "")
             fname = item.get("field", "")
-            if fname == "nameTextId" and sname in struct_to_surface and val != 0:
+            if fname == "nameTextId" and sname in struct_to_surface:
                 surface_targets[struct_to_surface[sname]].add(val)
             elif fname in ("descTextId", "useDescTextId") and sname in struct_to_surface and val != 0:
                 description_targets.add(val)
 
         for call in obs.get("direct_calls", ()):
-            _record_renderer_call(call["function"], call["value"], src)
+            _record_renderer_call(
+                call["function"],
+                call["value"],
+                src,
+                viewport_px=call.get("viewport_px"),
+            )
 
         for ref in obs.get("array_call_refs", ()):
             fn = ref["function"]
@@ -2672,7 +2709,12 @@ def extract_renderer_observations(
                 for val in values:
                     if val in guarded:
                         continue
-                    _record_renderer_call(fn, val + delta, src)
+                    _record_renderer_call(
+                        fn,
+                        val + delta,
+                        src,
+                        viewport_px=ref.get("viewport_px"),
+                    )
 
         for call in obs.get("shop_calls", ()):
             base = call["base_value"]
@@ -2703,7 +2745,9 @@ def extract_renderer_observations(
         "description_targets": frozenset(description_targets),
         "direct_talk": {k: tuple(sorted(v)) for k, v in sorted(direct_talk.items())},
         "direct_box": {k: tuple(sorted(v)) for k, v in sorted(direct_box.items())},
+        "direct_helpbox": {k: tuple(sorted(v)) for k, v in sorted(direct_helpbox.items())},
         "direct_cg": {k: tuple(sorted(v)) for k, v in sorted(direct_cg.items())},
+        "direct_cg_widths": dict(sorted(direct_cg_widths.items())),
         "direct_subtitle": {k: tuple(sorted(v)) for k, v in sorted(direct_subtitle.items())},
     }
 

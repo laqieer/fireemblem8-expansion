@@ -72,6 +72,7 @@ class RendererRequirement:
     style: str
     sources: Tuple[str, ...]
     measure_only: bool = False
+    max_pixels: int | None = None
 
 
 def _tokenize_payload(
@@ -721,22 +722,71 @@ def _direct_box_target_ids(repo_root: Path, target_count: int) -> Mapping[int, s
     return found
 
 
-def _direct_cg_target_ids(repo_root: Path, target_count: int) -> Mapping[int, str]:
+def _direct_helpbox_target_ids(repo_root: Path, target_count: int) -> Mapping[int, str]:
+    """Fallback source scan for StartHelpBox* and StartPrepErrorHelpbox Talk-font consumers."""
     found: Dict[int, str] = {}
+    macros = _msg_macro_values(repo_root)
+    call_patterns = (
+        ("StartHelpBox", r"\bStartHelpBox\s*\(\s*[^,;{}]+,\s*[^,;{}]+,\s*(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*\)"),
+        ("StartHelpBox_Unk", r"\bStartHelpBox_Unk\s*\(\s*[^,;{}]+,\s*[^,;{}]+,\s*(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*\)"),
+        ("StartHelpBoxExt_Unk", r"\bStartHelpBoxExt_Unk\s*\(\s*[^,;{}]+,\s*[^,;{}]+,\s*(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*\)"),
+        ("StartHelpBoxTextInit", r"\bStartHelpBoxTextInit\s*\(\s*[^,;{}]+,\s*(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*\)"),
+        ("StartPrepErrorHelpbox", r"\bStartPrepErrorHelpbox\s*\(\s*[^,;{}]+,\s*[^,;{}]+,\s*(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*,"),
+    )
+    for path in sorted((repo_root / "src").glob("*.c")):
+        source = path.read_text(encoding="utf-8", errors="replace")
+        for fn_name, pattern in call_patterns:
+            for token in re.findall(pattern, source):
+                target = macros.get(token) if token.startswith("MSG_") else int(token, 0)
+                if target is not None and 0 <= target < target_count:
+                    found[target] = f"{fn_name} consumer in {path.name}"
+        if "StartHelpBox" in source:
+            cleaned = re.sub(r"/\*.*?\*/", "", source, flags=re.DOTALL)
+            cleaned = re.sub(r"//[^\n]*", "", cleaned)
+            for sym in ("gSupplyHelpTextIndexLookup", "msg_list"):
+                for arr_match in re.finditer(
+                    rf"\b{sym}\s*\[[^\]]*\]\s*=\s*\{{([^}}]+)\}}",
+                    cleaned,
+                    re.DOTALL,
+                ):
+                    for tok in re.findall(r"(?:0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)", arr_match.group(1)):
+                        val = macros.get(tok) if tok.startswith("MSG_") else int(tok, 0)
+                        if val is not None and 0 <= val < target_count:
+                            found[val] = f"StartHelpBox table {sym} consumer in {path.name}"
+    return found
+
+
+def _direct_cg_target_ids(
+    repo_root: Path, target_count: int
+) -> Tuple[Mapping[int, str], Mapping[int, int]]:
+    found: Dict[int, str] = {}
+    widths: Dict[int, int] = {}
     macros = _msg_macro_values(repo_root)
     for path in sorted((repo_root / "src").glob("*.c")):
         source = path.read_text(encoding="utf-8")
-        for token in re.findall(
-            r"\bStartCgText\s*\(\s*[^,;{}]+,\s*[^,;{}]+,\s*[^,;{}]+,\s*[^,;{}]+,\s*"
+        for width_tok, token in re.findall(
+            r"\bStartCgText\s*\(\s*[^,;{}]+,\s*[^,;{}]+,\s*(0[xX][0-9A-Fa-f]+|\d+),\s*[^,;{}]+,\s*"
             r"(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*,",
             source,
         ):
             target = macros.get(token) if token.startswith("MSG_") else int(token, 0)
+            w_px = int(width_tok, 0) * 8
             if target is not None and 0 <= target < target_count:
                 found[target] = f"StartCgText consumer in {path.name}"
+                if w_px > 0:
+                    widths[target] = min(widths.get(target, w_px), w_px)
         if "StartCgText" in source:
             cleaned = re.sub(r"/\*.*?\*/", "", source, flags=re.DOTALL)
             cleaned = re.sub(r"//[^\n]*", "", cleaned)
+            arr_widths = [
+                int(m.group(1), 0) * 8
+                for m in re.finditer(
+                    r"\bStartCgText\s*\(\s*[^,;{}]+,\s*[^,;{}]+,\s*(0[xX][0-9A-Fa-f]+|\d+),\s*[^,;{}]+,\s*msgs\s*\[",
+                    cleaned,
+                )
+                if int(m.group(1), 0) > 0
+            ]
+            min_arr_px = min(arr_widths) if arr_widths else None
             for arr_match in re.finditer(
                 r"\b(?:const\s+)?u(?:8|16|32)\s+msgs\s*\[\s*\d*\s*\]\s*=\s*\{([^}]+)\}",
                 cleaned,
@@ -746,7 +796,9 @@ def _direct_cg_target_ids(repo_root: Path, target_count: int) -> Mapping[int, st
                     val = int(tok, 0)
                     if 0 <= val < target_count:
                         found[val] = f"StartCgText array consumer in {path.name}"
-    return found
+                        if min_arr_px is not None:
+                            widths[val] = min(widths.get(val, min_arr_px), min_arr_px)
+    return found, widths
 
 
 def _description_target_ids(repo_root: Path, target_count: int) -> frozenset[int]:
@@ -780,7 +832,9 @@ def classify_targets(
     compiled_models: Mapping[int, Tuple[EventContinuationModel, ...]] | None = None,
     compiled_direct_talk: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_box: Mapping[int, Tuple[str, ...]] | None = None,
+    compiled_direct_helpbox: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg: Mapping[int, Tuple[str, ...]] | None = None,
+    compiled_direct_cg_widths: Mapping[int, int] | None = None,
     compiled_direct_subtitle: Mapping[int, Tuple[str, ...]] | None = None,
     fixed_label_ids: Iterable[int] | None = None,
     description_target_ids: Iterable[int] | None = None,
@@ -793,7 +847,7 @@ def classify_targets(
 
     if target_payloads is not None and len(target_payloads) != target_count:
         raise TextWidthContractError("renderer payloads differ from the active target set")
-    uses: Dict[int, Dict[Tuple[str, TextRenderer, str, bool], set[str]]] = {
+    uses: Dict[int, Dict[Tuple[str, TextRenderer, str, bool, int | None], set[str]]] = {
         target: {} for target in range(target_count)
     }
 
@@ -805,6 +859,7 @@ def classify_targets(
         *,
         style: str | None = None,
         measure_only: bool = False,
+        max_pixels: int | None = None,
     ) -> None:
         if target not in uses:
             raise TextWidthContractError(
@@ -815,6 +870,7 @@ def classify_targets(
             renderer,
             registry.contexts[context].style if style is None else style,
             measure_only,
+            max_pixels,
         )
         uses[target].setdefault(key, set()).add(source)
 
@@ -948,6 +1004,28 @@ def classify_targets(
             measure_only=True,
         )
 
+    if compiled_direct_helpbox is not None:
+        helpbox_items = [
+            (tid, reason)
+            for tid, reasons in compiled_direct_helpbox.items()
+            if tid in uses
+            for reason in reasons
+        ]
+    else:
+        helpbox_items = list(_direct_helpbox_target_ids(repo_root, target_count).items())
+    for target_id, reason in helpbox_items:
+        # Help-box APIs (src/statscreen.c, src/helpbox.c) set SetTextFontGlyphs(1)
+        # before both GetStringTextBox measurement and HelpBoxTextScroll drawing,
+        # and DisplayHelpBoxObj clamps box width at 0xC0 (192px).
+        add(target_id, registry.box_context, TextRenderer.BOX, reason)
+        add(
+            target_id,
+            registry.box_context,
+            TextRenderer.BOX_MEASURE,
+            reason + " Talk-font box measurement",
+            measure_only=True,
+        )
+
     if compiled_direct_cg is not None:
         cg_items = [
             (tid, reason)
@@ -955,16 +1033,26 @@ def classify_targets(
             if tid in uses
             for reason in reasons
         ]
+        cg_widths = compiled_direct_cg_widths or {}
     else:
-        cg_items = list(_direct_cg_target_ids(repo_root, target_count).items())
+        raw_cg, cg_widths = _direct_cg_target_ids(repo_root, target_count)
+        cg_items = list(raw_cg.items())
     for target_id, reason in cg_items:
-        add(target_id, registry.cg_context, TextRenderer.CG, reason)
+        cg_limit = cg_widths.get(target_id)
+        add(
+            target_id,
+            registry.cg_context,
+            TextRenderer.CG,
+            reason,
+            max_pixels=cg_limit,
+        )
         add(
             target_id,
             registry.cg_context,
             TextRenderer.CG_MEASURE,
             reason + " Talk-font box measurement",
             measure_only=True,
+            max_pixels=cg_limit,
         )
 
     if compiled_direct_subtitle is not None:
@@ -1008,8 +1096,13 @@ def classify_targets(
 
     assigned = {
         target_id: tuple(
-            RendererRequirement(context, renderer, style, tuple(sorted(sources)), measure_only)
-            for (context, renderer, style, measure_only), sources in sorted(requirements.items())
+            RendererRequirement(
+                context, renderer, style, tuple(sorted(sources)), measure_only, max_pixels
+            )
+            for (context, renderer, style, measure_only, max_pixels), sources in sorted(
+                requirements.items(),
+                key=lambda kv: (kv[0][0], kv[0][1].value, kv[0][2], kv[0][3], kv[0][4] or 0),
+            )
         )
         for target_id, requirements in uses.items()
     }
@@ -1031,7 +1124,9 @@ def apply_width_contract(
     compiled_models: Mapping[int, Tuple[EventContinuationModel, ...]] | None = None,
     compiled_direct_talk: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_box: Mapping[int, Tuple[str, ...]] | None = None,
+    compiled_direct_helpbox: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg: Mapping[int, Tuple[str, ...]] | None = None,
+    compiled_direct_cg_widths: Mapping[int, int] | None = None,
     compiled_direct_subtitle: Mapping[int, Tuple[str, ...]] | None = None,
     fixed_label_ids: Iterable[int] | None = None,
     description_target_ids: Iterable[int] | None = None,
@@ -1056,7 +1151,9 @@ def apply_width_contract(
         compiled_models=compiled_models,
         compiled_direct_talk=compiled_direct_talk,
         compiled_direct_box=compiled_direct_box,
+        compiled_direct_helpbox=compiled_direct_helpbox,
         compiled_direct_cg=compiled_direct_cg,
+        compiled_direct_cg_widths=compiled_direct_cg_widths,
         compiled_direct_subtitle=compiled_direct_subtitle,
         fixed_label_ids=fixed_label_ids,
         description_target_ids=description_target_ids,
@@ -1089,10 +1186,13 @@ def apply_width_contract(
                 if item.measure_only:
                     continue
                 context = registry.contexts[item.context]
+                req_max_pixels = (
+                    item.max_pixels if item.max_pixels is not None else context.max_pixels
+                )
                 rewritten, added = insert_safe_line_breaks(
                     rewritten,
                     metrics=metrics_by_style[item.style],
-                    max_pixels=context.max_pixels,
+                    max_pixels=req_max_pixels,
                     source_name=f"{locale} target 0x{target_id:04X} ({item.context})",
                     renderer=item.renderer,
                 )
@@ -1102,10 +1202,13 @@ def apply_width_contract(
         target_width = 0
         for item in requirements:
             context = registry.contexts[item.context]
+            effective_limit = (
+                item.max_pixels if item.max_pixels is not None else context.max_pixels
+            )
             max_pixels = (
                 None
                 if item.measure_only or item.renderer == TextRenderer.SUBTITLE
-                else context.max_pixels
+                else effective_limit
             )
             if (
                 (locale == "en" or fallback)

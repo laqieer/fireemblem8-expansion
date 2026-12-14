@@ -607,6 +607,10 @@ def build_fixed_width_label_metrics(
                     used_fallback = payload is not None
                 if payload is None:
                     continue
+                # Stock empty message 0x0000 is an unused placeholder sentinel in base tables,
+                # whereas any non-empty message allocated at 0x0000 must still satisfy surface bounds.
+                if target == 0 and payload in (b"\x00", ""):
+                    continue
                 if used_fallback:
                     used_fallback_ids.add(target)
                 if isinstance(payload, bytes):
