@@ -1772,6 +1772,11 @@ def build_game_catalog(
             if renderer_observations is not None
             else None
         )
+        compiled_direct_system_widths = (
+            renderer_observations.get("direct_system_widths")
+            if renderer_observations is not None
+            else None
+        )
         compiled_direct_talk = (
             renderer_observations["direct_talk"]
             if renderer_observations is not None
@@ -1794,6 +1799,11 @@ def build_game_catalog(
         )
         compiled_direct_cg_widths = (
             renderer_observations["direct_cg_widths"]
+            if renderer_observations is not None
+            else None
+        )
+        compiled_direct_cg_auto_size = (
+            renderer_observations.get("direct_cg_auto_size")
             if renderer_observations is not None
             else None
         )
@@ -1837,12 +1847,14 @@ def build_game_catalog(
             event_root=event_root_path,
             compiled_models=compiled_models,
             compiled_direct_system=compiled_direct_system,
+            compiled_direct_system_widths=compiled_direct_system_widths,
             compiled_direct_single_line_system=compiled_direct_single_line_system,
             compiled_direct_talk=compiled_direct_talk,
             compiled_direct_box=compiled_direct_box,
             compiled_direct_helpbox=compiled_direct_helpbox,
             compiled_direct_cg=compiled_direct_cg,
             compiled_direct_cg_widths=compiled_direct_cg_widths,
+            compiled_direct_cg_auto_size=compiled_direct_cg_auto_size,
             compiled_direct_subtitle=compiled_direct_subtitle,
             compiled_ending_targets=compiled_ending_targets,
             compiled_ending_title_targets=compiled_ending_title_targets,
@@ -1868,12 +1880,14 @@ def build_game_catalog(
                 event_root=event_root_path,
                 compiled_models=compiled_models,
                 compiled_direct_system=compiled_direct_system,
+                compiled_direct_system_widths=compiled_direct_system_widths,
                 compiled_direct_single_line_system=compiled_direct_single_line_system,
                 compiled_direct_talk=compiled_direct_talk,
                 compiled_direct_box=compiled_direct_box,
                 compiled_direct_helpbox=compiled_direct_helpbox,
                 compiled_direct_cg=compiled_direct_cg,
                 compiled_direct_cg_widths=compiled_direct_cg_widths,
+                compiled_direct_cg_auto_size=compiled_direct_cg_auto_size,
                 compiled_direct_subtitle=compiled_direct_subtitle,
                 compiled_ending_targets=compiled_ending_targets,
                 compiled_ending_title_targets=compiled_ending_title_targets,
@@ -2294,6 +2308,11 @@ def admit_english_catalog(
                 if renderer_observations is not None
                 else None
             ),
+            compiled_direct_system_widths=(
+                renderer_observations.get("direct_system_widths")
+                if renderer_observations is not None
+                else None
+            ),
             compiled_direct_single_line_system=(
                 renderer_observations.get("direct_single_line_system")
                 if renderer_observations is not None
@@ -2321,6 +2340,11 @@ def admit_english_catalog(
             ),
             compiled_direct_cg_widths=(
                 renderer_observations["direct_cg_widths"]
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_cg_auto_size=(
+                renderer_observations.get("direct_cg_auto_size")
                 if renderer_observations is not None
                 else None
             ),

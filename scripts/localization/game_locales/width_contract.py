@@ -75,6 +75,7 @@ class RendererRequirement:
     measure_only: bool = False
     max_pixels: int | None = None
     max_lines: int | None = None
+    cg_auto_size: bool = False
 
 
 def _tokenize_payload(
@@ -1014,6 +1015,7 @@ def validate_payload_width(
     renderer: TextRenderer = TextRenderer.TEXT,
     substitution_bounds: SubstitutionBounds | None = None,
     max_lines: int | None = None,
+    cg_auto_size: bool = False,
 ) -> Dict[str, int]:
     """Reject any control-delimited rendered line exceeding its VWF or row limit."""
 
@@ -1040,10 +1042,34 @@ def validate_payload_width(
                 )
             pos += 1
 
+    tokens = _tokenize_payload(
+        payload, source_name=source_name, native_english=metrics.is_native_english
+    )
+    if cg_auto_size:
+        # Mirror src/cgtext.c:GetCgTextBoxDimensions (lines 863-925) and
+        # CgText_Init (line 356: `for (i = 0; i <= proc->boxHeight / 2; i++)`
+        # over 6-entry `gCgTextSt.texts[6]` in include/cgtext.h).
+        cur_h = 16
+        max_h = 0
+        for tok in tokens:
+            if tok.kind == "control" and tok.control is not None:
+                if tok.control in (0x01, 0x18, 0x19):
+                    cur_h += 16
+                elif tok.control in (0x02, 0x03):
+                    if cur_h > max_h:
+                        max_h = cur_h
+                    cur_h = 0
+        if cur_h > max_h:
+            max_h = cur_h
+        required_slots = (max_h // 8) // 2 + 1
+        if required_slots > 6:
+            raise TextWidthContractError(
+                f"{source_name}: auto-sized CG page requires {required_slots} Text slots "
+                f"(height {max_h}px), exceeding 6-slot CgTextSt.texts capacity"
+            )
+
     return validate_token_widths(
-        _tokenize_payload(
-            payload, source_name=source_name, native_english=metrics.is_native_english
-        ),
+        tokens,
         metrics=metrics,
         max_pixels=max_pixels,
         source_name=source_name,
@@ -1385,12 +1411,14 @@ def classify_targets(
     event_root: Path | None = None,
     compiled_models: Mapping[int, Tuple[EventContinuationModel, ...]] | None = None,
     compiled_direct_system: Mapping[int, Tuple[str, ...]] | None = None,
+    compiled_direct_system_widths: Mapping[int, int] | None = None,
     compiled_direct_single_line_system: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_talk: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_box: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_helpbox: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg_widths: Mapping[int, int] | None = None,
+    compiled_direct_cg_auto_size: Iterable[int] | None = None,
     compiled_direct_subtitle: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_ending_targets: Iterable[int] | None = None,
     compiled_ending_title_targets: Iterable[int] | None = None,
@@ -1407,7 +1435,7 @@ def classify_targets(
 
     if target_payloads is not None and len(target_payloads) != target_count:
         raise TextWidthContractError("renderer payloads differ from the active target set")
-    uses: Dict[int, Dict[Tuple[str, TextRenderer, str, bool, int | None, int | None], set[str]]] = {
+    uses: Dict[int, Dict[Tuple[str, TextRenderer, str, bool, int | None, int | None, bool], set[str]]] = {
         target: {} for target in range(target_count)
     }
 
@@ -1421,6 +1449,7 @@ def classify_targets(
         measure_only: bool = False,
         max_pixels: int | None = None,
         max_lines: int | None = None,
+        cg_auto_size: bool = False,
     ) -> None:
         if target not in uses:
             raise TextWidthContractError(
@@ -1433,6 +1462,7 @@ def classify_targets(
             measure_only,
             max_pixels,
             max_lines,
+            cg_auto_size,
         )
         uses[target].setdefault(key, set()).add(source)
 
@@ -1602,25 +1632,30 @@ def classify_targets(
 
     if compiled_direct_system is not None:
         single_line_map = compiled_direct_single_line_system or {}
+        sys_widths = compiled_direct_system_widths or {}
         for target_id, reasons in compiled_direct_system.items():
             if target_id in uses:
                 is_single = target_id in single_line_map
+                sys_limit = sys_widths.get(target_id)
                 for reason in reasons:
                     add(
                         target_id,
                         registry.default_context,
                         TextRenderer.TEXT,
                         reason,
+                        max_pixels=sys_limit,
                         max_lines=1 if is_single else None,
                     )
         for target_id, reasons in single_line_map.items():
             if target_id in uses and target_id not in compiled_direct_system:
+                sys_limit = sys_widths.get(target_id)
                 for reason in reasons:
                     add(
                         target_id,
                         registry.default_context,
                         TextRenderer.TEXT,
                         reason,
+                        max_pixels=sys_limit,
                         max_lines=1,
                     )
     else:
@@ -1689,17 +1724,21 @@ def classify_targets(
             for reason in reasons
         ]
         cg_widths = compiled_direct_cg_widths or {}
+        cg_auto_ids = frozenset(compiled_direct_cg_auto_size or ())
     else:
         raw_cg, cg_widths = _direct_cg_target_ids(repo_root, target_count)
         cg_items = list(raw_cg.items())
+        cg_auto_ids = frozenset()
     for target_id, reason in cg_items:
         cg_limit = cg_widths.get(target_id)
+        is_auto = target_id in cg_auto_ids
         add(
             target_id,
             registry.cg_context,
             TextRenderer.CG,
             reason,
             max_pixels=cg_limit,
+            cg_auto_size=is_auto,
         )
         add(
             target_id,
@@ -1708,6 +1747,7 @@ def classify_targets(
             reason + " Talk-font box measurement",
             measure_only=True,
             max_pixels=cg_limit,
+            cg_auto_size=is_auto,
         )
 
     if compiled_direct_subtitle is not None:
@@ -1752,11 +1792,22 @@ def classify_targets(
     assigned = {
         target_id: tuple(
             RendererRequirement(
-                context, renderer, style, tuple(sorted(sources)), measure_only, max_pixels, max_lines
+                context,
+                renderer,
+                style,
+                tuple(sorted(sources)),
+                measure_only,
+                max_pixels,
+                max_lines,
+                cg_auto_size,
             )
-            for (context, renderer, style, measure_only, max_pixels, max_lines), sources in sorted(
+            for (
+                context, renderer, style, measure_only, max_pixels, max_lines, cg_auto_size
+            ), sources in sorted(
                 requirements.items(),
-                key=lambda kv: (kv[0][0], kv[0][1].value, kv[0][2], kv[0][3], kv[0][4] or 0, kv[0][5] or 0),
+                key=lambda kv: (
+                    kv[0][0], kv[0][1].value, kv[0][2], kv[0][3], kv[0][4] or 0, kv[0][5] or 0, kv[0][6]
+                ),
             )
         )
         for target_id, requirements in uses.items()
@@ -1778,12 +1829,14 @@ def apply_width_contract(
     event_root: Path | None = None,
     compiled_models: Mapping[int, Tuple[EventContinuationModel, ...]] | None = None,
     compiled_direct_system: Mapping[int, Tuple[str, ...]] | None = None,
+    compiled_direct_system_widths: Mapping[int, int] | None = None,
     compiled_direct_single_line_system: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_talk: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_box: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_helpbox: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg_widths: Mapping[int, int] | None = None,
+    compiled_direct_cg_auto_size: Iterable[int] | None = None,
     compiled_direct_subtitle: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_ending_targets: Iterable[int] | None = None,
     compiled_ending_title_targets: Iterable[int] | None = None,
@@ -1817,12 +1870,14 @@ def apply_width_contract(
         event_root=event_root,
         compiled_models=compiled_models,
         compiled_direct_system=compiled_direct_system,
+        compiled_direct_system_widths=compiled_direct_system_widths,
         compiled_direct_single_line_system=compiled_direct_single_line_system,
         compiled_direct_talk=compiled_direct_talk,
         compiled_direct_box=compiled_direct_box,
         compiled_direct_helpbox=compiled_direct_helpbox,
         compiled_direct_cg=compiled_direct_cg,
         compiled_direct_cg_widths=compiled_direct_cg_widths,
+        compiled_direct_cg_auto_size=compiled_direct_cg_auto_size,
         compiled_direct_subtitle=compiled_direct_subtitle,
         compiled_ending_targets=compiled_ending_targets,
         compiled_ending_title_targets=compiled_ending_title_targets,
@@ -1974,6 +2029,7 @@ def apply_width_contract(
                 renderer=item.renderer,
                 substitution_bounds=sub_bounds_by_style[item.style],
                 max_lines=None if item.measure_only else item.max_lines,
+                cg_auto_size=item.cg_auto_size,
             )
             observations.append({
                 "context": item.context,
