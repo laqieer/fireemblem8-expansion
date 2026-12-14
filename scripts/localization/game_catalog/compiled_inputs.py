@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -44,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 10
+OBSERVATION_SCHEMA_VERSION = 11
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 
 # Exact item-index article rules from src/bmitem.c:GetItemNameWithArticle.
@@ -4150,11 +4151,31 @@ def observe_compile_unit(
             - unit_static_defined_names
         )
 
+    source_file = (
+        source_override
+        if source_override is not None
+        else (
+            (source_root / unit["compiler_input"])
+            if (use_preprocessed and unit["preprocessor_argv"])
+            else (source_root / unit["selected_source"])
+        )
+    )
+    try:
+        source_sha256 = hashlib.sha256(source_file.read_bytes()).hexdigest()
+    except OSError as error:
+        raise CompiledInputError(
+            f"{unit['selected_source']}: cannot hash selected source {source_file}: {error}"
+        ) from error
+
     return {
         "schema_version": OBSERVATION_SCHEMA_VERSION,
         "kind": OBSERVATION_KIND,
         "logical_source": unit["logical_source"],
         "selected_source": unit["selected_source"],
+        "compiler_input": unit["compiler_input"],
+        "compiler_argv": list(unit["compiler_argv"]),
+        "preprocessor_argv": list(unit["preprocessor_argv"]),
+        "source_sha256": source_sha256,
         "object": unit["object"],
         "direct_calls": direct_calls,
         "shop_calls": shop_calls,
@@ -4219,10 +4240,61 @@ def write_unit_observation(
     return observation
 
 
-def _load_unit_observation(path: Path, unit: CompileUnit) -> dict[str, Any] | None:
+def _depfile_prereqs_are_fresh(depfile_path: Path, obs_mtime_ns: int, source_root: Path) -> bool:
+    """Return False if any prerequisite recorded in a GNU Make .d depfile is missing or newer than obs."""
+    if not depfile_path.is_file():
+        return True
+    try:
+        raw = depfile_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    joined = raw.replace("\\\n", " ")
+    colon = joined.find(":")
+    if colon < 0:
+        return False
+    # Split respecting backslash-escaped spaces in Make depfiles.
+    body = joined[colon + 1 :]
+    tokens: list[str] = []
+    cur: list[str] = []
+    idx = 0
+    while idx < len(body):
+        ch = body[idx]
+        if ch == "\\" and idx + 1 < len(body) and body[idx + 1] in (" ", "\\", "#"):
+            cur.append(body[idx + 1])
+            idx += 2
+            continue
+        if ch.isspace():
+            if cur:
+                tokens.append("".join(cur))
+                cur = []
+        else:
+            cur.append(ch)
+        idx += 1
+    if cur:
+        tokens.append("".join(cur))
+    for tok in tokens:
+        dep = Path(tok)
+        if not dep.is_absolute():
+            dep = source_root / dep
+        try:
+            if dep.stat().st_mtime_ns > obs_mtime_ns:
+                return False
+        except OSError:
+            return False
+    return True
+
+
+def _load_unit_observation(
+    path: Path,
+    unit: CompileUnit,
+    *,
+    source_root: Path,
+    generated_catalog_dir: Path | None = None,
+) -> dict[str, Any] | None:
     if not path.is_file():
         return None
     try:
+        obs_stat = path.stat()
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise CompiledInputError(f"{path}: malformed native text observation: {error}") from error
@@ -4232,7 +4304,29 @@ def _load_unit_observation(path: Path, unit: CompileUnit) -> dict[str, Any] | No
         or data.get("kind") != OBSERVATION_KIND
         or data.get("logical_source") != unit["logical_source"]
         or data.get("selected_source") != unit["selected_source"]
+        or data.get("compiler_input") != unit["compiler_input"]
+        or data.get("compiler_argv") != unit["compiler_argv"]
+        or data.get("preprocessor_argv") != unit["preprocessor_argv"]
     ):
+        return None
+    source_file = (
+        (Path(generated_catalog_dir) / OUTPUT_SOURCE_NAME)
+        if (
+            generated_catalog_dir is not None
+            and unit["logical_source"] == "src/localized_game_text-catalog.c"
+        )
+        else (source_root / unit["selected_source"])
+    )
+    if not source_file.is_file():
+        return None
+    try:
+        cur_sha = hashlib.sha256(source_file.read_bytes()).hexdigest()
+    except OSError:
+        return None
+    if data.get("source_sha256") != cur_sha:
+        return None
+    dep_path = Path(str(path)[: -len(".textobs.json")] + ".textobs.d") if str(path).endswith(".textobs.json") else path.with_suffix(".d")
+    if not _depfile_prereqs_are_fresh(dep_path, obs_stat.st_mtime_ns, source_root):
         return None
     return data
 
@@ -4256,7 +4350,12 @@ def collect_compiled_observations(
 
     for index, unit in enumerate(units):
         obs_path = observation_path_for_unit(unit, observations_dir=observations_dir)
-        loaded = _load_unit_observation(obs_path, unit)
+        loaded = _load_unit_observation(
+            obs_path,
+            unit,
+            source_root=root,
+            generated_catalog_dir=generated_catalog_dir,
+        )
         if loaded is not None:
             results[index] = loaded
         else:

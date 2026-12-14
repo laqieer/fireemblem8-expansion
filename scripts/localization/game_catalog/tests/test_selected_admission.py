@@ -3071,6 +3071,72 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             conts_chain, _ = validate_compiled_references(ctx_three, target_count=3)
             self.assertEqual({m.continuation_count for m in conts_chain[1]}, {1})
 
+            # 28 (Round-23). Cached .textobs.json is invalidated on source edit, compiler-flag
+            # change, or newer included header so stale observations never admit dangling IDs!
+            from scripts.localization.game_catalog.compiled_inputs import (
+                observation_path_for_unit,
+                write_unit_observation,
+            )
+            obs_dir = work / "obs_cache"
+            hdr_file = work / "stale_hdr.h"
+            hdr_file.write_text("#define STALE_MSG_ID 1\n", encoding="ascii")
+            src.write_text(
+                '#include "global.h"\n'
+                f'#include "{hdr_file}"\n'
+                "#ifdef FORCE_BAD_MSG\n"
+                "void ProbeCache(void) { GetStringFromIndex(99); }\n"
+                "#else\n"
+                "void ProbeCache(void) { GetStringFromIndex(STALE_MSG_ID); }\n"
+                "#endif\n",
+                encoding="ascii",
+            )
+            cache_unit = _unit_dict(
+                self.compiler,
+                logical_source="src/probe_r15.c",
+                source_path=src,
+                object_path=work / "probe_r15.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            ctx_cache = _write_context(work / "ctx_cache.json", [cache_unit])
+            obs_path = observation_path_for_unit(cache_unit, observations_dir=obs_dir)
+            dep_path = Path(str(obs_path)[: -len(".textobs.json")] + ".textobs.d")
+            write_unit_observation(
+                cache_unit,
+                source_root=ROOT,
+                output_path=obs_path,
+                depfile_path=dep_path,
+            )
+            validate_compiled_references(ctx_cache, target_count=3, observations_dir=obs_dir)
+
+            # (a) Compiler flag change (-DFORCE_BAD_MSG) invalidates cached observation!
+            flag_unit = _unit_dict(
+                self.compiler,
+                logical_source="src/probe_r15.c",
+                source_path=src,
+                object_path=work / "probe_r15.o",
+                extra_flags=("-O0", "-g2", "-DFORCE_BAD_MSG"),
+            )
+            ctx_flag = _write_context(work / "ctx_cache_flag.json", [flag_unit])
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx_flag, target_count=3, observations_dir=obs_dir)
+
+            # (b) Included header edit (newer mtime than obs_path) invalidates cached observation!
+            hdr_file.write_text("#define STALE_MSG_ID 99\n", encoding="ascii")
+            obs_mtime_ns = obs_path.stat().st_mtime_ns
+            os.utime(hdr_file, ns=(obs_mtime_ns + 2_000_000_000, obs_mtime_ns + 2_000_000_000))
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx_cache, target_count=3, observations_dir=obs_dir)
+
+            # (c) Direct source file edit invalidates cached observation via source_sha256!
+            hdr_file.write_text("#define STALE_MSG_ID 1\n", encoding="ascii")
+            os.utime(hdr_file, ns=(obs_mtime_ns - 1_000_000_000, obs_mtime_ns - 1_000_000_000))
+            src.write_text(
+                '#include "global.h"\nvoid ProbeCache(void) { GetStringFromIndex(99); }\n',
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx_cache, target_count=3, observations_dir=obs_dir)
+
 
 if __name__ == "__main__":
     unittest.main()
