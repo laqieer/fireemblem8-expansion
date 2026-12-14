@@ -19,8 +19,13 @@
 
 EWRAM_DATA struct CgTextSt gCgTextSt = { 0 };
 
-#ifdef FE8_TEXT_UTF8_ENABLED
+#if defined(FE8_TEXT_UTF8_ENABLED) || defined(MODERN)
 #define CG_TEXT_NAME_BUFFER_CAPACITY 0x100u
+#ifdef FE8_TEXT_UTF8_ENABLED
+#define CG_TEXT_STREAM_NEXT(text, out) TextUtf8_Next((text), (out))
+#else
+#define CG_TEXT_STREAM_NEXT(text, out) TextUtf8_NextLegacy((text), (out))
+#endif
 
 static int CgText_CopyName(char *buffer, u32 capacity, const char **source)
 {
@@ -39,7 +44,7 @@ static int CgText_CopyName(char *buffer, u32 capacity, const char **source)
 
     for (;;)
     {
-        next = TextUtf8_Next(cursor, &token);
+        next = CG_TEXT_STREAM_NEXT(cursor, &token);
         if (token.kind == TEXT_UTF8_TOKEN_END)
         {
             status = 2;
@@ -69,91 +74,6 @@ static int CgText_CopyName(char *buffer, u32 capacity, const char **source)
                 buffer[length++] = cursor[i];
         }
         cursor = next;
-    }
-
-    *source = cursor;
-    if (status == 0)
-    {
-        buffer[length] = '\0';
-        return TRUE;
-    }
-
-    for (i = 0; i + 1 < capacity; i++)
-    {
-        const char *marker =
-            status == 1
-                ? LOCALIZED_GAME_TEXT_MARKER_OVERFLOW
-                : LOCALIZED_GAME_TEXT_MARKER_CORRUPT;
-
-        if (marker[i] == '\0')
-            break;
-        buffer[i] = marker[i];
-    }
-    if (capacity != 0)
-        buffer[i] = '\0';
-    return FALSE;
-}
-
-#elif defined(MODERN)
-#define CG_TEXT_NAME_BUFFER_CAPACITY 0x100u
-
-static int CgText_CopyName(char *buffer, u32 capacity, const char **source)
-{
-    const char *cursor = *source;
-    u32 length = 0;
-    u32 i;
-    int status = 0;
-
-    if (buffer == NULL || capacity == 0)
-        return FALSE;
-
-    for (;;)
-    {
-        u8 b0 = (u8)cursor[0];
-        u32 step = 1;
-
-        if (b0 == '\0')
-        {
-            status = 2;
-            break;
-        }
-        if (b0 == CHFE_L_NL)
-        {
-            cursor++;
-            break;
-        }
-        if (b0 == 0x80u)
-        {
-            if (cursor[1] == '\0')
-            {
-                status = 2;
-                cursor++;
-                break;
-            }
-            step = 2;
-        }
-        else if (b0 == CHFE_L_LoadFace)
-        {
-            if (cursor[1] == '\0' || cursor[2] == '\0')
-            {
-                status = 2;
-                cursor++;
-                break;
-            }
-            step = 3;
-        }
-
-        if (step > capacity - 1 - length)
-        {
-            if (status == 0)
-                status = 1;
-        }
-        else if (status == 0)
-        {
-            for (i = 0; i < step; i++)
-                buffer[length++] = cursor[i];
-        }
-        cursor += step;
     }
 
     *source = cursor;
@@ -293,23 +213,16 @@ void CgText_DrawNameBox(struct CgTextMainProc * proc)
 {
     struct Font font;
     struct Text th;
-#ifdef FE8_TEXT_UTF8_ENABLED
+#if defined(FE8_TEXT_UTF8_ENABLED) || defined(MODERN)
     struct TextUtf8Token token;
     const char *next;
     char buf[CG_TEXT_NAME_BUFFER_CAPACITY];
 
-    next = TextUtf8_Next(proc->str, &token);
+    next = CG_TEXT_STREAM_NEXT(proc->str, &token);
     if (token.kind == TEXT_UTF8_TOKEN_EXTENDED_CONTROL
         && token.payload == 0x23)
     {
         proc->str = next;
-        CgText_CopyName(buf, CG_TEXT_NAME_BUFFER_CAPACITY, &proc->str);
-#elif defined(MODERN)
-    char buf[CG_TEXT_NAME_BUFFER_CAPACITY];
-
-    if (((u8)proc->str[0] == 0x80u) && ((u8)proc->str[1] == 0x23u)) // [SetName]
-    {
-        proc->str += 2;
         CgText_CopyName(buf, CG_TEXT_NAME_BUFFER_CAPACITY, &proc->str);
 #else
     char buf[32];
