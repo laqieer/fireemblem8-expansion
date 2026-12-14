@@ -653,3 +653,6 @@ deliberate mismatch control, and no-auto-refresh boundary.
 [`TC-PLAYTEST-STUB-AUDIT-001`](../../docs/test-cases/core-framework.md#tc-playtest-stub-audit-001-dedicated-former-stub-scenario-checks-and-retained-stub-guards)
 records the focused host-only former-stub deduplication checks, mutation
 controls, and retained stub/semantic-checkpoint guards.
+[`TC-PLAYTEST-STARTER-HOST-001`](../../docs/test-cases/core-framework.md#tc-playtest-starter-host-001-honor-host-only-mode-in-starter-elf-binding-tests)
+records the starter ELF probe-binding host-only pre-access skip and normal-mode
+binding controls.

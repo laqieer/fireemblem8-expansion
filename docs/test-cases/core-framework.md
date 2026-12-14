@@ -1530,6 +1530,100 @@ mutate committed scenarios or fingerprints. These are host-fixture checks only:
 do not infer live-ROM execution from host-only tests, and do not claim a
 material CI speedup from test-count reduction alone.
 
+## TC-PLAYTEST-STARTER-HOST-001: Honor host-only mode in starter ELF binding tests
+
+- **Feature / originating issue:** `runtime-playtest-harness` /
+  [#452](https://github.com/laqieer/fireemblem8-expansion/issues/452).
+- **Supported configuration or artifact:** clean source checkout with Python 3
+  running the host-only playtest lane (`GBA_PLAYTEST_HOST_ONLY=1`) and normal
+  mode with disposable synthetic ELF paths and a test-owned `MODERN_NM` script;
+  live ELF binding remains covered by `expansion-modern-starter-hook-check` and
+  `expansion-modern-starter-qol-check`.
+- **Prerequisites and clean starting state:** clean repository checkout with no
+  required pre-built ROM or ELF; each test creates and cleans up only its own
+  disposable files under ignored `build/`.
+
+### Actions
+
+1. Run the starter scenario and host-only regression modules in explicit
+   host-only mode:
+
+   ```sh
+   GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests \
+     python3 -m unittest -v test_starter_features_scenarios test_host_only_mode
+   ```
+
+2. Run the focused starter host-only and normal-mode controls in
+   `test_host_only_mode.py`:
+   - Under `GBA_PLAYTEST_HOST_ONLY=1`, execute both methods on
+     `StarterProbeBindingTests` across absent, partially built, and fully
+     staged synthetic starter/default debug/release ELF sets with
+     `host_mode.modern_elf`, `Path.is_file`, `Path.stat`, `Path.open`,
+     `os.stat`, `builtins.open`, and
+     `check_starter_probe_addresses.check_bindings` poisoned, while also
+     running `StarterHookScenarioSchemaTests`.
+   - With `GBA_PLAYTEST_HOST_ONLY` unset, execute both methods across absent
+     (0/4), partially built (2/4), and fully present (4/4) synthetic ELF sets
+     using a disposable `MODERN_NM` script so the real
+     `check_starter_probe_addresses.check_bindings` validates all four committed
+     debug/release enabled/default scenario and fingerprint pairs per method.
+3. Run the existing focused probe-binding tool suite to retain real symbol
+   resolution, configured `nm`, and Make-threading evidence:
+
+   ```sh
+   PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests \
+     python3 -m unittest -v test_probe_bindings
+   ```
+
+### Expected result
+
+In host-only mode, `StarterProbeBindingTests` skips before any path lookup,
+stat, open, or checker invocation across absent, partial, and full artifact
+states (and leaves every staged ELF byte-, size-, and mtime-identical), while
+all four host-safe tests in `StarterHookScenarioSchemaTests` still run and pass.
+In normal mode, absent and partial ELF sets skip explicitly without invoking
+`check_bindings`, and all four supplied ELFs per method reach the real
+`check_starter_probe_addresses.check_bindings` checker and validate all eight
+committed scenario/fingerprint pairs.
+
+### Negative control
+
+On pre-fix `StarterHookScenarioSchemaTests` (and when bypassing
+`StarterProbeBindingTests.setUpClass`), both binding methods probe
+`Path.is_file` under `GBA_PLAYTEST_HOST_ONLY=1` and fail against the poisoned
+probe. Removing `StarterProbeBindingTests` from `host_mode.LIVE_TEST_CLASSES`
+or removing its `@host_mode.live_artifact_testcase` guard fails
+`test_host_only_mode.py`. Supplying a mismatched symbol size through
+`MODERN_NM` in normal mode raises `ProbeBindingError` from the real binding
+checker. Owned temporary and generated-homebrew paths remain classified as
+host-safe without claiming arbitrary Python origin analysis (`#405` is
+separate).
+
+### Interactions and save compatibility
+
+Reuses the existing `host_mode.py` central guard, registry, and `modern_elf`
+path seam with no new service, feature flag, or final gate. No gameplay, save
+layout or epoch, localization, configuration identity, generated game data,
+ROM/RAM, or archival build behavior changes.
+
+### Automation
+
+- `GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_starter_features_scenarios test_host_only_mode`
+  — `tools/gba-playtest/tests/test_starter_features_scenarios.py`.
+- `PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_host_only_mode.HostOnlyClassificationTests.test_starter_elf_binding_owner_requires_registration_and_guard test_host_only_mode.HostOnlyLiveClassArtifactTimingTests.test_starter_probe_binding_skips_before_access_in_host_only_mode test_host_only_mode.HostOnlyLiveClassArtifactTimingTests.test_starter_probe_binding_normal_mode_missing_partial_and_present_paths`
+  — `tools/gba-playtest/tests/test_host_only_mode.py`.
+- `PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_probe_bindings`
+  — `tools/gba-playtest/tests/test_probe_bindings.py`.
+
+### Cleanup and limitations
+
+Each test automatically deletes only its own disposable `TemporaryDirectory`
+fixtures under ignored `build/`. This host regression proves pre-access
+host-only isolation, guard/registration enforcement, and normal-mode real
+binding-checker dispatch against synthetic ELFs; live linked ARM ELF
+verification remains owned by `expansion-modern-starter-hook-check` and
+`expansion-modern-starter-qol-check`.
+
 ## TC-CORE-008: Upstream scan records a human decision
 
 - **Feature / originating issue:** `upstream-port-tooling` /
