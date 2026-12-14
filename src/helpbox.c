@@ -535,7 +535,11 @@ void HelpBoxIntroDrawTexts(struct ProcHelpBoxIntro * proc)
     {
         // GetStringFromIndex writes to sMsgString.buffer1, which is then used by StringInsertSpecialPrefixByCtrl a couple lines later
         GetStringFromIndex(proc->msg);
+#ifdef MODERN
+        otherProc->string = StringInsertSpecialPrefixIfNeeded();
+#else
         otherProc->string = StringInsertSpecialPrefixByCtrl();
+#endif
     }
     otherProc->chars_per_step = 1;
     otherProc->step = 0;
@@ -1596,7 +1600,11 @@ void DrawBoxDialogueText(int x, int y, int msg) {
     // ??
     GetStringFromIndex(proc->mid);
 
+#ifdef MODERN
+    GetBoxDialogueSize(StringInsertSpecialPrefixIfNeeded(), &wInner, &hInner);
+#else
     GetBoxDialogueSize(StringInsertSpecialPrefixByCtrl(), &wInner, &hInner);
+#endif
 
     SetTextFontGlyphs(0);
 
@@ -2231,7 +2239,11 @@ void BoxDialogueDrawTextProc_Init(struct HelpBox8A01800Proc * proc) {
 
     GetStringFromIndex(proc->unk_5c);
 
+#ifdef MODERN
+    otherProc->str = StringInsertSpecialPrefixIfNeeded();
+#else
     otherProc->str = StringInsertSpecialPrefixByCtrl();
+#endif
     otherProc->unk_54 = proc->unk_2c;
     otherProc->unk_55 = proc->unk_30;
 

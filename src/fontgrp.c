@@ -719,7 +719,7 @@ void GetStringTextBox(const char* _str, int *out_width, int *out_height)
 #ifdef MODERN
     (void)_str;
     GetStringTextBoxFromString(
-        StringInsertSpecialPrefixByCtrl(),
+        StringInsertSpecialPrefixIfNeeded(),
         out_width,
         out_height);
 #else

@@ -992,7 +992,11 @@ void EventText_StartBoxDialogueMsg(struct EventEngineProc * proc, u16 stringInde
         int boxWidth, boxHeight;
         GetStringFromIndex(stringIndex);
 
+#ifdef MODERN
+        GetBoxDialogueSize(StringInsertSpecialPrefixIfNeeded(), &boxWidth, &boxHeight);
+#else
         GetBoxDialogueSize(StringInsertSpecialPrefixByCtrl(), &boxWidth, &boxHeight);
+#endif
 
         if (x == (u8)(-1))
             x = (224 - boxWidth) / 2 - 8;

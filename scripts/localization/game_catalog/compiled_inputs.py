@@ -111,7 +111,10 @@ DIRECT_MESSAGE_CALLS: Mapping[str, tuple[int, ...]] = {
     "StartArenaDialogue": (0,),
     "StartBoxDialogue": (2,),
     "StartBoxDialogueExt": (2,),
+    "StartBoxDialogueDrawText": (0,),
     "NewPopup_VerySimple": (0,),
+    "StartBrownTextBox": (0,),
+    "StartBrownTextBoxCore": (2,),
 }
 
 _SPECIAL_TRANSFORM_CALLS = frozenset((
@@ -122,6 +125,7 @@ _SPECIAL_TRANSFORM_CALLS = frozenset((
     "StartPrepErrorHelpbox",
     "StartBoxDialogue",
     "StartBoxDialogueExt",
+    "StartBoxDialogueDrawText",
 ))
 # StartCgText calls StringInsertSpecialPrefixByCtrl only when DoesStringContainTact() succeeds (src/cgtext.c:608,671).
 _CONDITIONAL_SPECIAL_TRANSFORM_CALLS = frozenset(("StartCgText",))
@@ -300,15 +304,31 @@ def _select_readelf(unit: CompileUnit, linker: str | None = None) -> str:
     raise CompiledInputError("readelf tool is unavailable for native text observation")
 
 
+_INCBIN_STUB_MARKER = "__FE8_INCBIN_STUB__"
 _INCBIN_STUB_DEFINES: tuple[str, ...] = (
-    "-DINCBIN_U8(...)={0}",
-    "-DINCBIN_U16(...)={0}",
-    "-DINCBIN_U32(...)={0}",
-    "-DINCBIN_S8(...)={0}",
-    "-DINCBIN_S16(...)={0}",
-    "-DINCBIN_S32(...)={0}",
-    "-DINCBIN(...)={0}",
+    f"-DINCBIN_U8(...)={_INCBIN_STUB_MARKER}({{0}})",
+    f"-DINCBIN_U16(...)={_INCBIN_STUB_MARKER}({{0}})",
+    f"-DINCBIN_U32(...)={_INCBIN_STUB_MARKER}({{0}})",
+    f"-DINCBIN_S8(...)={_INCBIN_STUB_MARKER}({{0}})",
+    f"-DINCBIN_S16(...)={_INCBIN_STUB_MARKER}({{0}})",
+    f"-DINCBIN_S32(...)={_INCBIN_STUB_MARKER}({{0}})",
+    f"-DINCBIN(...)={_INCBIN_STUB_MARKER}({{0}})",
 )
+_INCBIN_DECL_RE = re.compile(
+    rf"\b([A-Za-z_]\w*)\s*(?:\[[^\]]*\]\s*)*=\s*{_INCBIN_STUB_MARKER}\s*\("
+)
+
+
+def _extract_and_strip_incbin_stubs(pre_path: Path) -> set[str]:
+    """Record every active symbol whose initializer was stubbed from INCBIN_* and strip the marker."""
+    text = pre_path.read_text(encoding="utf-8", errors="replace")
+    if _INCBIN_STUB_MARKER not in text:
+        return set()
+    stubbed = {m.group(1) for m in _INCBIN_DECL_RE.finditer(text)}
+    # Also catch any anonymous/non-assignment INCBIN stub occurrences cleanly.
+    cleaned = text.replace(f"{_INCBIN_STUB_MARKER}({{0}})", "{0}")
+    pre_path.write_text(cleaned, encoding="utf-8")
+    return stubbed
 
 
 def _observation_preprocess_command(
@@ -1635,12 +1655,26 @@ def _build_dwarf_struct_field_map(
     ordered_members: dict[str, list[tuple[str, tuple[str, bool] | None]]] = {}
     scoped_tag_types: dict[tuple[str | None, str], list[str]] = {}
     local_var_types: dict[tuple[str, str], list[str]] = {}
+    local_int_array_vars: dict[tuple[str, str], tuple[int, bool]] = {}
     display_names: dict[str, str] = {}
 
     def _add_unique(mapping: dict[Any, list[str]], key: Any, val: str) -> None:
         bucket = mapping.setdefault(key, [])
         if val not in bucket:
             bucket.append(val)
+
+    def _int_array_elem_spec(type_off: int | None) -> tuple[int, bool] | None:
+        cur_die, _ = _unwrap_type(dies, type_off)
+        if cur_die is None or cur_die["tag"] != "DW_TAG_array_type":
+            return None
+        elem_off = _die_ref(cur_die, "DW_AT_type")
+        while True:
+            edie, _ = _unwrap_type(dies, elem_off)
+            if edie is not None and edie["tag"] == "DW_TAG_array_type":
+                elem_off = _die_ref(edie, "DW_AT_type")
+            else:
+                break
+        return _scalar_int_spec(dies, elem_off)
 
     def _nested_struct_info(type_off: int | None) -> tuple[str, bool] | None:
         cur_off = type_off
@@ -1674,9 +1708,14 @@ def _build_dwarf_struct_field_map(
             sub = _enclosing_subprogram(die_off)
             vname = _die_name(dies, die)
             if sub and vname:
-                info = _nested_struct_info(_die_type_ref(dies, die))
+                tref = _die_type_ref(dies, die)
+                info = _nested_struct_info(tref)
                 if info is not None:
                     _add_unique(local_var_types, (sub, vname), info[0])
+                else:
+                    aspec = _int_array_elem_spec(tref)
+                    if aspec is not None:
+                        local_int_array_vars[(sub, vname)] = aspec
             continue
         if tag not in ("DW_TAG_structure_type", "DW_TAG_union_type"):
             continue
@@ -1735,6 +1774,7 @@ def _build_dwarf_struct_field_map(
         ordered_members,
         scoped_tag_types,
         local_var_types,
+        local_int_array_vars,
         display_names,
     )
 
@@ -1969,6 +2009,14 @@ _LOCAL_INT_ARRAY_DECL_RE = re.compile(
     r"(?:=\s*(?:(?P<brace>\{.*\})|(?P<str>\"(?:\\.|[^\"\\])*\")))?\s*;",
     re.DOTALL,
 )
+# Typedef-based local integer arrays resolved via DWARF (e.g. `typedef u16 MessageId; const MessageId ids[2] = {1, 99};`).
+_LOCAL_TYPEDEF_ARRAY_DECL_RE = re.compile(
+    r"^\s*(?:(?:static|const|volatile|register)\s+)*"
+    r"(?P<type>[A-Za-z_]\w*)\s+"
+    r"(?:const\s+)?(?P<name>[A-Za-z_]\w*)\s*(?:\[[^\]]*\]\s*)+\s*"
+    r"(?:=\s*(?:(?P<brace>\{.*\})|(?P<str>\"(?:\\.|[^\"\\])*\")))?\s*;",
+    re.DOTALL,
+)
 
 
 def _decode_c_byte_string(literal: str, *, signed: bool = False) -> list[int]:
@@ -2068,7 +2116,11 @@ def _dominating_excluded_sentinels(
     enclosing_call_scopes: Sequence[tuple[int, int]] = (),
     ident_decl_scopes: Mapping[str, Sequence[tuple[int, int]]] | None = None,
 ) -> list[int]:
-    """Return sentinel values provably excluded for the exact indexed operand reaching call_pos."""
+    """Return sentinel values provably excluded for the exact side-effect-free indexed operand reaching call_pos."""
+    # Reject side-effecting subscripts (e.g. `ids[i++]`, assignments, function calls `fn(...)`,
+    # comma ops) while permitting pure C type casts like `(int)i`.
+    if re.search(r"\+\+|--|=|,|\b[A-Za-z_]\w*\s*\(", norm_index):
+        return []
     excluded: set[int] = set()
     cond_re = re.compile(
         rf"\bif\s*\(\s*(?:\([^)]*\)\s*)*\b{re.escape(sym)}\s*(\[(?:[^\[\]]+)\](?:\s*\[(?:[^\[\]]+)\])*)\s*"
@@ -2194,6 +2246,7 @@ def _parse_tree_original(
     ordered_struct_members: Mapping[str, list[tuple[str, tuple[str, bool] | None]]] | None = None,
     scoped_tag_types: Mapping[tuple[str | None, str], Sequence[str]] | None = None,
     local_var_types: Mapping[tuple[str, str], Sequence[str]] | None = None,
+    local_int_array_vars: Mapping[tuple[str, str], tuple[int, bool]] | None = None,
     display_names: Mapping[str, str] | None = None,
 ) -> tuple[
     list[dict[str, Any]],
@@ -2215,6 +2268,7 @@ def _parse_tree_original(
     ordered_map = ordered_struct_members or {}
     tag_types_map = scoped_tag_types or {}
     var_types_map = local_var_types or {}
+    int_arr_vars_map = local_int_array_vars or {}
     disp_map = display_names or {}
 
     def _resolve_dwarf_type_keys(caller_fn: str, vname: str | None, tag_name: str | None) -> list[str]:
@@ -2266,6 +2320,7 @@ def _parse_tree_original(
         scope_array_keys: dict[tuple[tuple[int, int], str], str] = {}
         ident_decl_scopes: dict[str, list[tuple[int, int]]] = {}
         declared_local_array_keys: set[str] = set()
+        declared_local_array_names: set[str] = set()
         elem_assigned_arrays: dict[str, list[int]] = {}
         elem_nonconst_arrays: set[str] = set()
 
@@ -2339,6 +2394,20 @@ def _parse_tree_original(
                     display_names=disp_map,
                 )
 
+        def _match_local_int_array_decl(text_line: str) -> tuple[str, str | None, str | None, bool] | None:
+            m = _LOCAL_INT_ARRAY_DECL_RE.match(text_line)
+            if m:
+                decl_type = m.group("type")
+                is_signed_byte = decl_type in ("s8", "int8_t") or "signed" in decl_type
+                return m.group("name"), m.group("brace"), m.group("str"), is_signed_byte
+            tm = _LOCAL_TYPEDEF_ARRAY_DECL_RE.match(text_line)
+            if tm:
+                vname = tm.group("name")
+                aspec = int_arr_vars_map.get((caller_fn, vname))
+                if aspec is not None:
+                    return vname, tm.group("brace"), tm.group("str"), aspec[1]
+            return None
+
         # Pass 1a: collect every local finite integer array & scalar declaration with its exact scope.
         line_spans: list[tuple[int, str, str]] = []
         offset = 0
@@ -2348,17 +2417,15 @@ def _parse_tree_original(
             line_text = raw_line.rstrip("\r\n")
             masked_text = m_line.rstrip("\r\n")
             line_spans.append((offset, line_text, masked_text))
-            arr_decl = _LOCAL_INT_ARRAY_DECL_RE.match(line_text)
-            if arr_decl:
-                vname = arr_decl.group("name")
-                init_brace = arr_decl.group("brace")
-                init_str = arr_decl.group("str")
-                decl_type = arr_decl.group("type")
+            arr_info = _match_local_int_array_decl(line_text)
+            if arr_info is not None:
+                vname, init_brace, init_str, is_signed_byte = arr_info
                 s_span = _innermost_scope(offset)
                 key = f"{caller_fn}::@{s_span[0]}:{s_span[1]}::{vname}"
                 scope_array_keys[(s_span, vname)] = key
                 ident_decl_scopes.setdefault(vname, []).append(s_span)
                 declared_local_array_keys.add(key)
+                declared_local_array_names.add(vname)
                 if init_brace is not None:
                     vals = _extract_brace_int_values(init_brace)
                     if vals is not None:
@@ -2366,7 +2433,6 @@ def _parse_tree_original(
                     else:
                         unresolved_local_arrays.add(key)
                 elif init_str is not None:
-                    is_signed_byte = decl_type in ("s8", "int8_t") or "signed" in decl_type
                     local_integer_arrays[key] = _decode_c_byte_string(
                         init_str, signed=is_signed_byte
                     )
@@ -2383,7 +2449,15 @@ def _parse_tree_original(
                 if key is not None:
                     return key, s_span[0]
             key = scope_array_keys.get((default_scope, name))
-            return (key, default_scope[0]) if key is not None else (None, 0)
+            if key is not None:
+                return key, default_scope[0]
+            # Fail closed if DWARF proves this is a local integer array whose declaration
+            # was never parsed in this function (never hijack an outer global after a sibling block).
+            if (caller_fn, name) in int_arr_vars_map and name not in declared_local_array_names:
+                fallback_key = f"{caller_fn}::dwarf_unresolved::{name}"
+                unresolved_local_arrays.add(fallback_key)
+                return fallback_key, 0
+            return None, 0
 
         def _resolve_local_struct(pos: int, name: str) -> list[str]:
             for s_span in _enclosing_scopes(scopes, pos):
@@ -2397,7 +2471,7 @@ def _parse_tree_original(
 
         # Pass 1b: track element writes & member assignments bound to exact lexical scopes.
         for line_off, line_text, masked_text in line_spans:
-            if _LOCAL_INT_ARRAY_DECL_RE.match(line_text):
+            if _match_local_int_array_decl(line_text) is not None:
                 continue
 
             for em in _LOCAL_ARRAY_ELEM_ASSIGN_RE.finditer(masked_text):
@@ -2567,6 +2641,61 @@ def _parse_tree_original(
                     if sentinels:
                         ref_entry["guarded_sentinels"] = sentinels
                     array_call_refs.append(ref_entry)
+                else:
+                    # Detect unsupported arithmetic/bitwise expressions over finite integer tables
+                    # (e.g. `ids[i] * 2`) so validation fails closed instead of silently skipping.
+                    bracket_depth = 0
+                    idx_pos = 0
+                    n_op = len(operand)
+                    while idx_pos < n_op:
+                        ch = operand[idx_pos]
+                        if ch == "[":
+                            bracket_depth += 1
+                            idx_pos += 1
+                            continue
+                        if ch == "]":
+                            bracket_depth = max(0, bracket_depth - 1)
+                            idx_pos += 1
+                            continue
+                        if bracket_depth == 0 and (ch.isalpha() or ch == "_"):
+                            m_sym = re.match(r"([A-Za-z_]\w*)\s*\[", operand[idx_pos:])
+                            if m_sym:
+                                sym = m_sym.group(1)
+                                # Find end of subscript chain and skip struct-member accesses (`arr[i].field`).
+                                sub_pos = idx_pos + m_sym.end() - 1
+                                while sub_pos < n_op and operand[sub_pos] == "[":
+                                    bd = 0
+                                    end_b = None
+                                    for k in range(sub_pos, n_op):
+                                        if operand[k] == "[":
+                                            bd += 1
+                                        elif operand[k] == "]":
+                                            bd -= 1
+                                            if bd == 0:
+                                                end_b = k
+                                                break
+                                    if end_b is None:
+                                        break
+                                    sub_pos = end_b + 1
+                                    while sub_pos < n_op and operand[sub_pos].isspace():
+                                        sub_pos += 1
+                                after_sub = operand[sub_pos:].lstrip()
+                                prev_nonws = operand[:idx_pos].rstrip()
+                                is_member = prev_nonws.endswith((".", "->")) or after_sub.startswith((".", "->"))
+                                if not is_member:
+                                    local_key, _ = _resolve_local_array(call_pos, sym)
+                                    array_call_refs.append({
+                                        "caller": caller_fn,
+                                        "function": func_name,
+                                        "symbol": sym,
+                                        "local_key": local_key,
+                                        "is_shop": is_shop,
+                                        "offset_delta": 0,
+                                        "unresolved_expr": operand,
+                                    })
+                                idx_pos = sub_pos
+                                continue
+                        idx_pos += 1
 
             if func_name in DIRECT_MESSAGE_CALLS:
                 for arg_index in DIRECT_MESSAGE_CALLS[func_name]:
@@ -2676,6 +2805,7 @@ def observe_compile_unit(
                 f"{unit['selected_source']}: native observation preprocess failed:\n"
                 + preprocessed.stdout + preprocessed.stderr
             )
+        incbin_stubbed_symbols = _extract_and_strip_incbin_stubs(pre_path)
 
         # Step 2: Compile the exact preprocessed stream at -O0 -g2 so static const
         # tables/structs and DWARF types remain intact without altering #ifdef branches.
@@ -2713,6 +2843,7 @@ def observe_compile_unit(
             ordered_struct_members,
             scoped_tag_types,
             local_var_types,
+            local_int_array_vars,
             display_names,
         ) = _build_dwarf_struct_field_map(dies)
 
@@ -2732,6 +2863,7 @@ def observe_compile_unit(
             ordered_struct_members=ordered_struct_members,
             scoped_tag_types=scoped_tag_types,
             local_var_types=local_var_types,
+            local_int_array_vars=local_int_array_vars,
             display_names=display_names,
         )
         referenced_arrays = {ref["symbol"] for ref in array_call_refs} | _GLOBAL_TRACKED_ARRAYS
@@ -2760,6 +2892,8 @@ def observe_compile_unit(
         retained_fields: list[dict[str, Any]] = list(local_fields)
         integer_arrays: dict[str, list[int]] = {}
         global_integer_arrays: dict[str, list[int]] = {}
+        unit_incbin_arrays: set[str] = set()
+        global_incbin_arrays: set[str] = set()
         event_messages: list[dict[str, Any]] = []
         event_portraits: list[dict[str, Any]] = []
         event_continuations: list[dict[str, Any]] = []
@@ -2828,6 +2962,14 @@ def observe_compile_unit(
                     event_continuations.extend(ev_conts)
                     continue
 
+            if name in incbin_stubbed_symbols:
+                # Never publish fabricated {0} stub values for INCBIN-initialized data;
+                # record symbol identity so any message consumer referencing it fails closed.
+                unit_incbin_arrays.add(name)
+                if is_global:
+                    global_incbin_arrays.add(name)
+                continue
+
             if name in referenced_arrays or (is_global and name not in _EXCLUDED_GLOBAL_ARRAYS):
                 arr_vals = _extract_integer_array(
                     dies, type_off, raw, rset,
@@ -2863,6 +3005,8 @@ def observe_compile_unit(
         "local_integer_arrays": local_integer_arrays,
         "unresolved_local_arrays": unresolved_local_arrays,
         "global_integer_arrays": global_integer_arrays,
+        "incbin_stubbed_arrays": sorted(unit_incbin_arrays),
+        "global_incbin_stubbed_arrays": sorted(global_incbin_arrays),
         "retained_fields": retained_fields,
         "event_messages": event_messages,
         "event_portraits": event_portraits,
@@ -2998,6 +3142,7 @@ def validate_compiled_references(
     )
 
     global_arrays: dict[str, tuple[str, list[int]]] = {}
+    global_incbin_arrays_map: dict[str, str] = {}
     global_const_writes: dict[str, list[int]] = {}
     global_nonconst_writes: dict[str, str] = {}
     for obs in observations:
@@ -3005,6 +3150,8 @@ def validate_compiled_references(
         obs_global_arrays = obs.get("global_integer_arrays", {})
         for sym, values in obs_global_arrays.items():
             global_arrays[sym] = (obs["selected_source"], list(values))
+        for sym in obs.get("global_incbin_stubbed_arrays", ()):
+            global_incbin_arrays_map[sym] = obs["selected_source"]
         for gkey, gvals in obs.get("local_integer_arrays", {}).items():
             if gkey.startswith("<global>::"):
                 gsym = gkey[len("<global>::"):]
@@ -3071,16 +3218,25 @@ def validate_compiled_references(
                 local_key = f"{caller}::{sym}" if caller else None
             local_arrays = obs.get("local_integer_arrays", {})
             unresolved_locals = set(obs.get("unresolved_local_arrays", ()))
+            unit_incbin = set(obs.get("incbin_stubbed_arrays", ()))
             values = None
             owner_src = src
+            is_known_table = False
             if local_key is not None and local_key in local_arrays:
                 values = local_arrays[local_key]
+                is_known_table = True
             elif local_key is not None and local_key in unresolved_locals:
                 raise CompiledInputError(
                     f"{src}: finite automatic array {sym} in {caller} passed to "
                     f"{ref['function']} has an unresolved non-constant initializer"
                 )
+            elif sym in unit_incbin:
+                raise CompiledInputError(
+                    f"{src}: INCBIN-backed message table {sym} passed to {ref['function']} "
+                    "cannot be validated through stubbed observation"
+                )
             elif sym in unit_arrays:
+                is_known_table = True
                 gkey = f"<global>::{sym}"
                 is_external = sym in obs.get("global_integer_arrays", {})
                 if gkey in unresolved_locals or (is_external and sym in global_nonconst_writes):
@@ -3097,7 +3253,14 @@ def validate_compiled_references(
                 for wval in extra_writes:
                     if wval not in values:
                         values.append(wval)
+            elif sym in global_incbin_arrays_map:
+                raise CompiledInputError(
+                    f"{src}: cross-unit INCBIN-backed message table {sym} (from "
+                    f"{global_incbin_arrays_map[sym]}) passed to {ref['function']} "
+                    "cannot be validated through stubbed observation"
+                )
             elif sym in global_arrays:
+                is_known_table = True
                 if sym in global_nonconst_writes:
                     raise CompiledInputError(
                         f"{src}: mutable integer table {sym} passed to "
@@ -3110,7 +3273,15 @@ def validate_compiled_references(
                         values.append(wval)
             elif f"<global>::{sym}" in local_arrays:
                 # Zero-initialized (.bss) file-scope table with constant writes.
+                is_known_table = True
                 values = [0] + [v for v in local_arrays[f"<global>::{sym}"] if v != 0]
+            if ref.get("unresolved_expr"):
+                if is_known_table:
+                    raise CompiledInputError(
+                        f"{src}: unsupported expression {ref['unresolved_expr']!r} over "
+                        f"finite integer table {sym} passed to {ref['function']}"
+                    )
+                continue
             if values is None:
                 continue
             guarded = set(ref.get("guarded_sentinels", ()))
@@ -3241,6 +3412,8 @@ def validate_compiled_references(
             elif call["function"] in _CONDITIONAL_SPECIAL_TRANSFORM_CALLS:
                 conditional_special_transform_targets.add(call["value"])
         for ref in obs["array_call_refs"]:
+            if ref.get("unresolved_expr"):
+                continue
             fn = ref["function"]
             if fn not in _SPECIAL_TRANSFORM_CALLS and fn not in _CONDITIONAL_SPECIAL_TRANSFORM_CALLS:
                 continue

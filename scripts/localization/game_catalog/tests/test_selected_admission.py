@@ -1081,10 +1081,24 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                     item_name_targets=(1,),
                 )
 
-            # 4. Help-box consumer without substitution tokens: 854 ASCII + NUL (855B > 0x356) -> FAIL!
-            #    Unrelated 2000B dialogue passes!
+            # 4. Help-box consumer routes through StringInsertSpecialPrefixIfNeeded():
+            #    substitution-free > 0x356 B renders directly from buffer1 (PASS!), whereas
+            #    any payload containing a substitution (e.g. [Tact]) exceeding 0x356 B MUST FAIL!
             texts.write_text(
-                "## MSG_000\n" + "H" * 854 + "[X]\n"
+                "## MSG_000\n" + "H" * 1080 + "[X]\n"
+                "## MSG_001\n" + "D" * 2000 + "[X]\n"
+                "## MSG_002\nOk[X]\n",
+                encoding="ascii",
+            )
+            admit_english_catalog(
+                english_texts_path=texts,
+                english_definitions_path=defs,
+                target_header_path=hdr,
+                event_root_path=work,
+                special_transform_targets=(0,),
+            )
+            texts.write_text(
+                "## MSG_000\n" + "H" * 845 + "[Tact][X]\n"
                 "## MSG_001\n" + "D" * 2000 + "[X]\n"
                 "## MSG_002\nOk[X]\n",
                 encoding="ascii",
@@ -1097,19 +1111,6 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                     event_root_path=work,
                     special_transform_targets=(0,),
                 )
-            texts.write_text(
-                "## MSG_000\n" + "H" * 853 + "[X]\n"
-                "## MSG_001\n" + "D" * 2000 + "[X]\n"
-                "## MSG_002\nOk[X]\n",
-                encoding="ascii",
-            )
-            admit_english_catalog(
-                english_texts_path=texts,
-                english_definitions_path=defs,
-                target_header_path=hdr,
-                event_root_path=work,
-                special_transform_targets=(0,),
-            )
 
             # 5. Byte-sized (u8) finite message-ID tables (global AND automatic) are admitted!
             src = work / "probe_r3.c"
@@ -1240,7 +1241,11 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
                 validate_compiled_references(ctx, target_count=3)
 
-            # 5. Event-box mode 3 (TUTORIALTEXTBOXSTART; TEXTSHOW(1)) with 854B+NUL -> FAIL!
+            # 5. Event-box mode 3 (TUTORIALTEXTBOXSTART; TEXTSHOW(1)) routes through
+            #    StringInsertSpecialPrefixIfNeeded(): substitution-free 1080B passes without
+            #    any SHA-256 whitelist, while 845B + [Tact] (> 0x356) fails!
+            defs_r4_tact = work / "defs_r4_tact.txt"
+            defs_r4_tact.write_text("[X] = 0x00\n[NL] = 0x01\n[Tact] = 0x80, 0x20\n", encoding="ascii")
             src.write_text(
                 '#include "global.h"\n#include "event.h"\n#include "EAstdlib.h"\n'
                 "CONST_DATA EventListScr EventScr_TutBox[] = {\n"
@@ -1255,14 +1260,27 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             texts = work / "texts.txt"
             texts.write_text(
                 "## MSG_000\nOk[X]\n"
-                "## MSG_001\n" + "B" * 854 + "[X]\n"
+                "## MSG_001\n" + "B" * 1080 + "[X]\n"
+                "## MSG_002\nOk[X]\n",
+                encoding="ascii",
+            )
+            admit_english_catalog(
+                english_texts_path=texts,
+                english_definitions_path=defs_r4_tact,
+                target_header_path=hdr,
+                compile_context_path=ctx,
+                event_root_path=work,
+            )
+            texts.write_text(
+                "## MSG_000\nOk[X]\n"
+                "## MSG_001\n" + "B" * 845 + "[Tact][X]\n"
                 "## MSG_002\nOk[X]\n",
                 encoding="ascii",
             )
             with self.assertRaisesRegex(GameCatalogError, "0x356-byte transform output buffer"):
                 admit_english_catalog(
                     english_texts_path=texts,
-                    english_definitions_path=defs,
+                    english_definitions_path=defs_r4_tact,
                     target_header_path=hdr,
                     compile_context_path=ctx,
                     event_root_path=work,
@@ -1864,6 +1882,117 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                 encoding="ascii",
             )
             validate_compiled_references(ctx_pair, target_count=3)
+
+    def test_pr530_round10_brownbox_incbin_typedef_arrays_sideeffects_table_exprs_and_utf8_loader(self):
+        from scripts.localization.game_catalog.english_source import load_english_source_entries
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            # 1. Localized UTF-8 loader accepts U+4E00 ('一' = E4 B8 80) without native-byte rejection!
+            defs = work / "defs.txt"
+            defs.write_text("[X] = 0x00\n[Tact] = 0x80, 0x20\n", encoding="utf-8")
+            texts = work / "utf8_texts.txt"
+            texts.write_text("## MSG_000\n一[X]\n## MSG_001\nOk[X]\n## MSG_002\nOk[X]\n", encoding="utf-8")
+            entries = load_english_source_entries(texts, defs, target_count=3)
+            self.assertEqual(entries[0].encoded_bytes, b"\xe4\xb8\x80\x00")
+
+            src = work / "probe_r10.c"
+            ctx = _write_context(
+                work / "ctx_r10.json",
+                [_unit_dict(self.compiler, logical_source="src/probe_r10.c", source_path=src,
+                            object_path=work / "probe_r10.o", extra_flags=("-O0", "-g2"))],
+            )
+
+            # 2a. StartBrownTextBox, StartBrownTextBoxCore, StartBoxDialogueDrawText validate dangling IDs!
+            for snippet in (
+                'void F(void) { StartBrownTextBox(99, 0, 0, 0); }\n',
+                'void StartBrownTextBoxCore(int x, int y, int textId, int chr, int pal, ProcPtr parent);\n'
+                'void F(void) { StartBrownTextBoxCore(0, 0, 99, 0, 0, 0); }\n',
+                'void F(void) { StartBoxDialogueDrawText(99, 0, 0); }\n',
+            ):
+                src.write_text(
+                    '#include "global.h"\n#include "popup.h"\n#include "helpbox.h"\n' + snippet,
+                    encoding="ascii",
+                )
+                with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                    validate_compiled_references(ctx, target_count=3)
+
+            # 2b. StartBoxDialogueDrawText is registered in special_transform_targets!
+            src.write_text(
+                '#include "global.h"\n#include "helpbox.h"\n'
+                "void F(void) { StartBoxDialogueDrawText(1, 0, 0); }\n",
+                encoding="ascii",
+            )
+            _, summary = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, summary["special_transform_targets"])
+
+            # 3. INCBIN-backed message table fails closed instead of silently publishing fabricated {0}!
+            src_inc = work / "inc_a.c"
+            src_use = work / "inc_b.c"
+            unit_inc = _unit_dict(
+                self.compiler,
+                logical_source="src/inc_a.c",
+                source_path=src_inc,
+                object_path=work / "inc_a.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            unit_inc["preprocessor_argv"] = ["dummy-preproc"]
+            ctx_inc = _write_context(
+                work / "ctx_inc.json",
+                [
+                    unit_inc,
+                    _unit_dict(self.compiler, logical_source="src/inc_b.c", source_path=src_use,
+                               object_path=work / "inc_b.o", extra_flags=("-O0", "-g2")),
+                ],
+            )
+            src_inc.write_text(
+                '#include "global.h"\nconst u16 gIncbinIds[] = INCBIN_U16("nonexistent.bin");\n',
+                encoding="ascii",
+            )
+            src_use.write_text(
+                '#include "global.h"\nextern const u16 gIncbinIds[];\n'
+                "void UseInc(int i) { GetStringFromIndex(gIncbinIds[i]); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "INCBIN-backed message table"):
+                validate_compiled_references(ctx_inc, target_count=3)
+
+            # 4. Typedef-based automatic message-ID arrays are resolved via DWARF!
+            src.write_text(
+                '#include "global.h"\n'
+                "typedef u16 MessageId;\n"
+                "void TypedefLocal(int i) {\n"
+                "    const MessageId ids[2] = { 1, 99 };\n"
+                "    GetStringFromIndex(ids[i]);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 5. Side-effecting subscript `ids[i++]` cannot claim sentinel exemption!
+            src.write_text(
+                '#include "global.h"\n'
+                "void SideEffectSub(int i) {\n"
+                "    const u16 ids[3] = { 1, 99, 1 };\n"
+                "    if (ids[i++] != 99) { GetStringFromIndex(ids[i++]); }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 6. Unsupported arithmetic expression over finite table (`ids[i] * 2`) fails closed!
+            src.write_text(
+                '#include "global.h"\n'
+                "void TableMul(int i) {\n"
+                "    const u16 ids[2] = { 1, 2 };\n"
+                "    GetStringFromIndex(ids[i] * 2);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression.*ids"):
+                validate_compiled_references(ctx, target_count=3)
 
 
 if __name__ == "__main__":
