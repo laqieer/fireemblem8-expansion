@@ -391,7 +391,9 @@ class FixtureBuildTests(unittest.TestCase):
         )
         metrics = {
             "ascii": {"system": {ord("A"): 9}, "talk": {ord("A"): 11}},
-            "localized": {},
+            "localized": {
+                "ja": {"system": {ord("生"): 12}, "talk": {ord("生"): 12}},
+            },
             "inputs": {
                 "compiler_context": str(self.fixture_dir / "metric-input.json"),
                 "source_root": str(ROOT), "renderer_object": "renderer.o",
@@ -420,10 +422,22 @@ class FixtureBuildTests(unittest.TestCase):
         if compiler is None or nm is None:
             self.skipTest("selected ARM compiler and nm required")
         output = self.fixture_dir / "native"
+        with (self.fixture_dir / "textdefs.txt").open("a", encoding="utf-8") as stream:
+            stream.write("[NL] = 0x01\n")
         for decoded_bytes in (16, 6001):
             with self.subTest(decoded_bytes=decoded_bytes):
+                body_len = decoded_bytes - 1
+                chunks = []
+                remaining = body_len
+                while remaining > 0:
+                    if remaining <= 30:
+                        chunks.append("A" * remaining)
+                        remaining = 0
+                    else:
+                        chunks.append("A" * 29 + "[NL]")
+                        remaining -= 30
                 (self.fixture_dir / "texts.txt").write_text(
-                    "#0x0\n" + "A" * (decoded_bytes - 1)
+                    "#0x0\n" + "".join(chunks)
                     + "[X]\n## MSG_FIXTURE_ONE\nA[X]\n## MSG_FIXTURE_TWO\nA[X]\n",
                     encoding="ascii",
                 )

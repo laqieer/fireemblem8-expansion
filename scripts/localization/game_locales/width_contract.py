@@ -11,13 +11,20 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import unicodedata
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, Iterable, Mapping, Sequence, Tuple
 
 if TYPE_CHECKING:
     from scripts.localization.game_catalog.compiled_fonts import SelectedFontMetrics
+    from scripts.localization.game_catalog.control_streams import (
+        EventContinuationModel,
+        StreamToken,
+    )
 
 from scripts.localization.legacy_spacing import (
     LEGACY_SJIS_SPACE_SCALAR,
@@ -33,17 +40,50 @@ _CONTROL_TOKEN_RE = re.compile(r"\[CTRL:([0-9A-F]{4})\]")
 _CJK_OPENING_PUNCTUATION = frozenset("([<{「『（［｛〈《【〔〖〘〚“‘")
 _CJK_CLOSING_PUNCTUATION = frozenset(")]}>，、。．！？：；％）］｝〉》、】【〕〗〙〛”’")
 
+# Exact SHA-256 digests of the 4 immutable vanilla FE8U English tutorial-box
+# payloads that exceed 192px in the original ROM. Never exempt by catalog
+# cardinality: any modified or custom box string must satisfy the 192px limit.
+CANONICAL_ENGLISH_BOX_OVERFLOW_SHA256: Mapping[int, str] = {
+    0x08DD: "0dd4620950865ceaf2da092a71bd716073e373df208337902fc8b3e0ed1f7f23",
+    0x08DF: "561588ff27f98118ae6d7736a389447b49b05185be86581ef6ec6632622b3830",
+    0x08E5: "8d1e9467bec283c3fb8496c181e9891c4e5462a694ce77b391c8be669923f0ed",
+    0x0BCA: "531e1f9fa1bf028e392dc99a121f5d5016981be4ee39c5716749ffb563097082",
+}
+
 
 class TextWidthContractError(ValueError):
     """Raised when a catalog string has no safe, in-bounds rendering layout."""
 
 
-def _tokenize_payload(payload: bytes, *, source_name: str):
+class TextRenderer(str, Enum):
+    TEXT = "text"
+    TALK = "talk"
+    BOX = "box"
+    BOX_MEASURE = "box_dimensions"
+    CG = "cg"
+    CG_MEASURE = "cg_box_dimensions"
+    SUBTITLE = "subtitle"
+
+
+@dataclass(frozen=True)
+class RendererRequirement:
+    context: str
+    renderer: TextRenderer
+    style: str
+    sources: Tuple[str, ...]
+    measure_only: bool = False
+
+
+def _tokenize_payload(
+    payload: bytes, *, source_name: str, native_english: bool = False
+):
     """Import lazily: game_catalog.__init__ imports build, which imports us."""
 
     from scripts.localization.game_catalog.control_streams import tokenize_payload
 
-    return tokenize_payload(payload, source_name=source_name)
+    return tokenize_payload(
+        payload, source_name=source_name, native_english=native_english
+    )
 
 
 def _event_models(event_root: Path):
@@ -72,6 +112,8 @@ class WidthRegistry:
     fixed_context: str
     subtitle_context: str
     talk_context: str
+    box_context: str
+    cg_context: str
     schema_sha256: str
 
 
@@ -105,7 +147,7 @@ def load_width_registry(path: Path = DEFAULT_WIDTH_REGISTRY_PATH) -> WidthRegist
     if (
         not isinstance(data, dict)
         or data.get("kind") != "fe8u-text-width-context-registry"
-        or data.get("schema_version") != 1
+        or data.get("schema_version") != 2
         or not isinstance(data.get("contexts"), dict)
         or not isinstance(data.get("classification"), dict)
     ):
@@ -140,6 +182,8 @@ def load_width_registry(path: Path = DEFAULT_WIDTH_REGISTRY_PATH) -> WidthRegist
 
     classification = data["classification"]
     required = {
+        "box_event_context",
+        "cg_event_context",
         "default_context",
         "ending_context",
         "fixed_label_context",
@@ -169,6 +213,8 @@ def load_width_registry(path: Path = DEFAULT_WIDTH_REGISTRY_PATH) -> WidthRegist
         fixed_context=classification["fixed_label_context"],
         subtitle_context=classification["subtitle_help_context"],
         talk_context=classification["talk_event_context"],
+        box_context=classification["box_event_context"],
+        cg_context=classification["cg_event_context"],
         schema_sha256=hashlib.sha256(raw).hexdigest(),
     )
 
@@ -182,20 +228,37 @@ def load_width_metrics(
 ) -> WidthMetrics:
     """Read exactly the VWF assets that the selected runtime font uses."""
 
-    if font_metrics is not None:
-        return WidthMetrics(
-            locale=locale, style=style,
-            ascii_widths=font_metrics["ascii"][style],
-            cjk_widths=font_metrics["localized"].get(locale, {}).get(style, {}),
-        )
     try:
-        ascii_widths = _ascii_widths(repo_root, style=style)
-        cjk_widths, _ = _cjk_widths(repo_root, locale, style=style)
+        if font_metrics is None:
+            ascii_widths = _ascii_widths(repo_root, style=style)
+            if locale == "en":
+                cjk_widths: Mapping[int, int] = {}
+            elif locale in ("fr", "de", "es", "it"):
+                codepoint_data = (
+                    repo_root / f"graphics/fonts/eu/eu.{style}.codepoints.u32le"
+                ).read_bytes()
+                width_data = (
+                    repo_root / f"graphics/fonts/eu/eu.{style}.widths.u8"
+                ).read_bytes()
+                if len(codepoint_data) != len(width_data) * 4:
+                    raise TextWidthContractError(
+                        f"{locale}/{style}: EU codepoint/width count mismatch"
+                    )
+                cjk_widths = {
+                    int.from_bytes(codepoint_data[index * 4 : index * 4 + 4], "little"): width
+                    for index, width in enumerate(width_data)
+                }
+            else:
+                cjk_widths = _cjk_widths(repo_root, locale, style=style)[0]
+        else:
+            ascii_widths = font_metrics["ascii"][style]
+            cjk_widths = {} if locale == "en" else font_metrics["localized"][locale][style]
     except (
         EndingLayoutError,
         OSError,
         UnicodeDecodeError,
         json.JSONDecodeError,
+        KeyError,
     ) as error:
         raise TextWidthContractError(
             f"{locale}/{style}: runtime VWF metrics are unavailable"
@@ -208,21 +271,35 @@ def load_width_metrics(
     )
 
 
+_NATIVE_ENGLISH_LEGACY_FALLBACK_ASCII: Mapping[int, int] = {
+    0x7F: ord("-"),
+    0x93: ord('"'),
+    0x94: ord('"'),
+    0xE9: ord("e"),
+}
+
+
 def _scalar_width(scalar: int, metrics: WidthMetrics) -> int:
     if scalar < 0x20:
         return 0
     if scalar == LEGACY_SJIS_SPACE_SCALAR:
         return LEGACY_SJIS_SPACE_WIDTH
+    if scalar in metrics.ascii_widths:
+        return metrics.ascii_widths[scalar]
     if scalar < 0x80:
-        try:
-            return metrics.ascii_widths[scalar]
-        except KeyError as error:
-            raise TextWidthContractError(
-                f"{metrics.locale}/{metrics.style}: ASCII U+{scalar:04X} "
-                "is absent from the runtime font"
-            ) from error
+        fallback = _NATIVE_ENGLISH_LEGACY_FALLBACK_ASCII.get(scalar)
+        if fallback is not None and fallback in metrics.ascii_widths:
+            return metrics.ascii_widths[fallback]
+        raise TextWidthContractError(
+            f"{metrics.locale}/{metrics.style}: ASCII U+{scalar:04X} "
+            "is absent from the runtime font"
+        )
     if scalar == 0x3000:
         return 16
+    if metrics.locale == "en":
+        fallback = _NATIVE_ENGLISH_LEGACY_FALLBACK_ASCII.get(scalar)
+        if fallback is not None and fallback in metrics.ascii_widths:
+            return metrics.ascii_widths[fallback]
     try:
         return metrics.cjk_widths[scalar]
     except KeyError as error:
@@ -236,16 +313,93 @@ def _visible_scalar(token) -> bool:
     return token.kind == "scalar" and token.scalar is not None
 
 
-def _hard_line_boundary(token) -> bool:
+def _hard_line_boundary(token, *, renderer: TextRenderer = TextRenderer.TEXT) -> bool:
     return (
         token.kind == "end"
-        or (token.kind == "control" and token.control == 0x01)
-        or (token.kind == "extended" and token.scalar == 0x04)
+        or (token.kind == "control" and (
+            token.control == 0x01
+            or (renderer != TextRenderer.TEXT and token.control == 0x02)
+            or (
+                renderer in (TextRenderer.BOX_MEASURE, TextRenderer.CG_MEASURE)
+                and token.control == 0x03
+            )
+            or (renderer == TextRenderer.TALK and token.control == 0x15)
+            or (
+                renderer in (TextRenderer.BOX_MEASURE, TextRenderer.CG, TextRenderer.CG_MEASURE)
+                and token.control in (0x18, 0x19)
+            )
+            or (
+                renderer in (TextRenderer.BOX, TextRenderer.BOX_MEASURE)
+                and token.control in (0x12, 0x13, 0x14)
+            )
+        ))
+        or (renderer == TextRenderer.TALK and token.kind == "extended" and token.scalar == 0x04)
     )
 
 
+def _renderer_line_boundaries(
+    tokens: Sequence[StreamToken], renderer: TextRenderer,
+) -> frozenset[int]:
+    boundaries = set()
+    active_speaker = None
+    bubble_speaker = None
+    bubble_open = False
+    pending_selection = None
+    for token in tokens:
+        if _hard_line_boundary(token, renderer=renderer):
+            boundaries.add(token.offset)
+        if renderer != TextRenderer.TALK:
+            continue
+        if token.kind == "control" and token.control is not None:
+            if 0x08 <= token.control <= 0x0F:
+                active_speaker = token.control - 8
+                pending_selection = token.offset
+            elif (
+                token.control == 0x11
+                and bubble_open
+                and active_speaker == bubble_speaker
+            ):
+                boundaries.add(token.offset)
+                bubble_open = False
+            elif token.control == 0x15:
+                bubble_open = False
+        elif _visible_scalar(token):
+            if not bubble_open or active_speaker != bubble_speaker:
+                if pending_selection is not None:
+                    boundaries.add(pending_selection)
+                bubble_speaker = active_speaker
+                bubble_open = True
+            pending_selection = None
+    return frozenset(boundaries)
+
+
+def _ends_rendering(token, renderer: TextRenderer) -> bool:
+    return token.kind == "end" or (
+        renderer == TextRenderer.BOX_MEASURE
+        and token.kind == "control"
+        and token.control in (0x12, 0x13, 0x14)
+    )
+
+
+def _caret_padding(token, renderer: TextRenderer) -> int:
+    return 8 if (
+        renderer in (
+            TextRenderer.BOX,
+            TextRenderer.BOX_MEASURE,
+            TextRenderer.CG,
+            TextRenderer.CG_MEASURE,
+        )
+        and token.kind == "control"
+        and token.control == 0x03
+    ) else 0
+
+
+def _is_non_cjk_word_char(char: str) -> bool:
+    return char.isalnum() and unicodedata.east_asian_width(char) not in ("W", "F")
+
+
 def _safe_break(left, right) -> bool:
-    """Return whether an inserted NL preserves CJK and ASCII word semantics."""
+    """Return whether an inserted NL preserves CJK and Latin word semantics."""
 
     assert left.scalar is not None and right.scalar is not None
     if (
@@ -261,10 +415,11 @@ def _safe_break(left, right) -> bool:
         return False
     if right_char in _CJK_CLOSING_PUNCTUATION:
         return False
-    # Latin/digit words never split in the middle. CJK has no mandatory
-    # whitespace, so scalar boundaries are legal after kinsoku filtering.
-    if left_char.isascii() and right_char.isascii():
-        return not (left_char.isalnum() and right_char.isalnum())
+    # Latin/European (including accented) and digit words never split mid-word.
+    # CJK has no mandatory whitespace, so scalar boundaries are legal after
+    # kinsoku filtering.
+    if _is_non_cjk_word_char(left_char) and _is_non_cjk_word_char(right_char):
+        return False
     return True
 
 
@@ -278,35 +433,42 @@ def _wrap_one_line(
     metrics: WidthMetrics,
     max_pixels: int,
     source_name: str,
-) -> Tuple[bytes, int]:
+    renderer: TextRenderer = TextRenderer.TEXT,
+    line_boundaries: frozenset[int] | None = None,
+) -> Tuple[bytes, int | None]:
     """Insert at most one safe NL, returning unchanged bytes when it fits."""
 
     tokens = _tokenize_payload(payload, source_name=source_name)
+    if line_boundaries is None:
+        line_boundaries = _renderer_line_boundaries(tokens, renderer)
     width = 0
     last_safe: Tuple[int, Any] | None = None
     previous_visible: Any | None = None
     for token in tokens:
-        if _hard_line_boundary(token):
-            return payload, 0
-        if not _visible_scalar(token):
-            continue
-        assert token.scalar is not None
-        scalar_width = _scalar_width(token.scalar, metrics)
-        if previous_visible is not None and _safe_break(previous_visible, token):
-            last_safe = (token.offset, token)
-        if width + scalar_width <= max_pixels:
-            width += scalar_width
+        if _visible_scalar(token):
+            assert token.scalar is not None
+            if previous_visible is not None and _safe_break(previous_visible, token):
+                last_safe = (token.offset, token)
+            try:
+                width += _scalar_width(token.scalar, metrics)
+            except TextWidthContractError as error:
+                raise TextWidthContractError(f"{source_name}: {error}") from error
             previous_visible = token
+        if width + _caret_padding(token, renderer) <= max_pixels:
+            if token.offset in line_boundaries:
+                return payload, None
             continue
         if last_safe is None:
+            measured = width + _caret_padding(token, renderer)
             raise TextWidthContractError(
-                f"{source_name}: unbreakable rendered span exceeds {max_pixels}px"
+                f"{source_name}: unbreakable rendered span is {measured}px, "
+                f"exceeding {max_pixels}px"
             )
         offset, _ = last_safe
         # The contract inserts an existing engine control and nothing else:
         # even a wrap-adjacent ASCII space is retained byte-for-byte.
-        return _encode_inserted_newline(payload, offset), 1
-    return payload, 0
+        return _encode_inserted_newline(payload, offset), offset
+    return payload, None
 
 
 def insert_safe_line_breaks(
@@ -315,44 +477,75 @@ def insert_safe_line_breaks(
     metrics: WidthMetrics,
     max_pixels: int,
     source_name: str,
+    renderer: TextRenderer = TextRenderer.TEXT,
 ) -> Tuple[bytes, int]:
-    """Wrap every physical rendering line without modifying authored controls."""
+    """Wrap every physical rendering line in O(N) without modifying authored controls."""
 
     if not payload or payload[-1] != 0:
         raise TextWidthContractError(f"{source_name}: payload must be NUL terminated")
-    inserted = 0
-    cursor = 0
-    while cursor < len(payload) - 1:
-        suffix = payload[cursor:]
-        rewritten, count = _wrap_one_line(
-            suffix,
-            metrics=metrics,
-            max_pixels=max_pixels,
-            source_name=source_name,
-        )
-        if count:
-            payload = payload[:cursor] + rewritten
-            inserted += count
-            cursor += rewritten.index(b"\x01") + 1
+    tokens = _tokenize_payload(
+        payload, source_name=source_name, native_english=(metrics.locale == "en")
+    )
+    boundaries = _renderer_line_boundaries(tokens, renderer)
+    insert_offsets: list[int] = []
+    width = 0
+    previous_visible: Any | None = None
+    last_safe_idx: int | None = None
+    idx = 0
+    count = len(tokens)
+    while idx < count:
+        token = tokens[idx]
+        if _visible_scalar(token):
+            assert token.scalar is not None
+            if previous_visible is not None and _safe_break(previous_visible, token):
+                last_safe_idx = idx
+            try:
+                width += _scalar_width(token.scalar, metrics)
+            except TextWidthContractError as error:
+                raise TextWidthContractError(f"{source_name}: {error}") from error
+            previous_visible = token
+        measured = width + _caret_padding(token, renderer)
+        if measured > max_pixels:
+            if last_safe_idx is None:
+                raise TextWidthContractError(
+                    f"{source_name}: unbreakable rendered span is {measured}px, "
+                    f"exceeding {max_pixels}px"
+                )
+            insert_offsets.append(tokens[last_safe_idx].offset)
+            # Restart measurement at the wrapped token on the new line.
+            idx = last_safe_idx
+            width = 0
+            previous_visible = None
+            last_safe_idx = None
             continue
-        tokens = _tokenize_payload(suffix, source_name=source_name)
-        boundary = next((token for token in tokens if _hard_line_boundary(token)), None)
-        if boundary is None or boundary.kind == "end":
-            break
-        cursor += boundary.offset + boundary.length
-    return payload, inserted
+        if token.offset in boundaries:
+            if _ends_rendering(token, renderer):
+                break
+            width = 0
+            previous_visible = None
+            last_safe_idx = None
+        idx += 1
+    if not insert_offsets:
+        return payload, 0
+    chunks: list[bytes] = []
+    prev = 0
+    for off in insert_offsets:
+        chunks.append(payload[prev:off])
+        chunks.append(b"\x01")
+        prev = off
+    chunks.append(payload[prev:])
+    return b"".join(chunks), len(insert_offsets)
 
 
-def validate_payload_width(
-    payload: bytes,
+def validate_token_widths(
+    tokens: Sequence[StreamToken],
     *,
     metrics: WidthMetrics,
-    max_pixels: int,
+    max_pixels: int | None,
     source_name: str,
+    renderer: TextRenderer = TextRenderer.TEXT,
 ) -> Dict[str, int]:
-    """Reject any control-delimited rendered line exceeding its VWF limit."""
-
-    tokens = _tokenize_payload(payload, source_name=source_name)
+    boundaries = _renderer_line_boundaries(tokens, renderer)
     width = 0
     line_count = 0
     max_width = 0
@@ -360,25 +553,58 @@ def validate_payload_width(
     for token in tokens:
         if _visible_scalar(token):
             assert token.scalar is not None
-            width += _scalar_width(token.scalar, metrics)
+            try:
+                width += _scalar_width(token.scalar, metrics)
+            except TextWidthContractError as error:
+                raise TextWidthContractError(f"{source_name}: {error}") from error
             saw_visible = True
             continue
-        if not _hard_line_boundary(token):
+        padding = _caret_padding(token, renderer)
+        if padding:
+            saw_visible = True
+        if not padding and token.offset not in boundaries:
+            continue
+        measured_width = width + padding
+        if saw_visible:
+            max_width = max(max_width, measured_width)
+            if max_pixels is not None and measured_width > max_pixels:
+                raise TextWidthContractError(
+                    f"{source_name}: rendered line is {measured_width}px, exceeding "
+                    f"{max_pixels}px"
+                )
+        if token.offset not in boundaries:
             continue
         if saw_visible:
             line_count += 1
-            max_width = max(max_width, width)
-            if width > max_pixels:
-                raise TextWidthContractError(
-                    f"{source_name}: rendered line is {width}px, exceeding "
-                    f"{max_pixels}px"
-                )
         width = 0
         saw_visible = False
+        if _ends_rendering(token, renderer):
+            break
     return {
         "line_count": line_count,
         "max_line_width": max_width,
     }
+
+
+def validate_payload_width(
+    payload: bytes,
+    *,
+    metrics: WidthMetrics,
+    max_pixels: int | None,
+    source_name: str,
+    renderer: TextRenderer = TextRenderer.TEXT,
+) -> Dict[str, int]:
+    """Reject any control-delimited rendered line exceeding its VWF limit."""
+
+    return validate_token_widths(
+        _tokenize_payload(
+            payload, source_name=source_name, native_english=(metrics.locale == "en")
+        ),
+        metrics=metrics,
+        max_pixels=max_pixels,
+        source_name=source_name,
+        renderer=renderer,
+    )
 
 
 def _ending_target_ids(repo_root: Path) -> frozenset[int]:
@@ -422,22 +648,127 @@ def _direct_talk_target_ids(repo_root: Path, target_count: int) -> Mapping[int, 
     ):
         for offset in offsets:
             add(int(value, 0) + offset, "shop table-driven talk consumer")
+
+    for path in sorted((repo_root / "src").glob("*.c")):
+        source = path.read_text(encoding="utf-8")
+        for value in re.findall(
+            r"\bStartTalkMsg(?:Ext)?\s*\([^;{}]*?,\s*"
+            r"(0x[0-9A-Fa-f]+|\d+)\s*(?:,|\))",
+            source,
+        ):
+            add(int(value, 0), f"literal StartTalkMsg consumer in {path.name}")
+        for value in re.findall(
+            r"\bStartTalkExt\s*\([^;{}]*?GetStringFromIndex\s*\(\s*"
+            r"(0x[0-9A-Fa-f]+|\d+)\s*\)",
+            source,
+        ):
+            add(int(value, 0), f"literal StartTalkExt consumer in {path.name}")
     return found
+
+
+def _msg_macro_values(repo_root: Path) -> Dict[str, int]:
+    header = repo_root / "include/constants/msg.h"
+    if not header.is_file():
+        return {}
+    return {
+        m.group(1): int(m.group(2), 0)
+        for m in re.finditer(
+            r"^\s*#define\s+(MSG_[A-Za-z0-9_]+)\s+(0[xX][0-9A-Fa-f]+|\d+)\b",
+            header.read_text(encoding="utf-8"),
+            re.MULTILINE,
+        )
+    }
 
 
 def _subtitle_help_target_ids(repo_root: Path, target_count: int) -> Mapping[int, str]:
     found: Dict[int, str] = {}
-    for path in (repo_root / "src").glob("*.c"):
+    macros = _msg_macro_values(repo_root)
+    for path in sorted((repo_root / "src").glob("*.c")):
         source = path.read_text(encoding="utf-8")
-        for value in re.findall(
+        for token in re.findall(
             r"\bStartSubtitleHelp\s*\([^;{}]*?GetStringFromIndex\s*\(\s*"
-            r"(0x[0-9A-Fa-f]+|\d+)\s*\)",
+            r"(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*\)",
             source,
         ):
-            target = int(value, 0)
-            if target < target_count:
+            target = macros.get(token) if token.startswith("MSG_") else int(token, 0)
+            if target is not None and 0 <= target < target_count:
                 found[target] = f"SubtitleHelp stream consumer in {path.name}"
     return found
+
+
+def _direct_box_target_ids(repo_root: Path, target_count: int) -> Mapping[int, str]:
+    found: Dict[int, str] = {}
+    macros = _msg_macro_values(repo_root)
+    for path in sorted((repo_root / "src").glob("*.c")):
+        source = path.read_text(encoding="utf-8")
+        for token in re.findall(
+            r"\bStartBoxDialogue(?:Ext)?\s*\(\s*[^,;{}]+,\s*[^,;{}]+,\s*"
+            r"(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*,",
+            source,
+        ):
+            target = macros.get(token) if token.startswith("MSG_") else int(token, 0)
+            if target is not None and 0 <= target < target_count:
+                found[target] = f"StartBoxDialogue consumer in {path.name}"
+    ch8 = repo_root / "src/events/ch8-eventscript.h"
+    if ch8.is_file():
+        for token in re.findall(
+            r"\bSetEventSlotC\s*\(\s*(0[xX][0-9A-Fa-f]+|\d+)\s*\)",
+            ch8.read_text(encoding="utf-8"),
+        ):
+            target = int(token, 0)
+            if 0 <= target < target_count:
+                found[target] = "SetEventSlotC tutorial-box consumer in ch8-eventscript.h"
+    return found
+
+
+def _direct_cg_target_ids(repo_root: Path, target_count: int) -> Mapping[int, str]:
+    found: Dict[int, str] = {}
+    macros = _msg_macro_values(repo_root)
+    for path in sorted((repo_root / "src").glob("*.c")):
+        source = path.read_text(encoding="utf-8")
+        for token in re.findall(
+            r"\bStartCgText\s*\(\s*[^,;{}]+,\s*[^,;{}]+,\s*[^,;{}]+,\s*[^,;{}]+,\s*"
+            r"(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*,",
+            source,
+        ):
+            target = macros.get(token) if token.startswith("MSG_") else int(token, 0)
+            if target is not None and 0 <= target < target_count:
+                found[target] = f"StartCgText consumer in {path.name}"
+        if "StartCgText" in source:
+            cleaned = re.sub(r"/\*.*?\*/", "", source, flags=re.DOTALL)
+            cleaned = re.sub(r"//[^\n]*", "", cleaned)
+            for arr_match in re.finditer(
+                r"\b(?:const\s+)?u(?:8|16|32)\s+msgs\s*\[\s*\d*\s*\]\s*=\s*\{([^}]+)\}",
+                cleaned,
+                re.DOTALL,
+            ):
+                for tok in re.findall(r"-?(?:0[xX][0-9A-Fa-f]+|\d+)", arr_match.group(1)):
+                    val = int(tok, 0)
+                    if 0 <= val < target_count:
+                        found[val] = f"StartCgText array consumer in {path.name}"
+    return found
+
+
+def _description_target_ids(repo_root: Path, target_count: int) -> frozenset[int]:
+    found = set()
+    for relative in ("src/data_characters.c", "src/data_classes.c", "src/data_items.c"):
+        source = (repo_root / relative).read_text(encoding="utf-8")
+        found.update(
+            int(value, 0)
+            for value in re.findall(
+                r"\.(?:descTextId|useDescTextId)\s*=\s*(0x[0-9A-Fa-f]+|\d+)",
+                source,
+            )
+            if int(value, 0) < target_count
+        )
+    return frozenset(found)
+
+
+def _is_canonical_english_box_exception(target_id: int, payload: bytes) -> bool:
+    expected = CANONICAL_ENGLISH_BOX_OVERFLOW_SHA256.get(target_id)
+    if expected is None:
+        return False
+    return hashlib.sha256(payload).hexdigest() == expected
 
 
 def classify_targets(
@@ -445,47 +776,247 @@ def classify_targets(
     *,
     target_count: int,
     registry: WidthRegistry,
-) -> Tuple[Mapping[int, Tuple[str, str]], Dict[str, int]]:
-    """Assign each target one audited scene/usage context without exemptions."""
+    event_root: Path | None = None,
+    compiled_models: Mapping[int, Tuple[EventContinuationModel, ...]] | None = None,
+    compiled_direct_talk: Mapping[int, Tuple[str, ...]] | None = None,
+    compiled_direct_box: Mapping[int, Tuple[str, ...]] | None = None,
+    compiled_direct_cg: Mapping[int, Tuple[str, ...]] | None = None,
+    compiled_direct_subtitle: Mapping[int, Tuple[str, ...]] | None = None,
+    fixed_label_ids: Iterable[int] | None = None,
+    description_target_ids: Iterable[int] | None = None,
+    target_payloads: Sequence[bytes] | None = None,
+    native_english: bool = False,
+) -> Tuple[Mapping[int, Tuple[RendererRequirement, ...]], Dict[str, int]]:
+    """Retain every known native renderer/resource requirement for each target."""
 
-    assigned: Dict[int, Tuple[str, str]] = {
-        target_id: (registry.default_context, "default 30-tile system Text field")
-        for target_id in range(target_count)
+    from scripts.localization.game_catalog.control_streams import is_dynamic_event_message
+
+    if target_payloads is not None and len(target_payloads) != target_count:
+        raise TextWidthContractError("renderer payloads differ from the active target set")
+    uses: Dict[int, Dict[Tuple[str, TextRenderer, str, bool], set[str]]] = {
+        target: {} for target in range(target_count)
     }
-    for target_id in _ending_target_ids(repo_root):
-        if target_id < target_count:
-            assigned[target_id] = (
-                registry.ending_context,
-                "ending-details source allocation; exact line/page rules are "
-                "validated by ending_layout_metrics",
+
+    def add(
+        target: int,
+        context: str,
+        renderer: TextRenderer,
+        source: str,
+        *,
+        style: str | None = None,
+        measure_only: bool = False,
+    ) -> None:
+        if target not in uses:
+            raise TextWidthContractError(
+                f"{source}: target 0x{target:04X} is outside the active target set"
             )
-    for target_id in _fixed_label_target_ids(repo_root):
-        if target_id < target_count:
-            assigned[target_id] = (
-                registry.fixed_context,
-                "fixed-width label source allocation; aliases are validated "
-                "by fixed_width_label_metrics",
+        key = (
+            context,
+            renderer,
+            registry.contexts[context].style if style is None else style,
+            measure_only,
+        )
+        uses[target].setdefault(key, set()).add(source)
+
+    for target_id in _ending_target_ids(repo_root) & uses.keys():
+        add(
+            target_id,
+            registry.ending_context,
+            TextRenderer.TEXT,
+            "ending-details source allocation; exact geometry belongs to ending_layout_metrics",
+        )
+    label_ids = (
+        _fixed_label_target_ids(repo_root) & uses.keys()
+        if fixed_label_ids is None
+        else frozenset(fixed_label_ids) & uses.keys()
+    )
+    for target_id in label_ids:
+        add(
+            target_id,
+            registry.fixed_context,
+            TextRenderer.TEXT,
+            "fixed-width label allocation; surface aliases belong to fixed_width_label_metrics",
+        )
+    desc_ids = (
+        _description_target_ids(repo_root, target_count)
+        if description_target_ids is None
+        else frozenset(description_target_ids) & uses.keys()
+    )
+    for target_id in desc_ids:
+        add(
+            target_id,
+            registry.default_context,
+            TextRenderer.TEXT,
+            "data description UI/help consumer",
+        )
+        add(
+            target_id,
+            registry.talk_context,
+            TextRenderer.TALK,
+            "data description talk/text consumer",
+        )
+
+    if compiled_models is not None:
+        if isinstance(compiled_models, Mapping):
+            event_models: Mapping[int, Sequence[EventContinuationModel]] = compiled_models
+        else:
+            grouped: Dict[int, list[EventContinuationModel]] = {}
+            for model in compiled_models:
+                grouped.setdefault(model.target_id, []).append(model)
+            event_models = {tid: tuple(items) for tid, items in grouped.items()}
+    else:
+        event_models = _event_models(
+            repo_root / "src/events" if event_root is None else event_root
+        )
+    for target_id, models in event_models.items():
+        if target_id not in uses:
+            if all(is_dynamic_event_message(m.start_kind, target_id) for m in models):
+                continue
+            raise TextWidthContractError(
+                f"event target 0x{target_id:04X} is outside the active target set"
             )
-    for target_id, models in _event_models(
-        repo_root / "src/events"
-    ).items():
-        if target_id < target_count:
-            assigned[target_id] = (
-                registry.talk_context,
-                "event dialogue: "
-                + ", ".join(
-                    f"{model.start_kind}@"
-                    f"{Path(model.source_path).relative_to(repo_root).as_posix()}"
-                    for model in models
-                ),
+        for model in models:
+            if is_dynamic_event_message(model.start_kind, target_id):
+                continue
+            try:
+                rel_src = Path(os.path.relpath(model.source_path, repo_root)).as_posix()
+            except ValueError:
+                rel_src = str(model.source_path)
+            source = f"event mode {model.text_mode.value}: {model.start_kind}@{rel_src}"
+            if model.text_mode.value >= 3:
+                add(target_id, registry.box_context, TextRenderer.BOX, source)
+                add(
+                    target_id,
+                    registry.box_context,
+                    TextRenderer.BOX_MEASURE,
+                    source + " Talk-font box measurement",
+                    measure_only=True,
+                )
+                add(
+                    target_id,
+                    registry.box_context,
+                    TextRenderer.BOX_MEASURE,
+                    source + " inherited-font premeasurement",
+                    style="system",
+                    measure_only=True,
+                )
+            elif model.text_mode.value == 2:
+                add(target_id, registry.cg_context, TextRenderer.CG, source)
+                add(
+                    target_id,
+                    registry.cg_context,
+                    TextRenderer.CG_MEASURE,
+                    source + " Talk-font box measurement",
+                    measure_only=True,
+                )
+            else:
+                add(target_id, registry.talk_context, TextRenderer.TALK, source)
+
+    if compiled_direct_talk is not None:
+        for target_id, reasons in compiled_direct_talk.items():
+            if target_id in uses:
+                for reason in reasons:
+                    add(target_id, registry.talk_context, TextRenderer.TALK, reason)
+    else:
+        for target_id, reason in _direct_talk_target_ids(repo_root, target_count).items():
+            add(target_id, registry.talk_context, TextRenderer.TALK, reason)
+
+    if compiled_direct_box is not None:
+        box_items = [
+            (tid, reason)
+            for tid, reasons in compiled_direct_box.items()
+            if tid in uses
+            for reason in reasons
+        ]
+    else:
+        box_items = list(_direct_box_target_ids(repo_root, target_count).items())
+    for target_id, reason in box_items:
+        add(target_id, registry.box_context, TextRenderer.BOX, reason)
+        add(
+            target_id,
+            registry.box_context,
+            TextRenderer.BOX_MEASURE,
+            reason + " Talk-font box measurement",
+            measure_only=True,
+        )
+        add(
+            target_id,
+            registry.box_context,
+            TextRenderer.BOX_MEASURE,
+            reason + " inherited-font premeasurement",
+            style="system",
+            measure_only=True,
+        )
+
+    if compiled_direct_cg is not None:
+        cg_items = [
+            (tid, reason)
+            for tid, reasons in compiled_direct_cg.items()
+            if tid in uses
+            for reason in reasons
+        ]
+    else:
+        cg_items = list(_direct_cg_target_ids(repo_root, target_count).items())
+    for target_id, reason in cg_items:
+        add(target_id, registry.cg_context, TextRenderer.CG, reason)
+        add(
+            target_id,
+            registry.cg_context,
+            TextRenderer.CG_MEASURE,
+            reason + " Talk-font box measurement",
+            measure_only=True,
+        )
+
+    if compiled_direct_subtitle is not None:
+        for target_id, reasons in compiled_direct_subtitle.items():
+            if target_id in uses:
+                for reason in reasons:
+                    add(target_id, registry.subtitle_context, TextRenderer.SUBTITLE, reason)
+    else:
+        for target_id, reason in _subtitle_help_target_ids(repo_root, target_count).items():
+            add(target_id, registry.subtitle_context, TextRenderer.SUBTITLE, reason)
+
+    if target_payloads is not None:
+        for target_id, payload in enumerate(target_payloads):
+            if any(key[1] in (TextRenderer.BOX, TextRenderer.CG) for key in uses[target_id]):
+                continue
+            if any(
+                token.kind == "control"
+                and token.control is not None
+                and 0x08 <= token.control <= 0x11
+                for token in _tokenize_payload(
+                    payload,
+                    source_name=f"target 0x{target_id:04X}",
+                    native_english=native_english,
+                )
+            ):
+                add(
+                    target_id,
+                    registry.talk_context,
+                    TextRenderer.TALK,
+                    "talk control stream (face/speaker geometry)",
+                )
+
+    for target_id, requirements in uses.items():
+        if not requirements:
+            add(
+                target_id,
+                registry.default_context,
+                TextRenderer.TEXT,
+                "default 30-tile system Text field",
             )
-    for target_id, reason in _direct_talk_target_ids(repo_root, target_count).items():
-        assigned[target_id] = (registry.talk_context, reason)
-    for target_id, reason in _subtitle_help_target_ids(repo_root, target_count).items():
-        assigned[target_id] = (registry.subtitle_context, reason)
+
+    assigned = {
+        target_id: tuple(
+            RendererRequirement(context, renderer, style, tuple(sorted(sources)), measure_only)
+            for (context, renderer, style, measure_only), sources in sorted(requirements.items())
+        )
+        for target_id, requirements in uses.items()
+    }
     counts: Dict[str, int] = {name: 0 for name in registry.contexts}
-    for context, _ in assigned.values():
-        counts[context] += 1
+    for requirements in assigned.values():
+        for context in {requirement.context for requirement in requirements}:
+            counts[context] += 1
     return assigned, counts
 
 
@@ -493,16 +1024,44 @@ def apply_width_contract(
     *,
     repo_root: Path,
     locale: str,
-    target_payloads: Sequence[bytes],
+    target_payloads: Sequence[bytes | None],
     registry: WidthRegistry,
+    fallback_payloads: Sequence[bytes] | None = None,
+    event_root: Path | None = None,
+    compiled_models: Mapping[int, Tuple[EventContinuationModel, ...]] | None = None,
+    compiled_direct_talk: Mapping[int, Tuple[str, ...]] | None = None,
+    compiled_direct_box: Mapping[int, Tuple[str, ...]] | None = None,
+    compiled_direct_cg: Mapping[int, Tuple[str, ...]] | None = None,
+    compiled_direct_subtitle: Mapping[int, Tuple[str, ...]] | None = None,
+    fixed_label_ids: Iterable[int] | None = None,
+    description_target_ids: Iterable[int] | None = None,
     font_metrics: SelectedFontMetrics | None = None,
-) -> Tuple[Tuple[bytes, ...], Dict[str, Any]]:
+    rewrite: bool = True,
+) -> Tuple[Tuple[bytes | None, ...], Dict[str, Any]]:
     """Wrap then validate a complete locale payload table against all contexts."""
+
+    effective: list[bytes] = []
+    for target_id, payload in enumerate(target_payloads):
+        if payload is None:
+            if fallback_payloads is None or len(fallback_payloads) != len(target_payloads):
+                raise TextWidthContractError("missing effective English fallback payloads")
+            payload = fallback_payloads[target_id]
+        effective.append(payload)
 
     assignments, counts = classify_targets(
         repo_root,
         target_count=len(target_payloads),
         registry=registry,
+        event_root=event_root,
+        compiled_models=compiled_models,
+        compiled_direct_talk=compiled_direct_talk,
+        compiled_direct_box=compiled_direct_box,
+        compiled_direct_cg=compiled_direct_cg,
+        compiled_direct_subtitle=compiled_direct_subtitle,
+        fixed_label_ids=fixed_label_ids,
+        description_target_ids=description_target_ids,
+        target_payloads=effective,
+        native_english=(locale == "en"),
     )
     metrics_by_style = {
         style: load_width_metrics(
@@ -510,65 +1069,89 @@ def apply_width_contract(
         )
         for style in ("system", "talk")
     }
-    output = []
+    output: list[bytes | None] = []
     inserted_total = 0
     max_width = 0
     line_total = 0
     records = []
-    observed_counts: Dict[str, int] = {name: 0 for name in registry.contexts}
     for target_id, payload in enumerate(target_payloads):
-        context_name, usage = assignments[target_id]
-        tokens = _tokenize_payload(
-            payload,
-            source_name=f"{locale} target 0x{target_id:04X}",
-        )
-        if any(
-            token.kind == "control"
-            and token.control is not None
-            and 0x08 <= token.control <= 0x11
-            for token in tokens
-        ):
-            context_name = registry.talk_context
-            usage = "talk control stream (face/speaker geometry)"
-        context = registry.contexts[context_name]
-        observed_counts[context_name] += 1
-        source_name = f"{locale} target 0x{target_id:04X} ({context_name})"
-        rewritten = payload
+        fallback = payload is None
+        requirements = assignments[target_id]
+        rewritten = effective[target_id]
         inserted = 0
-        if context.allow_generated_wrap:
-            rewritten, inserted = insert_safe_line_breaks(
-                payload,
-                metrics=metrics_by_style[context.style],
-                max_pixels=context.max_pixels,
-                source_name=source_name,
+        may_wrap = rewrite and not fallback and all(
+            registry.contexts[item.context].allow_generated_wrap
+            for item in requirements
+            if not item.measure_only
+        )
+        if may_wrap:
+            for item in requirements:
+                if item.measure_only:
+                    continue
+                context = registry.contexts[item.context]
+                rewritten, added = insert_safe_line_breaks(
+                    rewritten,
+                    metrics=metrics_by_style[item.style],
+                    max_pixels=context.max_pixels,
+                    source_name=f"{locale} target 0x{target_id:04X} ({item.context})",
+                    renderer=item.renderer,
+                )
+                inserted += added
+
+        observations = []
+        target_width = 0
+        for item in requirements:
+            context = registry.contexts[item.context]
+            max_pixels = (
+                None
+                if item.measure_only or item.renderer == TextRenderer.SUBTITLE
+                else context.max_pixels
             )
-        if context_name == registry.subtitle_context:
-            # SubtitleHelp has its own visual splitter in bb.c. A stream NL is
-            # a terminator for that loop, not a line break, so deliberately do
-            # not apply generic Text-line validation or generation here.
-            stats = {"line_count": 0, "max_line_width": 0}
-        else:
+            if (
+                (locale == "en" or fallback)
+                and item.renderer == TextRenderer.BOX
+                and _is_canonical_english_box_exception(target_id, rewritten)
+            ):
+                max_pixels = None
             stats = validate_payload_width(
                 rewritten,
-                metrics=metrics_by_style[context.style],
-                max_pixels=context.max_pixels,
-                source_name=source_name,
+                metrics=metrics_by_style[item.style],
+                max_pixels=max_pixels,
+                source_name=(
+                    f"{locale} target 0x{target_id:04X} "
+                    f"({item.context}/{item.style}/{item.renderer.value})"
+                ),
+                renderer=item.renderer,
             )
+            observations.append({
+                "context": item.context,
+                "renderer": item.renderer.value,
+                "style": item.style,
+                "measure_only": item.measure_only,
+                "sources": list(item.sources),
+                **stats,
+            })
+            if not item.measure_only:
+                target_width = max(target_width, stats["max_line_width"])
+                line_total += stats["line_count"]
+
         inserted_total += inserted
-        max_width = max(max_width, stats["max_line_width"])
-        line_total += stats["line_count"]
-        output.append(rewritten)
-        records.append(
-            {
-                "context": context_name,
-                "generated_line_break_count": inserted,
-                "max_line_width": stats["max_line_width"],
-                "target_id": f"0x{target_id:04X}",
-                "usage": usage,
-            }
-        )
+        max_width = max(max_width, target_width)
+        output.append(None if fallback else rewritten)
+        contexts_for_target = sorted({item.context for item in requirements})
+        records.append({
+            "context": contexts_for_target[0],
+            "contexts": contexts_for_target,
+            "generated_line_break_count": inserted,
+            "max_line_width": target_width,
+            "requirements": observations,
+            "target_id": f"0x{target_id:04X}",
+            "usage": "; ".join(
+                sorted({src for item in requirements for src in item.sources})
+            ),
+        })
     return tuple(output), {
-        "context_counts": observed_counts,
+        "context_counts": counts,
         "generated_line_break_count": inserted_total,
         "line_count": line_total,
         "locale": locale,

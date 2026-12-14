@@ -2633,17 +2633,22 @@ expansion-modern-text-admit: $(MODERN_TEXT_ADMISSION_REPORT)
 $(MODERN_TEXT_ADMISSION_REPORT): \
 		$(MODERN_TEXT_COMPILE_CONTEXT) \
 		$(MODERN_TEXT_OBSERVATION_FILES) \
+		$(MODERN_TEXT_FONT_OBJECTS) \
 		$$(or $$(FE8_PROJECT_TEXT_MAIN),$$(TEXT_MAIN) $$(TEXT_SRC)) \
 		$$(or $$(FE8_PROJECT_TEXT_DEFS),$$(TEXT_DEFS)) \
 		$$(or $$(MODERN_PROJECT_MSG_HEADER),$$(TEXT_HEADER)) \
 		$(FE8_PROJECT_DECLARATION) \
 		texts/locales/mapping/fe8j_to_fe8u_portrait_operands.json \
+		$(call fe8_project_source,game-width-registry,texts/locales/mapping/text_width_contexts.json) \
+		$(call fe8_project_source,game-fixed-width-aliases,texts/locales/fixed_width_display_aliases.json) \
 		assets/portrait_registry.json
 	@mkdir -p "$(@D)"
 	@$(PYTHON) -m scripts.localization.game_catalog admit-english \
 		--english-texts "$(or $(FE8_PROJECT_TEXT_MAIN),$(TEXT_MAIN))" \
 		--english-definitions "$(or $(FE8_PROJECT_TEXT_DEFS),$(TEXT_DEFS))" \
 		--target-header "$(or $(MODERN_PROJECT_MSG_HEADER),$(TEXT_HEADER))" \
+		--width-registry "$(call fe8_project_source,game-width-registry,texts/locales/mapping/text_width_contexts.json)" \
+		--fixed-width-aliases "$(call fe8_project_source,game-fixed-width-aliases,texts/locales/fixed_width_display_aliases.json)" \
 		--compile-context "$(MODERN_TEXT_COMPILE_CONTEXT)" \
 		--output "$@"
 

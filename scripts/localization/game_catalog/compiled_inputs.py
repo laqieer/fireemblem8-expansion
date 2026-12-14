@@ -878,9 +878,9 @@ def _decode_eventscr_bytecode(
             labels[arg0] = pos
 
     # Bounded CFG traversal for event message operands, portraits, and continuations.
-    # State: (pc, target_id, start_kind, continuations, dialogue_skipped, active_mode, text_mode, slot2, slot3)
+    # State: (pc, target_id, start_kind, continuations, dialogue_skipped, active_mode, text_mode, slot1, slot2, slot3, queue)
     initial = (
-        0, None, None, 0, False, int(EventTextMode.TALK), int(EventTextMode.TALK), None, None,
+        0, None, None, 0, False, int(EventTextMode.TALK), int(EventTextMode.TALK), None, None, None, (),
     )
     stack = [initial]
     visited: set[tuple[Any, ...]] = set()
@@ -897,8 +897,14 @@ def _decode_eventscr_bytecode(
             continuations_found.add((tid, kind, cont, skipped, mode))
 
     while stack:
-        pc, target_id, start_kind, cont, skipped, active_mode, text_mode, slot2, slot3 = stack.pop()
-        state = (pc, target_id, start_kind, cont, skipped, active_mode, text_mode, slot2, slot3)
+        (
+            pc, target_id, start_kind, cont, skipped,
+            active_mode, text_mode, slot1, slot2, slot3, queue,
+        ) = stack.pop()
+        state = (
+            pc, target_id, start_kind, cont, skipped,
+            active_mode, text_mode, slot1, slot2, slot3, queue,
+        )
         if state in visited:
             continue
         visited.add(state)
@@ -912,34 +918,54 @@ def _decode_eventscr_bytecode(
             continue
         _, cmd, sub, arg0, extra, has_rel, call_target = instructions[pc]
 
-        # Track constant EVT_SLOT_2 (slot 2) and EVT_SLOT_3 (slot 3) across SVAL and clobbers.
+        # Track constant EVT_SLOT_1/2/3 and the slot queue across SVAL, SAVETOQUEUE, and clobbers.
         # Event check opcodes (0x03, 0x04, 0x19, 0x2E, 0x33) write only gEventSlots[0xC],
-        # never clobbering slots 2/3 (src/eventscr.c).
-        next_slot2, next_slot3 = slot2, slot3
+        # never clobbering slots 1/2/3 or the queue (src/eventscr.c).
+        next_slot1, next_slot2, next_slot3, next_queue = slot1, slot2, slot3, queue
         if cmd == 0x05:  # EV_CMD_SVAL
             val = None if (has_rel or not extra) else extra[0]
-            if arg0 == 2:
+            if arg0 == 1:
+                next_slot1 = val
+            elif arg0 == 2:
                 next_slot2 = val
             elif arg0 == 3:
                 next_slot3 = val
+            elif arg0 == 0xD and val == 0:
+                next_queue = ()
         elif cmd == 0x06:  # EV_CMD_SLOT_OP (writes arg0 & 0xF)
             dest_slot = arg0 & 0xF
-            if dest_slot == 2:
+            if dest_slot == 1:
+                next_slot1 = None
+            elif dest_slot == 2:
                 next_slot2 = None
             elif dest_slot == 3:
                 next_slot3 = None
-        elif cmd == 0x07:  # EV_CMD_SLOT_QUEUE (SDEQUEUE=sub 2 writes arg0)
-            if sub == 2:
-                if arg0 == 2:
-                    next_slot2 = None
+        elif cmd == 0x07:  # EV_CMD_SLOT_QUEUE (SENQUEUE=0, SENQUEUE_S1=1, SDEQUEUE=2)
+            if sub == 1:  # SAVETOQUEUE (push slot 1)
+                if len(next_queue) < 16:
+                    next_queue = (*next_queue, slot1)
+            elif sub == 0:
+                pushed = slot1 if arg0 == 1 else (slot2 if arg0 == 2 else (slot3 if arg0 == 3 else None))
+                if len(next_queue) < 16:
+                    next_queue = (*next_queue, pushed)
+            elif sub == 2:
+                popped = next_queue[0] if next_queue else None
+                next_queue = next_queue[1:] if next_queue else ()
+                if arg0 == 1:
+                    next_slot1 = popped
+                elif arg0 == 2:
+                    next_slot2 = popped
                 elif arg0 == 3:
-                    next_slot3 = None
+                    next_slot3 = popped
         elif cmd in (0x0A, 0x0B, 0x0D):  # CALL / ASMC
+            next_slot1 = None
             next_slot2 = None
             next_slot3 = None
+            next_queue = ()
 
         if cmd == 0x0A and call_target == "Event_TextWithBG":
             # Text_BG(bg, msg) / HouseEvent(msg, bg): SVAL(2, bg); SVAL(3, msg); CALL(Event_TextWithBG)
+            # Event_TextWithBG calls EventScr_SetBackground (REMOVEPORTRAITS), TEXTSHOW(-1), then EventScr_TextShowWithFadeIn (TEXTSTART).
             _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
             target_id, start_kind, cont, skipped = None, None, 0, False
             active_mode = int(EventTextMode.TALK)
@@ -947,13 +973,44 @@ def _decode_eventscr_bytecode(
                 messages.add(("Text_BG", slot3, False))
                 _emit_continuation(slot3, "Text_BG", 0, False, int(EventTextMode.TALK))
         elif cmd == 0x0A and call_target == "EventScr_SetBackground":
+            # EventScr_SetBackground executes REMOVEPORTRAITS (activeTextType = 1).
             _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
             target_id, start_kind, cont, skipped = None, None, 0, False
             active_mode = int(EventTextMode.TALK_WITHOUT_PORTRAITS)
         elif cmd == 0x0A and call_target == "EventScr_TextShowWithFadeIn":
+            # EventScr_TextShowWithFadeIn executes TEXTSTART (activeTextType = 0).
             _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
             target_id, start_kind, cont, skipped = None, None, 0, False
             active_mode = int(EventTextMode.TALK)
+        elif cmd == 0x0A and call_target == "EventScr_Tutorial_Exec0":
+            # TutEventExecType0 queues (pid, xy, text1, pos1, text2, pos2, next, self).
+            _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
+            target_id, start_kind, cont, skipped = None, None, 0, False
+            active_mode = int(EventTextMode.TUTORIAL_BOX)
+            for q_idx in (2, 4):
+                if q_idx < len(queue):
+                    q_msg = queue[q_idx]
+                    if q_msg is not None and q_msg != 0:
+                        messages.add(("TutEventExecType0", q_msg, False))
+                        _emit_continuation(
+                            q_msg, "TutEventExecType0", 0, False, int(EventTextMode.TUTORIAL_BOX)
+                        )
+        elif cmd == 0x0A and call_target == "EventScr_Tutorial_Exec1":
+            # TutEventExecType1 queues (xy, text, pos, next, self).
+            _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
+            target_id, start_kind, cont, skipped = None, None, 0, False
+            active_mode = int(EventTextMode.TUTORIAL_BOX)
+            if 1 < len(queue):
+                q_msg = queue[1]
+                if q_msg is not None and q_msg != 0:
+                    messages.add(("TutEventExecType1", q_msg, False))
+                    _emit_continuation(
+                        q_msg, "TutEventExecType1", 0, False, int(EventTextMode.TUTORIAL_BOX)
+                    )
+        elif cmd == 0x0A and call_target == "EventScr_FloorClearInTower":
+            _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
+            target_id, start_kind, cont, skipped = None, None, 0, False
+            active_mode = int(EventTextMode.TUTORIAL_BOX)
         elif cmd == 0x1A:  # EV_CMD_SETTEXTTYPE
             next_mode = sub if sub <= 5 else int(EventTextMode.TALK)
             if (
@@ -1029,7 +1086,7 @@ def _decode_eventscr_bytecode(
             if dest is not None:
                 stack.append((
                     dest + 1, target_id, start_kind, cont, skipped,
-                    active_mode, text_mode, next_slot2, next_slot3,
+                    active_mode, text_mode, next_slot1, next_slot2, next_slot3, next_queue,
                 ))
             else:
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
@@ -1055,18 +1112,18 @@ def _decode_eventscr_bytecode(
                 stack.append((
                     dest + 1, target_id, start_kind, cont,
                     skipped or (taken_skip is True),
-                    active_mode, text_mode, next_slot2, next_slot3,
+                    active_mode, text_mode, next_slot1, next_slot2, next_slot3, next_queue,
                 ))
             stack.append((
                 pc + 1, target_id, start_kind, cont,
                 skipped or (taken_skip is False),
-                active_mode, text_mode, next_slot2, next_slot3,
+                active_mode, text_mode, next_slot1, next_slot2, next_slot3, next_queue,
             ))
             continue
 
         stack.append((
             pc + 1, target_id, start_kind, cont, skipped,
-            active_mode, text_mode, next_slot2, next_slot3,
+            active_mode, text_mode, next_slot1, next_slot2, next_slot3, next_queue,
         ))
 
     return (
@@ -1727,8 +1784,8 @@ def _parse_tree_original(
     *,
     valid_struct_fields: Mapping[str, set[str]] | None = None,
     excluded_struct_fields: Mapping[str, set[str]] | None = None,
-    member_struct_types: Mapping[tuple[str, str], str] | None = None,
-    ordered_struct_members: Mapping[str, list[tuple[str, str | None]]] | None = None,
+    member_struct_types: Mapping[tuple[str, str], tuple[str, bool]] | None = None,
+    ordered_struct_members: Mapping[str, list[tuple[str, tuple[str, bool] | None]]] | None = None,
 ) -> tuple[
     list[dict[str, Any]],
     list[dict[str, Any]],
@@ -1736,6 +1793,8 @@ def _parse_tree_original(
     list[dict[str, Any]],
     dict[str, list[int]],
     list[str],
+    list[int],
+    list[int],
 ]:
     direct_calls: list[dict[str, Any]] = []
     shop_calls: list[dict[str, Any]] = []
@@ -1743,6 +1802,8 @@ def _parse_tree_original(
     local_fields: list[dict[str, Any]] = []
     local_integer_arrays: dict[str, list[int]] = {}
     unresolved_local_arrays: set[str] = set()
+    subtitle_help_targets: set[int] = set()
+    event_slot_c_targets: set[int] = set()
     valid_map = valid_struct_fields or {}
     excluded_map = excluded_struct_fields or {}
     nested_types = member_struct_types or {}
@@ -1823,6 +1884,19 @@ def _parse_tree_original(
                 arg_index, _ = WRAPPER_OFFSET_CALLS[func_name]
                 if arg_index < len(raw_args):
                     _inspect_operand(arg_index, raw_args[arg_index], True)
+
+        # 1b. Capture StartSubtitleHelp(..., GetStringFromIndex(CONST)) and SetEventSlotC(CONST).
+        for sub_m in re.finditer(
+            r"\bStartSubtitleHelp\s*\([^;{}]*?GetStringFromIndex\s*\(\s*"
+            r"(?:\([^)]*\)\s*)*(0[xX][0-9A-Fa-f]+|\d+)\s*\)",
+            block,
+        ):
+            subtitle_help_targets.add(int(sub_m.group(1), 0))
+        for slotc_m in re.finditer(
+            r"\bSetEventSlotC\s*\(\s*(?:\([^)]*\)\s*)*(0[xX][0-9A-Fa-f]+|\d+)\s*\)",
+            block,
+        ):
+            event_slot_c_targets.add(int(slotc_m.group(1), 0))
 
         # 2. Extract function-local automatic integer arrays and struct declarations/initializers.
         var_types: dict[str, str] = {}
@@ -1959,6 +2033,8 @@ def _parse_tree_original(
         dedup_local,
         local_integer_arrays,
         sorted(unresolved_local_arrays),
+        sorted(subtitle_help_targets),
+        sorted(event_slot_c_targets),
     )
 
 
@@ -2087,6 +2163,8 @@ def observe_compile_unit(
             local_fields,
             local_integer_arrays,
             unresolved_local_arrays,
+            subtitle_help_targets,
+            event_slot_c_targets,
         ) = _parse_tree_original(
             dump_text,
             valid_struct_fields=valid_struct_fields,
@@ -2219,6 +2297,8 @@ def observe_compile_unit(
         "integer_arrays": integer_arrays,
         "local_integer_arrays": local_integer_arrays,
         "unresolved_local_arrays": unresolved_local_arrays,
+        "subtitle_help_targets": subtitle_help_targets,
+        "event_slot_c_targets": event_slot_c_targets,
         "global_integer_arrays": global_integer_arrays,
         "retained_fields": retained_fields,
         "event_messages": event_messages,
@@ -2339,6 +2419,129 @@ def collect_compiled_observations(
     return context, [obs for obs in results if obs is not None]
 
 
+def extract_renderer_observations(
+    observations: Sequence[Mapping[str, Any]],
+    *,
+    target_count: int,
+) -> dict[str, Any]:
+    """Derive renderer surface, description, and direct talk/box/cg/subtitle sets from compiled observations."""
+    global_arrays: dict[str, list[int]] = {}
+    for obs in observations:
+        for sym, vals in obs.get("global_integer_arrays", {}).items():
+            global_arrays[sym] = vals
+
+    surface_targets: dict[str, set[int]] = {
+        "character_name_40": set(),
+        "class_name_64": set(),
+        "item_name_56": set(),
+    }
+    description_targets: set[int] = set()
+    direct_talk: dict[int, set[str]] = {}
+    direct_box: dict[int, set[str]] = {}
+    direct_cg: dict[int, set[str]] = {}
+    direct_subtitle: dict[int, set[str]] = {}
+
+    struct_to_surface = {
+        "CharacterData": "character_name_40",
+        "ClassData": "class_name_64",
+        "ItemData": "item_name_56",
+    }
+    direct_talk_funcs = frozenset(("StartArenaDialogue", "StartTalkMsg", "StartTalkMsgExt"))
+    direct_box_funcs = frozenset(("StartBoxDialogue", "StartBoxDialogueExt"))
+    direct_cg_funcs = frozenset(("StartCgText",))
+
+    def _record_renderer_call(fn: str, tid: int, src: str) -> None:
+        if not (0 <= tid < target_count):
+            return
+        if fn in direct_talk_funcs:
+            direct_talk.setdefault(tid, set()).add(f"{fn} consumer in {src}")
+        elif fn in direct_box_funcs:
+            direct_box.setdefault(tid, set()).add(f"{fn} consumer in {src}")
+        elif fn in direct_cg_funcs:
+            direct_cg.setdefault(tid, set()).add(f"{fn} consumer in {src}")
+
+    for obs in observations:
+        src = obs["selected_source"]
+        unit_arrays = obs.get("integer_arrays", {})
+        local_arrays = obs.get("local_integer_arrays", {})
+        for item in obs.get("retained_fields", ()):
+            val = item["value"]
+            if not (0 <= val < target_count):
+                continue
+            sname = item.get("struct", "")
+            fname = item.get("field", "")
+            if fname == "nameTextId" and sname in struct_to_surface and val != 0:
+                surface_targets[struct_to_surface[sname]].add(val)
+            elif fname in ("descTextId", "useDescTextId") and sname in struct_to_surface and val != 0:
+                description_targets.add(val)
+
+        for call in obs.get("direct_calls", ()):
+            _record_renderer_call(call["function"], call["value"], src)
+
+        for ref in obs.get("array_call_refs", ()):
+            fn = ref["function"]
+            sym = ref["symbol"]
+            caller = ref.get("caller")
+            delta = int(ref.get("offset_delta", 0))
+            guarded = set(ref.get("guarded_sentinels", ()))
+            local_key = f"{caller}::{sym}" if caller else None
+            values = (
+                local_arrays.get(local_key)
+                if local_key is not None and local_key in local_arrays
+                else unit_arrays.get(sym, global_arrays.get(sym))
+            )
+            if values is None:
+                continue
+            if ref.get("is_shop"):
+                _, offset_table_name = WRAPPER_OFFSET_CALLS[fn]
+                offsets = unit_arrays.get(offset_table_name, global_arrays.get(offset_table_name, [0, 1, 2]))
+                for base in values:
+                    if base in guarded:
+                        continue
+                    for offset in offsets:
+                        tid = base + delta + offset
+                        if 0 <= tid < target_count:
+                            direct_talk.setdefault(tid, set()).add(f"shop talk consumer in {src}")
+            else:
+                for val in values:
+                    if val in guarded:
+                        continue
+                    _record_renderer_call(fn, val + delta, src)
+
+        for call in obs.get("shop_calls", ()):
+            base = call["base_value"]
+            _, offset_table_name = WRAPPER_OFFSET_CALLS[call["function"]]
+            offsets = unit_arrays.get(offset_table_name)
+            if offsets is None:
+                offsets = global_arrays.get(offset_table_name, [0, 1, 2])
+            for offset in offsets:
+                tid = base + offset
+                if 0 <= tid < target_count:
+                    direct_talk.setdefault(tid, set()).add(f"shop talk consumer in {src}")
+
+        for tid in obs.get("subtitle_help_targets", ()):
+            if 0 <= tid < target_count:
+                direct_subtitle.setdefault(tid, set()).add(f"StartSubtitleHelp consumer in {src}")
+
+        has_dynamic_event_text = any(
+            ev.get("dynamic") and ev.get("kind") in ("TEXTSHOW", "EvtTextShow2")
+            for ev in obs.get("event_messages", ())
+        )
+        if has_dynamic_event_text:
+            for tid in obs.get("event_slot_c_targets", ()):
+                if 0 <= tid < target_count:
+                    direct_box.setdefault(tid, set()).add(f"SetEventSlotC box consumer in {src}")
+
+    return {
+        "surface_targets": {k: frozenset(v) for k, v in surface_targets.items()},
+        "description_targets": frozenset(description_targets),
+        "direct_talk": {k: tuple(sorted(v)) for k, v in sorted(direct_talk.items())},
+        "direct_box": {k: tuple(sorted(v)) for k, v in sorted(direct_box.items())},
+        "direct_cg": {k: tuple(sorted(v)) for k, v in sorted(direct_cg.items())},
+        "direct_subtitle": {k: tuple(sorted(v)) for k, v in sorted(direct_subtitle.items())},
+    }
+
+
 def validate_compiled_references(
     context_path: Path,
     *,
@@ -2346,7 +2549,8 @@ def validate_compiled_references(
     valid_portrait_ids: frozenset[int] | None = None,
     observations_dir: Path | None = None,
     generated_catalog_dir: Path | None = None,
-) -> tuple[dict[int, tuple[EventContinuationModel, ...]], dict[str, int]]:
+    return_renderer_observations: bool = False,
+):
     """Validate all compiler-selected message/portrait/event references."""
     _context, observations = collect_compiled_observations(
         context_path,
@@ -2559,7 +2763,7 @@ def validate_compiled_references(
             if ec.get("text_mode", 0) >= 3 and 0 <= ec["target_id"] < target_count:
                 special_transform_targets.add(ec["target_id"])
 
-    return continuations, {
+    summary = {
         "observed_unit_count": len(observations),
         "direct_call_count": direct_count,
         "shop_call_count": shop_count,
@@ -2572,3 +2776,8 @@ def validate_compiled_references(
         "character_name_targets": sorted(character_name_targets),
         "special_transform_targets": sorted(special_transform_targets),
     }
+    if return_renderer_observations:
+        return continuations, summary, extract_renderer_observations(
+            observations, target_count=target_count,
+        )
+    return continuations, summary

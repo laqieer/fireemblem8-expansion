@@ -8,6 +8,10 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, Mapping, Sequence, Tuple
 
+from scripts.generated_data.diagnostics import GeneratedDataError
+from scripts.generated_data.schema import SchemaInputs
+from scripts.localization.legacy_spacing import LEGACY_SJIS_SPACE_SCALAR
+
 if TYPE_CHECKING:
     from scripts.localization.game_catalog.compiled_fonts import SelectedFontMetrics
 
@@ -17,6 +21,54 @@ from .ending_metrics import (
     _cjk_widths,
     _line_width,
 )
+
+# Exact SHA-256 digests of unmodified vanilla FE8U English (6) and FE8EU
+# (23) enemy/NPC character_name_40 labels that exceed 40px in the original
+# ROMs. Never exempt custom or modified names: any non-verbatim name over
+# 40/56/64px must fail loudly even when translations exist.
+CANONICAL_ENGLISH_NARROW_LABEL_OVERFLOW_SHA256: Mapping[int, str] = {
+    0x0253: "0fba7061ff0074c1af9b33c61e680f2887a64d84cf00e44ef498abfb8dc61ac3",
+    0x0254: "dfa48d0cc26c21d5767506ba23bd88af437c702fb975f42357b8b253ff081205",
+    0x0261: "ade204354e77903e10a80fce45e39440ca57975f48b3ca3b81ecd7526dfb5301",
+    0x0265: "391a18fa5cccaf25eec75fff45e6923148021a539a64c750cfc51ef724c31cf8",
+    0x0266: "ef34b804dbc053f096d810ffc912dfcb3b4d0d7425d0ac09569c28f9b98056f2",
+    0x026C: "744b69e43a5d9396e606393b50d208f59e900d5555609a1ec04c978e5180ea78",
+}
+
+CANONICAL_VANILLA_NARROW_LABEL_OVERFLOW_SHA256: Mapping[str, Mapping[int, str]] = {
+    "en": CANONICAL_ENGLISH_NARROW_LABEL_OVERFLOW_SHA256,
+    "fr": {
+        0x0251: "a2eb167bab20aeac8a69c78cae35211fa37959f3f44fc6e79185fa62c231c21f",
+        0x0253: "88f6dcf7a469c41196dd5cc7014e3ca1bcd7cbfb1971cb664c68d0aec99eb5eb",
+        0x0261: "01a3eee011fb9a0ffd777349ae0d8f4f9368baaca6e64b87e7a0417511089b95",
+        0x0265: "2f33b058071e570fade5369603dee79fe137484ff367f679537ed21516723750",
+        0x026C: "6ac857756ecd50f718ad0f75a023f605d5691757cc9adc476c50b3b841c4f11f",
+        0x026D: "af589d6aad892df2f99537481d3c751035b10e1494b927723a5adf8c9d61ca63",
+    },
+    "de": {
+        0x024E: "57a8590c3a924bc362fe8471901d1b0ee57bb2814a38733bb56570837f62fae3",
+        0x0252: "57a8590c3a924bc362fe8471901d1b0ee57bb2814a38733bb56570837f62fae3",
+        0x0263: "9c53bcc1a0b2a24bc8a01b34a26145fd80d383a04a135052e4abd95fc6994035",
+    },
+    "es": {
+        0x0253: "0b055583370e458b5dd1d5cc29216257802785dbb21a95de1b0eceb5cec7fe71",
+        0x0254: "fd0f09186b14ef7bc482f7b16251429a2008e50215cabe6ab4a141d2f984f62b",
+        0x0261: "9a6d9c76f19f12525cf36be996235cc11f718d1ddac3596e54a712fcdcd99180",
+        0x0263: "048c0528470bb4a70e62b49319ef0074bcd015fb0e148af2a185a27b4571f3a5",
+        0x0265: "7cc85ec93dd081b95cc175045ad3f1aa639e43b095896a67b81981c4c202cbac",
+        0x0266: "06f0ba5e3cfc25b3988356ffe14e3af199137033fda3ddf357b715ba1df9562a",
+        0x026C: "06e0b6a72c8563efa809d0356fdb3d454c97f69d18379af0e5dce135f48ffa24",
+    },
+    "it": {
+        0x0250: "06d3d18ac3fb4b52fac5e83cedf7cdff648d85f907f9fe59865fec395c70f132",
+        0x0251: "09761c572ccf532c1850faafdbfa860fa557b01467db31aa2907ba1fb25b4740",
+        0x0253: "0b055583370e458b5dd1d5cc29216257802785dbb21a95de1b0eceb5cec7fe71",
+        0x0254: "2566c38e7f110a735a6aba0033d035cee224a94c7623072c840f9a2449f93ee5",
+        0x0263: "00949bcf5aa2866d7e3d53b97de979f0e0a459c834a969bf45ee3a7cd3faf049",
+        0x0266: "593552fe81efe2589b20b643b940eadeff61119def107da80f061cc3cb32a152",
+        0x026C: "a7270767be296b0d2e3d3dea1bc964d51d0570f82a69b4049c18d812f2284374",
+    },
+}
 
 
 ALIASES_PATH = Path("texts/locales/fixed_width_display_aliases.json")
@@ -309,6 +361,9 @@ def _records(
     allocation_pixels: int,
     ascii_widths: Mapping[int, int],
     cjk_widths: Mapping[int, int],
+    payload_widths: Mapping[int, int] | None = None,
+    raw_bytes: Mapping[int, bytes] | None = None,
+    fallback_ids: frozenset[int] = frozenset(),
 ) -> Tuple[Dict[str, Any], ...]:
     target_set = set(target_ids)
     stale_aliases = sorted(set(aliases) - target_set)
@@ -320,7 +375,7 @@ def _records(
 
     records = []
     overflow_ids = set()
-    display_to_targets: Dict[str, list[int]] = {}
+    display_to_targets: Dict[Tuple[str, int], list[int]] = {}
     for target_id in target_ids:
         canonical = payloads.get(target_id)
         if not isinstance(canonical, str) or not canonical:
@@ -328,18 +383,32 @@ def _records(
                 f"{locale}/{surface}: 0x{target_id:04X} has no final payload"
             )
         try:
-            canonical_width = _line_width(
-                canonical,
-                locale=locale,
-                ascii_widths=ascii_widths,
-                cjk_widths=cjk_widths,
+            canonical_width = (
+                payload_widths[target_id]
+                if payload_widths is not None and target_id in payload_widths
+                else _line_width(
+                    canonical,
+                    locale=locale,
+                    ascii_widths=ascii_widths,
+                    cjk_widths=cjk_widths,
+                )
             )
         except EndingLayoutError as error:
             raise FixedWidthLabelError(
                 f"{locale}/{surface}/0x{target_id:04X}: {error}"
             ) from error
         alias = aliases.get(target_id)
-        if canonical_width > allocation_pixels:
+        baseline_locale = "en" if target_id in fallback_ids else locale
+        canonical_vanilla_baseline = (
+            surface == "character_name_40"
+            and raw_bytes is not None
+            and target_id in raw_bytes
+            and CANONICAL_VANILLA_NARROW_LABEL_OVERFLOW_SHA256.get(
+                baseline_locale, {}
+            ).get(target_id)
+            == _sha256(raw_bytes[target_id])
+        )
+        if canonical_width > allocation_pixels and not canonical_vanilla_baseline:
             overflow_ids.add(target_id)
             if alias is None:
                 raise FixedWidthLabelError(
@@ -354,7 +423,7 @@ def _records(
             )
         display = alias if alias is not None else canonical
         try:
-            display_width = _line_width(
+            display_width = canonical_width if alias is None else _line_width(
                 display,
                 locale=locale,
                 ascii_widths=ascii_widths,
@@ -364,12 +433,12 @@ def _records(
             raise FixedWidthLabelError(
                 f"{locale}/{surface}/0x{target_id:04X} alias: {error}"
             ) from error
-        if display_width > allocation_pixels:
+        if display_width > allocation_pixels and not canonical_vanilla_baseline:
             raise FixedWidthLabelError(
                 f"{locale}/{surface}/0x{target_id:04X}: display width "
                 f"{display_width}px exceeds {allocation_pixels}px"
             )
-        display_to_targets.setdefault(display, []).append(target_id)
+        display_to_targets.setdefault((display, display_width), []).append(target_id)
         records.append(
             {
                 "alias_applied": alias is not None,
@@ -385,15 +454,15 @@ def _records(
             f"{locale}/{surface}: alias set does not exactly match overflows"
         )
     collisions = {
-        text: targets
-        for text, targets in display_to_targets.items()
+        display: targets
+        for display, targets in display_to_targets.items()
         if len(targets) > 1 and any(target in aliases for target in targets)
     }
     if collisions:
         detail = "; ".join(
-            f"{text!r}="
+            f"{text!r}@{width}px="
             + ",".join(f"0x{target_id:04X}" for target_id in targets)
-            for text, targets in sorted(collisions.items())
+            for (text, width), targets in sorted(collisions.items())
         )
         raise FixedWidthLabelError(
             f"{locale}/{surface}: compact display aliases collide: {detail}"
@@ -404,8 +473,11 @@ def _records(
 def build_fixed_width_label_metrics(
     repo_root: Path,
     *,
-    localized_payloads: Mapping[str, Mapping[int, str]],
+    localized_payloads: Mapping[str, Mapping[int, str | bytes]],
     aliases_path: Path | None = None,
+    fallback_payloads: Mapping[int, bytes] | None = None,
+    schema_inputs: SchemaInputs | None = None,
+    compiled_surface_targets: Mapping[str, frozenset[int]] | None = None,
     font_metrics: SelectedFontMetrics | None = None,
 ) -> Dict[str, Any]:
     repo_root = Path(repo_root)
@@ -417,37 +489,207 @@ def build_fixed_width_label_metrics(
     if not _SHA256_RE.fullmatch(_sha256(alias_raw)):
         raise FixedWidthLabelError("alias registry SHA-256 generation failed")
     source_contract = _source_contract(repo_root)
-    ascii_widths = (
-        _ascii_widths(repo_root) if font_metrics is None else font_metrics["ascii"]["system"]
-    )
+    if compiled_surface_targets is not None:
+        for surface in SURFACES:
+            targets = compiled_surface_targets.get(surface)
+            if targets is not None:
+                source_contract[surface]["target_ids"] = [
+                    f"0x{target:04X}" for target in sorted(targets)
+                ]
+    if schema_inputs is not None:
+        # Always resolve every table (overridden or inherited) so inherited
+        # tables are never silently dropped when SchemaInputs is supplied.
+        for surface, specification in SURFACES.items():
+            table = {"character": "characters", "class": "classes", "item": "items"}[
+                specification["category"]
+            ]
+            if table not in schema_inputs.sources:
+                continue
+            schema = schema_inputs.resolve(table)
+            source = Path(schema_inputs.source(schema))
+            if not source.is_absolute():
+                source = repo_root / source
+            try:
+                records = schema.load_records(str(source))
+            except GeneratedDataError as error:
+                raise FixedWidthLabelError(str(error)) from error
+            targets = {
+                record.name_text_id
+                for record in records
+                if record.name_text_id or record.name_text_loc is not None
+            }
+            if fallback_payloads is not None and not targets <= set(fallback_payloads):
+                raise FixedWidthLabelError(
+                    f"{table}: selected name IDs are outside the active set"
+                )
+            source_contract[surface]["target_ids"] = [
+                f"0x{target:04X}" for target in sorted(targets)
+            ]
+            source_contract[surface]["data_source"] = {
+                "path": str(schema_inputs.source(schema)),
+                "sha256": _sha256(source.read_bytes()),
+            }
+    if font_metrics is None:
+        ascii_widths = _ascii_widths(repo_root)
+    else:
+        try:
+            ascii_widths = font_metrics["ascii"]["system"]
+        except KeyError as error:
+            raise FixedWidthLabelError(
+                "selected native system-font metrics are unavailable"
+            ) from error
     locales = {}
     font_inputs = {}
     total_aliases = 0
     total_labels = 0
-    for locale in ("ja", "zh-Hans"):
+    for locale in ("en", "ja", "zh-Hans", "fr", "de", "es", "it"):
         if locale not in localized_payloads:
             continue
-        if font_metrics is None:
+        if locale == "en":
+            cjk_widths: Mapping[int, int] = {}
+            font_input: Any = (
+                {"native": font_metrics["inputs"], "locale": "en", "style": "system"}
+                if font_metrics is not None
+                else {"locale": "en", "style": "system", "source": "graphics/font/font_item"}
+            )
+        elif font_metrics is None and locale in ("ja", "zh-Hans"):
             cjk_widths, font_input = _cjk_widths(repo_root, locale)
+        elif font_metrics is None:
+            codepoint_path = repo_root / "graphics/fonts/eu/eu.system.codepoints.u32le"
+            width_path = repo_root / "graphics/fonts/eu/eu.system.widths.u8"
+            codepoint_data = codepoint_path.read_bytes()
+            width_data = width_path.read_bytes()
+            if len(codepoint_data) != len(width_data) * 4:
+                raise FixedWidthLabelError(
+                    f"{locale}: EU codepoint/width count mismatch"
+                )
+            cjk_widths = {
+                int.from_bytes(codepoint_data[index * 4 : index * 4 + 4], "little"): width
+                for index, width in enumerate(width_data)
+            }
+            font_input = {
+                "codepoints_path": codepoint_path.relative_to(repo_root).as_posix(),
+                "widths_path": width_path.relative_to(repo_root).as_posix(),
+            }
         else:
-            cjk_widths = font_metrics["localized"].get(locale, {}).get("system", {})
-            font_input = font_metrics["inputs"]
+            try:
+                cjk_widths = font_metrics["localized"][locale]["system"]
+            except KeyError as error:
+                raise FixedWidthLabelError(
+                    f"{locale}: selected native system-font metrics are unavailable"
+                ) from error
+            font_input = {
+                "native": font_metrics["inputs"],
+                "locale": locale,
+                "style": "system",
+                "glyph_count": len(cjk_widths),
+            }
         font_inputs[locale] = font_input
         surfaces = {}
+        locale_aliases = parsed_aliases.get(locale, {})
         for surface, specification in SURFACES.items():
             contract = source_contract[surface]
             target_ids = tuple(
-                int(target, 16) for target in contract["target_ids"]
+                int(target, 16)
+                for target in contract["target_ids"]
+                if fallback_payloads is None or int(target, 16) in fallback_payloads
             )
+            payloads = localized_payloads[locale]
+            effective_payloads: Dict[int, str] = {}
+            payload_widths: Dict[int, int] = {}
+            raw_bytes_map: Dict[int, bytes] = {}
+            used_fallback_ids: set[int] = set()
+            for target in target_ids:
+                payload = payloads.get(target)
+                used_fallback = False
+                if payload is None and fallback_payloads is not None:
+                    payload = fallback_payloads.get(target)
+                    used_fallback = payload is not None
+                if payload is None:
+                    continue
+                if used_fallback:
+                    used_fallback_ids.add(target)
+                if isinstance(payload, bytes):
+                    from scripts.localization.game_catalog.control_streams import (
+                        ControlStreamError,
+                        tokenize_payload,
+                    )
+                    from .width_contract import (
+                        TextWidthContractError,
+                        WidthMetrics,
+                        _scalar_width,
+                    )
+
+                    try:
+                        tokens = tokenize_payload(
+                            payload,
+                            source_name=f"name 0x{target:04X}",
+                            native_english=(locale == "en" or used_fallback),
+                        )
+                    except (ControlStreamError, ValueError) as error:
+                        raise FixedWidthLabelError(
+                            f"name 0x{target:04X}: invalid rendered payload"
+                        ) from error
+                    if any(
+                        token.kind == "extended"
+                        and token.scalar in (0x12, 0x13, 0x14, 0x15, 0x20, 0x22)
+                        for token in tokens
+                    ):
+                        raise FixedWidthLabelError(
+                            f"name 0x{target:04X}: substitutions are unsupported in fixed labels"
+                        )
+                    if any(
+                        token.kind == "control" and token.control in (0x01, 0x02)
+                        for token in tokens
+                    ):
+                        raise FixedWidthLabelError(
+                            f"name 0x{target:04X}: line controls are unsupported in fixed labels"
+                        )
+                    metrics = WidthMetrics(
+                        locale="en" if used_fallback else locale,
+                        style="system",
+                        ascii_widths=ascii_widths,
+                        cjk_widths=cjk_widths,
+                    )
+                    scalars = tuple(
+                        token.scalar
+                        for token in tokens
+                        if token.kind == "scalar" and token.scalar is not None
+                    )
+                    try:
+                        payload_widths[target] = sum(
+                            _scalar_width(scalar, metrics) for scalar in scalars
+                        )
+                    except TextWidthContractError as error:
+                        raise FixedWidthLabelError(
+                            f"{locale}/{surface}/0x{target:04X}: {error}"
+                        ) from error
+                    effective_payloads[target] = "".join(
+                        "\u3000" if scalar == LEGACY_SJIS_SPACE_SCALAR else chr(scalar)
+                        for scalar in scalars
+                    )
+                    raw_bytes_map[target] = payload
+                else:
+                    effective_payloads[target] = payload
+            # Preserve active-catalog aliases for this surface so _records rejects
+            # stale or mis-surfaced aliases (only prune out-of-range IDs for reduced catalogs).
+            active_aliases = {
+                target: value
+                for target, value in locale_aliases.get(surface, {}).items()
+                if fallback_payloads is None or target in fallback_payloads
+            }
             records = _records(
                 locale=locale,
                 surface=surface,
-                payloads=localized_payloads[locale],
-                aliases=parsed_aliases[locale][surface],
+                payloads=effective_payloads,
+                aliases=active_aliases,
                 target_ids=target_ids,
                 allocation_pixels=specification["allocation_pixels"],
                 ascii_widths=ascii_widths,
                 cjk_widths=cjk_widths,
+                payload_widths=payload_widths or None,
+                raw_bytes=raw_bytes_map or None,
+                fallback_ids=frozenset(used_fallback_ids),
             )
             alias_count = sum(record["alias_applied"] for record in records)
             total_aliases += alias_count
@@ -462,7 +704,11 @@ def build_fixed_width_label_metrics(
         locales[locale] = {"surfaces": surfaces}
     return {
         "alias_registry": {
-            "path": aliases_path.relative_to(repo_root).as_posix(),
+            "path": (
+                aliases_path.relative_to(repo_root).as_posix()
+                if aliases_path.is_relative_to(repo_root)
+                else aliases_path.as_posix()
+            ),
             "sha256": _sha256(alias_raw),
         },
         "font_inputs": font_inputs,

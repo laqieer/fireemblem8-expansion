@@ -60,6 +60,16 @@ class LocaleCatalogBundle:
 
 
 @dataclass(frozen=True)
+class ComposedGameCatalog:
+    target_count: int
+    mapping: MappingDocument
+    english: EnglishCatalogBundle
+    locales: Tuple[LocaleCatalogBundle, ...]
+    message_ids: Mapping[str, int]
+    portrait_map: Any
+
+
+@dataclass(frozen=True)
 class GameCatalogBuild:
     target_count: int
     mapping: MappingDocument

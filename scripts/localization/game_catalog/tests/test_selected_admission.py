@@ -806,7 +806,7 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             #    [LQuote] = 0x41, 0x41 -> 2048 reps + NUL = 4097 native bytes (> 0x1000) -> REJECT!
             defs_custom = work / "defs_custom.txt"
             defs_custom.write_text(
-                "[X] = 0x00\n[LQuote] = 0x41, 0x41\n[TAB] = 0x81, 0x40\n"
+                "[X] = 0x00\n[NL] = 0x01\n[LQuote] = 0x41, 0x41\n[TAB] = 0x81, 0x40\n"
                 "[BadExt] = 0x80, 0xFF\n[Bad1B] = 0x1E\n[Char0] = 0x80, 0x12\n",
                 encoding="ascii",
             )
@@ -831,9 +831,10 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                     event_root_path=work,
                 )
 
-            #    Stock [TAB] = 0x81, 0x40 -> 2047 reps + 'A' + NUL = 4096 native bytes (6143 UTF-8) -> PASS!
+            #    Stock [TAB] = 0x81, 0x40 -> multi-line exact 4096 native bytes (>5000 UTF-8) -> PASS!
+            #    204 chunks of ("[TAB]"*10 + "[NL]") = 204 * 21 = 4284 -> use 195 * 21 = 4095 + NUL = 4096B!
             texts.write_text(
-                "## MSG_000\n" + "[TAB]" * 2047 + "A[X]\n"
+                "## MSG_000\n" + ("[TAB]" * 10 + "[NL]") * 195 + "[X]\n"
                 "## MSG_001\nOk[X]\n## MSG_002\nOk[X]\n",
                 encoding="ascii",
             )
@@ -861,10 +862,22 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                         )
 
             # 3. Item name (GetItemName -> StrInsertTact) with 256 ASCII + NUL (257B) MUST fail
-            #    even with zero substitution tokens; 255 ASCII + NUL (256B) passes; dialogue 2000B passes.
+            #    even with zero substitution tokens; 255B multi-line passes; dialogue 2000B passes.
+            def _wrapped_ascii(ch: str, total: int) -> str:
+                out = []
+                rem = total
+                while rem > 0:
+                    if rem <= 24:
+                        out.append(ch * rem)
+                        rem = 0
+                    else:
+                        out.append(ch * 23 + "[NL]")
+                        rem -= 24
+                return "".join(out)
+
             texts.write_text(
-                "## MSG_000\n" + "D" * 2000 + "[X]\n"
-                "## MSG_001\n" + "I" * 256 + "[X]\n"
+                "## MSG_000\n" + _wrapped_ascii("D", 2000) + "[X]\n"
+                "## MSG_001\n" + _wrapped_ascii("I", 256) + "[X]\n"
                 "## MSG_002\nOk[X]\n",
                 encoding="ascii",
             )
@@ -877,8 +890,8 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                     item_name_targets=(1,),
                 )
             texts.write_text(
-                "## MSG_000\n" + "D" * 2000 + "[X]\n"
-                "## MSG_001\n" + "I" * 255 + "[X]\n"
+                "## MSG_000\n" + _wrapped_ascii("D", 2000) + "[X]\n"
+                "## MSG_001\n" + _wrapped_ascii("I", 255) + "[X]\n"
                 "## MSG_002\nOk[X]\n",
                 encoding="ascii",
             )
@@ -893,7 +906,7 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             # 4. Character-name substitutions: 300B character name + 3 [Char0] controls = 901B > 0x356 -> FAIL!
             texts.write_text(
                 "## MSG_000\n[Char0][Char0][Char0][X]\n"
-                "## MSG_001\n" + "C" * 300 + "[X]\n"
+                "## MSG_001\n" + _wrapped_ascii("C", 300) + "[X]\n"
                 "## MSG_002\nOk[X]\n",
                 encoding="ascii",
             )
@@ -1046,7 +1059,7 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             work = Path(tmp)
             defs = work / "defs.txt"
             defs.write_text(
-                "[X] = 0x00\n[Tact] = 0x80, 0x20\n[Item] = 0x80, 0x22\n",
+                "[X] = 0x00\n[NL] = 0x01\n[Tact] = 0x80, 0x20\n[Item] = 0x80, 0x22\n",
                 encoding="ascii",
             )
             hdr = work / "msg.h"
@@ -1071,11 +1084,23 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                     item_name_targets=(1,),
                 )
 
-            # 4. Help-box consumer without substitution tokens: 854 ASCII + NUL (855B > 0x356) -> FAIL!
+            # 4. Help-box consumer without substitution tokens: 854B + NUL (855B > 0x356) -> FAIL!
             #    Unrelated 2000B dialogue passes!
+            def _wrap(ch: str, total: int) -> str:
+                out = []
+                rem = total
+                while rem > 0:
+                    if rem <= 24:
+                        out.append(ch * rem)
+                        rem = 0
+                    else:
+                        out.append(ch * 23 + "[NL]")
+                        rem -= 24
+                return "".join(out)
+
             texts.write_text(
-                "## MSG_000\n" + "H" * 854 + "[X]\n"
-                "## MSG_001\n" + "D" * 2000 + "[X]\n"
+                "## MSG_000\n" + _wrap("H", 854) + "[X]\n"
+                "## MSG_001\n" + _wrap("D", 2000) + "[X]\n"
                 "## MSG_002\nOk[X]\n",
                 encoding="ascii",
             )
@@ -1088,8 +1113,8 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                     special_transform_targets=(0,),
                 )
             texts.write_text(
-                "## MSG_000\n" + "H" * 853 + "[X]\n"
-                "## MSG_001\n" + "D" * 2000 + "[X]\n"
+                "## MSG_000\n" + _wrap("H", 853) + "[X]\n"
+                "## MSG_001\n" + _wrap("D", 2000) + "[X]\n"
                 "## MSG_002\nOk[X]\n",
                 encoding="ascii",
             )

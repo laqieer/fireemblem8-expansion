@@ -1100,9 +1100,16 @@ def validate_final_payload(
 
 
 def _event_arrays(event_root: Path) -> Iterable[Tuple[Path, List[str]]]:
-    for path in sorted(Path(event_root).rglob("*")):
-        if path.suffix not in (".c", ".h") or not path.is_file():
-            continue
+    import os
+
+    paths: List[Path] = []
+    for dirpath, dirnames, filenames in os.walk(event_root):
+        dirnames.sort()
+        for filename in sorted(filenames):
+            path = Path(dirpath) / filename
+            if path.suffix in (".c", ".h") and path.is_file():
+                paths.append(path)
+    for path in sorted(paths):
         lines = path.read_text(encoding="utf-8").splitlines()
         current: Optional[List[str]] = None
         for line in lines:
@@ -1117,22 +1124,75 @@ def _event_arrays(event_root: Path) -> Iterable[Tuple[Path, List[str]]]:
             current.append(line)
 
 
+_TEXT_MODE_COMMANDS = {
+    "TEXTSTART": EventTextMode.TALK,
+    "EvtTextStart": EventTextMode.TALK,
+    "Text": EventTextMode.TALK,
+    "Text_BG": EventTextMode.TALK,
+    "Event_TextWithBG": EventTextMode.TALK,
+    "EventScr_TextShowWithFadeIn": EventTextMode.TALK,
+    "REMOVEPORTRAITS": EventTextMode.TALK_WITHOUT_PORTRAITS,
+    "EvtTextStartType1": EventTextMode.TALK_WITHOUT_PORTRAITS,
+    "SetBackground": EventTextMode.TALK_WITHOUT_PORTRAITS,
+    "EventScr_SetBackground": EventTextMode.TALK_WITHOUT_PORTRAITS,
+    "EvtTextStartType2": EventTextMode.CG,
+    "_1A22": EventTextMode.CG,
+    "TUTORIALTEXTBOXSTART": EventTextMode.TUTORIAL_BOX,
+    "EvtTextTutorialStart": EventTextMode.TUTORIAL_BOX,
+    "EvtTextStartType3": EventTextMode.TUTORIAL_BOX,
+    "EventScr_Tutorial_Exec0": EventTextMode.TUTORIAL_BOX,
+    "EventScr_Tutorial_Exec1": EventTextMode.TUTORIAL_BOX,
+    "EventScr_FloorClearInTower": EventTextMode.TUTORIAL_BOX,
+    "SOLOTEXTBOXSTART": EventTextMode.SOLO_BOX,
+    "EvtTextStartType4": EventTextMode.SOLO_BOX,
+    "EvtTextStartType5": EventTextMode.BOX_TYPE5,
+    "_1A25": EventTextMode.BOX_TYPE5,
+}
+_TEXT_MODE_RE = re.compile(r"\b(" + "|".join(_TEXT_MODE_COMMANDS) + r")\b")
+_CHECK_SKIP_EVBIT_RE = re.compile(r"\b(?:CHECK_EVBIT|EventCheckEvbit)\s*\(\s*(?:2|3|EV_STATE_0008)\s*\)")
+
+
+_TUT_EXEC0_RE = re.compile(
+    r"\bTutEventExecType0\s*\(\s*[^,]+,\s*[^,]+,\s*[^,]+,\s*"
+    r"(?P<t1>0[xX][0-9A-Fa-f]+|\d+)\s*,\s*[^,]+,\s*(?P<t2>0[xX][0-9A-Fa-f]+|\d+)\s*,",
+    re.DOTALL,
+)
+_TUT_EXEC1_RE = re.compile(
+    r"\bTutEventExecType1\s*\(\s*[^,]+,\s*[^,]+,\s*(?P<t1>0[xX][0-9A-Fa-f]+|\d+)\s*,",
+    re.DOTALL,
+)
+
+
 def _array_continuations(path: Path, lines: Sequence[str]) -> Iterable[EventContinuationModel]:
+    # Extract tutorial-box macro arguments spanning multiple lines (TutEventExecType0/1).
+    joined_text = "\n".join(lines)
+    joined_no_comments = re.sub(r"/\*.*?\*/", "", joined_text, flags=re.DOTALL)
+    joined_no_comments = re.sub(r"//[^\n]*", "", joined_no_comments)
+    results = set()
+    for match in _TUT_EXEC0_RE.finditer(joined_no_comments):
+        for group_name in ("t1", "t2"):
+            tid = int(match.group(group_name), 0)
+            if tid != 0:
+                results.add((tid, "TutEventExecType0", 0, False, EventTextMode.TUTORIAL_BOX))
+    for match in _TUT_EXEC1_RE.finditer(joined_no_comments):
+        tid = int(match.group("t1"), 0)
+        if tid != 0:
+            results.add((tid, "TutEventExecType1", 0, False, EventTextMode.TUTORIAL_BOX))
+
     labels = {}
     for index, line in enumerate(lines):
         match = _LABEL_RE.search(line)
         if match:
             labels[int(match.group(1), 0)] = index
 
-    initial = (0, None, None, 0)
+    initial = (0, None, None, 0, False, EventTextMode.TALK, EventTextMode.TALK)
     stack = [initial]
     visited = set()
-    results = set()
     max_steps = max(64, len(lines) * 32)
     steps = 0
     while stack:
-        pc, target_id, start_kind, continuations = stack.pop()
-        state = (pc, target_id, start_kind, continuations)
+        pc, target_id, start_kind, continuations, skipped, active_mode, text_mode = stack.pop()
+        state = (pc, target_id, start_kind, continuations, skipped, active_mode, text_mode)
         if state in visited:
             continue
         visited.add(state)
@@ -1141,43 +1201,82 @@ def _array_continuations(path: Path, lines: Sequence[str]) -> Iterable[EventCont
             raise ControlStreamError(f"{path}: event continuation analysis exceeded bound")
         if pc >= len(lines):
             if target_id is not None and start_kind is not None:
-                results.add((target_id, start_kind, continuations))
+                results.add((target_id, start_kind, continuations, skipped, text_mode))
             continue
         line = lines[pc]
+        mode_match = _TEXT_MODE_RE.search(line)
+        if mode_match:
+            next_mode = _TEXT_MODE_COMMANDS[mode_match.group(1)]
+            if (
+                next_mode != EventTextMode.TALK_WITHOUT_PORTRAITS
+                and next_mode != active_mode
+                and next_mode != EventTextMode.BOX_TYPE5
+            ):
+                if target_id is not None and start_kind is not None:
+                    results.add((target_id, start_kind, continuations, skipped, text_mode))
+                target_id, start_kind, continuations, skipped = None, None, 0, False
+            active_mode = next_mode
         message = _MESSAGE_START_RE.search(line)
         if message:
             if target_id is not None and start_kind is not None:
-                results.add((target_id, start_kind, continuations))
+                results.add((target_id, start_kind, continuations, skipped, text_mode))
             target_id = int(message.group("target"), 0)
             start_kind = message.group("kind")
+            text_mode = EventTextMode.TALK if start_kind == "WM_TEXT" else active_mode
             continuations = 0
+            skipped = False
         elif re.search(r"\bTEXTCONT\b", line) and target_id is not None:
             continuations += 1
 
-        if re.search(r"\b(REMA|WM_REMOVETEXT|ENDA)\b", line):
+        if re.search(r"\b(REMA|WM_REMOVETEXT)\b", line):
             if target_id is not None and start_kind is not None:
-                results.add((target_id, start_kind, continuations))
+                results.add((target_id, start_kind, continuations, skipped, text_mode))
+            target_id, start_kind, continuations, skipped = None, None, 0, False
+        if re.search(r"\bENDA\b", line):
+            if target_id is not None and start_kind is not None:
+                results.add((target_id, start_kind, continuations, skipped, text_mode))
             continue
 
         goto = _GOTO_RE.search(line)
         if goto:
             destination = labels.get(int(goto.group(1), 0))
             if destination is not None:
-                stack.append((destination + 1, target_id, start_kind, continuations))
+                stack.append((
+                    destination + 1, target_id, start_kind, continuations, skipped,
+                    active_mode, text_mode,
+                ))
             continue
         branch = _BRANCH_RE.search(line)
         if branch:
+            taken_skip = None
+            if pc > 0 and target_id is not None and _CHECK_SKIP_EVBIT_RE.search(lines[pc - 1]):
+                if re.search(r"\bBNE\b", line):
+                    taken_skip = True
+                elif re.search(r"\bBEQ\b", line):
+                    taken_skip = False
             destination = labels.get(int(branch.group(1), 0))
             if destination is not None:
-                stack.append((destination + 1, target_id, start_kind, continuations))
-        stack.append((pc + 1, target_id, start_kind, continuations))
+                stack.append((
+                    destination + 1, target_id, start_kind, continuations,
+                    skipped or (taken_skip is True), active_mode, text_mode,
+                ))
+            stack.append((
+                pc + 1, target_id, start_kind, continuations,
+                skipped or (taken_skip is False), active_mode, text_mode,
+            ))
+            continue
+        stack.append((
+            pc + 1, target_id, start_kind, continuations, skipped, active_mode, text_mode,
+        ))
 
-    for target_id, start_kind, continuations in sorted(results):
+    for target_id, start_kind, continuations, skipped, text_mode in sorted(results):
         yield EventContinuationModel(
             target_id=target_id,
             start_kind=start_kind,
             continuation_count=continuations,
             source_path=path.as_posix(),
+            dialogue_skipped=skipped,
+            text_mode=text_mode,
         )
 
 
@@ -1192,13 +1291,21 @@ def build_event_continuation_models(
         target_id: tuple(
             sorted(
                 {
-                    (model.start_kind, model.continuation_count, model.source_path): model
+                    (
+                        model.start_kind,
+                        model.continuation_count,
+                        model.source_path,
+                        model.dialogue_skipped,
+                        model.text_mode,
+                    ): model
                     for model in models
                 }.values(),
                 key=lambda model: (
                     model.start_kind,
                     model.continuation_count,
                     model.source_path,
+                    model.dialogue_skipped,
+                    int(model.text_mode),
                 ),
             )
         )

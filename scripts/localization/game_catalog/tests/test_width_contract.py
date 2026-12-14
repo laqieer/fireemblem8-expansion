@@ -93,13 +93,22 @@ class WidthContractTests(unittest.TestCase):
             registry=registry,
         )
         self.assertEqual(len(assignments), 3414)
-        self.assertEqual(sum(counts.values()), 3414)
+        self.assertGreaterEqual(sum(counts.values()), 3414)
         self.assertGreater(counts["talk_dialogue_240"], 0)
+        self.assertGreater(counts["box_dialogue_192"], 0)
+        self.assertGreater(counts["cg_dialogue_160"], 0)
         self.assertTrue(
-            all(context in registry.contexts for context, _ in assignments.values())
+            all(
+                req.context in registry.contexts
+                for reqs in assignments.values()
+                for req in reqs
+            )
         )
         for target in (0x0866, 0x0867):
-            self.assertEqual(assignments[target][0], registry.subtitle_context)
+            self.assertIn(
+                registry.subtitle_context,
+                {req.context for req in assignments[target]},
+            )
 
     def test_subtitle_help_payloads_never_receive_generated_newlines(self):
         build = build_game_catalog(enabled_locales=("ja",))

@@ -1,0 +1,756 @@
+"""Focused tests for #375 selected text renderer and locale resource qualification."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from scripts.generated_data.schema import SchemaInputs
+from scripts.localization.game_catalog.build import (
+    DEFAULT_EU_AUTHORED_PATHS,
+    admit_english_catalog,
+    build_game_catalog,
+    compose_game_catalog,
+    validate_cjk_atlas_report_consistency,
+)
+from scripts.localization.game_catalog.control_streams import (
+    EventContinuationModel,
+    EventTextMode,
+)
+from scripts.localization.game_catalog.model import GameCatalogError
+from scripts.localization.game_locales.fixed_width_labels import (
+    CANONICAL_ENGLISH_NARROW_LABEL_OVERFLOW_SHA256,
+    FixedWidthLabelError,
+    build_fixed_width_label_metrics,
+)
+from scripts.localization.game_locales.width_contract import (
+    TextRenderer,
+    TextWidthContractError,
+    WidthMetrics,
+    apply_width_contract,
+    classify_targets,
+    insert_safe_line_breaks,
+    load_width_registry,
+)
+
+ROOT = Path(__file__).resolve().parents[4]
+REGISTRY_PATH = ROOT / "texts/locales/mapping/text_width_contexts.json"
+
+
+def _write_minimal_fixture(
+    directory: Path,
+    *,
+    en_texts: list[tuple[str, str]],
+    ja_texts: list[str] | None = None,
+    fr_texts: list[str] | None = None,
+    event_header: str = "",
+) -> dict[str, Path]:
+    directory.mkdir(parents=True, exist_ok=True)
+    defs_path = directory / "textdefs.txt"
+    defs_path.write_text(
+        "[X] = 0x00\n"
+        "[NL] = 0x01\n"
+        "[2NL] = 0x02\n"
+        "[A] = 0x03\n"
+        "[OpenMidLeft] = 0x0A\n"
+        "[LoadFace] = 0x10\n"
+        "[Tact] = 0x80, 0x20\n",
+        encoding="utf-8",
+    )
+    texts_lines = []
+    header_lines = ["#ifndef MSG_H", "#define MSG_H"]
+    mapping_rows = []
+    eu_rows = []
+    ja_lines = []
+    fr_lines = []
+    for idx, (macro, body) in enumerate(en_texts):
+        texts_lines.append(f"## {macro}\n{body}\n")
+        header_lines.append(f"#define {macro} 0x{idx:04X}")
+        mapping_rows.append({
+            "target_id": f"0x{idx:04X}",
+            "state": "verified",
+            "source": {"kind": "indexed", "layout": "FE8J", "id": f"0x{idx:04X}"},
+            "verification": {
+                "method": "fixture",
+                "evidence": "fixture",
+                "evidence_kind": "fixture",
+                "source_table": "fixture",
+                "source_symbol": "fixture",
+                "source_key": "fixture",
+                "subsystem": "fixture",
+                "rationale": "fixture",
+                "confidence": "high",
+            },
+        })
+        eu_rows.append({
+            "target_id": f"0x{idx:04X}",
+            "fe8eu_id": f"0x{idx:04X}",
+            "state": "verified",
+            "source": {"kind": "indexed", "layout": "FE8EU", "id": f"0x{idx:04X}"},
+        })
+        ja_body = ja_texts[idx] if ja_texts is not None else "あ"
+        fr_body = fr_texts[idx] if fr_texts is not None else "Ok"
+        ja_lines.append(f"#0x{idx:04X}\n{ja_body}\n")
+        fr_lines.append(f"#0x{idx:04X}\n{fr_body}\n")
+    header_lines.append(f"#define MSG_COUNT 0x{len(en_texts):04X}")
+    header_lines.append("#endif\n")
+
+    texts_path = directory / "texts.txt"
+    texts_path.write_text("".join(texts_lines), encoding="utf-8")
+    msg_h_path = directory / "msg.h"
+    msg_h_path.write_text("\n".join(header_lines), encoding="utf-8")
+    mapping_path = directory / "mapping.json"
+    mapping_path.write_text(
+        json.dumps({
+            "schema_version": 2,
+            "kind": "fe8u-locale-mapping",
+            "authority": "verified",
+            "authoritative": True,
+            "locale_ids": ["ja", "zh-Hans"],
+            "note": "fixture",
+            "rows": mapping_rows,
+        }),
+        encoding="utf-8",
+    )
+    eu_mapping_path = directory / "eu_mapping.json"
+    eu_mapping_path.write_text(
+        json.dumps({
+            "format": 1,
+            "kind": "fe8eu-to-fe8u-target-map",
+            "authoritative": True,
+            "locale_ids": ["fr", "de", "es", "it"],
+            "target_count": len(en_texts),
+            "source_message_count": len(en_texts),
+            "rows": eu_rows,
+        }),
+        encoding="utf-8",
+    )
+    ja_indexed_path = directory / "ja_indexed.txt"
+    ja_indexed_path.write_text("".join(ja_lines), encoding="utf-8")
+    ja_raw_path = ROOT / "texts/locales/ja/raw.json"
+    zh_indexed_path = directory / "zh_indexed.txt"
+    zh_indexed_path.write_text("".join(ja_lines), encoding="utf-8")
+    zh_raw_path = ROOT / "texts/locales/zh-Hans/raw.json"
+    fr_indexed_path = directory / "fr_indexed.txt"
+    fr_indexed_path.write_text("".join(fr_lines), encoding="utf-8")
+    fr_authored_path = ROOT / DEFAULT_EU_AUTHORED_PATHS["fr"]
+    aliases_path = directory / "aliases.json"
+    aliases_path.write_text(
+        json.dumps({
+            "schema_version": 1,
+            "kind": "fe8u-fixed-width-display-aliases",
+            "policy": {
+                "aliases_are_surface_specific": True,
+                "canonical_catalog_payloads_unchanged": True,
+                "every_canonical_overflow_requires_alias": True,
+                "non_overflow_aliases_forbidden": True,
+            },
+            "aliases": {
+                "ja": {"character_name_40": {}, "class_name_64": {}, "item_name_56": {}},
+                "zh-Hans": {"character_name_40": {}, "class_name_64": {}, "item_name_56": {}},
+            },
+        }),
+        encoding="utf-8",
+    )
+    events_dir = directory / "events"
+    events_dir.mkdir(exist_ok=True)
+    if event_header:
+        (events_dir / "fixture-eventscript.h").write_text(event_header, encoding="utf-8")
+    return {
+        "texts": texts_path,
+        "defs": defs_path,
+        "header": msg_h_path,
+        "mapping": mapping_path,
+        "eu_mapping": eu_mapping_path,
+        "ja_indexed": ja_indexed_path,
+        "ja_raw": ja_raw_path,
+        "zh_indexed": zh_indexed_path,
+        "zh_raw": zh_raw_path,
+        "fr_indexed": fr_indexed_path,
+        "fr_authored": fr_authored_path,
+        "aliases": aliases_path,
+        "events": events_dir,
+    }
+
+
+def _synthetic_font_metrics(
+    *,
+    ascii_system: dict[int, int] | None = None,
+    ascii_talk: dict[int, int] | None = None,
+    ja_system: dict[int, int] | None = None,
+    ja_talk: dict[int, int] | None = None,
+    fr_system: dict[int, int] | None = None,
+    fr_talk: dict[int, int] | None = None,
+) -> dict:
+    base_ascii = {code: 6 for code in range(0x20, 0x80)}
+    base_ascii[ord(" ")] = 4
+    sys_a = dict(base_ascii)
+    if ascii_system:
+        sys_a.update(ascii_system)
+    talk_a = dict(base_ascii)
+    if ascii_talk:
+        talk_a.update(ascii_talk)
+    return {
+        "ascii": {"system": sys_a, "talk": talk_a},
+        "localized": {
+            "ja": {
+                "system": {ord("あ"): 10, ord("日"): 10, **(ja_system or {})},
+                "talk": {ord("あ"): 10, ord("日"): 10, **(ja_talk or {})},
+            },
+            "fr": {
+                "system": {ord("é"): 6, ord("à"): 6, **(fr_system or {})},
+                "talk": {ord("é"): 6, ord("à"): 6, **(fr_talk or {})},
+            },
+        },
+        "inputs": {
+            "compiler_context": "fixture",
+            "source_root": str(ROOT),
+            "renderer_object": "fontgrp.o",
+            "font_objects": ("fontgrp-data.o", "localized_font_data.o"),
+            "locale_mask": 0x0B,
+        },
+    }
+
+
+class RendererQualificationTests(unittest.TestCase):
+    def test_non_3414_catalog_qualifies_en_eu_and_cjk_with_wrapping(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            event_src = (
+                "CONST_DATA EventListScr EventScr_Fixture[] = {\n"
+                "    SOLOTEXTBOXSTART\n"
+                "    TEXTSHOW(0x0003)\n"
+                "    TEXTEND\n"
+                "    EvtTextStartType2\n"
+                "    TEXTSHOW(0x0004)\n"
+                "    TEXTEND\n"
+                "    SetBackground(0)\n"
+                "    TEXTSHOW(0x0005)\n"
+                "    TEXTEND\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n"
+            )
+            paths = _write_minimal_fixture(
+                root,
+                en_texts=[
+                    ("MSG_CHAR", "Odo[X]"),
+                    ("MSG_CLASS", "Knight[X]"),
+                    ("MSG_ITEM", "Iron Sword[X]"),
+                    ("MSG_BOX", "Short box line.[A][2NL]Second page.[A][X]"),
+                    ("MSG_CG", "Short CG line.[A][X]"),
+                    ("MSG_TALK", "Talk line that passes 192px cleanly.[A][X]"),
+                ],
+                ja_texts=[
+                    "あ",
+                    "ああ",
+                    "あああ",
+                    "ああああああああああああああああああああああ",  # 220px -> wraps <= 192px
+                    "ああああああああああああああああああ",  # 180px -> wraps <= 160px
+                    "ああああああああああああああああああああああああああ",  # 260px -> wraps <= 240px
+                ],
+                fr_texts=[
+                    "Odo",
+                    "Chev.",
+                    "Epée",
+                    "Un très long texte français dans une boîte de dialogue qui doit se couper.",
+                    "Texte court sur image.",
+                    "Une conversation française avec des mots accentués comme étudiant.",
+                ],
+                event_header=event_src,
+            )
+            metrics = _synthetic_font_metrics(
+                fr_system={ord("è"): 6, ord("ç"): 6, ord("î"): 4, ord("é"): 6, ord("à"): 6},
+                fr_talk={ord("è"): 6, ord("ç"): 6, ord("î"): 4, ord("é"): 6, ord("à"): 6},
+            )
+            build = build_game_catalog(
+                english_texts_path=paths["texts"],
+                english_definitions_path=paths["defs"],
+                ja_indexed_path=paths["ja_indexed"],
+                ja_raw_path=paths["ja_raw"],
+                zh_indexed_path=paths["zh_indexed"],
+                zh_raw_path=paths["zh_raw"],
+                mapping_path=paths["mapping"],
+                eu_mapping_path=paths["eu_mapping"],
+                eu_indexed_paths={"fr": paths["fr_indexed"]},
+                target_header_path=paths["header"],
+                fixed_width_aliases_path=paths["aliases"],
+                event_root_path=paths["events"],
+                font_metrics=metrics,
+                enabled_locales=("ja", "fr"),
+                ja_raw_expected_repository=None,
+                ja_raw_expected_revision=None,
+            )
+            self.assertEqual(build.target_count, 6)
+            self.assertEqual(set(build.report["width_validation"]), {"en", "ja", "fr"})
+            self.assertGreater(
+                build.report["width_validation"]["ja"]["generated_line_break_count"], 0
+            )
+            self.assertGreater(
+                build.report["width_validation"]["fr"]["generated_line_break_count"], 0
+            )
+            # Accented French words must never split mid-word after a non-ASCII letter.
+            fr_box = build.locale_bundle("fr").entries[3].encoded_bytes.decode("utf-8")
+            self.assertNotIn("é\x01", fr_box)
+            self.assertNotIn("è\x01", fr_box)
+            self.assertNotIn("î\x01", fr_box)
+            self.assertNotIn("ç\x01", fr_box)
+
+    def test_overwide_english_narrow_name_fails_even_with_short_translations(self):
+        # Negative control 1: English narrow labels bypass neither 40/56/64px limits
+        # nor are exempted when JA/ZH translations fit.
+        en_payloads = {0x0001: b"TooWideEnglishHeroName\x00"}
+        ja_payloads = {0x0001: "オド".encode("utf-8") + b"\x00"}
+        metrics = _synthetic_font_metrics(
+            ja_system={ord("オ"): 10, ord("ド"): 10},
+        )
+        for surface, budget in (
+            ("character_name_40", 40),
+            ("item_name_56", 56),
+            ("class_name_64", 64),
+        ):
+            with self.subTest(surface=surface):
+                with self.assertRaisesRegex(FixedWidthLabelError, f"en/{surface}/0x0001"):
+                    build_fixed_width_label_metrics(
+                        ROOT,
+                        localized_payloads={"en": en_payloads, "ja": ja_payloads},
+                        compiled_surface_targets={
+                            "character_name_40": (0x0001,) if surface == "character_name_40" else (),
+                            "item_name_56": (0x0001,) if surface == "item_name_56" else (),
+                            "class_name_64": (0x0001,) if surface == "class_name_64" else (),
+                        },
+                        font_metrics=metrics,
+                    )
+
+        # Modifying even a single byte of a canonical vanilla EN overflow (0x0253) fails.
+        self.assertIn(0x0253, CANONICAL_ENGLISH_NARROW_LABEL_OVERFLOW_SHA256)
+        with self.assertRaisesRegex(FixedWidthLabelError, "en/character_name_40/0x0253"):
+            build_fixed_width_label_metrics(
+                ROOT,
+                localized_payloads={"en": {0x0253: b"Mercenary!\x00"}},
+                compiled_surface_targets={
+                    "character_name_40": (0x0253,),
+                    "item_name_56": (),
+                    "class_name_64": (),
+                },
+                font_metrics=metrics,
+            )
+
+    def test_overwide_box_fails_in_ge_3414_custom_catalog(self):
+        # Negative control 2: catalog cardinality >= 3414 never disables box-width checks.
+        registry = load_width_registry(REGISTRY_PATH)
+        target_count = 3420
+        payloads = [b"Ok\x00"] * target_count
+        payloads[3415] = b"W" * 35 + b"\x00"  # 35 * 6 = 210px > 192px
+        model = EventContinuationModel(
+            source_path="fixture-eventscript.h",
+            target_id=3415,
+            start_kind="TEXTSHOW",
+            continuation_count=0,
+            text_mode=EventTextMode.SOLO_BOX,
+        )
+        metrics = _synthetic_font_metrics()
+        with self.assertRaisesRegex(TextWidthContractError, "0x0D57.*box_dialogue_192.*210px"):
+            apply_width_contract(
+                repo_root=ROOT,
+                locale="en",
+                target_payloads=tuple(payloads),
+                registry=registry,
+                compiled_models=(model,),
+                compiled_direct_talk={},
+                fixed_label_ids=frozenset(),
+                description_target_ids=frozenset(),
+                font_metrics=metrics,
+                rewrite=False,
+            )
+
+    def test_schema_inputs_override_preserves_inherited_description_tables(self):
+        # Negative control 3: overriding characters in SchemaInputs must NOT drop
+        # inherited classes/items description requirements (system + talk).
+        from scripts.localization.game_catalog.build import _resolve_description_target_ids
+
+        real_chars = ROOT / "src/data/characters.json"
+        self.assertTrue(real_chars.is_file(), f"missing {real_chars}")
+        inputs = SchemaInputs(sources={"characters": str(real_chars)})
+        desc_ids = _resolve_description_target_ids(
+            ROOT, target_count=3414, schema_inputs=inputs
+        )
+        assert desc_ids is not None
+        # 0x0333 is CLASS_EIRIKA_LORD descTextId in src/data_classes.c (inherited!)
+        # 0x0407 is ITEM_SWORD_IRON descTextId in src/data_items.c (inherited!)
+        self.assertIn(0x0333, desc_ids)
+        self.assertIn(0x0407, desc_ids)
+
+        # Empty compiled_description_targets must NOT fall back to scraping vanilla src/data_*.c!
+        self.assertEqual(
+            _resolve_description_target_ids(
+                ROOT, target_count=3414, compiled_description_targets=frozenset()
+            ),
+            frozenset(),
+        )
+
+        # Verify missing glyph in talk font for an inherited class description fails loudly!
+        registry = load_width_registry(REGISTRY_PATH)
+        payloads = [b"A\x00"] * 3414
+        payloads[0x0333] = "あ".encode("utf-8") + b"\x00"
+        metrics_missing_talk = _synthetic_font_metrics(
+            ja_system={ord("あ"): 10},
+            ja_talk={},
+        )
+        metrics_missing_talk["localized"]["ja"]["talk"].pop(ord("あ"), None)
+        with self.assertRaisesRegex(TextWidthContractError, "0x0333.*U\\+3042"):
+            apply_width_contract(
+                repo_root=ROOT,
+                locale="ja",
+                target_payloads=tuple(payloads),
+                registry=registry,
+                compiled_models=(),
+                compiled_direct_talk={},
+                compiled_direct_box={},
+                compiled_direct_cg={},
+                compiled_direct_subtitle={},
+                fixed_label_ids=frozenset(),
+                description_target_ids=desc_ids,
+                font_metrics=metrics_missing_talk,
+            )
+
+    def test_missing_glyph_fails_for_box_inherited_system_premeasurement_and_cg(self):
+        # Negative control 4: box_dialogue_192 requires BOTH talk draw AND system
+        # inherited-font premeasurement; missing glyph in either style fails loudly.
+        registry = load_width_registry(REGISTRY_PATH)
+        box_model = EventContinuationModel(
+            source_path="fixture.h",
+            target_id=1,
+            start_kind="TEXTSHOW",
+            continuation_count=0,
+            text_mode=EventTextMode.SOLO_BOX,
+        )
+        cg_model = EventContinuationModel(
+            source_path="fixture.h",
+            target_id=2,
+            start_kind="TEXTSHOW",
+            continuation_count=0,
+            text_mode=EventTextMode.CG,
+        )
+        payloads = (
+            b"A\x00",
+            "日".encode("utf-8") + b"\x00",
+            "日".encode("utf-8") + b"\x00",
+        )
+        # Missing '日' in system font must fail box_dialogue_192 premeasurement!
+        m_no_sys = _synthetic_font_metrics()
+        m_no_sys["localized"]["ja"]["system"].pop(ord("日"), None)
+        with self.assertRaisesRegex(TextWidthContractError, "0x0001.*box_dialogue_192/system/box_dimensions"):
+            apply_width_contract(
+                repo_root=ROOT,
+                locale="ja",
+                target_payloads=payloads,
+                registry=registry,
+                compiled_models=(box_model,),
+                compiled_direct_talk={},
+                fixed_label_ids=frozenset(),
+                description_target_ids=frozenset(),
+                font_metrics=m_no_sys,
+            )
+        # Missing '日' in talk font must fail cg_dialogue_160!
+        m_no_talk = _synthetic_font_metrics()
+        m_no_talk["localized"]["ja"]["talk"].pop(ord("日"), None)
+        with self.assertRaisesRegex(TextWidthContractError, "0x0002.*cg_dialogue_160"):
+            apply_width_contract(
+                repo_root=ROOT,
+                locale="ja",
+                target_payloads=payloads,
+                registry=registry,
+                compiled_models=(cg_model,),
+                compiled_direct_talk={},
+                fixed_label_ids=frozenset(),
+                description_target_ids=frozenset(),
+                font_metrics=m_no_talk,
+            )
+
+    def test_stale_cjk_atlas_metrics_and_reports_fail_loudly(self):
+        # Negative control 5: committed repo is consistent; any stale atlas hash in
+        # manifest, disk binary, fixed_width_label_metrics, ending_layout_metrics, or
+        # final_mapping_report fails loudly.
+        observed = validate_cjk_atlas_report_consistency(ROOT)
+        self.assertEqual(
+            set(observed), {"ja.system", "ja.talk", "zh-Hans.system", "zh-Hans.talk"}
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_root = Path(tmp)
+            for rel in (
+                "graphics/fonts/cjk",
+                "texts/locales/mapping/fixed_width_label_metrics.json",
+                "texts/locales/mapping/ending_layout_metrics.json",
+                "texts/locales/mapping/final_mapping_report.json",
+            ):
+                src = ROOT / rel
+                dst = copy_root / rel
+                if src.is_dir():
+                    shutil.copytree(src, dst)
+                else:
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(src, dst)
+            validate_cjk_atlas_report_consistency(copy_root)
+
+            # Tamper fixed_width_label_metrics.json font_inputs.ja.widths_sha256
+            fixed_path = copy_root / "texts/locales/mapping/fixed_width_label_metrics.json"
+            original_fixed = fixed_path.read_bytes()
+            fixed_doc = json.loads(original_fixed)
+            fixed_doc["font_inputs"]["ja"]["widths_sha256"] = "0" * 64
+            fixed_path.write_text(json.dumps(fixed_doc), encoding="utf-8")
+            with self.assertRaisesRegex(GameCatalogError, "stale ja\\.system atlas identity"):
+                validate_cjk_atlas_report_consistency(copy_root)
+            fixed_path.write_bytes(original_fixed)
+
+            # Tamper final_mapping_report.json["inputs"] unconditionally (both digests!)
+            final_path = copy_root / "texts/locales/mapping/final_mapping_report.json"
+            original_final = final_path.read_bytes()
+            for digest_key in ("fixed_width_label_metrics_sha256", "ending_layout_metrics_sha256"):
+                final_doc = json.loads(original_final)
+                self.assertIn("inputs", final_doc)
+                self.assertIn(digest_key, final_doc["inputs"])
+                final_doc["inputs"][digest_key] = "f" * 64
+                final_path.write_text(json.dumps(final_doc), encoding="utf-8")
+                with self.assertRaisesRegex(GameCatalogError, digest_key):
+                    validate_cjk_atlas_report_consistency(copy_root)
+            final_path.write_bytes(original_final)
+
+            # Tamper on-disk atlas binary vs manifest.json
+            widths_path = copy_root / "graphics/fonts/cjk/ja.system.widths.u8"
+            raw_widths = bytearray(widths_path.read_bytes())
+            raw_widths[0] ^= 1
+            widths_path.write_bytes(bytes(raw_widths))
+            with self.assertRaisesRegex(GameCatalogError, "ja\\.system\\.widths SHA-256"):
+                validate_cjk_atlas_report_consistency(copy_root)
+
+    def test_wrapping_induced_final_storage_overflow_fails_before_publication(self):
+        # Negative control 6: unwrapped payload fits max_storage_bytes, but generated
+        # line-break insertion pushes final payload past max_storage_bytes.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 26 Japanese chars = 78 bytes + 1 NUL = 79 bytes unwrapped.
+            # Width = 260px > 240px -> inserts 1 NL byte -> 80 bytes post-wrap!
+            ja_26 = "あ" * 26
+            paths = _write_minimal_fixture(
+                root,
+                en_texts=[("MSG_WRAP_OVF", "Short[X]")],
+                ja_texts=[ja_26],
+            )
+            metrics = _synthetic_font_metrics()
+            # Fits at 80 bytes:
+            ok_build = build_game_catalog(
+                english_texts_path=paths["texts"],
+                english_definitions_path=paths["defs"],
+                ja_indexed_path=paths["ja_indexed"],
+                ja_raw_path=paths["ja_raw"],
+                zh_indexed_path=paths["zh_indexed"],
+                zh_raw_path=paths["zh_raw"],
+                mapping_path=paths["mapping"],
+                target_header_path=paths["header"],
+                fixed_width_aliases_path=paths["aliases"],
+                event_root_path=paths["events"],
+                font_metrics=metrics,
+                max_storage_bytes=80,
+                enabled_locales=("ja",),
+                ja_raw_expected_repository=None,
+                ja_raw_expected_revision=None,
+            )
+            self.assertEqual(len(ok_build.locale_bundle("ja").entries[0].encoded_bytes), 80)
+            # Fails at 79 bytes (fits unwrapped 79B, overflows after 1B wrap insertion!):
+            with self.assertRaisesRegex(GameCatalogError, "80 bytes.*exceeds.*0x4F"):
+                build_game_catalog(
+                    english_texts_path=paths["texts"],
+                    english_definitions_path=paths["defs"],
+                    ja_indexed_path=paths["ja_indexed"],
+                    ja_raw_path=paths["ja_raw"],
+                    zh_indexed_path=paths["zh_indexed"],
+                    zh_raw_path=paths["zh_raw"],
+                    mapping_path=paths["mapping"],
+                    target_header_path=paths["header"],
+                    fixed_width_aliases_path=paths["aliases"],
+                    event_root_path=paths["events"],
+                    font_metrics=metrics,
+                    max_storage_bytes=79,
+                    enabled_locales=("ja",),
+                    ja_raw_expected_repository=None,
+                    ja_raw_expected_revision=None,
+                )
+
+    def test_english_admission_respects_selected_font_metrics(self):
+        # Selected font metrics widening ASCII 'W' from 6px to 16px must reject an
+        # English box string that would fit under stock widths.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            event_src = (
+                "CONST_DATA EventListScr EventScr_Box[] = {\n"
+                "    SOLOTEXTBOXSTART\n"
+                "    TEXTSHOW(0x0000)\n"
+                "    TEXTEND\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n"
+            )
+            paths = _write_minimal_fixture(
+                root,
+                en_texts=[("MSG_WBOX", "WWWWWWWWWWWWW[X]")],  # 13 W's
+                event_header=event_src,
+            )
+            narrow_metrics = _synthetic_font_metrics(ascii_talk={ord("W"): 10})  # 130px <= 192px
+            report = admit_english_catalog(
+                english_texts_path=paths["texts"],
+                english_definitions_path=paths["defs"],
+                target_header_path=paths["header"],
+                fixed_width_aliases_path=paths["aliases"],
+                event_root_path=paths["events"],
+                font_metrics=narrow_metrics,
+            )
+            self.assertEqual(report["width_validation"]["en"]["target_count"], 1)
+
+            wide_metrics = _synthetic_font_metrics(ascii_talk={ord("W"): 16})  # 208px > 192px
+            with self.assertRaisesRegex(GameCatalogError, "box_dialogue_192.*208px"):
+                admit_english_catalog(
+                    english_texts_path=paths["texts"],
+                    english_definitions_path=paths["defs"],
+                    target_header_path=paths["header"],
+                    fixed_width_aliases_path=paths["aliases"],
+                    event_root_path=paths["events"],
+                    font_metrics=wide_metrics,
+                )
+
+    def test_accented_latin_safe_break_preserves_words(self):
+        metrics = WidthMetrics(
+            locale="fr",
+            style="talk",
+            ascii_widths={code: 6 for code in range(0x20, 0x80)},
+            cjk_widths={ord("é"): 6, ord("à"): 6, ord("ç"): 6},
+        )
+        wrapped, inserted = insert_safe_line_breaks(
+            "bonjour étudiant français\x00".encode("utf-8"),
+            metrics=metrics,
+            max_pixels=72,
+            source_name="fr-wrap",
+        )
+        self.assertGreater(inserted, 0)
+        lines = wrapped[:-1].decode("utf-8").split("\x01")
+        for line in lines:
+            self.assertNotIn("étudi", line if not line.strip().startswith("étudiant") else "")
+        self.assertIn("étudiant", wrapped.decode("utf-8"))
+        self.assertIn("français", wrapped.decode("utf-8"))
+
+    def test_tutorial_box_non_event_renderers_stale_aliases_and_fallback_baselines(self):
+        # 1. Queued tutorial boxes, CH8 route-split boxes, StartBoxDialogue, StartCgText,
+        #    and symbolic StartSubtitleHelp(MSG_872) all get their actual renderers!
+        registry = load_width_registry(REGISTRY_PATH)
+        assignments, _ = classify_targets(ROOT, target_count=3414, registry=registry)
+        for tid in (0x091A, 0x091B, 0x091C, 0x093F, 0x0940, 0x0950, 0x0C17, 0x0C18, 0x084B):
+            self.assertIn(
+                "box_dialogue_192",
+                {r.context for r in assignments[tid]},
+                f"expected box_dialogue_192 for 0x{tid:04X}",
+            )
+        for tid in (0x0C44, 0x0C48, 0x0C4D, 0x0C4C, 0x0C51):
+            self.assertIn(
+                "cg_dialogue_160",
+                {r.context for r in assignments[tid]},
+                f"expected cg_dialogue_160 for 0x{tid:04X}",
+            )
+        self.assertIn(
+            "subtitle_help_scroll",
+            {r.context for r in assignments[0x0872]},
+        )
+
+        # 2. Stale / mis-surfaced alias targeting an active non-surface ID fails loudly!
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_aliases = Path(tmp) / "aliases.json"
+            bad_aliases.write_text(
+                json.dumps({
+                    "schema_version": 1,
+                    "kind": "fe8u-fixed-width-display-aliases",
+                    "policy": {
+                        "aliases_are_surface_specific": True,
+                        "canonical_catalog_payloads_unchanged": True,
+                        "every_canonical_overflow_requires_alias": True,
+                        "non_overflow_aliases_forbidden": True,
+                    },
+                    "aliases": {
+                        "ja": {
+                            "character_name_40": {"0x0002": "あ"},  # 0x0002 is NOT in character_name_40!
+                            "class_name_64": {},
+                            "item_name_56": {},
+                        },
+                        "zh-Hans": {
+                            "character_name_40": {},
+                            "class_name_64": {},
+                            "item_name_56": {},
+                        },
+                    },
+                }),
+                encoding="utf-8",
+            )
+            metrics = _synthetic_font_metrics()
+            with self.assertRaisesRegex(FixedWidthLabelError, "non-character 0x0002"):
+                build_fixed_width_label_metrics(
+                    ROOT,
+                    localized_payloads={
+                        "en": {1: b"Odo\x00", 2: b"Knight\x00"},
+                        "ja": {1: "あ".encode("utf-8") + b"\x00", 2: "あ".encode("utf-8") + b"\x00"},
+                    },
+                    fallback_payloads={1: b"Odo\x00", 2: b"Knight\x00"},
+                    aliases_path=bad_aliases,
+                    compiled_surface_targets={
+                        "character_name_40": frozenset((1,)),
+                        "class_name_64": frozenset((2,)),
+                        "item_name_56": frozenset(),
+                    },
+                    font_metrics=metrics,
+                )
+
+        # 3. Non-en locale falling back to verbatim vanilla English overflow passes canonical baseline!
+        from scripts.localization.game_catalog.english_source import load_english_source_entries
+        en_entries = load_english_source_entries(
+            ROOT / "texts/texts.txt", ROOT / "texts/textdefs.txt", target_count=3414
+        )
+        en_by_id = {e.target_id: e.encoded_bytes for e in en_entries}
+        en_payloads = tuple(e.encoded_bytes for e in en_entries)
+        build_fixed_width_label_metrics(
+            ROOT,
+            localized_payloads={"en": {0x0253: en_by_id[0x0253]}, "ja": {}},
+            fallback_payloads={0x0253: en_by_id[0x0253]},
+            compiled_surface_targets={
+                "character_name_40": frozenset((0x0253,)),
+                "class_name_64": frozenset(),
+                "item_name_56": frozenset(),
+            },
+        )
+        ja_none = [None] * 3414
+        apply_width_contract(
+            repo_root=ROOT,
+            locale="ja",
+            target_payloads=tuple(ja_none),
+            fallback_payloads=en_payloads,
+            registry=registry,
+            compiled_models=(
+                EventContinuationModel(
+                    target_id=0x08DD,
+                    start_kind="TEXTSHOW",
+                    continuation_count=0,
+                    source_path="ch2-wm.h",
+                    text_mode=EventTextMode.BOX_TYPE5,
+                ),
+            ),
+            compiled_direct_talk={},
+            compiled_direct_box={},
+            compiled_direct_cg={},
+            compiled_direct_subtitle={},
+            fixed_label_ids=frozenset(),
+            description_target_ids=frozenset(),
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
