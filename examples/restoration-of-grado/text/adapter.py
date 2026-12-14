@@ -90,7 +90,7 @@ _RENDERER_ALLOWED_SINGLE_BYTE_CONTROLS: Mapping[str, frozenset[int]] = {
         0x04, 0x05, 0x06, 0x07,  # pauses
         0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F,  # [Open*]
         0x10, 0x11,  # [LoadFace], [ClearFace]
-        0x14, 0x15,  # [CloseSpeechFast], [CloseSpeechSlow]
+        0x12, 0x13, 0x14, 0x15,  # [NormalPrint], [FastPrint], [CloseSpeechFast], [CloseSpeechSlow]
         0x16, 0x17,  # [ToggleMouthMove], [ToggleSmile]
         0x18, 0x19, 0x1A, 0x1B,  # [Yes], [No], [BuySell], [ShopContinue]
         0x1C, 0x1D, 0x1F,  # [SendToBack], [FastPrint], [.]

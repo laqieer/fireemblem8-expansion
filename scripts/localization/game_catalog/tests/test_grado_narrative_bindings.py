@@ -513,6 +513,17 @@ class GradoNarrativeHostTests(unittest.TestCase):
                 with self.assertRaisesRegex(GradoNarrativeError, r"single-byte control 0x1A is unsupported"):
                     self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
+            # 9d. Positive control: TalkInterpret supports [NormalPrint] (0x12) and [FastPrint] (0x13)
+            #     before its main switch (src/scene.c:749-770).
+            d = _copy_text_dir(root_tmp / "talk_normal_print")
+            for loc in ("en", "ja", "zh-Hans"):
+                cat = json.loads((d / f"catalog.{loc}.json").read_text(encoding="utf-8"))
+                cat["strings"]["SCN-CH00-RETREAT-DUESSEL"] = (
+                    "[OpenFarLeft][LoadFace][FID_Duessel][NormalPrint]Hello[A][X]"
+                )
+                (d / f"catalog.{loc}.json").write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+            self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
 
 @unittest.skipUnless(
     shutil.which("arm-none-eabi-gcc"),
