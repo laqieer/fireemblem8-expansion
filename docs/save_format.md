@@ -746,15 +746,21 @@ internally self-consistent". Excluding the checksum's storage bytes from
 the first proof has no effect on the second.
 
 **Mechanics.** The scenario parser (`gba_playtest.py`'s
-`parse_scenario_data()`) validates `sram_hash_exclude_ranges` at parse
-time -- requires `sram_hash: true`, rejects a missing/empty/non-list
-value, validates each range's `offset`/`length` as in-bounds integers
-that don't overshoot the 0x8000-byte image, rejects overlapping or
-out-of-order ranges, and rejects more than 64 ranges for a single
-checkpoint (matching `backend.c`'s `read_plan()` limit, so a scenario
-that would be silently truncated or rejected by the backend is instead
-rejected immediately with a clear `PlaytestError` naming the checkpoint
-and the 64-range limit) -- before any plan file is generated. The ranges
+`parse_scenario_data()` / `load_scenario()`, shared by fixed schema v1,
+bounded schema v2, and both normal- and accelerated-fidelity schema v3
+profiles) validates `sram_hash_exclude_ranges` at parse time: omitting
+the field selects the default exact hash, while any present empty or
+non-array value — including malformed JSON `null` — is rejected
+regardless of `sram_hash` (deliberate compatibility boundary: authors
+must omit the field or supply a valid non-empty array). A present valid
+non-empty array requires `sram_hash: true`, validates each range's
+`offset`/`length` as in-bounds integers that don't overshoot the
+0x8000-byte image, rejects overlapping or out-of-order ranges, and
+rejects more than 64 ranges for a single checkpoint (matching
+`backend.c`'s `read_plan()` limit, so a scenario that would be silently
+truncated or rejected by the backend is instead rejected immediately with
+a clear `PlaytestError` naming the checkpoint and the 64-range limit) --
+before any plan file is generated. The ranges
 are then carried through the generated plan file: plan format version 2
 adds a per-checkpoint exclude-range count and `offset length` pair list
 (before that checkpoint's probe list) that `backend.c`'s `read_plan()`
@@ -1116,3 +1122,8 @@ reverse-reference census across all tracked production C sources, its
 direct/quoted/angle/token-paste controls, its clean skip in `host-tests` CI,
 and its separation from the `expansion-modern-savefmt-check` target-ROM
 runtime scenarios.
+
+[`TC-PLAYTEST-SRAM-EXCLUSION-001`](test-cases/core-framework.md#tc-playtest-sram-exclusion-001-reject-null-sram-hash-exclusion-ranges)
+documents host-side rejection of `null`, empty, and non-array
+`sram_hash_exclude_ranges` declarations across playtest schema v1, v2, and
+both v3 profiles alongside omission and valid-array controls.

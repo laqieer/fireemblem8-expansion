@@ -1,11 +1,52 @@
+import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+TESTS_DIR = Path(__file__).resolve().parent
+PLAYTEST_DIR = TESTS_DIR.parent
+ROOT = Path(__file__).resolve().parents[3]
+for _extra_path in (str(PLAYTEST_DIR), str(TESTS_DIR)):
+    if _extra_path not in sys.path:
+        sys.path.insert(0, _extra_path)
 
 import gba_playtest
+from test_accelerated_fidelity import profile_data
+from test_run_until import run_until_data
+
+
+def _temporary_directory(prefix: str):
+    build_root = ROOT / "build"
+    build_root.mkdir(exist_ok=True)
+    return tempfile.TemporaryDirectory(prefix=prefix, dir=build_root)
+
+
+def _scenario_schema_fixtures():
+    return (
+        ("v1-fixed", 1, None, valid_scenario, lambda data: data["checkpoints"][0]),
+        (
+            "v2-run-until",
+            2,
+            None,
+            run_until_data,
+            lambda data: data["run_until"]["checkpoint"],
+        ),
+        (
+            "v3-normal-fidelity",
+            3,
+            gba_playtest.EXECUTION_PROFILE_NORMAL_FIDELITY,
+            lambda: profile_data(gba_playtest.EXECUTION_PROFILE_NORMAL_FIDELITY),
+            lambda data: data["run_until"]["checkpoint"],
+        ),
+        (
+            "v3-accelerated-fidelity",
+            3,
+            gba_playtest.EXECUTION_PROFILE_ACCELERATED_FIDELITY,
+            lambda: profile_data(gba_playtest.EXECUTION_PROFILE_ACCELERATED_FIDELITY),
+            lambda data: data["run_until"]["checkpoint"],
+        ),
+    )
 
 
 def valid_scenario():
@@ -289,6 +330,119 @@ class SramHashExcludeRangeTests(unittest.TestCase):
             scenario.checkpoints[0].sram_hash_exclude_ranges,
             tuple((offset, 1) for offset in range(0, 128, 2)),
         )
+
+    def _load_json_scenario(self, data: dict, filename: str = "scenario.json"):
+        with _temporary_directory("gba-scenario-sram-exclude-") as temporary:
+            path = Path(temporary) / filename
+            path.write_text(json.dumps(data), encoding="utf-8")
+            return gba_playtest.load_scenario(path)
+
+    def test_accepts_absent_and_valid_ranges_across_all_schema_profiles(self):
+        valid_ranges = [{"offset": 0, "length": 1}, {"offset": 8, "length": 4}]
+        expected_ranges = ((0, 1), (8, 4))
+        for (
+            label,
+            schema_version,
+            profile_name,
+            builder,
+            checkpoint_of,
+        ) in _scenario_schema_fixtures():
+            for sram_hash in (False, True):
+                with self.subTest(fixture=label, case="absent", sram_hash=sram_hash):
+                    data = builder()
+                    checkpoint = checkpoint_of(data)
+                    checkpoint["sram_hash"] = sram_hash
+                    checkpoint.pop("sram_hash_exclude_ranges", None)
+                    scenario = self._load_json_scenario(data, f"{label}-absent.json")
+                    self.assertEqual(scenario.schema_version, schema_version)
+                    if profile_name is not None:
+                        self.assertIsNotNone(scenario.execution_profile)
+                        self.assertEqual(scenario.execution_profile.name, profile_name)
+                    self.assertEqual(scenario.checkpoints[0].sram_hash, sram_hash)
+                    self.assertEqual(scenario.checkpoints[0].sram_hash_exclude_ranges, ())
+
+            with self.subTest(fixture=label, case="valid-non-empty", sram_hash=True):
+                data = builder()
+                checkpoint = checkpoint_of(data)
+                checkpoint["sram_hash"] = True
+                checkpoint["sram_hash_exclude_ranges"] = valid_ranges
+                scenario = self._load_json_scenario(data, f"{label}-valid.json")
+                self.assertEqual(scenario.schema_version, schema_version)
+                if profile_name is not None:
+                    self.assertIsNotNone(scenario.execution_profile)
+                    self.assertEqual(scenario.execution_profile.name, profile_name)
+                self.assertTrue(scenario.checkpoints[0].sram_hash)
+                self.assertEqual(
+                    scenario.checkpoints[0].sram_hash_exclude_ranges,
+                    expected_ranges,
+                )
+
+            with self.subTest(fixture=label, case="valid-non-empty-without-sram-hash"):
+                data = builder()
+                checkpoint = checkpoint_of(data)
+                checkpoint["sram_hash"] = False
+                checkpoint["sram_hash_exclude_ranges"] = valid_ranges
+                with self.assertRaises(gba_playtest.PlaytestError) as raised:
+                    self._load_json_scenario(data, f"{label}-disabled-sram-hash.json")
+                self.assertIn("sram_hash_exclude_ranges", str(raised.exception))
+
+    def test_rejects_null_ranges_across_all_schema_profiles(self):
+        for (
+            label,
+            _schema_version,
+            _profile_name,
+            builder,
+            checkpoint_of,
+        ) in _scenario_schema_fixtures():
+            for sram_hash in (None, False, True):
+                with self.subTest(fixture=label, sram_hash=sram_hash):
+                    data = builder()
+                    checkpoint = checkpoint_of(data)
+                    if sram_hash is None:
+                        checkpoint.pop("sram_hash", None)
+                    else:
+                        checkpoint["sram_hash"] = sram_hash
+                    checkpoint["sram_hash_exclude_ranges"] = None
+                    with _temporary_directory("gba-scenario-sram-null-") as temporary:
+                        path = Path(temporary) / f"{label}-null.json"
+                        serialized = json.dumps(data)
+                        self.assertIn('"sram_hash_exclude_ranges": null', serialized)
+                        path.write_text(serialized, encoding="utf-8")
+                        with self.assertRaises(gba_playtest.PlaytestError) as raised:
+                            gba_playtest.load_scenario(path)
+                    self.assertIn("sram_hash_exclude_ranges", str(raised.exception))
+                    with self.assertRaises(gba_playtest.PlaytestError) as raised_direct:
+                        gba_playtest.parse_scenario_data(data)
+                    self.assertIn("sram_hash_exclude_ranges", str(raised_direct.exception))
+
+    def test_rejects_empty_and_non_array_ranges_across_all_schema_profiles(self):
+        invalid_values = (
+            ("empty-array", []),
+            ("empty-object", {}),
+            ("range-object", {"offset": 0, "length": 1}),
+            ("string", "0:1"),
+        )
+        for (
+            label,
+            _schema_version,
+            _profile_name,
+            builder,
+            checkpoint_of,
+        ) in _scenario_schema_fixtures():
+            for value_label, invalid_value in invalid_values:
+                for sram_hash in (False, True):
+                    with self.subTest(
+                        fixture=label,
+                        value=value_label,
+                        sram_hash=sram_hash,
+                    ):
+                        data = builder()
+                        checkpoint = checkpoint_of(data)
+                        checkpoint["sram_hash"] = sram_hash
+                        checkpoint["sram_hash_exclude_ranges"] = invalid_value
+                        with self.assertRaises(gba_playtest.PlaytestError) as raised:
+                            self._load_json_scenario(data, f"{label}-{value_label}.json")
+                        self.assertIn("sram_hash_exclude_ranges", str(raised.exception))
 
 
 if __name__ == "__main__":
