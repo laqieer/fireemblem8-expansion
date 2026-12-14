@@ -1401,12 +1401,18 @@ class RendererQualificationTests(unittest.TestCase):
                     font_metrics=metrics_r5,
                     enabled_locales=("ja",),
                 )
-            # 6e. _split_cg_name_prefix splits on tokenized [NL], NOT raw 0x01 inside control operands!
-            # 0x80 0x23 ('A') (0x10 0x01 0x02 = LoadFace operand containing 0x01) 0x01 ('B') 0x00
-            raw_cg = b"\x80\x23A\x10\x01\x02\x01B\x00"
-            name_part, _, body_part = _split_cg_name_prefix(raw_cg, native_english=True)
-            self.assertEqual(name_part, b"A\x10\x01\x02\x00")
+            # 6e. _split_cg_name_prefix rejects unsupported controls inside [SetName] (0x04 / 0x10 / ToggleRed)
+            #     and rejects prefixes exceeding CG_TEXT_NAME_BUFFER_CAPACITY - 1 (255 bytes), while accepting
+            #     plain names and [Tact] on tokenized boundaries (4913414943 / 4913415020).
+            name_part, _, body_part = _split_cg_name_prefix(b"\x80\x23LyonA\x01B\x00", native_english=True)
+            self.assertEqual(name_part, b"LyonA\x00")
             self.assertEqual(body_part, b"B\x00")
+            with self.assertRaisesRegex(TextWidthContractError, r"unsupported control token inside \[SetName\]"):
+                _split_cg_name_prefix(b"\x80\x23A\x04B\x01C\x00", native_english=True)
+            with self.assertRaisesRegex(TextWidthContractError, r"unsupported control token inside \[SetName\]"):
+                _split_cg_name_prefix(b"\x80\x23A\x10\x01\x02\x01B\x00", native_english=True)
+            with self.assertRaisesRegex(TextWidthContractError, r"exceeds 255-byte CG name buffer capacity"):
+                _split_cg_name_prefix(b"\x80\x23" + b"A" * 256 + b"\x01B\x00", native_english=True)
 
             # 6f. Unified TextUtf8_Next-backed CgText_CopyName handles odd-length names, 3-byte extended
             #     controls (0x80 0x00..0x03 arg), zero operands, and unterminated inputs in BOTH

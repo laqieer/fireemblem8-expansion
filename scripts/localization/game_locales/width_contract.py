@@ -432,7 +432,9 @@ _TACTICIAN_NAME_MAX_BYTES = 10
 _GOLD_NUMBER_MAX_DIGITS = 6
 # src/cgtext.c:CgText_DrawNameBox centers [SetName]...[NL] with GetStringTextCenteredPos(48, buf)
 # and stores the result in unsigned Text.x; >48px wraps to 255 and draws out-of-bounds.
+# CgText_CopyName copies into CG_TEXT_NAME_BUFFER_CAPACITY (0x100) -> max 255 payload bytes.
 _CG_NAME_BOX_MAX_PIXELS = 48
+_CG_NAME_BOX_MAX_BYTES = 255
 
 
 def _split_cg_name_prefix(
@@ -443,8 +445,9 @@ def _split_cg_name_prefix(
 ) -> Tuple[bytes | None, bytes, bytes]:
     """Split a leading [SetName]...[NL] segment on token boundaries matching CgText_CopyName.
 
-    Raises TextWidthContractError when a leading [SetName] lacks a terminating [NL]
-    (which CgText_CopyName treats as corrupt input).
+    Raises TextWidthContractError when a leading [SetName] lacks a terminating [NL],
+    exceeds CG_TEXT_NAME_BUFFER_CAPACITY - 1 (255 bytes), or contains controls
+    unsupported by GetStringTextCenteredPos / Text_InsertDrawString.
     Returns (name_payload_or_None, raw_prefix_bytes, body_payload).
     """
     tokens = _tokenize_payload(
@@ -457,9 +460,18 @@ def _split_cg_name_prefix(
         if token.kind == "control" and token.control == 0x01:
             nl_off = token.offset
             nl_end = token.offset + token.length
+            if nl_off - name_start > _CG_NAME_BOX_MAX_BYTES:
+                raise TextWidthContractError(
+                    f"{source_name}: [SetName] prefix ({nl_off - name_start} bytes) exceeds "
+                    f"{_CG_NAME_BOX_MAX_BYTES}-byte CG name buffer capacity"
+                )
             return payload[name_start:nl_off] + b"\x00", payload[:nl_end], payload[nl_end:]
         if token.kind == "end":
             break
+        if token.kind == "control" or (token.kind == "extended" and token.scalar != 0x20):
+            raise TextWidthContractError(
+                f"{source_name}: unsupported control token inside [SetName] prefix"
+            )
     raise TextWidthContractError(
         f"{source_name}: unterminated [SetName] prefix missing terminating [NL]"
     )
