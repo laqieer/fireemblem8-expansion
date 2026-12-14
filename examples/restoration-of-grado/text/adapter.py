@@ -64,6 +64,26 @@ BOOLEAN_FIELD_KINDS: frozenset[str] = frozenset((
     "GRADO_STATE_BOOLEAN",
     "GRADO_STATE_MONOTONIC",
 ))
+# Exact short_ui_surface -> (required kind, required renderer) binding contract.
+SHORT_UI_SURFACE_CONTRACT: Mapping[str, tuple[str, str]] = {
+    "chapter_title_text": ("ui_title", "system_default_240"),
+    "character_name_40": ("ui_name", "character_name_40"),
+    "chapter_objective_text": ("ui_objective", "system_default_240"),
+    "event_popup_notice": ("ui_notice", "system_default_240"),
+    "choice_menu_label": ("choice_label", "system_default_240"),
+    "choice_confirm_menu": ("choice_label", "system_default_240"),
+    "choice_confirmation_cost": ("choice_confirm", "box_dialogue_192"),
+}
+# Single-byte controls allowed to vary per locale (layout/pagination/pauses only).
+_LOCALE_LAYOUT_CONTROLS: frozenset[int] = frozenset((
+    0x01,  # [NL]
+    0x02,  # [NL2]
+    0x03,  # [A]
+    0x04, 0x05, 0x06, 0x07,  # [....]..[.......] pauses
+    0x1F,  # [.]
+))
+# Extended controls that produce runtime rendered text via substitution.
+_SUBSTITUTION_EXTENDED_CONTROLS: frozenset[int] = frozenset((0x12, 0x13, 0x14, 0x15, 0x20, 0x22))
 FORBIDDEN_PLACEHOLDER_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\b(?:TODO|TBD|FIXME|PLACEHOLDER|UNTRANSLATED)\b", re.IGNORECASE),
     re.compile(r"\[(?:TODO|TBD|MT|MISSING)[^\]]*\]", re.IGNORECASE),
@@ -339,11 +359,16 @@ def _check_payload_controls(
         raise GradoNarrativeError(f"{locale}:{seg_id}: {error}") from error
 
     face_operands: list[int] = []
+    semantic_controls: list[tuple[str, int]] = []
     break_count = 0
     mouth_toggles = 0
     page_breaks = 0
+    rendered_units = 0
     for token in tokens:
-        if token.kind == "control":
+        if token.kind == "scalar" and token.scalar is not None:
+            if not chr(token.scalar).isspace():
+                rendered_units += 1
+        elif token.kind == "control" and token.control is not None:
             if token.control == 0x10 and token.argument is not None:
                 arg = token.argument
                 pid = 0xFFFF if arg == 0xFFFF else (arg - 0x0100 if arg >= 0x0100 else -1)
@@ -356,13 +381,25 @@ def _check_payload_controls(
                         f"{locale}:{seg_id}: portrait ID 0x{pid:04X} is not bound by segment speakers"
                     )
                 face_operands.append(pid)
+                semantic_controls.append(("face", pid))
             elif token.control == 0x16:  # [ToggleMouthMove]
                 mouth_toggles += 1
+                semantic_controls.append(("ctrl", token.control))
             elif token.control == 0x03:  # [A]
                 page_breaks += 1
-        elif token.kind == "extended" and token.scalar == 0x04:
-            break_count += 1
+            elif token.control not in _LOCALE_LAYOUT_CONTROLS:
+                semantic_controls.append(("ctrl", token.control))
+        elif token.kind == "extended" and token.scalar is not None:
+            if token.scalar == 0x04:
+                break_count += 1
+            if token.scalar in _SUBSTITUTION_EXTENDED_CONTROLS:
+                rendered_units += 1
+            semantic_controls.append(("ext", token.scalar))
 
+    if rendered_units == 0:
+        raise GradoNarrativeError(
+            f"{locale}:{seg_id}: active translation has no rendered content (empty payloads are reserved for required slots and retired tombstones)"
+        )
     if mouth_toggles % 2 != 0:
         raise GradoNarrativeError(
             f"{locale}:{seg_id}: unbalanced [ToggleMouthMove] count ({mouth_toggles})"
@@ -374,6 +411,7 @@ def _check_payload_controls(
 
     return {
         "face_operands": tuple(face_operands),
+        "semantic_controls": tuple(semantic_controls),
         "break_count": break_count,
         "page_breaks": page_breaks,
     }
@@ -547,6 +585,19 @@ def validate_grado_bindings(
         renderer = seg.get("renderer")
         if renderer not in ALLOWED_RENDERERS:
             raise GradoNarrativeError(f"{seg_id}: invalid renderer {renderer!r}")
+        ui_surface = seg.get("short_ui_surface")
+        if ui_surface is not None:
+            if ui_surface not in SHORT_UI_SURFACE_CONTRACT:
+                raise GradoNarrativeError(f"{seg_id}: unknown short_ui_surface {ui_surface!r}")
+            exp_kind, exp_renderer = SHORT_UI_SURFACE_CONTRACT[ui_surface]
+            if kind != exp_kind or renderer != exp_renderer:
+                raise GradoNarrativeError(
+                    f"{seg_id}: short_ui_surface {ui_surface!r} requires "
+                    f"kind={exp_kind!r}, renderer={exp_renderer!r} "
+                    f"(got kind={kind!r}, renderer={renderer!r})"
+                )
+        elif seg_id.startswith("UI-"):
+            raise GradoNarrativeError(f"{seg_id}: UI-* segment must declare short_ui_surface")
         macro = seg.get("macro")
         if not isinstance(macro, str) or not re.fullmatch(r"GRADO_MSG_[A-Z0-9_]+", macro):
             raise GradoNarrativeError(f"{seg_id}: invalid macro name {macro!r}")
@@ -590,8 +641,9 @@ def validate_grado_bindings(
             unit_ids=unit_ids,
         )
 
-        # Validate every locale catalog entry and assert cross-locale portrait-operand parity.
+        # Validate every locale catalog entry and assert cross-locale portrait & semantic-control parity.
         en_faces: tuple[int, ...] | None = None
+        en_semantic: tuple[tuple[str, int], ...] | None = None
         for locale in SUPPORTED_LOCALES:
             if seg_id not in catalogs[locale]:
                 raise GradoNarrativeError(f"catalog.{locale}.json: missing translation for {seg_id!r}")
@@ -608,10 +660,16 @@ def validate_grado_bindings(
             page_counts[locale][seg_id] = stats["page_breaks"]
             if locale == "en":
                 en_faces = stats["face_operands"]
-            elif stats["face_operands"] != en_faces:
-                raise GradoNarrativeError(
-                    f"{locale}:{seg_id}: portrait sequence {stats['face_operands']} != en {en_faces}"
-                )
+                en_semantic = stats["semantic_controls"]
+            else:
+                if stats["face_operands"] != en_faces:
+                    raise GradoNarrativeError(
+                        f"{locale}:{seg_id}: portrait sequence {stats['face_operands']} != en {en_faces}"
+                    )
+                if stats["semantic_controls"] != en_semantic:
+                    raise GradoNarrativeError(
+                        f"{locale}:{seg_id}: semantic control sequence {stats['semantic_controls']} != en {en_semantic}"
+                    )
 
         segments_by_id[seg_id] = seg
 

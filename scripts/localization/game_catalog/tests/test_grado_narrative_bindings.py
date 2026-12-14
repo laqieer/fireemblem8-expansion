@@ -123,14 +123,12 @@ def _copy_text_dir(dst: Path) -> Path:
     return dst
 
 
-class GradoNarrativeBindingsTests(unittest.TestCase):
+class GradoNarrativeHostTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.adapter = _load_grado_adapter()
-        cls.compiler = shutil.which("arm-none-eabi-gcc")
 
-    def test_positive_grado_ch00_ch02_trilingual_bindings_compile_through_real_pipeline(self):
-        self.assertIsNotNone(self.compiler, "arm-none-eabi-gcc is required for native admission")
+    def test_positive_bindings_deterministic_emission_textprocess_and_in_range_retirement(self):
         info = self.adapter.validate_grado_bindings(GRADO_TEXT_DIR, repo_root=ROOT)
         self.assertEqual(info["target_count"], 112)
         self.assertEqual(info["segment_count"], 111)
@@ -185,83 +183,7 @@ class GradoNarrativeBindingsTests(unittest.TestCase):
             self.assertEqual((out_a / "msg.h").read_bytes(), (out_b / "msg.h").read_bytes())
             self.assertEqual((ROOT / "include/constants/msg.h").read_bytes(), tracked_msg_h_before)
 
-            # 2. Real ARM GCC selected-text admission (#374 + #375) across all 112 targets.
-            ctx = _write_compile_context(
-                out_a,
-                compiler=self.compiler,
-                consumers_c=files_a["consumers_c"],
-            )
-            en_report = admit_english_catalog(
-                english_texts_path=files_a["texts"],
-                english_definitions_path=ROOT / "texts/textdefs.txt",
-                target_header_path=out_a / "msg.h",
-                compile_context_path=ctx,
-                event_root_path=out_a,
-                fixed_width_aliases_path=files_a["aliases_json"],
-            )
-            self.assertEqual(en_report["target_count"], 112)
-            self.assertEqual(en_report["reference_admission"]["event_message_count"], 72)
-            self.assertEqual(en_report["reference_admission"]["event_continuation_target_count"], 72)
-            self.assertEqual(en_report["reference_admission"]["direct_call_count"], 27)
-            self.assertEqual(len(en_report["reference_admission"]["character_name_targets"]), 12)
-
-            # 3. Negative control for #326 font boundary: unmodified stock CJK runtime atlas
-            #    MUST fail loudly on missing CH00/CH02 Grado glyphs (e.g. U+846C '葬').
-            with self.assertRaisesRegex(GameCatalogError, r"U\+[0-9A-F]{4} is absent from the runtime font"):
-                build_game_catalog(
-                    english_texts_path=files_a["texts"],
-                    english_definitions_path=ROOT / "texts/textdefs.txt",
-                    target_header_path=out_a / "msg.h",
-                    mapping_path=files_a["mapping"],
-                    authored_paths={
-                        "ja": files_a["authored_ja"],
-                        "zh-Hans": files_a["authored_zh_hans"],
-                    },
-                    compile_context_path=ctx,
-                    event_root_path=out_a,
-                    fixed_width_aliases_path=files_a["aliases_json"],
-                    enabled_locales=("ja", "zh-Hans"),
-                )
-
-            # 4. Positive trilingual compilation & deterministic C emission with complete font metrics.
-            font_metrics = _complete_grado_font_metrics(GRADO_TEXT_DIR)
-            build = build_game_catalog(
-                english_texts_path=files_a["texts"],
-                english_definitions_path=ROOT / "texts/textdefs.txt",
-                target_header_path=out_a / "msg.h",
-                mapping_path=files_a["mapping"],
-                authored_paths={
-                    "ja": files_a["authored_ja"],
-                    "zh-Hans": files_a["authored_zh_hans"],
-                },
-                compile_context_path=ctx,
-                event_root_path=out_a,
-                fixed_width_aliases_path=files_a["aliases_json"],
-                font_metrics=font_metrics,
-                enabled_locales=("ja", "zh-Hans"),
-            )
-            self.assertEqual(build.target_count, 112)
-            self.assertEqual([b.locale for b in build.locales], ["ja", "zh-Hans"])
-            for bundle in build.locales:
-                self.assertEqual(len(bundle.entries), 112)
-                self.assertTrue(all(e.present for e in bundle.entries))
-                self.assertTrue(all(e.fallback_kind == "none" for e in bundle.entries))
-
-            gen_a = work / "generated_c_a"
-            gen_b = work / "generated_c_b"
-            written_a = write_build(build, output_dir=gen_a)
-            written_b = write_build(build, output_dir=gen_b)
-            self.assertEqual(set(written_a.keys()), set(written_b.keys()))
-            for key in sorted(written_a.keys()):
-                self.assertEqual(
-                    written_a[key].read_bytes(),
-                    written_b[key].read_bytes(),
-                    f"non-deterministic write_build output {key}",
-                )
-            rep_json = json.loads((gen_a / "game_localization_report.json").read_text(encoding="utf-8"))
-            self.assertEqual(rep_json["target_count"], 112)
-
-            # 5. In-range retirement preserves higher msg_id stability via empty [X] tombstone.
+            # 2. In-range retirement preserves higher msg_id stability via empty [X] tombstone.
             ret_dir = _copy_text_dir(work / "in_range_retire")
             b_ret = json.loads((ret_dir / "bindings.json").read_text(encoding="utf-8"))
             retired_seg = b_ret["segments"].pop(0)  # UI-TITLE-CH-00 (0x0001)
@@ -328,7 +250,7 @@ class GradoNarrativeBindingsTests(unittest.TestCase):
             with self.assertRaisesRegex(GradoNarrativeError, "cannot claim retained required slot 0x0000"):
                 self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
-            # 4. Incomplete short_ui_resources or graphic_carrier=true.
+            # 4. Incomplete short_ui_resources, graphic_carrier=true, or surface/renderer mismatch.
             d = _copy_text_dir(root_tmp / "short_ui_missing")
             b = json.loads((d / "bindings.json").read_text(encoding="utf-8"))
             b["short_ui_resources"].pop()
@@ -341,6 +263,16 @@ class GradoNarrativeBindingsTests(unittest.TestCase):
             b["short_ui_resources"][0]["graphic_carrier"] = True
             (d / "bindings.json").write_text(json.dumps(b, ensure_ascii=False), encoding="utf-8")
             with self.assertRaisesRegex(GradoNarrativeError, "graphic_carrier=false"):
+                self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
+            d = _copy_text_dir(root_tmp / "surface_renderer_mismatch")
+            b = json.loads((d / "bindings.json").read_text(encoding="utf-8"))
+            for seg in b["segments"]:
+                if seg["segment_id"] == "UI-NAME-BOSS-CH00-RAIDER":
+                    seg["renderer"] = "system_default_240"
+                    break
+            (d / "bindings.json").write_text(json.dumps(b, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaisesRegex(GradoNarrativeError, "requires kind='ui_name', renderer='character_name_40'"):
                 self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
             # 5. Unknown portrait operand, unbound valid FID, and raw [LoadFace] bytes.
@@ -379,12 +311,19 @@ class GradoNarrativeBindingsTests(unittest.TestCase):
                 with self.assertRaisesRegex(GradoNarrativeError, expected_re):
                     self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
-            # 7. Placeholder / MT marker & copied base-game FE8U story rejection.
+            # 7. Placeholder / MT marker, empty active translation, & copied base-game FE8U story rejection.
             d = _copy_text_dir(root_tmp / "placeholder")
             cat = json.loads((d / "catalog.zh-Hans.json").read_text(encoding="utf-8"))
             cat["strings"]["UI-TITLE-CH-00"] = "待译标题[X]"
             (d / "catalog.zh-Hans.json").write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
             with self.assertRaisesRegex(GradoNarrativeError, "placeholder"):
+                self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
+            d = _copy_text_dir(root_tmp / "empty_active")
+            cat = json.loads((d / "catalog.ja.json").read_text(encoding="utf-8"))
+            cat["strings"]["SCN-CH00-OMEN-FLAG"] = "[X]"
+            (d / "catalog.ja.json").write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaisesRegex(GradoNarrativeError, "no rendered content"):
                 self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
             d = _copy_text_dir(root_tmp / "vanilla_copy")
@@ -395,7 +334,7 @@ class GradoNarrativeBindingsTests(unittest.TestCase):
                 self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
             # 8. Control-stream & CJK bypasses: BreakTalk mismatch, LoadOverworldFaces alias,
-            #    stray bracket, embedded [X], physical newline injection, and cross-locale FID mismatch.
+            #    locale-specific [Yes] gameplay control, stray bracket, embedded [X], newline injection, FID drift.
             d = _copy_text_dir(root_tmp / "break_mismatch")
             cat = json.loads((d / "catalog.ja.json").read_text(encoding="utf-8"))
             cat["strings"]["SCN-CH00-OPEN-01"] = cat["strings"]["SCN-CH00-OPEN-01"].replace("[BreakTalk]", "")
@@ -408,6 +347,15 @@ class GradoNarrativeBindingsTests(unittest.TestCase):
             cat["strings"]["SCN-CH00-OMEN-FLAG"] = "テスト[LoadOverworldFaces][A][X]"
             (d / "catalog.ja.json").write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
             with self.assertRaisesRegex(GradoNarrativeError, r"\[BreakTalk\] count 1 != declared continuations 0"):
+                self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
+            d = _copy_text_dir(root_tmp / "locale_yes_choice")
+            cat = json.loads((d / "catalog.ja.json").read_text(encoding="utf-8"))
+            cat["strings"]["SCN-CH00-BATTLE-RAIDER.OTHER"] = (
+                cat["strings"]["SCN-CH00-BATTLE-RAIDER.OTHER"][:-3] + "[Yes][X]"
+            )
+            (d / "catalog.ja.json").write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaisesRegex(GradoNarrativeError, "semantic control sequence"):
                 self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
             for label, loc, seg_k, bad_val, expected_re in (
@@ -424,13 +372,118 @@ class GradoNarrativeBindingsTests(unittest.TestCase):
                 with self.assertRaisesRegex(GradoNarrativeError, expected_re):
                     self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
-            # 9. Overwide English (>40px) AND localized JA (>40px) character names fail real #375 admission.
-            self.assertIsNotNone(self.compiler)
-            d = _copy_text_dir(root_tmp / "overwide_name")
+
+@unittest.skipUnless(
+    shutil.which("arm-none-eabi-gcc"),
+    "arm-none-eabi-gcc is required for compiled ARM selected-text admission tests",
+)
+class GradoNarrativeNativeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.adapter = _load_grado_adapter()
+        cls.compiler = shutil.which("arm-none-eabi-gcc")
+
+    def test_native_arm_admission_trilingual_build_and_width_controls(self):
+        assert self.compiler is not None
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            out_a = work / "emit_a"
+            files_a = self.adapter.emit_grado_build_inputs(GRADO_TEXT_DIR, out_a, repo_root=ROOT)
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "scripts/texttools/textprocess.py"),
+                    str(files_a["texts"]),
+                    str(ROOT / "texts/textdefs.txt"),
+                    str(out_a / "msg_data.c"),
+                    str(out_a / "msg.h"),
+                    "utf8",
+                ],
+                cwd=ROOT,
+                check=True,
+                capture_output=True,
+            )
+            ctx = _write_compile_context(
+                out_a,
+                compiler=self.compiler,
+                consumers_c=files_a["consumers_c"],
+            )
+            en_report = admit_english_catalog(
+                english_texts_path=files_a["texts"],
+                english_definitions_path=ROOT / "texts/textdefs.txt",
+                target_header_path=out_a / "msg.h",
+                compile_context_path=ctx,
+                event_root_path=out_a,
+                fixed_width_aliases_path=files_a["aliases_json"],
+            )
+            self.assertEqual(en_report["target_count"], 112)
+            self.assertEqual(en_report["reference_admission"]["event_message_count"], 72)
+            self.assertEqual(en_report["reference_admission"]["event_continuation_target_count"], 72)
+            self.assertEqual(en_report["reference_admission"]["direct_call_count"], 27)
+            self.assertEqual(len(en_report["reference_admission"]["character_name_targets"]), 12)
+
+            # Negative control for #326 font boundary: unmodified stock CJK runtime atlas
+            # MUST fail loudly on missing CH00/CH02 Grado glyphs (e.g. U+846C '葬').
+            with self.assertRaisesRegex(GameCatalogError, r"U\+[0-9A-F]{4} is absent from the runtime font"):
+                build_game_catalog(
+                    english_texts_path=files_a["texts"],
+                    english_definitions_path=ROOT / "texts/textdefs.txt",
+                    target_header_path=out_a / "msg.h",
+                    mapping_path=files_a["mapping"],
+                    authored_paths={
+                        "ja": files_a["authored_ja"],
+                        "zh-Hans": files_a["authored_zh_hans"],
+                    },
+                    compile_context_path=ctx,
+                    event_root_path=out_a,
+                    fixed_width_aliases_path=files_a["aliases_json"],
+                    enabled_locales=("ja", "zh-Hans"),
+                )
+
+            # Positive trilingual compilation & deterministic C emission with complete font metrics.
+            font_metrics = _complete_grado_font_metrics(GRADO_TEXT_DIR)
+            build = build_game_catalog(
+                english_texts_path=files_a["texts"],
+                english_definitions_path=ROOT / "texts/textdefs.txt",
+                target_header_path=out_a / "msg.h",
+                mapping_path=files_a["mapping"],
+                authored_paths={
+                    "ja": files_a["authored_ja"],
+                    "zh-Hans": files_a["authored_zh_hans"],
+                },
+                compile_context_path=ctx,
+                event_root_path=out_a,
+                fixed_width_aliases_path=files_a["aliases_json"],
+                font_metrics=font_metrics,
+                enabled_locales=("ja", "zh-Hans"),
+            )
+            self.assertEqual(build.target_count, 112)
+            self.assertEqual([b.locale for b in build.locales], ["ja", "zh-Hans"])
+            for bundle in build.locales:
+                self.assertEqual(len(bundle.entries), 112)
+                self.assertTrue(all(e.present for e in bundle.entries))
+                self.assertTrue(all(e.fallback_kind == "none" for e in bundle.entries))
+
+            gen_a = work / "generated_c_a"
+            gen_b = work / "generated_c_b"
+            written_a = write_build(build, output_dir=gen_a)
+            written_b = write_build(build, output_dir=gen_b)
+            self.assertEqual(set(written_a.keys()), set(written_b.keys()))
+            for key in sorted(written_a.keys()):
+                self.assertEqual(
+                    written_a[key].read_bytes(),
+                    written_b[key].read_bytes(),
+                    f"non-deterministic write_build output {key}",
+                )
+            rep_json = json.loads((gen_a / "game_localization_report.json").read_text(encoding="utf-8"))
+            self.assertEqual(rep_json["target_count"], 112)
+
+            # Overwide English (>40px) AND localized JA (>40px) character names fail real #375 admission.
+            d = _copy_text_dir(work / "overwide_name")
             cat = json.loads((d / "catalog.en.json").read_text(encoding="utf-8"))
             cat["strings"]["UI-NAME-BOSS-CH00-RAIDER"] = "Banner Captain[X]"
             (d / "catalog.en.json").write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
-            out = root_tmp / "overwide_emit"
+            out = work / "overwide_emit"
             files = self.adapter.emit_grado_build_inputs(d, out, repo_root=ROOT)
             subprocess.run(
                 [
@@ -446,22 +499,22 @@ class GradoNarrativeBindingsTests(unittest.TestCase):
                 check=True,
                 capture_output=True,
             )
-            ctx = _write_compile_context(out, compiler=self.compiler, consumers_c=files["consumers_c"])
+            ctx_en = _write_compile_context(out, compiler=self.compiler, consumers_c=files["consumers_c"])
             with self.assertRaisesRegex(GameCatalogError, "exceeds 40px"):
                 admit_english_catalog(
                     english_texts_path=files["texts"],
                     english_definitions_path=ROOT / "texts/textdefs.txt",
                     target_header_path=out / "msg.h",
-                    compile_context_path=ctx,
+                    compile_context_path=ctx_en,
                     event_root_path=out,
                     fixed_width_aliases_path=files["aliases_json"],
                 )
 
-            d_ja = _copy_text_dir(root_tmp / "overwide_ja_name")
+            d_ja = _copy_text_dir(work / "overwide_ja_name")
             cat_ja = json.loads((d_ja / "catalog.ja.json").read_text(encoding="utf-8"))
             cat_ja["strings"]["UI-NAME-BOSS-CH00-RAIDER"] = "旧帝国親衛護旗大隊長[X]"
             (d_ja / "catalog.ja.json").write_text(json.dumps(cat_ja, ensure_ascii=False), encoding="utf-8")
-            out_ja = root_tmp / "overwide_ja_emit"
+            out_ja = work / "overwide_ja_emit"
             files_ja = self.adapter.emit_grado_build_inputs(d_ja, out_ja, repo_root=ROOT)
             subprocess.run(
                 [
@@ -478,7 +531,7 @@ class GradoNarrativeBindingsTests(unittest.TestCase):
                 capture_output=True,
             )
             ctx_ja = _write_compile_context(out_ja, compiler=self.compiler, consumers_c=files_ja["consumers_c"])
-            font_metrics = _complete_grado_font_metrics(d_ja)
+            font_metrics_ja = _complete_grado_font_metrics(d_ja)
             with self.assertRaisesRegex(GameCatalogError, "exceeds 40px|display alias"):
                 build_game_catalog(
                     english_texts_path=files_ja["texts"],
@@ -492,7 +545,7 @@ class GradoNarrativeBindingsTests(unittest.TestCase):
                     compile_context_path=ctx_ja,
                     event_root_path=out_ja,
                     fixed_width_aliases_path=files_ja["aliases_json"],
-                    font_metrics=font_metrics,
+                    font_metrics=font_metrics_ja,
                     enabled_locales=("ja", "zh-Hans"),
                 )
 
