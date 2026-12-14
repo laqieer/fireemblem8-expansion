@@ -364,6 +364,42 @@ class GradoNarrativeHostTests(unittest.TestCase):
             with self.assertRaisesRegex(GradoNarrativeError, "requires a loaded face in the active slot"):
                 self.adapter.validate_grado_bindings(d, repo_root=ROOT)
 
+            # Unsupported [SetName] (0x80 0x23) in Talk dialogue must be rejected.
+            d = _copy_text_dir(root_tmp / "setname_talk")
+            for loc in ("en", "ja", "zh-Hans"):
+                p = d / f"catalog.{loc}.json"
+                cat = json.loads(p.read_text(encoding="utf-8"))
+                cat["strings"]["SCN-WM-CH00.PART1"] = "[SetName]Amelia[NL]Hi[A][X]"
+                p.write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaisesRegex(GradoNarrativeError, "extended control 0x80 0x23 is unsupported"):
+                self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
+            # MoveTalkFace swaps faces into an occupied destination (keeping source occupied),
+            # while moving into an empty destination clears source occupancy.
+            d = _copy_text_dir(root_tmp / "move_swap_occupied")
+            for loc in ("en", "ja", "zh-Hans"):
+                p = d / f"catalog.{loc}.json"
+                cat = json.loads(p.read_text(encoding="utf-8"))
+                cat["strings"]["SCN-CH00-OPEN-01"] = (
+                    "[OpenFarLeft][LoadFace][FID_Duessel]"
+                    "[OpenMidLeft][LoadFace][FID_Amelia]"
+                    "[OpenFarLeft][MoveMidLeft][OpenFarLeft][Wink]Swap[A][BreakTalk]Done[A][X]"
+                )
+                p.write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+            self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
+            d = _copy_text_dir(root_tmp / "move_to_empty")
+            for loc in ("en", "ja", "zh-Hans"):
+                p = d / f"catalog.{loc}.json"
+                cat = json.loads(p.read_text(encoding="utf-8"))
+                cat["strings"]["SCN-CH00-RETREAT-DUESSEL"] = (
+                    "[OpenFarLeft][LoadFace][FID_Duessel]"
+                    "[MoveMidLeft][OpenFarLeft][Wink]Empty[A][X]"
+                )
+                p.write_text(json.dumps(cat, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaisesRegex(GradoNarrativeError, "requires a loaded face in the active slot"):
+                self.adapter.validate_grado_bindings(d, repo_root=ROOT)
+
             # Nonzero continuations on a non-talk renderer (no resume call emitted) must be rejected.
             d = _copy_text_dir(root_tmp / "box_continuation")
             b = json.loads((d / "bindings.json").read_text(encoding="utf-8"))

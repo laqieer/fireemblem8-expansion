@@ -92,6 +92,22 @@ _RENDERER_ALLOWED_SUBSTITUTIONS: Mapping[str, frozenset[int]] = {
     "system_default_240": frozenset((0x20,)),
     "character_name_40": frozenset(),
 }
+# Renderer-specific supported extended opcodes (excluding face-move/eye/blink handled separately).
+# TalkInterpret (src/scene.c) has no handler for 0x23 ([SetName]) and ends dialogue on unknown opcodes.
+_RENDERER_ALLOWED_EXTENDED_CONTROLS: Mapping[str, frozenset[int]] = {
+    "talk_dialogue_240": frozenset((
+        0x04,  # [BreakTalk]
+        0x05, 0x06,  # [G], userString
+        0x12, 0x13, 0x14, 0x15, 0x20, 0x22,  # [Char0..3], [Tact], [Item]
+        0x21, 0x25,  # [ToggleRed], [ToggleColorInvert]
+    )),
+    "box_dialogue_192": frozenset((
+        0x12, 0x13, 0x14, 0x15, 0x20, 0x22,
+        0x21, 0x25,
+    )),
+    "system_default_240": frozenset((0x20,)),
+    "character_name_40": frozenset(),
+}
 # Extended controls that operate on sTalkState->faces[activeFaceSlot] (src/scene.c:1120-1205).
 _FACE_MOVE_EXTENDED_CONTROLS: frozenset[int] = frozenset(range(0x0A, 0x12))
 _FACE_EYE_BLINK_EXTENDED_CONTROLS: frozenset[int] = frozenset(range(0x16, 0x20))
@@ -436,9 +452,7 @@ def _check_payload_controls(
                 semantic_controls.append(("ctrl", ctrl))
         elif token.kind == "extended" and token.scalar is not None:
             ext = token.scalar
-            if ext == 0x04:
-                break_count += 1
-            elif ext in _FACE_MOVE_EXTENDED_CONTROLS:
+            if ext in _FACE_MOVE_EXTENDED_CONTROLS:
                 if renderer != "talk_dialogue_240":
                     raise GradoNarrativeError(
                         f"{locale}:{seg_id}: face move control 0x80 0x{ext:02X} is unsupported by renderer {renderer!r}"
@@ -448,8 +462,11 @@ def _check_payload_controls(
                         f"{locale}:{seg_id}: face move control 0x80 0x{ext:02X} requires a loaded face in the active slot"
                     )
                 dst_slot = ext - 0x0A
-                loaded_slots.discard(active_slot)
-                loaded_slots.add(dst_slot)
+                # MoveTalkFace swaps faces when dst_slot is occupied (src/scene.c:1337-1346),
+                # so source occupancy is cleared only when moving into an empty slot.
+                if dst_slot not in loaded_slots:
+                    loaded_slots.discard(active_slot)
+                    loaded_slots.add(dst_slot)
                 active_slot = dst_slot
             elif ext in _FACE_EYE_BLINK_EXTENDED_CONTROLS:
                 if renderer != "talk_dialogue_240":
@@ -460,12 +477,19 @@ def _check_payload_controls(
                     raise GradoNarrativeError(
                         f"{locale}:{seg_id}: eye/blink control 0x80 0x{ext:02X} requires a loaded face in the active slot"
                     )
-            elif ext in _SUBSTITUTION_EXTENDED_CONTROLS:
-                if ext not in allowed_subs:
-                    raise GradoNarrativeError(
-                        f"{locale}:{seg_id}: substitution 0x80 0x{ext:02X} is unsupported by renderer {renderer!r}"
-                    )
-                rendered_units += 1
+            elif ext not in _RENDERER_ALLOWED_EXTENDED_CONTROLS[renderer]:
+                raise GradoNarrativeError(
+                    f"{locale}:{seg_id}: extended control 0x80 0x{ext:02X} is unsupported by renderer {renderer!r}"
+                )
+            else:
+                if ext == 0x04:
+                    break_count += 1
+                elif ext in _SUBSTITUTION_EXTENDED_CONTROLS:
+                    if ext not in allowed_subs:
+                        raise GradoNarrativeError(
+                            f"{locale}:{seg_id}: substitution 0x80 0x{ext:02X} is unsupported by renderer {renderer!r}"
+                        )
+                    rendered_units += 1
             semantic_controls.append(("ext", ext))
 
     if rendered_units == 0:
