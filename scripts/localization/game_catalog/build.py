@@ -1794,6 +1794,16 @@ def build_game_catalog(
             if renderer_observations is not None
             else None
         )
+        compiled_ending_targets = (
+            renderer_observations["ending_targets"]
+            if renderer_observations is not None
+            else None
+        )
+        compiled_helpbox_max_lines = (
+            renderer_observations["helpbox_max_lines"]
+            if renderer_observations is not None
+            else None
+        )
         width_char_targets = surface_target_ids.get("character_name_40", ())
         width_item_targets = surface_target_ids.get("item_name_56", ())
         _, english_width_validation = apply_width_contract(
@@ -1810,6 +1820,8 @@ def build_game_catalog(
             compiled_direct_cg=compiled_direct_cg,
             compiled_direct_cg_widths=compiled_direct_cg_widths,
             compiled_direct_subtitle=compiled_direct_subtitle,
+            compiled_ending_targets=compiled_ending_targets,
+            compiled_helpbox_max_lines=compiled_helpbox_max_lines,
             fixed_label_ids=fixed_label_ids,
             description_target_ids=description_label_ids,
             character_name_targets=width_char_targets,
@@ -1835,6 +1847,8 @@ def build_game_catalog(
                 compiled_direct_cg=compiled_direct_cg,
                 compiled_direct_cg_widths=compiled_direct_cg_widths,
                 compiled_direct_subtitle=compiled_direct_subtitle,
+                compiled_ending_targets=compiled_ending_targets,
+                compiled_helpbox_max_lines=compiled_helpbox_max_lines,
                 fixed_label_ids=fixed_label_ids,
                 description_target_ids=description_label_ids,
                 character_name_targets=width_char_targets,
@@ -2256,6 +2270,16 @@ def admit_english_catalog(
             ),
             compiled_direct_subtitle=(
                 renderer_observations["direct_subtitle"]
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_ending_targets=(
+                renderer_observations["ending_targets"]
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_helpbox_max_lines=(
+                renderer_observations["helpbox_max_lines"]
                 if renderer_observations is not None
                 else None
             ),

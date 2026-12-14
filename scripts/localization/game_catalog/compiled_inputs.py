@@ -44,7 +44,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 7
+OBSERVATION_SCHEMA_VERSION = 8
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 
@@ -146,6 +146,27 @@ SYSTEM_STRUCT_FIELDS: frozenset[tuple[str, str]] = frozenset((
     ("MenuItemDef", "nameMsgId"),
     ("UnitListScreenField", "nameTextId"),
 ))
+ENDING_STRUCT_FIELDS: frozenset[tuple[str, str]] = frozenset((
+    ("EndingTitleEnt", "titleTextId"),
+    ("CharacterEndingEnt", "textId"),
+))
+# Item attribute bits matching include/bmitem.h & src/helpbox.c:GetHelpBoxItemInfoKind.
+_IA_WEAPON = 0x00000001
+_IA_STAFF = 0x00000004
+_IA_LOCK_3 = 0x00004000
+
+
+def _helpbox_rows_for_item_attributes(attributes: int | None) -> int:
+    """Return remaining HelpBoxTextScroll rows (3 - pretext_lines) from src/helpbox.c."""
+    if attributes is None:
+        return 3
+    if attributes & _IA_LOCK_3:
+        return 3
+    if attributes & _IA_WEAPON:
+        return 1
+    if attributes & _IA_STAFF:
+        return 2
+    return 3
 
 _SPECIAL_TRANSFORM_CALLS = frozenset((
     "StartHelpBox",
@@ -817,12 +838,14 @@ def _collect_struct_fields(
         return
     struct_name = _die_name(dies, die) or (typedefs[0] if typedefs else "<anon>")
     item_number_value: int | None = None
+    item_attributes_value: int | None = None
     if struct_name == "ItemData":
         for child_off in die["children"]:
             child = dies[child_off]
             if child["tag"] != "DW_TAG_member" or "DW_AT_bit_size" in child["attrs"]:
                 continue
-            if _die_name(dies, child) != "number":
+            cname = _die_name(dies, child)
+            if cname not in ("number", "attributes"):
                 continue
             m_off_raw = child["attrs"].get("DW_AT_data_member_location")
             m_off = _parse_dwarf_int(m_off_raw) if m_off_raw is not None else 0
@@ -830,8 +853,11 @@ def _collect_struct_fields(
             if m_off is not None and spec is not None:
                 abs_m = base_offset + m_off
                 if abs_m + spec[0] <= max_bytes and not _has_reloc(rel_offsets, abs_m, spec[0]):
-                    item_number_value = _read_int(raw, abs_m, spec[0], spec[1])
-            break
+                    val_read = _read_int(raw, abs_m, spec[0], spec[1])
+                    if cname == "number":
+                        item_number_value = val_read
+                    else:
+                        item_attributes_value = val_read
     for child_off in die["children"]:
         child = dies[child_off]
         if child["tag"] != "DW_TAG_member":
@@ -862,6 +888,9 @@ def _collect_struct_fields(
                         eff_idx = array_index if array_index is not None else item_number_value
                         if eff_idx is not None:
                             entry["item_index"] = eff_idx
+                    elif struct_name == "ItemData" and member_name == "descTextId":
+                        if item_attributes_value is not None:
+                            entry["item_attributes"] = item_attributes_value
                     out_fields.append(entry)
                 continue
             member_size = _type_byte_size(dies, member_type_off)
@@ -2649,6 +2678,8 @@ def extract_renderer_observations(
         "item_name_56": set(),
     }
     description_targets: set[int] = set()
+    ending_targets: set[int] = set()
+    helpbox_max_lines: dict[int, int] = {}
     direct_system: dict[int, set[str]] = {}
     direct_talk: dict[int, set[str]] = {}
     direct_box: dict[int, set[str]] = {}
@@ -2707,6 +2738,12 @@ def extract_renderer_observations(
                 surface_targets[struct_to_surface[sname]].add(val)
             elif fname in ("descTextId", "useDescTextId") and sname in struct_to_surface and val != 0:
                 description_targets.add(val)
+                if sname == "ItemData" and fname == "descTextId":
+                    rows = _helpbox_rows_for_item_attributes(item.get("item_attributes"))
+                    prev_rows = helpbox_max_lines.get(val)
+                    helpbox_max_lines[val] = rows if prev_rows is None else min(prev_rows, rows)
+            elif (sname, fname) in ENDING_STRUCT_FIELDS and val != 0:
+                ending_targets.add(val)
             elif (sname, fname) in HELPBOX_STRUCT_FIELDS and val != 0:
                 direct_helpbox.setdefault(val, set()).add(
                     f"{sname}.{fname} help-box consumer in {src}"
@@ -2788,6 +2825,8 @@ def extract_renderer_observations(
     return {
         "surface_targets": {k: frozenset(v) for k, v in surface_targets.items()},
         "description_targets": frozenset(description_targets),
+        "ending_targets": frozenset(ending_targets),
+        "helpbox_max_lines": dict(sorted(helpbox_max_lines.items())),
         "direct_system": {k: tuple(sorted(v)) for k, v in sorted(direct_system.items())},
         "direct_talk": {k: tuple(sorted(v)) for k, v in sorted(direct_talk.items())},
         "direct_box": {k: tuple(sorted(v)) for k, v in sorted(direct_box.items())},
