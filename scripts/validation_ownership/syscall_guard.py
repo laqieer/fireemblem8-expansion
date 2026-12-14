@@ -19,11 +19,12 @@ import re
 import resource
 import signal
 import stat
+import struct
 import sys
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PosixPath
 
 if __package__:
     from . import read_epochs
@@ -69,6 +70,12 @@ VO_RECIPE, VO_VALUE, VO_VALIDATE = 0x564F4D4B00000011, 0x564F4D4B00000012, 0x564
 VO_LIVE = 0x564F4D4B00000014
 STACK_LIMIT = 16 * 1024 * 1024
 SYSCALL_MEMORY_LIMIT = 65536
+_PTRACE_INFO_BUFFER = ctypes.c_ubyte * 128
+_RESOLVE_NONLINK_ERRNOS = frozenset((errno.EINVAL, errno.ENOENT, errno.ENOTDIR))
+_COMPILE_TOOL_PROBES = frozenset(
+    prefix + "/" + name for prefix in ("/usr/bin", "/bin")
+    for name in ("gnm", "gstrip", "gld")
+)
 
 
 class Violation(RuntimeError):
@@ -125,17 +132,26 @@ def cstring(pid, address, *, limit=4096):
     if not address:
         raise Violation("null pathname")
     result = bytearray()
-    while len(result) < limit:
-        cursor = address + len(result)
-        count = min(8 - (cursor & 7), limit - len(result))
-        word = memory(pid, cursor, count)
-        if b"\0" in word:
-            result.extend(word.split(b"\0", 1)[0])
+    remaining = limit
+    cursor = address
+    while remaining > 0:
+        start = cursor & ~7
+        leading = cursor - start
+        count = 8 - leading
+        if count > remaining:
+            count = remaining
+        raw = (ptrace(PEEKDATA, pid, start) & 0xFFFFFFFFFFFFFFFF).to_bytes(8, "little")
+        chunk = raw if leading == 0 and count == 8 else raw[leading:leading + count]
+        nul = chunk.find(0)
+        if nul != -1:
+            result.extend(chunk[:nul])
             try:
                 return result.decode("utf-8", "strict")
             except UnicodeDecodeError as error:
                 raise Violation("pathname is not strict UTF-8") from error
-        result.extend(word)
+        result.extend(chunk)
+        cursor += count
+        remaining -= count
     raise Violation("pathname exceeds bound")
 
 
@@ -258,6 +274,12 @@ class Process:
 
 
 class Policy:
+    _cached_root_raw = None
+    _cached_root_prefix = ""
+    _cached_aliases_key = None
+    _cached_aliases_set = frozenset()
+    _cached_aliases_depth = 0
+
     def __init__(self, config):
         self.config = config
         self.mode = config["mode"]
@@ -1375,34 +1397,68 @@ class Policy:
             start <= registers.rip < end for start, end in state.observer_ranges
         )
 
+    def _root_prefix(self):
+        raw_root = self.config["root"]
+        if type(raw_root) is type(self._cached_root_raw) and raw_root == self._cached_root_raw:
+            return self._cached_root_prefix
+        base = str(Path(raw_root))
+        prefix = "" if base == "." else base if base.endswith("/") else base + "/"
+        if type(raw_root) in (str, PosixPath):
+            self._cached_root_raw = raw_root
+            self._cached_root_prefix = prefix
+        return prefix
+
+    def _runtime_aliases(self):
+        if self.mode != "make" and not self.config.get("metadata_validation"):
+            return frozenset(), 0
+        raw = self.config.get("runtime_aliases", ())
+        if not raw:
+            return frozenset(), 0
+        key = tuple(raw)
+        if key == self._cached_aliases_key:
+            return self._cached_aliases_set, self._cached_aliases_depth
+        aliases = frozenset(item for item in key if isinstance(item, str))
+        depth = max((item.count("/") for item in aliases), default=0)
+        self._cached_aliases_key = key
+        self._cached_aliases_set = aliases
+        self._cached_aliases_depth = depth
+        return aliases, depth
+
     def resolve(self, name, *, follow_final=True):
         # Only trusted, immutable symlinks remain: candidate symlinks and
         # ancestor relocation are forbidden. Resolve in the guest root, not
         # through the supervisor's host-root interpretation of absolute links.
+        aliases, max_alias_depth = self._runtime_aliases()
+        readlink = os.readlink
+        nonlink_errnos = _RESOLVE_NONLINK_ERRNOS
         pending = deque(name.split("/"))
         resolved = []
+        host_path = None
         links = 0
         while pending:
             part = pending.popleft()
-            if part in {"", "."}:
+            if not part or part == ".":
                 continue
             if part == "..":
                 if resolved:
-                    resolved.pop()
+                    popped = resolved.pop()
+                    host_path = host_path[:-(len(popped) + 1)] if resolved else None
                 continue
             if follow_final or pending:
-                alias = "/" + "/".join((*resolved, part))
-                if (self.mode == "make" or self.config.get("metadata_validation")) and alias in self.config.get("runtime_aliases", ()):
-                    spelling = posixpath.normpath(name)
-                    if ".." in name.split("/") or (
-                        spelling not in self.config["executables"] and not self.runtime_metadata(spelling)
-                        and not (self.native_readonly and spelling == "/bin/sh")
-                    ):
-                        raise Violation(f"unrequested stock runtime alias spelling: {name}")
+                if max_alias_depth and len(resolved) < max_alias_depth:
+                    alias = ("/" + "/".join(resolved) + "/" + part) if resolved else "/" + part
+                    if alias in aliases:
+                        spelling = posixpath.normpath(name)
+                        if ".." in name.split("/") or (
+                            spelling not in self.config["executables"] and not self.runtime_metadata(spelling)
+                            and not (self.native_readonly and spelling == "/bin/sh")
+                        ):
+                            raise Violation(f"unrequested stock runtime alias spelling: {name}")
+                candidate = f"{host_path}/{part}" if host_path is not None else self._root_prefix() + part
                 try:
-                    target = os.readlink(Path(self.config["root"]).joinpath(*resolved, part))
+                    target = readlink(candidate)
                 except OSError as error:
-                    if error.errno not in {errno.EINVAL, errno.ENOENT, errno.ENOTDIR}:
+                    if error.errno not in nonlink_errnos:
                         raise Violation("cannot resolve confined pathname") from error
                 else:
                     links += 1
@@ -1414,8 +1470,12 @@ class Policy:
                         raise Violation("confined symlink resolution exceeds bound")
                     if target.startswith("/"):
                         resolved.clear()
+                        host_path = None
                     pending.extendleft(reversed(target.split("/")))
                     continue
+                resolved.append(part)
+                host_path = candidate
+                continue
             resolved.append(part)
         return "/" + "/".join(resolved)
 
@@ -1721,7 +1781,9 @@ class Policy:
             self.check_optional_make_spelling(state, path, operation)
             self.defer_observation(state, "accessed", path)
             return
-        if operation in {"read", "metadata"} and path in self.runtime_closure | self.executable | {"/lib/vo-observer.so"}:
+        if operation in {"read", "metadata"} and (
+            path in self.runtime_closure or path in self.executable or path == "/lib/vo-observer.so"
+        ):
             return
         if operation == "metadata" and path in self.runtime_directories:
             return
@@ -1864,7 +1926,7 @@ class Policy:
         )
         driver = (
             operation == "metadata"
-            and path in self.dependency_stat_probes | self.dependency_directories
+            and (path in self.dependency_stat_probes or path in self.dependency_directories)
             and state.dependency_image == self.config["dependency"]["executables"][0]
             and origin in {
                 self.dependency_image_ids[state.dependency_image],
@@ -1894,7 +1956,9 @@ class Policy:
             or operation == "metadata" and path in self.dependency_directories
             and mode is not None and stat.S_ISDIR(mode)
             or mode is None and (
-                operation == "metadata" and path in self.dependency_stat_probes | self.dependency_directories
+                operation == "metadata" and (
+                    path in self.dependency_stat_probes or path in self.dependency_directories
+                )
                 or operation in {"read", "metadata"} and path in self.dependency_loader_probes
             ) and self.dependency_negative_purpose(state, path, operation)
         )
@@ -1968,10 +2032,7 @@ class Policy:
             "/usr/gnu/include", "/usr/local/include", "/usr/include",
         }:
             return
-        if self.mode == "compile" and operation == "metadata" and path in {
-            prefix + "/" + name for prefix in ("/usr/bin", "/bin")
-            for name in ("gnm", "gstrip", "gld")
-        }:
+        if self.mode == "compile" and operation == "metadata" and path in _COMPILE_TOOL_PROBES:
             return
         if self.mode == "compile" and path in self.config.get("repository_outputs", ()):
             if state.role == "compiler" and operation in {"read", "metadata", "write"}:
@@ -2056,7 +2117,10 @@ class Policy:
                 return
             if (
                 operation == "metadata" and stat.S_ISDIR(mode)
-                and path in set(self.config["dependency"]["include_dirs"]) | self.code_dirs | self.source_dirs
+                and (
+                    path in self.code_dirs or path in self.source_dirs
+                    or path in self.config["dependency"]["include_dirs"]
+                )
             ):
                 return
         elif self.mode == "compile" and operation == "metadata" and path.endswith(".gch") and path[:-4] in self.code:
@@ -2065,7 +2129,7 @@ class Policy:
         elif self.mode == "compile" and operation in {"metadata", "read"} and path in self.link_option_probes:
             self.absent_source(state, path, operation)
             return
-        elif path in self.code_dirs | self.source_dirs | self.enumerations:
+        elif path in self.code_dirs or path in self.source_dirs or path in self.enumerations:
             mode = self.source_mode(path)
             if mode is None or not stat.S_ISDIR(mode):
                 raise Violation(f"source ancestor is not an active directory: {path}")
@@ -2301,7 +2365,8 @@ class Policy:
                     raise Violation("mutable backing-file mappings/argument races are forbidden")
                 if (
                     self.mode == "make" and c & PROT_EXEC
-                    and path not in self.executable | self.runtime_closure | {"/lib/vo-observer.so"}
+                    and path not in self.executable and path not in self.runtime_closure
+                    and path != "/lib/vo-observer.so"
                     and not self.native_managed_runtime(path)
                 ):
                     raise Violation("optional runtime image execution denied")
@@ -2915,9 +2980,9 @@ def supervise(config, drop_privileges):
         elif sig == (signal.SIGTRAP | 0x80):
             registers = Registers()
             ptrace(GETREGS, stopped, 0, ctypes.byref(registers))
-            information = (ctypes.c_ubyte * 128)()
+            information = _PTRACE_INFO_BUFFER()
             ptrace(0x420E, stopped, len(information), ctypes.byref(information))
-            if int.from_bytes(bytes(information[4:8]), "little") != 0xC000003E:
+            if struct.unpack_from("<I", information, 4)[0] != 0xC000003E:
                 raise Violation("unadmitted syscall architecture")
             if information[0] == 1:
                 if state.role == "make" and not state.observer_ranges:

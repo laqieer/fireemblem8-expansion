@@ -17330,5 +17330,416 @@ class ObservationAllowanceTests(unittest.TestCase):
                     self.assertTrue(session.budget.closed)
 
 
+class PolicyResolveTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = (
+            ROOT / "build/test-artifacts/ownership-policy-resolve-tests" / secrets.token_hex(12)
+        )
+        self.root = self.directory / "root"
+        self.root.mkdir(parents=True)
+
+    def tearDown(self):
+        from scripts.validation_ownership.make_probe import _remove_owned_tree
+
+        if self.directory.exists():
+            _remove_owned_tree(self.directory)
+
+    def make_policy(self, *, root=None, mode="command", **extra):
+        from scripts.validation_ownership.syscall_guard import Policy
+
+        config = {
+            "root": str(self.root if root is None else root),
+            "mode": mode,
+            "code": [],
+            "sources": [],
+            "enumerations": [],
+            "executables": [],
+            "python_version": "3.12",
+            "argv": [],
+            "forbidden_paths": [],
+            "observation_limit": 65536,
+            "observation_count": 128,
+        }
+        config.update(extra)
+        return Policy(config)
+
+    @staticmethod
+    def reference_resolve(policy, name, *, follow_final=True):
+        import posixpath
+        from collections import deque
+        from scripts.validation_ownership.syscall_guard import Violation
+
+        pending = deque(name.split("/"))
+        resolved = []
+        links = 0
+        while pending:
+            part = pending.popleft()
+            if part in {"", "."}:
+                continue
+            if part == "..":
+                if resolved:
+                    resolved.pop()
+                continue
+            if follow_final or pending:
+                alias = "/" + "/".join((*resolved, part))
+                if (
+                    policy.mode == "make" or policy.config.get("metadata_validation")
+                ) and alias in policy.config.get("runtime_aliases", ()):
+                    spelling = posixpath.normpath(name)
+                    if ".." in name.split("/") or (
+                        spelling not in policy.config["executables"]
+                        and not policy.runtime_metadata(spelling)
+                        and not (policy.native_readonly and spelling == "/bin/sh")
+                    ):
+                        raise Violation(f"unrequested stock runtime alias spelling: {name}")
+                try:
+                    target = os.readlink(Path(policy.config["root"]).joinpath(*resolved, part))
+                except OSError as error:
+                    if error.errno not in {errno.EINVAL, errno.ENOENT, errno.ENOTDIR}:
+                        raise Violation("cannot resolve confined pathname") from error
+                else:
+                    links += 1
+                    try:
+                        target_size = len(target.encode("utf-8", "strict"))
+                    except UnicodeEncodeError as error:
+                        raise Violation("symlink target is not strict UTF-8") from error
+                    if links > 40 or target_size + sum(len(item) + 1 for item in pending) > 4096:
+                        raise Violation("confined symlink resolution exceeds bound")
+                    if target.startswith("/"):
+                        resolved.clear()
+                    pending.extendleft(reversed(target.split("/")))
+                    continue
+            resolved.append(part)
+        return "/" + "/".join(resolved)
+
+    def observe_resolve(self, resolver, name, *, follow_final=True, readlink_fn=None):
+        from scripts.validation_ownership.syscall_guard import Violation
+
+        real_readlink = os.readlink if readlink_fn is None else readlink_fn
+        calls = []
+
+        def recording_readlink(path):
+            calls.append(str(path))
+            return real_readlink(path)
+
+        with patch("scripts.validation_ownership.syscall_guard.os.readlink", recording_readlink):
+            with patch.object(os, "readlink", recording_readlink):
+                try:
+                    return ("ok", resolver(name, follow_final=follow_final)), calls
+                except Violation as error:
+                    return ("violation", str(error)), calls
+
+    def assert_resolve_parity(self, policy, name, *, follow_final=True, readlink_fn=None):
+        actual, actual_calls = self.observe_resolve(
+            policy.resolve, name, follow_final=follow_final, readlink_fn=readlink_fn,
+        )
+        expected, expected_calls = self.observe_resolve(
+            lambda target, follow_final=True: self.reference_resolve(
+                policy, target, follow_final=follow_final,
+            ),
+            name, follow_final=follow_final, readlink_fn=readlink_fn,
+        )
+        self.assertEqual(actual, expected)
+        self.assertEqual(actual_calls, expected_calls)
+        return actual, actual_calls
+
+    def test_resolve_parity_regular_missing_traversal_and_symlinks(self):
+        from scripts.validation_ownership.syscall_guard import Policy
+
+        (self.root / "dir/sub").mkdir(parents=True)
+        (self.root / "dir/sub/file.txt").write_bytes(b"data")
+        (self.root / "target").mkdir()
+        (self.root / "target/leaf.txt").write_bytes(b"leaf")
+        (self.root / "dir/rel_link").symlink_to("sub/file.txt")
+        (self.root / "dir/sub/up_link").symlink_to("../../target/leaf.txt")
+        (self.root / "dir/dot_link").symlink_to(".")
+        (self.root / "dir/abs_link").symlink_to("/target/leaf.txt")
+        (self.root / "dir/root_link").symlink_to("/")
+        (self.root / "dir/chain").symlink_to("sub/up_link")
+
+        cases = (
+            ("/", True, "/"),
+            ("/", False, "/"),
+            ("/dir/sub/file.txt", True, "/dir/sub/file.txt"),
+            ("/dir/sub/file.txt", False, "/dir/sub/file.txt"),
+            ("/missing/a/b", True, "/missing/a/b"),
+            ("/missing/a/b", False, "/missing/a/b"),
+            ("///dir//./sub/./file.txt", True, "/dir/sub/file.txt"),
+            ("/../../dir/sub/../sub/file.txt", True, "/dir/sub/file.txt"),
+            ("/dir/sub/../../..", True, "/"),
+            ("/dir/rel_link", True, "/dir/sub/file.txt"),
+            ("/dir/rel_link", False, "/dir/rel_link"),
+            ("/dir/rel_link/", False, "/dir/sub/file.txt"),
+            ("/dir/sub/up_link", True, "/target/leaf.txt"),
+            ("/dir/dot_link/sub/file.txt", True, "/dir/sub/file.txt"),
+            ("/dir/abs_link", True, "/target/leaf.txt"),
+            ("/dir/abs_link", False, "/dir/abs_link"),
+            ("/dir/root_link/target/leaf.txt", True, "/target/leaf.txt"),
+            ("/dir/chain", True, "/target/leaf.txt"),
+            ("/dir/chain", False, "/dir/chain"),
+        )
+        for root_value in (str(self.root), str(self.root) + "/", self.root):
+            policy = self.make_policy(root=root_value)
+            for name, follow_final, expected in cases:
+                with self.subTest(root=root_value, name=name, follow_final=follow_final):
+                    outcome, _ = self.assert_resolve_parity(
+                        policy, name, follow_final=follow_final,
+                    )
+                    self.assertEqual(outcome, ("ok", expected))
+
+        # Host root ("/") parity with real system paths and absent paths.
+        host_policy = self.make_policy(root="/")
+        for name, follow_final in (
+            ("/", True),
+            ("/usr/bin", True),
+            ("/bin/sh", True),
+            ("/bin/sh", False),
+            ("/../usr//./bin", True),
+            ("/nonexistent-ownership-resolve-probe/child", True),
+            ("/nonexistent-ownership-resolve-probe/child", False),
+        ):
+            with self.subTest(host_root=name, follow_final=follow_final):
+                self.assert_resolve_parity(host_policy, name, follow_final=follow_final)
+
+        # Relative, empty, and POSIX double-slash roots match pathlib normalization.
+        def nonlink_readlink(path):
+            raise OSError(errno.EINVAL, "not a symlink")
+
+        for special_root in ("", ".", "./", "//", "///", "rel/dir", "rel/dir/"):
+            special = self.make_policy(root=special_root)
+            for name in ("/a", "/a/b", "/a/b/../c"):
+                with self.subTest(special_root=special_root, name=name):
+                    self.assert_resolve_parity(special, name, readlink_fn=nonlink_readlink)
+
+        # Dynamic config["root"] mutation and Policy.__new__(Policy) construction.
+        other_root = self.directory / "other"
+        (other_root / "dir").mkdir(parents=True)
+        (other_root / "alt").mkdir()
+        (other_root / "dir/abs_link").symlink_to("/alt")
+        mutated = self.make_policy(root=str(self.root))
+        self.assertEqual(self.assert_resolve_parity(mutated, "/dir/abs_link")[0], ("ok", "/target/leaf.txt"))
+        mutated.config["root"] = str(other_root)
+        self.assertEqual(self.assert_resolve_parity(mutated, "/dir/abs_link")[0], ("ok", "/alt"))
+
+        bare = Policy.__new__(Policy)
+        bare.config = {"root": str(other_root)}
+        bare.mode = "command"
+        self.assertEqual(self.assert_resolve_parity(bare, "/dir/abs_link")[0], ("ok", "/alt"))
+
+    def test_resolve_parity_deep_trees_depth_200_and_1050(self):
+        current = self.root / "work"
+        current.mkdir()
+        for level in range(1, 1051):
+            current = current / "a"
+            current.mkdir()
+            if level == 200:
+                (current / "jump").symlink_to("/work/a/a")
+
+        policy = self.make_policy()
+        for depth in (200, 1050):
+            path = "/work" + "/a" * depth
+            with self.subTest(depth=depth, follow_final=True):
+                outcome, calls = self.assert_resolve_parity(policy, path, follow_final=True)
+                self.assertEqual(outcome, ("ok", path))
+                self.assertEqual(len(calls), depth + 1)
+            with self.subTest(depth=depth, follow_final=False):
+                outcome, calls = self.assert_resolve_parity(policy, path, follow_final=False)
+                self.assertEqual(outcome, ("ok", path))
+                self.assertEqual(len(calls), depth)
+
+        bounce = "/work" + "/a" * 1050 + "/../a"
+        outcome, _ = self.assert_resolve_parity(policy, bounce, follow_final=True)
+        self.assertEqual(outcome, ("ok", "/work" + "/a" * 1050))
+
+        deep_jump = "/work" + "/a" * 200 + "/jump/a"
+        outcome, _ = self.assert_resolve_parity(policy, deep_jump, follow_final=True)
+        self.assertEqual(outcome, ("ok", "/work/a/a/a"))
+
+    def test_resolve_enforces_symlink_bounds_utf8_and_readlink_errors(self):
+        from scripts.validation_ownership.syscall_guard import Violation
+
+        policy = self.make_policy()
+
+        # Exactly 40 symlink hops succeeds; 41st hop or a cycle rejects.
+        chain_dir = self.root / "hops"
+        chain_dir.mkdir()
+        (chain_dir / "end").write_bytes(b"ok")
+        for index in range(1, 42):
+            target = "end" if index == 1 else f"h{index - 1}"
+            (chain_dir / f"h{index}").symlink_to(target)
+        (chain_dir / "loop_a").symlink_to("loop_b")
+        (chain_dir / "loop_b").symlink_to("loop_a")
+
+        outcome, _ = self.assert_resolve_parity(policy, "/hops/h40")
+        self.assertEqual(outcome, ("ok", "/hops/end"))
+        outcome, _ = self.assert_resolve_parity(policy, "/hops/h41")
+        self.assertEqual(outcome, ("violation", "confined symlink resolution exceeds bound"))
+        outcome, _ = self.assert_resolve_parity(policy, "/hops/loop_a")
+        self.assertEqual(outcome, ("violation", "confined symlink resolution exceeds bound"))
+
+        # Exact 4096-byte expansion succeeds (4091 + len("tail") + 1 == 4096); 4097 rejects.
+        def expand_readlink(path):
+            if str(path) == str(self.root / "exact4096"):
+                return "a" * 4091
+            if str(path) == str(self.root / "over4096"):
+                return "a" * 4092
+            raise OSError(errno.EINVAL, "not a symlink")
+
+        outcome, _ = self.assert_resolve_parity(
+            policy, "/exact4096/tail", readlink_fn=expand_readlink,
+        )
+        self.assertEqual(outcome, ("ok", "/" + "a" * 4091 + "/tail"))
+        outcome, _ = self.assert_resolve_parity(
+            policy, "/over4096/tail", readlink_fn=expand_readlink,
+        )
+        self.assertEqual(outcome, ("violation", "confined symlink resolution exceeds bound"))
+
+        # Non-UTF-8 symlink target rejects with UnicodeEncodeError cause.
+        os.symlink(b"/bad/\xff", self.root / "bad_utf8")
+        outcome, _ = self.assert_resolve_parity(policy, "/bad_utf8")
+        self.assertEqual(outcome, ("violation", "symlink target is not strict UTF-8"))
+        with self.assertRaises(Violation) as caught:
+            policy.resolve("/bad_utf8")
+        self.assertIsInstance(caught.exception.__cause__, UnicodeEncodeError)
+
+        # Injected EACCES rejects with OSError cause.
+        def eacces_readlink(path):
+            if str(path) == str(self.root / "locked"):
+                raise OSError(errno.EACCES, "permission denied")
+            raise OSError(errno.EINVAL, "not a symlink")
+
+        outcome, _ = self.assert_resolve_parity(
+            policy, "/locked/child", readlink_fn=eacces_readlink,
+        )
+        self.assertEqual(outcome, ("violation", "cannot resolve confined pathname"))
+        with patch("scripts.validation_ownership.syscall_guard.os.readlink", eacces_readlink):
+            with self.assertRaises(Violation) as caught:
+                policy.resolve("/locked/child")
+        self.assertIsInstance(caught.exception.__cause__, OSError)
+        self.assertEqual(caught.exception.__cause__.errno, errno.EACCES)
+
+    def test_resolve_enforces_runtime_aliases_nested_depths_and_dynamic_config(self):
+        (self.root / "usr/bin").mkdir(parents=True)
+        (self.root / "usr/bin/env").write_bytes(b"env")
+        (self.root / "usr/bin/sh").write_bytes(b"sh")
+        (self.root / "usr/share/zoneinfo/Etc").mkdir(parents=True)
+        (self.root / "usr/share/zoneinfo/Etc/UTC").write_bytes(b"tz")
+        (self.root / "bin").symlink_to("usr/bin")
+        (self.root / "usr/share/zoneinfo/UTC").symlink_to("Etc/UTC")
+        (self.root / "deep/a/b/c").mkdir(parents=True)
+        (self.root / "deep/a/b/c/to_bin").symlink_to("/bin/other")
+
+        policy = self.make_policy(
+            mode="make",
+            executables=["/usr/bin/make", "/bin/env"],
+            runtime_aliases=["/bin", "/usr/share/zoneinfo/UTC"],
+            runtime_files=["/usr/share/zoneinfo/UTC"],
+            runtime_parents=["/usr", "/usr/share", "/usr/share/zoneinfo"],
+        )
+
+        # Admitted depth-1 executable alias and depth-4 runtime metadata alias pass.
+        self.assertEqual(self.assert_resolve_parity(policy, "/bin/env")[0], ("ok", "/usr/bin/env"))
+        self.assertEqual(
+            self.assert_resolve_parity(policy, "/usr/share/zoneinfo/UTC")[0],
+            ("ok", "/usr/share/zoneinfo/Etc/UTC"),
+        )
+        # Unrequested spelling, ".." traversal, and deep symlink jumping back to /bin reject.
+        for rejected in (
+            "/bin/other",
+            "/bin/../bin/env",
+            "/usr/share/zoneinfo/../zoneinfo/UTC",
+            "/deep/a/b/c/to_bin",
+        ):
+            with self.subTest(rejected=rejected):
+                outcome, _ = self.assert_resolve_parity(policy, rejected)
+                self.assertEqual(outcome, ("violation", f"unrequested stock runtime alias spelling: {rejected}"))
+
+        # Non-follow final on an alias itself skips both alias check and readlink.
+        self.assertEqual(
+            self.assert_resolve_parity(policy, "/usr/share/zoneinfo/UTC", follow_final=False)[0],
+            ("ok", "/usr/share/zoneinfo/UTC"),
+        )
+
+        # native_readonly permits /bin/sh specifically while still rejecting /bin/other.
+        native = self.make_policy(
+            mode="make",
+            native_readonly=True,
+            native_shell="/usr/bin/sh",
+            native_executables=["/usr/bin/sh"],
+            executables=["/usr/bin/make", "/usr/bin/sh"],
+            runtime_closure=["/usr/bin/sh"],
+            runtime_aliases=["/bin"],
+            environment={"VO_OBSERVE_NATIVE_READONLY": "1"},
+        )
+        self.assertEqual(self.assert_resolve_parity(native, "/bin/sh")[0], ("ok", "/usr/bin/sh"))
+        self.assertEqual(
+            self.assert_resolve_parity(native, "/bin/other")[0],
+            ("violation", "unrequested stock runtime alias spelling: /bin/other"),
+        )
+
+        # mode="command" ignores aliases until metadata_validation is enabled.
+        command = self.make_policy(
+            mode="command",
+            executables=["/usr/bin/python3"],
+            runtime_aliases=["/bin"],
+        )
+        self.assertEqual(self.assert_resolve_parity(command, "/bin/other")[0], ("ok", "/usr/bin/other"))
+        command.config["metadata_validation"] = True
+        self.assertEqual(
+            self.assert_resolve_parity(command, "/bin/other")[0],
+            ("violation", "unrequested stock runtime alias spelling: /bin/other"),
+        )
+
+        # In-place list mutation and replacement of runtime_aliases take effect immediately.
+        (self.root / "proc/123").mkdir(parents=True)
+        (self.root / "proc/123/mounts").write_bytes(b"m")
+        (self.root / "proc/self").symlink_to("123")
+        (self.root / "proc/mounts").symlink_to("self/mounts")
+        self.assertEqual(self.assert_resolve_parity(policy, "/proc/mounts")[0], ("ok", "/proc/123/mounts"))
+        policy.config["runtime_aliases"].append("/proc/mounts")
+        self.assertEqual(
+            self.assert_resolve_parity(policy, "/proc/mounts")[0],
+            ("violation", "unrequested stock runtime alias spelling: /proc/mounts"),
+        )
+        policy.config["runtime_aliases"] = []
+        self.assertEqual(self.assert_resolve_parity(policy, "/proc/mounts")[0], ("ok", "/proc/123/mounts"))
+
+    def test_resolve_parity_controls_detect_prefix_readlink_and_alias_mutations(self):
+        (self.root / "a/b").mkdir(parents=True)
+        (self.root / "usr/share/zoneinfo/Etc").mkdir(parents=True)
+        (self.root / "usr/share/zoneinfo/UTC").symlink_to("Etc/UTC")
+
+        policy = self.make_policy(
+            mode="make",
+            executables=["/usr/bin/make"],
+            runtime_aliases=["/usr/share/zoneinfo/UTC"],
+        )
+
+        # 1. Dropped-prefix mutation (root prefix dropped) fails call-argument parity.
+        with patch.object(policy, "_root_prefix", return_value="/"):
+            with self.assertRaises(AssertionError):
+                self.assert_resolve_parity(policy, "/a/b")
+
+        # 2. Skipped-readlink mutation (omitting only the intermediate component check) fails.
+        def skipped_intermediate_resolve(name, *, follow_final=True):
+            try:
+                os.readlink(str(self.root / "a/b"))
+            except OSError:
+                pass
+            return "/a/b"
+
+        with patch.object(policy, "resolve", side_effect=skipped_intermediate_resolve):
+            with self.assertRaises(AssertionError):
+                self.assert_resolve_parity(policy, "/a/b")
+
+        # 3. Missed-alias mutation (truncated max alias depth) fails violation parity.
+        with patch.object(
+            policy, "_runtime_aliases",
+            return_value=(frozenset({"/usr/share/zoneinfo/UTC"}), 3),
+        ):
+            with self.assertRaises(AssertionError):
+                self.assert_resolve_parity(policy, "/usr/share/zoneinfo/UTC")
+
+
 if __name__ == "__main__":
     unittest.main()
