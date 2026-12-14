@@ -1298,7 +1298,9 @@ debugger, or release feature.
 ## TC-CORE-007: Runtime harness detects mismatch
 
 - **Feature / originating issue:** `runtime-playtest-harness` /
-  [#13](https://github.com/laqieer/fireemblem8-expansion/issues/13).
+  [#13](https://github.com/laqieer/fireemblem8-expansion/issues/13),
+  [#401](https://github.com/laqieer/fireemblem8-expansion/issues/401), and
+  [#444](https://github.com/laqieer/fireemblem8-expansion/issues/444).
 - **Supported configuration or artifact:** Python 3 host-only suite and modern
   AAPCS debug/release ROMs built from the documented source commands.
 - **Prerequisites and clean starting state:** clean boot with no save,
@@ -1311,8 +1313,15 @@ debugger, or release feature.
 1. Run `GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -v`.
    The host-only regression exercises registered ROM and debug ELF users,
    file-relative repository-root aliases, and owned temporary paths. For a
-   focused check, run the `test_host_only_mode.py` command under Automation
-   instead of the full host suite.
+   focused check, run the `test_host_only_mode.py` or `test_retry_policy.py`
+   command under Automation instead of the full host suite.
+
+   To run the focused retry-default and timeout-loop bounds check in the
+   host-only profile without an emulator, ROM, or save data, run:
+
+   ```sh
+   GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -p "test_retry_policy.py" -v
+   ```
 
    To run the region/pixel checks separately, run:
 
@@ -1369,7 +1378,10 @@ the region RGB/FNV vector and ignores padding; the generated homebrew capture
 shows blue, red, blue at the probed pixel and only the affected region changes.
 Registered live classes skip
 before a host-only artifact probe; the debug ELF test reaches its layout check
-in normal mode.
+in normal mode. All three CLI subcommands (`capture`, `verify`, and
+`backend-check`) default to zero retries, and the timeout retry loop enforces
+zero-retry single-attempt execution and the bounded `MAX_RETRIES_CAP` ceiling
+(including over-cap requests) without retrying non-zero exits.
 
 ### Negative control
 
@@ -1380,7 +1392,11 @@ outside the framebuffer are rejected, and an inside pixel change alters its
 region hash while an outside pixel change does not. Removing the debug
 ELF owner's registration or guard is rejected; bypassing its guard reaches
 the poisoned file probe. Renaming a supported root alias and using an owned
-temporary path do not change their classifications.
+temporary path do not change their classifications. In a disposable checkout,
+changing any one of `capture`, `verify`, or `backend-check`'s parser default
+`--retries` value to `1` fails that subcommand's default assertion, and
+breaking zero-retry handling or over-cap clamping in the retry helper fails
+the retained retry-loop tests.
 
 ### Interactions and save compatibility
 
@@ -1394,6 +1410,8 @@ ROM, save layout, or configuration identity itself.
   — `tools/gba-playtest/tests/test_baseline_no_autorefresh.py`.
 - `python3 -m unittest discover -s tools/gba-playtest/tests -p "test_host_only_mode.py" -v`
   — `tools/gba-playtest/tests/test_host_only_mode.py`.
+- `GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -p "test_retry_policy.py" -v`
+  — `tools/gba-playtest/tests/test_retry_policy.py`.
 - `python3 -m unittest discover -s tools/gba-playtest/tests -p "test_region_pixel_schema.py" -v`
   — `tools/gba-playtest/tests/test_region_pixel_schema.py`.
 - `python3 -m unittest discover -s tools/gba-playtest/tests -p "test_backend_probes.py" -v`
@@ -1409,6 +1427,9 @@ Keep captures under ignored build output and remove them with `make clean_fast`
 when finished. Screenshots are supplementary only; semantic probes, not
 pointer/timing/source-text coincidences, are the behavioral oracle. The
 generated-homebrew capture validates the harness, not a production game ROM.
+The focused retry-policy check runs host-only without a ROM, emulator, save
+data, or manual visual judgment and remains independent of the ROM and mismatch
+controls.
 
 ## TC-PLAYTEST-STUB-AUDIT-001: Dedicated former-stub scenario checks and retained stub guards
 
