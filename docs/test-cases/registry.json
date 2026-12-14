@@ -549,13 +549,15 @@
       "issue_urls": [
         "https://github.com/laqieer/fireemblem8-expansion/issues/11",
         "https://github.com/laqieer/fireemblem8-expansion/issues/57",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/456"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/456",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/457"
       ],
       "reference": "docs/debugtools.md",
       "status": "current",
       "required_cases": [
         "TC-CORE-006",
-        "TC-DEBUGTOOLS-DEFAULT-DEDUP-001"
+        "TC-DEBUGTOOLS-DEFAULT-DEDUP-001",
+        "TC-DEBUGTOOLS-DORMANT-DEDUP-001"
       ]
     },
     {
@@ -5858,6 +5860,43 @@
       "automation": [
         {
           "command": "GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_debugtools_registry.DebugToolsHotkeyCollisionHostTests test_debugtools_registry.DebugToolsMapPrepHotkeyCollisionHostTests",
+          "evidence": "tools/gba-playtest/tests/test_debugtools_registry.py"
+        },
+        {
+          "command": "GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -v",
+          "evidence": ".github/workflows/build.yml"
+        },
+        {
+          "command": "python3 scripts/check_docs.py --check",
+          "evidence": "scripts/check_docs.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-DEBUGTOOLS-DORMANT-DEDUP-001",
+      "title": "Consolidated dormant-menu debug symbol boundary",
+      "feature_id": "debug-tools",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/457",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/11"
+      ],
+      "document": "docs/test-cases/debugtools.md",
+      "anchor": "tc-debugtools-dormant-dedup-001-consolidated-dormant-menu-debug-symbol-boundary",
+      "profiles": [
+        "Build host-only Python 3 suite with host C compiler (GNU C89/C11) and POSIX nm -P"
+      ],
+      "purpose": "Replace the two duplicated raw substring checks for DebugTools_ in src/bmdebug.c, src/uidebug.c, and src/menu_def.c with one compiled object symbol-table boundary check covering defined (global and local/static) and undefined symbols across supported archival and modern preprocessor modes while retaining all title, map, and prep entry-path checks.",
+      "prerequisites": "Clean source checkout with Python 3, a host C compiler, and POSIX nm; no ROM, emulator, or modified tracked source files.",
+      "actions": "Run DebugToolsOneEntryPathTests and DebugToolsMapPrepOneEntryPathTests in Build host-only mode, verify Build test discovery selects test_dormant_tools_untouched and all 8 independent title/map/prep entry-path checks without test_dormant_tools_still_untouched, and run disposable temporary-copy controls on src/bmdebug.c, src/uidebug.c, and src/menu_def.c across all four build modes for undefined calls, static/global definitions, preprocessor-gated calls, and harmless comments.",
+      "expected_result": "All 9 retained entry-path and dormant-boundary tests pass (compiling all 3 dormant sources across archival, modern-release, modern-debug, and modern-debug-mapmenu-optins modes with expected baseline/mode symbols and zero DebugTools symbols), Build discovery omits test_dormant_tools_still_untouched, and comment-only mutations pass across all 3 files and 4 modes.",
+      "negative_control": "On disposable copies of each of src/bmdebug.c, src/uidebug.c, and src/menu_def.c, appending a compiled DebugTools_Probe() call fails in all 4 modes with an undefined symbol, appending a static or global DebugTools_* definition fails in all 4 modes with a defined symbol, and gating a DebugTools_ call behind #if FE8_EXPANSION_DEBUGTOOLS_ENABLED (or mode-specific archival/release/map-menu opt-in guards) fails in its active build mode.",
+      "interactions": "Preserves issue #11 boundary between DebugTools entry points and dormant engine-owned menus (src/bmdebug.c, src/uidebug.c, src/menu_def.c); no new dependency, feature flag, CI job, or conflict.",
+      "save_compatibility": "Host-only test and documentation change; no gameplay, profile, save, locale, generated-data, ROM/RAM, or archival behavior change.",
+      "cleanup": "Remove all disposable temporary copies; leave tracked src/bmdebug.c, src/uidebug.c, and src/menu_def.c unchanged.",
+      "limitations": "Host-compiled object symbol-table evidence only; does not claim whole-file immutability, target-ROM execution (separately verified by existing debug/release ROM playtest gates), or a material end-to-end CI speedup.",
+      "automation": [
+        {
+          "command": "GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_debugtools_registry.DebugToolsOneEntryPathTests test_debugtools_registry.DebugToolsMapPrepOneEntryPathTests",
           "evidence": "tools/gba-playtest/tests/test_debugtools_registry.py"
         },
         {
