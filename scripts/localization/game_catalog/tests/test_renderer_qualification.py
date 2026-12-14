@@ -1110,6 +1110,198 @@ class RendererQualificationTests(unittest.TestCase):
             )
             self.assertTrue(any("算" in s for s in style_strings["talk"]))
 
+    def test_pr531_round4_tact_capacity_spacing_helpbox_rows_ending_range_and_cg_setname(self):
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if compiler is None:
+            self.skipTest("arm-none-eabi-gcc is required for compiled renderer observations")
+        from scripts.fonttools.cjk.inventory import _runtime_catalog_usage
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            src = work / "probe_r4.c"
+            obj = work / "probe_r4.o"
+            ctx = work / "ctx.json"
+            ctx.write_text(
+                json.dumps({
+                    "schema_version": 1,
+                    "kind": "fe8-selected-text-inputs",
+                    "source_root": str(ROOT),
+                    "linker": shutil.which("arm-none-eabi-ld") or "arm-none-eabi-ld",
+                    "units": [{
+                        "logical_source": "src/probe_r4.c",
+                        "selected_source": str(src),
+                        "compiler_input": str(src),
+                        "object": str(obj),
+                        "compiler_argv": [
+                            compiler, "-std=gnu99", "-mcpu=arm7tdmi", "-mthumb",
+                            "-mthumb-interwork", "-DMODERN=1", "-Iinclude", "-I.",
+                            "-O0", "-g2", "-c", str(src), "-o", str(obj),
+                        ],
+                        "preprocessor_argv": [],
+                    }],
+                }),
+                encoding="utf-8",
+            )
+            metrics_ok = _synthetic_font_metrics()
+
+            # 1. [Tact] uses native 10-byte capacity (32*6=192px + 10*6=60px = 252px > 240px!).
+            src.write_text(
+                '#include "global.h"\n#include "scene.h"\n'
+                "void ShowTalk(void) { StartTalkMsg(0, 0, 1); }\n",
+                encoding="ascii",
+            )
+            fixture_tact10 = _write_minimal_fixture(
+                work / "tact10",
+                en_texts=[("MSG_000", "[X]"), ("MSG_001", "A" * 32 + "[Tact][X]")],
+            )
+            with self.assertRaisesRegex(GameCatalogError, "exceeding 240px"):
+                admit_english_catalog(
+                    english_texts_path=fixture_tact10["texts"],
+                    english_definitions_path=fixture_tact10["defs"],
+                    target_header_path=fixture_tact10["header"],
+                    compile_context_path=ctx,
+                    event_root_path=fixture_tact10["events"],
+                    fixed_width_aliases_path=fixture_tact10["aliases"],
+                    font_metrics=metrics_ok,
+                )
+
+            # 2. Implicit spacing (\u3000 = 16px) in [Item] replacement name counts toward bound!
+            from scripts.localization.game_locales.width_contract import (
+                WidthMetrics,
+                compute_substitution_bounds,
+            )
+            wm_ja = WidthMetrics(
+                locale="ja",
+                style="talk",
+                ascii_widths={ord("A"): 6},
+                cjk_widths={},
+            )
+            sub_bounds = compute_substitution_bounds(
+                ROOT,
+                metrics=wm_ja,
+                target_payloads=(b"\x00", "\u3000A".encode("utf-8") + b"\x00"),
+                item_name_ids=(1,),
+            )
+            self.assertEqual(sub_bounds.item_px, 22)
+
+            # 3. Help-box enforces 3-row capacity (and 1-row weapon desc capacity)!
+            src.write_text(
+                '#include "global.h"\n#include "helpbox.h"\n#include "bmitem.h"\n'
+                "void ShowHb(void) { StartHelpBox(0, 0, 1); }\n"
+                "const struct ItemData gWeapon[1] = {{ .nameTextId = 2, .descTextId = 3, .attributes = IA_WEAPON, .number = 1 }};\n",
+                encoding="ascii",
+            )
+            # 60 * 10px = 600px wraps to 4 lines in 192px -> exceeds 3-row HelpBoxIntroDrawTexts capacity!
+            fixture_rows = _write_minimal_fixture(
+                work / "hb_rows",
+                en_texts=[
+                    ("MSG_000", "[X]"),
+                    ("MSG_001", "Line1[NL]Line2[NL]Line3[NL]Line4[X]"),
+                    ("MSG_002", "Blade[X]"),
+                    ("MSG_003", "Sharp[X]"),
+                ],
+                ja_texts=["", "あ" * 60, "あ", "あ"],
+            )
+            with self.assertRaisesRegex(GameCatalogError, "exceeding 3-row capacity"):
+                admit_english_catalog(
+                    english_texts_path=fixture_rows["texts"],
+                    english_definitions_path=fixture_rows["defs"],
+                    target_header_path=fixture_rows["header"],
+                    compile_context_path=ctx,
+                    event_root_path=fixture_rows["events"],
+                    fixed_width_aliases_path=fixture_rows["aliases"],
+                    font_metrics=metrics_ok,
+                )
+            # Weapon item desc with 2 lines exceeds 1-row weapon helpbox capacity!
+            fixture_wrows = _write_minimal_fixture(
+                work / "weapon_rows",
+                en_texts=[
+                    ("MSG_000", "[X]"),
+                    ("MSG_001", "Ok[X]"),
+                    ("MSG_002", "Blade[X]"),
+                    ("MSG_003", "Row1[NL]Row2[X]"),
+                ],
+            )
+            with self.assertRaisesRegex(GameCatalogError, "exceeding 1-row capacity"):
+                admit_english_catalog(
+                    english_texts_path=fixture_wrows["texts"],
+                    english_definitions_path=fixture_wrows["defs"],
+                    target_header_path=fixture_wrows["header"],
+                    compile_context_path=ctx,
+                    event_root_path=fixture_wrows["events"],
+                    fixed_width_aliases_path=fixture_wrows["aliases"],
+                    font_metrics=metrics_ok,
+                )
+
+            # 4. Non-stock catalog does NOT inherit vanilla 0x07D6..0x0838 ending range!
+            registry = load_width_registry(REGISTRY_PATH)
+            custom_assigns, _ = classify_targets(
+                ROOT,
+                target_count=0x0800,
+                registry=registry,
+                compiled_models={},
+                compiled_direct_system={},
+                compiled_direct_talk={},
+                compiled_direct_box={},
+                compiled_direct_helpbox={},
+                compiled_direct_cg={},
+                compiled_direct_subtitle={},
+                compiled_ending_targets=frozenset(),
+                fixed_label_ids=frozenset(),
+                description_target_ids=frozenset(),
+            )
+            self.assertNotIn("ending_layout", {r.context for r in custom_assigns[0x07D6]})
+
+            # 5. CG [SetName]...[NL] prefix is validated with System font and propagated to System inventory!
+            src.write_text(
+                '#include "global.h"\n#include "cgtext.h"\n'
+                "void ShowCgName(void) { StartCgText(0, 0, 20, 4, 1, 0, -1, 0); }\n",
+                encoding="ascii",
+            )
+            fixture_cgname = _write_minimal_fixture(
+                work / "cg_setname",
+                en_texts=[("MSG_000", "[X]"), ("MSG_001", "CgBody[X]")],
+                ja_texts=["", "[CTRL:0080][CTRL:0023]算[CTRL:0001]あ"],
+            )
+            # Keep 算 (U+7B97) in Talk font, omit from System font -> MUST FAIL on CG name box!
+            metrics_cg_sys = _synthetic_font_metrics()
+            metrics_cg_sys["localized"]["ja"]["talk"][0x7B97] = 10
+            metrics_cg_sys["localized"]["ja"]["system"].pop(0x7B97, None)
+            with self.assertRaisesRegex(GameCatalogError, r"U\+7B97 is absent"):
+                build_game_catalog(
+                    english_texts_path=fixture_cgname["texts"],
+                    english_definitions_path=fixture_cgname["defs"],
+                    target_header_path=fixture_cgname["header"],
+                    mapping_path=fixture_cgname["mapping"],
+                    ja_indexed_path=fixture_cgname["ja_indexed"],
+                    ja_raw_path=fixture_cgname["ja_raw"],
+                    zh_indexed_path=fixture_cgname["zh_indexed"],
+                    zh_raw_path=fixture_cgname["zh_raw"],
+                    compile_context_path=ctx,
+                    event_root_path=fixture_cgname["events"],
+                    fixed_width_aliases_path=fixture_cgname["aliases"],
+                    font_metrics=metrics_cg_sys,
+                    enabled_locales=("ja",),
+                )
+            # Inventory also propagates CG [SetName] prefix glyph into System style!
+            style_strings, _, _ = _runtime_catalog_usage(
+                ROOT,
+                "ja",
+                compile_context_path=ctx,
+                catalog_overrides={
+                    "english_texts_path": fixture_cgname["texts"],
+                    "english_definitions_path": fixture_cgname["defs"],
+                    "target_header_path": fixture_cgname["header"],
+                    "mapping_path": fixture_cgname["mapping"],
+                    "ja_indexed_path": fixture_cgname["ja_indexed"],
+                    "ja_raw_path": fixture_cgname["ja_raw"],
+                    "zh_indexed_path": fixture_cgname["zh_indexed"],
+                    "zh_raw_path": fixture_cgname["zh_raw"],
+                    "authored_paths": {},
+                },
+            )
+            self.assertTrue(any("算" in s for s in style_strings["system"]))
+
 
 if __name__ == "__main__":
     unittest.main()

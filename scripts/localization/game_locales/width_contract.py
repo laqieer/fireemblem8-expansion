@@ -73,6 +73,7 @@ class RendererRequirement:
     sources: Tuple[str, ...]
     measure_only: bool = False
     max_pixels: int | None = None
+    max_lines: int | None = None
 
 
 def _tokenize_payload(
@@ -426,9 +427,25 @@ _TACTICIAN_GRID_RE = re.compile(
     r'static const char (sTacticianGrid(?:Ja|ZhHans)[A-Za-z0-9_]+)\[\]\s*=\s*'
     r'((?:\s*"[^"]*")+)[\s;]*'
 )
-_TACTICIAN_MAX_CHARS = 7
-_TACTICIAN_MAX_CJK_CHARS = 3  # floor(TACTICIAN_NAME_MAX_BYTES=11 / 3 UTF-8 bytes)
+# include/bmio.h & src/bmio.c:TrySetTacticianName: sizeof(playerName) - 1 = 10 encoded bytes.
+_TACTICIAN_NAME_MAX_BYTES = 10
 _GOLD_NUMBER_MAX_DIGITS = 6
+# src/cgtext.c:CgText_DrawNameBox renders [SetName]...[NL] in System font inside an 8-tile (64px) sprite box.
+_CG_NAME_BOX_MAX_PIXELS = 64
+
+
+def _split_cg_name_prefix(payload: bytes) -> Tuple[bytes | None, bytes, bytes]:
+    """Split a leading [SetName]...[NL] segment (0x80 0x23 ... 0x01) from a CG payload.
+
+    Returns (name_payload_or_None, raw_prefix_bytes, body_payload).
+    """
+    if len(payload) >= 2 and payload[0] == 0x80 and payload[1] == 0x23:
+        nl_idx = payload.find(b"\x01", 2)
+        if nl_idx >= 0:
+            name_bytes = payload[2:nl_idx] + b"\x00"
+            return name_bytes, payload[: nl_idx + 1], payload[nl_idx + 1 :]
+        return payload[2:], payload, b"\x00"
+    return None, b"", payload
 
 
 def _tactician_grid_scalars(repo_root: Path, locale: str) -> Tuple[int, ...]:
@@ -467,17 +484,28 @@ def compute_substitution_bounds(
     )
     max_ascii_tact = max((metrics.ascii_widths[s] for s in ascii_tact_scalars), default=0)
     tact_grid = _tactician_grid_scalars(repo_root, metrics.locale)
-    max_grid_px = 0
+    max_grid_by_utf8_len: dict[int, int] = {}
     for s in tact_grid:
-        w = metrics.ascii_widths.get(s) if s < 0x80 else metrics.cjk_widths.get(s)
-        if w is not None and w > max_grid_px:
-            max_grid_px = w
-    if metrics.locale in ("ja", "zh-Hans"):
-        tact_px = max(max_grid_px * _TACTICIAN_MAX_CJK_CHARS, max_ascii_tact * _TACTICIAN_MAX_CHARS)
-        tact_scalars = tact_grid
-    else:
-        tact_px = max_ascii_tact * _TACTICIAN_MAX_CHARS
-        tact_scalars = ascii_tact_scalars
+        try:
+            w = _scalar_width(s, metrics)
+        except TextWidthContractError:
+            continue
+        blen = len(chr(s).encode("utf-8"))
+        if w > max_grid_by_utf8_len.get(blen, 0):
+            max_grid_by_utf8_len[blen] = w
+    if max_ascii_tact > max_grid_by_utf8_len.get(1, 0):
+        max_grid_by_utf8_len[1] = max_ascii_tact
+
+    # Exact byte-budget knapsack over TACTICIAN_NAME_MAX_BYTES = 10 for mixed UTF-8/ASCII names.
+    dp = [0] * (_TACTICIAN_NAME_MAX_BYTES + 1)
+    for b in range(1, _TACTICIAN_NAME_MAX_BYTES + 1):
+        best = dp[b - 1]
+        for blen, w in max_grid_by_utf8_len.items():
+            if blen <= b and dp[b - blen] + w > best:
+                best = dp[b - blen] + w
+        dp[b] = best
+    tact_px = dp[_TACTICIAN_NAME_MAX_BYTES]
+    tact_scalars = tact_grid if metrics.locale in ("ja", "zh-Hans") else ascii_tact_scalars
 
     def _measure_name_set(ids: Iterable[int]) -> Tuple[int, Tuple[int, ...]]:
         if target_payloads is None:
@@ -500,15 +528,11 @@ def compute_substitution_bounds(
                 if _visible_scalar(tok):
                     assert tok.scalar is not None
                     scalars_seen.add(tok.scalar)
-                    w = (
-                        metrics.ascii_widths.get(tok.scalar)
-                        if tok.scalar < 0x80
-                        else metrics.cjk_widths.get(tok.scalar)
-                    )
-                    if w is None:
-                        w = _NATIVE_ENGLISH_LEGACY_FALLBACK_ASCII.get(tok.scalar)
-                        w = metrics.ascii_widths.get(w, 0) if w is not None else 0
-                    px += w
+                    try:
+                        px += _scalar_width(tok.scalar, metrics)
+                    except TextWidthContractError:
+                        # Defer missing-glyph failure until an actual [Item]/[Char] token is validated.
+                        pass
                 elif tok.kind == "extended" and tok.scalar == 0x20:
                     px += tact_px
             if px > max_px:
@@ -761,6 +785,7 @@ def validate_token_widths(
     source_name: str,
     renderer: TextRenderer = TextRenderer.TEXT,
     substitution_bounds: SubstitutionBounds | None = None,
+    max_lines: int | None = None,
 ) -> Dict[str, int]:
     boundaries = _renderer_line_boundaries(tokens, renderer)
     width = 0
@@ -811,6 +836,11 @@ def validate_token_widths(
         saw_visible = False
         if _ends_rendering(token, renderer):
             break
+    if max_lines is not None and line_count > max_lines:
+        raise TextWidthContractError(
+            f"{source_name}: rendered {line_count} line(s), exceeding "
+            f"{max_lines}-row capacity"
+        )
     return {
         "line_count": line_count,
         "max_line_width": max_width,
@@ -825,8 +855,9 @@ def validate_payload_width(
     source_name: str,
     renderer: TextRenderer = TextRenderer.TEXT,
     substitution_bounds: SubstitutionBounds | None = None,
+    max_lines: int | None = None,
 ) -> Dict[str, int]:
-    """Reject any control-delimited rendered line exceeding its VWF limit."""
+    """Reject any control-delimited rendered line exceeding its VWF or row limit."""
 
     return validate_token_widths(
         _tokenize_payload(
@@ -837,6 +868,7 @@ def validate_payload_width(
         source_name=source_name,
         renderer=renderer,
         substitution_bounds=substitution_bounds,
+        max_lines=max_lines,
     )
 
 
@@ -1098,6 +1130,38 @@ def _is_canonical_english_box_exception(target_id: int, payload: bytes) -> bool:
     return hashlib.sha256(payload).hexdigest() == expected
 
 
+def _stock_item_desc_max_lines(repo_root: Path, target_count: int) -> Dict[int, int]:
+    """Compute remaining HelpBoxTextScroll rows for stock ItemData.descTextId entries."""
+    items_path = repo_root / "src/data/items.json"
+    if not items_path.is_file():
+        return {}
+    doc = json.loads(items_path.read_text(encoding="utf-8"))
+    rows = doc.get("records") or doc.get("items") or next(
+        (v for v in doc.values() if isinstance(v, list)), ()
+    )
+    limits: Dict[int, int] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        did = row.get("descTextId", 0)
+        if isinstance(did, str):
+            did = int(did, 0)
+        if not (0 < did < target_count):
+            continue
+        attrs = set(row.get("attributes") or ())
+        if "IA_LOCK_3" in attrs:
+            cap = 3
+        elif "IA_WEAPON" in attrs:
+            cap = 1
+        elif "IA_STAFF" in attrs:
+            cap = 2
+        else:
+            cap = 3
+        prev = limits.get(did)
+        limits[did] = cap if prev is None else min(prev, cap)
+    return limits
+
+
 def classify_targets(
     repo_root: Path,
     *,
@@ -1112,6 +1176,8 @@ def classify_targets(
     compiled_direct_cg: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg_widths: Mapping[int, int] | None = None,
     compiled_direct_subtitle: Mapping[int, Tuple[str, ...]] | None = None,
+    compiled_ending_targets: Iterable[int] | None = None,
+    compiled_helpbox_max_lines: Mapping[int, int] | None = None,
     fixed_label_ids: Iterable[int] | None = None,
     description_target_ids: Iterable[int] | None = None,
     target_payloads: Sequence[bytes] | None = None,
@@ -1123,7 +1189,7 @@ def classify_targets(
 
     if target_payloads is not None and len(target_payloads) != target_count:
         raise TextWidthContractError("renderer payloads differ from the active target set")
-    uses: Dict[int, Dict[Tuple[str, TextRenderer, str, bool, int | None], set[str]]] = {
+    uses: Dict[int, Dict[Tuple[str, TextRenderer, str, bool, int | None, int | None], set[str]]] = {
         target: {} for target in range(target_count)
     }
 
@@ -1136,6 +1202,7 @@ def classify_targets(
         style: str | None = None,
         measure_only: bool = False,
         max_pixels: int | None = None,
+        max_lines: int | None = None,
     ) -> None:
         if target not in uses:
             raise TextWidthContractError(
@@ -1147,14 +1214,22 @@ def classify_targets(
             registry.contexts[context].style if style is None else style,
             measure_only,
             max_pixels,
+            max_lines,
         )
         uses[target].setdefault(key, set()).add(source)
 
-    def _add_helpbox(target: int, reason: str) -> None:
-        # Help-box consumers (src/statscreen.c, src/helpbox.c:HelpBoxTextScroll_OnLoop)
-        # switch to Talk font (SetTextFontGlyphs(1)), clamp width at 0xC0 (192px), and
-        # break lines only on [NL] (0x01) while ignoring [2NL] (0x02) in UTF-8 builds.
-        add(target, registry.box_context, TextRenderer.TEXT, reason)
+    hb_line_caps = (
+        dict(compiled_helpbox_max_lines)
+        if compiled_helpbox_max_lines is not None
+        else (_stock_item_desc_max_lines(repo_root, target_count) if target_count == 3414 else {})
+    )
+
+    def _add_helpbox(target: int, reason: str, *, max_lines: int = 3) -> None:
+        # Help-box consumers (src/statscreen.c, src/helpbox.c:HelpBoxIntroDrawTexts /
+        # HelpBoxTextScroll_OnLoop) switch to Talk font (SetTextFontGlyphs(1)), clamp
+        # width at 0xC0 (192px), break lines only on [NL] (0x01), and initialize only
+        # 3 text rows (texts[0..2]) minus pretext_lines for weapon/staff stat headers.
+        add(target, registry.box_context, TextRenderer.TEXT, reason, max_lines=max_lines)
         add(
             target,
             registry.box_context,
@@ -1163,7 +1238,16 @@ def classify_targets(
             measure_only=True,
         )
 
-    for target_id in _ending_target_ids(repo_root) & uses.keys():
+    ending_ids = (
+        frozenset(compiled_ending_targets) & uses.keys()
+        if compiled_ending_targets is not None
+        else (
+            _ending_target_ids(repo_root) & uses.keys()
+            if target_count == 3414 and compiled_models is None
+            else frozenset()
+        )
+    )
+    for target_id in ending_ids:
         add(
             target_id,
             registry.ending_context,
@@ -1200,7 +1284,11 @@ def classify_targets(
             TextRenderer.TALK,
             "data description talk/text consumer",
         )
-        _add_helpbox(target_id, "data description Talk help-box consumer")
+        _add_helpbox(
+            target_id,
+            "data description Talk help-box consumer",
+            max_lines=hb_line_caps.get(target_id, 3),
+        )
 
     if compiled_models is not None:
         if isinstance(compiled_models, Mapping):
@@ -1386,11 +1474,11 @@ def classify_targets(
     assigned = {
         target_id: tuple(
             RendererRequirement(
-                context, renderer, style, tuple(sorted(sources)), measure_only, max_pixels
+                context, renderer, style, tuple(sorted(sources)), measure_only, max_pixels, max_lines
             )
-            for (context, renderer, style, measure_only, max_pixels), sources in sorted(
+            for (context, renderer, style, measure_only, max_pixels, max_lines), sources in sorted(
                 requirements.items(),
-                key=lambda kv: (kv[0][0], kv[0][1].value, kv[0][2], kv[0][3], kv[0][4] or 0),
+                key=lambda kv: (kv[0][0], kv[0][1].value, kv[0][2], kv[0][3], kv[0][4] or 0, kv[0][5] or 0),
             )
         )
         for target_id, requirements in uses.items()
@@ -1418,6 +1506,8 @@ def apply_width_contract(
     compiled_direct_cg: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg_widths: Mapping[int, int] | None = None,
     compiled_direct_subtitle: Mapping[int, Tuple[str, ...]] | None = None,
+    compiled_ending_targets: Iterable[int] | None = None,
+    compiled_helpbox_max_lines: Mapping[int, int] | None = None,
     fixed_label_ids: Iterable[int] | None = None,
     description_target_ids: Iterable[int] | None = None,
     character_name_targets: Iterable[int] | None = None,
@@ -1448,6 +1538,8 @@ def apply_width_contract(
         compiled_direct_cg=compiled_direct_cg,
         compiled_direct_cg_widths=compiled_direct_cg_widths,
         compiled_direct_subtitle=compiled_direct_subtitle,
+        compiled_ending_targets=compiled_ending_targets,
+        compiled_helpbox_max_lines=compiled_helpbox_max_lines,
         fixed_label_ids=fixed_label_ids,
         description_target_ids=description_target_ids,
         target_payloads=effective,
@@ -1510,6 +1602,20 @@ def apply_width_contract(
                 req_max_pixels = (
                     item.max_pixels if item.max_pixels is not None else context.max_pixels
                 )
+                if item.renderer == TextRenderer.CG:
+                    cg_name, cg_prefix, cg_body = _split_cg_name_prefix(rewritten)
+                    if cg_name is not None:
+                        wrapped_body, added = insert_safe_line_breaks(
+                            cg_body,
+                            metrics=metrics_by_style[item.style],
+                            max_pixels=req_max_pixels,
+                            source_name=f"{locale} target 0x{target_id:04X} ({item.context})",
+                            renderer=item.renderer,
+                            substitution_bounds=sub_bounds_by_style[item.style],
+                        )
+                        rewritten = cg_prefix + wrapped_body
+                        inserted += added
+                        continue
                 rewritten, added = insert_safe_line_breaks(
                     rewritten,
                     metrics=metrics_by_style[item.style],
@@ -1538,8 +1644,26 @@ def apply_width_contract(
                 and _is_canonical_english_box_exception(target_id, rewritten)
             ):
                 max_pixels = None
+            eval_payload = rewritten
+            if item.renderer in (TextRenderer.CG, TextRenderer.CG_MEASURE):
+                cg_name, _cg_prefix, cg_body = _split_cg_name_prefix(rewritten)
+                if cg_name is not None:
+                    # src/cgtext.c:CgText_DrawNameBox renders [SetName]...[NL] in System font.
+                    if item.renderer == TextRenderer.CG:
+                        validate_payload_width(
+                            cg_name,
+                            metrics=metrics_by_style["system"],
+                            max_pixels=_CG_NAME_BOX_MAX_PIXELS,
+                            source_name=(
+                                f"{locale} target 0x{target_id:04X} "
+                                f"({item.context}/system/cg_name_box)"
+                            ),
+                            renderer=TextRenderer.TEXT,
+                            substitution_bounds=sub_bounds_by_style["system"],
+                        )
+                    eval_payload = cg_body
             stats = validate_payload_width(
-                rewritten,
+                eval_payload,
                 metrics=metrics_by_style[item.style],
                 max_pixels=max_pixels,
                 source_name=(
@@ -1548,6 +1672,7 @@ def apply_width_contract(
                 ),
                 renderer=item.renderer,
                 substitution_bounds=sub_bounds_by_style[item.style],
+                max_lines=None if item.measure_only else item.max_lines,
             )
             observations.append({
                 "context": item.context,

@@ -344,9 +344,23 @@ def _runtime_catalog_usage(
             if renderer_observations is not None
             else None
         ),
+        compiled_ending_targets=(
+            renderer_observations["ending_targets"]
+            if renderer_observations is not None
+            else None
+        ),
+        compiled_helpbox_max_lines=(
+            renderer_observations["helpbox_max_lines"]
+            if renderer_observations is not None
+            else None
+        ),
         fixed_label_ids=fixed_label_ids,
         description_target_ids=description_target_ids,
         target_payloads=tuple(entry.encoded_bytes for entry in bundle.entries),
+    )
+    from scripts.localization.game_locales.width_contract import (
+        TextRenderer,
+        _split_cg_name_prefix,
     )
     strings = {style: [] for style in STYLES}
     records: List[Dict[str, object]] = []
@@ -355,9 +369,14 @@ def _runtime_catalog_usage(
     entry_by_id = {entry.target_id: entry for entry in bundle.entries}
     for entry in bundle.entries:
         requirements = classifications[entry.target_id]
-        styles = tuple(
+        styles = list(
             style for style in STYLES if any(item.style == style for item in requirements)
         )
+        cg_name_bytes = None
+        if any(item.renderer == TextRenderer.CG for item in requirements):
+            cg_name_bytes, _, _ = _split_cg_name_prefix(entry.encoded_bytes)
+            if cg_name_bytes is not None and "system" not in styles:
+                styles.insert(0, "system")
         category = "both" if len(styles) == 2 else styles[0]
         reason = "; ".join(sorted({
             source for requirement in requirements for source in requirement.sources
@@ -372,6 +391,12 @@ def _runtime_catalog_usage(
             if tok.kind == "extended" and tok.scalar in (0x12, 0x13, 0x14, 0x15, 0x20, 0x22)
         }
         for style in styles:
+            if style == "system" and cg_name_bytes is not None and not any(
+                item.style == "system" for item in requirements
+            ):
+                # Only the [SetName]...[NL] prefix draws in System font (src/cgtext.c:CgText_DrawNameBox).
+                strings["system"].append(cg_name_bytes.rstrip(b"\x00").decode("utf-8", errors="ignore"))
+                continue
             strings[style].append(entry.source_text)
             style_substitutions[style].update(sub_ops)
         counts[category] += 1
