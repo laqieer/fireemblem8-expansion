@@ -2,21 +2,21 @@
   "assets": {
     "ja.system": {
       "bitmap": {
-        "byte_count": 75904,
+        "byte_count": 75776,
         "format": "16x16 row-major 2bpp, four pixels per byte, low-bit-first",
         "path": "graphics/fonts/cjk/ja.system.glyphs.2bpp",
-        "sha256": "d28a485321e3fefe5392173d4231d31faa12968af7389c2df0b2a36dfaeb3177",
+        "sha256": "51b12b5c47ab9ec907cac04b2d20ed939841e289a1e931c65ab56745faa54b28",
         "stride_bytes": 64
       },
       "codepoints": {
-        "byte_count": 4744,
+        "byte_count": 4736,
         "format": "sorted unique little-endian uint32 Unicode scalars",
         "path": "graphics/fonts/cjk/ja.system.codepoints.u32le",
-        "sha256": "88fe662e04ae5282ceb00933dddc51ac6be8ded8e3f478dec679fc44f7be207d"
+        "sha256": "fe8f3035d92a2015bef344034c7e722a55e8bb5e2056c0a3a868b83117fef95d"
       },
       "febuilder_job": "ja-system",
       "febuilder_style": "item",
-      "glyph_count": 1186,
+      "glyph_count": 1184,
       "locale": "ja",
       "runtime_style": "system",
       "source_priority": {
@@ -24,32 +24,32 @@
         "fehrr_supplemental": 3,
         "policy": "same-game same-style FEHRR glyph first; same-game cross-style FEHRR glyph second; pinned FEHRR supplemental style tier third; verified FEBuilder baseline fallback last",
         "same_game_cross_style": 76,
-        "same_game_same_style": 1107
+        "same_game_same_style": 1105
       },
       "widths": {
-        "byte_count": 1186,
+        "byte_count": 1184,
         "format": "one unsigned byte per glyph; valid range 1..16",
         "path": "graphics/fonts/cjk/ja.system.widths.u8",
-        "sha256": "0f7ec9e738cec1aa0177c8412d89aa608c3bef7f6fb2ca00e555c7ce6dbf7b02"
+        "sha256": "5f84ebb53454ac88554c5084cb1e906a0e3f68b1b567341cf5fab4bc635f6504"
       }
     },
     "ja.talk": {
       "bitmap": {
-        "byte_count": 111168,
+        "byte_count": 111232,
         "format": "16x16 row-major 2bpp, four pixels per byte, low-bit-first",
         "path": "graphics/fonts/cjk/ja.talk.glyphs.2bpp",
-        "sha256": "9aa3f7059f7c889908dab5fe31983ed9d5038b0a69f28d6a89e848996ed7fbba",
+        "sha256": "155847df72837d5b952e8660666508e758320b5b60541d346dc90ef653ef075b",
         "stride_bytes": 64
       },
       "codepoints": {
-        "byte_count": 6948,
+        "byte_count": 6952,
         "format": "sorted unique little-endian uint32 Unicode scalars",
         "path": "graphics/fonts/cjk/ja.talk.codepoints.u32le",
-        "sha256": "61dbee5e8a4856635f41ec188d66235368374c25132ab117c5f3e04709b54b5b"
+        "sha256": "40c044e187d58441296109300f3b99282dadf58fe45a875dde9afa0129a4b5ce"
       },
       "febuilder_job": "ja-talk",
       "febuilder_style": "text",
-      "glyph_count": 1737,
+      "glyph_count": 1738,
       "locale": "ja",
       "runtime_style": "talk",
       "source_priority": {
@@ -57,65 +57,65 @@
         "fehrr_supplemental": 0,
         "policy": "same-game same-style FEHRR glyph first; same-game cross-style FEHRR glyph second; pinned FEHRR supplemental style tier third; verified FEBuilder baseline fallback last",
         "same_game_cross_style": 2,
-        "same_game_same_style": 1735
+        "same_game_same_style": 1736
       },
       "widths": {
-        "byte_count": 1737,
+        "byte_count": 1738,
         "format": "one unsigned byte per glyph; valid range 1..16",
         "path": "graphics/fonts/cjk/ja.talk.widths.u8",
-        "sha256": "9a65092785f173e7c56178b52c9b3c89cc6931375388d1057ee28a762de718ac"
+        "sha256": "50772fd31f0e525353bfe07bb5fb19ce0d46c82aa2e4b29ffb0ccd9324c3456e"
       }
     },
     "zh-Hans.system": {
       "bitmap": {
-        "byte_count": 95168,
+        "byte_count": 95104,
         "format": "16x16 row-major 2bpp, four pixels per byte, low-bit-first",
         "path": "graphics/fonts/cjk/zh-Hans.system.glyphs.2bpp",
-        "sha256": "860c946077a7d21b8463123a6ae1cdea654afff376354e4a556d07f2031a5fbb",
+        "sha256": "a0ced153053f478cc3c62672808a61ad41586fa66401d261b82be4b91ace2f31",
         "stride_bytes": 64
       },
       "codepoints": {
-        "byte_count": 5948,
+        "byte_count": 5944,
         "format": "sorted unique little-endian uint32 Unicode scalars",
         "path": "graphics/fonts/cjk/zh-Hans.system.codepoints.u32le",
-        "sha256": "af06a387dc854072c933e7c3d3d97c6a649e10388aba8238e92dd457c2e59d0a"
+        "sha256": "f383732810d5f919da436d5f1ab0d851abcb9e103e08d903701d6103c3a73cd6"
       },
       "febuilder_job": "zh-hans-system",
       "febuilder_style": "item",
-      "glyph_count": 1487,
+      "glyph_count": 1486,
       "locale": "zh-Hans",
       "runtime_style": "system",
       "source_priority": {
         "febuilder_fallback": 0,
         "fehrr_supplemental": 36,
         "policy": "same-game same-style FEHRR glyph first; same-game cross-style FEHRR glyph second; pinned FEHRR supplemental style tier third; verified FEBuilder baseline fallback last",
-        "same_game_cross_style": 119,
+        "same_game_cross_style": 118,
         "same_game_same_style": 1332
       },
       "widths": {
-        "byte_count": 1487,
+        "byte_count": 1486,
         "format": "one unsigned byte per glyph; valid range 1..16",
         "path": "graphics/fonts/cjk/zh-Hans.system.widths.u8",
-        "sha256": "5bb0c9f02b9bf74d281d2f6bebf0ba0d413d2d362ecd19e3f1eac4b2d125f4b2"
+        "sha256": "67959122a15ab7b2ea672e7e0d53d2b67fede39ff9d222d03642ad78737fe192"
       }
     },
     "zh-Hans.talk": {
       "bitmap": {
-        "byte_count": 153344,
+        "byte_count": 153408,
         "format": "16x16 row-major 2bpp, four pixels per byte, low-bit-first",
         "path": "graphics/fonts/cjk/zh-Hans.talk.glyphs.2bpp",
-        "sha256": "0a6e8917bb6a4eb16ff4d5bee2b374a7ed7a758a6e98915c0c8294fefa906eb3",
+        "sha256": "b7c57622efee188ab85f53ed1608cc87f5be5ab605c4e56ad0c8bb9d93372ff9",
         "stride_bytes": 64
       },
       "codepoints": {
-        "byte_count": 9584,
+        "byte_count": 9588,
         "format": "sorted unique little-endian uint32 Unicode scalars",
         "path": "graphics/fonts/cjk/zh-Hans.talk.codepoints.u32le",
-        "sha256": "3ffc8bc6bada8bde23d4d786519ea8e662ef92055137bb7e82482ece2ae4396e"
+        "sha256": "2393073097a40796f8be024efff46469a42f893fb95a90b6f2b9c7334e8f2716"
       },
       "febuilder_job": "zh-hans-talk",
       "febuilder_style": "text",
-      "glyph_count": 2396,
+      "glyph_count": 2397,
       "locale": "zh-Hans",
       "runtime_style": "talk",
       "source_priority": {
@@ -123,13 +123,13 @@
         "fehrr_supplemental": 28,
         "policy": "same-game same-style FEHRR glyph first; same-game cross-style FEHRR glyph second; pinned FEHRR supplemental style tier third; verified FEBuilder baseline fallback last",
         "same_game_cross_style": 0,
-        "same_game_same_style": 2367
+        "same_game_same_style": 2368
       },
       "widths": {
-        "byte_count": 2396,
+        "byte_count": 2397,
         "format": "one unsigned byte per glyph; valid range 1..16",
         "path": "graphics/fonts/cjk/zh-Hans.talk.widths.u8",
-        "sha256": "b1e3433276e22dd68941dd20cc20d316d8ba0b94852237ce18932606c7537f89"
+        "sha256": "c0b0ffcdcce04a7a56859698b823cfd6b8e752694f2368667d559c17295f540c"
       }
     }
   },
@@ -140,9 +140,9 @@
   },
   "rom_budget": {
     "bytes_per_glyph": 69,
-    "four_byte_aligned_blob_bytes": 469620,
+    "four_byte_aligned_blob_bytes": 469552,
     "includes": "64-byte bitmap + 1-byte width + 4-byte Unicode scalar",
-    "payload_bytes": 469614
+    "payload_bytes": 469545
   },
   "schema_version": 2,
   "sources": {
@@ -162,16 +162,16 @@
     },
     "febuilder_manifest": {
       "path": "fonts/cjk/febuilder-manifest.json",
-      "sha256": "ed3aca3a431a58f0dafb5d45ffd54238493204240ca1214517d6261224aa3ad3"
+      "sha256": "890b5247bacdf6564219c6e23d4d945e2bb174810c210506db613cd7d615d249"
     },
     "fehrr_priority": {
       "path": "fonts/cjk/fehrr-sources.json",
       "policy": "same-game same-style FEHRR glyph first; same-game cross-style FEHRR glyph second; pinned FEHRR supplemental style tier third; verified FEBuilder baseline fallback last",
-      "sha256": "78332730066823bcd5632cc172d9728531adfe59cc08ea7f76ba2a989e67489a"
+      "sha256": "22cbe73d277c9c0f1c8b75d7e38ebf4bf6c990896d5db60bbdf1e01c3616899a"
     },
     "inventory": {
       "path": "fonts/cjk/inventory.json",
-      "sha256": "bd39744a3e7275d4647d5ba42fbd2d32a43f948dfa0311a2fa25b588d801db4e"
+      "sha256": "5f3540e6ba6ca662a44abb8e879182ff55cef227d7203232bfa7c267feeef645"
     }
   },
   "spacing_scalars": [

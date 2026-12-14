@@ -890,13 +890,14 @@ def validate_token_widths(
             max_physical_row_used = max(max_physical_row_used, physical_row + 1)
             continue
         if renderer == TextRenderer.HELPBOX and metrics.is_native_english:
-            # Non-UTF-8 HelpBoxTextScroll_OnLoop (src/helpbox.c:328-348) only handles
-            # 0x00 ([X]), 0x01 ([NL]), and 0x04 ([....]); 0x1F ([.]) is a 0px spacer glyph,
-            # while HelpBoxDescriptionHasVisibleContent -> GetStringTextLenASCII dereferences
-            # gActiveFont->glyphs[b] directly without a NULL guard. Supported substitutions
-            # (0x80 0x12..0x15/0x20/0x22) are expanded first by StringInsertSpecialPrefixIfNeeded
-            # and handled above; reject all other controls.
-            if token.kind == "control" and token.control not in (0x01, 0x04, 0x1F):
+            # Non-UTF-8 StartHelpBoxExtInternal / ApplyHelpBoxContentSize_bug premeasure
+            # via GetStringTextBox / HelpBoxDescriptionHasVisibleContent -> GetStringTextLenASCII
+            # (src/fontgrp.c:1230-1241), which indexes gActiveFont->glyphs[b] without a NULL
+            # guard for every byte except 0x00 and 0x01. Only 0x1F ([.]) has a real 0px spacer
+            # glyph; 0x04 ([....]) is NULL and crashes premeasurement before scrolling skips it.
+            # Supported substitutions (0x80 0x12..0x15/0x20/0x22) are expanded first by
+            # StringInsertSpecialPrefixIfNeeded and handled above; reject all other controls.
+            if token.kind == "control" and token.control not in (0x01, 0x1F):
                 raise TextWidthContractError(
                     f"{source_name}: control opcode 0x{token.control:02X} is unsupported "
                     "in non-UTF-8 HelpBox"
@@ -1186,6 +1187,7 @@ def _direct_helpbox_target_ids(repo_root: Path, target_count: int) -> Mapping[in
         ("StartHelpBoxExt_Unk", r"\bStartHelpBoxExt_Unk\s*\(\s*[^,;{}]+,\s*[^,;{}]+,\s*(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*\)"),
         ("StartHelpBoxTextInit", r"\bStartHelpBoxTextInit\s*\(\s*[^,;{}]+,\s*(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*\)"),
         ("StartPrepErrorHelpbox", r"\bStartPrepErrorHelpbox\s*\(\s*[^,;{}]+,\s*[^,;{}]+,\s*(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*,"),
+        ("StartBonusClaimHelpBox", r"\bStartBonusClaimHelpBox\s*\(\s*[^,;{}]+,\s*[^,;{}]+,\s*(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*,"),
         ("SetPrepScreenMenuItem", r"\bSetPrepScreenMenuItem\s*\(\s*[^,;{}]+,\s*[^,;{}]+,\s*[^,;{}]+,\s*[^,;{}]+,\s*(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*\)"),
     )
     for path in sorted((repo_root / "src").glob("*.c")):
@@ -1197,7 +1199,7 @@ def _direct_helpbox_target_ids(repo_root: Path, target_count: int) -> Mapping[in
                     found[target] = f"{fn_name} consumer in {path.name}"
         if "MenuItemDef" in source or "gUnitListScreenFields" in source:
             for field_name in ("helpMsgId", "helpTextId"):
-                if path.name in ("uiconfig.c", "expansion_ui_prefs.c"):
+                if path.name in ("uiconfig.c", "expansion_ui_prefs.c", "debugtools_tools.c", "debugtools_registry.c"):
                     continue
                 for token in re.findall(
                     rf"\.{field_name}\s*=\s*(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)",
@@ -1206,6 +1208,15 @@ def _direct_helpbox_target_ids(repo_root: Path, target_count: int) -> Mapping[in
                     target = macros.get(token) if token.startswith("MSG_") else int(token, 0)
                     if target is not None and 0 < target < target_count:
                         found[target] = f"{field_name} help-box consumer in {path.name}"
+            if path.name == "menu_def.c":
+                for token in re.findall(
+                    r'\{\s*(?:"[^"]*"|0|NULL)\s*,\s*(?:0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*,\s*'
+                    r'(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*,',
+                    source,
+                ):
+                    target = macros.get(token) if token.startswith("MSG_") else int(token, 0)
+                    if target is not None and 0 < target < target_count:
+                        found[target] = f"MenuItemDef.helpMsgId help-box consumer in {path.name}"
         if "StartHelpBox" in source:
             cleaned = re.sub(r"/\*.*?\*/", "", source, flags=re.DOTALL)
             cleaned = re.sub(r"//[^\n]*", "", cleaned)

@@ -1768,7 +1768,7 @@ class RendererQualificationTests(unittest.TestCase):
         en_hb = WidthMetrics(
             locale="en", style="talk", ascii_widths=ascii_hb, cjk_widths={}, native_english=True
         )
-        for bad_ctrl in (b"AB\x02C\x00", b"A" * 32 + b"\x03\x00", b"\x80\x01A\x00"):
+        for bad_ctrl in (b"AB\x02C\x00", b"A" * 32 + b"\x03\x00", b"B" * 32 + b"\x04\x00", b"\x80\x01A\x00"):
             with self.assertRaisesRegex(TextWidthContractError, "unsupported in non-UTF-8 HelpBox"):
                 validate_payload_width(
                     bad_ctrl,
@@ -1778,7 +1778,7 @@ class RendererQualificationTests(unittest.TestCase):
                     renderer=TextRenderer.HELPBOX,
                 )
         validate_payload_width(
-            b"A" * 32 + b"\x1f\x01" + b"B" * 32 + b"\x04\x00",
+            b"A" * 32 + b"\x1f\x01" + b"B" * 32 + b"\x00",
             metrics=en_hb,
             max_pixels=192,
             source_name="hb-good-ctrl",
@@ -1939,7 +1939,7 @@ class RendererQualificationTests(unittest.TestCase):
         self.assertEqual(resolved_descs, frozenset((1,)))
 
         # 5. StartSubtitleHelp(proc, GetStringFromIndex(ids[i])) propagates is_subtitle on finite table!
-        _, _, sub_refs, _, _, _, _, _, _ = _parse_tree_original(
+        _, _, sub_refs, _, _, _, _, _, _, _, _ = _parse_tree_original(
             ";; Function SubTest\n{\n  StartSubtitleHelp (proc, GetStringFromIndex (ids[i]));\n}\n"
         )
         self.assertTrue(any(r.get("symbol") == "ids" and r.get("is_subtitle") for r in sub_refs))
@@ -1957,6 +1957,8 @@ class RendererQualificationTests(unittest.TestCase):
                     "subtitle_help_targets": [],
                     "event_messages": [],
                     "event_slot_c_targets": [3],
+                    "event_slot_c_calls": [{"caller": "PickMsg", "value": 3}],
+                    "defined_functions": ["PickMsg"],
                 },
                 {
                     "selected_source": "src/ev_other.c",
@@ -1968,15 +1970,25 @@ class RendererQualificationTests(unittest.TestCase):
                     "array_call_refs": [],
                     "shop_calls": [],
                     "subtitle_help_targets": [],
-                    "event_messages": [{"symbol": "gEv", "kind": "TEXTSHOW", "target_id": 0xFFFF, "dynamic": True}],
+                    "event_messages": [{
+                        "symbol": "gEv",
+                        "kind": "TEXTSHOW",
+                        "target_id": 0xFFFF,
+                        "dynamic": True,
+                        "slot_c_consumer": True,
+                        "slot_c_asmc": "PickMsg",
+                        "text_mode": 3,
+                    }],
                     "event_slot_c_targets": [],
+                    "event_slot_c_calls": [],
+                    "defined_functions": [],
                 },
             ],
             target_count=5,
         )
         self.assertIn(1, robs["direct_subtitle"])
         self.assertIn(2, robs["direct_subtitle"])
-        # 6. Cross-unit SetEventSlotC (src/sub.c) + dynamic TEXTSHOW (src/ev_other.c) classifies target 3 as direct_box!
+        # 6. Cross-unit SetEventSlotC (src/sub.c) + bound dynamic TEXTSHOW (src/ev_other.c) classifies target 3 as direct_box!
         self.assertIn(3, robs["direct_box"])
 
         # 7. CJK inventory CLI threads selected-input flags cleanly!
@@ -1993,6 +2005,220 @@ class RendererQualificationTests(unittest.TestCase):
         self.assertEqual(kwargs["observations_dir"], Path("/tmp/obs"))
         self.assertEqual(kwargs["catalog_overrides"]["mapping_path"], Path("/tmp/map.json"))
         self.assertEqual(kwargs["catalog_overrides"]["authored_paths"], {"ja": Path("/tmp/ja.json")})
+
+    def test_pr531_round14_enclosing_renderers_helpbox_zero_shop_writes_slotc_admission_and_hb_pause(self):
+        """PR #531 Round-14: enclosing GetStringFromIndex renderers, HelpBoxInfo/Proc.mid==0, shop table writes, SetEventSlotC admission, and native HelpBox 0x04 rejection."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            CompiledInputError,
+            _parse_tree_original,
+            extract_renderer_observations,
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            TextRenderer,
+            WidthMetrics,
+            load_width_registry,
+            validate_payload_width,
+        )
+
+        # 1. Enclosing Text_DrawString/PutDrawText/Text_InsertDrawString/StartTalkExt propagate
+        #    for both literals and finite tables, retaining every renderer when an ID has multiple consumers!
+        d_calls, _, a_refs, _, _, _, _, _, _, _, _ = _parse_tree_original(
+            ";; Function MultiConsumers\n{\n"
+            "  Text_DrawString (th, GetStringFromIndex (1));\n"
+            "  PutDrawText (th, tm, 0, 0, 0, GetStringFromIndex (ids[i]));\n"
+            "  Text_InsertDrawString (th, 0, 0, GetStringFromIndex (2));\n"
+            "  StartTalkExt (8, 2, GetStringFromIndex (1), proc);\n"
+            "  StartTalkExt (8, 2, GetStringFromIndex (talk_ids[i]), proc);\n"
+            "}\n"
+        )
+        robs = extract_renderer_observations(
+            [{
+                "selected_source": "src/ui.c",
+                "integer_arrays": {"ids": [2, 3], "talk_ids": [3, 4]},
+                "global_integer_arrays": {},
+                "local_integer_arrays": {},
+                "retained_fields": [
+                    {"symbol": "gHb0", "struct": "HelpBoxInfo", "field": "mid", "value": 0},
+                    {"symbol": "gHbP0", "struct": "HelpBoxProc", "field": "mid", "value": 0},
+                ],
+                "direct_calls": d_calls,
+                "array_call_refs": a_refs,
+                "shop_calls": [],
+                "subtitle_help_targets": [],
+                "event_messages": [],
+                "event_slot_c_targets": [],
+            }],
+            target_count=6,
+        )
+        # ID 1 has BOTH single-line system AND talk retained!
+        self.assertIn(1, robs["direct_system"])
+        self.assertIn(1, robs["direct_single_line_system"])
+        self.assertIn(1, robs["direct_talk"])
+        # IDs 2, 3 get single-line system; IDs 3, 4 get talk!
+        self.assertIn(2, robs["direct_single_line_system"])
+        self.assertIn(3, robs["direct_single_line_system"])
+        self.assertIn(3, robs["direct_talk"])
+        self.assertIn(4, robs["direct_talk"])
+        # 2. HelpBoxInfo.mid == 0 and HelpBoxProc.mid == 0 BOTH preserve ID 0 in direct_helpbox!
+        self.assertIn(0, robs["direct_helpbox"])
+        registry = load_width_registry(ROOT / "texts/locales/mapping/text_width_contexts.json")
+        synth_metrics = _synthetic_font_metrics()
+        with self.assertRaisesRegex(TextWidthContractError, "exceeding 192px"):
+            apply_width_contract(
+                repo_root=ROOT,
+                locale="en",
+                target_payloads=(b"A" * 33 + b"\x00", b"ok\x00"),  # ID 0 = 198px > 192px HelpBox!
+                registry=registry,
+                compiled_models={},
+                compiled_direct_system={},
+                compiled_direct_single_line_system={},
+                compiled_direct_talk={},
+                compiled_direct_box={},
+                compiled_direct_helpbox=robs["direct_helpbox"],
+                compiled_direct_cg={},
+                compiled_direct_cg_widths={},
+                compiled_direct_subtitle={},
+                compiled_ending_targets=(),
+                compiled_ending_title_targets=(),
+                compiled_ending_body_targets=(),
+                compiled_helpbox_max_lines={},
+                fixed_label_ids=(),
+                description_target_ids=(),
+                character_name_targets=(),
+                item_name_targets=(),
+                font_metrics=synth_metrics,
+                rewrite=False,
+                native_english=True,
+            )
+
+        # 3. Finite-table shop path includes observed writes to gShopDialogueOffsetLut!
+        robs_shop = extract_renderer_observations(
+            [{
+                "selected_source": "src/shop.c",
+                "integer_arrays": {"ids": [1], "gShopDialogueOffsetLut": [0, 1, 2]},
+                "global_integer_arrays": {"gShopDialogueOffsetLut": [0, 1, 2]},
+                "local_integer_arrays": {"<global>::gShopDialogueOffsetLut": [4]},
+                "retained_fields": [],
+                "direct_calls": [],
+                "array_call_refs": [{
+                    "caller": "ShopFn",
+                    "function": "StartShopDialogue",
+                    "arg_index": 0,
+                    "symbol": "ids",
+                    "local_key": None,
+                    "is_shop": True,
+                    "offset_delta": 0,
+                }],
+                "shop_calls": [],
+                "subtitle_help_targets": [],
+                "event_messages": [],
+                "event_slot_c_targets": [],
+            }],
+            target_count=8,
+        )
+        self.assertIn(5, robs_shop["direct_talk"])  # base 1 + written offset 4 = 5!
+
+        # 4. Real GCC compile: SetEventSlotC(99) feeding CH8-style SADD + TEXTSHOW(0xFFFF)
+        #    FAILS admission for a 3-entry catalog instead of being silently dropped!
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if compiler is None:
+            self.skipTest("arm-none-eabi-gcc is required for compiled renderer observations")
+        with tempfile.TemporaryDirectory(prefix="pr531-r14-") as tmp:
+            work = Path(tmp)
+            src = work / "slotc_probe.c"
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "void PickBadMsg(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(99); }\n"
+                "const EventScr gSlotCChain[] = {\n"
+                "    ASMC(PickBadMsg)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TUTORIALTEXTBOXSTART\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            ctx = _write_context(
+                work / "ctx_slotc.json",
+                [_unit_dict(
+                    compiler,
+                    logical_source="src/slotc_probe.c",
+                    source_path=src,
+                    object_path=work / "slotc_probe.o",
+                    extra_flags=("-O0", "-g2"),
+                )],
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # Positive control: SetEventSlotC(2) passes admission and binds to direct_box + special_transform_targets!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "void PickGoodMsg(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(2); }\n"
+                "const EventScr gSlotCChainOk[] = {\n"
+                "    ASMC(PickGoodMsg)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TUTORIALTEXTBOXSTART\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            _, summary_ok, robs_ok = validate_compiled_references(
+                ctx, target_count=3, return_renderer_observations=True
+            )
+            self.assertIn(2, summary_ok["special_transform_targets"])
+            self.assertIn(2, robs_ok["direct_box"])
+
+        # 5. Native English HelpBox premeasurement (GetStringTextBox -> GetStringTextLenASCII)
+        #    rejects 0x04 ([....]) both directly and through apply_width_contract!
+        ascii_6 = {c: 6 for c in range(0x20, 0x7F)}
+        ascii_6[0x1F] = 0
+        en_hb = WidthMetrics(
+            locale="en", style="talk", ascii_widths=ascii_6, cjk_widths={}, native_english=True
+        )
+        with self.assertRaisesRegex(TextWidthContractError, "0x04.*unsupported in non-UTF-8 HelpBox"):
+            validate_payload_width(
+                b"Short\x04\x00",
+                metrics=en_hb,
+                max_pixels=192,
+                source_name="hb-premeasure-04",
+                renderer=TextRenderer.HELPBOX,
+            )
+        with self.assertRaisesRegex(TextWidthContractError, "0x04.*unsupported in non-UTF-8 HelpBox"):
+            apply_width_contract(
+                repo_root=ROOT,
+                locale="en",
+                target_payloads=(b"\x00", b"Short\x04\x00"),
+                registry=registry,
+                compiled_models={},
+                compiled_direct_system={},
+                compiled_direct_single_line_system={},
+                compiled_direct_talk={},
+                compiled_direct_box={},
+                compiled_direct_helpbox={1: ("HelpBoxInfo.mid help-box consumer in src/hb.c",)},
+                compiled_direct_cg={},
+                compiled_direct_cg_widths={},
+                compiled_direct_subtitle={},
+                compiled_ending_targets=(),
+                compiled_ending_title_targets=(),
+                compiled_ending_body_targets=(),
+                compiled_helpbox_max_lines={},
+                fixed_label_ids=(),
+                description_target_ids=(),
+                character_name_targets=(),
+                item_name_targets=(),
+                font_metrics=synth_metrics,
+                rewrite=False,
+                native_english=True,
+            )
 
 
 if __name__ == "__main__":
