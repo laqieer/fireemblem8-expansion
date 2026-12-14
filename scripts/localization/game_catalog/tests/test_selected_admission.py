@@ -3175,6 +3175,134 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
                 validate_compiled_references(ctx_cache, target_count=3, observations_dir=obs_dir)
 
+            # 29 (Round-24). (a) `-MP` depfile phony targets (`hdr:`) do NOT prevent cache reuse
+            # through `collect_compiled_observations`, (b) `--use-preprocessed` observations match
+            # their preprocessed input cleanly and preserve preprocessing mode on refresh, and
+            # (c) indexed retained-field writes `rows[i].msgId = 99` and `row.msgId[i] = 99` fail!
+            from unittest import mock as _mock
+            from scripts.localization.game_catalog import compiled_inputs as _ci
+
+            src.write_text(
+                '#include "global.h"\n'
+                f'#include "{hdr_file}"\n'
+                "void ProbeCacheOk(void) { GetStringFromIndex(STALE_MSG_ID); }\n",
+                encoding="ascii",
+            )
+            write_unit_observation(
+                cache_unit,
+                source_root=ROOT,
+                output_path=obs_path,
+                depfile_path=dep_path,
+            )
+            self.assertIn(f"{hdr_file}:", dep_path.read_text(encoding="utf-8"))
+            with _mock.patch.object(
+                _ci, "observe_compile_unit", side_effect=AssertionError("must reuse fresh cache")
+            ):
+                _, reused_obs = _ci.collect_compiled_observations(
+                    ctx_cache, observations_dir=obs_dir
+                )
+                self.assertEqual(len(reused_obs), 1)
+
+            # (b) --use-preprocessed observation cache hit + refresh preserves use_preprocessed=True!
+            pre_src = work / "pre_data.c"
+            pre_in = work / "pre_data.pre.c"
+            pre_src.write_text(
+                '#include "global.h"\n'
+                "const u8 gPrePayload[] = { 1, 2, 3, 4 };\n",
+                encoding="ascii",
+            )
+            pre_in.write_text(
+                '#include "global.h"\n'
+                "const u8 gPrePayload[4] = { 1, 2, 3, 4 };\n"
+                "_Static_assert(sizeof(gPrePayload) == 4, \"real preprocessed size\");\n",
+                encoding="ascii",
+            )
+            pre_unit = _unit_dict(
+                self.compiler,
+                logical_source="src/pre_data.c",
+                source_path=pre_src,
+                object_path=work / "pre_data.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            pre_unit["compiler_input"] = str(pre_in)
+            pre_unit["compiler_argv"] = [
+                str(pre_in) if tok == str(pre_src) else tok
+                for tok in pre_unit["compiler_argv"]
+            ]
+            pre_unit["preprocessor_argv"] = ["tools/preproc/preproc", str(pre_src)]
+            ctx_pre = _write_context(work / "ctx_pre.json", [pre_unit])
+            pre_obs_path = observation_path_for_unit(pre_unit, observations_dir=obs_dir)
+            pre_dep_path = Path(str(pre_obs_path)[: -len(".textobs.json")] + ".textobs.d")
+            write_unit_observation(
+                pre_unit,
+                source_root=ROOT,
+                output_path=pre_obs_path,
+                depfile_path=pre_dep_path,
+                use_preprocessed=True,
+            )
+            with _mock.patch.object(
+                _ci, "observe_compile_unit", side_effect=AssertionError("must reuse preprocessed cache")
+            ):
+                _, reused_pre = _ci.collect_compiled_observations(
+                    ctx_pre, observations_dir=obs_dir
+                )
+                self.assertEqual(len(reused_pre), 1)
+                self.assertTrue(reused_pre[0]["use_preprocessed"])
+            # Modifying preprocessed input invalidates cache and refreshes WITH use_preprocessed=True!
+            pre_in.write_text(
+                '#include "global.h"\n'
+                "const u8 gPrePayload[4] = { 5, 6, 7, 8 };\n"
+                "_Static_assert(sizeof(gPrePayload) == 4, \"real preprocessed size\");\n",
+                encoding="ascii",
+            )
+            _, refreshed_pre = _ci.collect_compiled_observations(
+                ctx_pre, observations_dir=obs_dir
+            )
+            self.assertTrue(refreshed_pre[0]["use_preprocessed"])
+
+            # (c) Indexed retained-field assignments `rows[i].msgId = 99` and `row.msgId[i] = 99`
+            #     are caught, while excluded non-message structs remain unaffected!
+            src.write_text(
+                '#include "global.h"\n'
+                "struct MsgRow { u16 msgId; };\n"
+                "void WriteIndexedRow(int i) {\n"
+                "    struct MsgRow rows[2] = { { 1 }, { 1 } };\n"
+                "    rows[i].msgId = 99;\n"
+                "    GetStringFromIndex(rows[i].msgId);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "struct MsgArrRow { u16 msgId[2]; };\n"
+                "void WriteIndexedField(int i) {\n"
+                "    struct MsgArrRow row = { { 1, 1 } };\n"
+                "    row.msgId[i] = 99;\n"
+                "    GetStringFromIndex(row.msgId[i]);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # Negative control: non-integer msgId field (const char *) and valid in-range indexed write pass!
+            src.write_text(
+                '#include "global.h"\n'
+                "struct PtrMsgRow { const char *msgId; };\n"
+                "struct ValidMsgRow { u16 msgId; };\n"
+                "void WriteValidIdx(int i) {\n"
+                "    struct PtrMsgRow ptrs[2] = { { 0 }, { 0 } };\n"
+                "    struct ValidMsgRow rows[2] = { { 1 }, { 1 } };\n"
+                "    ptrs[i].msgId = (const char *)99;\n"
+                "    rows[i].msgId = 2;\n"
+                "}\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()

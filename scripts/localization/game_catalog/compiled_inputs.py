@@ -50,7 +50,7 @@ OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
 _SLOT_C_BAD_OP_TAG = "__slot_c_unsupported__"
-# CtText auto-size (src/cgtext.c:297-309): PutTalkBubbleTm renders (boxWidth + 2) tiles
+# CgText auto-size (src/cgtext.c:297-309): PutTalkBubbleTm renders (boxWidth + 2) tiles
 # on the 30-tile GBA screen, capping auto-sized inner width at 28 tiles (224px).
 _CG_AUTO_MAX_PIXELS = 224
 _C_CALL_KEYWORDS = frozenset((
@@ -3474,7 +3474,8 @@ def _dominating_excluded_sentinels(
                     excluded.add(val)
     return sorted(excluded)
 _LOCAL_CHAIN_ASSIGN_RE = re.compile(
-    r"\b([A-Za-z_]\w*)((?:(?:\.|->)[A-Za-z_]\w*)+)\s*=\s*([^;]+);"
+    r"(?:\(\s*([A-Za-z_]\w*)\s*[+-][^)]*\)|\b([A-Za-z_]\w*))"
+    r"((?:(?:\[[^\]]*\])|(?:\.|->)[A-Za-z_]\w*)+)\s*=\s*([^;]+);"
 )
 
 
@@ -3818,11 +3819,14 @@ def _parse_tree_original(
                         escaped_global_idents.add(ident)
 
             for cm in _LOCAL_CHAIN_ASSIGN_RE.finditer(masked_text):
-                vname, chain_str, rhs = cm.group(1), cm.group(2), cm.group(3)
+                vname = cm.group(1) or cm.group(2)
+                chain_str, rhs = cm.group(3), cm.group(4)
+                if "." not in chain_str and "->" not in chain_str:
+                    continue
                 cleaned, rhs_casts = _strip_tree_casts_with_info(rhs)
                 if not _INT_LITERAL_RE.fullmatch(cleaned):
                     continue
-                parts = [p for p in re.split(r"\.|->", chain_str) if p]
+                parts = [p for p in re.split(r"\.|->|\[[^\]]*\]", chain_str) if p]
                 if not parts:
                     continue
                 fname = parts[-1]
@@ -4869,17 +4873,24 @@ def observe_compile_unit(
             - unit_static_defined_names
         )
 
-    source_file = (
+    effective_use_preprocessed = bool(use_preprocessed and unit["preprocessor_argv"])
+    selected_source_file = (
         source_override
         if source_override is not None
-        else (
-            (source_root / unit["compiler_input"])
-            if (use_preprocessed and unit["preprocessor_argv"])
-            else (source_root / unit["selected_source"])
-        )
+        else (source_root / unit["selected_source"])
+    )
+    source_file = (
+        (source_root / unit["compiler_input"])
+        if effective_use_preprocessed
+        else selected_source_file
     )
     try:
-        source_sha256 = hashlib.sha256(source_file.read_bytes()).hexdigest()
+        selected_source_sha256 = hashlib.sha256(selected_source_file.read_bytes()).hexdigest()
+        source_sha256 = (
+            selected_source_sha256
+            if source_file == selected_source_file
+            else hashlib.sha256(source_file.read_bytes()).hexdigest()
+        )
     except OSError as error:
         raise CompiledInputError(
             f"{unit['selected_source']}: cannot hash selected source {source_file}: {error}"
@@ -4893,6 +4904,8 @@ def observe_compile_unit(
         "compiler_input": unit["compiler_input"],
         "compiler_argv": list(unit["compiler_argv"]),
         "preprocessor_argv": list(unit["preprocessor_argv"]),
+        "use_preprocessed": effective_use_preprocessed,
+        "selected_source_sha256": selected_source_sha256,
         "source_sha256": source_sha256,
         "object": unit["object"],
         "direct_calls": direct_calls,
@@ -4966,19 +4979,22 @@ def write_unit_observation(
 
 
 def _depfile_prereqs_are_fresh(depfile_path: Path, obs_mtime_ns: int, source_root: Path) -> bool:
-    """Return False if any prerequisite recorded in a GNU Make .d depfile is missing or newer than obs."""
+    """Return False if any prerequisite in the first Make .d rule is missing or newer than obs."""
     if not depfile_path.is_file():
         return True
     try:
         raw = depfile_path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return False
-    joined = raw.replace("\\\n", " ")
-    colon = joined.find(":")
-    if colon < 0:
+    # Join backslash-continued lines first, then parse ONLY the first logical Make rule
+    # so `-MP` phony target lines (e.g. `include/global.h:`) are ignored.
+    joined = re.sub(r"\\\r?\n", " ", raw)
+    first_rule = next((ln for ln in joined.splitlines() if ":" in ln), "")
+    if not first_rule:
         return False
+    colon = first_rule.find(":")
     # Split respecting backslash-escaped spaces in Make depfiles.
-    body = joined[colon + 1 :]
+    body = first_rule[colon + 1 :]
     tokens: list[str] = []
     cur: list[str] = []
     idx = 0
@@ -5034,7 +5050,10 @@ def _load_unit_observation(
         or data.get("preprocessor_argv") != unit["preprocessor_argv"]
     ):
         return None
-    source_file = (
+    obs_use_pre = bool(data.get("use_preprocessed", False))
+    if obs_use_pre and not unit["preprocessor_argv"]:
+        return None
+    selected_source_file = (
         (Path(generated_catalog_dir) / OUTPUT_SOURCE_NAME)
         if (
             generated_catalog_dir is not None
@@ -5042,13 +5061,26 @@ def _load_unit_observation(
         )
         else (source_root / unit["selected_source"])
     )
-    if not source_file.is_file():
+    source_file = (
+        (source_root / unit["compiler_input"])
+        if obs_use_pre
+        else selected_source_file
+    )
+    if not selected_source_file.is_file() or not source_file.is_file():
         return None
     try:
-        cur_sha = hashlib.sha256(source_file.read_bytes()).hexdigest()
+        cur_selected_sha = hashlib.sha256(selected_source_file.read_bytes()).hexdigest()
+        cur_sha = (
+            cur_selected_sha
+            if source_file == selected_source_file
+            else hashlib.sha256(source_file.read_bytes()).hexdigest()
+        )
     except OSError:
         return None
-    if data.get("source_sha256") != cur_sha:
+    if (
+        data.get("selected_source_sha256") != cur_selected_sha
+        or data.get("source_sha256") != cur_sha
+    ):
         return None
     dep_path = Path(str(path)[: -len(".textobs.json")] + ".textobs.d") if str(path).endswith(".textobs.json") else path.with_suffix(".d")
     if not _depfile_prereqs_are_fresh(dep_path, obs_stat.st_mtime_ns, source_root):
@@ -5071,7 +5103,7 @@ def collect_compiled_observations(
         or generated_catalog_dir is not None
     ]
     results: list[dict[str, Any] | None] = [None] * len(units)
-    pending: list[tuple[int, CompileUnit]] = []
+    pending: list[tuple[int, CompileUnit, bool]] = []
 
     for index, unit in enumerate(units):
         obs_path = observation_path_for_unit(unit, observations_dir=observations_dir)
@@ -5084,17 +5116,31 @@ def collect_compiled_observations(
         if loaded is not None:
             results[index] = loaded
         else:
-            pending.append((index, unit))
+            # Preserve preprocessed observation mode when refreshing units that have a
+            # fresh, distinct preprocessed compiler_input (e.g. build/.../data_fonts.c).
+            pre_path = root / unit["compiler_input"]
+            raw_path = root / unit["selected_source"]
+            refresh_use_pre = bool(
+                unit["preprocessor_argv"]
+                and unit["compiler_input"] != unit["selected_source"]
+                and pre_path.is_file()
+                and (
+                    not raw_path.is_file()
+                    or pre_path.stat().st_mtime_ns >= raw_path.stat().st_mtime_ns
+                )
+            )
+            pending.append((index, unit, refresh_use_pre))
 
     if pending:
         workers = max_workers or min(8, os.cpu_count() or 1, len(pending))
         if workers <= 1:
-            for index, unit in pending:
+            for index, unit, refresh_use_pre in pending:
                 results[index] = observe_compile_unit(
                     unit,
                     source_root=root,
                     linker=context["linker"],
                     generated_catalog_dir=generated_catalog_dir,
+                    use_preprocessed=refresh_use_pre,
                 )
         else:
             with ThreadPoolExecutor(max_workers=workers) as executor:
@@ -5107,9 +5153,10 @@ def collect_compiled_observations(
                             source_root=root,
                             linker=context["linker"],
                             generated_catalog_dir=generated_catalog_dir,
+                            use_preprocessed=refresh_use_pre,
                         ),
                     )
-                    for index, unit in pending
+                    for index, unit, refresh_use_pre in pending
                 ]
                 for index, future in futures:
                     results[index] = future.result()
