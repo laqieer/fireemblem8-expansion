@@ -9,7 +9,8 @@ second registry, harness, generated-data schema, or project ruleset.
 
 - **Feature / issue:** `modern-framework-build` /
   [#365](https://github.com/laqieer/fireemblem8-expansion/issues/365), extracted
-  from [#314](https://github.com/laqieer/fireemblem8-expansion/issues/314).
+  from [#314](https://github.com/laqieer/fireemblem8-expansion/issues/314), and
+  [#411](https://github.com/laqieer/fireemblem8-expansion/issues/411).
 - **Profiles and prerequisites:** supported ARM GCC/AAPCS source build, Python
   and existing repository build helpers. Run at the repository root. No ROM,
   save, external asset, libmGBA session or manual judgment is needed for this
@@ -44,7 +45,12 @@ second registry, harness, generated-data schema, or project ruleset.
 
 The actual native object inventory appears exactly once after a late dependency
 file. Warm input dependency bytes remain unchanged during pure capture.
-An implicit main Makefile still loads with preloaded `MAKEFILES`.
+An implicit main Makefile still loads with preloaded `MAKEFILES`, and an actual
+preloaded target-private compiler flag (`src/fontgrp-data.o`) appears only in
+that target's captured native compiler recipe while keeping missing tools
+unexecuted and emitting no `.o` or leftover `.makefiles` files. Dropping
+inherited `MAKEFILES` during inner Make replay fails the check; an equivalent
+Make spelling for the same preloaded target setting stays green.
 direct/inherited and recursive callers at levels 0/1/2 retain the original
 level and ordinary environment origin, not the recipe child's incremented
 level. Top-level-conditioned native font flags, real objects and measured
@@ -767,6 +773,127 @@ Generated SRAM belongs under ignored build output and may be removed with
 `make clean_fast`. In-console structural migration remains intentionally
 unsupported; the documented host migration tool owns it.
 
+## TC-PLAYTEST-ERASE-WARNING-001: Verify save-erase warning lifecycle
+
+- **Feature / originating issue:** `save-compatibility` /
+  [#453](https://github.com/laqieer/fireemblem8-expansion/issues/453), part of
+  [#400](https://github.com/laqieer/fireemblem8-expansion/issues/400) and
+  [#391](https://github.com/laqieer/fireemblem8-expansion/issues/391).
+- **Supported configuration or artifact:** clean source checkout with Python
+  3 and a host C compiler (`gcc`/`cc` with `-std=gnu11`) for host-only
+  behavioral checks of `src/save_compat_menu.c` (`default` and `-DMODERN=1`);
+  modern AAPCS `debug` and `release` ROM builds via
+  `expansion-modern-savefmt-check` for target-ROM rendering and live SRAM
+  wipes.
+- **Prerequisites and clean starting state:** run from the repository root.
+  Host behavioral checks run under `GBA_PLAYTEST_HOST_ONLY=1` without any
+  built ROM, save fixture, or `arm-none-eabi-gcc`. Perform mutation controls
+  only on disposable copies of `src/save_compat_menu.c` and leave tracked
+  sources clean.
+
+### Actions
+
+1. Run the host behavioral erase-warning suite:
+
+   ```sh
+   GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_save_compat_gate_safety.EraseConfirmWarningActiveTests
+   ```
+
+   Also run the complete `test_save_compat_gate_safety` module under
+   `GBA_PLAYTEST_HOST_ONLY=1` to confirm all other save safety checks remain
+   green.
+2. In separate disposable copies of `src/save_compat_menu.c`, execute the
+   compiled host driver against six controls:
+   - comment out `PROC_CALL(SaveCompatMenu_ShowEraseConfirm)` while retaining
+     its text in a comment;
+   - pass a wrong message ID instead of `MSG_SAVE_COMPAT_ERASE_CONFIRM`;
+   - replace the `StartHelpBoxExt_Unk` warning call with call-like text inside
+     a C string literal;
+   - duplicate the `StartHelpBoxExt_Unk(..., MSG_SAVE_COMPAT_ERASE_CONFIRM)`
+     call;
+   - make `CloseHelpBox()` in `SaveCompatMenu_RouteEraseChoice()` conditional
+     on `SAVE_COMPAT_CHOICE_ERASE_CONFIRMED` (Yes only);
+   - add a harmless comment / equivalent formatting.
+3. For target-ROM rendering and live SRAM wipe verification (distinct from
+   host stubs), run the existing modern debug and release ROM gates:
+
+   ```sh
+   make expansion-modern-savefmt-check MODERN_CONFIG=debug MODERN_ABI=aapcs
+   make expansion-modern-savefmt-check MODERN_CONFIG=release MODERN_ABI=aapcs
+   ```
+
+### Expected result
+
+The clean source and harmless-comment/formatting control pass in both
+`default` and `-DMODERN=1` host builds. Executing the real
+`gProcScr_SaveCompatMenu` table and callbacks observes:
+
+- selecting **Erase All Save Data** loads HelpBox graphics and displays
+  `MSG_SAVE_COMPAT_ERASE_CONFIRM` (`0x0D55`) via `StartHelpBoxExt_Unk`
+  **exactly once** before destructive confirmation or
+  `InitGlobalSaveInfodata()`;
+- choosing **Yes** (`MSG_843`) calls `CloseHelpBox()` strictly before
+  `InitGlobalSaveInfodata()`, wipes SRAM once, updates
+  `gSaveCompatMenuLastState` to `SAVE_COMPAT_CURRENT`, clears
+  `gSaveCompatMenuActive`, and re-enters `StartSaveMenu()` under the original
+  parent;
+- choosing **No** (`MSG_844`) or pressing **B** (`onBPress`) still calls
+  `CloseHelpBox()` (zero open HelpBoxes remaining), invokes
+  `InitGlobalSaveInfodata()` zero times, returns to the Back/Erase menu, and
+  exits via `GAME_ACTION_5` when Back is chosen.
+
+The separate `expansion-modern-savefmt-check` ROM gates verify
+`savecompat-erase.json` against the committed
+`savecompat-erase-modern-debug.json` and
+`savecompat-erase-modern-release.json` framebuffer (`confirm-shown`) and
+normalized-SRAM (`erased`) fingerprints.
+
+### Negative control
+
+All five behavioral mutations fail the compiled host driver: removing
+`PROC_CALL(SaveCompatMenu_ShowEraseConfirm)` (even when kept in a comment)
+never opens the confirmation submenu or warning; a wrong message ID fails the
+exact `MSG_SAVE_COMPAT_ERASE_CONFIRM` assertion; a C string containing
+call-like text produces zero `StartHelpBoxExt_Unk` calls; duplicating the
+warning call fails the exact-once and open-HelpBox cardinality checks; and
+guarding `CloseHelpBox()` behind Yes fails both the **No** and **B**-cancel
+cleanup scenarios. Before issue #453, the source-spelling tests accepted those
+fragile bypasses.
+
+### Interactions and save compatibility
+
+Host execution compiles `src/save_compat_menu.c` and generated expansion
+message IDs without touching any repository ROM/ELF or altering production
+save bytes, format version, compatibility epoch, `savecompat-erase`
+fingerprints, or `SaveCompatCompiledBoundaryTests`.
+
+### Automation
+
+- Host behavioral proof (compiled `src/save_compat_menu.c` + minimal host
+  stubs, `default` and `-DMODERN=1`):
+  `GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_save_compat_gate_safety.EraseConfirmWarningActiveTests`
+  — `tools/gba-playtest/tests/test_save_compat_gate_safety.py` and
+  `tools/gba-playtest/tests/c/save_compat_erase_warning_driver.c`.
+- Target-ROM visual and live SRAM wipe proof (modern debug and release ROMs
+  in libmGBA):
+  `make expansion-modern-savefmt-check MODERN_CONFIG=debug MODERN_ABI=aapcs`
+  and
+  `make expansion-modern-savefmt-check MODERN_CONFIG=release MODERN_ABI=aapcs`
+  — `tools/gba-playtest/run_save_compat_checks.py` with
+  `tools/gba-playtest/scenarios/savecompat-erase.json` and
+  `tools/gba-playtest/fingerprints/savecompat-erase-modern-debug.json` /
+  `savecompat-erase-modern-release.json`.
+
+### Cleanup and limitations
+
+The host unittest removes its own temporary directory under `build/`; remove
+only manual disposable mutation copies. The host driver proves real compiled
+proc-script routing, exact warning message ID/cardinality, and unconditional
+`CloseHelpBox()` cleanup against minimal host stubs; it does **not** prove
+GBA OBJ VRAM layout, glyph rendering, on-screen positioning, or physical
+cartridge SRAM mutation, all of which remain owned by the modern debug and
+release `expansion-modern-savefmt-check` ROM gates.
+
 ## TC-CORE-004: Generated data loop reports diagnostics
 
 - **Feature / originating issue:** `generated-data-platform` /
@@ -1282,6 +1409,105 @@ Keep captures under ignored build output and remove them with `make clean_fast`
 when finished. Screenshots are supplementary only; semantic probes, not
 pointer/timing/source-text coincidences, are the behavioral oracle. The
 generated-homebrew capture validates the harness, not a production game ROM.
+
+## TC-PLAYTEST-STUB-AUDIT-001: Dedicated former-stub scenario checks and retained stub guards
+
+- **Feature / originating issue:** `runtime-playtest-harness` /
+  [#13](https://github.com/laqieer/fireemblem8-expansion/issues/13),
+  [#391](https://github.com/laqieer/fireemblem8-expansion/issues/391),
+  [#400](https://github.com/laqieer/fireemblem8-expansion/issues/400),
+  [#451](https://github.com/laqieer/fireemblem8-expansion/issues/451).
+- **Supported configuration or artifact:** Python 3 host-only playtest suite
+  (`GBA_PLAYTEST_HOST_ONLY=1`) from a clean source checkout; no ROM, save, or
+  toolchain is required for these host-fixture checks.
+- **Prerequisites and clean starting state:** clean source checkout with
+  committed `tools/gba-playtest/scenarios/combat.json`,
+  `tools/gba-playtest/scenarios/save-load.json`,
+  `tools/gba-playtest/fingerprints/combat-modern-debug.json`, and
+  `tools/gba-playtest/fingerprints/save-load-modern-debug.json`. Keep mutation
+  controls strictly in disposable temporary copies and delete only those copies
+  afterward.
+
+### Actions
+
+1. Run the focused host-only selection covering the retained stub guards and
+   the dedicated combat and save/load file tests:
+
+   ```sh
+   GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests \
+     python3 -m unittest -v test_stub_scenarios \
+     test_combat_scenario.CombatScenarioFilesTests \
+     test_save_load_scenario.SaveLoadScenarioFilesTests
+   ```
+
+2. In disposable temporary copies, repeat the scenario and fingerprint mutation
+   controls for both `combat` and `save-load`:
+   - missing, disabled, wrong-name, and empty-checkpoint scenarios against
+     `CombatScenarioFilesTests` and `SaveLoadScenarioFilesTests`;
+   - missing, malformed, and wrong-name fingerprints against
+     `CombatScenarioFilesTests.test_committed_fingerprint_matches` and
+     `SaveLoadScenarioFilesTests.test_committed_fingerprint_matches`;
+   - a formatting-only rewrite (re-indented / re-ordered JSON keys) of the
+     scenarios and fingerprints;
+   - a framebuffer-only checkpoint mutation against
+     `FormerlyStubbedScenariosAreEnabledTests.test_each_proves_semantic_state_not_framebuffer_only`.
+3. In disposable temporary scenario-directory copies, verify that both an
+   ordinary `stubs/combat.stub.json` directory and a symlinked `stubs`
+   directory containing `combat.stub.json` are rejected by
+   `NoStubsRemainTests`.
+4. Run the normal complete host discovery
+   `GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -v`
+   (and Build CI's host lane) and verify that the dedicated methods and all
+   four retained `test_stub_scenarios` guards are selected together.
+
+### Expected result
+
+The focused host-only command passes all 16 retained tests (4 in
+`test_stub_scenarios`, 5 in `CombatScenarioFilesTests`, and 7 in
+`SaveLoadScenarioFilesTests`) for the committed scenarios. A formatting-only
+rewrite continues to pass. Complete host discovery selects both dedicated file
+test classes alongside the surviving stub guards.
+
+### Negative control
+
+Each missing, disabled, wrong-name, and empty-checkpoint scenario fails its
+dedicated `CombatScenarioFilesTests` or `SaveLoadScenarioFilesTests` check;
+each missing, malformed, and wrong-name fingerprint fails its dedicated
+`test_committed_fingerprint_matches`. A framebuffer-only checkpoint fails the
+retained `test_each_proves_semantic_state_not_framebuffer_only` guard. Both an
+ordinary `stubs/combat.stub.json` directory and a symlinked `stubs` directory
+containing `combat.stub.json` fail the retained
+`NoStubsRemainTests.test_the_former_combat_and_save_stubs_are_gone`
+specific-path guard (even though `Path.rglob("*.stub.json")` does not traverse
+a symlinked directory).
+
+### Interactions and save compatibility
+
+Removes only the two grouped methods in `test_stub_scenarios.py` that
+duplicated stronger checks in `CombatScenarioFilesTests` and
+`SaveLoadScenarioFilesTests`. Preserves all three `NoStubsRemainTests` checks,
+the semantic checkpoint guard, the live combat/save/load runtime gates, and
+every candidate/master Build, security, review, and remote-completion gate.
+No gameplay, configuration, save, locale, generated-data, ROM/RAM, or archival
+behavior changes.
+
+### Automation
+
+- `GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_stub_scenarios test_combat_scenario.CombatScenarioFilesTests test_save_load_scenario.SaveLoadScenarioFilesTests`
+  — `tools/gba-playtest/tests/test_stub_scenarios.py`.
+- `GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -p "test_combat_scenario.py" -v`
+  — `tools/gba-playtest/tests/test_combat_scenario.py`.
+- `GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -p "test_save_load_scenario.py" -v`
+  — `tools/gba-playtest/tests/test_save_load_scenario.py`.
+- `GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -v`
+  — `tools/gba-playtest/tests/host_mode.py`.
+
+### Cleanup and limitations
+
+Delete only the disposable temporary copies used for mutation controls; do not
+mutate committed scenarios or fingerprints. These are host-fixture checks only:
+do not infer live-ROM execution from host-only tests, and do not claim a
+material CI speedup from test-count reduction alone.
 
 ## TC-CORE-008: Upstream scan records a human decision
 

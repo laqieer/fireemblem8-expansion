@@ -289,12 +289,18 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
         (ROOT / "build").mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="native-preloaded-", dir=ROOT / "build") as directory:
             output = Path(directory)
+            build_root = output.relative_to(ROOT)
+            target = build_root / "debug/aapcs/src/fontgrp-data.o"
+            flag = "-DNATIVE_PRELOADED_INPUT=1"
             preload = self.project / "preloaded.mk"
-            preload.write_text("NATIVE_PRELOADED_INPUT := 1\n", encoding="ascii")
+            preload.write_text(
+                f"{target}: private MODERN_CFLAGS += {flag}\n",
+                encoding="ascii",
+            )
             result = subprocess.run(
                 [
                     "make", "--no-print-directory", "expansion-modern-text-inputs",
-                    f"MODERN_BUILD_ROOT={output}", "MODERN_CONFIG=debug", "FE8_PROJECT=default",
+                    f"MODERN_BUILD_ROOT={build_root}", "MODERN_CONFIG=debug", "FE8_PROJECT=default",
                     "MODERN_CC=/missing/compiler", "MODERN_PREPROC=/missing/preprocessor",
                     "MODERN_DRY_RUN=1", "NODEP=1", f"PYTHON={sys.executable}",
                 ],
@@ -305,6 +311,17 @@ class ProjectSelectionIdentityTests(unittest.TestCase):
             context = json.loads((output / "debug/aapcs/selected-text-inputs.json").read_text())
             self.assertTrue(context["units"])
             self.assertTrue(all(unit["logical_source"].endswith(".c") for unit in context["units"]))
+            units = {unit["logical_source"]: unit for unit in context["units"]}
+            self.assertIn("src/fontgrp-data.c", units)
+            self.assertEqual(units["src/fontgrp-data.c"]["compiler_argv"][0], "/missing/compiler")
+            self.assertIn(flag, units["src/fontgrp-data.c"]["compiler_argv"])
+            other_units = [
+                unit for source, unit in units.items()
+                if source != "src/fontgrp-data.c"
+            ]
+            self.assertTrue(other_units)
+            self.assertTrue(all(flag not in unit["compiler_argv"] for unit in other_units))
+            self.assertEqual(list(output.rglob("*.makefiles")), [])
             self.assertEqual(list(output.rglob("*.o")), [])
 
     def test_native_context_distinguishes_make_flags_from_option_values(self):
