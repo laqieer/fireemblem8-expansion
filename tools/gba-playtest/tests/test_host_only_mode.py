@@ -1235,7 +1235,12 @@ class HostOnlyLiveClassArtifactTimingTests(unittest.TestCase):
         )
         real_open = builtins.open
         real_stat = os.stat
-        build_prefix = str(REPO_ROOT / "build")
+        build_dir = os.path.normpath(os.path.abspath(str(REPO_ROOT / "build")))
+        work_dir = os.path.normpath(os.path.abspath(str(work)))
+
+        def _is_under_dir(path_text: str, root: str) -> bool:
+            norm = os.path.normpath(os.path.abspath(path_text))
+            return norm == root or norm.startswith(root + os.sep)
 
         def _is_artifact_target(target) -> bool:
             if not isinstance(target, (str, bytes, os.PathLike)):
@@ -1245,8 +1250,8 @@ class HostOnlyLiveClassArtifactTimingTests(unittest.TestCase):
                 path_text = os.fsdecode(path_text)
             return (
                 path_text.lower().endswith(_ARTIFACT_SUFFIXES)
-                or path_text.startswith(str(work))
-                or path_text.startswith(build_prefix)
+                or _is_under_dir(path_text, work_dir)
+                or _is_under_dir(path_text, build_dir)
             )
 
         def _poisoned_open(file, *args, **kwargs):
