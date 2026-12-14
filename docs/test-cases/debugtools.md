@@ -463,6 +463,125 @@ Remove only the disposable temporary checkout used for step 3; leave the tracked
 preprocessor `#error` guardrails only; it does not claim target-ROM execution
 or a material CI speedup from removing one small duplicate compile.
 
+## TC-DEBUGTOOLS-DORMANT-DEDUP-001: Consolidated dormant-menu debug symbol boundary
+
+- **Feature / originating issue:** `debug-tools` /
+  [issue #457](https://github.com/laqieer/fireemblem8-expansion/issues/457)
+  (part of [issue #400](https://github.com/laqieer/fireemblem8-expansion/issues/400)
+  and [issue #391](https://github.com/laqieer/fireemblem8-expansion/issues/391),
+  preserving [issue #11](https://github.com/laqieer/fireemblem8-expansion/issues/11)'s
+  boundary between the new debug-tools entry points and the dormant
+  engine-owned menus).
+- **Supported configuration or artifact:** Build host-only Python 3 suite with
+  a host C compiler (`gcc`/`cc`) and POSIX `nm` (`nm -P`), compiling the three
+  dormant translation units (`src/bmdebug.c`, `src/uidebug.c`, `src/menu_def.c`)
+  across four supported preprocessor configurations:
+  - `archival`: `-std=gnu89 -O0` with `FE8_ARCHIVAL_BUILD=1` (no `MODERN`).
+  - `modern-release`: `-std=gnu11 -fgnu89-inline -O0` with `MODERN=1`,
+    `NONMATCHING=1`, `BUGFIX=1`, `FE8_EXPANSION_MODERN_BUILD=1`, `NDEBUG=1`,
+    `FE8_EXPANSION_DEBUG=0`, `FE8_EXPANSION_DEBUGTOOLS_ENABLED=0`,
+    `FE8_EXPANSION_DANGER_OVERLAY_MENU=0`,
+    `FE8_EXPANSION_BLUE_PHASE_DELEGATE=0`.
+  - `modern-debug`: `-std=gnu11 -fgnu89-inline -O0` with `MODERN=1`,
+    `NONMATCHING=1`, `BUGFIX=1`, `FE8_EXPANSION_MODERN_BUILD=1`,
+    `FE8_EXPANSION_DEBUG=1`, `FE8_EXPANSION_DEBUGTOOLS_ENABLED=1`,
+    `FE8_EXPANSION_DANGER_OVERLAY_MENU=0`,
+    `FE8_EXPANSION_BLUE_PHASE_DELEGATE=0`.
+  - `modern-debug-mapmenu-optins`: same as `modern-debug` with
+    `FE8_EXPANSION_DANGER_OVERLAY_MENU=1` and
+    `FE8_EXPANSION_BLUE_PHASE_DELEGATE=1` so the opt-in map-menu `#if`
+    branches in `src/menu_def.c` are also compiled and inspected.
+  No ROM, emulator, or downloadable artifact is required for this host check.
+- **Prerequisites and clean starting state:** clean source checkout with
+  Python 3, a host C compiler, and `nm`. Do not leave mutated copies of
+  `src/bmdebug.c`, `src/uidebug.c`, or `src/menu_def.c` in the checkout.
+
+### Actions
+
+1. Run both entry-path host test classes in the Build host-only configuration:
+
+   ```sh
+   GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests \
+     python3 -m unittest -v \
+     test_debugtools_registry.DebugToolsOneEntryPathTests \
+     test_debugtools_registry.DebugToolsMapPrepOneEntryPathTests
+   ```
+
+2. Confirm `DebugToolsOneEntryPathTests.test_dormant_tools_untouched` and every
+   independent title, map, and prep entry-path check are selected under Build
+   host-test discovery, while `test_dormant_tools_still_untouched` is removed.
+3. On disposable temporary copies of each real source file (`src/bmdebug.c`,
+   `src/uidebug.c`, `src/menu_def.c`), invoke
+   `DebugToolsOneEntryPathTests._assert_dormant_source_has_no_debugtools_symbols`
+   across all four build modes for four controlled mutations:
+   - Appended compiled call to `DebugTools_Probe()` (undefined `U` symbol).
+   - Appended compiled `static` and global definitions
+     (`static void DebugTools_StaticProbe(void) {}` and
+     `void DebugTools_LocalProbe(void) {}`, defined `t`/`T` symbols).
+   - Preprocessor-guarded call hidden behind `#if FE8_EXPANSION_DEBUGTOOLS_ENABLED`
+     (plus mode-specific `#ifdef FE8_ARCHIVAL_BUILD`, `#ifdef NDEBUG`, and
+     `#if FE8_EXPANSION_DANGER_OVERLAY_MENU` / `#if FE8_EXPANSION_BLUE_PHASE_DELEGATE`
+     checks).
+   - Harmless comment `/* DebugTools_ note */` (semantics-preserving refactor
+     control).
+
+### Expected result
+
+- Step 1 runs 9 host tests (3 in `DebugToolsOneEntryPathTests` and 6 in
+  `DebugToolsMapPrepOneEntryPathTests`), all passing: `test_dormant_tools_untouched`
+  compiles all 3 real sources across all 4 build modes (12 object compiles),
+  verifies expected baseline and mode-specific symbols are emitted, and proves
+  none defines or references any `DebugTools` symbol.
+- Step 2 discovers `test_dormant_tools_untouched` and all 8 title/map/prep
+  entry-path tests without `test_dormant_tools_still_untouched`.
+- Step 3 passes on the comment-only copy (`/* DebugTools_ note */`) for all 3
+  files and all 4 build modes.
+
+### Negative control
+
+In step 3, for every one of `src/bmdebug.c`, `src/uidebug.c`, and
+`src/menu_def.c`:
+- Appending a compiled call to `DebugTools_Probe()` fails with an undefined
+  `U DebugTools_Probe` symbol in all 4 build modes.
+- Appending a `static` or global `DebugTools_*` definition fails with a
+  defined `t`/`T` symbol in all 4 build modes.
+- Guarding a `DebugTools_` call behind `#if FE8_EXPANSION_DEBUGTOOLS_ENABLED`
+  fails in `modern-debug` and `modern-debug-mapmenu-optins` (and mode-specific
+  `#ifdef FE8_ARCHIVAL_BUILD`, `#ifdef NDEBUG`, and map-menu opt-in `#if`
+  guards fail in their matching modes).
+
+### Interactions and save compatibility
+
+Preserves issue #11's isolation boundary between `DebugTools` and the dormant
+engine-owned menus (`src/bmdebug.c`, `src/uidebug.c`, `src/menu_def.c`) and
+depends only on `tools/gba-playtest/tests/test_debugtools_registry.py` and the
+existing `texts/expansion/registry.json` message-ID fixture helper. No
+gameplay, profile, save, locale, generated-data, ROM/RAM, or archival-lane
+behavior change is introduced.
+
+### Automation
+
+- `GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_debugtools_registry.DebugToolsOneEntryPathTests test_debugtools_registry.DebugToolsMapPrepOneEntryPathTests`
+  — `tools/gba-playtest/tests/test_debugtools_registry.py` (host-compiled
+  `nm -P` symbol boundary across all 3 dormant files and 4 preprocessor modes,
+  plus all 8 independent title/map/prep entry-path checks).
+- `GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -v`
+  — `.github/workflows/build.yml` (Build host-test discovery selects the
+  consolidated boundary check and all independent entry-path checks).
+- `python3 scripts/check_docs.py --check` — `scripts/check_docs.py` (verifies
+  catalog indexing, anchor integrity, and reference links).
+
+No manual-only visual, audio, or UX criterion applies.
+
+### Cleanup and limitations
+
+Remove all disposable temporary copies used for step 3; leave tracked
+`src/bmdebug.c`, `src/uidebug.c`, and `src/menu_def.c` untouched. This check
+provides host-compiled object symbol-table evidence only; it does not claim
+whole-file immutability, target-ROM execution (which remains separately
+covered by the existing debug and release ROM playtest gates), or a material
+end-to-end CI speedup from removing one duplicate source scan.
+
 ## TC-DEBUGTOOLS-OVERRIDE-DEDUP-001: Real-guard debug override-ID registry and negative controls
 
 - **Feature / originating issue:** `debug-tools` /

@@ -1372,10 +1372,23 @@ tools" above for what each proves.
   [`TC-DEBUGTOOLS-DEFAULT-DEDUP-001`](test-cases/debugtools.md#tc-debugtools-default-dedup-001-deduplicated-default-debug-hotkey-compile))
   and a legitimate custom mask still compile cleanly.
 - **`DebugToolsOneEntryPathTests`** greps the real sources to prove exactly
-  one call site of `DebugTools_TitleHotkeyCheck()` (in `titlescreen.c`) and
-  exactly one enabled + one disabled definition, and that
-  `bmdebug.c`/`uidebug.c`/`menu_def.c` remain untouched (no `DebugTools_`
-  references).
+  one call site of `DebugTools_TitleHotkeyCheck()` (in `src/titlescreen.c`) and
+  exactly one enabled + one disabled definition, and enforces the single
+  consolidated compiled symbol boundary for `src/bmdebug.c`, `src/uidebug.c`,
+  and `src/menu_def.c` (`test_dormant_tools_untouched`; see
+  [`TC-DEBUGTOOLS-DORMANT-DEDUP-001`](test-cases/debugtools.md#tc-debugtools-dormant-dedup-001-consolidated-dormant-menu-debug-symbol-boundary)).
+  That host check compiles all three translation units across the supported
+  archival (`-std=gnu89`, `FE8_ARCHIVAL_BUILD=1`), modern release
+  (`-std=gnu11 -fgnu89-inline`, `MODERN=1`, `NDEBUG=1`,
+  `FE8_EXPANSION_DEBUGTOOLS_ENABLED=0`), modern debug
+  (`FE8_EXPANSION_DEBUGTOOLS_ENABLED=1`), and modern debug map-menu opt-in
+  (`FE8_EXPANSION_DANGER_OVERLAY_MENU=1`,
+  `FE8_EXPANSION_BLUE_PHASE_DELEGATE=1`) preprocessor modes and inspects all
+  defined (global and local/`static`) and undefined object symbols via POSIX
+  `nm -P` to verify none defines or references a `DebugTools` symbol. This is
+  host-compiled symbol-boundary evidence only; it does not claim whole-file
+  immutability or target-ROM execution, which remain separately covered by
+  the debug and release ROM playtest gates.
 - **`DebugToolsScenarioSchemaTests`** validates both hub scenario JSON files
   against `gba_playtest`'s own schema parser, and asserts the debug/release
   scenarios use the identical (now doubled-pulse) input script while probing
@@ -1496,7 +1509,11 @@ tools" above for what each proves.
   parses `PlayerPhase_MainIdle`'s and `PrepScreenProc_MapIdle`'s function
   bodies to confirm the hotkey check is textually the first statement and
   `DebugTools_IsHubActive()` appears in the guard immediately after it.
-  Also re-asserts `bmdebug.c`/`uidebug.c`/`menu_def.c` stay untouched.
+  The shared dormant-menu compiled symbol boundary for `src/bmdebug.c`,
+  `src/uidebug.c`, and `src/menu_def.c` is covered once by
+  `DebugToolsOneEntryPathTests.test_dormant_tools_untouched`
+  ([`TC-DEBUGTOOLS-DORMANT-DEDUP-001`](test-cases/debugtools.md#tc-debugtools-dormant-dedup-001-consolidated-dormant-menu-debug-symbol-boundary))
+  rather than duplicated as a second raw source scan.
 - **`DebugToolsWeatherFogActionsHostTests`** compiles+links+executes the
   real, unmodified `src/debugtools_actions.c` (enabled path) together with
   the real `src/debugtools_registry.c` against
@@ -1558,7 +1575,10 @@ part of the shipped feature.
   `sHubMenuItemDefs` directly, and never add a second title-screen (or any
   other) hotkey call site -- this slice's one entry path is a hard
   constraint, not a starting convention.
-- `src/bmdebug.c`, `src/uidebug.c`, and `src/menu_def.c` remain untouched and
+- Dormant debug menus in `src/bmdebug.c`, `src/uidebug.c`, and
+  `src/menu_def.c` remain separate from `DebugTools` (no compiled
+  `DebugTools` symbol definitions or references; verified on the host by
+  `DebugToolsOneEntryPathTests.test_dormant_tools_untouched`) and
   unreachable. The supported unit/convoy/flag/RNG tools are typed, bounded,
   debug-only actions; there is no save/gold/raw-memory editor.
 - No gameplay proc is ever torn down/recreated by this feature (no

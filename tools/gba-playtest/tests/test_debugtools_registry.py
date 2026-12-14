@@ -184,6 +184,27 @@ def _defined_symbol_names(obj: Path) -> set:
     return names
 
 
+def _all_object_symbols(obj: Path):
+    """Returns all (name, sym_type) entries from a compiled object file via
+    POSIX `nm -P`, including defined global symbols, defined local/static
+    symbols, and undefined references, without `-a` file entries."""
+    nm = shutil.which("nm")
+    if nm is None:
+        raise unittest.SkipTest("no host 'nm' available")
+    proc = subprocess.run([nm, "-P", str(obj)], capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise AssertionError(
+            f"nm -P {obj} failed (rc={proc.returncode}):\n"
+            f"{proc.stdout}{proc.stderr}"
+        )
+    symbols = []
+    for line in proc.stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and len(parts[1]) == 1:
+            symbols.append((parts[0], parts[1]))
+    return symbols
+
+
 class DebugToolsOverrideIdRegistryTests(unittest.TestCase):
     """Parses every custom debugtools override definition and the live
     menu_def dispatch ID, reserves #124's phase-control block, verifies
@@ -1061,9 +1082,77 @@ class DebugToolsInternalHeaderCompileTests(unittest.TestCase):
 
 
 class DebugToolsOneEntryPathTests(unittest.TestCase):
-    """Structural (source-grep) proof that the title-screen hotkey has
-    exactly one call site and one definition, matching the WHERE
-    constraint that this slice adds exactly one global hub entry path."""
+    """Proves the title-screen hotkey has exactly one call site and one
+    enabled + one disabled definition, and enforces the compiled symbol
+    boundary keeping the dormant engine-owned menu sources free of
+    DebugTools symbol definitions and references across supported archival
+    and modern preprocessor configurations."""
+
+    DORMANT_SOURCES = (
+        ("src/bmdebug.c", "DebugMenuInit"),
+        ("src/uidebug.c", "Uidebug_ConstFalse"),
+        ("src/menu_def.c", "gDebugMenuDef"),
+    )
+    DORMANT_BUILD_MODES = (
+        (
+            "archival",
+            ("-std=gnu89", "-O0"),
+            ("FE8_ARCHIVAL_BUILD=1",),
+            {},
+        ),
+        (
+            "modern-release",
+            ("-std=gnu11", "-fgnu89-inline", "-O0"),
+            (
+                "MODERN=1",
+                "NONMATCHING=1",
+                "BUGFIX=1",
+                "FE8_EXPANSION_MODERN_BUILD=1",
+                "NDEBUG=1",
+                "FE8_EXPANSION_DEBUG=0",
+                "FE8_EXPANSION_DEBUGTOOLS_ENABLED=0",
+                "FE8_EXPANSION_DANGER_OVERLAY_MENU=0",
+                "FE8_EXPANSION_BLUE_PHASE_DELEGATE=0",
+            ),
+            {"src/menu_def.c": ("LocalizedRawUnitActionMenuDraw",)},
+        ),
+        (
+            "modern-debug",
+            ("-std=gnu11", "-fgnu89-inline", "-O0"),
+            (
+                "MODERN=1",
+                "NONMATCHING=1",
+                "BUGFIX=1",
+                "FE8_EXPANSION_MODERN_BUILD=1",
+                "FE8_EXPANSION_DEBUG=1",
+                "FE8_EXPANSION_DEBUGTOOLS_ENABLED=1",
+                "FE8_EXPANSION_DANGER_OVERLAY_MENU=0",
+                "FE8_EXPANSION_BLUE_PHASE_DELEGATE=0",
+            ),
+            {"src/menu_def.c": ("LocalizedRawUnitActionMenuDraw",)},
+        ),
+        (
+            "modern-debug-mapmenu-optins",
+            ("-std=gnu11", "-fgnu89-inline", "-O0"),
+            (
+                "MODERN=1",
+                "NONMATCHING=1",
+                "BUGFIX=1",
+                "FE8_EXPANSION_MODERN_BUILD=1",
+                "FE8_EXPANSION_DEBUG=1",
+                "FE8_EXPANSION_DEBUGTOOLS_ENABLED=1",
+                "FE8_EXPANSION_DANGER_OVERLAY_MENU=1",
+                "FE8_EXPANSION_BLUE_PHASE_DELEGATE=1",
+            ),
+            {
+                "src/menu_def.c": (
+                    "LocalizedRawUnitActionMenuDraw",
+                    "ExpansionDangerOverlay_MenuSelect",
+                    "ExpansionBluePhaseDelegate_MenuSelect",
+                )
+            },
+        ),
+    )
 
     def test_hotkey_check_has_exactly_one_call_site(self):
         call_sites = []
@@ -1086,10 +1175,72 @@ class DebugToolsOneEntryPathTests(unittest.TestCase):
         defs = re.findall(r"^void DebugTools_TitleHotkeyCheck\(void\)$", text, flags=re.MULTILINE)
         self.assertEqual(len(defs), 2, "expected exactly one enabled + one disabled definition")
 
+    def _assert_dormant_source_has_no_debugtools_symbols(
+        self,
+        work: Path,
+        source_path: Path,
+        source_label: str,
+        required_symbol: str,
+    ):
+        for mode_name, std_flags, defines, mode_required in self.DORMANT_BUILD_MODES:
+            with self.subTest(source=source_label, mode=mode_name):
+                obj_name = f"{Path(source_label).stem}_{mode_name}.o"
+                rc, out, obj = _compile(
+                    work,
+                    source_path,
+                    obj_name,
+                    defines=defines,
+                    extra_flags=(*std_flags, "-I", str(work)),
+                )
+                self.assertEqual(
+                    rc,
+                    0,
+                    f"compiling {source_label} ({mode_name}) failed:\n{out}",
+                )
+                symbols = _all_object_symbols(obj)
+                symbol_names = {name for name, _ in symbols}
+                self.assertIn(
+                    required_symbol,
+                    symbol_names,
+                    f"{source_label} ({mode_name}) object missing expected symbol {required_symbol}",
+                )
+                for extra_sym in mode_required.get(source_label, ()):
+                    self.assertIn(
+                        extra_sym,
+                        symbol_names,
+                        f"{source_label} ({mode_name}) object missing mode-specific symbol {extra_sym}",
+                    )
+                offending = sorted(
+                    f"{sym_type} {name}"
+                    for name, sym_type in symbols
+                    if "DebugTools" in name
+                )
+                self.assertEqual(
+                    offending,
+                    [],
+                    f"{source_label} ({mode_name}) must not define or reference "
+                    f"DebugTools symbols per issue #11: {offending}",
+                )
+
     def test_dormant_tools_untouched(self):
-        for name in ("src/bmdebug.c", "src/uidebug.c", "src/menu_def.c"):
-            text = (REPO_ROOT / name).read_text(encoding="utf-8", errors="replace")
-            self.assertNotIn("DebugTools_", text, f"{name} must stay untouched/unreachable per issue #11 slice 1 WHERE")
+        """Compiles the three dormant engine-owned menu sources across the
+        supported archival and modern preprocessor configurations and inspects
+        every defined (global and local/static) and undefined object symbol
+        via POSIX `nm -P` to prove none defines or references a DebugTools
+        symbol."""
+        _skip_if_no_host_compiler()
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            _write_debugtools_msg_id_header(work)
+            for rel_path, required_symbol in self.DORMANT_SOURCES:
+                self._assert_dormant_source_has_no_debugtools_symbols(
+                    work,
+                    REPO_ROOT / rel_path,
+                    rel_path,
+                    required_symbol,
+                )
 
 
 class DebugToolsScenarioSchemaTests(unittest.TestCase):
@@ -2142,7 +2293,10 @@ class DebugToolsMapPrepOneEntryPathTests(unittest.TestCase):
     hotkeys each have exactly one call site and one enabled + one disabled
     definition, matching the WHERE constraint that this slice adds
     exactly one global hub entry path per phase -- mirrors
-    DebugToolsOneEntryPathTests for the title hotkey."""
+    DebugToolsOneEntryPathTests for the title hotkey. The shared
+    dormant-menu compiled symbol boundary for src/bmdebug.c, src/uidebug.c,
+    and src/menu_def.c is enforced once by
+    DebugToolsOneEntryPathTests.test_dormant_tools_untouched."""
 
     def _call_sites(self, func_name):
         call_sites = []
@@ -2214,11 +2368,6 @@ class DebugToolsMapPrepOneEntryPathTests(unittest.TestCase):
             hotkey,
             "a newly opened hub must still block vanilla prep input in its opening frame",
         )
-
-    def test_dormant_tools_still_untouched(self):
-        for name in ("src/bmdebug.c", "src/uidebug.c", "src/menu_def.c"):
-            text = (REPO_ROOT / name).read_text(encoding="utf-8", errors="replace")
-            self.assertNotIn("DebugTools_", text, f"{name} must stay untouched/unreachable per issue #11 slice 2 WHERE")
 
 
 class DebugToolsWeatherFogActionsHostTests(unittest.TestCase):
