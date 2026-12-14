@@ -64,10 +64,17 @@ compile/link boundary.
 - `python3 -m unittest scripts.assets.tests.test_manifest -v` exercises the
   positive package and fail-closed host fixtures.
 - `python3 -m unittest tools.gba-playtest.tests.test_banim_package_runtime -v`
-  checks that the runtime probe is confined to the scripted lifecycle.
+  checks that the runtime probe is confined to the scripted lifecycle and
+  behaviorally exercises `tools/gba-playtest/run_banim_package_runtime_check.py`'s
+  default-control and scripted-battle validation against controlled synthetic
+  captures in host-only mode (stubbing only external `arm-none-eabi-nm` and
+  `gba_playtest.capture` inputs; no ARM compiler, built ROM, saved game, or
+  live emulator is required).
 - `make expansion-modern-banim-package-runtime-check` builds and executes the
-  isolated libmGBA positive/default-control route through
-  `tools/gba-playtest/run_banim_package_runtime_check.py`.
+  standalone isolated libmGBA positive/default-control route through
+  `tools/gba-playtest/run_banim_package_runtime_check.py`; it is separate
+  from the host-only synthetic-capture test and is not selected by the Build
+  workflow's host test job.
 
 The local visual comparison is supplementary composition/palette evidence
 only. Screenshots and subjective appearance never replace the host and
