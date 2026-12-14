@@ -184,8 +184,10 @@ whole-game qualification. It does not fix or close those dependent contracts.
 - **Feature / originating issue:** `modern-framework-build` /
   [#363](https://github.com/laqieer/fireemblem8-expansion/issues/363),
   extracted from [#314](https://github.com/laqieer/fireemblem8-expansion/issues/314);
-  #374 also covers generated termination, control operands, a singleton tree
-  and bounded localized control streams.
+  #374 also covers generated termination, control operands, a singleton tree,
+  bounded modern English lookups, compiler-selected reference admission,
+  EN/qps-only admission, reusable final-payload storage validation, and bounded
+  localized control streams.
 - **Profile and prerequisites:** modern ARM7TDMI Thumb/AAPCS English-only
   and en/ja localized module ROMs; existing ARM GCC/binutils, libmGBA and
   Python. Preserve work; no base ROM, external asset, save fixture, GUI or new
@@ -197,7 +199,7 @@ whole-game qualification. It does not fix or close those dependent contracts.
 
 ```bash
 env -u GBA_PLAYTEST_HOST_ONLY python3 -m unittest scripts.localization.game_catalog.tests.runtime.initial_cache_native -v
-python3 -m unittest scripts.localization.game_catalog.tests.test_encode scripts.localization.game_catalog.tests.test_build_fixture.FixtureBuildTests.test_control_zeros_survive_generated_arm_catalog scripts.localization.game_catalog.tests.runtime.test_localized_game_text_runtime.LocalizedGameTextRuntimeTests.test_runtime_driver -v
+python3 -m unittest scripts.localization.game_catalog.tests.test_selected_admission scripts.localization.game_catalog.tests.test_encode scripts.localization.game_catalog.tests.test_build_fixture.FixtureBuildTests.test_control_zeros_survive_generated_arm_catalog scripts.localization.game_catalog.tests.runtime.test_localized_game_text_runtime.LocalizedGameTextRuntimeTests.test_runtime_driver -v
 ```
 
 The existing English text generator emits four fixture messages and
@@ -247,12 +249,41 @@ decoded-size bound each produce the visible corrupt marker. Host tests also
 exercise English, qps, absent and unpopulated fallback, transformed text, and
 compiled generated catalog bytes.
 
+The English bounded-lookup module checks an eight-byte destination at its
+exact limit and one byte over, a six-byte message containing a zero face
+operand, zero capacity, and an out-of-range message ID (`MSG_COUNT`). It also
+checks the 4096-byte cache at its exact limit and one byte over, plus cache
+invalidation after `StrInsertTact`, `StringInsertSpecialPrefixByCtrl`, and
+`InsertPrefix`. The exact-limit payloads and adjacent guards remain intact;
+overflow writes `<!LOC_OVF!>` and an out-of-range ID writes `<!LOC_INV!>`
+truncated to the available destination. Zero capacity leaves the destination
+unchanged.
+
+`test_selected_admission.py` exercises compiler-selected per-unit native
+observations (DWARF + ELF section bytes, `-fdump-tree-original`, and compiled
+`EventScr`/`EventListScr` bytecode) through `observe-unit` and `admit-english`,
+verifying direct text calls, finite ID tables, nested and positional retained
+struct fields, mixed inherited/replacement tables, `StartShopDialogue` offset
+boundaries (`gShopDialogueOffsetLut`), active included versus `#if 0` excluded
+events, speaker/portrait/continuation operands, allocation header ownership,
+and the reusable `validate_final_payload_storage` validator on raw,
+substitution, and post-transform payloads.
+
 ### Negative control
 
 Before the fix, the same native ROM completes with empty first and second0
 records, then correctly decodes1 and returns to0. This distinguishes the
 cache defect from missing message data or an uninitialized decoder. A
 compiler failure, host stub or completion marker alone is not this evidence.
+Before the bounded-lookup fix, the one-byte-over destination and cache writes
+overwrite their adjacent guards, zero capacity still writes the message, and
+out-of-range IDs read past `gMsgTable`.
+Before #374's reference and storage admission, EN/qps-only builds skipped
+source/reference/control/storage admission, dangling or retired IDs and
+shop-offset overflows passed without failure, and wrapping-induced or
+substitution-induced buffer overflows were not rejected before publication.
+Per-unit `.textobs.d` dependencies ensure an unchanged build runs zero unit
+re-observations and preserves prior per-file publications on rejection.
 Before #374's terminator fix, the odd-length message lacked a standalone
 terminator and the native case returned `Odd` followed by unrelated bytes.
 With the exact pre-fix generator, the controlled singleton ROM returns `A`

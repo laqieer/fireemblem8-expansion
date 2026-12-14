@@ -563,6 +563,7 @@ MODERN_GAME_LOCALIZATION_DECLARATIONS_HEADER := $(MODERN_GAME_LOCALIZATION_GENER
 MODERN_GAME_LOCALIZATION_C := $(MODERN_GAME_LOCALIZATION_GENERATED_DIR)/game_localization_catalog.c
 MODERN_GAME_LOCALIZATION_REPORT_JSON := $(MODERN_GAME_LOCALIZATION_GENERATED_DIR)/game_localization_report.json
 MODERN_GAME_LOCALIZATION_BUDGET_JSON := $(MODERN_GAME_LOCALIZATION_GENERATED_DIR)/game_localization_budget.json
+MODERN_TEXT_ADMISSION_REPORT := $(MODERN_OUTPUT_DIR)/english-text-admission.json
 
 ifneq ($(strip $(MODERN_GAME_LOCALIZATION_CATALOG_LOCALES)),)
  ifeq ($(strip $(MODERN_GAME_LOCALIZATION_AVAILABLE)),)
@@ -2537,8 +2538,56 @@ $(MODERN_GAME_LOCALIZATION_DECLARATIONS_HEADER): FORCE \
 
 game_localization_declarations.h: $(MODERN_GAME_LOCALIZATION_DECLARATIONS_HEADER) ;
 
+ifneq ($(strip $(MODERN_GAME_LOCALIZATION_AVAILABLE)),)
+MODERN_TEXT_OBSERVED_OBJECTS := $(filter-out $(MODERN_OUTPUT_DIR)/src/localized_game_text-catalog.o,$(MODERN_ALL_C_OBJECTS) $(MODERN_ALL_DATA_OBJECTS))
+MODERN_TEXT_OBSERVATION_FILES := $(MODERN_TEXT_OBSERVED_OBJECTS:.o=.textobs.json)
+MODERN_TEXT_OBSERVATION_DEPS := $(MODERN_TEXT_OBSERVATION_FILES:.textobs.json=.textobs.d)
+MODERN_TEXT_UNIT_SOURCE_src/expansion_locale-catalog.c := $(MODERN_LOCALIZATION_CATALOG_C)
+MODERN_TEXT_UNIT_SOURCE_src/expansion_ui_presentation_manifest.c := $(MODERN_UI_PRESENTATION_MANIFEST_C)
+MODERN_TEXT_UNIT_SOURCE_src/events_u-ch2units.c := $(GENERATED_DATA_CH2_UNITS_C)
+MODERN_TEXT_UNIT_SOURCE_src/events_t-ch2traps.c := $(GENERATED_DATA_CH2_TRAPS_C)
+MODERN_TEXT_UNIT_SOURCE_src/events_sh-ch2shops.c := $(GENERATED_DATA_CH2_SHOPS_C)
+MODERN_TEXT_UNIT_SOURCE_src/events_i-ch2eventlists.c := $(GENERATED_DATA_CH2_EVENTLISTS_C)
+MODERN_TEXT_UNIT_SOURCE_src/expansion_chapter_objectives-data.c := $(GENERATED_DATA_CHAPTEROBJECTIVES_C)
+MODERN_TEXT_UNIT_SOURCE_src/expansion_autoplay_strategies-data.c := $(GENERATED_DATA_AUTOPLAYSTRATEGIES_C)
+MODERN_TEXT_UNIT_SOURCE_src/data_t-terrainstats.c := $(GENERATED_DATA_TERRAINSTATS_C)
+MODERN_TEXT_UNIT_SOURCE_src/data_t-movecost.c := $(GENERATED_DATA_MOVECOST_C)
+MODERN_TEXT_UNIT_SOURCE_src/bmb-weapontriangle.c := $(GENERATED_DATA_WEAPONTRIANGLE_C)
+$(foreach t,$(GENERATED_DATA_LINKED_TABLES),$(eval MODERN_TEXT_UNIT_SOURCE_src/data_$(t).c := $(GENERATED_DATA_OUT_DIR)/data_$(t).c))
+modern_text_unit_source = $(or $(MODERN_TEXT_UNIT_SOURCE_$(1)),$(call modern_c_source,$(1)))
+
+MODERN_TEXT_OBSERVATION_COMMON_PREREQS := \
+	$(MODERN_TEXT_COMPILE_CONTEXT) \
+	$(if $(strip $(MODERN_GAME_LOCALIZATION_CATALOG_LOCALES)),$(MODERN_GAME_LOCALIZATION_DECLARATIONS_HEADER)) \
+	$(or $(MODERN_PROJECT_MSG_HEADER),$(TEXT_HEADER)) \
+	$(GENERATED_DATA_ACTIVE_OUTPUTS) \
+	$(if $(filter 1,$(EXPANSION_STARTER_CONTENT)),$(GENERATED_DATA_CONTENT_TEXT_HEADER)) \
+	$(AUTO_GEN_TARGETS) \
+	$(if $(MODERN_LOCALIZATION_AVAILABLE),$(MODERN_LOCALIZATION_MSG_IDS_H)) \
+	graphics/debug_font.4bpp.h \
+	scripts/localization/game_catalog/compiled_inputs.py
+
+$(filter-out $(if $(strip $(MODERN_GAME_LOCALIZATION_CATALOG_LOCALES)),$(MODERN_OUTPUT_DIR)/src/data/localized_font_data.textobs.json),$(MODERN_TEXT_OBSERVATION_FILES)): $(MODERN_OUTPUT_DIR)/%.textobs.json: $$(call modern_text_unit_source,$$*.c) \
+		$(MODERN_TEXT_OBSERVATION_COMMON_PREREQS) | expansion-modern-toolchain-check
+	@mkdir -p "$(@D)"
+	@$(PYTHON) -m scripts.localization.game_catalog observe-unit \
+		--compile-context "$(MODERN_TEXT_COMPILE_CONTEXT)" \
+		--logical-source "$*.c" \
+		--output "$@" \
+		--depfile "$(@:.textobs.json=.textobs.d)"
+endif
+
 ifneq ($(strip $(MODERN_GAME_LOCALIZATION_CATALOG_LOCALES)),)
 $(MODERN_OUTPUT_DIR)/src/localized_game_text.o: $(MODERN_GAME_LOCALIZATION_DECLARATIONS_HEADER)
+$(MODERN_OUTPUT_DIR)/src/data/localized_font_data.textobs.json: $(MODERN_OUTPUT_DIR)/src/data/localized_font_data.pre.c \
+		$(MODERN_TEXT_OBSERVATION_COMMON_PREREQS) | expansion-modern-toolchain-check
+	@mkdir -p "$(@D)"
+	@$(PYTHON) -m scripts.localization.game_catalog observe-unit \
+		--compile-context "$(MODERN_TEXT_COMPILE_CONTEXT)" \
+		--logical-source "src/data/localized_font_data.c" \
+		--use-preprocessed \
+		--output "$@" \
+		--depfile "$(@:.textobs.json=.textobs.d)"
 .PHONY: FORCE_MODERN_GAME_LOCALIZATION
 FORCE_MODERN_GAME_LOCALIZATION:
 
@@ -2546,7 +2595,8 @@ $(MODERN_GAME_LOCALIZATION_CONFIG_H) $(MODERN_GAME_LOCALIZATION_HEADER) \
 $(MODERN_GAME_LOCALIZATION_C) $(MODERN_GAME_LOCALIZATION_REPORT_JSON) \
 $(MODERN_GAME_LOCALIZATION_BUDGET_JSON) &: FORCE_MODERN_GAME_LOCALIZATION \
 	$(MODERN_GAME_LOCALIZATION_DECLARATIONS_HEADER) \
-	$(MODERN_TEXT_COMPILE_CONTEXT) $(MODERN_TEXT_FONT_OBJECTS) graphics/debug_font.4bpp.h \
+	$(MODERN_TEXT_COMPILE_CONTEXT) $(MODERN_TEXT_OBSERVATION_FILES) \
+	$(MODERN_TEXT_FONT_OBJECTS) graphics/debug_font.4bpp.h \
 	$(FE8_PROJECT_GAME_INPUTS) $(MODERN_PROJECT_MSG_HEADER) $(FE8_PROJECT_DECLARATION)
 	@mkdir -p "$(MODERN_GAME_LOCALIZATION_GENERATED_DIR)"
 	@$(PYTHON) -m scripts.localization.game_catalog generate \
@@ -2564,14 +2614,39 @@ $(MODERN_OUTPUT_DIR)/src/localized_game_text-catalog.o: $(MODERN_GAME_LOCALIZATI
 	@mkdir -p $(@D)
 	$(modern_compile_c)
 else
-# Do not invoke the catalog generator for EN/qps-only profiles. These
-# no-recipe targets only absorb full-path prerequisites retained in old CJK
-# .d files until their objects rebuild under the current locale mask.
+# EN/qps-only builds still run selected source, allocation, control, storage,
+# and compiler-selected reference admission without requiring translated
+# measured catalogs. These no-recipe targets only absorb full-path
+# prerequisites retained in old CJK .d files until their objects rebuild.
 game_localization_catalog.h: ;
 localized_game_text_data.h: ;
 $(MODERN_GAME_LOCALIZATION_CONFIG_H) $(MODERN_GAME_LOCALIZATION_HEADER) \
 $(MODERN_GAME_LOCALIZATION_C) $(MODERN_GAME_LOCALIZATION_REPORT_JSON) \
 $(MODERN_GAME_LOCALIZATION_BUDGET_JSON): ;
+
+ifneq ($(strip $(MODERN_GAME_LOCALIZATION_AVAILABLE)),)
+.PHONY: expansion-modern-text-admit
+expansion-modern-text-admit: $(MODERN_TEXT_ADMISSION_REPORT)
+
+$(MODERN_TEXT_ADMISSION_REPORT): \
+		$(MODERN_TEXT_COMPILE_CONTEXT) \
+		$(MODERN_TEXT_OBSERVATION_FILES) \
+		$(or $(FE8_PROJECT_TEXT_MAIN),$(TEXT_SRC)) \
+		$(or $(FE8_PROJECT_TEXT_DEFS),$(TEXT_DEFS)) \
+		$(or $(MODERN_PROJECT_MSG_HEADER),$(TEXT_HEADER)) \
+		$(FE8_PROJECT_DECLARATION) \
+		texts/locales/mapping/fe8j_to_fe8u_portrait_operands.json \
+		assets/portrait_registry.json
+	@mkdir -p "$(@D)"
+	@$(PYTHON) -m scripts.localization.game_catalog admit-english \
+		--english-texts "$(or $(FE8_PROJECT_TEXT_MAIN),$(TEXT_MAIN))" \
+		--english-definitions "$(or $(FE8_PROJECT_TEXT_DEFS),$(TEXT_DEFS))" \
+		--target-header "$(or $(MODERN_PROJECT_MSG_HEADER),$(TEXT_HEADER))" \
+		--compile-context "$(MODERN_TEXT_COMPILE_CONTEXT)" \
+		--output "$@"
+
+$(MODERN_ELF): $(MODERN_TEXT_ADMISSION_REPORT)
+endif
 endif
 
 
@@ -5004,4 +5079,4 @@ endif
 	expansion-modern-starter-qol-check \
 	expansion-modern-starter-runtime-check
 
--include $(wildcard $(sort $(MODERN_COHORT_DEPS) $(MODERN_ALL_DEPS) $(MODERN_FE6SIO_OBJ:.o=.d)))
+-include $(wildcard $(sort $(MODERN_COHORT_DEPS) $(MODERN_ALL_DEPS) $(MODERN_TEXT_OBSERVATION_DEPS) $(MODERN_FE6SIO_OBJ:.o=.d)))

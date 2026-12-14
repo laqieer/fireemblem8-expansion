@@ -16,11 +16,38 @@ CATEGORY_BY_SOURCE_KIND = {
 }
 CATEGORIES = tuple(CATEGORY_BY_SOURCE_KIND.values()) + ("unresolved",)
 
-_MSG_COUNT_RE = re.compile(r"#define\s+MSG_COUNT\s+0x([0-9A-Fa-f]+)")
+_MSG_COUNT_RE = re.compile(r"(?m)^\s*(?:#|%:)\s*define\s+MSG_COUNT\s+0[xX]([0-9A-Fa-f]+)\b")
+
+
+def _strip_c_comments_for_header(text: str, header_path: Path) -> str:
+    text = text.replace("\\\n", "")
+    out = []
+    i = 0
+    n = len(text)
+    while i < n:
+        if text.startswith("//", i):
+            nl = text.find("\n", i + 2)
+            if nl < 0:
+                break
+            out.append("\n")
+            i = nl + 1
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            if end < 0:
+                raise MappingError(f"{header_path}: unterminated block comment")
+            out.extend("\n" for ch in text[i : end + 2] if ch == "\n")
+            i = end + 2
+        else:
+            out.append(text[i])
+            i += 1
+    return "".join(out)
 
 
 def load_fe8u_target_ids(header_path: Path) -> range:
-    text = Path(header_path).read_text(encoding="utf-8")
+    text = _strip_c_comments_for_header(
+        Path(header_path).read_text(encoding="utf-8"),
+        Path(header_path),
+    )
     matches = _MSG_COUNT_RE.findall(text)
     if len(matches) != 1:
         raise MappingError(f"{header_path}: expected exactly one hexadecimal MSG_COUNT")

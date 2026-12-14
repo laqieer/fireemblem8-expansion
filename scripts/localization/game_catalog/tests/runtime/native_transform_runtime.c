@@ -19,7 +19,7 @@ struct InitialCacheProbe
     u32 bufferBytes;
     u32 decoderAddress;
     u32 initialActiveId;
-    struct NativeTransformRecord records[47];
+    struct NativeTransformRecord records[50];
 };
 
 volatile struct InitialCacheProbe gInitialCacheProbe;
@@ -276,6 +276,31 @@ void AgbMain(void)
     Record(43, StrInsertTact(), 12);
     guard = gNativeTransformGuard;
     Record(44, &guard, sizeof(guard));
+
+    GetStringFromIndex(MSG_LONG);
+    StrInsertTact();
+    result = GetStringFromIndex(MSG_LONG);
+    sample[0] = result[2730];
+    sample[1] = result[3840];
+    sample[2] = result[4094];
+    sample[3] = result[4095];
+    Record(47, sample, 4);
+
+    StringInsertSpecialPrefixByCtrl();
+    result = GetStringFromIndex(MSG_LONG);
+    sample[0] = result[2730];
+    sample[1] = result[3840];
+    sample[2] = result[4094];
+    sample[3] = result[4095];
+    Record(48, sample, 4);
+
+    InsertPrefix((char *)sMsgString.buffer5, "P", FALSE);
+    result = GetStringFromIndex(MSG_LONG);
+    sample[0] = result[2730];
+    sample[1] = result[3840];
+    sample[2] = result[4094];
+    sample[3] = result[4095];
+    Record(49, sample, 4);
 #endif
 
     gInitialCacheProbe.phase = 2;

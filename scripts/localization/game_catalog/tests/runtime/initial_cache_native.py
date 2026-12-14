@@ -110,7 +110,7 @@ class InitialMessageCacheNativeTests(unittest.TestCase):
         return result.stdout
 
     def run_cache_scenario(self, *, mode="cache", generator=None, capacity=False, locale_mask=1):
-        if mode not in ("cache", "singleton", "controls", "localized", "transform", "terminator"):
+        if mode not in ("cache", "singleton", "controls", "localized", "transform", "terminator", "bounded"):
             raise ValueError(f"unknown native text scenario {mode!r}")
         transform = mode == "transform"
         tools = _selected_tools(os.environ)
@@ -146,7 +146,8 @@ class InitialMessageCacheNativeTests(unittest.TestCase):
                     "## MSG_AMBIGUOUS\n"
                     "[GLYPH2][TACT]/[GLYPH4][LQUOTE][TACT]/"
                     "[ACCENT][RQUOTE][ITEM]/[ACCENT][LQUOTE][CHAR][.][X]\n"
-                    "## MSG_ALL_CHARACTERS\n[CHAR]/[CHAR1]/[CHAR2]/[CHAR3][X]\n",
+                    "## MSG_ALL_CHARACTERS\n[CHAR]/[CHAR1]/[CHAR2]/[CHAR3][X]\n"
+                    "## MSG_LONG\n" + "A" * 4095 + "[X]\n",
                     encoding="ascii",
                 )
                 definitions.write_text(
@@ -158,7 +159,15 @@ class InitialMessageCacheNativeTests(unittest.TestCase):
                     encoding="ascii",
                 )
             else:
-                if mode in ("controls", "localized"):
+                if mode == "bounded":
+                    messages = (
+                        ("MSG_CACHE_ZERO", "1234567[X]"),
+                        ("MSG_CACHE_ONE", "12345678[X]"),
+                        ("MSG_ODD", "A[LOAD][LOW_ZERO]B[X]"),
+                        ("MSG_FACE_AFTER_ODD", "A" * 4095 + "[X]"),
+                        ("MSG_OVERFLOW", "B" * 4096 + "[X]"),
+                    )
+                elif mode in ("controls", "localized"):
                     messages = (
                         ("MSG_CACHE_ZERO", "一[LOAD][LOW_ZERO][X]"),
                         ("MSG_CACHE_ONE", "A[LOAD][HIGH_ZERO]B[X]"),
@@ -219,6 +228,8 @@ class InitialMessageCacheNativeTests(unittest.TestCase):
                 flags.append("-DNATIVE_TERMINATOR_TEXT=1")
             elif mode == "controls":
                 flags.append("-DNATIVE_CONTROL_TEXT=1")
+            elif mode == "bounded":
+                flags.append("-DNATIVE_BOUNDED_TEXT=1")
             elif localized:
                 flags.append("-DNATIVE_LOCALIZED_TEXT=1")
             if capacity:
@@ -311,6 +322,7 @@ SECTIONS {{
 ASSERT(SIZEOF(.iwram) < 0x7800, "module IWRAM overlaps stack")
 ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
 {"gNativeTransformGuard = sMsgString + 0x1000;" if transform else ""}
+{"gNativeCacheGuard = sMsgString + 0x1000;" if mode == "bounded" else ""}
 """, encoding="ascii")
             elf, rom = work / "module.elf", work / "module.gba"
             self.run_command([
@@ -348,7 +360,7 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
                 self.assertEqual(layout["gSingletonSentinel"]["first_byte"], 1)
                 self.assertEqual(layout["gSingletonPoison"]["first_byte"], ord("A"))
             _, size = resolve_elf_symbol(elf, "gInitialCacheProbe", tools["MODERN_NM"])
-            record_count = 47 if transform else 6
+            record_count = 50 if transform else (7 if mode == "bounded" else 6)
             record_width = 32 if transform else 16
             record_stride = 8 + record_width
             self.assertEqual(size, 20 + record_count * record_stride)
@@ -384,7 +396,7 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
                 for offset in range(0, size, 4)
             )
             phase, count, buffer_bytes, decoder, initial_id = struct.unpack_from("<5I", data)
-            expected_count = 28 if localized else (10 if transform else len(messages))
+            expected_count = 28 if localized else (11 if transform else len(messages))
             expected_buffer = 0x1600 if localized else 0x1000
             self.assertEqual(
                 (phase, count, buffer_bytes, initial_id),
@@ -434,6 +446,18 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
             (3, 7, b"\xe4\xb8\x80\x80\x10B\x00"),
             (4, 4, b"\x80\x00\x01\x00"),
             (5, 5, b"\x80\x01\x00B\x00"),
+        ])
+
+    def test_native_lookup_bounds_preserve_adjacent_storage(self):
+        guarded = lambda data: b"\xa5" + data + b"\xa5"
+        self.assertEqual(self.run_cache_scenario(mode="bounded"), [
+            (0, 10, guarded(b"1234567\x00")),
+            (1, 10, guarded(b"<!LOC_O\x00")),
+            (2, 10, guarded(b"A\x10\x00\x01B\x00\xcc\xcc")),
+            (0, 10, guarded(b"\xcc" * 8)),
+            (3, 3, b"A\x00\x5a"),
+            (4, 13, b"<!LOC_OVF!>\x00\x5a"),
+            (5, 10, guarded(b"<!LOC_I\x00")),
         ])
 
     def test_localized_control_operands_decode_on_native_arm(self):
@@ -518,6 +542,9 @@ ASSERT(SIZEOF(.data) + SIZEOF(.ewram) < 0x40000, "module EWRAM overflow")
         self.assertEqual(records[42], (42, 12, marker))
         self.assertEqual(records[43], (43, 12, b"<!LOC_BAD!>\0"))
         self.assertEqual(records[44], (44, 4, b"\x5a" * 4))
+        self.assertEqual(records[47:50], [
+            (index, 4, b"AAA\0") for index in range(47, 50)
+        ])
 
     def test_selected_tools_keep_their_symlink_entrypoints(self):
         self._check_tool_facades("root")

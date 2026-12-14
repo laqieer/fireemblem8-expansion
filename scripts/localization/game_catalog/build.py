@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from collections import Counter
 from dataclasses import replace
@@ -77,6 +78,11 @@ from .english_source import (
     encode_english_source_text,
     load_english_definitions,
     load_english_source_entries,
+    validate_english_source_header,
+)
+from .compiled_inputs import (
+    load_valid_portrait_ids,
+    validate_compiled_references,
 )
 from .model import (
     EnglishCatalogBundle,
@@ -90,13 +96,16 @@ from .control_streams import (
     CONTROL_DOMAIN_FE8U,
     DEFAULT_EVENT_ROOT,
     DEFAULT_PORTRAIT_MAP_PATH,
+    ENGLISH_STORAGE_BYTES,
     ControlStreamError,
     load_talk_font_metrics,
     load_portrait_operand_map,
     remap_fe8j_portrait_operands,
     tokenize_payload,
+    validate_english_control_stream,
     validate_event_continuations,
     validate_final_payload,
+    validate_final_payload_storage,
 )
 
 DEFAULT_ENGLISH_TEXTS_PATH = Path("texts/texts.txt")
@@ -783,9 +792,39 @@ def _validate_final_catalog_payloads(
     portrait_map,
     font_root_path: Path = Path("."),
     font_metrics: SelectedFontMetrics | None = None,
+    max_storage_bytes: int | None = None,
 ) -> Dict[str, int]:
     totals = Counter()
     max_talk_line_width = 0
+    storage_limit = (
+        max_storage_bytes
+        if max_storage_bytes is not None
+        else max(
+            TARGET_STORAGE_BYTES,
+            *(len(entry.encoded_bytes) for entry in english_entries),
+            *(
+                len(entry.encoded_bytes)
+                for bundle in locale_bundles
+                for entry in bundle.entries
+                if entry.encoded_bytes is not None
+            ),
+        )
+    )
+    try:
+        for entry in english_entries:
+            validate_final_payload_storage(
+                entry.encoded_bytes,
+                source_name=f"English target 0x{entry.target_id:04X}",
+                max_storage_bytes=storage_limit,
+                english_native_buffers=False,
+            )
+            validate_english_control_stream(
+                entry.encoded_bytes,
+                target_id=entry.target_id,
+                portrait_map=portrait_map,
+            )
+    except ControlStreamError as error:
+        raise GameCatalogError(str(error)) from error
     for bundle in locale_bundles:
         try:
             talk_metrics = load_talk_font_metrics(
@@ -798,6 +837,12 @@ def _validate_final_catalog_payloads(
                 continue
             assert entry.control_domain is not None
             try:
+                validate_final_payload_storage(
+                    entry.encoded_bytes,
+                    source_name=f"{bundle.locale} target 0x{entry.target_id:04X}",
+                    max_storage_bytes=storage_limit,
+                    english_native_buffers=False,
+                )
                 stats = validate_final_payload(
                     entry.encoded_bytes,
                     english_payload=english_entries[entry.target_id].encoded_bytes,
@@ -1142,6 +1187,9 @@ def build_game_catalog(
     portrait_root_path: Path = Path("."),
     font_root_path: Path = Path("."),
     font_metrics: SelectedFontMetrics | None = None,
+    compile_context_path: Path | None = None,
+    observations_dir: Path | None = None,
+    max_storage_bytes: int | None = None,
     enabled_locales: Sequence[str] = CJK_LOCALE_IDS,
     suffix_share: bool = True,
     ja_raw_expected_repository: str | None = PINNED_SOURCE_REPOSITORY,
@@ -1158,6 +1206,7 @@ def build_game_catalog(
         english_definitions_path,
         target_count=target_count,
     )
+    validate_english_source_header(english_entries, target_header_path)
     english_definitions = load_english_definitions(english_definitions_path)
     english_bundle = EnglishCatalogBundle(
         locale="en",
@@ -1331,7 +1380,18 @@ def build_game_catalog(
         portrait_map=portrait_map,
         font_root_path=font_root_path,
         font_metrics=font_metrics,
+        max_storage_bytes=max_storage_bytes,
     )
+    compiled_models = None
+    reference_validation = None
+    if compile_context_path is not None:
+        valid_portrait_ids = load_valid_portrait_ids(portrait_root_path)
+        compiled_models, reference_validation = validate_compiled_references(
+            compile_context_path,
+            target_count=target_count,
+            valid_portrait_ids=valid_portrait_ids,
+            observations_dir=observations_dir,
+        )
     try:
         control_validation = validate_event_continuations(
             english_payloads=tuple(entry.encoded_bytes for entry in english_entries),
@@ -1342,6 +1402,7 @@ def build_game_catalog(
                 for bundle in locale_bundles
             },
             event_root=event_root_path,
+            models=compiled_models,
         )
     except ControlStreamError as error:
         raise GameCatalogError(str(error)) from error
@@ -1354,6 +1415,8 @@ def build_game_catalog(
         suffix_share=suffix_share,
         width_validation=width_validation,
     )
+    if reference_validation is not None:
+        report["reference_admission"] = reference_validation
     remapped_targets = {
         entry.target_id
         for locale, entries in unwrapped_locale_entries.items()
@@ -1432,19 +1495,109 @@ def build_game_catalog(
     )
 
 
+def admit_english_catalog(
+    *,
+    english_texts_path: Path = DEFAULT_ENGLISH_TEXTS_PATH,
+    english_definitions_path: Path = DEFAULT_ENGLISH_DEFINITIONS_PATH,
+    target_header_path: Path = DEFAULT_TARGET_HEADER_PATH,
+    compile_context_path: Path | None = None,
+    observations_dir: Path | None = None,
+    event_root_path: Path = DEFAULT_EVENT_ROOT,
+    portrait_map_path: Path = DEFAULT_PORTRAIT_MAP_PATH,
+    portrait_root_path: Path = Path("."),
+    max_storage_bytes: int = ENGLISH_STORAGE_BYTES,
+) -> Dict[str, Any]:
+    """Run EN/qps-only source, allocation, control, storage, and reference admission."""
+    target_count = len(load_fe8u_target_ids(target_header_path))
+    english_entries = load_english_source_entries(
+        english_texts_path,
+        english_definitions_path,
+        target_count=target_count,
+    )
+    validate_english_source_header(english_entries, target_header_path)
+    try:
+        portrait_map = load_portrait_operand_map(
+            portrait_map_path, repo_root=portrait_root_path,
+        )
+    except ControlStreamError as error:
+        raise GameCatalogError(str(error)) from error
+
+    max_payload_bytes = 0
+    max_expanded_bytes = 0
+    total_face_operands = 0
+    try:
+        for entry in english_entries:
+            storage = validate_final_payload_storage(
+                entry.encoded_bytes,
+                source_name=f"English target 0x{entry.target_id:04X}",
+                max_storage_bytes=max_storage_bytes,
+                english_native_buffers=True,
+            )
+            stream = validate_english_control_stream(
+                entry.encoded_bytes,
+                target_id=entry.target_id,
+                portrait_map=portrait_map,
+            )
+            max_payload_bytes = max(max_payload_bytes, storage["payload_bytes"])
+            max_expanded_bytes = max(max_expanded_bytes, storage["expanded_bytes"])
+            total_face_operands += stream["face_operand_count"]
+    except ControlStreamError as error:
+        raise GameCatalogError(str(error)) from error
+
+    compiled_models = None
+    reference_validation = None
+    if compile_context_path is not None:
+        valid_portrait_ids = load_valid_portrait_ids(portrait_root_path)
+        compiled_models, reference_validation = validate_compiled_references(
+            compile_context_path,
+            target_count=target_count,
+            valid_portrait_ids=valid_portrait_ids,
+            observations_dir=observations_dir,
+        )
+    try:
+        continuation_validation = validate_event_continuations(
+            english_payloads=tuple(entry.encoded_bytes for entry in english_entries),
+            localized_payloads={},
+            event_root=event_root_path,
+            models=compiled_models,
+        )
+    except ControlStreamError as error:
+        raise GameCatalogError(str(error)) from error
+
+    report: Dict[str, Any] = {
+        "schema_version": 1,
+        "kind": "fe8u-english-text-admission",
+        "target_count": target_count,
+        "storage": {
+            "max_storage_bytes": max_storage_bytes,
+            "max_payload_bytes": max_payload_bytes,
+            "max_expanded_bytes": max_expanded_bytes,
+        },
+        "control_stream": {
+            "face_operand_count": total_face_operands,
+            **continuation_validation,
+        },
+    }
+    if reference_validation is not None:
+        report["reference_admission"] = reference_validation
+    return report
+
+
 def _write_text_if_changed(path: Path, text: str) -> bool:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists() and path.read_text(encoding="utf-8") == text:
-        return False
-    path.write_text(text, encoding="utf-8")
-    return True
+    return _write_bytes_if_changed(path, text.encode("utf-8"))
 
 
 def _write_bytes_if_changed(path: Path, content: bytes) -> bool:
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists() and path.read_bytes() == content:
         return False
-    path.write_bytes(content)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_bytes(content)
+        os.replace(tmp, path)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
     return True
 
 

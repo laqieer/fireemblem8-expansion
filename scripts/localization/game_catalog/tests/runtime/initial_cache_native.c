@@ -21,12 +21,71 @@ struct InitialCacheProbe
     u32 bufferBytes;
     u32 decoderAddress;
     u32 initialActiveId;
+#ifdef NATIVE_BOUNDED_TEXT
+    struct InitialCacheRecord records[7];
+#else
     struct InitialCacheRecord records[6];
+#endif
 };
 
 volatile struct InitialCacheProbe gInitialCacheProbe;
 extern int sActiveMsg;
 extern void (*DecodeStringRAMFunc)(const char *, char *);
+
+#ifdef NATIVE_BOUNDED_TEXT
+extern struct MsgBuffer sMsgString;
+extern volatile u8 gNativeCacheGuard;
+
+static void RecordBoundedLookup(unsigned slot, int id, unsigned capacity)
+{
+    struct
+    {
+        u8 before;
+        char buffer[8];
+        u8 after;
+    } guarded;
+    unsigned index;
+    volatile struct InitialCacheRecord *record;
+
+    guarded.before = 0xA5;
+    guarded.after = 0xA5;
+    for (index = 0; index < sizeof(guarded.buffer); index++)
+        guarded.buffer[index] = (char)0xCC;
+    GetStringFromIndexInBufferWithLimit(id, guarded.buffer, capacity);
+    record = &gInitialCacheProbe.records[slot];
+    record->id = id;
+    record->length = sizeof(guarded);
+    record->bytes[0] = guarded.before;
+    for (index = 0; index < sizeof(guarded.buffer); index++)
+        record->bytes[index + 1] = guarded.buffer[index];
+    record->bytes[9] = guarded.after;
+}
+
+static void RecordCacheGuard(unsigned slot, int id)
+{
+    volatile struct InitialCacheRecord *record = &gInitialCacheProbe.records[slot];
+    const char *text;
+    unsigned index;
+
+    gNativeCacheGuard = 0x5A;
+    text = GetStringFromIndex(id);
+    record->id = id;
+    if (id == MSG_FACE_AFTER_ODD)
+    {
+        record->length = 3;
+        record->bytes[0] = ((const char *)&sMsgString)[4094];
+        record->bytes[1] = ((const char *)&sMsgString)[4095];
+        record->bytes[2] = gNativeCacheGuard;
+    }
+    else
+    {
+        record->length = 13;
+        for (index = 0; index < 12; index++)
+            record->bytes[index] = text[index];
+        record->bytes[12] = gNativeCacheGuard;
+    }
+}
+#endif
 
 #ifdef NATIVE_SINGLETON_TEXT
 const u8 gSingletonSentinel[] __attribute__((section(".singleton_sentinel"))) = { 1 };
@@ -74,7 +133,15 @@ void AgbMain(void)
     gInitialCacheProbe.initialActiveId = sActiveMsg;
     StoreRoutinesToIRAM();
     gInitialCacheProbe.decoderAddress = (u32)DecodeStringRAMFunc;
-#ifdef NATIVE_LOCALIZED_TEXT
+#ifdef NATIVE_BOUNDED_TEXT
+    RecordBoundedLookup(0, MSG_CACHE_ZERO, 8);
+    RecordBoundedLookup(1, MSG_CACHE_ONE, 8);
+    RecordBoundedLookup(2, MSG_ODD, 6);
+    RecordBoundedLookup(3, MSG_CACHE_ZERO, 0);
+    RecordCacheGuard(4, MSG_FACE_AFTER_ODD);
+    RecordCacheGuard(5, MSG_OVERFLOW);
+    RecordBoundedLookup(6, MSG_COUNT, 8);
+#elif defined(NATIVE_LOCALIZED_TEXT)
     RecordRawLookup(0, 19, 11);
     RecordRawLookup(1, 20, 5);
     RecordRawLookup(2, 21, 5);

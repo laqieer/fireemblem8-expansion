@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Dict, List, Mapping, Tuple
+from typing import Dict, List, Mapping, Sequence, Tuple
 
+from scripts.localization.game_locales.structural_completion import (
+    StructuralCompletionError,
+    _mask_c_comments_and_strings,
+)
 from scripts.texttools import textprocess
 
 from .control_streams import ControlStreamError, tokenize_payload
@@ -14,6 +18,16 @@ from .model import EnglishSourceEntry, GameCatalogError
 
 _DEFINITION_RE = re.compile(r"^\[([^\]]+)\]\s*=\s*(.+?)\s*$")
 _TOKEN_RE = re.compile(r"\[([^\[\]\r\n]+)\]")
+_HEADER_DIRECTIVE_RE = re.compile(
+    r"^\s*(?:#|%:)\s*(define|undef)\s+([A-Za-z_][A-Za-z0-9_]*)(.*)$"
+)
+_HEADER_CONDITIONAL_RE = re.compile(
+    r"^\s*(?:#|%:)\s*(if(?:n?def)?|elif(?:n?def)?|else|endif)\b(.*)$"
+)
+_HEADER_INTEGER_RE = re.compile(
+    r"(-?(?:0[xX][0-9A-Fa-f]+|[0-9]+))"
+    r"(?:[uU](?:ll|LL|[lL])?|(?:ll|LL|[lL])[uU]?)?"
+)
 
 _PRINTABLE_REPLACEMENTS = {
     "DashedLine": b"-",
@@ -213,3 +227,118 @@ def load_english_source_entries(
         )
 
     return tuple(by_id[target_id] for target_id in range(target_count))
+
+
+def _header_allocations(
+    header_path: Path, source_names: set[str],
+) -> Dict[str, Tuple[int, int]]:
+    try:
+        text = _mask_c_comments_and_strings(
+            _strict_utf8_text(header_path).replace("\\\n", "")
+        )
+    except StructuralCompletionError as error:
+        raise GameCatalogError(f"{header_path}: invalid allocation header: {error}") from error
+    lines = list(enumerate(text.splitlines(), 1))
+    nonempty = [(number, line) for number, line in lines if line.strip()]
+    guard_start = None
+    guard_name = None
+    if len(nonempty) >= 2:
+        guard = re.fullmatch(r"\s*(?:#|%:)\s*ifndef\s+([A-Za-z_]\w*)\s*", nonempty[0][1])
+        definition = _HEADER_DIRECTIVE_RE.fullmatch(nonempty[1][1])
+        if (
+            guard is not None
+            and definition is not None
+            and definition.group(1) == "define"
+            and definition.group(2) == guard.group(1)
+            and not definition.group(3).strip()
+        ):
+            guard_start = nonempty[0][0]
+            guard_name = guard.group(1)
+    guard_open = False
+    constants: Dict[str, Tuple[int, int]] = {}
+    seen: set[str] = set()
+    for line_number, line in lines:
+        conditional = _HEADER_CONDITIONAL_RE.fullmatch(line)
+        if conditional is not None:
+            action, tail = conditional.groups()
+            if line_number == guard_start:
+                guard_open = True
+            elif action == "endif" and guard_open and not tail.strip():
+                guard_open = False
+            else:
+                raise GameCatalogError(
+                    f"{header_path}:{line_number}: unsupported conditional allocation directive"
+                )
+            continue
+        directive = _HEADER_DIRECTIVE_RE.fullmatch(line)
+        if directive is None:
+            if line.strip():
+                raise GameCatalogError(
+                    f"{header_path}:{line_number}: unsupported allocation header syntax"
+                )
+            continue
+        action, name, tail = directive.groups()
+        if action == "undef":
+            raise GameCatalogError(
+                f"{header_path}:{line_number}: gameplay allocation {name} cannot be undefined"
+            )
+        value = tail.strip()
+        if not value and name not in source_names and name == (guard_name or "MSG_H"):
+            continue
+        if name in seen:
+            raise GameCatalogError(
+                f"{header_path}:{line_number}: gameplay allocation {name} is redefined"
+            )
+        while value.startswith("(") and value.endswith(")"):
+            value = value[1:-1].strip()
+        literal = None if tail.startswith("(") else _HEADER_INTEGER_RE.fullmatch(value)
+        if literal is None:
+            raise GameCatalogError(
+                f"{header_path}:{line_number}: unsupported gameplay allocation directive {name}"
+            )
+        digits = literal.group(1)
+        unsigned = digits.lstrip("-")
+        base = 16 if unsigned.lower().startswith("0x") else (
+            8 if len(unsigned) > 1 and unsigned.startswith("0") else 10
+        )
+        try:
+            number = int(digits, base)
+        except ValueError as error:
+            raise GameCatalogError(
+                f"{header_path}:{line_number}: invalid gameplay allocation literal {name}"
+            ) from error
+        seen.add(name)
+        constants[name] = (number, line_number)
+    if guard_open:
+        raise GameCatalogError(f"{header_path}: unterminated allocation header guard")
+    return constants
+
+
+def validate_english_source_header(
+    entries: Sequence[EnglishSourceEntry],
+    header_path: Path,
+) -> None:
+    source_names = {
+        entry.definition or f"MSG_{entry.target_id:03X}" for entry in entries
+    }
+    constants = _header_allocations(header_path, source_names)
+    if "MSG_COUNT" not in constants:
+        raise GameCatalogError(f"{header_path}: missing active MSG_COUNT allocation")
+    if constants["MSG_COUNT"][0] != len(entries):
+        raise GameCatalogError(f"{header_path}: MSG_COUNT differs from the active source")
+    for entry in entries:
+        name = entry.definition or f"MSG_{entry.target_id:03X}"
+        binding = constants.get(name)
+        if binding is None:
+            raise GameCatalogError(f"{header_path}: missing gameplay message allocation {name}")
+        if binding[0] != entry.target_id:
+            raise GameCatalogError(
+                f"{header_path}:{binding[1]}: {name} allocates 0x{binding[0]:04X}, "
+                f"but the selected English source owns 0x{entry.target_id:04X}"
+            )
+    unowned = sorted(set(constants) - source_names - {"MSG_COUNT"})
+    if unowned:
+        name = unowned[0]
+        raise GameCatalogError(
+            f"{header_path}:{constants[name][1]}: {name} has no active English source owner"
+        )

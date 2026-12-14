@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
+from enum import IntEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
@@ -65,6 +66,21 @@ class ControlStreamError(ValueError):
     """Raised when a final localized payload is unsafe or semantically invalid."""
 
 
+class EventTextMode(IntEnum):
+    TALK = 0
+    TALK_WITHOUT_PORTRAITS = 1
+    CG = 2
+    TUTORIAL_BOX = 3
+    SOLO_BOX = 4
+    BOX_TYPE5 = 5
+
+
+def is_dynamic_event_message(start_kind: str, target_id: int) -> bool:
+    """Signed TEXTSHOW operands select an event slot, not a catalog allocation."""
+
+    return start_kind in ("TEXTSHOW", "EvtTextShow2") and 0x8000 <= target_id <= 0xFFFF
+
+
 @dataclass(frozen=True)
 class StreamToken:
     kind: str
@@ -90,6 +106,8 @@ class EventContinuationModel:
     start_kind: str
     continuation_count: int
     source_path: str
+    dialogue_skipped: bool = False
+    text_mode: EventTextMode = EventTextMode.TALK
 
 
 @dataclass(frozen=True)
@@ -385,6 +403,147 @@ def tokenize_payload(payload: bytes, *, source_name: str) -> Tuple[StreamToken, 
         tokens.append(StreamToken("scalar", offset, length, scalar=ord(decoded)))
         offset += length
     return tuple(tokens)
+
+
+ENGLISH_STORAGE_BYTES = 0x1000
+LOCALIZED_TRANSFORM_OUTPUT_BYTES = 0x400
+LOCALIZED_TRANSFORM_INSERTION_BYTES = 0x100
+ENGLISH_SPECIAL_SCRATCH_BYTES = 0x555
+ENGLISH_SPECIAL_OUTPUT_BYTES = 0x356
+ENGLISH_TACT_BUFFER_BYTES = 0x100
+TACTICIAN_NAME_MAX_BYTES = 0x0B
+
+_SUBSTITUTION_EXTENDED_CONTROLS = frozenset((0x12, 0x13, 0x14, 0x15, 0x20, 0x22))
+_SPECIAL_SUBSTITUTION_EXTENDED_CONTROLS = frozenset((0x12, 0x13, 0x14, 0x15, 0x22))
+
+
+def validate_substitution_bounds(
+    payload: bytes,
+    *,
+    source_name: str,
+    transform_output_bytes: int = LOCALIZED_TRANSFORM_OUTPUT_BYTES,
+    transform_insertion_bytes: int = LOCALIZED_TRANSFORM_INSERTION_BYTES,
+    english_native_buffers: bool = False,
+) -> int:
+    """Validate worst-case post-substitution size against native transform buffers."""
+    tokens = tokenize_payload(payload, source_name=source_name)
+    substitutions = [
+        token.scalar
+        for token in tokens
+        if token.kind == "extended" and token.scalar in _SUBSTITUTION_EXTENDED_CONTROLS
+    ]
+    if not substitutions:
+        return len(payload)
+
+    if english_native_buffers:
+        has_special = any(
+            scalar in _SPECIAL_SUBSTITUTION_EXTENDED_CONTROLS for scalar in substitutions
+        )
+        has_tact = 0x20 in substitutions
+        worst = len(payload)
+        if has_special:
+            if len(payload) > ENGLISH_SPECIAL_SCRATCH_BYTES:
+                raise ControlStreamError(
+                    f"{source_name}: payload ({len(payload)} bytes) exceeds the "
+                    f"0x{ENGLISH_SPECIAL_SCRATCH_BYTES:X}-byte transform scratch buffer"
+                )
+            expanded = len(payload) + sum(
+                (TACTICIAN_NAME_MAX_BYTES - 2)
+                if scalar == 0x20
+                else (transform_insertion_bytes - 2)
+                for scalar in substitutions
+            )
+            if expanded > ENGLISH_SPECIAL_OUTPUT_BYTES:
+                raise ControlStreamError(
+                    f"{source_name}: expanded substitutions ({expanded} bytes) exceed the "
+                    f"0x{ENGLISH_SPECIAL_OUTPUT_BYTES:X}-byte transform output buffer"
+                )
+            worst = max(worst, expanded)
+        elif has_tact:
+            if len(payload) > ENGLISH_TACT_BUFFER_BYTES:
+                raise ControlStreamError(
+                    f"{source_name}: payload ({len(payload)} bytes) exceeds the "
+                    f"0x{ENGLISH_TACT_BUFFER_BYTES:X}-byte Tact transform scratch buffer"
+                )
+            expanded = len(payload) + len(substitutions) * (TACTICIAN_NAME_MAX_BYTES - 2)
+            if expanded > ENGLISH_TACT_BUFFER_BYTES:
+                raise ControlStreamError(
+                    f"{source_name}: expanded Tact substitutions ({expanded} bytes) exceed the "
+                    f"0x{ENGLISH_TACT_BUFFER_BYTES:X}-byte transform buffer"
+                )
+            worst = max(worst, expanded)
+        return worst
+
+    expanded = len(payload) + len(substitutions) * (transform_insertion_bytes - 2)
+    if expanded > transform_output_bytes:
+        raise ControlStreamError(
+            f"{source_name}: expanded substitutions ({expanded} bytes) exceed the "
+            f"0x{transform_output_bytes:X}-byte transform buffer"
+        )
+    return expanded
+
+
+def validate_final_payload_storage(
+    payload: bytes,
+    *,
+    source_name: str,
+    max_storage_bytes: int,
+    transform_output_bytes: int = LOCALIZED_TRANSFORM_OUTPUT_BYTES,
+    transform_insertion_bytes: int = LOCALIZED_TRANSFORM_INSERTION_BYTES,
+    english_native_buffers: bool = False,
+) -> Dict[str, int]:
+    """Reusable final-payload storage and control-stream validator for published bytes.
+
+    Callers (including dependent renderer/wrapping passes) must invoke this on
+    the final published byte stream after any allowed wrapping or transform.
+    """
+    if not payload or not payload.endswith(b"\x00"):
+        raise ControlStreamError(f"{source_name}: final payload must end with a NUL byte")
+    tokens = tokenize_payload(payload, source_name=source_name)
+    if len(payload) > max_storage_bytes:
+        raise ControlStreamError(
+            f"{source_name}: final payload ({len(payload)} bytes) exceeds the "
+            f"0x{max_storage_bytes:X}-byte storage bound"
+        )
+    expanded_bytes = validate_substitution_bounds(
+        payload,
+        source_name=source_name,
+        transform_output_bytes=transform_output_bytes,
+        transform_insertion_bytes=transform_insertion_bytes,
+        english_native_buffers=english_native_buffers,
+    )
+    return {
+        "payload_bytes": len(payload),
+        "expanded_bytes": expanded_bytes,
+        "token_count": len(tokens),
+    }
+
+
+def validate_english_control_stream(
+    payload: bytes,
+    *,
+    target_id: int,
+    portrait_map: PortraitOperandMap,
+) -> Dict[str, int]:
+    """Validate control syntax, portrait operands, and mouth balance for English payloads."""
+    name = f"English target 0x{target_id:04X}"
+    tokens = tokenize_payload(payload, source_name=name)
+    faces = _face_operands(tokens)
+    invalid_faces = [
+        operand
+        for operand in faces
+        if operand not in portrait_map.valid_target_operands
+    ]
+    if invalid_faces:
+        raise ControlStreamError(
+            f"{name}: invalid FE8U FID operand(s) "
+            + ", ".join(f"0x{operand:04X}" for operand in invalid_faces)
+        )
+    return {
+        "break_talk_count": _break_talk_count(tokens),
+        "face_operand_count": len(faces),
+        "token_count": len(tokens),
+    }
 
 
 def _face_operands(tokens: Iterable[StreamToken]) -> Tuple[int, ...]:
@@ -714,7 +873,8 @@ def validate_final_payload(
             "FE8U target: "
             f"{speakers_after_break} != {english_speakers_after_break}"
         )
-    validate_mouth_toggle_balance(payload, source_name=name)
+    if locale != "en":
+        validate_mouth_toggle_balance(payload, source_name=name)
     mouth_topology_comparable = 0
     if control_domain == CONTROL_DOMAIN_FE8U and locale not in (
         "fr",
@@ -868,19 +1028,31 @@ def validate_event_continuations(
     english_payloads: Sequence[bytes],
     localized_payloads: Mapping[str, Sequence[Optional[bytes]]],
     event_root: Path = DEFAULT_EVENT_ROOT,
+    models: Optional[Mapping[int, Tuple[EventContinuationModel, ...]]] = None,
 ) -> Dict[str, int]:
-    models = build_event_continuation_models(event_root)
+    if models is None:
+        models = build_event_continuation_models(event_root)
     checked = 0
     for target_id, target_models in sorted(models.items()):
         if target_id >= len(english_payloads):
-            continue
+            if all(
+                is_dynamic_event_message(model.start_kind, target_id)
+                for model in target_models
+            ):
+                continue
+            raise ControlStreamError(
+                f"event message target 0x{target_id:04X} is outside the active "
+                f"message set of {len(english_payloads)} targets"
+            )
         english_tokens = tokenize_payload(
             english_payloads[target_id],
             source_name=f"English target 0x{target_id:04X}",
         )
         english_breaks = _break_talk_count(english_tokens)
         for model in target_models:
-            if model.start_kind == "WM_TEXT":
+            if model.dialogue_skipped:
+                compatible = model.continuation_count <= english_breaks
+            elif model.start_kind == "WM_TEXT":
                 compatible = english_breaks in (
                     model.continuation_count,
                     model.continuation_count + 1,

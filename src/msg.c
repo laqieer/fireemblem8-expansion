@@ -11,6 +11,12 @@
 #include "scene.h"
 #include "text_utf8.h"
 
+#if defined(MODERN) && !FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
+#ifndef MSG_COUNT
+#include "constants/msg.h"
+#endif
+#endif
+
 #if FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
 #undef GetStringFromIndexInBuffer
 extern struct MsgBuffer sMsgString;
@@ -97,6 +103,64 @@ static void WriteBoundedMsgMarker(
         i++;
     }
     buffer[i] = '\0';
+}
+#endif
+
+#if defined(MODERN) && !FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
+static bool NativeMsgDecodeBounded(int index, char *buffer, u32 capacity)
+{
+    const u8 *input;
+    const u32 *current;
+    u32 node;
+    u32 symbol;
+    u32 length;
+    u32 bits;
+    u32 remainingBits;
+    u32 needed;
+
+    if (buffer == NULL || capacity == 0)
+        return FALSE;
+
+    if (index < 0 || index >= (int)MSG_COUNT)
+    {
+        WriteBoundedMsgMarker(buffer, capacity, LOCALIZED_GAME_TEXT_MARKER_INVALID);
+        return FALSE;
+    }
+
+    input = gMsgTable[index];
+    length = 0;
+    bits = 0;
+    remainingBits = 0;
+    for (;;)
+    {
+        current = gMsgHuffmanTableRoot;
+        do
+        {
+            if (remainingBits == 0)
+            {
+                bits = *input++;
+                remainingBits = 8;
+            }
+            node = *current;
+            current = &gMsgHuffmanTable[(bits & 1) ? node >> 16 : node & 0xFFFF];
+            bits >>= 1;
+            remainingBits--;
+            node = *current;
+        } while ((node & 0x80000000u) == 0);
+
+        symbol = node & 0xFFFF;
+        needed = (symbol & 0xFF00) ? 2 : 1;
+        if (needed > capacity - length)
+        {
+            WriteBoundedMsgMarker(buffer, capacity, LOCALIZED_GAME_TEXT_MARKER_OVERFLOW);
+            return FALSE;
+        }
+        buffer[length++] = symbol & 0xFF;
+        if (needed == 2)
+            buffer[length++] = symbol >> 8;
+        else if (symbol == 0)
+            return TRUE;
+    }
 }
 #endif
 
@@ -1044,6 +1108,8 @@ InsertPrefix(char *str, const char *prefix, bool capital)
     selectedPrefix = prefix == NULL ? GetStrPrefix((s8 *)str, capital) : prefix;
     prefixLength = NativeMsgUnboundedLength(selectedPrefix);
     capacity = str == (char *)MSG_BUFFER5 ? sizeof(sMsgString.buffer5) : 0;
+    if (capacity != 0)
+        sActiveMsgValid = FALSE;
 
     if (capacity == 0)
     {
@@ -1219,14 +1285,28 @@ char * GetStringFromIndex(int index)
     if (index == sActiveMsg)
 #endif
         return (char *)MSG_BUFFER1;
+#ifdef MODERN
+    if (NativeMsgDecodeBounded(index, (char *)&sMsgString, sizeof(sMsgString)))
+        SetMsgTerminator((signed char *)MSG_BUFFER1);
+#else
     CallARM_DecompText((const char *)gMsgTable[index], (char *)MSG_BUFFER1);
     SetMsgTerminator((signed char *)MSG_BUFFER1);
+#endif
     sActiveMsg = index;
 #ifdef MODERN
     sActiveMsgValid = TRUE;
 #endif
     return (char *)MSG_BUFFER1;
 }
+
+#ifdef MODERN
+char * GetStringFromIndexInBufferWithLimit(int index, char *buffer, u32 bufferCapacity)
+{
+    if (NativeMsgDecodeBounded(index, buffer, bufferCapacity))
+        SetMsgTerminator((signed char *)buffer);
+    return buffer;
+}
+#endif
 
 char * GetStringFromIndexInBuffer(int index, char *buffer)
 {
@@ -1350,9 +1430,11 @@ char * StringInsertSpecialPrefixByCtrl(void)
         cursor = next;
     }
 #elif defined(MODERN)
-    return NativeMsgTransform(
+    char *result = NativeMsgTransform(
         MSG_BUFFER2, sizeof(sMsgString.buffer2),
         MSG_BUFFER3, sizeof(sMsgString.buffer3), TRUE);
+    sActiveMsgValid = FALSE;
+    return result;
 #else
     u8 * r5 = MSG_BUFFER2;
     u8 * dst = MSG_BUFFER3;
@@ -1460,9 +1542,11 @@ char * StrInsertTact(void)
         cursor = next;
     }
 #elif defined(MODERN)
-    return NativeMsgTransform(
+    char *result = NativeMsgTransform(
         MSG_BUFFER4, sizeof(sMsgString.buffer4),
         MSG_BUFFER5, sizeof(sMsgString.buffer5), FALSE);
+    sActiveMsgValid = FALSE;
+    return result;
 #else
     u8 * r5 = MSG_BUFFER4;
     u8 * r4 = MSG_BUFFER5;

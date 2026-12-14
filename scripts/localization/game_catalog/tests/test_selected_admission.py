@@ -1,0 +1,804 @@
+"""Focused positive and negative tests for #374 selected text admission."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tools/gba-playtest/tests"))
+
+from host_mode import host_only_enabled  # noqa: E402
+from scripts.localization.game_catalog.build import (  # noqa: E402
+    GameCatalogError,
+    admit_english_catalog,
+    build_game_catalog,
+)
+from scripts.localization.game_catalog.compiled_inputs import (  # noqa: E402
+    CompiledInputError,
+    validate_compiled_references,
+    write_unit_observation,
+)
+from scripts.localization.game_catalog.control_streams import (  # noqa: E402
+    ControlStreamError,
+    ENGLISH_STORAGE_BYTES,
+    validate_final_payload_storage,
+)
+
+
+def _arm_compiler() -> str | None:
+    return shutil.which(os.environ.get("MODERN_CC", "arm-none-eabi-gcc"))
+
+
+def _write_minimal_english_set(directory: Path, *, count: int = 3) -> dict[str, Path]:
+    defs = directory / "textdefs.txt"
+    defs.write_text(
+        "[X] = 0\n"
+        "[LF] = 1\n"
+        "[A] = 3\n"
+        "[OpenLeft] = 0x08\n"
+        "[LoadFace] = 0x10\n"
+        "[FID_Eirika] = 0x02, 0x01\n"
+        "[BreakTalk] = 0x80, 0x04\n"
+        "[Tact] = 0x80, 0x20\n"
+        "[Item] = 0x80, 0x22\n",
+        encoding="utf-8",
+    )
+    texts = directory / "texts.txt"
+    header = directory / "msg.h"
+    text_lines = [
+        "#0x0\nZero[X]\n",
+        "## MSG_ONE\n[OpenLeft][LoadFace][FID_Eirika]First[BreakTalk]Second[A][X]\n",
+    ]
+    header_lines = [
+        "#ifndef MSG_H\n#define MSG_H\n",
+        "#define MSG_000 0x0000\n",
+        "#define MSG_ONE 0x0001\n",
+    ]
+    for idx in range(2, count):
+        name = f"MSG_{idx:03X}"
+        text_lines.append(f"## {name}\nEntry {idx}[X]\n")
+        header_lines.append(f"#define {name} 0x{idx:04X}\n")
+    header_lines.append(f"#define MSG_COUNT 0x{count:04X}\n#endif\n")
+    texts.write_text("".join(text_lines), encoding="utf-8")
+    header.write_text("".join(header_lines), encoding="utf-8")
+    return {"texts": texts, "defs": defs, "header": header}
+
+
+def _unit_dict(
+    compiler: str,
+    *,
+    logical_source: str,
+    source_path: Path,
+    object_path: Path,
+    extra_flags: tuple[str, ...] = (),
+) -> dict:
+    return {
+        "logical_source": logical_source,
+        "selected_source": str(source_path),
+        "compiler_input": str(source_path),
+        "object": str(object_path),
+        "preprocessor_argv": [],
+        "compiler_argv": [
+            compiler,
+            "-mcpu=arm7tdmi",
+            "-mthumb",
+            "-std=gnu11",
+            "-fgnu89-inline",
+            "-DMODERN=1",
+            "-I" + str(ROOT / "include"),
+            "-I" + str(ROOT),
+            *extra_flags,
+            "-c",
+            str(source_path),
+            "-o",
+            str(object_path),
+        ],
+    }
+
+
+def _write_context(path: Path, units: list[dict]) -> Path:
+    path.write_text(
+        json.dumps({
+            "schema_version": 1,
+            "kind": "fe8-selected-text-inputs",
+            "source_root": str(ROOT),
+            "linker": "arm-none-eabi-ld",
+            "units": units,
+        }),
+        encoding="utf-8",
+    )
+    return path
+
+
+class SelectedTextAdmissionHostTests(unittest.TestCase):
+    def test_selected_header_rejects_retired_rebound_conditional_and_unowned_allocations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            files = _write_minimal_english_set(work, count=3)
+            original = files["header"].read_text(encoding="utf-8")
+
+            report = admit_english_catalog(
+                english_texts_path=files["texts"],
+                english_definitions_path=files["defs"],
+                target_header_path=files["header"],
+                event_root_path=work,
+            )
+            self.assertEqual(report["target_count"], 3)
+
+            adverse_headers = (
+                original.replace("#define MSG_ONE 0x0001", "#define MSG_ONE 0x0002"),
+                original + "#define MSG_RETIRED 0xFFFF\n",
+                original + "#define MSG_RETIRED 0xFFFFu\n",
+                original + "#define MSG_RETIRED (1u + 2u)\n",
+                original + "#define RETIRED_ALIAS -1\n",
+                original + "#define RETIRED_ALIAS (1u + 2u)\n",
+                original + "#define RETIRED_ALIAS MSG_ONE\n",
+                original + "#undef MSG_ONE\n#define MSG_ONE (0x0001)\n",
+                original + "#define MSG_ONE (0x0001)\n",
+                original.replace(
+                    "#define MSG_ONE 0x0001",
+                    "#if 0\n#define MSG_ONE 0x0001\n#endif",
+                ),
+                original.replace(
+                    "#define MSG_ONE 0x0001",
+                    "#i\\\nf 0\n#define MSG_ONE 0x0001\n#endif",
+                ),
+                original.replace(
+                    "#define MSG_ONE 0x0001",
+                    "%:if 0\n#define MSG_ONE 0x0001\n%:endif",
+                ),
+                original.replace(
+                    "#define MSG_COUNT ",
+                    "// continued comment\\\n#define MSG_COUNT ",
+                ),
+                "\n".join(
+                    "/* " + line + " */" if line.startswith("#define MSG_COUNT ") else line
+                    for line in original.splitlines()
+                ) + "\n",
+                original + '#include "external-allocations.h"\n',
+            )
+            for bad_header in adverse_headers:
+                with self.subTest(bad_header=bad_header[:80]):
+                    files["header"].write_text(bad_header, encoding="utf-8")
+                    with self.assertRaises((GameCatalogError, ValueError)):
+                        admit_english_catalog(
+                            english_texts_path=files["texts"],
+                            english_definitions_path=files["defs"],
+                            target_header_path=files["header"],
+                            event_root_path=work,
+                        )
+
+            benign = (
+                original.replace("MSG_H", "MSG_PROJECT_CUSTOM_H").replace(
+                    "#define MSG_ONE 0x0001",
+                    "#defi\\\nne MSG_ONE ((0x0001u)) /* comment */",
+                ).replace(
+                    "#define MSG_002 0x0002",
+                    "%:define MSG_002 02UL",
+                )
+                + "/*\n#if 0\n#define MSG_COMMENTED_RETIRED 0xFFFF\n#endif\n*/\n"
+            )
+            files["header"].write_text(benign, encoding="utf-8")
+            self.assertEqual(
+                admit_english_catalog(
+                    english_texts_path=files["texts"],
+                    english_definitions_path=files["defs"],
+                    target_header_path=files["header"],
+                    event_root_path=work,
+                )["target_count"],
+                3,
+            )
+
+    def test_reusable_final_payload_storage_validator_enforces_raw_substitution_and_post_transform_bounds(self):
+        # Exact EN/qps raw limit 0x1000 passes; 0x1001 fails.
+        exact_en = b"A" * (ENGLISH_STORAGE_BYTES - 1) + b"\x00"
+        over_en = b"A" * ENGLISH_STORAGE_BYTES + b"\x00"
+        self.assertEqual(
+            validate_final_payload_storage(
+                exact_en,
+                source_name="exact-en",
+                max_storage_bytes=ENGLISH_STORAGE_BYTES,
+                english_native_buffers=True,
+            )["payload_bytes"],
+            ENGLISH_STORAGE_BYTES,
+        )
+        with self.assertRaisesRegex(ControlStreamError, "storage bound"):
+            validate_final_payload_storage(
+                over_en,
+                source_name="over-en",
+                max_storage_bytes=ENGLISH_STORAGE_BYTES,
+                english_native_buffers=True,
+            )
+
+        # Post-transform wrapping overflow: fits before newline insertion, overflows after.
+        pre_wrap = b"A" * 30 + b"\x00"
+        post_wrap = b"A" * 15 + b"\x01" + b"A" * 15 + b"\x00"
+        validate_final_payload_storage(
+            pre_wrap, source_name="pre-wrap", max_storage_bytes=31,
+        )
+        with self.assertRaisesRegex(ControlStreamError, "storage bound"):
+            validate_final_payload_storage(
+                post_wrap, source_name="post-wrap", max_storage_bytes=31,
+            )
+
+        # EN/qps substitution overflow (Tact buffer 0x100 and Special buffer 0x356).
+        tact_ok = b"A" * 20 + b"\x80\x20\x00"
+        tact_over = b"A" * 250 + b"\x80\x20\x00"
+        validate_final_payload_storage(
+            tact_ok,
+            source_name="tact-ok",
+            max_storage_bytes=ENGLISH_STORAGE_BYTES,
+            english_native_buffers=True,
+        )
+        with self.assertRaisesRegex(ControlStreamError, "transform"):
+            validate_final_payload_storage(
+                tact_over,
+                source_name="tact-over",
+                max_storage_bytes=ENGLISH_STORAGE_BYTES,
+                english_native_buffers=True,
+            )
+
+        item_over_en = b"\x80\x22" * 4 + b"\x00"
+        with self.assertRaisesRegex(ControlStreamError, "transform"):
+            validate_final_payload_storage(
+                item_over_en,
+                source_name="item-over-en",
+                max_storage_bytes=ENGLISH_STORAGE_BYTES,
+                english_native_buffers=True,
+            )
+
+        # CJK transform buffer 0x400: 2 items pass, 5 items overflow.
+        validate_final_payload_storage(
+            b"\x80\x22" * 2 + b"\x00",
+            source_name="cjk-item-ok",
+            max_storage_bytes=0x1600,
+            english_native_buffers=False,
+        )
+        with self.assertRaisesRegex(ControlStreamError, "transform"):
+            validate_final_payload_storage(
+                b"\x80\x22" * 5 + b"\x00",
+                source_name="cjk-item-over",
+                max_storage_bytes=0x1600,
+                english_native_buffers=False,
+            )
+
+        # Malformed/truncated controls and embedded/missing NUL fail without deleting bytes.
+        for bad in (b"abc", b"a\x00b\x00", b"\x10\x01\x00", b"\x80\x00", b"\x80\x01\x00"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ControlStreamError):
+                    validate_final_payload_storage(
+                        bad,
+                        source_name="malformed",
+                        max_storage_bytes=ENGLISH_STORAGE_BYTES,
+                    )
+
+    def test_admit_english_cli_preserves_previous_publication_on_rejection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            files = _write_minimal_english_set(work, count=3)
+            output = work / "admission.json"
+            cmd = [
+                sys.executable, "-B", "-m", "scripts.localization.game_catalog",
+                "admit-english",
+                "--english-texts", str(files["texts"]),
+                "--english-definitions", str(files["defs"]),
+                "--target-header", str(files["header"]),
+                "--event-root", str(work),
+                "--output", str(output),
+            ]
+            ok = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=30)
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+            prior_bytes = output.read_bytes()
+
+            # Mutate with an unknown control token -> must fail and preserve prior output bytes.
+            original_texts = files["texts"].read_text(encoding="utf-8")
+            files["texts"].write_text(
+                original_texts.replace("Zero[X]", "Zero[UnknownCtrl][X]"),
+                encoding="utf-8",
+            )
+            bad = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertEqual(output.read_bytes(), prior_bytes)
+
+            # Mutate with an oversized >4096B English message -> must fail and preserve prior output bytes.
+            files["texts"].write_text(
+                original_texts.replace("Zero[X]", "Z" * 4096 + "[X]"),
+                encoding="utf-8",
+            )
+            bad2 = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(bad2.returncode, 0)
+            self.assertIn("storage bound", bad2.stderr)
+            self.assertEqual(output.read_bytes(), prior_bytes)
+
+
+@unittest.skipIf(host_only_enabled(), "explicit host-only lane excludes ARM compiler checks")
+class SelectedTextAdmissionNativeTests(unittest.TestCase):
+    def setUp(self):
+        self.compiler = _arm_compiler()
+        if self.compiler is None:
+            self.skipTest("selected ARM compiler is unavailable")
+
+    def test_compiled_references_validate_constants_nested_positional_fields_tables_and_excludes_non_ids(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            source = work / "unit.c"
+            obj = work / "unit.o"
+            ctx = _write_context(
+                work / "ctx.json",
+                [_unit_dict(self.compiler, logical_source="src/unit.c", source_path=source, object_path=obj)],
+            )
+
+            # Complete constant expressions across calls and struct fields.
+            forms = (
+                ("void F(void) {{ GetStringFromIndex({value}); }}", False),
+                ("void F(void) {{ StartTalkMsg(1, 1, {value}); }}", False),
+                ("void F(void) {{ StartTalkMsgExt(1, 1, {value}, 0); }}", False),
+                ("const struct ItemData R = {{.nameTextId = {value}}};", True),
+                ("const struct ItemData R = {{.descTextId = {value}}};", True),
+                ("const struct ItemData R = {{.useDescTextId = {value}}};", True),
+                ("const struct ItemData R[] = {{[0].nameTextId = {value}}};", True),
+            )
+            for form, narrow_u16 in forms:
+                for value, valid in (
+                    ("(1u)", True),
+                    ("3u - 2u", True),
+                    ("(u16)65536u", True),
+                    ("(u16)(65535u + 2u)", True),
+                    ("sizeof(u16)", True),
+                    (r"'\1'", True),
+                    ("65537u", narrow_u16),
+                    ("4294967297ULL", True),
+                    ("(1u + 2u)", False),
+                    ("-1", False),
+                    ("(u16)-1", False),
+                    ("sizeof(u32)", False),
+                    ("'3'", False),
+                ):
+                    with self.subTest(form=form, value=value):
+                        source.write_text(
+                            '#include "global.h"\n#include "bmitem.h"\n#include "scene.h"\n'
+                            + form.format(value=value) + "\n",
+                            encoding="ascii",
+                        )
+                        if valid:
+                            validate_compiled_references(ctx, target_count=3)
+                        else:
+                            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                                validate_compiled_references(ctx, target_count=3)
+
+            # Non-ID fields, ExpansionMsgId typedef, nested/positional fields, local structs, and ID tables.
+            cases = (
+                ('struct P { const char *msg; }; const struct P p = {.msg = "text"};', True),
+                ("struct P { int *msg[2]; }; const struct P p = {.msg = {0, 0}};", True),
+                ("struct P { struct { int a, b; } msg; }; const struct P p = {.msg = {3, 4}};", True),
+                ('#include "expansion_locale.h"\nstruct E { ExpansionMsgId msg; }; const struct E e = {.msg = 99};', True),
+                ("struct Inner { u16 msgId; }; struct Outer { struct Inner in[2]; }; const struct Outer o = {{{1}, {2}}};", True),
+                ("struct Inner { u16 msgId; }; struct Outer { struct Inner in[2]; }; const struct Outer o = {{{1}, {3}}};", False),
+                ('#include "uimenu.h"\nconst struct MenuItemDef m = {0, 0, 3, 0, 0, 0, 0, 0};', False),
+                ('#include "bmguide.h"\nconst struct GuideEnt g = {.details = 3};', False),
+                ("const u16 gIds[] = {1, 3}; void F(int i) { GetStringFromIndex(gIds[i]); }", False),
+                ('#include "uimenu.h"\nvoid F(void) { struct MenuItemDef m = {0, 0, 3, 0, 0, 0, 0, 0}; (void)m; }', False),
+                ("struct Inner { u16 msgId; }; struct Outer { struct Inner in[2]; }; void F(void) { struct Outer o = {{{1}, {3}}}; (void)o; }", False),
+                ('#include "scene.h"\nvoid F(void) { GetStringFromIndex((StartTalkMsg(1, 1, 3), 1)); }', False),
+                ("void F(void) { enum { M = 3 }; GetStringFromIndex(__builtin_bswap16(M << 8)); }", False),
+                ("#if __INCLUDE_LEVEL__ == 0\ntypedef u16 Mid;\n#else\ntypedef u8 Mid;\n#endif\nvoid F(void) { GetStringFromIndex((Mid)256u); }", False),
+                ("#if __INCLUDE_LEVEL__ == 0\ntypedef u8 Mid;\n#else\ntypedef u16 Mid;\n#endif\nvoid F(void) { GetStringFromIndex((Mid)256u); }", True),
+            )
+            for body, valid in cases:
+                with self.subTest(body=body[:70]):
+                    source.write_text('#include "global.h"\n' + body + "\n", encoding="ascii")
+                    if valid:
+                        validate_compiled_references(ctx, target_count=3)
+                    else:
+                        with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                            validate_compiled_references(ctx, target_count=3)
+
+    def test_shop_wrapper_offset_boundary_and_custom_offset_table(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            shop_src = work / "shop.c"
+            ctx = _write_context(
+                work / "ctx.json",
+                [_unit_dict(self.compiler, logical_source="src/bmshop.c", source_path=shop_src, object_path=work / "shop.o")],
+            )
+            template = (
+                '#include "global.h"\n#include "bmshop.h"\n'
+                "int CONST_DATA gShopDialogueOffsetLut[] = {{ {offsets} }};\n"
+                "void CallShop(struct ProcShop *p) {{ StartShopDialogue({base}, p); }}\n"
+            )
+            # With offsets {0, 1, 2} and target_count=10: base=7 -> 7,8,9 (ok); base=8 -> 8,9,10 (fail).
+            shop_src.write_text(template.format(offsets="0, 1, 2", base=7), encoding="ascii")
+            _, stats = validate_compiled_references(ctx, target_count=10)
+            self.assertEqual(stats["shop_call_count"], 3)
+
+            shop_src.write_text(template.format(offsets="0, 1, 2", base=8), encoding="ascii")
+            with self.assertRaisesRegex(CompiledInputError, "offset 2"):
+                validate_compiled_references(ctx, target_count=10)
+
+            # With replaced offset table {0, 1, 2, 3}: base=7 now fails at offset 3 while base=6 passes.
+            shop_src.write_text(template.format(offsets="0, 1, 2, 3", base=7), encoding="ascii")
+            with self.assertRaisesRegex(CompiledInputError, "offset 3"):
+                validate_compiled_references(ctx, target_count=10)
+
+            shop_src.write_text(template.format(offsets="0, 1, 2, 3", base=6), encoding="ascii")
+            _, stats2 = validate_compiled_references(ctx, target_count=10)
+            self.assertEqual(stats2["shop_call_count"], 4)
+
+    def test_active_included_vs_excluded_inactive_events_portraits_and_continuations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            files = _write_minimal_english_set(work, count=3)
+            ev_inc = work / "active_ev.h"
+            ev_src = work / "events.c"
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/events_script.c",
+                        source_path=ev_src,
+                        object_path=work / "events.o",
+                        extra_flags=("-I" + str(work), "-include", str(files["header"])),
+                    )
+                ],
+            )
+
+            # Excluded #if 0 invalid event must NOT fail; active included event with matching BreakTalk/TEXTCONT passes.
+            ev_inc.write_text(
+                "CONST_DATA EventScr ActiveEv[] = {\n"
+                "    EvtTextStart\n"
+                "    EvtTextShow(MSG_ONE)\n"
+                "    EvtTextWaitLock\n"
+                "    EvtContinueText\n"
+                "    EvtTextWaitLock\n"
+                "    EvtTextRemoveAll\n"
+                "    EvtReturn\n"
+                "};\n",
+                encoding="ascii",
+            )
+            ev_src.write_text(
+                '#include "global.h"\n#include "eventscript.h"\n'
+                "#if 0\n"
+                "CONST_DATA EventScr ExcludedInactive[] = { EvtTextShow(0x00FF) EvtReturn };\n"
+                "#endif\n"
+                '#include "active_ev.h"\n',
+                encoding="ascii",
+            )
+            report = admit_english_catalog(
+                english_texts_path=files["texts"],
+                english_definitions_path=files["defs"],
+                target_header_path=files["header"],
+                compile_context_path=ctx,
+            )
+            self.assertEqual(report["reference_admission"]["event_message_count"], 1)
+            self.assertEqual(report["control_stream"]["modeled_target_count"], 1)
+
+            # Active dangling event ID, slot-2 indirect dangling ID, invalid portrait, invalid speaker slot,
+            # and BreakTalk/TEXTCONT mismatch must all fail.
+            bad_events = (
+                ("EvtTextShow(0x0003)", "outside the active message set"),
+                ("EvtSetSlot(2, 0x0003) EvtTextShow(0xFFFF)", "outside the active message set"),
+                ("EvtDisplayPopupSilently(0x0003, 0, 0)", "outside the active message set"),
+                ("WmEvtShowText(0x0003, 0)", "outside the active message set"),
+                ("EvtDisplayFace(0, 0x01FE)", "not an active portrait"),
+                ("EvtDisplayFace(9, 2)", "speaker slot"),
+                ("EvtTextStart EvtTextShow(MSG_ONE) EvtTextRemoveAll", "BreakTalk"),
+            )
+            for body, pattern in bad_events:
+                with self.subTest(body=body):
+                    ev_inc.write_text(
+                        f"CONST_DATA EventScr ActiveEv[] = {{ {body} EvtReturn }};\n",
+                        encoding="ascii",
+                    )
+                    with self.assertRaisesRegex(GameCatalogError, pattern):
+                        admit_english_catalog(
+                            english_texts_path=files["texts"],
+                            english_definitions_path=files["defs"],
+                            target_header_path=files["header"],
+                            compile_context_path=ctx,
+                        )
+
+    def test_mixed_inherited_and_replacement_tables_both_validated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            files = _write_minimal_english_set(work, count=3)
+            inherited = work / "inherited_classes.c"
+            replaced = work / "project_characters.c"
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/data_classes.c",
+                        source_path=inherited,
+                        object_path=work / "data_classes.o",
+                    ),
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/data_characters.c",
+                        source_path=replaced,
+                        object_path=work / "data_characters.o",
+                    ),
+                ],
+            )
+            inherited.write_text(
+                '#include "global.h"\n#include "bmunit.h"\n'
+                "const struct ClassData gInheritedClasses[] = {{.nameTextId = 1, .descTextId = 2}};\n",
+                encoding="ascii",
+            )
+            replaced.write_text(
+                '#include "global.h"\n#include "bmunit.h"\n'
+                "const struct CharacterData gProjectChars[] = {{.nameTextId = 0, .descTextId = 1}};\n",
+                encoding="ascii",
+            )
+            report = admit_english_catalog(
+                english_texts_path=files["texts"],
+                english_definitions_path=files["defs"],
+                target_header_path=files["header"],
+                compile_context_path=ctx,
+            )
+            self.assertEqual(report["reference_admission"]["observed_unit_count"], 2)
+            self.assertEqual(report["reference_admission"]["retained_field_count"], 4)
+
+            # Mutate inherited unit -> rejected.
+            inherited.write_text(
+                '#include "global.h"\n#include "bmunit.h"\n'
+                "const struct ClassData gInheritedClasses[] = {{.nameTextId = 1, .descTextId = 3}};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(GameCatalogError, "outside the active message set"):
+                admit_english_catalog(
+                    english_texts_path=files["texts"],
+                    english_definitions_path=files["defs"],
+                    target_header_path=files["header"],
+                    compile_context_path=ctx,
+                )
+
+            # Restore inherited, mutate replaced project unit -> rejected.
+            inherited.write_text(
+                '#include "global.h"\n#include "bmunit.h"\n'
+                "const struct ClassData gInheritedClasses[] = {{.nameTextId = 1, .descTextId = 2}};\n",
+                encoding="ascii",
+            )
+            replaced.write_text(
+                '#include "global.h"\n#include "bmunit.h"\n'
+                "const struct CharacterData gProjectChars[] = {{.nameTextId = 4, .descTextId = 1}};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(GameCatalogError, "outside the active message set"):
+                admit_english_catalog(
+                    english_texts_path=files["texts"],
+                    english_definitions_path=files["defs"],
+                    target_header_path=files["header"],
+                    compile_context_path=ctx,
+                )
+
+    def test_per_unit_make_observations_do_zero_work_when_unchanged_and_rebuild_only_changed_unit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            shared_h = work / "shared.h"
+            shared_h.write_text("#define SHARED_MSG_ID 1\n", encoding="ascii")
+            u1_src = work / "u1.c"
+            u2_src = work / "u2.c"
+            u1_src.write_text(
+                '#include "global.h"\n#include "shared.h"\n'
+                "void U1(void) { GetStringFromIndex(SHARED_MSG_ID); }\n",
+                encoding="ascii",
+            )
+            u2_src.write_text(
+                '#include "global.h"\nvoid U2(void) { GetStringFromIndex(2); }\n',
+                encoding="ascii",
+            )
+            u1_obs = work / "u1.textobs.json"
+            u2_obs = work / "u2.textobs.json"
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/u1.c",
+                        source_path=u1_src,
+                        object_path=work / "u1.o",
+                        extra_flags=("-I" + str(work),),
+                    ),
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/u2.c",
+                        source_path=u2_src,
+                        object_path=work / "u2.o",
+                        extra_flags=("-I" + str(work),),
+                    ),
+                ],
+            )
+            mk = work / "obs.mk"
+            mk.write_text(
+                f"PYTHON := {sys.executable}\n"
+                f"CTX := {ctx}\n"
+                f"all: {u1_obs} {u2_obs}\n"
+                f"{u1_obs}: {u1_src} $(CTX)\n"
+                f"\t@echo REBUILD u1\n"
+                f"\t@$(PYTHON) -B -m scripts.localization.game_catalog observe-unit "
+                f"--compile-context $(CTX) --logical-source src/u1.c --output $@ --depfile {work}/u1.textobs.d\n"
+                f"{u2_obs}: {u2_src} $(CTX)\n"
+                f"\t@echo REBUILD u2\n"
+                f"\t@$(PYTHON) -B -m scripts.localization.game_catalog observe-unit "
+                f"--compile-context $(CTX) --logical-source src/u2.c --output $@ --depfile {work}/u2.textobs.d\n"
+                f"-include {work}/u1.textobs.d {work}/u2.textobs.d\n",
+                encoding="ascii",
+            )
+            env = {**os.environ, "PYTHONPATH": str(ROOT)}
+            cold = subprocess.run(
+                ["make", "--no-print-directory", "-f", str(mk), "all"],
+                cwd=ROOT, capture_output=True, text=True, env=env, timeout=60,
+            )
+            self.assertEqual(cold.returncode, 0, cold.stdout + cold.stderr)
+            self.assertEqual(cold.stdout.splitlines(), ["REBUILD u1", "REBUILD u2"])
+            m1_before = u1_obs.stat().st_mtime_ns
+            m2_before = u2_obs.stat().st_mtime_ns
+
+            # Unchanged warm build must execute ZERO observe-unit commands.
+            warm = subprocess.run(
+                ["make", "--no-print-directory", "-f", str(mk), "all"],
+                cwd=ROOT, capture_output=True, text=True, env=env, timeout=60,
+            )
+            self.assertEqual(warm.returncode, 0, warm.stdout + warm.stderr)
+            self.assertNotIn("REBUILD", warm.stdout)
+            self.assertEqual(u1_obs.stat().st_mtime_ns, m1_before)
+            self.assertEqual(u2_obs.stat().st_mtime_ns, m2_before)
+
+            # Updating shared.h with a non-semantic change must rebuild u1 once and
+            # then run ZERO rebuilds on the following unchanged build (no mtime stall).
+            time.sleep(0.05)
+            shared_h.write_text("#define SHARED_MSG_ID 1\n#define UNRELATED 2\n", encoding="ascii")
+            non_sem = subprocess.run(
+                ["make", "--no-print-directory", "-f", str(mk), "all"],
+                cwd=ROOT, capture_output=True, text=True, env=env, timeout=60,
+            )
+            self.assertEqual(non_sem.returncode, 0, non_sem.stdout + non_sem.stderr)
+            self.assertEqual(non_sem.stdout.splitlines(), ["REBUILD u1"])
+            warm_after_non_sem = subprocess.run(
+                ["make", "--no-print-directory", "-f", str(mk), "all"],
+                cwd=ROOT, capture_output=True, text=True, env=env, timeout=60,
+            )
+            self.assertEqual(warm_after_non_sem.returncode, 0, warm_after_non_sem.stdout + warm_after_non_sem.stderr)
+            self.assertNotIn("REBUILD", warm_after_non_sem.stdout)
+
+            # Updating shared.h (only included by u1.c via generated .textobs.d) must rebuild ONLY u1!
+            time.sleep(0.05)
+            shared_h.write_text("#define SHARED_MSG_ID 5\n", encoding="ascii")
+            inc = subprocess.run(
+                ["make", "--no-print-directory", "-f", str(mk), "all"],
+                cwd=ROOT, capture_output=True, text=True, env=env, timeout=60,
+            )
+            self.assertEqual(inc.returncode, 0, inc.stdout + inc.stderr)
+            self.assertEqual(inc.stdout.splitlines(), ["REBUILD u1"])
+            self.assertEqual(u2_obs.stat().st_mtime_ns, m2_before)
+            # And validating against target_count=3 now rejects u1's updated ID 5 using the cached .textobs.json!
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+    def test_release_o2_static_const_text_bg_scalar_arrays_cross_unit_and_type_precision(self):
+        from scripts.localization.game_catalog.compiled_inputs import (
+            _parse_dwarf_int,
+            load_valid_portrait_ids,
+        )
+
+        # DWARF int helper: empty input and DW_OP_plus_uconst block.
+        self.assertIsNone(_parse_dwarf_int(""))
+        self.assertIsNone(_parse_dwarf_int("(data1)"))
+        self.assertEqual(
+            _parse_dwarf_int("2 byte block: 23 0c \t(DW_OP_plus_uconst: 12)"),
+            12,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            # Fail-closed portrait registry loader.
+            with self.assertRaises(CompiledInputError):
+                load_valid_portrait_ids(work)
+
+            src1 = work / "u1.c"
+            src2 = work / "u2.c"
+            ctx_single = _write_context(
+                work / "ctx1.json",
+                [
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/u1.c",
+                        source_path=src1,
+                        object_path=work / "u1.o",
+                        extra_flags=("-O2", "-g0", "-DNDEBUG"),
+                    )
+                ],
+            )
+            ctx_pair = _write_context(
+                work / "ctx2.json",
+                [
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/u1.c",
+                        source_path=src1,
+                        object_path=work / "u1.o",
+                        extra_flags=("-O2", "-g0", "-DNDEBUG"),
+                    ),
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/u2.c",
+                        source_path=src2,
+                        object_path=work / "u2.o",
+                        extra_flags=("-O2", "-g0", "-DNDEBUG"),
+                    ),
+                ],
+            )
+
+            # Release -O2 static const table and static const struct must NOT be folded away.
+            for body in (
+                "static const u16 sIds[2] = {1, 99}; void F(void) { GetStringFromIndex(sIds[1]); }",
+                '#include "bmitem.h"\nstatic const struct ItemData sItem = {.nameTextId = 99}; u16 G(void) { return sItem.nameTextId; }',
+                '#include "sio.h"\nconst struct LinkArenaRuleInfo r = {.labelTextId = 1, .optionTextId = {2, 99}};',
+                '#include "eventscript.h"\n#include "EAstdlib.h"\n#include "eventcall.h"\n#include "EA_Standard_Library/Convo_Helpers.h"\n'
+                "CONST_DATA EventScr EvBg[] = { Text_BG(1, 99) EvtReturn };",
+                "const u16 gUnitIds[] = {100, 200}; void F(int i) { GetStringFromIndex(gUnitIds[i] != 0 ? 1 : 99); }",
+                "const u16 gIds[] = {1, 2}; void F(int i) { GetStringFromIndex(gIds[i] + 1); }",
+                "void F1(void) { static const struct A { u16 other; u16 pad; } x = {1, 0}; (void)x; }\n"
+                "void F2(void) { static const struct B { u16 msgId; u16 pad; } x = {99, 0}; (void)x; }",
+            ):
+                with self.subTest(reject_body=body[:65]):
+                    src1.write_text('#include "global.h"\n' + body + "\n", encoding="ascii")
+                    with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                        validate_compiled_references(ctx_single, target_count=3)
+
+            # Valid precision controls that must NOT falsely fail.
+            for body in (
+                '#include "expansion_locale.h"\nvoid Sink(void *);\n'
+                "struct E { ExpansionMsgId msg; }; void F(void) { struct E e = {.msg = 99}; Sink(&e); }",
+                "const u16 gUnitIds[] = {100, 200}; void F(int i) { GetStringFromIndex(gUnitIds[i] != 0 ? 1 : 2); }",
+                "void F1(void) { static const struct A { u16 other; u16 pad; } x = {99, 0}; (void)x; }\n"
+                "void F2(void) { static const struct B { u16 msgId; u16 pad; } x = {1, 0}; (void)x; }",
+                '#include "eventscript.h"\n#include "EAstdlib.h"\n#include "eventcall.h"\n#include "EA_Standard_Library/Convo_Helpers.h"\n'
+                "CONST_DATA EventScr EvBg[] = { Text_BG(1, 2) EvtReturn };",
+            ):
+                with self.subTest(accept_body=body[:65]):
+                    src1.write_text('#include "global.h"\n' + body + "\n", encoding="ascii")
+                    validate_compiled_references(ctx_single, target_count=3)
+
+            # Cross-unit >64-element global array and static-shadowing isolation.
+            src1.write_text(
+                '#include "global.h"\nconst u16 gBigIds[70] = { [0] = 1, [69] = 99 };\n',
+                encoding="ascii",
+            )
+            src2.write_text(
+                '#include "global.h"\nextern const u16 gBigIds[70];\n'
+                "void ReadBig(int i) { GetStringFromIndex(gBigIds[i]); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx_pair, target_count=3)
+
+            # Static array in u2 must NOT shadow global array in u1 for another consumer.
+            src1.write_text(
+                '#include "global.h"\nconst u16 gShared[2] = { 1, 99 };\n'
+                "extern void ReadGlobal(int i);\n"
+                "void CallGlobal(int i) { GetStringFromIndex(gShared[i]); }\n",
+                encoding="ascii",
+            )
+            src2.write_text(
+                '#include "global.h"\nstatic const u16 gShared[2] = { 0, 1 };\n'
+                "void ReadLocal(int i) { GetStringFromIndex(gShared[i]); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx_pair, target_count=3)
+
+
+if __name__ == "__main__":
+    unittest.main()
