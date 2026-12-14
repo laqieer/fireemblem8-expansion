@@ -31,7 +31,10 @@ INT_RE = re.compile(r"^[-+]?(?:0|[1-9][0-9]*)$")
 FLOAT_RE = re.compile(
     r"^[-+]?(?:(?:[0-9]+\.[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?|[0-9]+[eE][-+]?[0-9]+)$"
 )
-FORBIDDEN_PLAIN_STARTS = frozenset("@`&*!%,]}?|>")
+FORBIDDEN_PLAIN_STARTS = frozenset("@`&*!%,]}?|>#")
+FORBIDDEN_YAML_CHAR_RE = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x84\x86-\x9f\ud800-\udfff\ufffe\uffff]"
+)
 DOUBLE_ESCAPES = {
     "0": "\0",
     "a": "\a",
@@ -225,8 +228,11 @@ def _scan_double_quoted(text: str, start: int, lineno: int) -> tuple[str, int]:
 
 def _check_trailing_comment(rest: str, lineno: int) -> None:
     stripped = rest.lstrip(" \t")
-    if stripped and not stripped.startswith("#"):
-        raise YamlError(f"line {lineno}: unexpected trailing content {stripped!r}")
+    if not stripped:
+        return
+    if stripped.startswith("#") and rest[0] in (" ", "\t"):
+        return
+    raise YamlError(f"line {lineno}: unexpected trailing content {stripped!r}")
 
 
 def _split_mapping_entry(content: str, lineno: int) -> tuple[str, str] | None:
@@ -319,7 +325,9 @@ class _FlowParser:
                 if ch == "\n":
                     self.lineno += 1
                 self.pos += 1
-            elif ch == "#":
+            elif ch == "#" and (
+                self.pos == 0 or self.text[self.pos - 1] in (" ", "\t", "\n")
+            ):
                 while self.pos < self.n and self.text[self.pos] != "\n":
                     self.pos += 1
             else:
@@ -474,6 +482,13 @@ class _YamlParser:
         normalized = text.replace("\r\n", "\n")
         if "\r" in normalized:
             raise YamlError("bare carriage return is not allowed in YAML")
+        bad_char = FORBIDDEN_YAML_CHAR_RE.search(normalized)
+        if bad_char is not None:
+            lineno = normalized.count("\n", 0, bad_char.start()) + 1
+            cp = ord(bad_char.group(0))
+            raise YamlError(
+                f"line {lineno}: forbidden non-printable character U+{cp:04X} in YAML"
+            )
         self.ended_with_newline = normalized.endswith("\n")
         self.lines = (
             normalized[:-1].split("\n")
@@ -1177,11 +1192,20 @@ def _validate_case_procedure_field(
             bool(re.search(r"\bnegative\s+controls?\b", text)),
         ),
         (
-            "dependencies/conflicts/interactions and save expectations",
-            bool(
-                re.search(r"\b(?:dependencies|conflicts|interactions)\b", text)
-                and re.search(r"\bsave(?:s|\b)", text)
-            ),
+            "dependencies",
+            bool(re.search(r"\bdependenc(?:y|ies)\b", text)),
+        ),
+        (
+            "conflicts",
+            bool(re.search(r"\bconflicts?\b", text)),
+        ),
+        (
+            "interactions",
+            bool(re.search(r"\binteractions?\b", text)),
+        ),
+        (
+            "save expectations",
+            bool(re.search(r"\bsaves?\b", text)),
         ),
         (
             "deterministic automation mapping",
@@ -1327,6 +1351,203 @@ def validate_chooser_text(text: str) -> list[str]:
     return errors
 
 
+# ---------------------------------------------------------------------------
+# Independent Test-Owned YAML Fixtures (decoupled from committed form spelling)
+# ---------------------------------------------------------------------------
+
+FEATURE_FIXTURE = """\
+name: Feature request
+description: Propose a reusable framework capability.
+title: "[Feature]: "
+labels: ["enhancement"]
+assignees: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe a reusable framework capability and link https://github.com/laqieer/fireemblem8-expansion/issues/54.
+  - type: textarea
+    id: feature_description
+    attributes:
+      label: Detailed feature description
+      description: Explain the behavior and integration surface.
+    validations:
+      required: true
+  - type: textarea
+    id: request_reason
+    attributes:
+      label: Request reason
+      description: Explain why the framework should own this capability.
+    validations:
+      required: true
+  - type: textarea
+    id: use_cases
+    attributes:
+      label: Reusable use cases
+      description: Give at least two plausible project uses.
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies_conflicts
+    attributes:
+      label: Dependencies and conflicts
+      description: List dependencies, dependents, conflicts, and shared seams.
+    validations:
+      required: true
+  - type: textarea
+    id: configuration
+    attributes:
+      label: Configuration and compatibility
+      description: Describe default behavior, optional flags, and compatibility impact.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance_criteria
+    attributes:
+      label: Observable acceptance criteria
+      description: List measurable outcomes and proving evidence.
+    validations:
+      required: true
+  - type: textarea
+    id: tester_cases
+    attributes:
+      label: Proposed tester-facing cases
+      description: >
+        Define at least one stable case ID linked to this issue. Include the supported
+        configuration/profile or artifact; prerequisites and clean starting state; exact
+        actions/inputs; observable expected result; default/disabled negative control;
+        dependencies, conflicts, interactions, and save expectations;
+        deterministic host/ROM automation mapping or a precise manual-only visual/audio/UX
+        reason; reset/cleanup; limitations and unsupported configurations. Tracked by issue #54.
+      placeholder: |
+        Case ID: TC-AREA-001
+        Limitations/unsupported configurations:
+    validations:
+      required: true
+  - type: textarea
+    id: non_goals
+    attributes:
+      label: Non-goals
+      description: State related behavior outside this request.
+  - type: checkboxes
+    id: submission_checks
+    attributes:
+      label: Submission checks
+      options:
+        - label: I searched existing issues for duplicates.
+          required: true
+        - label: I proposed a stable tester-facing case with automation or manual-only mapping.
+          required: true
+        - label: I did not attach ROMs or copyrighted assets.
+          required: true
+"""
+
+BUG_FIXTURE = """\
+name: Bug report
+description: Report a reproducible defect or regression.
+title: "[Bug]: "
+labels: ["bug"]
+assignees: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Preserve failing evidence and propose a post-fix regression case tracked by
+        https://github.com/laqieer/fireemblem8-expansion/issues/54.
+  - type: input
+    id: commit
+    attributes:
+      label: Commit
+      description: Provide the full commit ID.
+    validations:
+      required: true
+  - type: textarea
+    id: build_config
+    attributes:
+      label: Detailed build configuration
+      description: Include configure flags, Make overrides, locales, and feature flags.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment and tools
+      description: Include host OS, compiler versions, and emulator/debugger details.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction steps
+      description: Give the smallest deterministic sequence to the failure.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: State the intended observable result.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: State what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: regression_case
+    attributes:
+      label: Proposed tester-facing regression case
+      description: >
+        Define a stable case ID linked to this issue. Include the supported
+        configuration/profile or artifact; prerequisites and clean starting state; exact
+        actions/inputs; observable post-fix result; pre-fix behavior as the negative
+        control; dependencies, conflicts, interactions, and save expectations;
+        deterministic host/ROM automation mapping or a precise manual-only
+        visual/audio/UX reason; reset/cleanup; limitations and unsupported
+        configurations. This complements rather than replaces the reproduction above.
+        Tracked by issue #54.
+      placeholder: |
+        Case ID: TC-AREA-001
+        Limitations/unsupported configurations:
+    validations:
+      required: true
+  - type: upload
+    id: screenshots
+    attributes:
+      label: Game screenshots
+      description: Upload screenshots showing the defect.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and diagnostic evidence
+      description: Add logs or debugger observations without restricted ROM data.
+  - type: checkboxes
+    id: submission_checks
+    attributes:
+      label: Submission checks
+      options:
+        - label: I reproduced this from a clean checkout.
+          required: true
+        - label: I proposed a stable post-fix regression case without replacing the deterministic reproduction.
+          required: true
+        - label: I did not attach ROMs or copyrighted assets.
+          required: true
+"""
+
+CHOOSER_FIXTURE = """\
+blank_issues_enabled: false
+contact_links:
+  - name: General project discussion
+    url: https://github.com/laqieer/fireemblem8-expansion/discussions
+    about: Use Discussions for questions and design exploration.
+"""
+
+
 class IssueTemplateTests(unittest.TestCase):
     def test_forms_have_required_top_level_shape_and_unique_ids(self):
         for path in (FEATURE, BUG):
@@ -1348,8 +1569,13 @@ class IssueTemplateTests(unittest.TestCase):
         text = CONFIG.read_text(encoding="utf-8")
         self.assertEqual(validate_chooser_text(text), [])
 
+    def test_owned_fixtures_satisfy_contracts(self):
+        self.assertEqual(validate_feature_form_text(FEATURE_FIXTURE), [])
+        self.assertEqual(validate_bug_form_text(BUG_FIXTURE), [])
+        self.assertEqual(validate_chooser_text(CHOOSER_FIXTURE), [])
+
     def test_optional_tester_cases_fails_even_with_required_true_in_placeholder(self):
-        text = FEATURE.read_text(encoding="utf-8")
+        text = FEATURE_FIXTURE
         target = (
             "        Limitations/unsupported configurations:\n"
             "    validations:\n"
@@ -1395,7 +1621,7 @@ class IssueTemplateTests(unittest.TestCase):
             "    attributes:\n"
             "      label: Duplicate non-goals\n"
         )
-        feature_mutated = FEATURE.read_text(encoding="utf-8") + duplicate_block
+        feature_mutated = FEATURE_FIXTURE + duplicate_block
         errors = validate_feature_form_text(feature_mutated)
         self.assertTrue(
             any("duplicate field id 'non_goals'" in err for err in errors),
@@ -1408,7 +1634,7 @@ class IssueTemplateTests(unittest.TestCase):
             "    attributes:\n"
             "      label: Duplicate logs\n"
         )
-        bug_mutated = BUG.read_text(encoding="utf-8") + bug_duplicate
+        bug_mutated = BUG_FIXTURE + bug_duplicate
         bug_errors = validate_bug_form_text(bug_mutated)
         self.assertTrue(
             any("duplicate field id 'logs'" in err for err in bug_errors),
@@ -1416,7 +1642,7 @@ class IssueTemplateTests(unittest.TestCase):
         )
 
     def test_enabled_blank_issues_fails_even_with_false_in_comment(self):
-        text = CONFIG.read_text(encoding="utf-8")
+        text = CHOOSER_FIXTURE
         mutated = text.replace(
             "blank_issues_enabled: false",
             "blank_issues_enabled: true # blank_issues_enabled: false",
@@ -1450,9 +1676,9 @@ class IssueTemplateTests(unittest.TestCase):
         )
 
     def test_malformed_yaml_and_duplicate_mapping_keys_fail_explicitly(self):
-        feature_text = FEATURE.read_text(encoding="utf-8")
-        bug_text = BUG.read_text(encoding="utf-8")
-        config_text = CONFIG.read_text(encoding="utf-8")
+        feature_text = FEATURE_FIXTURE
+        bug_text = BUG_FIXTURE
+        config_text = CHOOSER_FIXTURE
 
         malformed_feature_cases = {
             "unclosed_flow_seq": feature_text.replace(
@@ -1519,7 +1745,7 @@ class IssueTemplateTests(unittest.TestCase):
         )
 
     def test_missing_required_field_fails_on_feature_and_bug_forms(self):
-        feature_text = FEATURE.read_text(encoding="utf-8")
+        feature_text = FEATURE_FIXTURE
         missing_acceptance = re.sub(
             r"(?ms)^  - type: textarea\n    id: acceptance_criteria\n.*?(?=^  - type: )",
             "",
@@ -1533,7 +1759,7 @@ class IssueTemplateTests(unittest.TestCase):
             feature_errors,
         )
 
-        bug_text = BUG.read_text(encoding="utf-8")
+        bug_text = BUG_FIXTURE
         missing_screenshots = re.sub(
             r"(?ms)^  - type: upload\n    id: screenshots\n.*?(?=^  - type: )",
             "",
@@ -1548,7 +1774,7 @@ class IssueTemplateTests(unittest.TestCase):
         )
 
     def test_non_required_bug_regression_case_and_checkbox_option_fail(self):
-        bug_text = BUG.read_text(encoding="utf-8")
+        bug_text = BUG_FIXTURE
         target = (
             "        Limitations/unsupported configurations:\n"
             "    validations:\n"
@@ -1585,11 +1811,11 @@ class IssueTemplateTests(unittest.TestCase):
             option_errors,
         )
 
-        feature_text = FEATURE.read_text(encoding="utf-8")
+        feature_text = FEATURE_FIXTURE
         feature_optional_option = feature_text.replace(
-            "        - label: I proposed at least one stable tester-facing case and mapped every deterministic assertion to automation or named a precise manual-only criterion.\n"
+            "        - label: I proposed a stable tester-facing case with automation or manual-only mapping.\n"
             "          required: true\n",
-            "        - label: I proposed at least one stable tester-facing case and mapped every deterministic assertion to automation or named a precise manual-only criterion.\n"
+            "        - label: I proposed a stable tester-facing case with automation or manual-only mapping.\n"
             "          required: false # required: true\n",
             1,
         )
@@ -1602,7 +1828,7 @@ class IssueTemplateTests(unittest.TestCase):
         )
 
     def test_weakened_case_procedure_guidance_or_screenshot_type_fails(self):
-        feature_text = FEATURE.read_text(encoding="utf-8")
+        feature_text = FEATURE_FIXTURE
         stripped_feature = re.sub(
             r"(?ms)^  - type: textarea\n    id: tester_cases\n.*?(?=^  - type: textarea\n    id: non_goals)",
             (
@@ -1629,9 +1855,9 @@ class IssueTemplateTests(unittest.TestCase):
             feature_errors,
         )
 
-        bug_text = BUG.read_text(encoding="utf-8")
+        bug_text = BUG_FIXTURE
         no_complement = bug_text.replace(
-            "This complements rather than replaces the\n        reproduction above. ",
+            "This complements rather than replaces the reproduction above.",
             "",
             1,
         )
@@ -1670,8 +1896,51 @@ class IssueTemplateTests(unittest.TestCase):
             any("bug" in err for err in validate_bug_form_text(wrong_bug_label))
         )
 
+    def test_case_procedure_requires_dependencies_conflicts_interactions_and_saves_independently(
+        self,
+    ):
+        phrase = "dependencies, conflicts, interactions, and save expectations"
+        topic_removals = {
+            "dependencies": ("conflicts, interactions, and save expectations", ("dependencies",)),
+            "conflicts": ("dependencies, interactions, and save expectations", ("conflicts",)),
+            "interactions": ("dependencies, conflicts, and save expectations", ("interactions",)),
+            "save_expectations": (
+                "dependencies, conflicts, and interactions",
+                ("save expectations",),
+            ),
+            "only_interactions": (
+                "interactions and save expectations",
+                ("dependencies", "conflicts"),
+            ),
+        }
+        surfaces = (
+            ("feature", FEATURE_FIXTURE, "tester_cases", validate_feature_form_text),
+            ("bug", BUG_FIXTURE, "regression_case", validate_bug_form_text),
+        )
+        for surface, fixture, field_id, validator in surfaces:
+            for case_name, (replacement, expected_missing) in topic_removals.items():
+                with self.subTest(surface=surface, case=case_name):
+                    mutated = fixture.replace(phrase, replacement, 1)
+                    self.assertNotEqual(mutated, fixture)
+                    errors = validator(mutated)
+                    for topic in expected_missing:
+                        self.assertTrue(
+                            any(field_id in err and topic in err for err in errors),
+                            errors,
+                        )
+                    self.assertEqual(len(errors), len(expected_missing), errors)
+
+            with self.subTest(surface=surface, case="equivalent_singular_and_hyphenated"):
+                reworded = fixture.replace(
+                    phrase,
+                    "dependency, conflict, and feature-interaction notes with saves",
+                    1,
+                )
+                self.assertNotEqual(reworded, fixture)
+                self.assertEqual(validator(reworded), [])
+
     def test_equivalent_yaml_formatting_and_equivalent_wording_pass(self):
-        feature_text = FEATURE.read_text(encoding="utf-8")
+        feature_text = FEATURE_FIXTURE
         reformatted_feature = (
             feature_text.replace('labels: ["enhancement"]', "labels: [enhancement]", 1)
             .replace("    id: tester_cases\n", "    'id': \"tester_cases\"\n", 1)
@@ -1706,19 +1975,20 @@ class IssueTemplateTests(unittest.TestCase):
         self.assertNotEqual(reworded_feature, feature_text)
         self.assertEqual(validate_feature_form_text(reworded_feature), [])
 
-        bug_text = BUG.read_text(encoding="utf-8")
+        bug_text = BUG_FIXTURE
         reformatted_bug = bug_text.replace(
             'labels: ["bug"]',
             "labels:\n- 'bug' # bug triage label",
             1,
         ).replace(
-            "This complements rather than replaces the\n        reproduction above.",
+            "This complements rather than replaces the reproduction above.",
             "This is in addition to and does not replace the reproduction steps above.",
             1,
         )
+        self.assertNotEqual(reformatted_bug, bug_text)
         self.assertEqual(validate_bug_form_text(reformatted_bug), [])
 
-        config_text = CONFIG.read_text(encoding="utf-8")
+        config_text = CHOOSER_FIXTURE
         reformatted_config = (
             "---\n"
             + config_text.replace(
@@ -1726,8 +1996,8 @@ class IssueTemplateTests(unittest.TestCase):
                 "'blank_issues_enabled': false # enforce forms",
                 1,
             ).replace(
-                "url: https://github.com/laqieer/fireemblem8-expansion/discussions",
-                'url: "https://github.com/laqieer/fireemblem8-expansion/discussions/"',
+                f"url: {DISCUSSIONS_URL}",
+                f'url: "{DISCUSSIONS_URL}/"',
                 1,
             )
             + "...\n"
@@ -1773,13 +2043,13 @@ class IssueTemplateTests(unittest.TestCase):
             with self.subTest(case=name):
                 self.assertEqual(parse_yaml(doc), expected)
 
-        feature_text = FEATURE.read_text(encoding="utf-8")
+        feature_text = FEATURE_FIXTURE
         next_line_feature = (
             feature_text.replace('labels: ["enhancement"]', "labels:\n  -\n    enhancement", 1)
             .replace('title: "[Feature]: "', 'title:\n  "[Feature]: "', 1)
             .replace(
-                "description: Propose a reusable capability for the expansion framework.",
-                "description:\n  |\n    Propose a reusable capability\n    for the expansion framework.",
+                "description: Propose a reusable framework capability.",
+                "description:\n  |\n    Propose a reusable\n    framework capability.",
                 1,
             )
             .replace(
@@ -1788,17 +2058,20 @@ class IssueTemplateTests(unittest.TestCase):
                 1,
             )
         )
+        self.assertNotEqual(next_line_feature, feature_text)
         self.assertEqual(validate_feature_form_text(next_line_feature), [])
 
         next_line_flow_feature = feature_text.replace(
             'labels: ["enhancement"]', 'labels:\n  ["enhancement"]', 1
         )
+        self.assertNotEqual(next_line_flow_feature, feature_text)
         self.assertEqual(validate_feature_form_text(next_line_flow_feature), [])
 
-        config_text = CONFIG.read_text(encoding="utf-8")
+        config_text = CHOOSER_FIXTURE
         next_line_config = config_text.replace(
             "blank_issues_enabled: false", "blank_issues_enabled:\n  false", 1
         )
+        self.assertNotEqual(next_line_config, config_text)
         self.assertEqual(validate_chooser_text(next_line_config), [])
 
         json_chooser_single = (
@@ -1858,10 +2131,10 @@ class IssueTemplateTests(unittest.TestCase):
             with self.subTest(case=name):
                 self.assertEqual(parse_yaml(doc), expected)
 
-        feature_text = FEATURE.read_text(encoding="utf-8")
-        mutated = feature_text.replace(
+        mutated = FEATURE_FIXTURE.replace(
             'labels: ["enhancement"]', "labels:\n  - |-\n    enhancement", 1
         )
+        self.assertNotEqual(mutated, FEATURE_FIXTURE)
         self.assertEqual(validate_feature_form_text(mutated), [])
 
     def test_invalid_comment_continuations_and_forbidden_indicators_raise_yaml_error(self):
@@ -1892,22 +2165,22 @@ class IssueTemplateTests(unittest.TestCase):
                 with self.assertRaises(YamlError):
                     parse_yaml(doc)
 
-        feature_text = FEATURE.read_text(encoding="utf-8")
-        bad_feature = feature_text.replace(
+        bad_feature = FEATURE_FIXTURE.replace(
             "name: Feature request",
             "name: Feature request # comment\n  garbage_invalid_yaml",
             1,
         )
+        self.assertNotEqual(bad_feature, FEATURE_FIXTURE)
         self.assertTrue(
             any(err.startswith("malformed YAML:") for err in validate_feature_form_text(bad_feature))
         )
 
-        config_text = CONFIG.read_text(encoding="utf-8")
-        bad_config = config_text.replace(
+        bad_config = CHOOSER_FIXTURE.replace(
             "name: General project discussion",
             "name: General project discussion # c\n      garbage_invalid_yaml",
             1,
         )
+        self.assertNotEqual(bad_config, CHOOSER_FIXTURE)
         self.assertTrue(
             any(err.startswith("malformed YAML:") for err in validate_chooser_text(bad_config))
         )
@@ -1917,14 +2190,217 @@ class IssueTemplateTests(unittest.TestCase):
             {"labels": [-1, -2.5, "-flag"]},
         )
 
+    def test_comments_require_preceding_whitespace_in_block_and_flow_contexts(self):
+        invalid_docs = {
+            "block_double_quoted_no_space": 'title: "[Feature]: "# comment\n',
+            "block_single_quoted_no_space": "title: '[Feature]: '# comment\n",
+            "block_seq_quoted_no_space": 'labels:\n  - "enhancement"# comment\n',
+            "block_multiline_quoted_no_space": 'title: "hello\n  world"# comment\n',
+            "block_after_flow_seq_no_space": 'labels: ["enhancement"]# comment\n',
+            "block_after_flow_map_no_space": "validations: {required: true}# comment\n",
+            "flow_seq_after_double_quoted": 'labels: ["enhancement"# comment\n]\n',
+            "flow_seq_after_single_quoted": "labels: ['enhancement'# comment\n]\n",
+            "flow_seq_after_open_bracket": 'labels: [# comment\n"enhancement"]\n',
+            "flow_seq_after_comma": 'labels: ["enhancement",# comment\n"bug"]\n',
+            "flow_seq_after_nested_seq": "labels: [[1]# comment\n]\n",
+            "flow_seq_after_nested_map": "labels: [{a: 1}# comment\n]\n",
+            "flow_seq_hash_plain": "labels: [#fff]\n",
+            "flow_map_after_open_brace": "{# comment\na: 1}\n",
+            "flow_map_after_quoted_key": '{"a"# comment\n: 1}\n',
+            "flow_map_after_plain_colon": "{a:# comment\n1}\n",
+            "flow_map_after_colon": '{"a":# comment\n1}\n',
+            "flow_map_after_quoted_value": '{"a": "b"# comment\n}\n',
+            "flow_map_after_comma": '{"a": "b",# comment\n"c": "d"}\n',
+            "flow_map_after_nested_seq": '{"a": [1]# comment\n}\n',
+        }
+        for name, doc in invalid_docs.items():
+            with self.subTest(case=name):
+                with self.assertRaises(YamlError):
+                    parse_yaml(doc)
+
+        bad_title_form = FEATURE_FIXTURE.replace(
+            'title: "[Feature]: "', 'title: "[Feature]: "# comment', 1
+        )
+        self.assertNotEqual(bad_title_form, FEATURE_FIXTURE)
+        self.assertTrue(
+            any(
+                err.startswith("malformed YAML:")
+                for err in validate_feature_form_text(bad_title_form)
+            )
+        )
+
+        bad_flow_form = FEATURE_FIXTURE.replace(
+            'labels: ["enhancement"]', 'labels: ["enhancement"# comment\n]', 1
+        )
+        self.assertNotEqual(bad_flow_form, FEATURE_FIXTURE)
+        self.assertTrue(
+            any(
+                err.startswith("malformed YAML:")
+                for err in validate_feature_form_text(bad_flow_form)
+            )
+        )
+
+        valid_docs = {
+            "block_double_quoted_space": (
+                'title: "[Feature]: " # comment\n',
+                {"title": "[Feature]: "},
+            ),
+            "block_double_quoted_tab": (
+                'title: "[Feature]: "\t# comment\n',
+                {"title": "[Feature]: "},
+            ),
+            "block_single_quoted_space": (
+                "title: '[Feature]: ' # comment\n",
+                {"title": "[Feature]: "},
+            ),
+            "block_after_flow_seq_space": (
+                'labels: ["enhancement"] # comment\n',
+                {"labels": ["enhancement"]},
+            ),
+            "block_after_flow_map_space": (
+                "validations: {required: true} # comment\n",
+                {"validations": {"required": True}},
+            ),
+            "flow_seq_space_comment": (
+                'labels: ["enhancement" # comment\n]\n',
+                {"labels": ["enhancement"]},
+            ),
+            "flow_seq_tab_comment": (
+                'labels: ["enhancement"\t# comment\n]\n',
+                {"labels": ["enhancement"]},
+            ),
+            "flow_seq_newline_comment": (
+                'labels: ["enhancement"\n# comment\n]\n',
+                {"labels": ["enhancement"]},
+            ),
+            "flow_seq_open_and_comma_space_comments": (
+                'labels: [ # open\n"enhancement", # comma\n]\n',
+                {"labels": ["enhancement"]},
+            ),
+            "flow_map_space_comments": (
+                'validations: { # open\n"required": true # value\n}\n',
+                {"validations": {"required": True}},
+            ),
+            "plain_hash_in_flow": (
+                "labels: [foo#bar]\n",
+                {"labels": ["foo#bar"]},
+            ),
+            "plain_hash_in_block": (
+                "title: foo#bar\n",
+                {"title": "foo#bar"},
+            ),
+        }
+        for name, (doc, expected) in valid_docs.items():
+            with self.subTest(case=name):
+                self.assertEqual(parse_yaml(doc), expected)
+
+        good_title_form = FEATURE_FIXTURE.replace(
+            'title: "[Feature]: "', 'title: "[Feature]: " # comment', 1
+        )
+        self.assertEqual(validate_feature_form_text(good_title_form), [])
+
+        good_flow_form = FEATURE_FIXTURE.replace(
+            'labels: ["enhancement"]', 'labels: ["enhancement" # comment\n]', 1
+        )
+        self.assertEqual(validate_feature_form_text(good_flow_form), [])
+
+    def test_raw_forbidden_control_characters_rejected_while_escapes_preserved(self):
+        for ch in ("\x00", "\x01", "\x1f"):
+            with self.subTest(surface="feature", codepoint=f"U+{ord(ch):04X}"):
+                bad_feature = FEATURE_FIXTURE.replace(
+                    "name: Feature request", f"name: Feature{ch}request", 1
+                )
+                self.assertNotEqual(bad_feature, FEATURE_FIXTURE)
+                with self.assertRaises(YamlError):
+                    parse_yaml(bad_feature)
+                errors = validate_feature_form_text(bad_feature)
+                self.assertTrue(
+                    any(err.startswith("malformed YAML:") for err in errors),
+                    errors,
+                )
+
+            with self.subTest(surface="bug", codepoint=f"U+{ord(ch):04X}"):
+                bad_bug = BUG_FIXTURE.replace(
+                    "name: Bug report", f"name: Bug{ch}report", 1
+                )
+                self.assertNotEqual(bad_bug, BUG_FIXTURE)
+                with self.assertRaises(YamlError):
+                    parse_yaml(bad_bug)
+                errors = validate_bug_form_text(bad_bug)
+                self.assertTrue(
+                    any(err.startswith("malformed YAML:") for err in errors),
+                    errors,
+                )
+
+            with self.subTest(surface="chooser", codepoint=f"U+{ord(ch):04X}"):
+                bad_chooser = CHOOSER_FIXTURE.replace(
+                    "name: General project discussion",
+                    f"name: General{ch}discussion",
+                    1,
+                )
+                self.assertNotEqual(bad_chooser, CHOOSER_FIXTURE)
+                with self.assertRaises(YamlError):
+                    parse_yaml(bad_chooser)
+                errors = validate_chooser_text(bad_chooser)
+                self.assertTrue(
+                    any(err.startswith("malformed YAML:") for err in errors),
+                    errors,
+                )
+
+        forbidden_samples = (
+            "\x00",
+            "\x01",
+            "\x08",
+            "\x0b",
+            "\x0c",
+            "\x0e",
+            "\x1f",
+            "\x7f",
+            "\x80",
+            "\x84",
+            "\x86",
+            "\x9f",
+            "\ud800",
+            "\udfff",
+            "\ufffe",
+            "\uffff",
+        )
+        for ch in forbidden_samples:
+            with self.subTest(raw_char=f"U+{ord(ch):04X}"):
+                with self.assertRaises(YamlError):
+                    parse_yaml(f"name: a{ch}b\n")
+                with self.assertRaises(YamlError):
+                    parse_yaml(f'title: "a{ch}b"\n')
+                with self.assertRaises(YamlError):
+                    parse_yaml(f"description: |\n  a{ch}b\n")
+                with self.assertRaises(YamlError):
+                    parse_yaml(f"name: ok # {ch}\n")
+
+        self.assertEqual(
+            parse_yaml('title: "\\0\\x01\\u001f"\n'),
+            {"title": "\x00\x01\x1f"},
+        )
+        escaped_feature = FEATURE_FIXTURE.replace(
+            'title: "[Feature]: "', 'title: "[Feature]: \\0\\x01\\u001f"', 1
+        )
+        self.assertNotEqual(escaped_feature, FEATURE_FIXTURE)
+        self.assertEqual(validate_feature_form_text(escaped_feature), [])
+
+        self.assertEqual(
+            parse_yaml("title: \"a\tb\u0085c\u00a0d\ud7ffe\ue000f\ufffdg\U0010ffff\"\n"),
+            {"title": "a\tb\u0085c\u00a0d\ud7ffe\ue000f\ufffdg\U0010ffff"},
+        )
+
     def test_out_of_range_and_surrogate_unicode_escapes_raise_yaml_error(self):
         for escape in ("\\U00110000", "\\UFFFFFFFF", "\\uD800", "\\uDFFF", "\\U0000D800"):
             with self.subTest(escape=escape):
                 with self.assertRaises(YamlError):
                     parse_yaml(f'title: "{escape}"\n')
 
-        feature_text = FEATURE.read_text(encoding="utf-8")
-        bad_unicode = feature_text.replace('title: "[Feature]: "', 'title: "\\U00110000"', 1)
+        bad_unicode = FEATURE_FIXTURE.replace(
+            'title: "[Feature]: "', 'title: "\\U00110000"', 1
+        )
+        self.assertNotEqual(bad_unicode, FEATURE_FIXTURE)
         errors = validate_feature_form_text(bad_unicode)
         self.assertTrue(
             any(err.startswith("malformed YAML:") for err in errors),
@@ -2024,16 +2500,16 @@ class IssueTemplateTests(unittest.TestCase):
         with self.assertRaises(YamlError):
             parse_yaml("description: Foo\n  : bar\n")
 
-        feature_text = FEATURE.read_text(encoding="utf-8")
-        flow_feature = feature_text.replace(
+        flow_feature = FEATURE_FIXTURE.replace(
             'labels: ["enhancement"]',
             'labels: [\n  "enhance\\\n  ment"\n]',
             1,
         )
+        self.assertNotEqual(flow_feature, FEATURE_FIXTURE)
         self.assertEqual(validate_feature_form_text(flow_feature), [])
 
     def test_markdown_block_cannot_have_validations_or_satisfy_required_field(self):
-        feature_text = FEATURE.read_text(encoding="utf-8")
+        feature_text = FEATURE_FIXTURE
         markdown_acceptance = re.sub(
             r"(?ms)^  - type: textarea\n    id: acceptance_criteria\n.*?(?=^  - type: )",
             (
@@ -2080,6 +2556,7 @@ class IssueTemplateTests(unittest.TestCase):
             "  - type: markdown\n    validations:\n      required: true\n    attributes:\n",
             1,
         )
+        self.assertNotEqual(intro_with_validations, feature_text)
         intro_errors = validate_feature_form_text(intro_with_validations)
         self.assertTrue(
             any("markdown block must not define 'validations'" in err for err in intro_errors),
@@ -2087,7 +2564,7 @@ class IssueTemplateTests(unittest.TestCase):
         )
 
     def test_case_procedure_plurals_issue_54_boundary_and_local_non_replacement(self):
-        feature_text = FEATURE.read_text(encoding="utf-8")
+        feature_text = FEATURE_FIXTURE
         plural_feature = re.sub(
             r"(?ms)(^  - type: textarea\n    id: tester_cases\n    attributes:\n      label: Proposed tester-facing cases\n).*?(^    validations:\n      required: true\n)",
             (
@@ -2095,7 +2572,8 @@ class IssueTemplateTests(unittest.TestCase):
                 "      description: >-\n"
                 "        Define stable case IDs linked to this issue. Include supported configurations\n"
                 "        and supported profiles, prerequisites and initial state, exact actions and inputs,\n"
-                "        observable outcomes, disabled negative controls, dependencies and save expectations,\n"
+                "        observable outcomes, disabled negative controls, dependencies, conflicts,\n"
+                "        interactions, and save expectations,\n"
                 "        deterministic automation mapping or a manual-only visual, audio, and UX boundary,\n"
                 "        reset and cleanup, and limitations with unsupported profiles.\n"
                 "        Canonical catalog: https://github.com/laqieer/fireemblem8-expansion/issues/54.\n"
@@ -2121,14 +2599,14 @@ class IssueTemplateTests(unittest.TestCase):
         hash_errors = validate_feature_form_text(issue_540_hash)
         self.assertTrue(any("#54" in err for err in hash_errors), hash_errors)
 
-        bug_text = BUG.read_text(encoding="utf-8")
+        bug_text = BUG_FIXTURE
         for valid_clause in (
             "This must not replace the reproduction above.",
             "Do not replace the reproduction steps above.",
         ):
             with self.subTest(valid_clause=valid_clause):
                 mutated = bug_text.replace(
-                    "This complements rather than replaces the\n        reproduction above.",
+                    "This complements rather than replaces the reproduction above.",
                     valid_clause,
                     1,
                 )
@@ -2142,7 +2620,7 @@ class IssueTemplateTests(unittest.TestCase):
         ):
             with self.subTest(invalid_clause=invalid_clause):
                 mutated = bug_text.replace(
-                    "This complements rather than replaces the\n        reproduction above.",
+                    "This complements rather than replaces the reproduction above.",
                     invalid_clause,
                     1,
                 )
