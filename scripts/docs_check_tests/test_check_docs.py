@@ -1722,6 +1722,40 @@ class TesterCaseRegistryTests(unittest.TestCase):
                 self.assertIn("### Interactions and save compatibility", procedure)
                 self.assertIn("### Automation", procedure)
 
+    def test_save_erase_warning_case_is_indexed_with_complete_procedure(self):
+        registry, errors = check_docs.parse_test_case_registry(REAL_REPO_ROOT)
+        self.assertEqual(errors, [])
+        case_id = "TC-PLAYTEST-ERASE-WARNING-001"
+        feature = next(
+            entry for entry in registry["features"] if entry["id"] == "save-compatibility"
+        )
+        case, = [entry for entry in registry["cases"] if entry["id"] == case_id]
+        self.assertEqual(feature["required_cases"].count(case_id), 1)
+        self.assertEqual(case["feature_id"], feature["id"])
+        self.assertIn(
+            "https://github.com/laqieer/fireemblem8-expansion/issues/453",
+            case["issue_urls"],
+        )
+        self.assertTrue(
+            {
+                "tools/gba-playtest/tests/c/save_compat_erase_warning_driver.c",
+                "tools/gba-playtest/tests/test_save_compat_gate_safety.py",
+                "tools/gba-playtest/run_save_compat_checks.py",
+            }
+            <= {item["evidence"] for item in case["automation"]},
+        )
+        with open(os.path.join(REAL_REPO_ROOT, case["document"]), encoding="utf-8") as stream:
+            section = markdown_section(stream.read(), case_id + ": " + case["title"])
+        for heading in (
+            "Actions",
+            "Expected result",
+            "Negative control",
+            "Interactions and save compatibility",
+            "Automation",
+            "Cleanup and limitations",
+        ):
+            self.assertTrue(markdown_section(section, heading), heading)
+
     def test_malformed_and_duplicate_case_ids_fail(self):
         for case_id in ("not-a-case", "TC-SAMPLE--001"):
             malformed = self._valid_registry()

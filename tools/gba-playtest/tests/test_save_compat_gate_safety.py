@@ -32,10 +32,15 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
+BUILD_WORK_ROOT = ROOT / "build"
 SAVEMENU_C = ROOT / "src" / "savemenu.c"
 SAVE_COMPAT_MENU_C = ROOT / "src" / "save_compat_menu.c"
+ERASE_WARNING_DRIVER_C = (
+    Path(__file__).resolve().parent / "c" / "save_compat_erase_warning_driver.c"
+)
 SCENARIOS_DIR = ROOT / "tools" / "gba-playtest" / "scenarios"
 FINGERPRINTS_DIR = ROOT / "tools" / "gba-playtest" / "fingerprints"
+HOST_CC = shutil.which("gcc") or shutil.which("cc")
 ARM_CC = shutil.which("arm-none-eabi-gcc")
 ARM_NM = shutil.which("arm-none-eabi-nm")
 ARM_OBJDUMP = shutil.which("arm-none-eabi-objdump")
@@ -791,87 +796,118 @@ class SaveCompatCompiledBoundaryTests(unittest.TestCase):
                     "external consumers",
                 )
 
-class EraseConfirmWarningActiveTests(unittest.TestCase):
-    """Proves the authored irreversible-erase warning
-    (MSG_SAVE_COMPAT_ERASE_CONFIRM) is actually rendered before the
-    destructive erase can execute -- not merely generated-but-dead code.
+def _compile_host(work: Path, source: Path, name: str, defines=(), extra_includes=()) -> Path:
+    obj = work / name
+    completed = subprocess.run(
+        [
+            HOST_CC,
+            "-c",
+            "-std=gnu11",
+            "-w",
+            *INCLUDE_FLAGS,
+            *(value for path in extra_includes for value in ("-I", str(path))),
+            *defines,
+            str(source),
+            "-o",
+            str(obj),
+        ],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+    )
+    if completed.returncode != 0:
+        raise AssertionError(completed.stdout + completed.stderr)
+    return obj
 
-    Structural proof (source order + call-site presence), since this file
-    has no execution environment available to it: the message must be
-    referenced by a StartHelpBoxExt_Unk(...) call inside
-    SaveCompatMenu_ShowEraseConfirm(), which must itself appear, in the
-    gProcScr_SaveCompatMenu script array, strictly before
-    PL_SAVECOMPAT_DO_ERASE / SaveCompatMenu_DoErase (the only
-    InitGlobalSaveInfodata() call site). Runtime evidence that the warning
-    is actually visible on screen is separately captured by the
-    savecompat-erase scenario's "confirm-shown" framebuffer_hash
-    checkpoint differing from a build without this fix (see
-    tools/gba-playtest/fingerprints/savecompat-erase-*.json).
+
+def _run_erase_warning_host_driver(
+    work: Path,
+    source: Path,
+    scenario: str,
+    mode: str,
+    defines=(),
+    extra_includes=(),
+) -> subprocess.CompletedProcess:
+    impl_obj = _compile_host(
+        work,
+        source,
+        mode + "-save_compat_menu-host.o",
+        defines,
+        extra_includes,
+    )
+    driver_obj = _compile_host(
+        work,
+        ERASE_WARNING_DRIVER_C,
+        mode + "-erase_warning_driver.o",
+        defines,
+        extra_includes,
+    )
+    executable = work / (mode + "-erase-warning-driver")
+    linked = subprocess.run(
+        [HOST_CC, str(impl_obj), str(driver_obj), "-o", str(executable)],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+    )
+    if linked.returncode != 0:
+        raise AssertionError(linked.stdout + linked.stderr)
+    return subprocess.run(
+        [str(executable), scenario],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+    )
+
+
+@unittest.skipIf(HOST_CC is None, "no host C compiler")
+class EraseConfirmWarningActiveTests(unittest.TestCase):
+    """Behavioral host proof for the authored irreversible-erase warning
+    (MSG_SAVE_COMPAT_ERASE_CONFIRM) and its HelpBox lifecycle in
+    src/save_compat_menu.c (issue #453).
+
+    Compiles and executes the real src/save_compat_menu.c proc script,
+    SaveCompatMenu_ShowEraseConfirm(), SaveCompatMenu_RouteEraseChoice(),
+    SaveCompatMenu_DoErase(), and menu definitions on the host in both
+    default and -DMODERN=1 modes against minimal host stubs (no ROM or
+    arm-none-eabi-gcc required). Target-ROM rendering and live SRAM wipe
+    verification remain separately owned by expansion-modern-savefmt-check
+    (savecompat-erase.json and fingerprints/savecompat-erase-*.json).
     """
 
-    def setUp(self):
-        self.text = SAVE_COMPAT_MENU_C.read_text(encoding="utf-8")
-        self.stripped = _strip_comments(self.text)
+    def _assert_scenario_passes(self, scenario: str, source=None):
+        if source is None:
+            source = SAVE_COMPAT_MENU_C
+        BUILD_WORK_ROOT.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=BUILD_WORK_ROOT) as tmp:
+            work = Path(tmp)
+            for mode, defines, includes in _boundary_modes(work):
+                with self.subTest(mode=mode):
+                    completed = _run_erase_warning_host_driver(
+                        work,
+                        source,
+                        scenario,
+                        mode,
+                        defines,
+                        includes,
+                    )
+                    self.assertEqual(
+                        completed.returncode,
+                        0,
+                        completed.stdout + completed.stderr,
+                    )
+                    self.assertIn(
+                        f"SAVE_COMPAT_ERASE_WARNING_HOST_TEST[{scenario}]: PASS",
+                        completed.stdout,
+                    )
 
-    def test_erase_confirm_message_referenced_in_show_erase_confirm(self):
-        match = re.search(
-            r"static void SaveCompatMenu_ShowEraseConfirm\([^)]*\)\s*\{(.*?)\n\}",
-            self.stripped, re.DOTALL,
-        )
-        self.assertIsNotNone(
-            match, "SaveCompatMenu_ShowEraseConfirm() not found"
-        )
-        body = match.group(1)
-        self.assertIn(
-            "MSG_SAVE_COMPAT_ERASE_CONFIRM", body,
-            "SaveCompatMenu_ShowEraseConfirm() must render "
-            "MSG_SAVE_COMPAT_ERASE_CONFIRM -- it must not be dead code",
-        )
-        self.assertRegex(
-            body, r"StartHelpBoxExt_Unk\s*\([^)]*MSG_SAVE_COMPAT_ERASE_CONFIRM",
-            "MSG_SAVE_COMPAT_ERASE_CONFIRM must be passed to "
-            "StartHelpBoxExt_Unk(...) (the existing HelpBox-display "
-            "pattern), not merely referenced in a comment",
-        )
+    def test_confirm_yes_displays_warning_once_before_erase_and_closes_helpbox(self):
+        self._assert_scenario_passes("yes")
 
-    def test_erase_confirm_message_precedes_destructive_erase_in_script_order(self):
-        show_confirm_index = self.text.find("PROC_CALL(SaveCompatMenu_ShowEraseConfirm)")
-        do_erase_label_index = self.text.find("PROC_LABEL(PL_SAVECOMPAT_DO_ERASE)")
-        self.assertNotEqual(show_confirm_index, -1)
-        self.assertNotEqual(do_erase_label_index, -1)
-        self.assertLess(
-            show_confirm_index, do_erase_label_index,
-            "SaveCompatMenu_ShowEraseConfirm() (which renders the warning) "
-            "must run before PL_SAVECOMPAT_DO_ERASE (the destructive step) "
-            "in gProcScr_SaveCompatMenu's script order",
-        )
+    def test_confirm_no_displays_warning_once_closes_helpbox_and_skips_erase(self):
+        self._assert_scenario_passes("no")
 
-    def test_erase_confirm_message_referenced_exactly_once(self):
-        # Exactly one call site (inside ShowEraseConfirm) plus the
-        # explanatory comment above it -- never referenced a second time
-        # elsewhere, and never omitted.
-        occurrences = self.text.count("MSG_SAVE_COMPAT_ERASE_CONFIRM")
-        self.assertGreaterEqual(
-            occurrences, 1,
-            "MSG_SAVE_COMPAT_ERASE_CONFIRM must be referenced in "
-            "src/save_compat_menu.c",
-        )
-
-    def test_helpbox_closed_before_do_erase_runs(self):
-        """The warning HelpBox opened by ShowEraseConfirm must be closed
-        (CloseHelpBox()) before SaveCompatMenu_DoErase() ever runs, so the
-        destructive action never leaves a stray graphical HelpBox
-        resource acquired without a matching release."""
-        route_match = re.search(
-            r"static void SaveCompatMenu_RouteEraseChoice\([^)]*\)\s*\{(.*?)\n\}",
-            self.stripped, re.DOTALL,
-        )
-        self.assertIsNotNone(route_match)
-        self.assertIn(
-            "CloseHelpBox()", route_match.group(1),
-            "SaveCompatMenu_RouteEraseChoice() must close the erase-confirm "
-            "HelpBox unconditionally (both Yes and No outcomes)",
-        )
+    def test_confirm_b_cancel_displays_warning_once_closes_helpbox_and_skips_erase(self):
+        self._assert_scenario_passes("cancel_b")
 
 
 class DiagnosticProbeGlobalsTests(unittest.TestCase):

@@ -767,6 +767,127 @@ Generated SRAM belongs under ignored build output and may be removed with
 `make clean_fast`. In-console structural migration remains intentionally
 unsupported; the documented host migration tool owns it.
 
+## TC-PLAYTEST-ERASE-WARNING-001: Verify save-erase warning lifecycle
+
+- **Feature / originating issue:** `save-compatibility` /
+  [#453](https://github.com/laqieer/fireemblem8-expansion/issues/453), part of
+  [#400](https://github.com/laqieer/fireemblem8-expansion/issues/400) and
+  [#391](https://github.com/laqieer/fireemblem8-expansion/issues/391).
+- **Supported configuration or artifact:** clean source checkout with Python
+  3 and a host C compiler (`gcc`/`cc` with `-std=gnu11`) for host-only
+  behavioral checks of `src/save_compat_menu.c` (`default` and `-DMODERN=1`);
+  modern AAPCS `debug` and `release` ROM builds via
+  `expansion-modern-savefmt-check` for target-ROM rendering and live SRAM
+  wipes.
+- **Prerequisites and clean starting state:** run from the repository root.
+  Host behavioral checks run under `GBA_PLAYTEST_HOST_ONLY=1` without any
+  built ROM, save fixture, or `arm-none-eabi-gcc`. Perform mutation controls
+  only on disposable copies of `src/save_compat_menu.c` and leave tracked
+  sources clean.
+
+### Actions
+
+1. Run the host behavioral erase-warning suite:
+
+   ```sh
+   GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_save_compat_gate_safety.EraseConfirmWarningActiveTests
+   ```
+
+   Also run the complete `test_save_compat_gate_safety` module under
+   `GBA_PLAYTEST_HOST_ONLY=1` to confirm all other save safety checks remain
+   green.
+2. In separate disposable copies of `src/save_compat_menu.c`, execute the
+   compiled host driver against six controls:
+   - comment out `PROC_CALL(SaveCompatMenu_ShowEraseConfirm)` while retaining
+     its text in a comment;
+   - pass a wrong message ID instead of `MSG_SAVE_COMPAT_ERASE_CONFIRM`;
+   - replace the `StartHelpBoxExt_Unk` warning call with call-like text inside
+     a C string literal;
+   - duplicate the `StartHelpBoxExt_Unk(..., MSG_SAVE_COMPAT_ERASE_CONFIRM)`
+     call;
+   - make `CloseHelpBox()` in `SaveCompatMenu_RouteEraseChoice()` conditional
+     on `SAVE_COMPAT_CHOICE_ERASE_CONFIRMED` (Yes only);
+   - add a harmless comment / equivalent formatting.
+3. For target-ROM rendering and live SRAM wipe verification (distinct from
+   host stubs), run the existing modern debug and release ROM gates:
+
+   ```sh
+   make expansion-modern-savefmt-check MODERN_CONFIG=debug MODERN_ABI=aapcs
+   make expansion-modern-savefmt-check MODERN_CONFIG=release MODERN_ABI=aapcs
+   ```
+
+### Expected result
+
+The clean source and harmless-comment/formatting control pass in both
+`default` and `-DMODERN=1` host builds. Executing the real
+`gProcScr_SaveCompatMenu` table and callbacks observes:
+
+- selecting **Erase All Save Data** loads HelpBox graphics and displays
+  `MSG_SAVE_COMPAT_ERASE_CONFIRM` (`0x0D55`) via `StartHelpBoxExt_Unk`
+  **exactly once** before destructive confirmation or
+  `InitGlobalSaveInfodata()`;
+- choosing **Yes** (`MSG_843`) calls `CloseHelpBox()` strictly before
+  `InitGlobalSaveInfodata()`, wipes SRAM once, updates
+  `gSaveCompatMenuLastState` to `SAVE_COMPAT_CURRENT`, clears
+  `gSaveCompatMenuActive`, and re-enters `StartSaveMenu()` under the original
+  parent;
+- choosing **No** (`MSG_844`) or pressing **B** (`onBPress`) still calls
+  `CloseHelpBox()` (zero open HelpBoxes remaining), invokes
+  `InitGlobalSaveInfodata()` zero times, returns to the Back/Erase menu, and
+  exits via `GAME_ACTION_5` when Back is chosen.
+
+The separate `expansion-modern-savefmt-check` ROM gates verify
+`savecompat-erase.json` against the committed
+`savecompat-erase-modern-debug.json` and
+`savecompat-erase-modern-release.json` framebuffer (`confirm-shown`) and
+normalized-SRAM (`erased`) fingerprints.
+
+### Negative control
+
+All five behavioral mutations fail the compiled host driver: removing
+`PROC_CALL(SaveCompatMenu_ShowEraseConfirm)` (even when kept in a comment)
+never opens the confirmation submenu or warning; a wrong message ID fails the
+exact `MSG_SAVE_COMPAT_ERASE_CONFIRM` assertion; a C string containing
+call-like text produces zero `StartHelpBoxExt_Unk` calls; duplicating the
+warning call fails the exact-once and open-HelpBox cardinality checks; and
+guarding `CloseHelpBox()` behind Yes fails both the **No** and **B**-cancel
+cleanup scenarios. Before issue #453, the source-spelling tests accepted those
+fragile bypasses.
+
+### Interactions and save compatibility
+
+Host execution compiles `src/save_compat_menu.c` and generated expansion
+message IDs without touching any repository ROM/ELF or altering production
+save bytes, format version, compatibility epoch, `savecompat-erase`
+fingerprints, or `SaveCompatCompiledBoundaryTests`.
+
+### Automation
+
+- Host behavioral proof (compiled `src/save_compat_menu.c` + minimal host
+  stubs, `default` and `-DMODERN=1`):
+  `GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_save_compat_gate_safety.EraseConfirmWarningActiveTests`
+  — `tools/gba-playtest/tests/test_save_compat_gate_safety.py` and
+  `tools/gba-playtest/tests/c/save_compat_erase_warning_driver.c`.
+- Target-ROM visual and live SRAM wipe proof (modern debug and release ROMs
+  in libmGBA):
+  `make expansion-modern-savefmt-check MODERN_CONFIG=debug MODERN_ABI=aapcs`
+  and
+  `make expansion-modern-savefmt-check MODERN_CONFIG=release MODERN_ABI=aapcs`
+  — `tools/gba-playtest/run_save_compat_checks.py` with
+  `tools/gba-playtest/scenarios/savecompat-erase.json` and
+  `tools/gba-playtest/fingerprints/savecompat-erase-modern-debug.json` /
+  `savecompat-erase-modern-release.json`.
+
+### Cleanup and limitations
+
+The host unittest removes its own temporary directory under `build/`; remove
+only manual disposable mutation copies. The host driver proves real compiled
+proc-script routing, exact warning message ID/cardinality, and unconditional
+`CloseHelpBox()` cleanup against minimal host stubs; it does **not** prove
+GBA OBJ VRAM layout, glyph rendering, on-screen positioning, or physical
+cartridge SRAM mutation, all of which remain owned by the modern debug and
+release `expansion-modern-savefmt-check` ROM gates.
+
 ## TC-CORE-004: Generated data loop reports diagnostics
 
 - **Feature / originating issue:** `generated-data-platform` /
