@@ -277,13 +277,12 @@ _UNSET = object()
 
 
 class Policy:
-    _cached_root_raw = _UNSET
-    _cached_root_prefix = ""
-    _cached_aliases_key = _UNSET
-    _cached_aliases_set = frozenset()
-    _cached_aliases_depth = 0
-
     def __init__(self, config):
+        self._cached_root_raw = _UNSET
+        self._cached_root_prefix = ""
+        self._cached_aliases_key = _UNSET
+        self._cached_aliases_set = frozenset()
+        self._cached_aliases_depth = 0
         self.config = config
         self.mode = config["mode"]
         self.native_readonly = config.get("native_readonly", False)
@@ -1402,10 +1401,11 @@ class Policy:
 
     def _root_prefix(self):
         raw_root = self.config["root"]
+        cached_raw = getattr(self, "_cached_root_raw", _UNSET)
         if (
-            self._cached_root_raw is not _UNSET
-            and type(raw_root) is type(self._cached_root_raw)
-            and raw_root == self._cached_root_raw
+            cached_raw is not _UNSET
+            and type(raw_root) is type(cached_raw)
+            and raw_root == cached_raw
         ):
             return self._cached_root_prefix
         base = str(Path(raw_root))
@@ -1419,10 +1419,13 @@ class Policy:
         if self.mode != "make" and not self.config.get("metadata_validation"):
             return frozenset(), 0
         raw = self.config.get("runtime_aliases", ())
+        if isinstance(raw, (str, bytes, bytearray)):
+            raise TypeError("runtime_aliases must be a sequence of path strings, not str/bytes")
         if isinstance(raw, (tuple, list, set, frozenset)) and not raw:
             return frozenset(), 0
         key = tuple(raw)
-        if self._cached_aliases_key is not _UNSET and key == self._cached_aliases_key:
+        cached_key = getattr(self, "_cached_aliases_key", _UNSET)
+        if cached_key is not _UNSET and key == cached_key:
             return self._cached_aliases_set, self._cached_aliases_depth
         aliases = frozenset(item for item in key if isinstance(item, str))
         depth = max((item.count("/") for item in aliases), default=0)

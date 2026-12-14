@@ -17339,10 +17339,21 @@ class PolicyResolveTests(unittest.TestCase):
         self.root.mkdir(parents=True)
 
     def tearDown(self):
-        from scripts.validation_ownership.make_probe import _remove_owned_tree
-
-        if self.directory.exists():
-            _remove_owned_tree(self.directory)
+        if not self.directory.exists():
+            return
+        # Iterative bottom-up cleanup avoids Python recursion limits on depth-1050 trees
+        # without depending on private cleanup helpers from other modules.
+        for current, dirs, files in os.walk(self.directory, topdown=False, followlinks=False):
+            current_path = Path(current)
+            for name in files:
+                (current_path / name).unlink(missing_ok=True)
+            for name in dirs:
+                entry = current_path / name
+                if entry.is_symlink():
+                    entry.unlink(missing_ok=True)
+                else:
+                    entry.rmdir()
+        self.directory.rmdir()
 
     _DEFAULT_ROOT = object()
 
@@ -17749,8 +17760,8 @@ class PolicyResolveTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             none_root_policy.resolve("/a")
 
-        # 5. Non-iterable falsy runtime_aliases (None/0/False) fail closed with TypeError.
-        for bad_aliases in (None, 0, False):
+        # 5. Non-iterable falsy and bare str/bytes runtime_aliases fail closed with TypeError.
+        for bad_aliases in (None, 0, False, "/bin", b"/bin", bytearray(b"/bin")):
             with self.subTest(bad_aliases=bad_aliases):
                 with self.assertRaises(TypeError):
                     self.make_policy(
