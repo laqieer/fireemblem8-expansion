@@ -557,12 +557,14 @@
       "issue_urls": [
         "https://github.com/laqieer/fireemblem8-expansion/issues/13",
         "https://github.com/laqieer/fireemblem8-expansion/issues/57",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/401"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/401",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/450"
       ],
       "reference": "tools/gba-playtest/README.md",
       "status": "current",
       "required_cases": [
-        "TC-CORE-007"
+        "TC-CORE-007",
+        "TC-PLAYTEST-SRAM-EXCLUSION-001"
       ]
     },
     {
@@ -3153,6 +3155,38 @@
         {
           "command": "make expansion-modern-linker-check MODERN_CONFIG=debug MODERN_ABI=aapcs",
           "evidence": "tools/gba-playtest/gba_playtest.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-PLAYTEST-SRAM-EXCLUSION-001",
+      "title": "Reject null SRAM hash exclusion ranges",
+      "feature_id": "runtime-playtest-harness",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/450"
+      ],
+      "document": "docs/test-cases/core-framework.md",
+      "anchor": "tc-playtest-sram-exclusion-001-reject-null-sram-hash-exclusion-ranges",
+      "profiles": [
+        "Host-only Python suite (no ROM, ELF, or libmGBA required)"
+      ],
+      "purpose": "Prove that present null, empty, and non-array sram_hash_exclude_ranges declarations are rejected across schema v1, v2, and both v3 profiles while omission and valid non-empty arrays preserve their documented contracts.",
+      "prerequisites": "Clean repository source checkout with Python 3; no built ROM, save, savestate, or external artifact required.",
+      "actions": "Run the focused host-only test_scenario and test_sram_hash_normalization suites, loading serialized JSON copies of valid v1, v2, v3 normal-fidelity, and v3 accelerated-fidelity fixtures with absent, valid non-empty, null (sram_hash omitted/false/true), empty array, object, and scalar sram_hash_exclude_ranges values through gba_playtest.load_scenario.",
+      "expected_result": "Every present null, empty, or non-array sram_hash_exclude_ranges declaration raises an actionable PlaytestError identifying sram_hash_exclude_ranges regardless of sram_hash across v1, v2, and both v3 profiles; omission parses to () and valid non-empty arrays with sram_hash true preserve their ranges along with all existing max, bounds, ordering, and hashing rules.",
+      "negative_control": "Pre-fix parser logic using item.get('sram_hash_exclude_ranges') with an is-not-None check silently accepted JSON null and returned () across v1, v2, and both v3 profiles (including when sram_hash was false), causing all twelve null-rejection subtests to fail.",
+      "interactions": "Depends only on the existing playtest scenario parser and documented SRAM-hash policy; no new feature flag, gate, service, ROM, locale, configuration, generated-data, or archival-lane impact.",
+      "save_compatibility": "No save layout, epoch, or valid scenario format change; deliberate compatibility boundary rejects malformed JSON null where authors should omit the field or supply a valid non-empty array.",
+      "cleanup": "Temporary JSON fixtures under ignored build/ are removed automatically on test exit (or with make clean_fast).",
+      "limitations": "Validates host-side scenario schema parsing and SRAM-hash normalization only; live ROM capture/verify behavior remains covered by TC-CORE-003 and TC-CORE-007.",
+      "automation": [
+        {
+          "command": "GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_scenario test_sram_hash_normalization",
+          "evidence": "tools/gba-playtest/tests/test_scenario.py"
+        },
+        {
+          "command": "GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_sram_hash_normalization",
+          "evidence": "tools/gba-playtest/tests/test_sram_hash_normalization.py"
         }
       ]
     },

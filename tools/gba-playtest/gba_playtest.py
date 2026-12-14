@@ -595,13 +595,13 @@ def _parse_fixed_scenario_data(
             )
         if expected_sram_hash is not None and not sram_hash:
             raise PlaytestError(f"{path}.expected_sram_hash requires sram_hash true")
-        exclude_ranges_data = item.get("sram_hash_exclude_ranges")
         sram_hash_exclude_ranges: list[tuple[int, int]] = []
-        if exclude_ranges_data is not None:
-            if not sram_hash:
-                raise PlaytestError(f"{path}.sram_hash_exclude_ranges requires sram_hash true")
+        if "sram_hash_exclude_ranges" in item:
+            exclude_ranges_data = item["sram_hash_exclude_ranges"]
             if not isinstance(exclude_ranges_data, list) or not exclude_ranges_data:
                 raise PlaytestError(f"{path}.sram_hash_exclude_ranges must be a non-empty array")
+            if not sram_hash:
+                raise PlaytestError(f"{path}.sram_hash_exclude_ranges requires sram_hash true")
             if len(exclude_ranges_data) > MAX_SRAM_HASH_EXCLUDE_RANGES:
                 raise PlaytestError(
                     f"{path}.sram_hash_exclude_ranges for checkpoint {checkpoint_name!r} has "

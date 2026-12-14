@@ -1283,6 +1283,98 @@ when finished. Screenshots are supplementary only; semantic probes, not
 pointer/timing/source-text coincidences, are the behavioral oracle. The
 generated-homebrew capture validates the harness, not a production game ROM.
 
+## TC-PLAYTEST-SRAM-EXCLUSION-001: Reject null SRAM hash exclusion ranges
+
+- **Feature / originating issue:** `runtime-playtest-harness` /
+  [#450](https://github.com/laqieer/fireemblem8-expansion/issues/450)
+  (part of [#400](https://github.com/laqieer/fireemblem8-expansion/issues/400),
+  [#391](https://github.com/laqieer/fireemblem8-expansion/issues/391), and
+  [#386](https://github.com/laqieer/fireemblem8-expansion/issues/386)).
+- **Supported configuration or artifact:** clean source checkout with Python 3
+  (`GBA_PLAYTEST_HOST_ONLY=1` host-only suite; no built ROM, ELF, libmGBA
+  library, or external artifact is required).
+- **Prerequisites and clean starting state:** start from a clean repository
+  root checkout with no committed save, savestate, or built ROM required; any
+  temporary JSON fixture files are created only under ignored `build/` output
+  and removed automatically on test exit.
+
+### Actions
+
+1. Run the focused host-only scenario parser and SRAM-hash normalization suite:
+
+   ```sh
+   GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests \
+     python3 -m unittest -v test_scenario test_sram_hash_normalization
+   ```
+
+2. Using copies of the existing valid scenario fixtures — fixed schema v1
+   (`test_scenario.valid_scenario`), bounded schema v2
+   (`test_run_until.run_until_data`), and both schema v3 execution profiles
+   (`test_accelerated_fidelity.profile_data` for `normal-fidelity` and
+   `accelerated-fidelity`) — serialize JSON files with:
+   - `"sram_hash_exclude_ranges": null` (with `sram_hash` omitted, `false`,
+     and `true`), plus `[]`, `{}`, and `{"offset": 0, "length": 1}` controls;
+   - `sram_hash_exclude_ranges` omitted (with `sram_hash` `false` and `true`);
+   - `"sram_hash": true` with a valid ordered non-empty array such as
+     `[{"offset": 0, "length": 1}, {"offset": 8, "length": 4}]` (and the same
+     array with `"sram_hash": false`).
+   Load each file through `gba_playtest.load_scenario` (and
+   `gba_playtest.parse_scenario_data`).
+
+### Expected result
+
+Every present `null`, empty `[]`, or non-array (`{}`, range object, or scalar)
+`sram_hash_exclude_ranges` declaration is rejected with an actionable
+`PlaytestError` identifying `sram_hash_exclude_ranges` regardless of whether
+`sram_hash` is omitted, `false`, or `true`, across schema v1, schema v2, and
+both schema v3 profiles (`normal-fidelity` and `accelerated-fidelity`).
+Omitting `sram_hash_exclude_ranges` remains accepted and parses to an empty
+tuple `()` (exact whole-SRAM hash when `sram_hash` is enabled). Supplying a
+valid ordered non-empty array with `sram_hash: true` preserves the declared
+ranges, while supplying it with `sram_hash: false` is rejected. All existing
+maximum-count (64), bounds, ordering, and normalized-hash tests remain green.
+
+### Negative control
+
+Against the pre-fix parser (`item.get("sram_hash_exclude_ranges")` checked via
+`is not None`), `gba_playtest.load_scenario` silently accepted JSON
+`"sram_hash_exclude_ranges": null` and returned `()` across v1, v2, and both
+v3 profiles (including when `sram_hash` was `false`), causing all twelve
+null-rejection subtests in `test_scenario.py` to fail with
+`PlaytestError not raised`.
+
+### Interactions and save compatibility
+
+Depends only on the existing fixed/run-until/profile scenario parser
+(`tools/gba-playtest/gba_playtest.py`) and the documented SRAM-hash policy
+([`docs/save_format.md`](../save_format.md#sram-hash-policy-exact-vs-normalized)).
+Conflicts: none (other than concurrent edits to those parser or test files).
+Adds no compile-time flag, build gate, service, ROM change, save-format change,
+locale change, configuration-identity change, generated-data change, or
+archival-lane impact. Deliberate compatibility boundary: formerly accepted
+malformed JSON `"sram_hash_exclude_ranges": null` is now rejected; authors
+should omit the field for exact whole-SRAM hashing or supply a valid non-empty
+array with `sram_hash: true`. Roll back by reverting the focused parser, test,
+and documentation commit if a supported input regresses.
+
+### Automation
+
+- `GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_scenario test_sram_hash_normalization`
+  — `tools/gba-playtest/tests/test_scenario.py`.
+- `GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_sram_hash_normalization`
+  — `tools/gba-playtest/tests/test_sram_hash_normalization.py`.
+
+Deterministic host automation covers every assertion; no manual visual, audio,
+or UX judgment and no target ROM are required to validate scenario-schema
+rejection.
+
+### Cleanup and limitations
+
+Temporary JSON files created under ignored `build/` directories are removed
+automatically when each test exits (or with `make clean_fast`). This case
+validates host-side scenario loading and SRAM-hash normalization; live target
+ROM capture/verify coverage remains owned by `TC-CORE-003` and `TC-CORE-007`.
+
 ## TC-CORE-008: Upstream scan records a human decision
 
 - **Feature / originating issue:** `upstream-port-tooling` /
