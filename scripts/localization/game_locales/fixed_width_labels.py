@@ -653,11 +653,18 @@ def build_fixed_width_label_metrics(
                             f"name 0x{target:04X}: line controls are unsupported in fixed labels"
                         )
                     # Native English GetStringTextLenASCII treats any remaining control byte
-                    # (< 0x20 or 0x80 ..) as a raw glyph-table index (null deref on missing glyph);
+                    # (< 0x20 or 0x80 ..) as a raw glyph-table index (null deref on missing glyph),
+                    # except a single trailing 0x1F ([.]) which SetMsgTerminator strips to NUL on decode;
                     # localized DrawTextInline only permits color formatting controls (0x80 0x21/0x25).
                     is_native_en = locale == "en" or used_fallback
-                    for token in tokens:
+                    for tok_idx, token in enumerate(tokens):
                         if token.kind == "control":
+                            if (
+                                token.control == 0x1F
+                                and tok_idx == len(tokens) - 2
+                                and tokens[-1].kind == "end"
+                            ):
+                                continue
                             raise FixedWidthLabelError(
                                 f"name 0x{target:04X}: control opcode 0x{token.control:02X} "
                                 "is unsupported in fixed labels"
