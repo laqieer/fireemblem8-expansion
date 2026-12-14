@@ -557,12 +557,14 @@
       "issue_urls": [
         "https://github.com/laqieer/fireemblem8-expansion/issues/13",
         "https://github.com/laqieer/fireemblem8-expansion/issues/57",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/401"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/401",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/452"
       ],
       "reference": "tools/gba-playtest/README.md",
       "status": "current",
       "required_cases": [
-        "TC-CORE-007"
+        "TC-CORE-007",
+        "TC-PLAYTEST-STARTER-HOST-001"
       ]
     },
     {
@@ -3153,6 +3155,43 @@
         {
           "command": "make expansion-modern-linker-check MODERN_CONFIG=debug MODERN_ABI=aapcs",
           "evidence": "tools/gba-playtest/gba_playtest.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-PLAYTEST-STARTER-HOST-001",
+      "title": "Honor host-only mode in starter ELF binding tests",
+      "feature_id": "runtime-playtest-harness",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/452"
+      ],
+      "document": "docs/test-cases/core-framework.md",
+      "anchor": "tc-playtest-starter-host-001-honor-host-only-mode-in-starter-elf-binding-tests",
+      "profiles": [
+        "Host-only Python playtest suite (GBA_PLAYTEST_HOST_ONLY=1)",
+        "Normal-mode starter ELF binding checks with synthetic disposable ELFs and MODERN_NM"
+      ],
+      "purpose": "Prove both mechanics and danger-overlay starter ELF binding methods skip before any artifact access in host-only mode while keeping host-safe schema tests running and preserving normal-mode missing-ELF skips and real four-ELF binding checks.",
+      "prerequisites": "Clean source checkout with Python 3; no pre-built ROM or ELF required; tests create and remove only disposable fixtures under ignored build/.",
+      "actions": "Run test_starter_features_scenarios and test_host_only_mode with GBA_PLAYTEST_HOST_ONLY=1 and poisoned file/checker access across absent, partial, and present synthetic ELF sets, run normal-mode absent, partial, and present four-ELF checks with the real binding checker, and run test_probe_bindings.",
+      "expected_result": "Both starter ELF binding methods skip before path lookup, stat, open, or check_bindings in host-only mode while all four host-safe schema tests run and pass; normal mode skips absent/partial sets without invoking check_bindings and validates all four debug/release enabled/default pairs per method with the real checker when all four ELFs exist.",
+      "negative_control": "Pre-fix methods and unguarded setUpClass bypasses probe Path.is_file under host-only mode and fail on the poisoned probe; dropping registration or the live_artifact_testcase guard fails test_host_only_mode.py; a mismatched symbol size from MODERN_NM raises ProbeBindingError; owned temporary/homebrew paths remain host-safe.",
+      "interactions": "Uses the existing host_mode.py guard, registry, and modern_elf seam with no new service, feature flag, or gate.",
+      "save_compatibility": "No gameplay, save layout or epoch, localization, configuration identity, generated data, ROM/RAM, or archival change.",
+      "cleanup": "Each test removes only its own disposable TemporaryDirectory fixtures under ignored build/.",
+      "limitations": "Host regression exercises real check_bindings with synthetic ELFs and a test-owned MODERN_NM script; live linked ARM ELF verification stays in expansion-modern-starter-hook-check and expansion-modern-starter-qol-check.",
+      "automation": [
+        {
+          "command": "GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_starter_features_scenarios test_host_only_mode",
+          "evidence": "tools/gba-playtest/tests/test_starter_features_scenarios.py"
+        },
+        {
+          "command": "PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_host_only_mode.HostOnlyClassificationTests.test_starter_elf_binding_owner_requires_registration_and_guard test_host_only_mode.HostOnlyLiveClassArtifactTimingTests.test_starter_probe_binding_skips_before_access_in_host_only_mode test_host_only_mode.HostOnlyLiveClassArtifactTimingTests.test_starter_probe_binding_normal_mode_missing_partial_and_present_paths",
+          "evidence": "tools/gba-playtest/tests/test_host_only_mode.py"
+        },
+        {
+          "command": "PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_probe_bindings",
+          "evidence": "tools/gba-playtest/tests/test_probe_bindings.py"
         }
       ]
     },
