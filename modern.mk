@@ -2559,16 +2559,16 @@ modern_text_unit_source = $(or $(MODERN_TEXT_UNIT_SOURCE_$(1)),$(call modern_c_s
 MODERN_TEXT_OBSERVATION_COMMON_PREREQS := \
 	$(MODERN_TEXT_COMPILE_CONTEXT) \
 	$(if $(strip $(MODERN_GAME_LOCALIZATION_CATALOG_LOCALES)),$(MODERN_GAME_LOCALIZATION_DECLARATIONS_HEADER)) \
-	$(or $(MODERN_PROJECT_MSG_HEADER),$(TEXT_HEADER)) \
 	$(GENERATED_DATA_ACTIVE_OUTPUTS) \
 	$(if $(filter 1,$(EXPANSION_STARTER_CONTENT)),$(GENERATED_DATA_CONTENT_TEXT_HEADER)) \
-	$(AUTO_GEN_TARGETS) \
 	$(if $(MODERN_LOCALIZATION_AVAILABLE),$(MODERN_LOCALIZATION_MSG_IDS_H)) \
 	graphics/debug_font.4bpp.h \
 	scripts/localization/game_catalog/compiled_inputs.py
 
 $(filter-out $(if $(strip $(MODERN_GAME_LOCALIZATION_CATALOG_LOCALES)),$(MODERN_OUTPUT_DIR)/src/data/localized_font_data.textobs.json),$(MODERN_TEXT_OBSERVATION_FILES)): $(MODERN_OUTPUT_DIR)/%.textobs.json: $$(call modern_text_unit_source,$$*.c) \
-		$(MODERN_TEXT_OBSERVATION_COMMON_PREREQS) | expansion-modern-toolchain-check
+		$(MODERN_TEXT_OBSERVATION_COMMON_PREREQS) \
+		$$(or $$(MODERN_PROJECT_MSG_HEADER),$$(TEXT_HEADER)) \
+		$$(AUTO_GEN_TARGETS) | expansion-modern-toolchain-check
 	@mkdir -p "$(@D)"
 	@$(PYTHON) -m scripts.localization.game_catalog observe-unit \
 		--compile-context "$(MODERN_TEXT_COMPILE_CONTEXT)" \
@@ -2580,7 +2580,9 @@ endif
 ifneq ($(strip $(MODERN_GAME_LOCALIZATION_CATALOG_LOCALES)),)
 $(MODERN_OUTPUT_DIR)/src/localized_game_text.o: $(MODERN_GAME_LOCALIZATION_DECLARATIONS_HEADER)
 $(MODERN_OUTPUT_DIR)/src/data/localized_font_data.textobs.json: $(MODERN_OUTPUT_DIR)/src/data/localized_font_data.pre.c \
-		$(MODERN_TEXT_OBSERVATION_COMMON_PREREQS) | expansion-modern-toolchain-check
+		$(MODERN_TEXT_OBSERVATION_COMMON_PREREQS) \
+		$$(or $$(MODERN_PROJECT_MSG_HEADER),$$(TEXT_HEADER)) \
+		$$(AUTO_GEN_TARGETS) | expansion-modern-toolchain-check
 	@mkdir -p "$(@D)"
 	@$(PYTHON) -m scripts.localization.game_catalog observe-unit \
 		--compile-context "$(MODERN_TEXT_COMPILE_CONTEXT)" \
@@ -2631,9 +2633,9 @@ expansion-modern-text-admit: $(MODERN_TEXT_ADMISSION_REPORT)
 $(MODERN_TEXT_ADMISSION_REPORT): \
 		$(MODERN_TEXT_COMPILE_CONTEXT) \
 		$(MODERN_TEXT_OBSERVATION_FILES) \
-		$(or $(FE8_PROJECT_TEXT_MAIN),$(TEXT_MAIN) $(TEXT_SRC)) \
-		$(or $(FE8_PROJECT_TEXT_DEFS),$(TEXT_DEFS)) \
-		$(or $(MODERN_PROJECT_MSG_HEADER),$(TEXT_HEADER)) \
+		$$(or $$(FE8_PROJECT_TEXT_MAIN),$$(TEXT_MAIN) $$(TEXT_SRC)) \
+		$$(or $$(FE8_PROJECT_TEXT_DEFS),$$(TEXT_DEFS)) \
+		$$(or $$(MODERN_PROJECT_MSG_HEADER),$$(TEXT_HEADER)) \
 		$(FE8_PROJECT_DECLARATION) \
 		texts/locales/mapping/fe8j_to_fe8u_portrait_operands.json \
 		assets/portrait_registry.json
