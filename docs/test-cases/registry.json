@@ -501,13 +501,15 @@
       "issue_urls": [
         "https://github.com/laqieer/fireemblem8-expansion/issues/2",
         "https://github.com/laqieer/fireemblem8-expansion/issues/57",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/453"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/453",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/455"
       ],
       "reference": "docs/save_format.md",
       "status": "current",
       "required_cases": [
         "TC-CORE-003",
-        "TC-PLAYTEST-ERASE-WARNING-001"
+        "TC-PLAYTEST-ERASE-WARNING-001",
+        "TC-PLAYTEST-SAVE-CENSUS-001"
       ]
     },
     {
@@ -549,13 +551,15 @@
       "issue_urls": [
         "https://github.com/laqieer/fireemblem8-expansion/issues/11",
         "https://github.com/laqieer/fireemblem8-expansion/issues/57",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/456"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/456",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/457"
       ],
       "reference": "docs/debugtools.md",
       "status": "current",
       "required_cases": [
         "TC-CORE-006",
-        "TC-DEBUGTOOLS-DEFAULT-DEDUP-001"
+        "TC-DEBUGTOOLS-DEFAULT-DEDUP-001",
+        "TC-DEBUGTOOLS-DORMANT-DEDUP-001"
       ]
     },
     {
@@ -947,13 +951,13 @@
       ],
       "purpose": "Validate real generated native map addressing and source selection without claiming a loaded or qualified game.",
       "prerequisites": "Repository root, Python3 and tracked project asset inputs for source checks; supported ARM tools/libmGBA and existing gbagfx additionally required for explicit native module. Build tools/gbagfx's existing Make target if missing. No base ROM, save or external tileset image.",
-      "actions": "Run python3 -B -m unittest scripts.assets.tests.test_grado_visuals -v and the native module command in the procedure. Retain generated map/default reselection, actual source/incbin owner, raw/LZ77 and original graphics/palette/rendering checks. Build the public generated-movecost native object and run original IWRAM-loaded ARM flood for CommonT2/Civilian/Fly normal profiles plus owned enemy collision in both chapters; compare all 192 cells against independent source-map/Fort-terrain/typed-cost weighted paths, actual copied-function pointer and existing resources.",
-      "expected_result": "Both Grado maps are 16x12/386 native bytes with correct metatile scaling and original native records across carriers/owner. Actual display matches 20 CH00/16 CH02 independent pixel colors. Eight complete movement matrices per source-owner artifact match independent weighted paths and collision controls; original ARM dispatch points inside IWRAM. Unscaled CH00 changes pixels/costs, CH02 stays identical. Default reselection remains correct; CH02 upper-floor to lower-road disconnection is retained as a route warning, not silently qualified.",
-      "negative_control": "Missing/malformed ownership/source inputs fail explicitly and default sources remain. The real unscaled CH00 reaches completion with wrong metatile/terrain, framebuffer and movement costs; CH02 remains unchanged. No-remap original CH00 owner remains stock15x10. The reachable owned enemy tile must become impassable; omitting actor collision fails the complete native matrix. Unexpected SRAM/extra-map/audio routes trap. Source dimensions or a PNG alone are not native game qualification.",
+      "actions": "Run python3 -B -m unittest scripts.assets.tests.test_grado_visuals -v and the native module/full-ROM command in the procedure. Retain generated map/default reselection, four generated early portrait packages (108/110/112/113, 32x4 2D tileset round-trip, non-overlapping 1-based anchors, #499 1,536 B mouth buffer), actual source/incbin owner, raw/LZ77, original graphics/palette/rendering checks, full-ROM portrait_data bindings, and IWRAM-loaded ARM flood movement/collision checks.",
+      "expected_result": "Both Grado maps are 16x12/386 native bytes with correct metatile scaling and original native records across carriers/owner. All four generated early portraits (Odo 110, Perrin 112, Roderich 113, Ingrid 108) round-trip through FE8's 32x4 (4,096 B) 2D VRAM tileset, link into the selected restoration-of-grado primary ROM via portrait_data[fid - 1] with 32 B palettes and 1,536 B mouth buffers, and stay absent from default. Actual display matches 20 CH00/16 CH02 independent pixel colors; eight movement matrices match independent weighted paths and collision controls.",
+      "negative_control": "Missing/malformed ownership/source inputs fail explicitly and default sources remain; default manifest and default ROM omit all portrait_Grado* symbols and preserve vanilla portrait_data rows. The real unscaled CH00 reaches completion with wrong metatile/terrain, framebuffer and movement costs; CH02 remains unchanged. No-remap original CH00 owner remains stock15x10. The reachable owned enemy tile must become impassable; omitting actor collision fails the complete native matrix. Unexpected SRAM/extra-map/audio routes trap. Source dimensions or a PNG alone are not native game qualification.",
       "interactions": "Uses existing asset manifest, chapter asset-table ownership, safe TMX and ordered MAR/JSON. No new framework flag or default C provider. Future code/chapter selections must match the declared map owners and Fort 60/61/62 tuple.",
       "save_compatibility": "Source derivatives only; no save bytes, schema, compatibility epoch or persistent RAM change.",
       "cleanup": "Remove only the owned temporary build directory; preserve default tracked inputs and original masters.",
-      "limitations": "Isolated module proves carriers, original source owner, rendering pixels and real native movement/collision using explicit owned map/chapter/table/remap/unit-map inputs, not actual project classes/units/EVT coordinates or a selected supported game/profile/full memory layout. CH02 road(7,10) is unreachable from floor(7,4) in the current terrain; owned collision at(7,5) is not a route fix. Selected-game screenshots, early portraits, BG/CG/crossfade consumers and artistic acceptance remain open. Host-only skipping is not proof; manifest alone does not select CH00/tileset.",
+      "limitations": "Isolated map module proves carriers, original source owner, rendering pixels and real native movement/collision using explicit owned inputs, while full-ROM static-consumer tests prove selected vs default BG/CG carriers and linked generated portrait_data bindings (Odo 110, Perrin 112, Roderich 113, Ingrid 108, authorized by #534 as newly created production artwork). Selected-game screenshots, BG/CG/crossfade artistic acceptance and full-campaign gameplay scripts remain open; manifest alone does not select CH00/tileset. CH02 road(7,10) is unreachable from floor(7,4) in the current terrain; owned collision at(7,5) is not a route fix. Host-only skipping is not proof.",
       "automation": [
         {
           "command": "python3 -B -m unittest scripts.assets.tests.test_grado_visuals -v",
@@ -2968,6 +2972,46 @@
       ]
     },
     {
+      "id": "TC-PLAYTEST-SAVE-CENSUS-001",
+      "title": "Verify save-reference census completeness",
+      "feature_id": "save-compatibility",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/455",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/400",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/391"
+      ],
+      "document": "docs/test-cases/core-framework.md",
+      "anchor": "tc-playtest-save-census-001-verify-save-reference-census-completeness",
+      "profiles": [
+        "Clean checkout with arm-none-eabi-gcc/nm/objdump (default and -DMODERN=1)",
+        "Host-only CI skip verification (host-tests, GBA_PLAYTEST_HOST_ONLY=1, no ARM toolchain)",
+        "Modern AAPCS debug and release ROMs via expansion-modern-savefmt-check (separate runtime gate)"
+      ],
+      "purpose": "Prove the compiled save-reference census preprocesses every tracked src/*.c unit with arm-none-eabi-gcc -E, folds adjacent C string literals, and inspects ARM code plus section-scoped non-code (.data/.rodata/ewram_data/iwram_data) relocations so direct calls, quoted/angle header macros, ## token-pasted callers, split-string __asm__/weakref references, and non-code save/menu relocations are all reported and unexpected edges rejected.",
+      "prerequisites": "Repository root with Python 3 and arm-none-eabi-gcc, arm-none-eabi-nm, and arm-none-eabi-objdump for the compiled census (no prebuilt ROM or .o artifacts required); host-only verification runs under GBA_PLAYTEST_HOST_ONLY=1 with an ARM-free PATH.",
+      "actions": "Run test_save_compat_gate_safety with the ARM toolchain to exercise the full tracked src/*.c census plus direct, quoted-macro, angle-macro, include-form-swap, ## token-paste, split-string __asm__/weakref, and section-scoped non-code relocation fixtures in default and -DMODERN=1 modes; verify clean skip (Ran 11 tests ... OK (skipped=6)) under an explicit ARM-free PATH subshell with GBA_PLAYTEST_HOST_ONLY=1 alongside test_host_only_mode; keep target-ROM runtime save checks on expansion-modern-savefmt-check.",
+      "expected_result": "With the ARM toolchain present, all 11 tests pass, all tracked src/*.c files preprocess cleanly, the unmodified corpus matches _SAVE_API_MULTIPLICITY and _EXPECTED_MENU_EDGES plus the sole gProcScr_GameControl non-code relocation (with zero non-code save-API relocations), direct/quoted/angle/token-paste/split-string __asm__/weakref fixtures produce identical WriteGameSave relocations, and non-code .data/.rodata/ewram_data/iwram_data/static/multi-section fixtures are attributed to their exact owning symbol and rejected; under an ARM-free PATH with GBA_PLAYTEST_HOST_ONLY=1, test_save_compat_gate_safety exits 0 with OK (skipped=6) while host-only tests pass; expansion-modern-savefmt-check separately verifies target-ROM runtime save behavior.",
+      "negative_control": "Any unexpected direct, quoted-include macro, angle-bracket-include macro, token-pasted, split-string __asm__/weakref, or non-code WriteGameSave reference fails _SAVE_API_MULTIPLICITY, angle/token-paste ProcScr_SaveMenu bypasses fail _EXPECTED_MENU_EDGES, and non-code .rodata/ewram_data/static/multi-section menu relocations fail the sole gProcScr_GameControl check without misattribution; replacing a quoted include with an angle-bracket include no longer hides the caller as it did before issue #455.",
+      "interactions": "Preprocesses all tracked production C sources with build-local generated localization and asset headers while preserving EraseConfirmWarningActiveTests, host-tests skip behavior, and expansion-modern-savefmt-check.",
+      "save_compatibility": "Test-evidence repair only; no production save bytes, format version, compatibility epoch, ROM/RAM layout, archival behavior, or CI topology changes.",
+      "cleanup": "Temporary directories under build/ (including generated headers and object files) are removed automatically by unittest on exit; remove only manual disposable fixtures.",
+      "limitations": "SaveCompatCompiledBoundaryTests intentionally skips in the host-tests CI job because that lane omits the ARM cross-toolchain; full census execution requires an environment with arm-none-eabi-gcc/nm/objdump, whereas expansion-modern-savefmt-check in the build CI job separately proves live target-ROM runtime behavior rather than the source-corpus census.",
+      "automation": [
+        {
+          "command": "PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_save_compat_gate_safety.SaveCompatCompiledBoundaryTests",
+          "evidence": "tools/gba-playtest/tests/test_save_compat_gate_safety.py"
+        },
+        {
+          "command": "GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_host_only_mode",
+          "evidence": "tools/gba-playtest/tests/test_host_only_mode.py"
+        },
+        {
+          "command": "make expansion-modern-savefmt-check MODERN_CONFIG=debug MODERN_ABI=aapcs && make expansion-modern-savefmt-check MODERN_CONFIG=release MODERN_ABI=aapcs",
+          "evidence": "tools/gba-playtest/run_save_compat_checks.py"
+        }
+      ]
+    },
+    {
       "id": "TC-CORE-004",
       "title": "Generated data loop reports diagnostics",
       "feature_id": "generated-data-platform",
@@ -3529,7 +3573,8 @@
         "https://github.com/laqieer/fireemblem8-expansion/issues/181",
         "https://github.com/laqieer/fireemblem8-expansion/issues/265",
         "https://github.com/laqieer/fireemblem8-expansion/issues/404",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/443"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/443",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/467"
       ],
       "document": "docs/test-cases/workflow-governance.md",
       "anchor": "tc-workflow-review-first-001-gate-expensive-builds-after-accepted-review",
@@ -3539,9 +3584,9 @@
       ],
       "purpose": "Change expensive candidate Build timing without reducing review, security, complete candidate/master or manual quality gates.",
       "prerequisites": "Use existing #176 decisions, #178 coordinator/handoff state, #179 task/triage authority and the locked interpreter. Only the delivery coordinator performs remote exercises.",
-      "actions": "Run test_adaptive_gate, test_candidate_identity, test_live_stack, test_live_pause and test_coordinator_local with directly affected topology/publisher/review/metadata controls. Exercise real Git fixture commits in UTC and UTC+08. Retain actual historical run refs and complete frozen identities across same-head/base/ref transitions; validate real parent decisions/ancestry. Exercise explicit same-run Build rerun reconciliation (reconcile_full_rerun) across concurrent pull_request and review-first workflow_dispatch attempts while retaining prior attempt and watcher observations. Exercise current default-control identity, causal native incident attribution, owned bare publication/readback, unchanged-head fallback and initial-lane preservation, then execute the documented disposable PR procedure with actual GitHub identities.",
-      "expected_result": "Both Git timezones preserve the commit instant and the same named-risk route. Named-risk/large candidates normally defer the complete Build until accepted clean exact review/security. Explicit rerun reconciliation binds a verified strictly newer attempt of the same candidate Build run while preserving prior completed attempts and attempt-specific watchers, without waiving any quality gate. A validated current default-branch pause reaches unchanged heads and permits one safely reserved old-preflight full fallback without waiving final quality. Initial lanes and actual full-run ownership remain intact. One bound full run plus every final criterion is necessary; master retains all eleven jobs and its real publisher.",
-      "negative_control": "The old UTC-only fixture conversion errors for a UTC+08 Git commit. Unknown decisions/control retain broad workflow timing but no coordinator dispatch/merge authority. Arbitrary/pre-merge/unattributed incidents and wrong master evidence cannot publish a latch; publication failure stays locally held. Missing data cannot unpause. Accepted findings abandon heads; silent attempt promotion, older attempts, different run IDs, incomplete/failed/unclassified reruns, wrong workflow/event/identity, abandoned candidates, sibling run hijacking, stale, duplicate, cancelled, unresolved, wrong-source, ref-incomplete and early-dispatch evidence cannot authorize merge. Invalid or unobserved live parent chains remain held.",
+      "actions": "Run test_adaptive_gate, test_candidate_identity, test_live_stack, test_live_pause and test_coordinator_local with directly affected topology/publisher/review/metadata controls. Exercise real Git fixture commits in UTC and UTC+08. Retain actual historical run refs and complete frozen identities across same-head/base/ref transitions; validate real parent decisions/ancestry. Exercise explicit same-run Build rerun reconciliation (reconcile_full_rerun) across concurrent pull_request and review-first workflow_dispatch attempts while retaining prior attempt and watcher observations, and concurrent duplicate automatic pull_request full-Build admission across unanimous complete successes and fail-closed negative controls. Exercise current default-control identity, causal native incident attribution, owned bare publication/readback, unchanged-head fallback and initial-lane preservation, then execute the documented disposable PR procedure with actual GitHub identities.",
+      "expected_result": "Both Git timezones preserve the commit instant and the same named-risk route. Named-risk/large candidates normally defer the complete Build until accepted clean exact review/security. Explicit rerun reconciliation binds a verified strictly newer attempt of the same candidate Build run while preserving prior completed attempts and attempt-specific watchers, without waiving any quality gate. Concurrent mode admits multiple distinct automatic pull_request full Builds only when every run is terminal, complete 11-job runner-backed success with identical verified candidate/workflow/watcher ownership, preserving any existing bound run/attempt or selecting deterministically by (run_number, run_id) without waiving any final gate; review-first mode stays strictly single-run. A validated current default-branch pause reaches unchanged heads and permits one safely reserved old-preflight full fallback without waiving final quality. Initial lanes and actual full-run ownership remain intact. One bound full run plus every final criterion is necessary; master retains all eleven jobs and its real publisher.",
+      "negative_control": "The old UTC-only fixture conversion errors for a UTC+08 Git commit. Unknown decisions/control retain broad workflow timing but no coordinator dispatch/merge authority. Arbitrary/pre-merge/unattributed incidents and wrong master evidence cannot publish a latch; publication failure stays locally held. Missing data cannot unpause. Accepted findings abandon heads; silent attempt promotion, older attempts, different run IDs, incomplete/failed/unclassified reruns, active/failed/cancelled/timeout or incomplete concurrent duplicate pairs, duplicate run IDs, wrong workflow/event/identity, watcher contradictions, review-first duplicate runs, abandoned candidates, sibling run hijacking, stale, duplicate, cancelled, unresolved, wrong-source, ref-incomplete and early-dispatch evidence cannot authorize merge. Invalid or unobserved live parent chains remain held.",
       "interactions": "Depends on #176/#177/#178/#179. #180/#206 remain parallel and #196 extraction is later. Preserve trusted pushes, one watcher per run/attempt and audiovisual holds.",
       "save_compatibility": "No gameplay, save/config, locale, generated-game-data, ROM/RAM or archival behavior changes.",
       "cleanup": "Local fixtures remove only owned build paths. Main closes disposable PRs without merging them and uses existing worktree cleanup after active work ends.",
@@ -5931,6 +5976,43 @@
       "automation": [
         {
           "command": "GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_debugtools_registry.DebugToolsHotkeyCollisionHostTests test_debugtools_registry.DebugToolsMapPrepHotkeyCollisionHostTests",
+          "evidence": "tools/gba-playtest/tests/test_debugtools_registry.py"
+        },
+        {
+          "command": "GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -v",
+          "evidence": ".github/workflows/build.yml"
+        },
+        {
+          "command": "python3 scripts/check_docs.py --check",
+          "evidence": "scripts/check_docs.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-DEBUGTOOLS-DORMANT-DEDUP-001",
+      "title": "Consolidated dormant-menu debug symbol boundary",
+      "feature_id": "debug-tools",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/457",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/11"
+      ],
+      "document": "docs/test-cases/debugtools.md",
+      "anchor": "tc-debugtools-dormant-dedup-001-consolidated-dormant-menu-debug-symbol-boundary",
+      "profiles": [
+        "Build host-only Python 3 suite with host C compiler (GNU C89/C11) and POSIX nm -P"
+      ],
+      "purpose": "Replace the two duplicated raw substring checks for DebugTools_ in src/bmdebug.c, src/uidebug.c, and src/menu_def.c with one compiled object symbol-table boundary check covering defined (global and local/static) and undefined symbols across supported archival and modern preprocessor modes while retaining all title, map, and prep entry-path checks.",
+      "prerequisites": "Clean source checkout with Python 3, a host C compiler, and POSIX nm; no ROM, emulator, or modified tracked source files.",
+      "actions": "Run DebugToolsOneEntryPathTests and DebugToolsMapPrepOneEntryPathTests in Build host-only mode, verify Build test discovery selects test_dormant_tools_untouched and all 8 independent title/map/prep entry-path checks without test_dormant_tools_still_untouched, and run disposable temporary-copy controls on src/bmdebug.c, src/uidebug.c, and src/menu_def.c across all four build modes for undefined calls, static/global definitions, preprocessor-gated calls, and harmless comments.",
+      "expected_result": "All 9 retained entry-path and dormant-boundary tests pass (compiling all 3 dormant sources across archival, modern-release, modern-debug, and modern-debug-mapmenu-optins modes with expected baseline/mode symbols and zero DebugTools symbols), Build discovery omits test_dormant_tools_still_untouched, and comment-only mutations pass across all 3 files and 4 modes.",
+      "negative_control": "On disposable copies of each of src/bmdebug.c, src/uidebug.c, and src/menu_def.c, appending a compiled DebugTools_Probe() call fails in all 4 modes with an undefined symbol, appending a static or global DebugTools_* definition fails in all 4 modes with a defined symbol, and gating a DebugTools_ call behind #if FE8_EXPANSION_DEBUGTOOLS_ENABLED (or mode-specific archival/release/map-menu opt-in guards) fails in its active build mode.",
+      "interactions": "Preserves issue #11 boundary between DebugTools entry points and dormant engine-owned menus (src/bmdebug.c, src/uidebug.c, src/menu_def.c); no new dependency, feature flag, CI job, or conflict.",
+      "save_compatibility": "Host-only test and documentation change; no gameplay, profile, save, locale, generated-data, ROM/RAM, or archival behavior change.",
+      "cleanup": "Remove all disposable temporary copies; leave tracked src/bmdebug.c, src/uidebug.c, and src/menu_def.c unchanged.",
+      "limitations": "Host-compiled object symbol-table evidence only; does not claim whole-file immutability, target-ROM execution (separately verified by existing debug/release ROM playtest gates), or a material end-to-end CI speedup.",
+      "automation": [
+        {
+          "command": "GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_debugtools_registry.DebugToolsOneEntryPathTests test_debugtools_registry.DebugToolsMapPrepOneEntryPathTests",
           "evidence": "tools/gba-playtest/tests/test_debugtools_registry.py"
         },
         {

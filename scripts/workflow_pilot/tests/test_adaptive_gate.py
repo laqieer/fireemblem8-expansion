@@ -2118,6 +2118,488 @@ class GateTests(unittest.TestCase):
         self.assertEqual(ready["state"], "merge-ready")
         self.assertTrue(ready["merge_eligible"], ready)
 
+    def _concurrent_setup(self, *, paused=False):
+        self.decision = model_control(gate.select_mode(
+            decisions(paused=paused), number=191, head_sha=self.pr.head_sha,
+            decision_oid=self.record["decision_oid"], changed_lines=30), self.pr)
+        self.record["mode"] = "concurrent"
+        self.record.pop("intake_control", None)
+
+    def _concurrent_pr_run(self, run_id, run_number, *, mode="full", status="completed",
+                           conclusion="success", attempt=1, event="pull_request",
+                           cancelled_job=None):
+        run = replace(
+            self.workflow_run(run_id, mode="full", event=event, conclusion=conclusion, attempt=attempt),
+            run_number=run_number, mode=mode, status=status, conclusion=conclusion,
+        )
+        if status != "completed":
+            jobs = tuple(
+                replace(job, status="in_progress", conclusion=None, completed_at=None)
+                if job.name in {"extended-host-tests", "summary"} else job
+                for job in run.jobs
+            )
+            return replace(run, jobs=jobs)
+        if cancelled_job is not None:
+            jobs = tuple(
+                replace(job, conclusion="cancelled") if job.name == cancelled_job else
+                replace(job, conclusion="failure") if job.name == "summary" else job
+                for job in run.jobs
+            )
+            return replace(run, jobs=jobs)
+        if conclusion != "success":
+            jobs = tuple(
+                replace(job, conclusion=conclusion) if job.name == "summary" else job
+                for job in run.jobs
+            )
+            return replace(run, jobs=jobs)
+        return run
+
+    def test_concurrent_duplicate_automatic_full_runs_admit_only_complete_unanimous_success(self):
+        schema = Draft202012Validator(json.loads(
+            (ROOT / "scripts/workflow_pilot/agent_handoff.schema.json").read_text()))
+        self._concurrent_setup()
+        run1 = self._concurrent_pr_run(45110824540, 540)
+        run2 = self._concurrent_pr_run(45110836179, 541)
+        run3 = self._concurrent_pr_run(45110850000, 542)
+
+        # Deterministic selection across both 2-run orderings and 3-run sets when unbound.
+        for label, pair, expected_id in (
+            ("pair-ordered", (run1, run2), run2.run_id),
+            ("pair-reversed", (run2, run1), run2.run_id),
+            ("triple-unordered", (run2, run3, run1), run3.run_id),
+        ):
+            with self.subTest(case=label):
+                state = copy.deepcopy(self.state)
+                record = state["candidates"][0]
+                report = self.assess(state=state, record=record, runs=pair)
+                self.assertEqual(report["state"], "merge-ready", report)
+                self.assertTrue(report["merge_eligible"], report)
+                self.assertFalse(report["dispatchable"])
+                self.assertEqual(report["missing"], [])
+                self.assertEqual((record["full_run_id"], record["full_attempt"]), (expected_id, 1))
+                self.assertTrue(schema.is_valid(state))
+                handoff.validate_state(state)
+
+        # Preserve an already-bound older successful run without silently rebinding.
+        bound_state = copy.deepcopy(self.state)
+        bound_record = bound_state["candidates"][0]
+        self.assertTrue(self.assess(state=bound_state, record=bound_record, runs=(run1,))["merge_eligible"])
+        self.assertEqual((bound_record["full_run_id"], bound_record["full_attempt"]), (run1.run_id, 1))
+        for runs_arg in ((run1, run2), (run2, run1), (run1, run2, run3)):
+            report = self.assess(state=bound_state, record=bound_record, runs=runs_arg)
+            self.assertTrue(report["merge_eligible"], report)
+            self.assertEqual((bound_record["full_run_id"], bound_record["full_attempt"]), (run1.run_id, 1))
+
+        # Preserve a reconciled rerun binding alongside a second successful concurrent run & watchers.
+        rerun_state = copy.deepcopy(self.state)
+        rerun_record = rerun_state["candidates"][0]
+        rerun_record.update(
+            full_run_id=run1.run_id, full_attempt=2,
+            prior_full_attempts=[{
+                "repository": self.pr.repository, "run_id": run1.run_id, "attempt": 1,
+                "head_sha": self.pr.head_sha, "workflow_id": run1.workflow_id,
+                "status": "completed", "conclusion": "cancelled", "observed_at": observations.utc_now(),
+            }],
+        )
+        for watcher_id, rid, att, concl in (
+            ("watch-dup-1a", run1.run_id, 1, "cancelled"),
+            ("watch-dup-1b", run1.run_id, 2, "success"),
+            ("watch-dup-2a", run2.run_id, 1, "success"),
+        ):
+            proc = self.fixture.waiting_process()
+            handoff.reserve_watcher(rerun_state, watcher_id, rid, att, self.pr.head_sha, proc.pid)
+            self._finish_test_watcher(rerun_state, watcher_id, proc)
+            rerun_state["watchers"][-1]["run"] = {
+                "repository": self.pr.repository, "run_id": rid, "attempt": att,
+                "head_sha": self.pr.head_sha, "workflow_id": run1.workflow_id,
+                "status": "completed", "conclusion": concl, "observed_at": observations.utc_now(),
+            }
+        run1_a2 = replace(run1, run_attempt=2)
+        rerun_report = self.assess(state=rerun_state, record=rerun_record, runs=(run1_a2, run2))
+        self.assertTrue(rerun_report["merge_eligible"], rerun_report)
+        self.assertEqual((rerun_record["full_run_id"], rerun_record["full_attempt"]), (run1.run_id, 2))
+
+        # Provisional intake finalizes cleanly to concurrent and admits the unanimous pair.
+        prov_state = copy.deepcopy(self.state)
+        prov_record = prov_state["candidates"][0]
+        prov_record["mode"] = "review-first"
+        prov_record["intake_control"] = asdict(self.decision.control)
+        prov_report = self.assess(state=prov_state, record=prov_record, runs=(run1, run2))
+        self.assertTrue(prov_report["merge_eligible"], prov_report)
+        self.assertEqual(prov_record["mode"], "concurrent")
+        self.assertNotIn("intake_control", prov_record)
+        self.assertEqual((prov_record["full_run_id"], prov_record["full_attempt"]), (run2.run_id, 1))
+
+        # Missing review, security, local handoff, objective criteria, or required pre-review still holds.
+        for label, overrides, expected_missing in (
+            ("security", {"checks": ()}, "exact-clean-security"),
+            ("criteria", {"criteria_ready": False}, "objective-or-manual-criteria"),
+        ):
+            with self.subTest(missing_gate=label):
+                state = copy.deepcopy(self.state)
+                report = self.assess(state=state, record=state["candidates"][0],
+                                     runs=(run1, run2), **overrides)
+                self.assertFalse(report["merge_eligible"])
+                self.assertIn(expected_missing, report["missing"])
+                self.assertNotIn("duplicate-full-run", report["missing"])
+        no_review = copy.deepcopy(self.state)
+        no_review_report = self.assess(
+            state=no_review, record=no_review["candidates"][0], runs=(run1, run2), facts=())
+        self.assertFalse(no_review_report["merge_eligible"])
+        self.assertTrue(any(item.startswith("review:") for item in no_review_report["missing"]))
+        self.assertNotIn("duplicate-full-run", no_review_report["missing"])
+        unclean_session = completed_cli_review(
+            self.fixture.worktree, self.fixture.parent, self.pr.head_sha, self.scope,
+            (self.pr.repository, self.pr.number, self.fixture.parent), implementer="implementer")
+        unresolved = replace(self.fact, unresolved_threads=("thread-1",))
+        unclean_session.triage(review.Triage(unresolved, "untriaged"))
+        unclean_state = copy.deepcopy(self.state)
+        unclean_report = self.assess(
+            state=unclean_state, record=unclean_state["candidates"][0],
+            session=unclean_session, facts=(unresolved,),
+            triage=tuple(unclean_session.rounds.events), runs=(run1, run2))
+        self.assertFalse(unclean_report["merge_eligible"])
+        self.assertIn("exact-clean-review", unclean_report["missing"])
+        self.assertNotIn("duplicate-full-run", unclean_report["missing"])
+        no_local = copy.deepcopy(self.state)
+        no_local["assignments"] = []
+        no_local_report = self.assess(state=no_local, record=no_local["candidates"][0], runs=(run1, run2))
+        self.assertFalse(no_local_report["merge_eligible"])
+        self.assertIn("exact-local-handoff", no_local_report["missing"])
+
+        paused_decision = replace(self.decision, pre_review_required=True, paused=True)
+        no_prereview_session = copy.copy(self.session)
+        no_prereview_session.report = None
+        paused_state = copy.deepcopy(self.state)
+        paused_report = self.assess(
+            state=paused_state, record=paused_state["candidates"][0],
+            decision=paused_decision, session=no_prereview_session, runs=(run1, run2),
+        )
+        self.assertFalse(paused_report["merge_eligible"])
+        self.assertIn("unbound-original-review-context", paused_report["missing"])
+        self.assertIsNone(paused_state["candidates"][0]["full_run_id"])
+
+        # Unpatched provider parsing: unanimous pair admits; #466 success + timeout/cancelled holds.
+        from scripts.workflow_pilot.tests import test_pr_metadata as fixtures
+        start = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=30)
+        workflow = fixtures._workflow()
+        for field in ("url", "html_url", "badge_url"):
+            workflow[field] = workflow[field].replace(fixtures.REPOSITORY, self.pr.repository)
+
+        def parse_provider_pair(second_cancelled):
+            rows = []
+            for offset, (rid, rnum, cancelled) in enumerate((
+                (45110824540, 540, False),
+                (45110836179, 541, second_cancelled),
+            )):
+                r_start = (start + timedelta(seconds=offset * 7)).isoformat().replace("+00:00", "Z")
+                r_end = (start + timedelta(seconds=offset * 7 + 10)).isoformat().replace("+00:00", "Z")
+                raw_run, raw_jobs = fixtures._run(rid, rnum, mode="full")
+                raw_run.update(
+                    event="pull_request", head_sha=self.pr.head_sha, head_branch=self.pr.head_ref,
+                    path=f".github/workflows/build.yml@refs/pull/{self.pr.number}/merge",
+                    created_at=r_start, run_started_at=r_start, updated_at=r_end,
+                    status="completed", conclusion="cancelled" if cancelled else "success",
+                    pull_requests=[{"number": self.pr.number, "head": {"sha": self.pr.head_sha},
+                                    "base": {"sha": self.pr.base_sha}}],
+                )
+                raw_run["url"] = raw_run["url"].replace(fixtures.REPOSITORY, self.pr.repository)
+                raw_jobs = [job for job in raw_jobs if job["name"] != "patch-release"]
+                for job in raw_jobs:
+                    concl = ("cancelled" if cancelled and job["name"] == "extended-host-tests" else
+                             "failure" if cancelled and job["name"] == "summary" else "success")
+                    job.update(event="pull_request", head_sha=self.pr.head_sha,
+                               head_branch=self.pr.head_ref, created_at=r_start,
+                               started_at=r_start, completed_at=r_end, conclusion=concl)
+                    for field in ("url", "run_url", "check_run_url", "html_url"):
+                        job[field] = job[field].replace(fixtures.REPOSITORY, self.pr.repository)
+                    if job["name"] == "event-classifier":
+                        job["steps"] = [{
+                            "name": gate.binding_name(self.pr.number, self.pr.head_sha,
+                                                      self.fixture.parent, self.pr.base_ref),
+                            "status": "completed", "conclusion": "success",
+                        }]
+                rows.append((raw_run, raw_jobs))
+            routes = {
+                github._endpoint(self.pr.repository, "actions/workflows/build.yml"): workflow,
+                github._query_endpoint(self.pr.repository, "actions/workflows/build.yml/runs",
+                                       [("head_sha", self.pr.head_sha), ("per_page", "100"), ("page", "1")]):
+                    {"total_count": len(rows), "workflow_runs": [r for r, _ in reversed(rows)]},
+                github._endpoint(self.pr.repository, f"compare/{self.pr.base_sha}...{self.pr.head_sha}"):
+                    {"base_commit": {"sha": self.pr.base_sha},
+                     "merge_base_commit": {"sha": self.fixture.parent}},
+            }
+            for raw_run, raw_jobs in rows:
+                routes[github._endpoint(self.pr.repository, f"actions/runs/{raw_run['id']}")] = raw_run
+                routes[github._query_endpoint(
+                    self.pr.repository, f"actions/runs/{raw_run['id']}/attempts/1/jobs",
+                    [("per_page", "100"), ("page", "1")])] = {
+                        "total_count": len(raw_jobs), "jobs": raw_jobs}
+            client = SimpleNamespace(request=lambda method, endpoint, **kwargs: SimpleNamespace(
+                payload=copy.deepcopy(routes[endpoint]), headers={}))
+            return github.list_candidate_runs(client, self.pr, include_dispatch=True)
+
+        parsed_ok = parse_provider_pair(False)
+        self.assertEqual(len(parsed_ok), 2)
+        e2e_ok_state = copy.deepcopy(self.state)
+        e2e_ok = self.assess(state=e2e_ok_state, record=e2e_ok_state["candidates"][0], runs=parsed_ok)
+        self.assertTrue(e2e_ok["merge_eligible"], e2e_ok)
+        self.assertEqual(e2e_ok_state["candidates"][0]["full_run_id"], 45110836179)
+
+        parsed_466 = parse_provider_pair(True)
+        e2e_466_state = copy.deepcopy(self.state)
+        e2e_466 = self.assess(state=e2e_466_state, record=e2e_466_state["candidates"][0], runs=parsed_466)
+        self.assertFalse(e2e_466["merge_eligible"], e2e_466)
+        self.assertIn("duplicate-full-run", e2e_466["missing"])
+        self.assertIn("full-Build-missing", e2e_466["missing"])
+        self.assertIsNone(e2e_466_state["candidates"][0]["full_run_id"])
+
+    def test_concurrent_duplicate_full_runs_negative_controls_and_review_first_stay_closed(self):
+        self._concurrent_setup()
+        run1 = self._concurrent_pr_run(45110824540, 540)
+        run2 = self._concurrent_pr_run(45110836179, 541)
+        active1 = self._concurrent_pr_run(45110824540, 540, mode="active-full",
+                                          status="in_progress", conclusion=None)
+        active2 = self._concurrent_pr_run(45110836179, 541, mode="active-full",
+                                          status="in_progress", conclusion=None)
+        failed1 = self._concurrent_pr_run(45110824540, 540, conclusion="failure")
+        failed2 = self._concurrent_pr_run(45110836179, 541, conclusion="failure")
+        # Exact #466 pair: 45110824540 success + 45110836179 extended-host-tests cancelled / summary failure.
+        cancelled_466 = self._concurrent_pr_run(
+            45110836179, 541, conclusion="cancelled", cancelled_job="extended-host-tests")
+        timed_out2 = self._concurrent_pr_run(45110836179, 541, conclusion="timed_out")
+        unbacked_job2 = replace(run2, jobs=tuple(
+            replace(job, runner_name=None) if job.name == "extended-host-tests" else job
+            for job in run2.jobs))
+        incomplete_jobs2 = replace(run2, jobs=run2.jobs[:-1])
+
+        duplicate_hold_cases = (
+            ("two-active", (active1, active2)),
+            ("older-active-newer-success", (active1, run2)),
+            ("older-success-newer-active", (run1, active2)),
+            ("success-plus-failed", (run1, failed2)),
+            ("failed-plus-success", (failed1, run2)),
+            ("pr466-success-plus-cancelled-timeout", (run1, cancelled_466)),
+            ("success-plus-timed-out", (run1, timed_out2)),
+            ("two-failed", (failed1, failed2)),
+            ("unbacked-job-in-second", (run1, unbacked_job2)),
+            ("incomplete-job-graph-in-second", (run1, incomplete_jobs2)),
+            ("duplicate-run-id-same-attempt", (run1, replace(run1))),
+            ("duplicate-run-id-conflicting-attempt", (run1, replace(run1, run_attempt=2))),
+            ("different-workflow-id", (run1, replace(run2, workflow_id=run2.workflow_id + 1))),
+            ("workflow-dispatch-second", (run1, replace(run2, event="workflow_dispatch"))),
+            ("unbound-candidate-binding", (run1, replace(run2, candidate_binding=None))),
+            ("missing-candidate-base-ref", (run1, replace(run2, candidate_base_ref=None))),
+        )
+        for label, runs_arg in duplicate_hold_cases:
+            with self.subTest(case=label):
+                state = copy.deepcopy(self.state)
+                record = state["candidates"][0]
+                report = self.assess(state=state, record=record, runs=runs_arg)
+                self.assertFalse(report["merge_eligible"], label)
+                self.assertIn("duplicate-full-run", report["missing"], label)
+                self.assertIn("full-Build-missing", report["missing"], label)
+                self.assertIsNone(record["full_run_id"], label)
+
+        # Already-bound run1 still holds if second run is #466 cancelled/timeout (never hides failure).
+        bound_466 = copy.deepcopy(self.state)
+        bound_466["candidates"][0].update(full_run_id=run1.run_id, full_attempt=1)
+        bound_466_report = self.assess(
+            state=bound_466, record=bound_466["candidates"][0], runs=(run1, cancelled_466))
+        self.assertFalse(bound_466_report["merge_eligible"])
+        self.assertEqual(bound_466_report["missing"], ["duplicate-full-run", "full-Build-missing"])
+        self.assertEqual(bound_466["candidates"][0]["full_run_id"], run1.run_id)
+
+        # Direct predicate guard against explicit mismatched candidate_binding / base_ref / head / branch.
+        expected_binding = gate.candidate_identity(self.record)[:3]
+        for label, bad_run in (
+            ("wrong-binding-base", replace(run2, candidate_binding=(191, self.pr.head_sha, "b" * 40))),
+            ("wrong-binding-pr", replace(run2, candidate_binding=(192, self.pr.head_sha, self.fixture.parent))),
+            ("wrong-base-ref", replace(run2, candidate_base_ref="other-base")),
+            ("wrong-head-sha", replace(run2, head_sha="a" * 40)),
+            ("wrong-head-branch", replace(run2, head_branch="other-branch")),
+        ):
+            with self.subTest(direct_guard=label):
+                self.assertIsNone(gate._select_concurrent_duplicate_full(
+                    self.state, self.record, self.pr, [run1, bad_run], expected_binding))
+
+        # Already-bound full_run_id absent from pair, or bound full_attempt mismatch -> hold without rebinding.
+        absent_bound = copy.deepcopy(self.state)
+        absent_bound["candidates"][0].update(full_run_id=999, full_attempt=1)
+        absent_report = self.assess(
+            state=absent_bound, record=absent_bound["candidates"][0], runs=(run1, run2))
+        self.assertFalse(absent_report["merge_eligible"])
+        self.assertEqual(absent_report["missing"], ["duplicate-full-run", "full-Build-missing"])
+        self.assertEqual((absent_bound["candidates"][0]["full_run_id"],
+                          absent_bound["candidates"][0]["full_attempt"]), (999, 1))
+
+        attempt_mismatch = copy.deepcopy(self.state)
+        attempt_mismatch["candidates"][0].update(full_run_id=run1.run_id, full_attempt=1)
+        attempt_report = self.assess(
+            state=attempt_mismatch, record=attempt_mismatch["candidates"][0],
+            runs=(replace(run1, run_attempt=2), run2))
+        self.assertFalse(attempt_report["merge_eligible"])
+        self.assertEqual(attempt_report["missing"], ["duplicate-full-run", "full-Build-missing"])
+        self.assertEqual((attempt_mismatch["candidates"][0]["full_run_id"],
+                          attempt_mismatch["candidates"][0]["full_attempt"]), (run1.run_id, 1))
+
+        # Contradictory watcher history on either run holds with duplicate-full-run.
+        watcher_cases = (
+            ("wrong-head-watcher", run2.run_id, 1, "a" * 40, run2.workflow_id, "success"),
+            ("conflicting-conclusion", run2.run_id, 1, self.pr.head_sha, run2.workflow_id, "failure"),
+            ("newer-watcher-attempt", run2.run_id, 2, self.pr.head_sha, run2.workflow_id, "success"),
+            ("wrong-watcher-workflow", run2.run_id, 1, self.pr.head_sha, run2.workflow_id + 1, "success"),
+            ("wrong-head-on-first", run1.run_id, 1, "a" * 40, run1.workflow_id, "success"),
+        )
+        for label, rid, att, w_head, w_wf, w_concl in watcher_cases:
+            with self.subTest(watcher_case=label):
+                w_state = copy.deepcopy(self.state)
+                proc = self.fixture.waiting_process()
+                handoff.reserve_watcher(w_state, "w-" + label, rid, att, w_head, proc.pid)
+                self._finish_test_watcher(w_state, "w-" + label, proc)
+                w_state["watchers"][-1]["run"] = {
+                    "repository": self.pr.repository, "run_id": rid, "attempt": att,
+                    "head_sha": w_head, "workflow_id": w_wf,
+                    "status": "completed", "conclusion": w_concl, "observed_at": observations.utc_now(),
+                }
+                report = self.assess(state=w_state, record=w_state["candidates"][0], runs=(run1, run2))
+                self.assertFalse(report["merge_eligible"], label)
+                self.assertEqual(report["missing"], ["duplicate-full-run", "full-Build-missing"], label)
+                self.assertIsNone(w_state["candidates"][0]["full_run_id"], label)
+
+        # Completed watcher contradicting stored prior_full_attempts on bound run1 holds.
+        prior_w_state = copy.deepcopy(self.state)
+        prior_w_state["candidates"][0].update(
+            full_run_id=run1.run_id, full_attempt=2,
+            prior_full_attempts=[{
+                "repository": self.pr.repository, "run_id": run1.run_id, "attempt": 1,
+                "head_sha": self.pr.head_sha, "workflow_id": run1.workflow_id,
+                "status": "completed", "conclusion": "cancelled", "observed_at": observations.utc_now(),
+            }],
+        )
+        p_proc = self.fixture.waiting_process()
+        handoff.reserve_watcher(prior_w_state, "w-prior-contradict", run1.run_id, 1,
+                                self.pr.head_sha, p_proc.pid)
+        self._finish_test_watcher(prior_w_state, "w-prior-contradict", p_proc)
+        prior_w_state["watchers"][-1]["run"] = {
+            "repository": self.pr.repository, "run_id": run1.run_id, "attempt": 1,
+            "head_sha": self.pr.head_sha, "workflow_id": run1.workflow_id,
+            "status": "completed", "conclusion": "failure", "observed_at": observations.utc_now(),
+        }
+        prior_w_report = self.assess(
+            state=prior_w_state, record=prior_w_state["candidates"][0],
+            runs=(replace(run1, run_attempt=2), run2))
+        self.assertFalse(prior_w_report["merge_eligible"])
+        self.assertEqual(prior_w_report["missing"], ["duplicate-full-run", "full-Build-missing"])
+
+        # Newer or interleaved historical-full, stale-run, unclassified active run, and abandoned holds.
+        hist_jobs = tuple(job for job in run1.jobs
+                          if job.name not in candidate_evidence.NEW_WORKER_JOB_IDS)
+        for hnum in (541, 550):
+            with self.subTest(historical_number=hnum):
+                hist = replace(self._concurrent_pr_run(9000 + hnum, hnum),
+                               mode="historical-full", jobs=hist_jobs)
+                h_state = copy.deepcopy(self.state)
+                h_report = self.assess(state=h_state, record=h_state["candidates"][0],
+                                       runs=(run1, hist, replace(run2, run_number=545)))
+                self.assertFalse(h_report["merge_eligible"])
+                self.assertEqual(h_report["missing"], ["full-Build-missing", "newer-historical-full"])
+                self.assertIsNone(h_state["candidates"][0]["full_run_id"])
+
+        stale = replace(self._concurrent_pr_run(9991, 555), head_sha="a" * 40)
+        stale_state = copy.deepcopy(self.state)
+        stale_report = self.assess(state=stale_state, record=stale_state["candidates"][0],
+                                   runs=(run1, run2, stale))
+        self.assertFalse(stale_report["merge_eligible"])
+        self.assertEqual(stale_report["missing"], ["full-Build-missing", "stale-run"])
+        self.assertIsNone(stale_state["candidates"][0]["full_run_id"])
+
+        queued = replace(run2, run_id=9992, run_number=556, mode="active-unknown",
+                         status="queued", conclusion=None, candidate_binding=None,
+                         candidate_base_ref=None, jobs=())
+        q_state = copy.deepcopy(self.state)
+        q_report = self.assess(state=q_state, record=q_state["candidates"][0],
+                               runs=(run1, run2, queued))
+        self.assertFalse(q_report["merge_eligible"])
+        self.assertIn("unclassified-active-run", q_report["missing"])
+        self.assertIsNone(q_state["candidates"][0]["full_run_id"])
+
+        for reason, expected_phase in (
+            ("accepted-review-or-security-finding", "review-abandoned"),
+            ("superseded-head-or-base", "superseded"),
+        ):
+            with self.subTest(abandoned=reason):
+                ab_state = copy.deepcopy(self.state)
+                ab_state["candidates"][0]["abandoned_reason"] = reason
+                ab_report = self.assess(state=ab_state, record=ab_state["candidates"][0],
+                                        runs=(run1, run2))
+                self.assertFalse(ab_report["merge_eligible"])
+                self.assertEqual(ab_report["state"], expected_phase)
+                self.assertEqual(ab_report["missing"],
+                                 ["abandoned-candidate", "exact-local-handoff", "full-Build-missing"])
+                self.assertIsNone(ab_state["candidates"][0]["full_run_id"])
+
+        # Sibling candidate owning one of the duplicate runs cannot be hijacked.
+        sib_state = copy.deepcopy(self.state)
+        sib_pr = replace(self.pr, base_ref="alternate-base")
+        sib = gate.begin_candidate(sib_state, sib_pr, self.fixture.parent, self.decision, runs=())
+        sib_state["candidates"][0]["abandoned_reason"] = None
+        sib.pop("intake_control", None)
+        sib.update(full_run_id=run2.run_id, full_attempt=1)
+        with self.assertRaisesRegex(ValueError, "contradicts recorded candidate ownership"):
+            self.assess(state=sib_state, record=sib_state["candidates"][0], runs=(run1, run2))
+        self.assertIsNone(gate._select_concurrent_duplicate_full(
+            sib_state, sib_state["candidates"][0], self.pr, [run1, run2], expected_binding))
+
+        # reconcile_full_rerun and cancel_abandoned remain fail-closed on duplicate ambiguity.
+        rerun_path = self.fixture.home / "dup-rerun-check.json"
+        rr_state = copy.deepcopy(self.state)
+        rr_state["candidates"][0].update(full_run_id=run1.run_id, full_attempt=1)
+        write_json(rerun_path, rr_state)
+        rr_client = self._rerun_client({(run1.run_id, 1): self._prior_attempt_payload(
+            run1, attempt=1, conclusion="cancelled")})
+        with patch.object(github, "list_candidate_runs",
+                          return_value=(replace(run1, run_attempt=2), run2)):
+            self.assertEqual(gate.reconcile_full_rerun(rr_client, rerun_path, self.pr)["state"],
+                             "rerun-uncertain")
+
+        cancel_path = self.fixture.home / "dup-cancel-check.json"
+        ab_active = copy.deepcopy(self.state)
+        ab_active["candidates"][0]["abandoned_reason"] = "accepted-review-or-security-finding"
+        ab_active["candidates"][0].update(full_run_id=active1.run_id, full_attempt=1)
+        write_json(cancel_path, ab_active)
+        cancel_calls = []
+        cancel_client = SimpleNamespace(request=lambda *args, **kwargs: cancel_calls.append(args))
+        with self.assertRaisesRegex(ValueError, "unrelated work"):
+            gate.cancel_abandoned(cancel_client, cancel_path, ab_active["candidates"][0], active2)
+        self.assertEqual(cancel_calls, [])
+
+        # Review-first mode stays STRICTLY unchanged: 2 successful runs MUST ALWAYS emit duplicate-full-run.
+        for rf_label, rf_event in (("workflow-dispatch", "workflow_dispatch"), ("pull-request", "pull_request")):
+            with self.subTest(review_first_duplicate=rf_label):
+                rf_state = copy.deepcopy(self.state)
+                rf_record = rf_state["candidates"][0]
+                rf_decision = model_control(gate.select_mode(
+                    decisions(risks=("lifecycle",), mode="review-first"), number=191,
+                    head_sha=self.pr.head_sha, decision_oid=rf_record["decision_oid"],
+                    changed_lines=50), self.pr)
+                rf_record.update(
+                    mode="review-first", watermark=1,
+                    dispatch_requested_at=at_offset(-40), dispatch_sent_at=at_offset(-39),
+                )
+                preflight = self.workflow_run(1, "review-first")
+                rf1 = self._concurrent_pr_run(2, 2, event=rf_event)
+                rf2 = self._concurrent_pr_run(3, 3, event=rf_event)
+                rf_report = self.assess(
+                    state=rf_state, record=rf_record, decision=rf_decision,
+                    runs=(preflight, rf1, rf2))
+                self.assertFalse(rf_report["merge_eligible"], rf_label)
+                self.assertFalse(rf_report["dispatchable"], rf_label)
+                self.assertIn("duplicate-full-run", rf_report["missing"], rf_label)
+                if rf_event == "workflow_dispatch":
+                    self.assertEqual(rf_report["missing"], ["duplicate-full-run"])
+                self.assertIsNone(rf_record["full_run_id"], rf_label)
+
 
 class SecurityTests(unittest.TestCase):
     def collect(self, rows):

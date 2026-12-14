@@ -505,16 +505,31 @@ classifier/diversion/menu relocations, and rejects forbidden save-internal
 relocations from the compatibility proc. Its parsed C-tree boundary rejects
 `SaveBlockInfo`, `SaveBlocks.xmap`, `xmap_magic`, and an adversarial
 `XMAP_MAGIC` field-access fixture.
-The same test traverses every tracked production source and project-header macro definitions, maps each ARM relocation to its enclosing function, and
-compares the complete reverse-reference census to an explicit allowlist.
-Injected direct and header-macro-hidden save hooks, plus normal-menu-bypass
-objects, fail the census; the compiler CFG for `StartSaveMenu()` proves
-non-CURRENT diversion reaches a return path before the normal menu, and
-rejects unrelated-branch and pre-classifier-start mutations. Every census and
-adversarial object runs in both default and `-DMODERN=1` forms with generated
-message IDs; continuation macros are joined before header discovery.
-The menu-entry census retains the allowed `StartSaveMenu` direct-start and
-difficulty-choice lookup relocation relations across the complete source set.
+The same test preprocesses every tracked production source (`src/*.c`) with
+`arm-none-eabi-gcc -E` (resolving direct calls, both quoted `"..."` and
+angle-bracket `<...>` includes, line continuations, and `##` preprocessor
+token concatenation across the real include search paths), compiles every
+matched translation unit into an ARM object, maps each `.text` and menu
+`.data` relocation to its enclosing symbol, and compares the complete
+reverse-reference census to an explicit allowlist.
+Injected direct, quoted-include macro, angle-bracket-include macro, and
+token-pasted save hooks, plus normal-menu-bypass objects, fail the census;
+replacing a quoted include with a semantically equivalent angle-bracket
+include produces the identical relocation and cannot hide an unexpected
+caller. The compiler CFG for `StartSaveMenu()` proves non-CURRENT diversion
+reaches a return path before the normal menu, and rejects unrelated-branch
+and pre-classifier-start mutations. Every census and adversarial object runs
+in both default and `-DMODERN=1` forms with generated message IDs and
+build-local generated asset headers.
+The menu-entry census retains the allowed `StartSaveMenu` direct-start,
+`gProcScr_GameControl` `.data` reference, and difficulty-choice lookup
+relocation relations across the complete source set. Because
+`SaveCompatCompiledBoundaryTests` requires `arm-none-eabi-gcc`,
+`arm-none-eabi-nm`, and `arm-none-eabi-objdump`, it runs locally wherever
+the ARM cross-toolchain is installed and skips cleanly in the host-only
+`host-tests` CI job (which intentionally omits the ARM toolchain); target-ROM
+runtime save compatibility remains separately verified by
+`expansion-modern-savefmt-check` in the `build` CI job.
 
 The eight issue #99 rewrite records below map to [`TC-TEST-QUALITY-001`](test-cases/foundation.md#tc-test-quality-001-meaningful-test-evidence-policy-rejects-semantic-mutations) and preserve save bytes, classifier/schema, and scenarios.
 
@@ -1031,13 +1046,22 @@ no legacy-only carve-out.
   diagnostic-field independence, CLI `inspect`/`validate`/`migrate` exit
   codes, migration source preservation on failure, and successful
   out-of-place v0 -> v1 migration.
-* `tools/gba-playtest/tests/test_save_compat_gate_safety.py` -- compiled
-  boundary proof that `StartSaveMenu()` is the sole gate into
-  `ProcScr_SaveMenu` and that `src/save_compat_menu.c` never calls any
-  slot/block/current-struct accessor, plus a compiled host-C behavioral
-  driver (`tools/gba-playtest/tests/c/save_compat_erase_warning_driver.c`)
-  that executes `src/save_compat_menu.c`'s real proc script and menu
-  callbacks in both default and `-DMODERN=1` builds to prove
+* `tools/gba-playtest/tests/test_save_compat_gate_safety.py` -- ARM-compiled
+  boundary proof (`SaveCompatCompiledBoundaryTests`, requires
+  `arm-none-eabi-gcc`/`nm`/`objdump` and therefore skips cleanly in the
+  host-only `host-tests` CI job while running locally with the ARM
+  cross-toolchain) that `StartSaveMenu()` is the sole gate into
+  `ProcScr_SaveMenu`, that `src/save_compat_menu.c` never calls any
+  slot/block/current-struct accessor, and that the `arm-none-eabi-gcc -E`
+  preprocessed reverse-reference census over all tracked `src/*.c` units
+  catches direct, quoted-include, angle-bracket-include, `##` token-pasted,
+  split-string `__asm__`/`weakref`, and section-scoped non-code
+  (`.data`/`.rodata`/`ewram_data`/`iwram_data`) references in both `default`
+  and `-DMODERN=1` modes; plus a
+  host-only compiled C behavioral driver
+  (`tools/gba-playtest/tests/c/save_compat_erase_warning_driver.c`, runs in
+  `host-tests`) that executes `src/save_compat_menu.c`'s real proc script
+  and menu callbacks in both `default` and `-DMODERN=1` builds to prove
   `MSG_SAVE_COMPAT_ERASE_CONFIRM` is displayed once before destructive
   confirmation and closed unconditionally by `CloseHelpBox()` on Yes, No,
   and B cancel.
@@ -1092,6 +1116,12 @@ save/load, and Suspend/Resume checks with their host and live-ROM controls.
 documents the compiled host-C behavioral proof for the irreversible-erase
 warning lifecycle and its boundary with the `expansion-modern-savefmt-check`
 target-ROM gate.
+[`TC-PLAYTEST-SAVE-CENSUS-001`](test-cases/core-framework.md#tc-playtest-save-census-001-verify-save-reference-census-completeness)
+documents the `arm-none-eabi-gcc -E` preprocessed ARM-relocation
+reverse-reference census across all tracked production C sources, its
+direct/quoted/angle/token-paste controls, its clean skip in `host-tests` CI,
+and its separation from the `expansion-modern-savefmt-check` target-ROM
+runtime scenarios.
 
 [`TC-PLAYTEST-SRAM-EXCLUSION-001`](test-cases/core-framework.md#tc-playtest-sram-exclusion-001-reject-null-sram-hash-exclusion-ranges)
 documents host-side rejection of `null`, empty, and non-array

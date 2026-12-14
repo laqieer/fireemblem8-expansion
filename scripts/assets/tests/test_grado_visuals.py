@@ -88,6 +88,165 @@ class GradoVisualAssetTests(unittest.TestCase):
                     self.assertTrue((ROOT / f"graphics/portrait/{components[suffix]}.png").is_file())
                 self.assertTrue((ROOT / f"graphics/portrait/{components['pal']}.agbpal").is_file())
 
+    def test_original_early_portrait_packages_generate_complete_valid_components(self):
+        """#325/#534: Four generated early portraits use 0-use slots, 32x4 2D tilesets, and non-overlapping 1-based anchors."""
+        import struct
+
+        def _lz77_decompress(blob):
+            self.assertEqual(blob[0], 0x10)
+            size = int.from_bytes(blob[1:4], "little")
+            out = bytearray()
+            pos = 4
+            while len(out) < size:
+                flags = blob[pos]
+                pos += 1
+                for bit in range(8):
+                    if len(out) >= size:
+                        break
+                    if flags & (0x80 >> bit):
+                        hi, lo = blob[pos], blob[pos + 1]
+                        pos += 2
+                        length = ((hi >> 4) & 0xF) + 3
+                        disp = (((hi & 0xF) << 8) | lo) + 1
+                        for _ in range(length):
+                            out.append(out[-disp])
+                    else:
+                        out.append(blob[pos])
+                        pos += 1
+            return bytes(out)
+
+        def _tile_bytes(sheet, tx, ty):
+            raw = sheet.crop((tx * 8, ty * 8, tx * 8 + 8, ty * 8 + 8)).tobytes()
+            packed = bytearray()
+            for i in range(0, 64, 2):
+                packed.append(raw[i] | (raw[i + 1] << 4))
+            return bytes(packed)
+
+        expected = {
+            "odo": (110, "GradoOdo", "GRADO_ODO_PORTRAIT", [3, 1], [3, 3]),
+            "perrin": (112, "GradoPerrin", "GRADO_PERRIN_PORTRAIT", [3, 1], [3, 3]),
+            "roderich": (113, "GradoRoderich", "GRADO_RODERICH_PORTRAIT", [3, 1], [3, 3]),
+            "ingrid": (108, "GradoIngrid", "GRADO_INGRID_PORTRAIT", [3, 2], [3, 4]),
+        }
+        (ROOT / "build").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="grado-orig-portraits-", dir=ROOT / "build") as directory:
+            out_dir = Path(directory) / "generated/assets"
+            generated = subprocess.run(
+                [
+                    sys.executable, "-B", "-m", "scripts.assets",
+                    "--manifest", str(ASSETS / "manifest.json"),
+                    "--out-dir", str(out_dir), "--item-id-cap", "0xCD", "generate",
+                ],
+                cwd=ROOT, capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(generated.returncode, 0, generated.stdout + generated.stderr)
+            portrait_inc = (out_dir / "portrait_data.inc").read_text(encoding="utf-8")
+            portrait_hdr = (out_dir / "portrait_components.h").read_text(encoding="utf-8")
+
+            tsa = (ROOT / "graphics/misc/gBattleForecast_0.tsa.bin").read_bytes()
+            tw, th = tsa[0] + 1, tsa[1] + 1
+            self.assertEqual((tw, th), (10, 9))
+            tsa_rows = [
+                [struct.unpack_from("<H", tsa, 2 + (r * tw + c) * 2)[0] & 0x3FF for c in range(tw)]
+                for r in range(th)
+            ]
+            tsa_rows.reverse()
+
+            for name, (portrait_id, symbol, asset_id, exp_eyes, exp_mouth) in expected.items():
+                with self.subTest(portrait=name):
+                    pdir = ROOT / "graphics/portraits/grado" / name
+                    meta = json.loads((pdir / "metadata.json").read_text(encoding="utf-8"))
+                    self.assertEqual(meta["portraitId"], portrait_id)
+                    self.assertEqual(meta["symbol"], symbol)
+                    self.assertEqual(meta["blinkKind"], "FACE_BLINK_NORMAL")
+                    self.assertEqual(meta["alias"], {"mode": "generated", "components": {}})
+                    self.assertEqual(meta["anchors"]["eyes"], exp_eyes)
+                    self.assertEqual(meta["anchors"]["mouth"], exp_mouth)
+                    ex, ey = meta["anchors"]["eyes"]
+                    mx, my = meta["anchors"]["mouth"]
+                    self.assertGreaterEqual(my - ey, 2, "blink and mouth 32x16 frames must not overlap")
+                    with Image.open(pdir / f"{name}.png") as sheet:
+                        self.assertEqual(sheet.mode, "P")
+                        self.assertEqual(sheet.size, (128, 112))
+                        self.assertEqual(sheet.info.get("transparency"), 0)
+                        pal = sheet.getpalette()
+                        self.assertEqual(len(pal), 48)
+                        # Verify 1-based FE8 anchor coordinates ((x - 1) * 8, y * 8) in 80x72 space.
+                        main_eye = sheet.crop(((ex - 1) * 8, ey * 8, (ex - 1) * 8 + 32, ey * 8 + 16)).tobytes()
+                        main_mouth = sheet.crop(((mx - 1) * 8, my * 8, (mx - 1) * 8 + 32, my * 8 + 16)).tobytes()
+                        eye_open = sheet.crop((0, 72, 32, 88)).tobytes()
+                        eye_closed = sheet.crop((32, 72, 64, 88)).tobytes()
+                        mouth_closed = sheet.crop((64, 72, 96, 88)).tobytes()
+                        mouth_open = sheet.crop((96, 72, 128, 88)).tobytes()
+                        minimug = sheet.crop((80, 0, 112, 32)).tobytes()
+                        self.assertEqual(mouth_closed, main_mouth)
+                        self.assertNotEqual(mouth_open, mouth_closed)
+                        self.assertNotEqual(eye_open, main_eye)
+                        self.assertNotEqual(eye_closed, main_eye)
+                        self.assertNotEqual(eye_open, eye_closed)
+                        self.assertTrue(any(px != 0 for px in minimug))
+                        for y in range(48):
+                            self.assertFalse(any(sheet.crop((0, y, 8, y + 1)).tobytes()))
+                            self.assertFalse(any(sheet.crop((72, y, 80, y + 1)).tobytes()))
+                        self.assertEqual(_tile_bytes(sheet, 8, 0), b"\x00" * 32)
+                        pal_lines = (pdir / f"{name}.pal").read_text(encoding="ascii").splitlines()
+                        self.assertEqual(pal_lines[:3], ["JASC-PAL", "0100", "16"])
+                        parsed_pal = [int(v) for line in pal_lines[3:] for v in line.split()]
+                        self.assertEqual(parsed_pal, pal)
+                        gdir = out_dir / "portraits" / asset_id
+                        self.assertEqual((gdir / "main.4bpp").stat().st_size, 2880)
+                        self.assertEqual((gdir / "minimug.4bpp").stat().st_size, 512)
+                        self.assertEqual((gdir / "eyes.4bpp").stat().st_size, 512)
+                        self.assertEqual((gdir / "mouth.4bpp").stat().st_size, 1536)
+                        self.assertEqual((gdir / "palette.agbpal").stat().st_size, 32)
+                        self.assertGreater((gdir / "minimug.4bpp.lz").stat().st_size, 4)
+                        decomp = _lz77_decompress((gdir / "tileset.4bpp.lz").read_bytes())
+                        self.assertEqual(len(decomp), 4096)
+                        for ty in range(9):
+                            for tx in range(10):
+                                idx = tsa_rows[ty][tx]
+                                self.assertEqual(
+                                    decomp[idx * 32:(idx + 1) * 32],
+                                    _tile_bytes(sheet, tx, ty),
+                                    f"{name} tile ({tx},{ty}) -> 0x{idx:02X}",
+                                )
+                        for dy in range(2):
+                            for dx in range(4):
+                                eo_idx = dy * 32 + 0x18 + dx
+                                ec_idx = (dy + 2) * 32 + 0x18 + dx
+                                m_idx = dy * 32 + 0x1C + dx
+                                self.assertEqual(
+                                    decomp[eo_idx * 32:(eo_idx + 1) * 32],
+                                    _tile_bytes(sheet, dx, 9 + dy),
+                                )
+                                self.assertEqual(
+                                    decomp[ec_idx * 32:(ec_idx + 1) * 32],
+                                    _tile_bytes(sheet, 4 + dx, 9 + dy),
+                                )
+                                # 0x1C..0x1F and 0x3C..0x3F hold resting mouthClosed for BG PutFace80x72_*
+                                # and remain dedicated slots for OBJ FaceMouth_Loop runtime DMA.
+                                self.assertEqual(
+                                    decomp[m_idx * 32:(m_idx + 1) * 32],
+                                    _tile_bytes(sheet, 8 + dx, 9 + dy),
+                                )
+                    self.assertIn(f"portrait_{symbol}_tileset", portrait_inc)
+                    self.assertIn(f"portrait_{symbol}_mouth", portrait_inc)
+                    self.assertIn(f"portrait_{symbol}_tileset", portrait_hdr)
+
+            # Negative control: default assets/manifest.json omits all portrait_Grado* symbols.
+            default_out = Path(directory) / "default_out/generated/assets"
+            default_gen = subprocess.run(
+                [
+                    sys.executable, "-B", "-m", "scripts.assets",
+                    "--manifest", str(ROOT / "assets/manifest.json"),
+                    "--out-dir", str(default_out), "--item-id-cap", "0xCD", "generate",
+                ],
+                cwd=ROOT, capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(default_gen.returncode, 0, default_gen.stdout + default_gen.stderr)
+            self.assertNotIn("portrait_Grado", (default_out / "portrait_data.inc").read_text(encoding="utf-8"))
+            self.assertNotIn("portrait_Grado", (default_out / "portrait_components.h").read_text(encoding="utf-8"))
+
     def test_static_carriers_use_existing_tsa_and_palette_consumers(self):
         carriers = {
             "graphics/bg/grado_imperial_tomb.png": 6,
