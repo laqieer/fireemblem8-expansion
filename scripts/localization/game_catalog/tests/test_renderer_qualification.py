@@ -1402,13 +1402,48 @@ class RendererQualificationTests(unittest.TestCase):
                     enabled_locales=("ja",),
                 )
             # 6e. _split_cg_name_prefix splits on tokenized [NL], NOT raw 0x01 inside control operands!
-            from scripts.localization.game_locales.width_contract import _split_cg_name_prefix
-
             # 0x80 0x23 ('A') (0x10 0x01 0x02 = LoadFace operand containing 0x01) 0x01 ('B') 0x00
             raw_cg = b"\x80\x23A\x10\x01\x02\x01B\x00"
             name_part, _, body_part = _split_cg_name_prefix(raw_cg, native_english=True)
             self.assertEqual(name_part, b"A\x10\x01\x02\x00")
             self.assertEqual(body_part, b"B\x00")
+
+            # 6f. Modern non-UTF-8 CgText_CopyName handles odd-length names ([SetName]LyonA[NL]A[X])
+            #     without skipping [NL] or overreading past the payload (PR #531 Round-6 4912435610).
+            import shutil as _shutil
+            import subprocess as _subprocess
+
+            host_cc = _shutil.which("cc") or _shutil.which("gcc")
+            if host_cc is not None:
+                drv = work / "cgtext_copyname_driver.c"
+                drv_bin = work / "cgtext_copyname_driver"
+                cg_src = (ROOT / "src/cgtext.c").read_text(encoding="utf-8")
+                m_start = cg_src.index("#elif defined(MODERN)\n#define CG_TEXT_NAME_BUFFER_CAPACITY")
+                m_end = cg_src.index("// clang-format off", m_start)
+                modern_copy_block = cg_src[m_start:m_end].replace("#elif defined(MODERN)", "#if 1", 1)
+                drv.write_text(
+                    "#include <stdio.h>\n#include <string.h>\n#include <stdint.h>\n"
+                    "typedef uint8_t u8; typedef uint32_t u32;\n"
+                    "#define TRUE 1\n#define FALSE 0\n"
+                    "#define CHFE_L_NL 0x01\n#define CHFE_L_LoadFace 0x10\n"
+                    '#define LOCALIZED_GAME_TEXT_MARKER_OVERFLOW "[OVERFLOW]"\n'
+                    '#define LOCALIZED_GAME_TEXT_MARKER_CORRUPT "[CORRUPT]"\n'
+                    "#define FE8_TEXT_CONSUMER_HOST_TEST 1\n"
+                    + modern_copy_block
+                    + "\nint main(void) {\n"
+                    "  char buf[32];\n"
+                    '  const char *s1 = "LyonA\\x01" "A";\n'
+                    "  if (!CgText_TestCopyName(buf, sizeof(buf), &s1)) return 1;\n"
+                    '  if (strcmp(buf, "LyonA") != 0 || strcmp(s1, "A") != 0) return 2;\n'
+                    '  const char *s2 = "NoNewline";\n'
+                    "  if (CgText_TestCopyName(buf, sizeof(buf), &s2)) return 3;\n"
+                    '  if (strcmp(buf, "[CORRUPT]") != 0) return 4;\n'
+                    "  return 0;\n"
+                    "}\n",
+                    encoding="ascii",
+                )
+                _subprocess.run([host_cc, "-Wall", "-Werror", str(drv), "-o", str(drv_bin)], check=True)
+                _subprocess.run([str(drv_bin)], check=True)
 
 
 if __name__ == "__main__":
