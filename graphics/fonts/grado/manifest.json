@@ -1,0 +1,174 @@
+{
+  "assets": {
+    "ja.system": {
+      "bitmap": {
+        "byte_count": 80128,
+        "format": "16x16 row-major 2bpp, four pixels per byte, low-bit-first",
+        "path": "graphics/fonts/grado/ja.system.glyphs.2bpp",
+        "sha256": "eae845dfe2cc59b5cf9353f914eee93670e2e5a17f0fd05c15a795d6d19821ce",
+        "stride_bytes": 64
+      },
+      "codepoints": {
+        "byte_count": 5008,
+        "format": "sorted unique uint32le Unicode scalar values",
+        "path": "graphics/fonts/grado/ja.system.codepoints.u32le",
+        "sha256": "6e8ab042df35d6ddbd3cb8269a39444543900933a9d4fa8dd037f2bec3493c79"
+      },
+      "febuilder_job": "ja-system",
+      "febuilder_style": "item",
+      "glyph_count": 1252,
+      "locale": "ja",
+      "runtime_style": "system",
+      "source_priority": {
+        "febuilder_fallback_glyph_count": 1,
+        "fehrr_glyph_count": 1251,
+        "source_locale": "fe8j",
+        "source_style": "item"
+      },
+      "widths": {
+        "byte_count": 1252,
+        "format": "uint8 pixel advance array parallel to codepoints",
+        "path": "graphics/fonts/grado/ja.system.widths.u8",
+        "sha256": "ece834c20697f46633c203818cf1348d7059f3e85c6c28051658b524058d64ca"
+      }
+    },
+    "ja.talk": {
+      "bitmap": {
+        "byte_count": 120512,
+        "format": "16x16 row-major 2bpp, four pixels per byte, low-bit-first",
+        "path": "graphics/fonts/grado/ja.talk.glyphs.2bpp",
+        "sha256": "ddd51b4059ceae63299e1aba6b2e7a8b98499fe7637bd0e157aa5f48d90ae668",
+        "stride_bytes": 64
+      },
+      "codepoints": {
+        "byte_count": 7532,
+        "format": "sorted unique uint32le Unicode scalar values",
+        "path": "graphics/fonts/grado/ja.talk.codepoints.u32le",
+        "sha256": "76cf1d70e93a35f8c952a44e73f06333c10d38989acc958ed52c5f2a02aebe39"
+      },
+      "febuilder_job": "ja-talk",
+      "febuilder_style": "text",
+      "glyph_count": 1883,
+      "locale": "ja",
+      "runtime_style": "talk",
+      "source_priority": {
+        "febuilder_fallback_glyph_count": 12,
+        "fehrr_glyph_count": 1871,
+        "source_locale": "fe8j",
+        "source_style": "text"
+      },
+      "widths": {
+        "byte_count": 1883,
+        "format": "uint8 pixel advance array parallel to codepoints",
+        "path": "graphics/fonts/grado/ja.talk.widths.u8",
+        "sha256": "323d6d3de6f258a4ac9d4470d4e90fdc08615c455fed65030c00c12e13ef1228"
+      }
+    },
+    "zh-Hans.system": {
+      "bitmap": {
+        "byte_count": 98304,
+        "format": "16x16 row-major 2bpp, four pixels per byte, low-bit-first",
+        "path": "graphics/fonts/grado/zh-Hans.system.glyphs.2bpp",
+        "sha256": "91063eb69dd951e9c2c96123323ae06d5b0974cb827b7a0da768f4f45c7ea19b",
+        "stride_bytes": 64
+      },
+      "codepoints": {
+        "byte_count": 6144,
+        "format": "sorted unique uint32le Unicode scalar values",
+        "path": "graphics/fonts/grado/zh-Hans.system.codepoints.u32le",
+        "sha256": "a63fd5b6e391e977733497aba3ebf1a4c5f0ecdab051c4f2497bd9475e311318"
+      },
+      "febuilder_job": null,
+      "febuilder_style": "item",
+      "glyph_count": 1536,
+      "locale": "zh-Hans",
+      "runtime_style": "system",
+      "source_priority": {
+        "febuilder_fallback_glyph_count": 0,
+        "fehrr_glyph_count": 1536,
+        "source_locale": "fe8cn",
+        "source_style": "item"
+      },
+      "widths": {
+        "byte_count": 1536,
+        "format": "uint8 pixel advance array parallel to codepoints",
+        "path": "graphics/fonts/grado/zh-Hans.system.widths.u8",
+        "sha256": "e256265d0269e12c818452fefa25b39aacee4f34cbdef950f1efd22db01962ef"
+      }
+    },
+    "zh-Hans.talk": {
+      "bitmap": {
+        "byte_count": 164672,
+        "format": "16x16 row-major 2bpp, four pixels per byte, low-bit-first",
+        "path": "graphics/fonts/grado/zh-Hans.talk.glyphs.2bpp",
+        "sha256": "a0a5fb15b0632ced9cae90a6171197b8daaf7a57d574916484c566f7649805f8",
+        "stride_bytes": 64
+      },
+      "codepoints": {
+        "byte_count": 10292,
+        "format": "sorted unique uint32le Unicode scalar values",
+        "path": "graphics/fonts/grado/zh-Hans.talk.codepoints.u32le",
+        "sha256": "bf366422420ce79d043bebbd0f8b2fc4aed76a8db7ba4104478dbf62d86b4477"
+      },
+      "febuilder_job": "zh-Hans-talk",
+      "febuilder_style": "text",
+      "glyph_count": 2573,
+      "locale": "zh-Hans",
+      "runtime_style": "talk",
+      "source_priority": {
+        "febuilder_fallback_glyph_count": 2,
+        "fehrr_glyph_count": 2571,
+        "source_locale": "fe8cn",
+        "source_style": "text"
+      },
+      "widths": {
+        "byte_count": 2573,
+        "format": "uint8 pixel advance array parallel to codepoints",
+        "path": "graphics/fonts/grado/zh-Hans.talk.widths.u8",
+        "sha256": "7626a825002428bfeaae36902ba8077ac460a91e537f390521bec85ae46345b5"
+      }
+    }
+  },
+  "kind": "grado-project-cjk-font-assets",
+  "latin_path": "inherited unchanged (src/fontgrp-data.c)",
+  "project": "restoration-of-grado",
+  "provider_seam": "FE8_PROJECT_FONT_REPLACEMENTS (src/data/localized_font_data.c -> examples/restoration-of-grado/providers/localized_font_data.c)",
+  "rom_budget": {
+    "backup_bilingual_en_ja_bytes": 216316,
+    "backup_bilingual_en_zh_hans_bytes": 283524,
+    "bytes_per_glyph": 69,
+    "primary_trilingual_en_ja_zh_bytes": 499840,
+    "rom_limit_bytes": 33554432,
+    "total_aligned_bytes": 499840,
+    "total_payload_bytes": 499836
+  },
+  "schema_version": 2,
+  "sources": {
+    "febuilder_gates": {
+      "path": "examples/restoration-of-grado/fonts/febuilder-gates.json",
+      "sha256": "160b4dc9ff4bbc0d82f1863d22dd3ca8a55db15e221b6f2b66907aa093452a62"
+    },
+    "febuilder_manifest": {
+      "path": "examples/restoration-of-grado/fonts/febuilder-manifest.json",
+      "sha256": "0dc76822a637353733441f8ca8abc001762049da63cf66f5eb8598e094c4849e"
+    },
+    "fehrr_priority": {
+      "path": "examples/restoration-of-grado/fonts/fehrr-sources.json",
+      "policy": "same-game same-style FEHRR glyph first; same-game cross-style FEHRR glyph second; pinned FEHRR supplemental style tier third; verified FEBuilder baseline fallback last",
+      "selection_counts": {
+        "common-japanese": 67,
+        "fe8j": 7,
+        "gba-tier1": 179,
+        "gba-tier2": 29,
+        "missing-glyph": 11,
+        "punctuation": 45,
+        "same-game": 6891
+      },
+      "sha256": "96d976d2c362c4c6aa9e4d2104e5673c28c5ae557d370cc6d7b4c632f85237a4"
+    },
+    "inventory": {
+      "path": "examples/restoration-of-grado/fonts/inventory.json",
+      "sha256": "a58a8929dc7a84f703ccd44f3287bac440ce2fe379d5700cef47a71f391251ee"
+    }
+  }
+}
