@@ -185,22 +185,65 @@ static void HostEndProc(struct Proc *proc)
         ((struct Proc *)proc->proc_parent)->proc_lockCnt--;
 }
 
+/* Named proc opcodes mirroring the PROC_* initializer macros in include/proc.h,
+ * verified against those macros at startup by HostVerifyProcOpcodes(). */
+enum HostProcOpcode
+{
+    HOST_PROC_OP_END = 0x00,
+    HOST_PROC_OP_NAME = 0x01,
+    HOST_PROC_OP_CALL = 0x02,
+    HOST_PROC_OP_REPEAT = 0x03,
+    HOST_PROC_OP_LABEL = 0x0B,
+    HOST_PROC_OP_GOTO = 0x0C,
+    HOST_PROC_OP_SLEEP = 0x0E,
+    HOST_PROC_OP_WHILE = 0x14,
+    HOST_PROC_OP_CALL_ARG = 0x18,
+};
+
+static int HostVerifyProcOpcodes(void)
+{
+    static const struct ProcCmd kMacroEnd = PROC_END;
+    static const struct ProcCmd kMacroName = PROC_NAME("probe");
+    static const struct ProcCmd kMacroCall = PROC_CALL(NULL);
+    static const struct ProcCmd kMacroRepeat = PROC_REPEAT(NULL);
+    static const struct ProcCmd kMacroLabel = PROC_LABEL(0);
+    static const struct ProcCmd kMacroGoto = PROC_GOTO(0);
+    static const struct ProcCmd kMacroSleep = PROC_SLEEP(0);
+    static const struct ProcCmd kMacroWhile = PROC_WHILE(NULL);
+    static const struct ProcCmd kMacroCallArg = PROC_CALL_ARG(NULL, 0);
+
+    if (kMacroEnd.opcode != HOST_PROC_OP_END
+        || kMacroName.opcode != HOST_PROC_OP_NAME
+        || kMacroCall.opcode != HOST_PROC_OP_CALL
+        || kMacroRepeat.opcode != HOST_PROC_OP_REPEAT
+        || kMacroLabel.opcode != HOST_PROC_OP_LABEL
+        || kMacroGoto.opcode != HOST_PROC_OP_GOTO
+        || kMacroSleep.opcode != HOST_PROC_OP_SLEEP
+        || kMacroWhile.opcode != HOST_PROC_OP_WHILE
+        || kMacroCallArg.opcode != HOST_PROC_OP_CALL_ARG)
+    {
+        fprintf(stderr, "HostProcOpcode table out of sync with include/proc.h\n");
+        return 0;
+    }
+    return 1;
+}
+
 static int HostExecOneCmd(struct Proc *proc)
 {
     const struct ProcCmd *cmd = proc->proc_scrCur;
 
     switch (cmd->opcode)
     {
-    case 0x00: /* PROC_END */
+    case HOST_PROC_OP_END:
         HostEndProc(proc);
         return 0;
 
-    case 0x01: /* PROC_NAME */
+    case HOST_PROC_OP_NAME:
         proc->proc_name = (const char *)cmd->dataPtr;
         proc->proc_scrCur++;
         return 1;
 
-    case 0x02: /* PROC_CALL */
+    case HOST_PROC_OP_CALL:
     {
         ProcFunc fn = (ProcFunc)cmd->dataPtr;
         proc->proc_scrCur++;
@@ -208,20 +251,20 @@ static int HostExecOneCmd(struct Proc *proc)
         return 1;
     }
 
-    case 0x03: /* PROC_REPEAT */
+    case HOST_PROC_OP_REPEAT:
         proc->proc_idleCb = (ProcFunc)cmd->dataPtr;
         proc->proc_scrCur++;
         return 0;
 
-    case 0x0B: /* PROC_LABEL */
+    case HOST_PROC_OP_LABEL:
         proc->proc_scrCur++;
         return 1;
 
-    case 0x0C: /* PROC_GOTO */
+    case HOST_PROC_OP_GOTO:
         Proc_Goto(proc, cmd->dataImm);
         return 1;
 
-    case 0x0E: /* PROC_SLEEP / PROC_YIELD */
+    case HOST_PROC_OP_SLEEP:
         if (cmd->dataImm != 0)
         {
             proc->proc_sleepTime = cmd->dataImm;
@@ -230,7 +273,7 @@ static int HostExecOneCmd(struct Proc *proc)
         proc->proc_scrCur++;
         return 0;
 
-    case 0x14: /* PROC_WHILE */
+    case HOST_PROC_OP_WHILE:
     {
         u8 (*fn)(ProcPtr) = (u8 (*)(ProcPtr))cmd->dataPtr;
         proc->proc_scrCur++;
@@ -242,7 +285,7 @@ static int HostExecOneCmd(struct Proc *proc)
         return 1;
     }
 
-    case 0x18: /* PROC_CALL_ARG */
+    case HOST_PROC_OP_CALL_ARG:
     {
         void (*fn)(int, ProcPtr) = (void (*)(int, ProcPtr))cmd->dataPtr;
         short arg = cmd->dataImm;
@@ -895,6 +938,9 @@ static int RunCancelScenario(
 int main(int argc, char **argv)
 {
     const char *mode = (argc > 1) ? argv[1] : "all";
+
+    if (!HostVerifyProcOpcodes())
+        return 1;
 
     if (strcmp(mode, "yes") == 0)
         return RunConfirmYesScenario();

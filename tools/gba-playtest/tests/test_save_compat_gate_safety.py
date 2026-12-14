@@ -796,14 +796,21 @@ class SaveCompatCompiledBoundaryTests(unittest.TestCase):
                     "external consumers",
                 )
 
-def _compile_host(work: Path, source: Path, name: str, defines=(), extra_includes=()) -> Path:
+def _compile_host(
+    work: Path,
+    source: Path,
+    name: str,
+    defines=(),
+    extra_includes=(),
+    warning_flags=("-w",),
+) -> Path:
     obj = work / name
     completed = subprocess.run(
         [
             HOST_CC,
             "-c",
             "-std=gnu11",
-            "-w",
+            *warning_flags,
             *INCLUDE_FLAGS,
             *(value for path in extra_includes for value in ("-I", str(path))),
             *defines,
@@ -841,6 +848,7 @@ def _run_erase_warning_host_driver(
         mode + "-erase_warning_driver.o",
         defines,
         extra_includes,
+        warning_flags=("-Wall", "-Wextra", "-Werror"),
     )
     executable = work / (mode + "-erase-warning-driver")
     linked = subprocess.run(
