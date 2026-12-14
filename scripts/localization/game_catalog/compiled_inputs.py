@@ -1382,7 +1382,9 @@ def _decode_eventscr_bytecode(
             fid = arg0
             if fid == 0xFFFF and slot2 is not None:
                 fid = slot2 & 0xFFFF
-            if fid not in (0xFFFF, 0xFFFE, 0xFFFD):
+            if fid in (0xFFFF, 0xFFFE, 0xFFFD):
+                portraits.add(("DISPLAYFACE", sub, -1))
+            else:
                 portraits.add(("DISPLAYFACE", sub, fid))
         elif cmd == 0x3A:  # EV_CMD_DISPLAYPOPUP
             if sub in (0, 1):
@@ -1699,6 +1701,48 @@ def _is_dwarf_const_type(
         ):
             cur_off = _die_type_ref(dies, die)
             continue
+        break
+    return False
+
+
+def _type_contains_message_fields(
+    dies: Mapping[int, dict[str, Any]],
+    type_off: int | None,
+    _seen: set[int] | None = None,
+) -> bool:
+    """Return True if a DWARF type (struct/union/array) contains any retained message-ID field."""
+    seen = set() if _seen is None else _seen
+    cur_off = type_off
+    while cur_off is not None and cur_off in dies and cur_off not in seen:
+        seen.add(cur_off)
+        die = dies[cur_off]
+        tag = die["tag"]
+        if tag in (
+            "DW_TAG_array_type",
+            "DW_TAG_typedef",
+            "DW_TAG_const_type",
+            "DW_TAG_volatile_type",
+            "DW_TAG_restrict_type",
+        ):
+            cur_off = _die_type_ref(dies, die)
+            continue
+        if tag in ("DW_TAG_structure_type", "DW_TAG_union_type"):
+            sname = _die_name(dies, die)
+            if sname == "PopupInstruction":
+                return True
+            for child_off in die["children"]:
+                child = dies[child_off]
+                if child["tag"] != "DW_TAG_member":
+                    continue
+                fname = _die_name(dies, child)
+                mtype = _die_type_ref(dies, child)
+                _mdie, mtypedefs = _unwrap_type(dies, mtype)
+                if fname in MESSAGE_FIELD_NAMES and not any(
+                    t in _EXCLUDED_TYPEDEFS for t in mtypedefs
+                ):
+                    return True
+                if _type_contains_message_fields(dies, mtype, seen):
+                    return True
         break
     return False
 
@@ -3531,6 +3575,7 @@ def observe_compile_unit(
         global_mutable_arrays: set[str] = set()
         unit_incbin_arrays: set[str] = set()
         global_incbin_arrays: set[str] = set()
+        incbin_typed_consumers: list[dict[str, str]] = []
         event_messages: list[dict[str, Any]] = []
         event_portraits: list[dict[str, Any]] = []
         event_continuations: list[dict[str, Any]] = []
@@ -3588,6 +3633,19 @@ def observe_compile_unit(
             rset = set(rmap)
 
             event_typedef = _event_array_typedef(dies, type_off)
+            if name in incbin_stubbed_symbols:
+                # Never publish fabricated {0} stub values for INCBIN-initialized data;
+                # reject INCBIN-backed event scripts / message-bearing structs directly,
+                # and record scalar table identity so any consumer referencing it fails closed.
+                if event_typedef is not None:
+                    incbin_typed_consumers.append({"symbol": name, "kind": event_typedef})
+                elif _type_contains_message_fields(dies, type_off):
+                    incbin_typed_consumers.append({"symbol": name, "kind": "retained-struct"})
+                unit_incbin_arrays.add(name)
+                if is_global:
+                    global_incbin_arrays.add(name)
+                continue
+
             if event_typedef is not None:
                 decoded = _decode_eventscr_bytecode(
                     name, raw, rmap, event_typedef=event_typedef,
@@ -3598,14 +3656,6 @@ def observe_compile_unit(
                     event_portraits.extend(ev_ports)
                     event_continuations.extend(ev_conts)
                     continue
-
-            if name in incbin_stubbed_symbols:
-                # Never publish fabricated {0} stub values for INCBIN-initialized data;
-                # record symbol identity so any message consumer referencing it fails closed.
-                unit_incbin_arrays.add(name)
-                if is_global:
-                    global_incbin_arrays.add(name)
-                continue
 
             if name in referenced_arrays or (is_global and name not in _EXCLUDED_GLOBAL_ARRAYS):
                 arr_vals = _extract_integer_array(
@@ -3636,9 +3686,45 @@ def observe_compile_unit(
                 max_bytes=len(raw),
             )
 
+        # Include file-scope data-initializer relocations (e.g. `u16 *p = gIds;`)
+        # in mutable-table escape analysis while preserving local/global symbol binding.
+        data_escaped_local: set[str] = set()
+        data_escaped_global: set[str] = set()
+        for sec_idx, sec_rmap in relocs.items():
+            if not (0 < sec_idx < len(sections)):
+                continue
+            rsec = sections[sec_idx]
+            # Only allocated non-executable PROGBITS data sections (.data, .rodata, .data.rel*).
+            if rsec["type"] != 1 or not (rsec["flags"] & 0x2) or (rsec["flags"] & 0x4):
+                continue
+            rsec_data = rsec["data"]
+            for r_off, (r_sym_idx, r_sym_name, r_sym_type, r_sym_shndx, _r_sym_val) in sec_rmap.items():
+                if r_sym_type == 3 and 0 < r_sym_shndx < len(sections):  # STT_SECTION
+                    if r_off + 4 <= len(rsec_data):
+                        (addend,) = struct.unpack_from("<I", rsec_data, r_off)
+                        target_sym = elf_by_loc.get((r_sym_shndx, addend))
+                        if target_sym is None:
+                            # Also match interior offsets (`p = gIds + 1`) into a defined object.
+                            for (t_shndx, t_off), cand in elf_by_loc.items():
+                                if t_shndx == r_sym_shndx and t_off <= addend < t_off + cand["size"]:
+                                    target_sym = cand
+                                    break
+                        if target_sym is not None:
+                            if target_sym["bind"] == 0:
+                                data_escaped_local.add(target_sym["name"])
+                            else:
+                                data_escaped_global.add(target_sym["name"])
+                elif r_sym_name and not r_sym_name.startswith("$"):
+                    sym_rec = symbols[r_sym_idx] if r_sym_idx < len(symbols) else None
+                    if sym_rec is not None and sym_rec["type"] in (0, 1):
+                        if sym_rec["bind"] == 0:
+                            data_escaped_local.add(r_sym_name)
+                        else:
+                            data_escaped_global.add(r_sym_name)
+
         unresolved_set = set(unresolved_local_arrays)
         escaped_set = set(escaped_global_idents)
-        for esc_name in escaped_set:
+        for esc_name in escaped_set | data_escaped_local | data_escaped_global:
             if esc_name in unit_mutable_arrays:
                 unresolved_set.add(f"<global>::{esc_name}")
         unresolved_local_arrays = sorted(unresolved_set)
@@ -3654,10 +3740,12 @@ def observe_compile_unit(
                 if k.startswith("<global>::")
             }
             | escaped_set
+            | data_escaped_local
         )
         static_written_symbols = sorted(unit_static_defined_names & written_global_names)
         escaped_globals = sorted(
-            (escaped_set & elf_external_names) - unit_static_defined_names
+            ((escaped_set & elf_external_names) | data_escaped_global)
+            - unit_static_defined_names
         )
 
     return {
@@ -3680,6 +3768,7 @@ def observe_compile_unit(
         "static_written_symbols": static_written_symbols,
         "incbin_stubbed_arrays": sorted(unit_incbin_arrays),
         "global_incbin_stubbed_arrays": sorted(global_incbin_arrays),
+        "incbin_typed_consumers": incbin_typed_consumers,
         "retained_fields": retained_fields,
         "event_messages": event_messages,
         "event_portraits": event_portraits,
@@ -4120,9 +4209,73 @@ def validate_compiled_references(
     event_portrait_count = 0
     cont_by_target: dict[int, list[EventContinuationModel]] = {}
 
+    def _resolve_shop_offsets(
+        obs: Mapping[str, Any], offset_table_name: str, fn_name: str, src: str
+    ) -> list[int]:
+        unit_arrays = obs["integer_arrays"]
+        local_arrays = obs.get("local_integer_arrays", {})
+        unresolved_locals = set(obs.get("unresolved_local_arrays", ()))
+        unit_incbin = set(obs.get("incbin_stubbed_arrays", ()))
+        gkey = f"<global>::{offset_table_name}"
+        if offset_table_name in unit_incbin:
+            raise CompiledInputError(
+                f"{src}: INCBIN-backed offset table {offset_table_name} used by {fn_name} "
+                "cannot be validated through stubbed observation"
+            )
+        if offset_table_name in unit_arrays:
+            is_external = offset_table_name in obs.get("global_integer_arrays", {})
+            if gkey in unresolved_locals or (
+                is_external and offset_table_name in global_nonconst_writes
+            ):
+                raise CompiledInputError(
+                    f"{src}: mutable offset table {offset_table_name} used by {fn_name} "
+                    "has an unresolved non-constant write"
+                )
+            vals = list(unit_arrays[offset_table_name])
+            extra = (
+                global_const_writes.get(offset_table_name, ())
+                if is_external
+                else local_arrays.get(gkey, ())
+            )
+            for wval in extra:
+                if wval not in vals:
+                    vals.append(wval)
+            return vals
+        if offset_table_name in global_incbin_arrays_map:
+            raise CompiledInputError(
+                f"{src}: cross-unit INCBIN-backed offset table {offset_table_name} "
+                f"(from {global_incbin_arrays_map[offset_table_name]}) used by {fn_name} "
+                "cannot be validated through stubbed observation"
+            )
+        if offset_table_name in global_arrays:
+            if offset_table_name in global_nonconst_writes:
+                raise CompiledInputError(
+                    f"{src}: mutable offset table {offset_table_name} used by {fn_name} "
+                    "has an unresolved non-constant write"
+                )
+            vals = list(global_arrays[offset_table_name][1])
+            for wval in global_const_writes.get(offset_table_name, ()):
+                if wval not in vals:
+                    vals.append(wval)
+            return vals
+        if gkey in unresolved_locals or offset_table_name in global_nonconst_writes:
+            raise CompiledInputError(
+                f"{src}: mutable offset table {offset_table_name} used by {fn_name} "
+                "has an unresolved non-constant write"
+            )
+        if gkey in local_arrays:
+            return [0] + [v for v in local_arrays[gkey] if v != 0]
+        return [0, 1, 2]
+
     for obs in observations:
         src = obs["selected_source"]
         unit_arrays = obs["integer_arrays"]
+
+        for stub_rec in obs.get("incbin_typed_consumers", ()):
+            raise CompiledInputError(
+                f"{src}: INCBIN-backed {stub_rec['kind']} symbol {stub_rec['symbol']} "
+                "cannot be validated through stubbed observation"
+            )
 
         for call in obs["direct_calls"]:
             _require_active(call["value"], src, f"{call['function']}(arg{call['arg_index']})")
@@ -4131,11 +4284,7 @@ def validate_compiled_references(
         for call in obs["shop_calls"]:
             base = call["base_value"]
             _, offset_table_name = WRAPPER_OFFSET_CALLS[call["function"]]
-            offsets = unit_arrays.get(offset_table_name)
-            if offsets is None and offset_table_name in global_arrays:
-                offsets = global_arrays[offset_table_name][1]
-            if offsets is None:
-                offsets = [0, 1, 2]
+            offsets = _resolve_shop_offsets(obs, offset_table_name, call["function"], src)
             for offset in offsets:
                 _require_active(
                     base + offset,
@@ -4225,11 +4374,7 @@ def validate_compiled_references(
             outer_casts = ref.get("casts", ())
             if ref.get("is_shop"):
                 _, offset_table_name = WRAPPER_OFFSET_CALLS[ref["function"]]
-                offsets = unit_arrays.get(offset_table_name)
-                if offsets is None and offset_table_name in global_arrays:
-                    offsets = global_arrays[offset_table_name][1]
-                if offsets is None:
-                    offsets = [0, 1, 2]
+                offsets = _resolve_shop_offsets(obs, offset_table_name, ref["function"], src)
                 for idx, raw_base in enumerate(values):
                     if raw_base in guarded:
                         continue
@@ -4409,7 +4554,14 @@ def validate_compiled_references(
                         item_article_kinds[val] = kind
                 elif item["struct"] == "CharacterData":
                     character_name_targets.add(val)
-            elif val > 0 and item["field"] in _SPECIAL_TRANSFORM_FIELDS:
+            elif (
+                val > 0
+                or (
+                    val == 0
+                    and item["field"] == "mid"
+                    and item.get("struct") in ("HelpBoxInfo", "HelpBoxProc")
+                )
+            ) and item["field"] in _SPECIAL_TRANSFORM_FIELDS:
                 special_transform_targets.add(val)
         for ec in obs["event_continuations"]:
             # Event modes 3/4/5 (TUTORIAL_BOX / SOLO_BOX / BOX_TYPE5) invoke StartBoxDialogue

@@ -2262,6 +2262,112 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             )
             validate_compiled_references(ctx_two, target_count=3)
 
+    def test_pr530_round13_incbin_typed_data_init_alias_shop_offsets_helpbox_zero_and_sentinel_slots(self):
+        """PR #530 Round-13: INCBIN EventScr/structs, file-scope ptr-init aliases, mutable shop offsets, HelpBoxInfo.mid==0, and DISPLAYFACE sentinel slots."""
+        with tempfile.TemporaryDirectory(prefix="pr530-r13-") as tmp:
+            work = Path(tmp)
+            src = work / "probe_r13.c"
+            ctx = _write_context(
+                work / "ctx_r13.json",
+                [_unit_dict(
+                    self.compiler,
+                    logical_source="src/probe_r13.c",
+                    source_path=src,
+                    object_path=work / "probe_r13.o",
+                    extra_flags=("-O0", "-g2"),
+                )],
+            )
+
+            unit_inc = _unit_dict(
+                self.compiler,
+                logical_source="src/probe_r13.c",
+                source_path=src,
+                object_path=work / "probe_r13.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            unit_inc["preprocessor_argv"] = ["dummy-preproc"]
+            ctx_inc = _write_context(work / "ctx_r13_inc.json", [unit_inc])
+
+            # 1. INCBIN-backed EventScr fails closed (never silently observed as {0})!
+            src.write_text(
+                '#include "global.h"\n'
+                '#include "event.h"\n'
+                'const EventScr gIncbinEvt[] = INCBIN_U32("nonexistent.bin");\n',
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "INCBIN-backed EventScr"):
+                validate_compiled_references(ctx_inc, target_count=4)
+
+            # 1b. INCBIN-backed retained-ID struct fails closed!
+            src.write_text(
+                '#include "global.h"\n'
+                '#include "statscreen.h"\n'
+                'const struct HelpBoxInfo gIncbinHb[] = INCBIN_U32("nonexistent.bin");\n',
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "INCBIN-backed retained-struct"):
+                validate_compiled_references(ctx_inc, target_count=4)
+
+            # 2. File-scope pointer initializer alias of mutable table fails closed!
+            src.write_text(
+                '#include "global.h"\n'
+                "u16 gDataEscIds[2] = { 1, 2 };\n"
+                "u16 *gAliasPtr = gDataEscIds;\n"
+                "void UseEscaped(int i) { gAliasPtr[1] = 99; GetStringFromIndex(gDataEscIds[i]); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved non-constant write"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 2b. Static file-scope pointer initializer alias also fails closed via STT_SECTION reloc!
+            src.write_text(
+                '#include "global.h"\n'
+                "static u16 sDataEscIds[2] = { 1, 2 };\n"
+                "static u16 *sAliasPtr = sDataEscIds;\n"
+                "void UseStaticEscaped(int i) { sAliasPtr[1] = 99; GetStringFromIndex(sDataEscIds[i]); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved non-constant write"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 3. Mutable shop offset table writes are resolved across both direct and array shop calls!
+            src.write_text(
+                '#include "global.h"\n'
+                "u16 gShopDialogueOffsetLut[3] = { 0, 1, 2 };\n"
+                "void StartShopDialogue(int baseMsgId, struct Proc *proc);\n"
+                "void BadShopWrite(struct Proc *p) {\n"
+                "    gShopDialogueOffsetLut[2] = 99;\n"
+                "    StartShopDialogue(1, p);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=4)
+
+            # 4. HelpBoxInfo.mid == 0 is included in special_transform_targets!
+            src.write_text(
+                '#include "global.h"\n'
+                '#include "statscreen.h"\n'
+                "const struct HelpBoxInfo gZeroMidHelpBox = { .mid = 0 };\n",
+                encoding="ascii",
+            )
+            _, summary_zero = validate_compiled_references(ctx, target_count=4)
+            self.assertIn(0, summary_zero["special_transform_targets"])
+
+            # 5. EvtDisplayFace(9, -2) sentinel face-removal still validates speaker slot 0..7!
+            src.write_text(
+                '#include "global.h"\n'
+                '#include "event.h"\n'
+                '#include "eventscript.h"\n'
+                "const EventScr gBadSlotRemove[] = {\n"
+                "    EvtDisplayFace(9, -2)\n"
+                "    EvtReturn\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "DISPLAYFACE speaker slot 9"):
+                validate_compiled_references(ctx, target_count=4)
+
 
 if __name__ == "__main__":
     unittest.main()
