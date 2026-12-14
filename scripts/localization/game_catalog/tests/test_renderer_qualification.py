@@ -2575,9 +2575,11 @@ class RendererQualificationTests(unittest.TestCase):
         from scripts.localization.game_locales.width_contract import (
             TextRenderer,
             TextWidthContractError,
+            WidthMetrics,
             apply_width_contract,
             classify_targets,
             load_width_registry,
+            validate_payload_width,
         )
 
         registry = load_width_registry(ROOT / "texts/locales/mapping/text_width_contexts.json")
@@ -2843,18 +2845,20 @@ class RendererQualificationTests(unittest.TestCase):
                     rewrite=True,
                     native_english=False,
                 )
-            # 5 lines fits CgTextSt.texts[0..5], and multi-page 2+2+2 lines separated by [A] fits!
+            # 5 lines fits CgTextSt.texts[0..5], and multi-page 2+2+2 lines separated by [2NL] fits!
+            # (Note: native English GetCgTextBoxDimensions resets height ONLY on [2NL] 0x02,
+            # NOT on [A] 0x03 — whereas UTF-8 resets on both [2NL] and [A]!)
             apply_width_contract(
                 repo_root=ROOT,
                 locale="en",
-                target_payloads=(b"\x00", b"L1\x01L2\x01L3\x01L4\x01L5\x00", b"A\x01B\x03C\x01D\x03E\x01F\x00"),
+                target_payloads=(b"\x00", b"L1\x01L2\x01L3\x01L4\x01L5\x00", b"A\x01B\x02C\x01D\x02E\x01F\x00"),
                 registry=registry,
                 compiled_models={},
                 compiled_direct_system={},
                 compiled_direct_talk={},
                 compiled_direct_box={},
                 compiled_direct_helpbox={},
-                compiled_direct_cg={1: ("auto5",), 2: ("auto_pages",)},
+                compiled_direct_cg={1: ("auto5",), 2: ("auto_pages_2nl",)},
                 compiled_direct_cg_widths={1: 224, 2: 224},
                 compiled_direct_cg_auto_size=(1, 2),
                 compiled_direct_subtitle={},
@@ -2870,6 +2874,79 @@ class RendererQualificationTests(unittest.TestCase):
                 rewrite=False,
                 native_english=True,
             )
+            # Round-19 (4921708403): Native English 4 lines + [A] + 4 lines does NOT reset h -> REJECTED!
+            with self.assertRaisesRegex(TextWidthContractError, r"exceeding 6-slot CgTextSt\.texts"):
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=(b"\x00", b"A\x01B\x01C\x01D\x03E\x01F\x01G\x01H\x00"),
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system={},
+                    compiled_direct_talk={},
+                    compiled_direct_box={},
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg={1: ("native_en_a_no_reset",)},
+                    compiled_direct_cg_widths={1: 224},
+                    compiled_direct_cg_auto_size=(1,),
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_metrics,
+                    rewrite=False,
+                    native_english=True,
+                )
+            # Same 4 lines + [A] + 4 lines in UTF-8 DOES reset h on [A] -> PASSES!
+            apply_width_contract(
+                repo_root=ROOT,
+                locale="ja",
+                target_payloads=(b"\x00", b"A\x01B\x01C\x01D\x03E\x01F\x01G\x01H\x00"),
+                registry=registry,
+                compiled_models={},
+                compiled_direct_system={},
+                compiled_direct_talk={},
+                compiled_direct_box={},
+                compiled_direct_helpbox={},
+                compiled_direct_cg={1: ("utf8_a_resets",)},
+                compiled_direct_cg_widths={1: 224},
+                compiled_direct_cg_auto_size=(1,),
+                compiled_direct_subtitle={},
+                compiled_ending_targets=(),
+                compiled_ending_title_targets=(),
+                compiled_ending_body_targets=(),
+                compiled_helpbox_max_lines={},
+                fixed_label_ids=(),
+                description_target_ids=(),
+                character_name_targets=(),
+                item_name_targets=(),
+                font_metrics=synth_metrics,
+                rewrite=False,
+                native_english=False,
+            )
+
+            # Round-19 (4921708352): Native English BOX & BOX_MEASURE count unhandled 0x16 as raw '?' (6px):
+            # 32 * 6 = 192px + 6px = 198px > 192px!
+            for box_rend in (TextRenderer.BOX, TextRenderer.BOX_MEASURE):
+                with self.assertRaisesRegex(TextWidthContractError, r"exceeding 192px"):
+                    validate_payload_width(
+                        b"A" * 32 + b"\x16\x00",
+                        metrics=WidthMetrics(
+                            locale="en",
+                            style="talk",
+                            ascii_widths={c: 6 for c in range(0x20, 0x7F)},
+                            cjk_widths={},
+                            native_english=True,
+                        ),
+                        max_pixels=192,
+                        source_name="native-box-0x16",
+                        renderer=box_rend,
+                    )
 
             # 8 (Round-18). PutSioText carries 192px capacity (gSioTexts 24 tiles) + single-line limit!
             src_a.write_text(
@@ -2972,7 +3049,87 @@ class RendererQualificationTests(unittest.TestCase):
                 "};\n",
                 encoding="ascii",
             )
-            with self.assertRaisesRegex(CompiledInputError, "potentially queue-mutating ASMC"):
+            with self.assertRaisesRegex(CompiledInputError, "unreconstructable queue mutation"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 10 (Round-19). (a) `gEventSlots[13] = 0` (no trailing \b after `]`) is detected as queue-mutating,
+            # (b) SVAL(0xD, 1) truncates queue so subsequent enqueue 99 + dequeue twice catches 99,
+            # (c) SVAL(0xD, 5) exceeding modeled length fails closed, and
+            # (d) parent CALLing local enqueue helper -> ASMC -> local dequeue helper is replayed!
+            src_b.write_text(
+                '#include "global.h"\n#include "event.h"\n'
+                "void SlotDResetAsmc(struct EventEngineProc *proc) { (void)proc; gEventSlots[13] = 0; }\n"
+                "void SafeHelperAsmc(struct EventEngineProc *proc) { (void)proc; }\n",
+                encoding="ascii",
+            )
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern void SlotDResetAsmc(struct EventEngineProc *proc);\n"
+                "const EventScr gSlotDAsmcFail[] = {\n"
+                "    SVAL(EVT_SLOT_1, 1)\n"
+                "    SAVETOQUEUE\n"
+                "    ASMC(SlotDResetAsmc)\n"
+                "    SDEQUEUE(EVT_SLOT_2)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unreconstructable queue mutation"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gSlotDTruncateBad[] = {\n"
+                "    SVAL(EVT_SLOT_1, 1)\n"
+                "    SAVETOQUEUE\n"
+                "    SVAL(EVT_SLOT_1, 2)\n"
+                "    SAVETOQUEUE\n"
+                "    SVAL(EVT_SLOT_D, 1)\n"
+                "    SVAL(EVT_SLOT_1, 99)\n"
+                "    SAVETOQUEUE\n"
+                "    SDEQUEUE(EVT_SLOT_2)\n"
+                "    SDEQUEUE(EVT_SLOT_2)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "0x0063.*outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gSlotDUnkFail[] = {\n"
+                "    SVAL(EVT_SLOT_1, 1)\n"
+                "    SAVETOQUEUE\n"
+                "    SVAL(EVT_SLOT_D, 5)\n"
+                "    SDEQUEUE(EVT_SLOT_2)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unreconstructable queue mutation"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern void SafeHelperAsmc(struct EventEngineProc *proc);\n"
+                "static const EventScr gLocalPush[] = { SVAL(EVT_SLOT_1, 99) SAVETOQUEUE ENDA };\n"
+                "static const EventScr gLocalPopShow[] = { SDEQUEUE(EVT_SLOT_2) TEXTSHOW(0xFFFF) REMA ENDA };\n"
+                "const EventScr gParentCallsHelpers[] = {\n"
+                "    CALL(gLocalPush)\n"
+                "    ASMC(SafeHelperAsmc)\n"
+                "    CALL(gLocalPopShow)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "0x0063.*outside the active message set"):
                 validate_compiled_references(ctx, target_count=3)
 
 

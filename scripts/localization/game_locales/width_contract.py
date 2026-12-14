@@ -726,6 +726,63 @@ def _encode_inserted_newline(payload: bytes, offset: int) -> bytes:
     return payload[:offset] + b"\x01" + payload[offset:]
 
 
+_NATIVE_BOX_HANDLED_CONTROLS = frozenset((
+    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+    0x12, 0x13, 0x14, 0x18, 0x19, 0x1F,
+))
+
+
+def _native_raw_control_width(
+    token: Any,
+    *,
+    metrics: WidthMetrics,
+    renderer: TextRenderer,
+    raw_payload: bytes | None,
+    source_name: str,
+) -> int:
+    """Return raw glyph advance drawn for unhandled native-English controls in TEXT/BOX/BOX_MEASURE."""
+    if not metrics.is_native_english:
+        return 0
+    if renderer not in (TextRenderer.TEXT, TextRenderer.BOX, TextRenderer.BOX_MEASURE):
+        return 0
+
+    def _byte_w(byte_val: int) -> int:
+        if byte_val in metrics.ascii_widths:
+            return metrics.ascii_widths[byte_val]
+        if 0x3F in metrics.ascii_widths:
+            return metrics.ascii_widths[0x3F]
+        raise TextWidthContractError(
+            f"{source_name}: fallback glyph '?' (U+003F) is absent from runtime font"
+        )
+
+    if raw_payload is not None and token.offset + token.length <= len(raw_payload):
+        token_bytes = raw_payload[token.offset : token.offset + token.length]
+    elif token.kind == "control" and token.control is not None:
+        token_bytes = bytes((token.control,))
+    elif token.kind == "extended" and token.scalar is not None:
+        token_bytes = bytes((0x80, token.scalar))
+    else:
+        return 0
+
+    if renderer == TextRenderer.TEXT:
+        if (token.kind == "control" and token.control != 0x01) or (
+            token.kind == "extended" and token.scalar is not None
+        ):
+            return sum(_byte_w(b) for b in token_bytes)
+        return 0
+
+    # Native English BoxDialogueInterpreter_Main / GetBoxDialogueSize (src/helpbox.c):
+    # unhandled single-byte controls (e.g. 0x16 [ToggleMouthMove], 0x10 LoadFace) fall
+    # through to Text_DrawCharacter / GetCharTextLen as raw glyphs, and 3-byte 0x80
+    # controls (str += 2) draw their trailing 3rd byte as a raw glyph.
+    if token.kind == "control" and token.control is not None:
+        if token.control not in _NATIVE_BOX_HANDLED_CONTROLS:
+            return sum(_byte_w(b) for b in token_bytes)
+    elif token.kind == "extended" and len(token_bytes) > 2:
+        return sum(_byte_w(b) for b in token_bytes[2:])
+    return 0
+
+
 def _wrap_one_line(
     payload: bytes,
     *,
@@ -737,7 +794,9 @@ def _wrap_one_line(
 ) -> Tuple[bytes, int | None]:
     """Insert at most one safe NL, returning unchanged bytes when it fits."""
 
-    tokens = _tokenize_payload(payload, source_name=source_name)
+    tokens = _tokenize_payload(
+        payload, source_name=source_name, native_english=metrics.is_native_english
+    )
     if line_boundaries is None:
         line_boundaries = _renderer_line_boundaries(tokens, renderer)
     width = 0
@@ -753,6 +812,16 @@ def _wrap_one_line(
             except TextWidthContractError as error:
                 raise TextWidthContractError(f"{source_name}: {error}") from error
             previous_visible = token
+        else:
+            raw_adv = _native_raw_control_width(
+                token,
+                metrics=metrics,
+                renderer=renderer,
+                raw_payload=payload,
+                source_name=source_name,
+            )
+            if raw_adv:
+                width += raw_adv
         if width + _caret_padding(token, renderer) <= max_pixels:
             if token.offset in line_boundaries:
                 return payload, None
@@ -931,40 +1000,28 @@ def validate_token_widths(
                     f"{source_name}: extended control 0x80 0x{token.scalar:02X} is unsupported "
                     "in non-UTF-8 HelpBox"
                 )
-        elif renderer == TextRenderer.TEXT and metrics.is_native_english:
-            # Non-UTF-8 Text_DrawStringASCII (src/fontgrp.c:1196-1204) stops only at 0x00/0x01
-            # and draws every other raw byte (including 0x04, 3-byte LoadFace 0x10 xx yy,
-            # 2-byte 0x80 xx substitutions, and 3-byte 0x80 0x00..0x03 <arg> sequences) via
-            # Text_DrawCharacterAscii (glyphs[b] ?? glyphs['?']).
-            def _native_text_byte_width(byte_val: int) -> int:
-                if byte_val in metrics.ascii_widths:
-                    return metrics.ascii_widths[byte_val]
-                if 0x3F in metrics.ascii_widths:
-                    return metrics.ascii_widths[0x3F]
-                raise TextWidthContractError(
-                    f"{source_name}: fallback glyph '?' (U+003F) is absent from runtime font"
-                )
-
-            if (token.kind == "control" and token.control != 0x01) or (
-                token.kind == "extended" and token.scalar is not None
+        elif renderer in (TextRenderer.TEXT, TextRenderer.BOX, TextRenderer.BOX_MEASURE) and metrics.is_native_english:
+            adv = _native_raw_control_width(
+                token,
+                metrics=metrics,
+                renderer=renderer,
+                raw_payload=raw_payload,
+                source_name=source_name,
+            )
+            if adv:
+                width += adv
+                saw_visible = True
+                max_physical_row_used = max(max_physical_row_used, physical_row + 1)
+                max_width = max(max_width, width)
+                if max_pixels is not None and width > max_pixels:
+                    raise TextWidthContractError(
+                        f"{source_name}: rendered line is {width}px, exceeding {max_pixels}px"
+                    )
+                continue
+            if renderer == TextRenderer.TEXT and (
+                (token.kind == "control" and token.control != 0x01)
+                or (token.kind == "extended" and token.scalar is not None)
             ):
-                if raw_payload is not None and token.offset + token.length <= len(raw_payload):
-                    token_bytes = raw_payload[token.offset : token.offset + token.length]
-                elif token.kind == "control" and token.control is not None:
-                    token_bytes = bytes((token.control,))
-                else:
-                    assert token.scalar is not None
-                    token_bytes = bytes((0x80, token.scalar))
-                adv = sum(_native_text_byte_width(b) for b in token_bytes)
-                if adv:
-                    width += adv
-                    saw_visible = True
-                    max_physical_row_used = max(max_physical_row_used, physical_row + 1)
-                    max_width = max(max_width, width)
-                    if max_pixels is not None and width > max_pixels:
-                        raise TextWidthContractError(
-                            f"{source_name}: rendered line is {width}px, exceeding {max_pixels}px"
-                        )
                 continue
         inline_adv = _inline_control_advance(token, renderer)
         if inline_adv:
@@ -1046,16 +1103,19 @@ def validate_payload_width(
         payload, source_name=source_name, native_english=metrics.is_native_english
     )
     if cg_auto_size:
-        # Mirror src/cgtext.c:GetCgTextBoxDimensions (lines 863-925) and
+        # Mirror src/cgtext.c:GetCgTextBoxDimensions (lines 863-975) and
         # CgText_Init (line 356: `for (i = 0; i <= proc->boxHeight / 2; i++)`
         # over 6-entry `gCgTextSt.texts[6]` in include/cgtext.h).
+        # Note: native English GetCgTextBoxDimensions resets `h` only on [2NL] (0x02),
+        # whereas the UTF-8 path resets `h` on both [2NL] (0x02) and [A] (0x03).
+        reset_ctrls = (0x02,) if metrics.is_native_english else (0x02, 0x03)
         cur_h = 16
         max_h = 0
         for tok in tokens:
             if tok.kind == "control" and tok.control is not None:
                 if tok.control in (0x01, 0x18, 0x19):
                     cur_h += 16
-                elif tok.control in (0x02, 0x03):
+                elif tok.control in reset_ctrls:
                     if cur_h > max_h:
                         max_h = cur_h
                     cur_h = 0

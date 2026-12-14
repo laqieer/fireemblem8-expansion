@@ -61,8 +61,8 @@ _DIRECT_SYSTEM_PIXEL_LIMITS: Mapping[str, int] = {
     "PutSioText": 192,
 }
 _QUEUE_MUTATION_RE = re.compile(
-    r"\b(?:gEventSlotQueue|SlotQueuePush|SlotQueuePop|"
-    r"gEventSlots\s*\[\s*(?:0x[dD]|13|EVT_SLOT_D)\s*\])\b"
+    r"\b(?:gEventSlotQueue|SlotQueuePush|SlotQueuePop)\b"
+    r"|\bgEventSlots\s*\[\s*(?:0x[dD]|13|EVT_SLOT_D)\s*\]"
     r"|(?:->|\.)[A-Za-z_]\w*\s*\(|\(\s*\*\s*[A-Za-z_]\w*[^)]*\)\s*\("
 )
 _C_CALL_KEYWORDS = frozenset((
@@ -1281,9 +1281,10 @@ def _extract_integer_array(
 # Always prefer selected compiled EventScr IR over name-based summaries.
 _BUILTIN_EVENT_CALLS: frozenset[str] = frozenset()
 _TRACKED_EVENT_SLOTS: frozenset[int] = frozenset(range(1, 0xE))
-# Opcodes from src/eventscr.c that overwrite gEventSlots[0xC] or gEventSlots[0xD].
-_SLOT_C_WRITE_CMDS: frozenset[int] = frozenset((0x03, 0x04, 0x0F, 0x19, 0x1D, 0x2E, 0x33, 0x36))
-_SLOT_D_WRITE_CMDS: frozenset[int] = frozenset((0x07, 0x27, 0x2F, 0x3E, 0x3F))
+# Opcodes from src/eventscr.c that overwrite gEventSlots[0xC] or gEventSlots[0xD]
+# (0x0F Event0F_CounterOps writes 0xC only on sub == 0; world-map 0x80..0xCF never write slots).
+_SLOT_C_WRITE_CMDS: frozenset[int] = frozenset((0x03, 0x04, 0x19, 0x1D, 0x2E, 0x33, 0x36))
+_SLOT_D_WRITE_CMDS: frozenset[int] = frozenset((0x07,))
 _WIDENED_SLOT = -1
 _MAX_LOOP_SLOT_VALUES = 256
 _MAX_EVENT_CALL_DEPTH = 8
@@ -1556,8 +1557,8 @@ def _decode_eventscr_ir(
             return cached
         tbl: dict[int, int] = {}
         for pos, inst in enumerate(_get_ir(unit_id, sym)["insts"]):
-            if inst[0] == 0x08:  # EV_CMD_LABEL
-                tbl[inst[2]] = pos
+            if inst[0] == 0x08:  # EV_CMD_LABEL (Event09_Goto selects the first match)
+                tbl.setdefault(inst[2], pos)
         labels_cache[key] = tbl
         return tbl
 
@@ -1592,6 +1593,7 @@ def _decode_eventscr_ir(
     live_set: set[int] = {2, 3}
     if tracks_queue:
         live_set.add(1)
+        live_set.add(0xD)
         for runit, rsym in reachable_scripts:
             for rinst in _get_ir(runit, rsym)["insts"]:
                 if rinst[0] == 0x07 and rinst[1] == 0 and rinst[2] in _TRACKED_EVENT_SLOTS:
@@ -1713,19 +1715,31 @@ def _decode_eventscr_ir(
         slot2 = _slot_get(slots, 2)
         slot3 = _slot_get(slots, 3)
 
-        if cmd in _SLOT_C_WRITE_CMDS or 0x80 <= cmd <= 0xCF:
+        if cmd in _SLOT_C_WRITE_CMDS or (cmd == 0x0F and sub == 0):
             next_slots = _slot_set(next_slots, 0xC, None, live_slots=live_slots)
             next_slot_c_asmc = None
         if cmd in _SLOT_D_WRITE_CMDS:
             next_slots = _slot_set(next_slots, 0xD, None, live_slots=live_slots)
+
+        def _reconcile_queue_slot_d(cur_q: tuple[Any, ...], new_len: Any) -> tuple[Any, ...]:
+            if not tracks_queue:
+                return cur_q
+            if new_len == 0:
+                return ()
+            q_unk = bool(
+                cur_q and isinstance(cur_q[0], tuple) and cur_q[0][0] == _UNKNOWN_QUEUE_TAG
+            )
+            if not q_unk and isinstance(new_len, int) and 0 < new_len <= len(cur_q):
+                return cur_q[:new_len]
+            return ((_UNKNOWN_QUEUE_TAG, "EVT_SLOT_D"),)
 
         if cmd == 0x05:  # EV_CMD_SVAL
             val = None if (has_rel or extra0 is None) else extra0
             next_slots = _slot_set(next_slots, arg0, val, live_slots=live_slots)
             if arg0 == 0xC:
                 next_slot_c_asmc = None
-            elif arg0 == 0xD and val == 0:
-                next_queue = ()
+            elif arg0 == 0xD:
+                next_queue = _reconcile_queue_slot_d(next_queue, val)
         elif cmd == 0x06:  # EV_CMD_SLOT_OP (dest=arg0&F, src1=(arg0>>4)&F, src2=(arg0>>8)&F)
             dest_slot = arg0 & 0xF
             src1 = (arg0 >> 4) & 0xF
@@ -1743,6 +1757,8 @@ def _decode_eventscr_ir(
             next_slots = _slot_set(next_slots, dest_slot, op_res, live_slots=live_slots)
             if dest_slot == 0xC:
                 next_slot_c_asmc = None
+            elif dest_slot == 0xD:
+                next_queue = _reconcile_queue_slot_d(next_queue, op_res)
         elif cmd == 0x07 and tracks_queue:  # EV_CMD_SLOT_QUEUE
             queue_is_unknown = bool(
                 next_queue
@@ -1757,6 +1773,9 @@ def _decode_eventscr_ir(
                         else None
                     )
                     next_queue = (*next_queue, pushed_val)
+                    next_slots = _slot_set(
+                        next_slots, 0xD, len(next_queue), live_slots=live_slots
+                    )
             elif sub == 0:  # SENQUEUE
                 if not queue_is_unknown:
                     pushed = _slot_get(slots, arg0)
@@ -1769,6 +1788,9 @@ def _decode_eventscr_ir(
                             else None
                         )
                         next_queue = (*next_queue, pushed_val)
+                        next_slots = _slot_set(
+                            next_slots, 0xD, len(next_queue), live_slots=live_slots
+                        )
             elif sub == 2:  # SDEQUEUE
                 if queue_is_unknown:
                     popped = next_queue[0]
@@ -1776,6 +1798,10 @@ def _decode_eventscr_ir(
                     popped = next_queue[0] if next_queue else None
                     next_queue = next_queue[1:] if next_queue else ()
                 next_slots = _slot_set(next_slots, arg0, popped, live_slots=live_slots)
+                if not queue_is_unknown and arg0 != 0xD:
+                    next_slots = _slot_set(
+                        next_slots, 0xD, len(next_queue), live_slots=live_slots
+                    )
                 if arg0 == 0xC:
                     next_slot_c_asmc = None
         elif cmd == 0x07 and sub == 2:  # SDEQUEUE without queue tracking
@@ -1790,12 +1816,19 @@ def _decode_eventscr_ir(
                 if call_target
                 else None
             )
-            if (
-                resolved_callee is not None
-                and len(call_stack) < _MAX_EVENT_CALL_DEPTH
-                and resolved_callee != (cur_unit, cur_sym)
-                and all((frame[0], frame[1]) != resolved_callee for frame in call_stack)
-            ):
+            if resolved_callee is not None:
+                if len(call_stack) >= _MAX_EVENT_CALL_DEPTH:
+                    raise CompiledInputError(
+                        f"event {cur_sym}: CALL to {resolved_callee[1]} exceeded maximum "
+                        f"call depth ({_MAX_EVENT_CALL_DEPTH}) and cannot be statically admitted"
+                    )
+                if resolved_callee == (cur_unit, cur_sym) or any(
+                    (frame[0], frame[1]) == resolved_callee for frame in call_stack
+                ):
+                    raise CompiledInputError(
+                        f"event {cur_sym}: recursive CALL to {resolved_callee[1]} "
+                        "cannot be statically admitted"
+                    )
                 callee_unit, callee_sym = resolved_callee
                 entry_pc = 0
                 if call_entry_off:
@@ -1839,10 +1872,10 @@ def _decode_eventscr_ir(
                                 f"arithmetic over EVT_SLOT_C from {q_msg[1] or '<unknown>'}"
                             )
                         if isinstance(q_msg, tuple) and q_msg[0] == _UNKNOWN_QUEUE_TAG:
-                            if strict_unknown_queue:
+                            if strict_unknown_queue or q_msg[1] == "EVT_SLOT_D":
                                 raise CompiledInputError(
                                     f"event {root_symbol}: TutEventExecType0 consumes event queue after "
-                                    f"potentially queue-mutating ASMC {q_msg[1] or '<unknown>'}"
+                                    f"unreconstructable queue mutation ({q_msg[1] or '<unknown>'})"
                                 )
                         if isinstance(q_msg, int):
                             q_id = q_msg & 0xFFFF
@@ -1882,10 +1915,10 @@ def _decode_eventscr_ir(
                             f"arithmetic over EVT_SLOT_C from {q_msg[1] or '<unknown>'}"
                         )
                     if isinstance(q_msg, tuple) and q_msg[0] == _UNKNOWN_QUEUE_TAG:
-                        if strict_unknown_queue:
+                        if strict_unknown_queue or q_msg[1] == "EVT_SLOT_D":
                             raise CompiledInputError(
                                 f"event {root_symbol}: TutEventExecType1 consumes event queue after "
-                                f"potentially queue-mutating ASMC {q_msg[1] or '<unknown>'}"
+                                f"unreconstructable queue mutation ({q_msg[1] or '<unknown>'})"
                             )
                     if isinstance(q_msg, int):
                         q_id = q_msg & 0xFFFF
@@ -1928,10 +1961,10 @@ def _decode_eventscr_ir(
                         f"EVT_SLOT_C from {slot3[1] or '<unknown>'}"
                     )
                 if isinstance(slot3, tuple) and slot3[0] == _UNKNOWN_QUEUE_TAG:
-                    if strict_unknown_queue:
+                    if strict_unknown_queue or slot3[1] == "EVT_SLOT_D":
                         raise CompiledInputError(
                             f"event {root_symbol}: Text_BG consumes event queue after "
-                            f"potentially queue-mutating ASMC {slot3[1] or '<unknown>'}"
+                            f"unreconstructable queue mutation ({slot3[1] or '<unknown>'})"
                         )
                 if isinstance(slot3, int):
                     slot3_id = slot3 & 0xFFFF
@@ -1977,55 +2010,63 @@ def _decode_eventscr_ir(
             active_mode = next_mode
         elif cmd == 0x1B:  # EV_CMD_DISPLAYTEXT
             if sub in (0, 1):  # TEXTSHOW / TEXTSHOW2
-                _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
                 kind = "TEXTSHOW" if sub == 0 else "EvtTextShow2"
-                dynamic = is_dynamic_event_message(kind, arg0)
-                resolved_id = arg0
-                slot_c_used = False
-                slot_c_origin: str | None = None
-                slot_c_ops: tuple[Any, ...] = ()
-                if dynamic:
-                    if slot2 == _WIDENED_SLOT:
-                        raise CompiledInputError(
-                            f"event {root_symbol}: {kind} slot 2 operand widened across loop bound "
-                            "and cannot be statically admitted"
-                        )
-                    if isinstance(slot2, tuple) and slot2[0] == _SLOT_C_BAD_OP_TAG:
-                        raise CompiledInputError(
-                            f"event {root_symbol}: {kind} depends on unsupported arithmetic over "
-                            f"EVT_SLOT_C from {slot2[1] or '<unknown>'}"
-                        )
-                    if isinstance(slot2, tuple) and slot2[0] == _UNKNOWN_QUEUE_TAG:
-                        if strict_unknown_queue:
-                            raise CompiledInputError(
-                                f"event {root_symbol}: {kind} consumes event queue after "
-                                f"potentially queue-mutating ASMC {slot2[1] or '<unknown>'}"
-                            )
-                    if isinstance(slot2, int):
-                        # Event1B_TEXTSHOW narrows gEventSlots[2] to unsigned 16-bit (src/eventscr.c:1030).
-                        resolved_id = slot2 & 0xFFFF
-                        dynamic = False
-                    elif isinstance(slot2, tuple) and slot2[0] == _SLOT_C_TAG:
-                        slot_c_used = True
-                        slot_c_origin = slot2[1]
-                        slot_c_ops = slot2[2]
-                if resolved_id != 0:
-                    messages.add((
-                        kind, resolved_id, dynamic, slot_c_used, slot_c_origin, slot_c_ops,
-                        active_mode,
-                    ))
-                if slot_c_used:
-                    target_id = (_SLOT_C_TAG, slot_c_origin, slot_c_ops)
-                    start_kind = kind
-                elif not dynamic and resolved_id != 0:
-                    target_id = resolved_id
-                    start_kind = kind
+                if arg0 == 0:
+                    # Event1B_TEXTSHOW treats literal 0 as an immediate no-op without
+                    # reading slot 2 or clearing the active continuation (src/eventscr.c:1032).
+                    pass
                 else:
-                    target_id = None
-                    start_kind = None
-                text_mode = active_mode
-                cont = 0
-                skipped = False
+                    dynamic = 0x8000 <= arg0 <= 0xFFFF
+                    resolved_id = arg0
+                    slot_c_used = False
+                    slot_c_origin: str | None = None
+                    slot_c_ops: tuple[Any, ...] = ()
+                    if dynamic:
+                        if slot2 == _WIDENED_SLOT:
+                            raise CompiledInputError(
+                                f"event {root_symbol}: {kind} slot 2 operand widened across loop bound "
+                                "and cannot be statically admitted"
+                            )
+                        if isinstance(slot2, tuple) and slot2[0] == _SLOT_C_BAD_OP_TAG:
+                            raise CompiledInputError(
+                                f"event {root_symbol}: {kind} depends on unsupported arithmetic over "
+                                f"EVT_SLOT_C from {slot2[1] or '<unknown>'}"
+                            )
+                        if isinstance(slot2, tuple) and slot2[0] == _UNKNOWN_QUEUE_TAG:
+                            if strict_unknown_queue or slot2[1] == "EVT_SLOT_D":
+                                raise CompiledInputError(
+                                    f"event {root_symbol}: {kind} consumes event queue after "
+                                    f"unreconstructable queue mutation ({slot2[1] or '<unknown>'})"
+                                )
+                        if isinstance(slot2, int):
+                            # Event1B_TEXTSHOW narrows gEventSlots[2] to unsigned 16-bit (src/eventscr.c:1030).
+                            resolved_id = slot2 & 0xFFFF
+                            dynamic = False
+                        elif isinstance(slot2, tuple) and slot2[0] == _SLOT_C_TAG:
+                            slot_c_used = True
+                            slot_c_origin = slot2[1]
+                            slot_c_ops = slot2[2]
+                    if not dynamic and not slot_c_used and resolved_id == 0:
+                        # Slot-resolved 0 is also a no-op preserving the active continuation.
+                        pass
+                    else:
+                        _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
+                        messages.add((
+                            kind, resolved_id, dynamic, slot_c_used, slot_c_origin, slot_c_ops,
+                            active_mode,
+                        ))
+                        if slot_c_used:
+                            target_id = (_SLOT_C_TAG, slot_c_origin, slot_c_ops)
+                            start_kind = kind
+                        elif not dynamic:
+                            target_id = resolved_id
+                            start_kind = kind
+                        else:
+                            target_id = None
+                            start_kind = None
+                        text_mode = active_mode
+                        cont = 0
+                        skipped = False
             elif sub == 2:  # REMA
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
                 target_id, start_kind, cont, skipped = None, None, 0, False
@@ -2066,10 +2107,10 @@ def _decode_eventscr_ir(
                             f"EVT_SLOT_C from {slot2[1] or '<unknown>'}"
                         )
                     if isinstance(slot2, tuple) and slot2[0] == _UNKNOWN_QUEUE_TAG:
-                        if strict_unknown_queue:
+                        if strict_unknown_queue or slot2[1] == "EVT_SLOT_D":
                             raise CompiledInputError(
                                 f"event {root_symbol}: {kind} consumes event queue after "
-                                f"potentially queue-mutating ASMC {slot2[1] or '<unknown>'}"
+                                f"unreconstructable queue mutation ({slot2[1] or '<unknown>'})"
                             )
                     if isinstance(slot2, int):
                         # Event3A_DisplayPopup stores gEventSlots[2] in `s16 textId` (src/eventscr.c:3715).
@@ -4826,27 +4867,46 @@ def observe_compile_unit(
         local_callees: dict[str, set[str]] = {}
         local_callers: dict[str, set[str]] = {}
         direct_ext_callers: set[str] = set()
+        ev_direct_asmc: set[str] = set()
+        ev_direct_queue: set[str] = set()
         for ev_name, ev_ir in unit_event_ir.items():
-            has_asmc_inst = False
-            has_queue_inst = False
             for inst in ev_ir["insts"]:
                 if inst[0] == 0x0D:
-                    has_asmc_inst = True
+                    ev_direct_asmc.add(ev_name)
                 elif inst[0] == 0x07:
-                    has_queue_inst = True
+                    ev_direct_queue.add(ev_name)
                 elif inst[0] == 0x0A and inst[5] and inst[5] not in _BUILTIN_EVENT_CALLS:
                     callee = inst[5]
                     if callee in ("EventScr_Tutorial_Exec0", "EventScr_Tutorial_Exec1"):
-                        has_queue_inst = True
+                        ev_direct_queue.add(ev_name)
                     if callee in unit_event_ir:
                         local_callees.setdefault(ev_name, set()).add(callee)
                         local_callers.setdefault(callee, set()).add(ev_name)
                     else:
                         direct_ext_callers.add(ev_name)
-            # Replay scripts containing ASMC + queue ops with the full cross-unit
-            # queue-mutation oracle in validate_compiled_references.
-            if has_asmc_inst and has_queue_inst:
-                direct_ext_callers.add(ev_name)
+        # Compute replay eligibility across reachable local CALLs so parents that
+        # split queue pushes, ASMC, and dequeues into local helpers are always replayed
+        # with the full cross-unit queue-mutation oracle.
+        for ev_name in unit_event_ir:
+            seen_loc: set[str] = set()
+            lstack = [ev_name]
+            reaches_asmc = False
+            reaches_queue = False
+            while lstack:
+                cur_loc = lstack.pop()
+                if cur_loc in seen_loc:
+                    continue
+                seen_loc.add(cur_loc)
+                if cur_loc in ev_direct_asmc:
+                    reaches_asmc = True
+                if cur_loc in ev_direct_queue:
+                    reaches_queue = True
+                if reaches_asmc and reaches_queue:
+                    direct_ext_callers.add(ev_name)
+                    break
+                for c_loc in local_callees.get(cur_loc, ()):
+                    if c_loc not in seen_loc:
+                        lstack.append(c_loc)
 
         external_call_event_roots_set: set[str] = set()
         rev_stack = list(direct_ext_callers)

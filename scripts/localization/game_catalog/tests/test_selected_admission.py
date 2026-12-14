@@ -3365,6 +3365,90 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
                 validate_compiled_references(ctx_cache, target_count=3, observations_dir=obs_dir)
 
+            # 31 (Round-26). (a) Duplicate LABEL(1) jumps to the FIRST occurrence matching Event09_Goto,
+            # (b) world-map opcodes (WM_SETCAM) preserve EVT_SLOT_C, (c) recursive and over-depth CALLs
+            # fail closed, and (d) literal & slot-resolved TEXTSHOW(0) preserve the active continuation!
+            src_ext.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n'
+                "const EventScr gExtNoOp[] = { EvtReturn };\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gDupLabel[] = {\n"
+                "    GOTO(1)\n"
+                "    LABEL(1)\n"
+                "    TEXTSHOW(99)\n"
+                "    ENDA\n"
+                "    LABEL(1)\n"
+                "    TEXTSHOW(1)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gWmPreservesSlotC[] = {\n"
+                "    SVAL(EVT_SLOT_C, 99)\n"
+                "    WM_SETCAM(0, 0)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gRecCall[] = { CALL(gRecCall) ENDA };\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "recursive CALL"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gD9[] = { TEXTSHOW(1) REMA ENDA };\n"
+                "const EventScr gD8[] = { CALL(gD9) ENDA };\n"
+                "const EventScr gD7[] = { CALL(gD8) ENDA };\n"
+                "const EventScr gD6[] = { CALL(gD7) ENDA };\n"
+                "const EventScr gD5[] = { CALL(gD6) ENDA };\n"
+                "const EventScr gD4[] = { CALL(gD5) ENDA };\n"
+                "const EventScr gD3[] = { CALL(gD4) ENDA };\n"
+                "const EventScr gD2[] = { CALL(gD3) ENDA };\n"
+                "const EventScr gD1[] = { CALL(gD2) ENDA };\n"
+                "const EventScr gD0[] = { CALL(gD1) ENDA };\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "exceeded maximum call depth"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gZeroTextShowNoOp[] = {\n"
+                "    TEXTSHOW(1)\n"
+                "    TEXTSHOW(0)\n"
+                "    TEXTCONT\n"
+                "    REMA\n"
+                "    TEXTSHOW(2)\n"
+                "    SVAL(EVT_SLOT_2, 0)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    TEXTCONT\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            conts_z, _ = validate_compiled_references(ctx, target_count=3)
+            self.assertEqual({m.continuation_count for m in conts_z[1]}, {1})
+            self.assertEqual({m.continuation_count for m in conts_z[2]}, {1})
+
 
 if __name__ == "__main__":
     unittest.main()
