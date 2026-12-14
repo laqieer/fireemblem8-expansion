@@ -31,14 +31,15 @@ Neither map should be treated as loaded gameplay content yet.
 
 ## TC-GRADO-NATIVE-VISUALS-001
 
-**Issue and scope:** #325, native-map source subcase of `TEST-ASSET-MAP`.
-The original portrait/visual-source/decreasecolor contracts remain separate
-work in that issue. This slice adds explicit standard packages for the four
-shipped FE8 speakers used by CH00/CH02 (Amelia, Duessel, Natasha and Knoll).
-Those package records are `existing-components` aliases: the live FaceData
-table, palette, talk mouth, blink and minimug bytes remain the original
-validated symbols. The empty 128x112 package sheets are structural migration
-inputs, not newly authored artwork.
+**Issue and scope:** #325, native-map source subcase of `TEST-ASSET-MAP` plus
+early CH00/CH02 portrait packages. The remaining later-chapter visual-source/
+decreasecolor contracts stay separate work. This slice provides both explicit
+`existing-components` alias packages for the four shipped FE8 speakers used by
+CH00/CH02 (Amelia, Duessel, Natasha and Knoll) and four generated original
+portrait packages (Odo, Perrin, Roderich and Ingrid, authorized by `#534`). For
+the four aliased speakers, the live FaceData table, palette, talk mouth, blink
+and minimug bytes remain the original validated symbols; their empty 128x112
+package sheets are structural migration inputs, not newly authored artwork.
 
 **Prerequisites:** repository root, Python3 and the existing asset sources.
 No ROM, alternate project, save or external art installation is required for
@@ -69,10 +70,27 @@ ownership, resource and generated-output controls remain unchanged.
 The same command registers the four early portrait packages through
 `GetPortraitData`. Their metadata anchors and blink kinds must equal registry
 IDs 25, 37, 17 and 41, and the aliased main/minimug/palette/mouth symbols must
-be byte-identical to the shipped components. This does not supply the
-unresolved Odo, Perrin, Roderich or Ingrid native portrait adaptation; those
-require real 128x112 indexed art with approved talk/blink frames, not a
-downsampled concept sheet.
+be byte-identical to the shipped components.
+
+Under owner authorization (`#534`), the four original early CH00/CH02 portrait
+packages use four genuinely 0-use stock clone slots (`CHAR-ODO` `0x6E`/`110`
+`GradoOdo`, `CHAR-PERRIN` `0x70`/`112` `GradoPerrin`, `CHAR-RODERICH`
+`0x71`/`113` `GradoRoderich`, and `CHAR-INGRID` `0x6C`/`108` `GradoIngrid`)
+under `graphics/portraits/grado/{odo,perrin,roderich,ingrid}/` with
+`alias.mode = "generated"`. Each package is newly created AI-assisted and
+pixel-polished GBA production artwork (explicitly not historical original
+artwork): a 128×112 16-color indexed GBA RGB555 PNG (`transparency = 0`) with
+matching JASC-PAL `.pal` sidecar, 80×72 main portrait, 32×32 minimug, distinct
+half-blink/full-blink 32×16 eye frames, and seamless resting/talking 32×16
+mouth frames packed into FE8's native 32×4 (128-tile, 4,096 B) 2D VRAM tileset
+and the `#499`-safe 1,536-byte (`0x600`) 6-frame mouth buffer, with non-overlapping
+1-based FE8 anchors (`eyes=(3, 1)`, `mouth=(3, 3)` for Odo/Perrin/Roderich;
+`eyes=(3, 2)`, `mouth=(3, 4)` for Ingrid). `test_grado_visuals.py` verifies all
+four generated packages, 2D tileset round-trip, and default-manifest absence on
+host; `test_grado_visuals_native.py` verifies in the full selected
+`restoration-of-grado` `primary` ROM that all 16 generated portrait symbols and
+`portrait_data[fid - 1]` entries link with exact sizes, anchors, and 4,096 B
+2D VRAM streams while remaining absent from the default ROM.
 
 **Interactions and compatibility:** existing asset manifest, chapter asset
 table ownership, safe TMX and ordered MAR/JSON only. No new framework flag,
@@ -326,8 +344,8 @@ evidence, not non-instrumented artistic acceptance, framebuffer evidence or
 qualification of the unfinished playable project.
 
 The conversion evidence and compile/link binding do not establish subjective
-art acceptance. Material blockers remain: the four original CH00/CH02 portrait
-packages named above need approved face/talk/blink/minimug art; final title/BG/
-CG artistic composition, palette quality and transition appearance require
-actual selected-profile emulator capture. Preserve the original masters and
-authored effects until those exact criteria are accepted.
+art acceptance. The four original CH00/CH02 portrait packages (Odo, Perrin,
+Roderich, Ingrid) are supplied as newly created `#534`-authorized GBA artwork;
+final title/BG/CG artistic composition, palette quality, and transition
+appearance still benefit from selected-profile emulator capture. Preserve the
+original masters and authored effects until those exact criteria are accepted.
