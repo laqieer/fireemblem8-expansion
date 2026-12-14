@@ -1479,6 +1479,91 @@ class RendererQualificationTests(unittest.TestCase):
                     source_name="unqualified-userstring",
                 )
 
+    def test_pr531_round9_ia_lock3_fixed_controls_eu_non_ascii_talk_facemove_and_tact_coverage(self):
+        from scripts.localization.game_catalog.compiled_inputs import (
+            _helpbox_rows_for_item_attributes,
+        )
+        from scripts.localization.game_locales.fixed_width_labels import (
+            FixedWidthLabelError,
+            build_fixed_width_label_metrics,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            _scalar_width,
+            compute_substitution_bounds,
+        )
+
+        # 1. IA_LOCK_3 is 0x0400 (1 << 10, monster weapon -> 3 rows); 0x4000 is IA_NEGATE_FLYING
+        #    so weapon | 0x4000 still leaves only 1 description row!
+        self.assertEqual(_helpbox_rows_for_item_attributes(0x0001 | 0x0400), 3)
+        self.assertEqual(_helpbox_rows_for_item_attributes(0x0001 | 0x4000), 1)
+        self.assertEqual(_helpbox_rows_for_item_attributes(0x0004), 2)
+
+        # 2. Fixed English names reject unsupported control opcodes such as [....] (0x04).
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            aliases = work / "aliases.json"
+            aliases.write_text('{"schema_version": 1, "locales": {}}\n', encoding="ascii")
+            with self.assertRaisesRegex(FixedWidthLabelError, "control opcode 0x04"):
+                build_fixed_width_label_metrics(
+                    ROOT,
+                    localized_payloads={"en": {1: b"A\x04B\x00"}},
+                    aliases_path=aliases,
+                    fallback_payloads={1: b"A\x04B\x00"},
+                    compiled_surface_targets={
+                        "character_name_40": frozenset((1,)),
+                        "class_name_64": frozenset(),
+                        "item_name_56": frozenset(),
+                    },
+                )
+
+        # 3. Non-English locales must NOT resolve scalar > 0x7F via ascii_widths (e.g. 0xE9).
+        ascii_with_e9 = {c: 6 for c in range(0x20, 0x7F)}
+        ascii_with_e9[0xE9] = 6
+        fr_missing_e9 = WidthMetrics(locale="fr", style="talk", ascii_widths=ascii_with_e9, cjk_widths={})
+        with self.assertRaisesRegex(TextWidthContractError, r"U\+00E9.*absent"):
+            _scalar_width(0xE9, fr_missing_e9)
+        fr_with_e9 = WidthMetrics(locale="fr", style="talk", ascii_widths=ascii_with_e9, cjk_widths={0xE9: 9})
+        self.assertEqual(_scalar_width(0xE9, fr_with_e9), 9)
+        en_with_e9 = WidthMetrics(locale="en", style="talk", ascii_widths=ascii_with_e9, cjk_widths={})
+        self.assertEqual(_scalar_width(0xE9, en_with_e9), 6)
+
+        # 4. Talk face-move controls (0x80 0x0A..0x11) change active speaker / bubble boundary!
+        #    Two 150px runs (25 * 6px) separated by [MoveRight] (0x80 0x0E) fit 192px individually!
+        talk_metrics = WidthMetrics(locale="en", style="talk", ascii_widths=ascii_with_e9, cjk_widths={})
+        validate_payload_width(
+            b"\x08" + b"A" * 25 + b"\x80\x0e" + b"B" * 25 + b"\x00",
+            metrics=talk_metrics,
+            renderer=TextRenderer.TALK,
+            max_pixels=192,
+            source_name="talk-facemove-transition",
+        )
+
+        # 5. Permitted [Tact] scalars stay independent of font coverage: missing 'W' fails in EN and JA!
+        ascii_no_W = {c: 6 for c in range(0x20, 0x7F) if c != ord("W")}
+        en_no_W = WidthMetrics(locale="en", style="talk", ascii_widths=ascii_no_W, cjk_widths={})
+        en_bounds = compute_substitution_bounds(ROOT, metrics=en_no_W)
+        with self.assertRaisesRegex(TextWidthContractError, r"\[Tact\].*U\+0057"):
+            validate_payload_width(
+                b"\x80\x20\x00",
+                metrics=en_no_W,
+                renderer=TextRenderer.TALK,
+                max_pixels=240,
+                source_name="tact-missing-W-en",
+                substitution_bounds=en_bounds,
+            )
+        ja_grid_widths = {s: 10 for s in range(0x3041, 0x30FF)}
+        ja_no_W = WidthMetrics(locale="ja", style="talk", ascii_widths=ascii_no_W, cjk_widths=ja_grid_widths)
+        ja_bounds = compute_substitution_bounds(ROOT, metrics=ja_no_W)
+        with self.assertRaisesRegex(TextWidthContractError, r"\[Tact\].*U\+0057"):
+            validate_payload_width(
+                b"\x80\x20\x00",
+                metrics=ja_no_W,
+                renderer=TextRenderer.TALK,
+                max_pixels=240,
+                source_name="tact-missing-W-ja",
+                substitution_bounds=ja_bounds,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

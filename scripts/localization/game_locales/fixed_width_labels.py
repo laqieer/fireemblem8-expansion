@@ -652,6 +652,23 @@ def build_fixed_width_label_metrics(
                         raise FixedWidthLabelError(
                             f"name 0x{target:04X}: line controls are unsupported in fixed labels"
                         )
+                    # Native English GetStringTextLenASCII treats any remaining control byte
+                    # (< 0x20 or 0x80 ..) as a raw glyph-table index (null deref on missing glyph);
+                    # localized DrawTextInline only permits color formatting controls (0x80 0x21/0x25).
+                    is_native_en = locale == "en" or used_fallback
+                    for token in tokens:
+                        if token.kind == "control":
+                            raise FixedWidthLabelError(
+                                f"name 0x{target:04X}: control opcode 0x{token.control:02X} "
+                                "is unsupported in fixed labels"
+                            )
+                        if token.kind == "extended" and (
+                            is_native_en or token.scalar not in (0x21, 0x25)
+                        ):
+                            raise FixedWidthLabelError(
+                                f"name 0x{target:04X}: extended control 0x80 0x{token.scalar:02X} "
+                                "is unsupported in fixed labels"
+                            )
                     metrics = WidthMetrics(
                         locale="en" if used_fallback else locale,
                         style="system",
