@@ -555,7 +555,7 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             )
             inherited.write_text(
                 '#include "global.h"\n#include "bmunit.h"\n'
-                "const struct ClassData gInheritedClasses[] = {{.nameTextId = 1, .descTextId = 2}};\n",
+                "const struct ClassData gInheritedClasses[] = {{.nameTextId = 2, .descTextId = 1}};\n",
                 encoding="ascii",
             )
             replaced.write_text(
@@ -575,7 +575,7 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             # Mutate inherited unit -> rejected.
             inherited.write_text(
                 '#include "global.h"\n#include "bmunit.h"\n'
-                "const struct ClassData gInheritedClasses[] = {{.nameTextId = 1, .descTextId = 3}};\n",
+                "const struct ClassData gInheritedClasses[] = {{.nameTextId = 2, .descTextId = 3}};\n",
                 encoding="ascii",
             )
             with self.assertRaisesRegex(GameCatalogError, "outside the active message set"):
@@ -1589,7 +1589,7 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             defs = work / "defs.txt"
-            defs.write_text("[X] = 0x00\n[Tact] = 0x80, 0x20\n", encoding="ascii")
+            defs.write_text("[X] = 0x00\n[NL] = 0x01\n[Tact] = 0x80, 0x20\n", encoding="ascii")
             hdr = work / "msg.h"
             hdr.write_text(
                 "#ifndef MSG_H\n#define MSG_H\n"
@@ -1612,7 +1612,7 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                 encoding="ascii",
             )
             texts.write_text(
-                "## MSG_000\nOk[X]\n## MSG_001\n" + "C" * 900 + "[X]\n## MSG_002\nOk[X]\n",
+                "## MSG_000\nOk[X]\n## MSG_001\n" + ("C" * 20 + "[NL]") * 45 + "[X]\n## MSG_002\nOk[X]\n",
                 encoding="ascii",
             )
             admit_english_catalog(
@@ -1623,7 +1623,7 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                 event_root_path=work,
             )
             texts.write_text(
-                "## MSG_000\nOk[X]\n## MSG_001\n" + "C" * 852 + "[Tact][X]\n## MSG_002\nOk[X]\n",
+                "## MSG_000\nOk[X]\n## MSG_001\n" + ("C" * 20 + "[NL]") * 41 + "[Tact][X]\n## MSG_002\nOk[X]\n",
                 encoding="ascii",
             )
             with self.assertRaisesRegex(GameCatalogError, "0x356-byte transform output buffer"):
