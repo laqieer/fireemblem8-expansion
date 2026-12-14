@@ -3,7 +3,6 @@
   "coverage": {
     "mode": "complete",
     "expected_feature_ids": [
-      "grado-cjk-fonts",
       "grado-native-visuals",
       "tester-case-catalog",
       "meaningful-test-evidence-policy",
@@ -61,23 +60,12 @@
       "localized-text-input-ui",
       "localization-profile-validation",
       "codeql-alert-remediation",
-      "debugtools-visual-status-diagnostics"
+      "debugtools-visual-status-diagnostics",
+      "grado-cjk-fonts"
     ],
     "deferred_issues": []
   },
   "features": [
-    {
-      "id": "grado-cjk-fonts",
-      "title": "Optional Restoration of Grado full-corpus CJK font assets",
-      "issue_urls": [
-        "https://github.com/laqieer/fireemblem8-expansion/issues/326"
-      ],
-      "reference": "examples/restoration-of-grado/fonts/README.md",
-      "status": "current",
-      "required_cases": [
-        "TC-GRADO-CJK-FONTS-001"
-      ]
-    },
     {
       "id": "grado-native-visuals",
       "title": "Optional Grado native visual source derivatives",
@@ -565,14 +553,16 @@
         "https://github.com/laqieer/fireemblem8-expansion/issues/11",
         "https://github.com/laqieer/fireemblem8-expansion/issues/57",
         "https://github.com/laqieer/fireemblem8-expansion/issues/456",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/457"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/457",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/458"
       ],
       "reference": "docs/debugtools.md",
       "status": "current",
       "required_cases": [
         "TC-CORE-006",
         "TC-DEBUGTOOLS-DEFAULT-DEDUP-001",
-        "TC-DEBUGTOOLS-DORMANT-DEDUP-001"
+        "TC-DEBUGTOOLS-DORMANT-DEDUP-001",
+        "TC-DEBUGTOOLS-OVERRIDE-DEDUP-001"
       ]
     },
     {
@@ -584,14 +574,16 @@
         "https://github.com/laqieer/fireemblem8-expansion/issues/401",
         "https://github.com/laqieer/fireemblem8-expansion/issues/451",
         "https://github.com/laqieer/fireemblem8-expansion/issues/444",
-        "https://github.com/laqieer/fireemblem8-expansion/issues/452"
+        "https://github.com/laqieer/fireemblem8-expansion/issues/452",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/450"
       ],
       "reference": "tools/gba-playtest/README.md",
       "status": "current",
       "required_cases": [
         "TC-CORE-007",
         "TC-PLAYTEST-STUB-AUDIT-001",
-        "TC-PLAYTEST-STARTER-HOST-001"
+        "TC-PLAYTEST-STARTER-HOST-001",
+        "TC-PLAYTEST-SRAM-EXCLUSION-001"
       ]
     },
     {
@@ -678,6 +670,7 @@
         "https://github.com/laqieer/fireemblem8-expansion/issues/445",
         "https://github.com/laqieer/fireemblem8-expansion/issues/463",
         "https://github.com/laqieer/fireemblem8-expansion/issues/53",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/461",
         "https://github.com/laqieer/fireemblem8-expansion/issues/503"
       ],
       "reference": ".github/skills/development-workflow/SKILL.md",
@@ -718,6 +711,7 @@
         "TC-WORKFLOW-HOST-PLATFORM-001",
         "TC-WORKFLOW-REPORTER-RUNTIME-001",
         "TC-WORKFLOW-ASSET-DISCOVERY-001",
+        "TC-CI-CHECKOUT-EVIDENCE-001",
         "TC-PROBE-PRODUCER-CACHE-LIFETIME-001",
         "TC-PROBE-CONTENT-PUBLICATION-001",
         "TC-PROBE-PENDING-ADMISSION-001",
@@ -943,6 +937,18 @@
       "status": "current",
       "required_cases": [
         "TC-DEBUGTOOLS-DIAGNOSTICS-001"
+      ]
+    },
+    {
+      "id": "grado-cjk-fonts",
+      "title": "Optional Restoration of Grado full-corpus CJK font assets",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/326"
+      ],
+      "reference": "examples/restoration-of-grado/fonts/README.md",
+      "status": "current",
+      "required_cases": [
+        "TC-GRADO-CJK-FONTS-001"
       ]
     }
   ],
@@ -3389,6 +3395,38 @@
         {
           "command": "PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_probe_bindings",
           "evidence": "tools/gba-playtest/tests/test_probe_bindings.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-PLAYTEST-SRAM-EXCLUSION-001",
+      "title": "Reject null SRAM hash exclusion ranges",
+      "feature_id": "runtime-playtest-harness",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/450"
+      ],
+      "document": "docs/test-cases/core-framework.md",
+      "anchor": "tc-playtest-sram-exclusion-001-reject-null-sram-hash-exclusion-ranges",
+      "profiles": [
+        "Host-only Python suite (no ROM, ELF, or libmGBA required)"
+      ],
+      "purpose": "Prove that present null, empty, and non-array sram_hash_exclude_ranges declarations are rejected across schema v1, v2, and both v3 profiles while omission and valid non-empty arrays preserve their documented contracts.",
+      "prerequisites": "Clean repository source checkout with Python 3; no built ROM, save, savestate, or external artifact required.",
+      "actions": "Run the focused host-only test_scenario and test_sram_hash_normalization suites, loading serialized JSON copies of valid v1, v2, v3 normal-fidelity, and v3 accelerated-fidelity fixtures with absent, valid non-empty, null (sram_hash omitted/false/true), empty array, object, and scalar sram_hash_exclude_ranges values through gba_playtest.load_scenario.",
+      "expected_result": "Every present null, empty, or non-array sram_hash_exclude_ranges declaration raises an actionable PlaytestError identifying sram_hash_exclude_ranges regardless of sram_hash across v1, v2, and both v3 profiles; omission parses to () and valid non-empty arrays with sram_hash true preserve their ranges along with all existing max, bounds, ordering, and hashing rules.",
+      "negative_control": "Pre-fix parser logic using item.get('sram_hash_exclude_ranges') with an is-not-None check silently accepted JSON null and returned () across v1, v2, and both v3 profiles (including when sram_hash was false), causing all twelve null-rejection subtests to fail.",
+      "interactions": "Depends only on the existing playtest scenario parser and documented SRAM-hash policy; no new feature flag, gate, service, ROM, locale, configuration, generated-data, or archival-lane impact.",
+      "save_compatibility": "No save layout, epoch, or valid scenario format change; deliberate compatibility boundary rejects malformed JSON null where authors should omit the field or supply a valid non-empty array.",
+      "cleanup": "Temporary JSON fixtures under ignored build/ are removed automatically on test exit (or with make clean_fast).",
+      "limitations": "Validates host-side scenario schema parsing and SRAM-hash normalization only; live ROM capture/verify behavior remains covered by TC-CORE-003 and TC-CORE-007.",
+      "automation": [
+        {
+          "command": "GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_scenario test_sram_hash_normalization",
+          "evidence": "tools/gba-playtest/tests/test_scenario.py"
+        },
+        {
+          "command": "GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_sram_hash_normalization",
+          "evidence": "tools/gba-playtest/tests/test_sram_hash_normalization.py"
         }
       ]
     },
@@ -5893,6 +5931,38 @@
       ]
     },
     {
+      "id": "TC-CI-CHECKOUT-EVIDENCE-001",
+      "title": "Verify Build checkout contract and shell verification behavior",
+      "feature_id": "workflow-governance",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/461"
+      ],
+      "document": "docs/test-cases/workflow-governance.md",
+      "anchor": "tc-ci-checkout-evidence-001-verify-build-checkout-contract-and-shell-verification-behavior",
+      "profiles": [
+        "Linux source checkout with Python 3, Bash, and Git (host/workflow only)"
+      ],
+      "purpose": "Replace brittle raw-text checkout-verification assertions with parsed workflow contracts plus real behavioral execution of each worker's extracted shell verification script against isolated temporary Git checkouts.",
+      "prerequisites": "Clean source checkout at the repository root with .github/workflows/build.yml unchanged; no ROM, emulator, ARM toolchain, credentials, or network access required.",
+      "actions": "Run the focused checkout contract, workflow topology, and upstream-verifier suites on the current seven-worker Build job graph, plus disposable controls for equivalent printf quote/formatting refactors, shell-semantics mutations, hidden comment pins, disabled/missing/misordered verification steps, and wrong refs or fallbacks.",
+      "expected_result": "Every required Build worker satisfies its parsed exact identity, pinned actions/checkout SHA, ref, fetch-depth 0, recursive submodules, persist-credentials false, applicable full/metadata conditions, and immediately following verification step; extracted verification scripts pass matching detached Git heads with exact checkout.sha output and no side effects, and semantically equivalent printf quote/formatting refactors pass.",
+      "negative_control": "Mismatched heads, empty expected SHA, word-splitting mismatch inputs, non-Git directories, single-quoted variables or command substitution, unquoted test, no-op self-comparison or bypass, spoofed stdout, GITHUB_ENV side effects, checkout pins hidden in comments, wrong action/ref/job/parameters, absent/disabled/skipped/misordered verification steps, and wrong SHA or raw event/merge-ref fallbacks each fail.",
+      "interactions": "Reuses scripts/upstream_port/verify.py's parsed workflow structure and literal run-script extractor while preserving tests/workflows/test_build_ci_topology.py's independent host-tests pre-pilot mask-prevention boundary and summary/remote completion gates; adds no new gate, service, or network checkout.",
+      "save_compatibility": "Host/workflow test-evidence case only; no target-ROM, RAM, save, generated-data, localization, modern debug/release, gameplay, or archival change.",
+      "cleanup": "The unittest class removes its own temporary Git checkout fixture under build/test-artifacts/ in tearDownClass; reset any disposable workflow mutation copies afterward.",
+      "limitations": "Proves parsed workflow structure and extracted verification script behavior against isolated local Git checkouts, not live GitHub Actions runner availability or target-ROM behavior. No subjective manual criterion applies.",
+      "automation": [
+        {
+          "command": "python3 -m unittest tests.workflows.test_build_ci_checkout -v",
+          "evidence": "tests/workflows/test_build_ci_checkout.py"
+        },
+        {
+          "command": "python3 -m unittest tests.workflows.test_build_ci_topology tests.upstream_port.test_verify -v",
+          "evidence": "tests/workflows/test_build_ci_topology.py"
+        }
+      ]
+    },
+    {
       "id": "TC-DEBUGTOOLS-DIAGNOSTICS-001",
       "title": "Typed State and Engine diagnostics",
       "feature_id": "debugtools-visual-status-diagnostics",
@@ -6001,6 +6071,48 @@
         {
           "command": "python3 scripts/check_docs.py --check",
           "evidence": "scripts/check_docs.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-DEBUGTOOLS-OVERRIDE-DEDUP-001",
+      "title": "Real-guard debug override-ID registry and negative controls",
+      "feature_id": "debug-tools",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/458",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/11",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/124"
+      ],
+      "document": "docs/test-cases/debugtools.md",
+      "anchor": "tc-debugtools-override-dedup-001-real-guard-debug-override-id-registry-and-negative-controls",
+      "profiles": [
+        "Build host-only Python 3 suite with host C compiler in supported GNU C11 mode"
+      ],
+      "purpose": "Replace the standalone debug override-ID imitation test with a shared real production registry guard and maintained negative-control checks that actually invoke that guard on temporary mutated and whitespace-reformatted copies of src/debugtools_tools.c.",
+      "prerequisites": "Clean source checkout with Python 3 and a host C compiler; no ROM, emulator, or modified tracked debugtools/menu_def sources.",
+      "actions": "Run DebugToolsOverrideIdRegistryTests in Build host-only mode, verify Build test discovery selects the retained production guard and maintained negative-control test instead of the standalone imitation, and verify temporary copies of src/debugtools_tools.c with a 0xF6 collision and with equivalent whitespace formatting through the real guard.",
+      "expected_result": "Both tests in DebugToolsOverrideIdRegistryTests pass in GNU C11 mode: the unmodified repository sources satisfy all reserved-ID, uniqueness, menu-dispatch, and generated-switch compile checks, and the maintained negative-control test passes on equivalent whitespace formatting while rejecting every collision subtest via the same shared guard.",
+      "negative_control": "Invoking the shared real guard on temporary copies of src/debugtools_tools.c fails when DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID is mutated to reserved phase ID 0xF6 (including after whitespace reformatting), when DEBUGTOOLS_CONVOY_OVERRIDE_ID collides with DEBUGTOOLS_UNIT_OVERRIDE_ID (0xE2), or when DEBUGTOOLS_CONVOY_OVERRIDE_ID collides with src/menu_def.c dispatch ID 0x57; an already-colliding live source fails both tests.",
+      "interactions": "Preserves issue #11 and issue #124 debug-tools override-ID uniqueness, menu_def.c dispatch separation, reserved phase-ID ownership, and GNU C11 switch compilation contracts; no new feature flag, dependency, or conflict.",
+      "save_compatibility": "Host-only test, documentation, and id-space audit index update; no gameplay, profile, save, locale, generated-data, ROM/RAM, or archival behavior change.",
+      "cleanup": "Temporary copies created by the test are removed automatically by tempfile.TemporaryDirectory; remove any manual disposable fixture afterward and keep tracked sources unchanged.",
+      "limitations": "Host regex-parsing and GNU C11 switch-compile evidence only: regex parsing covers the explicit DEBUGTOOLS_*_OVERRIDE_ID = <int>, .overrideId = ..., and overrideId == <int> patterns in these four sources and does not claim arbitrary C syntax coverage, target-ROM execution, or a measured CI speedup.",
+      "automation": [
+        {
+          "command": "GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_debugtools_registry.DebugToolsOverrideIdRegistryTests",
+          "evidence": "tools/gba-playtest/tests/test_debugtools_registry.py"
+        },
+        {
+          "command": "GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -v",
+          "evidence": ".github/workflows/build.yml"
+        },
+        {
+          "command": "python3 scripts/check_docs.py --check",
+          "evidence": "scripts/check_docs.py"
+        },
+        {
+          "command": "python3 -m scripts.generated_data.idspace check",
+          "evidence": "scripts/generated_data/idspace.py"
         }
       ]
     },

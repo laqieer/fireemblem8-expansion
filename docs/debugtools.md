@@ -1321,6 +1321,22 @@ tools" above for what each proves.
   label/value columns. The shared debug menu width is 19 tiles (18 text
   tiles); the CJK status allocation is 24 tiles, both still within the
   30-tile GBA screen.
+- **`DebugToolsOverrideIdRegistryTests`** runs one shared production guard
+  (`_assert_override_registry_valid`) over the real `src/debugtools_actions.c`,
+  `src/debugtools_tools.c`, `src/debugtools_music.c`, and `src/menu_def.c`
+  sources (parsing their explicit `DEBUGTOOLS_*_OVERRIDE_ID = <int>`
+  declarations, `.overrideId` assignments, and live `overrideId == <int>`
+  dispatch checks without claiming arbitrary C syntax coverage): verifying
+  `DEBUGTOOLS_MUSIC_OVERRIDE_ID == 0xFB`, issue #124's exact reserved
+  phase-control block (`0xF6`--`0xFA`, `0xFC`), uniqueness across all parsed
+  override constants and live `menu_def.c` dispatch IDs, and GNU C11
+  (`-std=gnu11`) compilation of the generated C `switch`. Its maintained
+  negative-control test invokes that same shared guard on temporary mutated
+  copies of `src/debugtools_tools.c` to prove it rejects a reserved phase-ID
+  collision (`0xF6`), a duplicate override-ID collision, and a `menu_def.c`
+  dispatch collision while accepting semantically equivalent whitespace-only
+  formatting changes (see
+  [`TC-DEBUGTOOLS-OVERRIDE-DEDUP-001`](test-cases/debugtools.md#tc-debugtools-override-dedup-001-real-guard-debug-override-id-registry-and-negative-controls)).
 - **`DebugToolsRegistryHostTests`** compiles+links+executes the real
   `src/debugtools_registry.c` (enabled path) against a small driver
   (`tools/gba-playtest/tests/c/debugtools_registry_driver.c`) through the
@@ -1742,7 +1758,9 @@ Its bounded, explicit confirmation rows queue exactly one request:
 
 - **Apply Turn +1** and **Apply Turn -1** accept only the engine range
   `1..999`. Their menu override IDs are independently reserved as `0xF6`
-  and `0xFC`; `0xFC` must not alias Music Preview's `0xFB` override.
+  and `0xFC`; `0xFC` must not alias Music Preview's `0xFB` override (verified
+  by `DebugToolsOverrideIdRegistryTests`; see
+  [`TC-DEBUGTOOLS-OVERRIDE-DEDUP-001`](test-cases/debugtools.md#tc-debugtools-override-dedup-001-real-guard-debug-override-id-registry-and-negative-controls)).
 - **Apply Red/Green CPU** records an explicit one-phase ordinary computer
   route.
 - **Apply Red/Green Block** suppresses only the requested next red or green

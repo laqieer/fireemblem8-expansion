@@ -656,3 +656,7 @@ controls, and retained stub/semantic-checkpoint guards.
 [`TC-PLAYTEST-STARTER-HOST-001`](../../docs/test-cases/core-framework.md#tc-playtest-starter-host-001-honor-host-only-mode-in-starter-elf-binding-tests)
 records the starter ELF probe-binding host-only pre-access skip and normal-mode
 binding controls.
+[`TC-PLAYTEST-SRAM-EXCLUSION-001`](../../docs/test-cases/core-framework.md#tc-playtest-sram-exclusion-001-reject-null-sram-hash-exclusion-ranges)
+records the host-only schema-validation regression rejecting `null`, empty,
+and non-array `sram_hash_exclude_ranges` declarations across v1, v2, and both
+v3 profiles while preserving field omission and valid non-empty arrays.

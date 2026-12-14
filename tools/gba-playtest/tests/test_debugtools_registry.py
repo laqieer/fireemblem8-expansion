@@ -207,8 +207,14 @@ def _all_object_symbols(obj: Path):
 
 class DebugToolsOverrideIdRegistryTests(unittest.TestCase):
     """Parses every custom debugtools override definition and the live
-    menu_def dispatch ID, reserves #124's planned phase-control block, then
-    compiles them as one switch so duplicate menu-dispatch cases fail in C."""
+    menu_def dispatch ID, reserves #124's phase-control block, verifies
+    uniqueness across all parsed IDs, and compiles them as one GNU C11
+    switch so duplicate menu-dispatch cases fail in C.
+
+    Regex parsing covers the explicit ``DEBUGTOOLS_*_OVERRIDE_ID = <int>``
+    declarations, ``.overrideId = ...`` assignments, and ``overrideId == <int>``
+    dispatch comparisons used by these sources; it does not claim to parse
+    arbitrary C syntax or preprocessor expressions."""
 
     DEBUGTOOLS_SOURCES = (ACTIONS_SRC, TOOLS_SRC, MUSIC_SRC)
     PHASE_CONTROL_OVERRIDE_IDS = {
@@ -219,49 +225,113 @@ class DebugToolsOverrideIdRegistryTests(unittest.TestCase):
         "DEBUGTOOLS_GREEN_BLOCKED_OVERRIDE_ID": 0xFA,
         "DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID": 0xFC,
     }
+    INTEGER_LITERAL_PATTERN = r"0x[0-9A-Fa-f]+|\d+"
+    DECLARATION_RE = re.compile(
+        rf"\b(DEBUGTOOLS_[A-Z0-9_]+_OVERRIDE_ID)\s*=\s*({INTEGER_LITERAL_PATTERN})"
+    )
+    MENU_ASSIGNMENT_RE = re.compile(
+        r"\.overrideId\s*=\s*(DEBUGTOOLS_[A-Z0-9_]+_OVERRIDE_ID)"
+    )
+    MENU_DISPATCH_RE = re.compile(
+        rf"\boverrideId\s*==\s*({INTEGER_LITERAL_PATTERN})"
+    )
 
     @classmethod
     def setUpClass(cls):
         _skip_if_no_host_compiler()
 
-    def test_complete_override_registry_is_unique_and_compilable(self):
-        declaration = re.compile(
-            r"\b(DEBUGTOOLS_[A-Z0-9_]+_OVERRIDE_ID)\s*=\s*(0x[0-9A-Fa-f]+|\d+)"
+    def _find_source_defining(self, constant_name: str) -> Path:
+        pattern = re.compile(rf"\b{re.escape(constant_name)}\s*=")
+        matches = []
+        for source in self.DEBUGTOOLS_SOURCES:
+            text = _strip_c_comments(source.read_text(encoding="utf-8"))
+            if pattern.search(text):
+                matches.append(source)
+        self.assertEqual(
+            len(matches),
+            1,
+            f"expected exactly one debugtools source defining {constant_name}, found {matches}",
         )
-        menu_assignment = re.compile(
-            r"\.overrideId\s*=\s*(DEBUGTOOLS_[A-Z0-9_]+_OVERRIDE_ID)"
+        return matches[0]
+
+    @classmethod
+    def _rewrite_override_assignment(
+        cls,
+        source_text: str,
+        constant_name: str,
+        replacement_assignment: str,
+    ):
+        """Rewrites one live ``<constant_name> = <int>`` assignment outside C
+        comments, tolerating arbitrary whitespace around ``=``, and returns
+        ``(rewritten_text, original_value)``."""
+        pattern = re.compile(
+            r"(/\*.*?\*/|//[^\n]*)"
+            rf"|\b({re.escape(constant_name)})\s*=\s*({cls.INTEGER_LITERAL_PATTERN})",
+            flags=re.DOTALL,
         )
-        menu_dispatch = re.compile(
-            r"\boverrideId\s*==\s*(0x[0-9A-Fa-f]+|\d+)"
+        matched_values = []
+
+        def _replace(match):
+            if match.group(1) is not None:
+                return match.group(1)
+            matched_values.append(int(match.group(3), 0))
+            return replacement_assignment
+
+        rewritten = pattern.sub(_replace, source_text)
+        if len(matched_values) != 1:
+            raise AssertionError(
+                f"expected exactly one live assignment to {constant_name}, "
+                f"found {len(matched_values)}"
+            )
+        return rewritten, matched_values[0]
+
+    def _assert_override_registry_valid(self, *, source_overrides=None):
+        overrides = dict(source_overrides or {})
+        valid_keys = set(self.DEBUGTOOLS_SOURCES) | {MENU_DEF_SRC}
+        unexpected_keys = set(overrides) - valid_keys
+        self.assertEqual(
+            unexpected_keys,
+            set(),
+            f"unexpected source_overrides keys: {sorted(str(k) for k in unexpected_keys)}",
         )
+
         registry = {}
         defined = set()
 
-        for source in self.DEBUGTOOLS_SOURCES:
+        for canonical_source in self.DEBUGTOOLS_SOURCES:
+            source = overrides.get(canonical_source, canonical_source)
             text = _strip_c_comments(source.read_text(encoding="utf-8"))
-            for name, value_text in declaration.findall(text):
+            for name, value_text in self.DECLARATION_RE.findall(text):
                 value = int(value_text, 0)
                 self.assertNotIn(name, registry)
                 registry[name] = value
                 defined.add(name)
 
-            for name in menu_assignment.findall(text):
+            for name in self.MENU_ASSIGNMENT_RE.findall(text):
                 self.assertIn(name, defined, (source, name))
 
+        self.assertIn("DEBUGTOOLS_MUSIC_OVERRIDE_ID", registry)
         self.assertEqual(registry["DEBUGTOOLS_MUSIC_OVERRIDE_ID"], 0xFB)
         self.assertEqual(
-            {name: registry[name] for name in self.PHASE_CONTROL_OVERRIDE_IDS},
+            {name: registry.get(name) for name in self.PHASE_CONTROL_OVERRIDE_IDS},
             self.PHASE_CONTROL_OVERRIDE_IDS,
             "phase-control override constants must own their exact reserved IDs",
         )
 
-        entries = [(name, value) for name, value in registry.items()]
-        entries.extend(
+        menu_def_source = overrides.get(MENU_DEF_SRC, MENU_DEF_SRC)
+        menu_dispatch_entries = [
             (f"MENU_DEF_DISPATCH_{value_text}", int(value_text, 0))
-            for value_text in menu_dispatch.findall(
-                _strip_c_comments(MENU_DEF_SRC.read_text(encoding="utf-8"))
+            for value_text in self.MENU_DISPATCH_RE.findall(
+                _strip_c_comments(menu_def_source.read_text(encoding="utf-8"))
             )
+        ]
+        self.assertTrue(
+            menu_dispatch_entries,
+            f"expected live overrideId dispatch entry in {menu_def_source}",
         )
+
+        entries = [(name, value) for name, value in registry.items()]
+        entries.extend(menu_dispatch_entries)
 
         values = {}
         for name, value in entries:
@@ -282,41 +352,127 @@ class DebugToolsOverrideIdRegistryTests(unittest.TestCase):
                 "{\n"
                 "    switch (value)\n"
                 "    {\n"
-                + "".join(f"        case 0x{value:02X}: return {index};\n"
-                          for index, (_, value) in enumerate(entries))
+                + "".join(
+                    f"        case 0x{value:02X}: return {index};\n"
+                    for index, (_, value) in enumerate(entries)
+                )
                 + "        default: return -1;\n"
                 "    }\n"
                 "}\n",
                 encoding="utf-8",
             )
-            rc, out, _ = _compile(work, source, "debugtools_override_ids.o")
+            rc, out, _ = _compile(
+                work,
+                source,
+                "debugtools_override_ids.o",
+                extra_flags=("-std=gnu11",),
+            )
             self.assertEqual(
                 rc,
                 0,
                 f"compiled override registry contains a duplicate case:\n{out}",
             )
 
-    def test_override_registry_rejects_parsed_phase_constant_collision(self):
-        source = _strip_c_comments(TOOLS_SRC.read_text(encoding="utf-8"))
-        collision = source.replace(
-            "DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID = 0xFC",
-            "DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID = 0xF6",
-            1,
-        )
-        declaration = re.compile(
-            r"\b(DEBUGTOOLS_[A-Z0-9_]+_OVERRIDE_ID)\s*=\s*(0x[0-9A-Fa-f]+|\d+)"
-        )
-        values = {}
-        with self.assertRaisesRegex(AssertionError, "shared by"):
-            for name, value_text in declaration.findall(collision):
-                value = int(value_text, 0)
-                self.assertNotIn(
-                    value,
-                    values,
-                    f"override ID 0x{value:02X} is shared by "
-                    f"{values.get(value)} and {name}",
+        return registry, menu_dispatch_entries
+
+    def test_complete_override_registry_is_unique_and_compilable(self):
+        self._assert_override_registry_valid()
+
+    def test_override_registry_guard_rejects_collisions_and_accepts_equivalent_whitespace(self):
+        # Validate unmodified live sources first so an already-broken tree
+        # fails here too instead of passing a synthetic negative control.
+        registry, menu_dispatch_entries = self._assert_override_registry_valid()
+
+        tools_source = self._find_source_defining("DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID")
+        tools_text = tools_source.read_text(encoding="utf-8")
+        phase_id = self.PHASE_CONTROL_OVERRIDE_IDS["DEBUGTOOLS_TURN_OVERRIDE_ID"]
+        decrement_id = registry["DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID"]
+        existing_override_id = registry["DEBUGTOOLS_UNIT_OVERRIDE_ID"]
+        menu_dispatch_name, menu_dispatch_id = menu_dispatch_entries[0]
+
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+
+            with self.subTest(case="phase_id_collision_0xf6"):
+                mutated_text, original_value = self._rewrite_override_assignment(
+                    tools_text,
+                    "DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID",
+                    f"DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID = 0x{phase_id:02X}",
                 )
-                values[value] = name
+                self.assertNotEqual(original_value, phase_id)
+                mutated_path = work / "debugtools_tools_phase_collision.c"
+                mutated_path.write_text(mutated_text, encoding="utf-8")
+                with self.assertRaisesRegex(AssertionError, "exact reserved IDs"):
+                    self._assert_override_registry_valid(
+                        source_overrides={tools_source: mutated_path}
+                    )
+
+            with self.subTest(case="duplicate_override_id_collision"):
+                convoy_source = self._find_source_defining("DEBUGTOOLS_CONVOY_OVERRIDE_ID")
+                convoy_text = convoy_source.read_text(encoding="utf-8")
+                mutated_text, original_value = self._rewrite_override_assignment(
+                    convoy_text,
+                    "DEBUGTOOLS_CONVOY_OVERRIDE_ID",
+                    f"DEBUGTOOLS_CONVOY_OVERRIDE_ID = 0x{existing_override_id:02X}",
+                )
+                self.assertNotEqual(original_value, existing_override_id)
+                mutated_path = work / "debugtools_tools_dup_override.c"
+                mutated_path.write_text(mutated_text, encoding="utf-8")
+                with self.assertRaisesRegex(AssertionError, "shared by") as ctx:
+                    self._assert_override_registry_valid(
+                        source_overrides={convoy_source: mutated_path}
+                    )
+                self.assertIn("DEBUGTOOLS_UNIT_OVERRIDE_ID", str(ctx.exception))
+                self.assertIn("DEBUGTOOLS_CONVOY_OVERRIDE_ID", str(ctx.exception))
+
+            with self.subTest(case="menu_dispatch_id_collision"):
+                convoy_source = self._find_source_defining("DEBUGTOOLS_CONVOY_OVERRIDE_ID")
+                convoy_text = convoy_source.read_text(encoding="utf-8")
+                mutated_text, original_value = self._rewrite_override_assignment(
+                    convoy_text,
+                    "DEBUGTOOLS_CONVOY_OVERRIDE_ID",
+                    f"DEBUGTOOLS_CONVOY_OVERRIDE_ID = 0x{menu_dispatch_id:02X}",
+                )
+                self.assertNotEqual(original_value, menu_dispatch_id)
+                mutated_path = work / "debugtools_tools_menu_dispatch_collision.c"
+                mutated_path.write_text(mutated_text, encoding="utf-8")
+                with self.assertRaisesRegex(AssertionError, "shared by") as ctx:
+                    self._assert_override_registry_valid(
+                        source_overrides={convoy_source: mutated_path}
+                    )
+                self.assertIn("DEBUGTOOLS_CONVOY_OVERRIDE_ID", str(ctx.exception))
+                self.assertIn(menu_dispatch_name, str(ctx.exception))
+
+            with self.subTest(case="equivalent_whitespace_formatting"):
+                reformatted_text, original_value = self._rewrite_override_assignment(
+                    tools_text,
+                    "DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID",
+                    f"DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID\n        =   0x{decrement_id:02X}",
+                )
+                self.assertEqual(original_value, decrement_id)
+                reformatted_path = work / "debugtools_tools_whitespace.c"
+                reformatted_path.write_text(reformatted_text, encoding="utf-8")
+                self._assert_override_registry_valid(
+                    source_overrides={tools_source: reformatted_path}
+                )
+
+                # Confirm the mutation helper also tolerates equivalent whitespace.
+                collision_from_reformatted, reformatted_value = (
+                    self._rewrite_override_assignment(
+                        reformatted_text,
+                        "DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID",
+                        f"DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID = 0x{phase_id:02X}",
+                    )
+                )
+                self.assertEqual(reformatted_value, decrement_id)
+                collision_path = work / "debugtools_tools_whitespace_collision.c"
+                collision_path.write_text(collision_from_reformatted, encoding="utf-8")
+                with self.assertRaisesRegex(AssertionError, "exact reserved IDs"):
+                    self._assert_override_registry_valid(
+                        source_overrides={tools_source: collision_path}
+                    )
 
 
 class DebugToolsRegistryHostTests(unittest.TestCase):

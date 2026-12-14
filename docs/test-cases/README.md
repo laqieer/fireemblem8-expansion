@@ -88,3 +88,5 @@ The deduplicated default debug-hotkey compile procedure is
 [`TC-DEBUGTOOLS-DEFAULT-DEDUP-001`](debugtools.md#tc-debugtools-default-dedup-001-deduplicated-default-debug-hotkey-compile).
 The consolidated dormant-menu debug symbol boundary procedure is
 [`TC-DEBUGTOOLS-DORMANT-DEDUP-001`](debugtools.md#tc-debugtools-dormant-dedup-001-consolidated-dormant-menu-debug-symbol-boundary).
+The debugtools override-ID registry guard procedure is
+[`TC-DEBUGTOOLS-OVERRIDE-DEDUP-001`](debugtools.md#tc-debugtools-override-dedup-001-real-guard-debug-override-id-registry-and-negative-controls).
