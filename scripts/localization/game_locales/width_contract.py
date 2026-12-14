@@ -578,7 +578,13 @@ def _substitution_advance(
     source_name: str,
 ) -> int:
     """Return worst-case pixel width for rendered substitution tokens and verify replacement glyphs."""
-    if bounds is None or token.kind != "extended" or token.scalar is None:
+    if token.kind != "extended" or token.scalar is None:
+        return 0
+    if token.scalar == 0x06:  # Talk userString (SetTalkUnkStr)
+        raise TextWidthContractError(
+            f"{source_name}: Talk userString substitution (0x80 0x06) has no statically bounded replacement"
+        )
+    if bounds is None:
         return 0
     if token.scalar == 0x20:  # [Tact]
         for s in bounds.tact_scalars:
@@ -612,7 +618,7 @@ def _substitution_advance(
 
 
 def _is_substitution_token(token) -> bool:
-    return token.kind == "extended" and token.scalar in (0x05, 0x12, 0x13, 0x14, 0x15, 0x20, 0x22)
+    return token.kind == "extended" and token.scalar in (0x05, 0x06, 0x12, 0x13, 0x14, 0x15, 0x20, 0x22)
 
 
 def _is_non_cjk_word_char(char: str) -> bool:

@@ -1408,42 +1408,70 @@ class RendererQualificationTests(unittest.TestCase):
             self.assertEqual(name_part, b"A\x10\x01\x02\x00")
             self.assertEqual(body_part, b"B\x00")
 
-            # 6f. Modern non-UTF-8 CgText_CopyName handles odd-length names ([SetName]LyonA[NL]A[X])
-            #     without skipping [NL] or overreading past the payload (PR #531 Round-6 4912435610).
+            # 6f. Unified TextUtf8_Next-backed CgText_CopyName handles odd-length names, 3-byte extended
+            #     controls (0x80 0x00..0x03 arg), zero operands, and unterminated inputs in BOTH
+            #     non-UTF-8 MODERN and FE8_TEXT_UTF8_ENABLED builds (PR #531 4912435610/4913161763/4913161919).
             import shutil as _shutil
             import subprocess as _subprocess
 
             host_cc = _shutil.which("cc") or _shutil.which("gcc")
             if host_cc is not None:
                 drv = work / "cgtext_copyname_driver.c"
-                drv_bin = work / "cgtext_copyname_driver"
                 cg_src = (ROOT / "src/cgtext.c").read_text(encoding="utf-8")
-                m_start = cg_src.index("#elif defined(MODERN)\n#define CG_TEXT_NAME_BUFFER_CAPACITY")
+                m_start = cg_src.index("#if defined(FE8_TEXT_UTF8_ENABLED) || defined(MODERN)")
                 m_end = cg_src.index("// clang-format off", m_start)
-                modern_copy_block = cg_src[m_start:m_end].replace("#elif defined(MODERN)", "#if 1", 1)
+                copy_block = cg_src[m_start:m_end]
                 drv.write_text(
-                    "#include <stdio.h>\n#include <string.h>\n#include <stdint.h>\n"
-                    "typedef uint8_t u8; typedef uint32_t u32;\n"
-                    "#define TRUE 1\n#define FALSE 0\n"
-                    "#define CHFE_L_NL 0x01\n#define CHFE_L_LoadFace 0x10\n"
-                    '#define LOCALIZED_GAME_TEXT_MARKER_OVERFLOW "[OVERFLOW]"\n'
-                    '#define LOCALIZED_GAME_TEXT_MARKER_CORRUPT "[CORRUPT]"\n'
-                    "#define FE8_TEXT_CONSUMER_HOST_TEST 1\n"
-                    + modern_copy_block
+                    '#include <stdio.h>\n#include <string.h>\n#include <stdint.h>\n'
+                    '#include "global.h"\n#include "scene.h"\n#include "localized_game_text.h"\n#include "text_utf8.h"\n'
+                    + copy_block
                     + "\nint main(void) {\n"
-                    "  char buf[32];\n"
+                    "  char buf[64];\n"
                     '  const char *s1 = "LyonA\\x01" "A";\n'
                     "  if (!CgText_TestCopyName(buf, sizeof(buf), &s1)) return 1;\n"
                     '  if (strcmp(buf, "LyonA") != 0 || strcmp(s1, "A") != 0) return 2;\n'
-                    '  const char *s2 = "NoNewline";\n'
-                    "  if (CgText_TestCopyName(buf, sizeof(buf), &s2)) return 3;\n"
-                    '  if (strcmp(buf, "[CORRUPT]") != 0) return 4;\n'
+                    '  const char *s2 = "A\\x80\\x01\\x01" "B\\x01" "C";\n'
+                    "  if (!CgText_TestCopyName(buf, sizeof(buf), &s2)) return 3;\n"
+                    '  if (memcmp(buf, "A\\x80\\x01\\x01" "B\\0", 6) != 0 || strcmp(s2, "C") != 0) return 4;\n'
+                    '  const char *s3 = "A\\x80\\x00\\x01" "B\\x01" "D";\n'
+                    "  if (!CgText_TestCopyName(buf, sizeof(buf), &s3)) return 5;\n"
+                    '  if (memcmp(buf, "A\\x80\\x00\\x01" "B\\0", 6) != 0 || strcmp(s3, "D") != 0) return 6;\n'
+                    '  const char *s4 = "NoNewline";\n'
+                    "  if (CgText_TestCopyName(buf, sizeof(buf), &s4)) return 7;\n"
+                    '  if (strcmp(buf, LOCALIZED_GAME_TEXT_MARKER_CORRUPT) != 0) return 8;\n'
                     "  return 0;\n"
                     "}\n",
                     encoding="ascii",
                 )
-                _subprocess.run([host_cc, "-Wall", "-Werror", str(drv), "-o", str(drv_bin)], check=True)
-                _subprocess.run([str(drv_bin)], check=True)
+                for mode_name, extra_defs in (
+                    ("modern_en", ["-DMODERN=1", "-DFE8_EXPANSION_ENABLED_LOCALE_MASK=0x01u"]),
+                    ("modern_utf8", ["-DMODERN=1", "-DFE8_EXPANSION_ENABLED_LOCALE_MASK=0x07u"]),
+                ):
+                    drv_bin = work / f"cgtext_copyname_{mode_name}"
+                    _subprocess.run(
+                        [
+                            host_cc, "-std=gnu11", "-Wall", "-Werror", "-I", str(ROOT / "include"),
+                            *extra_defs, "-DFE8_TEXT_CONSUMER_HOST_TEST=1",
+                            str(drv), str(ROOT / "src/text_utf8.c"), "-o", str(drv_bin),
+                        ],
+                        check=True,
+                    )
+                    _subprocess.run([str(drv_bin)], check=True)
+
+            # 6g. Unqualified Talk userString substitution (0x80 0x06) fails closed (4913161849).
+            with self.assertRaisesRegex(TextWidthContractError, r"userString.*0x80 0x06"):
+                validate_payload_width(
+                    b"Hi\x80\x06\x00",
+                    metrics=WidthMetrics(
+                        locale="en",
+                        style="talk",
+                        ascii_widths=metrics_r5["ascii"]["talk"],
+                        cjk_widths={},
+                    ),
+                    renderer=TextRenderer.TALK,
+                    max_pixels=192,
+                    source_name="unqualified-userstring",
+                )
 
 
 if __name__ == "__main__":
