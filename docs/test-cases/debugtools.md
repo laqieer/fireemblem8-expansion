@@ -366,3 +366,99 @@ checks do not replace the target-ROM checks.
 No framebuffer, screenshot, pointer, or subjective visual criterion is an
 acceptance oracle. Close or force-end the session and reset the disposable
 fixture after testing.
+
+## TC-DEBUGTOOLS-DEFAULT-DEDUP-001: Deduplicated default debug-hotkey compile
+
+- **Feature / originating issue:** `debug-tools` /
+  [issue #456](https://github.com/laqieer/fireemblem8-expansion/issues/456)
+  (part of [issue #400](https://github.com/laqieer/fireemblem8-expansion/issues/400)
+  and [issue #391](https://github.com/laqieer/fireemblem8-expansion/issues/391),
+  preserving [issue #11](https://github.com/laqieer/fireemblem8-expansion/issues/11)'s
+  title, map, and prep hotkey contracts).
+- **Supported configuration or artifact:** Build host-only Python 3 suite with
+  a host C compiler supporting GNU C11 (`-std=gnu11`, matching `modern.mk`).
+  No ROM, emulator, or downloadable artifact is required.
+- **Prerequisites and clean starting state:** clean source checkout with
+  Python 3 and a host C compiler (`gcc`/`cc`). Do not leave modified copies of
+  `include/expansion_debugtools.h` in the checkout.
+
+### Actions
+
+1. Run both hotkey-collision host test classes in the Build host-only
+   configuration:
+
+   ```sh
+   GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests \
+     python3 -m unittest -v \
+     test_debugtools_registry.DebugToolsHotkeyCollisionHostTests \
+     test_debugtools_registry.DebugToolsMapPrepHotkeyCollisionHostTests
+   ```
+
+2. Verify that complete Build host-test discovery
+   (`GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -v`)
+   still selects `DebugToolsHotkeyCollisionHostTests.test_default_mask_compiles`
+   and every retained map/prep invalid-mask and custom-mask case, and no longer
+   defines `test_default_map_and_prep_masks_compile`.
+3. In a disposable temporary checkout/worktree of the repository (leaving the
+   main checkout's tracked `include/expansion_debugtools.h` untouched, since
+   `_compile_snippet` reads `INCLUDE_DIRS` under `REPO_ROOT/include`):
+   - Independently change each of the three default definitions in the
+     disposable checkout's `include/expansion_debugtools.h`
+     (`FE8_EXPANSION_DEBUGTOOLS_HOTKEY_MASK`,
+     `FE8_EXPANSION_DEBUGTOOLS_MAP_HOTKEY_MASK`,
+     `FE8_EXPANSION_DEBUGTOOLS_PREP_HOTKEY_MASK`) to `(0)` and run
+     `DebugToolsHotkeyCollisionHostTests.test_default_mask_compiles` from that
+     disposable checkout.
+   - Restore the disposable checkout's `include/expansion_debugtools.h`, add a
+     harmless C comment to it, and run
+     `DebugToolsHotkeyCollisionHostTests.test_default_mask_compiles` from that
+     disposable checkout.
+
+### Expected result
+
+- Step 1 runs 20 host tests (5 in `DebugToolsHotkeyCollisionHostTests` and 15
+  in `DebugToolsMapPrepHotkeyCollisionHostTests`), all passing in GNU C11 mode:
+  the retained `test_default_mask_compiles` compiles the untouched header with
+  all three default-mask guard sets active, and every separate title, map, and
+  prep invalid-mask (`0`, soft-reset combos, bare `R`/`L`/`START`,
+  cross-mask collisions) and custom-mask test passes.
+- Step 2 discovers the retained default compile and all separate invalid/custom
+  mask cases under the Build host-only configuration.
+- Step 3 passes on the comment-only header inside the disposable checkout.
+
+### Negative control
+
+In the disposable checkout from step 3, changing any one of the three default
+masks (title, map, or prep) to `(0)` in its `include/expansion_debugtools.h`
+independently causes the retained
+`DebugToolsHotkeyCollisionHostTests.test_default_mask_compiles` to fail with
+the corresponding `must not be 0` `#error` diagnostic.
+
+### Interactions and save compatibility
+
+This deduplication preserves issue #11's compile-time title, map, and prep
+hotkey guardrails and depends only on `include/expansion_debugtools.h` and
+`tools/gba-playtest/tests/test_debugtools_registry.py`. It does not alter
+gameplay, profile configuration, saves, localization, generated data, ROM/RAM
+layout, or archival-lane behavior.
+
+### Automation
+
+- `GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_debugtools_registry.DebugToolsHotkeyCollisionHostTests test_debugtools_registry.DebugToolsMapPrepHotkeyCollisionHostTests`
+  — `tools/gba-playtest/tests/test_debugtools_registry.py` (compiles real
+  snippets against `include/expansion_debugtools.h` with `-std=gnu11` for the
+  single retained default check and all 19 separate invalid/custom mask cases).
+- `GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -v`
+  — `.github/workflows/build.yml` (Build host-test discovery selects the
+  retained default compile and every separate invalid/custom mask case).
+- `python3 scripts/check_docs.py --check` — `scripts/check_docs.py` (verifies
+  catalog indexing, anchor integrity, and reference links).
+
+No manual-only visual, audio, or UX criterion applies.
+
+### Cleanup and limitations
+
+Remove only the disposable temporary checkout used for step 3; leave the tracked
+`include/expansion_debugtools.h` untouched. This host compile check verifies
+preprocessor `#error` guardrails only; it does not claim target-ROM execution
+or a material CI speedup from removing one small duplicate compile.

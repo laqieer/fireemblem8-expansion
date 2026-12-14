@@ -28,6 +28,7 @@ What is proven here:
 from __future__ import annotations
 
 import ast
+import builtins
 import hashlib
 import importlib
 import os
@@ -59,6 +60,8 @@ _STAGED_ARTIFACT_RELATIVE_PATHS = (
     "build/expansion-modern/release/aapcs/fireemblem8.gba",
     "build/expansion-modern/debug/aapcs/fireemblem8.elf",
     "build/expansion-modern/release/aapcs/fireemblem8.elf",
+    "build/expansion-modern-starter/debug/aapcs/fireemblem8.elf",
+    "build/expansion-modern-starter/release/aapcs/fireemblem8.elf",
     "build/expansion-modern/debug/aapcs/debugtools-fixtures/debugtools-current.sav",
     "build/debug/aapcs/fireemblem8.gba",
     "build/debug/aapcs/fireemblem8.elf",
@@ -831,6 +834,7 @@ class HostOnlyClassificationTests(unittest.TestCase):
         cases = (
             ("test_new_game_scenario", "NewGameScenarioFilesTests"),
             ("test_save_load_scenario", "SaveLoadScenarioFilesTests"),
+            ("test_starter_features_scenarios", "StarterHookScenarioSchemaTests"),
             ("test_tools_scenario", "ToolsReleaseNegativeFilesTests"),
             ("test_savesuspend_resume_scenario", "SavesuspendResumeScenarioFilesTests"),
         )
@@ -899,6 +903,44 @@ class Temporary:
         self.assertEqual(_registered_owner_errors(key[0], owners, registered, guarded), [])
         self.assertTrue(_registered_owner_errors(key[0], owners, registered - {key}, guarded))
         self.assertTrue(_registered_owner_errors(key[0], owners, registered, guarded - {key}))
+
+    def test_starter_elf_binding_owner_requires_registration_and_guard(self):
+        key = ("test_starter_features_scenarios", "StarterProbeBindingTests")
+        runtime_key = ("test_starter_features_scenarios", "StarterHookRuntimeTests")
+        discovery = _discover_artifacts(TESTS_DIR / "test_starter_features_scenarios.py")
+        owners = set(discovery.repository_owners) | discovery.helper_owners
+        registered = set(host_mode.LIVE_TEST_CLASSES)
+        guarded = {
+            (module, name)
+            for module, name in registered
+            if getattr(importlib.import_module(module), name).is_live_artifact_testcase
+        }
+        self.assertIn(key, registered)
+        self.assertIn(runtime_key, registered)
+        self.assertIn(key[1], owners)
+        self.assertIn(runtime_key[1], owners)
+        self.assertNotIn("StarterHookScenarioSchemaTests", owners)
+        self.assertNotIn(
+            ("test_starter_features_scenarios", "StarterHookScenarioSchemaTests"),
+            registered,
+        )
+        self.assertEqual(
+            _registered_owner_errors(key[0], owners, registered, guarded), []
+        )
+        self.assertTrue(
+            _registered_owner_errors(key[0], owners, registered - {key}, guarded)
+        )
+        self.assertTrue(
+            _registered_owner_errors(key[0], owners, registered, guarded - {key})
+        )
+        temp_discovery = _discover_artifacts(TESTS_DIR / "test_probe_bindings.py")
+        self.assertEqual(temp_discovery.repository_owners, {})
+        self.assertEqual(temp_discovery.helper_owners, set())
+        self.assertEqual(temp_discovery.live_capture_owners, set())
+        homebrew_discovery = _discover_artifacts(
+            TESTS_DIR / "test_backend_integration.py"
+        )
+        self.assertEqual(homebrew_discovery.live_capture_owners, set())
 
     def test_modules_using_repository_roms_are_registered_as_live(self):
         registered = set(host_mode.LIVE_TEST_CLASSES)
@@ -1136,6 +1178,316 @@ class HostOnlyLiveClassArtifactTimingTests(unittest.TestCase):
                 unguarded = _run_case(test_class)
             self.assertEqual(unguarded.testsRun, 1)
             self.assertIn("ELF probed", str(unguarded.failures + unguarded.errors))
+
+    def _new_build_work_dir(self, prefix: str) -> Path:
+        build_root = REPO_ROOT / "build"
+        build_root.mkdir(exist_ok=True)
+        tmpdir = tempfile.TemporaryDirectory(dir=build_root, prefix=prefix)
+        self.addCleanup(tmpdir.cleanup)
+        return Path(tmpdir.name)
+
+    def _stage_starter_binding_elves(self, root: Path, present_keys):
+        starter_root = root / "expansion-modern-starter"
+        default_root = root / "expansion-modern"
+        elves = {
+            ("starter", "debug"): host_mode.modern_elf("debug", build_root=starter_root),
+            ("default", "debug"): host_mode.modern_elf("debug", build_root=default_root),
+            ("starter", "release"): host_mode.modern_elf("release", build_root=starter_root),
+            ("default", "release"): host_mode.modern_elf("release", build_root=default_root),
+        }
+        fingerprints = {}
+        for key, path in elves.items():
+            if key in present_keys:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(f"SYNTHETIC-ELF-{key[0]}-{key[1]}".encode("ascii"))
+                fingerprints[path] = _fingerprint(path)
+        return starter_root, default_root, elves, fingerprints
+
+    @staticmethod
+    def _write_fake_starter_nm(path: Path, mechanics_size: int, overlay_size: int) -> Path:
+        path.write_text(
+            "#!/bin/sh\n"
+            f"printf '02031200 %08x B gExpansionMechanicsProbe\\n' {mechanics_size}\n"
+            f"printf '02031240 %08x B gExpansionDangerOverlayProbe\\n' {overlay_size}\n",
+            encoding="utf-8",
+        )
+        path.chmod(0o755)
+        return path
+
+    def test_starter_probe_binding_skips_before_access_in_host_only_mode(self):
+        module = importlib.import_module("test_starter_features_scenarios")
+        test_class = module.StarterProbeBindingTests
+        methods = (
+            "test_probe_addresses_bind_to_current_debug_and_release_elves",
+            "test_danger_overlay_probe_addresses_bind_to_current_elves",
+        )
+        work = self._new_build_work_dir("gba-playtest-starter-host-")
+        all_keys = (
+            ("starter", "debug"),
+            ("default", "debug"),
+            ("starter", "release"),
+            ("default", "release"),
+        )
+        states = (
+            ("absent", ()),
+            ("partial", (("starter", "debug"), ("default", "release"))),
+            ("present", all_keys),
+        )
+        real_open = builtins.open
+        real_stat = os.stat
+        build_dir = os.path.normpath(os.path.abspath(str(REPO_ROOT / "build")))
+        work_dir = os.path.normpath(os.path.abspath(str(work)))
+
+        def _is_under_dir(path_text: str, root: str) -> bool:
+            norm = os.path.normpath(os.path.abspath(path_text))
+            return norm == root or norm.startswith(root + os.sep)
+
+        def _is_artifact_target(target) -> bool:
+            if not isinstance(target, (str, bytes, os.PathLike)):
+                return False
+            path_text = os.fspath(target)
+            if isinstance(path_text, bytes):
+                path_text = os.fsdecode(path_text)
+            return (
+                path_text.lower().endswith(_ARTIFACT_SUFFIXES)
+                or _is_under_dir(path_text, work_dir)
+                or _is_under_dir(path_text, build_dir)
+            )
+
+        def _poisoned_open(file, *args, **kwargs):
+            if _is_artifact_target(file):
+                raise AssertionError(f"ELF open probed: {file}")
+            return real_open(file, *args, **kwargs)
+
+        def _poisoned_stat(path, *args, **kwargs):
+            if _is_artifact_target(path):
+                raise AssertionError(f"ELF os.stat probed: {path}")
+            return real_stat(path, *args, **kwargs)
+
+        for state_name, present_keys in states:
+            starter_root, default_root, _elves, fingerprints = (
+                self._stage_starter_binding_elves(work / state_name, present_keys)
+            )
+            for method_name in methods:
+                with self.subTest(state=state_name, method=method_name):
+                    with (
+                        _host_only(),
+                        mock.patch.object(host_mode, "MODERN_STARTER_BUILD_ROOT", starter_root),
+                        mock.patch.object(host_mode, "MODERN_BUILD_ROOT", default_root),
+                        mock.patch.object(
+                            host_mode,
+                            "modern_elf",
+                            side_effect=AssertionError("modern_elf called"),
+                        ),
+                        mock.patch.object(
+                            Path, "is_file", side_effect=AssertionError("ELF is_file probed")
+                        ),
+                        mock.patch.object(
+                            Path, "stat", side_effect=AssertionError("ELF stat probed")
+                        ),
+                        mock.patch.object(
+                            Path, "open", side_effect=AssertionError("ELF Path.open probed")
+                        ),
+                        mock.patch.object(os, "stat", side_effect=_poisoned_stat),
+                        mock.patch.object(builtins, "open", side_effect=_poisoned_open),
+                        mock.patch.object(
+                            module.check_starter_probe_addresses,
+                            "check_bindings",
+                            side_effect=AssertionError("check_bindings called"),
+                        ),
+                    ):
+                        result = unittest.TestResult()
+                        unittest.TestSuite([test_class(method_name)]).run(result)
+                    self.assertEqual(result.testsRun, 0)
+                    self.assertEqual(result.errors, [])
+                    self.assertEqual(result.failures, [])
+                    self.assertEqual(len(result.skipped), 1)
+                    self.assertIn("host-only mode", result.skipped[0][1])
+            for path, before in fingerprints.items():
+                self.assertTrue(path.is_file())
+                self.assertEqual(_fingerprint(path), before)
+
+        # Host-safe schema/fingerprint tests in the same module still run.
+        with (
+            _host_only(),
+            _poisoned_capture(),
+            mock.patch.object(
+                host_mode,
+                "modern_elf",
+                side_effect=AssertionError("modern_elf called"),
+            ),
+            mock.patch.object(
+                module.check_starter_probe_addresses,
+                "check_bindings",
+                side_effect=AssertionError("check_bindings called"),
+            ),
+        ):
+            schema_result = _run_case(module.StarterHookScenarioSchemaTests)
+        self.assertEqual(schema_result.testsRun, 4)
+        self.assertEqual(schema_result.skipped, [])
+        self.assertTrue(
+            schema_result.wasSuccessful(),
+            (schema_result.errors, schema_result.failures),
+        )
+
+        # Removing the class guard reproduces the pre-fix pre-access probe.
+        starter_root, default_root, _elves, _fps = self._stage_starter_binding_elves(
+            work / "unguarded", all_keys
+        )
+        for method_name in methods:
+            with self.subTest(unguarded=method_name):
+                with (
+                    _host_only(),
+                    mock.patch.object(host_mode, "MODERN_STARTER_BUILD_ROOT", starter_root),
+                    mock.patch.object(host_mode, "MODERN_BUILD_ROOT", default_root),
+                    mock.patch.object(
+                        test_class, "setUpClass", classmethod(lambda cls: None)
+                    ),
+                    mock.patch.object(
+                        Path, "is_file", side_effect=AssertionError("ELF is_file probed")
+                    ),
+                    mock.patch.object(
+                        module.check_starter_probe_addresses,
+                        "check_bindings",
+                        side_effect=AssertionError("check_bindings called"),
+                    ),
+                ):
+                    unguarded = unittest.TestResult()
+                    unittest.TestSuite([test_class(method_name)]).run(unguarded)
+                self.assertEqual(unguarded.testsRun, 1)
+                self.assertEqual(unguarded.skipped, [])
+                self.assertIn(
+                    "ELF is_file probed",
+                    str(unguarded.failures + unguarded.errors),
+                )
+
+    def test_starter_probe_binding_normal_mode_missing_partial_and_present_paths(self):
+        module = importlib.import_module("test_starter_features_scenarios")
+        test_class = module.StarterProbeBindingTests
+        work = self._new_build_work_dir("gba-playtest-starter-normal-")
+        all_keys = (
+            ("starter", "debug"),
+            ("default", "debug"),
+            ("starter", "release"),
+            ("default", "release"),
+        )
+        method_specs = (
+            (
+                "test_probe_addresses_bind_to_current_debug_and_release_elves",
+                "starter",
+                (
+                    (("starter", "debug"), "starter-hook-modern-debug"),
+                    (("default", "debug"), "starter-hook-negative-modern-debug"),
+                    (("starter", "release"), "starter-hook-clean-modern-release"),
+                    (("default", "release"), "starter-hook-clean-negative-modern-release"),
+                ),
+                {},
+            ),
+            (
+                "test_danger_overlay_probe_addresses_bind_to_current_elves",
+                "danger-overlay",
+                (
+                    (("starter", "debug"), "starter-danger-overlay-modern-debug"),
+                    (("default", "debug"), "starter-danger-overlay-negative-modern-debug"),
+                    (("starter", "release"), "starter-danger-overlay-modern-release"),
+                    (("default", "release"), "starter-danger-overlay-negative-modern-release"),
+                ),
+                {
+                    "symbol": "gExpansionDangerOverlayProbe",
+                    "probe_size": 5 * 4,
+                    "checkpoint_markers": ("overlay",),
+                },
+            ),
+        )
+
+        # Absent and partially built sets skip cleanly without invoking check_bindings.
+        for state_name, present_keys in (
+            ("absent", ()),
+            ("partial", (("starter", "debug"), ("default", "release"))),
+        ):
+            starter_root, default_root, elves, _fps = self._stage_starter_binding_elves(
+                work / state_name, present_keys
+            )
+            for method_name, label, _cases, _kwargs in method_specs:
+                with self.subTest(state=state_name, method=method_name):
+                    with (
+                        _normal_mode(),
+                        mock.patch.object(host_mode, "MODERN_STARTER_BUILD_ROOT", starter_root),
+                        mock.patch.object(host_mode, "MODERN_BUILD_ROOT", default_root),
+                        mock.patch.object(
+                            module.check_starter_probe_addresses,
+                            "check_bindings",
+                            side_effect=AssertionError("missing ELF reached check_bindings"),
+                        ) as check,
+                    ):
+                        result = unittest.TestResult()
+                        unittest.TestSuite([test_class(method_name)]).run(result)
+                    self.assertEqual(result.testsRun, 1)
+                    self.assertEqual(result.errors, [])
+                    self.assertEqual(result.failures, [])
+                    self.assertEqual(len(result.skipped), 1)
+                    reason = result.skipped[0][1]
+                    self.assertIn(f"{label} probe binding ELFs not built:", reason)
+                    for key, path in elves.items():
+                        if key in present_keys:
+                            self.assertNotIn(str(path), reason)
+                        else:
+                            self.assertIn(str(path), reason)
+                    check.assert_not_called()
+
+        # All four ELFs present: exercise the real check_bindings against all four pairs.
+        starter_root, default_root, elves, _fps = self._stage_starter_binding_elves(
+            work / "present", all_keys
+        )
+        valid_nm = self._write_fake_starter_nm(work / "fake-nm-valid", 7 * 4, 5 * 4)
+        bad_nm = self._write_fake_starter_nm(work / "fake-nm-bad-size", 6 * 4, 4 * 4)
+
+        for method_name, _label, expected_cases, expected_kwargs in method_specs:
+            with self.subTest(state="present", method=method_name):
+                with (
+                    _normal_mode(),
+                    mock.patch.dict(os.environ, {"MODERN_NM": str(valid_nm)}),
+                    mock.patch.object(host_mode, "MODERN_STARTER_BUILD_ROOT", starter_root),
+                    mock.patch.object(host_mode, "MODERN_BUILD_ROOT", default_root),
+                    mock.patch.object(
+                        module.check_starter_probe_addresses,
+                        "check_bindings",
+                        wraps=module.check_starter_probe_addresses.check_bindings,
+                    ) as check_spy,
+                ):
+                    result = unittest.TestResult()
+                    unittest.TestSuite([test_class(method_name)]).run(result)
+                self.assertEqual(result.testsRun, 1)
+                self.assertEqual(result.skipped, [])
+                self.assertTrue(
+                    result.wasSuccessful(),
+                    (result.errors, result.failures),
+                )
+                self.assertEqual(check_spy.call_count, 4)
+                expected_calls = [
+                    mock.call(
+                        elves[key],
+                        module.SCENARIOS_DIR / (scenario_name + ".json"),
+                        module.FINGERPRINTS_DIR / (scenario_name + ".json"),
+                        **expected_kwargs,
+                    )
+                    for key, scenario_name in expected_cases
+                ]
+                self.assertEqual(check_spy.call_args_list, expected_calls)
+
+            with self.subTest(state="present-bad-size", method=method_name):
+                with (
+                    _normal_mode(),
+                    mock.patch.dict(os.environ, {"MODERN_NM": str(bad_nm)}),
+                    mock.patch.object(host_mode, "MODERN_STARTER_BUILD_ROOT", starter_root),
+                    mock.patch.object(host_mode, "MODERN_BUILD_ROOT", default_root),
+                ):
+                    bad_result = unittest.TestResult()
+                    unittest.TestSuite([test_class(method_name)]).run(bad_result)
+                self.assertEqual(bad_result.testsRun, 1)
+                self.assertEqual(bad_result.skipped, [])
+                self.assertEqual(len(bad_result.errors), 1)
+                self.assertIn("ProbeBindingError", bad_result.errors[0][1])
 
 
 class HostOnlyStagedWorktreeSubprocessTests(unittest.TestCase):

@@ -764,7 +764,7 @@ class DebugToolsHotkeyCollisionHostTests(unittest.TestCase):
     """Compiles small snippets against the real include/expansion_debugtools.h
     to prove its compile-time #error guards actually fire for both reserved
     soft-reset combos and for a zero mask, and that a legitimate override
-    (and the untouched default) still compile cleanly."""
+    and the untouched default title/map/prep masks still compile cleanly."""
 
     @classmethod
     def setUpClass(cls):
@@ -774,7 +774,7 @@ class DebugToolsHotkeyCollisionHostTests(unittest.TestCase):
         work = Path(tmp_path)
         src = work / "snippet.c"
         src.write_text(body)
-        cmd = [CC, "-c", "-w"] + _include_flags() + [str(src), "-o", str(work / "snippet.o")]
+        cmd = [CC, "-c", "-std=gnu11", "-w"] + _include_flags() + [str(src), "-o", str(work / "snippet.o")]
         proc = subprocess.run(cmd, cwd=str(REPO_ROOT), capture_output=True, text=True)
         return proc.returncode, proc.stdout + proc.stderr
 
@@ -784,7 +784,11 @@ class DebugToolsHotkeyCollisionHostTests(unittest.TestCase):
             rc, out = self._compile_snippet(
                 tmp, '#include "expansion_debugtools.h"\nint main(void) { return 0; }\n'
             )
-            self.assertEqual(rc, 0, f"the untouched default hotkey mask must compile cleanly:\n{out}")
+            self.assertEqual(
+                rc,
+                0,
+                f"the untouched default title/map/prep hotkey masks must compile cleanly:\n{out}",
+            )
 
     def test_zero_mask_rejected(self):
         import tempfile
@@ -1830,7 +1834,8 @@ class DebugToolsMapPrepHotkeyCollisionHostTests(unittest.TestCase):
     each phase's own bare R/L/START vanilla control, for a collision
     against the title mask, and (prep only) for a collision against the
     map mask -- and that a legitimate override of either still compiles
-    cleanly."""
+    cleanly. The untouched default title/map/prep compile is covered once by
+    DebugToolsHotkeyCollisionHostTests.test_default_mask_compiles."""
 
     @classmethod
     def setUpClass(cls):
@@ -1840,7 +1845,7 @@ class DebugToolsMapPrepHotkeyCollisionHostTests(unittest.TestCase):
         work = Path(tmp_path)
         src = work / "snippet.c"
         src.write_text(body)
-        cmd = [CC, "-c", "-w"] + _include_flags() + [str(src), "-o", str(work / "snippet.o")]
+        cmd = [CC, "-c", "-std=gnu11", "-w"] + _include_flags() + [str(src), "-o", str(work / "snippet.o")]
         proc = subprocess.run(cmd, cwd=str(REPO_ROOT), capture_output=True, text=True)
         return proc.returncode, proc.stdout + proc.stderr
 
@@ -1858,14 +1863,6 @@ class DebugToolsMapPrepHotkeyCollisionHostTests(unittest.TestCase):
             define_line + '\n#include "expansion_debugtools.h"\nint main(void) { return 0; }\n',
         )
         self.assertEqual(rc, 0, f"expected a clean compile for:\n{define_line}\ngot:\n{out}")
-
-    def test_default_map_and_prep_masks_compile(self):
-        import tempfile
-        with tempfile.TemporaryDirectory() as tmp:
-            rc, out = self._compile_snippet(
-                tmp, '#include "expansion_debugtools.h"\nint main(void) { return 0; }\n'
-            )
-            self.assertEqual(rc, 0, f"the untouched default map/prep hotkey masks must compile cleanly:\n{out}")
 
     def test_map_mask_zero_rejected(self):
         import tempfile
