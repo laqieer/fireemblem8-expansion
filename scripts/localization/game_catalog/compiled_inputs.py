@@ -1138,9 +1138,10 @@ def _extract_integer_array(
 
 _BUILTIN_EVENT_CALLS: frozenset[str] = frozenset()
 _TRACKED_EVENT_SLOTS: frozenset[int] = frozenset(range(1, 0xE))
-# Opcodes from src/eventscr.c that overwrite gEventSlots[0xC] or gEventSlots[0xD].
-_SLOT_C_WRITE_CMDS: frozenset[int] = frozenset((0x03, 0x04, 0x0F, 0x19, 0x1D, 0x2E, 0x33, 0x36))
-_SLOT_D_WRITE_CMDS: frozenset[int] = frozenset((0x07, 0x27, 0x2F, 0x3E, 0x3F))
+# Opcodes from src/eventscr.c that overwrite gEventSlots[0xC] or gEventSlots[0xD]
+# (0x0F Event0F_CounterOps writes 0xC only on sub == 0; world-map 0x80..0xCF never write slots).
+_SLOT_C_WRITE_CMDS: frozenset[int] = frozenset((0x03, 0x04, 0x19, 0x1D, 0x2E, 0x33, 0x36))
+_SLOT_D_WRITE_CMDS: frozenset[int] = frozenset((0x07,))
 _WIDENED_SLOT = -1
 _MAX_LOOP_SLOT_VALUES = 256
 _MAX_EVENT_CALL_DEPTH = 8
@@ -1345,8 +1346,8 @@ def _decode_eventscr_ir(
             return cached
         tbl: dict[int, int] = {}
         for pos, inst in enumerate(_get_ir(unit_id, sym)["insts"]):
-            if inst[0] == 0x08:  # EV_CMD_LABEL
-                tbl[inst[2]] = pos
+            if inst[0] == 0x08:  # EV_CMD_LABEL (Event09_Goto selects the first match)
+                tbl.setdefault(inst[2], pos)
         labels_cache[key] = tbl
         return tbl
 
@@ -1476,7 +1477,7 @@ def _decode_eventscr_ir(
         slot2 = _slot_get(slots, 2)
         slot3 = _slot_get(slots, 3)
 
-        if cmd in _SLOT_C_WRITE_CMDS or 0x80 <= cmd <= 0xCF:
+        if cmd in _SLOT_C_WRITE_CMDS or (cmd == 0x0F and sub == 0):
             next_slots = _slot_set(next_slots, 0xC, None, live_slots=live_slots)
         if cmd in _SLOT_D_WRITE_CMDS:
             next_slots = _slot_set(next_slots, 0xD, None, live_slots=live_slots)
@@ -1502,12 +1503,19 @@ def _decode_eventscr_ir(
                 if call_target
                 else None
             )
-            if (
-                resolved_callee is not None
-                and len(call_stack) < _MAX_EVENT_CALL_DEPTH
-                and resolved_callee != (cur_unit, cur_sym)
-                and all((frame[0], frame[1]) != resolved_callee for frame in call_stack)
-            ):
+            if resolved_callee is not None:
+                if len(call_stack) >= _MAX_EVENT_CALL_DEPTH:
+                    raise CompiledInputError(
+                        f"event {cur_sym}: CALL to {resolved_callee[1]} exceeded maximum "
+                        f"call depth ({_MAX_EVENT_CALL_DEPTH}) and cannot be statically admitted"
+                    )
+                if resolved_callee == (cur_unit, cur_sym) or any(
+                    (frame[0], frame[1]) == resolved_callee for frame in call_stack
+                ):
+                    raise CompiledInputError(
+                        f"event {cur_sym}: recursive CALL to {resolved_callee[1]} "
+                        "cannot be statically admitted"
+                    )
                 callee_unit, callee_sym = resolved_callee
                 entry_pc = 0
                 if call_entry_off:
@@ -1572,27 +1580,35 @@ def _decode_eventscr_ir(
             active_mode = next_mode
         elif cmd == 0x1B:  # EV_CMD_DISPLAYTEXT
             if sub in (0, 1):  # TEXTSHOW / TEXTSHOW2
-                _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
                 kind = "TEXTSHOW" if sub == 0 else "EvtTextShow2"
-                dynamic = is_dynamic_event_message(kind, arg0)
-                resolved_id = arg0
-                if dynamic:
-                    if slot2 == _WIDENED_SLOT:
-                        raise CompiledInputError(
-                            f"event {root_symbol}: {kind} slot 2 operand widened across loop bound "
-                            "and cannot be statically admitted"
-                        )
-                    if slot2 is not None:
-                        # Event1B_TEXTSHOW narrows gEventSlots[2] to unsigned 16-bit (src/eventscr.c:1030).
-                        resolved_id = slot2 & 0xFFFF
-                        dynamic = False
-                if resolved_id != 0:
-                    messages.add((kind, resolved_id, dynamic))
-                target_id = resolved_id if (not dynamic and resolved_id != 0) else None
-                start_kind = kind if target_id is not None else None
-                text_mode = active_mode
-                cont = 0
-                skipped = False
+                if arg0 == 0:
+                    # Event1B_TEXTSHOW treats literal 0 as an immediate no-op without
+                    # reading slot 2 or clearing the active continuation (src/eventscr.c:1032).
+                    pass
+                else:
+                    dynamic = 0x8000 <= arg0 <= 0xFFFF
+                    resolved_id = arg0
+                    if dynamic:
+                        if slot2 == _WIDENED_SLOT:
+                            raise CompiledInputError(
+                                f"event {root_symbol}: {kind} slot 2 operand widened across loop bound "
+                                "and cannot be statically admitted"
+                            )
+                        if slot2 is not None:
+                            # Event1B_TEXTSHOW narrows gEventSlots[2] to unsigned 16-bit (src/eventscr.c:1030).
+                            resolved_id = slot2 & 0xFFFF
+                            dynamic = False
+                    if not dynamic and resolved_id == 0:
+                        # Slot-resolved 0 is also a no-op preserving the active continuation.
+                        pass
+                    else:
+                        _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
+                        messages.add((kind, resolved_id, dynamic))
+                        target_id = resolved_id if not dynamic else None
+                        start_kind = kind if target_id is not None else None
+                        text_mode = active_mode
+                        cont = 0
+                        skipped = False
             elif sub == 2:  # REMA
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
                 target_id, start_kind, cont, skipped = None, None, 0, False
