@@ -60,7 +60,8 @@
       "localized-text-input-ui",
       "localization-profile-validation",
       "codeql-alert-remediation",
-      "debugtools-visual-status-diagnostics"
+      "debugtools-visual-status-diagnostics",
+      "grado-cjk-fonts"
     ],
     "deferred_issues": []
   },
@@ -936,6 +937,18 @@
       "status": "current",
       "required_cases": [
         "TC-DEBUGTOOLS-DIAGNOSTICS-001"
+      ]
+    },
+    {
+      "id": "grado-cjk-fonts",
+      "title": "Optional Restoration of Grado full-corpus CJK font assets",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/326"
+      ],
+      "reference": "examples/restoration-of-grado/fonts/README.md",
+      "status": "current",
+      "required_cases": [
+        "TC-GRADO-CJK-FONTS-001"
       ]
     }
   ],
@@ -6100,6 +6113,40 @@
         {
           "command": "python3 -m scripts.generated_data.idspace check",
           "evidence": "scripts/generated_data/idspace.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-GRADO-CJK-FONTS-001",
+      "title": "Verify Restoration of Grado full-corpus FEHRR-first and FEBuilderGBA fallback CJK fonts",
+      "feature_id": "grado-cjk-fonts",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/326",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/311"
+      ],
+      "document": "examples/restoration-of-grado/fonts/README.md",
+      "anchor": "tc-grado-cjk-fonts-001",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; default en)",
+        "Bilingual backup subsets ja-backup (en, ja) and zh-Hans-backup (en, zh-Hans); en-backup uses Latin only"
+      ],
+      "purpose": "Prove Restoration of Grado full-corpus Japanese and Simplified Chinese font assets resolve FEHRR-first with FEBuilderGBA fallback only for FEHRR gaps, keep Latin unchanged, stay well inside 32 MiB, and remain isolated behind FE8_PROJECT_FONT_REPLACEMENTS.",
+      "prerequisites": "Clean checkout with Python 3 and arm-none-eabi-gcc (for native ARM provider compilation); no ROM or save files modified.",
+      "actions": "Run python3 examples/restoration-of-grado/fonts/build_grado_fonts.py check and python3 -m unittest scripts.fonttools.cjk.tests.test_grado_fonts -v.",
+      "expected_result": "All 4 Grado CJK font slots pass sorted unique codepoints, 1..16 px widths, non-blank 64-byte 2bpp bitmaps, FEHRR lock verification, all four FEBuilderGBA.CLI schema-v1 gate checks, framework baseline superset checks, and native ARM selected-vs-default glyph count verification.",
+      "negative_control": "Unselected default builds compile src/data/localized_font_data.c against graphics/fonts/cjk/* unchanged; tampering with any Grado bitmap byte, FEBuilder gate outcome, or baseline corpus scalar fails check_grado_fonts() loudly.",
+      "interactions": "Reuses FE8_PROJECT_FONT_REPLACEMENTS and scripts/fonttools/cjk contracts; no save-format, Latin-path, or archival-lane changes.",
+      "save_compatibility": "Read-only font asset and project provider addition; no save layout, migration, or compatibility epoch change.",
+      "cleanup": "Unit tests operate only in temporary directories and leave the repository clean.",
+      "limitations": "Offline check validates committed binaries and locked provenance; regenerating bitmaps from scratch requires local checkouts of FEHRR, Restoration_of_Grado-Design, and FEBuilderGBA.CLI.",
+      "automation": [
+        {
+          "command": "python3 examples/restoration-of-grado/fonts/build_grado_fonts.py check",
+          "evidence": "examples/restoration-of-grado/fonts/build_grado_fonts.py"
+        },
+        {
+          "command": "python3 -m unittest scripts.fonttools.cjk.tests.test_grado_fonts -v",
+          "evidence": "scripts/fonttools/cjk/tests/test_grado_fonts.py"
         }
       ]
     }
