@@ -41,7 +41,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 1
+OBSERVATION_SCHEMA_VERSION = 2
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 
 # Authoritative typed native message-ID consumer registry.
@@ -236,6 +236,79 @@ _INCBIN_STUB_DEFINES: tuple[str, ...] = (
 )
 
 
+def _observation_preprocess_command(
+    unit: CompileUnit,
+    *,
+    preprocessed_output: Path,
+    source_override: Path | None = None,
+    depfile_path: Path | None = None,
+    depfile_target: Path | None = None,
+    generated_catalog_dir: Path | None = None,
+    use_preprocessed: bool = False,
+) -> list[str]:
+    """Preprocess with the exact selected flags (preserving -O2/-Os/__OPTIMIZE__)."""
+    command: list[str] = []
+    arguments = iter(unit["compiler_argv"])
+    for argument in arguments:
+        if argument in ("-MF", "-MQ", "-MT"):
+            next(arguments, None)
+        elif argument in ("-MMD", "-MD", "-MP"):
+            continue
+        else:
+            command.append(argument)
+    compile_idx = command.index("-c")
+    command[compile_idx] = "-E"
+    extra: list[str] = []
+    if source_override is not None:
+        command[compile_idx + 1] = str(source_override)
+    elif unit["preprocessor_argv"] and not use_preprocessed:
+        command[compile_idx + 1] = unit["selected_source"]
+        extra.extend(_INCBIN_STUB_DEFINES)
+    if generated_catalog_dir is not None:
+        extra = ["-iquote", str(Path(generated_catalog_dir).resolve()), *extra]
+    if depfile_path is not None:
+        target = str(depfile_target or preprocessed_output)
+        extra.extend(["-MMD", "-MP", "-MF", str(depfile_path), "-MQ", target])
+    command[compile_idx:compile_idx] = extra
+    command[-1] = str(preprocessed_output)
+    return command
+
+
+def _observation_compile_preprocessed_command(
+    unit: CompileUnit,
+    *,
+    preprocessed_input: Path,
+    object_output: Path,
+    tree_dump_output: Path,
+) -> list[str]:
+    """Compile already-preprocessed .i at -O0 -g2 so static consts & DWARF survive."""
+    command: list[str] = []
+    arguments = iter(unit["compiler_argv"])
+    skip_next = {
+        "-MF", "-MQ", "-MT", "-I", "-iquote", "-isystem", "-include",
+        "-imacros", "-D", "-U", "-c", "-o",
+    }
+    for argument in arguments:
+        if argument in skip_next:
+            next(arguments, None)
+            continue
+        if (
+            argument in ("-MMD", "-MD", "-MP", "-g0", "-g1", "-g2", "-g3", "-g", "-Werror")
+            or argument.startswith(("-I", "-D", "-U", "-iquote", "-isystem", "-include", "-M"))
+            or _OPT_FLAG_RE.fullmatch(argument)
+        ):
+            continue
+        command.append(argument)
+    command.extend([
+        "-x", "cpp-output",
+        "-O0", "-g2",
+        f"-fdump-tree-original={tree_dump_output}",
+        "-c", str(preprocessed_input),
+        "-o", str(object_output),
+    ])
+    return command
+
+
 def _observation_compile_command(
     unit: CompileUnit,
     *,
@@ -249,35 +322,15 @@ def _observation_compile_command(
     use_preprocessed: bool = False,
 ) -> list[str]:
     del source_root
-    command: list[str] = []
-    arguments = iter(unit["compiler_argv"])
-    for argument in arguments:
-        if argument in ("-MF", "-MQ", "-MT"):
-            next(arguments, None)
-        elif (
-            argument in ("-MMD", "-MD", "-MP", "-g0", "-g1", "-g2", "-g3", "-g")
-            or _OPT_FLAG_RE.fullmatch(argument)
-        ):
-            continue
-        else:
-            command.append(argument)
-    compile_idx = command.index("-c")
-    # Force -O0 -g2 so GCC retains static const tables/structs in ELF/DWARF even
-    # when the selected profile compiles release objects with -O2 -g0.
-    extra = ["-O0", "-g2", f"-fdump-tree-original={tree_dump_output}"]
-    if source_override is not None:
-        command[compile_idx + 1] = str(source_override)
-    elif unit["preprocessor_argv"] and not use_preprocessed:
-        command[compile_idx + 1] = unit["selected_source"]
-        extra.extend(_INCBIN_STUB_DEFINES)
-    if generated_catalog_dir is not None:
-        extra = ["-iquote", str(Path(generated_catalog_dir).resolve()), *extra]
-    if depfile_path is not None:
-        target = str(depfile_target or object_output)
-        extra.extend(["-MMD", "-MP", "-MF", str(depfile_path), "-MQ", target])
-    command[compile_idx:compile_idx] = extra
-    command[-1] = str(object_output)
-    return command
+    return _observation_preprocess_command(
+        unit,
+        preprocessed_output=object_output,
+        source_override=source_override,
+        depfile_path=depfile_path,
+        depfile_target=depfile_target,
+        generated_catalog_dir=generated_catalog_dir,
+        use_preprocessed=use_preprocessed,
+    )
 
 
 def load_valid_portrait_ids(repo_root: Path) -> frozenset[int]:
@@ -835,7 +888,9 @@ def _decode_eventscr_bytecode(
             continue
         _, cmd, sub, arg0, extra, has_rel, call_target = instructions[pc]
 
-        # Track constant EVT_SLOT_2 (slot 2) and EVT_SLOT_3 (slot 3) across SVAL and clobbers
+        # Track constant EVT_SLOT_2 (slot 2) and EVT_SLOT_3 (slot 3) across SVAL and clobbers.
+        # Event check opcodes (0x03, 0x04, 0x19, 0x2E, 0x33) write only gEventSlots[0xC],
+        # never clobbering slots 2/3 (src/eventscr.c).
         next_slot2, next_slot3 = slot2, slot3
         if cmd == 0x05:  # EV_CMD_SVAL
             val = None if (has_rel or not extra) else extra[0]
@@ -843,7 +898,19 @@ def _decode_eventscr_bytecode(
                 next_slot2 = val
             elif arg0 == 3:
                 next_slot3 = val
-        elif cmd in (0x03, 0x04, 0x06, 0x07, 0x0A, 0x0B, 0x0D, 0x19, 0x2E, 0x33):
+        elif cmd == 0x06:  # EV_CMD_SLOT_OP (writes arg0 & 0xF)
+            dest_slot = arg0 & 0xF
+            if dest_slot == 2:
+                next_slot2 = None
+            elif dest_slot == 3:
+                next_slot3 = None
+        elif cmd == 0x07:  # EV_CMD_SLOT_QUEUE (SDEQUEUE=sub 2 writes arg0)
+            if sub == 2:
+                if arg0 == 2:
+                    next_slot2 = None
+                elif arg0 == 3:
+                    next_slot3 = None
+        elif cmd in (0x0A, 0x0B, 0x0D):  # CALL / ASMC
             next_slot2 = None
             next_slot3 = None
 
@@ -1132,13 +1199,61 @@ def _parse_full_array_operand(operand: str) -> tuple[str, int] | None:
     return sym, sign * int(delta_match.group(2), 0)
 
 
+def _matching_brace(text: str, opening: int) -> int | None:
+    depth = 0
+    in_string: str | None = None
+    escaped = False
+    for index in range(opening, len(text)):
+        char = text[index]
+        if in_string is not None:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == in_string:
+                in_string = None
+            continue
+        if char in ('"', "'"):
+            in_string = char
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return index
+    return None
+
+
 def _build_dwarf_struct_field_map(
     dies: Mapping[int, dict[str, Any]],
-) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
-    """Return (valid_msg_fields_by_struct, excluded_fields_by_struct) from DWARF."""
+) -> tuple[
+    dict[str, set[str]],
+    dict[str, set[str]],
+    dict[tuple[str, str], tuple[str, bool]],
+    dict[str, list[tuple[str, tuple[str, bool] | None]]],
+]:
+    """Return (valid_msg_fields, excluded_fields, member_struct_types, ordered_members) from DWARF."""
     valid: dict[str, set[str]] = {}
     excluded: dict[str, set[str]] = {}
+    member_struct_types: dict[tuple[str, str], tuple[str, bool]] = {}
+    ordered_members: dict[str, list[tuple[str, tuple[str, bool] | None]]] = {}
     typedef_targets: dict[str, str] = {}
+
+    def _nested_struct_info(type_off: int | None) -> tuple[str, bool] | None:
+        cur_off = type_off
+        is_array = False
+        while True:
+            cur_die, cur_typedefs = _unwrap_type(dies, cur_off)
+            if cur_die is None:
+                return None
+            if cur_die["tag"] == "DW_TAG_array_type":
+                is_array = True
+                cur_off = _die_ref(cur_die, "DW_AT_type")
+                continue
+            if cur_die["tag"] in ("DW_TAG_structure_type", "DW_TAG_union_type"):
+                name = _die_name(dies, cur_die) or (cur_typedefs[0] if cur_typedefs else None)
+                return (name, is_array) if name else None
+            return None
 
     for die in dies.values():
         if die["tag"] == "DW_TAG_typedef":
@@ -1155,14 +1270,21 @@ def _build_dwarf_struct_field_map(
         sname = _die_name(dies, die)
         if not sname:
             continue
+        members_list: list[tuple[str, tuple[str, bool] | None]] = []
         for child_off in die["children"]:
             child = dies[child_off]
             if child["tag"] != "DW_TAG_member":
                 continue
             mname = _die_name(dies, child)
-            if mname not in MESSAGE_FIELD_NAMES:
+            if not mname:
                 continue
             mtype = _die_ref(child, "DW_AT_type")
+            nested_info = _nested_struct_info(mtype)
+            members_list.append((mname, nested_info))
+            if nested_info is not None:
+                member_struct_types[(sname, mname)] = nested_info
+            if mname not in MESSAGE_FIELD_NAMES:
+                continue
             is_valid = _scalar_int_spec(dies, mtype) is not None
             if not is_valid:
                 mdie, mtypedefs = _unwrap_type(dies, mtype)
@@ -1184,13 +1306,20 @@ def _build_dwarf_struct_field_map(
                 valid.setdefault(sname, set()).add(mname)
             else:
                 excluded.setdefault(sname, set()).add(mname)
+        if members_list and sname not in ordered_members:
+            ordered_members[sname] = members_list
 
     for tname, sname in typedef_targets.items():
         if sname in valid:
             valid.setdefault(tname, set()).update(valid[sname])
         if sname in excluded:
             excluded.setdefault(tname, set()).update(excluded[sname])
-    return valid, excluded
+        if sname in ordered_members and tname not in ordered_members:
+            ordered_members[tname] = ordered_members[sname]
+        for (owner, mname), target in list(member_struct_types.items()):
+            if owner == sname:
+                member_struct_types.setdefault((tname, mname), target)
+    return valid, excluded, member_struct_types, ordered_members
 
 
 def _struct_type_accepts_field(
@@ -1198,6 +1327,7 @@ def _struct_type_accepts_field(
     field_name: str,
     valid_map: Mapping[str, set[str]],
     excluded_map: Mapping[str, set[str]],
+    ordered_members: Mapping[str, list[tuple[str, str | None]]] | None = None,
 ) -> bool:
     if struct_name is None:
         return True
@@ -1205,7 +1335,216 @@ def _struct_type_accepts_field(
         return False
     if struct_name in valid_map:
         return field_name in valid_map[struct_name]
+    if ordered_members is not None and struct_name in ordered_members:
+        # Struct is known to DWARF but has no valid message fields of its own.
+        return False
     return True
+
+
+def _extract_brace_int_values(body: str) -> list[int] | None:
+    """Recursively extract constant integer values from a C brace initializer."""
+    inner = body.strip()
+    if inner.startswith("{") and inner.endswith("}"):
+        inner = inner[1:-1].strip()
+    if not inner:
+        return []
+    values: list[int] = []
+    for raw_item in _split_top_level(inner, ","):
+        item = raw_item.strip()
+        if not item:
+            continue
+        # Strip optional array designator like "[0] = 123"
+        desig = re.match(r"^\[[^\]]+\]\s*=\s*(.*)$", item, re.DOTALL)
+        if desig:
+            item = desig.group(1).strip()
+        if item.startswith("{") and item.endswith("}"):
+            nested = _extract_brace_int_values(item)
+            if nested is None:
+                return None
+            values.extend(nested)
+            continue
+        cleaned = _strip_tree_casts(item)
+        if _INT_LITERAL_RE.fullmatch(cleaned):
+            values.append(int(cleaned, 0))
+        else:
+            return None
+    return values
+
+
+def _walk_struct_initializer(
+    body: str,
+    *,
+    struct_name: str | None,
+    vname: str,
+    valid_map: Mapping[str, set[str]],
+    excluded_map: Mapping[str, set[str]],
+    member_struct_types: Mapping[tuple[str, str], str],
+    ordered_members: Mapping[str, list[tuple[str, str | None]]],
+    out_fields: list[dict[str, Any]],
+    is_array_of_struct: bool = False,
+) -> None:
+    """Recursively walk a C brace initializer resolving each nested field's declaring type."""
+    inner = body.strip()
+    if inner.startswith("{") and inner.endswith("}"):
+        inner = inner[1:-1].strip()
+    if not inner:
+        return
+    members = ordered_members.get(struct_name, []) if struct_name is not None else []
+    pos_idx = 0
+    for raw_item in _split_top_level(inner, ","):
+        item = raw_item.strip()
+        if not item:
+            continue
+        # Array element designator: "[0] = { ... }"
+        arr_desig = re.match(r"^\[[^\]]+\]\s*=\s*(.*)$", item, re.DOTALL)
+        if arr_desig:
+            item = arr_desig.group(1).strip()
+            if item.startswith("{") and item.endswith("}"):
+                _walk_struct_initializer(
+                    item,
+                    struct_name=struct_name,
+                    vname=vname,
+                    valid_map=valid_map,
+                    excluded_map=excluded_map,
+                    member_struct_types=member_struct_types,
+                    ordered_members=ordered_members,
+                    out_fields=out_fields,
+                    is_array_of_struct=False,
+                )
+            continue
+
+        # Designated struct field: ".field = value"
+        field_match = re.match(r"^\.([A-Za-z_]\w*)\s*=\s*(.*)$", item, re.DOTALL)
+        if field_match:
+            fname = field_match.group(1)
+            rhs = field_match.group(2).strip()
+            # Advance positional index past designated member
+            for idx, (mname, _) in enumerate(members):
+                if mname == fname:
+                    pos_idx = idx + 1
+                    break
+            if rhs.startswith("{") and rhs.endswith("}"):
+                child_info = (
+                    member_struct_types.get((struct_name, fname))
+                    if struct_name is not None
+                    else None
+                )
+                if child_info is not None:
+                    child_struct, child_is_arr = child_info
+                    _walk_struct_initializer(
+                        rhs,
+                        struct_name=child_struct,
+                        vname=vname,
+                        valid_map=valid_map,
+                        excluded_map=excluded_map,
+                        member_struct_types=member_struct_types,
+                        ordered_members=ordered_members,
+                        out_fields=out_fields,
+                        is_array_of_struct=child_is_arr,
+                    )
+                elif fname in MESSAGE_FIELD_NAMES and _struct_type_accepts_field(
+                    struct_name, fname, valid_map, excluded_map, ordered_members
+                ):
+                    arr_vals = _extract_brace_int_values(rhs)
+                    if arr_vals is not None:
+                        for idx, val in enumerate(arr_vals):
+                            out_fields.append({
+                                "symbol": f"<local:{vname}>",
+                                "struct": struct_name or "<local>",
+                                "field": f"{fname}[{idx}]",
+                                "value": val,
+                            })
+                continue
+            cleaned = _strip_tree_casts(rhs)
+            if (
+                fname in MESSAGE_FIELD_NAMES
+                and _INT_LITERAL_RE.fullmatch(cleaned)
+                and _struct_type_accepts_field(
+                    struct_name, fname, valid_map, excluded_map, ordered_members
+                )
+            ):
+                out_fields.append({
+                    "symbol": f"<local:{vname}>",
+                    "struct": struct_name or "<local>",
+                    "field": fname,
+                    "value": int(cleaned, 0),
+                })
+            continue
+
+        # Positional element
+        if is_array_of_struct and item.startswith("{") and item.endswith("}"):
+            _walk_struct_initializer(
+                item,
+                struct_name=struct_name,
+                vname=vname,
+                valid_map=valid_map,
+                excluded_map=excluded_map,
+                member_struct_types=member_struct_types,
+                ordered_members=ordered_members,
+                out_fields=out_fields,
+                is_array_of_struct=False,
+            )
+            continue
+
+        if pos_idx < len(members):
+            fname, child_info = members[pos_idx]
+            pos_idx += 1
+            if item.startswith("{") and item.endswith("}"):
+                if child_info is not None:
+                    child_struct, child_is_arr = child_info
+                    _walk_struct_initializer(
+                        item,
+                        struct_name=child_struct,
+                        vname=vname,
+                        valid_map=valid_map,
+                        excluded_map=excluded_map,
+                        member_struct_types=member_struct_types,
+                        ordered_members=ordered_members,
+                        out_fields=out_fields,
+                        is_array_of_struct=child_is_arr,
+                    )
+                elif fname in MESSAGE_FIELD_NAMES and _struct_type_accepts_field(
+                    struct_name, fname, valid_map, excluded_map, ordered_members
+                ):
+                    arr_vals = _extract_brace_int_values(item)
+                    if arr_vals is not None:
+                        for idx, val in enumerate(arr_vals):
+                            out_fields.append({
+                                "symbol": f"<local:{vname}>",
+                                "struct": struct_name or "<local>",
+                                "field": f"{fname}[{idx}]",
+                                "value": val,
+                            })
+                continue
+            cleaned = _strip_tree_casts(item)
+            if (
+                fname in MESSAGE_FIELD_NAMES
+                and _INT_LITERAL_RE.fullmatch(cleaned)
+                and _struct_type_accepts_field(
+                    struct_name, fname, valid_map, excluded_map, ordered_members
+                )
+            ):
+                out_fields.append({
+                    "symbol": f"<local:{vname}>",
+                    "struct": struct_name or "<local>",
+                    "field": fname,
+                    "value": int(cleaned, 0),
+                })
+
+
+_LOCAL_INT_ARRAY_DECL_RE = re.compile(
+    r"^\s*(?:(?:static|const|volatile|register|unsigned|signed|short|long)\s+)*"
+    r"(?:u16|s16|u32|s32|int|short|long|int16_t|uint16_t|int32_t|uint32_t|"
+    r"unsigned\s+short|signed\s+short|unsigned\s+int|signed\s+int)\s+"
+    r"(?:const\s+)?([A-Za-z_]\w*)\s*(?:\[[^\]]*\]\s*)+\s*(?:=\s*(\{.*\}))?\s*;",
+    re.DOTALL,
+)
+_LOCAL_ARRAY_ELEM_ASSIGN_RE = re.compile(
+    r"\b([A-Za-z_]\w*)\s*\[\s*(\d+)\s*\]\s*=\s*([^;]+);"
+)
+_LOCAL_CHAIN_ASSIGN_RE = re.compile(
+    r"\b([A-Za-z_]\w*)((?:(?:\.|->)[A-Za-z_]\w*)+)\s*=\s*([^;]+);"
+)
 
 
 def _parse_tree_original(
@@ -1213,123 +1552,236 @@ def _parse_tree_original(
     *,
     valid_struct_fields: Mapping[str, set[str]] | None = None,
     excluded_struct_fields: Mapping[str, set[str]] | None = None,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    member_struct_types: Mapping[tuple[str, str], str] | None = None,
+    ordered_struct_members: Mapping[str, list[tuple[str, str | None]]] | None = None,
+) -> tuple[
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    dict[str, list[int]],
+    list[str],
+]:
     direct_calls: list[dict[str, Any]] = []
     shop_calls: list[dict[str, Any]] = []
     array_call_refs: list[dict[str, Any]] = []
     local_fields: list[dict[str, Any]] = []
+    local_integer_arrays: dict[str, list[int]] = {}
+    unresolved_local_arrays: set[str] = set()
     valid_map = valid_struct_fields or {}
     excluded_map = excluded_struct_fields or {}
+    nested_types = member_struct_types or {}
+    ordered_map = ordered_struct_members or {}
 
-    for match in _CALL_NAME_RE.finditer(dump_text):
-        func_name = match.group(1)
-        line_start = dump_text.rfind("\n", 0, match.start()) + 1
-        prefix = dump_text[line_start : match.start()]
-        if prefix.lstrip().startswith(";;"):
-            continue
-        open_idx = match.end() - 1
-        close_idx = _matching_paren(dump_text, open_idx)
-        if close_idx is None:
-            continue
-        after = dump_text[close_idx + 1 : dump_text.find("\n", close_idx + 1)]
-        if line_start == match.start() or (
-            not prefix.startswith(" ") and not after.strip().startswith((";", ",", ")", "&&", "||"))
-        ):
-            continue
-        arg_body = dump_text[open_idx + 1 : close_idx]
-        raw_args: list[str] = []
-        parts = _split_top_level(arg_body, ",")
-        for part in parts:
-            if raw_args and raw_args[-1].rstrip().endswith(";"):
-                raw_args[-1] = part
-            else:
-                raw_args.append(part)
-
-        def _inspect_operand(arg_index: int, raw_operand: str, is_shop: bool) -> None:
-            operand = _strip_tree_casts(raw_operand)
-            ternary = _split_top_level_ternary(operand)
-            if ternary is not None:
-                _inspect_operand(arg_index, ternary[0], is_shop)
-                _inspect_operand(arg_index, ternary[1], is_shop)
-                return
-            if _INT_LITERAL_RE.fullmatch(operand):
-                val = int(operand, 0)
-                if is_shop:
-                    shop_calls.append({"function": func_name, "base_value": val})
-                else:
-                    direct_calls.append({
-                        "function": func_name, "arg_index": arg_index, "value": val,
-                    })
-                return
-            arr_parsed = _parse_full_array_operand(operand)
-            if arr_parsed is not None:
-                sym, offset_delta = arr_parsed
-                array_call_refs.append({
-                    "function": func_name,
-                    "symbol": sym,
-                    "is_shop": is_shop,
-                    "offset_delta": offset_delta,
-                })
-
-        if func_name in DIRECT_MESSAGE_CALLS:
-            for arg_index in DIRECT_MESSAGE_CALLS[func_name]:
-                if arg_index < len(raw_args):
-                    _inspect_operand(arg_index, raw_args[arg_index], False)
-        if func_name in WRAPPER_OFFSET_CALLS:
-            arg_index, _ = WRAPPER_OFFSET_CALLS[func_name]
-            if arg_index < len(raw_args):
-                _inspect_operand(arg_index, raw_args[arg_index], True)
-
-    # Parse local struct initializers and member assignments per function block,
-    # consulting DWARF struct-field types so ExpansionMsgId / non-integer fields are excluded.
+    # Split into function blocks so calls and local automatic arrays/structs keep
+    # exact function-local identity.
     func_blocks = re.split(r"(?m)^;; Function ", dump_text)
     for block in func_blocks[1:]:
-        var_types: dict[str, str] = {}
-        for line in block.splitlines():
-            for decl in _LOCAL_DECL_STRUCT_RE.finditer(line):
-                var_types[decl.group(3)] = decl.group(1)
+        first_line = block.split("\n", 1)[0]
+        fn_match = re.match(r"([A-Za-z_]\w*)", first_line)
+        caller_fn = fn_match.group(1) if fn_match else "<anon>"
 
-            # Local struct initializer lines: "struct Type var = {...};"
-            init_decl = re.search(
-                r"\b(?:struct|union)\s+([A-Za-z_]\w*)\s+([A-Za-z_]\w*)\s*=\s*\{",
-                line,
-            )
-            if init_decl:
-                sname, vname = init_decl.group(1), init_decl.group(2)
-                brace_start = line.find("{", init_decl.start())
-                init_body = line[brace_start:]
-                for fm in _LOCAL_INIT_FIELD_RE.finditer(init_body):
-                    fname = fm.group(1)
-                    if not _struct_type_accepts_field(sname, fname, valid_map, excluded_map):
-                        continue
-                    # Also check nested struct types: if outer struct doesn't declare fname,
-                    # accept unless all matching structs exclude it.
-                    if (
-                        sname not in valid_map
-                        and fname in excluded_map.get(sname, ())
-                    ):
-                        continue
-                    local_fields.append({
-                        "symbol": f"<local:{vname}>",
-                        "struct": sname,
-                        "field": fname,
-                        "value": int(fm.group(2), 0),
+        # 1. Inspect direct text/shop calls within this function block.
+        for match in _CALL_NAME_RE.finditer(block):
+            func_name = match.group(1)
+            line_start = block.rfind("\n", 0, match.start()) + 1
+            prefix = block[line_start : match.start()]
+            if prefix.lstrip().startswith(";;"):
+                continue
+            open_idx = match.end() - 1
+            close_idx = _matching_paren(block, open_idx)
+            if close_idx is None:
+                continue
+            after = block[close_idx + 1 : block.find("\n", close_idx + 1)]
+            if line_start == match.start() or (
+                not prefix.startswith(" ")
+                and not after.strip().startswith((";", ",", ")", "&&", "||"))
+            ):
+                continue
+            arg_body = block[open_idx + 1 : close_idx]
+            raw_args: list[str] = []
+            parts = _split_top_level(arg_body, ",")
+            for part in parts:
+                if raw_args and raw_args[-1].rstrip().endswith(";"):
+                    raw_args[-1] = part
+                else:
+                    raw_args.append(part)
+
+            def _inspect_operand(arg_index: int, raw_operand: str, is_shop: bool) -> None:
+                operand = _strip_tree_casts(raw_operand)
+                ternary = _split_top_level_ternary(operand)
+                if ternary is not None:
+                    _inspect_operand(arg_index, ternary[0], is_shop)
+                    _inspect_operand(arg_index, ternary[1], is_shop)
+                    return
+                if _INT_LITERAL_RE.fullmatch(operand):
+                    val = int(operand, 0)
+                    if is_shop:
+                        shop_calls.append({"function": func_name, "base_value": val})
+                    else:
+                        direct_calls.append({
+                            "function": func_name, "arg_index": arg_index, "value": val,
+                        })
+                    return
+                arr_parsed = _parse_full_array_operand(operand)
+                if arr_parsed is not None:
+                    sym, offset_delta = arr_parsed
+                    sentinels = sorted({
+                        int(m.group(1), 0)
+                        for m in re.finditer(
+                            rf"\b{re.escape(sym)}\s*\[[^\]]+\]\s*(?:==|!=)\s*"
+                            rf"(?:\([^)]*\)\s*)*(-?(?:0[xX][0-9A-Fa-f]+|\d+))",
+                            block,
+                        )
                     })
+                    ref_entry: dict[str, Any] = {
+                        "caller": caller_fn,
+                        "function": func_name,
+                        "symbol": sym,
+                        "is_shop": is_shop,
+                        "offset_delta": offset_delta,
+                    }
+                    if sentinels:
+                        ref_entry["guarded_sentinels"] = sentinels
+                    array_call_refs.append(ref_entry)
+
+            if func_name in DIRECT_MESSAGE_CALLS:
+                for arg_index in DIRECT_MESSAGE_CALLS[func_name]:
+                    if arg_index < len(raw_args):
+                        _inspect_operand(arg_index, raw_args[arg_index], False)
+            if func_name in WRAPPER_OFFSET_CALLS:
+                arg_index, _ = WRAPPER_OFFSET_CALLS[func_name]
+                if arg_index < len(raw_args):
+                    _inspect_operand(arg_index, raw_args[arg_index], True)
+
+        # 2. Extract function-local automatic integer arrays and struct declarations/initializers.
+        var_types: dict[str, str] = {}
+        declared_local_arrays: set[str] = set()
+        elem_assigned_arrays: dict[str, dict[int, int]] = {}
+        elem_nonconst_arrays: set[str] = set()
+
+        # Scan full block for brace-initialized local declarations (including multi-line).
+        for decl in _LOCAL_DECL_STRUCT_RE.finditer(block):
+            var_types[decl.group(3)] = decl.group(1)
+
+        # Capture local struct/union brace initializers with exact nested DWARF types.
+        seen_init_spans: set[tuple[int, int]] = set()
+        for init_decl in re.finditer(
+            r"\b(?:struct|union)\s+([A-Za-z_]\w*)\s+([A-Za-z_]\w*)\s*(?:\[[^\]]*\]\s*)*=\s*\{",
+            block,
+        ):
+            sname, vname = init_decl.group(1), init_decl.group(2)
+            var_types[vname] = sname
+            brace_start = init_decl.end() - 1
+            brace_end = _matching_brace(block, brace_start)
+            if brace_end is None:
+                continue
+            span = (brace_start, brace_end)
+            if span in seen_init_spans:
+                continue
+            seen_init_spans.add(span)
+            is_arr = "[" in init_decl.group(0)
+            _walk_struct_initializer(
+                block[brace_start : brace_end + 1],
+                struct_name=sname,
+                vname=vname,
+                valid_map=valid_map,
+                excluded_map=excluded_map,
+                member_struct_types=nested_types,
+                ordered_members=ordered_map,
+                out_fields=local_fields,
+                is_array_of_struct=is_arr,
+            )
+
+        # Capture local finite integer array declarations (with or without brace initializers).
+        for line in block.splitlines():
+            arr_decl = _LOCAL_INT_ARRAY_DECL_RE.match(line)
+            if arr_decl:
+                vname = arr_decl.group(1)
+                init_brace = arr_decl.group(2)
+                key = f"{caller_fn}::{vname}"
+                declared_local_arrays.add(vname)
+                if init_brace is not None:
+                    vals = _extract_brace_int_values(init_brace)
+                    if vals is not None:
+                        local_integer_arrays[key] = vals
+                    else:
+                        unresolved_local_arrays.add(key)
                 continue
 
-            for am in _LOCAL_VAR_ASSIGN_RE.finditer(line):
-                vname, fname, val_str = am.group(1), am.group(2), am.group(3)
-                sname = var_types.get(vname)
-                if not _struct_type_accepts_field(sname, fname, valid_map, excluded_map):
+            # Track constant element-by-element assignments to local finite arrays.
+            for em in _LOCAL_ARRAY_ELEM_ASSIGN_RE.finditer(line):
+                vname, idx_str, rhs = em.group(1), em.group(2), em.group(3)
+                if vname in declared_local_arrays:
+                    cleaned = _strip_tree_casts(rhs)
+                    if _INT_LITERAL_RE.fullmatch(cleaned):
+                        elem_assigned_arrays.setdefault(vname, {})[int(idx_str, 10)] = int(
+                            cleaned, 0
+                        )
+                    else:
+                        elem_nonconst_arrays.add(vname)
+
+            # Track dotted/arrow member assignments resolving nested declaring struct types.
+            for cm in _LOCAL_CHAIN_ASSIGN_RE.finditer(line):
+                vname, chain_str, rhs = cm.group(1), cm.group(2), cm.group(3)
+                cleaned = _strip_tree_casts(rhs)
+                if not _INT_LITERAL_RE.fullmatch(cleaned):
+                    continue
+                parts = [p for p in re.split(r"\.|->", chain_str) if p]
+                if not parts:
+                    continue
+                fname = parts[-1]
+                if fname not in MESSAGE_FIELD_NAMES:
+                    continue
+                cur_struct: str | None = var_types.get(vname)
+                for mid_field in parts[:-1]:
+                    info = (
+                        nested_types.get((cur_struct, mid_field))
+                        if cur_struct is not None
+                        else None
+                    )
+                    cur_struct = info[0] if info is not None else None
+                if not _struct_type_accepts_field(
+                    cur_struct, fname, valid_map, excluded_map, ordered_map
+                ):
                     continue
                 local_fields.append({
                     "symbol": f"<local:{vname}>",
-                    "struct": sname or "<local>",
+                    "struct": cur_struct or "<local>",
                     "field": fname,
-                    "value": int(val_str, 0),
+                    "value": int(cleaned, 0),
                 })
 
-    return direct_calls, shop_calls, array_call_refs, local_fields
+        # Finalize local finite arrays populated via element assignments or left unresolved.
+        for vname in declared_local_arrays:
+            key = f"{caller_fn}::{vname}"
+            if key in local_integer_arrays:
+                continue
+            if vname in elem_nonconst_arrays:
+                unresolved_local_arrays.add(key)
+            elif vname in elem_assigned_arrays:
+                assigned = elem_assigned_arrays[vname]
+                local_integer_arrays[key] = [assigned[i] for i in sorted(assigned)]
+            else:
+                unresolved_local_arrays.add(key)
+
+    # Deduplicate local_fields preserving order (GCC prints declarations twice in -tree-original).
+    dedup_local: list[dict[str, Any]] = []
+    seen_local: set[tuple[str, str, str, int]] = set()
+    for item in local_fields:
+        sig = (item["symbol"], item["struct"], item["field"], item["value"])
+        if sig not in seen_local:
+            seen_local.add(sig)
+            dedup_local.append(item)
+
+    return (
+        direct_calls,
+        shop_calls,
+        array_call_refs,
+        dedup_local,
+        local_integer_arrays,
+        sorted(unresolved_local_arrays),
+    )
 
 
 def _resolve_dwarf_variable_location(
@@ -1380,18 +1832,46 @@ def observe_compile_unit(
     readelf = _select_readelf(unit, linker=linker)
     with TemporaryDirectory(prefix="fe8-textobs-") as tmpdir:
         tmp = Path(tmpdir)
+        pre_path = tmp / "unit.i"
         obj_path = tmp / "unit.o"
         dump_path = tmp / "unit.orig"
-        cmd = _observation_compile_command(
+        # Step 1: Preprocess with the EXACT selected flags (preserving -O2/-Os,
+        # __OPTIMIZE__, __OPTIMIZE_SIZE__, __NO_INLINE__, -DNDEBUG, etc.).
+        pre_cmd = _observation_preprocess_command(
             unit,
-            source_root=source_root,
-            object_output=obj_path,
-            tree_dump_output=dump_path,
+            preprocessed_output=pre_path,
             source_override=source_override,
             depfile_path=depfile_path,
             depfile_target=depfile_target,
             generated_catalog_dir=generated_catalog_dir,
             use_preprocessed=use_preprocessed,
+        )
+        try:
+            preprocessed = subprocess.run(
+                pre_cmd,
+                cwd=source_root,
+                capture_output=True,
+                text=True,
+                timeout=90,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise CompiledInputError(
+                f"{unit['selected_source']}: native observation preprocess failed: {error}"
+            ) from error
+        if preprocessed.returncode:
+            raise CompiledInputError(
+                f"{unit['selected_source']}: native observation preprocess failed:\n"
+                + preprocessed.stdout + preprocessed.stderr
+            )
+
+        # Step 2: Compile the exact preprocessed stream at -O0 -g2 so static const
+        # tables/structs and DWARF types remain intact without altering #ifdef branches.
+        cmd = _observation_compile_preprocessed_command(
+            unit,
+            preprocessed_input=pre_path,
+            object_output=obj_path,
+            tree_dump_output=dump_path,
         )
         try:
             compiled = subprocess.run(
@@ -1414,13 +1894,27 @@ def observe_compile_unit(
 
         sections, relocs, symbols, debug_info_shndx = _parse_elf32(obj_path)
         dies, _ = _parse_dwarf_info(obj_path, readelf)
-        valid_struct_fields, excluded_struct_fields = _build_dwarf_struct_field_map(dies)
+        (
+            valid_struct_fields,
+            excluded_struct_fields,
+            member_struct_types,
+            ordered_struct_members,
+        ) = _build_dwarf_struct_field_map(dies)
 
         dump_text = dump_path.read_text(encoding="utf-8", errors="replace") if dump_path.is_file() else ""
-        direct_calls, shop_calls, array_call_refs, local_fields = _parse_tree_original(
+        (
+            direct_calls,
+            shop_calls,
+            array_call_refs,
+            local_fields,
+            local_integer_arrays,
+            unresolved_local_arrays,
+        ) = _parse_tree_original(
             dump_text,
             valid_struct_fields=valid_struct_fields,
             excluded_struct_fields=excluded_struct_fields,
+            member_struct_types=member_struct_types,
+            ordered_struct_members=ordered_struct_members,
         )
         referenced_arrays = {ref["symbol"] for ref in array_call_refs} | _GLOBAL_TRACKED_ARRAYS
 
@@ -1542,6 +2036,8 @@ def observe_compile_unit(
         "shop_calls": shop_calls,
         "array_call_refs": array_call_refs,
         "integer_arrays": integer_arrays,
+        "local_integer_arrays": local_integer_arrays,
+        "unresolved_local_arrays": unresolved_local_arrays,
         "global_integer_arrays": global_integer_arrays,
         "retained_fields": retained_fields,
         "event_messages": event_messages,
@@ -1723,13 +2219,27 @@ def validate_compiled_references(
 
         for ref in obs["array_call_refs"]:
             sym = ref["symbol"]
+            caller = ref.get("caller")
             delta = int(ref.get("offset_delta", 0))
-            values = unit_arrays.get(sym)
+            local_key = f"{caller}::{sym}" if caller else None
+            local_arrays = obs.get("local_integer_arrays", {})
+            unresolved_locals = set(obs.get("unresolved_local_arrays", ()))
+            values = None
             owner_src = src
-            if values is None and sym in global_arrays:
+            if local_key is not None and local_key in local_arrays:
+                values = local_arrays[local_key]
+            elif local_key is not None and local_key in unresolved_locals:
+                raise CompiledInputError(
+                    f"{src}: finite automatic array {sym} in {caller} passed to "
+                    f"{ref['function']} has an unresolved non-constant initializer"
+                )
+            elif sym in unit_arrays:
+                values = unit_arrays[sym]
+            elif sym in global_arrays:
                 owner_src, values = global_arrays[sym]
             if values is None:
                 continue
+            guarded = set(ref.get("guarded_sentinels", ()))
             if ref.get("is_shop"):
                 _, offset_table_name = WRAPPER_OFFSET_CALLS[ref["function"]]
                 offsets = unit_arrays.get(offset_table_name)
@@ -1738,6 +2248,8 @@ def validate_compiled_references(
                 if offsets is None:
                     offsets = [0, 1, 2]
                 for idx, base in enumerate(values):
+                    if base in guarded:
+                        continue
                     for offset in offsets:
                         _require_active(
                             base + delta + offset,
@@ -1747,6 +2259,8 @@ def validate_compiled_references(
                         table_count += 1
             else:
                 for idx, val in enumerate(values):
+                    if val in guarded:
+                        continue
                     _require_active(
                         val + delta,
                         owner_src,
@@ -1820,6 +2334,17 @@ def validate_compiled_references(
         )
         for tid, models in cont_by_target.items()
     }
+    item_name_targets: set[int] = set()
+    character_name_targets: set[int] = set()
+    for obs in observations:
+        for item in obs["retained_fields"]:
+            if item["field"] != "nameTextId" or item["value"] <= 0:
+                continue
+            if item["struct"] == "ItemData":
+                item_name_targets.add(item["value"])
+            elif item["struct"] == "CharacterData":
+                character_name_targets.add(item["value"])
+
     return continuations, {
         "observed_unit_count": len(observations),
         "direct_call_count": direct_count,
@@ -1829,4 +2354,6 @@ def validate_compiled_references(
         "event_message_count": event_msg_count,
         "event_portrait_count": event_portrait_count,
         "event_continuation_target_count": len(continuations),
+        "item_name_targets": sorted(item_name_targets),
+        "character_name_targets": sorted(character_name_targets),
     }

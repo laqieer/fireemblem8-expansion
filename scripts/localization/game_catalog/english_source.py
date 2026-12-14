@@ -176,6 +176,101 @@ def _encode_preprocessed_english_text(
     return data
 
 
+def _encode_preprocessed_native_english_text(
+    text: str,
+    definitions: Mapping[str, Tuple[int, ...]],
+    *,
+    source_name: str,
+) -> bytes:
+    """Encode English source bytes identically to textprocess.py (no CJK normalization)."""
+    text = text.replace("\r", "").replace("\n", "")
+    payload = bytearray()
+    position = 0
+    for match in _TOKEN_RE.finditer(text):
+        literal = text[position:match.start()]
+        if "[" in literal or "]" in literal:
+            raise GameCatalogError(f"{source_name}: malformed text token")
+        if "\x00" in literal:
+            raise GameCatalogError(f"{source_name}: literal text contains an embedded NUL")
+        payload.extend(literal.encode("utf-8"))
+        name = match.group(1)
+        if name not in definitions:
+            raise GameCatalogError(f"{source_name}: unknown text token [{name}]")
+        payload.extend(bytes(definitions[name]))
+        position = match.end()
+
+    literal = text[position:]
+    if "[" in literal or "]" in literal:
+        raise GameCatalogError(f"{source_name}: malformed text token")
+    if "\x00" in literal:
+        raise GameCatalogError(f"{source_name}: literal text contains an embedded NUL")
+    payload.extend(literal.encode("utf-8"))
+
+    data = bytes(payload)
+    if not data.endswith(b"\x00"):
+        raise GameCatalogError(f"{source_name}: message must end with [X]")
+    try:
+        tokenize_payload(data, source_name=source_name, native_english=True)
+    except ControlStreamError as error:
+        raise GameCatalogError(str(error)) from error
+    return data
+
+
+def load_native_english_source_entries(
+    texts_path: Path,
+    definitions_path: Path,
+    *,
+    target_count: int,
+) -> Tuple[EnglishSourceEntry, ...]:
+    """Load selected English messages with exact native textprocess.py byte payloads."""
+    definitions = load_english_definitions(definitions_path)
+    try:
+        parsed = textprocess.order_messages(
+            textprocess.parse_source_messages(texts_path, strict_directives=True),
+            str(texts_path),
+        )
+    except (OSError, UnicodeError, ValueError) as error:
+        raise GameCatalogError(f"{texts_path}: {error}") from error
+
+    by_id: Dict[int, EnglishSourceEntry] = {}
+    for message in parsed:
+        source_name = (
+            f"{message.file_path}:{message.line_number}: "
+            f"message 0x{message.idx:04X}"
+        )
+        native = _encode_preprocessed_native_english_text(
+            message.text, definitions, source_name=source_name
+        )
+        by_id[message.idx] = EnglishSourceEntry(
+            target_id=message.idx,
+            definition=message.definition,
+            source_text=message.source_text,
+            message_text=message.text,
+            encoded_bytes=native,
+            native_bytes=native,
+        )
+
+    expected = set(range(target_count))
+    actual = set(by_id)
+    if actual != expected:
+        missing = sorted(expected - actual)
+        extra = sorted(actual - expected)
+        detail = []
+        if missing:
+            detail.append(
+                "missing " + ", ".join(f"0x{value:04X}" for value in missing[:8])
+            )
+        if extra:
+            detail.append(
+                "extra " + ", ".join(f"0x{value:04X}" for value in extra[:8])
+            )
+        raise GameCatalogError(
+            f"{texts_path}: English source IDs do not match target range: "
+            + "; ".join(detail)
+        )
+    return tuple(by_id[target_id] for target_id in range(target_count))
+
+
 def load_english_source_entries(
     texts_path: Path,
     definitions_path: Path,
@@ -203,6 +298,9 @@ def load_english_source_entries(
             source_text=message.source_text,
             message_text=message.text,
             encoded_bytes=_encode_preprocessed_english_text(
+                message.text, definitions, source_name=source_name
+            ),
+            native_bytes=_encode_preprocessed_native_english_text(
                 message.text, definitions, source_name=source_name
             ),
         )

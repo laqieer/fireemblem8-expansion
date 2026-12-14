@@ -799,6 +799,226 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
                 validate_compiled_references(ctx_pair, target_count=3)
 
+    def test_pr530_review_native_bytes_opcodes_item_tact_and_char_substitutions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            # 1. Native bytes vs localized normalization:
+            #    [LQuote] = 0x41, 0x41 -> 2048 reps + NUL = 4097 native bytes (> 0x1000) -> REJECT!
+            defs_custom = work / "defs_custom.txt"
+            defs_custom.write_text(
+                "[X] = 0x00\n[LQuote] = 0x41, 0x41\n[TAB] = 0x81, 0x40\n"
+                "[BadExt] = 0x80, 0xFF\n[Bad1B] = 0x1E\n[Char0] = 0x80, 0x12\n",
+                encoding="ascii",
+            )
+            hdr = work / "msg.h"
+            hdr.write_text(
+                "#ifndef MSG_H\n#define MSG_H\n"
+                "#define MSG_000 0x0000\n#define MSG_001 0x0001\n#define MSG_002 0x0002\n"
+                "#define MSG_COUNT 0x0003\n#endif\n",
+                encoding="ascii",
+            )
+            texts = work / "texts.txt"
+            texts.write_text(
+                "## MSG_000\n" + "[LQuote]" * 2048 + "[X]\n"
+                "## MSG_001\nOk[X]\n## MSG_002\nOk[X]\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(GameCatalogError, "4097 bytes"):
+                admit_english_catalog(
+                    english_texts_path=texts,
+                    english_definitions_path=defs_custom,
+                    target_header_path=hdr,
+                    event_root_path=work,
+                )
+
+            #    Stock [TAB] = 0x81, 0x40 -> 2047 reps + 'A' + NUL = 4096 native bytes (6143 UTF-8) -> PASS!
+            texts.write_text(
+                "## MSG_000\n" + "[TAB]" * 2047 + "A[X]\n"
+                "## MSG_001\nOk[X]\n## MSG_002\nOk[X]\n",
+                encoding="ascii",
+            )
+            ok = admit_english_catalog(
+                english_texts_path=texts,
+                english_definitions_path=defs_custom,
+                target_header_path=hdr,
+                event_root_path=work,
+            )
+            self.assertEqual(ok["storage"]["max_payload_bytes"], 4096)
+
+            # 2. Unsupported 0x80 FF and 0x1E opcodes MUST fail English admission!
+            for bad_tok in ("[BadExt]", "[Bad1B]"):
+                with self.subTest(bad_tok=bad_tok):
+                    texts.write_text(
+                        f"## MSG_000\n{bad_tok}[X]\n## MSG_001\nOk[X]\n## MSG_002\nOk[X]\n",
+                        encoding="ascii",
+                    )
+                    with self.assertRaisesRegex(GameCatalogError, "unsupported.*control"):
+                        admit_english_catalog(
+                            english_texts_path=texts,
+                            english_definitions_path=defs_custom,
+                            target_header_path=hdr,
+                            event_root_path=work,
+                        )
+
+            # 3. Item name (GetItemName -> StrInsertTact) with 256 ASCII + NUL (257B) MUST fail
+            #    even with zero substitution tokens; 255 ASCII + NUL (256B) passes; dialogue 2000B passes.
+            texts.write_text(
+                "## MSG_000\n" + "D" * 2000 + "[X]\n"
+                "## MSG_001\n" + "I" * 256 + "[X]\n"
+                "## MSG_002\nOk[X]\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(GameCatalogError, "Tact transform scratch buffer"):
+                admit_english_catalog(
+                    english_texts_path=texts,
+                    english_definitions_path=defs_custom,
+                    target_header_path=hdr,
+                    event_root_path=work,
+                    item_name_targets=(1,),
+                )
+            texts.write_text(
+                "## MSG_000\n" + "D" * 2000 + "[X]\n"
+                "## MSG_001\n" + "I" * 255 + "[X]\n"
+                "## MSG_002\nOk[X]\n",
+                encoding="ascii",
+            )
+            admit_english_catalog(
+                english_texts_path=texts,
+                english_definitions_path=defs_custom,
+                target_header_path=hdr,
+                event_root_path=work,
+                item_name_targets=(1,),
+            )
+
+            # 4. Character-name substitutions: 300B character name + 3 [Char0] controls = 901B > 0x356 -> FAIL!
+            texts.write_text(
+                "## MSG_000\n[Char0][Char0][Char0][X]\n"
+                "## MSG_001\n" + "C" * 300 + "[X]\n"
+                "## MSG_002\nOk[X]\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(GameCatalogError, "901 bytes.*0x356"):
+                admit_english_catalog(
+                    english_texts_path=texts,
+                    english_definitions_path=defs_custom,
+                    target_header_path=hdr,
+                    event_root_path=work,
+                    character_name_targets=(1,),
+                )
+            #    20B character name + 3 [Char0] controls = 61B <= 0x356 -> PASS!
+            texts.write_text(
+                "## MSG_000\n[Char0][Char0][Char0][X]\n"
+                "## MSG_001\n" + "C" * 20 + "[X]\n"
+                "## MSG_002\nOk[X]\n",
+                encoding="ascii",
+            )
+            admit_english_catalog(
+                english_texts_path=texts,
+                english_definitions_path=defs_custom,
+                target_header_path=hdr,
+                event_root_path=work,
+                character_name_targets=(1,),
+            )
+
+    def test_pr530_review_optimize_ifdef_event_checks_auto_arrays_and_nested_inits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            src = work / "probe.c"
+
+            # 1. Release -O2 preprocessing preserves __OPTIMIZE__ branches!
+            src.write_text(
+                '#include "global.h"\n'
+                "void OptOnly(void) {\n"
+                "#ifdef __OPTIMIZE__\n"
+                "    GetStringFromIndex(99);\n"
+                "#else\n"
+                "    GetStringFromIndex(1);\n"
+                "#endif\n"
+                "}\n",
+                encoding="ascii",
+            )
+            ctx_rel = _write_context(
+                work / "ctx_rel.json",
+                [_unit_dict(self.compiler, logical_source="src/probe.c", source_path=src,
+                            object_path=work / "probe_rel.o", extra_flags=("-O2", "-g0", "-DNDEBUG"))],
+            )
+            ctx_dbg = _write_context(
+                work / "ctx_dbg.json",
+                [_unit_dict(self.compiler, logical_source="src/probe.c", source_path=src,
+                            object_path=work / "probe_dbg.o", extra_flags=("-O0", "-g2"))],
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx_rel, target_count=3)
+            validate_compiled_references(ctx_dbg, target_count=3)
+
+            # 2. Event check opcodes (CHECK_EVENTID/CHECK_EVBIT/CHECK_MODE) preserve EVT_SLOT_2!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "EAstdlib.h"\n'
+                "CONST_DATA EventListScr EventScr_SlotPreserved[] = {\n"
+                "    SVAL(EVT_SLOT_2, 99)\n"
+                "    CHECK_EVENTID(1)\n"
+                "    CHECK_MODE\n"
+                "    TEXTSHOW(-1)\n"
+                "    TEXTEND\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx_dbg, target_count=3)
+
+            # 3. Finite automatic stack arrays (like src/classchg-event.c msgs[3]) are admitted!
+            src.write_text(
+                '#include "global.h"\n'
+                "void StackArr(int i) {\n"
+                "    const u16 ids[2] = { 1, 99 };\n"
+                "    GetStringFromIndex(ids[i]);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx_dbg, target_count=3)
+
+            #    Non-constant finite automatic array fails closed!
+            src.write_text(
+                '#include "global.h"\n'
+                "void UnresolvedStackArr(int i, u16 dyn) {\n"
+                "    u16 ids[2] = { 1, dyn };\n"
+                "    GetStringFromIndex(ids[i]);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved non-constant initializer"):
+                validate_compiled_references(ctx_dbg, target_count=3)
+
+            # 4. Nested automatic struct initializers resolve each nested field against its
+            #    declaring DWARF struct type (catching Inner.msgId=99 and excluding Inner.helpId=ExpansionMsgId).
+            src.write_text(
+                '#include "global.h"\n#include "expansion_locale.h"\n'
+                "struct Inner { u16 msgId; ExpansionMsgId helpId; };\n"
+                "struct Outer { u16 textId; struct Inner inner; };\n"
+                "void NestedBad(void) {\n"
+                "    struct Outer o = { .textId = 1, .inner = { .msgId = 99, .helpId = 1 } };\n"
+                "    (void)o;\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx_dbg, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n#include "expansion_locale.h"\n'
+                "struct Inner { u16 msgId; ExpansionMsgId helpId; };\n"
+                "struct Outer { u16 textId; struct Inner inner; };\n"
+                "void NestedExcludedOk(void) {\n"
+                "    struct Outer o = { .textId = 1, .inner = { .msgId = 1, .helpId = 999 } };\n"
+                "    (void)o;\n"
+                "}\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx_dbg, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()

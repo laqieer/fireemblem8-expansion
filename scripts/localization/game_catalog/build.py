@@ -78,6 +78,7 @@ from .english_source import (
     encode_english_source_text,
     load_english_definitions,
     load_english_source_entries,
+    load_native_english_source_entries,
     validate_english_source_header,
 )
 from .compiled_inputs import (
@@ -793,6 +794,8 @@ def _validate_final_catalog_payloads(
     font_root_path: Path = Path("."),
     font_metrics: SelectedFontMetrics | None = None,
     max_storage_bytes: int | None = None,
+    character_name_targets: frozenset[int] | None = None,
+    item_name_targets: frozenset[int] | None = None,
 ) -> Dict[str, int]:
     totals = Counter()
     max_talk_line_width = 0
@@ -810,6 +813,30 @@ def _validate_final_catalog_payloads(
             ),
         )
     )
+    en_char_max = (
+        max(
+            (
+                len(english_entries[tid].encoded_bytes) - 1
+                for tid in character_name_targets
+                if 0 <= tid < len(english_entries)
+            ),
+            default=None,
+        )
+        if character_name_targets
+        else None
+    )
+    en_item_max = (
+        max(
+            (
+                len(english_entries[tid].encoded_bytes) - 1
+                for tid in item_name_targets
+                if 0 <= tid < len(english_entries)
+            ),
+            default=None,
+        )
+        if item_name_targets
+        else None
+    )
     try:
         for entry in english_entries:
             validate_final_payload_storage(
@@ -817,11 +844,19 @@ def _validate_final_catalog_payloads(
                 source_name=f"English target 0x{entry.target_id:04X}",
                 max_storage_bytes=storage_limit,
                 english_native_buffers=False,
+                native_english=False,
+                force_tact_transform=(
+                    item_name_targets is not None
+                    and entry.target_id in item_name_targets
+                ),
+                char_substitution_max_bytes=en_char_max,
+                item_substitution_max_bytes=en_item_max,
             )
             validate_english_control_stream(
                 entry.encoded_bytes,
                 target_id=entry.target_id,
                 portrait_map=portrait_map,
+                native_english=False,
             )
     except ControlStreamError as error:
         raise GameCatalogError(str(error)) from error
@@ -832,6 +867,40 @@ def _validate_final_catalog_payloads(
             )
         except ControlStreamError as error:
             raise GameCatalogError(str(error)) from error
+        loc_char_max = (
+            max(
+                (
+                    len(
+                        bundle.entries[tid].encoded_bytes
+                        if bundle.entries[tid].encoded_bytes is not None
+                        else english_entries[tid].encoded_bytes
+                    )
+                    - 1
+                    for tid in character_name_targets
+                    if 0 <= tid < len(bundle.entries)
+                ),
+                default=None,
+            )
+            if character_name_targets
+            else None
+        )
+        loc_item_max = (
+            max(
+                (
+                    len(
+                        bundle.entries[tid].encoded_bytes
+                        if bundle.entries[tid].encoded_bytes is not None
+                        else english_entries[tid].encoded_bytes
+                    )
+                    - 1
+                    for tid in item_name_targets
+                    if 0 <= tid < len(bundle.entries)
+                ),
+                default=None,
+            )
+            if item_name_targets
+            else None
+        )
         for entry in bundle.entries:
             if entry.encoded_bytes is None:
                 continue
@@ -842,6 +911,13 @@ def _validate_final_catalog_payloads(
                     source_name=f"{bundle.locale} target 0x{entry.target_id:04X}",
                     max_storage_bytes=storage_limit,
                     english_native_buffers=False,
+                    native_english=False,
+                    force_tact_transform=(
+                        item_name_targets is not None
+                        and entry.target_id in item_name_targets
+                    ),
+                    char_substitution_max_bytes=loc_char_max,
+                    item_substitution_max_bytes=loc_item_max,
                 )
                 stats = validate_final_payload(
                     entry.encoded_bytes,
@@ -1374,14 +1450,6 @@ def build_game_catalog(
         for bundle in locale_bundles
     }
     english_report = _english_report(english_bundle, suffix_share=suffix_share)
-    final_payload_validation = _validate_final_catalog_payloads(
-        locale_bundles=locale_bundles,
-        english_entries=english_entries,
-        portrait_map=portrait_map,
-        font_root_path=font_root_path,
-        font_metrics=font_metrics,
-        max_storage_bytes=max_storage_bytes,
-    )
     compiled_models = None
     reference_validation = None
     if compile_context_path is not None:
@@ -1392,6 +1460,26 @@ def build_game_catalog(
             valid_portrait_ids=valid_portrait_ids,
             observations_dir=observations_dir,
         )
+    observed_char_names = (
+        frozenset(reference_validation.get("character_name_targets", ()))
+        if reference_validation is not None
+        else None
+    )
+    observed_item_names = (
+        frozenset(reference_validation.get("item_name_targets", ()))
+        if reference_validation is not None
+        else None
+    )
+    final_payload_validation = _validate_final_catalog_payloads(
+        locale_bundles=locale_bundles,
+        english_entries=english_entries,
+        portrait_map=portrait_map,
+        font_root_path=font_root_path,
+        font_metrics=font_metrics,
+        max_storage_bytes=max_storage_bytes,
+        character_name_targets=observed_char_names,
+        item_name_targets=observed_item_names,
+    )
     try:
         control_validation = validate_event_continuations(
             english_payloads=tuple(entry.encoded_bytes for entry in english_entries),
@@ -1506,10 +1594,12 @@ def admit_english_catalog(
     portrait_map_path: Path = DEFAULT_PORTRAIT_MAP_PATH,
     portrait_root_path: Path = Path("."),
     max_storage_bytes: int = ENGLISH_STORAGE_BYTES,
+    item_name_targets: Sequence[int] | None = None,
+    character_name_targets: Sequence[int] | None = None,
 ) -> Dict[str, Any]:
     """Run EN/qps-only source, allocation, control, storage, and reference admission."""
     target_count = len(load_fe8u_target_ids(target_header_path))
-    english_entries = load_english_source_entries(
+    english_entries = load_native_english_source_entries(
         english_texts_path,
         english_definitions_path,
         target_count=target_count,
@@ -1519,28 +1609,6 @@ def admit_english_catalog(
         portrait_map = load_portrait_operand_map(
             portrait_map_path, repo_root=portrait_root_path,
         )
-    except ControlStreamError as error:
-        raise GameCatalogError(str(error)) from error
-
-    max_payload_bytes = 0
-    max_expanded_bytes = 0
-    total_face_operands = 0
-    try:
-        for entry in english_entries:
-            storage = validate_final_payload_storage(
-                entry.encoded_bytes,
-                source_name=f"English target 0x{entry.target_id:04X}",
-                max_storage_bytes=max_storage_bytes,
-                english_native_buffers=True,
-            )
-            stream = validate_english_control_stream(
-                entry.encoded_bytes,
-                target_id=entry.target_id,
-                portrait_map=portrait_map,
-            )
-            max_payload_bytes = max(max_payload_bytes, storage["payload_bytes"])
-            max_expanded_bytes = max(max_expanded_bytes, storage["expanded_bytes"])
-            total_face_operands += stream["face_operand_count"]
     except ControlStreamError as error:
         raise GameCatalogError(str(error)) from error
 
@@ -1554,12 +1622,85 @@ def admit_english_catalog(
             valid_portrait_ids=valid_portrait_ids,
             observations_dir=observations_dir,
         )
+
+    effective_item_names = frozenset(
+        item_name_targets
+        if item_name_targets is not None
+        else (
+            reference_validation.get("item_name_targets", ())
+            if reference_validation is not None
+            else ()
+        )
+    )
+    effective_char_names = frozenset(
+        character_name_targets
+        if character_name_targets is not None
+        else (
+            reference_validation.get("character_name_targets", ())
+            if reference_validation is not None
+            else ()
+        )
+    )
+    char_sub_max = (
+        max(
+            (
+                len(english_entries[tid].raw_native_bytes) - 1
+                for tid in effective_char_names
+                if 0 <= tid < target_count
+            ),
+            default=None,
+        )
+        if effective_char_names
+        else None
+    )
+    item_sub_max = (
+        max(
+            (
+                len(english_entries[tid].raw_native_bytes) - 1
+                for tid in effective_item_names
+                if 0 <= tid < target_count
+            ),
+            default=None,
+        )
+        if effective_item_names
+        else None
+    )
+
+    max_payload_bytes = 0
+    max_expanded_bytes = 0
+    total_face_operands = 0
+    try:
+        for entry in english_entries:
+            payload = entry.raw_native_bytes
+            storage = validate_final_payload_storage(
+                payload,
+                source_name=f"English target 0x{entry.target_id:04X}",
+                max_storage_bytes=max_storage_bytes,
+                english_native_buffers=True,
+                native_english=True,
+                force_tact_transform=(entry.target_id in effective_item_names),
+                char_substitution_max_bytes=char_sub_max,
+                item_substitution_max_bytes=item_sub_max,
+            )
+            stream = validate_english_control_stream(
+                payload,
+                target_id=entry.target_id,
+                portrait_map=portrait_map,
+                native_english=True,
+            )
+            max_payload_bytes = max(max_payload_bytes, storage["payload_bytes"])
+            max_expanded_bytes = max(max_expanded_bytes, storage["expanded_bytes"])
+            total_face_operands += stream["face_operand_count"]
+    except ControlStreamError as error:
+        raise GameCatalogError(str(error)) from error
+
     try:
         continuation_validation = validate_event_continuations(
-            english_payloads=tuple(entry.encoded_bytes for entry in english_entries),
+            english_payloads=tuple(entry.raw_native_bytes for entry in english_entries),
             localized_payloads={},
             event_root=event_root_path,
             models=compiled_models,
+            native_english=True,
         )
     except ControlStreamError as error:
         raise GameCatalogError(str(error)) from error
