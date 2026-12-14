@@ -86,3 +86,5 @@ The typed State and Engine diagnostics procedure is
 [`TC-DEBUGTOOLS-DIAGNOSTICS-001`](debugtools.md#tc-debugtools-diagnostics-001-typed-state-and-engine-diagnostics).
 The deduplicated default debug-hotkey compile procedure is
 [`TC-DEBUGTOOLS-DEFAULT-DEDUP-001`](debugtools.md#tc-debugtools-default-dedup-001-deduplicated-default-debug-hotkey-compile).
+The debugtools override-ID registry guard procedure is
+[`TC-DEBUGTOOLS-OVERRIDE-DEDUP-001`](debugtools.md#tc-debugtools-override-dedup-001-real-guard-debug-override-id-registry-and-negative-controls).
