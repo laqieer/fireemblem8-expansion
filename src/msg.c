@@ -44,8 +44,8 @@ EWRAM_DATA struct MsgBuffer sMsgString = {0};
 EWRAM_DATA int sActiveMsg = 0;
 
 #if defined(MODERN) && !FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
-static EWRAM_DATA bool8 sActiveMsgValid = FALSE;
-static EWRAM_DATA bool8 sActiveMsgSpillsBuffer1 = FALSE;
+/* 0 = invalid, 1 = valid within buffer1, 2 = valid and spilled past buffer1 */
+static EWRAM_DATA u8 sActiveMsgValid = 0;
 #endif
 
 #if FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
@@ -108,16 +108,16 @@ static void WriteBoundedMsgMarker(
 #endif
 
 #if defined(MODERN) && !FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
+u32 CallARM_DecompTextBounded(
+    const u8 *input,
+    char *buffer,
+    u32 capacity,
+    const u32 *table,
+    u32 rootNode);
+
 static bool NativeMsgDecodeBounded(int index, char *buffer, u32 capacity, u32 *decodedLength)
 {
-    const u8 *input;
-    const u32 *current;
-    u32 node;
-    u32 symbol;
     u32 length;
-    u32 bits;
-    u32 remainingBits;
-    u32 needed;
 
     if (decodedLength != NULL)
         *decodedLength = 0;
@@ -131,44 +131,20 @@ static bool NativeMsgDecodeBounded(int index, char *buffer, u32 capacity, u32 *d
         return FALSE;
     }
 
-    input = gMsgTable[index];
-    length = 0;
-    bits = 0;
-    remainingBits = 0;
-    for (;;)
+    length = CallARM_DecompTextBounded(
+        gMsgTable[index],
+        buffer,
+        capacity,
+        gMsgHuffmanTable,
+        *gMsgHuffmanTableRoot);
+    if (length == 0u)
     {
-        current = gMsgHuffmanTableRoot;
-        do
-        {
-            if (remainingBits == 0)
-            {
-                bits = *input++;
-                remainingBits = 8;
-            }
-            node = *current;
-            current = &gMsgHuffmanTable[(bits & 1) ? node >> 16 : node & 0xFFFF];
-            bits >>= 1;
-            remainingBits--;
-            node = *current;
-        } while ((node & 0x80000000u) == 0);
-
-        symbol = node & 0xFFFF;
-        needed = (symbol & 0xFF00) ? 2 : 1;
-        if (needed > capacity - length)
-        {
-            WriteBoundedMsgMarker(buffer, capacity, LOCALIZED_GAME_TEXT_MARKER_OVERFLOW);
-            return FALSE;
-        }
-        buffer[length++] = symbol & 0xFF;
-        if (needed == 2)
-            buffer[length++] = symbol >> 8;
-        else if (symbol == 0)
-        {
-            if (decodedLength != NULL)
-                *decodedLength = length;
-            return TRUE;
-        }
+        WriteBoundedMsgMarker(buffer, capacity, LOCALIZED_GAME_TEXT_MARKER_OVERFLOW);
+        return FALSE;
     }
+    if (decodedLength != NULL)
+        *decodedLength = length;
+    return TRUE;
 }
 #endif
 
@@ -1116,8 +1092,8 @@ InsertPrefix(char *str, const char *prefix, bool capital)
     selectedPrefix = prefix == NULL ? GetStrPrefix((s8 *)str, capital) : prefix;
     prefixLength = NativeMsgUnboundedLength(selectedPrefix);
     capacity = str == (char *)MSG_BUFFER5 ? sizeof(sMsgString.buffer5) : 0;
-    if (capacity != 0 && sActiveMsgSpillsBuffer1)
-        sActiveMsgValid = FALSE;
+    if (capacity != 0 && sActiveMsgValid == 2)
+        sActiveMsgValid = 0;
 
     if (capacity == 0)
     {
@@ -1301,8 +1277,7 @@ char * GetStringFromIndex(int index)
     if (ok)
         SetMsgTerminator((signed char *)MSG_BUFFER1);
     sActiveMsg = index;
-    sActiveMsgValid = ok;
-    sActiveMsgSpillsBuffer1 = ok && (decodedLength > sizeof(sMsgString.buffer1));
+    sActiveMsgValid = ok ? (decodedLength > sizeof(sMsgString.buffer1) ? 2 : 1) : 0;
 #else
     CallARM_DecompText((const char *)gMsgTable[index], (char *)MSG_BUFFER1);
     SetMsgTerminator((signed char *)MSG_BUFFER1);
@@ -1445,8 +1420,8 @@ char * StringInsertSpecialPrefixByCtrl(void)
     char *result = NativeMsgTransform(
         MSG_BUFFER2, sizeof(sMsgString.buffer2),
         MSG_BUFFER3, sizeof(sMsgString.buffer3), TRUE);
-    if (sActiveMsgSpillsBuffer1)
-        sActiveMsgValid = FALSE;
+    if (sActiveMsgValid == 2)
+        sActiveMsgValid = 0;
     return result;
 #else
     u8 * r5 = MSG_BUFFER2;
@@ -1558,8 +1533,8 @@ char * StrInsertTact(void)
     char *result = NativeMsgTransform(
         MSG_BUFFER4, sizeof(sMsgString.buffer4),
         MSG_BUFFER5, sizeof(sMsgString.buffer5), FALSE);
-    if (sActiveMsgSpillsBuffer1)
-        sActiveMsgValid = FALSE;
+    if (sActiveMsgValid == 2)
+        sActiveMsgValid = 0;
     return result;
 #else
     u8 * r5 = MSG_BUFFER4;
