@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 20
+OBSERVATION_SCHEMA_VERSION = 21
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _UNKNOWN_QUEUE_TAG = "__unknown_queue__"
@@ -3821,6 +3821,9 @@ def _dominating_scalar_excluded_sentinels(
                 if not write_re.search(region) and not label_re.search(region) and not call_re.search(region):
                     excluded.add(val)
             continue
+        # op == "==": never exclude sentinel when call_pos is inside the equality branch (4924890927).
+        if then_start <= call_pos <= then_end:
+            continue
         after = then_end + 1
         while after < len(block) and block[after].isspace():
             after += 1
@@ -4797,8 +4800,12 @@ def _parse_tree_original(
         for assign_pos, lhs_key, rhs_txt in scalar_assign_stmts:
             _collect_scalar_rhs(lhs_key, rhs_txt, assign_pos)
 
-        # Fixed-point propagate scalar-to-scalar table & literal provenance with outermost-first casts (4924688538).
-        for _ in range(8):
+        # Fixed-point propagate scalar-to-scalar table & literal provenance with outermost-first casts (4924688538, 4924890995).
+        # Run until true fixed point (bounding cyclic self-increment growth by widening to unresolved).
+        _MAX_SCALAR_ORIGINS = 128
+        max_fp_iters = max(64, len(scalar_copy_edges) * 2 + 4)
+        fp_converged = False
+        for _ in range(max_fp_iters):
             progressed = False
             for dest_key, src_key, s_delta, s_base_casts, s_outer_casts, s_unres, raw_s, assign_pos in scalar_copy_edges:
                 src_origins = scalar_table_origins.get(src_key)
@@ -4863,11 +4870,29 @@ def _parse_tree_original(
                         else:
                             new_entry = (t_sym, t_lkey, 0, [], [], merged_guards, raw_s, o_psp)
                         if new_entry not in bucket:
-                            bucket.append(new_entry)
-                            progressed = True
+                            if len(bucket) >= _MAX_SCALAR_ORIGINS:
+                                if dest_key not in scalar_unresolved_assigns:
+                                    scalar_unresolved_assigns.add(dest_key)
+                                    progressed = True
+                            else:
+                                bucket.append(new_entry)
+                                progressed = True
                 if src_key in scalar_const_origins:
+                    assign_enc = _enclosing_scopes(scopes, assign_pos)
+                    src_c_guards = set(
+                        _dominating_scalar_excluded_sentinels(
+                            masked_block,
+                            assign_pos,
+                            src_key[1],
+                            min_guard_pos=src_key[0][0],
+                            enclosing_call_scopes=assign_enc,
+                            ident_decl_scopes=ident_decl_scopes,
+                        )
+                    )
                     cbucket = scalar_const_origins.setdefault(dest_key, [])
                     for cv in scalar_const_origins[src_key]:
+                        if cv in src_c_guards:
+                            continue
                         if s_unres:
                             if dest_key not in scalar_unresolved_assigns:
                                 scalar_unresolved_assigns.add(dest_key)
@@ -4877,8 +4902,13 @@ def _parse_tree_original(
                                 _apply_c_int_casts(cv, s_base_casts) + s_delta, s_outer_casts
                             )
                             if eff_cv not in cbucket:
-                                cbucket.append(eff_cv)
-                                progressed = True
+                                if len(cbucket) >= _MAX_SCALAR_ORIGINS:
+                                    if dest_key not in scalar_unresolved_assigns:
+                                        scalar_unresolved_assigns.add(dest_key)
+                                        progressed = True
+                                else:
+                                    cbucket.append(eff_cv)
+                                    progressed = True
                 if src_key in scalar_unresolved_assigns and dest_key not in scalar_unresolved_assigns:
                     scalar_unresolved_assigns.add(dest_key)
                     progressed = True
@@ -4893,7 +4923,11 @@ def _parse_tree_original(
                         bucket.append(new_entry)
                         progressed = True
             if not progressed:
+                fp_converged = True
                 break
+        if not fp_converged:
+            for dest_key, *_ in scalar_copy_edges:
+                scalar_unresolved_assigns.add(dest_key)
 
         # If a table-backed scalar is reassigned from an untracked scalar/parameter
         # (`int id = sIds[i]; id = dyn;`), its value set is no longer finite (4924688499).
@@ -5098,7 +5132,7 @@ def _parse_tree_original(
                 typedef_int_specs=typedef_int_specs,
             )
             s_vkey = _resolve_ident_key(pos, s_ident) if re.fullmatch(r"[A-Za-z_]\w*", s_ident) else None
-            if s_vkey is not None and s_vkey in scalar_table_origins:
+            if s_vkey is not None and (s_vkey in scalar_table_origins or s_vkey in scalar_const_origins):
                 eff_outer = list(all_casts)
                 if (
                     eff_outer
@@ -5116,7 +5150,7 @@ def _parse_tree_original(
                     enclosing_call_scopes=pos_enc,
                     ident_decl_scopes=ident_decl_scopes,
                 )
-                for origin in scalar_table_origins[s_vkey]:
+                for origin in scalar_table_origins.get(s_vkey, ()):
                     t_sym, t_lkey, c_delta, c_base, c_outer, c_guards, c_unres, c_psp = _combine_scalar_origin_with_use(
                         origin, use_delta, s_base_casts, eff_outer, any_unres or s_base_unres, raw_expr.strip(), sc_guards
                     )
@@ -5141,7 +5175,20 @@ def _parse_tree_original(
                         if c_guards:
                             fref["guarded_sentinels"] = c_guards
                     field_table_refs.append(fref)
-                # Also validate literal reassignments reaching this table-backed scalar (4924688499).
+                # Validate literal-backed scalars both standalone and alongside table provenance (4924688499, 4924891033).
+                if (
+                    s_vkey not in scalar_table_origins
+                    and (s_vkey in scalar_unresolved_assigns or s_vkey in mutated_scalars)
+                    and strict_unresolved
+                ):
+                    local_fields.append({
+                        "symbol": field_symbol,
+                        "struct": struct_label,
+                        "field": fname,
+                        "value": -1,
+                        "unresolved_mutation": unresolved_label or raw_expr.strip(),
+                    })
+                    return
                 for cv in scalar_const_origins.get(s_vkey, ()):
                     if cv in sc_guards:
                         continue
@@ -5436,7 +5483,7 @@ def _parse_tree_original(
                         typedef_int_specs=typedef_int_specs,
                     )
                     s_vkey = _resolve_ident_key(call_pos, s_ident) if re.fullmatch(r"[A-Za-z_]\w*", s_ident) else None
-                    if s_vkey is not None and s_vkey in scalar_table_origins:
+                    if s_vkey is not None and (s_vkey in scalar_table_origins or s_vkey in scalar_const_origins):
                         eff_outer_casts = list(all_casts)
                         if (
                             eff_outer_casts
@@ -5454,7 +5501,7 @@ def _parse_tree_original(
                             enclosing_call_scopes=call_enclosing,
                             ident_decl_scopes=ident_decl_scopes,
                         )
-                        for origin in scalar_table_origins[s_vkey]:
+                        for origin in scalar_table_origins.get(s_vkey, ()):
                             t_sym, t_lkey, c_delta, c_base, c_outer, c_guards, c_unres, c_psp = _combine_scalar_origin_with_use(
                                 origin,
                                 use_delta,
@@ -5485,7 +5532,7 @@ def _parse_tree_original(
                                 if c_guards:
                                     ref_entry["guarded_sentinels"] = c_guards
                             array_call_refs.append(ref_entry)
-                        # Also validate literal reassignments reaching this table-backed scalar (4924688499).
+                        # Validate literal-backed scalars both standalone and alongside table provenance (4924688499, 4924891033).
                         for cv in scalar_const_origins.get(s_vkey, ()):
                             if cv in sc_guards:
                                 continue

@@ -4174,6 +4174,83 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             )
             validate_compiled_references(ctx, target_count=3)
 
+            # 35 (Round-40 — review 6345278730):
+            # (a) `if (id == 99) { GetStringFromIndex(id); return; }` MUST NOT exclude 99 inside the equality branch (4924890927):
+            src.write_text(
+                '#include "global.h"\n'
+                "static const u16 sEqIds[2] = { 1, 99 };\n"
+                "void InsideEqBranch(int i) {\n"
+                "    int id = sEqIds[i];\n"
+                "    if (id == 99) { GetStringFromIndex(id); return; }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (b) Reverse-ordered 10-step scalar copy chain converges to full fixed point (4924890995):
+            src.write_text(
+                '#include "global.h"\n'
+                "static const u16 sChainIds[2] = { 1, 99 };\n"
+                "void LongChain(int i, int k) {\n"
+                "    int v0 = 0, v1 = 0, v2 = 0, v3 = 0, v4 = 0, v5 = 0, v6 = 0, v7 = 0, v8 = 0, v9 = 0, v10 = 0;\n"
+                "    for (; k > 0; k--) {\n"
+                "        v10 = v9; v9 = v8; v8 = v7; v7 = v6; v6 = v5;\n"
+                "        v5 = v4; v4 = v3; v3 = v2; v2 = v1; v1 = v0;\n"
+                "        v0 = sChainIds[i];\n"
+                "    }\n"
+                "    GetStringFromIndex(v10);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (c) Standalone literal-backed scalars (without table provenance) validate direct, shop, and field writes (4924891033):
+            src.write_text(
+                '#include "global.h"\n'
+                "void StandaloneLitBad(void) { int id = 99; GetStringFromIndex(id); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n#include "bmshop.h"\n'
+                "int CONST_DATA gShopDialogueOffsetLut[3] = { 0, 1, 2 };\n"
+                "void StandaloneShopLitBad(struct ProcShop *proc) { int base = 2; StartShopDialogue(base, proc); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=4)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "struct LitFieldRow { u16 msgId; };\n"
+                "void StandaloneFieldGood(void) {\n"
+                "    int id = 1;\n"
+                "    struct LitFieldRow row = { .msgId = 0 };\n"
+                "    row.msgId = id;\n"
+                "    GetStringFromIndex(row.msgId);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "struct LitFieldRow { u16 msgId; };\n"
+                "void StandaloneFieldBad(void) {\n"
+                "    int id = 99;\n"
+                "    struct LitFieldRow row = { .msgId = 0 };\n"
+                "    row.msgId = id;\n"
+                "    GetStringFromIndex(row.msgId);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()
