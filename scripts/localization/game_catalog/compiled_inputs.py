@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 16
+OBSERVATION_SCHEMA_VERSION = 18
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -53,7 +53,10 @@ _SLOT_C_BAD_OP_TAG = "__slot_c_unsupported__"
 _UNKNOWN_QUEUE_TAG = "__unknown_queue__"
 # CgText auto-size (src/cgtext.c:297-309): PutTalkBubbleTm renders (boxWidth + 2) tiles
 # on the 30-tile GBA screen, capping auto-sized inner width at 28 tiles (224px).
+# Fixed widths (CG_TEXT_FLAG_0 no-bubble) cannot exceed the 30-tile (240px) GBA viewport
+# / 32-tile InitSpriteText u8 Text.x buffer capacity.
 _CG_AUTO_MAX_PIXELS = 224
+_CG_FIXED_MAX_TILES = 30
 # Direct System-font callers whose backing Text allocation is narrower than 30 tiles:
 # - PutSioText draws into gSioTexts[text_idx] (24 tiles = 192px, src/sio_main2.c:105-106)
 # - SetPrepScreenMenuItem draws arg3 label into InitText(..., 7) (7 tiles = 56px, src/prep_menuproc.c:599)
@@ -61,15 +64,51 @@ _DIRECT_SYSTEM_PIXEL_LIMITS: Mapping[str, int] = {
     "PutSioText": 192,
     "SetPrepScreenMenuItem": 56,
 }
-_QUEUE_MUTATION_RE = re.compile(
-    r"\b(?:gEventSlotQueue|SlotQueuePush|SlotQueuePop)\b"
-    r"|\bgEventSlots\s*\[\s*(?:0x[dD]|13|EVT_SLOT_D)\s*\]"
-    r"|(?:->|\.)[A-Za-z_]\w*\s*\(|\(\s*\*\s*[A-Za-z_]\w*[^)]*\)\s*\("
+_INDIRECT_CALL_RE = re.compile(
+    r"(?:->|\.)[A-Za-z_]\w*\s*\(|\(\s*\*\s*[A-Za-z_]\w*[^)]*\)\s*\("
 )
-_SLOT_C_MUTATION_RE = re.compile(
-    r"\bSetEventSlotC\b"
-    r"|\bgEventSlots\s*\[\s*(?:0x[cC]|12|EVT_SLOT_C)\s*\]"
-    r"|(?:->|\.)[A-Za-z_]\w*\s*\(|\(\s*\*\s*[A-Za-z_]\w*[^)]*\)\s*\("
+_QUEUE_API_RE = re.compile(r"\b(?:gEventSlotQueue|SlotQueuePush|SlotQueuePop)\b")
+_EVENT_SLOTS_REF_RE = re.compile(
+    r"\bgEventSlots\b(?:\s*\[\s*(0[xX][0-9A-Fa-f]+|\d+)\s*\])?"
+)
+_BRANCH_OR_EXIT_RE = re.compile(r"\b(?:if|else|switch|case|for|while|do|goto|return)\b|\?")
+
+
+def _classify_event_slot_mutations(masked_block: str) -> tuple[bool, bool, bool, bool]:
+    """Classify a function body's queue/Slot-C mutation behavior conservatively.
+
+    Returns (mutates_queue, mutates_slot_c, mutates_raw_slot_c, unconditional_slot_c).
+    Any non-literal gEventSlots access (e.g. `gEventSlots[index]`, `u32 *s = gEventSlots;`)
+    conservatively marks both queue and raw Slot-C mutation.
+    """
+    has_indirect = bool(_INDIRECT_CALL_RE.search(masked_block))
+    mut_queue = has_indirect or bool(_QUEUE_API_RE.search(masked_block))
+    has_set_slot_c = bool(re.search(r"\bSetEventSlotC\b", masked_block))
+    mut_raw_slot_c = False
+    mut_slot_c = has_indirect or has_set_slot_c
+    for m in _EVENT_SLOTS_REF_RE.finditer(masked_block):
+        lit_idx = m.group(1)
+        if lit_idx is None:
+            # Non-literal index (gEventSlots[i]) or address escape (u32 *p = gEventSlots).
+            mut_queue = True
+            mut_slot_c = True
+            mut_raw_slot_c = True
+        else:
+            idx_val = int(lit_idx, 0)
+            if idx_val == 0xC:
+                mut_slot_c = True
+                mut_raw_slot_c = True
+            elif idx_val == 0xD:
+                mut_queue = True
+    uncond_slot_c = False
+    if has_set_slot_c and not mut_raw_slot_c and not has_indirect:
+        set_m = re.search(r"\bSetEventSlotC\b", masked_block)
+        if set_m is not None and not _BRANCH_OR_EXIT_RE.search(masked_block[: set_m.start()]):
+            uncond_slot_c = True
+    return mut_queue, mut_slot_c, mut_raw_slot_c, uncond_slot_c
+_CALLBACK_TABLE_DISPATCH_RE = re.compile(
+    r"\b(?:StartMenu|StartMenuExt|StartMenuAdjusted|StartOrphanMenu|StartOrphanMenuAdjusted|"
+    r"Proc_Start|Proc_StartBlocking)\s*\(\s*(?:\([^)]*\)\s*)*&?\s*([A-Za-z_]\w*)"
 )
 _C_CALL_KEYWORDS = frozenset((
     "if", "else", "for", "while", "switch", "return", "sizeof", "do", "case",
@@ -1109,6 +1148,24 @@ def _collect_struct_fields(
                 "value": data_val,
             })
         return
+    if struct_name in ("EndingTitleEnt", "CharacterEndingEnt"):
+        # Ending tables terminate on pid == 0 (EndingTitleEnt) or type == 0
+        # (CharacterEndingEnt), NOT on titleTextId/textId == 0 (src/ending_details.c:822,1110).
+        disc_field = "pid" if struct_name == "EndingTitleEnt" else "type"
+        for child_off in die["children"]:
+            child = dies[child_off]
+            if child["tag"] != "DW_TAG_member" or "DW_AT_bit_size" in child["attrs"]:
+                continue
+            if _die_name(dies, child) != disc_field:
+                continue
+            m_off_raw = child["attrs"].get("DW_AT_data_member_location")
+            m_off = _parse_dwarf_int(m_off_raw) if m_off_raw is not None else 0
+            spec = _scalar_int_spec(dies, _die_ref(child, "DW_AT_type"))
+            if m_off is not None and spec is not None:
+                abs_m = base_offset + m_off
+                if abs_m + spec[0] <= max_bytes and not _has_reloc(rel_offsets, abs_m, spec[0]):
+                    if _read_int(raw, abs_m, spec[0], spec[1]) == 0:
+                        return
     item_number_value: int | None = None
     item_attributes_value: int | None = None
     if struct_name == "ItemData":
@@ -1292,7 +1349,8 @@ def _extract_integer_array(
 _BUILTIN_EVENT_CALLS: frozenset[str] = frozenset()
 _TRACKED_EVENT_SLOTS: frozenset[int] = frozenset(range(1, 0xE))
 # Opcodes from src/eventscr.c that overwrite gEventSlots[0xC] or gEventSlots[0xD]
-# (0x0F Event0F_CounterOps writes 0xC only on sub == 0; world-map 0x80..0xCF never write slots).
+# (0x0F Event0F_CounterOps and 0x3C Event3C_MoveCursor write 0xC only on sub == 0;
+# world-map 0x80..0xCF never write slots).
 _SLOT_C_WRITE_CMDS: frozenset[int] = frozenset((0x03, 0x04, 0x19, 0x1D, 0x2E, 0x33, 0x36))
 _SLOT_D_WRITE_CMDS: frozenset[int] = frozenset((0x07,))
 _WIDENED_SLOT = -1
@@ -1533,6 +1591,7 @@ def _decode_eventscr_ir(
     called_targets_out: set[tuple[int, str]] | None = None,
     asmc_queue_safe: Any = None,
     asmc_slot_c_safe: Any = None,
+    asmc_slot_c_uncond: Any = None,
     strict_unknown_queue: bool = False,
 ) -> tuple[
     list[dict[str, Any]],
@@ -1728,7 +1787,7 @@ def _decode_eventscr_ir(
         slot2 = _slot_get(slots, 2)
         slot3 = _slot_get(slots, 3)
 
-        if cmd in _SLOT_C_WRITE_CMDS or (cmd == 0x0F and sub == 0):
+        if cmd in _SLOT_C_WRITE_CMDS or (cmd in (0x0F, 0x3C) and sub == 0):
             next_slots = _slot_set(next_slots, 0xC, None, live_slots=live_slots)
             next_slot_c_asmc = None
         if cmd in _SLOT_D_WRITE_CMDS:
@@ -2002,15 +2061,6 @@ def _decode_eventscr_ir(
             else:
                 next_slots, next_queue, next_slot_c_asmc = (), (), None
         elif cmd == 0x0D:  # ASMC (0x0B ENQUEUE_CALL queues an event without altering slots)
-            if asmc_slot_c_safe is not None and asmc_slot_c_safe(cur_unit, call_target):
-                # Proven non-Slot-C-writing ASMC preserves both concrete slot C values
-                # and the reaching Slot-C producer callback.
-                sc_val = _slot_get(slots, 0xC)
-                next_slots = _slot_set((), 0xC, sc_val, live_slots=live_slots) if sc_val is not None else ()
-                next_slot_c_asmc = slot_c_asmc
-            else:
-                next_slots = ()
-                next_slot_c_asmc = call_target
             if tracks_queue:
                 if asmc_queue_safe is not None and asmc_queue_safe(cur_unit, call_target):
                     next_queue = queue
@@ -2018,13 +2068,38 @@ def _decode_eventscr_ir(
                     next_queue = ((_UNKNOWN_QUEUE_TAG, call_target),)
             else:
                 next_queue = ()
-        elif cmd == 0x1A:  # EV_CMD_SETTEXTTYPE
+            if asmc_slot_c_safe is not None and asmc_slot_c_safe(cur_unit, call_target):
+                # Proven non-Slot-C-writing ASMC preserves both concrete slot C values
+                # and the reaching Slot-C producer callback.
+                sc_val = _slot_get(slots, 0xC)
+                next_slots = _slot_set((), 0xC, sc_val, live_slots=live_slots) if sc_val is not None else ()
+                next_slot_c_asmc = slot_c_asmc
+            elif asmc_slot_c_uncond is not None and asmc_slot_c_uncond(cur_unit, call_target):
+                # Proven unconditional SetEventSlotC callback overwrites any prior producer.
+                next_slots = ()
+                next_slot_c_asmc = call_target
+            else:
+                # Potentially conditional Slot-C writer: explore BOTH the new callback
+                # overwriting slot C AND the incoming slot C value/producer surviving!
+                sc_val = _slot_get(slots, 0xC)
+                if sc_val is not None:
+                    keep_slots = _slot_set((), 0xC, sc_val, live_slots=live_slots)
+                    stack.append((
+                        cur_unit, cur_sym, pc + 1, cur_entry_pc, call_stack, target_id,
+                        start_kind, cont, skipped, active_mode, text_mode, keep_slots,
+                        next_queue, slot_c_asmc,
+                    ))
+                elif slot_c_asmc is not None and slot_c_asmc != call_target:
+                    stack.append((
+                        cur_unit, cur_sym, pc + 1, cur_entry_pc, call_stack, target_id,
+                        start_kind, cont, skipped, active_mode, text_mode, (),
+                        next_queue, slot_c_asmc,
+                    ))
+                next_slots = ()
+                next_slot_c_asmc = call_target
+        elif cmd == 0x1A:  # EV_CMD_SETTEXTTYPE (src/eventscr.c:Event1A_TEXTSTART)
             next_mode = sub if sub <= 5 else int(EventTextMode.TALK)
-            if (
-                sub != int(EventTextMode.TALK_WITHOUT_PORTRAITS)
-                and next_mode != active_mode
-                and next_mode != int(EventTextMode.BOX_TYPE5)
-            ):
+            if next_mode != active_mode and next_mode != int(EventTextMode.BOX_TYPE5):
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
                 target_id, start_kind, cont, skipped = None, None, 0, False
             active_mode = next_mode
@@ -3635,6 +3710,9 @@ def _parse_tree_original(
     dict[str, list[str]],
     list[str],
     list[str],
+    list[str],
+    list[str],
+    dict[str, list[str]],
 ]:
     direct_calls: list[dict[str, Any]] = []
     shop_calls: list[dict[str, Any]] = []
@@ -3650,6 +3728,9 @@ def _parse_tree_original(
     function_calls: dict[str, list[str]] = {}
     queue_mutating_functions: set[str] = set()
     slot_c_mutating_functions: set[str] = set()
+    raw_slot_c_mutating_functions: set[str] = set()
+    unconditional_slot_c_functions: set[str] = set()
+    callback_table_refs: dict[str, list[str]] = {}
     valid_map = valid_struct_fields or {}
     excluded_map = excluded_struct_fields or {}
     nested_types = member_struct_types or {}
@@ -3706,10 +3787,20 @@ def _parse_tree_original(
             })
             if callees:
                 function_calls[caller_fn] = callees
-            if _QUEUE_MUTATION_RE.search(masked_block):
+            mut_q, mut_sc, mut_raw_sc, uncond_sc = _classify_event_slot_mutations(masked_block)
+            if mut_q:
                 queue_mutating_functions.add(caller_fn)
-            if _SLOT_C_MUTATION_RE.search(masked_block):
+            if mut_sc:
                 slot_c_mutating_functions.add(caller_fn)
+            if mut_raw_sc:
+                raw_slot_c_mutating_functions.add(caller_fn)
+            if uncond_sc:
+                unconditional_slot_c_functions.add(caller_fn)
+            cb_tbls = sorted({
+                tm.group(1) for tm in _CALLBACK_TABLE_DISPATCH_RE.finditer(masked_block)
+            })
+            if cb_tbls:
+                callback_table_refs[caller_fn] = cb_tbls
         scopes = _compute_lexical_scopes(block)
         default_scope = (0, len(block))
 
@@ -4120,6 +4211,11 @@ def _parse_tree_original(
                     cg_auto_size = True
                 elif width_vals is None or any(w == 0 for w in width_vals):
                     cg_viewport_unresolved = raw_args[2].strip()
+                elif any(w > _CG_FIXED_MAX_TILES for w in width_vals):
+                    cg_viewport_unresolved = (
+                        f"width {raw_args[2].strip()} (exceeds {_CG_FIXED_MAX_TILES}-tile/240px "
+                        "CG viewport and u8 Text.x capacity)"
+                    )
                 else:
                     cand_px = [w * 8 for w in width_vals if w > 0]
                     if any(w < 0 for w in width_vals) or any_auto_height:
@@ -4537,6 +4633,9 @@ def _parse_tree_original(
         function_calls,
         sorted(queue_mutating_functions),
         sorted(slot_c_mutating_functions),
+        sorted(raw_slot_c_mutating_functions),
+        sorted(unconditional_slot_c_functions),
+        callback_table_refs,
     )
 
 
@@ -4680,6 +4779,9 @@ def observe_compile_unit(
             function_calls,
             queue_mutating_functions,
             slot_c_mutating_functions,
+            raw_slot_c_mutating_functions,
+            unconditional_slot_c_functions,
+            callback_table_refs,
         ) = _parse_tree_original(
             dump_text,
             valid_struct_fields=valid_struct_fields,
@@ -4737,6 +4839,56 @@ def observe_compile_unit(
                 elf_by_loc[loc] = sym
             if sname not in elf_by_exact_name or sym["bind"] == 1:
                 elf_by_exact_name[sname] = sym
+
+        # Follow ELF data-section relocations from dispatched menu/proc tables
+        # (e.g. StartMenu(&MenuDef_RouteSplit) -> MenuItemDef_RouteSplit ->
+        # Command_EirikaMode / Command_EphraimMode) into function_calls so callback
+        # traversal reaches real dispatched handlers without guessing sibling functions.
+        if callback_table_refs:
+            for caller_fn, tbl_names in callback_table_refs.items():
+                dispatched_fns: set[str] = set()
+                seen_objs: set[tuple[int, int]] = set()
+                obj_queue: list[tuple[dict[str, Any], int]] = []
+                for tname in tbl_names:
+                    tsym = elf_by_exact_name.get(tname)
+                    if tsym is not None:
+                        obj_queue.append((tsym, 0))
+                while obj_queue:
+                    cur_obj, depth = obj_queue.pop()
+                    okey = (cur_obj["shndx"], cur_obj["value"])
+                    if okey in seen_objs or depth > 4:
+                        continue
+                    seen_objs.add(okey)
+                    osec_rmap = relocs.get(cur_obj["shndx"], {})
+                    osec_data = sections[cur_obj["shndx"]]["data"]
+                    ostart = cur_obj["value"]
+                    oend = ostart + cur_obj["size"]
+                    for r_off, (r_sym_idx, r_sym_name, r_sym_type, r_sym_shndx, _r_sym_val) in osec_rmap.items():
+                        if not (ostart <= r_off < oend):
+                            continue
+                        target_func: dict[str, Any] | None = None
+                        target_data: dict[str, Any] | None = None
+                        if r_sym_type == 3 and 0 < r_sym_shndx < len(sections):  # STT_SECTION
+                            if r_off + 4 <= len(osec_data):
+                                (addend,) = struct.unpack_from("<I", osec_data, r_off)
+                                target_func = elf_func_by_loc.get((r_sym_shndx, addend & ~1))
+                                target_data = elf_by_loc.get((r_sym_shndx, addend))
+                        elif r_sym_name and not r_sym_name.startswith("$"):
+                            rsym = symbols[r_sym_idx] if r_sym_idx < len(symbols) else None
+                            if rsym is not None and rsym["type"] == 2:
+                                target_func = rsym
+                            elif rsym is not None and rsym["type"] in (0, 1) and rsym["size"] > 0:
+                                target_data = rsym
+                            elif r_sym_name in defined_functions:
+                                dispatched_fns.add(r_sym_name)
+                        if target_func is not None and target_func["name"]:
+                            dispatched_fns.add(target_func["name"])
+                        elif target_data is not None:
+                            obj_queue.append((target_data, depth + 1))
+                if dispatched_fns:
+                    merged = sorted(set(function_calls.get(caller_fn, ())) | (dispatched_fns - {caller_fn}))
+                    if merged:
+                        function_calls[caller_fn] = merged
 
         debug_info_relocs = (
             relocs.get(debug_info_shndx, {}) if debug_info_shndx is not None else {}
@@ -5137,6 +5289,8 @@ def observe_compile_unit(
         "function_calls": function_calls,
         "queue_mutating_functions": queue_mutating_functions,
         "slot_c_mutating_functions": slot_c_mutating_functions,
+        "raw_slot_c_mutating_functions": raw_slot_c_mutating_functions,
+        "unconditional_slot_c_functions": unconditional_slot_c_functions,
         "defined_functions": sorted(defined_functions),
         "local_defined_functions": sorted(local_defined_functions),
         "global_defined_functions": sorted(global_defined_functions),
@@ -5550,6 +5704,11 @@ def _build_slot_c_callback_resolver(
             out.append((src, eff))
         return out
 
+    unit_raw_slot_c_mutators: dict[int, set[str]] = {
+        oi: set(obs.get("raw_slot_c_mutating_functions", ()))
+        for oi, obs in enumerate(observations)
+    }
+
     def _collect_reachable_recs(start_nodes: Sequence[tuple[int, str]]) -> list[tuple[int, Mapping[str, Any]]]:
         visited_fns: set[tuple[int, str]] = set()
         queue_fns: list[tuple[int, str]] = list(start_nodes)
@@ -5559,6 +5718,11 @@ def _build_slot_c_callback_resolver(
             if (cur_oi, cur_fn) in visited_fns:
                 continue
             visited_fns.add((cur_oi, cur_fn))
+            if cur_fn in unit_raw_slot_c_mutators[cur_oi]:
+                raise CompiledInputError(
+                    f"{observations[cur_oi]['selected_source']}: callback {cur_fn} writes "
+                    "gEventSlots[0xC] directly without SetEventSlotC and cannot be statically admitted"
+                )
             collected.extend(recs_by_unit_fn.get((cur_oi, cur_fn), ()))
             callees = observations[cur_oi].get("function_calls", {}).get(cur_fn, ())
             for callee in callees:
@@ -5572,17 +5736,15 @@ def _build_slot_c_callback_resolver(
         return collected
 
     def _resolve(consumer_obs_idx: int, asmc: str | None) -> list[tuple[str, int]]:
-        if not all_recs:
+        if not all_recs and not any(unit_raw_slot_c_mutators.values()):
             return []
         selected: list[tuple[int, Mapping[str, Any]]] | None = None
         if asmc:
             if asmc in unit_local_fns[consumer_obs_idx] or asmc in unit_global_fns[consumer_obs_idx]:
-                direct = _collect_reachable_recs([(consumer_obs_idx, asmc)])
-                selected = direct if direct else recs_by_obs.get(consumer_obs_idx, [])
+                selected = _collect_reachable_recs([(consumer_obs_idx, asmc)])
             elif asmc in global_fn_def_units:
                 g_units = global_fn_def_units[asmc]
-                direct = _collect_reachable_recs([(oi, asmc) for oi in g_units])
-                selected = direct if direct else [r for oi in g_units for r in recs_by_obs.get(oi, ())]
+                selected = _collect_reachable_recs([(oi, asmc) for oi in g_units])
             elif asmc in recs_by_fn_fallback:
                 selected = recs_by_fn_fallback[asmc]
             elif asmc in legacy_fn_def_units:
@@ -5873,10 +6035,10 @@ def extract_renderer_observations(
                     rows = _helpbox_rows_for_item_attributes(item.get("item_attributes"))
                     prev_rows = helpbox_max_lines.get(val)
                     helpbox_max_lines[val] = rows if prev_rows is None else min(prev_rows, rows)
-            elif (sname, fname) in ENDING_TITLE_STRUCT_FIELDS and val != 0:
+            elif (sname, fname) in ENDING_TITLE_STRUCT_FIELDS:
                 ending_title_targets.add(val)
                 ending_targets.add(val)
-            elif (sname, fname) in ENDING_BODY_STRUCT_FIELDS and val != 0:
+            elif (sname, fname) in ENDING_BODY_STRUCT_FIELDS:
                 ending_body_targets.add(val)
                 ending_targets.add(val)
             elif (sname, fname) in HELPBOX_STRUCT_FIELDS and (
@@ -5892,7 +6054,7 @@ def extract_renderer_observations(
                 direct_single_line_system.setdefault(val, set()).add(
                     f"{sname}.{fname} single-line system consumer in {src}"
                 )
-            elif (sname, fname) in TALK_SINGLE_LINE_STRUCT_FIELDS and val != 0:
+            elif (sname, fname) in TALK_SINGLE_LINE_STRUCT_FIELDS:
                 direct_talk_single_line.setdefault(val, set()).add(
                     f"{sname}.{fname} Talk-font label consumer in {src}"
                 )
@@ -6292,6 +6454,23 @@ def validate_compiled_references(
 
     asmc_queue_safe = _build_asmc_safe_checker(observations, mutating_field="queue_mutating_functions")
     asmc_slot_c_safe = _build_asmc_safe_checker(observations, mutating_field="slot_c_mutating_functions")
+    unit_uncond_slot_c = {
+        oi: set(obs.get("unconditional_slot_c_functions", ()))
+        for oi, obs in enumerate(observations)
+    }
+    global_uncond_slot_c_units: dict[str, list[int]] = {}
+    for oi, obs in enumerate(observations):
+        for fn in obs.get("global_defined_functions", ()):
+            global_uncond_slot_c_units.setdefault(fn, []).append(oi)
+
+    def asmc_slot_c_uncond(consumer_oi: int, fn_name: str | None) -> bool:
+        if not fn_name:
+            return False
+        if fn_name in unit_uncond_slot_c[consumer_oi]:
+            return True
+        g_units = global_uncond_slot_c_units.get(fn_name)
+        return bool(g_units) and all(fn_name in unit_uncond_slot_c[oi] for oi in g_units)
+
     cross_unit_called_targets: set[tuple[int, str]] = set()
     cross_unit_event_results: dict[tuple[int, str], tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]] = {}
     for obs_idx, obs in enumerate(observations):
@@ -6310,6 +6489,7 @@ def validate_compiled_references(
                     called_targets_out=cross_unit_called_targets,
                     asmc_queue_safe=asmc_queue_safe,
                     asmc_slot_c_safe=asmc_slot_c_safe,
+                    asmc_slot_c_uncond=asmc_slot_c_uncond,
                     strict_unknown_queue=True,
                 )
     suppressed_cross_unit_helpers: set[tuple[int, str]] = {
@@ -6318,6 +6498,7 @@ def validate_compiled_references(
         if sym not in unit_local_non_call_refs[oi]
         and not (sym in unit_global_event_names[oi] and sym in program_external_non_call_refs)
     }
+    resolve_slot_c_cb = _build_slot_c_callback_resolver(observations)
 
     for obs_idx, obs in enumerate(observations):
         src = obs["selected_source"]
@@ -6516,7 +6697,6 @@ def validate_compiled_references(
                 )
             event_portrait_count += 1
 
-        resolve_slot_c_cb = _build_slot_c_callback_resolver(observations)
         for ec in eff_event_continuations:
             if ec.get("slot_c_consumer"):
                 sc_ops = ec.get("slot_c_ops")

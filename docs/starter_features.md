@@ -39,7 +39,8 @@ The indexed procedures and exact source profiles are in
 [`TC-GAMEPLAY-001`](test-cases/optional-gameplay.md#tc-gameplay-001-mechanics-registry-applies-ordered-bounded-hooks)
 through [`TC-GAMEPLAY-005`](test-cases/optional-gameplay.md#tc-gameplay-005-casual-defeat-restores-ordinary-player-defeats-only)
 cover the registry, Full-HP Guard, Danger, Sample Charm, and casual
-defeat policy. [`TC-GAMEPLAY-007`](test-cases/optional-gameplay.md#tc-gameplay-007-optional-gameplay-profiles-compose-without-changing-saves)
+defeat policy, and [`TC-PLAYTEST-CAP-DIAGNOSTIC-001`](test-cases/optional-gameplay.md#tc-playtest-cap-diagnostic-001-starter-content-invalid-cap-diagnostic-remains-actionable)
+covers the actionable default-cap compile diagnostic for starter content. [`TC-GAMEPLAY-007`](test-cases/optional-gameplay.md#tc-gameplay-007-optional-gameplay-profiles-compose-without-changing-saves)
 covers their supported combinations and dependency failures. The catalog maps
 every deterministic result to the existing host or ROM automation; it does not
 turn these default-off features on.

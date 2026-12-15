@@ -45,6 +45,7 @@ Markdown library, so it stays stdlib-parseable and diff-friendly.
 
 <!-- DOCS-INVENTORY:BEGIN -->
 - examples/restoration-of-grado/assets/README.md | laqieer | current | Optional Grado native visual source inputs, format controls and TC-GRADO-NATIVE-VISUALS-001; not game qualification
+- examples/restoration-of-grado/fonts/README.md | laqieer | current | Optional Grado full-corpus FEHRR-first + FEBuilderGBA fallback CJK font assets and TC-GRADO-CJK-FONTS-001; not game qualification
 - examples/restoration-of-grado/text/README.md | laqieer | current | Optional Grado typed narrative bindings, CH00/CH02 trilingual catalogs, FE8 text adapter, and TC-GRADO-NARRATIVE-001
 - examples/restoration-of-grado/README.md | laqieer | current | Optional native allocation and guide ownership; TC-GRADO-ALLOCATION-001/TC-GRADO-GUIDE-001, not a qualified game/save implementation
 - docs/text_generation.md | laqieer | current | Shared text CLI, atomic per-file publication, and TC-TEXT-ATOMIC-PUBLICATION-001

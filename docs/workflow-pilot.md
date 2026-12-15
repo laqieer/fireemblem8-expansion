@@ -400,6 +400,59 @@ watchers. The existing assignment/handoff and watcher schemas remain valid.
    Stored run/attempt observations remain history, not substitutes for missing
    historical ref evidence. Unknown ownership, modes or attempts stay visible
    holds, not guessed epochs.
+   When an already-bound exact candidate Build run is rerun on GitHub to a
+   strictly newer attempt (`run.run_attempt > record.full_attempt`) of the
+   **same** `full_run_id`, `assess_candidate` still refuses silent promotion
+   (`unbound-run-attempt`). Use `reconcile_full_rerun(client, state_path, pr)`
+   under the existing locked state transaction to bind that strictly newer
+   attempt for either a concurrent `pull_request` run or a reserved
+   `review-first` `workflow_dispatch` run (preserving `dispatch_sent_at` and
+   `dispatch_observed_at`). It verifies the repository's `build.yml` workflow
+   authority, fresh candidate run observations, unique full ownership with no
+   stale/unclassified/duplicate/newer-historical runs, initial lane history,
+   exact PR/head/branch/frozen-base/base-ref/event identity, watcher
+   consistency, and every superseded prior attempt through
+   `actions/runs/<run_id>/attempts/<attempt>` (requiring completed non-passing
+   terminal outcomes—rejecting `success`, `neutral`, and `skipped`—and
+   consistent run/attempt chronology). Each superseded attempt is
+   preserved in the optional bounded `prior_full_attempts` list (reusing
+   `#/$defs/run`; legacy v3 documents without the field remain valid), and
+   `full_run_id` ownership remains unique across candidate records. Older or
+   equal attempts, different run IDs (`wrong-full-run`), wrong workflow/event/
+   identity, incomplete/conflicting prior attempts and unknown bindings stay
+   closed; already-abandoned candidates or live PR drift during reconciliation
+   are never promoted (live drift records `superseded-head-or-base`). Binding
+   a rerun never waives complete full-job success or any review, security,
+   local, objective/manual, master-Build or remote-completion gate.
+   Only complete **"Re-run all jobs"** attempts (`actions/runs/<run_id>/rerun`)
+   are reconcilable: partial **"Re-run failed jobs"** attempts reuse prior
+   jobs with `runner_group_id: null` and pre-rerun job timestamps, and remain
+   intentionally fail-closed in `pr_metadata.list_candidate_runs`. Both
+   `assess_candidate` and `reconcile_full_rerun` also reject stale attempts
+   when `state["watchers"]` already records a newer attempt (`attempt >
+   run.run_attempt`) or a completed watcher contradicting any stored entry in
+   `prior_full_attempts`.
+   In **concurrent** mode (`record.mode == "concurrent"`, finalized with no
+   provisional `intake_control`), GitHub may automatically emit multiple
+   `pull_request` full Build runs for the exact same candidate head/base/ref
+   (e.g., `pull-request-opened` and `pull-request-synchronize` seconds apart).
+   `assess_candidate` admits such a set only when **every** run in `full` has a
+   distinct `run_id`, is terminal (`mode == "full"`, `status == "completed"`),
+   has `event == "pull_request"`, matches the exact PR/head/branch/frozen-base/
+   base-ref binding, shares one `workflow_id` with zero watcher or
+   `prior_full_attempts` contradictions, is not owned by another candidate
+   record, and individually passes `pr_metadata.require_full_success` (complete
+   11-job runner-backed success). When `record.full_run_id` is already bound,
+   that exact `(full_run_id, full_attempt)` must appear in `full` and is
+   preserved without silent rebinding; otherwise `assess_candidate`
+   deterministically selects the highest `(run_number, run_id)` once scheduling
+   holds are clear. Any active, failed, cancelled/timed-out (such as a
+   success+timeout pair), incomplete, unbound, wrong-event, wrong-workflow,
+   duplicate-`run_id`, or watcher-contradictory run still holds with
+   `duplicate-full-run` and admits nothing. **Review-first** mode stays
+   strictly unchanged (`len(full) > 1` always holds with `duplicate-full-run`),
+   and `reconcile_full_rerun` / `cancel_abandoned` remain fail-closed on
+   duplicate ambiguity.
 6. When a run becomes visible, use the existing #178 `reserve_watcher` /
    `finish_watcher` / `reconcile_run` interfaces and exactly one attached
    bounded shell watcher per run/attempt. A reasoning agent never waits.

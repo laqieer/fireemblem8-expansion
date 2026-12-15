@@ -3266,6 +3266,21 @@ class RendererQualificationTests(unittest.TestCase):
                 "};\n",
                 encoding="ascii",
             )
+            with self.assertRaisesRegex(CompiledInputError, r"writes gEventSlots\[0xC\] directly"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern void UncompiledExtSlotC(struct EventEngineProc *proc);\n"
+                "const EventScr gUncompExtSlotC[] = {\n"
+                "    ASMC(UncompiledExtSlotC)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
             with self.assertRaisesRegex(CompiledInputError, "no resolvable SetEventSlotC producer"):
                 validate_compiled_references(ctx, target_count=3)
 
@@ -3360,6 +3375,242 @@ class RendererQualificationTests(unittest.TestCase):
                     source_name="hb-interior-1f-width",
                     renderer=TextRenderer.HELPBOX,
                 )
+
+            # 13 (Round-22).
+            # (a) Callback mixing SetEventSlotC(1) + raw `gEventSlots[12] = 99` fails closed!
+            # (b) Uncalled sibling `OtherSetter { SetEventSlotC(1); }` is NOT substituted for
+            #     a callback with no reachable SetEventSlotC call (while StartMenu(&MenuDef)
+            #     still resolves MenuItemDef callbacks via ELF relocations!).
+            # (c) Shared-catalog English fixed-width label `A\u3000B` (E3 80 80) fails byte-wise
+            #     GetStringTextLenASCII check when native_english=False!
+            # (d) Shared-catalog English System TEXT measures U+3000 as 3 fallback '?' bytes
+            #     (44 * 5px + 3 * 8px = 244px > 240px)!
+            src_b.write_text(
+                '#include "global.h"\n#include "event.h"\n'
+                "void UncalledSibling(void) { SetEventSlotC(1); }\n"
+                "void MixedRawSlotC(struct EventEngineProc *proc) {\n"
+                "    (void)proc;\n"
+                "    SetEventSlotC(1);\n"
+                "    gEventSlots[12] = 99;\n"
+                "}\n"
+                "void OnlyRawSlotC(struct EventEngineProc *proc) {\n"
+                "    (void)proc;\n"
+                "    gEventSlots[12] = 99;\n"
+                "}\n",
+                encoding="ascii",
+            )
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern void MixedRawSlotC(struct EventEngineProc *proc);\n"
+                "const EventScr gMixedRaw[] = {\n"
+                "    ASMC(MixedRawSlotC)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"writes gEventSlots\[0xC\] directly"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern void OnlyRawSlotC(struct EventEngineProc *proc);\n"
+                "const EventScr gOnlyRawWithSibling[] = {\n"
+                "    ASMC(OnlyRawSlotC)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"writes gEventSlots\[0xC\] directly"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # StartMenu(&MenuDef) still resolves MenuItemDef.onSelected -> SetEventSlotC via ELF relocs!
+            src_b.write_text('#include "global.h"\n', encoding="ascii")
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n'
+                '#include "EAstdlib.h"\n#include "uimenu.h"\n'
+                "static u8 MenuChoiceBad(struct MenuProc *m, struct MenuItemProc *i) {\n"
+                "    (void)m; (void)i; SetEventSlotC(99); return 0;\n"
+                "}\n"
+                "static const struct MenuItemDef sRouteItems[] = {\n"
+                "    { .nameMsgId = 1, .onSelected = MenuChoiceBad },\n"
+                "    { 0 }\n"
+                "};\n"
+                "static const struct MenuDef sRouteMenu = { .menuItems = sRouteItems };\n"
+                "void CallTestMenu(ProcPtr proc) { StartMenu(&sRouteMenu, proc); }\n"
+                "const EventScr gMenuSlotC[] = {\n"
+                "    ASMC(CallTestMenu)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "0x0063.*outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (c) Shared-catalog English fixed-width label `A\u3000B` (E3 80 80) fails byte-wise check!
+            with tempfile.TemporaryDirectory(prefix="pr531-r22-fw-") as fw22:
+                ap22 = Path(fw22) / "aliases.json"
+                ap22.write_text(
+                    json.dumps({
+                        "kind": "fe8u-fixed-width-display-aliases",
+                        "schema_version": 1,
+                        "policy": {
+                            "aliases_are_surface_specific": True,
+                            "canonical_catalog_payloads_unchanged": True,
+                            "every_canonical_overflow_requires_alias": True,
+                            "non_overflow_aliases_forbidden": True,
+                        },
+                        "aliases": {
+                            "ja": {"character_name_40": {}, "class_name_64": {}, "item_name_56": {}},
+                            "zh-Hans": {"character_name_40": {}, "class_name_64": {}, "item_name_56": {}},
+                        },
+                    }),
+                    encoding="ascii",
+                )
+                with self.assertRaisesRegex(FixedWidthLabelError, r"raw byte 0xE3 has no glyph"):
+                    build_fixed_width_label_metrics(
+                        ROOT,
+                        aliases_path=ap22,
+                        localized_payloads={"en": {1: "A\u3000B\x00".encode("utf-8")}},
+                        fallback_payloads={1: "A\u3000B\x00".encode("utf-8")},
+                        compiled_surface_targets={
+                            "character_name_40": frozenset((1,)),
+                            "class_name_64": frozenset(),
+                            "item_name_56": frozenset(),
+                        },
+                        font_metrics=synth_metrics,
+                        native_english=False,
+                    )
+
+            # (d) Shared-catalog English System TEXT measures U+3000 (E3 80 80) as 3 fallback '?' bytes!
+            # A=5px, '?'=8px -> 44*5 + 3*8 = 220 + 24 = 244px > 240px!
+            shared_en_5_8 = WidthMetrics(
+                locale="en",
+                style="system",
+                ascii_widths={**{c: 5 for c in range(0x20, 0x7F)}, 0x3F: 8},
+                cjk_widths={},
+                native_english=False,
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"exceeding 240px"):
+                validate_payload_width(
+                    ("A" * 44 + "\u3000\x00").encode("utf-8"),
+                    metrics=shared_en_5_8,
+                    max_pixels=240,
+                    source_name="shared-en-u3000-fallback",
+                    renderer=TextRenderer.TEXT,
+                )
+
+            # 14 (Round-23).
+            # (a) Indirect/aliased gEventSlots writes (`gEventSlots[idx] = 99` / `u32 *s = gEventSlots;`)
+            #     are detected as both queue-mutating and raw-Slot-C-mutating!
+            # (b) Conditional second ASMC (`ASMC(Pick99); ASMC(MaybePick1)`) preserves prior
+            #     producer Pick99 alongside MaybePick1 so dangling 99 is caught!
+            # (c) Fixed StartCgText(..., 40, 4, ...) exceeding 30-tile/240px viewport fails closed!
+            # (d) Active EndingTitleEnt/CharacterEndingEnt rows with message ID 0 (pid/type != 0)
+            #     are retained while `{ 0, 0 }` table terminators are excluded!
+            # (e) ChoiceEntryInfo.msgid == 0 is retained as a single-line Talk-font label!
+            src_b.write_text(
+                '#include "global.h"\n#include "event.h"\n'
+                "static int gDynSlotIdx;\n"
+                "void IndexedSlotWrite(struct EventEngineProc *proc) { (void)proc; gEventSlots[gDynSlotIdx] = 99; }\n"
+                "void AliasSlotWrite(struct EventEngineProc *proc) { (void)proc; u32 *s = gEventSlots; s[12] = 99; }\n"
+                "void MaybePick1(struct EventEngineProc *proc) { (void)proc; if (gDynSlotIdx) SetEventSlotC(1); }\n",
+                encoding="ascii",
+            )
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern void IndexedSlotWrite(struct EventEngineProc *proc);\n"
+                "const EventScr gIdxSlotQueue[] = {\n"
+                "    SVAL(EVT_SLOT_1, 1)\n"
+                "    SAVETOQUEUE\n"
+                "    ASMC(IndexedSlotWrite)\n"
+                "    SDEQUEUE(EVT_SLOT_2)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unreconstructable queue mutation"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern void AliasSlotWrite(struct EventEngineProc *proc);\n"
+                "const EventScr gAliasSlotC[] = {\n"
+                "    ASMC(AliasSlotWrite)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"writes gEventSlots\[0xC\] directly"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern void MaybePick1(struct EventEngineProc *proc);\n"
+                "static void Pick99First(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(99); }\n"
+                "const EventScr gCondSecondAsmc[] = {\n"
+                "    ASMC(Pick99First)\n"
+                "    ASMC(MaybePick1)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "0x0063.*outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (c) StartCgText(..., 40, 4, ...) fails closed (> 30 tiles / 240px)!
+            src_b.write_text('#include "global.h"\n', encoding="ascii")
+            src_a.write_text(
+                '#include "global.h"\n'
+                "void StartCgText(int x, int y, int w, int h, int id, void *v, int p, ProcPtr pr);\n"
+                "void OversizedCg(void) { StartCgText(0, 0, 40, 4, 1, 0, -1, 0); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"30-tile/240px"):
+                validate_compiled_references(ctx, target_count=3, return_renderer_observations=True)
+
+            # (d) & (e) Active EndingTitleEnt/CharacterEndingEnt & ChoiceEntryInfo with ID 0 retained!
+            src_a.write_text(
+                '#include "global.h"\n#include "ending_details.h"\n#include "scene.h"\n'
+                "const struct EndingTitleEnt gEndTitles[] = { { .pid = 1, .titleTextId = 0 }, { 0, 0 } };\n"
+                "const struct CharacterEndingEnt gEndBodies[] = { { .type = 1, .pidA = 1, .textId = 0 }, { 0 } };\n"
+                "const struct ChoiceEntryInfo gChoiceZero[2] = { { 0, 0 }, { 1, 0 } };\n",
+                encoding="ascii",
+            )
+            _, _, robs_zero = validate_compiled_references(
+                ctx, target_count=3, return_renderer_observations=True
+            )
+            self.assertIn(0, robs_zero["ending_title_targets"])
+            self.assertIn(0, robs_zero["ending_body_targets"])
+            self.assertIn(0, robs_zero["direct_talk_single_line"])
+            # Negative control: terminator-only ending tables do NOT retain ID 0!
+            src_a.write_text(
+                '#include "global.h"\n#include "ending_details.h"\n'
+                "const struct EndingTitleEnt gEndTitleTermOnly[] = { { 0, 0 } };\n"
+                "const struct CharacterEndingEnt gEndBodyTermOnly[] = { { 0, 0, 0, 0 } };\n",
+                encoding="ascii",
+            )
+            _, _, robs_term = validate_compiled_references(
+                ctx, target_count=3, return_renderer_observations=True
+            )
+            self.assertNotIn(0, robs_term["ending_title_targets"])
+            self.assertNotIn(0, robs_term["ending_body_targets"])
 
 
 if __name__ == "__main__":

@@ -636,6 +636,7 @@ def build_fixed_width_label_metrics(
                     )
 
                     is_native_en = native_english and (locale == "en" or used_fallback)
+                    is_bytewise_en = (locale == "en") or used_fallback
                     try:
                         tokens = tokenize_payload(
                             payload,
@@ -661,11 +662,10 @@ def build_fixed_width_label_metrics(
                         raise FixedWidthLabelError(
                             f"name 0x{target:04X}: line controls are unsupported in fixed labels"
                         )
-                    # Native English GetStringTextLenASCII treats any remaining control byte
-                    # (< 0x20 or 0x80 ..) as a raw glyph-table index (null deref on missing glyph),
-                    # except any trailing run of 0x1F ([.]) which SetMsgTerminator strips to NUL
-                    # on decode (src/msg.c:1152-1185); localized DrawTextInline only permits color
-                    # formatting controls (0x80 0x21/0x25).
+                    # Native English GetStringTextLenASCII treats any remaining byte
+                    # as a raw glyph-table index (null deref on missing glyph), except any
+                    # trailing run of 0x1F ([.]) which SetMsgTerminator strips to NUL on decode
+                    # (src/msg.c:1152-1185); localized DrawTextInline permits 0x80 0x21/0x25.
                     trailing_1f_start = (
                         len(tokens) - 1 if (tokens and tokens[-1].kind == "end") else len(tokens)
                     )
@@ -684,7 +684,7 @@ def build_fixed_width_label_metrics(
                                 "is unsupported in fixed labels"
                             )
                         if token.kind == "extended" and (
-                            is_native_en or token.scalar not in (0x21, 0x25)
+                            is_bytewise_en or token.scalar not in (0x21, 0x25)
                         ):
                             raise FixedWidthLabelError(
                                 f"name 0x{target:04X}: extended control 0x80 0x{token.scalar:02X} "
@@ -704,12 +704,26 @@ def build_fixed_width_label_metrics(
                     )
                     try:
                         total_px = 0
-                        for scalar in scalars:
-                            if is_native_en and scalar == LEGACY_SJIS_SPACE_SCALAR:
-                                # Non-Talk native English GetStringTextLenASCII indexes glyphs[0x81]
-                                # directly without a NULL guard; require both raw bytes in the font.
-                                total_px += _scalar_width(0x81, metrics) + _scalar_width(0x40, metrics)
-                            else:
+                        if is_bytewise_en:
+                            # English labels and English fallbacks run GetStringTextLenASCII
+                            # (src/fontgrp.c:1230-1241), indexing glyphs[b] directly without
+                            # a NULL guard even in shared-UTF-8 multilingual ROMs.
+                            eff_end = (
+                                tokens[trailing_1f_start - 1].offset
+                                + tokens[trailing_1f_start - 1].length
+                                if trailing_1f_start > 0
+                                else 0
+                            )
+                            for byte_val in payload[:eff_end]:
+                                if byte_val not in ascii_widths:
+                                    raise FixedWidthLabelError(
+                                        f"{locale}/{surface}/0x{target:04X}: raw byte "
+                                        f"0x{byte_val:02X} has no glyph in System font for "
+                                        "GetStringTextLenASCII"
+                                    )
+                                total_px += ascii_widths[byte_val]
+                        else:
+                            for scalar in scalars:
                                 total_px += _scalar_width(scalar, metrics)
                         payload_widths[target] = total_px
                     except TextWidthContractError as error:

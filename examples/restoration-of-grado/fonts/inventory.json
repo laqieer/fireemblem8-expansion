@@ -1,0 +1,65 @@
+{
+  "design_source": {
+    "commit": "7dbecc6c13b4f74a3753f6138827e6b77edaeecd",
+    "ja_files": 69,
+    "repository": "https://github.com/laqieer/Restoration_of_Grado-Design",
+    "ui_rows": 43,
+    "zh_files": 68
+  },
+  "kind": "grado-cjk-font-inventory",
+  "locales": {
+    "ja": {
+      "styles": {
+        "system": {
+          "added_beyond_framework_count": 75,
+          "corpus_path": "examples/restoration-of-grado/fonts/corpora/ja.system.txt",
+          "corpus_sha256": "5fb827fa13797113fd22be860604d12d593aa778929bf7b732ef7e3a05d9bf1a",
+          "febuilder_fallback_count": 1,
+          "fehrr_glyph_count": 1251,
+          "framework_baseline_count": 1177,
+          "grado_corpus_count": 478,
+          "total_glyph_count": 1252
+        },
+        "talk": {
+          "added_beyond_framework_count": 152,
+          "corpus_path": "examples/restoration-of-grado/fonts/corpora/ja.talk.txt",
+          "corpus_sha256": "6b90f4ee9c489cc22b0f1c40b418645b8a66683dd367eceddd204d5a12e8e9b3",
+          "febuilder_fallback_count": 12,
+          "fehrr_glyph_count": 1871,
+          "framework_baseline_count": 1731,
+          "grado_corpus_count": 1379,
+          "total_glyph_count": 1883
+        }
+      },
+      "union_glyph_count": 1923
+    },
+    "zh-Hans": {
+      "styles": {
+        "system": {
+          "added_beyond_framework_count": 76,
+          "corpus_path": "examples/restoration-of-grado/fonts/corpora/zh-Hans.system.txt",
+          "corpus_sha256": "c528887e091646de2933f11fe49508745822dbc8bc236b2e2db21dcae63a5ec8",
+          "febuilder_fallback_count": 0,
+          "fehrr_glyph_count": 1536,
+          "framework_baseline_count": 1460,
+          "grado_corpus_count": 511,
+          "total_glyph_count": 1536
+        },
+        "talk": {
+          "added_beyond_framework_count": 191,
+          "corpus_path": "examples/restoration-of-grado/fonts/corpora/zh-Hans.talk.txt",
+          "corpus_sha256": "2e8b9ea820233535ad57b3f1aa7512a38bed76725379bf253da2a3d9f3475ed1",
+          "febuilder_fallback_count": 2,
+          "fehrr_glyph_count": 2571,
+          "framework_baseline_count": 2382,
+          "grado_corpus_count": 1670,
+          "total_glyph_count": 2573
+        }
+      },
+      "union_glyph_count": 2620
+    }
+  },
+  "project": "restoration-of-grado",
+  "schema_version": 1,
+  "union_glyph_count": 3496
+}

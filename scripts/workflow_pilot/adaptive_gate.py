@@ -33,6 +33,15 @@ SECURITY_CHECKS = frozenset({
 BINDING_PREFIX = "workflow-pilot-candidate:v1:"
 PREFLIGHT_CLASSIFIER = "review-first-classifier"
 MAX_CANDIDATES = 128
+MAX_PRIOR_FULL_ATTEMPTS = 64
+PRIOR_ATTEMPT_CONCLUSIONS = frozenset({
+    "action_required",
+    "cancelled",
+    "failure",
+    "stale",
+    "startup_failure",
+    "timed_out",
+})
 
 
 def require(condition, message):
@@ -1035,13 +1044,15 @@ def find_candidate(state, identity):
 
 def validate_candidate_records(records):
     seen = set()
+    seen_runs = set()
     for record in handoff.items(records, maximum=MAX_CANDIDATES):
         handoff.fields(record, "pr_number head_sha base_sha base_ref decision_oid mode created_at "
                        "abandoned_reason dispatch_requested_at dispatch_sent_at watermark "
                        "full_run_id full_attempt"
                        + (" local_validation" if isinstance(record, dict) and "local_validation" in record else "")
                        + (" dispatch_observed_at" if isinstance(record, dict) and "dispatch_observed_at" in record else "")
-                       + (" intake_control" if isinstance(record, dict) and "intake_control" in record else ""))
+                       + (" intake_control" if isinstance(record, dict) and "intake_control" in record else "")
+                       + (" prior_full_attempts" if isinstance(record, dict) and "prior_full_attempts" in record else ""))
         if "local_validation" in record:
             validate_local_validation(record["local_validation"])
         handoff.integer(record["pr_number"], minimum=1)
@@ -1065,6 +1076,34 @@ def validate_candidate_records(records):
             handoff.integer(record[key], minimum=1, nullable=True)
         require((record["full_run_id"] is None) == (record["full_attempt"] is None),
                 "incomplete full run binding")
+        if record["full_run_id"] is not None:
+            require(record["full_run_id"] not in seen_runs, "duplicate bound full run across candidates")
+            seen_runs.add(record["full_run_id"])
+        if "prior_full_attempts" in record:
+            require(record["full_run_id"] is not None and record["full_attempt"] is not None
+                    and record["full_attempt"] >= 2,
+                    "prior full attempts require a bound rerun attempt")
+            previous_attempt = None
+            prior_workflow = None
+            for prior in handoff.items(record["prior_full_attempts"], minimum=1,
+                                       maximum=MAX_PRIOR_FULL_ATTEMPTS, unique=True):
+                handoff.validate_run(prior)
+                require(prior["status"] == "completed", "prior full attempt must be completed")
+                require(prior["conclusion"] in PRIOR_ATTEMPT_CONCLUSIONS,
+                        "prior full attempt must be a non-passing terminal outcome")
+                require(prior["run_id"] == record["full_run_id"], "prior full attempt run ID mismatch")
+                require(prior["head_sha"] == record["head_sha"], "prior full attempt head mismatch")
+                if previous_attempt is not None:
+                    require(prior["attempt"] == previous_attempt + 1,
+                            "prior full attempts must be contiguous and strictly ordered")
+                require(prior["attempt"] < record["full_attempt"],
+                        "prior full attempts must precede current attempt")
+                require(prior_workflow in (None, prior["workflow_id"]),
+                        "prior full attempt workflow mismatch")
+                prior_workflow = prior["workflow_id"]
+                previous_attempt = prior["attempt"]
+            require(previous_attempt == record["full_attempt"] - 1,
+                    "prior full attempts must end at the immediately preceding attempt")
         require(record["dispatch_sent_at"] is None or record["dispatch_requested_at"] is not None,
                 "dispatch completion lacks reservation")
         if record["dispatch_requested_at"] is not None:
@@ -1458,7 +1497,7 @@ def _local_ready(state, pr, record):
     return False
 
 
-def _reserved_dispatch(record, pr, run, runs):
+def _reserved_dispatch(record, pr, run, runs, *, allow_newer_attempt=False):
     binding = run.candidate_binding
     workflows = {prior.workflow_id for prior in runs if prior.mode == "review-first"
                  and prior.head_sha == pr.head_sha and prior.head_branch == pr.head_ref
@@ -1478,14 +1517,17 @@ def _reserved_dispatch(record, pr, run, runs):
             and run.created_at >= reporter.parse_time(
                 record["dispatch_requested_at"], "dispatch").replace(microsecond=0)
             and record["full_run_id"] in (None, run.run_id)
-            and record["full_attempt"] in (None, run.run_attempt))
+            and (record["full_attempt"] in (None, run.run_attempt)
+                 or (allow_newer_attempt and record["full_run_id"] == run.run_id
+                     and record["full_attempt"] is not None
+                     and run.run_attempt > record["full_attempt"])))
 
 
 def _candidate_runs(state, record, pr, runs):
     """Historical ref witnesses are authoritative; missing witnesses stay unproven."""
     identity = candidate_identity(record)
-    others = [item for item in state["candidates"] if candidate_identity(item)[:3] == identity[:3]
-              and candidate_identity(item) != identity and item["full_run_id"] is not None]
+    others = [item for item in state["candidates"]
+              if candidate_identity(item) != identity and item["full_run_id"] is not None]
     result = []
     for run in runs:
         if (run.head_sha != pr.head_sha or run.head_branch != pr.head_ref
@@ -1493,11 +1535,92 @@ def _candidate_runs(state, record, pr, runs):
                 or run.candidate_base_ref not in (None, identity[3])):
             continue
         if run.candidate_base_ref is not None:
-            require(not any((item["full_run_id"], item["full_attempt"]) ==
-                            (run.run_id, run.run_attempt) for item in others),
+            require(not any(item["full_run_id"] == run.run_id for item in others),
                     "run witness contradicts recorded candidate ownership")
         result.append(run)
     return tuple(result)
+
+
+def _run_ownership_conflict(state, record, pr, run, *, expected_workflow=None):
+    prior_attempts = record.get("prior_full_attempts", ())
+    prior_workflows = {item["workflow_id"] for item in prior_attempts}
+    prior_conclusions = (
+        {item["attempt"]: item["conclusion"] for item in prior_attempts}
+        if record["full_run_id"] == run.run_id else {}
+    )
+    watchers_for_run = [item for item in state["watchers"] if item["run_id"] == run.run_id]
+    watcher_workflows = {item["run"]["workflow_id"] for item in watchers_for_run
+                         if item["run"] is not None}
+    expected_workflows = prior_workflows | watcher_workflows
+    if expected_workflow is not None:
+        expected_workflows |= {expected_workflow}
+    if expected_workflows and expected_workflows != {run.workflow_id}:
+        return True
+    return (
+        any(item["head_sha"] != pr.head_sha for item in watchers_for_run)
+        or any(item["attempt"] > run.run_attempt for item in watchers_for_run)
+        or any(
+            item["attempt"] == run.run_attempt and item["run"] is not None
+            and item["run"]["status"] == "completed"
+            and (run.status != "completed" or item["run"]["conclusion"] != run.conclusion)
+            for item in watchers_for_run)
+        or any(
+            item["attempt"] in prior_conclusions and item["run"] is not None
+            and item["run"]["status"] == "completed"
+            and item["run"]["conclusion"] != prior_conclusions[item["attempt"]]
+            for item in watchers_for_run)
+    )
+
+
+def _complete_full_success(run):
+    if run.mode != "full" or run.status != "completed":
+        return False
+    names = [job.name for job in run.jobs if job.name != "patch-release"]
+    if (len(names) != len(github.FULL_JOB_NAMES)
+            or frozenset(names) != github.FULL_JOB_NAMES
+            or sum(job.name == "patch-release" for job in run.jobs) > 1):
+        return False
+    try:
+        github.require_full_success(run)
+    except (github.MetadataEditError, KeyError):
+        return False
+    return True
+
+
+def _select_concurrent_duplicate_full(state, record, pr, full, expected_binding):
+    """Admit multiple concurrent automatic pull_request full runs only when every run is
+    a distinct, terminal, complete successful exact-candidate Build with consistent ownership."""
+    if record["mode"] != "concurrent" or "intake_control" in record or len(full) <= 1:
+        return None
+    if any(type(value) is not int or value < 1 for run in full
+           for value in (run.run_id, run.run_number, run.run_attempt, run.workflow_id)):
+        return None
+    run_ids = {run.run_id for run in full}
+    if len(run_ids) != len(full):
+        return None
+    identity = candidate_identity(record)
+    if any(candidate_identity(item) != identity and item["full_run_id"] in run_ids
+           for item in state["candidates"]):
+        return None
+    workflows = {run.workflow_id for run in full}
+    if len(workflows) != 1:
+        return None
+    workflow_id = next(iter(workflows))
+    for run in full:
+        if (run.event != "pull_request"
+                or run.head_sha != pr.head_sha
+                or run.head_branch != pr.head_ref
+                or run.candidate_binding != expected_binding
+                or run.candidate_base_ref != record["base_ref"]
+                or not _complete_full_success(run)
+                or _run_ownership_conflict(state, record, pr, run, expected_workflow=workflow_id)):
+            return None
+    if record["full_run_id"] is not None:
+        matched = [run for run in full if run.run_id == record["full_run_id"]]
+        if len(matched) != 1 or matched[0].run_attempt != record["full_attempt"]:
+            return None
+        return matched[0]
+    return max(full, key=lambda run: (run.run_number, run.run_id))
 
 
 def assess_candidate(state, record, decision, pr, session, facts, triage, checks, runs,
@@ -1601,11 +1724,9 @@ def assess_candidate(state, record, decision, pr, session, facts, triage, checks
     full = [run for run in current_runs if run.mode in {"full", "active-full"}]
     if any(run.head_sha != pr.head_sha for run in runs):
         scheduling.append("stale-run")
-    if len({run.run_id for run in full}) != len(full) or len(full) > 1:
-        scheduling.append("duplicate-full-run")
     if full and any(
         run.mode == "historical-full" and
-        run.run_number >= max(current.run_number for current in full)
+        run.run_number >= min(current.run_number for current in full)
         for run in current_runs
     ):
         scheduling.append("newer-historical-full")
@@ -1626,10 +1747,12 @@ def assess_candidate(state, record, decision, pr, session, facts, triage, checks
     admitted = None
     if len(full) == 1:
         run = full[0]
-        if record["full_attempt"] not in (None, run.run_attempt):
-            missing.append("unbound-run-attempt")
-        elif record["full_run_id"] not in (None, run.run_id):
+        if record["full_run_id"] not in (None, run.run_id):
             missing.append("wrong-full-run")
+        elif record["full_attempt"] not in (None, run.run_attempt):
+            missing.append("unbound-run-attempt")
+        elif _run_ownership_conflict(state, record, pr, run):
+            missing.append("unproven-full-run-ownership")
         elif record["mode"] == "review-first":
             # GitHub creation times have second precision; retain the native reservation.
             if (not _reserved_dispatch(record, pr, run, matching)
@@ -1644,6 +1767,13 @@ def assess_candidate(state, record, decision, pr, session, facts, triage, checks
             admitted = run
         else:
             missing.append("unproven-full-run-ownership")
+    elif len(full) > 1:
+        selected = _select_concurrent_duplicate_full(state, record, pr, full, expected_binding)
+        if selected is None:
+            scheduling.append("duplicate-full-run")
+        elif not scheduling:
+            record["full_run_id"], record["full_attempt"] = selected.run_id, selected.run_attempt
+            admitted = selected
     complete = False
     if admitted is not None:
         try:
@@ -1669,7 +1799,7 @@ def assess_candidate(state, record, decision, pr, session, facts, triage, checks
         "base_sha": record["base_sha"], "live_base_sha": pr.base_sha,
         "decision": asdict(decision), "state": phase, "missing": sorted(set(missing)),
         "dispatchable": dispatchable, "merge_eligible": complete and not missing,
-        "record": dict(record), "review_ids": [fact.id for fact in facts],
+        "record": copy.deepcopy(record), "review_ids": [fact.id for fact in facts],
         "rounds": session.rounds.consecutive, "findings": [item.id for item in current_findings],
         "unresolved": sum(len(fact.unresolved_threads) for fact in facts),
         "security": [asdict(item) for item in checks],
@@ -1792,6 +1922,184 @@ def reconcile_full_dispatch(client, state_path, pr):
                 "head_sha": pr.head_sha, "run_id": run.run_id, "attempt": run.run_attempt}
 
 
+def _prior_run_attempt(client, pr, workflow, run, attempt, *, previous_updated=None):
+    handoff.integer(attempt, minimum=1)
+    response = client.request(
+        "GET", github._endpoint(pr.repository, f"actions/runs/{run.run_id}/attempts/{attempt}"),
+        label=f"prior full Build run {run.run_id} attempt {attempt}")
+    if getattr(response, "headers", None):
+        require(not response.headers.get("link"), "prior Build attempt response is incomplete")
+    raw = response.payload
+    require(isinstance(raw, dict), "malformed prior Build attempt")
+    for key in ("id", "run_attempt", "run_number", "workflow_id"):
+        github._positive_int(raw.get(key), "prior Build " + key)
+    repository = raw.get("repository")
+    require(isinstance(repository, dict)
+            and repository.get("full_name") == pr.repository
+            and github._positive_int(repository.get("id"), "prior Build repository ID") == pr.repository_id,
+            "prior Build attempt repository mismatch")
+    path = github._text(raw.get("path"), "prior Build path")
+    require(path == github.WORKFLOW_PATH or path.startswith(github.WORKFLOW_PATH + "@"),
+            "prior Build attempt workflow path drifted")
+    github._require_api_url(
+        raw.get("url"),
+        github._endpoint(pr.repository, f"actions/runs/{run.run_id}"),
+        field="prior Build URL")
+    require(raw["id"] == run.run_id and raw["run_attempt"] == attempt
+            and raw["run_number"] == run.run_number
+            and raw["workflow_id"] == workflow.workflow_id
+            and raw.get("event") == run.event
+            and raw.get("head_sha") == pr.head_sha
+            and raw.get("head_branch") == pr.head_ref,
+            "prior Build attempt identity mismatch")
+    require(raw.get("status") == "completed"
+            and isinstance(raw.get("conclusion"), str)
+            and raw["conclusion"] in PRIOR_ATTEMPT_CONCLUSIONS,
+            "prior Build attempt is not a completed non-passing outcome")
+    created_at = github._github_timestamp(raw.get("created_at"), "prior Build created_at")
+    started_at = github._github_timestamp(raw.get("run_started_at"), "prior Build run_started_at",
+                                          optional=True)
+    updated_at = github._github_timestamp(raw.get("updated_at"), "prior Build updated_at")
+    if attempt == 1:
+        require(created_at == run.created_at, "prior Build attempt 1 creation drifted")
+    else:
+        require(run.created_at <= created_at, "prior Build attempt predates run creation")
+    require(created_at <= updated_at <= run.updated_at, "prior Build attempt chronology is inconsistent")
+    if started_at is not None:
+        require(run.created_at <= started_at <= updated_at,
+                "prior Build attempt start chronology is inconsistent")
+    if previous_updated is not None:
+        require(previous_updated <= updated_at, "prior Build attempt chronology reversed")
+    observation = {
+        "repository": pr.repository, "run_id": run.run_id, "attempt": attempt,
+        "head_sha": pr.head_sha, "workflow_id": workflow.workflow_id,
+        "status": raw["status"], "conclusion": raw["conclusion"],
+        "observed_at": observations.utc_now(),
+    }
+    handoff.validate_run(observation)
+    return observation, updated_at
+
+
+def reconcile_full_rerun(client, state_path, pr):
+    """Explicitly bind a strictly newer attempt of the same full Build run and retain prior attempts."""
+    with observations.locked_state(state_path) as state:
+        handoff.validate_state(state)
+        require(state["repository"] == pr.repository, "rerun reconciliation repository changed")
+        identity = pr.number, pr.head_sha, frozen_base(client, pr), pr.base_ref
+        record = find_candidate(state, identity)
+        require(record["full_run_id"] is not None and record["full_attempt"] is not None,
+                "no bound full Build to reconcile")
+        if record["abandoned_reason"] is not None:
+            return {"state": "rerun-abandoned", "head_sha": pr.head_sha,
+                    "abandoned_reason": record["abandoned_reason"]}
+        if "intake_control" in record:
+            return {"state": "rerun-uncertain", "head_sha": pr.head_sha}
+        runs = github.list_candidate_runs(client, pr, include_dispatch=True)
+        if any(item.head_sha != pr.head_sha for item in runs):
+            return {"state": "rerun-uncertain", "head_sha": pr.head_sha}
+        scoped = _candidate_runs(state, record, pr, runs)
+        expected_binding = identity[:3]
+        unknown = any(
+            item.head_sha == pr.head_sha and item.head_branch == pr.head_ref
+            and item.status in github.ACTIVE_RUN_STATUSES
+            and item.mode not in {"metadata-only", "active-metadata-only"}
+            and item.candidate_binding in (None, expected_binding)
+            and (item.candidate_binding is None or item.candidate_base_ref is None
+                 or item.mode == "active-unknown")
+            for item in scoped
+        )
+        full = [item for item in scoped if item.mode in {"full", "active-full"}]
+        if unknown or len(full) != 1:
+            return {"state": "rerun-uncertain", "head_sha": pr.head_sha}
+        run = full[0]
+        if any(item.mode == "historical-full" and item.run_number >= run.run_number
+               for item in scoped):
+            return {"state": "rerun-uncertain", "head_sha": pr.head_sha}
+        try:
+            lane = _history_lane(pr, record["base_sha"], scoped)
+        except ValueError:
+            return {"state": "rerun-uncertain", "head_sha": pr.head_sha}
+        if lane != record["mode"]:
+            return {"state": "rerun-uncertain", "head_sha": pr.head_sha}
+        if (run.run_id != record["full_run_id"]
+                or run.run_attempt <= record["full_attempt"]
+                or run.head_sha != pr.head_sha
+                or run.head_branch != pr.head_ref
+                or run.candidate_binding != expected_binding
+                or run.candidate_base_ref != record["base_ref"]):
+            return {"state": "rerun-uncertain", "head_sha": pr.head_sha}
+        matching = [item for item in scoped if item.candidate_binding == expected_binding
+                    and item.candidate_base_ref == record["base_ref"]
+                    and item.head_sha == pr.head_sha and item.head_branch == pr.head_ref]
+        if record["mode"] == "review-first":
+            if (not _reserved_dispatch(record, pr, run, matching, allow_newer_attempt=True)
+                    or (record["dispatch_sent_at"] is None
+                        and record.get("dispatch_observed_at") is None)):
+                return {"state": "rerun-uncertain", "head_sha": pr.head_sha}
+        elif run.event != "pull_request":
+            return {"state": "rerun-uncertain", "head_sha": pr.head_sha}
+        workflow = github._workflow_authority(client, pr)
+        if run.workflow_id != workflow.workflow_id:
+            return {"state": "rerun-uncertain", "head_sha": pr.head_sha}
+        existing_prior = list(record.get("prior_full_attempts", ()))
+        if (any(item["workflow_id"] != workflow.workflow_id for item in existing_prior)
+                or len(existing_prior) + (run.run_attempt - record["full_attempt"]) > MAX_PRIOR_FULL_ATTEMPTS):
+            return {"state": "rerun-uncertain", "head_sha": pr.head_sha}
+        prior_conclusions = {item["attempt"]: item["conclusion"] for item in existing_prior}
+        watchers_for_run = [item for item in state["watchers"] if item["run_id"] == run.run_id]
+        if (any(item["head_sha"] != pr.head_sha for item in watchers_for_run)
+                or any(item["attempt"] > run.run_attempt for item in watchers_for_run)
+                or any(item["run"] is not None and item["run"]["workflow_id"] != workflow.workflow_id
+                       for item in watchers_for_run)
+                or any(
+                    item["attempt"] == run.run_attempt and item["run"] is not None
+                    and item["run"]["status"] == "completed"
+                    and (run.status != "completed" or item["run"]["conclusion"] != run.conclusion)
+                    for item in watchers_for_run)
+                or any(
+                    item["attempt"] in prior_conclusions and item["run"] is not None
+                    and item["run"]["status"] == "completed"
+                    and item["run"]["conclusion"] != prior_conclusions[item["attempt"]]
+                    for item in watchers_for_run)):
+            return {"state": "rerun-uncertain", "head_sha": pr.head_sha}
+        try:
+            prior_observations = []
+            previous_updated = None
+            for attempt in range(record["full_attempt"], run.run_attempt):
+                observation, prior_updated = _prior_run_attempt(
+                    client, pr, workflow, run, attempt, previous_updated=previous_updated)
+                for watcher in watchers_for_run:
+                    if (watcher["attempt"] == attempt and watcher["run"] is not None
+                            and watcher["run"]["status"] == "completed"):
+                        require(watcher["run"]["conclusion"] == observation["conclusion"],
+                                "prior Build attempt contradicts recorded watcher outcome")
+                prior_observations.append(observation)
+                previous_updated = prior_updated
+        except (KeyError, TypeError, ValueError, github.MetadataEditError, reporter.PilotDataError):
+            return {"state": "rerun-uncertain", "head_sha": pr.head_sha}
+        current = github.fetch_pull_request(client, pr.repository, pr.number)
+        require((current.repository, current.repository_id, current.repository_owner_id,
+                 current.pull_request_id, current.pull_request_node_id, current.number) ==
+                (pr.repository, pr.repository_id, pr.repository_owner_id,
+                 pr.pull_request_id, pr.pull_request_node_id, pr.number),
+                "rerun reconciliation pull request identity changed")
+        if ((current.head_sha, current.head_ref, current.base_ref) !=
+                (pr.head_sha, pr.head_ref, pr.base_ref)
+                or frozen_base(client, current) != record["base_sha"]):
+            record["abandoned_reason"] = "superseded-head-or-base"
+            handoff.validate_state(state)
+            return {"state": "rerun-abandoned", "head_sha": pr.head_sha,
+                    "abandoned_reason": record["abandoned_reason"]}
+        record["prior_full_attempts"] = [*existing_prior, *prior_observations]
+        record["full_attempt"] = run.run_attempt
+        handoff.validate_state(state)
+        return {
+            "state": "rerun-observed", "head_sha": pr.head_sha,
+            "run_id": run.run_id, "attempt": run.run_attempt,
+            "prior_attempts": [item["attempt"] for item in record["prior_full_attempts"]],
+        }
+
+
 def cancel_abandoned(client, state_path, record, run):
     state = observations.load_json(state_path)
     handoff.validate_state(state)
@@ -1801,7 +2109,9 @@ def cancel_abandoned(client, state_path, record, run):
             candidate_identity(record)[:3]
             and run.candidate_base_ref == record["base_ref"]
             and record["full_run_id"] in (None, run.run_id)
-            and record["full_attempt"] in (None, run.run_attempt),
+            and record["full_attempt"] in (None, run.run_attempt)
+            and all(item["workflow_id"] == run.workflow_id
+                    for item in record.get("prior_full_attempts", ())),
             "cancellation would affect unrelated work")
     if sum(candidate_identity(item)[:3] == run.candidate_binding for item in state["candidates"]) > 1:
         require((record["full_run_id"], record["full_attempt"]) == (run.run_id, run.run_attempt),
