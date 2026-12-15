@@ -45,8 +45,10 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 14
+OBSERVATION_SCHEMA_VERSION = 15
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
+EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
+_UNKNOWN_QUEUE_TAG = "__unknown_queue__"
 
 # Exact item-index article rules from src/bmitem.c:GetItemNameWithArticle.
 ITEM_NO_ARTICLE_INDICES: frozenset[int] = frozenset((
@@ -1412,7 +1414,19 @@ def _decode_eventscr_ir(
                 if rcallee is not None and rcallee not in reachable_scripts:
                     rstack.append(rcallee)
 
+    has_dequeue = any(
+        rinst[0] == 0x07 and rinst[1] == 2
+        for runit, rsym in reachable_scripts
+        for rinst in _get_ir(runit, rsym)["insts"]
+    )
     live_set: set[int] = {2, 3}
+    if has_dequeue:
+        live_set.add(1)
+        live_set.add(0xD)
+        for runit, rsym in reachable_scripts:
+            for rinst in _get_ir(runit, rsym)["insts"]:
+                if rinst[0] == 0x07 and rinst[1] == 0 and rinst[2] in _TRACKED_EVENT_SLOTS:
+                    live_set.add(rinst[2])
     changed = True
     while changed:
         changed = False
@@ -1435,10 +1449,10 @@ def _decode_eventscr_ir(
     live_slots = frozenset(live_set)
 
     # State: (cur_unit, cur_sym, pc, cur_entry_pc, call_stack, target_id, start_kind,
-    #         cont, skipped, active_mode, text_mode, slots, queued_calls)
+    #         cont, skipped, active_mode, text_mode, slots, queue, queued_calls)
     initial = (
         root_unit, root_symbol, 0, 0, (), None, None, 0, False,
-        int(EventTextMode.TALK), int(EventTextMode.TALK), (), (),
+        int(EventTextMode.TALK), int(EventTextMode.TALK), (), (), (),
     )
     stack = [initial]
     visited: set[tuple[Any, ...]] = set()
@@ -1452,14 +1466,14 @@ def _decode_eventscr_ir(
     steps = 0
 
     def _widen_backedge_slots(
-        u: int, s: str, dest_pc: int, cs: tuple[Any, ...], sl: tuple[tuple[int, int], ...]
-    ) -> tuple[tuple[int, int], ...]:
+        u: int, s: str, dest_pc: int, cs: tuple[Any, ...], sl: tuple[tuple[int, Any], ...]
+    ) -> tuple[tuple[int, Any], ...]:
         if not sl:
             return sl
-        out: list[tuple[int, int]] = []
+        out: list[tuple[int, Any]] = []
         for k, v in sl:
-            if v == _WIDENED_SLOT:
-                out.append((k, _WIDENED_SLOT))
+            if not isinstance(v, int) or v == _WIDENED_SLOT:
+                out.append((k, v))
                 continue
             key = (u, s, dest_pc, cs, k)
             bucket = loop_slot_seen.get(key)
@@ -1490,17 +1504,18 @@ def _decode_eventscr_ir(
         sk: bool,
         a_mode: int,
         t_mode: int,
-        sl: tuple[tuple[int, int], ...],
+        sl: tuple[tuple[int, Any], ...],
+        q_vals: tuple[Any, ...],
         q_calls: tuple[tuple[int, str, int], ...],
     ) -> None:
         _emit_continuation(tid, kind, c_cnt, sk, t_mode)
         if q_calls:
             q_unit, q_sym, q_entry = q_calls[0]
             # CallNextQueuedEvent -> EventEngine_Create resets activeTextType to TALK
-            # while preserving shared gEventSlots (src/event.c:228-268).
+            # while preserving shared gEventSlots and gEventSlotQueue (src/event.c:228-268).
             stack.append((
                 q_unit, q_sym, q_entry, q_entry, (), None, None, 0, False,
-                int(EventTextMode.TALK), int(EventTextMode.TALK), sl, q_calls[1:],
+                int(EventTextMode.TALK), int(EventTextMode.TALK), sl, q_vals, q_calls[1:],
             ))
 
     while stack:
@@ -1510,7 +1525,7 @@ def _decode_eventscr_ir(
         visited.add(state)
         (
             cur_unit, cur_sym, pc, cur_entry_pc, call_stack, target_id, start_kind, cont, skipped,
-            active_mode, text_mode, slots, queued_calls,
+            active_mode, text_mode, slots, queue, queued_calls,
         ) = state
         steps += 1
         if steps > max_steps:
@@ -1530,11 +1545,12 @@ def _decode_eventscr_ir(
                 ret_unit, ret_sym, ret_pc, ret_entry_pc = call_stack[-1]
                 stack.append((
                     ret_unit, ret_sym, ret_pc, ret_entry_pc, call_stack[:-1], target_id, start_kind,
-                    cont, skipped, active_mode, text_mode, slots, queued_calls,
+                    cont, skipped, active_mode, text_mode, slots, queue, queued_calls,
                 ))
             else:
                 _exit_or_next_queued(
-                    target_id, start_kind, cont, skipped, active_mode, text_mode, slots, queued_calls
+                    target_id, start_kind, cont, skipped, active_mode, text_mode,
+                    slots, queue, queued_calls,
                 )
             continue
 
@@ -1542,7 +1558,9 @@ def _decode_eventscr_ir(
         cmd, sub, arg0, extra0, has_rel, call_target = raw_inst[:6]
         call_entry_off = raw_inst[6] if len(raw_inst) > 6 else 0
         next_slots = slots
+        next_queue = queue
         next_queued = queued_calls
+        slot1 = _slot_get(slots, 1)
         slot2 = _slot_get(slots, 2)
         slot3 = _slot_get(slots, 3)
 
@@ -1551,19 +1569,80 @@ def _decode_eventscr_ir(
         if cmd in _SLOT_D_WRITE_CMDS:
             next_slots = _slot_set(next_slots, 0xD, None, live_slots=live_slots)
 
+        def _reconcile_queue_slot_d(cur_q: tuple[Any, ...], new_len: Any) -> tuple[Any, ...]:
+            if not has_dequeue:
+                return ()
+            if isinstance(new_len, int) and new_len != _WIDENED_SLOT:
+                n = new_len & 0xFFFFFFFF
+                if n == 0:
+                    return ()
+                if cur_q and isinstance(cur_q[0], tuple) and cur_q[0][0] == _UNKNOWN_QUEUE_TAG:
+                    return cur_q
+                if n <= len(cur_q):
+                    return cur_q[:n]
+            return ((_UNKNOWN_QUEUE_TAG, "EVT_SLOT_D"),)
+
         if cmd == 0x05:  # EV_CMD_SVAL
             val = None if (has_rel or extra0 is None) else extra0
             next_slots = _slot_set(next_slots, arg0, val, live_slots=live_slots)
+            if arg0 == 0xD:
+                next_queue = _reconcile_queue_slot_d(queue, val)
         elif cmd == 0x06:  # EV_CMD_SLOT_OP (dest=arg0&F, src1=(arg0>>4)&F, src2=(arg0>>8)&F)
             dest_slot = arg0 & 0xF
             src1 = (arg0 >> 4) & 0xF
             src2 = (arg0 >> 8) & 0xF
-            op_res = _eval_event_slot_op(
-                sub, _slot_get(slots, src1), _slot_get(slots, src2)
-            )
+            v1 = _slot_get(slots, src1)
+            v2 = _slot_get(slots, src2)
+            if (isinstance(v1, tuple) and v1[0] == _UNKNOWN_QUEUE_TAG) or (
+                isinstance(v2, tuple) and v2[0] == _UNKNOWN_QUEUE_TAG
+            ):
+                op_res: Any = v1 if isinstance(v1, tuple) else v2
+            else:
+                op_res = _eval_event_slot_op(sub, v1, v2)
             next_slots = _slot_set(next_slots, dest_slot, op_res, live_slots=live_slots)
-        elif cmd == 0x07 and sub == 2:  # SDEQUEUE
-            next_slots = _slot_set(next_slots, arg0, None, live_slots=live_slots)
+            if dest_slot == 0xD:
+                next_queue = _reconcile_queue_slot_d(queue, op_res)
+        elif cmd == 0x07:  # Event07_SlotQueueOperations (src/eventscr.c:216-247)
+            if has_dequeue:
+                is_unknown_q = bool(
+                    queue and isinstance(queue[0], tuple) and queue[0][0] == _UNKNOWN_QUEUE_TAG
+                )
+                if sub == 0:  # SENQUEUE(slot)
+                    pushed = _slot_get(slots, arg0)
+                    if not is_unknown_q and len(queue) < EVENT_SLOT_QUEUE_COUNT:
+                        next_queue = (*queue, pushed)
+                    elif is_unknown_q:
+                        next_queue = queue
+                    next_slots = _slot_set(
+                        next_slots, 0xD, None if is_unknown_q else len(next_queue),
+                        live_slots=live_slots,
+                    )
+                elif sub == 1:  # SENQUEUE1 / SAVETOQUEUE
+                    if not is_unknown_q and len(queue) < EVENT_SLOT_QUEUE_COUNT:
+                        next_queue = (*queue, slot1)
+                    elif is_unknown_q:
+                        next_queue = queue
+                    next_slots = _slot_set(
+                        next_slots, 0xD, None if is_unknown_q else len(next_queue),
+                        live_slots=live_slots,
+                    )
+                elif sub == 2:  # SDEQUEUE(slot)
+                    if is_unknown_q:
+                        popped: Any = queue[0]
+                        next_queue = queue
+                    elif queue:
+                        popped = queue[0]
+                        next_queue = queue[1:]
+                    else:
+                        popped = 0
+                        next_queue = ()
+                    next_slots = _slot_set(next_slots, arg0, popped, live_slots=live_slots)
+                    next_slots = _slot_set(
+                        next_slots, 0xD, None if is_unknown_q else len(next_queue),
+                        live_slots=live_slots,
+                    )
+            elif sub == 2:
+                next_slots = _slot_set(next_slots, arg0, None, live_slots=live_slots)
         elif cmd == 0x0A:  # EV_CMD_CALL
             # Always execute the actual selected compiled callee body when present;
             # only fall back to stock summaries when no compiled definition exists in the build.
@@ -1602,7 +1681,7 @@ def _decode_eventscr_ir(
                     callee_unit, callee_sym, entry_pc, entry_pc,
                     (*call_stack, (cur_unit, cur_sym, pc + 1, cur_entry_pc)),
                     target_id, start_kind, cont, skipped,
-                    active_mode, text_mode, next_slots, next_queued,
+                    active_mode, text_mode, next_slots, next_queue, next_queued,
                 ))
                 continue
             if call_entry_off and call_target:
@@ -1619,7 +1698,12 @@ def _decode_eventscr_ir(
                         f"event {root_symbol}: Text_BG slot 3 operand widened across loop bound "
                         "and cannot be statically admitted"
                     )
-                if slot3 is not None:
+                if isinstance(slot3, tuple) and slot3[0] == _UNKNOWN_QUEUE_TAG:
+                    raise CompiledInputError(
+                        f"event {root_symbol}: Text_BG consumes event queue after "
+                        f"unreconstructable queue mutation ({slot3[1] or '<unknown>'})"
+                    )
+                if isinstance(slot3, int):
                     slot3_id = slot3 & 0xFFFF
                     if slot3_id != 0:
                         messages.add(("Text_BG", slot3_id, False))
@@ -1635,6 +1719,8 @@ def _decode_eventscr_ir(
                 active_mode = int(EventTextMode.TALK)
             else:
                 next_slots = ()
+                if has_dequeue:
+                    next_queue = ((_UNKNOWN_QUEUE_TAG, call_target),)
         elif cmd == 0x0B:  # EV_CMD_ENQUEUE_CALL (Event0B_EnqueueCall preserves slots into queued event)
             if call_target:
                 q_callee = _resolve_call_target(cur_unit, call_target)
@@ -1663,6 +1749,8 @@ def _decode_eventscr_ir(
                     )
         elif cmd == 0x0D:  # ASMC (0x0B ENQUEUE_CALL only queues an event without altering slots)
             next_slots = ()
+            if has_dequeue:
+                next_queue = ((_UNKNOWN_QUEUE_TAG, call_target),)
         elif cmd == 0x1A:  # EV_CMD_SETTEXTTYPE (src/eventscr.c:Event1A_TEXTSTART)
             next_mode = sub if sub <= 5 else int(EventTextMode.TALK)
             if next_mode != active_mode and next_mode != int(EventTextMode.BOX_TYPE5):
@@ -1685,7 +1773,12 @@ def _decode_eventscr_ir(
                                 f"event {root_symbol}: {kind} slot 2 operand widened across loop bound "
                                 "and cannot be statically admitted"
                             )
-                        if slot2 is not None:
+                        if isinstance(slot2, tuple) and slot2[0] == _UNKNOWN_QUEUE_TAG:
+                            raise CompiledInputError(
+                                f"event {root_symbol}: {kind} consumes event queue after "
+                                f"unreconstructable queue mutation ({slot2[1] or '<unknown>'})"
+                            )
+                        if isinstance(slot2, int):
                             # Event1B_TEXTSHOW narrows gEventSlots[2] to unsigned 16-bit (src/eventscr.c:1030).
                             resolved_id = slot2 & 0xFFFF
                             dynamic = False
@@ -1731,7 +1824,12 @@ def _decode_eventscr_ir(
                             f"event {root_symbol}: {kind} slot 2 operand widened across loop bound "
                             "and cannot be statically admitted"
                         )
-                    if slot2 is not None:
+                    if isinstance(slot2, tuple) and slot2[0] == _UNKNOWN_QUEUE_TAG:
+                        raise CompiledInputError(
+                            f"event {root_symbol}: {kind} consumes event queue after "
+                            f"unreconstructable queue mutation ({slot2[1] or '<unknown>'})"
+                        )
+                    if isinstance(slot2, int):
                         # Event3A_DisplayPopup stores gEventSlots[2] in `s16 textId` (src/eventscr.c:3715).
                         raw16 = slot2 & 0xFFFF
                         resolved_id = raw16 - 0x10000 if (raw16 & 0x8000) else raw16
@@ -1763,12 +1861,12 @@ def _decode_eventscr_ir(
                 ret_unit, ret_sym, ret_pc, ret_entry_pc = call_stack[-1]
                 stack.append((
                     ret_unit, ret_sym, ret_pc, ret_entry_pc, call_stack[:-1], target_id, start_kind,
-                    cont, skipped, active_mode, text_mode, next_slots, next_queued,
+                    cont, skipped, active_mode, text_mode, next_slots, next_queue, next_queued,
                 ))
             else:
                 _exit_or_next_queued(
                     target_id, start_kind, cont, skipped, active_mode, text_mode,
-                    next_slots, next_queued,
+                    next_slots, next_queue, next_queued,
                 )
             continue
         elif cmd == 0x09:  # EV_CMD_GOTO
@@ -1782,12 +1880,12 @@ def _decode_eventscr_ir(
                 )
                 stack.append((
                     cur_unit, cur_sym, dest_pc, cur_entry_pc, call_stack, target_id, start_kind,
-                    cont, skipped, active_mode, text_mode, edge_slots, next_queued,
+                    cont, skipped, active_mode, text_mode, edge_slots, next_queue, next_queued,
                 ))
             else:
                 _exit_or_next_queued(
                     target_id, start_kind, cont, skipped, active_mode, text_mode,
-                    next_slots, next_queued,
+                    next_slots, next_queue, next_queued,
                 )
             continue
         elif cmd == 0x0C:  # EV_CMD_BRANCH (BEQ/BNE/BGE/BGT/BLE/BLT)
@@ -1822,19 +1920,19 @@ def _decode_eventscr_ir(
                 stack.append((
                     cur_unit, cur_sym, dest_pc, cur_entry_pc, call_stack, target_id, start_kind,
                     cont, skipped or (taken_skip is True),
-                    active_mode, text_mode, edge_slots, next_queued,
+                    active_mode, text_mode, edge_slots, next_queue, next_queued,
                 ))
             if known_branch is not True:
                 stack.append((
                     cur_unit, cur_sym, pc + 1, cur_entry_pc, call_stack, target_id, start_kind,
                     cont, skipped or (taken_skip is False),
-                    active_mode, text_mode, next_slots, next_queued,
+                    active_mode, text_mode, next_slots, next_queue, next_queued,
                 ))
             continue
 
         stack.append((
             cur_unit, cur_sym, pc + 1, cur_entry_pc, call_stack, target_id, start_kind, cont,
-            skipped, active_mode, text_mode, next_slots, next_queued,
+            skipped, active_mode, text_mode, next_slots, next_queue, next_queued,
         ))
 
     return (
@@ -4017,6 +4115,8 @@ def observe_compile_unit(
         elf_by_exact_name: dict[str, dict[str, Any]] = {}
         unit_static_defined_names: set[str] = set()
         elf_external_names: set[str] = set()
+        local_defined_functions: set[str] = set()
+        global_defined_functions: set[str] = set()
         for sym in symbols:
             sname = sym["name"]
             if not sname or sname.startswith("$"):
@@ -4027,6 +4127,10 @@ def observe_compile_unit(
                 continue
             if sym["type"] == 2:  # STT_FUNC (Thumb bit masked for section+addend lookup)
                 elf_func_by_loc[(sym["shndx"], sym["value"] & ~1)] = sym
+                if sym["bind"] == 0:
+                    local_defined_functions.add(sname)
+                else:
+                    global_defined_functions.add(sname)
                 continue
             if sym["type"] not in (0, 1):  # STT_NOTYPE / STT_OBJECT
                 continue
@@ -4040,6 +4144,10 @@ def observe_compile_unit(
                 elf_by_loc[loc] = sym
             if sname not in elf_by_exact_name or sym["bind"] == 1:
                 elf_by_exact_name[sname] = sym
+        defined_functions = local_defined_functions | global_defined_functions
+        for w_fn, (_, w_tbl) in WRAPPER_OFFSET_CALLS.items():
+            if w_fn in defined_functions:
+                referenced_arrays.add(w_tbl)
 
         debug_info_relocs = (
             relocs.get(debug_info_shndx, {}) if debug_info_shndx is not None else {}
@@ -4410,6 +4518,8 @@ def observe_compile_unit(
         "integer_arrays": integer_arrays,
         "local_integer_arrays": local_integer_arrays,
         "unresolved_local_arrays": unresolved_local_arrays,
+        "local_defined_functions": sorted(local_defined_functions),
+        "global_defined_functions": sorted(global_defined_functions),
         "global_integer_arrays": global_integer_arrays,
         "mutable_global_arrays": sorted(global_mutable_arrays),
         "escaped_globals": escaped_globals,
@@ -4728,38 +4838,60 @@ def validate_compiled_references(
     event_portrait_count = 0
     cont_by_target: dict[int, list[EventContinuationModel]] = {}
 
+    global_fn_def_obs: dict[str, Mapping[str, Any]] = {}
+    for _obs in observations:
+        for _gfn in _obs.get("global_defined_functions", ()):
+            global_fn_def_obs[_gfn] = _obs
+
     def _resolve_shop_offsets(
         obs: Mapping[str, Any], offset_table_name: str, fn_name: str, src: str
     ) -> list[int]:
-        unit_arrays = obs["integer_arrays"]
-        local_arrays = obs.get("local_integer_arrays", {})
-        unresolved_locals = set(obs.get("unresolved_local_arrays", ()))
-        unit_incbin = set(obs.get("incbin_stubbed_arrays", ()))
+        # Resolve shop offset tables in the shop wrapper's defining TU (NOT the caller's TU)
+        # so an unrelated caller-local `static const gShopDialogueOffsetLut[]` cannot shadow
+        # the actual wrapper's offset table (4923049071).
+        if fn_name in obs.get("local_defined_functions", ()) or fn_name in obs.get(
+            "global_defined_functions", ()
+        ):
+            wrapper_obs: Mapping[str, Any] | None = obs
+        else:
+            wrapper_obs = global_fn_def_obs.get(fn_name)
         gkey = f"<global>::{offset_table_name}"
-        if offset_table_name in unit_incbin:
-            raise CompiledInputError(
-                f"{src}: INCBIN-backed offset table {offset_table_name} used by {fn_name} "
-                "cannot be validated through stubbed observation"
-            )
-        if offset_table_name in unit_arrays:
-            is_external = offset_table_name in obs.get("global_integer_arrays", {})
-            if gkey in unresolved_locals or (
-                is_external and offset_table_name in global_nonconst_writes
-            ):
+        if wrapper_obs is not None:
+            w_arrays = wrapper_obs["integer_arrays"]
+            w_local_arrays = wrapper_obs.get("local_integer_arrays", {})
+            w_unresolved_locals = set(wrapper_obs.get("unresolved_local_arrays", ()))
+            w_incbin = set(wrapper_obs.get("incbin_stubbed_arrays", ()))
+            if offset_table_name in w_incbin:
+                raise CompiledInputError(
+                    f"{src}: INCBIN-backed offset table {offset_table_name} used by {fn_name} "
+                    "cannot be validated through stubbed observation"
+                )
+            if offset_table_name in w_arrays:
+                is_external = offset_table_name in wrapper_obs.get("global_integer_arrays", {})
+                if gkey in w_unresolved_locals or (
+                    is_external and offset_table_name in global_nonconst_writes
+                ):
+                    raise CompiledInputError(
+                        f"{src}: mutable offset table {offset_table_name} used by {fn_name} "
+                        "has an unresolved non-constant write"
+                    )
+                vals = list(w_arrays[offset_table_name])
+                extra = (
+                    global_const_writes.get(offset_table_name, ())
+                    if is_external
+                    else w_local_arrays.get(gkey, ())
+                )
+                for wval in extra:
+                    if wval not in vals:
+                        vals.append(wval)
+                return vals
+            if gkey in w_unresolved_locals:
                 raise CompiledInputError(
                     f"{src}: mutable offset table {offset_table_name} used by {fn_name} "
                     "has an unresolved non-constant write"
                 )
-            vals = list(unit_arrays[offset_table_name])
-            extra = (
-                global_const_writes.get(offset_table_name, ())
-                if is_external
-                else local_arrays.get(gkey, ())
-            )
-            for wval in extra:
-                if wval not in vals:
-                    vals.append(wval)
-            return vals
+            if gkey in w_local_arrays:
+                return [0] + [v for v in w_local_arrays[gkey] if v != 0]
         if offset_table_name in global_incbin_arrays_map:
             raise CompiledInputError(
                 f"{src}: cross-unit INCBIN-backed offset table {offset_table_name} "
@@ -4777,13 +4909,13 @@ def validate_compiled_references(
                 if wval not in vals:
                     vals.append(wval)
             return vals
-        if gkey in unresolved_locals or offset_table_name in global_nonconst_writes:
+        if offset_table_name in global_nonconst_writes:
             raise CompiledInputError(
                 f"{src}: mutable offset table {offset_table_name} used by {fn_name} "
                 "has an unresolved non-constant write"
             )
-        if gkey in local_arrays:
-            return [0] + [v for v in local_arrays[gkey] if v != 0]
+        if offset_table_name in global_const_writes:
+            return [0] + [v for v in global_const_writes[offset_table_name] if v != 0]
         return [0, 1, 2]
 
     # Build unit-scoped EventScr IR maps and external-only global index so private
