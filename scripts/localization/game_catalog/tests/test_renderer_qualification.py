@@ -7562,6 +7562,652 @@ class RendererQualificationTests(unittest.TestCase):
                         ja_raw_expected_revision=None,
                     )
 
+    def test_pr531_review_6358995476_direct_text_field_writes_and_shadowed_renderer_calls(self):
+        """PR #531 review 6358995476: direct/alias Text.x & Text.tile_width stores (4935805047), shadowed/member text-state helper calls (4935805116), and shadowed/member enclosing renderer callbacks (4935805192)."""
+        from unittest.mock import patch
+
+        from scripts.localization.game_catalog.compiled_inputs import (
+            CompiledInputError,
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            TextWidthContractError,
+            WidthMetrics,
+            apply_width_contract,
+            load_width_registry,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if compiler is None:
+            self.skipTest("arm-none-eabi-gcc is required for compiled renderer observations")
+        registry = load_width_registry(ROOT / "texts/locales/mapping/text_width_contexts.json")
+        m_6px = WidthMetrics(
+            locale="en",
+            style="system",
+            ascii_widths={c: 6 for c in range(0x20, 0x7F)},
+            cjk_widths={},
+            native_english=True,
+        )
+
+        def _apply_robs(robs: dict, payloads: Sequence[bytes]) -> None:
+            with patch(
+                "scripts.localization.game_locales.width_contract.load_width_metrics",
+                return_value=m_6px,
+            ):
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=tuple(payloads),
+                    registry=registry,
+                    event_root=None,
+                    compiled_models=(),
+                    compiled_direct_system=robs["direct_system"],
+                    compiled_direct_system_widths=robs["direct_system_widths"],
+                    compiled_direct_system_strlen_ids=robs["direct_system_strlen_ids"],
+                    compiled_direct_ascii_constraints=robs["direct_ascii_constraints"],
+                    compiled_direct_text_constraints=robs["direct_text_constraints"],
+                    compiled_direct_system_max_lines=robs["direct_system_max_lines"],
+                    compiled_direct_single_line_system=robs["direct_single_line_system"],
+                    compiled_direct_talk=robs["direct_talk"],
+                    compiled_direct_talk_single_line=robs["direct_talk_single_line"],
+                    compiled_direct_talk_single_line_widths=robs["direct_talk_single_line_widths"],
+                    compiled_direct_box=robs["direct_box"],
+                    compiled_direct_helpbox=robs["direct_helpbox"],
+                    compiled_direct_cg=robs["direct_cg"],
+                    compiled_direct_cg_widths=robs["direct_cg_widths"],
+                    compiled_direct_cg_auto_size=robs["direct_cg_auto_size"],
+                    compiled_direct_cg_heights=robs["direct_cg_heights"],
+                    compiled_direct_subtitle=robs["direct_subtitle"],
+                    compiled_ending_targets=robs["ending_targets"],
+                    compiled_ending_title_targets=robs["ending_title_targets"],
+                    compiled_ending_body_targets=robs["ending_body_targets"],
+                    compiled_helpbox_max_lines=robs["helpbox_max_lines"],
+                    fixed_label_ids=frozenset(),
+                    description_target_ids=frozenset(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    rewrite=False,
+                    native_english=True,
+                )
+
+        (ROOT / "build").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="fe8-r6358995476-", dir=ROOT / "build") as tmp:
+            work = Path(tmp)
+            src = work / "unit.c"
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/unit.c",
+                        source_path=src,
+                        object_path=work / "unit.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                ],
+            )
+
+            # === 1. Finding 4935805047: Direct & alias-based Text.x and Text.tile_width stores ===
+            # (1a) Exact repro vs equivalent setter call: `th.x = 200` == `Text_SetCursor(&th, 200)` -> 40px!
+            #      Also verify alias forms (`p->x = 200`, `(&th)->x = 200`, `(*p).x = 200`, `hp->text.x = 200`,
+            #      `p[1].x = 200`, `th.x += 200` == `Text_Skip(&th, 200)`).
+            for label, body in (
+                (
+                    "setter-Text_SetCursor",
+                    "    struct Text th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    Text_SetCursor(&th, 200);\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "direct-th-dot-x",
+                    "    struct Text th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    th.x = 200;\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "alias-p-arrow-x",
+                    "    struct Text th;\n"
+                    "    struct Text *p = &th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    p->x = 200;\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "addr-arrow-x",
+                    "    struct Text th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    (&th)->x = 200;\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "deref-dot-x",
+                    "    struct Text th;\n"
+                    "    struct Text *p = &th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    (*p).x = 200;\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "member-holder-alias-x",
+                    "    struct Holder { struct Text text; } h;\n"
+                    "    struct Holder *hp = &h;\n"
+                    "    InitText(&h.text, 30);\n"
+                    "    hp->text.x = 200;\n"
+                    "    Text_DrawString(&h.text, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "indexed-ptr-alias-x",
+                    "    struct Text arr[2];\n"
+                    "    struct Text *p = arr;\n"
+                    "    InitText(&arr[1], 30);\n"
+                    "    p[1].x = 200;\n"
+                    "    Text_DrawString(&arr[1], GetStringFromIndex(1));\n",
+                ),
+                (
+                    "compound-plus-eq-vs-Text_Skip",
+                    "    struct Text th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    th.x += 200;\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "setter-Text_Skip",
+                    "    struct Text th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    Text_Skip(&th, 200);\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                ),
+            ):
+                with self.subTest(case=f"text-x-40px-{label}"):
+                    src.write_text(
+                        '#include "global.h"\n#include "fontgrp.h"\n'
+                        "void Draw40(void) {\n"
+                        + body
+                        + "}\n",
+                        encoding="ascii",
+                    )
+                    _, _, robs = validate_compiled_references(
+                        ctx, target_count=4, return_renderer_observations=True
+                    )
+                    self.assertEqual(robs["direct_system_widths"].get(1), 40)
+                    # 60px (10 chars * 6px) MUST be rejected against 40px; 36px (6 chars) PASSES!
+                    with self.assertRaisesRegex(TextWidthContractError, r"60px.*40px"):
+                        _apply_robs(robs, (b"\x00", b"AAAAAAAAAA\x00", b"B\x00", b"C\x00"))
+                    _apply_robs(robs, (b"\x00", b"AAAAAA\x00", b"B\x00", b"C\x00"))
+
+            # (1b) Direct & alias `tile_width` stores vs `InitText(&th, 2)`:
+            #      - `InitText(&th, 30); th.tile_width = 2;` -> 16px (NOT 240px!)
+            #      - `InitText(&th, 30); p->tile_width = 2;` -> 16px!
+            #      - `InitText(&th, 30); th.x = 12; th.tile_width = 2;` -> 4px (tile_width does NOT reset x!)
+            #      - `struct Text th = { .tile_width = 2, .x = 4 };` -> 12px!
+            #      - `th.x = 300;` (u8 wraps to 44 on 30-tile=240px alloc) -> 196px!
+            #      - `++th.x; th.x++;` on 2-tile=16px alloc -> 14px!
+            #      - Unrelated `struct Vec2 v; v.x = dyn;` MUST NOT taint `th` (stays 240px)!
+            src.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawTileWidthAndU8(int dyn) {\n"
+                "    struct Text t0, t1, t2, t3;\n"
+                "    struct Text *p1 = &t1;\n"
+                "    struct Vec2 v;\n"
+                "    v.x = dyn;\n"
+                "    InitText(&t0, 30);\n"
+                "    t0.tile_width = 2;\n"
+                "    Text_DrawString(&t0, GetStringFromIndex(0));\n"
+                "    InitText(&t1, 30);\n"
+                "    t1.x = 12;\n"
+                "    p1->tile_width = 2;\n"
+                "    Text_DrawString(&t1, GetStringFromIndex(1));\n"
+                "    struct Text t_init = { .tile_width = 2, .x = 4 };\n"
+                "    Text_DrawString(&t_init, GetStringFromIndex(2));\n"
+                "    InitText(&t2, 30);\n"
+                "    t2.x = 300;\n"
+                "    Text_DrawString(&t2, GetStringFromIndex(3));\n"
+                "    (void)v.x;\n"
+                "    InitText(&t3, 2);\n"
+                "    ++t3.x;\n"
+                "    t3.x++;\n"
+                "    Text_DrawString(&t3, GetStringFromIndex(0));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_tw = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            # msg 0 gets min(16 from t0, 14 from t3) = 14px
+            self.assertEqual(robs_tw["direct_system_widths"].get(0), 14)
+            # msg 1 gets 16 - 12 = 4px (tile_width write preserves prior Text.x!)
+            self.assertEqual(robs_tw["direct_system_widths"].get(1), 4)
+            # msg 2 gets 16 - 4 = 12px (struct Text aggregate initializer)
+            self.assertEqual(robs_tw["direct_system_widths"].get(2), 12)
+            # msg 3 gets 240 - (300 & 0xFF = 44) = 196px (u8 truncation)
+            self.assertEqual(robs_tw["direct_system_widths"].get(3), 196)
+
+            # (1c) Adversarial dynamic / non-constant / wrap / uninitialized / copy writes MUST FAIL CLOSED!
+            for label, body, err_re in (
+                (
+                    "dynamic-th-x",
+                    "    struct Text th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    th.x = dyn;\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                    r"unproven Text cursor",
+                ),
+                (
+                    "dynamic-alias-p-x",
+                    "    struct Text th;\n"
+                    "    struct Text *p = &th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    p->x = dyn;\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                    r"unproven Text cursor",
+                ),
+                (
+                    "dynamic-compound-x",
+                    "    struct Text th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    th.x += dyn;\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                    r"unproven Text cursor",
+                ),
+                (
+                    "loop-unreset-inc-x",
+                    "    struct Text th;\n"
+                    "    int i;\n"
+                    "    InitText(&th, 30);\n"
+                    "    for (i = 0; i < dyn; i++) { th.x += 8; }\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                    r"unproven Text cursor",
+                ),
+                (
+                    "decrement-x",
+                    "    struct Text th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    th.x = 12;\n"
+                    "    th.x--;\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                    r"unproven Text cursor",
+                ),
+                (
+                    "dynamic-index-arr-x",
+                    "    struct Text arr[2];\n"
+                    "    InitText(&arr[0], 30);\n"
+                    "    arr[dyn].x = dyn;\n"
+                    "    Text_DrawString(&arr[0], GetStringFromIndex(1));\n",
+                    r"unproven Text cursor",
+                ),
+                (
+                    "dynamic-tile-width",
+                    "    struct Text th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    th.tile_width = dyn;\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                    r"unresolved Text allocation width",
+                ),
+                (
+                    "zero-tile-width",
+                    "    struct Text th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    th.tile_width = 0;\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                    r"out-of-range Text allocation/cursor",
+                ),
+                (
+                    "tile-width-without-x-init",
+                    "    struct Text th;\n"
+                    "    th.tile_width = 2;\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                    r"unproven Text cursor",
+                ),
+                (
+                    "whole-struct-copy-invalidates",
+                    "    struct Text th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    th = *other;\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                    r"unresolved Text allocation width",
+                ),
+                (
+                    "comma-arg-side-effect-x",
+                    "    struct Text th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    Text_DrawString(&th, (th.x = dyn, GetStringFromIndex(1)));\n",
+                    r"unproven Text cursor",
+                ),
+                (
+                    "cumulative-u8-wrap-x",
+                    "    struct Text th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    th.x = 200;\n"
+                    "    th.x += 100;\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                    r"out-of-range Text allocation/cursor",
+                ),
+                (
+                    "param-ptr-dynamic-index-x",
+                    "    InitText(param_p, 30);\n"
+                    "    param_p[dyn].x = dyn;\n"
+                    "    Text_DrawString(param_p, GetStringFromIndex(1));\n",
+                    r"unproven Text cursor",
+                ),
+                (
+                    "addr-taken-text-ptr-x",
+                    "    struct Text th;\n"
+                    "    struct Text *p = &th;\n"
+                    "    InitText(&th, 30);\n"
+                    "    TouchTextPtr(&p);\n"
+                    "    p->x = dyn;\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                    r"unproven Text cursor",
+                ),
+                (
+                    "mutated-text-ptr-x",
+                    "    struct Text arr[2];\n"
+                    "    struct Text *p = arr;\n"
+                    "    InitText(&arr[0], 30);\n"
+                    "    p++;\n"
+                    "    p->x = dyn;\n"
+                    "    Text_DrawString(&arr[0], GetStringFromIndex(1));\n",
+                    r"unproven Text cursor",
+                ),
+            ):
+                with self.subTest(case=f"fail-closed-{label}"):
+                    src.write_text(
+                        '#include "global.h"\n#include "fontgrp.h"\n'
+                        "void TouchTextPtr(struct Text **pp);\n"
+                        "void BadDirectWrite(int dyn, const struct Text *other, struct Text *param_p) {\n"
+                        "    (void)dyn; (void)other; (void)param_p;\n"
+                        + body
+                        + "}\n",
+                        encoding="ascii",
+                    )
+                    with self.assertRaisesRegex(CompiledInputError, err_re):
+                        validate_compiled_references(
+                            ctx, target_count=4, return_renderer_observations=True
+                        )
+
+            # (1d) Ternary RHS/LHS, chained stores, PutDrawText with overridden tile_width,
+            #      and unrelated struct `.x` (even via address-taken pointer) isolation!
+            src.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "struct Pos { int x; int y; };\n"
+                "void TouchPosPtr(struct Pos **pp);\n"
+                "void AdvancedDirectWrites(int cond, int dyn, u16 *tm) {\n"
+                "    struct Pos pos;\n"
+                "    struct Pos *pp = &pos;\n"
+                "    struct Text t0, t1, t2, t3;\n"
+                "    struct Text *p2 = &t2;\n"
+                "    InitText(&t0, 30);\n"
+                "    t0.x = cond ? 10 : 200;\n"
+                "    Text_DrawString(&t0, GetStringFromIndex(0));\n"
+                "    InitText(&t1, 30);\n"
+                "    InitText(&t2, 30);\n"
+                "    (cond ? &t1 : &t2)->x = 200;\n"
+                "    Text_DrawString(&t1, GetStringFromIndex(1));\n"
+                "    p2->x = t2.x = 220;\n"
+                "    Text_DrawString(&t2, GetStringFromIndex(2));\n"
+                "    InitText(&t3, 30);\n"
+                "    TouchPosPtr(&pp);\n"
+                "    pp->x = dyn;\n"
+                "    t3.tile_width = 2;\n"
+                "    PutDrawText(&t3, tm, 0, 0, 30, GetStringFromIndex(3));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_pos = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_pos["direct_system_widths"].get(0), 40)
+            self.assertEqual(robs_pos["direct_system_widths"].get(1), 40)
+            self.assertEqual(robs_pos["direct_system_widths"].get(2), 20)
+            self.assertEqual(robs_pos["direct_system_widths"].get(3), 16)
+
+            # === 2. Finding 4935805116: Shadowed / member ClearText and other text-state helpers ===
+            # (2a) Exact repro: fnptr param `ClearText`, typedef fnptr param, and member `ops->ClearText` /
+            #      `ops.ClearText` MUST NOT reset cursor from 12px to 0px (remaining stays 4px, NOT 16px)!
+            for label, decl, call_stmt in (
+                (
+                    "shadowed-param-ClearText",
+                    "void DrawShadowClear(void (*ClearText)(struct Text *))",
+                    "    ClearText(&th);\n",
+                ),
+                (
+                    "typedef-param-ClearText",
+                    "typedef void (*ClearCb)(struct Text *);\n"
+                    "void DrawTypedefClear(ClearCb ClearText)",
+                    "    ClearText(&th);\n",
+                ),
+                (
+                    "member-arrow-ClearText",
+                    "struct ClearOps { void (*ClearText)(struct Text *); };\n"
+                    "void DrawMemberArrowClear(struct ClearOps *ops)",
+                    "    ops->ClearText(&th);\n",
+                ),
+                (
+                    "member-dot-ClearText",
+                    "struct ClearOps { void (*ClearText)(struct Text *); };\n"
+                    "void DrawMemberDotClear(struct ClearOps ops)",
+                    "    ops.ClearText(&th);\n",
+                ),
+                (
+                    "member-arrow-Text_SetCursor",
+                    "struct CurOps { void (*Text_SetCursor)(struct Text *, int); };\n"
+                    "void DrawMemberSetCursor(struct CurOps *ops)",
+                    "    ops->Text_SetCursor(&th, 0);\n",
+                ),
+            ):
+                with self.subTest(case=f"shadow-state-{label}"):
+                    src.write_text(
+                        '#include "global.h"\n#include "fontgrp.h"\n'
+                        + decl
+                        + " {\n"
+                        "    struct Text th;\n"
+                        "    InitText(&th, 2);\n"
+                        "    Text_SetCursor(&th, 12);\n"
+                        + call_stmt
+                        + "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                        "}\n",
+                        encoding="ascii",
+                    )
+                    _, _, robs_sc = validate_compiled_references(
+                        ctx, target_count=4, return_renderer_observations=True
+                    )
+                    self.assertEqual(robs_sc["direct_system_widths"].get(1), 4)
+                    # A 6px label ("A") MUST be rejected against 4px (would slip through at 16px)!
+                    with self.assertRaisesRegex(TextWidthContractError, r"6px.*4px"):
+                        _apply_robs(robs_sc, (b"\x00", b"A\x00", b"B\x00", b"C\x00"))
+
+            # (2b) Shadowed/member InitText cannot fabricate a wider 240px allocation, shadowed/member
+            #      InitSystemTextFont / SetTextFontGlyphs cannot fabricate talk->system reset,
+            #      and inner-block shadowing preserves real engine ClearText after the block!
+            src.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "struct FakeOps {\n"
+                "    void (*InitText)(struct Text *, int);\n"
+                "    void (*InitSystemTextFont)(void);\n"
+                "    void (*SetTextFontGlyphs)(int);\n"
+                "};\n"
+                "void ShadowAllocAndFont(struct FakeOps *ops, void (*cb_init)(struct Text *, int), void (*cb_clear)(struct Text *)) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 1);\n"
+                "    ops->InitText(&th, 30);\n"
+                "    {\n"
+                "        void (*InitText)(struct Text *, int) = cb_init;\n"
+                "        InitText(&th, 30);\n"
+                "    }\n"
+                "    Text_DrawString(&th, GetStringFromIndex(0));\n"
+                "    struct Text th2;\n"
+                "    InitText(&th2, 2);\n"
+                "    Text_SetCursor(&th2, 12);\n"
+                "    {\n"
+                "        void (*ClearText)(struct Text *) = cb_clear;\n"
+                "        ClearText(&th2);\n"
+                "        Text_DrawString(&th2, GetStringFromIndex(1));\n"
+                "    }\n"
+                "    ClearText(&th2);\n"
+                "    Text_DrawString(&th2, GetStringFromIndex(2));\n"
+                "    InitTalkTextFont();\n"
+                "    ops->InitSystemTextFont();\n"
+                "    ops->SetTextFontGlyphs(0);\n"
+                "    ClearText(&th2);\n"
+                "    Text_DrawString(&th2, GetStringFromIndex(3));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_af = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            # msg 0 stays 8px (member & inner-block shadowed InitText(&th, 30) ignored)
+            self.assertEqual(robs_af["direct_system_widths"].get(0), 8)
+            # msg 1 stays 4px (inner-block shadowed ClearText ignored)
+            self.assertEqual(robs_af["direct_system_widths"].get(1), 4)
+            # msg 2 gets 16px (real engine ClearText after inner block resets cursor!)
+            self.assertEqual(robs_af["direct_system_widths"].get(2), 16)
+            # msg 3 stays Talk font (member InitSystemTextFont / SetTextFontGlyphs(0) ignored!)
+            self.assertIn(3, robs_af["direct_talk_single_line"])
+            self.assertEqual(robs_af["direct_talk_single_line_widths"].get(3), 16)
+
+            # (2c) Inner `extern void ClearText(struct Text *);` un-shadows parameter `ClearText` -> 16px!
+            src.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void UnshadowClear(void (*ClearText)(struct Text *)) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    Text_SetCursor(&th, 12);\n"
+                "    ClearText(&th);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "    {\n"
+                "        extern void ClearText(struct Text *);\n"
+                "        ClearText(&th);\n"
+                "        Text_DrawString(&th, GetStringFromIndex(2));\n"
+                "    }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_uc = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_uc["direct_system_widths"].get(1), 4)
+            self.assertEqual(robs_uc["direct_system_widths"].get(2), 16)
+
+            # === 3. Finding 4935805192: Shadowed / member Text_DrawString & sibling enclosing consumers ===
+            # (3a) Exact repro: shadowed fnptr param `Text_DrawString`, member `ops->Text_DrawString`,
+            #      `ops.Text_DrawString`, and shadowed/member `PutDrawText` / `StartSubtitleHelp` /
+            #      `StartTalkExt` MUST NOT attach 8px / subtitle / talk renderer constraints!
+            for label, decl, call_stmt in (
+                (
+                    "shadowed-param-Text_DrawString",
+                    "void DrawShadowCb(void (*Text_DrawString)(struct Text *, const char *))",
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "typedef-param-Text_DrawString",
+                    "typedef void (*DrawCb)(struct Text *, const char *);\n"
+                    "void DrawTypedefCb(DrawCb Text_DrawString)",
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "member-arrow-Text_DrawString",
+                    "struct DrawOps { void (*Text_DrawString)(struct Text *, const char *); };\n"
+                    "void DrawMemberArrowCb(struct DrawOps *ops)",
+                    "    ops->Text_DrawString(&th, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "member-dot-Text_DrawString",
+                    "struct DrawOps { void (*Text_DrawString)(struct Text *, const char *); };\n"
+                    "void DrawMemberDotCb(struct DrawOps ops)",
+                    "    ops.Text_DrawString(&th, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "member-arrow-PutDrawText",
+                    "struct PutOps { void (*PutDrawText)(struct Text *, u16 *, int, int, int, const char *); };\n"
+                    "void DrawMemberPut(struct PutOps *ops, u16 *tm)",
+                    "    ops->PutDrawText(&th, tm, 0, 0, 1, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "member-arrow-StartSubtitleHelp",
+                    "struct SubOps { void (*StartSubtitleHelp)(void *, const char *); };\n"
+                    "void DrawMemberSub(struct SubOps *ops)",
+                    "    ops->StartSubtitleHelp(0, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "shadowed-param-StartTalkExt",
+                    "void DrawShadowTalk(void (*StartTalkExt)(int, int, const char *, void *))",
+                    "    StartTalkExt(0, 0, GetStringFromIndex(1), 0);\n",
+                ),
+            ):
+                with self.subTest(case=f"shadow-enclosing-{label}"):
+                    src.write_text(
+                        '#include "global.h"\n#include "fontgrp.h"\n'
+                        + decl
+                        + " {\n"
+                        "    struct Text th;\n"
+                        "    InitText(&th, 1);\n"
+                        + call_stmt
+                        + "}\n",
+                        encoding="ascii",
+                    )
+                    _, _, robs_enc = validate_compiled_references(
+                        ctx, target_count=4, return_renderer_observations=True
+                    )
+                    self.assertNotIn(1, robs_enc["direct_system_widths"])
+                    self.assertNotIn(1, robs_enc["direct_single_line_system"])
+                    self.assertNotIn(1, robs_enc["direct_subtitle"])
+                    self.assertNotIn(1, robs_enc["direct_talk"])
+                    # A 12px message ("AA" at 6px/char) MUST NOT be falsely rejected against 8px!
+                    _apply_robs(robs_enc, (b"\x00", b"AA\x00", b"B\x00", b"C\x00"))
+
+            # (3b) Inner-block shadowed `Text_DrawString` followed by real engine `Text_DrawString`,
+            #      plus inner `extern` un-shadowing AND TU-wide font-style shadowing isolation!
+            src.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "struct FontOps { void (*InitTalkTextFont)(void); };\n"
+                "void FakeTalkFont(void (*InitTalkTextFont)(void), struct FontOps *ops) {\n"
+                "    InitTalkTextFont();\n"
+                "    ops->InitTalkTextFont();\n"
+                "}\n"
+                "void MixedShadowDraw(void (*cb)(struct Text *, const char *)) {\n"
+                "    struct Text th;\n"
+                "    InitTextFont(0, 0, 0, 0);\n"
+                "    InitText(&th, 1);\n"
+                "    {\n"
+                "        void (*Text_DrawString)(struct Text *, const char *) = cb;\n"
+                "        Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "    }\n"
+                "    SetTextFont(0);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(2));\n"
+                "}\n"
+                "void ExternUnshadowDraw(void (*Text_DrawString)(struct Text *, const char *)) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 1);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(0));\n"
+                "    {\n"
+                "        extern void Text_DrawString(struct Text *, const char *);\n"
+                "        Text_DrawString(&th, GetStringFromIndex(3));\n"
+                "    }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_mix = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            self.assertNotIn(0, robs_mix["direct_system_widths"])
+            self.assertNotIn(1, robs_mix["direct_system_widths"])
+            self.assertEqual(robs_mix["direct_system_widths"].get(2), 8)
+            self.assertEqual(robs_mix["direct_system_widths"].get(3), 8)
+            # Shadowed/member InitTalkTextFont in FakeTalkFont MUST NOT pollute SetTextFont(0) to talk!
+            self.assertNotIn(2, robs_mix["direct_talk_single_line"])
+            _apply_robs(robs_mix, (b"AA\x00", b"AA\x00", b"A\x00", b"A\x00"))
+            with self.assertRaisesRegex(TextWidthContractError, r"12px.*8px"):
+                _apply_robs(robs_mix, (b"AA\x00", b"AA\x00", b"AA\x00", b"A\x00"))
+            with self.assertRaisesRegex(TextWidthContractError, r"12px.*8px"):
+                _apply_robs(robs_mix, (b"AA\x00", b"AA\x00", b"A\x00", b"AA\x00"))
+
 
 if __name__ == "__main__":
     unittest.main()

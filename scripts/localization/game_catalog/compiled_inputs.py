@@ -73,7 +73,7 @@ class RendererConstraint:
     sources: tuple[str, ...] = ()
 
 
-OBSERVATION_SCHEMA_VERSION = 55
+OBSERVATION_SCHEMA_VERSION = 56
 # Native struct Text.x is u8 (include/fontgrp.h); drawing past x=255 wraps modulo 256.
 _TEXT_CURSOR_MAX = 255
 
@@ -4003,6 +4003,194 @@ def _matches_fixed_width_surface_handle(surface: str, hkey: str) -> bool:
     return False
 
 
+_TEXT_FIELD_WRITE_RE = re.compile(r"(?:(\.)|(->))\s*(x|tile_width)\b")
+_GETSTRING_SINGLE_RE = re.compile(r"\b(GetStringFromIndex)\s*\(")
+_SUBTITLE_HELP_CALL_RE = re.compile(r"\b(StartSubtitleHelp)\s*\(")
+_SET_EVENT_SLOT_C_RE = re.compile(r"\b(SetEventSlotC)\s*\(")
+_TU_FONT_RE = re.compile(
+    r"\b(InitTextFont|ResetText|InitSystemTextFont|InitTalkTextFont|SetTextFont|SetTextFontGlyphs)\s*\("
+)
+_TEXT_ASSIGN_OP_RE = re.compile(r"^(<<=|>>=|[+\-*/%&|^]=|=(?!=))")
+
+
+def _extract_member_lhs_receiver(
+    masked_text: str, raw_text: str, op_pos: int
+) -> tuple[int, str] | None:
+    """Walk backward from `.` or `->` at `op_pos` to extract `(recv_start, raw_recv)`."""
+    end_idx = op_pos - 1
+    while end_idx >= 0 and masked_text[end_idx].isspace():
+        end_idx -= 1
+    if end_idx < 0:
+        return None
+    end_ch = masked_text[end_idx]
+    if not (end_ch.isalnum() or end_ch in ("_", ")", "]")):
+        return None
+    cur_end = end_idx + 1
+    i = end_idx
+    while i >= 0:
+        ch = masked_text[i]
+        if ch == ")":
+            depth = 0
+            j = i
+            while j >= 0:
+                if masked_text[j] == ")":
+                    depth += 1
+                elif masked_text[j] == "(":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j -= 1
+            if depth != 0:
+                return None
+            i = j - 1
+            k = i
+            while k >= 0 and masked_text[k].isspace():
+                k -= 1
+            if k >= 0 and (masked_text[k].isalnum() or masked_text[k] == "_"):
+                m_start = k
+                while m_start > 0 and (
+                    masked_text[m_start - 1].isalnum() or masked_text[m_start - 1] == "_"
+                ):
+                    m_start -= 1
+                word = masked_text[m_start : k + 1]
+                if word not in _C_KEYWORDS:
+                    i = m_start - 1
+        elif ch == "]":
+            depth = 0
+            j = i
+            while j >= 0:
+                if masked_text[j] == "]":
+                    depth += 1
+                elif masked_text[j] == "[":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j -= 1
+            if depth != 0:
+                return None
+            i = j - 1
+            while i >= 0 and masked_text[i].isspace():
+                i -= 1
+            continue
+        elif ch.isalnum() or ch == "_":
+            j = i
+            while j > 0 and (masked_text[j - 1].isalnum() or masked_text[j - 1] == "_"):
+                j -= 1
+            word = masked_text[j : i + 1]
+            if word in _C_KEYWORDS:
+                return None
+            i = j - 1
+        else:
+            break
+        k = i
+        while k >= 0 and masked_text[k].isspace():
+            k -= 1
+        if (
+            k >= 0
+            and masked_text[k] == "."
+            and not (k >= 2 and masked_text[k - 2 : k + 1] == "...")
+        ):
+            k -= 1
+            while k >= 0 and masked_text[k].isspace():
+                k -= 1
+            i = k
+            continue
+        if k >= 1 and masked_text[k] == ">" and masked_text[k - 1] == "-":
+            k -= 2
+            while k >= 0 and masked_text[k].isspace():
+                k -= 1
+            i = k
+            continue
+        break
+    recv_start = i + 1
+    while recv_start < cur_end and masked_text[recv_start].isspace():
+        recv_start += 1
+    raw_recv = raw_text[recv_start:cur_end].strip()
+    if not raw_recv:
+        return None
+    return recv_start, raw_recv
+
+
+def _extract_assign_rhs(
+    masked_text: str, raw_text: str, start_idx: int
+) -> tuple[str, int] | None:
+    """Scan forward from after an assignment operator to the end of its assignment-expression RHS."""
+    n = len(masked_text)
+    i = start_idx
+    while i < n and masked_text[i].isspace():
+        i += 1
+    if i >= n:
+        return None
+    depth_p = 0
+    depth_b = 0
+    depth_c = 0
+    j = i
+    while j < n:
+        ch = masked_text[j]
+        if ch == "(":
+            depth_p += 1
+        elif ch == ")":
+            if depth_p == 0:
+                break
+            depth_p -= 1
+        elif ch == "[":
+            depth_b += 1
+        elif ch == "]":
+            if depth_b == 0:
+                break
+            depth_b -= 1
+        elif ch == "{":
+            depth_c += 1
+        elif ch == "}":
+            if depth_c == 0:
+                break
+            depth_c -= 1
+        elif depth_p == 0 and depth_b == 0 and depth_c == 0 and ch in (";", ","):
+            break
+        j += 1
+    rhs = raw_text[i:j].strip()
+    if not rhs:
+        return None
+    return rhs, j
+
+
+def _dynamic_text_handle_base(hkey: str) -> str | None:
+    """Return dynamic array/pointer base for a non-constant indexed/offset Text* handle key."""
+    if not hkey or hkey in ("<unresolved_alias>", "<mutated>"):
+        return None
+    if hkey.startswith("&"):
+        inner = _strip_outer_parens(hkey[1:])
+        base, steps = _split_postfix_chain(inner)
+        if not base or not steps:
+            return None
+        for idx, (op, arg) in enumerate(steps):
+            if op == "[" and not re.fullmatch(r"\d+", arg):
+                return "&" + _format_postfix_chain(base, steps[:idx])
+        return None
+    if _split_top_level_byte_offset(hkey) is None:
+        m_dyn = re.match(r"^([A-Za-z_]\w*)[+-]", hkey)
+        if m_dyn is not None and not hkey[m_dyn.end() - 1 :].startswith("->"):
+            return m_dyn.group(1)
+    return None
+
+
+def _handle_matches_dynamic_base(hkey: str, dyn_base: str) -> bool:
+    """Return True when concrete handle `hkey` may alias dynamic array/pointer base `dyn_base`."""
+    if dyn_base.startswith("&"):
+        bare = dyn_base[1:]
+        return (
+            hkey == dyn_base
+            or hkey.startswith(dyn_base + "[")
+            or hkey == bare
+            or hkey.startswith((bare + "+", bare + "-"))
+        )
+    return (
+        hkey == dyn_base
+        or hkey == f"&{dyn_base}"
+        or hkey.startswith((f"{dyn_base}+", f"{dyn_base}-", f"&{dyn_base}["))
+    )
+
+
 def _collect_dwarf_buffer_sizes(
     dies: Mapping[int, dict[str, Any]],
 ) -> tuple[
@@ -6504,6 +6692,134 @@ def _parse_tree_original(
         if _guaranteed:
             nonnull_locale_helpers[_hname] = frozenset(_guaranteed)
 
+    # Pass 0b: precompute TU-wide font-object glyph styles once per TU using binding-aware
+    # engine call matching so shadowed/member/string-literal calls never fabricate font state
+    # (4927241259, 4935805116).
+    tu_font_styles: dict[str, set[str]] = {}
+    if _TU_FONT_RE.search(dump_text):
+        for _fb in func_blocks[1:]:
+            _ffl = _fb.split("\n", 1)[0]
+            _ffm = re.match(r"([A-Za-z_]\w*)", _ffl)
+            _ffn = _ffm.group(1) if _ffm else "<anon>"
+            _fmasked = _mask_c_string_literals(_fb)
+            if not _TU_FONT_RE.search(_fmasked):
+                continue
+            _ftdefs = _typedef_specs_for_fn(_ffn)
+            _fscopes = _compute_lexical_scopes(_fb)
+            _fdef_scope = (0, len(_fb))
+            _fvar_decl_pos: dict[tuple[tuple[int, int], str], int] = {}
+            _fext_decl_pos: dict[tuple[tuple[int, int], str], int] = {}
+            for _fp_nm in (func_param_names or {}).get(_ffn, ()):
+                _fvar_decl_pos[(_fdef_scope, _fp_nm)] = 0
+            _foff = 0
+            for _fline, _fml in zip(_fb.splitlines(keepends=True), _fmasked.splitlines(keepends=True)):
+                _fmt = _fml.rstrip("\r\n")
+                _fenc = _enclosing_scopes(_fscopes, _foff)
+                _fsp = _fenc[0] if _fenc else _fdef_scope
+                if not _fmt.lstrip().startswith(";;"):
+                    _fext = _EXTERN_FUNC_DECL_RE.match(_fmt)
+                    if _fext and _fext.group(1) not in _C_KEYWORDS:
+                        _enm = _fext.group(1)
+                        _prev_e = _fext_decl_pos.get((_fsp, _enm))
+                        if _prev_e is None or _foff < _prev_e:
+                            _fext_decl_pos[(_fsp, _enm)] = _foff
+                    else:
+                        _ffnp = _extract_local_fnptr_decl_name(_fmt)
+                        if _ffnp is not None:
+                            _fvar_decl_pos[(_fsp, _ffnp)] = _foff
+                        else:
+                            _fpm = _PTR_DECL_ANY_RE.match(_fmt)
+                            if _fpm and _fpm.group("name") not in _C_KEYWORDS:
+                                _fvar_decl_pos[(_fsp, _fpm.group("name"))] = _foff
+                            else:
+                                _fsm = _local_scalar_decl_re.match(_fmt)
+                                if _fsm:
+                                    _fvar_decl_pos[(_fsp, _fsm.group(1))] = _foff
+                                else:
+                                    _fsm2 = _SCALAR_DECL_ANY_RE.match(_fmt)
+                                    if (
+                                        _fsm2
+                                        and "*" not in _fmt.split("=", 1)[0]
+                                        and "[" not in _fmt.split("=", 1)[0]
+                                        and _fsm2.group("name") not in _C_KEYWORDS
+                                        and not _fmt.lstrip().startswith(
+                                            ("return ", "goto ", "case ", "extern ", "typedef ")
+                                        )
+                                    ):
+                                        _fvar_decl_pos[(_fsp, _fsm2.group("name"))] = _foff
+                _foff += len(_fline)
+
+            def _is_tu_font_shadowed(pos: int, name: str) -> bool:
+                for _enc in _enclosing_scopes(_fscopes, pos):
+                    _ep = _fext_decl_pos.get((_enc, name))
+                    _vp = _fvar_decl_pos.get((_enc, name))
+                    _ea = _ep is not None and pos >= _ep
+                    _va = _vp is not None and pos >= _vp
+                    if _ea and not _va:
+                        return False
+                    if _va and not _ea:
+                        return True
+                    if _ea and _va:
+                        return _vp > _ep
+                if (_fdef_scope, name) in _fvar_decl_pos:
+                    return True
+                return name in file_scope_vars
+
+            def _tu_norm_font(expr_txt: str) -> str:
+                _cl, _, _ = _strip_tree_casts_checked(
+                    expr_txt.strip(),
+                    plain_char_signed=plain_char_signed,
+                    typedef_int_specs=_ftdefs,
+                )
+                return re.sub(r"\s+", "", _cl)
+
+            def _tu_parse_int(expr_txt: str) -> int | None:
+                _cl, _lc, _unr = _strip_tree_casts_checked(
+                    expr_txt.strip(),
+                    plain_char_signed=plain_char_signed,
+                    typedef_int_specs=_ftdefs,
+                )
+                if not _unr and _INT_LITERAL_RE.fullmatch(_cl):
+                    return _apply_c_int_casts(int(_cl, 0), _lc)
+                return None
+
+            def _tu_is_null(expr_txt: str) -> bool:
+                _nm = _tu_norm_font(expr_txt)
+                if _nm in ("NULL", "nullptr", "0", "0B", "0b", "0u", "0U", "0l", "0L", "0ul", "0UL"):
+                    return True
+                return _tu_parse_int(expr_txt) == 0
+
+            _tu_cur_font = "__default__"
+            for tf_m, tf_open, tf_close in _iter_engine_call_matches(
+                _TU_FONT_RE,
+                _fb,
+                _fmasked,
+                is_shadowed=_is_tu_font_shadowed,
+            ):
+                tf_fn = tf_m.group(1)
+                tf_args = _split_top_level(_fb[tf_open + 1 : tf_close], ",")
+                if tf_fn == "InitTextFont":
+                    fk = "__default__" if (not tf_args or _tu_is_null(tf_args[0])) else _tu_norm_font(tf_args[0])
+                    _tu_cur_font = fk
+                    tu_font_styles.setdefault(fk, set()).add("system")
+                elif tf_fn == "ResetText":
+                    _tu_cur_font = "__default__"
+                    tu_font_styles.setdefault("__default__", set()).add("system")
+                elif tf_fn == "SetTextFont" and tf_args:
+                    _tu_cur_font = "__default__" if _tu_is_null(tf_args[0]) else _tu_norm_font(tf_args[0])
+                elif tf_fn == "InitSystemTextFont":
+                    tu_font_styles.setdefault(_tu_cur_font, set()).add("system")
+                elif tf_fn == "InitTalkTextFont":
+                    tu_font_styles.setdefault(_tu_cur_font, set()).add("talk")
+                elif tf_fn == "SetTextFontGlyphs" and tf_args:
+                    gv = _tu_parse_int(tf_args[0])
+                    if gv == 1:
+                        tu_font_styles.setdefault(_tu_cur_font, set()).add("talk")
+                    elif gv == 0:
+                        tu_font_styles.setdefault(_tu_cur_font, set()).add("system")
+                    else:
+                        tu_font_styles.setdefault(_tu_cur_font, set()).update(("system", "talk"))
+
     for block in func_blocks[1:]:
         first_line = block.split("\n", 1)[0]
         fn_match = re.match(r"([A-Za-z_]\w*)", first_line)
@@ -8479,42 +8795,6 @@ def _parse_tree_original(
             parsed = _parse_int_lit_simple(expr_txt)
             return parsed == 0
 
-        # Precompute TU-wide font-object glyph styles so SetTextFont(&gKnownSysFont) retains
-        # proven system style while unknown/mixed fonts conservatively enforce both (4927241259).
-        tu_font_styles: dict[str, set[str]] = {}
-        _TU_FONT_RE = re.compile(
-            r"\b(InitTextFont|ResetText|InitSystemTextFont|InitTalkTextFont|SetTextFont|SetTextFontGlyphs)\s*\("
-        )
-        _tu_cur_font = "__default__"
-        for tf_m in _TU_FONT_RE.finditer(dump_text):
-            tf_fn = tf_m.group(1)
-            tf_open = tf_m.end() - 1
-            tf_close = _matching_paren(dump_text, tf_open)
-            if tf_close is None:
-                continue
-            tf_args = _split_top_level(dump_text[tf_open + 1 : tf_close], ",")
-            if tf_fn == "InitTextFont":
-                fk = "__default__" if (not tf_args or _is_null_text_handle(tf_args[0])) else _norm_text_handle(tf_args[0])
-                _tu_cur_font = fk
-                tu_font_styles.setdefault(fk, set()).add("system")
-            elif tf_fn == "ResetText":
-                _tu_cur_font = "__default__"
-                tu_font_styles.setdefault("__default__", set()).add("system")
-            elif tf_fn == "SetTextFont" and tf_args:
-                _tu_cur_font = "__default__" if _is_null_text_handle(tf_args[0]) else _norm_text_handle(tf_args[0])
-            elif tf_fn == "InitSystemTextFont":
-                tu_font_styles.setdefault(_tu_cur_font, set()).add("system")
-            elif tf_fn == "InitTalkTextFont":
-                tu_font_styles.setdefault(_tu_cur_font, set()).add("talk")
-            elif tf_fn == "SetTextFontGlyphs" and tf_args:
-                gv = _parse_int_lit_simple(tf_args[0])
-                if gv == 1:
-                    tu_font_styles.setdefault(_tu_cur_font, set()).add("talk")
-                elif gv == 0:
-                    tu_font_styles.setdefault(_tu_cur_font, set()).add("system")
-                else:
-                    tu_font_styles.setdefault(_tu_cur_font, set()).update(("system", "talk"))
-
         # Reuse backward-jump and structured loop intervals already computed above (4927241408).
         loop_intervals = scalar_loop_intervals
 
@@ -8987,7 +9267,11 @@ def _parse_tree_original(
                     reaching.append((dp, rhs))
             return reaching
 
-        def _extract_balanced_call_arg(expr_txt: str, fn_name: str) -> str | None:
+        def _extract_balanced_call_arg(
+            expr_txt: str, fn_name: str, at_pos: int | None = None
+        ) -> str | None:
+            if at_pos is not None and _is_callee_shadowed(at_pos, fn_name):
+                return None
             m_fn = re.match(rf"^{re.escape(fn_name)}\s*\(", expr_txt)
             if not m_fn:
                 return None
@@ -9108,11 +9392,18 @@ def _parse_tree_original(
             if _cw_name in _C_KEYWORDS:
                 continue
             _cw_ls = masked_block.rfind("\n", 0, _cw.start()) + 1
-            if _cw_ls == 0 or masked_block[_cw_ls : _cw.start()].lstrip().startswith(";;"):
+            _cw_pre = masked_block[_cw_ls : _cw.start()]
+            if _cw_ls == 0 or _cw_pre.lstrip().startswith(";;") or _DECL_NONCALL_PREFIX_RE.match(_cw_pre):
                 continue
-            if _cw_name not in _NON_MSG_DECODING_CALLS:
+            _cw_is_indirect = (
+                _is_member_qualified_callee(masked_block, _cw.start())
+                or _is_callee_shadowed(_cw.start(), _cw_name)
+            )
+            if _cw_is_indirect or _cw_name not in _NON_MSG_DECODING_CALLS:
                 auto_cache_write_positions.append(_cw.start())
-            if _cw_name not in _NON_FONT_CHANGING_CALLS and _cw_name not in (
+            if _cw_is_indirect:
+                potential_font_helper_calls.append((_cw.start(), "<indirect>"))
+            elif _cw_name not in _NON_FONT_CHANGING_CALLS and _cw_name not in (
                 "SetTextFontGlyphs", "InitTalkTextFont", "InitSystemTextFont",
                 "InitTextFont", "ResetText", "SetTextFont",
             ):
@@ -9141,10 +9432,10 @@ def _parse_tree_original(
             )
             if not cleaned:
                 return None
-            if _extract_balanced_call_arg(cleaned, "GetItemNameWithArticle") is not None:
+            if _extract_balanced_call_arg(cleaned, "GetItemNameWithArticle", at_pos) is not None:
                 return [frozenset(("helper:GetItemNameWithArticle",))]
             for dec_fn in ("GetStringFromIndex", "GetStringFromIndexInBuffer", "GetStringFromIndexInBufferWithLimit"):
-                arg_body = _extract_balanced_call_arg(cleaned, dec_fn)
+                arg_body = _extract_balanced_call_arg(cleaned, dec_fn, at_pos)
                 if arg_body is not None:
                     d_args = _split_top_level(arg_body, ",")
                     if d_args:
@@ -9165,7 +9456,7 @@ def _parse_tree_original(
                     )
                     # GetStringFromIndex returns shared decode storage; any intervening
                     # GetStringFromIndex overwrites its contents and invalidates the proof (4929330306).
-                    if _extract_balanced_call_arg(rhs_clean, "GetStringFromIndex") is not None:
+                    if _extract_balanced_call_arg(rhs_clean, "GetStringFromIndex", dp) is not None:
                         if _cache_overwritten_between(dp, at_pos):
                             return None
                     sub = _resolve_str_payload_alternatives(rhs, dp, depth + 1)
@@ -9236,7 +9527,7 @@ def _parse_tree_original(
                     plain_char_signed=plain_char_signed,
                     typedef_int_specs=typedef_int_specs,
                 )
-                len_arg = _extract_balanced_call_arg(t_clean, "GetStringTextLen")
+                len_arg = _extract_balanced_call_arg(t_clean, "GetStringTextLen", at_pos)
                 if len_arg is not None:
                     arg_alts = _resolve_str_payload_alternatives(len_arg, at_pos)
                     if not arg_alts:
@@ -9336,7 +9627,7 @@ def _parse_tree_original(
             )
             if not cleaned or cleaned == "<mutated>":
                 return None
-            sl_arg = _extract_balanced_call_arg(cleaned, "strlen")
+            sl_arg = _extract_balanced_call_arg(cleaned, "strlen", at_pos)
             if sl_arg is not None:
                 # strlen(str) allocates byte_count * 8 px; carry to compiled-font width validation (4928851693).
                 sl_alts = _resolve_str_payload_alternatives(sl_arg, at_pos)
@@ -9431,9 +9722,10 @@ def _parse_tree_original(
                                 return ("auto_sized", adj, None, single_px)
             return None
 
-        text_alloc_events: list[tuple[int, str, int | str | tuple[Any, ...], bool]] = []
+        text_alloc_events: list[tuple[int, str, int | str | tuple[Any, ...], bool, bool]] = []
         text_cursor_events: list[tuple[int, str, str, int | None, str | None, bool]] = []
         text_glyph_style_events: list[tuple[int, str]] = []
+        known_text_handle_keys: set[str] = set()
         _TEXT_EVENT_RE = re.compile(
             r"\b("
             r"InitText|InitTextDb|InitSpriteText|ClearText|SpriteText_Clear|"
@@ -9445,12 +9737,13 @@ def _parse_tree_original(
             r"PutDrawText|PutDrawTextCentered"
             r")\s*\("
         )
-        for th_m in _TEXT_EVENT_RE.finditer(masked_block):
+        for th_m, th_open, th_close in _iter_engine_call_matches(
+            _TEXT_EVENT_RE,
+            block,
+            masked_block,
+            is_shadowed=_is_callee_shadowed,
+        ):
             th_fn = th_m.group(1)
-            th_open = th_m.end() - 1
-            th_close = _matching_paren(block, th_open)
-            if th_close is None:
-                continue
             th_args = _split_top_level(block[th_open + 1 : th_close], ",")
             if th_fn == "InitTalkTextFont":
                 text_glyph_style_events.append((th_m.start(), "talk"))
@@ -9495,6 +9788,9 @@ def _parse_tree_original(
             hkeys = _resolve_text_handle_keys(th_args[0], th_m.start())
             if not hkeys:
                 continue
+            for _hk in hkeys:
+                if _hk != "<unresolved_alias>":
+                    known_text_handle_keys.add(_hk)
             is_must_target = len(hkeys) == 1 and hkeys[0] != "<unresolved_alias>"
             for hkey in hkeys:
                 if th_fn in ("InitText", "InitTextDb") and len(th_args) >= 2:
@@ -9508,10 +9804,12 @@ def _parse_tree_original(
                             alloc_val = auto_info
                         else:
                             alloc_val = "unresolved"
-                    text_alloc_events.append((th_m.start(), hkey, alloc_val, is_must_target))
+                    text_alloc_events.append((th_m.start(), hkey, alloc_val, is_must_target, True))
+                    text_cursor_events.append((th_m.start(), hkey, "set", 0, None, is_must_target))
                 elif th_fn == "InitSpriteText":
                     # InitSpriteText sets th->tile_width = 32 (256 px, src/fontgrp.c, 4928112773).
-                    text_alloc_events.append((th_m.start(), hkey, 256, is_must_target))
+                    text_alloc_events.append((th_m.start(), hkey, 256, is_must_target, True))
+                    text_cursor_events.append((th_m.start(), hkey, "set", 0, None, is_must_target))
                 elif th_fn in ("ClearText", "SpriteText_Clear"):
                     text_cursor_events.append((th_m.start(), hkey, "set", 0, None, is_must_target))
                 elif th_fn in ("Text_SetCursor", "Text_SetParams") and len(th_args) >= 2:
@@ -9532,13 +9830,471 @@ def _parse_tree_original(
                         draw_s_arg = th_args[3].strip()
                     text_cursor_events.append((th_m.start(), hkey, "draw", None, draw_s_arg, is_must_target))
 
+        # Track typed direct and alias-based writes to `struct Text.x` and `struct Text.tile_width`
+        # (including compound ops, ++/--, struct initializers, and whole-struct copies) so direct
+        # stores enforce the exact same bounds as Text_SetCursor / Text_Skip / InitText and
+        # non-constant mutations fail closed (4935805047).
+        def _is_text_struct_type_key(tkey: str) -> bool:
+            if disp_map.get(tkey, tkey) != "Text":
+                return False
+            members = ordered_map.get(tkey)
+            if members is not None:
+                mnames = {mn for mn, _ in members}
+                return "x" in mnames and "tile_width" in mnames
+            return True
+
+        def _resolve_expr_struct_type_keys(
+            raw_expr: str, at_pos: int, depth: int = 0
+        ) -> list[str]:
+            if depth > 6:
+                return []
+            s = raw_expr.strip()
+            if not s:
+                return []
+            # Respect explicit casts to `struct Text` (e.g. `((struct Text *)vp)->x = 200`).
+            m_cast_tag = re.match(
+                r"^\(\s*(?:(?:const|volatile|restrict)\s+)*struct\s+([A-Za-z_]\w*)\s*(?:\*\s*)*\)",
+                s,
+            )
+            if m_cast_tag is not None:
+                return _resolve_dwarf_type_keys(caller_fn, None, m_cast_tag.group(1))
+            cleaned_e, _, _ = _strip_tree_casts_checked(
+                s,
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            if not cleaned_e:
+                return []
+            tern_e = _split_top_level_ternary(cleaned_e)
+            if tern_e is not None:
+                t_out: list[str] = []
+                for arm in tern_e:
+                    for tk in _resolve_expr_struct_type_keys(arm, at_pos, depth + 1):
+                        if tk not in t_out:
+                            t_out.append(tk)
+                return t_out
+            norm_e = _strip_outer_parens(re.sub(r"\s+", "", cleaned_e))
+            if not norm_e:
+                return []
+            if norm_e.startswith(("&", "*")):
+                inner_e = _strip_outer_parens(norm_e[1:])
+                b_chk, st_chk = _split_postfix_chain(inner_e)
+                if not st_chk:
+                    return _resolve_expr_struct_type_keys(inner_e, at_pos, depth + 1)
+                norm_e = inner_e
+            base_e, steps_e = _split_postfix_chain(norm_e)
+            if not base_e:
+                return []
+            base_types: list[str] = []
+            if base_e.startswith(("&", "*")):
+                base_types = _resolve_expr_struct_type_keys(base_e[1:], at_pos, depth + 1)
+            else:
+                m_fcall = re.match(r"^([A-Za-z_]\w*)\s*\(", base_e)
+                if m_fcall is not None and _matching_paren(base_e, m_fcall.end() - 1) == len(base_e) - 1:
+                    fn_c = m_fcall.group(1)
+                    base_types = list(var_types_map.get((None, f"__fnret__:{fn_c}"), ()))
+                    if not base_types and fn_c in func_ret_structs:
+                        base_types = _resolve_dwarf_type_keys(caller_fn, None, func_ret_structs[fn_c])
+                else:
+                    off_e = _split_top_level_byte_offset(base_e)
+                    if off_e is not None:
+                        base_types = _resolve_expr_struct_type_keys(off_e[0], at_pos, depth + 1)
+                    else:
+                        m_arith = re.match(r"^([A-Za-z_]\w*)[+-]", base_e)
+                        if m_arith is not None and not base_e[m_arith.end() - 1 :].startswith("->"):
+                            base_types = _resolve_local_struct(at_pos, m_arith.group(1))
+                        elif re.fullmatch(r"[A-Za-z_]\w*", base_e):
+                            base_types = _resolve_local_struct(at_pos, base_e)
+                            if not base_types:
+                                for ap_t, t_alias in _reaching_ptr_aliases(base_e, at_pos):
+                                    if t_alias not in ("<mutated>", "<unresolved_alias>"):
+                                        for tk in _resolve_expr_struct_type_keys(t_alias, ap_t, depth + 1):
+                                            if tk not in base_types:
+                                                base_types.append(tk)
+            cur_types = list(base_types)
+            for op_s, arg_s in steps_e:
+                if op_s == "[":
+                    continue
+                next_types: list[str] = []
+                for tk in cur_types:
+                    ni = nested_types.get((tk, arg_s))
+                    if ni is not None:
+                        if ni[0] not in next_types:
+                            next_types.append(ni[0])
+                        continue
+                    # Also step through anonymous struct/union members.
+                    _q_anon = [tk]
+                    _seen_a: set[str] = {tk}
+                    while _q_anon:
+                        _atk = _q_anon.pop(0)
+                        for _an_name, _an_tkey, _an_dims in anon_struct_map.get(_atk, ()):
+                            ni_a = nested_types.get((_an_tkey, arg_s))
+                            if ni_a is not None and ni_a[0] not in next_types:
+                                next_types.append(ni_a[0])
+                            if _an_tkey not in _seen_a:
+                                _seen_a.add(_an_tkey)
+                                _q_anon.append(_an_tkey)
+                cur_types = next_types
+                if not cur_types:
+                    break
+            return cur_types
+
+        def _is_text_struct_receiver(
+            raw_recv: str, at_pos: int, resolved_hkeys: Sequence[str]
+        ) -> bool:
+            tkeys = _resolve_expr_struct_type_keys(raw_recv, at_pos)
+            if tkeys:
+                return any(_is_text_struct_type_key(tk) for tk in tkeys)
+            if re.search(r"\bstruct\s+Text\b", raw_recv):
+                return True
+            return any(
+                hk != "<unresolved_alias>" and hk in known_text_handle_keys
+                for hk in resolved_hkeys
+            )
+
+        def _eval_text_field_rhs_ints(
+            rhs_raw: str, at_pos: int, *, u8_mask: bool = True, depth: int = 0
+        ) -> list[int] | None:
+            if depth > 6:
+                return None
+            cleaned_r, l_casts_r, unres_r = _strip_tree_casts_checked(
+                rhs_raw.strip(),
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            if not cleaned_r:
+                return None
+            # Handle chained assignment `p->x = th.x = 50` by evaluating inner RHS.
+            ch_assign = _split_top_level_assignment(cleaned_r)
+            if ch_assign is not None:
+                _clhs, _cop, _crhs = ch_assign
+                if _cop != "=":
+                    return None
+                return _eval_text_field_rhs_ints(_crhs, at_pos, u8_mask=u8_mask, depth=depth + 1)
+            tern_r = _split_top_level_ternary(cleaned_r)
+            if tern_r is not None:
+                v0 = _eval_text_field_rhs_ints(tern_r[0], at_pos, u8_mask=u8_mask, depth=depth + 1)
+                v1 = _eval_text_field_rhs_ints(tern_r[1], at_pos, u8_mask=u8_mask, depth=depth + 1)
+                if v0 is None or v1 is None:
+                    return None
+                out_v = list(v0)
+                for item_v in v1:
+                    if item_v not in out_v:
+                        out_v.append(item_v)
+                return out_v
+            if not unres_r and _INT_LITERAL_RE.fullmatch(cleaned_r):
+                val = _apply_c_int_casts(int(cleaned_r, 0), l_casts_r)
+                return [(val & 0xFF) if u8_mask else val]
+            # Handle simple constant additive sums like `200 + 12`.
+            add_parts = _split_top_level(cleaned_r, "+")
+            if not unres_r and len(add_parts) >= 2:
+                p_vals = [_parse_int_lit_simple(pt) for pt in add_parts]
+                if all(pv is not None for pv in p_vals):
+                    tot = _apply_c_int_casts(sum(pv for pv in p_vals if pv is not None), l_casts_r)
+                    return [(tot & 0xFF) if u8_mask else tot]
+            return None
+
+        def _match_self_add_const(
+            rhs_raw: str, lhs_hkey: str, field_name: str, at_pos: int
+        ) -> int | None:
+            """Recognize GCC -fdump-tree-original `th.x = th.x + C` lowering of `th.x += C`."""
+            cleaned_r, _, _ = _strip_tree_casts_checked(
+                rhs_raw.strip(),
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            add_parts = _split_top_level(cleaned_r, "+")
+            if len(add_parts) != 2:
+                return None
+            for p_self, p_const in ((add_parts[0], add_parts[1]), (add_parts[1], add_parts[0])):
+                c_val = _parse_int_lit_simple(p_const)
+                if c_val is None or not (0 <= c_val <= 255):
+                    continue
+                s_clean, _, _ = _strip_tree_casts_checked(
+                    p_self.strip(),
+                    plain_char_signed=plain_char_signed,
+                    typedef_int_specs=typedef_int_specs,
+                )
+                m_sf = re.search(rf"(?:(\.)|(->))\s*{re.escape(field_name)}\s*$", s_clean)
+                if m_sf is None:
+                    continue
+                s_recv = s_clean[: m_sf.start()].strip()
+                if not s_recv:
+                    continue
+                s_ptr = f"&({s_recv})" if m_sf.group(1) == "." else s_recv
+                s_hkeys = _resolve_text_handle_keys(s_ptr, at_pos)
+                if len(s_hkeys) == 1 and s_hkeys[0] == lhs_hkey:
+                    return c_val
+            return None
+
+        def _expand_write_targets(hkeys: Sequence[str]) -> list[tuple[str, bool]]:
+            is_single_concrete = (
+                len(hkeys) == 1
+                and hkeys[0] != "<unresolved_alias>"
+                and _dynamic_text_handle_base(hkeys[0]) is None
+            )
+            targets: list[tuple[str, bool]] = []
+            seen_t: set[tuple[str, bool]] = set()
+            for hk in hkeys:
+                dyn_b = _dynamic_text_handle_base(hk)
+                if dyn_b is not None:
+                    pair_d = (f"<dyn_base>:{dyn_b}", False)
+                    if pair_d not in seen_t:
+                        seen_t.add(pair_d)
+                        targets.append(pair_d)
+                pair_k = (hk, is_single_concrete)
+                if pair_k not in seen_t:
+                    seen_t.add(pair_k)
+                    targets.append(pair_k)
+            return targets
+
+        for _fm in _TEXT_FIELD_WRITE_RE.finditer(masked_block):
+            if _fn_body_open != -1 and _fm.start() <= _fn_body_open:
+                continue
+            _f_ls = masked_block.rfind("\n", 0, _fm.start()) + 1
+            if _f_ls == 0 or masked_block[_f_ls : _fm.start()].lstrip().startswith(";;"):
+                continue
+            _lhs_info = _extract_member_lhs_receiver(masked_block, block, _fm.start())
+            if _lhs_info is None:
+                continue
+            _recv_start, _raw_recv = _lhs_info
+            _field_nm = _fm.group(3)
+            _recv_ptr = f"&({_raw_recv})" if _fm.group(1) == "." else _raw_recv
+            _after_idx = _fm.end()
+            while _after_idx < len(masked_block) and masked_block[_after_idx].isspace():
+                _after_idx += 1
+            _tail_str = masked_block[_after_idx:]
+            _m_aop = _TEXT_ASSIGN_OP_RE.match(_tail_str)
+            _post_inc = _tail_str[:2] if _tail_str.startswith(("++", "--")) else None
+            _pre_txt = masked_block[_f_ls:_recv_start].rstrip()
+            _pre_inc = _pre_txt[-2:] if _pre_txt.endswith(("++", "--")) else None
+            if _m_aop is None and _post_inc is None and _pre_inc is None:
+                continue
+            _fhkeys = _resolve_text_handle_keys(_recv_ptr, _fm.start())
+            if not _fhkeys or not _is_text_struct_receiver(_raw_recv, _fm.start(), _fhkeys):
+                continue
+            for _hk in _fhkeys:
+                if _hk != "<unresolved_alias>":
+                    known_text_handle_keys.add(_hk)
+            _wtargets = _expand_write_targets(_fhkeys)
+            if _m_aop is not None:
+                _aop = _m_aop.group(1)
+                _rhs_info = _extract_assign_rhs(masked_block, block, _after_idx + len(_aop))
+                if _rhs_info is None:
+                    for _thk, _tmust in _wtargets:
+                        if _field_nm == "x":
+                            text_cursor_events.append((_fm.start(), _thk, "unknown", None, None, _tmust))
+                        else:
+                            text_alloc_events.append((_fm.start(), _thk, "unresolved", _tmust, False))
+                    continue
+                _rhs_raw, _ = _rhs_info
+                if _field_nm == "x":
+                    if _aop == "=":
+                        _rvals = _eval_text_field_rhs_ints(_rhs_raw, _fm.start(), u8_mask=True)
+                        if _rvals is not None:
+                            _worst_x = max(_rvals)
+                            for _thk, _tmust in _wtargets:
+                                text_cursor_events.append((_fm.start(), _thk, "set", _worst_x, _rhs_raw, _tmust))
+                        else:
+                            _single_hk = (
+                                _fhkeys[0]
+                                if (len(_fhkeys) == 1 and _fhkeys[0] != "<unresolved_alias>")
+                                else None
+                            )
+                            _self_dx = (
+                                _match_self_add_const(_rhs_raw, _single_hk, "x", _fm.start())
+                                if _single_hk is not None
+                                else None
+                            )
+                            if _self_dx is not None:
+                                for _thk, _tmust in _wtargets:
+                                    text_cursor_events.append((_fm.start(), _thk, "add", _self_dx, _rhs_raw, _tmust))
+                            else:
+                                for _thk, _tmust in _wtargets:
+                                    text_cursor_events.append((_fm.start(), _thk, "unknown", None, _rhs_raw, _tmust))
+                    elif _aop == "+=":
+                        _rvals = _eval_text_field_rhs_ints(_rhs_raw, _fm.start(), u8_mask=False)
+                        if _rvals is not None and all(0 <= _v <= 255 for _v in _rvals):
+                            _worst_dx = max(_rvals)
+                            for _thk, _tmust in _wtargets:
+                                text_cursor_events.append((_fm.start(), _thk, "add", _worst_dx, _rhs_raw, _tmust))
+                        else:
+                            for _thk, _tmust in _wtargets:
+                                text_cursor_events.append((_fm.start(), _thk, "unknown", None, _rhs_raw, _tmust))
+                    else:
+                        for _thk, _tmust in _wtargets:
+                            text_cursor_events.append((_fm.start(), _thk, "unknown", None, _rhs_raw, _tmust))
+                else:  # tile_width
+                    if _aop == "=":
+                        _rvals = _eval_text_field_rhs_ints(_rhs_raw, _fm.start(), u8_mask=True)
+                        if _rvals is not None:
+                            _tw_alloc: int | str | tuple[Any, ...] = (
+                                min(_v * 8 for _v in _rvals)
+                                if all(1 <= _v <= 255 for _v in _rvals)
+                                else -1
+                            )
+                        else:
+                            _auto_tw = _eval_proven_tile_width(_rhs_raw, _fm.start())
+                            _tw_alloc = _auto_tw if _auto_tw is not None else "unresolved"
+                        for _thk, _tmust in _wtargets:
+                            text_alloc_events.append((_fm.start(), _thk, _tw_alloc, _tmust, False))
+                    else:
+                        for _thk, _tmust in _wtargets:
+                            text_alloc_events.append((_fm.start(), _thk, "unresolved", _tmust, False))
+            else:
+                _inc_op = _post_inc or _pre_inc
+                if _field_nm == "x":
+                    if _inc_op == "++":
+                        for _thk, _tmust in _wtargets:
+                            text_cursor_events.append((_fm.start(), _thk, "add", 1, None, _tmust))
+                    else:
+                        for _thk, _tmust in _wtargets:
+                            text_cursor_events.append((_fm.start(), _thk, "unknown", None, None, _tmust))
+                else:
+                    for _thk, _tmust in _wtargets:
+                        text_alloc_events.append((_fm.start(), _thk, "unresolved", _tmust, False))
+
+        # Local `struct Text` aggregate initializers (`struct Text th = { .x = 12, .tile_width = 2 };`).
+        for _init_pos, _ivname, _itkeys, _ibrace, _idims in pending_struct_inits:
+            if _idims or not any(_is_text_struct_type_key(_tk) for _tk in _itkeys):
+                continue
+            _ihkey = _qualify_shadowed_object_base(f"&{_ivname}", _init_pos)
+            known_text_handle_keys.add(_ihkey)
+            _ibody = _ibrace[1:-1].strip()
+            _init_parts = [p.strip() for p in _split_top_level(_ibody, ",") if p.strip()]
+            _has_desig = any(p.startswith(".") for p in _init_parts)
+            _init_alloc_v: int | str | tuple[Any, ...] = -1
+            _init_cx_kind = "set"
+            _init_cx_val: int | None = 0
+            if _init_parts and not _has_desig:
+                if len(_init_parts) == 1 and _parse_int_lit_simple(_init_parts[0]) == 0:
+                    _init_alloc_v = -1
+                    _init_cx_val = 0
+                else:
+                    # Positional struct Text: { chr_position, x, colorId, tile_width, ... }
+                    if len(_init_parts) > 1:
+                        _pxv = _eval_text_field_rhs_ints(_init_parts[1], _init_pos, u8_mask=True)
+                        if _pxv is not None:
+                            _init_cx_val = max(_pxv)
+                        else:
+                            _init_cx_kind, _init_cx_val = "unknown", None
+                    if len(_init_parts) > 3:
+                        _ptw = _eval_text_field_rhs_ints(_init_parts[3], _init_pos, u8_mask=True)
+                        if _ptw is not None:
+                            _init_alloc_v = (
+                                min(_v * 8 for _v in _ptw)
+                                if all(1 <= _v <= 255 for _v in _ptw)
+                                else -1
+                            )
+                        else:
+                            _init_alloc_v = "unresolved"
+            else:
+                for _ip in _init_parts:
+                    _dm = re.match(r"^\.\s*([A-Za-z_]\w*)\s*=\s*(.*)$", _ip, re.DOTALL)
+                    if _dm is None:
+                        continue
+                    _dfn, _drhs = _dm.group(1), _dm.group(2).strip()
+                    if _dfn == "x":
+                        _dxv = _eval_text_field_rhs_ints(_drhs, _init_pos, u8_mask=True)
+                        if _dxv is not None:
+                            _init_cx_val = max(_dxv)
+                        else:
+                            _init_cx_kind, _init_cx_val = "unknown", None
+                    elif _dfn == "tile_width":
+                        _dtw = _eval_text_field_rhs_ints(_drhs, _init_pos, u8_mask=True)
+                        if _dtw is not None:
+                            _init_alloc_v = (
+                                min(_v * 8 for _v in _dtw)
+                                if all(1 <= _v <= 255 for _v in _dtw)
+                                else -1
+                            )
+                        else:
+                            _auto_itw = _eval_proven_tile_width(_drhs, _init_pos)
+                            _init_alloc_v = _auto_itw if _auto_itw is not None else "unresolved"
+            text_alloc_events.append((_init_pos, _ihkey, _init_alloc_v, True, True))
+            text_cursor_events.append((_init_pos, _ihkey, _init_cx_kind, _init_cx_val, None, True))
+
+        # Whole-struct `struct Text` value copies (`th = other;`, `*p = other;`, `h.text = other;`)
+        # overwrite both `tile_width` and `x`; fail closed by invalidating both bounds.
+        def _is_embedded_text_member_lval(raw_lhs: str, at_pos: int) -> bool:
+            norm_l = _strip_outer_parens(re.sub(r"\s+", "", raw_lhs))
+            base_l, steps_l = _split_postfix_chain(norm_l)
+            if not steps_l:
+                return False
+            last_op, last_arg = steps_l[-1]
+            if last_op == "[":
+                tkeys_l = _resolve_expr_struct_type_keys(raw_lhs, at_pos)
+                return any(_is_text_struct_type_key(tk) for tk in tkeys_l)
+            if last_arg in ("x", "tile_width"):
+                return False
+            parent_expr = _format_postfix_chain(base_l, steps_l[:-1])
+            parent_tkeys = _resolve_expr_struct_type_keys(parent_expr, at_pos)
+            for ptk in parent_tkeys:
+                for mn, minfo in ordered_map.get(ptk, ()):
+                    if mn == last_arg and minfo is not None and _is_text_struct_type_key(minfo[0]):
+                        return True
+            return False
+
+        for _wam in _STMT_ASSIGN_RE.finditer(masked_block):
+            if _fn_body_open != -1 and _wam.start(1) <= _fn_body_open:
+                continue
+            _wvar = _wam.group(1)
+            if _wvar in _C_KEYWORDS:
+                continue
+            _wls = masked_block.rfind("\n", 0, _wam.start(1)) + 1
+            _wpre = masked_block[_wls : _wam.start(1)].lstrip()
+            if _wls == 0 or _wpre.startswith((";;", "struct ", "union ", "const ", "static ", "typedef ", "extern ")):
+                continue
+            _wpos = _wam.start(1)
+            if re.search(r"(?:^|[;{},()])\s*\*\s*$", _wpre):
+                # Deref copy `*p = other;` (never a typedef pointer declaration `MyText *p = &th;`).
+                _wtkeys = _resolve_local_struct(_wpos, _wvar)
+                if not any(_is_text_struct_type_key(tk) for tk in _wtkeys):
+                    continue
+                _psz = _ptr_elem_byte_size(_wvar)
+                if _psz is not None and _psz != 8:
+                    continue
+                _whkeys = _resolve_text_handle_keys(_wvar, _wpos)
+            elif not _wpre or _wpre.rstrip().endswith((";", "{", "}", ",", ")", ":")):
+                # Plain value copy `th = other;` (skip declarations and pointer vars like `p = &th;`).
+                if (
+                    (caller_fn, _wvar) in dwarf_ptr_sizes_map
+                    or (None, _wvar) in dwarf_ptr_sizes_map
+                    or _resolve_ident_key(_wpos, _wvar) in scope_ptr_elem_specs
+                ):
+                    continue
+                _wtkeys = _resolve_local_struct(_wpos, _wvar)
+                if not any(_is_text_struct_type_key(tk) for tk in _wtkeys):
+                    continue
+                _whkeys = _resolve_text_handle_keys(f"&{_wvar}", _wpos)
+            else:
+                continue
+            for _thk, _tmust in _expand_write_targets(_whkeys):
+                text_alloc_events.append((_wpos, _thk, "unresolved", _tmust, False))
+                text_cursor_events.append((_wpos, _thk, "unknown", None, None, _tmust))
+
+        for _wmam in _MEMBER_PTR_ASSIGN_RE.finditer(masked_block):
+            if _fn_body_open != -1 and _wmam.start(1) <= _fn_body_open:
+                continue
+            _wmlhs = _wmam.group(1).strip()
+            _wmpos = _wmam.start(1)
+            if not _is_embedded_text_member_lval(_wmlhs, _wmpos):
+                continue
+            _wmhkeys = _resolve_text_handle_keys(f"&({_wmlhs})", _wmpos)
+            for _thk, _tmust in _expand_write_targets(_wmhkeys):
+                text_alloc_events.append((_wmpos, _thk, "unresolved", _tmust, False))
+                text_cursor_events.append((_wmpos, _thk, "unknown", None, None, _tmust))
+
+        text_alloc_events.sort(key=lambda item: item[0])
+        text_cursor_events.sort(key=lambda item: item[0])
+
         # Record compiled fixed-width surface allocations and CJK width-resolver calls
         # from the AST so compiled admission enforces real allocations without raw-source
         # spelling anchors (4934910024).
         _fw_surface = _FIXED_WIDTH_SURFACE_ALLOC_FNS.get(caller_fn)
         if _fw_surface is not None:
             _fw_allocs: list[int | str] = []
-            for _apos, _ahkey, _apx, _amust in text_alloc_events:
+            for _apos, _ahkey, _apx, _amust, _aresets in text_alloc_events:
                 if not _matches_fixed_width_surface_handle(_fw_surface, _ahkey):
                     continue
                 if isinstance(_apx, int):
@@ -9565,8 +10321,12 @@ def _parse_tree_original(
                 "max_pixels": _r_max_px,
             })
 
-        def _parse_centered_pos_width(expr_txt: str) -> tuple[int, int, str] | None:
+        def _parse_centered_pos_width(
+            expr_txt: str, at_pos: int | None = None
+        ) -> tuple[int, int, str] | None:
             """Recognize [base_x +] (cast)GetStringTextCenteredPos(width, str) -> (base_x, width, str_expr)."""
+            if at_pos is not None and _is_callee_shadowed(at_pos, "GetStringTextCenteredPos"):
+                return None
             cleaned, _, _ = _strip_tree_casts_checked(
                 expr_txt.strip(),
                 plain_char_signed=plain_char_signed,
@@ -9679,6 +10439,13 @@ def _parse_tree_original(
                     styles.add(gkind)
             return tuple(sorted(styles))
 
+        def _event_targets_handle(ev_hkey: str, hkey: str) -> bool:
+            if ev_hkey == hkey or ev_hkey == "<unresolved_alias>":
+                return True
+            if ev_hkey.startswith("<dyn_base>:"):
+                return _handle_matches_dynamic_base(hkey, ev_hkey[11:])
+            return False
+
         def _resolve_handle_capacity(
             hkeys: Sequence[str],
             enc_pos: int,
@@ -9688,9 +10455,15 @@ def _parse_tree_original(
             draw_str_expr: str | None = None,
             centered_width_px: int | None = None,
             synthetic_allocs: Sequence[tuple[int, int | str | tuple[Any, ...]]] | None = None,
+            enc_close: int | None = None,
         ) -> tuple[int | None, list[dict[str, Any]]]:
+            eff_end = enc_close if (enc_close is not None and enc_close > enc_pos) else enc_pos
             explicit_x = _parse_int_lit_simple(explicit_x_expr) if (has_explicit_x and explicit_x_expr is not None) else None
-            centered_spec = _parse_centered_pos_width(explicit_x_expr) if (has_explicit_x and explicit_x is None and explicit_x_expr is not None) else None
+            centered_spec = (
+                _parse_centered_pos_width(explicit_x_expr, enc_pos)
+                if (has_explicit_x and explicit_x is None and explicit_x_expr is not None)
+                else None
+            )
             if has_explicit_x and explicit_x is not None and (explicit_x < 0 or explicit_x > _TEXT_CURSOR_MAX):
                 return -1, []
             if has_explicit_x and centered_spec is not None and (centered_spec[0] < 0 or centered_spec[1] < 0):
@@ -9749,24 +10522,31 @@ def _parse_tree_original(
                         return _UNKNOWN_TEXT_ALLOC_SENTINEL, []
                     continue
                 if synthetic_allocs is not None:
-                    reaching_allocs: list[tuple[int, int | str | tuple[Any, ...]]] = list(synthetic_allocs)
+                    reaching_allocs: list[tuple[int, int | str | tuple[Any, ...], bool]] = [
+                        (apos, apx, True) for apos, apx in synthetic_allocs
+                    ]
                 else:
                     reaching_allocs = []
-                    for apos, ahkey, apx, amust in text_alloc_events:
-                        if apos >= enc_pos or ahkey != hkey:
+                    for apos, ahkey, apx, amust, aresets in text_alloc_events:
+                        if apos >= eff_end or apos == enc_pos or not _event_targets_handle(ahkey, hkey):
                             continue
-                        if _is_disjoint_if_else(apos, enc_pos):
+                        if apos < enc_pos and _is_disjoint_if_else(apos, enc_pos):
                             continue
-                        if amust and _event_dominates(apos, enc_pos):
-                            reaching_allocs = [(apos, apx)]
+                        if (
+                            apos < enc_pos
+                            and amust
+                            and ahkey == hkey
+                            and _event_dominates(apos, enc_pos)
+                        ):
+                            reaching_allocs = [(apos, apx, aresets)]
                         else:
-                            reaching_allocs.append((apos, apx))
-                # Fail closed if any reaching InitText/InitTextDb allocation is unresolved OR
+                            reaching_allocs.append((apos, apx, aresets))
+                # Fail closed if any reaching InitText/InitTextDb/tile_width allocation is unresolved OR
                 # auto-sized without covering EVERY possible drawn payload on EVERY compatible
                 # sizing path, OR if prior draws/cursor exceed proven budget (4926868191,
-                # 4927785420, 4928112724, 4928112773, 4928851626, 4928851693, 4928851793, 4932778315).
+                # 4927785420, 4928112724, 4928112773, 4928851626, 4928851693, 4928851793, 4932778315, 4935805047).
                 draw_guards = _enclosing_branch_guards(enc_pos)
-                for apos, apx in reaching_allocs:
+                for apos, apx, aresets in reaching_allocs:
                     if apx == "unresolved":
                         return _UNKNOWN_TEXT_ALLOC_SENTINEL, []
                     if isinstance(apx, tuple) and apx[0] == "strlen_sized":
@@ -9777,13 +10557,23 @@ def _parse_tree_original(
                             if explicit_x is None or explicit_x != 0:
                                 return _UNKNOWN_TEXT_CURSOR_SENTINEL, []
                         else:
-                            for cpos, chkey, ckind, cval, _craw, _cmust in text_cursor_events:
-                                if not (apos <= cpos < enc_pos) or chkey != hkey:
+                            sl_start = apos if aresets else 0
+                            sl_unknown = not aresets
+                            for cpos, chkey, ckind, cval, _craw, cmust in text_cursor_events:
+                                if not (sl_start <= cpos < eff_end) or cpos == enc_pos or not _event_targets_handle(chkey, hkey):
                                     continue
-                                if _is_disjoint_if_else(cpos, enc_pos):
+                                if cpos < enc_pos and _is_disjoint_if_else(cpos, enc_pos):
+                                    continue
+                                if aresets and _is_disjoint_if_else(apos, cpos):
+                                    continue
+                                if not aresets and _is_disjoint_if_else(cpos, apos):
                                     continue
                                 if ckind == "set" and cval == 0:
+                                    if cpos < enc_pos and cmust and chkey == hkey and _event_dominates(cpos, enc_pos):
+                                        sl_unknown = False
                                     continue
+                                return _UNKNOWN_TEXT_CURSOR_SENTINEL, []
+                            if sl_unknown:
                                 return _UNKNOWN_TEXT_CURSOR_SENTINEL, []
                         _add_dyn_alloc({
                             "kind": "strlen",
@@ -9854,12 +10644,17 @@ def _parse_tree_original(
                             auto_cursor = 0
                             auto_centered = False
                             prior_draw_terms: list[str] = []
-                            auto_cur_unknown = False
-                            last_auto_reset = apos
+                            auto_cur_unknown = not aresets
+                            last_auto_reset = apos if aresets else -1
+                            auto_start = apos if aresets else 0
                             for cpos, chkey, ckind, cval, craw, cmust in text_cursor_events:
-                                if not (apos <= cpos < enc_pos) or chkey != hkey:
+                                if not (auto_start <= cpos < eff_end) or cpos == enc_pos or not _event_targets_handle(chkey, hkey):
                                     continue
-                                if _is_disjoint_if_else(cpos, enc_pos):
+                                if cpos < enc_pos and _is_disjoint_if_else(cpos, enc_pos):
+                                    continue
+                                if aresets and _is_disjoint_if_else(apos, cpos):
+                                    continue
+                                if not aresets and _is_disjoint_if_else(cpos, apos):
                                     continue
                                 c_guards = _enclosing_branch_guards(cpos)
                                 if not _branch_guards_compatible(c_guards, draw_guards, cpos, enc_pos):
@@ -9867,7 +10662,7 @@ def _parse_tree_original(
                                 if ckind == "set" and cval is not None:
                                     if cval < 0:
                                         return -1, []
-                                    if cmust and _event_dominates(cpos, enc_pos):
+                                    if cpos < enc_pos and cmust and chkey == hkey and _event_dominates(cpos, enc_pos):
                                         auto_cursor = cval
                                         auto_centered = False
                                         auto_cur_unknown = False
@@ -9880,7 +10675,7 @@ def _parse_tree_original(
                                 elif ckind == "unknown" and _is_proven_auto_centering_cursor(
                                     craw, cpos, auto_tile_var, auto_px_var
                                 ):
-                                    if cmust and _event_dominates(cpos, enc_pos):
+                                    if cpos < enc_pos and cmust and chkey == hkey and _event_dominates(cpos, enc_pos):
                                         auto_cursor = 0
                                         auto_centered = True
                                         auto_cur_unknown = False
@@ -9960,10 +10755,10 @@ def _parse_tree_original(
                             if center_slack_px:
                                 dyn_entry["center_slack_px"] = center_slack_px
                             _add_dyn_alloc(dyn_entry)
-                known_allocs = [(apos, apx) for apos, apx in reaching_allocs if isinstance(apx, int)]
+                known_allocs = [(apos, apx, aresets) for apos, apx, aresets in reaching_allocs if isinstance(apx, int)]
                 if not known_allocs:
                     continue
-                for apos, apx in known_allocs:
+                for apos, apx, aresets in known_allocs:
                     if apx <= 0:
                         return -1, []
                     if centered_width_px is not None:
@@ -9980,17 +10775,22 @@ def _parse_tree_original(
                             return _UNKNOWN_TEXT_CURSOR_SENTINEL, []
                     else:
                         cursor_x = 0
-                        cursor_unknown = False
-                        last_dom_reset_pos = apos
+                        cursor_unknown = not aresets
+                        last_dom_reset_pos = apos if aresets else -1
+                        cursor_start = apos if aresets else 0
                         for cpos, chkey, ckind, cval, _craw, cmust in text_cursor_events:
-                            if not (apos <= cpos < enc_pos) or chkey != hkey:
+                            if not (cursor_start <= cpos < eff_end) or cpos == enc_pos or not _event_targets_handle(chkey, hkey):
                                 continue
-                            if _is_disjoint_if_else(cpos, enc_pos):
+                            if cpos < enc_pos and _is_disjoint_if_else(cpos, enc_pos):
+                                continue
+                            if aresets and _is_disjoint_if_else(apos, cpos):
+                                continue
+                            if not aresets and _is_disjoint_if_else(cpos, apos):
                                 continue
                             if ckind == "set" and cval is not None:
                                 if cval < 0:
                                     return -1, []
-                                if cmust and _event_dominates(cpos, enc_pos):
+                                if cpos < enc_pos and cmust and chkey == hkey and _event_dominates(cpos, enc_pos):
                                     cursor_x = cval
                                     cursor_unknown = False
                                     last_dom_reset_pos = cpos
@@ -9999,8 +10799,8 @@ def _parse_tree_original(
                             elif ckind == "add" and cval is not None:
                                 if cval < 0:
                                     return -1, []
-                                # Any positive Text_Skip inside a loop whose cumulative executions
-                                # are not reset within the same iteration is unproven (4927241408).
+                                # Any positive Text_Skip / Text.x += inside a loop whose cumulative executions
+                                # are not reset within the same iteration is unproven (4927241408, 4935805047).
                                 in_unreset_loop = False
                                 if cval > 0:
                                     for l_start, l_end in loop_intervals:
@@ -10018,8 +10818,9 @@ def _parse_tree_original(
                                 else:
                                     cursor_x += cval
                             else:
-                                # Non-literal Text_SetCursor/Text_SetParams/Text_Skip or prior
-                                # cursor-advancing draw call leaves remaining capacity unproven (4926215766/5865).
+                                # Non-literal Text_SetCursor/Text_SetParams/Text_Skip, direct dynamic Text.x
+                                # store, or prior cursor-advancing draw call leaves remaining capacity unproven
+                                # (4926215766/5865, 4935805047).
                                 cursor_unknown = True
                         if cursor_unknown:
                             return _UNKNOWN_TEXT_CURSOR_SENTINEL, []
@@ -10029,12 +10830,12 @@ def _parse_tree_original(
             return overall_worst, dynamic_allocs
 
         def _enclosing_call_pixel_cap(
-            enc_fn: str, enc_pos: int, enc_args: Sequence[str]
+            enc_fn: str, enc_pos: int, enc_args: Sequence[str], enc_close: int | None = None
         ) -> tuple[int | None, list[dict[str, Any]]]:
             if enc_fn == "PutDrawText" and len(enc_args) >= 5:
                 x_expr = enc_args[3]
                 x_val = _parse_int_lit_simple(x_expr)
-                centered_spec = _parse_centered_pos_width(x_expr) if x_val is None else None
+                centered_spec = _parse_centered_pos_width(x_expr, enc_pos) if x_val is None else None
                 if x_val is not None and (x_val < 0 or x_val > _TEXT_CURSOR_MAX):
                     return -1, []
                 if centered_spec is not None and (centered_spec[0] < 0 or centered_spec[1] < 0):
@@ -10056,6 +10857,7 @@ def _parse_tree_original(
                             has_explicit_x=True,
                             draw_str_expr=draw_s,
                             synthetic_allocs=[(max(0, enc_pos - 1), auto_info)],
+                            enc_close=enc_close,
                         )
                     if tw <= 0 or tw > 255:
                         return -1, []
@@ -10088,6 +10890,7 @@ def _parse_tree_original(
                         explicit_x_expr=x_expr,
                         has_explicit_x=True,
                         draw_str_expr=draw_s,
+                        enc_close=enc_close,
                     )
                     if h_cap is not None and (h_cap <= _UNKNOWN_TEXT_CURSOR_SENTINEL or h_cap < 0):
                         return h_cap, []
@@ -10110,6 +10913,7 @@ def _parse_tree_original(
                     explicit_x_expr=x_expr,
                     has_explicit_x=True,
                     draw_str_expr=draw_s,
+                    enc_close=enc_close,
                 )
             if enc_fn == "PutDrawTextCentered" and len(enc_args) >= 5:
                 # PutDrawTextCentered(text, x, y, str, tile_width) centers str in tile_width*8 px
@@ -10133,6 +10937,7 @@ def _parse_tree_original(
                         has_explicit_x=True,
                         draw_str_expr=enc_args[3],
                         centered_width_px=centered_px,
+                        enc_close=enc_close,
                     )
                     if any(d.get("kind") == "strlen" for d in h_dyn):
                         return _UNKNOWN_TEXT_ALLOC_SENTINEL, []
@@ -10157,6 +10962,7 @@ def _parse_tree_original(
                     explicit_x_expr=enc_args[1],
                     has_explicit_x=True,
                     draw_str_expr=enc_args[3] if len(enc_args) >= 4 else None,
+                    enc_close=enc_close,
                 )
             return _resolve_handle_capacity(
                 hkeys,
@@ -10164,6 +10970,7 @@ def _parse_tree_original(
                 explicit_x_expr=None,
                 has_explicit_x=False,
                 draw_str_expr=enc_args[1] if len(enc_args) >= 2 else None,
+                enc_close=enc_close,
             )
 
         def _font_context_at(at_pos: int) -> tuple[bool, list[str]]:
@@ -10175,6 +10982,8 @@ def _parse_tree_original(
             inherits_entry = last_dom_font == -1
             pre_callees: list[str] = []
             for fpos, fnm in potential_font_helper_calls:
+                if fnm == "<indirect>":
+                    continue
                 if last_dom_font < fpos < at_pos and not _is_disjoint_if_else(fpos, at_pos):
                     if fnm not in pre_callees:
                         pre_callees.append(fnm)
@@ -10186,6 +10995,8 @@ def _parse_tree_original(
         _exit_inherits, _exit_pre_callees = _font_context_at(_fn_exit_pos)
         _fn_call_edges: list[dict[str, Any]] = []
         for _fpos, _fnm in potential_font_helper_calls:
+            if _fnm == "<indirect>":
+                continue
             _c_styles = _reaching_glyph_styles(_fpos)
             _c_inh, _c_pre = _font_context_at(_fpos)
             _fn_call_edges.append({
@@ -10202,36 +11013,38 @@ def _parse_tree_original(
         }
 
         enclosing_getstring_spans: list[tuple[int, int, str, str, int | None, dict[str, Any] | None]] = []
-        for enc_call in _ENCLOSING_GETSTRING_RE.finditer(masked_block):
+        for enc_call, s_open, s_close in _iter_engine_call_matches(
+            _ENCLOSING_GETSTRING_RE,
+            block,
+            masked_block,
+            is_shadowed=_is_callee_shadowed,
+        ):
             enc_fn = enc_call.group(1)
-            s_open = enc_call.end() - 1
-            s_close = _matching_paren(block, s_open)
-            if s_close is not None:
-                enc_args = _split_top_level(block[s_open + 1 : s_close], ",")
-                enc_px, enc_dyn = _enclosing_call_pixel_cap(enc_fn, enc_call.start(), enc_args)
-                base_role = _ENCLOSING_GETSTRING_CONSUMERS[enc_fn]
-                if base_role in ("single_line_system", "single_line_ascii"):
-                    _inh_e, _pre_c = _font_context_at(enc_call.start())
-                    _fmeta: dict[str, Any] | None = None
-                    if _inh_e or _pre_c or enc_dyn:
-                        _fmeta = {}
-                        if _inh_e or _pre_c:
-                            _fmeta["inherits_entry"] = _inh_e
-                            _fmeta["pre_callees"] = _pre_c
-                        if enc_dyn:
-                            _fmeta["dynamic_allocs"] = enc_dyn
-                    for st_kind in _reaching_glyph_styles(enc_call.start()):
-                        if base_role == "single_line_ascii":
-                            eff_role = "single_line_ascii_talk" if st_kind == "talk" else "single_line_ascii_system"
-                        else:
-                            eff_role = "single_line_talk" if st_kind == "talk" else "single_line_system"
-                        enclosing_getstring_spans.append((
-                            s_open, s_close, enc_fn, eff_role, enc_px, _fmeta,
-                        ))
-                else:
+            enc_args = _split_top_level(block[s_open + 1 : s_close], ",")
+            enc_px, enc_dyn = _enclosing_call_pixel_cap(enc_fn, enc_call.start(), enc_args, s_close)
+            base_role = _ENCLOSING_GETSTRING_CONSUMERS[enc_fn]
+            if base_role in ("single_line_system", "single_line_ascii"):
+                _inh_e, _pre_c = _font_context_at(enc_call.start())
+                _fmeta: dict[str, Any] | None = None
+                if _inh_e or _pre_c or enc_dyn:
+                    _fmeta = {}
+                    if _inh_e or _pre_c:
+                        _fmeta["inherits_entry"] = _inh_e
+                        _fmeta["pre_callees"] = _pre_c
+                    if enc_dyn:
+                        _fmeta["dynamic_allocs"] = enc_dyn
+                for st_kind in _reaching_glyph_styles(enc_call.start()):
+                    if base_role == "single_line_ascii":
+                        eff_role = "single_line_ascii_talk" if st_kind == "talk" else "single_line_ascii_system"
+                    else:
+                        eff_role = "single_line_talk" if st_kind == "talk" else "single_line_system"
                     enclosing_getstring_spans.append((
-                        s_open, s_close, enc_fn, base_role, enc_px, None,
+                        s_open, s_close, enc_fn, eff_role, enc_px, _fmeta,
                     ))
+            else:
+                enclosing_getstring_spans.append((
+                    s_open, s_close, enc_fn, base_role, enc_px, None,
+                ))
 
         # Collect spans of direct active-cache transform consumers
         # (GetStringTextBox, StringInsertSpecialPrefixIfNeeded, StringInsertSpecialPrefixByCtrl,
@@ -10332,10 +11145,12 @@ def _parse_tree_original(
         # standalone GetStringFromIndex(...) overwrite propagates downstream renderer constraints
         # from any still-live pointer aliasing the shared decode cache (4929607896).
         _prior_cache_str_vars: list[tuple[int, str]] = []
-        for _pcm in re.finditer(r"\bGetStringFromIndex\s*\(", masked_block):
-            _pc_ls = masked_block.rfind("\n", 0, _pcm.start()) + 1
-            if masked_block[_pc_ls : _pcm.start()].lstrip().startswith(";;"):
-                continue
+        for _pcm, _pc_open, _pc_close in _iter_engine_call_matches(
+            _GETSTRING_SINGLE_RE,
+            block,
+            masked_block,
+            is_shadowed=_is_callee_shadowed,
+        ):
             _pc_sep = max(
                 masked_block.rfind(";", 0, _pcm.start()),
                 masked_block.rfind("{", 0, _pcm.start()),
@@ -11049,7 +11864,7 @@ def _parse_tree_original(
                         rf"(?<![.\w>])\b{re.escape(tracked_var)}\b(?!\s*(?:\.|->|\())"
                     )
                     line_split_re = re.compile(
-                        rf"\b{re.escape(tracked_var)}\s*=\s*(?:\([^)]*\)\s*)*GetStringLineEnd\s*\([^;]*\b{re.escape(tracked_var)}\b"
+                        rf"\b{re.escape(tracked_var)}\s*=\s*(?:\([^)]*\)\s*)*(GetStringLineEnd)\s*\([^;]*\b{re.escape(tracked_var)}\b"
                     )
                     for s_open, s_close, e_fn, e_role, e_px, e_fmeta in enclosing_getstring_spans:
                         if start_pos - 1 < s_open < use_limit:
@@ -11062,7 +11877,13 @@ def _parse_tree_original(
                             ) and var_use_re.search(masked_block[s_open + 1 : s_close]):
                                 eff_e_role = e_role
                                 if e_role in ("single_line_system", "single_line_talk") and any(
-                                    ls <= s_open and s_close < le and line_split_re.search(masked_block[s_close:le])
+                                    ls <= s_open
+                                    and s_close < le
+                                    and any(
+                                        not _is_member_qualified_callee(masked_block, m_ls.start(1))
+                                        and not _is_callee_shadowed(m_ls.start(1), "GetStringLineEnd")
+                                        for m_ls in line_split_re.finditer(masked_block, s_close, le)
+                                    )
                                     for ls, le in loop_intervals
                                 ):
                                     eff_e_role = (
@@ -11082,6 +11903,8 @@ def _parse_tree_original(
                                 # that helper receive this draw's renderer/width constraints (4930225521).
                                 if func_name == "GetStringFromIndex":
                                     for h_pos, h_name in potential_font_helper_calls:
+                                        if h_name == "<indirect>":
+                                            continue
                                         if call_pos < h_pos < s_open and not _is_disjoint_if_else(h_pos, s_open):
                                             cache_overwrite_helper_calls.append({
                                                 "caller": caller_fn,
@@ -11935,22 +12758,32 @@ def _parse_tree_original(
                 if arg_index < len(raw_args):
                     _inspect_operand(arg_index, raw_args[arg_index], True)
 
-        # 2b. Capture StartSubtitleHelp(..., GetStringFromIndex(CONST)) and SetEventSlotC(...).
-        for sub_m in re.finditer(
-            r"\bStartSubtitleHelp\s*\([^;{}]*?GetStringFromIndex\s*\(\s*"
-            r"(?:\([^)]*\)\s*)*(0[xX][0-9A-Fa-f]+|\d+)\s*\)",
+        # 2b. Capture StartSubtitleHelp(..., GetStringFromIndex(CONST)) and SetEventSlotC(...)
+        #     through binding-aware engine call matching (excluding shadowed/member callbacks).
+        for _sub_m, _sub_open, _sub_close in _iter_engine_call_matches(
+            _SUBTITLE_HELP_CALL_RE,
+            block,
             masked_block,
+            is_shadowed=_is_callee_shadowed,
         ):
-            subtitle_help_targets.add(int(sub_m.group(1), 0))
-        for slotc_call in re.finditer(r"\bSetEventSlotC\s*\(", masked_block):
+            for _gm, _g_open, _g_close in _iter_engine_call_matches(
+                _GETSTRING_SINGLE_RE,
+                block,
+                masked_block,
+                is_shadowed=_is_callee_shadowed,
+            ):
+                if not (_sub_open < _gm.start() and _g_close < _sub_close):
+                    continue
+                _g_lit = _parse_int_lit_simple(block[_g_open + 1 : _g_close])
+                if _g_lit is not None:
+                    subtitle_help_targets.add(_g_lit)
+        for slotc_call, sc_open, sc_close in _iter_engine_call_matches(
+            _SET_EVENT_SLOT_C_RE,
+            block,
+            masked_block,
+            is_shadowed=_is_callee_shadowed,
+        ):
             sc_pos = slotc_call.start()
-            sc_line_start = masked_block.rfind("\n", 0, sc_pos) + 1
-            if masked_block[sc_line_start:sc_pos].lstrip().startswith(";;"):
-                continue
-            sc_open = slotc_call.end() - 1
-            sc_close = _matching_paren(block, sc_open)
-            if sc_close is None:
-                continue
             sc_raw = block[sc_open + 1 : sc_close].strip()
             sc_enclosing = _enclosing_scopes(scopes, sc_pos)
 
