@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 25
+OBSERVATION_SCHEMA_VERSION = 26
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -1262,6 +1262,9 @@ def _collect_struct_fields(
         if "DW_AT_bit_size" in child["attrs"]:
             if member_name not in MESSAGE_FIELD_NAMES:
                 continue
+            _, bf_typedefs = _unwrap_type(dies, member_type_off)
+            if any(td in _EXCLUDED_TYPEDEFS for td in bf_typedefs):
+                continue
             bit_size = _parse_dwarf_int(child["attrs"].get("DW_AT_bit_size"))
             spec = _scalar_int_spec(dies, member_type_off)
             if bit_size is None or bit_size <= 0 or spec is None:
@@ -1513,10 +1516,10 @@ def _slot_set(
         return slots
     filtered = [(k, v) for k, v in slots if k != idx]
     if val is not None:
-        if isinstance(val, tuple):
-            stored: Any = val
+        if isinstance(val, int):
+            stored: Any = _WIDENED_SLOT if val == _WIDENED_SLOT else (val & 0xFFFFFFFF)
         else:
-            stored = _WIDENED_SLOT if val == _WIDENED_SLOT else (val & 0xFFFFFFFF)
+            stored = val
         filtered.append((idx, stored))
         filtered.sort()
     return tuple(filtered)
