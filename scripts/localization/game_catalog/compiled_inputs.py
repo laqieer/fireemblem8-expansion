@@ -6586,6 +6586,34 @@ def _parse_tree_original(
                     out.append(cur)
             return tuple(out) if out else (hkey,)
 
+        # Track local variables whose value is derived from GetStringTextLen/strlen so
+        # runtime auto-sized popups (e.g. src/banim-ekrpopup.c:DrawBattlePopup) are
+        # distinguished from arbitrary unresolved InitText widths (4926868191).
+        auto_sized_width_vars: set[str] = set()
+        _scalar_assign_pairs: list[tuple[str, str]] = []
+        for _am in re.finditer(r"(?<![=!<>.\w>])([A-Za-z_]\w*)\s*=(?!=)([^;]+);", masked_block):
+            _av = _am.group(1)
+            if _av in _C_KEYWORDS:
+                continue
+            _arhs = masked_block[_am.start(2) : _am.end(2)]
+            _scalar_assign_pairs.append((_av, _arhs))
+            if re.search(r"\b(?:GetStringTextLen|strlen)\s*\(", _arhs):
+                auto_sized_width_vars.add(_av)
+        _auto_changed = True
+        while _auto_changed:
+            _auto_changed = False
+            for _av, _arhs in _scalar_assign_pairs:
+                if _av not in auto_sized_width_vars and any(
+                    re.search(rf"\b{re.escape(_src_v)}\b", _arhs) for _src_v in auto_sized_width_vars
+                ):
+                    auto_sized_width_vars.add(_av)
+                    _auto_changed = True
+
+        def _is_auto_sized_width_expr(expr_txt: str) -> bool:
+            if re.search(r"\b(?:GetStringTextLen|strlen)\s*\(", expr_txt):
+                return True
+            return any(re.search(rf"\b{re.escape(_src_v)}\b", expr_txt) for _src_v in auto_sized_width_vars)
+
         text_alloc_events: list[tuple[int, str, int | str]] = []
         text_cursor_events: list[tuple[int, str, str, int | None]] = []
         text_glyph_style_events: list[tuple[int, str]] = []
@@ -6653,7 +6681,13 @@ def _parse_tree_original(
             for hkey in hkeys:
                 if th_fn in ("InitText", "InitTextDb") and len(th_args) >= 2:
                     tw = _parse_int_lit_simple(th_args[1])
-                    text_alloc_events.append((th_m.start(), hkey, tw * 8 if tw is not None else "unresolved"))
+                    if tw is not None:
+                        alloc_val: int | str = tw * 8
+                    elif _is_auto_sized_width_expr(th_args[1]):
+                        alloc_val = "auto_sized"
+                    else:
+                        alloc_val = "unresolved"
+                    text_alloc_events.append((th_m.start(), hkey, alloc_val))
                 elif th_fn == "InitSpriteText":
                     text_alloc_events.append((th_m.start(), hkey, "sprite"))
                 elif th_fn in ("ClearText", "SpriteText_Clear"):
