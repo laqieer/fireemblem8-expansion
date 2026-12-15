@@ -5691,7 +5691,10 @@ def observe_compile_unit(
         visited_via_call: set[tuple[int, str]] = set()
         for ev_name in unit_entry_roots:
             ev_msgs, ev_ports, ev_conts = _decode_eventscr_ir(
-                ev_name, unit_event_ir, called_targets_out=visited_via_call
+                ev_name,
+                unit_event_ir,
+                called_targets_out=visited_via_call,
+                strict_unknown_queue=False,
             )
             event_messages.extend(ev_msgs)
             event_portraits.extend(ev_ports)
@@ -5699,7 +5702,9 @@ def observe_compile_unit(
         for ev_name in unit_event_ir:
             if ev_name in unit_entry_roots_set or (0, ev_name) in visited_via_call:
                 continue
-            ev_msgs, ev_ports, ev_conts = _decode_eventscr_ir(ev_name, unit_event_ir)
+            ev_msgs, ev_ports, ev_conts = _decode_eventscr_ir(
+                ev_name, unit_event_ir, strict_unknown_queue=False
+            )
             event_messages.extend(ev_msgs)
             event_portraits.extend(ev_ports)
             event_continuations.extend(ev_conts)
