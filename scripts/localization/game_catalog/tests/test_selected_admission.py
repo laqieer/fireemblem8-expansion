@@ -3797,6 +3797,44 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                     force_tact_transform=True,
                 )
 
+            # 39 (Round-35). Cross-TU CALL to helper ending in ENDB (like EventScr_Ch14A_1 ->
+            # EventScr_9EEB00 -> EventScr_EndAndResetTriggEvent) must defer external-CALL queue
+            # unknown to cross-unit replay rather than failing single-unit observation on the
+            # dead fallthrough LABEL, while an unresolved external CALL still fails cross-unit!
+            src_ext.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gExtTerminate[] = { ENDB };\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern const EventScr gExtTerminate[];\n"
+                "const EventScr gCrossEndbDequeue[] = {\n"
+                "    SVAL(EVT_SLOT_D, 0)\n"
+                "    SVAL(EVT_SLOT_1, 1)\n"
+                "    SENQUEUE1\n"
+                "    SVAL(EVT_SLOT_1, 2)\n"
+                "    SENQUEUE1\n"
+                "    BNE(1, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    SDEQUEUE(EVT_SLOT_2)\n"
+                "    EvtTextShow2(0xFFFF)\n"
+                "    REMA\n"
+                "    CALL(gExtTerminate)\n"
+                "LABEL(1)\n"
+                "    SDEQUEUE(EVT_SLOT_2)\n"
+                "    EvtTextShow2(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            conts_endb, _ = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, conts_endb)
+            # Negative control: genuinely missing external CALL still fails cross-unit!
+            src_ext.write_text('#include "global.h"\n', encoding="ascii")
+            with self.assertRaisesRegex(CompiledInputError, "unreconstructable queue mutation"):
+                validate_compiled_references(ctx, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()

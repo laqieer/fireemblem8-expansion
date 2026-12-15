@@ -1364,6 +1364,7 @@ def _decode_eventscr_ir(
     unit_ir_maps: Mapping[int, Mapping[str, Mapping[str, Any]]] | None = None,
     global_event_ir: Mapping[str, tuple[int, Mapping[str, Any]]] | None = None,
     called_targets_out: set[tuple[int, str]] | None = None,
+    strict_unknown_queue: bool = True,
 ) -> tuple[
     list[dict[str, Any]],
     list[dict[str, Any]],
@@ -1705,10 +1706,11 @@ def _decode_eventscr_ir(
                         "and cannot be statically admitted"
                     )
                 if isinstance(slot3, tuple) and slot3[0] == _UNKNOWN_QUEUE_TAG:
-                    raise CompiledInputError(
-                        f"event {root_symbol}: Text_BG consumes event queue after "
-                        f"unreconstructable queue mutation ({slot3[1] or '<unknown>'})"
-                    )
+                    if strict_unknown_queue or not (len(slot3) >= 3 and slot3[2]):
+                        raise CompiledInputError(
+                            f"event {root_symbol}: Text_BG consumes event queue after "
+                            f"unreconstructable queue mutation ({slot3[1] or '<unknown>'})"
+                        )
                 if isinstance(slot3, int):
                     slot3_id = slot3 & 0xFFFF
                     if slot3_id != 0:
@@ -1726,7 +1728,7 @@ def _decode_eventscr_ir(
             else:
                 next_slots = ()
                 if has_dequeue:
-                    next_queue = ((_UNKNOWN_QUEUE_TAG, call_target),)
+                    next_queue = ((_UNKNOWN_QUEUE_TAG, call_target, True),)
         elif cmd == 0x0B:  # EV_CMD_ENQUEUE_CALL (Event0B_EnqueueCall preserves slots into queued event)
             if call_target:
                 q_callee = _resolve_call_target(cur_unit, call_target)
@@ -1780,10 +1782,11 @@ def _decode_eventscr_ir(
                                 "and cannot be statically admitted"
                             )
                         if isinstance(slot2, tuple) and slot2[0] == _UNKNOWN_QUEUE_TAG:
-                            raise CompiledInputError(
-                                f"event {root_symbol}: {kind} consumes event queue after "
-                                f"unreconstructable queue mutation ({slot2[1] or '<unknown>'})"
-                            )
+                            if strict_unknown_queue or not (len(slot2) >= 3 and slot2[2]):
+                                raise CompiledInputError(
+                                    f"event {root_symbol}: {kind} consumes event queue after "
+                                    f"unreconstructable queue mutation ({slot2[1] or '<unknown>'})"
+                                )
                         if isinstance(slot2, int):
                             # Event1B_TEXTSHOW narrows gEventSlots[2] to unsigned 16-bit (src/eventscr.c:1030).
                             resolved_id = slot2 & 0xFFFF
@@ -1814,10 +1817,11 @@ def _decode_eventscr_ir(
                         "and cannot be statically admitted"
                     )
                 if isinstance(slot2, tuple) and slot2[0] == _UNKNOWN_QUEUE_TAG:
-                    raise CompiledInputError(
-                        f"event {root_symbol}: DISPLAYFACE consumes event queue after "
-                        f"unreconstructable queue mutation ({slot2[1] or '<unknown>'})"
-                    )
+                    if strict_unknown_queue or not (len(slot2) >= 3 and slot2[2]):
+                        raise CompiledInputError(
+                            f"event {root_symbol}: DISPLAYFACE consumes event queue after "
+                            f"unreconstructable queue mutation ({slot2[1] or '<unknown>'})"
+                        )
                 if isinstance(slot2, int):
                     fid = slot2 & 0xFFFF
             if fid in (0xFFFF, 0xFFFE, 0xFFFD):
@@ -1836,10 +1840,11 @@ def _decode_eventscr_ir(
                             "and cannot be statically admitted"
                         )
                     if isinstance(slot2, tuple) and slot2[0] == _UNKNOWN_QUEUE_TAG:
-                        raise CompiledInputError(
-                            f"event {root_symbol}: {kind} consumes event queue after "
-                            f"unreconstructable queue mutation ({slot2[1] or '<unknown>'})"
-                        )
+                        if strict_unknown_queue or not (len(slot2) >= 3 and slot2[2]):
+                            raise CompiledInputError(
+                                f"event {root_symbol}: {kind} consumes event queue after "
+                                f"unreconstructable queue mutation ({slot2[1] or '<unknown>'})"
+                            )
                     if isinstance(slot2, int):
                         # Event3A_DisplayPopup stores gEventSlots[2] in `s16 textId` (src/eventscr.c:3715).
                         raw16 = slot2 & 0xFFFF
@@ -4406,7 +4411,10 @@ def observe_compile_unit(
         visited_via_call: set[tuple[int, str]] = set()
         for ev_name in unit_entry_roots:
             ev_msgs, ev_ports, ev_conts = _decode_eventscr_ir(
-                ev_name, unit_event_ir, called_targets_out=visited_via_call
+                ev_name,
+                unit_event_ir,
+                called_targets_out=visited_via_call,
+                strict_unknown_queue=False,
             )
             event_messages.extend(ev_msgs)
             event_portraits.extend(ev_ports)
@@ -4414,7 +4422,9 @@ def observe_compile_unit(
         for ev_name in unit_event_ir:
             if ev_name in unit_entry_roots_set or (0, ev_name) in visited_via_call:
                 continue
-            ev_msgs, ev_ports, ev_conts = _decode_eventscr_ir(ev_name, unit_event_ir)
+            ev_msgs, ev_ports, ev_conts = _decode_eventscr_ir(
+                ev_name, unit_event_ir, strict_unknown_queue=False
+            )
             event_messages.extend(ev_msgs)
             event_portraits.extend(ev_ports)
             event_continuations.extend(ev_conts)
