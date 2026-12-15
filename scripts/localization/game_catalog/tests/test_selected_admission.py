@@ -3504,6 +3504,161 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             conts_rp, _ = validate_compiled_references(ctx, target_count=3)
             self.assertEqual({m.continuation_count for m in conts_rp[1]}, {0})
 
+            # 34 (Round-29).
+            # (a) File-scope integer message-ID bitfields (`unsigned msgId : 16;`) are decoded and rejected,
+            # (b) 0x0B EvtEnqueueCallDirectly propagates caller's final slot state into same-TU & cross-TU targets,
+            # (c) Embedded MenuItemDef inside an outer struct forwards rel_map so ExpansionMapMenuItem_Draw is skipped,
+            # (d) Non-message branch slot (`SVAL(4, 1); BNE(1, 4, 0)`) enters live_set and skips unreachable TEXTCONT,
+            # (e) Native English-only admission validates portraits against active portrait_registry.json
+            #     without pinning the FE8J remap hash (modifying mouth coordinates still succeeds)!
+            src.write_text(
+                '#include "global.h"\n'
+                "struct BfRow { unsigned msgId : 16; };\n"
+                "const struct BfRow gBfRow = { 99 };\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (b) Cross-TU 0x0B EvtEnqueueCallDirectly inherits slot 2 = 99!
+            src_ext.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gQueuedShow[] = { TEXTSHOW(0xFFFF) REMA ENDA };\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern const EventScr gQueuedShow[];\n"
+                "const EventScr gEnqCaller[] = {\n"
+                "    SVAL(EVT_SLOT_2, 99)\n"
+                "    EvtEnqueueCallDirectly(gQueuedShow)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (c) Nested MenuItemDef with ExpansionMapMenuItem_Draw forwards rel_map and skips ID 99!
+            src_ext.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n'
+                "const EventScr gExtNoOp[] = { EvtReturn };\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n#include "uimenu.h"\n'
+                "int ExpansionMapMenuItem_Draw(struct MenuProc *m, struct MenuItemProc *item);\n"
+                "struct MenuWrapper { struct MenuItemDef row; };\n"
+                "const struct MenuWrapper gWrappedExpMenu = {\n"
+                "    .row = { .nameMsgId = 99, .helpMsgId = 99, .onDraw = ExpansionMapMenuItem_Draw },\n"
+                "};\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
+            # (d) Branch on slot 4 skips unreachable TEXTCONT so continuation_count == {0}!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gSlot4BranchSkip[] = {\n"
+                "    SVAL(4, 1)\n"
+                "    TEXTSHOW(1)\n"
+                "    BNE(1, 4, 0)\n"
+                "    TEXTCONT\n"
+                "    LABEL(1)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            conts_s4, _ = validate_compiled_references(ctx, target_count=3)
+            self.assertEqual({m.continuation_count for m in conts_s4[1]}, {0})
+
+            # (e) Native English admission succeeds when portrait_registry.json mouth coordinates change
+            #     (no dependency on FE8J remap table's pinned portrait-registry SHA-256)!
+            from scripts.localization.game_catalog.build import admit_english_catalog
+            en_root = work / "en_custom_reg"
+            (en_root / "assets").mkdir(parents=True)
+            reg_doc = json.loads((ROOT / "assets/portrait_registry.json").read_text(encoding="utf-8"))
+            reg_doc["entries"][0]["mouthX"] = 99
+            (en_root / "assets/portrait_registry.json").write_text(
+                json.dumps(reg_doc), encoding="utf-8"
+            )
+            en_defs = en_root / "defs.txt"
+            en_defs.write_text("[X] = 0x00\n[LoadFace] = 0x10\n[FID_Eirika] = 0x02, 0x01\n", encoding="ascii")
+            en_hdr = en_root / "msg.h"
+            en_hdr.write_text("#define MSG_000 0x0000\n#define MSG_001 0x0001\n#define MSG_COUNT 0x0002\n", encoding="ascii")
+            en_txt = en_root / "texts.txt"
+            en_txt.write_text("## MSG_000\n[X]\n## MSG_001\n[LoadFace][FID_Eirika]Hi[X]\n", encoding="ascii")
+            en_rep = admit_english_catalog(
+                english_texts_path=en_txt,
+                english_definitions_path=en_defs,
+                target_header_path=en_hdr,
+                portrait_root_path=en_root,
+                event_root_path=en_root,
+            )
+            self.assertEqual(en_rep["target_count"], 2)
+
+            # 16 (Round-30):
+            # (a) Duplicate 0x0B EvtEnqueueCallDirectly calls preserve multiplicity (4922723667)!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "static const EventScr gIncAndShow[] = {\n"
+                "    SVAL(1, 1)\n"
+                "    SADD(2, 2, 1)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n"
+                "const EventScr gDupQueueCaller[] = {\n"
+                "    SVAL(2, 97)\n"
+                "    EvtEnqueueCallDirectly(gIncAndShow)\n"
+                "    EvtEnqueueCallDirectly(gIncAndShow)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "0x0063.*outside the active message set"):
+                validate_compiled_references(ctx, target_count=99)
+
+            # (b) 5th..16th queued scripts are preserved and checked (16-entry FIFO, 4922723667)!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "static const EventScr gNoOpQ[] = { ENDA };\n"
+                "static const EventScr gFifthBad[] = { TEXTSHOW(99) REMA ENDA };\n"
+                "const EventScr gFiveQueuedCaller[] = {\n"
+                "    EvtEnqueueCallDirectly(gNoOpQ)\n"
+                "    EvtEnqueueCallDirectly(gNoOpQ)\n"
+                "    EvtEnqueueCallDirectly(gNoOpQ)\n"
+                "    EvtEnqueueCallDirectly(gNoOpQ)\n"
+                "    EvtEnqueueCallDirectly(gFifthBad)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "0x0063.*outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (c) Queued script resets active_mode/text_mode to TALK while preserving slots (4922723715)!
+            from scripts.localization.game_catalog.control_streams import EventTextMode
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "static const EventScr gQueuedTalk[] = {\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n"
+                "const EventScr gTutorialQueuesTalk[] = {\n"
+                "    SVAL(2, 1)\n"
+                "    TUTORIALTEXTBOXSTART\n"
+                "    EvtEnqueueCallDirectly(gQueuedTalk)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            conts_qt, _ = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, conts_qt)
+            self.assertEqual({m.text_mode for m in conts_qt[1]}, {EventTextMode.TALK})
+
 
 if __name__ == "__main__":
     unittest.main()
