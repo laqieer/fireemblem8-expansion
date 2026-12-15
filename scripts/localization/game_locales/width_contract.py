@@ -812,6 +812,37 @@ def _native_raw_control_width(
     return 0
 
 
+def _bytewise_ascii_token_width(
+    token: Any,
+    *,
+    metrics: WidthMetrics,
+    raw_payload: bytes | None,
+    source_name: str,
+) -> int:
+    """Measure every raw byte of a token through Text_DrawCharacterAscii (glyphs[b] ?? glyphs['?'])."""
+    if raw_payload is not None and token.offset + token.length <= len(raw_payload):
+        token_bytes = raw_payload[token.offset : token.offset + token.length]
+    elif token.scalar is not None:
+        token_bytes = (
+            b"\x81\x40"
+            if (token.scalar == LEGACY_SJIS_SPACE_SCALAR and metrics.is_native_english)
+            else chr(token.scalar).encode("utf-8")
+        )
+    else:
+        return 0
+    total = 0
+    for byte_val in token_bytes:
+        if byte_val in metrics.ascii_widths:
+            total += metrics.ascii_widths[byte_val]
+        elif 0x3F in metrics.ascii_widths:
+            total += metrics.ascii_widths[0x3F]
+        else:
+            raise TextWidthContractError(
+                f"{source_name}: fallback glyph '?' (U+003F) is absent from runtime font"
+            )
+    return total
+
+
 def _wrap_one_line(
     payload: bytes,
     *,
@@ -831,13 +862,19 @@ def _wrap_one_line(
     width = 0
     last_safe: Tuple[int, Any] | None = None
     previous_visible: Any | None = None
+    en_bytewise_sys = _uses_bytewise_ascii_system_renderer(metrics, renderer)
     for token in tokens:
         if _visible_scalar(token):
             assert token.scalar is not None
             if previous_visible is not None and _safe_break(previous_visible, token):
                 last_safe = (token.offset, token)
             try:
-                width += _scalar_width(token.scalar, metrics, renderer=renderer)
+                if en_bytewise_sys:
+                    width += _bytewise_ascii_token_width(
+                        token, metrics=metrics, raw_payload=payload, source_name=source_name
+                    )
+                else:
+                    width += _scalar_width(token.scalar, metrics, renderer=renderer)
             except TextWidthContractError as error:
                 raise TextWidthContractError(f"{source_name}: {error}") from error
             previous_visible = token
@@ -988,11 +1025,17 @@ def validate_token_widths(
     max_physical_row_used = 0
     max_width = 0
     saw_visible = False
+    en_bytewise_sys = _uses_bytewise_ascii_system_renderer(metrics, renderer)
     for token in tokens:
         if _visible_scalar(token):
             assert token.scalar is not None
             try:
-                width += _scalar_width(token.scalar, metrics, renderer=renderer)
+                if en_bytewise_sys:
+                    width += _bytewise_ascii_token_width(
+                        token, metrics=metrics, raw_payload=raw_payload, source_name=source_name
+                    )
+                else:
+                    width += _scalar_width(token.scalar, metrics, renderer=renderer)
             except TextWidthContractError as error:
                 raise TextWidthContractError(f"{source_name}: {error}") from error
             saw_visible = True

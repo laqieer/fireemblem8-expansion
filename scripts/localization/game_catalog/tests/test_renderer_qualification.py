@@ -3266,6 +3266,21 @@ class RendererQualificationTests(unittest.TestCase):
                 "};\n",
                 encoding="ascii",
             )
+            with self.assertRaisesRegex(CompiledInputError, r"writes gEventSlots\[0xC\] directly"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern void UncompiledExtSlotC(struct EventEngineProc *proc);\n"
+                "const EventScr gUncompExtSlotC[] = {\n"
+                "    ASMC(UncompiledExtSlotC)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
             with self.assertRaisesRegex(CompiledInputError, "no resolvable SetEventSlotC producer"):
                 validate_compiled_references(ctx, target_count=3)
 
@@ -3359,6 +3374,138 @@ class RendererQualificationTests(unittest.TestCase):
                     max_pixels=192,
                     source_name="hb-interior-1f-width",
                     renderer=TextRenderer.HELPBOX,
+                )
+
+            # 13 (Round-22).
+            # (a) Callback mixing SetEventSlotC(1) + raw `gEventSlots[12] = 99` fails closed!
+            # (b) Uncalled sibling `OtherSetter { SetEventSlotC(1); }` is NOT substituted for
+            #     a callback with no reachable SetEventSlotC call (while StartMenu(&MenuDef)
+            #     still resolves MenuItemDef callbacks via ELF relocations!).
+            # (c) Shared-catalog English fixed-width label `A\u3000B` (E3 80 80) fails byte-wise
+            #     GetStringTextLenASCII check when native_english=False!
+            # (d) Shared-catalog English System TEXT measures U+3000 as 3 fallback '?' bytes
+            #     (44 * 5px + 3 * 8px = 244px > 240px)!
+            src_b.write_text(
+                '#include "global.h"\n#include "event.h"\n'
+                "void UncalledSibling(void) { SetEventSlotC(1); }\n"
+                "void MixedRawSlotC(struct EventEngineProc *proc) {\n"
+                "    (void)proc;\n"
+                "    SetEventSlotC(1);\n"
+                "    gEventSlots[12] = 99;\n"
+                "}\n"
+                "void OnlyRawSlotC(struct EventEngineProc *proc) {\n"
+                "    (void)proc;\n"
+                "    gEventSlots[12] = 99;\n"
+                "}\n",
+                encoding="ascii",
+            )
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern void MixedRawSlotC(struct EventEngineProc *proc);\n"
+                "const EventScr gMixedRaw[] = {\n"
+                "    ASMC(MixedRawSlotC)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"writes gEventSlots\[0xC\] directly"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern void OnlyRawSlotC(struct EventEngineProc *proc);\n"
+                "const EventScr gOnlyRawWithSibling[] = {\n"
+                "    ASMC(OnlyRawSlotC)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"writes gEventSlots\[0xC\] directly"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # StartMenu(&MenuDef) still resolves MenuItemDef.onSelected -> SetEventSlotC via ELF relocs!
+            src_b.write_text('#include "global.h"\n', encoding="ascii")
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n'
+                '#include "EAstdlib.h"\n#include "uimenu.h"\n'
+                "static u8 MenuChoiceBad(struct MenuProc *m, struct MenuItemProc *i) {\n"
+                "    (void)m; (void)i; SetEventSlotC(99); return 0;\n"
+                "}\n"
+                "static const struct MenuItemDef sRouteItems[] = {\n"
+                "    { .nameMsgId = 1, .onSelected = MenuChoiceBad },\n"
+                "    { 0 }\n"
+                "};\n"
+                "static const struct MenuDef sRouteMenu = { .menuItems = sRouteItems };\n"
+                "void CallTestMenu(ProcPtr proc) { StartMenu(&sRouteMenu, proc); }\n"
+                "const EventScr gMenuSlotC[] = {\n"
+                "    ASMC(CallTestMenu)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "0x0063.*outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (c) Shared-catalog English fixed-width label `A\u3000B` (E3 80 80) fails byte-wise check!
+            with tempfile.TemporaryDirectory(prefix="pr531-r22-fw-") as fw22:
+                ap22 = Path(fw22) / "aliases.json"
+                ap22.write_text(
+                    json.dumps({
+                        "kind": "fe8u-fixed-width-display-aliases",
+                        "schema_version": 1,
+                        "policy": {
+                            "aliases_are_surface_specific": True,
+                            "canonical_catalog_payloads_unchanged": True,
+                            "every_canonical_overflow_requires_alias": True,
+                            "non_overflow_aliases_forbidden": True,
+                        },
+                        "aliases": {
+                            "ja": {"character_name_40": {}, "class_name_64": {}, "item_name_56": {}},
+                            "zh-Hans": {"character_name_40": {}, "class_name_64": {}, "item_name_56": {}},
+                        },
+                    }),
+                    encoding="ascii",
+                )
+                with self.assertRaisesRegex(FixedWidthLabelError, r"raw byte 0xE3 has no glyph"):
+                    build_fixed_width_label_metrics(
+                        ROOT,
+                        aliases_path=ap22,
+                        localized_payloads={"en": {1: "A\u3000B\x00".encode("utf-8")}},
+                        fallback_payloads={1: "A\u3000B\x00".encode("utf-8")},
+                        compiled_surface_targets={
+                            "character_name_40": frozenset((1,)),
+                            "class_name_64": frozenset(),
+                            "item_name_56": frozenset(),
+                        },
+                        font_metrics=synth_metrics,
+                        native_english=False,
+                    )
+
+            # (d) Shared-catalog English System TEXT measures U+3000 (E3 80 80) as 3 fallback '?' bytes!
+            # A=5px, '?'=8px -> 44*5 + 3*8 = 220 + 24 = 244px > 240px!
+            shared_en_5_8 = WidthMetrics(
+                locale="en",
+                style="system",
+                ascii_widths={**{c: 5 for c in range(0x20, 0x7F)}, 0x3F: 8},
+                cjk_widths={},
+                native_english=False,
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"exceeding 240px"):
+                validate_payload_width(
+                    ("A" * 44 + "\u3000\x00").encode("utf-8"),
+                    metrics=shared_en_5_8,
+                    max_pixels=240,
+                    source_name="shared-en-u3000-fallback",
+                    renderer=TextRenderer.TEXT,
                 )
 
 

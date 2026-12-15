@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 16
+OBSERVATION_SCHEMA_VERSION = 17
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -66,10 +66,17 @@ _QUEUE_MUTATION_RE = re.compile(
     r"|\bgEventSlots\s*\[\s*(?:0x[dD]|13|EVT_SLOT_D)\s*\]"
     r"|(?:->|\.)[A-Za-z_]\w*\s*\(|\(\s*\*\s*[A-Za-z_]\w*[^)]*\)\s*\("
 )
+_RAW_SLOT_C_WRITE_RE = re.compile(
+    r"\bgEventSlots\s*\[\s*(?:0x[cC]|12|EVT_SLOT_C)\s*\]"
+)
 _SLOT_C_MUTATION_RE = re.compile(
     r"\bSetEventSlotC\b"
     r"|\bgEventSlots\s*\[\s*(?:0x[cC]|12|EVT_SLOT_C)\s*\]"
     r"|(?:->|\.)[A-Za-z_]\w*\s*\(|\(\s*\*\s*[A-Za-z_]\w*[^)]*\)\s*\("
+)
+_CALLBACK_TABLE_DISPATCH_RE = re.compile(
+    r"\b(?:StartMenu|StartMenuExt|StartMenuAdjusted|StartOrphanMenu|StartOrphanMenuAdjusted|"
+    r"Proc_Start|Proc_StartBlocking)\s*\(\s*(?:\([^)]*\)\s*)*&?\s*([A-Za-z_]\w*)"
 )
 _C_CALL_KEYWORDS = frozenset((
     "if", "else", "for", "while", "switch", "return", "sizeof", "do", "case",
@@ -3635,6 +3642,8 @@ def _parse_tree_original(
     dict[str, list[str]],
     list[str],
     list[str],
+    list[str],
+    dict[str, list[str]],
 ]:
     direct_calls: list[dict[str, Any]] = []
     shop_calls: list[dict[str, Any]] = []
@@ -3650,6 +3659,8 @@ def _parse_tree_original(
     function_calls: dict[str, list[str]] = {}
     queue_mutating_functions: set[str] = set()
     slot_c_mutating_functions: set[str] = set()
+    raw_slot_c_mutating_functions: set[str] = set()
+    callback_table_refs: dict[str, list[str]] = {}
     valid_map = valid_struct_fields or {}
     excluded_map = excluded_struct_fields or {}
     nested_types = member_struct_types or {}
@@ -3710,6 +3721,13 @@ def _parse_tree_original(
                 queue_mutating_functions.add(caller_fn)
             if _SLOT_C_MUTATION_RE.search(masked_block):
                 slot_c_mutating_functions.add(caller_fn)
+            if _RAW_SLOT_C_WRITE_RE.search(masked_block):
+                raw_slot_c_mutating_functions.add(caller_fn)
+            cb_tbls = sorted({
+                tm.group(1) for tm in _CALLBACK_TABLE_DISPATCH_RE.finditer(masked_block)
+            })
+            if cb_tbls:
+                callback_table_refs[caller_fn] = cb_tbls
         scopes = _compute_lexical_scopes(block)
         default_scope = (0, len(block))
 
@@ -4537,6 +4555,8 @@ def _parse_tree_original(
         function_calls,
         sorted(queue_mutating_functions),
         sorted(slot_c_mutating_functions),
+        sorted(raw_slot_c_mutating_functions),
+        callback_table_refs,
     )
 
 
@@ -4680,6 +4700,8 @@ def observe_compile_unit(
             function_calls,
             queue_mutating_functions,
             slot_c_mutating_functions,
+            raw_slot_c_mutating_functions,
+            callback_table_refs,
         ) = _parse_tree_original(
             dump_text,
             valid_struct_fields=valid_struct_fields,
@@ -4737,6 +4759,56 @@ def observe_compile_unit(
                 elf_by_loc[loc] = sym
             if sname not in elf_by_exact_name or sym["bind"] == 1:
                 elf_by_exact_name[sname] = sym
+
+        # Follow ELF data-section relocations from dispatched menu/proc tables
+        # (e.g. StartMenu(&MenuDef_RouteSplit) -> MenuItemDef_RouteSplit ->
+        # Command_EirikaMode / Command_EphraimMode) into function_calls so callback
+        # traversal reaches real dispatched handlers without guessing sibling functions.
+        if callback_table_refs:
+            for caller_fn, tbl_names in callback_table_refs.items():
+                dispatched_fns: set[str] = set()
+                seen_objs: set[tuple[int, int]] = set()
+                obj_queue: list[tuple[dict[str, Any], int]] = []
+                for tname in tbl_names:
+                    tsym = elf_by_exact_name.get(tname)
+                    if tsym is not None:
+                        obj_queue.append((tsym, 0))
+                while obj_queue:
+                    cur_obj, depth = obj_queue.pop()
+                    okey = (cur_obj["shndx"], cur_obj["value"])
+                    if okey in seen_objs or depth > 4:
+                        continue
+                    seen_objs.add(okey)
+                    osec_rmap = relocs.get(cur_obj["shndx"], {})
+                    osec_data = sections[cur_obj["shndx"]]["data"]
+                    ostart = cur_obj["value"]
+                    oend = ostart + cur_obj["size"]
+                    for r_off, (r_sym_idx, r_sym_name, r_sym_type, r_sym_shndx, _r_sym_val) in osec_rmap.items():
+                        if not (ostart <= r_off < oend):
+                            continue
+                        target_func: dict[str, Any] | None = None
+                        target_data: dict[str, Any] | None = None
+                        if r_sym_type == 3 and 0 < r_sym_shndx < len(sections):  # STT_SECTION
+                            if r_off + 4 <= len(osec_data):
+                                (addend,) = struct.unpack_from("<I", osec_data, r_off)
+                                target_func = elf_func_by_loc.get((r_sym_shndx, addend & ~1))
+                                target_data = elf_by_loc.get((r_sym_shndx, addend))
+                        elif r_sym_name and not r_sym_name.startswith("$"):
+                            rsym = symbols[r_sym_idx] if r_sym_idx < len(symbols) else None
+                            if rsym is not None and rsym["type"] == 2:
+                                target_func = rsym
+                            elif rsym is not None and rsym["type"] in (0, 1) and rsym["size"] > 0:
+                                target_data = rsym
+                            elif r_sym_name in defined_functions:
+                                dispatched_fns.add(r_sym_name)
+                        if target_func is not None and target_func["name"]:
+                            dispatched_fns.add(target_func["name"])
+                        elif target_data is not None:
+                            obj_queue.append((target_data, depth + 1))
+                if dispatched_fns:
+                    merged = sorted(set(function_calls.get(caller_fn, ())) | (dispatched_fns - {caller_fn}))
+                    if merged:
+                        function_calls[caller_fn] = merged
 
         debug_info_relocs = (
             relocs.get(debug_info_shndx, {}) if debug_info_shndx is not None else {}
@@ -5137,6 +5209,7 @@ def observe_compile_unit(
         "function_calls": function_calls,
         "queue_mutating_functions": queue_mutating_functions,
         "slot_c_mutating_functions": slot_c_mutating_functions,
+        "raw_slot_c_mutating_functions": raw_slot_c_mutating_functions,
         "defined_functions": sorted(defined_functions),
         "local_defined_functions": sorted(local_defined_functions),
         "global_defined_functions": sorted(global_defined_functions),
@@ -5550,6 +5623,11 @@ def _build_slot_c_callback_resolver(
             out.append((src, eff))
         return out
 
+    unit_raw_slot_c_mutators: dict[int, set[str]] = {
+        oi: set(obs.get("raw_slot_c_mutating_functions", ()))
+        for oi, obs in enumerate(observations)
+    }
+
     def _collect_reachable_recs(start_nodes: Sequence[tuple[int, str]]) -> list[tuple[int, Mapping[str, Any]]]:
         visited_fns: set[tuple[int, str]] = set()
         queue_fns: list[tuple[int, str]] = list(start_nodes)
@@ -5559,6 +5637,11 @@ def _build_slot_c_callback_resolver(
             if (cur_oi, cur_fn) in visited_fns:
                 continue
             visited_fns.add((cur_oi, cur_fn))
+            if cur_fn in unit_raw_slot_c_mutators[cur_oi]:
+                raise CompiledInputError(
+                    f"{observations[cur_oi]['selected_source']}: callback {cur_fn} writes "
+                    "gEventSlots[0xC] directly without SetEventSlotC and cannot be statically admitted"
+                )
             collected.extend(recs_by_unit_fn.get((cur_oi, cur_fn), ()))
             callees = observations[cur_oi].get("function_calls", {}).get(cur_fn, ())
             for callee in callees:
@@ -5572,17 +5655,15 @@ def _build_slot_c_callback_resolver(
         return collected
 
     def _resolve(consumer_obs_idx: int, asmc: str | None) -> list[tuple[str, int]]:
-        if not all_recs:
+        if not all_recs and not any(unit_raw_slot_c_mutators.values()):
             return []
         selected: list[tuple[int, Mapping[str, Any]]] | None = None
         if asmc:
             if asmc in unit_local_fns[consumer_obs_idx] or asmc in unit_global_fns[consumer_obs_idx]:
-                direct = _collect_reachable_recs([(consumer_obs_idx, asmc)])
-                selected = direct if direct else recs_by_obs.get(consumer_obs_idx, [])
+                selected = _collect_reachable_recs([(consumer_obs_idx, asmc)])
             elif asmc in global_fn_def_units:
                 g_units = global_fn_def_units[asmc]
-                direct = _collect_reachable_recs([(oi, asmc) for oi in g_units])
-                selected = direct if direct else [r for oi in g_units for r in recs_by_obs.get(oi, ())]
+                selected = _collect_reachable_recs([(oi, asmc) for oi in g_units])
             elif asmc in recs_by_fn_fallback:
                 selected = recs_by_fn_fallback[asmc]
             elif asmc in legacy_fn_def_units:
@@ -6318,6 +6399,7 @@ def validate_compiled_references(
         if sym not in unit_local_non_call_refs[oi]
         and not (sym in unit_global_event_names[oi] and sym in program_external_non_call_refs)
     }
+    resolve_slot_c_cb = _build_slot_c_callback_resolver(observations)
 
     for obs_idx, obs in enumerate(observations):
         src = obs["selected_source"]
@@ -6516,7 +6598,6 @@ def validate_compiled_references(
                 )
             event_portrait_count += 1
 
-        resolve_slot_c_cb = _build_slot_c_callback_resolver(observations)
         for ec in eff_event_continuations:
             if ec.get("slot_c_consumer"):
                 sc_ops = ec.get("slot_c_ops")
