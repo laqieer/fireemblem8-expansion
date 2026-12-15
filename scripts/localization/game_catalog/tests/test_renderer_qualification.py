@@ -5307,6 +5307,113 @@ class RendererQualificationTests(unittest.TestCase):
             )
             self.assertEqual(robs_r45c["direct_system_widths"].get(1), 8)
 
+            # PR #531 Round-46 regressions (review 6350303451):
+            # (a) Alternative sizing path replacing width with another string fails closed (4928851626):
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawAltSizingPathBad(int flag) {\n"
+                "    struct Text th;\n"
+                "    const char *s1 = GetStringFromIndex(1);\n"
+                "    const char *s2 = GetStringFromIndex(2);\n"
+                "    int n = GetStringTextLen(s1);\n"
+                "    if (flag)\n"
+                "        n = GetStringTextLen(s2);\n"
+                "    InitText(&th, (n + 7) >> 3);\n"
+                "    Text_DrawString(&th, s1);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved Text allocation width"):
+                validate_compiled_references(
+                    ctx, target_count=16, return_renderer_observations=True
+                )
+
+            # (b) InitText(&th, strlen(s)) records direct_system_strlen_ids and rejects 12px 1-byte glyph (4928851693):
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n#include <string.h>\n'
+                "void DrawStrlenSized(void) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    InitText(&th, strlen(s));\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r46b = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertIn(1, robs_r46b["direct_system_strlen_ids"])
+            wide_sys_widths = {c: (12 if c == ord("A") else 6) for c in range(0x20, 0x80)}
+            wide_metrics = {
+                "ascii": {"system": wide_sys_widths, "talk": wide_sys_widths},
+                "cjk": {},
+            }
+            with self.assertRaisesRegex(TextWidthContractError, "width|exceed"):
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=[b"\x00", b"A\x00"],
+                    registry=load_width_registry(ROOT),
+                    compiled_direct_system={1: ("DrawStrlenSized",)},
+                    compiled_direct_single_line_system={1: ("DrawStrlenSized",)},
+                    compiled_direct_system_strlen_ids=robs_r46b["direct_system_strlen_ids"],
+                    font_metrics=wide_metrics,
+                    rewrite=False,
+                    native_english=False,
+                )
+
+            # (c) GetStringTextCenteredPos(8, "") does not match drawn GetStringFromIndex(1) (4928851751):
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawMismatchedCenterBad(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 1);\n"
+                '    Text_InsertDrawString(&th, GetStringTextCenteredPos(8, ""), 0, GetStringFromIndex(1));\n'
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unproven Text cursor/remaining capacity"):
+                validate_compiled_references(
+                    ctx, target_count=16, return_renderer_observations=True
+                )
+
+            # (d) Repeated Text_DrawString(&th, s) on single-measured auto-sized handle fails closed (4928851793):
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawRepeatedAutoSizedBad(void) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    int n = GetStringTextLen(s);\n"
+                "    InitText(&th, (n + 7) >> 3);\n"
+                "    Text_DrawString(&th, s);\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unproven Text cursor/remaining capacity"):
+                validate_compiled_references(
+                    ctx, target_count=16, return_renderer_observations=True
+                )
+
+            # (e) SUBTITLE width does NOT reset at [2NL] (0x02): 198px + [2NL] + 204px = 402px > 384px fails (4928851905):
+            sub_metrics = WidthMetrics(
+                locale="en",
+                style="system",
+                ascii_widths={c: 6 for c in range(0x20, 0x80)},
+                cjk_widths={},
+                native_english=True,
+            )
+            # 33 * 6 = 198px, 34 * 6 = 204px -> total 402px > 384px subtitle limit!
+            sub_payload = (b"W" * 33) + b"\x02" + (b"W" * 34) + b"\x00"
+            with self.assertRaisesRegex(TextWidthContractError, "width|exceed|384"):
+                validate_payload_width(
+                    sub_payload,
+                    metrics=sub_metrics,
+                    max_pixels=384,
+                    source_name="subtitle_2nl_overflow",
+                    renderer=TextRenderer.SUBTITLE,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1777,6 +1777,11 @@ def build_game_catalog(
             if renderer_observations is not None
             else None
         )
+        compiled_direct_system_strlen_ids = (
+            renderer_observations.get("direct_system_strlen_ids")
+            if renderer_observations is not None
+            else None
+        )
         compiled_direct_talk = (
             renderer_observations["direct_talk"]
             if renderer_observations is not None
@@ -1911,6 +1916,7 @@ def build_game_catalog(
             compiled_models=compiled_models,
             compiled_direct_system=compiled_direct_system,
             compiled_direct_system_widths=compiled_direct_system_widths,
+            compiled_direct_system_strlen_ids=compiled_direct_system_strlen_ids,
             compiled_direct_system_max_lines=compiled_direct_system_max_lines,
             compiled_direct_single_line_system=compiled_direct_single_line_system,
             compiled_direct_talk=compiled_direct_talk,
@@ -1950,6 +1956,7 @@ def build_game_catalog(
                 compiled_models=compiled_models,
                 compiled_direct_system=compiled_direct_system,
                 compiled_direct_system_widths=compiled_direct_system_widths,
+                compiled_direct_system_strlen_ids=compiled_direct_system_strlen_ids,
                 compiled_direct_system_max_lines=compiled_direct_system_max_lines,
                 compiled_direct_single_line_system=compiled_direct_single_line_system,
                 compiled_direct_talk=compiled_direct_talk,
@@ -2387,6 +2394,11 @@ def admit_english_catalog(
             ),
             compiled_direct_system_widths=(
                 renderer_observations.get("direct_system_widths")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_system_strlen_ids=(
+                renderer_observations.get("direct_system_strlen_ids")
                 if renderer_observations is not None
                 else None
             ),

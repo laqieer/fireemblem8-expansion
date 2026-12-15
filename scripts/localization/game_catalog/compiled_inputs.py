@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 45
+OBSERVATION_SCHEMA_VERSION = 46
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -7040,6 +7040,83 @@ def _parse_tree_original(
                 return None
             return expr_txt[op_i + 1 : cl_i].strip()
 
+        def _enclosing_branch_guards(at_pos: int) -> tuple[tuple[str, str], ...]:
+            """Extract normalized enclosing if/else branch guards at `at_pos` (4928851626)."""
+            guards: list[tuple[str, str]] = []
+            enc = _enclosing_scopes(scopes, at_pos)
+
+            def _extract_preceding_if_cond(before_idx: int) -> str | None:
+                pre = masked_block[max(0, before_idx - 240) : before_idx].rstrip()
+                if not pre.endswith(")"):
+                    return None
+                depth_p = 0
+                j = len(pre) - 1
+                while j >= 0:
+                    if pre[j] == ")":
+                        depth_p += 1
+                    elif pre[j] == "(":
+                        depth_p -= 1
+                        if depth_p == 0:
+                            if re.search(r"\bif\s*$", pre[:j]):
+                                raw_c = pre[j + 1 : -1].strip()
+                                return re.sub(r"\s+", " ", raw_c)
+                            return None
+                    j -= 1
+                return None
+
+            for sc_open, _sc_close in reversed(enc):
+                pre = masked_block[max(0, sc_open - 40) : sc_open].rstrip()
+                if re.search(r"\belse$", pre):
+                    else_pos = sc_open - len(masked_block[sc_open - len(pre) : sc_open])
+                    # Walk back to the closing '}' of the preceding `if (...) { ... }`.
+                    brace_close = masked_block.rfind("}", 0, sc_open)
+                    if brace_close != -1:
+                        for prev_open, prev_close in scopes:
+                            if prev_close == brace_close:
+                                c_txt = _extract_preceding_if_cond(prev_open)
+                                if c_txt:
+                                    guards.append(("-", c_txt))
+                                break
+                else:
+                    c_txt = _extract_preceding_if_cond(sc_open)
+                    if c_txt:
+                        guards.append(("+", c_txt))
+            return tuple(guards)
+
+        def _branch_guards_compatible(
+            g_a: tuple[tuple[str, str], ...],
+            g_b: tuple[tuple[str, str], ...],
+            pos_a: int,
+            pos_b: int,
+        ) -> bool:
+            """Return False only when a variable-stable condition is asserted both + and - across g_a and g_b."""
+            if not g_a or not g_b:
+                return True
+            lo, hi = (pos_a, pos_b) if pos_a <= pos_b else (pos_b, pos_a)
+            by_cond: dict[str, set[str]] = {}
+            for sign, cond in (*g_a, *g_b):
+                by_cond.setdefault(cond, set()).add(sign)
+            for cond, signs in by_cond.items():
+                if len(signs) < 2:
+                    continue
+                # Condition is contradictory only if no identifier in `cond` is written between lo and hi.
+                ids = [
+                    m.group(0)
+                    for m in re.finditer(r"\b[A-Za-z_]\w*\b", cond)
+                    if m.group(0) not in _C_KEYWORDS
+                ]
+                stable = True
+                for iv in ids:
+                    for dp, _ in _auto_var_defs.get(iv, ()):
+                        if lo <= dp <= hi:
+                            stable = False
+                            break
+                    if not stable:
+                        break
+                if stable:
+                    return False
+            return True
+
         def _resolve_str_payload_alternatives(str_expr: str, at_pos: int, depth: int = 0) -> list[frozenset[str]] | None:
             """Return one key-set per possible reaching string payload (None if unproven, 4928112724)."""
             if depth > 6:
@@ -7051,6 +7128,8 @@ def _parse_tree_original(
             )
             if not cleaned:
                 return None
+            if _extract_balanced_call_arg(cleaned, "GetItemNameWithArticle") is not None:
+                return [frozenset(("helper:GetItemNameWithArticle",))]
             for dec_fn in ("GetStringFromIndex", "GetStringFromIndexInBuffer", "GetStringFromIndexInBufferWithLimit"):
                 arg_body = _extract_balanced_call_arg(cleaned, dec_fn)
                 if arg_body is not None:
@@ -7084,26 +7163,32 @@ def _parse_tree_original(
                 merged.update(alt)
             return frozenset(merged)
 
-        def _eval_proven_px_sum(expr_txt: str, at_pos: int, depth: int = 0) -> tuple[bool, bool, dict[str, int], int]:
-            """Return (all_paths_measured, all_paths_nonneg, per_key_min_pad, base_const_px).
+        # Each sizing path is (measured_counts: dict[str, int], extra_pad_px: int, pos: int, branch_guards).
+        _MAX_AUTO_PATHS = 32
 
-            Requires a guaranteed GetStringTextLen measurement on EVERY reaching path
-            (rejecting conditional literal overwrites such as `if (flag) n = 1`, 4928112670),
-            and tracks per-payload minimum padding across branches (4928112773).
+        def _eval_proven_px_paths(
+            expr_txt: str, at_pos: int, depth: int = 0
+        ) -> list[tuple[dict[str, int], int, int, tuple[tuple[str, str], ...]]] | None:
+            """Return exact per-path (key_counts, extra_pad_px, def_pos, guards) or None if any path is unproven.
+
+            Never unions alternative reaching definitions (4928851626) and preserves exact
+            measurement multiplicities so repeated draws fail closed (4928851793).
             """
             if depth > 8:
-                return (False, False, {}, 0)
+                return None
             cleaned, _, _ = _strip_tree_casts_checked(
                 expr_txt.strip(),
                 plain_char_signed=plain_char_signed,
                 typedef_int_specs=typedef_int_specs,
             )
             if not cleaned or cleaned == "<mutated>":
-                return (False, False, {}, 0)
+                return None
             terms = _split_top_level(cleaned, "+")
-            has_guaranteed_measured = False
-            key_pads: dict[str, int] = {}
-            extra_pad = 0
+            base_guards = _enclosing_branch_guards(at_pos)
+            # Start with one empty path and take Cartesian sum across additive terms.
+            cur_paths: list[tuple[dict[str, int], int, int, tuple[tuple[str, str], ...]]] = [
+                ({}, 0, at_pos, base_guards)
+            ]
             for term in terms:
                 t_clean, _, _ = _strip_tree_casts_checked(
                     term.strip(),
@@ -7112,55 +7197,79 @@ def _parse_tree_original(
                 )
                 len_arg = _extract_balanced_call_arg(t_clean, "GetStringTextLen")
                 if len_arg is not None:
-                    has_guaranteed_measured = True
-                    for k in _resolve_str_payload_keys(len_arg, at_pos):
-                        key_pads[k] = min(key_pads[k], 0) if k in key_pads else 0
+                    arg_alts = _resolve_str_payload_alternatives(len_arg, at_pos)
+                    if not arg_alts:
+                        return None
+                    next_paths = []
+                    for kc, pad, ppos, pg in cur_paths:
+                        for alt in arg_alts:
+                            new_kc = dict(kc)
+                            for k in alt:
+                                new_kc[k] = new_kc.get(k, 0) + 1
+                            next_paths.append((new_kc, pad, ppos, pg))
+                            if len(next_paths) > _MAX_AUTO_PATHS:
+                                return None
+                    cur_paths = next_paths
                     continue
                 if len(_split_top_level(t_clean, "+")) >= 2:
-                    sub_meas, sub_nn, sub_kp, sub_const = _eval_proven_px_sum(t_clean, at_pos, depth + 1)
-                    if not sub_nn:
-                        return (False, False, {}, 0)
-                    if sub_meas:
-                        has_guaranteed_measured = True
-                        for k, p in sub_kp.items():
-                            key_pads[k] = min(key_pads[k], p) if k in key_pads else p
-                    extra_pad += sub_const
+                    sub_paths = _eval_proven_px_paths(t_clean, at_pos, depth + 1)
+                    if sub_paths is None:
+                        return None
+                    next_paths = []
+                    for kc, pad, ppos, pg in cur_paths:
+                        for skc, spad, _spos, sg in sub_paths:
+                            if not _branch_guards_compatible(pg, sg, ppos, _spos):
+                                continue
+                            new_kc = dict(kc)
+                            for k, cnt in skc.items():
+                                new_kc[k] = new_kc.get(k, 0) + cnt
+                            merged_g = tuple(dict.fromkeys((*pg, *sg)))
+                            next_paths.append((new_kc, pad + spad, min(ppos, _spos), merged_g))
+                            if len(next_paths) > _MAX_AUTO_PATHS:
+                                return None
+                    if not next_paths:
+                        return None
+                    cur_paths = next_paths
                     continue
                 lit_v = _parse_int_lit_simple(t_clean)
                 if lit_v is not None and lit_v >= 0:
-                    extra_pad += lit_v
+                    cur_paths = [(kc, pad + lit_v, ppos, pg) for kc, pad, ppos, pg in cur_paths]
                     continue
                 if re.fullmatch(r"[A-Za-z_]\w*", t_clean) and t_clean not in _C_KEYWORDS:
                     rdefs = _auto_reaching_defs(t_clean, at_pos)
                     if not rdefs:
-                        return (False, False, {}, 0)
-                    all_defs_measured = True
-                    min_def_const: int | None = None
-                    var_kp: dict[str, int] = {}
+                        return None
+                    var_paths: list[tuple[dict[str, int], int, int, tuple[tuple[str, str], ...]]] = []
                     for dp, rhs in rdefs:
-                        d_meas, d_nn, d_kp, d_const = _eval_proven_px_sum(rhs, dp, depth + 1)
-                        if not d_nn:
-                            return (False, False, {}, 0)
-                        if not d_meas:
-                            all_defs_measured = False
-                        for k, p in d_kp.items():
-                            var_kp[k] = min(var_kp[k], p) if k in var_kp else p
-                        min_def_const = d_const if min_def_const is None else min(min_def_const, d_const)
-                    if all_defs_measured:
-                        has_guaranteed_measured = True
-                    for k, p in var_kp.items():
-                        key_pads[k] = min(key_pads[k], p) if k in key_pads else p
-                    extra_pad += (min_def_const or 0)
+                        d_paths = _eval_proven_px_paths(rhs, dp, depth + 1)
+                        if d_paths is None:
+                            return None
+                        var_paths.extend(d_paths)
+                        if len(var_paths) > _MAX_AUTO_PATHS:
+                            return None
+                    next_paths = []
+                    for kc, pad, ppos, pg in cur_paths:
+                        for vkc, vpad, vpos, vg in var_paths:
+                            if not _branch_guards_compatible(pg, vg, ppos, vpos):
+                                continue
+                            new_kc = dict(kc)
+                            for k, cnt in vkc.items():
+                                new_kc[k] = new_kc.get(k, 0) + cnt
+                            merged_g = tuple(dict.fromkeys((*pg, *vg)))
+                            next_paths.append((new_kc, pad + vpad, min(ppos, vpos), merged_g))
+                            if len(next_paths) > _MAX_AUTO_PATHS:
+                                return None
+                    if not next_paths:
+                        return None
+                    cur_paths = next_paths
                     continue
-                return (False, False, {}, 0)
-            # Every payload key measured in this sum benefits from the additive constant extra_pad.
-            adjusted_kp = {k: p + extra_pad for k, p in key_pads.items()}
-            return (has_guaranteed_measured, True, adjusted_kp, extra_pad)
+                return None
+            return cur_paths
 
         def _eval_proven_tile_width(
             expr_txt: str, at_pos: int, depth: int = 0
-        ) -> tuple[dict[str, int], str | None, str | None] | None:
-            """Return (per_key_min_extra_pad_px, tile_var_name, px_var_name) or None."""
+        ) -> tuple[str, Any, str | None, str | None] | None:
+            """Return ('auto_sized', paths, tile_var, px_var) or ('strlen_sized', alts, None, None) or None."""
             if depth > 8:
                 return None
             cleaned, _, _ = _strip_tree_casts_checked(
@@ -7172,23 +7281,27 @@ def _parse_tree_original(
                 return None
             sl_arg = _extract_balanced_call_arg(cleaned, "strlen")
             if sl_arg is not None:
-                pks = _resolve_str_payload_keys(sl_arg, at_pos)
-                return ({k: 0 for k in pks}, None, None) if pks else None
+                # strlen(str) allocates byte_count * 8 px; carry to compiled-font width validation (4928851693).
+                sl_alts = _resolve_str_payload_alternatives(sl_arg, at_pos)
+                if not sl_alts or len(sl_alts) != 1:
+                    return None
+                return ("strlen_sized", sl_alts[0], None, None)
             if re.fullmatch(r"[A-Za-z_]\w*", cleaned) and cleaned not in _C_KEYWORDS:
                 rdefs = _auto_reaching_defs(cleaned, at_pos)
                 if not rdefs:
                     return None
-                all_kp: dict[str, int] = {}
+                all_paths: list[tuple[dict[str, int], int, int, tuple[tuple[str, str], ...]]] = []
                 px_var: str | None = None
                 for dp, rhs in rdefs:
                     rk = _eval_proven_tile_width(rhs, dp, depth + 1)
-                    if rk is None:
+                    if rk is None or rk[0] != "auto_sized":
                         return None
-                    for k, p in rk[0].items():
-                        all_kp[k] = min(all_kp[k], p) if k in all_kp else p
+                    all_paths.extend(rk[1])
+                    if len(all_paths) > _MAX_AUTO_PATHS:
+                        return None
                     if px_var is None:
-                        px_var = rk[2]
-                return (all_kp, cleaned, px_var) if all_kp else None
+                        px_var = rk[3]
+                return ("auto_sized", all_paths, cleaned, px_var) if all_paths else None
             # Form 1: `(px_sum + C) >> 3` or `(px_sum + C) / 8` with C >= 7
             m_div = re.match(r"^(.*)\s*(>>|/)\s*(0x[0-9a-fA-F]+|\d+)[uUlL]*$", cleaned, re.DOTALL)
             if m_div:
@@ -7215,11 +7328,12 @@ def _parse_tree_original(
                                 non_const.append(term.strip())
                         if ok_terms and const_sum >= 7 and non_const:
                             px_expr = " + ".join(non_const)
-                            ok_px, _, kp, _ = _eval_proven_px_sum(px_expr, at_pos, depth + 1)
-                            if ok_px and kp:
+                            paths = _eval_proven_px_paths(px_expr, at_pos, depth + 1)
+                            if paths and all(bool(p[0]) for p in paths):
                                 single_px = non_const[0] if (len(non_const) == 1 and re.fullmatch(r"[A-Za-z_]\w*", non_const[0])) else None
                                 bonus = const_sum - 7
-                                return ({k: p + bonus for k, p in kp.items()}, None, single_px)
+                                adj = [(kc, pad + bonus, ppos, pg) for kc, pad, ppos, pg in paths]
+                                return ("auto_sized", adj, None, single_px)
             # Form 2: `(px_sum >> 3) + C` or `(px_sum / 8) + C` with C >= 1
             sum_parts = _split_top_level(cleaned, "+")
             if len(sum_parts) >= 2:
@@ -7246,11 +7360,12 @@ def _parse_tree_original(
                         op2, rhs2 = m_d2.group(2), int(m_d2.group(3), 0)
                         if (op2 == ">>" and rhs2 == 3) or (op2 == "/" and rhs2 == 8):
                             px_raw = m_d2.group(1).strip()
-                            ok_px, _, kp, _ = _eval_proven_px_sum(px_raw, at_pos, depth + 1)
-                            if ok_px and kp:
+                            paths = _eval_proven_px_paths(px_raw, at_pos, depth + 1)
+                            if paths and all(bool(p[0]) for p in paths):
                                 single_px = px_raw if re.fullmatch(r"[A-Za-z_]\w*", px_raw) else None
                                 bonus = (const_sum - 1) * 8
-                                return ({k: p + bonus for k, p in kp.items()}, None, single_px)
+                                adj = [(kc, pad + bonus, ppos, pg) for kc, pad, ppos, pg in paths]
+                                return ("auto_sized", adj, None, single_px)
             return None
 
         text_alloc_events: list[tuple[int, str, int | str | tuple[Any, ...]]] = []
@@ -7325,7 +7440,7 @@ def _parse_tree_original(
                     else:
                         auto_info = _eval_proven_tile_width(th_args[1], th_m.start())
                         if auto_info is not None:
-                            alloc_val = ("auto_sized", auto_info[0], auto_info[1], auto_info[2])
+                            alloc_val = auto_info
                         else:
                             alloc_val = "unresolved"
                     text_alloc_events.append((th_m.start(), hkey, alloc_val))
@@ -7352,8 +7467,8 @@ def _parse_tree_original(
                         draw_s_arg = th_args[3].strip()
                     text_cursor_events.append((th_m.start(), hkey, "draw", None, draw_s_arg))
 
-        def _parse_centered_pos_width(expr_txt: str) -> tuple[int, int] | None:
-            """Recognize [base_x +] (cast)GetStringTextCenteredPos(width, str) -> (base_x, width)."""
+        def _parse_centered_pos_width(expr_txt: str) -> tuple[int, int, str] | None:
+            """Recognize [base_x +] (cast)GetStringTextCenteredPos(width, str) -> (base_x, width, str_expr)."""
             cleaned, _, _ = _strip_tree_casts_checked(
                 expr_txt.strip(),
                 plain_char_signed=plain_char_signed,
@@ -7362,10 +7477,10 @@ def _parse_tree_original(
             m_cp = re.match(r"^GetStringTextCenteredPos\s*\((.*)\)$", cleaned, re.DOTALL)
             if m_cp:
                 cp_args = _split_top_level(m_cp.group(1), ",")
-                if len(cp_args) >= 1:
+                if len(cp_args) >= 2:
                     w = _parse_int_lit_simple(cp_args[0])
                     if w is not None:
-                        return (0, w)
+                        return (0, w, cp_args[1].strip())
                 return None
             # Also handle `base_x + (cast)GetStringTextCenteredPos(width, str)` or reversed sum.
             sum_parts = _split_top_level(cleaned, "+")
@@ -7382,11 +7497,39 @@ def _parse_tree_original(
                     m_sub = re.match(r"^GetStringTextCenteredPos\s*\((.*)\)$", c_clean, re.DOTALL)
                     if m_sub:
                         cp_args = _split_top_level(m_sub.group(1), ",")
-                        if len(cp_args) >= 1:
+                        if len(cp_args) >= 2:
                             w = _parse_int_lit_simple(cp_args[0])
                             if w is not None:
-                                return (b_val, w)
+                                return (b_val, w, cp_args[1].strip())
             return None
+
+        def _centered_str_matches_drawn(
+            centered_str_expr: str,
+            draw_str_expr: str | None,
+            at_pos: int,
+        ) -> bool:
+            """Require GetStringTextCenteredPos's measured string to match the drawn payload (4928851751)."""
+            if not draw_str_expr or not centered_str_expr:
+                return False
+            c_clean, _, _ = _strip_tree_casts_checked(
+                centered_str_expr.strip(),
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            d_clean, _, _ = _strip_tree_casts_checked(
+                draw_str_expr.strip(),
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            if not c_clean or not d_clean or c_clean.startswith('"'):
+                return False
+            if re.sub(r"\s+", "", c_clean) == re.sub(r"\s+", "", d_clean):
+                return True
+            c_alts = _resolve_str_payload_alternatives(c_clean, at_pos)
+            d_alts = _resolve_str_payload_alternatives(d_clean, at_pos)
+            if c_alts and d_alts and len(c_alts) == 1 and len(d_alts) == 1:
+                return bool(c_alts[0] & d_alts[0])
+            return False
 
         def _is_disjoint_if_else(ev_pos: int, target_pos: int) -> bool:
             """Return True when ev_pos is inside a closed `if (...) { ... }` block whose `else` encloses target_pos."""
@@ -7445,6 +7588,7 @@ def _parse_tree_original(
         # has an unproven cursor position or an unresolved InitText/InitTextDb width (4926868191).
         _UNKNOWN_TEXT_CURSOR_SENTINEL = -2000000
         _UNKNOWN_TEXT_ALLOC_SENTINEL = -3000000
+        _STRLEN_SIZED_SENTINEL = -4000000
 
         def _reaching_glyph_styles(enc_pos: int) -> tuple[str, ...]:
             styles: set[str] = {"system"}
@@ -7516,24 +7660,55 @@ def _parse_tree_original(
                     else:
                         reaching_allocs.append((apos, apx))
                 # Fail closed if any reaching InitText/InitTextDb allocation is unresolved OR
-                # auto-sized without covering EVERY possible drawn payload OR cursor exceeds
-                # proven padding (4926868191, 4927785420, 4928112724, 4928112773).
+                # auto-sized without covering EVERY possible drawn payload on EVERY compatible
+                # sizing path, OR if prior draws/cursor exceed proven budget (4926868191,
+                # 4927785420, 4928112724, 4928112773, 4928851626, 4928851693, 4928851793).
+                draw_guards = _enclosing_branch_guards(enc_pos)
+                saw_strlen_sized = False
                 for apos, apx in reaching_allocs:
                     if apx == "unresolved":
                         return _UNKNOWN_TEXT_ALLOC_SENTINEL
-                    if isinstance(apx, tuple) and apx[0] == "auto_sized":
-                        measured_key_pads, auto_tile_var, auto_px_var = apx[1], apx[2], apx[3]
-                        measured_keys = frozenset(measured_key_pads)
-                        if not drawn_alts or not all(bool(alt & measured_keys) for alt in drawn_alts):
+                    if isinstance(apx, tuple) and apx[0] == "strlen_sized":
+                        sl_keys = apx[1]
+                        if not drawn_alts or not all(bool(alt & sl_keys) for alt in drawn_alts):
                             return _UNKNOWN_TEXT_ALLOC_SENTINEL
-                        extra_pad_px = min(
-                            max(measured_key_pads[k] for k in (alt & measured_keys))
-                            for alt in drawn_alts
-                        )
                         if has_explicit_x:
-                            if explicit_x is None or explicit_x > extra_pad_px:
+                            if explicit_x is None or explicit_x != 0:
                                 return _UNKNOWN_TEXT_CURSOR_SENTINEL
                         else:
+                            for cpos, chkey, ckind, cval, _craw in text_cursor_events:
+                                if not (apos <= cpos < enc_pos) or chkey != hkey:
+                                    continue
+                                if _is_disjoint_if_else(cpos, enc_pos):
+                                    continue
+                                if ckind == "set" and cval == 0:
+                                    continue
+                                return _UNKNOWN_TEXT_CURSOR_SENTINEL
+                        saw_strlen_sized = True
+                        continue
+                    if isinstance(apx, tuple) and apx[0] == "auto_sized":
+                        all_paths, auto_tile_var, auto_px_var = apx[1], apx[2], apx[3]
+                        if not drawn_alts:
+                            return _UNKNOWN_TEXT_ALLOC_SENTINEL
+                        # Filter to sizing paths whose branch guards do not contradict draw_guards (4928851626).
+                        compat_paths = [
+                            p for p in all_paths
+                            if _branch_guards_compatible(p[3], draw_guards, p[2], enc_pos)
+                        ]
+                        if not compat_paths:
+                            return _UNKNOWN_TEXT_ALLOC_SENTINEL
+                        for p_counts, p_pad, _p_pos, _p_guards in compat_paths:
+                            # Every compatible sizing path MUST cover every drawn payload alternative (4928851626).
+                            if not all(
+                                any(p_counts.get(k, 0) >= 1 for k in alt) for alt in drawn_alts
+                            ):
+                                return _UNKNOWN_TEXT_ALLOC_SENTINEL
+                            if has_explicit_x:
+                                if explicit_x is None or explicit_x > p_pad:
+                                    return _UNKNOWN_TEXT_CURSOR_SENTINEL
+                                continue
+                            # Track exact measurement multiplicities and cursor pad across prior events (4928851793).
+                            rem_counts = dict(p_counts)
                             auto_cursor = 0
                             auto_cur_unknown = False
                             last_auto_reset = apos
@@ -7542,6 +7717,9 @@ def _parse_tree_original(
                                     continue
                                 if _is_disjoint_if_else(cpos, enc_pos):
                                     continue
+                                c_guards = _enclosing_branch_guards(cpos)
+                                if not _branch_guards_compatible(c_guards, draw_guards, cpos, enc_pos):
+                                    continue
                                 if ckind == "set" and cval is not None:
                                     if cval < 0:
                                         return -1
@@ -7549,17 +7727,18 @@ def _parse_tree_original(
                                         auto_cursor = cval
                                         auto_cur_unknown = False
                                         last_auto_reset = cpos
+                                        if cval == 0:
+                                            rem_counts = dict(p_counts)
                                     else:
                                         auto_cursor = max(auto_cursor, cval)
                                 elif ckind == "unknown" and _is_proven_auto_centering_cursor(
                                     craw, cpos, auto_tile_var, auto_px_var
                                 ):
-                                    # Centering slack `(tile_var*8 - px_var)>>1` consumes only rounding
-                                    # slack, leaving at least `px_var` bytes of capacity.
                                     if _event_dominates(cpos, enc_pos):
                                         auto_cursor = 0
                                         auto_cur_unknown = False
                                         last_auto_reset = cpos
+                                        rem_counts = dict(p_counts)
                                 elif ckind == "add" and cval is not None:
                                     if cval < 0:
                                         return -1
@@ -7579,32 +7758,41 @@ def _parse_tree_original(
                                     else:
                                         auto_cursor += cval
                                 elif ckind == "draw":
-                                    # Prior draw is safe ONLY if its payload was also measured into the same sum
-                                    # (e.g. DrawBattlePopup drawing 0x01 then skipping 16 then drawing 0x02).
+                                    # Decrement measured multiplicity for every prior draw (4928851793).
                                     p_alts = (
                                         _resolve_str_payload_alternatives(craw, cpos)
                                         if craw is not None
                                         else None
                                     )
-                                    if not p_alts or not all(bool(pa & measured_keys) for pa in p_alts):
-                                        # Also allow prior draw of an item-name helper measured in same branch
-                                        # (`str = GetItemNameWithArticle(...)` in DrawBattlePopup).
-                                        if not (craw and _is_disjoint_if_else(cpos, enc_pos)):
-                                            if not (
-                                                auto_px_var is not None
-                                                and craw is not None
-                                                and any(
-                                                    "GetItemNameWithArticle" in rhs
-                                                    for _, rhs in _auto_reaching_defs(craw.strip(), cpos)
-                                                )
-                                            ):
+                                    if not p_alts:
+                                        auto_cur_unknown = True
+                                    else:
+                                        # Reject if any prior-draw alternative lacks remaining budget;
+                                        # consume one copy from all matching keys across alternatives.
+                                        consumed_any = False
+                                        for pa in p_alts:
+                                            matched_ks = [k for k in pa if rem_counts.get(k, 0) >= 1]
+                                            if not matched_ks:
                                                 auto_cur_unknown = True
+                                                break
+                                            for mk in matched_ks:
+                                                rem_counts[mk] = rem_counts[mk] - 1
+                                            consumed_any = True
+                                        if not consumed_any:
+                                            auto_cur_unknown = True
                                 else:
                                     auto_cur_unknown = True
-                            if auto_cur_unknown or auto_cursor > extra_pad_px:
+                            # Verify current draw STILL has >= 1 remaining measured copy on every alternative!
+                            if auto_cur_unknown or auto_cursor > p_pad:
+                                return _UNKNOWN_TEXT_CURSOR_SENTINEL
+                            if not all(
+                                any(rem_counts.get(k, 0) >= 1 for k in alt) for alt in drawn_alts
+                            ):
                                 return _UNKNOWN_TEXT_CURSOR_SENTINEL
                 known_allocs = [(apos, apx) for apos, apx in reaching_allocs if isinstance(apx, int)]
                 if not known_allocs:
+                    if saw_strlen_sized:
+                        return _STRLEN_SIZED_SENTINEL
                     continue
                 for apos, apx in known_allocs:
                     if apx <= 0:
@@ -7613,7 +7801,9 @@ def _parse_tree_original(
                         if explicit_x is not None:
                             rem = apx - explicit_x
                         elif centered_spec is not None:
-                            c_base, c_w = centered_spec
+                            c_base, c_w, c_str = centered_spec
+                            if not _centered_str_matches_drawn(c_str, draw_str_expr, enc_pos):
+                                return _UNKNOWN_TEXT_CURSOR_SENTINEL
                             if c_base + c_w > apx:
                                 return -1
                             rem = min(apx - c_base, c_w)
@@ -7688,7 +7878,10 @@ def _parse_tree_original(
                     if x_val is not None:
                         return alloc_px - x_val
                     if centered_spec is not None:
-                        c_base, c_w = centered_spec
+                        c_base, c_w, c_str = centered_spec
+                        draw_s = enc_args[5] if len(enc_args) >= 6 else None
+                        if not _centered_str_matches_drawn(c_str, draw_s, enc_pos):
+                            return _UNKNOWN_TEXT_CURSOR_SENTINEL
                         return -1 if c_base + c_w > alloc_px else min(alloc_px - c_base, c_w)
                     return _UNKNOWN_TEXT_CURSOR_SENTINEL
                 hkeys = _resolve_text_handle_keys(enc_args[0], enc_pos)
@@ -7720,6 +7913,8 @@ def _parse_tree_original(
                         draw_str_expr=enc_args[3],
                     )
                     if h_cap is not None:
+                        if h_cap == _STRLEN_SIZED_SENTINEL:
+                            return _UNKNOWN_TEXT_ALLOC_SENTINEL
                         if h_cap <= _UNKNOWN_TEXT_CURSOR_SENTINEL or h_cap < 0:
                             return h_cap
                         if centered_px > h_cap:
@@ -10614,6 +10809,7 @@ def extract_renderer_observations(
     helpbox_max_lines: dict[int, int] = {}
     direct_system: dict[int, set[str]] = {}
     direct_system_widths: dict[int, int] = {}
+    direct_system_strlen_ids: set[int] = set()
     direct_system_max_lines: dict[int, int] = {}
     direct_single_line_system: dict[int, set[str]] = {}
     direct_talk: dict[int, set[str]] = {}
@@ -10678,17 +10874,20 @@ def extract_renderer_observations(
                 elif enc_role_i in ("single_line_system", "single_line_talk"):
                     enc_label = enc_fn_i or "Text_DrawString"
                     if isinstance(enc_px_i, int):
-                        if enc_px_i <= -3000000:
+                        if enc_px_i == -4000000:
+                            direct_system_strlen_ids.add(tid)
+                            enc_px_i = None
+                        elif enc_px_i <= -3000000:
                             raise CompiledInputError(
                                 f"{src}: {caller} -> {enc_label}({fn}) has unresolved Text allocation width "
                                 f"for message ID 0x{tid:04X}"
                             )
-                        if enc_px_i <= -2000000:
+                        elif enc_px_i <= -2000000:
                             raise CompiledInputError(
                                 f"{src}: {caller} -> {enc_label}({fn}) has unproven Text cursor/remaining "
                                 f"capacity (unresolved cursor/skip or prior draw without reset) for message ID 0x{tid:04X}"
                             )
-                        if enc_px_i < 0:
+                        elif enc_px_i < 0:
                             raise CompiledInputError(
                                 f"{src}: {caller} -> {enc_label}({fn}) has out-of-range Text allocation/cursor "
                                 f"(remaining_px={enc_px_i}) for message ID 0x{tid:04X}"
@@ -11175,6 +11374,7 @@ def extract_renderer_observations(
         "helpbox_max_lines": dict(sorted(helpbox_max_lines.items())),
         "direct_system": {k: tuple(sorted(v)) for k, v in sorted(direct_system.items())},
         "direct_system_widths": dict(sorted(direct_system_widths.items())),
+        "direct_system_strlen_ids": tuple(sorted(direct_system_strlen_ids)),
         "direct_system_max_lines": dict(sorted(direct_system_max_lines.items())),
         "direct_single_line_system": {
             k: tuple(sorted(v)) for k, v in sorted(direct_single_line_system.items())
