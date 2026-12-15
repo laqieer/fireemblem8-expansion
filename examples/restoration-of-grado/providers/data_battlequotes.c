@@ -154,6 +154,14 @@ CONST_DATA struct BattleTalkExtEnt gBattleTalkList[] = {
     { .pidA = GRADO_CHAR_KNOLL, .pidB = GRADO_CHAR_WEISS, .chapter = GRADO_CHAPTER_CH16, .flag = EVFLAG_BATTLE_QUOTES, .msg = GRADO_MSG_SCN_CH16_BATTLE_WEISS_KNOLL },
     { .pidA = GRADO_CHAR_WEISS, .chapter = GRADO_CHAPTER_CH16, .flag = EVFLAG_BATTLE_QUOTES, .msg = GRADO_MSG_SCN_CH16_BATTLE_WEISS_OTHER },
     { .pidB = GRADO_CHAR_WEISS, .chapter = GRADO_CHAPTER_CH16, .flag = EVFLAG_BATTLE_QUOTES, .msg = GRADO_MSG_SCN_CH16_BATTLE_WEISS_OTHER },
+    /* M6 (CH17 / CH18 / CH-FINAL) battle quotes. */
+    { .pidA = GRADO_CHAR_CORMAG, .pidB = GRADO_CHAR_PHANTOM_GLEN, .chapter = GRADO_CHAPTER_CH17, .flag = EVFLAG_BATTLE_QUOTES, .msg = GRADO_MSG_SCN_CH17_CORMAG_GLEN },
+    { .pidA = GRADO_CHAR_DUESSEL, .pidB = GRADO_CHAR_RODERICH, .chapter = GRADO_CHAPTER_CH18, .flag = EVFLAG_BATTLE_QUOTES, .msg = GRADO_MSG_SCN_CH18_BATTLE_RODERICH_DUESSEL },
+    { .pidA = GRADO_CHAR_RODERICH, .chapter = GRADO_CHAPTER_CH18, .flag = EVFLAG_BATTLE_QUOTES, .msg = GRADO_MSG_SCN_CH18_BATTLE_RODERICH_OTHER },
+    { .pidB = GRADO_CHAR_RODERICH, .chapter = GRADO_CHAPTER_CH18, .flag = EVFLAG_BATTLE_QUOTES, .msg = GRADO_MSG_SCN_CH18_BATTLE_RODERICH_OTHER },
+    { .pidA = GRADO_CHAR_AMELIA, .pidB = GRADO_CHAR_BOSS_DREAM, .chapter = GRADO_CHAPTER_CHFINAL, .flag = EVFLAG_BATTLE_QUOTES, .msg = GRADO_MSG_SCN_CHFINAL_BATTLE_DREAM_AMELIA },
+    { .pidA = GRADO_CHAR_BOSS_DREAM, .chapter = GRADO_CHAPTER_CHFINAL, .flag = EVFLAG_BATTLE_QUOTES, .msg = GRADO_MSG_SCN_CHFINAL_BATTLE_DREAM_OTHER },
+    { .pidB = GRADO_CHAR_BOSS_DREAM, .chapter = GRADO_CHAPTER_CHFINAL, .flag = EVFLAG_BATTLE_QUOTES, .msg = GRADO_MSG_SCN_CHFINAL_BATTLE_DREAM_OTHER },
     {
         .pidA = 0xFFFF,
         .chapter = 0x00,
@@ -401,6 +409,11 @@ CONST_DATA struct DefeatTalkEnt gDefeatTalkList[] = {
     { .pid = GRADO_CHAR_BOSS_CH14_VOSK,   .route = CHAPTER_MODE_ANY, .chapter = GRADO_CHAPTER_CH14, .flag = EVFLAG_DEFEAT_BOSS, .msg = GRADO_MSG_SCN_CH14_BATTLE_VOSK_DEFEAT },
     { .pid = GRADO_CHAR_BOSS_CH15_HOLK,   .route = CHAPTER_MODE_ANY, .chapter = GRADO_CHAPTER_CH15, .flag = EVFLAG_DEFEAT_BOSS, .msg = GRADO_MSG_SCN_CH15_BATTLE_HOLK_DEFEAT },
     { .pid = GRADO_CHAR_WEISS,            .route = CHAPTER_MODE_ANY, .chapter = GRADO_CHAPTER_CH16, .flag = EVFLAG_DEFEAT_BOSS, .msg = GRADO_MSG_SCN_CH16_BATTLE_WEISS_DEFEAT },
+    /* M6 defeat entries: CH-17 Roderich wounded retreat, CH-18 Roderich/Lund final, CH-FINAL BOSS-DREAM seal. */
+    { .pid = GRADO_CHAR_RODERICH,         .route = CHAPTER_MODE_ANY, .chapter = GRADO_CHAPTER_CH17, .flag = 0,                  .msg = 0, .event = EventScr_GradoCh17_RoderichWithdraw },
+    { .pid = GRADO_CHAR_RODERICH,         .route = CHAPTER_MODE_ANY, .chapter = GRADO_CHAPTER_CH18, .flag = 0,                  .msg = GRADO_MSG_SCN_CH18_BATTLE_RODERICH_DEFEAT },
+    { .pid = GRADO_CHAR_LUND,             .route = CHAPTER_MODE_ANY, .chapter = GRADO_CHAPTER_CH18, .flag = 0,                  .msg = GRADO_MSG_SCN_CH18_BATTLE_LUND_DEFEAT },
+    { .pid = GRADO_CHAR_BOSS_DREAM,       .route = CHAPTER_MODE_ANY, .chapter = GRADO_CHAPTER_CHFINAL, .flag = EVFLAG_DEFEAT_BOSS, .msg = GRADO_MSG_SCN_CHFINAL_BATTLE_DREAM_DEFEAT },
     { .pid = GRADO_CHAR_DUESSEL,          .route = CHAPTER_MODE_ANY, .chapter = 0xFF,               .flag = 0,                  .msg = GRADO_MSG_SCN_CH04_RETREAT_DUESSEL },
     { .pid = GRADO_CHAR_NATASHA,          .route = CHAPTER_MODE_ANY, .chapter = 0xFF,               .flag = 0,                  .msg = GRADO_MSG_SCN_CH04_RETREAT_NATASHA },
     { .pid = GRADO_CHAR_KNOLL,            .route = CHAPTER_MODE_ANY, .chapter = 0xFF,               .flag = 0,                  .msg = GRADO_MSG_SCN_CH04_RETREAT_KNOLL },

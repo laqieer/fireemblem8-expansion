@@ -124,6 +124,19 @@ enum GradoCharacterId
     GRADO_CHAR_CH15_MILITIA = 0xA6,
     GRADO_CHAR_CH16_EVACUEE = 0xA7,
     GRADO_CHAR_CH16_FISSURE_FOE = 0xA8,
+
+    /* M6 (CH17 / CH18 / CH18X / CH-FINAL) five fallen-general phantoms, BOSS-DREAM, & endgame squads */
+    GRADO_CHAR_PHANTOM_VALTER   = CHARACTER_ORSON_CH5X,
+    GRADO_CHAR_PHANTOM_SELENA   = CHARACTER_SELENA,
+    GRADO_CHAR_PHANTOM_CAELLACH = CHARACTER_ORSON,
+    GRADO_CHAR_PHANTOM_RIEV     = CHARACTER_MORVA,
+    GRADO_CHAR_PHANTOM_GLEN     = CHARACTER_GLEN,
+    GRADO_CHAR_BOSS_DREAM       = CHARACTER_LYON_FINAL,
+    GRADO_CHAR_CH18_DELEGATE    = 0xA9,
+    GRADO_CHAR_CH18_COUP_GUARD  = 0xAA,
+    GRADO_CHAR_CH18X_ECHO       = 0xAB,
+    GRADO_CHAR_CHFINAL_MED_NPC  = 0xAC,
+    GRADO_CHAR_CHFINAL_ECHO_FOE = 0xAD,
 };
 
 /* Logical Grado chapter indices aligned 1:1 with grado_campaign_state.def.
@@ -144,6 +157,27 @@ enum GradoChapterId
     GRADO_CHAPTER_CH14  = 15,
     GRADO_CHAPTER_CH15  = 16,
     GRADO_CHAPTER_CH16  = 17,
+    GRADO_CHAPTER_CH17  = 18,
+    GRADO_CHAPTER_CH18  = 19,
+    GRADO_CHAPTER_CH18X = 20,
+    GRADO_CHAPTER_CHFINAL = 21,
+};
+
+enum GradoDirectionChoice
+{
+    GRADO_DIR_UNSET     = 0,
+    GRADO_DIR_CENTRAL   = 1,
+    GRADO_DIR_AUTONOMY  = 2,
+    GRADO_DIR_FOREIGN   = 3,
+    GRADO_DIR_RECKONING = 4,
+};
+
+enum GradoLundOutcome
+{
+    GRADO_LUND_UNSET     = 0,
+    GRADO_LUND_CAPTURED  = 1,
+    GRADO_LUND_ESCAPED   = 2,
+    GRADO_LUND_ABANDONED = 3,
 };
 
 enum GradoWyvernChoice
@@ -244,9 +278,19 @@ extern CONST_DATA struct ChapterEventGroup gGradoCh13Events;
 extern CONST_DATA struct ChapterEventGroup gGradoCh14Events;
 extern CONST_DATA struct ChapterEventGroup gGradoCh15Events;
 extern CONST_DATA struct ChapterEventGroup gGradoCh16Events;
+extern CONST_DATA struct ChapterEventGroup gGradoCh17Events;
+extern CONST_DATA struct ChapterEventGroup gGradoCh18Events;
+extern CONST_DATA struct ChapterEventGroup gGradoCh18xEvents;
+extern CONST_DATA struct ChapterEventGroup gGradoChFinalEvents;
 extern CONST_DATA EventScr EventScr_GradoCh14_ChestOceanSeal[];
 extern CONST_DATA EventScr EventScr_GradoCh15_ChestPhysic[];
 extern CONST_DATA EventScr EventScr_GradoCh16_ChestVault[];
+extern CONST_DATA EventScr EventScr_GradoCh17_ChestGarm[];
+extern CONST_DATA EventScr EventScr_GradoCh17_ChestGleipnir[];
+extern CONST_DATA EventScr EventScr_GradoCh17_ChestRelic[];
+extern CONST_DATA EventScr EventScr_GradoCh17_RoderichWithdraw[];
+extern CONST_DATA EventScr EventScr_GradoCh18_FourWayPrompt[];
+extern CONST_DATA EventScr EventScr_GradoCh18x_Chest[];
 extern CONST_DATA EventScr EventScr_GradoCh00_GameOverAmelia[];
 extern CONST_DATA EventScr EventScr_GradoCh02_GameOverAmelia[];
 extern CONST_DATA EventScr EventScr_GradoCh05_OpenLyonBox[];
@@ -478,5 +522,36 @@ void GradoCh16_EvacuateOneSquad(struct Unit * evac);
 void GradoCh16_CheckWestEscape(void);
 void GradoCh16_ResetEscapeFlag(void);
 void GradoCh16_RecordClear(void);
+
+/* M6 (CH17 / CH18 / CH18X / CH-FINAL) typed C hooks. */
+void GradoCh17_InitOpeningState(void);
+void GradoCh17_ReadPrayerStele(void);
+void GradoCh17_OpenChestGarm(void);
+void GradoCh17_OpenChestGleipnir(void);
+void GradoCh17_OpenChestRelic(void);
+void GradoCh17_MarkRoderichWithdraw(void);
+void GradoCh17_WithdrawRoderich(void);
+void GradoCh17_RecordClear(void);
+
+void GradoCh18_InitOpeningState(void);
+void GradoCh18_FreeElwin(void);
+int GradoCh18_CountAliveDelegates(void);
+void GradoCh18_ResolveRoderich(u16 outcome);
+void GradoCh18_ResolveLund(u16 outcome);
+void GradoCh18_ApplyDirectionChoice(u16 choice);
+void GradoCh18_SelectPendingDir(u16 choice);
+int GradoCh18_ConfirmPendingDir(int confirmed);
+int GradoCh18_IsCh18xUnlocked(void);
+void GradoCh18_RecordClear(void);
+
+void GradoCh18x_InitOpeningState(void);
+void GradoCh18x_RecordResponse(int idx);
+void GradoCh18x_OpenChest(void);
+void GradoCh18x_RecordCollapseWarn(void);
+void GradoCh18x_RecordClear(void);
+
+void GradoChFinal_InitOpeningState(void);
+void GradoChFinal_CheckDirectionSet(void);
+void GradoChFinal_RecordSealAndEnding(void);
 
 #endif /* GUARD_GRADO_ROSTER_H */

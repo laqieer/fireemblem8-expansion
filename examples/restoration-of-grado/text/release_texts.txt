@@ -1474,3 +1474,189 @@ Confirm Joint Custody?[NL]Both nations share sealed archive keys.[A][X]
 
 ## GRADO_MSG_SCN_CH15_CHOICE_DATA_RETAIN_CONFIRM
 Confirm Retain in Grado?[NL]Grado keeps full control and all risk.[A][X]
+
+## GRADO_MSG_UI_TITLE_CH_17
+The Last of the Six[X]
+
+## GRADO_MSG_UI_OBJ_CH_17
+Defeat all phantoms[X]
+
+## GRADO_MSG_UI_TITLE_CH_18
+The Regent's End[X]
+
+## GRADO_MSG_UI_OBJ_CH_18
+Defend the Hall (10t)[X]
+
+## GRADO_MSG_UI_TITLE_CH_18X
+May Everyone Be Happy[X]
+
+## GRADO_MSG_UI_OBJ_CH_18X
+Gather all memories[X]
+
+## GRADO_MSG_UI_TITLE_CH_FINAL
+A New Grado[X]
+
+## GRADO_MSG_UI_OBJ_CH_FINAL
+Seal the Dream[X]
+
+## GRADO_MSG_UI_NAME_BOSS_DREAM
+Dream[X]
+
+## GRADO_MSG_UI_DESC_BOSS_DREAM
+An echo of Grado's grief and[NL]pride. Not a living soul.[X]
+
+## GRADO_MSG_CHOICE_CH18_DIR_CENTRAL_LABEL
+Central Republic[X]
+
+## GRADO_MSG_CHOICE_CH18_DIR_AUTONOMY_LABEL
+Federated Autonomy[X]
+
+## GRADO_MSG_CHOICE_CH18_DIR_FOREIGN_LABEL
+Treaty Protectorate[X]
+
+## GRADO_MSG_CHOICE_CH18_DIR_RECKONING_LABEL
+Civic Reckoning[X]
+
+## GRADO_MSG_SCN_CH18_DIR_CENTRAL_CONFIRM
+Confirm Central Republic?[NL]A strong capital leads recovery.[A][X]
+
+## GRADO_MSG_SCN_CH18_DIR_AUTONOMY_CONFIRM
+Confirm Federated Autonomy?[NL]Regions share law and rule.[A][X]
+
+## GRADO_MSG_SCN_CH18_DIR_FOREIGN_CONFIRM
+Confirm Treaty Protectorate?[NL]Allied states back stability.[A][X]
+
+## GRADO_MSG_SCN_CH18_DIR_RECKONING_CONFIRM
+Confirm Civic Reckoning?[NL]Open records bind every ruler.[A][X]
+
+## GRADO_MSG_SCN_CH18_DIR_CENTRAL
+The charter founds a unified[NL]capital to rebuild Grado.[A][X]
+
+## GRADO_MSG_SCN_CH18_DIR_AUTONOMY
+The charter founds a union of[NL]self-governing Grado towns.[A][X]
+
+## GRADO_MSG_SCN_CH18_DIR_FOREIGN
+The charter ratifies a treaty[NL]securing aid and shared peace.[A][X]
+
+## GRADO_MSG_SCN_CH18_DIR_RECKONING
+The charter sets open reckoning,[NL]vowing never to hide history.[A][X]
+
+## GRADO_MSG_SCN_CH17_OPEN_01_NARRATION
+Inside Grado's opened tomb,[NL]five fallen generals stand guard.[A][X]
+
+## GRADO_MSG_SCN_CH17_OPEN_01_TALK
+[OpenMidLeft][LoadFace][FID_Duessel][OpenMidRight][LoadFace][FID_Cormag]Duessel: Those are not my comrades--[NL]only old glory haunting the living.[A][NL][OpenMidRight]Cormag: Even Glen's shadow...[NL]We lay them to rest today.[A][X]
+
+## GRADO_MSG_SCN_CH17_PRAYER_STELE
+You read the vault prayer stele.[NL]A hidden shrine path opens![A][X]
+
+## GRADO_MSG_SCN_CH17_CHEST_GARM
+Recovered the sacred axe Garm[NL]from the imperial vault.[A][X]
+
+## GRADO_MSG_SCN_CH17_CHEST_GLEIPNIR
+Recovered the tome Gleipnir[NL]from the imperial vault.[A][X]
+
+## GRADO_MSG_SCN_CH17_CHEST_RELIC
+Found a Master Seal and 3,000[NL]gold in the relic chamber.[A][X]
+
+## GRADO_MSG_SCN_CH17_RODERICH_WITHDRAW
+[OpenMidRight][LoadFace][FID_GradoRoderich]Roderich: Tgh... I will not fall in a[NL]tomb! We settle this at the Assembly![A][X]
+
+## GRADO_MSG_SCN_CH17_CORMAG_GLEN
+[OpenMidLeft][LoadFace][FID_Cormag]Cormag: Forgive me, Glen. My lance[NL]protects the living now.[A][X]
+
+## GRADO_MSG_SCN_CH17_DUESSEL_STAND
+[OpenMidLeft][LoadFace][FID_Duessel]Duessel: The Six Generals ended with[NL]the war. Grado belongs to tomorrow![A][X]
+
+## GRADO_MSG_SCN_CH17_END_01
+The five echoes fade. Roderich[NL]marches on the Assembly Hall.[A][X]
+
+## GRADO_MSG_SCN_CH18_OPEN_01_NARRATION
+Oathsworn storm the Assembly![NL]Protect the delegates![A][X]
+
+## GRADO_MSG_SCN_CH18_OPEN_01_TALK
+[OpenMidLeft][LoadFace][FID_Duessel][OpenMidRight][LoadFace][FID_Amelia]Duessel: Today my regency ends, Amelia.[NL]The future charter belongs to you all.[A][NL][OpenMidRight]Amelia: Then we will defend this hall[NL]until the vote is heard![A][X]
+
+## GRADO_MSG_SCN_CH18_ELWIN_FREED
+Elwin is freed and testifies[NL]against Lund before the Hall![A][X]
+
+## GRADO_MSG_SCN_CH18_BATTLE_RODERICH_DUESSEL
+[OpenMidLeft][LoadFace][FID_Duessel][OpenMidRight][LoadFace][FID_GradoRoderich]Roderich: You hand an empire to commoners,[NL]Duessel! That is treason![A][NL][OpenMidLeft]Duessel: Clinging to a corpse is[NL]the greater betrayal, Roderich.[A][X]
+
+## GRADO_MSG_SCN_CH18_BATTLE_RODERICH_OTHER
+[OpenMidRight][LoadFace][FID_GradoRoderich]Roderich: No republic will erase the[NL]Empire of Grado![A][X]
+
+## GRADO_MSG_SCN_CH18_BATTLE_RODERICH_DEFEAT
+[OpenMidRight][LoadFace][FID_GradoRoderich]Roderich: So be it... Let history judge[NL]whose Grado survives the storm...[A][X]
+
+## GRADO_MSG_SCN_CH18_BATTLE_LUND_DEFEAT
+[OpenMidRight][LoadFace][FID_GradoLund]Lund: Wait--I can still fund your new[NL]council! Don't lock me away![A][X]
+
+## GRADO_MSG_SCN_CH18_CHOICE_DIR_PROMPT
+[OpenMidLeft][LoadFace][FID_Amelia]Amelia: The regency has stepped aside.[NL]Which charter shall guide a new Grado?[A][X]
+
+## GRADO_MSG_SCN_CH18_END_01
+Human politics are settled.[NL]Only the phantom city remains.[A][X]
+
+## GRADO_MSG_SCN_CH18X_OPEN_01_NARRATION
+Five memory echoes linger here.[NL]Gather them before collapse.[A][X]
+
+## GRADO_MSG_SCN_CH18X_OPEN_01_TALK
+[OpenMidLeft][LoadFace][FID_Knoll][OpenMidRight][LoadFace][FID_Amelia]Knoll: Remember, these are only echoes[NL]of Lyon's wish--not a living soul.[A][NL][OpenMidRight]Amelia: Still... we can answer them[NL]with how we choose to live.[A][X]
+
+## GRADO_MSG_SCN_CH18X_RESP_AMELIA
+Amelia answers: Happiness must[NL]be built by the living.[A][X]
+
+## GRADO_MSG_SCN_CH18X_RESP_DUESSEL
+Duessel answers: No child shall[NL]bear an old empire's debt.[A][X]
+
+## GRADO_MSG_SCN_CH18X_RESP_KNOLL
+Knoll answers: Truth endures[NL]even after dark magic fades.[A][X]
+
+## GRADO_MSG_SCN_CH18X_RESP_CORMAG
+Cormag answers: Wings exist to[NL]shelter, never to conquer.[A][X]
+
+## GRADO_MSG_SCN_CH18X_RESP_NATASHA
+Natasha answers: Every wound[NL]named can begin to heal.[A][X]
+
+## GRADO_MSG_SCN_CH18X_CHEST
+Found an Elixir and 1,500 gold[NL]within the shrine chest.[A][X]
+
+## GRADO_MSG_SCN_CH18X_END_01
+The five echoes quiet. The army[NL]marches into the southern rift.[A][X]
+
+## GRADO_MSG_SCN_CHFINAL_OPEN_01_NARRATION
+In the rift stands the Dream of[NL]Empire, forged from memory.[A][X]
+
+## GRADO_MSG_SCN_CHFINAL_OPEN_01_TALK
+[OpenMidLeft][LoadFace][FID_Amelia][OpenMidRight][LoadFace][FID_Knoll]Knoll: It mirrors every choice we made.[NL]We cannot purify it--only seal it shut.[A][NL][OpenMidLeft]Amelia: Then we carry our own[NL]costs forward and close this dream![A][X]
+
+## GRADO_MSG_SCN_CHFINAL_BATTLE_DREAM_AMELIA
+[OpenMidLeft][LoadFace][FID_Amelia][OpenMidRight][LoadFace][FID_GradoDream]Dream: Why build in ash when the old[NL]crown remembers glory without pain?[A][NL][OpenMidLeft]Amelia: Because the living[NL]deserve a real tomorrow, not a ghost![A][X]
+
+## GRADO_MSG_SCN_CHFINAL_BATTLE_DREAM_OTHER
+[OpenMidRight][LoadFace][FID_GradoDream]Dream: Every wound you hid, every vow[NL]you broke--all belong to the Empire![A][X]
+
+## GRADO_MSG_SCN_CHFINAL_BATTLE_DREAM_DEFEAT
+[OpenMidRight][LoadFace][FID_GradoDream]Dream: The rift closes... No absolution[NL]follows... Only the world you chose...[A][X]
+
+## GRADO_MSG_SCN_CHFINAL_WAVE_WITNESS
+Sealed truth stirs! Silenced[NL]witness echoes rise![A][X]
+
+## GRADO_MSG_SCN_CHFINAL_WAVE_ABANDON
+Harsh rationing echoes! Abandoned[NL]district phantoms surge![A][X]
+
+## GRADO_MSG_SCN_CHFINAL_WAVE_MARTYR
+Roderich's death fuels zeal![NL]Martyr echoes storm the bridge![A][X]
+
+## GRADO_MSG_SCN_CHFINAL_END_CENTRAL
+The Dream is sealed. A unified[NL]Grado shoulders its hard dawn.[A][X]
+
+## GRADO_MSG_SCN_CHFINAL_END_AUTONOMY
+The Dream is sealed. Free towns[NL]rebuild together in Grado.[A][X]
+
+## GRADO_MSG_SCN_CHFINAL_END_FOREIGN
+The Dream is sealed. Under treaty,[NL]Grado rebuilds with neighbors.[A][X]
+
+## GRADO_MSG_SCN_CHFINAL_END_RECKONING
+The Dream is sealed. Open records[NL]guide a republic of truth.[A][X]

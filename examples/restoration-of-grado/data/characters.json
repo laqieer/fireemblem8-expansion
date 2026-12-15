@@ -3092,24 +3092,24 @@
     },
     {
       "character": "CHARACTER_LYON_FINAL",
-      "nameTextId": 564,
-      "descTextId": 679,
+      "nameTextId": 3913,
+      "descTextId": 3914,
       "defaultClass": "CLASS_NECROMANCER",
-      "portrait": 74,
+      "portrait": 76,
       "affinity": "UNIT_AFFIN_ICE",
-      "baseLevel": 18,
+      "baseLevel": 20,
       "base": {
-        "hp": 55,
-        "pow": 20,
-        "skl": 15,
-        "spd": 10,
-        "def": 23,
-        "res": 21,
-        "lck": 9
+        "hp": 54,
+        "pow": 15,
+        "skl": 16,
+        "spd": 13,
+        "def": 19,
+        "res": 14,
+        "con": 13
       },
       "baseRanks": {
-        "ITYPE_STAFF": "WPN_EXP_A",
-        "ITYPE_DARK": "WPN_EXP_S"
+        "ITYPE_DARK": "WPN_EXP_S",
+        "ITYPE_STAFF": "WPN_EXP_S"
       },
       "growth": {
         "hp": 60,
@@ -4105,8 +4105,8 @@
     },
     {
       "characterId": 170,
-      "nameTextId": 597,
-      "descTextId": 689,
+      "nameTextId": 3553,
+      "descTextId": 3626,
       "defaultClass": "CLASS_REVENANT",
       "miniPortrait": 4,
       "affinity": "UNIT_AFFIN_DARK",
@@ -4159,8 +4159,8 @@
     },
     {
       "characterId": 173,
-      "nameTextId": 597,
-      "descTextId": 689,
+      "nameTextId": 3553,
+      "descTextId": 3626,
       "defaultClass": "CLASS_BONEWALKER_BOW",
       "miniPortrait": 4,
       "affinity": "UNIT_AFFIN_DARK",

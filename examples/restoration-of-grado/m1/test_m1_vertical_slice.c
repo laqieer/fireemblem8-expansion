@@ -1555,7 +1555,7 @@ static void RunTestRound5Regressions(void)
         EXPECT(gActiveFont == &sTestSavedFont);
 
         /* Non-Grado chapter title ID falls back to native stock path. */
-        EXPECT(GradoChapterTitle_RenderToBuffer(bufCh00, 18) == FALSE);
+        EXPECT(GradoChapterTitle_RenderToBuffer(bufCh00, 22) == FALSE);
 
         /* Tile 0 (col 0 top) and Tile 32 (col 0 bottom) must remain strictly blank for BG_Fill. */
         for (i = 0; i < 8; i++)

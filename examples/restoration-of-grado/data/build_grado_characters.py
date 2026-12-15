@@ -522,6 +522,24 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     holk["baseRanks"] = {"ITYPE_AXE": "WPN_EXP_A", "ITYPE_BOW": "WPN_EXP_C"}
     holk["attributes"] = ["CA_BOSS"]
 
+    # 8. M6 (CH17..CH-FINAL) BOSS-DREAM (authorized baseline HP72/Pow24/Skl20/Spd18/Lck0/Def22/Res22/Con20) + NPC identities.
+    dream = by_id["CHARACTER_LYON_FINAL"]
+    dream["nameTextId"] = msg_ids["UI-NAME-BOSS-DREAM"]
+    dream["descTextId"] = msg_ids["UI-DESC-BOSS-DREAM"]
+    dream["defaultClass"] = "CLASS_NECROMANCER"
+    dream["portrait"] = 76
+    dream["baseLevel"] = 20
+    dream["base"] = _personal_base(
+        {"hp": 72, "pow": 24, "skl": 20, "spd": 18, "lck": 0, "def": 22, "res": 22, "con": 20},
+        cls_bases["CLASS_NECROMANCER"],
+    )
+    dream["baseRanks"] = {"ITYPE_DARK": "WPN_EXP_S", "ITYPE_STAFF": "WPN_EXP_S"}
+    dream["attributes"] = ["CA_BOSS"]
+
+    for npc_idx in (0xA9, 0xAC):
+        stock["characters"][npc_idx]["nameTextId"] = msg_ids["UI-NAME-NPC-CH04-CIVILIAN"]
+        stock["characters"][npc_idx]["descTextId"] = msg_ids["UI-DESC-NPC-CH04-CIV"]
+
     return stock
 
 

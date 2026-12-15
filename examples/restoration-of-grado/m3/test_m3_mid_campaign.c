@@ -588,7 +588,7 @@ static void RunTestCh08Main(void)
         EXPECT(GradoChapterTitle_RenderToBuffer(titleBuf, (u32)tid) == TRUE);
         EXPECT(titleBuf[0] == 0 && titleBuf[32 * 8] == 0);
     }
-    EXPECT(GradoChapterTitle_RenderToBuffer(titleBuf, 18) == FALSE);
+    EXPECT(GradoChapterTitle_RenderToBuffer(titleBuf, 22) == FALSE);
 }
 
 int main(void)

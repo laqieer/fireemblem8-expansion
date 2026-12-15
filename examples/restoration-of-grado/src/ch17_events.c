@@ -1,0 +1,216 @@
+#include "global.h"
+
+#include "bm.h"
+#include "bmitem.h"
+#include "bmunit.h"
+#include "chapterdata.h"
+#include "cp_common.h"
+#include "event.h"
+#include "eventinfo.h"
+#include "eventscript.h"
+#include "worldmap.h"
+#include "constants/chapters.h"
+#include "constants/characters.h"
+#include "constants/classes.h"
+#include "constants/event-flags.h"
+#include "constants/items.h"
+#include "constants/msg.h"
+#include "constants/songs.h"
+#include "EAstdlib.h"
+
+#include "../include/grado_campaign_state.h"
+#include "../include/grado_roster.h"
+
+static const struct UnitDefinition sGradoCh17DeploySlots[] = {
+    { .charIndex = GRADO_CHAR_AMELIA,   .classIndex = CLASS_RECRUIT,       .allegiance = FACTION_ID_BLUE, .level = 18, .xPosition = 9,  .yPosition = 11 },
+    { .charIndex = GRADO_CHAR_DUESSEL,  .classIndex = CLASS_GREAT_KNIGHT,  .allegiance = FACTION_ID_BLUE, .level = 17, .xPosition = 10, .yPosition = 11 },
+    { .charIndex = GRADO_CHAR_CORMAG,   .classIndex = CLASS_WYVERN_RIDER,  .allegiance = FACTION_ID_BLUE, .level = 18, .xPosition = 8,  .yPosition = 11 },
+    { .charIndex = GRADO_CHAR_KNOLL,    .classIndex = CLASS_SHAMAN,        .allegiance = FACTION_ID_BLUE, .level = 17, .xPosition = 11, .yPosition = 11 },
+    { .charIndex = GRADO_CHAR_NATASHA,  .classIndex = CLASS_CLERIC,        .allegiance = FACTION_ID_BLUE, .level = 16, .xPosition = 9,  .yPosition = 12 },
+    { .charIndex = GRADO_CHAR_TANA,     .classIndex = CLASS_FALCON_KNIGHT, .allegiance = FACTION_ID_BLUE, .level = 7,  .xPosition = 10, .yPosition = 12 },
+    { .charIndex = GRADO_CHAR_LARACHEL, .classIndex = CLASS_VALKYRIE,      .allegiance = FACTION_ID_BLUE, .level = 6,  .xPosition = 8,  .yPosition = 12 },
+    { .charIndex = GRADO_CHAR_DOZLA,    .classIndex = CLASS_BERSERKER,     .allegiance = FACTION_ID_BLUE, .level = 7,  .xPosition = 11, .yPosition = 12 },
+    { 0 },
+};
+
+static const struct UnitDefinition sGradoCh17FallbackPlayer[] = {
+    { .charIndex = GRADO_CHAR_AMELIA,  .classIndex = CLASS_RECRUIT,      .allegiance = FACTION_ID_BLUE, .level = 18, .xPosition = 9,  .yPosition = 11, .items = { ITEM_LANCE_SILVER, ITEM_ELIXIR } },
+    { .charIndex = GRADO_CHAR_DUESSEL, .classIndex = CLASS_GREAT_KNIGHT, .allegiance = FACTION_ID_BLUE, .level = 17, .xPosition = 10, .yPosition = 11, .items = { ITEM_AXE_SILVER, ITEM_LANCE_SILVER } },
+    { 0 },
+};
+
+/* Five fallen Imperial Generals' distorted phantoms + Roderich Lv12 (retreats wounded to CH-18). */
+static const struct UnitDefinition sGradoCh17Enemies[] = {
+    { .charIndex = GRADO_CHAR_PHANTOM_VALTER,   .classIndex = CLASS_WYVERN_KNIGHT, .allegiance = FACTION_ID_RED, .level = 13, .xPosition = 4,  .yPosition = 5, .items = { ITEM_LANCE_KILLER }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_PHANTOM_SELENA,   .classIndex = CLASS_MAGE_KNIGHT_F, .allegiance = FACTION_ID_RED, .level = 13, .xPosition = 15, .yPosition = 5, .items = { ITEM_ANIMA_ELFIRE }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_PHANTOM_CAELLACH, .classIndex = CLASS_HERO,          .allegiance = FACTION_ID_RED, .level = 13, .xPosition = 5,  .yPosition = 8, .items = { ITEM_AXE_SILVER },   .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_PHANTOM_RIEV,     .classIndex = CLASS_BISHOP,        .allegiance = FACTION_ID_RED, .level = 13, .xPosition = 14, .yPosition = 8, .items = { ITEM_LIGHT_AURA },   .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_PHANTOM_GLEN,     .classIndex = CLASS_WYVERN_LORD,   .allegiance = FACTION_ID_RED, .level = 14, .xPosition = 10, .yPosition = 4, .items = { ITEM_LANCE_SILVER }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_RODERICH,         .classIndex = CLASS_GENERAL,       .allegiance = FACTION_ID_RED, .level = 12, .xPosition = 10, .yPosition = 3, .items = { ITEM_LANCE_SPEAR },  .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { 0 },
+};
+
+void GradoCh17_InitOpeningState(void)
+{
+    if (GetUnitFromCharId(GRADO_CHAR_AMELIA) == NULL)
+        LoadUnits(sGradoCh17FallbackPlayer);
+    if (GetUnitFromCharId(GRADO_CHAR_PHANTOM_GLEN) == NULL)
+        GradoM4_LoadEnemyUnits(sGradoCh17Enemies, GRADO_CHAPTER_CH17);
+
+    gPlaySt.xCursor = 9;
+    gPlaySt.yCursor = 11;
+    SetCursorMapPosition(9, 11);
+}
+
+/* Reading the prayer stele visibly unlocks optional gaiden CH-18X (GRADO_FLAG_CH18X_OPEN=1). */
+void GradoCh17_ReadPrayerStele(void)
+{
+    GradoState_WriteSymbol(GRADO_FLAG_CH18X_OPEN, GRADO_CHAPTER_CH17, 1);
+}
+
+void GradoCh17_OpenChestGarm(void)     { GradoState_WriteSymbol(GRADO_FLAG_CH17_GARM, GRADO_CHAPTER_CH17, 1); }
+void GradoCh17_OpenChestGleipnir(void) { GradoState_WriteSymbol(GRADO_FLAG_CH17_GLEIPNIR, GRADO_CHAPTER_CH17, 1); }
+void GradoCh17_OpenChestRelic(void)
+{
+    u16 done = 0;
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH17_CHEST, GRADO_CHAPTER_CH17, &done) == GRADO_STATE_VALUE_VALID && done != 0)
+        return;
+    gPlaySt.partyGoldAmount += 3000;
+    GradoState_WriteSymbol(GRADO_FLAG_CH17_CHEST, GRADO_CHAPTER_CH17, 1);
+}
+
+/* Deferred post-combat Roderich withdrawal (keeps pClassData valid through BattleApplyGameStateUpdates). */
+void GradoCh17_MarkRoderichWithdraw(void)
+{
+    SetFlag(EVFLAG_TMP(19));
+    GradoState_WriteSymbol(GRADO_FLAG_CH17_RODERICH_RELICS, GRADO_CHAPTER_CH17, 1);
+}
+
+void GradoCh17_WithdrawRoderich(void)
+{
+    struct Unit * r = GetUnitFromCharId(GRADO_CHAR_RODERICH);
+    if (r != NULL)
+        ClearUnit(r);
+    SetFlag(EVFLAG_TMP(19));
+    GradoState_WriteSymbol(GRADO_FLAG_CH17_RODERICH_RELICS, GRADO_CHAPTER_CH17, 1);
+}
+
+void GradoCh17_RecordClear(void)
+{
+    u16 cleared = 0, duesRet = 0, cormRet = 0;
+    struct Unit * u;
+
+    if (!CheckFlag(EVFLAG_TMP(19)))
+        GradoCh17_WithdrawRoderich();
+
+    u = GetUnitFromCharId(GRADO_CHAR_PHANTOM_VALTER);   if (u == NULL || (u->state & US_DEAD)) GradoState_WriteSymbol(GRADO_FLAG_CH17_PHANTOM_VALTER, GRADO_CHAPTER_CH17, 1);
+    u = GetUnitFromCharId(GRADO_CHAR_PHANTOM_SELENA);   if (u == NULL || (u->state & US_DEAD)) GradoState_WriteSymbol(GRADO_FLAG_CH17_PHANTOM_SELENA, GRADO_CHAPTER_CH17, 1);
+    u = GetUnitFromCharId(GRADO_CHAR_PHANTOM_CAELLACH); if (u == NULL || (u->state & US_DEAD)) GradoState_WriteSymbol(GRADO_FLAG_CH17_PHANTOM_CAELLACH, GRADO_CHAPTER_CH17, 1);
+    u = GetUnitFromCharId(GRADO_CHAR_PHANTOM_RIEV);     if (u == NULL || (u->state & US_DEAD)) GradoState_WriteSymbol(GRADO_FLAG_CH17_PHANTOM_RIEV, GRADO_CHAPTER_CH17, 1);
+    u = GetUnitFromCharId(GRADO_CHAR_PHANTOM_GLEN);     if (u == NULL || (u->state & US_DEAD)) GradoState_WriteSymbol(GRADO_FLAG_CH17_PHANTOM_GLEN, GRADO_CHAPTER_CH17, 1);
+
+    GradoState_ReadSymbol(GRADO_STATE_RETREAT_DUESSEL, GRADO_CHAPTER_CH17, &duesRet);
+    if (duesRet == 0)
+        GradoState_WriteSymbol(GRADO_FLAG_CH17_DUESSEL_STAND, GRADO_CHAPTER_CH17, 1);
+    GradoState_ReadSymbol(GRADO_STATE_RETREAT_CORMAG, GRADO_CHAPTER_CH17, &cormRet);
+    if (cormRet == 0)
+        GradoState_WriteSymbol(GRADO_FLAG_CH17_CORMAG_GLEN, GRADO_CHAPTER_CH17, 1);
+
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH17_CLEAR, GRADO_CHAPTER_CH17, &cleared) != GRADO_STATE_VALUE_VALID || cleared == 0)
+        GradoState_WriteSymbol(GRADO_FLAG_CH17_CLEAR, GRADO_CHAPTER_CH17, 1);
+}
+
+static CONST_DATA EventScr EventScr_GradoCh17_Opening[] = {
+    MUSC(SONG_SHADOW_OF_THE_ENEMY)
+    ASMC(GradoCh17_InitOpeningState)
+    FADU(16)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH17_OPEN_01_NARRATION) TEXTEND REMA
+    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH17_OPEN_01_TALK) TEXTEND REMA
+    CALL(EventScr_CommonPrep)
+    ASMC(GradoCh17_InitOpeningState)
+    FADU(16)
+    EVBIT_T(7) ENDA
+};
+
+static CONST_DATA EventScr EventScr_GradoCh17_PrayerStele[] = {
+    ASMC(GradoCh17_ReadPrayerStele)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH17_PRAYER_STELE) TEXTEND REMA
+    EVBIT_T(7) ENDA
+};
+
+CONST_DATA EventScr EventScr_GradoCh17_ChestGarm[] = {
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH17_CHEST_GARM) TEXTEND REMA
+    ASMC(GradoCh17_OpenChestGarm)
+    SVAL(EVT_SLOT_3, ITEM_AXE_GARM)
+    GIVEITEMTO(CHAR_EVT_ACTIVE_UNIT)
+    EVBIT_T(7) ENDA
+};
+
+CONST_DATA EventScr EventScr_GradoCh17_ChestGleipnir[] = {
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH17_CHEST_GLEIPNIR) TEXTEND REMA
+    ASMC(GradoCh17_OpenChestGleipnir)
+    SVAL(EVT_SLOT_3, ITEM_DARK_GLEIPNIR)
+    GIVEITEMTO(CHAR_EVT_ACTIVE_UNIT)
+    EVBIT_T(7) ENDA
+};
+
+CONST_DATA EventScr EventScr_GradoCh17_ChestRelic[] = {
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH17_CHEST_RELIC) TEXTEND REMA
+    ASMC(GradoCh17_OpenChestRelic)
+    SVAL(EVT_SLOT_3, ITEM_MASTERSEAL)
+    GIVEITEMTO(CHAR_EVT_ACTIVE_UNIT)
+    EVBIT_T(7) ENDA
+};
+
+CONST_DATA EventScr EventScr_GradoCh17_RoderichWithdraw[] = {
+    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH17_RODERICH_WITHDRAW) TEXTEND REMA
+    ASMC(GradoCh17_MarkRoderichWithdraw)
+    EVBIT_T(7) ENDA
+};
+
+static CONST_DATA EventScr EventScr_GradoCh17_CleanupRoderich[] = {
+    ASMC(GradoCh17_WithdrawRoderich)
+    EVBIT_T(7) ENDA
+};
+
+static CONST_DATA EventScr EventScr_GradoCh17_Ending[] = {
+    MUSC(SONG_VICTORY)
+    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH17_DUESSEL_STAND) TEXTEND REMA
+    ASMC(GradoCh17_RecordClear)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH17_END_01) TEXTEND REMA
+    MNC2(GRADO_CHAPTER_CH18)
+    ENDA
+};
+
+static CONST_DATA EventListScr sGradoCh17Empty[] = { END_MAIN };
+static CONST_DATA EventListScr sGradoCh17LocationEvents[] = {
+    Village(EVFLAG_TMP(20), EventScr_GradoCh17_PrayerStele, 10, 2)
+    LOCA(EVFLAG_TMP(21), EventScr_GradoCh17_ChestGarm,     3,  2, TILE_COMMAND_CHEST)
+    LOCA(EVFLAG_TMP(22), EventScr_GradoCh17_ChestGleipnir, 16, 2, TILE_COMMAND_CHEST)
+    LOCA(EVFLAG_TMP(23), EventScr_GradoCh17_ChestRelic,    16, 11, TILE_COMMAND_CHEST)
+    END_MAIN
+};
+static CONST_DATA EventListScr sGradoCh17MiscEvents[] = {
+    AFEV(EVFLAG_TMP(27), EventScr_GradoCh17_CleanupRoderich, EVFLAG_TMP(19))
+    DefeatAll(EventScr_GradoCh17_Ending)
+    CauseGameOverIfLordDies
+    END_MAIN
+};
+static CONST_DATA u8 sGradoCh17Traps[] = { 0 };
+
+CONST_DATA struct ChapterEventGroup gGradoCh17Events = {
+    .turnBasedEvents = sGradoCh17Empty,
+    .characterBasedEvents = sGradoCh17Empty,
+    .locationBasedEvents = sGradoCh17LocationEvents,
+    .miscBasedEvents = sGradoCh17MiscEvents,
+    .specialEventsWhenUnitSelected = sGradoCh17Empty,
+    .specialEventsWhenDestSelected = sGradoCh17Empty,
+    .specialEventsAfterUnitMoved = sGradoCh17Empty,
+    .tutorialEvents = NULL,
+    .traps = sGradoCh17Traps,
+    .extraTrapsInHard = sGradoCh17Traps,
+    .playerUnitsInNormal = sGradoCh17DeploySlots,
+    .playerUnitsInHard = sGradoCh17DeploySlots,
+    .beginningSceneEvents = EventScr_GradoCh17_Opening,
+    .endingSceneEvents = EventScr_GradoCh17_Ending,
+};

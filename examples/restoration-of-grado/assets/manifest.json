@@ -1757,6 +1757,48 @@
           "scripts.assets"
         ]
       }
+    },
+    {
+      "id": "GRADO_DREAM_PORTRAIT",
+      "kind": "formatted-portrait-package",
+      "sources": [
+        "graphics/portraits/grado/dream/dream.png",
+        "graphics/portraits/grado/dream/metadata.json",
+        "graphics/portraits/grado/dream/dream.pal"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "fe7-fe8-formatted-png",
+        "adapterVersion": 1,
+        "jascSidecar": true
+      },
+      "ownership": {
+        "seam": "portrait-data-table",
+        "tableSource": "src/portrait_data.c",
+        "registrySource": "assets/portrait_registry.json",
+        "portraitId": 76,
+        "symbol": "GradoDream",
+        "consumer": "GetPortraitData"
+      },
+      "resources": {
+        "sheetWidth": 128,
+        "sheetHeight": 112,
+        "paletteColors": 16,
+        "mainBytes": 2880,
+        "minimugBytes": 512,
+        "eyeFrameBytes": 256,
+        "mouthFrameBytes": 256
+      },
+      "provenance": {
+        "origin": "original AI-assisted GBA portrait for BOSS-DREAM (#534 / #334)",
+        "license": "Repository provenance is recorded separately; this is not legal clearance.",
+        "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
+        "tools": [
+          "image_generation",
+          "Pillow",
+          "scripts.assets"
+        ]
+      }
     }
   ]
 }

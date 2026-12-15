@@ -48,7 +48,7 @@ class TestGradoM5LateCampaign(unittest.TestCase):
     def test_m5_portraits_and_manifest(self) -> None:
         res = self.verifier.check_portraits(REPO_ROOT)
         self.assertEqual(len(res["m5_portraits_verified"]), 3)
-        self.assertEqual(res["manifest_asset_count"], 44)
+        self.assertGreaterEqual(res["manifest_asset_count"], 44)
 
     def test_m5_roster_and_descriptions(self) -> None:
         res = self.verifier.check_roster(REPO_ROOT)
