@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 18
+OBSERVATION_SCHEMA_VERSION = 20
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -74,32 +74,65 @@ _EVENT_SLOTS_REF_RE = re.compile(
 _BRANCH_OR_EXIT_RE = re.compile(r"\b(?:if|else|switch|case|for|while|do|goto|return)\b|\?")
 
 
+_LVALUE_PREFIX_RE = re.compile(r"(?:&|\+\+|--)\s*$")
+_LVALUE_SUFFIX_RE = re.compile(r"^\s*(?:=(?!=)|[+\-*/%&|^]=|<<=|>>=|\+\+|--)")
+
+
 def _classify_event_slot_mutations(masked_block: str) -> tuple[bool, bool, bool, bool]:
     """Classify a function body's queue/Slot-C mutation behavior conservatively.
 
     Returns (mutates_queue, mutates_slot_c, mutates_raw_slot_c, unconditional_slot_c).
-    Any non-literal gEventSlots access (e.g. `gEventSlots[index]`, `u32 *s = gEventSlots;`)
-    conservatively marks both queue and raw Slot-C mutation.
+    Pure rvalue reads (e.g. `unsigned x = gEventSlots[12];`) are NOT treated as writes;
+    any store, increment/decrement, or address escape (`u32 *s = gEventSlots;`, `&gEventSlots[...]`)
+    is classified conservatively.
     """
     has_indirect = bool(_INDIRECT_CALL_RE.search(masked_block))
     mut_queue = has_indirect or bool(_QUEUE_API_RE.search(masked_block))
     has_set_slot_c = bool(re.search(r"\bSetEventSlotC\b", masked_block))
     mut_raw_slot_c = False
     mut_slot_c = has_indirect or has_set_slot_c
+    n_blk = len(masked_block)
     for m in _EVENT_SLOTS_REF_RE.finditer(masked_block):
         lit_idx = m.group(1)
-        if lit_idx is None:
-            # Non-literal index (gEventSlots[i]) or address escape (u32 *p = gEventSlots).
-            mut_queue = True
-            mut_slot_c = True
-            mut_raw_slot_c = True
-        else:
+        prefix_write = bool(_LVALUE_PREFIX_RE.search(masked_block[: m.start()]))
+        if lit_idx is not None:
+            is_write = prefix_write or bool(_LVALUE_SUFFIX_RE.match(masked_block[m.end() :]))
+            if not is_write:
+                continue
             idx_val = int(lit_idx, 0)
             if idx_val == 0xC:
                 mut_slot_c = True
                 mut_raw_slot_c = True
             elif idx_val == 0xD:
                 mut_queue = True
+        else:
+            tail = masked_block[m.end() :]
+            ws_len = len(tail) - len(tail.lstrip())
+            if m.end() + ws_len < n_blk and masked_block[m.end() + ws_len] == "[":
+                # Non-literal subscript `gEventSlots[expr]`: locate matching `]` and check for write/address-of.
+                depth = 0
+                pos = m.end() + ws_len
+                close_br = -1
+                while pos < n_blk:
+                    if masked_block[pos] == "[":
+                        depth += 1
+                    elif masked_block[pos] == "]":
+                        depth -= 1
+                        if depth == 0:
+                            close_br = pos
+                            break
+                    pos += 1
+                is_write = (
+                    close_br < 0
+                    or prefix_write
+                    or bool(_LVALUE_SUFFIX_RE.match(masked_block[close_br + 1 :]))
+                )
+                if not is_write:
+                    continue
+            # Bare `gEventSlots` (address escape) or write to non-literal subscript `gEventSlots[i] = ...`.
+            mut_queue = True
+            mut_slot_c = True
+            mut_raw_slot_c = True
     uncond_slot_c = False
     if has_set_slot_c and not mut_raw_slot_c and not has_indirect:
         set_m = re.search(r"\bSetEventSlotC\b", masked_block)
@@ -1191,16 +1224,57 @@ def _collect_struct_fields(
         child = dies[child_off]
         if child["tag"] != "DW_TAG_member":
             continue
-        # Skip bitfields (not used for 16-bit/32-bit message IDs)
+        member_name = _die_name(dies, child)
+        member_type_off = _die_ref(child, "DW_AT_type")
         if "DW_AT_bit_size" in child["attrs"]:
+            if member_name not in MESSAGE_FIELD_NAMES:
+                continue
+            bit_size = _parse_dwarf_int(child["attrs"].get("DW_AT_bit_size"))
+            spec = _scalar_int_spec(dies, member_type_off)
+            if bit_size is None or bit_size <= 0 or spec is None:
+                raise CompiledInputError(
+                    f"{symbol}: message-ID bitfield {struct_name}.{member_name} lacks "
+                    "decodable DWARF layout attributes"
+                )
+            signed_bf = spec[1]
+            data_bit_off = _parse_dwarf_int(child["attrs"].get("DW_AT_data_bit_offset"))
+            if data_bit_off is not None:
+                abs_bit_off = base_offset * 8 + data_bit_off
+            else:
+                m_off_raw = child["attrs"].get("DW_AT_data_member_location")
+                m_off = _parse_dwarf_int(m_off_raw) if m_off_raw is not None else 0
+                bit_off = _parse_dwarf_int(child["attrs"].get("DW_AT_bit_offset"))
+                byte_sz = _parse_dwarf_int(child["attrs"].get("DW_AT_byte_size")) or spec[0]
+                if m_off is None or bit_off is None or byte_sz is None:
+                    raise CompiledInputError(
+                        f"{symbol}: message-ID bitfield {struct_name}.{member_name} lacks "
+                        "decodable DWARF bit offset"
+                    )
+                # Little-endian ARM DWARF2/3 bit_offset counts from MSB of container.
+                abs_bit_off = (base_offset + m_off) * 8 + (byte_sz * 8 - bit_off - bit_size)
+            byte_start = abs_bit_off // 8
+            byte_end = (abs_bit_off + bit_size + 7) // 8
+            if byte_start < 0 or byte_end > max_bytes:
+                raise CompiledInputError(
+                    f"{symbol}: message-ID bitfield {struct_name}.{member_name} exceeds object bounds"
+                )
+            if not _has_reloc(rel_offsets, byte_start, byte_end - byte_start):
+                raw_int = int.from_bytes(raw[byte_start:byte_end], "little")
+                bf_val = (raw_int >> (abs_bit_off % 8)) & ((1 << bit_size) - 1)
+                if signed_bf and (bf_val & (1 << (bit_size - 1))):
+                    bf_val -= 1 << bit_size
+                out_fields.append({
+                    "symbol": symbol,
+                    "struct": struct_name,
+                    "field": member_name,
+                    "value": bf_val,
+                })
             continue
         member_off_raw = child["attrs"].get("DW_AT_data_member_location")
         member_off = _parse_dwarf_int(member_off_raw) if member_off_raw is not None else 0
         if member_off is None:
             continue
         abs_off = base_offset + member_off
-        member_name = _die_name(dies, child)
-        member_type_off = _die_ref(child, "DW_AT_type")
         if member_name in MESSAGE_FIELD_NAMES:
             spec = _scalar_int_spec(dies, member_type_off)
             if spec is not None:
@@ -1248,12 +1322,14 @@ def _collect_struct_fields(
                             "value": value,
                         })
                     continue
-        # Recurse into nested structs/arrays/unions
+        # Recurse into nested structs/arrays/unions (forwarding rel_map so embedded
+        # MenuItemDef rows preserve their onDraw expansion-UI callback recognition).
         member_size = _type_byte_size(dies, member_type_off)
         if member_size is not None and abs_off + member_size <= max_bytes:
             _collect_struct_fields(
                 dies, member_type_off, raw, rel_offsets, abs_off, symbol, out_fields,
                 max_bytes=abs_off + member_size,
+                rel_map=rel_map,
             )
 
 
@@ -1557,7 +1633,7 @@ def _parse_eventscr_ir(
             call_target, call_entry_off = raw_rel
         else:
             call_target, call_entry_off = raw_rel, 0
-        if cmd == 0x0A and call_target:
+        if cmd in (0x0A, 0x0B) and call_target:
             call_reloc_offsets.append((index + 1) * 4)
         extra0 = words[index + 1] if wlen >= 2 else None
         inst_offsets.append(index * 4)
@@ -1643,7 +1719,7 @@ def _decode_eventscr_ir(
             continue
         reachable_scripts.add((runit, rsym))
         for rinst in _get_ir(runit, rsym)["insts"]:
-            if rinst[0] == 0x0A and rinst[5] and rinst[5] not in _BUILTIN_EVENT_CALLS:
+            if rinst[0] in (0x0A, 0x0B) and rinst[5] and rinst[5] not in _BUILTIN_EVENT_CALLS:
                 rcallee = _resolve_call_target(runit, rinst[5])
                 if rcallee is not None and rcallee not in reachable_scripts:
                     rstack.append(rcallee)
@@ -1685,18 +1761,17 @@ def _decode_eventscr_ir(
                 elif rinst[0] == 0x0C and rinst[3] is not None and not rinst[4]:  # EV_CMD_BRANCH
                     bs1 = rinst[3] & 0xFFFF
                     bs2 = (rinst[3] >> 16) & 0xFFFF
-                    if bs1 in live_set or bs2 in live_set:
-                        for src_s in (bs1, bs2):
-                            if src_s in _TRACKED_EVENT_SLOTS and src_s not in live_set:
-                                live_set.add(src_s)
-                                changed = True
+                    for src_s in (bs1, bs2):
+                        if src_s in _TRACKED_EVENT_SLOTS and src_s not in live_set:
+                            live_set.add(src_s)
+                            changed = True
     live_slots = frozenset(live_set)
 
     # State: (cur_unit, cur_sym, pc, cur_entry_pc, call_stack, target_id, start_kind,
-    #         cont, skipped, active_mode, text_mode, slots, queue, slot_c_asmc)
+    #         cont, skipped, active_mode, text_mode, slots, queue, slot_c_asmc, queued_calls)
     initial = (
         root_unit, root_symbol, 0, 0, (), None, None, 0, False,
-        int(EventTextMode.TALK), int(EventTextMode.TALK), (), (), None,
+        int(EventTextMode.TALK), int(EventTextMode.TALK), (), (), None, (),
     )
     stack = [initial]
     visited: set[tuple[Any, ...]] = set()
@@ -1744,6 +1819,29 @@ def _decode_eventscr_ir(
         elif isinstance(tid, int):
             continuations_found.add((tid, kind, cont, skipped, mode))
 
+    def _exit_or_next_queued(
+        tid: Any,
+        kind: str | None,
+        c_cnt: int,
+        sk: bool,
+        a_mode: int,
+        t_mode: int,
+        sl: tuple[tuple[int, Any], ...],
+        q_vals: tuple[Any, ...],
+        sc_asmc: str | None,
+        q_calls: tuple[tuple[int, str, int], ...],
+    ) -> None:
+        _emit_continuation(tid, kind, c_cnt, sk, t_mode)
+        if q_calls:
+            q_unit, q_sym, q_entry = q_calls[0]
+            # CallNextQueuedEvent -> EventEngine_Create resets activeTextType to TALK
+            # while preserving shared gEventSlots and gEventSlotQueue (src/event.c:228-268).
+            stack.append((
+                q_unit, q_sym, q_entry, q_entry, (), None, None, 0, False,
+                int(EventTextMode.TALK), int(EventTextMode.TALK),
+                sl, q_vals, sc_asmc, q_calls[1:],
+            ))
+
     while stack:
         state = stack.pop()
         if state in visited:
@@ -1751,7 +1849,7 @@ def _decode_eventscr_ir(
         visited.add(state)
         (
             cur_unit, cur_sym, pc, cur_entry_pc, call_stack, target_id, start_kind, cont, skipped,
-            active_mode, text_mode, slots, queue, slot_c_asmc,
+            active_mode, text_mode, slots, queue, slot_c_asmc, queued_calls,
         ) = state
         steps += 1
         if steps > max_steps:
@@ -1771,10 +1869,13 @@ def _decode_eventscr_ir(
                 ret_unit, ret_sym, ret_pc, ret_entry_pc = call_stack[-1]
                 stack.append((
                     ret_unit, ret_sym, ret_pc, ret_entry_pc, call_stack[:-1], target_id, start_kind,
-                    cont, skipped, active_mode, text_mode, slots, queue, slot_c_asmc,
+                    cont, skipped, active_mode, text_mode, slots, queue, slot_c_asmc, queued_calls,
                 ))
             else:
-                _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
+                _exit_or_next_queued(
+                    target_id, start_kind, cont, skipped, active_mode, text_mode,
+                    slots, queue, slot_c_asmc, queued_calls,
+                )
             continue
 
         raw_inst = insts[pc]
@@ -1783,6 +1884,7 @@ def _decode_eventscr_ir(
         next_slots = slots
         next_queue = queue
         next_slot_c_asmc = slot_c_asmc
+        next_queued = queued_calls
         slot1 = _slot_get(slots, 1)
         slot2 = _slot_get(slots, 2)
         slot3 = _slot_get(slots, 3)
@@ -1918,7 +2020,7 @@ def _decode_eventscr_ir(
                     callee_unit, callee_sym, entry_pc, entry_pc,
                     (*call_stack, (cur_unit, cur_sym, pc + 1, cur_entry_pc)),
                     target_id, start_kind, cont, skipped,
-                    active_mode, text_mode, next_slots, next_queue, next_slot_c_asmc,
+                    active_mode, text_mode, next_slots, next_queue, next_slot_c_asmc, next_queued,
                 ))
                 continue
             if call_entry_off and call_target:
@@ -2060,6 +2162,32 @@ def _decode_eventscr_ir(
                 next_slot_c_asmc = None
             else:
                 next_slots, next_queue, next_slot_c_asmc = (), (), None
+        elif cmd == 0x0B:  # EV_CMD_ENQUEUE_CALL (Event0B_EnqueueCall preserves slots into queued event)
+            if call_target:
+                q_callee = _resolve_call_target(cur_unit, call_target)
+                if q_callee is not None:
+                    q_unit, q_sym = q_callee
+                    q_entry_pc = 0
+                    if call_entry_off:
+                        q_offsets = _get_ir(q_unit, q_sym).get("inst_offsets", ())
+                        try:
+                            q_entry_pc = q_offsets.index(call_entry_off)
+                        except ValueError as err:
+                            raise CompiledInputError(
+                                f"event {cur_sym}: ENQUEUE_CALL target {q_sym}+{call_entry_off} "
+                                "does not land on an EventScr instruction boundary"
+                            ) from err
+                    q_item = (q_unit, q_sym, q_entry_pc)
+                    # EnqueueEventCall preserves duplicate calls in a 16-entry FIFO (src/event.c:209-226).
+                    if len(next_queued) < 16:
+                        if called_targets_out is not None:
+                            called_targets_out.add(q_callee)
+                        next_queued = (*next_queued, q_item)
+                elif call_entry_off:
+                    raise CompiledInputError(
+                        f"event {cur_sym}: ENQUEUE_CALL target {call_target}+{call_entry_off} "
+                        "has an unresolvable nonzero entry offset"
+                    )
         elif cmd == 0x0D:  # ASMC (0x0B ENQUEUE_CALL queues an event without altering slots)
             if tracks_queue:
                 if asmc_queue_safe is not None and asmc_queue_safe(cur_unit, call_target):
@@ -2087,13 +2215,13 @@ def _decode_eventscr_ir(
                     stack.append((
                         cur_unit, cur_sym, pc + 1, cur_entry_pc, call_stack, target_id,
                         start_kind, cont, skipped, active_mode, text_mode, keep_slots,
-                        next_queue, slot_c_asmc,
+                        next_queue, slot_c_asmc, next_queued,
                     ))
                 elif slot_c_asmc is not None and slot_c_asmc != call_target:
                     stack.append((
                         cur_unit, cur_sym, pc + 1, cur_entry_pc, call_stack, target_id,
                         start_kind, cont, skipped, active_mode, text_mode, (),
-                        next_queue, slot_c_asmc,
+                        next_queue, slot_c_asmc, next_queued,
                     ))
                 next_slots = ()
                 next_slot_c_asmc = call_target
@@ -2247,9 +2375,13 @@ def _decode_eventscr_ir(
                 stack.append((
                     ret_unit, ret_sym, ret_pc, ret_entry_pc, call_stack[:-1], target_id, start_kind,
                     cont, skipped, active_mode, text_mode, next_slots, next_queue, next_slot_c_asmc,
+                    next_queued,
                 ))
             else:
-                _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
+                _exit_or_next_queued(
+                    target_id, start_kind, cont, skipped, active_mode, text_mode,
+                    next_slots, next_queue, next_slot_c_asmc, next_queued,
+                )
             continue
         elif cmd == 0x09:  # EV_CMD_GOTO
             dest = _labels_for(cur_unit, cur_sym, cur_entry_pc).get(arg0)
@@ -2263,9 +2395,13 @@ def _decode_eventscr_ir(
                 stack.append((
                     cur_unit, cur_sym, dest_pc, cur_entry_pc, call_stack, target_id, start_kind,
                     cont, skipped, active_mode, text_mode, edge_slots, next_queue, next_slot_c_asmc,
+                    next_queued,
                 ))
             else:
-                _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
+                _exit_or_next_queued(
+                    target_id, start_kind, cont, skipped, active_mode, text_mode,
+                    next_slots, next_queue, next_slot_c_asmc, next_queued,
+                )
             continue
         elif cmd == 0x0C:  # EV_CMD_BRANCH (BEQ/BNE/BGE/BGT/BLE/BLT)
             taken_skip: bool | None = None
@@ -2299,19 +2435,19 @@ def _decode_eventscr_ir(
                 stack.append((
                     cur_unit, cur_sym, dest_pc, cur_entry_pc, call_stack, target_id, start_kind,
                     cont, skipped or (taken_skip is True),
-                    active_mode, text_mode, edge_slots, next_queue, next_slot_c_asmc,
+                    active_mode, text_mode, edge_slots, next_queue, next_slot_c_asmc, next_queued,
                 ))
             if known_branch is not True:
                 stack.append((
                     cur_unit, cur_sym, pc + 1, cur_entry_pc, call_stack, target_id, start_kind,
                     cont, skipped or (taken_skip is False),
-                    active_mode, text_mode, next_slots, next_queue, next_slot_c_asmc,
+                    active_mode, text_mode, next_slots, next_queue, next_slot_c_asmc, next_queued,
                 ))
             continue
 
         stack.append((
             cur_unit, cur_sym, pc + 1, cur_entry_pc, call_stack, target_id, start_kind, cont,
-            skipped, active_mode, text_mode, next_slots, next_queue, next_slot_c_asmc,
+            skipped, active_mode, text_mode, next_slots, next_queue, next_slot_c_asmc, next_queued,
         ))
 
     def _msg_rec(
@@ -5094,7 +5230,7 @@ def observe_compile_unit(
                 elif inst[0] == 0x06:
                     if ((inst[2] >> 4) & 0xF) == 0xC or ((inst[2] >> 8) & 0xF) == 0xC:
                         ev_direct_slotc_read.add(ev_name)
-                elif inst[0] == 0x0A and inst[5] and inst[5] not in _BUILTIN_EVENT_CALLS:
+                elif inst[0] in (0x0A, 0x0B) and inst[5] and inst[5] not in _BUILTIN_EVENT_CALLS:
                     callee = inst[5]
                     if callee in ("EventScr_Tutorial_Exec0", "EventScr_Tutorial_Exec1"):
                         ev_direct_queue.add(ev_name)
@@ -6458,6 +6594,14 @@ def validate_compiled_references(
         oi: set(obs.get("unconditional_slot_c_functions", ()))
         for oi, obs in enumerate(observations)
     }
+    unit_local_fns_u = {
+        oi: set(obs.get("local_defined_functions", ()))
+        for oi, obs in enumerate(observations)
+    }
+    unit_global_fns_u = {
+        oi: set(obs.get("global_defined_functions", ()))
+        for oi, obs in enumerate(observations)
+    }
     global_uncond_slot_c_units: dict[str, list[int]] = {}
     for oi, obs in enumerate(observations):
         for fn in obs.get("global_defined_functions", ()):
@@ -6466,8 +6610,10 @@ def validate_compiled_references(
     def asmc_slot_c_uncond(consumer_oi: int, fn_name: str | None) -> bool:
         if not fn_name:
             return False
-        if fn_name in unit_uncond_slot_c[consumer_oi]:
-            return True
+        # Resolve TU-local linkage before consulting global summaries so a same-named
+        # static conditional callback never inherits another unit's global unconditional setter.
+        if fn_name in unit_local_fns_u[consumer_oi] or fn_name in unit_global_fns_u[consumer_oi]:
+            return fn_name in unit_uncond_slot_c[consumer_oi]
         g_units = global_uncond_slot_c_units.get(fn_name)
         return bool(g_units) and all(fn_name in unit_uncond_slot_c[oi] for oi in g_units)
 

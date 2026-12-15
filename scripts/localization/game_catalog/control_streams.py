@@ -741,7 +741,8 @@ def validate_english_control_stream(
     payload: bytes,
     *,
     target_id: int,
-    portrait_map: PortraitOperandMap,
+    portrait_map: PortraitOperandMap | None = None,
+    valid_face_operands: Set[int] | None = None,
     native_english: bool = True,
 ) -> Dict[str, int]:
     """Validate control syntax, supported opcodes, and portrait operands for English payloads."""
@@ -753,10 +754,15 @@ def validate_english_control_stream(
         strict_opcodes=True,
     )
     faces = _face_operands(tokens)
+    allowed_faces = (
+        valid_face_operands
+        if valid_face_operands is not None
+        else (portrait_map.valid_target_operands if portrait_map is not None else frozenset())
+    )
     invalid_faces = [
         operand
         for operand in faces
-        if operand not in portrait_map.valid_target_operands
+        if operand not in allowed_faces
     ]
     if invalid_faces:
         raise ControlStreamError(
@@ -1209,6 +1215,7 @@ def _array_continuations(path: Path, lines: Sequence[str]) -> Iterable[EventCont
     joined_text = "\n".join(lines)
     joined_no_comments = re.sub(r"/\*.*?\*/", "", joined_text, flags=re.DOTALL)
     joined_no_comments = re.sub(r"//[^\n]*", "", joined_no_comments)
+    clean_lines = joined_no_comments.splitlines()
     results = set()
     for match in _TUT_EXEC0_RE.finditer(joined_no_comments):
         for group_name in ("t1", "t2"):
@@ -1220,11 +1227,12 @@ def _array_continuations(path: Path, lines: Sequence[str]) -> Iterable[EventCont
         if tid != 0:
             results.add((tid, "TutEventExecType1", 0, False, EventTextMode.TUTORIAL_BOX))
 
+    lines = clean_lines
     labels = {}
     for index, line in enumerate(lines):
         match = _LABEL_RE.search(line)
         if match:
-            labels[int(match.group(1), 0)] = index
+            labels.setdefault(int(match.group(1), 0), index)
 
     initial = (0, None, None, 0, False, EventTextMode.TALK, EventTextMode.TALK)
     stack = [initial]
