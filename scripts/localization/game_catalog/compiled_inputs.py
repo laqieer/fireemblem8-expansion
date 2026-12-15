@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 27
+OBSERVATION_SCHEMA_VERSION = 28
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -60,9 +60,23 @@ _CG_FIXED_MAX_TILES = 30
 # Direct System-font callers whose backing Text allocation is narrower than 30 tiles:
 # - PutSioText draws into gSioTexts[text_idx] (24 tiles = 192px, src/sio_main2.c:105-106)
 # - SetPrepScreenMenuItem draws arg3 label into InitText(..., 7) (7 tiles = 56px, src/prep_menuproc.c:599)
+# - ParsePrepMenuDescTexts / StartPrepMenuDesc draw into 5 x 14-tile gPrepMainMenuTexts[5..9] (112px x 5 rows, src/prep_atmenu.c:156-157)
+# - SaveMenuDrawSubSelBoxExt draws msgId at x=0 before Cancel at x=44 inside 10-tile (80px) gSaveMenuSubBoxText (src/savedraw.c:977-997)
 _DIRECT_SYSTEM_PIXEL_LIMITS: Mapping[str, int] = {
     "PutSioText": 192,
     "SetPrepScreenMenuItem": 56,
+    "ParsePrepMenuDescTexts": 112,
+    "StartPrepMenuDesc": 112,
+    "SaveMenuDrawSubSelBoxExt": 44,
+}
+_DIRECT_SYSTEM_MAX_LINES: Mapping[str, int] = {
+    "ParsePrepMenuDescTexts": 5,
+    "StartPrepMenuDesc": 5,
+}
+# Enclosing Text_DrawString(GetStringFromIndex(...)) inside specific callers with known narrower budgets:
+# - SaveMenuDrawSubSelBoxExt draws Cancel at x=0x2C (44) inside 80px gSaveMenuSubBoxText -> 36px remaining.
+_CALLER_ENCLOSING_SYSTEM_PIXEL_LIMITS: Mapping[str, int] = {
+    "SaveMenuDrawSubSelBoxExt": 36,
 }
 _INDIRECT_CALL_RE = re.compile(
     r"(?:->|\.)(?!(?:drawGlyph|get_draw_dest)\s*\()[A-Za-z_]\w*\s*\(|\(\s*\*\s*[A-Za-z_]\w*[^)]*\)\s*\("
@@ -1334,6 +1348,9 @@ def _collect_struct_fields(
                             entry["item_index"] = eff_idx
                         if item_attributes_value is not None:
                             entry["item_attributes"] = item_attributes_value
+                    elif struct_name == "ChoiceEntryInfo" and member_name == "msgid":
+                        if array_index is not None:
+                            entry["array_index"] = array_index
                     out_fields.append(entry)
                 continue
             member_size = _type_byte_size(dies, member_type_off)
@@ -4630,6 +4647,8 @@ def _parse_tree_original(
                         call_entry: dict[str, Any] = {
                             "function": func_name, "arg_index": arg_index, "value": val,
                         }
+                        if caller_fn:
+                            call_entry["caller"] = caller_fn
                         if in_subtitle_help:
                             call_entry["is_subtitle"] = True
                         if enclosing_renderers:
@@ -6281,9 +6300,11 @@ def extract_renderer_observations(
     helpbox_max_lines: dict[int, int] = {}
     direct_system: dict[int, set[str]] = {}
     direct_system_widths: dict[int, int] = {}
+    direct_system_max_lines: dict[int, int] = {}
     direct_single_line_system: dict[int, set[str]] = {}
     direct_talk: dict[int, set[str]] = {}
     direct_talk_single_line: dict[int, set[str]] = {}
+    choice_entry_pairs: set[tuple[int, int]] = set()
     direct_box: dict[int, set[str]] = {}
     direct_helpbox: dict[int, set[str]] = {}
     direct_cg: dict[int, set[str]] = {}
@@ -6303,6 +6324,7 @@ def extract_renderer_observations(
         src: str,
         *,
         arg_index: int | None = None,
+        caller: str | None = None,
         viewport_px: int | None = None,
         viewport_unresolved: str | None = None,
         cg_auto_size: bool = False,
@@ -6343,6 +6365,12 @@ def extract_renderer_observations(
                     direct_single_line_system.setdefault(tid, set()).add(
                         f"{enc_label}({fn}) single-line system consumer in {src}"
                     )
+                    if caller in _CALLER_ENCLOSING_SYSTEM_PIXEL_LIMITS:
+                        c_cap = _CALLER_ENCLOSING_SYSTEM_PIXEL_LIMITS[caller]
+                        prev_sys = direct_system_widths.get(tid)
+                        direct_system_widths[tid] = (
+                            c_cap if prev_sys is None else min(prev_sys, c_cap)
+                        )
             return
         if arg_index is None:
             args = DIRECT_MESSAGE_CALLS.get(fn, ())
@@ -6364,6 +6392,12 @@ def extract_renderer_observations(
                 prev_sys = direct_system_widths.get(tid)
                 direct_system_widths[tid] = (
                     sys_cap if prev_sys is None else min(prev_sys, sys_cap)
+                )
+            sys_lines = _DIRECT_SYSTEM_MAX_LINES.get(fn)
+            if sys_lines is not None:
+                prev_lines = direct_system_max_lines.get(tid)
+                direct_system_max_lines[tid] = (
+                    sys_lines if prev_lines is None else min(prev_lines, sys_lines)
                 )
         elif family == "talk":
             direct_talk.setdefault(tid, set()).add(f"{fn} consumer in {src}")
@@ -6457,12 +6491,28 @@ def extract_renderer_observations(
                     f"{sname}.{fname} Talk-font label consumer in {src}"
                 )
 
+        # Pair consecutive ChoiceEntryInfo[2] entries (src/scene.c:StartTalkChoice)
+        # so width_contract validates combined GetTalkChoiceLabelLayout width.
+        choice_by_sym: dict[str, dict[int, int]] = {}
+        for item in obs.get("retained_fields", ()):
+            if item.get("struct") == "ChoiceEntryInfo" and item.get("field") == "msgid":
+                val = item["value"]
+                sym_name = str(item.get("symbol", ""))
+                aidx = item.get("array_index")
+                if isinstance(aidx, int) and 0 <= val < target_count:
+                    choice_by_sym.setdefault(sym_name, {})[aidx] = val
+        for idx_map in choice_by_sym.values():
+            for even_i in sorted(idx_map):
+                if even_i % 2 == 0 and (even_i + 1) in idx_map:
+                    choice_entry_pairs.add((idx_map[even_i], idx_map[even_i + 1]))
+
         for call in obs.get("direct_calls", ()):
             _record_renderer_call(
                 call["function"],
                 call["value"],
                 src,
                 arg_index=call.get("arg_index"),
+                caller=call.get("caller"),
                 viewport_px=call.get("viewport_px"),
                 viewport_unresolved=call.get("viewport_unresolved"),
                 cg_auto_size=bool(call.get("cg_auto_size", False)),
@@ -6615,6 +6665,7 @@ def extract_renderer_observations(
         "helpbox_max_lines": dict(sorted(helpbox_max_lines.items())),
         "direct_system": {k: tuple(sorted(v)) for k, v in sorted(direct_system.items())},
         "direct_system_widths": dict(sorted(direct_system_widths.items())),
+        "direct_system_max_lines": dict(sorted(direct_system_max_lines.items())),
         "direct_single_line_system": {
             k: tuple(sorted(v)) for k, v in sorted(direct_single_line_system.items())
         },
@@ -6622,6 +6673,7 @@ def extract_renderer_observations(
         "direct_talk_single_line": {
             k: tuple(sorted(v)) for k, v in sorted(direct_talk_single_line.items())
         },
+        "choice_entry_pairs": tuple(sorted(choice_entry_pairs)),
         "direct_box": {k: tuple(sorted(v)) for k, v in sorted(direct_box.items())},
         "direct_helpbox": {k: tuple(sorted(v)) for k, v in sorted(direct_helpbox.items())},
         "direct_cg": {k: tuple(sorted(v)) for k, v in sorted(direct_cg.items())},

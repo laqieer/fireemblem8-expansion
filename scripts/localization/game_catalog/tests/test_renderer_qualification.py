@@ -4047,6 +4047,177 @@ class RendererQualificationTests(unittest.TestCase):
                     substitution_bounds=bounds_zh_ja,
                 )
 
+            # 26 (Round-30):
+            # (a) ParsePrepMenuDescTexts & StartPrepMenuDesc enforce 112px x 5-row limits (4923457932)!
+            src_b.write_text('#include "global.h"\n', encoding="ascii")
+            src_a.write_text(
+                '#include "global.h"\n'
+                "void ParsePrepMenuDescTexts(int msg);\n"
+                "void StartPrepMenuDesc(int msg, ProcPtr parent);\n"
+                "void CallPrepDesc(void) { ParsePrepMenuDescTexts(1); StartPrepMenuDesc(2, 0); }\n",
+                encoding="ascii",
+            )
+            _, _, robs_prep = validate_compiled_references(
+                ctx, target_count=3, return_renderer_observations=True
+            )
+            self.assertEqual(robs_prep["direct_system_widths"].get(1), 112)
+            self.assertEqual(robs_prep["direct_system_widths"].get(2), 112)
+            self.assertEqual(robs_prep["direct_system_max_lines"].get(1), 5)
+            self.assertEqual(robs_prep["direct_system_max_lines"].get(2), 5)
+            with self.assertRaisesRegex(TextWidthContractError, r"exceeding 112px"):
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=(b"\x00", b"W" * 20 + b"\x00", b"OK\x00"),  # 120px > 112px
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system=robs_prep["direct_system"],
+                    compiled_direct_system_widths=robs_prep["direct_system_widths"],
+                    compiled_direct_system_max_lines=robs_prep["direct_system_max_lines"],
+                    compiled_direct_single_line_system=robs_prep["direct_single_line_system"],
+                    compiled_direct_talk={},
+                    compiled_direct_box={},
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg={},
+                    compiled_direct_cg_widths={},
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_metrics,
+                    rewrite=False,
+                    native_english=True,
+                )
+            with self.assertRaisesRegex(TextWidthContractError, r"exceeding 5-row capacity"):
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=(b"\x00", b"A\x01B\x01C\x01D\x01E\x01F\x00", b"OK\x00"),  # 6 rows > 5
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system=robs_prep["direct_system"],
+                    compiled_direct_system_widths=robs_prep["direct_system_widths"],
+                    compiled_direct_system_max_lines=robs_prep["direct_system_max_lines"],
+                    compiled_direct_single_line_system=robs_prep["direct_single_line_system"],
+                    compiled_direct_talk={},
+                    compiled_direct_box={},
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg={},
+                    compiled_direct_cg_widths={},
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_metrics,
+                    rewrite=False,
+                    native_english=True,
+                )
+
+            # (b) SaveMenuDrawSubSelBoxExt enforces 44px on selection label and 36px on Cancel (4923457968)!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "extern struct Text gSaveMenuSubBoxText;\n"
+                "void SaveMenuDrawSubSelBoxExt(int msgId, bool draw_en) {\n"
+                "    (void)draw_en;\n"
+                "    Text_DrawString(&gSaveMenuSubBoxText, GetStringFromIndex(msgId));\n"
+                "    Text_DrawString(&gSaveMenuSubBoxText, GetStringFromIndex(2));\n"
+                "}\n"
+                "void CallSaveSubBox(void) { SaveMenuDrawSubSelBoxExt(1, 1); }\n",
+                encoding="ascii",
+            )
+            _, _, robs_save = validate_compiled_references(
+                ctx, target_count=3, return_renderer_observations=True
+            )
+            self.assertEqual(robs_save["direct_system_widths"].get(1), 44)
+            self.assertEqual(robs_save["direct_system_widths"].get(2), 36)
+
+            # (c) Multiline SUBTITLE (`A[NL]B[X]`) fails closed while trailing `[NL][X]` passes (4923458077)!
+            validate_payload_width(
+                b"Hello\x01\x00",
+                metrics=en_sub_metrics,
+                max_pixels=None,
+                source_name="subtitle-trailing-nl-ok",
+                renderer=TextRenderer.SUBTITLE,
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"visible content after \[NL\]"):
+                validate_payload_width(
+                    b"A\x01B\x00",
+                    metrics=en_sub_metrics,
+                    max_pixels=None,
+                    source_name="subtitle-multiline-bad",
+                    renderer=TextRenderer.SUBTITLE,
+                )
+
+            # (d) Paired ChoiceEntryInfo[2] enforces combined GetTalkChoiceLabelLayout width <= 240px (4923458103)!
+            src_a.write_text(
+                '#include "global.h"\n#include "scene.h"\n'
+                "const struct ChoiceEntryInfo gWidePair[2] = { { 1, 0 }, { 2, 0 } };\n",
+                encoding="ascii",
+            )
+            _, _, robs_pair = validate_compiled_references(
+                ctx, target_count=3, return_renderer_observations=True
+            )
+            self.assertIn((1, 2), robs_pair["choice_entry_pairs"])
+            with self.assertRaisesRegex(TextWidthContractError, r"combined Talk choice layout right edge"):
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=(b"\x00", b"W" * 25 + b"\x00", b"W" * 25 + b"\x00"),  # 150px each -> 158+150=308px > 240px
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system={},
+                    compiled_direct_talk={},
+                    compiled_direct_talk_single_line=robs_pair["direct_talk_single_line"],
+                    compiled_choice_pairs=robs_pair["choice_entry_pairs"],
+                    compiled_direct_box={},
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg={},
+                    compiled_direct_cg_widths={},
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_metrics,
+                    rewrite=False,
+                    native_english=True,
+                )
+
+            # (e) English with CJK enabled checks '?' fallback glyph presence for cross-locale [Tact] (4923458013)!
+            en_no_q_metrics = WidthMetrics(
+                locale="en",
+                style="talk",
+                ascii_widths={c: 6 for c in range(0x20, 0x7F) if c != 0x3F},
+                cjk_widths={},
+                native_english=False,
+            )
+            bounds_en_cjk = compute_substitution_bounds(
+                ROOT, metrics=en_no_q_metrics, enabled_locales=("en", "ja")
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"\[Tact\] replacement.*U\+003F"):
+                validate_payload_width(
+                    b"\x80\x20\x00",
+                    metrics=en_no_q_metrics,
+                    max_pixels=240,
+                    source_name="en-tact-missing-q-fallback",
+                    renderer=TextRenderer.TALK,
+                    substitution_bounds=bounds_en_cjk,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
