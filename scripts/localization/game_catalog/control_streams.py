@@ -1209,6 +1209,7 @@ def _array_continuations(path: Path, lines: Sequence[str]) -> Iterable[EventCont
     joined_text = "\n".join(lines)
     joined_no_comments = re.sub(r"/\*.*?\*/", "", joined_text, flags=re.DOTALL)
     joined_no_comments = re.sub(r"//[^\n]*", "", joined_no_comments)
+    clean_lines = joined_no_comments.splitlines()
     results = set()
     for match in _TUT_EXEC0_RE.finditer(joined_no_comments):
         for group_name in ("t1", "t2"):
@@ -1220,11 +1221,12 @@ def _array_continuations(path: Path, lines: Sequence[str]) -> Iterable[EventCont
         if tid != 0:
             results.add((tid, "TutEventExecType1", 0, False, EventTextMode.TUTORIAL_BOX))
 
+    lines = clean_lines
     labels = {}
     for index, line in enumerate(lines):
         match = _LABEL_RE.search(line)
         if match:
-            labels[int(match.group(1), 0)] = index
+            labels.setdefault(int(match.group(1), 0), index)
 
     initial = (0, None, None, 0, False, EventTextMode.TALK, EventTextMode.TALK)
     stack = [initial]

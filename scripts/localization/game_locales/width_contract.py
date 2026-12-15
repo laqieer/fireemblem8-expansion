@@ -76,6 +76,7 @@ class RendererRequirement:
     max_pixels: int | None = None
     max_lines: int | None = None
     cg_auto_size: bool = False
+    strict_ascii_glyphs: bool = False
 
 
 def _tokenize_payload(
@@ -818,8 +819,9 @@ def _bytewise_ascii_token_width(
     metrics: WidthMetrics,
     raw_payload: bytes | None,
     source_name: str,
+    strict_ascii_glyphs: bool = False,
 ) -> int:
-    """Measure every raw byte of a token through Text_DrawCharacterAscii (glyphs[b] ?? glyphs['?'])."""
+    """Measure every raw byte of a token through Text_DrawCharacterAscii or strict GetStringTextLenASCII."""
     if raw_payload is not None and token.offset + token.length <= len(raw_payload):
         token_bytes = raw_payload[token.offset : token.offset + token.length]
     elif token.scalar is not None:
@@ -834,6 +836,11 @@ def _bytewise_ascii_token_width(
     for byte_val in token_bytes:
         if byte_val in metrics.ascii_widths:
             total += metrics.ascii_widths[byte_val]
+        elif strict_ascii_glyphs:
+            raise TextWidthContractError(
+                f"{source_name}: byte 0x{byte_val:02X} has no glyph in runtime font "
+                "for GetStringTextCenteredPos / GetStringTextLenASCII"
+            )
         elif 0x3F in metrics.ascii_widths:
             total += metrics.ascii_widths[0x3F]
         else:
@@ -1017,6 +1024,7 @@ def validate_token_widths(
     substitution_bounds: SubstitutionBounds | None = None,
     max_lines: int | None = None,
     raw_payload: bytes | None = None,
+    strict_ascii_glyphs: bool = False,
 ) -> Dict[str, int]:
     boundaries = _renderer_line_boundaries(tokens, renderer)
     width = 0
@@ -1032,7 +1040,11 @@ def validate_token_widths(
             try:
                 if en_bytewise_sys:
                     width += _bytewise_ascii_token_width(
-                        token, metrics=metrics, raw_payload=raw_payload, source_name=source_name
+                        token,
+                        metrics=metrics,
+                        raw_payload=raw_payload,
+                        source_name=source_name,
+                        strict_ascii_glyphs=strict_ascii_glyphs,
                     )
                 else:
                     width += _scalar_width(token.scalar, metrics, renderer=renderer)
@@ -1169,6 +1181,7 @@ def validate_payload_width(
     substitution_bounds: SubstitutionBounds | None = None,
     max_lines: int | None = None,
     cg_auto_size: bool = False,
+    strict_ascii_glyphs: bool = False,
 ) -> Dict[str, int]:
     """Reject any control-delimited rendered line exceeding its VWF or row limit."""
 
@@ -1245,6 +1258,19 @@ def validate_payload_width(
                 f"(height {max_h}px), exceeding 6-slot CgTextSt.texts capacity"
             )
 
+    # For strict ASCII premeasurement (GetStringTextCenteredPos -> GetStringTextLenASCII
+    # in src/fontgrp.c:1230-1241), every raw byte > 1 before the terminating 0x00/0x01
+    # dereferences gActiveFont->glyphs[*str] without NULL/'?' fallback.
+    if strict_ascii_glyphs and _uses_bytewise_ascii_system_renderer(metrics, renderer):
+        for raw_byte in payload:
+            if raw_byte <= 1:
+                break
+            if raw_byte not in metrics.ascii_widths:
+                raise TextWidthContractError(
+                    f"{source_name}: byte 0x{raw_byte:02X} has no glyph in runtime font "
+                    "for GetStringTextCenteredPos / GetStringTextLenASCII"
+                )
+
     return validate_token_widths(
         tokens,
         metrics=metrics,
@@ -1254,6 +1280,7 @@ def validate_payload_width(
         substitution_bounds=substitution_bounds,
         max_lines=max_lines,
         raw_payload=payload,
+        strict_ascii_glyphs=strict_ascii_glyphs,
     )
 
 
@@ -1638,9 +1665,10 @@ def classify_targets(
 
     if target_payloads is not None and len(target_payloads) != target_count:
         raise TextWidthContractError("renderer payloads differ from the active target set")
-    uses: Dict[int, Dict[Tuple[str, TextRenderer, str, bool, int | None, int | None, bool], set[str]]] = {
-        target: {} for target in range(target_count)
-    }
+    uses: Dict[
+        int,
+        Dict[Tuple[str, TextRenderer, str, bool, int | None, int | None, bool, bool], set[str]],
+    ] = {target: {} for target in range(target_count)}
 
     def add(
         target: int,
@@ -1653,6 +1681,7 @@ def classify_targets(
         max_pixels: int | None = None,
         max_lines: int | None = None,
         cg_auto_size: bool = False,
+        strict_ascii_glyphs: bool = False,
     ) -> None:
         if target not in uses:
             raise TextWidthContractError(
@@ -1666,6 +1695,7 @@ def classify_targets(
             max_pixels,
             max_lines,
             cg_auto_size,
+            strict_ascii_glyphs,
         )
         uses[target].setdefault(key, set()).add(source)
 
@@ -1713,6 +1743,7 @@ def classify_targets(
             "ending-details title allocation (120px x 1 row)",
             max_pixels=120,
             max_lines=1,
+            strict_ascii_glyphs=True,
         )
     for target_id in ending_body_ids:
         add(
@@ -2026,13 +2057,28 @@ def classify_targets(
                 max_pixels,
                 max_lines,
                 cg_auto_size,
+                strict_ascii_glyphs,
             )
             for (
-                context, renderer, style, measure_only, max_pixels, max_lines, cg_auto_size
+                context,
+                renderer,
+                style,
+                measure_only,
+                max_pixels,
+                max_lines,
+                cg_auto_size,
+                strict_ascii_glyphs,
             ), sources in sorted(
                 requirements.items(),
                 key=lambda kv: (
-                    kv[0][0], kv[0][1].value, kv[0][2], kv[0][3], kv[0][4] or 0, kv[0][5] or 0, kv[0][6]
+                    kv[0][0],
+                    kv[0][1].value,
+                    kv[0][2],
+                    kv[0][3],
+                    kv[0][4] or 0,
+                    kv[0][5] or 0,
+                    kv[0][6],
+                    kv[0][7],
                 ),
             )
         )
@@ -2232,7 +2278,9 @@ def apply_width_contract(
                     source_name=f"{locale} target 0x{target_id:04X} ({item.context})",
                 )
                 if cg_name is not None:
-                    # src/cgtext.c:CgText_DrawNameBox renders [SetName]...[NL] in System font.
+                    # src/cgtext.c:CgText_DrawNameBox centers [SetName]...[NL] via
+                    # GetStringTextCenteredPos(48, buf) -> GetStringTextLenASCII on English,
+                    # which indexes glyphs[*str] without NULL/'?' fallback.
                     if item.renderer == TextRenderer.CG:
                         validate_payload_width(
                             cg_name,
@@ -2244,6 +2292,7 @@ def apply_width_contract(
                             ),
                             renderer=TextRenderer.TEXT,
                             substitution_bounds=sub_bounds_by_style["system"],
+                            strict_ascii_glyphs=True,
                         )
                     eval_payload = cg_body
             stats = validate_payload_width(
@@ -2258,6 +2307,7 @@ def apply_width_contract(
                 substitution_bounds=sub_bounds_by_style[item.style],
                 max_lines=None if item.measure_only else item.max_lines,
                 cg_auto_size=item.cg_auto_size,
+                strict_ascii_glyphs=item.strict_ascii_glyphs,
             )
             observations.append({
                 "context": item.context,

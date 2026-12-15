@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 18
+OBSERVATION_SCHEMA_VERSION = 19
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -74,32 +74,65 @@ _EVENT_SLOTS_REF_RE = re.compile(
 _BRANCH_OR_EXIT_RE = re.compile(r"\b(?:if|else|switch|case|for|while|do|goto|return)\b|\?")
 
 
+_LVALUE_PREFIX_RE = re.compile(r"(?:&|\+\+|--)\s*$")
+_LVALUE_SUFFIX_RE = re.compile(r"^\s*(?:=(?!=)|[+\-*/%&|^]=|<<=|>>=|\+\+|--)")
+
+
 def _classify_event_slot_mutations(masked_block: str) -> tuple[bool, bool, bool, bool]:
     """Classify a function body's queue/Slot-C mutation behavior conservatively.
 
     Returns (mutates_queue, mutates_slot_c, mutates_raw_slot_c, unconditional_slot_c).
-    Any non-literal gEventSlots access (e.g. `gEventSlots[index]`, `u32 *s = gEventSlots;`)
-    conservatively marks both queue and raw Slot-C mutation.
+    Pure rvalue reads (e.g. `unsigned x = gEventSlots[12];`) are NOT treated as writes;
+    any store, increment/decrement, or address escape (`u32 *s = gEventSlots;`, `&gEventSlots[...]`)
+    is classified conservatively.
     """
     has_indirect = bool(_INDIRECT_CALL_RE.search(masked_block))
     mut_queue = has_indirect or bool(_QUEUE_API_RE.search(masked_block))
     has_set_slot_c = bool(re.search(r"\bSetEventSlotC\b", masked_block))
     mut_raw_slot_c = False
     mut_slot_c = has_indirect or has_set_slot_c
+    n_blk = len(masked_block)
     for m in _EVENT_SLOTS_REF_RE.finditer(masked_block):
         lit_idx = m.group(1)
-        if lit_idx is None:
-            # Non-literal index (gEventSlots[i]) or address escape (u32 *p = gEventSlots).
-            mut_queue = True
-            mut_slot_c = True
-            mut_raw_slot_c = True
-        else:
+        prefix_write = bool(_LVALUE_PREFIX_RE.search(masked_block[: m.start()]))
+        if lit_idx is not None:
+            is_write = prefix_write or bool(_LVALUE_SUFFIX_RE.match(masked_block[m.end() :]))
+            if not is_write:
+                continue
             idx_val = int(lit_idx, 0)
             if idx_val == 0xC:
                 mut_slot_c = True
                 mut_raw_slot_c = True
             elif idx_val == 0xD:
                 mut_queue = True
+        else:
+            tail = masked_block[m.end() :]
+            ws_len = len(tail) - len(tail.lstrip())
+            if m.end() + ws_len < n_blk and masked_block[m.end() + ws_len] == "[":
+                # Non-literal subscript `gEventSlots[expr]`: locate matching `]` and check for write/address-of.
+                depth = 0
+                pos = m.end() + ws_len
+                close_br = -1
+                while pos < n_blk:
+                    if masked_block[pos] == "[":
+                        depth += 1
+                    elif masked_block[pos] == "]":
+                        depth -= 1
+                        if depth == 0:
+                            close_br = pos
+                            break
+                    pos += 1
+                is_write = (
+                    close_br < 0
+                    or prefix_write
+                    or bool(_LVALUE_SUFFIX_RE.match(masked_block[close_br + 1 :]))
+                )
+                if not is_write:
+                    continue
+            # Bare `gEventSlots` (address escape) or write to non-literal subscript `gEventSlots[i] = ...`.
+            mut_queue = True
+            mut_slot_c = True
+            mut_raw_slot_c = True
     uncond_slot_c = False
     if has_set_slot_c and not mut_raw_slot_c and not has_indirect:
         set_m = re.search(r"\bSetEventSlotC\b", masked_block)
@@ -6458,6 +6491,14 @@ def validate_compiled_references(
         oi: set(obs.get("unconditional_slot_c_functions", ()))
         for oi, obs in enumerate(observations)
     }
+    unit_local_fns_u = {
+        oi: set(obs.get("local_defined_functions", ()))
+        for oi, obs in enumerate(observations)
+    }
+    unit_global_fns_u = {
+        oi: set(obs.get("global_defined_functions", ()))
+        for oi, obs in enumerate(observations)
+    }
     global_uncond_slot_c_units: dict[str, list[int]] = {}
     for oi, obs in enumerate(observations):
         for fn in obs.get("global_defined_functions", ()):
@@ -6466,8 +6507,10 @@ def validate_compiled_references(
     def asmc_slot_c_uncond(consumer_oi: int, fn_name: str | None) -> bool:
         if not fn_name:
             return False
-        if fn_name in unit_uncond_slot_c[consumer_oi]:
-            return True
+        # Resolve TU-local linkage before consulting global summaries so a same-named
+        # static conditional callback never inherits another unit's global unconditional setter.
+        if fn_name in unit_local_fns_u[consumer_oi] or fn_name in unit_global_fns_u[consumer_oi]:
+            return fn_name in unit_uncond_slot_c[consumer_oi]
         g_units = global_uncond_slot_c_units.get(fn_name)
         return bool(g_units) and all(fn_name in unit_uncond_slot_c[oi] for oi in g_units)
 

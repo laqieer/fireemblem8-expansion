@@ -3612,6 +3612,154 @@ class RendererQualificationTests(unittest.TestCase):
             self.assertNotIn(0, robs_term["ending_title_targets"])
             self.assertNotIn(0, robs_term["ending_body_targets"])
 
+            # 22 (Round-24):
+            # (a) Local static conditional ASMC must NOT inherit another unit's global
+            #     unconditional setter of the same name (4922643181)!
+            src_b.write_text(
+                '#include "global.h"\n#include "event.h"\n'
+                "void SameNameCb(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(1); }\n",
+                encoding="ascii",
+            )
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "static int gCondFlag;\n"
+                "static void Pick99First(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(99); }\n"
+                "static void SameNameCb(struct EventEngineProc *proc) {\n"
+                "    (void)proc;\n"
+                "    if (gCondFlag)\n"
+                "        SetEventSlotC(1);\n"
+                "}\n"
+                "const EventScr gLocalStaticShadowsGlobal[] = {\n"
+                "    ASMC(Pick99First)\n"
+                "    ASMC(SameNameCb)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "0x0063.*outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (b) Pure rvalue read `unsigned x = gEventSlots[12];` must NOT classify an ASMC
+            #     as raw Slot-C mutating (4922643276)!
+            src_b.write_text(
+                '#include "global.h"\n#include "event.h"\n'
+                "unsigned gObservedSlotC;\n"
+                "void ReadOnlySlotC(struct EventEngineProc *proc) {\n"
+                "    (void)proc;\n"
+                "    gObservedSlotC = gEventSlots[12];\n"
+                "}\n",
+                encoding="ascii",
+            )
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern void ReadOnlySlotC(struct EventEngineProc *proc);\n"
+                "static void Set1(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(1); }\n"
+                "const EventScr gReadOnlyPreservesProducer[] = {\n"
+                "    ASMC(Set1)\n"
+                "    ASMC(ReadOnlySlotC)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TUTORIALTEXTBOXSTART\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            conts_ro, _ = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, conts_ro)
+            self.assertEqual({m.text_mode for m in conts_ro[1]}, {EventTextMode.TUTORIAL_BOX})
+
+            # (c) build_event_continuation_models ignores comments containing TEXTSTART / labels (4922643315)!
+            from scripts.localization.game_catalog.control_streams import (
+                build_event_continuation_models,
+            )
+            evt_dir = Path(tmp) / "comment_events"
+            evt_dir.mkdir(exist_ok=True)
+            (evt_dir / "comment_case.h").write_text(
+                "CONST_DATA EventListScr EventScr_CommentMode[] = {\n"
+                "    TUTORIALTEXTBOXSTART\n"
+                "    // TEXTSTART in comment must not reset active_mode to TALK\n"
+                "    /* LABEL(9) inside block comment */\n"
+                "    TEXTSHOW(0x0001)\n"
+                "    TEXTEND\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            comment_models = build_event_continuation_models(evt_dir)
+            self.assertIn(1, comment_models)
+            self.assertEqual(
+                {m.text_mode for m in comment_models[1]},
+                {EventTextMode.TUTORIAL_BOX},
+            )
+
+            # (d) Centered English CG [SetName] and ending title reject missing System-font bytes
+            #     because GetStringTextCenteredPos -> GetStringTextLenASCII has NO '?' fallback (4922643240)!
+            sparse_en_metrics = {
+                "ascii": {
+                    "system": {c: 6 for c in range(0x20, 0x7F) if c != 0x7E},
+                    "talk": {c: 6 for c in range(0x20, 0x7F)},
+                },
+            }
+            # CG [SetName] containing missing byte 0x7E ('~') must FAIL even though width <= 48px!
+            with self.assertRaisesRegex(TextWidthContractError, r"0x7E.*GetStringTextLenASCII"):
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=(b"\x00", b"\x80\x23A~B\x01Hello\x00"),
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system={},
+                    compiled_direct_talk={},
+                    compiled_direct_box={},
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg={1: ("direct StartCgText test",)},
+                    compiled_direct_cg_widths={1: 192},
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=sparse_en_metrics,
+                    rewrite=False,
+                    native_english=True,
+                )
+            # Ending title containing missing byte 0x7E ('~') must FAIL even though width <= 120px!
+            with self.assertRaisesRegex(TextWidthContractError, r"0x7E.*GetStringTextLenASCII"):
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=(b"\x00", b"Eirika~Title\x00"),
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system={},
+                    compiled_direct_talk={},
+                    compiled_direct_box={},
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg={},
+                    compiled_direct_cg_widths={},
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(1,),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=sparse_en_metrics,
+                    rewrite=False,
+                    native_english=True,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
