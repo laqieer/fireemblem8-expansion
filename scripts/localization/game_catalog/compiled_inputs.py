@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 29
+OBSERVATION_SCHEMA_VERSION = 30
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -5043,8 +5043,7 @@ def _parse_tree_original(
                 return
             if _INT_LITERAL_RE.fullmatch(op):
                 val = _apply_c_int_casts(int(op, 0), all_c)
-                if val >= 0:
-                    fn_ret_literals.add(val)
+                fn_ret_literals.add(val)
                 return
             arr_p = _parse_full_array_operand(
                 op,
@@ -6366,6 +6365,84 @@ def _resolve_slot_c_text_bindings(
     return bound
 
 
+def _resolve_getter_call_values(
+    obs_idx: int,
+    gref: Mapping[str, Any],
+    *,
+    unit_getters_by_idx: Sequence[Mapping[str, tuple[Mapping[str, Any], Mapping[str, Any]]]],
+    global_getters: Mapping[str, tuple[Mapping[str, Any], Mapping[str, Any]]],
+    global_arrays: Mapping[str, Any],
+    global_const_writes: Mapping[str, Sequence[int]],
+) -> tuple[str, list[int]] | None:
+    callee = gref["callee"]
+    outer_casts = gref.get("casts", ())
+    g_entry = unit_getters_by_idx[obs_idx].get(callee) or global_getters.get(callee)
+    if g_entry is None:
+        return None
+    g_obs, g_spec = g_entry
+    g_src = g_obs["selected_source"]
+    g_unit_arrays = g_obs.get("integer_arrays", {})
+    g_local_arrays = g_obs.get("local_integer_arrays", {})
+    resolved_vals: list[int] = [
+        _apply_c_int_casts(int(v), outer_casts)
+        for v in g_spec.get("literals", ())
+    ]
+    for aref in g_spec.get("arrays", ()):
+        asym = aref["symbol"]
+        alocal = aref.get("local_key")
+        adelta = int(aref.get("offset_delta", 0))
+        ab_casts = aref.get("base_casts", ())
+        ao_casts = list(aref.get("casts", ())) + list(outer_casts)
+        if alocal is not None and alocal in g_local_arrays:
+            avals = g_local_arrays[alocal]
+        elif asym in g_unit_arrays:
+            agkey = f"<global>::{asym}"
+            is_ext = asym in g_obs.get("global_integer_arrays", {})
+            extra = (
+                global_const_writes.get(asym, ())
+                if is_ext
+                else g_local_arrays.get(agkey, ())
+            )
+            avals = list(g_unit_arrays[asym]) + [v for v in extra if v not in g_unit_arrays[asym]]
+        elif asym in global_arrays:
+            raw_g = global_arrays[asym]
+            base_vals = raw_g[1] if isinstance(raw_g, tuple) else raw_g
+            avals = list(base_vals) + [v for v in global_const_writes.get(asym, ()) if v not in base_vals]
+        elif f"<global>::{asym}" in g_local_arrays:
+            avals = [0] + [v for v in g_local_arrays[f"<global>::{asym}"] if v != 0]
+        else:
+            avals = None
+        if avals is None:
+            continue
+        for raw_v in avals:
+            eff_v = _apply_c_int_casts(
+                _apply_c_int_casts(raw_v, ab_casts) + adelta, ao_casts
+            )
+            resolved_vals.append(eff_v)
+    return g_src, resolved_vals
+
+
+def _index_message_getters(
+    observations: Sequence[Mapping[str, Any]],
+) -> tuple[
+    list[dict[str, tuple[Mapping[str, Any], Mapping[str, Any]]]],
+    dict[str, tuple[Mapping[str, Any], Mapping[str, Any]]],
+]:
+    unit_getters_by_idx: list[dict[str, tuple[Mapping[str, Any], Mapping[str, Any]]]] = []
+    global_getters: dict[str, tuple[Mapping[str, Any], Mapping[str, Any]]] = {}
+    for obs in observations:
+        local_defined = set(obs.get("local_defined_functions", ()))
+        global_defined = set(obs.get("global_defined_functions", ()))
+        has_linkage = bool(local_defined or global_defined)
+        u_map: dict[str, tuple[Mapping[str, Any], Mapping[str, Any]]] = {}
+        for gname, gspec in obs.get("message_getters", {}).items():
+            u_map[gname] = (obs, gspec)
+            if (not has_linkage) or (gname in global_defined) or (gname not in local_defined):
+                global_getters[gname] = (obs, gspec)
+        unit_getters_by_idx.append(u_map)
+    return unit_getters_by_idx, global_getters
+
+
 def extract_renderer_observations(
     observations: Sequence[Mapping[str, Any]],
     *,
@@ -6398,29 +6475,54 @@ def extract_renderer_observations(
                     if val not in bucket:
                         bucket.append(val)
 
+    global_fn_def_obs: dict[str, Mapping[str, Any]] = {}
+    for _obs in observations:
+        for _gfn in _obs.get("global_defined_functions", ()):
+            global_fn_def_obs[_gfn] = _obs
+
     def _resolve_renderer_shop_offsets(
-        obs: Mapping[str, Any], offset_table_name: str
+        obs: Mapping[str, Any], offset_table_name: str, fn_name: str
     ) -> list[int]:
-        u_arrays = obs.get("integer_arrays", {})
-        l_arrays = obs.get("local_integer_arrays", {})
+        # Match validate_compiled_references._resolve_shop_offsets: resolve shop offset tables
+        # in the wrapper's defining TU (NOT the caller's TU) so an unrelated caller-local
+        # static gShopDialogueOffsetLut[] never shadows the real wrapper table (4924056162).
+        local_fns = obs.get("local_defined_functions", ())
+        global_fns = obs.get("global_defined_functions", ())
+        has_linkage = bool(local_fns or global_fns)
+        if fn_name in local_fns or fn_name in global_fns:
+            wrapper_obs: Mapping[str, Any] | None = obs
+        elif has_linkage or fn_name in global_fn_def_obs:
+            wrapper_obs = global_fn_def_obs.get(fn_name)
+        else:
+            # Synthetic unit tests without linkage metadata fall back to obs/global_arrays.
+            wrapper_obs = obs
         gkey = f"<global>::{offset_table_name}"
-        if offset_table_name in u_arrays:
-            is_ext = offset_table_name in obs.get("global_integer_arrays", {})
-            extra = (
-                global_const_writes.get(offset_table_name, ())
-                if is_ext
-                else l_arrays.get(gkey, ())
-            )
-            return list(u_arrays[offset_table_name]) + [
-                v for v in extra if v not in u_arrays[offset_table_name]
-            ]
+        if wrapper_obs is not None:
+            w_arrays = wrapper_obs.get("integer_arrays", {})
+            w_local_arrays = wrapper_obs.get("local_integer_arrays", {})
+            if offset_table_name in w_arrays:
+                is_ext = offset_table_name in wrapper_obs.get("global_integer_arrays", {})
+                extra = (
+                    global_const_writes.get(offset_table_name, ())
+                    if is_ext
+                    else w_local_arrays.get(gkey, ())
+                )
+                return list(w_arrays[offset_table_name]) + [
+                    v for v in extra if v not in w_arrays[offset_table_name]
+                ]
+            if offset_table_name in global_arrays:
+                base_off = global_arrays[offset_table_name]
+                return list(base_off) + [
+                    v for v in global_const_writes.get(offset_table_name, ()) if v not in base_off
+                ]
+            if gkey in w_local_arrays:
+                return [0] + [v for v in w_local_arrays[gkey] if v != 0]
+            return [0, 1, 2]
         if offset_table_name in global_arrays:
             base_off = global_arrays[offset_table_name]
             return list(base_off) + [
                 v for v in global_const_writes.get(offset_table_name, ()) if v not in base_off
             ]
-        if gkey in l_arrays:
-            return [0] + [v for v in l_arrays[gkey] if v != 0]
         return [0, 1, 2]
 
     surface_targets: dict[str, set[int]] = {
@@ -6607,7 +6709,9 @@ def extract_renderer_observations(
             fname = item.get("field", "").split("[", 1)[0]
             if fname == "nameTextId" and sname in struct_to_surface:
                 surface_targets[struct_to_surface[sname]].add(val)
-            elif fname in ("descTextId", "useDescTextId") and sname in struct_to_surface and val != 0:
+            elif fname in ("descTextId", "useDescTextId") and sname in struct_to_surface and (
+                val != 0 or (sname == "ItemData" and fname == "descTextId")
+            ):
                 description_targets.add(val)
                 if sname == "ItemData" and fname == "descTextId":
                     rows = _helpbox_rows_for_item_attributes(item.get("item_attributes"))
@@ -6707,7 +6811,7 @@ def extract_renderer_observations(
                 continue
             if ref.get("is_shop"):
                 _, offset_table_name = WRAPPER_OFFSET_CALLS[fn]
-                offsets = _resolve_renderer_shop_offsets(obs, offset_table_name)
+                offsets = _resolve_renderer_shop_offsets(obs, offset_table_name, fn)
                 for raw_base in values:
                     if raw_base in guarded:
                         continue
@@ -6747,54 +6851,20 @@ def extract_renderer_observations(
             callee = gref["callee"]
             fn = gref["function"]
             caller = gref.get("caller")
-            outer_casts = gref.get("casts", ())
-            g_entry = unit_getters_by_idx[obs_idx].get(callee) or global_getters.get(callee)
-            if g_entry is None:
+            resolved = _resolve_getter_call_values(
+                obs_idx,
+                gref,
+                unit_getters_by_idx=unit_getters_by_idx,
+                global_getters=global_getters,
+                global_arrays=global_arrays,
+                global_const_writes=global_const_writes,
+            )
+            if resolved is None:
                 continue
-            g_obs, g_spec = g_entry
-            g_src = g_obs["selected_source"]
-            g_unit_arrays = g_obs.get("integer_arrays", {})
-            g_local_arrays = g_obs.get("local_integer_arrays", {})
-            resolved_vals: list[int] = [
-                _apply_c_int_casts(int(v), outer_casts)
-                for v in g_spec.get("literals", ())
-            ]
-            for aref in g_spec.get("arrays", ()):
-                asym = aref["symbol"]
-                alocal = aref.get("local_key")
-                adelta = int(aref.get("offset_delta", 0))
-                ab_casts = aref.get("base_casts", ())
-                ao_casts = list(aref.get("casts", ())) + list(outer_casts)
-                if alocal is not None and alocal in g_local_arrays:
-                    avals = g_local_arrays[alocal]
-                elif asym in g_unit_arrays:
-                    agkey = f"<global>::{asym}"
-                    is_ext = asym in g_obs.get("global_integer_arrays", {})
-                    extra = (
-                        global_const_writes.get(asym, ())
-                        if is_ext
-                        else g_local_arrays.get(agkey, ())
-                    )
-                    avals = list(g_unit_arrays[asym]) + [v for v in extra if v not in g_unit_arrays[asym]]
-                elif asym in global_arrays:
-                    base_vals = global_arrays[asym]
-                    avals = list(base_vals) + [v for v in global_const_writes.get(asym, ()) if v not in base_vals]
-                elif f"<global>::{asym}" in g_local_arrays:
-                    avals = [0] + [v for v in g_local_arrays[f"<global>::{asym}"] if v != 0]
-                else:
-                    avals = None
-                if avals is None:
-                    continue
-                for raw_v in avals:
-                    if raw_v < 0:
-                        continue
-                    eff_v = _apply_c_int_casts(
-                        _apply_c_int_casts(raw_v, ab_casts) + adelta, ao_casts
-                    )
-                    resolved_vals.append(eff_v)
+            g_src, resolved_vals = resolved
             if gref.get("is_shop"):
                 _, offset_table_name = WRAPPER_OFFSET_CALLS[fn]
-                offsets = _resolve_renderer_shop_offsets(obs, offset_table_name)
+                offsets = _resolve_renderer_shop_offsets(obs, offset_table_name, fn)
                 for base_v in resolved_vals:
                     for offset in offsets:
                         tid = base_v + offset
@@ -6804,7 +6874,7 @@ def extract_renderer_observations(
                             )
             else:
                 for eff_v in resolved_vals:
-                    if eff_v <= 0:
+                    if eff_v < 0:
                         continue
                     _record_renderer_call(
                         fn,
@@ -6827,7 +6897,7 @@ def extract_renderer_observations(
         for call in obs.get("shop_calls", ()):
             base = call["base_value"]
             _, offset_table_name = WRAPPER_OFFSET_CALLS[call["function"]]
-            offsets = _resolve_renderer_shop_offsets(obs, offset_table_name)
+            offsets = _resolve_renderer_shop_offsets(obs, offset_table_name, call["function"])
             for offset in offsets:
                 tid = base + offset
                 if 0 <= tid < target_count:
@@ -7226,6 +7296,8 @@ def validate_compiled_references(
         and not (sym in unit_global_event_names[oi] and sym in program_external_non_call_refs)
     }
 
+    unit_getters_by_idx, global_getters = _index_message_getters(observations)
+
     for obs_idx, obs in enumerate(observations):
         src = obs["selected_source"]
         unit_arrays = obs["integer_arrays"]
@@ -7360,6 +7432,43 @@ def validate_compiled_references(
                         f"{sym}[{idx}]{f' + {delta}' if delta else ''} via {ref['function']}",
                     )
                     table_count += 1
+
+        for gref in obs.get("getter_call_refs", ()):
+            fn = gref["function"]
+            callee = gref["callee"]
+            resolved = _resolve_getter_call_values(
+                obs_idx,
+                gref,
+                unit_getters_by_idx=unit_getters_by_idx,
+                global_getters=global_getters,
+                global_arrays=global_arrays,
+                global_const_writes=global_const_writes,
+            )
+            if resolved is None:
+                continue
+            g_src, resolved_vals = resolved
+            if gref.get("is_shop"):
+                _, offset_table_name = WRAPPER_OFFSET_CALLS[fn]
+                offsets = _resolve_shop_offsets(obs, offset_table_name, fn, src)
+                for base_v in resolved_vals:
+                    for offset in offsets:
+                        _require_active(
+                            base_v + offset,
+                            f"{src} via {callee} ({g_src})",
+                            f"{fn}({callee}() + offset {offset})",
+                        )
+                        shop_count += 1
+            else:
+                for eff_v in resolved_vals:
+                    # src/sio_main2.c:PutSioText explicitly treats negative msg as blank clear.
+                    if fn == "PutSioText" and eff_v < 0:
+                        continue
+                    _require_active(
+                        eff_v,
+                        f"{src} via {callee} ({g_src})",
+                        f"{fn}({callee}())",
+                    )
+                    direct_count += 1
 
         for item in obs["retained_fields"]:
             _require_active(
@@ -7563,6 +7672,43 @@ def validate_compiled_references(
                     )
                     if 0 <= eff < target_count:
                         dest.add(eff)
+        for gref in obs.get("getter_call_refs", ()):
+            fn = gref["function"]
+            arg_idx = gref.get("arg_index")
+            resolved = _resolve_getter_call_values(
+                obs_idx,
+                gref,
+                unit_getters_by_idx=unit_getters_by_idx,
+                global_getters=global_getters,
+                global_arrays=global_arrays,
+                global_const_writes=global_const_writes,
+            )
+            if resolved is None:
+                continue
+            _, resolved_vals = resolved
+            if gref.get("is_shop"):
+                _, offset_table_name = WRAPPER_OFFSET_CALLS[fn]
+                offsets = _resolve_shop_offsets(obs, offset_table_name, fn, obs["selected_source"])
+                for base_v in resolved_vals:
+                    for offset in offsets:
+                        tid = base_v + offset
+                        if 0 <= tid < target_count:
+                            special_transform_targets.add(tid)
+                continue
+            is_uncond = (
+                fn in _SPECIAL_TRANSFORM_CALLS
+                or (fn, arg_idx) in _SPECIAL_TRANSFORM_CALL_ARGS
+            )
+            if not is_uncond and fn not in _CONDITIONAL_SPECIAL_TRANSFORM_CALLS:
+                continue
+            dest = (
+                special_transform_targets
+                if is_uncond
+                else conditional_special_transform_targets
+            )
+            for eff in resolved_vals:
+                if 0 <= eff < target_count:
+                    dest.add(eff)
         for item in obs["retained_fields"]:
             val = item["value"]
             if val < 0 or val >= target_count:
@@ -7582,8 +7728,10 @@ def validate_compiled_references(
                 val > 0
                 or (
                     val == 0
-                    and base_field == "mid"
-                    and item.get("struct") in ("HelpBoxInfo", "HelpBoxProc")
+                    and (
+                        (base_field == "mid" and item.get("struct") in ("HelpBoxInfo", "HelpBoxProc"))
+                        or (base_field == "descTextId" and item.get("struct") == "ItemData")
+                    )
                 )
             ) and base_field in _SPECIAL_TRANSFORM_FIELDS:
                 special_transform_targets.add(val)

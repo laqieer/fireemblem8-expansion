@@ -1740,7 +1740,7 @@ def _stock_item_desc_max_lines(repo_root: Path, target_count: int) -> Dict[int, 
         did = row.get("descTextId", 0)
         if isinstance(did, str):
             did = int(did, 0)
-        if not (0 < did < target_count):
+        if not (0 <= did < target_count):
             continue
         attrs = set(row.get("attributes") or ())
         if "IA_LOCK_3" in attrs:

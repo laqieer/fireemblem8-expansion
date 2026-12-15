@@ -4359,6 +4359,130 @@ class RendererQualificationTests(unittest.TestCase):
                     native_english=True,
                 )
 
+            # 23 (Round-32).
+            # (a) Wrapper-TU shop offsets: caller-local static gShopDialogueOffsetLut={0} MUST NOT
+            #     shadow wrapper TU's gShopDialogueOffsetLut={0, 1, 2} in renderer observations (4924056162)!
+            src_b.write_text(
+                '#include "global.h"\n'
+                "static const int gShopDialogueOffsetLut[3] = { 0, 1, 2 };\n"
+                "void StartShopDialogue(int baseMsgId, void *parent) {\n"
+                "    (void)parent; (void)gShopDialogueOffsetLut[baseMsgId & 1];\n"
+                "}\n",
+                encoding="ascii",
+            )
+            src_a.write_text(
+                '#include "global.h"\n'
+                "extern void StartShopDialogue(int baseMsgId, void *parent);\n"
+                "static const int gShopDialogueOffsetLut[1] = { 0 };\n"
+                "static int GetShopBase(void) { return 1; }\n"
+                "void CallShopShadowed(void) {\n"
+                "    (void)gShopDialogueOffsetLut[0];\n"
+                "    StartShopDialogue(1, 0);\n"
+                "    StartShopDialogue(GetShopBase(), 0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_shop32, robs_shop32 = validate_compiled_references(
+                ctx, target_count=5, return_renderer_observations=True
+            )
+            self.assertIn(1, robs_shop32["direct_talk"])
+            self.assertIn(2, robs_shop32["direct_talk"])
+            self.assertIn(3, robs_shop32["direct_talk"])
+            self.assertTrue({1, 2, 3}.issubset(sum_shop32["special_transform_targets"]))
+
+            # (b) ItemData.descTextId == 0 preserves description requirement & IA_WEAPON 1-row cap (4924056198)!
+            src_b.write_text('#include "global.h"\n', encoding="ascii")
+            src_a.write_text(
+                '#include "global.h"\n#include "bmitem.h"\n'
+                "const struct ItemData gZeroDescWeapon[1] = {\n"
+                "    { .nameTextId = 1, .descTextId = 0, .attributes = IA_WEAPON, .number = 1 }\n"
+                "};\n",
+                encoding="ascii",
+            )
+            _, sum_zdesc, robs_zdesc = validate_compiled_references(
+                ctx, target_count=3, return_renderer_observations=True
+            )
+            self.assertIn(0, robs_zdesc["description_targets"])
+            self.assertEqual(robs_zdesc["helpbox_max_lines"].get(0), 1)
+            self.assertIn(0, sum_zdesc["special_transform_targets"])
+            with self.assertRaisesRegex(TextWidthContractError, r"rendered row 2, exceeding 1-row capacity"):
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=(b"line1\x01line2\x00", b"Sword\x00", b"ok\x00"),
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system={},
+                    compiled_direct_talk={},
+                    compiled_direct_box={},
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg={},
+                    compiled_direct_cg_widths={},
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines=robs_zdesc["helpbox_max_lines"],
+                    fixed_label_ids=(),
+                    description_target_ids=robs_zdesc["description_targets"],
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_metrics,
+                    rewrite=False,
+                    native_english=True,
+                )
+
+            # (c) Getter returning message ID 0 preserves BOX/Talk 192px requirement (4924056240)!
+            src_a.write_text(
+                '#include "global.h"\n'
+                "extern void StartBoxDialogue(int x, int y, int msgId, void *parent);\n"
+                "static int GetZeroBoxMsg(void) { return 0; }\n"
+                "void CallZeroBoxGetter(void) { StartBoxDialogue(0, 0, GetZeroBoxMsg(), 0); }\n",
+                encoding="ascii",
+            )
+            _, sum_zget, robs_zget = validate_compiled_references(
+                ctx, target_count=3, return_renderer_observations=True
+            )
+            self.assertIn(0, robs_zget["direct_box"])
+            self.assertIn(0, sum_zget["special_transform_targets"])
+            with self.assertRaisesRegex(TextWidthContractError, r"exceeding 192px"):
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=(b"W" * 35 + b"\x00", b"ok\x00", b"ok\x00"),  # 210px > 192px BOX!
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system={},
+                    compiled_direct_talk={},
+                    compiled_direct_box=robs_zget["direct_box"],
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg={},
+                    compiled_direct_cg_widths={},
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_metrics,
+                    rewrite=False,
+                    native_english=True,
+                )
+
+            # (d) Getter returning out-of-range ID 99 fails reference admission (4924056274)!
+            src_a.write_text(
+                '#include "global.h"\n'
+                "extern void StartHelpBox(int x, int y, int msgId);\n"
+                "static int GetOobHelpMsg(void) { return 99; }\n"
+                "void CallOobHelpGetter(void) { StartHelpBox(0, 0, GetOobHelpMsg()); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()

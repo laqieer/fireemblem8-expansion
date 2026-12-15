@@ -1347,11 +1347,11 @@ def _resolve_description_target_ids(
                 except GeneratedDataError as error:
                     raise GameCatalogError(str(error)) from error
                 for record in records:
-                    for value in (
-                        record.desc_text_id,
-                        getattr(record, "use_desc_text_id", 0),
+                    for is_desc, value in (
+                        (True, record.desc_text_id),
+                        (False, getattr(record, "use_desc_text_id", 0)),
                     ):
-                        if value:
+                        if value or (table == "items" and is_desc and value == 0):
                             if value >= target_count:
                                 raise GameCatalogError(
                                     f"{table}: selected description ID 0x{value:04X} "
@@ -1848,10 +1848,47 @@ def build_game_catalog(
             else None
         )
         compiled_helpbox_max_lines = (
-            renderer_observations["helpbox_max_lines"]
+            dict(renderer_observations["helpbox_max_lines"])
             if renderer_observations is not None
             else None
         )
+        if schema_inputs is not None and "items" in schema_inputs.sources:
+            schema_items = schema_inputs.resolve("items")
+            item_src = Path(schema_inputs.source(schema_items))
+            if not item_src.is_absolute():
+                item_src = repo_root / item_src
+            try:
+                item_records = schema_items.load_records(str(item_src))
+            except GeneratedDataError as error:
+                raise GameCatalogError(str(error)) from error
+            hb_merged = dict(compiled_helpbox_max_lines or {})
+            for rec in item_records:
+                did = rec.desc_text_id
+                if not (0 <= did < target_count):
+                    continue
+                raw_attrs = getattr(rec, "attributes", ())
+                if isinstance(raw_attrs, int):
+                    if raw_attrs & 0x00004000:  # IA_LOCK_3
+                        cap = 3
+                    elif raw_attrs & 0x00000001:  # IA_WEAPON
+                        cap = 1
+                    elif raw_attrs & 0x00000004:  # IA_STAFF
+                        cap = 2
+                    else:
+                        cap = 3
+                else:
+                    aset = set(raw_attrs or ())
+                    if "IA_LOCK_3" in aset:
+                        cap = 3
+                    elif "IA_WEAPON" in aset:
+                        cap = 1
+                    elif "IA_STAFF" in aset:
+                        cap = 2
+                    else:
+                        cap = 3
+                prev = hb_merged.get(did)
+                hb_merged[did] = cap if prev is None else min(prev, cap)
+            compiled_helpbox_max_lines = hb_merged
         width_char_targets = surface_target_ids.get("character_name_40", ())
         width_item_targets = surface_target_ids.get("item_name_56", ())
         all_active_locales = ("en", *enabled_locales)
