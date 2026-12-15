@@ -13,7 +13,7 @@ QUEUE_PATH = ROOT / "texts/locales/mapping/authored_translation_queue.json"
 SHARD_DIR = ROOT / "texts/locales/authored/shards"
 LOCALES = ("ja", "zh-Hans")
 EXPECTED_QUEUE_SHA256 = (
-    "ffdff913a552076928d5cb06634ed75d8983b65c05bb4ecec9aa2b610ffe6ad6"
+    "dc5700b3dbdaac8f4b2071e7bc57094fc6924455ebb99209b757d5690553dd6e"
 )
 EXPECTED_TARGET_IDS = (
     "0x0000",
@@ -84,15 +84,13 @@ EXPECTED_EXPANSION_TEXT = {
             "読み込めません。[X]\n"
         ),
         "0x0D4F": (
-            "このセーブデータは[.][LF]\n"
-            "古い拡張版のものです。[.][LF]\n"
-            "外部ツールを使って[.][LF]\n"
+            "このセーブデータは古い拡張版の[.][LF]\n"
+            "ものです。外部ツールを使って[.][LF]\n"
             "移行できます。[X]\n"
         ),
         "0x0D50": (
-            "このセーブデータは[.][LF]\n"
-            "新しい拡張版のもので[.][LF]\n"
-            "この環境では[.][LF]\n"
+            "このセーブデータは新しい拡張版の[.][LF]\n"
+            "もので、この環境では[.][LF]\n"
             "使用できません。[X]\n"
         ),
         "0x0D51": (
@@ -108,14 +106,12 @@ EXPECTED_EXPANSION_TEXT = {
         "0x0D4D": "存档似乎已损坏，[.][LF]\n无法读取。[X]\n",
         "0x0D4E": "存档的扩展信息[.][LF]\n已经损坏，[.][LF]\n无法读取。[X]\n",
         "0x0D4F": (
-            "此存档来自较旧的[.][LF]\n"
-            "扩展版本，[.][LF]\n"
+            "此存档来自较旧的扩展版本，[.][LF]\n"
             "可使用外部工具[.][LF]\n"
             "进行迁移。[X]\n"
         ),
         "0x0D50": (
-            "此存档来自较新的[.][LF]\n"
-            "扩展版本，[.][LF]\n"
+            "此存档来自较新的扩展版本，[.][LF]\n"
             "当前版本[.][LF]\n"
             "不支持该存档。[X]\n"
         ),

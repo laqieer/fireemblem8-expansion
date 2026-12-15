@@ -16,7 +16,7 @@ SHARD_PATHS = {
 }
 LOCALES = tuple(SHARD_PATHS)
 SOURCE_REVISION = "e6435a8e2f444f0e16cab21713fe052b543d2e6e"
-SOURCE_QUEUE_SHA256 = "ffdff913a552076928d5cb06634ed75d8983b65c05bb4ecec9aa2b610ffe6ad6"
+SOURCE_QUEUE_SHA256 = "dc5700b3dbdaac8f4b2071e7bc57094fc6924455ebb99209b757d5690553dd6e"
 SUBSYSTEM_COUNTS = {"help-tutorial": 33, "shop-arena": 48}
 TOKEN_RE = re.compile(r"\[[^\[\]\r\n]+\]")
 ASCII_WORD_RE = re.compile(r"[A-Za-z]+")

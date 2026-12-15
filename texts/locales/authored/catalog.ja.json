@@ -5,39 +5,39 @@
   "shards": [
     {
       "path": "texts/locales/authored/shards/audit_corrections.ja.json",
-      "sha256": "dbc8ebb294159eddddb209be837e9008f125c5ec786543a26e241b6c0b7016ea",
+      "sha256": "bc48c72e92251a66ddb789ea685e229a8430e18df978ded5d2d75a71a1b69e11",
       "target_count": 40
     },
     {
       "path": "texts/locales/authored/shards/event_expansion.ja.json",
-      "sha256": "1be36b6bd7c1a479645b16e6d81fe2e77793992bfebe5a6ed13023353ae2af39",
+      "sha256": "116a5eec675fec60de27b3ef894b2d0c4f3ce5827631a2a10c4ed3c4bc8325c1",
       "target_count": 46
     },
     {
       "path": "texts/locales/authored/shards/existing_expansion.ja.json",
-      "sha256": "f5217dc8dc6948ed9aa39f1925e973b79ad3f91dd9871381e05cf27566cb9917",
+      "sha256": "fae1cb24844835e40bc96e1d05507ea339e5718736cb67359571620dc2839d98",
       "target_count": 3
     },
     {
       "path": "texts/locales/authored/shards/help_shop.ja.json",
-      "sha256": "a8397a9147f6c0f69670cb9a6e9be5448d5548d1982c695bc9a119b65d74a27a",
+      "sha256": "15f9c665d088c2ed6d0189e75418f43833293dfc9b4526bcacec1b9845c2ccf9",
       "target_count": 81
     },
     {
       "path": "texts/locales/authored/shards/menu.ja.json",
-      "sha256": "aea38ea5c7f97b4d189088f3b584d91f61bb9c66c03acdded4dbb846bc933785",
+      "sha256": "745cfd16a8b293e31fa638ff6d997308635c07eb6d44f6f0a0613314adde7d8c",
       "target_count": 132
     },
     {
       "path": "texts/locales/authored/shards/semantic_corrections.ja.json",
-      "sha256": "18971fdd6d4ac0fcd4ee0e287891e8d01457ffb2ce804dbe1c7d270807e72ace",
+      "sha256": "a698978b890fc1b2e4999b0565c729dd9ea54796b6251ae4370e7a048f9a4060",
       "target_count": 27
     }
   ],
   "source_queue": {
     "path": "texts/locales/mapping/authored_translation_queue.json",
     "revision": "e6435a8e2f444f0e16cab21713fe052b543d2e6e",
-    "sha256": "ffdff913a552076928d5cb06634ed75d8983b65c05bb4ecec9aa2b610ffe6ad6"
+    "sha256": "dc5700b3dbdaac8f4b2071e7bc57094fc6924455ebb99209b757d5690553dd6e"
   },
   "strings": {
     "framework.back": "戻る",
@@ -75,8 +75,8 @@
     "game.expansion.msg_save_compat_header_corrupt": "セーブデータが破損しているようで[.][LF]\n読み込めません。[X]\n",
     "game.expansion.msg_save_compat_legacy": "このセーブデータは[.][LF]\n拡張セーブ形式より古く[.][LF]\nここでは開けません。[X]\n",
     "game.expansion.msg_save_compat_metadata_corrupt": "セーブデータの拡張情報が[.][LF]\n破損しており[.][LF]\n読み込めません。[X]\n",
-    "game.expansion.msg_save_compat_newer": "このセーブデータは[.][LF]\n新しい拡張版のもので[.][LF]\nこの環境では[.][LF]\n使用できません。[X]\n",
-    "game.expansion.msg_save_compat_older": "このセーブデータは[.][LF]\n古い拡張版のものです。[.][LF]\n外部ツールを使って[.][LF]\n移行できます。[X]\n",
+    "game.expansion.msg_save_compat_newer": "このセーブデータは新しい拡張版の[.][LF]\nもので、この環境では[.][LF]\n使用できません。[X]\n",
+    "game.expansion.msg_save_compat_older": "このセーブデータは古い拡張版の[.][LF]\nものです。外部ツールを使って[.][LF]\n移行できます。[X]\n",
     "game.expansion.msg_save_compat_unknown": "このセーブデータは[.][LF]\nここでは使用できません。[X]\n",
     "game.help_tutorial.msg_147": "拠点[X]\n",
     "game.help_tutorial.msg_148": "ＬＶ[X]\n",

@@ -2,130 +2,130 @@
   "assets": {
     "ja.system": {
       "bitmap": {
-        "byte_count": 80448,
+        "byte_count": 80256,
         "format": "16x16 row-major 2bpp, four pixels per byte, low-bit-first",
         "path": "graphics/fonts/grado/ja.system.glyphs.2bpp",
-        "sha256": "fcc8d3ba64471de4b3fbe19d619d74e586f7d5e5d1533e5905d11175faf79e96",
+        "sha256": "dddc3a27e4894c537e41509b6f6fc60e067a32ad4e2974afcd8616da46a4f131",
         "stride_bytes": 64
       },
       "codepoints": {
-        "byte_count": 5028,
+        "byte_count": 5016,
         "format": "sorted unique uint32le Unicode scalar values",
         "path": "graphics/fonts/grado/ja.system.codepoints.u32le",
-        "sha256": "a2eb13244e139909d763089f16e256b830e535857a9d45748fac70b56be5efed"
+        "sha256": "9f7b5dfa0a3525c2e5bcc8dfeb766977cc84cd898e06318016b3b311e5a9161c"
       },
       "febuilder_job": "ja-system",
       "febuilder_style": "item",
-      "glyph_count": 1257,
+      "glyph_count": 1254,
       "locale": "ja",
       "runtime_style": "system",
       "source_priority": {
         "febuilder_fallback_glyph_count": 1,
-        "fehrr_glyph_count": 1256,
+        "fehrr_glyph_count": 1253,
         "source_locale": "fe8j",
         "source_style": "item"
       },
       "widths": {
-        "byte_count": 1257,
+        "byte_count": 1254,
         "format": "uint8 pixel advance array parallel to codepoints",
         "path": "graphics/fonts/grado/ja.system.widths.u8",
-        "sha256": "d1d622e5b941445639c400219e207f0777937e6739fffd58b7e3f30cf474b732"
+        "sha256": "c08e3d14d47f9a9ce7918b75d7e14465094e0ee62141b5e3357e69804674ed79"
       }
     },
     "ja.talk": {
       "bitmap": {
-        "byte_count": 120896,
+        "byte_count": 121088,
         "format": "16x16 row-major 2bpp, four pixels per byte, low-bit-first",
         "path": "graphics/fonts/grado/ja.talk.glyphs.2bpp",
-        "sha256": "e245a56ea13b5514e1c1ae557cf8fe94e714a3e3ca731ca3574e4ea7cbb024ad",
+        "sha256": "282052507682014bc150d66f93944b788b542fb80c215a1c827a49c6a39a61e6",
         "stride_bytes": 64
       },
       "codepoints": {
-        "byte_count": 7556,
+        "byte_count": 7568,
         "format": "sorted unique uint32le Unicode scalar values",
         "path": "graphics/fonts/grado/ja.talk.codepoints.u32le",
-        "sha256": "2dc9cc5ec3e444af8744af4538db288de6cf43ea2cfc0b934b661ba4d2636789"
+        "sha256": "22d62427fee1e2e06c88230334f552beb82baafb34563f63789d34c5be67c359"
       },
       "febuilder_job": "ja-talk",
       "febuilder_style": "text",
-      "glyph_count": 1889,
+      "glyph_count": 1892,
       "locale": "ja",
       "runtime_style": "talk",
       "source_priority": {
         "febuilder_fallback_glyph_count": 12,
-        "fehrr_glyph_count": 1877,
+        "fehrr_glyph_count": 1880,
         "source_locale": "fe8j",
         "source_style": "text"
       },
       "widths": {
-        "byte_count": 1889,
+        "byte_count": 1892,
         "format": "uint8 pixel advance array parallel to codepoints",
         "path": "graphics/fonts/grado/ja.talk.widths.u8",
-        "sha256": "c7290f28b6d83dacfa9d84df0dea228d04feb768044d450e560d42048da2f0dc"
+        "sha256": "7063529ec727faa6d760c76a1fc4705c5861af99576c2898703769d5af86aff2"
       }
     },
     "zh-Hans.system": {
       "bitmap": {
-        "byte_count": 99392,
+        "byte_count": 99200,
         "format": "16x16 row-major 2bpp, four pixels per byte, low-bit-first",
         "path": "graphics/fonts/grado/zh-Hans.system.glyphs.2bpp",
-        "sha256": "bb85cc7ab7feefb59f6352c470c852003082d604265bae951657ce9dfd732a6e",
+        "sha256": "25bd15e38ab68e690c8e895baa83f956d0d3781f32a63e0d29b813f6482ca3de",
         "stride_bytes": 64
       },
       "codepoints": {
-        "byte_count": 6212,
+        "byte_count": 6200,
         "format": "sorted unique uint32le Unicode scalar values",
         "path": "graphics/fonts/grado/zh-Hans.system.codepoints.u32le",
-        "sha256": "507672c16ff5cb6ee652f7735195495ce8126841b0d66a775000f7a8682d5a93"
+        "sha256": "c2aff3df5b9bc2bc20dc1466ba0326aef9392a63322a87f0364d03512c6d528d"
       },
       "febuilder_job": null,
       "febuilder_style": "item",
-      "glyph_count": 1553,
+      "glyph_count": 1550,
       "locale": "zh-Hans",
       "runtime_style": "system",
       "source_priority": {
         "febuilder_fallback_glyph_count": 0,
-        "fehrr_glyph_count": 1553,
+        "fehrr_glyph_count": 1550,
         "source_locale": "fe8cn",
         "source_style": "item"
       },
       "widths": {
-        "byte_count": 1553,
+        "byte_count": 1550,
         "format": "uint8 pixel advance array parallel to codepoints",
         "path": "graphics/fonts/grado/zh-Hans.system.widths.u8",
-        "sha256": "ad12195b283f84680f0542a3ddfc69877fe1be3566457923177112537dc3a4e8"
+        "sha256": "f24dd1186c980f705ee473da57bbbb626e9cdd46768602584b411b54e36b87f5"
       }
     },
     "zh-Hans.talk": {
       "bitmap": {
-        "byte_count": 165440,
+        "byte_count": 165504,
         "format": "16x16 row-major 2bpp, four pixels per byte, low-bit-first",
         "path": "graphics/fonts/grado/zh-Hans.talk.glyphs.2bpp",
-        "sha256": "e5c61b37207debfcef4b93e55665ebf69de00cdf983a7abf7d7a72a12bc4c8b8",
+        "sha256": "83c7e6b6f417b6e6ad7efa8da781875c05dc15953b8e11ebb44381c48626beb3",
         "stride_bytes": 64
       },
       "codepoints": {
-        "byte_count": 10340,
+        "byte_count": 10344,
         "format": "sorted unique uint32le Unicode scalar values",
         "path": "graphics/fonts/grado/zh-Hans.talk.codepoints.u32le",
-        "sha256": "cc8ff991450bcc99c35be6689f9eec12f2229b9c3421c3732841efa5cd58db18"
+        "sha256": "a5e0cec417da671ac0ab697d51b8b7414d222ac84b8831ee8f0d00fec166d5e5"
       },
       "febuilder_job": "zh-Hans-talk",
       "febuilder_style": "text",
-      "glyph_count": 2585,
+      "glyph_count": 2586,
       "locale": "zh-Hans",
       "runtime_style": "talk",
       "source_priority": {
         "febuilder_fallback_glyph_count": 2,
-        "fehrr_glyph_count": 2583,
+        "fehrr_glyph_count": 2584,
         "source_locale": "fe8cn",
         "source_style": "text"
       },
       "widths": {
-        "byte_count": 2585,
+        "byte_count": 2586,
         "format": "uint8 pixel advance array parallel to codepoints",
         "path": "graphics/fonts/grado/zh-Hans.talk.widths.u8",
-        "sha256": "daa5c33f7bc0ae07b10b34d43f48c197c75e96f0de353794dcea87b7378fcaa0"
+        "sha256": "7de7e29c2751ac3da0bc40a0830aaf2d10cf3df4a631c4544985d5b13dc30c7c"
       }
     }
   },
@@ -134,13 +134,13 @@
   "project": "restoration-of-grado",
   "provider_seam": "FE8_PROJECT_FONT_REPLACEMENTS (src/data/localized_font_data.c -> examples/restoration-of-grado/providers/localized_font_data.c)",
   "rom_budget": {
-    "backup_bilingual_en_ja_bytes": 217080,
-    "backup_bilingual_en_zh_hans_bytes": 285528,
+    "backup_bilingual_en_ja_bytes": 217076,
+    "backup_bilingual_en_zh_hans_bytes": 285388,
     "bytes_per_glyph": 69,
-    "primary_trilingual_en_ja_zh_bytes": 502608,
+    "primary_trilingual_en_ja_zh_bytes": 502464,
     "rom_limit_bytes": 33554432,
-    "total_aligned_bytes": 502608,
-    "total_payload_bytes": 502596
+    "total_aligned_bytes": 502464,
+    "total_payload_bytes": 502458
   },
   "schema_version": 2,
   "sources": {
@@ -166,13 +166,13 @@
         "gba-tier2": 29,
         "missing-glyph": 11,
         "punctuation": 45,
-        "same-game": 6930
+        "same-game": 6928
       },
-      "sha256": "ffe9d5531d2956aa91fe578807f081ec245658271be311685af02601b10f25a6"
+      "sha256": "c57df9c1f590a7ed5abdcf0d6817fe39d18f354b2203da1d7d03a18a583016dc"
     },
     "inventory": {
       "path": "examples/restoration-of-grado/fonts/inventory.json",
-      "sha256": "8aef9199d12bf9143056726fa3075ac0014f6c9f9107280611615409751bd496"
+      "sha256": "b2d04deb0256cae4a472e1ca219099386a3f8c29c41aa461b58d6fbc1e887d5c"
     }
   }
 }

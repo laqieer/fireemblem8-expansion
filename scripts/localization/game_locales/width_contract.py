@@ -865,6 +865,10 @@ def _bytewise_ascii_token_width(
         )
     else:
         return 0
+    if not metrics.is_native_english and token_bytes == b"\xE3\x80\x80":
+        # Shared-UTF-8 English (FE8_TEXT_UTF8_ENABLED) handles U+3000 atomically as a 16px space
+        # in Text_DrawStringASCII / Text_DrawCharacterAscii / GetCharTextLenASCII / GetStringTextLenASCII.
+        return 16
     total = 0
     for byte_val in token_bytes:
         if byte_val in metrics.ascii_widths:
@@ -1349,16 +1353,26 @@ def validate_payload_width(
     # For strict ASCII premeasurement (GetStringTextCenteredPos -> GetStringTextLenASCII
     # in src/fontgrp.c:1230-1241), every raw byte > 1 before effective_end (after
     # SetMsgTerminator strips trailing [.] 0x1F runs before [X]) and before 0x00/0x01
-    # dereferences gActiveFont->glyphs[*str] without NULL/'?' fallback.
+    # dereferences gActiveFont->glyphs[*str] (with atomic 3-byte U+3000 skip under FE8_TEXT_UTF8_ENABLED).
     if strict_ascii_glyphs and _uses_bytewise_ascii_system_renderer(metrics, renderer):
-        for raw_byte in payload[:effective_end]:
+        idx = 0
+        while idx < effective_end:
+            raw_byte = payload[idx]
             if raw_byte <= 1:
                 break
+            if (
+                not metrics.is_native_english
+                and idx + 3 <= effective_end
+                and payload[idx : idx + 3] == b"\xE3\x80\x80"
+            ):
+                idx += 3
+                continue
             if raw_byte not in metrics.ascii_widths:
                 raise TextWidthContractError(
                     f"{source_name}: byte 0x{raw_byte:02X} has no glyph in runtime font "
                     "for GetStringTextCenteredPos / GetStringTextLenASCII"
                 )
+            idx += 1
 
     return validate_token_widths(
         tokens,
@@ -1591,7 +1605,7 @@ def _direct_helpbox_target_ids(repo_root: Path, target_count: int) -> Mapping[in
                 target = macros.get(token) if token.startswith("MSG_") else int(token, 0)
                 if target is not None and 0 < target < target_count:
                     found[target] = f"HelpBoxProc.mid help-box consumer in {path.name}"
-        if "StartHelpBox" in source:
+        if "StartHelpBox" in source or "MenuFrozenHelpBox" in source:
             cleaned = re.sub(r"/\*.*?\*/", "", source, flags=re.DOTALL)
             cleaned = re.sub(r"//[^\n]*", "", cleaned)
             for sym in ("gSupplyHelpTextIndexLookup", "msg_list"):
@@ -1604,6 +1618,42 @@ def _direct_helpbox_target_ids(repo_root: Path, target_count: int) -> Mapping[in
                         val = macros.get(tok) if tok.startswith("MSG_") else int(tok, 0)
                         if val is not None and 0 < val < target_count:
                             found[val] = f"StartHelpBox table {sym} consumer in {path.name}"
+            # Follow finite message-ID getter helpers passed directly to HelpBox consumers
+            # (e.g. SaveCompatMenu_GetDiagnosticMsgId -> StartHelpBoxExt_Unk,
+            # GetItemCantUseMsgid -> MenuFrozenHelpBox).
+            for getter_fn in re.findall(
+                r"\b(?:StartHelpBoxExt_Unk|StartHelpBox|StartHelpBox_Unk)\s*\(\s*[^,;{}]+,\s*[^,;{}]+,\s*([A-Za-z_]\w*)\s*\("
+                r"|\bMenuFrozenHelpBox\s*\(\s*[^,;{}]+,\s*([A-Za-z_]\w*)\s*\(",
+                cleaned,
+            ):
+                gname = getter_fn[0] or getter_fn[1]
+                if not gname:
+                    continue
+                for gpath in sorted((repo_root / "src").glob("*.c")):
+                    gsrc = gpath.read_text(encoding="utf-8", errors="replace")
+                    if gname not in gsrc:
+                        continue
+                    gclean = re.sub(r"/\*.*?\*/", "", gsrc, flags=re.DOTALL)
+                    gclean = re.sub(r"//[^\n]*", "", gclean)
+                    gm = re.search(rf"\b{re.escape(gname)}\s*\([^;{{}}]*\)\s*\{{", gclean)
+                    if not gm:
+                        continue
+                    depth = 1
+                    pos = gm.end()
+                    while pos < len(gclean) and depth > 0:
+                        if gclean[pos] == "{":
+                            depth += 1
+                        elif gclean[pos] == "}":
+                            depth -= 1
+                        pos += 1
+                    body = gclean[gm.end() : pos - 1]
+                    for tok in re.findall(
+                        r"\breturn\s+(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*;",
+                        body,
+                    ):
+                        val = macros.get(tok) if tok.startswith("MSG_") else int(tok, 0)
+                        if val is not None and 0 < val < target_count:
+                            found[val] = f"HelpBox getter {gname} consumer in {gpath.name}"
     return found
 
 

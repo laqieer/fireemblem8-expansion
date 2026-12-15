@@ -706,15 +706,26 @@ def build_fixed_width_label_metrics(
                         total_px = 0
                         if is_bytewise_en:
                             # English labels and English fallbacks run GetStringTextLenASCII
-                            # (src/fontgrp.c:1230-1241), indexing glyphs[b] directly without
-                            # a NULL guard even in shared-UTF-8 multilingual ROMs.
+                            # (src/fontgrp.c:1230-1241), consuming UTF-8 U+3000 atomically as a
+                            # 16px space when FE8_TEXT_UTF8_ENABLED (!is_native_en) and indexing
+                            # glyphs[b] directly for all other bytes.
                             eff_end = (
                                 tokens[trailing_1f_start - 1].offset
                                 + tokens[trailing_1f_start - 1].length
                                 if trailing_1f_start > 0
                                 else 0
                             )
-                            for byte_val in payload[:eff_end]:
+                            idx = 0
+                            while idx < eff_end:
+                                if (
+                                    not is_native_en
+                                    and idx + 3 <= eff_end
+                                    and payload[idx : idx + 3] == b"\xE3\x80\x80"
+                                ):
+                                    total_px += 16
+                                    idx += 3
+                                    continue
+                                byte_val = payload[idx]
                                 if byte_val not in ascii_widths:
                                     raise FixedWidthLabelError(
                                         f"{locale}/{surface}/0x{target:04X}: raw byte "
@@ -722,6 +733,7 @@ def build_fixed_width_label_metrics(
                                         "GetStringTextLenASCII"
                                     )
                                 total_px += ascii_widths[byte_val]
+                                idx += 1
                         else:
                             for scalar in scalars:
                                 total_px += _scalar_width(scalar, metrics)
