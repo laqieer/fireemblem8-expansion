@@ -35,12 +35,14 @@ state/save/guide/choice providers, and `#316` wired release text providers
 `FE8_PROJECT_ENGLISH_DEFINITIONS`, and `FE8_PROJECT_AUTHORED_LOCALES`;
 `reference` is preserved for existing `#327` tests):
 
-| Profile | Locales | Default | ROM Used / 32 MiB | ROM Free | EWRAM Used / 256 KiB | IWRAM Stack Headroom (`__sp_usr=0x03007E00`) | `gMsgTable` Slots | Compiled Epoch | Config Fingerprint |
-|---|---|---|---:|---:|---:|---:|---:|---:|---|
-| `primary` | `en,ja,zh-Hans` | `en` | 19,109,136 B (56.95%) | 14,445,296 B (13.78 MiB) | 260,712 B (1,432 B free) | 4,368 B | 3,535 | 256 | `d970d17368ff5385` |
-| `en-backup` | `en` | `en` | 16,776,960 B (50.00%) | 16,777,472 B (16.00 MiB) | 259,088 B (3,056 B free) | 5,648 B | 3,535 | 256 | `b4760e1431bbc8de` |
-| `ja-backup` | `en,ja` | `ja` | 18,198,688 B (54.24%) | 15,355,744 B (14.64 MiB) | 260,676 B (1,468 B free) | 4,368 B | 3,535 | 256 | `5e9607f78504b689` |
-| `zh-Hans-backup` | `en,zh-Hans` | `zh-Hans` | 18,242,904 B (54.37%) | 15,311,528 B (14.60 MiB) | 260,676 B (1,468 B free) | 4,368 B | 3,535 | 256 | `3c7551a73a6fc67f` |
+| Profile | Locales | Default | ROM Used / 32 MiB | ROM Free | Full-Corpus Text (`en`/`ja`/`zh-Hans`) | Free After Full-Corpus Text | EWRAM Used / 256 KiB | IWRAM Stack Headroom (`__sp_usr=0x03007E00`) | `gMsgTable` Slots | Compiled Epoch | Config Fingerprint |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| `primary` | `en,ja,zh-Hans` | `en` | 19,109,136 B (56.95%) | 14,445,296 B (13.78 MiB) | 1,476,855 B | 12,968,441 B (12.37 MiB) | 260,712 B (1,432 B free) | 4,368 B | 3,535 | 256 | `d970d17368ff5385` |
+| `en-backup` | `en` | `en` | 16,776,960 B (50.00%) | 16,777,472 B (16.00 MiB) | 276,062 B | 16,501,410 B (15.74 MiB) | 259,088 B (3,056 B free) | 5,648 B | 3,535 | 256 | `b4760e1431bbc8de` |
+| `ja-backup` | `en,ja` | `ja` | 18,198,688 B (54.24%) | 15,355,744 B (14.64 MiB) | 586,973 B | 14,768,771 B (14.08 MiB) | 260,676 B (1,468 B free) | 4,368 B | 3,535 | 256 | `5e9607f78504b689` |
+| `zh-Hans-backup` | `en,zh-Hans` | `zh-Hans` | 18,242,904 B (54.37%) | 15,311,528 B (14.60 MiB) | 1,165,944 B | 14,145,584 B (13.49 MiB) | 260,676 B (1,468 B free) | 4,368 B | 3,535 | 256 | `3c7551a73a6fc67f` |
+
+Full-corpus Huffman storage measured across all authoritative `laqieer/Restoration_of_Grado-Design@7dbecc6c` manuscripts (69 files per locale via `qualify_m0b.py --design-repo`): `en` = 276,062 B (238,234 B compressed + 19,052 B tree + 18,776 B pointers), `ja` = 310,911 B (267,663 B + 24,508 B + 18,740 B), `zh-Hans` = 889,882 B (794,518 B + 38,372 B + 56,992 B upper bound). When `--design-repo` is omitted offline, `qualify_m0b.py` explicitly reports full-corpus message storage in `pending_deterministic_criteria` (`deterministic_checks_passed = false`).
 
 Non-locale ELF symbol parity and compiled ROM bindings verified identically across all four linked ELFs/ROMs:
 - `gUnitArrayBlue = 4464 B` (62 × 72 B), `gUnitArrayRed = 3600 B` (50 × 72 B),
@@ -106,12 +108,13 @@ python3 examples/restoration-of-grado/m0b/qualify_m0b.py check-corpus
 python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m0b_qualification -v
 
 # Build and boot-verify all four §2.3 32 MiB release profiles and verify linked ELFs
+# (pass --design-repo <path-to-Restoration_of_Grado-Design> to include full-corpus manuscript storage)
 for prof in primary en-backup ja-backup zh-Hans-backup; do
   make FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE="$prof" MODERN_BUILD_ROOT=build/m0b -j$(nproc)
 done
-python3 examples/restoration-of-grado/m0b/qualify_m0b.py check-all --build-root build/m0b
+python3 examples/restoration-of-grado/m0b/qualify_m0b.py check-all --build-root build/m0b --design-repo /path/to/Restoration_of_Grado-Design
 
-# Headless libmGBA trilingual selector + JA/zh-Hans commitment + soft-reset persistence
+# Headless libmGBA trilingual primary (3-locale) selector + JA/zh-Hans commitment + soft-reset persistence
 python3 tools/gba-playtest/gba_playtest.py capture \
   --rom build/m0b/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.gba \
   --elf build/m0b/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.elf \
@@ -127,6 +130,18 @@ python3 tools/gba-playtest/gba_playtest.py capture \
   --elf build/m0b/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.elf \
   --scenario tools/gba-playtest/scenarios/locale-cjk-softreset-persistence-modern-debug.json \
   --output /tmp/grado-m0b-sr.json
+
+# Profile-specific 2-locale backup scenarios (enabled_count == 2; DOWN+A commits ja or zh-Hans)
+python3 tools/gba-playtest/gba_playtest.py capture \
+  --rom build/m0b/projects/restoration-of-grado/ja-backup/release/aapcs/fireemblem8.gba \
+  --elf build/m0b/projects/restoration-of-grado/ja-backup/release/aapcs/fireemblem8.elf \
+  --scenario examples/restoration-of-grado/m0b/scenarios/grado-ja-backup-first-start.json \
+  --output /tmp/grado-m0b-ja-backup.json
+python3 tools/gba-playtest/gba_playtest.py capture \
+  --rom build/m0b/projects/restoration-of-grado/zh-Hans-backup/release/aapcs/fireemblem8.gba \
+  --elf build/m0b/projects/restoration-of-grado/zh-Hans-backup/release/aapcs/fireemblem8.elf \
+  --scenario examples/restoration-of-grado/m0b/scenarios/grado-zh-hans-backup-first-start.json \
+  --output /tmp/grado-m0b-zh-backup.json
 ```
 
 ## Dependencies and Conflicts
@@ -161,9 +176,12 @@ python3 tools/gba-playtest/gba_playtest.py capture \
   2. Run `python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m0b_qualification scripts.localization.game_catalog.tests.test_grado_narrative_bindings scripts.fonttools.cjk.tests.test_grado_fonts -v`.
   3. Build and boot-verify all four §2.3 profiles (`primary`, `en-backup`,
      `ja-backup`, `zh-Hans-backup`) under a fresh `MODERN_BUILD_ROOT` and run
-     `qualify_m0b.py check-all --build-root <dir>`.
-  4. Run the headless libmGBA selector/persistence scenarios against the linked
-     `primary`, `ja-backup`, and `zh-Hans-backup` ROM/ELF pairs.
+     `qualify_m0b.py check-all --build-root <dir> --design-repo <design-repo-path>`.
+  4. Run the 3-locale headless libmGBA selector/persistence scenarios against
+     the linked `primary` ROM/ELF pair, and the 2-locale profile-specific
+     scenarios (`examples/restoration-of-grado/m0b/scenarios/grado-ja-backup-first-start.json`
+     and `grado-zh-hans-backup-first-start.json`) against the linked `ja-backup`
+     and `zh-Hans-backup` ROM/ELF pairs.
 - **Expected result:** All four 32 MiB ROMs link, boot-verify, pass
   `verify_rom_header` and bytewise ELF-to-ROM binding, link all 3,535 wired
   message slots (`3,414` stock + `121` Grado narrative segments), satisfy

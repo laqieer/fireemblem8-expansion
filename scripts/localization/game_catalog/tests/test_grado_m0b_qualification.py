@@ -155,8 +155,9 @@ class GradoM0bQualificationTests(unittest.TestCase):
             def _prof_of(elf: Path) -> str:
                 return elf.parents[2].name
 
-            # 1. Positive control: all 4 profiles satisfy budgets, parity, epoch 256,
-            #    wired 3,535-slot gMsgTable, header/ELF binding, and CJK font isolation.
+            # 1. Positive control (offline): all 4 profiles satisfy budgets, parity, epoch 256,
+            #    wired 3,535-slot gMsgTable, header/ELF binding, and CJK font isolation;
+            #    without --design-repo, full-corpus storage is honestly recorded as pending (4925653417).
             with (
                 mock.patch.object(self.mod, "verify_rom_header", side_effect=_fake_verify_rom_header),
                 mock.patch.object(self.mod.subprocess, "run", side_effect=_fake_objcopy_runner(elf_bins)),
@@ -165,7 +166,9 @@ class GradoM0bQualificationTests(unittest.TestCase):
             ):
                 rep = self.mod.check_built_roms(base, repo_root=ROOT)
             self.assertEqual(rep["go_decision"], "conditional-primary")
-            self.assertTrue(rep["deterministic_checks_passed"])
+            self.assertFalse(rep["deterministic_checks_passed"])
+            self.assertFalse(rep["full_corpus_storage_measured"])
+            self.assertTrue(rep["pending_deterministic_criteria"])
             self.assertTrue(rep["pending_manual_criteria"])
             self.assertFalse(rep["contingency_required"])
             self.assertFalse(rep["profiles"]["en-backup"]["has_ja_cjk_font"])
@@ -175,6 +178,36 @@ class GradoM0bQualificationTests(unittest.TestCase):
             self.assertEqual(rep["profiles"]["primary"]["compiled_save_compat_epoch"], 256)
             self.assertEqual(rep["profiles"]["primary"]["msg_table_entries"], 3535)
             self.assertTrue(rep["profiles"]["primary"]["elf_rom_bound"])
+
+            # 1b. Positive control with --design-repo measures full-corpus message storage per profile
+            #     and clears pending_deterministic_criteria (4925653417).
+            design_stub = base / "design-stub"
+            for rel, body in (
+                ("docs/05_scripts/locales/en/ch00.md", "Amelia: The empire has fallen.\n"),
+                ("docs/05_scripts/locales/ja/ch00.md", "アメリア：帝国は終わった。\n"),
+                ("docs/05_scripts/chapters/CH00.md", "阿米莉娅：帝国结束了。\n"),
+                ("docs/05_scripts/supports/S01.md", "对话测试。\n"),
+                ("docs/05_scripts/ENDING_SCRIPTS.md", "结局文本。\n"),
+                ("docs/05_scripts/locales/EARLY_UI_TEXT.md", "UI 文本。\n"),
+            ):
+                p = design_stub / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(body, encoding="utf-8")
+            with (
+                mock.patch.object(self.mod, "verify_rom_header", side_effect=_fake_verify_rom_header),
+                mock.patch.object(self.mod.subprocess, "run", side_effect=_fake_objcopy_runner(elf_bins)),
+                mock.patch.object(self.mod, "_read_elf_sections", side_effect=lambda elf, _r: _baseline_sections()),
+                mock.patch.object(self.mod, "_read_elf_symbols", side_effect=lambda elf, _n: _baseline_symbols(_prof_of(elf))),
+            ):
+                rep_full = self.mod.check_built_roms(base, repo_root=ROOT, design_repo=design_stub)
+            self.assertTrue(rep_full["deterministic_checks_passed"])
+            self.assertTrue(rep_full["full_corpus_storage_measured"])
+            self.assertEqual(rep_full["pending_deterministic_criteria"], [])
+            self.assertGreater(rep_full["profiles"]["primary"]["full_corpus_message_storage_bytes"], 0)
+            self.assertLess(
+                rep_full["profiles"]["en-backup"]["full_corpus_message_storage_bytes"],
+                rep_full["profiles"]["primary"]["full_corpus_message_storage_bytes"],
+            )
 
             # 2. Negative control: ROM free headroom below M1-M8 reserve must fail loudly.
             with (
@@ -220,21 +253,35 @@ class GradoM0bQualificationTests(unittest.TestCase):
                 with self.assertRaisesRegex(M0bQualificationError, "non-locale symbol size parity drift"):
                     self.mod.check_built_roms(base, repo_root=ROOT)
 
-            # 5. Negative control: leaked CJK font table in en-backup must fail loudly.
-            def _leaked_cjk(elf: Path, _n: str):
+            # 5. Negative control: partial (single-table) CJK font leakage in disabled profile must fail loudly (4925653518).
+            def _leaked_cjk_single_table(elf: Path, _n: str):
                 s = _baseline_symbols(_prof_of(elf))
                 if _prof_of(elf) == "en-backup":
                     s["gLocalizedFontJaSystemWidths"] = (0x08800000, 1495)
-                    s["gLocalizedFontJaTalkWidths"] = (0x08810000, 1892)
                 return s
 
             with (
                 mock.patch.object(self.mod, "verify_rom_header", side_effect=_fake_verify_rom_header),
                 mock.patch.object(self.mod.subprocess, "run", side_effect=_fake_objcopy_runner(elf_bins)),
                 mock.patch.object(self.mod, "_read_elf_sections", side_effect=lambda elf, _r: _baseline_sections()),
-                mock.patch.object(self.mod, "_read_elf_symbols", side_effect=_leaked_cjk),
+                mock.patch.object(self.mod, "_read_elf_symbols", side_effect=_leaked_cjk_single_table),
             ):
-                with self.assertRaisesRegex(M0bQualificationError, "ja font presence True != expected False"):
+                with self.assertRaisesRegex(M0bQualificationError, "leaked ja CJK font symbol"):
+                    self.mod.check_built_roms(base, repo_root=ROOT)
+
+            def _leaked_zh_single_table(elf: Path, _n: str):
+                s = _baseline_symbols(_prof_of(elf))
+                if _prof_of(elf) == "ja-backup":
+                    s["gLocalizedFontZhHansTalkWidths"] = (0x08830000, 2586)
+                return s
+
+            with (
+                mock.patch.object(self.mod, "verify_rom_header", side_effect=_fake_verify_rom_header),
+                mock.patch.object(self.mod.subprocess, "run", side_effect=_fake_objcopy_runner(elf_bins)),
+                mock.patch.object(self.mod, "_read_elf_sections", side_effect=lambda elf, _r: _baseline_sections()),
+                mock.patch.object(self.mod, "_read_elf_symbols", side_effect=_leaked_zh_single_table),
+            ):
+                with self.assertRaisesRegex(M0bQualificationError, "leaked zh-Hans CJK font symbol"):
                     self.mod.check_built_roms(base, repo_root=ROOT)
 
             # 6. Negative control: stale/mismatched .gba vs .elf bytes must fail loudly.
@@ -275,6 +322,34 @@ class GradoM0bQualificationTests(unittest.TestCase):
             ):
                 with self.assertRaisesRegex(M0bQualificationError, "compiled ROM save_compat_epoch=2 != 256"):
                     self.mod.check_built_roms(base, repo_root=ROOT)
+
+            # 9. Negative control: unaccepted per-locale catalog lqa_status fails corpus check (4925653479).
+            orig_read_text = Path.read_text
+
+            def _tamper_ja_lqa(path_self: Path, *args, **kwargs):
+                txt = orig_read_text(path_self, *args, **kwargs)
+                if path_self.name == "catalog.ja.json":
+                    doc = json.loads(txt)
+                    doc["lqa_status"] = "draft-unreviewed"
+                    return json.dumps(doc)
+                return txt
+
+            with mock.patch.object(Path, "read_text", _tamper_ja_lqa):
+                with self.assertRaisesRegex(M0bQualificationError, r"catalog\.ja\.json has unaccepted lqa_status"):
+                    self.mod.check_corpus_and_glyphs(ROOT)
+
+            # 10. Verify 2-locale backup scenarios assert enabled_count == 2 and target locale ids (4925653555).
+            for sc_name, exp_loc_hex in (
+                ("grado-ja-backup-first-start.json", "0x01"),
+                ("grado-zh-hans-backup-first-start.json", "0x02"),
+            ):
+                sc_path = ROOT / "examples/restoration-of-grado/m0b/scenarios" / sc_name
+                sc_doc = json.loads(sc_path.read_text(encoding="utf-8"))
+                cp0_probes = {p["address"]: p["expected"] for p in sc_doc["checkpoints"][0]["probes"]}
+                cp1_probes = {p["address"]: p["expected"] for p in sc_doc["checkpoints"][1]["probes"]}
+                self.assertEqual(cp0_probes["gExpansionLanguageMenuProbe+0x08"], "0x02")
+                self.assertEqual(cp1_probes["gExpansionLanguageMenuProbe+0x08"], "0x02")
+                self.assertEqual(cp1_probes["gExpansionLanguageMenuProbe+0x07"], exp_loc_hex)
 
     def test_authored_locale_extends_overlay_and_project_control_tokens(self):
         from scripts.localization.game_catalog.build import (

@@ -313,7 +313,7 @@ def check_corpus_and_glyphs(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
                 f"speaker {sp_id} not bound to #325 authored-original portrait ({exp_pid}/{exp_fid}): {sp!r}"
             )
 
-    if bindings["design_source"].get("lqa_status") != "ai-lqa-accepted":
+    if bindings["design_source"].get("lqa_status") not in ("ai-lqa-accepted", "human-lqa-accepted"):
         raise M0bQualificationError(
             f"unexpected design_source.lqa_status={bindings['design_source'].get('lqa_status')!r}"
         )
@@ -331,8 +331,16 @@ def check_corpus_and_glyphs(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     rend_by_seg = {seg["segment_id"]: seg["renderer"] for seg in bindings["segments"]}
     defs = load_english_definitions(text_dir / "textdefs.txt")
     huffman_stats: dict[str, dict[str, int]] = {}
+    locale_lqa_statuses: dict[str, str] = {}
     for loc in ("en", "ja", "zh-Hans"):
         cat = json.loads((text_dir / f"catalog.{loc}.json").read_text(encoding="utf-8"))
+        cat_lqa = cat.get("lqa_status")
+        if cat_lqa not in ("ai-lqa-accepted", "human-lqa-accepted"):
+            raise M0bQualificationError(
+                f"catalog.{loc}.json has unaccepted lqa_status={cat_lqa!r} "
+                "(expected 'ai-lqa-accepted' or 'human-lqa-accepted')"
+            )
+        locale_lqa_statuses[loc] = cat_lqa
         encoded_streams: list[bytes] = []
         for seg_id, text in sorted(cat["strings"].items()):
             if loc in ("ja", "zh-Hans"):
@@ -377,8 +385,66 @@ def check_corpus_and_glyphs(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         "release_providers": release_providers,
         "authored_original_portraits": sorted(expected_originals.keys()),
         "lqa_status": bindings["design_source"]["lqa_status"],
+        "locale_lqa_statuses": locale_lqa_statuses,
         "huffman_roundtrip": huffman_stats,
     }
+
+
+def measure_full_corpus_message_storage(design_repo: Path) -> dict[str, dict[str, int]]:
+    """Measure exact Huffman-compressed full-corpus manuscript storage per locale from Restoration_of_Grado-Design."""
+    scripts_root = design_repo.resolve() / "docs/05_scripts"
+    if not scripts_root.is_dir():
+        raise M0bQualificationError(
+            f"design repository missing docs/05_scripts directory: {scripts_root}"
+        )
+    locale_roots: dict[str, tuple[Path, ...]] = {
+        "en": (scripts_root / "locales/en",),
+        "ja": (scripts_root / "locales/ja",),
+        "zh-Hans": (
+            scripts_root / "chapters",
+            scripts_root / "supports",
+            scripts_root / "ENDING_SCRIPTS.md",
+            scripts_root / "locales/EARLY_UI_TEXT.md",
+        ),
+    }
+    measured: dict[str, dict[str, int]] = {}
+    for loc, roots in locale_roots.items():
+        files: list[Path] = []
+        for rd in roots:
+            if rd.is_file():
+                files.append(rd)
+            elif rd.is_dir():
+                files.extend(sorted(rd.rglob("*.md")))
+        if not files:
+            raise M0bQualificationError(f"no authoritative {loc} manuscript files under {scripts_root}")
+        entries: list[bytes] = []
+        for fpath in files:
+            for line in fpath.read_text(encoding="utf-8").splitlines():
+                stripped = line.strip()
+                if (
+                    not stripped
+                    or stripped.startswith("#")
+                    or stripped.startswith(">")
+                    or stripped.startswith("---")
+                    or stripped.startswith("```")
+                ):
+                    continue
+                entries.append(stripped.encode("utf-8") + b"\x00")
+        huff = build_catalog(tuple(entries), suffix_share=True, bit_framed=True)
+        raw_bytes = sum(len(e) for e in entries)
+        compressed_bytes = len(huff.compressed_blob)
+        huffman_table_bytes = len(huff.nodes) * 4
+        pointer_table_bytes = len(entries) * 4
+        measured[loc] = {
+            "files": len(files),
+            "entries": len(entries),
+            "raw_bytes": raw_bytes,
+            "compressed_bytes": compressed_bytes,
+            "huffman_table_bytes": huffman_table_bytes,
+            "pointer_table_bytes": pointer_table_bytes,
+            "total_storage_bytes": compressed_bytes + huffman_table_bytes + pointer_table_bytes,
+        }
+    return measured
 
 
 def _read_elf_sections(elf_path: Path, readelf: str) -> list[dict[str, Any]]:
@@ -430,6 +496,7 @@ def check_built_roms(
     repo_root: Path = REPO_ROOT,
     profiles: Sequence[str] = tuple(EXPECTED_RELEASE_PROFILES.keys()),
     config: str = "release",
+    design_repo: Path | None = None,
 ) -> dict[str, Any]:
     """Verify ROM/ELF identity, metadata, save epoch, Grado text, budgets, and 4-profile parity."""
     import tempfile
@@ -614,16 +681,30 @@ def check_built_roms(
                 f"{parity_sizes} != {parity_ref}"
             )
 
-        # 6. Verify intentional locale font isolation (en-backup must NOT embed CJK font tables).
+        # 6. Verify intentional locale font isolation:
+        #    enabled locales require both System and Talk tables; disabled locales
+        #    must NOT contain ANY matching locale font symbol (catching single-table leakage, 4925653518).
+        ja_font_syms = sorted(s for s in syms if s.startswith("gLocalizedFontJa"))
+        zh_font_syms = sorted(s for s in syms if s.startswith("gLocalizedFontZhHans"))
         has_ja_font = "gLocalizedFontJaSystemWidths" in syms and "gLocalizedFontJaTalkWidths" in syms
         has_zh_font = "gLocalizedFontZhHansSystemWidths" in syms and "gLocalizedFontZhHansTalkWidths" in syms
-        if has_ja_font != ("ja" in expected["cjk_locales"]):
+        if "ja" in expected["cjk_locales"]:
+            if not has_ja_font:
+                raise M0bQualificationError(
+                    f"profile {prof}: missing required ja CJK font tables (found {ja_font_syms})"
+                )
+        elif ja_font_syms:
             raise M0bQualificationError(
-                f"profile {prof}: ja font presence {has_ja_font} != expected {'ja' in expected['cjk_locales']}"
+                f"profile {prof}: leaked ja CJK font symbol(s) in disabled profile: {ja_font_syms}"
             )
-        if has_zh_font != ("zh-Hans" in expected["cjk_locales"]):
+        if "zh-Hans" in expected["cjk_locales"]:
+            if not has_zh_font:
+                raise M0bQualificationError(
+                    f"profile {prof}: missing required zh-Hans CJK font tables (found {zh_font_syms})"
+                )
+        elif zh_font_syms:
             raise M0bQualificationError(
-                f"profile {prof}: zh-Hans font presence {has_zh_font} != expected {'zh-Hans' in expected['cjk_locales']}"
+                f"profile {prof}: leaked zh-Hans CJK font symbol(s) in disabled profile: {zh_font_syms}"
             )
 
         per_profile[prof] = {
@@ -647,9 +728,35 @@ def check_built_roms(
             "parity_data_sizes": parity_sizes,
         }
 
+    full_corpus_storage: dict[str, dict[str, int]] | None = None
+    pending_deterministic: list[str] = []
+    if design_repo is not None:
+        full_corpus_storage = measure_full_corpus_message_storage(design_repo)
+        for prof, pdata in per_profile.items():
+            raw_enabled = EXPECTED_RELEASE_PROFILES[prof]["enabled_locales"]
+            enabled = raw_enabled.split(",") if isinstance(raw_enabled, str) else list(raw_enabled)
+            corpus_bytes = sum(full_corpus_storage[loc]["total_storage_bytes"] for loc in enabled)
+            after_corpus_free = pdata["rom_free_bytes"] - corpus_bytes
+            pdata["full_corpus_message_storage_bytes"] = corpus_bytes
+            pdata["rom_free_after_full_corpus_bytes"] = after_corpus_free
+            if after_corpus_free < M1_TO_M8_REMAINING_ROM_RESERVE_BYTES:
+                raise M0bQualificationError(
+                    f"profile {prof}: ROM headroom after full-corpus message storage "
+                    f"({after_corpus_free} B) < required M1-M8 reserve "
+                    f"{M1_TO_M8_REMAINING_ROM_RESERVE_BYTES} B"
+                )
+    else:
+        pending_deterministic.append(
+            "full-corpus campaign/support/ending message storage per profile "
+            "(supply --design-repo <path> to measure all authoritative manuscripts per locale)"
+        )
+
     return {
         "go_decision": "conditional-primary",
-        "deterministic_checks_passed": True,
+        "deterministic_checks_passed": not pending_deterministic,
+        "full_corpus_storage_measured": full_corpus_storage is not None,
+        "full_corpus_storage": full_corpus_storage,
+        "pending_deterministic_criteria": pending_deterministic,
         "pending_manual_criteria": [
             "physical GBA/flashcart hardware boot and visual legibility verification (unexecuted on headless Linux host)"
         ],
@@ -667,9 +774,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_roms = sub.add_parser("check-roms", help="Verify ROM/RAM/stack budgets and 4-profile parity on linked ELFs.")
     p_roms.add_argument("--build-root", type=Path, required=True)
     p_roms.add_argument("--config", default="release")
+    p_roms.add_argument("--design-repo", type=Path, default=None)
     p_all = sub.add_parser("check-all", help="Run profile, corpus, and linked-ROM M0B checks.")
     p_all.add_argument("--build-root", type=Path, default=None)
     p_all.add_argument("--config", default="release")
+    p_all.add_argument("--design-repo", type=Path, default=None)
 
     args = parser.parse_args(argv)
     try:
@@ -678,14 +787,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.cmd == "check-corpus":
             out = check_corpus_and_glyphs()
         elif args.cmd == "check-roms":
-            out = check_built_roms(args.build_root, config=args.config)
+            out = check_built_roms(
+                args.build_root, config=args.config, design_repo=args.design_repo
+            )
         else:
             out = {
                 "profiles": check_profiles(),
                 "corpus": check_corpus_and_glyphs(),
             }
             if args.build_root is not None:
-                out["roms"] = check_built_roms(args.build_root, config=args.config)
+                out["roms"] = check_built_roms(
+                    args.build_root, config=args.config, design_repo=args.design_repo
+                )
     except M0bQualificationError as err:
         print(f"ERROR: {err}", file=sys.stderr)
         return 1
