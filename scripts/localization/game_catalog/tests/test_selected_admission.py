@@ -3835,6 +3835,74 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, "unreconstructable queue mutation"):
                 validate_compiled_references(ctx, target_count=3)
 
+            # 40 (Round-36).
+            # (a) Scoped DWARF cast typedefs: distinct function-local `typedef u16 MessageId` vs
+            #     `typedef u8 MessageId` do NOT overwrite each other (4924131100)!
+            src.write_text(
+                '#include "global.h"\n'
+                "static const int gScopedIds[1] = { 257 };\n"
+                "void FnWideTypedef(int i) {\n"
+                "    typedef u16 MessageId;\n"
+                "    GetStringFromIndex((MessageId)gScopedIds[i]);\n"
+                "}\n"
+                "void FnNarrowTypedef(int i) {\n"
+                "    typedef u8 MessageId;\n"
+                "    GetStringFromIndex((MessageId)gScopedIds[i]);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+            _, _, scoped_refs, *_ = _ci._parse_tree_original(
+                ";; Function FnA\n{\n  GetStringFromIndex ((MessageId) gIds[i]);\n}\n"
+                ";; Function FnB\n{\n  GetStringFromIndex ((MessageId) gIds[i]);\n}\n"
+                ";; Function FnAmbig\n{\n  GetStringFromIndex ((MessageId) gIds[i]);\n}\n",
+                typedef_int_specs={
+                    ("FnA", "MessageId"): (16, False),
+                    ("FnB", "MessageId"): (8, False),
+                    ("FnAmbig", "MessageId"): None,
+                },
+            )
+            by_caller = {r["caller"]: r for r in scoped_refs}
+            self.assertEqual(by_caller["FnA"].get("casts"), [[16, False]])
+            self.assertEqual(by_caller["FnB"].get("casts"), [[8, False]])
+            self.assertIn("unresolved_expr", by_caller["FnAmbig"])
+
+            # (b) Local string-initialized `signed char msgId[1] = "\377"` emits -1 (REJECTED),
+            #     while `unsigned char msgId[1] = "\377"` emits 255 (ACCEPTED for target_count=256) (4924131152)!
+            src.write_text(
+                '#include "global.h"\n'
+                "struct SignedByteMsg { signed char msgId[1]; };\n"
+                'void UseSignedStrInit(int i) { struct SignedByteMsg r = { .msgId = "\\377" }; GetStringFromIndex(r.msgId[i]); }\n',
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=256)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "struct UnsignedByteMsg { unsigned char msgId[1]; };\n"
+                'void UseUnsignedStrInit(int i) { struct UnsignedByteMsg r = { .msgId = "\\377" }; GetStringFromIndex(r.msgId[i]); }\n',
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=256)
+
+            # (c) Retained-field mutations (`++`, compound `+=`, nonliteral local-struct write)
+            #     are rejected rather than validating only the initial value (4924131197)!
+            for mut_stmt in ("row.msgId++;", "++row.msgId;", "row.msgId += 1;", "row.msgId = dyn;"):
+                src.write_text(
+                    '#include "global.h"\n'
+                    "struct MutRow { u16 msgId; };\n"
+                    "void MutateField(int dyn) {\n"
+                    "    struct MutRow row = { .msgId = 2 };\n"
+                    f"    {mut_stmt}\n"
+                    "    GetStringFromIndex(row.msgId);\n"
+                    "}\n",
+                    encoding="ascii",
+                )
+                with self.assertRaisesRegex(CompiledInputError, "unresolved mutation of retained message field"):
+                    validate_compiled_references(ctx, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()
