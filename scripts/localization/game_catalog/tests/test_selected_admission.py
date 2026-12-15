@@ -4251,6 +4251,108 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
                 validate_compiled_references(ctx, target_count=3)
 
+            # 36 (Round-41 — review 6345516698):
+            # (a) Scalar mutations and unresolved reassignments propagate through copies and fail
+            #     closed on direct calls, shop bases, and fields rather than admitting stale values (4925050908):
+            src.write_text(
+                '#include "global.h"\n'
+                "void MutatedLitCall(void) { int id = 2; ++id; GetStringFromIndex(id); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "static const u16 sMutTbl[1] = { 2 };\n"
+                "void MutatedTableCopy(int i) {\n"
+                "    int id = sMutTbl[i];\n"
+                "    ++id;\n"
+                "    int copy = id;\n"
+                "    GetStringFromIndex(copy);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "void MutatedLitCopyAndArith(void) {\n"
+                "    int id = 2;\n"
+                "    int copy = id * 2;\n"
+                "    GetStringFromIndex(copy);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "struct MutFieldRow { u16 msgId; };\n"
+                "void MutatedLitField(struct MutFieldRow *row) {\n"
+                "    int id = 2;\n"
+                "    ++id;\n"
+                "    row->msgId = id;\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved mutation"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (b) Assignment-expression call operands validate their RHS or fail closed (4925050968):
+            src.write_text(
+                '#include "global.h"\n'
+                "void AssignExprBad(void) { int id = 1; GetStringFromIndex(id = 99); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "void CompoundAssignExprBad(void) { int id = 2; GetStringFromIndex(id += 1); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n#include "bmshop.h"\n'
+                "int CONST_DATA gShopDialogueOffsetLut[3] = { 0, 1, 2 };\n"
+                "void AssignExprShopBad(struct ProcShop *proc) { int base = 0; StartShopDialogue(base = 2, proc); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=4)
+
+            # (c) Unsupported arithmetic/bitwise expressions over literal-backed scalars fail closed (4925051025):
+            src.write_text(
+                '#include "global.h"\n'
+                "void LitScalarArithBad(void) { int id = 99; GetStringFromIndex(id * 2); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n#include "bmshop.h"\n'
+                "int CONST_DATA gShopDialogueOffsetLut[3] = { 0, 1, 2 };\n"
+                "void LitScalarShopArithBad(struct ProcShop *proc) { int base = 99; StartShopDialogue(base * 2, proc); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=4)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "void LitScalarBitnotBad(void) { int id = 1; GetStringFromIndex(~id); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()

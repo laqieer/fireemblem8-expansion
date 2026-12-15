@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 21
+OBSERVATION_SCHEMA_VERSION = 22
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _UNKNOWN_QUEUE_TAG = "__unknown_queue__"
@@ -2766,6 +2766,70 @@ def _mask_c_string_literals(text: str) -> str:
     return "".join(out)
 
 
+def _is_clean_message_field_access(expr: str) -> bool:
+    """Return True if expr is a clean `base.field`/`base->field` read of a retained message field."""
+    fm = re.search(r"(?:\.|->)\s*([A-Za-z_]\w*)\s*$", expr)
+    if not fm or fm.group(1) not in MESSAGE_FIELD_NAMES:
+        return False
+    if _split_top_level_additive_offset(expr) is not None:
+        return False
+    before = expr[: fm.start()]
+    depth = 0
+    for ch in before:
+        if ch in "([":
+            depth += 1
+        elif ch in ")]":
+            depth = max(0, depth - 1)
+        elif depth == 0 and ch in "+-*/%&|^~":
+            return False
+    return True
+
+
+def _split_top_level_assignment(expr: str) -> tuple[str, str, str] | None:
+    """Split a top-level C assignment expression (`lhs = rhs`, `lhs += rhs`, etc.) into `(lhs, op, rhs)`."""
+    depth = 0
+    in_string: str | None = None
+    escaped = False
+    n = len(expr)
+    i = 0
+    while i < n:
+        ch = expr[i]
+        if in_string is not None:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == in_string:
+                in_string = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            in_string = ch
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+        elif depth == 0:
+            for op in ("<<=", ">>=", "+=", "-=", "*=", "/=", "%=", "&=", "^=", "|="):
+                if expr.startswith(op, i):
+                    lhs = expr[:i].strip()
+                    rhs = expr[i + len(op) :].strip()
+                    if lhs and rhs:
+                        return lhs, op, rhs
+                    return None
+            if ch == "=":
+                prev = expr[i - 1] if i > 0 else ""
+                nxt = expr[i + 1] if i + 1 < n else ""
+                if prev not in ("=", "!", "<", ">") and nxt != "=":
+                    lhs = expr[:i].strip()
+                    rhs = expr[i + 1 :].strip()
+                    if lhs and rhs:
+                        return lhs, "=", rhs
+                    return None
+        i += 1
+    return None
+
+
 def _split_top_level_ternary(expr: str) -> tuple[str, str] | None:
     """If expr is a top-level C ternary 'cond ? then_expr : else_expr', return (then, else)."""
     depth = 0
@@ -4193,7 +4257,7 @@ def _parse_tree_original(
                     elem_spec,
                 )
             tm = _LOCAL_TYPEDEF_ARRAY_DECL_RE.match(text_line)
-            if tm:
+            if tm and tm.group("type") not in _C_KEYWORDS:
                 vname = tm.group("name")
                 aspec = int_arr_vars_map.get((caller_fn, vname))
                 if aspec is not None:
@@ -4659,6 +4723,7 @@ def _parse_tree_original(
         ] = {}
         scalar_const_origins: dict[tuple[tuple[int, int], str], list[int]] = {}
         scalar_unresolved_assigns: set[tuple[tuple[int, int], str]] = set()
+        scalar_tainted_from_const: set[tuple[tuple[int, int], str]] = set()
         scalar_copy_edges: list[
             tuple[
                 tuple[tuple[int, int], str],
@@ -4792,6 +4857,11 @@ def _parse_tree_original(
                     src_id = id_m.group(1)
                     if src_id not in _C_KEYWORDS:
                         scalar_unres_refs.append((dest_key, _resolve_ident_key(assign_pos, src_id), assign_pos))
+            # Clean retained message-field reads (e.g. `goalTextId = GetROMChapterStruct(...)->goalWindowTextId`
+            # in src/player_interface.c) draw from struct tables already exhaustively validated
+            # via retained_fields, so they do not make a scalar an unresolved mutation.
+            if not any_unres and _is_clean_message_field_access(op):
+                return
             # Any other non-literal, non-table assignment (`id = runtime_val;`, `id = foo();`)
             # invalidates treating a table-backed scalar as exclusively its prior table (4924688499).
             if not (own_shop_offset_tbl and any(ts == own_shop_offset_tbl for ts, _ in unres_tbls)):
@@ -4909,19 +4979,36 @@ def _parse_tree_original(
                                 else:
                                     cbucket.append(eff_cv)
                                     progressed = True
+                if src_key in mutated_scalars and dest_key not in mutated_scalars:
+                    mutated_scalars.add(dest_key)
+                    progressed = True
                 if src_key in scalar_unresolved_assigns and dest_key not in scalar_unresolved_assigns:
                     scalar_unresolved_assigns.add(dest_key)
                     progressed = True
+                if src_key in scalar_tainted_from_const and dest_key not in scalar_tainted_from_const:
+                    scalar_tainted_from_const.add(dest_key)
+                    progressed = True
             for dest_key, src_key, _apos in scalar_unres_refs:
                 src_origins = scalar_table_origins.get(src_key)
-                if not src_origins:
-                    continue
-                bucket = scalar_table_origins.setdefault(dest_key, [])
-                for t_sym, t_lkey, *_ in src_origins:
-                    new_entry = (t_sym, t_lkey, 0, [], [], (), f"arithmetic over {src_key[1]}", None)
-                    if new_entry not in bucket:
-                        bucket.append(new_entry)
-                        progressed = True
+                if src_origins:
+                    bucket = scalar_table_origins.setdefault(dest_key, [])
+                    for t_sym, t_lkey, *_ in src_origins:
+                        new_entry = (t_sym, t_lkey, 0, [], [], (), f"arithmetic over {src_key[1]}", None)
+                        if new_entry not in bucket:
+                            bucket.append(new_entry)
+                            progressed = True
+                if (
+                    src_key in scalar_const_origins or src_key in scalar_tainted_from_const
+                ) and dest_key not in scalar_tainted_from_const:
+                    scalar_tainted_from_const.add(dest_key)
+                    scalar_unresolved_assigns.add(dest_key)
+                    progressed = True
+                elif (
+                    (src_key in mutated_scalars or src_key in scalar_unresolved_assigns)
+                    and dest_key not in scalar_unresolved_assigns
+                ):
+                    scalar_unresolved_assigns.add(dest_key)
+                    progressed = True
             if not progressed:
                 fp_converged = True
                 break
@@ -4929,15 +5016,30 @@ def _parse_tree_original(
             for dest_key, *_ in scalar_copy_edges:
                 scalar_unresolved_assigns.add(dest_key)
 
-        # If a table-backed scalar is reassigned from an untracked scalar/parameter
-        # (`int id = sIds[i]; id = dyn;`), its value set is no longer finite (4924688499).
+        # If a table-backed or literal-backed scalar is reassigned from an untracked
+        # scalar/parameter (`int id = sIds[i]; id = dyn;`), its value set is no longer finite (4924688499),
+        # and that unresolved/mutated state must propagate to downstream copies (4925050908).
         for dest_key, src_key, *_ in scalar_copy_edges:
             if (
-                dest_key in scalar_table_origins
+                (dest_key in scalar_table_origins or dest_key in scalar_const_origins)
                 and src_key not in scalar_table_origins
                 and src_key not in scalar_const_origins
             ):
                 scalar_unresolved_assigns.add(dest_key)
+        for _ in range(max_fp_iters):
+            taint_progressed = False
+            for dest_key, src_key, *_ in scalar_copy_edges:
+                if src_key in mutated_scalars and dest_key not in mutated_scalars:
+                    mutated_scalars.add(dest_key)
+                    taint_progressed = True
+                if src_key in scalar_unresolved_assigns and dest_key not in scalar_unresolved_assigns:
+                    scalar_unresolved_assigns.add(dest_key)
+                    taint_progressed = True
+                if src_key in scalar_tainted_from_const and dest_key not in scalar_tainted_from_const:
+                    scalar_tainted_from_const.add(dest_key)
+                    taint_progressed = True
+            if not taint_progressed:
+                break
 
         for mkey in list(scalar_table_origins):
             if mkey in mutated_scalars:
@@ -5040,6 +5142,24 @@ def _parse_tree_original(
                     outer_casts=all_casts, outer_unres=any_unres,
                 )
                 return
+            assign_expr = _split_top_level_assignment(operand)
+            if assign_expr is not None:
+                _a_lhs, a_op, a_rhs = assign_expr
+                if a_op == "=":
+                    _record_field_value_expr(
+                        field_symbol, struct_label, fname, a_rhs, pos,
+                        strict_unresolved=strict_unresolved, unresolved_label=unresolved_label,
+                        outer_casts=all_casts, outer_unres=any_unres,
+                    )
+                else:
+                    local_fields.append({
+                        "symbol": field_symbol,
+                        "struct": struct_label,
+                        "field": fname,
+                        "value": -1,
+                        "unresolved_mutation": unresolved_label or raw_expr.strip(),
+                    })
+                return
             if _INT_LITERAL_RE.fullmatch(operand):
                 if any_unres:
                     local_fields.append({
@@ -5132,7 +5252,11 @@ def _parse_tree_original(
                 typedef_int_specs=typedef_int_specs,
             )
             s_vkey = _resolve_ident_key(pos, s_ident) if re.fullmatch(r"[A-Za-z_]\w*", s_ident) else None
-            if s_vkey is not None and (s_vkey in scalar_table_origins or s_vkey in scalar_const_origins):
+            if s_vkey is not None and (
+                s_vkey in scalar_table_origins
+                or s_vkey in scalar_const_origins
+                or s_vkey in scalar_tainted_from_const
+            ):
                 eff_outer = list(all_casts)
                 if (
                     eff_outer
@@ -5175,11 +5299,11 @@ def _parse_tree_original(
                         if c_guards:
                             fref["guarded_sentinels"] = c_guards
                     field_table_refs.append(fref)
-                # Validate literal-backed scalars both standalone and alongside table provenance (4924688499, 4924891033).
-                if (
-                    s_vkey not in scalar_table_origins
-                    and (s_vkey in scalar_unresolved_assigns or s_vkey in mutated_scalars)
-                    and strict_unresolved
+                # Validate literal-backed scalars both standalone and alongside table provenance (4924688499, 4924891033, 4925050908).
+                if s_vkey not in scalar_table_origins and (
+                    s_vkey in mutated_scalars
+                    or s_vkey in scalar_unresolved_assigns
+                    or s_vkey in scalar_tainted_from_const
                 ):
                     local_fields.append({
                         "symbol": field_symbol,
@@ -5387,6 +5511,30 @@ def _parse_tree_original(
                         arg_index, ternary[1], is_shop, all_casts, any_unresolved_cast
                     )
                     return
+                assign_expr = _split_top_level_assignment(operand)
+                if assign_expr is not None:
+                    a_lhs, a_op, a_rhs = assign_expr
+                    # Validate assignment-expression result instead of silently dropping it (4925050968).
+                    lhs_ident = re.sub(r"^\(+|\)+$", "", a_lhs).strip()
+                    lhs_self_ref = (
+                        re.fullmatch(r"[A-Za-z_]\w*", lhs_ident) is not None
+                        and re.search(rf"\b{re.escape(lhs_ident)}\b", a_rhs) is not None
+                    )
+                    if a_op != "=" or (lhs_self_ref and any(ch in a_rhs for ch in "+-*/%&|^<>")):
+                        array_call_refs.append({
+                            "caller": caller_fn,
+                            "function": func_name,
+                            "symbol": f"<assign:{lhs_ident or 'expr'}>",
+                            "local_key": None,
+                            "is_shop": is_shop,
+                            "offset_delta": 0,
+                            "unresolved_expr": raw_operand.strip(),
+                        })
+                        return
+                    _inspect_operand(
+                        arg_index, a_rhs, is_shop, all_casts, any_unresolved_cast
+                    )
+                    return
                 if _INT_LITERAL_RE.fullmatch(operand):
                     if any_unresolved_cast:
                         array_call_refs.append({
@@ -5483,7 +5631,11 @@ def _parse_tree_original(
                         typedef_int_specs=typedef_int_specs,
                     )
                     s_vkey = _resolve_ident_key(call_pos, s_ident) if re.fullmatch(r"[A-Za-z_]\w*", s_ident) else None
-                    if s_vkey is not None and (s_vkey in scalar_table_origins or s_vkey in scalar_const_origins):
+                    if s_vkey is not None and (
+                        s_vkey in scalar_table_origins
+                        or s_vkey in scalar_const_origins
+                        or s_vkey in scalar_tainted_from_const
+                    ):
                         eff_outer_casts = list(all_casts)
                         if (
                             eff_outer_casts
@@ -5532,7 +5684,23 @@ def _parse_tree_original(
                                 if c_guards:
                                     ref_entry["guarded_sentinels"] = c_guards
                             array_call_refs.append(ref_entry)
-                        # Validate literal-backed scalars both standalone and alongside table provenance (4924688499, 4924891033).
+                        # Validate literal-backed scalars both standalone and alongside table provenance (4924688499, 4924891033, 4925050908).
+                        if s_vkey not in scalar_table_origins and (
+                            s_vkey in mutated_scalars
+                            or s_vkey in scalar_unresolved_assigns
+                            or s_vkey in scalar_tainted_from_const
+                        ):
+                            reason_kind = "mutated" if s_vkey in mutated_scalars else "reassigned"
+                            array_call_refs.append({
+                                "caller": caller_fn,
+                                "function": func_name,
+                                "symbol": f"<scalar:{s_ident}>",
+                                "local_key": None,
+                                "is_shop": is_shop,
+                                "offset_delta": 0,
+                                "unresolved_expr": f"{reason_kind} scalar {s_ident}",
+                            })
+                            return
                         for cv in scalar_const_origins.get(s_vkey, ()):
                             if cv in sc_guards:
                                 continue
@@ -5558,7 +5726,7 @@ def _parse_tree_original(
                                 })
                         return
                     # Detect unsupported arithmetic/bitwise expressions over finite integer tables
-                    # or pointer aliases / table-derived scalar temporaries (e.g. `ids[i] * 2`, `p[i] * 2`, `id * 2`).
+                    # or pointer aliases / table- or literal-derived scalar temporaries (e.g. `ids[i] * 2`, `p[i] * 2`, `id * 2`, 4925051025).
                     seen_unres_pairs: set[tuple[str, str | None]] = set()
                     for t_sym, t_lkey in _find_unresolved_table_syms(operand, call_pos):
                         if (t_sym, t_lkey) not in seen_unres_pairs:
@@ -5572,9 +5740,58 @@ def _parse_tree_original(
                                 "offset_delta": 0,
                                 "unresolved_expr": operand,
                             })
-                    if any(ch in operand for ch in "+-*/%&|^<>"):
-                        for id_m in re.finditer(r"\b([A-Za-z_]\w*)\b", operand):
+                    # Clean retained struct-field reads (e.g. `(ptr + (sizetype)((unsigned int)i * 16))->menuTextId`
+                    # lowered from `ptr[i].menuTextId` in src/sio_teamlist.c) use index arithmetic inside the base
+                    # pointer expression, not on a message-ID scalar; their tables are validated via retained_fields.
+                    if _is_clean_message_field_access(operand):
+                        return
+                    # Strip `->`, bracketed subscripts (`arr[i]`), and function-call argument
+                    # lists (`fn(arg)`) before checking arithmetic/bitwise operators so
+                    # `*EkrLvupMsgsStr[i]` and `GetCharacterData(fn(slot))->nameTextId` do not
+                    # mistake index/argument scalars for arithmetic on a message ID.
+                    op_clean = operand.replace("->", "  ")
+                    no_sub_chars: list[str] = []
+                    bdepth = 0
+                    p_call_depths: list[int] = []
+                    pdepth = 0
+                    idx_c = 0
+                    n_c = len(op_clean)
+                    while idx_c < n_c:
+                        ch = op_clean[idx_c]
+                        if ch == "[":
+                            bdepth += 1
+                            no_sub_chars.append(" ")
+                        elif ch == "]":
+                            bdepth = max(0, bdepth - 1)
+                            no_sub_chars.append(" ")
+                        elif bdepth > 0:
+                            pass
+                        elif ch == "(":
+                            pdepth += 1
+                            prev_txt = "".join(no_sub_chars).rstrip()
+                            if prev_txt and (prev_txt[-1].isalnum() or prev_txt[-1] == "_"):
+                                p_call_depths.append(pdepth)
+                                no_sub_chars.append(" ")
+                            elif not p_call_depths:
+                                no_sub_chars.append(ch)
+                        elif ch == ")":
+                            if p_call_depths and p_call_depths[-1] == pdepth:
+                                p_call_depths.pop()
+                                no_sub_chars.append(" ")
+                            elif not p_call_depths:
+                                no_sub_chars.append(ch)
+                            pdepth = max(0, pdepth - 1)
+                        elif not p_call_depths:
+                            no_sub_chars.append(ch)
+                        idx_c += 1
+                    op_no_sub = "".join(no_sub_chars)
+                    if any(ch in op_no_sub for ch in "+-*/%&|^<>~"):
+                        for id_m in re.finditer(r"\b([A-Za-z_]\w*)\b", op_no_sub):
                             sv = id_m.group(1)
+                            before_sv = op_no_sub[: id_m.start()].rstrip()
+                            after_sv = op_no_sub[id_m.end() :].lstrip()
+                            if before_sv.endswith((".", "->")) or after_sv.startswith((".", "->", "(")):
+                                continue
                             sv_key = _resolve_ident_key(call_pos, sv)
                             if sv_key in scalar_table_origins:
                                 for origin in scalar_table_origins[sv_key]:
@@ -5590,6 +5807,21 @@ def _parse_tree_original(
                                             "offset_delta": 0,
                                             "unresolved_expr": operand,
                                         })
+                            elif (
+                                (sv_key in scalar_const_origins or sv_key in scalar_tainted_from_const)
+                                and sv not in _C_KEYWORDS
+                                and (f"<scalar:{sv}>", None) not in seen_unres_pairs
+                            ):
+                                seen_unres_pairs.add((f"<scalar:{sv}>", None))
+                                array_call_refs.append({
+                                    "caller": caller_fn,
+                                    "function": func_name,
+                                    "symbol": f"<scalar:{sv}>",
+                                    "local_key": None,
+                                    "is_shop": is_shop,
+                                    "offset_delta": 0,
+                                    "unresolved_expr": operand,
+                                })
 
             if func_name in DIRECT_MESSAGE_CALLS:
                 for arg_index in DIRECT_MESSAGE_CALLS[func_name]:
@@ -6782,7 +7014,7 @@ def validate_compiled_references(
                 is_known_table = True
                 values = [0] + [v for v in local_arrays[f"<global>::{sym}"] if v != 0]
             if ref.get("unresolved_expr"):
-                if is_known_table or sym == "<cast>":
+                if is_known_table or sym.startswith("<"):
                     raise CompiledInputError(
                         f"{src}: unsupported expression {ref['unresolved_expr']!r} over "
                         f"finite integer table {sym} passed to {ref['function']}"
@@ -6897,7 +7129,7 @@ def validate_compiled_references(
                 is_known_table = True
                 values = [0] + [v for v in local_arrays[f"<global>::{sym}"] if v != 0]
             if fref.get("unresolved_expr"):
-                if is_known_table or sym == "<cast>":
+                if is_known_table or sym.startswith("<"):
                     raise CompiledInputError(
                         f"{src}: unsupported expression {fref['unresolved_expr']!r} over "
                         f"finite integer table {sym} assigned to {field_desc}"
