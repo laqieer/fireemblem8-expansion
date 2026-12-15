@@ -3508,6 +3508,110 @@ class RendererQualificationTests(unittest.TestCase):
                     renderer=TextRenderer.TEXT,
                 )
 
+            # 14 (Round-23).
+            # (a) Indirect/aliased gEventSlots writes (`gEventSlots[idx] = 99` / `u32 *s = gEventSlots;`)
+            #     are detected as both queue-mutating and raw-Slot-C-mutating!
+            # (b) Conditional second ASMC (`ASMC(Pick99); ASMC(MaybePick1)`) preserves prior
+            #     producer Pick99 alongside MaybePick1 so dangling 99 is caught!
+            # (c) Fixed StartCgText(..., 40, 4, ...) exceeding 30-tile/240px viewport fails closed!
+            # (d) Active EndingTitleEnt/CharacterEndingEnt rows with message ID 0 (pid/type != 0)
+            #     are retained while `{ 0, 0 }` table terminators are excluded!
+            # (e) ChoiceEntryInfo.msgid == 0 is retained as a single-line Talk-font label!
+            src_b.write_text(
+                '#include "global.h"\n#include "event.h"\n'
+                "static int gDynSlotIdx;\n"
+                "void IndexedSlotWrite(struct EventEngineProc *proc) { (void)proc; gEventSlots[gDynSlotIdx] = 99; }\n"
+                "void AliasSlotWrite(struct EventEngineProc *proc) { (void)proc; u32 *s = gEventSlots; s[12] = 99; }\n"
+                "void MaybePick1(struct EventEngineProc *proc) { (void)proc; if (gDynSlotIdx) SetEventSlotC(1); }\n",
+                encoding="ascii",
+            )
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern void IndexedSlotWrite(struct EventEngineProc *proc);\n"
+                "const EventScr gIdxSlotQueue[] = {\n"
+                "    SVAL(EVT_SLOT_1, 1)\n"
+                "    SAVETOQUEUE\n"
+                "    ASMC(IndexedSlotWrite)\n"
+                "    SDEQUEUE(EVT_SLOT_2)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unreconstructable queue mutation"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern void AliasSlotWrite(struct EventEngineProc *proc);\n"
+                "const EventScr gAliasSlotC[] = {\n"
+                "    ASMC(AliasSlotWrite)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"writes gEventSlots\[0xC\] directly"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern void MaybePick1(struct EventEngineProc *proc);\n"
+                "static void Pick99First(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(99); }\n"
+                "const EventScr gCondSecondAsmc[] = {\n"
+                "    ASMC(Pick99First)\n"
+                "    ASMC(MaybePick1)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "0x0063.*outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (c) StartCgText(..., 40, 4, ...) fails closed (> 30 tiles / 240px)!
+            src_b.write_text('#include "global.h"\n', encoding="ascii")
+            src_a.write_text(
+                '#include "global.h"\n'
+                "void StartCgText(int x, int y, int w, int h, int id, void *v, int p, ProcPtr pr);\n"
+                "void OversizedCg(void) { StartCgText(0, 0, 40, 4, 1, 0, -1, 0); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"30-tile/240px"):
+                validate_compiled_references(ctx, target_count=3, return_renderer_observations=True)
+
+            # (d) & (e) Active EndingTitleEnt/CharacterEndingEnt & ChoiceEntryInfo with ID 0 retained!
+            src_a.write_text(
+                '#include "global.h"\n#include "ending_details.h"\n#include "scene.h"\n'
+                "const struct EndingTitleEnt gEndTitles[] = { { .pid = 1, .titleTextId = 0 }, { 0, 0 } };\n"
+                "const struct CharacterEndingEnt gEndBodies[] = { { .type = 1, .pidA = 1, .textId = 0 }, { 0 } };\n"
+                "const struct ChoiceEntryInfo gChoiceZero[2] = { { 0, 0 }, { 1, 0 } };\n",
+                encoding="ascii",
+            )
+            _, _, robs_zero = validate_compiled_references(
+                ctx, target_count=3, return_renderer_observations=True
+            )
+            self.assertIn(0, robs_zero["ending_title_targets"])
+            self.assertIn(0, robs_zero["ending_body_targets"])
+            self.assertIn(0, robs_zero["direct_talk_single_line"])
+            # Negative control: terminator-only ending tables do NOT retain ID 0!
+            src_a.write_text(
+                '#include "global.h"\n#include "ending_details.h"\n'
+                "const struct EndingTitleEnt gEndTitleTermOnly[] = { { 0, 0 } };\n"
+                "const struct CharacterEndingEnt gEndBodyTermOnly[] = { { 0, 0, 0, 0 } };\n",
+                encoding="ascii",
+            )
+            _, _, robs_term = validate_compiled_references(
+                ctx, target_count=3, return_renderer_observations=True
+            )
+            self.assertNotIn(0, robs_term["ending_title_targets"])
+            self.assertNotIn(0, robs_term["ending_body_targets"])
+
 
 if __name__ == "__main__":
     unittest.main()

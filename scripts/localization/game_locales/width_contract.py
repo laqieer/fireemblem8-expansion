@@ -1291,7 +1291,7 @@ def _direct_talk_choice_target_ids(repo_root: Path, target_count: int) -> Mappin
         ):
             tok = entry_m.group(1)
             val = macros.get(tok) if tok.startswith("MSG_") else int(tok, 0)
-            if val is not None and 0 < val < target_count:
+            if val is not None and 0 <= val < target_count:
                 found[val] = "ChoiceEntryInfo Talk-font label in scene.c"
     return found
 
