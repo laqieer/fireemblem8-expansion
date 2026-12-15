@@ -8208,6 +8208,436 @@ class RendererQualificationTests(unittest.TestCase):
             with self.assertRaisesRegex(TextWidthContractError, r"12px.*8px"):
                 _apply_robs(robs_mix, (b"AA\x00", b"AA\x00", b"A\x00", b"AA\x00"))
 
+    def test_pr531_review_6359930384_cg_retained_geometry_weak_override_and_dyn_ext_ctrl(self):
+        """PR #531 Review 6359930384: CG retained geometry (4936580916), overridden weak renderer callers (4936581010), and localized dynamic extended controls (4936581135)."""
+        from unittest.mock import patch
+        from scripts.localization.game_catalog.compiled_inputs import (
+            CompiledInputError,
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            TextWidthContractError,
+            WidthMetrics,
+            apply_width_contract,
+            load_width_registry,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if compiler is None:
+            self.skipTest("arm-none-eabi-gcc is required for compiled renderer observations")
+        registry = load_width_registry(ROOT / "texts/locales/mapping/text_width_contexts.json")
+        ascii_6 = {code: 6 for code in range(0x20, 0x80)}
+        en_m = WidthMetrics(
+            locale="en", style="system", ascii_widths=ascii_6, cjk_widths={}, native_english=True
+        )
+        fr_m = WidthMetrics(
+            locale="fr", style="system", ascii_widths=ascii_6, cjk_widths={}, native_english=False
+        )
+
+        def _apply_robs(
+            robs: dict[str, Any],
+            payloads: Sequence[bytes],
+            *,
+            locale: str = "en",
+        ):
+            m_use = fr_m if locale == "fr" else en_m
+            with patch(
+                "scripts.localization.game_locales.width_contract.load_width_metrics",
+                return_value=m_use,
+            ):
+                return apply_width_contract(
+                    repo_root=ROOT,
+                    locale=locale,
+                    target_payloads=tuple(payloads),
+                    registry=registry,
+                    event_root=None,
+                    compiled_models=(),
+                    compiled_direct_system=robs["direct_system"],
+                    compiled_direct_system_widths=robs["direct_system_widths"],
+                    compiled_direct_system_strlen_ids=robs["direct_system_strlen_ids"],
+                    compiled_direct_ascii_constraints=robs["direct_ascii_constraints"],
+                    compiled_direct_text_constraints=robs["direct_text_constraints"],
+                    compiled_direct_system_max_lines=robs["direct_system_max_lines"],
+                    compiled_direct_single_line_system=robs["direct_single_line_system"],
+                    compiled_direct_talk=robs["direct_talk"],
+                    compiled_direct_talk_single_line=robs["direct_talk_single_line"],
+                    compiled_direct_talk_single_line_widths=robs["direct_talk_single_line_widths"],
+                    compiled_direct_box=robs["direct_box"],
+                    compiled_direct_helpbox=robs["direct_helpbox"],
+                    compiled_direct_cg=robs["direct_cg"],
+                    compiled_direct_cg_widths=robs["direct_cg_widths"],
+                    compiled_direct_cg_auto_size=robs["direct_cg_auto_size"],
+                    compiled_direct_cg_heights=robs["direct_cg_heights"],
+                    compiled_direct_subtitle=robs["direct_subtitle"],
+                    compiled_ending_targets=robs["ending_targets"],
+                    compiled_ending_title_targets=robs["ending_title_targets"],
+                    compiled_ending_body_targets=robs["ending_body_targets"],
+                    compiled_helpbox_max_lines=robs["helpbox_max_lines"],
+                    fixed_label_ids=frozenset(),
+                    description_target_ids=frozenset(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    rewrite=False,
+                    native_english=(locale == "en"),
+                )
+
+        tmp_root = ROOT / "build"
+        tmp_root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="fe8-r6359930384-", dir=tmp_root) as tmp:
+            work = Path(tmp)
+            src_a = work / "r54_a.c"
+            src_b = work / "r54_b.c"
+            src_c = work / "r54_c.c"
+            u_a = _unit_dict(
+                compiler,
+                logical_source="src/r54_a.c",
+                source_path=src_a,
+                object_path=work / "r54_a.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            u_b = _unit_dict(
+                compiler,
+                logical_source="src/r54_b.c",
+                source_path=src_b,
+                object_path=work / "r54_b.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            u_c = _unit_dict(
+                compiler,
+                logical_source="src/r54_c.c",
+                source_path=src_c,
+                object_path=work / "r54_c.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            ctx_1 = _write_context(work / "ctx_1.json", [u_a])
+            ctx_ab = _write_context(work / "ctx_ab.json", [u_a, u_b])
+            ctx_ba = _write_context(work / "ctx_ba.json", [u_b, u_a])
+            ctx_abc = _write_context(work / "ctx_abc.json", [u_a, u_b, u_c])
+            ctx_bac = _write_context(work / "ctx_bac.json", [u_b, u_a, u_c])
+
+            cg_hdr = (
+                '#include "global.h"\n#include "proc.h"\n#include "cgtext.h"\n'
+                "extern struct ProcCmd gProcScr_CgTextMain[];\n"
+            )
+
+            # === 1. Finding 4936580916: Retained CG proc geometry & choice-row capacity ===
+            # (1a) Opening an 8x2 CG box then requesting message 2 with 20x4 WITHOUT ending
+            #      retains 64px width AND boxHeight=2 choice capacity (slots 0..1)!
+            src_a.write_text(
+                cg_hdr
+                + "void ShowTwoUnended(void) {\n"
+                "    StartCgText(0, 0, 8, 2, 1, 0, -1, 0);\n"
+                "    StartCgText(0, 0, 20, 4, 2, 0, -1, 0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_cg_u = validate_compiled_references(
+                ctx_1, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_cg_u["direct_cg_widths"].get(2), 64)
+            self.assertEqual(robs_cg_u["direct_cg_heights"].get(2), 2)
+            # 72px fits 160px (20 tiles) but overflows retained 64px (8 tiles)!
+            with self.assertRaisesRegex(TextWidthContractError, r"72px.*64px"):
+                _apply_robs(robs_cg_u, (b"\x00", b"Hi\x00", b"A" * 12 + b"\x00", b"\x00"))
+            # Choice stream `Q[Yes][Yes]` fits boxHeight=4 (slots 0..2), overflows retained boxHeight=2 (slots 0..1)!
+            with self.assertRaisesRegex(TextWidthContractError, r"boxHeight=2"):
+                _apply_robs(robs_cg_u, (b"\x00", b"Hi\x00", b"Q\x18\x18\x00", b"\x00"))
+            _apply_robs(robs_cg_u, (b"\x00", b"Hi\x00", b"Q\x18\x00", b"\x00"))
+
+            # (1b) Establishing previous proc ended (EndCgText, Proc_End(Proc_Find(gProcScr_CgTextMain)),
+            #      if (!CgTextExists()), or while (CgTextExists())) allows message 2 to use 160px & boxHeight=4!
+            for label, body in (
+                (
+                    "EndCgText",
+                    "StartCgText(0, 0, 8, 2, 1, 0, -1, 0);\n"
+                    "    EndCgText();\n"
+                    "    StartCgText(0, 0, 20, 4, 2, 0, -1, 0);\n",
+                ),
+                (
+                    "Proc_End_Proc_Find",
+                    "StartCgText(0, 0, 8, 2, 1, 0, -1, 0);\n"
+                    "    Proc_End(Proc_Find(gProcScr_CgTextMain));\n"
+                    "    StartCgText(0, 0, 20, 4, 2, 0, -1, 0);\n",
+                ),
+                (
+                    "guard_not_exists",
+                    "StartCgText(0, 0, 8, 2, 1, 0, -1, 0);\n"
+                    "    if (!CgTextExists()) {\n"
+                    "        StartCgText(0, 0, 20, 4, 2, 0, -1, 0);\n"
+                    "    }\n",
+                ),
+                (
+                    "while_exists",
+                    "StartCgText(0, 0, 8, 2, 1, 0, -1, 0);\n"
+                    "    while (CgTextExists()) {}\n"
+                    "    StartCgText(0, 0, 20, 4, 2, 0, -1, 0);\n",
+                ),
+            ):
+                with self.subTest(case=f"cg-ended-{label}"):
+                    src_a.write_text(
+                        cg_hdr + f"void ShowEnded(void) {{\n    {body}}}\n",
+                        encoding="ascii",
+                    )
+                    _, _, robs_e = validate_compiled_references(
+                        ctx_1, target_count=4, return_renderer_observations=True
+                    )
+                    self.assertEqual(robs_e["direct_cg_widths"].get(2), 160)
+                    self.assertEqual(robs_e["direct_cg_heights"].get(2), 4)
+                    _apply_robs(robs_e, (b"\x00", b"Hi\x00", b"A" * 20 + b"\x00", b"\x00"))
+                    _apply_robs(robs_e, (b"\x00", b"Hi\x00", b"Q\x18\x18\x00", b"\x00"))
+
+            # (1c) FadeOutCgText(), conditional EndCgText(), and shadowed EndCgText() do NOT establish end!
+            for label, body in (
+                (
+                    "FadeOutCgText",
+                    "StartCgText(0, 0, 8, 2, 1, 0, -1, 0);\n"
+                    "    FadeOutCgText();\n"
+                    "    StartCgText(0, 0, 20, 4, 2, 0, -1, 0);\n",
+                ),
+                (
+                    "conditional_EndCgText",
+                    "StartCgText(0, 0, 8, 2, 1, 0, -1, 0);\n"
+                    "    if (flag) EndCgText();\n"
+                    "    StartCgText(0, 0, 20, 4, 2, 0, -1, 0);\n",
+                ),
+                (
+                    "shadowed_EndCgText",
+                    "StartCgText(0, 0, 8, 2, 1, 0, -1, 0);\n"
+                    "    {\n"
+                    "        void (*EndCgText)(void) = cb;\n"
+                    "        EndCgText();\n"
+                    "    }\n"
+                    "    StartCgText(0, 0, 20, 4, 2, 0, -1, 0);\n",
+                ),
+            ):
+                with self.subTest(case=f"cg-not-ended-{label}"):
+                    src_a.write_text(
+                        cg_hdr
+                        + f"void ShowNotEnded(int flag, void (*cb)(void)) {{\n    (void)flag; (void)cb;\n    {body}}}\n",
+                        encoding="ascii",
+                    )
+                    _, _, robs_ne = validate_compiled_references(
+                        ctx_1, target_count=4, return_renderer_observations=True
+                    )
+                    self.assertEqual(robs_ne["direct_cg_widths"].get(2), 64)
+                    self.assertEqual(robs_ne["direct_cg_heights"].get(2), 2)
+
+            # Early return before EndCgText() MUST still leak retained (64px, h=2) to other callers!
+            src_a.write_text(
+                cg_hdr
+                + "void OpenWithEarlyReturn(int flag) {\n"
+                "    StartCgText(0, 0, 8, 2, 1, 0, -1, 0);\n"
+                "    if (flag) return;\n"
+                "    EndCgText();\n"
+                "}\n"
+                "void ShowLater(void) {\n"
+                "    StartCgText(0, 0, 20, 4, 2, 0, -1, 0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_eret = validate_compiled_references(
+                ctx_1, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_eret["direct_cg_widths"].get(2), 64)
+            self.assertEqual(robs_eret["direct_cg_heights"].get(2), 2)
+
+            # (1d) ProcCmd scripts: PROC_WHILE(CgTextExists) proves previous proc ended (mirroring
+            #      src/classchg-event.c), whereas omitting it (or yielding with PROC_SLEEP) retains 64px & h=2!
+            src_a.write_text(
+                cg_hdr
+                + "static void StepSmall(ProcPtr p) { (void)p; StartCgText(0, 0, 8, 2, 1, 0, -1, 0); }\n"
+                "static void StepWide(ProcPtr p) { (void)p; StartCgText(0, 0, 20, 4, 2, 0, -1, 0); }\n"
+                "const struct ProcCmd gProcSynced[] = {\n"
+                "    PROC_CALL(StepSmall),\n"
+                "    PROC_WHILE(CgTextExists),\n"
+                "    PROC_CALL(StepWide),\n"
+                "    PROC_WHILE(CgTextExists),\n"
+                "    PROC_END,\n"
+                "};\n",
+                encoding="ascii",
+            )
+            _, _, robs_ps_ok = validate_compiled_references(
+                ctx_1, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_ps_ok["direct_cg_widths"].get(2), 160)
+            self.assertEqual(robs_ps_ok["direct_cg_heights"].get(2), 4)
+
+            src_a.write_text(
+                cg_hdr
+                + "static void StepSmall(ProcPtr p) { (void)p; StartCgText(0, 0, 8, 2, 1, 0, -1, 0); }\n"
+                "static void StepWide(ProcPtr p) { (void)p; StartCgText(0, 0, 20, 4, 2, 0, -1, 0); }\n"
+                "const struct ProcCmd gProcUnsynced[] = {\n"
+                "    PROC_CALL(StepSmall),\n"
+                "    PROC_SLEEP(5),\n"
+                "    PROC_CALL(StepWide),\n"
+                "    PROC_END,\n"
+                "};\n",
+                encoding="ascii",
+            )
+            _, _, robs_ps_bad = validate_compiled_references(
+                ctx_1, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_ps_bad["direct_cg_widths"].get(2), 64)
+            self.assertEqual(robs_ps_bad["direct_cg_heights"].get(2), 2)
+
+            # (1e) Unended auto-sized CG proc followed by another StartCgText fails closed;
+            #      ending the auto-sized proc first succeeds!
+            src_a.write_text(
+                cg_hdr
+                + "void AutoThenFixedBad(void) {\n"
+                "    StartCgText(0, 0, -1, 4, 1, 0, -1, 0);\n"
+                "    StartCgText(0, 0, 20, 4, 2, 0, -1, 0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"active auto-sized CG proc"):
+                validate_compiled_references(
+                    ctx_1, target_count=4, return_renderer_observations=True
+                )
+            src_a.write_text(
+                cg_hdr
+                + "void AutoThenFixedEnded(void) {\n"
+                "    StartCgText(0, 0, -1, 4, 1, 0, -1, 0);\n"
+                "    EndCgText();\n"
+                "    StartCgText(0, 0, 20, 4, 2, 0, -1, 0);\n"
+                "    EndCgText();\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_auto_ok = validate_compiled_references(
+                ctx_1, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_auto_ok["direct_cg_widths"].get(1), 224)
+            self.assertEqual(robs_auto_ok["direct_cg_widths"].get(2), 160)
+
+            # === 2. Finding 4936581010: Overridden weak caller excluded from renderer registration ===
+            # (2a) Weak Draw uses 1-tile Text (8px) & 8x2 CG & small buffer, strong Draw uses 30-tile Text (240px):
+            #      BOTH observation orders exclude the discarded weak body!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void Draw(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 30);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            src_b.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n#include "cgtext.h"\n'
+                "extern void StartSubtitleHelp(void *p, const char *s);\n"
+                "static const u16 sWeakIds[1] = { 1 };\n"
+                "__attribute__((weak)) void Draw(int i) {\n"
+                "    struct Text th;\n"
+                "    char tiny[8];\n"
+                "    InitText(&th, 1);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "    Text_DrawString(&th, GetStringFromIndex(sWeakIds[i]));\n"
+                "    StartCgText(0, 0, 8, 2, 1, 0, -1, 0);\n"
+                "    StartSubtitleHelp(0, GetStringFromIndex(1));\n"
+                "    GetStringFromIndexInBuffer(1, tiny);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            src_c.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "static void Draw(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(2));\n"
+                "}\n"
+                "void CallStaticDraw(void) { Draw(); }\n",
+                encoding="ascii",
+            )
+            for label, ctx_cur in (("strong-then-weak", ctx_abc), ("weak-then-strong", ctx_bac)):
+                with self.subTest(case="weak-override-renderer", order=label):
+                    _, ref_rep, robs_wo = validate_compiled_references(
+                        ctx_cur, target_count=4, return_renderer_observations=True
+                    )
+                    self.assertEqual(robs_wo["direct_system_widths"].get(1), 240)
+                    self.assertNotIn(1, robs_wo["direct_cg"])
+                    self.assertNotIn(1, robs_wo["direct_subtitle"])
+                    self.assertNotIn("0x0001", ref_rep["dest_buffer_limits"])
+                    # Static `Draw` in src_c MUST still be enforced (16px on message 2)!
+                    self.assertEqual(robs_wo["direct_system_widths"].get(2), 16)
+                    # 120px message 1 fits linked 30-tile (240px) strong Draw!
+                    _apply_robs(robs_wo, (b"\x00", b"A" * 20 + b"\x00", b"AA\x00", b"\x00"))
+                    # 18px message 2 still rejected by static Draw's 16px cap!
+                    with self.assertRaisesRegex(TextWidthContractError, r"18px.*16px"):
+                        _apply_robs(robs_wo, (b"\x00", b"A" * 20 + b"\x00", b"AAA\x00", b"\x00"))
+
+            # (2b) Reverse: strong Draw uses 1-tile Text (8px) overriding weak Draw (30-tile) -> 8px enforced!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void Draw(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 1);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            src_b.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "__attribute__((weak)) void Draw(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 30);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            for label, ctx_cur in (("strong-then-weak", ctx_ab), ("weak-then-strong", ctx_ba)):
+                with self.subTest(case="strong-1tile-beats-weak-30tile", order=label):
+                    _, _, robs_s1 = validate_compiled_references(
+                        ctx_cur, target_count=4, return_renderer_observations=True
+                    )
+                    self.assertEqual(robs_s1["direct_system_widths"].get(1), 8)
+                    with self.assertRaisesRegex(TextWidthContractError, r"12px.*8px"):
+                        _apply_robs(robs_s1, (b"\x00", b"AA\x00", b"\x00", b"\x00"))
+
+            # (2c) Unoverridden weak Draw (no strong definition) still enforces its 8px constraint!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "__attribute__((weak)) void Draw(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 1);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_wu = validate_compiled_references(
+                ctx_1, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_wu["direct_system_widths"].get(1), 8)
+
+            # === 3. Finding 4936581135: Compiled InitText(..., (GetStringTextLen(s)+7)/8) + localized 80 00 02 ===
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawDynLocalized(void) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    int n = GetStringTextLen(s);\n"
+                "    InitText(&th, (n + 7) / 8);\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_dyn = validate_compiled_references(
+                ctx_1, target_count=4, return_renderer_observations=True
+            )
+            # Localized 80 00 02 'A' 00 and 80 01 02 'A' 00 measure visible 'A' (6px -> 1 tile) cleanly,
+            # while control-only 80 00 02 00 measures 0px -> 0 tiles and fails cleanly!
+            _apply_robs(robs_dyn, (b"\x00", b"\x80\x00\x02A\x00", b"\x00", b"\x00"), locale="fr")
+            _apply_robs(robs_dyn, (b"\x00", b"\x80\x01\x02A\x00", b"\x00", b"\x00"), locale="fr")
+            with self.assertRaisesRegex(TextWidthContractError, r"outside valid u8 Text\.tile_width"):
+                _apply_robs(
+                    robs_dyn,
+                    (b"\x00", b"\x80\x00\x02\x00", b"\x00", b"\x00"),
+                    locale="fr",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

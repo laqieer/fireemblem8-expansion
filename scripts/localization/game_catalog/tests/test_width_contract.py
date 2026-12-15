@@ -10,10 +10,15 @@ from scripts.localization.game_locales.width_contract import (
     TextRenderer,
     TextWidthContractError,
     WidthMetrics,
+    apply_width_contract,
     classify_targets,
     insert_safe_line_breaks,
     load_width_registry,
     validate_payload_width,
+)
+from scripts.localization.game_catalog.compiled_inputs import (
+    DynamicTileAlloc,
+    RendererConstraint,
 )
 from scripts.localization.game_catalog.build import build_game_catalog
 
@@ -231,6 +236,299 @@ class WidthContractTests(unittest.TestCase):
                 renderer=TextRenderer.TEXT,
                 bytewise_ascii=True,
             )
+
+    def test_talk_substitution_only_bubbles_and_empty_replacement_state(self):
+        """PR #531 Review 6359930384 finding 4936581087: substitution-only Talk bubbles & empty state."""
+        metrics = WidthMetrics(
+            locale="fr",
+            style="talk",
+            ascii_widths={code: 10 for code in range(0x20, 0x7F)},
+            cjk_widths={},
+            native_english=False,
+        )
+        bounds_160 = SubstitutionBounds(
+            tact_px=160,
+            number_px=40,
+            tact_scalars=(ord("A"),),
+            number_scalars=(ord("0"),),
+        )
+        # 1. Two speakers each displaying only [Tact] (160px) MUST fit as two 160px bubbles
+        #    and match the equivalent expanded Talk stream (native TalkInterpret semantics).
+        two_tact = b"\x0a\x80\x20\x0b\x80\x20\x00"  # [OpenLeft][Tact][OpenRight][Tact][X]
+        two_expanded = b"\x0a" + b"A" * 16 + b"\x0b" + b"A" * 16 + b"\x00"
+        expected_two = validate_payload_width(
+            two_expanded,
+            metrics=metrics,
+            max_pixels=240,
+            source_name="talk-two-expanded",
+            renderer=TextRenderer.TALK,
+        )
+        self.assertEqual(expected_two, {"line_count": 2, "max_line_width": 160})
+        self.assertEqual(
+            validate_payload_width(
+                two_tact,
+                metrics=metrics,
+                max_pixels=240,
+                source_name="talk-two-tact",
+                renderer=TextRenderer.TALK,
+                substitution_bounds=bounds_160,
+            ),
+            expected_two,
+        )
+        wrapped_two, inserted_two = insert_safe_line_breaks(
+            two_tact,
+            metrics=metrics,
+            max_pixels=240,
+            source_name="talk-two-tact-wrap",
+            renderer=TextRenderer.TALK,
+            substitution_bounds=bounds_160,
+        )
+        self.assertEqual((wrapped_two, inserted_two), (two_tact, 0))
+
+        # Face-move control (0x80 0x0D [MoveRight]) between substitution-only bubbles matches expanded stream.
+        move_tact = b"\x0a\x80\x20\x80\x0d\x80\x20\x00"
+        move_expanded = b"\x0a" + b"A" * 16 + b"\x80\x0d" + b"A" * 16 + b"\x00"
+        self.assertEqual(
+            validate_payload_width(
+                move_tact,
+                metrics=metrics,
+                max_pixels=240,
+                source_name="talk-move-tact",
+                renderer=TextRenderer.TALK,
+                substitution_bounds=bounds_160,
+            ),
+            validate_payload_width(
+                move_expanded,
+                metrics=metrics,
+                max_pixels=240,
+                source_name="talk-move-expanded",
+                renderer=TextRenderer.TALK,
+            ),
+        )
+
+        # 2. Same speaker twice ([OpenLeft][Tact][OpenLeft][Tact][X]) MUST still reject as 320px!
+        same_speaker_tact = b"\x0a\x80\x20\x0a\x80\x20\x00"
+        same_speaker_expanded = b"\x0a" + b"A" * 16 + b"\x0a" + b"A" * 16 + b"\x00"
+        for label, payload in (
+            ("same-speaker-tact", same_speaker_tact),
+            ("same-speaker-expanded", same_speaker_expanded),
+        ):
+            with self.assertRaisesRegex(TextWidthContractError, r"320px.*240px"):
+                validate_payload_width(
+                    payload,
+                    metrics=metrics,
+                    max_pixels=240,
+                    source_name=label,
+                    renderer=TextRenderer.TALK,
+                    substitution_bounds=bounds_160,
+                )
+
+        # 3. Possible empty-replacement state MUST be preserved:
+        #    [OpenLeft]A*15(150px)[OpenRight][Tact](100px)[OpenLeft]B*15(150px)[X]
+        #    When [Tact] expands to "", Right never opens a bubble, so Left appends B*15 -> 300px > 240px!
+        bounds_100 = SubstitutionBounds(
+            tact_px=100,
+            number_px=40,
+            tact_scalars=(ord("A"),),
+            number_scalars=(ord("0"),),
+        )
+        empty_risk = b"\x0a" + b"A" * 15 + b"\x0b\x80\x20\x0a" + b"B" * 15 + b"\x00"
+        empty_expanded = b"\x0a" + b"A" * 15 + b"\x0b\x0a" + b"B" * 15 + b"\x00"
+        for label, payload in (
+            ("empty-tact-risk", empty_risk),
+            ("empty-tact-expanded", empty_expanded),
+        ):
+            with self.assertRaisesRegex(TextWidthContractError, r"300px.*240px"):
+                validate_payload_width(
+                    payload,
+                    metrics=metrics,
+                    max_pixels=240,
+                    source_name=label,
+                    renderer=TextRenderer.TALK,
+                    substitution_bounds=bounds_100,
+                )
+
+        # 4. [ClearFace] (0x11) closes active substitution-only speaker's bubble, while [ClearFace]
+        #    on another speaker after a possibly-empty substitution preserves the open prior bubble!
+        clear_same_tact = b"\x0a\x80\x20\x11\x0a" + b"B" * 16 + b"\x00"
+        self.assertEqual(
+            validate_payload_width(
+                clear_same_tact,
+                metrics=metrics,
+                max_pixels=240,
+                source_name="clearface-same-tact",
+                renderer=TextRenderer.TALK,
+                substitution_bounds=bounds_160,
+            ),
+            {"line_count": 2, "max_line_width": 160},
+        )
+        clear_other_empty_risk = b"\x0a" + b"A" * 15 + b"\x0b\x80\x20\x11\x0a" + b"B" * 15 + b"\x00"
+        with self.assertRaisesRegex(TextWidthContractError, r"300px.*240px"):
+            validate_payload_width(
+                clear_other_empty_risk,
+                metrics=metrics,
+                max_pixels=240,
+                source_name="clearface-other-empty-risk",
+                renderer=TextRenderer.TALK,
+                substitution_bounds=bounds_100,
+            )
+
+        # 5. [G] (0x80 0x05) is never empty (NumberToStringAscii emits >= 1 digit), so Right always opens.
+        gold_between = b"\x0a" + b"A" * 15 + b"\x0b\x80\x05\x0a" + b"B" * 15 + b"\x00"
+        self.assertEqual(
+            validate_payload_width(
+                gold_between,
+                metrics=metrics,
+                max_pixels=240,
+                source_name="gold-never-empty",
+                renderer=TextRenderer.TALK,
+                substitution_bounds=bounds_100,
+            ),
+            {"line_count": 3, "max_line_width": 150},
+        )
+
+        # 6. Auto-wrapping wraps across the empty-replacement state so both expansions fit <= 240px.
+        wrappable_empty = b"\x0a" + b"A" * 14 + b" \x0b\x80\x20\x0a" + b"B" * 15 + b"\x00"
+        wrapped_e, ins_e = insert_safe_line_breaks(
+            wrappable_empty,
+            metrics=metrics,
+            max_pixels=240,
+            source_name="wrap-empty-risk",
+            renderer=TextRenderer.TALK,
+            substitution_bounds=bounds_100,
+        )
+        self.assertEqual(ins_e, 1)
+        validate_payload_width(
+            wrapped_e,
+            metrics=metrics,
+            max_pixels=240,
+            source_name="wrap-empty-risk-post",
+            renderer=TextRenderer.TALK,
+            substitution_bounds=bounds_100,
+        )
+        validate_payload_width(
+            wrapped_e.replace(b"\x80\x20", b""),
+            metrics=metrics,
+            max_pixels=240,
+            source_name="wrap-empty-risk-expanded-empty",
+            renderer=TextRenderer.TALK,
+        )
+
+    def test_dynamic_auto_div8_extended_controls_localized_vs_bytewise_english(self):
+        """PR #531 Review 6359930384 finding 4936581135: token-aware localized vs bytewise EN dynamic sizing."""
+        from unittest.mock import patch
+
+        registry = load_width_registry(ROOT / "texts/locales/mapping/text_width_contexts.json")
+        ascii_6 = {code: 6 for code in range(0x20, 0x80)}
+        fr_m = WidthMetrics(
+            locale="fr", style="system", ascii_widths=ascii_6, cjk_widths={}, native_english=False
+        )
+        en_m = WidthMetrics(
+            locale="en", style="system", ascii_widths=ascii_6, cjk_widths={}, native_english=True
+        )
+        auto_alloc = (DynamicTileAlloc(kind="auto_div8", terms=("self",), const_px=7),)
+        dyn_constraints = {
+            1: (
+                RendererConstraint(
+                    style="system",
+                    max_pixels=None,
+                    max_lines=None,
+                    dynamic_allocs=auto_alloc,
+                    sources=("InitText(..., (GetStringTextLen(s) + 7) / 8)",),
+                ),
+            ),
+        }
+
+        def _run(payloads, *, locale, metrics, text_c=None, ascii_c=None, direct_sys=None):
+            with patch(
+                "scripts.localization.game_locales.width_contract.load_width_metrics",
+                return_value=metrics,
+            ):
+                return apply_width_contract(
+                    repo_root=ROOT,
+                    locale=locale,
+                    target_payloads=payloads,
+                    registry=registry,
+                    event_root=None,
+                    compiled_models=(),
+                    compiled_direct_text_constraints=text_c or {},
+                    compiled_direct_ascii_constraints=ascii_c or {},
+                    compiled_direct_system=direct_sys or {},
+                    compiled_direct_talk={},
+                    compiled_direct_box={},
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg={},
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=frozenset(),
+                    fixed_label_ids=frozenset(),
+                    description_target_ids=frozenset(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    rewrite=False,
+                    native_english=(locale == "en"),
+                )
+
+        # 1. Localized payloads with 0x00/0x01 inside valid extended/face controls MUST measure
+        #    visible 'A' instead of raising "truncated extended control".
+        for label, payload in (
+            ("ext-80-00-02", b"\x80\x00\x02A\x00"),
+            ("ext-80-01-02", b"\x80\x01\x02A\x00"),
+            ("ext-80-02-00", b"\x80\x02\x00A\x00"),
+            ("face-10-01-02", b"\x10\x01\x02A\x00"),
+        ):
+            with self.subTest(case=label):
+                out_p, rep = _run(
+                    (b"\x00", payload),
+                    locale="fr",
+                    metrics=fr_m,
+                    text_c=dyn_constraints,
+                    direct_sys={1: ("dyn",)},
+                )
+                self.assertEqual(out_p[1], payload)
+                self.assertEqual(rep["records"][1]["max_line_width"], 6)
+
+        # 2. Localized payload with 0x00/0x01 inside extended control PLUS a real [NL] (0x01)
+        #    stops dynamic sizing at the real [NL] token (1 tile = 8px for 'A') and rejects line 2!
+        with self.assertRaisesRegex(TextWidthContractError, r"60px.*8px"):
+            _run(
+                (b"\x00", b"\x80\x00\x02A\x01" + b"W" * 10 + b"\x00"),
+                locale="fr",
+                metrics=fr_m,
+                text_c=dyn_constraints,
+                direct_sys={1: ("dyn",)},
+            )
+
+        # 3. Bytewise English preserves raw 0x00/0x01 boundaries in GetStringTextLenASCII:
+        #    `AAAAA\x80\x01\x02` + `B`*10 splits at raw 0x01 (allocating 5 tiles = 40px for `AAAAA\x80`),
+        #    rejecting the full line (> 40px); and bytewise_ascii=True on `A\x80\x00\x02` + `B`*10
+        #    stops cleanly at raw 0x00 (2 tiles = 16px for `A\x80`) without crashing.
+        with self.assertRaisesRegex(TextWidthContractError, r"exceeding 40px"):
+            _run(
+                (b"\x00", b"AAAAA\x80\x01\x02" + b"B" * 10 + b"\x00"),
+                locale="en",
+                metrics=en_m,
+                text_c=dyn_constraints,
+                direct_sys={1: ("dyn-en",)},
+            )
+        ascii_dyn_constraints = {
+            1: (
+                RendererConstraint(
+                    style="system",
+                    max_pixels=None,
+                    max_lines=1,
+                    bytewise_ascii=True,
+                    dynamic_allocs=auto_alloc,
+                    sources=("InitText(..., (GetStringTextLen(s) + 7) / 8) + ASCII",),
+                ),
+            ),
+        }
+        _out_en, rep_en = _run(
+            (b"\x00", b"A\x80\x00\x02" + b"B" * 10 + b"\x00"),
+            locale="en",
+            metrics=en_m,
+            ascii_c=ascii_dyn_constraints,
+        )
+        self.assertEqual(rep_en["records"][1]["max_line_width"], 12)
 
 
 if __name__ == "__main__":

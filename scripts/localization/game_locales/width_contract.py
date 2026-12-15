@@ -379,8 +379,10 @@ def _renderer_line_boundaries(
 ) -> frozenset[int]:
     boundaries = set()
     active_speaker = None
-    bubble_speaker = None
-    bubble_open = False
+    # Track all reachable Talk (bubble_open, bubble_speaker) states so substitution
+    # expansions update bubble ownership while preserving possible empty replacements
+    # (src/scene.c:TalkInterpret, 4936581087).
+    states: set[tuple[bool, int | None]] = {(False, None)}
     pending_selection = None
     for token in tokens:
         if _hard_line_boundary(token, renderer=renderer):
@@ -391,15 +393,15 @@ def _renderer_line_boundaries(
             if 0x08 <= token.control <= 0x0F:
                 active_speaker = token.control - 8
                 pending_selection = token.offset
-            elif (
-                token.control == 0x11
-                and bubble_open
-                and active_speaker == bubble_speaker
-            ):
-                boundaries.add(token.offset)
-                bubble_open = False
+            elif token.control == 0x11:
+                if all(b_open and active_speaker == b_spk for b_open, b_spk in states):
+                    boundaries.add(token.offset)
+                states = {
+                    (False, None) if (b_open and active_speaker == b_spk) else (b_open, b_spk)
+                    for b_open, b_spk in states
+                }
             elif token.control == 0x15:
-                bubble_open = False
+                states = {(False, None)}
         elif (
             token.kind == "extended"
             and token.scalar is not None
@@ -409,12 +411,26 @@ def _renderer_line_boundaries(
             active_speaker = token.scalar - 0x0A
             pending_selection = token.offset
         elif _visible_scalar(token):
-            if not bubble_open or active_speaker != bubble_speaker:
-                if pending_selection is not None:
-                    boundaries.add(pending_selection)
-                bubble_speaker = active_speaker
-                bubble_open = True
+            if (
+                pending_selection is not None
+                and all(not b_open or active_speaker != b_spk for b_open, b_spk in states)
+            ):
+                boundaries.add(pending_selection)
+            states = {(True, active_speaker)}
             pending_selection = None
+        elif _is_substitution_token(token):
+            if not _talk_substitution_can_be_empty(token):
+                if (
+                    pending_selection is not None
+                    and all(not b_open or active_speaker != b_spk for b_open, b_spk in states)
+                ):
+                    boundaries.add(pending_selection)
+                states = {(True, active_speaker)}
+                pending_selection = None
+            else:
+                if pending_selection is not None and states == {(False, None)}:
+                    boundaries.add(pending_selection)
+                states = states | {(True, active_speaker)}
     return frozenset(boundaries)
 
 
@@ -756,6 +772,15 @@ def _is_substitution_token(token) -> bool:
     return token.kind == "extended" and token.scalar in (0x05, 0x06, 0x12, 0x13, 0x14, 0x15, 0x20, 0x22)
 
 
+def _talk_substitution_can_be_empty(token) -> bool:
+    """Return True when a Talk substitution can expand to an empty string.
+
+    [G] (0x80 0x05) expands via NumberToStringAscii (src/bmlib.c:1495), which always
+    emits at least one ASCII digit ('0'). [Tact]/[Item]/[Char*] can expand to "".
+    """
+    return not (token.kind == "extended" and token.scalar == 0x05)
+
+
 def _is_non_cjk_word_char(char: str) -> bool:
     return char.isalnum() and unicodedata.east_asian_width(char) not in ("W", "F")
 
@@ -999,6 +1024,15 @@ def insert_safe_line_breaks(
     tokens = _tokenize_payload(
         payload, source_name=source_name, native_english=metrics.is_native_english
     )
+    if renderer == TextRenderer.TALK:
+        return _insert_safe_talk_line_breaks(
+            payload,
+            tokens,
+            metrics=metrics,
+            max_pixels=max_pixels,
+            source_name=source_name,
+            substitution_bounds=substitution_bounds,
+        )
     boundaries = _renderer_line_boundaries(tokens, renderer)
     insert_offsets: list[int] = []
     width = 0
@@ -1083,6 +1117,350 @@ def insert_safe_line_breaks(
         prev = off
     chunks.append(payload[prev:])
     return b"".join(chunks), len(insert_offsets)
+
+
+def _insert_safe_talk_line_breaks(
+    payload: bytes,
+    tokens: Sequence[StreamToken],
+    *,
+    metrics: WidthMetrics,
+    max_pixels: int,
+    source_name: str,
+    substitution_bounds: SubstitutionBounds | None = None,
+) -> Tuple[bytes, int]:
+    """Wrap Talk lines across all reachable (bubble_open, bubble_speaker) substitution states."""
+    insert_offsets: list[int] = []
+    active_speaker: int | None = None
+    # (bubble_open, bubble_speaker) -> (width, previous_visible, last_safe)
+    # where last_safe = (safe_idx, active_speaker_at_safe, bubble_keys_at_safe).
+    talk_states: dict[
+        tuple[bool, int | None],
+        Tuple[
+            int,
+            Any | None,
+            Tuple[int, int | None, frozenset[tuple[bool, int | None]]] | None,
+        ],
+    ] = {(False, None): (0, None, None)}
+
+    def _merge_wrap(
+        dst: dict[
+            tuple[bool, int | None],
+            Tuple[
+                int,
+                Any | None,
+                Tuple[int, int | None, frozenset[tuple[bool, int | None]]] | None,
+            ],
+        ],
+        key: tuple[bool, int | None],
+        w: int,
+        prev_v: Any | None,
+        safe: Tuple[int, int | None, frozenset[tuple[bool, int | None]]] | None,
+    ) -> None:
+        old = dst.get(key)
+        if old is None or w > old[0] or (w == old[0] and safe is None and old[2] is not None):
+            dst[key] = (w, prev_v, safe)
+
+    idx = 0
+    count = len(tokens)
+    while idx < count:
+        token = tokens[idx]
+        cur_keys = frozenset(talk_states.keys())
+        if _visible_scalar(token):
+            assert token.scalar is not None
+            try:
+                glyph_w = _scalar_width(token.scalar, metrics, renderer=TextRenderer.TALK)
+            except TextWidthContractError as error:
+                raise TextWidthContractError(f"{source_name}: {error}") from error
+            next_states: dict[
+                tuple[bool, int | None],
+                Tuple[
+                    int,
+                    Any | None,
+                    Tuple[int, int | None, frozenset[tuple[bool, int | None]]] | None,
+                ],
+            ] = {}
+            for (b_open, b_spk), (w, prev_v, safe) in talk_states.items():
+                if not b_open or active_speaker != b_spk:
+                    _merge_wrap(next_states, (True, active_speaker), glyph_w, token, None)
+                else:
+                    new_safe = safe
+                    if prev_v is not None:
+                        if _is_substitution_token(prev_v):
+                            right_char = chr(token.scalar)
+                            if (
+                                token.scalar == LEGACY_SJIS_SPACE_SCALAR
+                                or right_char.isspace()
+                                or (
+                                    not _is_non_cjk_word_char(right_char)
+                                    and right_char not in _CJK_CLOSING_PUNCTUATION
+                                )
+                            ):
+                                new_safe = (idx, active_speaker, cur_keys)
+                        elif _safe_break(prev_v, token):
+                            new_safe = (idx, active_speaker, cur_keys)
+                    _merge_wrap(next_states, (True, active_speaker), w + glyph_w, token, new_safe)
+        elif _is_substitution_token(token):
+            sub_px = _substitution_advance(
+                token,
+                metrics=metrics,
+                bounds=substitution_bounds,
+                source_name=source_name,
+            )
+            can_be_empty = _talk_substitution_can_be_empty(token)
+            next_states = {}
+            for (b_open, b_spk), (w, prev_v, safe) in talk_states.items():
+                if not b_open or active_speaker != b_spk:
+                    _merge_wrap(next_states, (True, active_speaker), sub_px, token, None)
+                else:
+                    new_safe = safe
+                    if prev_v is not None:
+                        if _is_substitution_token(prev_v):
+                            new_safe = (idx, active_speaker, cur_keys)
+                        else:
+                            assert prev_v.scalar is not None
+                            left_char = chr(prev_v.scalar)
+                            if (
+                                prev_v.scalar == LEGACY_SJIS_SPACE_SCALAR
+                                or left_char.isspace()
+                                or (
+                                    not _is_non_cjk_word_char(left_char)
+                                    and left_char not in _CJK_OPENING_PUNCTUATION
+                                )
+                            ):
+                                new_safe = (idx, active_speaker, cur_keys)
+                    _merge_wrap(next_states, (True, active_speaker), w + sub_px, token, new_safe)
+                if can_be_empty:
+                    _merge_wrap(next_states, (b_open, b_spk), w, prev_v, safe)
+        else:
+            inline_adv = _inline_control_advance(token, TextRenderer.TALK)
+            if inline_adv:
+                next_states = {
+                    bk: (w + inline_adv, prev_v, safe)
+                    for bk, (w, prev_v, safe) in talk_states.items()
+                }
+            elif token.kind == "control" and token.control is not None and 0x08 <= token.control <= 0x0F:
+                active_speaker = token.control - 8
+                idx += 1
+                continue
+            elif (
+                token.kind == "extended"
+                and token.scalar is not None
+                and 0x0A <= token.scalar <= 0x11
+            ):
+                active_speaker = token.scalar - 0x0A
+                idx += 1
+                continue
+            elif token.kind == "control" and token.control == 0x11:
+                next_states = {}
+                for (b_open, b_spk), (w, prev_v, safe) in talk_states.items():
+                    if b_open and active_speaker == b_spk:
+                        _merge_wrap(next_states, (False, None), 0, None, None)
+                    else:
+                        _merge_wrap(next_states, (b_open, b_spk), w, prev_v, safe)
+                talk_states = next_states
+                idx += 1
+                continue
+            elif _hard_line_boundary(token, renderer=TextRenderer.TALK):
+                if _ends_rendering(token, TextRenderer.TALK):
+                    break
+                if token.kind == "control" and token.control == 0x15:
+                    talk_states = {(False, None): (0, None, None)}
+                else:
+                    talk_states = {bk: (0, None, None) for bk in talk_states}
+                idx += 1
+                continue
+            else:
+                idx += 1
+                continue
+
+        overflowing = [(w, safe) for (w, _, safe) in next_states.values() if w > max_pixels]
+        if overflowing:
+            unbreakable = [w for w, safe in overflowing if safe is None]
+            if unbreakable:
+                raise TextWidthContractError(
+                    f"{source_name}: unbreakable rendered span is {max(unbreakable)}px, "
+                    f"exceeding {max_pixels}px"
+                )
+            chosen_safe = max(overflowing, key=lambda pair: (pair[0], -pair[1][0]))[1]
+            assert chosen_safe is not None
+            safe_idx, saved_spk, saved_bkeys = chosen_safe
+            insert_offsets.append(tokens[safe_idx].offset)
+            idx = safe_idx
+            active_speaker = saved_spk
+            talk_states = {bk: (0, None, None) for bk in saved_bkeys}
+            continue
+        talk_states = next_states
+        idx += 1
+
+    if not insert_offsets:
+        return payload, 0
+    chunks: list[bytes] = []
+    prev = 0
+    for off in insert_offsets:
+        chunks.append(payload[prev:off])
+        chunks.append(b"\x01")
+        prev = off
+    chunks.append(payload[prev:])
+    return b"".join(chunks), len(insert_offsets)
+
+
+def _validate_talk_token_widths(
+    tokens: Sequence[StreamToken],
+    *,
+    metrics: WidthMetrics,
+    max_pixels: int | None,
+    source_name: str,
+    substitution_bounds: SubstitutionBounds | None = None,
+    max_lines: int | None = None,
+) -> Dict[str, int]:
+    """Validate Talk streams across all reachable (bubble_open, bubble_speaker) states.
+
+    Native TalkInterpret expands substitutions before TalkPrepNextChar opens the active
+    speaker's bubble (src/scene.c:704-1127). Tracking reachable bubble states models both
+    non-empty expansions (which open a new speaker bubble) and possible empty expansions
+    (which leave any previously open bubble active, 4936581087).
+    """
+    active_speaker: int | None = None
+    # (bubble_open, bubble_speaker) -> (cur_width, saw_visible, completed_lines)
+    talk_states: dict[tuple[bool, int | None], Tuple[int, bool, int]] = {
+        (False, None): (0, False, 0)
+    }
+    max_width = 0
+    physical_row = 0
+    max_physical_row_used = 0
+
+    def _merge(
+        dst: dict[tuple[bool, int | None], Tuple[int, bool, int]],
+        key: tuple[bool, int | None],
+        w: int,
+        sv: bool,
+        lc: int,
+    ) -> None:
+        old = dst.get(key)
+        if old is None:
+            dst[key] = (w, sv, lc)
+        else:
+            dst[key] = (max(old[0], w), old[1] or sv, max(old[2], lc))
+
+    def _check_line(w: int, sv: bool) -> None:
+        nonlocal max_width
+        if sv:
+            if w > max_width:
+                max_width = w
+            if max_pixels is not None and w > max_pixels:
+                raise TextWidthContractError(
+                    f"{source_name}: rendered line is {w}px, exceeding {max_pixels}px"
+                )
+
+    for token in tokens:
+        if _visible_scalar(token):
+            assert token.scalar is not None
+            try:
+                glyph_w = _scalar_width(token.scalar, metrics, renderer=TextRenderer.TALK)
+            except TextWidthContractError as error:
+                raise TextWidthContractError(f"{source_name}: {error}") from error
+            next_states: dict[tuple[bool, int | None], Tuple[int, bool, int]] = {}
+            for (b_open, b_spk), (w, sv, lc) in talk_states.items():
+                if not b_open or active_speaker != b_spk:
+                    _check_line(w, sv)
+                    lc_next = lc + (1 if sv else 0)
+                    new_w = glyph_w
+                else:
+                    lc_next = lc
+                    new_w = w + glyph_w
+                _merge(next_states, (True, active_speaker), new_w, True, lc_next)
+            talk_states = next_states
+            max_physical_row_used = max(max_physical_row_used, physical_row + 1)
+            continue
+        if _is_substitution_token(token):
+            sub_px = _substitution_advance(
+                token,
+                metrics=metrics,
+                bounds=substitution_bounds,
+                source_name=source_name,
+            )
+            can_be_empty = _talk_substitution_can_be_empty(token)
+            next_states = {}
+            for (b_open, b_spk), (w, sv, lc) in talk_states.items():
+                if not b_open or active_speaker != b_spk:
+                    _check_line(w, sv)
+                    lc_ne = lc + (1 if sv else 0)
+                    new_w = sub_px
+                else:
+                    lc_ne = lc
+                    new_w = w + sub_px
+                _merge(next_states, (True, active_speaker), new_w, True, lc_ne)
+                if can_be_empty:
+                    _merge(next_states, (b_open, b_spk), w, sv, lc)
+            talk_states = next_states
+            max_physical_row_used = max(max_physical_row_used, physical_row + 1)
+            continue
+        inline_adv = _inline_control_advance(token, TextRenderer.TALK)
+        if inline_adv:
+            next_states = {}
+            for bk, (w, sv, lc) in talk_states.items():
+                new_w = w + inline_adv
+                _check_line(new_w, True)
+                _merge(next_states, bk, new_w, True, lc)
+            talk_states = next_states
+            max_physical_row_used = max(max_physical_row_used, physical_row + 1)
+            continue
+        if token.kind == "control" and token.control is not None:
+            if 0x08 <= token.control <= 0x0F:
+                active_speaker = token.control - 8
+                continue
+            if token.control == 0x11:
+                next_states = {}
+                for (b_open, b_spk), (w, sv, lc) in talk_states.items():
+                    if b_open and active_speaker == b_spk:
+                        _check_line(w, sv)
+                        _merge(next_states, (False, None), 0, False, lc + (1 if sv else 0))
+                    else:
+                        _merge(next_states, (b_open, b_spk), w, sv, lc)
+                talk_states = next_states
+                continue
+        elif (
+            token.kind == "extended"
+            and token.scalar is not None
+            and 0x0A <= token.scalar <= 0x11
+        ):
+            active_speaker = token.scalar - 0x0A
+            continue
+        if _hard_line_boundary(token, renderer=TextRenderer.TALK):
+            if token.kind == "control" and token.control == 0x15:
+                max_lc = 0
+                for w, sv, lc in talk_states.values():
+                    _check_line(w, sv)
+                    max_lc = max(max_lc, lc + (1 if sv else 0))
+                talk_states = {(False, None): (0, False, max_lc)}
+            else:
+                next_states = {}
+                for bk, (w, sv, lc) in talk_states.items():
+                    _check_line(w, sv)
+                    _merge(next_states, bk, 0, False, lc + (1 if sv else 0))
+                talk_states = next_states
+                if token.kind == "control" and token.control == 0x01:
+                    physical_row += 1
+                if _ends_rendering(token, TextRenderer.TALK):
+                    break
+
+    if max_pixels is not None and max_pixels <= 0 and max_physical_row_used > 0:
+        raise TextWidthContractError(
+            f"{source_name}: visible content cannot fit in {max_pixels}px allocation"
+        )
+    line_count = 0
+    for w, sv, lc in talk_states.values():
+        _check_line(w, sv)
+        line_count = max(line_count, lc + (1 if sv else 0))
+    if max_lines is not None and max_physical_row_used > max_lines:
+        raise TextWidthContractError(
+            f"{source_name}: rendered row {max_physical_row_used}, exceeding "
+            f"{max_lines}-row capacity"
+        )
+    return {
+        "line_count": line_count,
+        "max_line_width": max_width,
+    }
 
 
 def _tokens_to_raw_bytes(
@@ -1236,6 +1614,15 @@ def validate_token_widths(
             max_lines=max_lines,
             source_name=source_name,
             strict_ascii_glyphs=strict_ascii_glyphs,
+        )
+    if renderer == TextRenderer.TALK:
+        return _validate_talk_token_widths(
+            tokens,
+            metrics=metrics,
+            max_pixels=max_pixels,
+            source_name=source_name,
+            substitution_bounds=substitution_bounds,
+            max_lines=max_lines,
         )
     boundaries = _renderer_line_boundaries(tokens, renderer)
     width = 0
@@ -2865,11 +3252,64 @@ def apply_width_contract(
                 dyn_sub = sub_bounds_by_style[item.style]
 
                 def _measure_first_line_bounds(raw_p: bytes, label: str) -> Tuple[int, int]:
-                    # Mirror src/fontgrp.c:GetStringTextLen: measure single line up to NUL or [NL] (0x01).
-                    nul_i = raw_p.find(b"\x00")
-                    body_p = raw_p[:nul_i] if nul_i != -1 else raw_p
-                    nl_i = body_p.find(b"\x01")
-                    line_p = (body_p[:nl_i] if nl_i != -1 else body_p) + b"\x00"
+                    # Mirror src/fontgrp.c:GetStringTextLen:
+                    # - Localized fonts tokenize via TextUtf8_Next and stop at END or CHAR_NEWLINE (0x01)
+                    #   tokens without splitting inside multi-byte extended/face controls (4936581135).
+                    # - English bytewise GetStringTextLenASCII stops at the first raw 0x00 or 0x01 byte
+                    #   after SetMsgTerminator strips any trailing standalone 0x1F run before [X].
+                    toks_fl = _tokenize_payload(
+                        raw_p,
+                        source_name=label,
+                        native_english=dyn_metrics.is_native_english,
+                    )
+                    if _uses_bytewise_ascii_system_renderer(dyn_metrics, TextRenderer.TEXT):
+                        has_end_tok = bool(
+                            toks_fl
+                            and (
+                                toks_fl[-1].kind == "end"
+                                or (toks_fl[-1].kind == "control" and toks_fl[-1].control == 0x00)
+                            )
+                        )
+                        trim_len = len(toks_fl) - (1 if has_end_tok else 0)
+                        while (
+                            has_end_tok
+                            and trim_len > 0
+                            and toks_fl[trim_len - 1].kind == "control"
+                            and toks_fl[trim_len - 1].control == 0x1F
+                        ):
+                            trim_len -= 1
+                        eff_end = (
+                            toks_fl[trim_len - 1].offset + toks_fl[trim_len - 1].length
+                            if trim_len > 0
+                            else 0
+                        )
+                        body_p = raw_p[:eff_end]
+                        nul_i = body_p.find(b"\x00")
+                        if nul_i != -1:
+                            body_p = body_p[:nul_i]
+                        nl_i = body_p.find(b"\x01")
+                        line_bytes = body_p[:nl_i] if nl_i != -1 else body_p
+                        st = _validate_bytewise_ascii_bytes(
+                            line_bytes,
+                            metrics=dyn_metrics,
+                            max_pixels=None,
+                            max_lines=None,
+                            source_name=label,
+                            strict_ascii_glyphs=False,
+                        )
+                        px_v = st["max_line_width"]
+                        return px_v, px_v
+                    cut_fl = len(raw_p)
+                    has_sub = False
+                    for tok_fl in toks_fl:
+                        if tok_fl.kind == "end" or (
+                            tok_fl.kind == "control" and tok_fl.control == 0x01
+                        ):
+                            cut_fl = tok_fl.offset
+                            break
+                        if _is_substitution_token(tok_fl):
+                            has_sub = True
+                    line_p = raw_p[:cut_fl] + b"\x00"
                     max_st = validate_payload_width(
                         line_p,
                         metrics=dyn_metrics,
@@ -2880,7 +3320,7 @@ def apply_width_contract(
                         bytewise_ascii=False,
                     )
                     max_px_v = max_st["max_line_width"]
-                    if b"\x80" in line_p:
+                    if has_sub:
                         min_st = validate_payload_width(
                             line_p,
                             metrics=dyn_metrics,

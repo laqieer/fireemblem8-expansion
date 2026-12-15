@@ -73,7 +73,7 @@ class RendererConstraint:
     sources: tuple[str, ...] = ()
 
 
-OBSERVATION_SCHEMA_VERSION = 56
+OBSERVATION_SCHEMA_VERSION = 57
 # Native struct Text.x is u8 (include/fontgrp.h); drawing past x=255 wraps modulo 256.
 _TEXT_CURSOR_MAX = 255
 
@@ -535,6 +535,112 @@ _CACHE_TRANSFORM_CONSUMERS_RE = re.compile(
 _MSG_CACHE_WRITE_RE = re.compile(r"(?<!\.)(?<!->)\b(GetStringFromIndex)\s*\(")
 # StartCgText / EventText_StartCgTextMsg call StringInsertSpecialPrefixByCtrl only when DoesStringContainTact() succeeds (src/cgtext.c:608,671).
 _CONDITIONAL_SPECIAL_TRANSFORM_CALLS = frozenset(("StartCgText", "EventText_StartCgTextMsg"))
+_CG_START_CALL_RE = re.compile(r"\b(StartCgText|EventText_StartCgTextMsg)\s*\(")
+_CG_END_CALL_RE = re.compile(r"\b(EndCgText|Proc_End|Proc_EndEach)\s*\(")
+_CG_PROC_GOTO_RE = re.compile(r"\b(Proc_Goto|Proc_GotoScript)\s*\(")
+_CG_PRIMITIVE_NAMES = frozenset((
+    "StartCgText",
+    "EventText_StartCgTextMsg",
+    "EndCgText",
+    "CgTextExists",
+    "FadeOutCgText",
+    "SetCgTextFlags",
+    "SetCgTextFlag",
+    "ClearCgTextFlag",
+    "GetCgTextFlags",
+))
+
+
+def _parse_cg_call_geometry(
+    func_name: str,
+    raw_args: Sequence[str],
+    eval_finite_int_expr: Any,
+) -> tuple[int | None, int | None, bool, str | None]:
+    """Return (viewport_px, box_height, auto_size, unresolved) for StartCgText/EventText_StartCgTextMsg."""
+    cg_viewport_px: int | None = None
+    cg_viewport_unresolved: str | None = None
+    cg_auto_size: bool = False
+    cg_box_height: int | None = None
+    if func_name == "StartCgText" and len(raw_args) > 2:
+        def _to_s8(v: int) -> int:
+            b = v & 0xFF
+            return b - 0x100 if (b & 0x80) else b
+
+        raw_w_vals = eval_finite_int_expr(raw_args[2])
+        raw_h_vals = (
+            eval_finite_int_expr(raw_args[3]) if len(raw_args) > 3 else None
+        )
+        # StartCgText stores width/height into s8 boxWidth/boxHeight (include/cgtext.h,
+        # src/cgtext.c:651-652) before CgText_Init checks `< 0` and initializes
+        # `for (i = 0; i <= boxHeight / 2; i++) InitSpriteText(proc->pTexts[i])`
+        # over the 6-entry gCgTextSt.texts[6] array (src/cgtext.c:356-358).
+        width_vals = [_to_s8(w) for w in raw_w_vals] if raw_w_vals is not None else None
+        height_vals = [_to_s8(h) for h in raw_h_vals] if raw_h_vals is not None else None
+        all_auto_width = bool(width_vals) and all(w < 0 for w in width_vals)
+        all_auto_height = bool(height_vals) and all(h < 0 for h in height_vals)
+        any_auto_height = bool(height_vals) and any(h < 0 for h in height_vals)
+        fixed_heights = [h for h in (height_vals or ()) if h >= 0]
+        if not all_auto_width and height_vals is None and len(raw_args) > 3:
+            cg_viewport_unresolved = f"height {raw_args[3].strip()}"
+        elif not all_auto_width and height_vals is not None and any(
+            h >= 0 and (h // 2) >= 6 for h in height_vals
+        ):
+            cg_viewport_unresolved = (
+                f"height {raw_args[3].strip()} (exceeds 6-slot CgTextSt.texts capacity)"
+            )
+        elif all_auto_height:
+            cg_viewport_px = _CG_AUTO_MAX_PIXELS
+            cg_auto_size = True
+        elif width_vals is None or any(w == 0 for w in width_vals):
+            cg_viewport_unresolved = raw_args[2].strip()
+        elif any(w > _CG_FIXED_MAX_TILES for w in width_vals):
+            cg_viewport_unresolved = (
+                f"width {raw_args[2].strip()} (exceeds {_CG_FIXED_MAX_TILES}-tile/240px "
+                "CG viewport and u8 Text.x capacity)"
+            )
+        else:
+            cand_px = [w * 8 for w in width_vals if w > 0]
+            if any(w < 0 for w in width_vals) or any_auto_height:
+                cand_px.append(_CG_AUTO_MAX_PIXELS)
+                cg_auto_size = True
+            if cand_px:
+                cg_viewport_px = min(cand_px)
+            else:
+                cg_viewport_unresolved = raw_args[2].strip()
+            if fixed_heights and not all_auto_width:
+                cg_box_height = min(fixed_heights)
+    elif func_name == "EventText_StartCgTextMsg":
+        # EventText_StartCgTextMsg invokes StartCgText with width=0x14 (160px), boxHeight=4 (src/eventscr.c:971).
+        cg_viewport_px = 160
+        cg_box_height = 4
+    return cg_viewport_px, cg_box_height, cg_auto_size, cg_viewport_unresolved
+
+
+def _is_proccmd_array_type(dies: Mapping[int, dict[str, Any]], type_off: int) -> bool:
+    """Return True when DWARF type_off is an array of 8-byte `struct ProcCmd`."""
+    cur: int | None = type_off
+    seen: set[int] = set()
+    while cur is not None and cur in dies and cur not in seen:
+        seen.add(cur)
+        td = dies[cur]
+        if td["tag"] in ("DW_TAG_const_type", "DW_TAG_volatile_type", "DW_TAG_typedef"):
+            cur = _die_type_ref(dies, td)
+            continue
+        break
+    if cur is None or cur not in dies or dies[cur]["tag"] != "DW_TAG_array_type":
+        return False
+    elem: int | None = _die_type_ref(dies, dies[cur])
+    seen_e: set[int] = set()
+    while elem is not None and elem in dies and elem not in seen_e:
+        seen_e.add(elem)
+        ed = dies[elem]
+        if ed["tag"] in ("DW_TAG_const_type", "DW_TAG_volatile_type", "DW_TAG_typedef"):
+            elem = _die_type_ref(dies, ed)
+            continue
+        break
+    if elem is None or elem not in dies or dies[elem]["tag"] != "DW_TAG_structure_type":
+        return False
+    return _die_name(dies, dies[elem]) == "ProcCmd" and _type_byte_size(dies, elem) == 8
 # include/popup.h enum popup_opcode_index: POPUP_OP_MSG == 6 stores a message ID in PopupInstruction.data.
 _POPUP_OP_MSG = 6
 _SPECIAL_TRANSFORM_FIELDS = frozenset((
@@ -6561,6 +6667,7 @@ def _parse_tree_original(
     unresolved_local_arrays: set[str] = set()
     escaped_global_idents: set[str] = set()
     subtitle_help_targets: set[int] = set()
+    subtitle_help_calls: list[dict[str, Any]] = []
     event_slot_c_targets: set[int] = set()
     event_slot_c_calls: list[dict[str, Any]] = []
     defined_functions: list[str] = []
@@ -6574,6 +6681,7 @@ def _parse_tree_original(
     message_getters: dict[str, dict[str, Any]] = {}
     getter_call_refs: list[dict[str, Any]] = []
     func_font_summaries: dict[str, dict[str, Any]] = {}
+    func_cg_summaries: dict[str, dict[str, Any]] = {}
     cache_overwrite_helper_calls: list[dict[str, Any]] = []
     fixed_width_surface_allocations: dict[str, dict[str, Any]] = {}
     fixed_width_surface_resolvers: list[dict[str, Any]] = []
@@ -6821,6 +6929,7 @@ def _parse_tree_original(
                         tu_font_styles.setdefault(_tu_cur_font, set()).update(("system", "talk"))
 
     for block in func_blocks[1:]:
+        _prev_local_fields_len = len(local_fields)
         first_line = block.split("\n", 1)[0]
         fn_match = re.match(r"([A-Za-z_]\w*)", first_line)
         caller_fn = fn_match.group(1) if fn_match else "<anon>"
@@ -9384,6 +9493,7 @@ def _parse_tree_original(
         ))
         auto_cache_write_positions: list[int] = []
         potential_font_helper_calls: list[tuple[int, str]] = []
+        cg_callee_calls: list[tuple[int, str]] = []
         _fn_body_open = masked_block.find("{")
         for _cw in re.finditer(r"\b([A-Za-z_]\w*)\s*\(", masked_block):
             if _fn_body_open != -1 and _cw.start() <= _fn_body_open:
@@ -9403,11 +9513,14 @@ def _parse_tree_original(
                 auto_cache_write_positions.append(_cw.start())
             if _cw_is_indirect:
                 potential_font_helper_calls.append((_cw.start(), "<indirect>"))
-            elif _cw_name not in _NON_FONT_CHANGING_CALLS and _cw_name not in (
-                "SetTextFontGlyphs", "InitTalkTextFont", "InitSystemTextFont",
-                "InitTextFont", "ResetText", "SetTextFont",
-            ):
-                potential_font_helper_calls.append((_cw.start(), _cw_name))
+            else:
+                if _cw_name not in _CG_PRIMITIVE_NAMES:
+                    cg_callee_calls.append((_cw.start(), _cw_name))
+                if _cw_name not in _NON_FONT_CHANGING_CALLS and _cw_name not in (
+                    "SetTextFontGlyphs", "InitTalkTextFont", "InitSystemTextFont",
+                    "InitTextFont", "ResetText", "SetTextFont",
+                ):
+                    potential_font_helper_calls.append((_cw.start(), _cw_name))
 
         def _cache_overwritten_between(def_pos: int, use_pos: int) -> bool:
             stmt_end = masked_block.find(";", def_pos)
@@ -11012,6 +11125,394 @@ def _parse_tree_original(
             "call_edges": _fn_call_edges,
         }
 
+        def _eval_finite_int_expr(
+            raw_expr: str,
+            outer_casts: Sequence[Sequence[Any]] = (),
+        ) -> list[int] | None:
+            op, l_casts, unres = _strip_tree_casts_checked(
+                raw_expr,
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            if unres:
+                return None
+            all_c = list(outer_casts) + l_casts
+            tern = _split_top_level_ternary(op)
+            if tern is not None:
+                lhs_vals = _eval_finite_int_expr(tern[0], all_c)
+                rhs_vals = _eval_finite_int_expr(tern[1], all_c)
+                if lhs_vals is None or rhs_vals is None:
+                    return None
+                return lhs_vals + [v for v in rhs_vals if v not in lhs_vals]
+            if _INT_LITERAL_RE.fullmatch(op):
+                return [_apply_c_int_casts(int(op, 0), all_c)]
+            return None
+
+        # Per-function CG proc lifecycle summary (src/cgtext.c:610-628, 4936580916):
+        # StartCgText retains the active gProcScr_CgTextMain's boxWidth/boxHeight when one
+        # is already running. Track every StartCgText/EventText_StartCgTextMsg geometry,
+        # synchronous EndCgText/Proc_End(Proc_Find(gProcScr_CgTextMain))/Proc_EndEach ends,
+        # and !CgTextExists() / Proc_Find(gProcScr_CgTextMain)==0 fresh-proc guards.
+        def _split_call_args_at(o_idx: int, c_idx: int) -> list[str]:
+            out_a: list[str] = []
+            for p_a in _split_top_level(block[o_idx + 1 : c_idx], ","):
+                if out_a and out_a[-1].rstrip().endswith(";"):
+                    out_a[-1] = p_a
+                else:
+                    out_a.append(p_a)
+            return out_a
+
+        def _strip_expr_casts_and_parens(expr_s: str) -> str:
+            cur_s = expr_s.strip()
+            while True:
+                prev_s = cur_s
+                if cur_s.startswith("(") and _matching_paren(cur_s, 0) == len(cur_s) - 1:
+                    cur_s = cur_s[1:-1].strip()
+                    continue
+                if cur_s.startswith("("):
+                    cp = _matching_paren(cur_s, 0)
+                    if cp is not None and cp + 1 < len(cur_s):
+                        rest_s = cur_s[cp + 1 :].strip()
+                        if rest_s and not re.match(r"^(?:&&|\|\||[+\-*/%|^!<>=?:,;)])", rest_s):
+                            cur_s = rest_s
+                            continue
+                if cur_s == prev_s:
+                    break
+            return cur_s
+
+        def _is_cg_proc_scr_expr(expr_s: str) -> bool:
+            c_s = _strip_expr_casts_and_parens(expr_s)
+            if c_s.startswith("&"):
+                c_s = _strip_expr_casts_and_parens(c_s[1:])
+            return c_s == "gProcScr_CgTextMain"
+
+        def _is_cg_exists_expr(expr_s: str, ref_pos: int) -> bool:
+            c_s = _strip_expr_casts_and_parens(expr_s)
+            m_ex = re.fullmatch(r"CgTextExists\s*\(\s*\)", c_s)
+            if m_ex is not None:
+                return not _is_callee_shadowed(ref_pos, "CgTextExists")
+            m_pf = re.match(r"^Proc_Find\s*\(", c_s)
+            if m_pf is not None:
+                pf_close = _matching_paren(c_s, m_pf.end() - 1)
+                if pf_close == len(c_s) - 1 and not _is_callee_shadowed(ref_pos, "Proc_Find"):
+                    return _is_cg_proc_scr_expr(c_s[m_pf.end() : pf_close])
+            return False
+
+        cg_start_events: list[tuple[int, dict[str, Any]]] = []
+        cg_start_by_pos: dict[int, dict[str, Any]] = {}
+        for _cg_m, _cg_open, _cg_close in _iter_engine_call_matches(
+            _CG_START_CALL_RE,
+            block,
+            masked_block,
+            is_shadowed=_is_callee_shadowed,
+        ):
+            _cg_fn = _cg_m.group(1)
+            _cg_args = _split_call_args_at(_cg_open, _cg_close)
+            _cg_w, _cg_h, _cg_auto, _cg_unres = _parse_cg_call_geometry(
+                _cg_fn, _cg_args, _eval_finite_int_expr
+            )
+            _cg_tid_idx = 4 if _cg_fn == "StartCgText" else 1
+            _cg_const_tid: int | None = None
+            if _cg_tid_idx < len(_cg_args):
+                _cg_tid_vals = _eval_finite_int_expr(_cg_args[_cg_tid_idx])
+                if _cg_tid_vals is not None and len(_cg_tid_vals) == 1:
+                    _cg_const_tid = int(_cg_tid_vals[0])
+            _cg_pos = _cg_m.start()
+            _cg_in_loop = any(ls <= _cg_pos <= le for ls, le in loop_intervals)
+            _cg_rec: dict[str, Any] = {
+                "width_px": _cg_w,
+                "box_height": _cg_h,
+                "auto_size": _cg_auto,
+                "unresolved": _cg_unres,
+                "site_pos": _cg_pos,
+                "const_tid": _cg_const_tid,
+                "in_loop": _cg_in_loop,
+            }
+            cg_start_events.append((_cg_pos, _cg_rec))
+            cg_start_by_pos[_cg_pos] = _cg_rec
+
+        cg_end_positions: list[int] = []
+        for _ce_m, _ce_open, _ce_close in _iter_engine_call_matches(
+            _CG_END_CALL_RE,
+            block,
+            masked_block,
+            is_shadowed=_is_callee_shadowed,
+        ):
+            _ce_fn = _ce_m.group(1)
+            if _ce_fn == "EndCgText":
+                cg_end_positions.append(_ce_m.start())
+            elif _ce_fn == "Proc_EndEach":
+                _ce_args = _split_call_args_at(_ce_open, _ce_close)
+                if _ce_args and _is_cg_proc_scr_expr(_ce_args[0]):
+                    cg_end_positions.append(_ce_m.start())
+            elif _ce_fn == "Proc_End":
+                _ce_args = _split_call_args_at(_ce_open, _ce_close)
+                if _ce_args and _is_cg_exists_expr(_ce_args[0], _ce_m.start()):
+                    cg_end_positions.append(_ce_m.start())
+
+        # Fresh-proc guards proving Proc_Find(gProcScr_CgTextMain) == NULL:
+        # - cg_fresh_block_guards: (block_start, block_end) where CG is guaranteed inactive at block_start
+        # - cg_fresh_dom_guards: (dom_check_pos, fresh_pos) where CG is guaranteed inactive after fresh_pos
+        cg_fresh_block_guards: list[tuple[int, int]] = []
+        cg_fresh_dom_guards: list[tuple[int, int]] = []
+        if "CgTextExists" in masked_block or "gProcScr_CgTextMain" in masked_block:
+            _goto_target_counts: dict[str, int] = {}
+            for _gm_cnt in _LOOP_GOTO_RE.finditer(masked_block):
+                _gl = _gm_cnt.group(1)
+                _goto_target_counts[_gl] = _goto_target_counts.get(_gl, 0) + 1
+            for _if_m in re.finditer(r"\bif\s*\(", masked_block):
+                _if_pos = _if_m.start()
+                _if_open = _if_m.end() - 1
+                _if_close = _matching_paren(masked_block, _if_open)
+                if _if_close is None:
+                    continue
+                _cond_s = _strip_expr_casts_and_parens(block[_if_open + 1 : _if_close])
+                _cond_kind: str | None = None  # "zero" (not active) or "nonzero" (active)
+                _eq_m = re.fullmatch(r"(.+?)\s*(==|!=)\s*(0[bB]?)", _cond_s)
+                _eq_rev = re.fullmatch(r"(0[bB]?)\s*(==|!=)\s*(.+)", _cond_s)
+                if _eq_m is not None and _is_cg_exists_expr(_eq_m.group(1), _if_pos):
+                    _cond_kind = "zero" if _eq_m.group(2) == "==" else "nonzero"
+                elif _eq_rev is not None and _is_cg_exists_expr(_eq_rev.group(3), _if_pos):
+                    _cond_kind = "zero" if _eq_rev.group(2) == "==" else "nonzero"
+                elif _cond_s.startswith("!") and _is_cg_exists_expr(_cond_s[1:], _if_pos):
+                    _cond_kind = "zero"
+                elif _is_cg_exists_expr(_cond_s, _if_pos):
+                    _cond_kind = "nonzero"
+                if _cond_kind is None:
+                    continue
+                _body_p = _if_close + 1
+                while _body_p < len(masked_block) and masked_block[_body_p].isspace():
+                    _body_p += 1
+                if _body_p >= len(masked_block):
+                    continue
+                if masked_block[_body_p] == "{":
+                    _then_end = _matching_brace(masked_block, _body_p)
+                    if _then_end is None:
+                        continue
+                    _then_start = _body_p
+                    _after_then = _then_end + 1
+                else:
+                    _semi = masked_block.find(";", _body_p)
+                    if _semi == -1:
+                        continue
+                    _then_start = _body_p
+                    _then_end = _semi
+                    _after_then = _semi + 1
+                _then_txt = masked_block[_then_start : _then_end + 1]
+                # Check optional `else` branch immediately following `then`.
+                _else_start: int | None = None
+                _else_end: int | None = None
+                _el_m = _LEADING_ELSE_RE.match(masked_block[_after_then:])
+                if _el_m is not None:
+                    _ep = _after_then + _el_m.end()
+                    while _ep < len(masked_block) and masked_block[_ep].isspace():
+                        _ep += 1
+                    if _ep < len(masked_block):
+                        if masked_block[_ep] == "{":
+                            _ee = _matching_brace(masked_block, _ep)
+                            if _ee is not None:
+                                _else_start, _else_end = _ep, _ee
+                        else:
+                            _es = masked_block.find(";", _ep)
+                            if _es != -1:
+                                _else_start, _else_end = _ep, _es
+                if _cond_kind == "zero":
+                    cg_fresh_block_guards.append((_then_start, _then_end))
+                else:
+                    if _else_start is not None and _else_end is not None:
+                        cg_fresh_block_guards.append((_else_start, _else_end))
+                    # Early-exit guard: `if (CgTextExists() != 0) { return ...; }`
+                    _t_inner = _then_txt.strip()
+                    if _t_inner.startswith("{") and _t_inner.endswith("}"):
+                        _t_inner = _t_inner[1:-1].strip()
+                    if re.fullmatch(r"return(?:\s+[^;{}]*)?;", _t_inner):
+                        cg_fresh_dom_guards.append((_if_pos, _after_then))
+                    # Wait-loop exit: `if (CgTextExists() != 0) goto <back>; else goto <exit>; <exit>:;`
+                    if _else_start is not None and _else_end is not None:
+                        _g_back = re.fullmatch(r"goto\s+(<[^>]+>|[A-Za-z_]\w*)\s*;", _t_inner)
+                        _e_inner = masked_block[_else_start : _else_end + 1].strip()
+                        _g_exit = re.fullmatch(r"goto\s+(<[^>]+>|[A-Za-z_]\w*)\s*;", _e_inner)
+                        if (
+                            _g_back is not None
+                            and _g_exit is not None
+                            and _goto_target_counts.get(_g_exit.group(1), 0) == 1
+                        ):
+                            _exit_lbl = re.escape(_g_exit.group(1))
+                            _lbl_m = re.search(
+                                rf"{_exit_lbl}\s*:\s*;?",
+                                masked_block[_else_end + 1 :],
+                            )
+                            if _lbl_m is not None:
+                                _lbl_end = _else_end + 1 + _lbl_m.end()
+                                cg_fresh_dom_guards.append((_lbl_end, _lbl_end))
+
+        cg_proc_goto_positions: list[int] = [
+            _pg_m.start()
+            for _pg_m, _pg_o, _pg_c in _iter_engine_call_matches(
+                _CG_PROC_GOTO_RE,
+                block,
+                masked_block,
+                is_shadowed=_is_callee_shadowed,
+            )
+        ]
+
+        def _cg_end_kills_before_loop_back(ev_pos: int, lp: int, gp: int) -> bool:
+            """Return True when an unconditional CG end kills ev_pos before loop back-edge gp."""
+            ev_sc = _enclosing_scopes(scopes, ev_pos)
+            body_close = next((sc_c for sc_o, sc_c in ev_sc if lp <= sc_o < ev_pos < sc_c <= gp), gp)
+            for e_pos in cg_end_positions:
+                if ev_pos < e_pos < body_close:
+                    if _event_dominates(e_pos, body_close) and not _DOM_BREAK_EXIT_RE.search(
+                        masked_block[ev_pos:e_pos]
+                    ):
+                        return True
+            return False
+
+        def _cg_context_at(
+            at_pos: int,
+            *,
+            self_site_pos: int | None = None,
+        ) -> dict[str, Any]:
+            last_dom_end = -1
+            for e_pos in cg_end_positions:
+                if e_pos < at_pos and _event_dominates(e_pos, at_pos):
+                    last_dom_end = max(last_dom_end, e_pos)
+            for g_start, g_end in cg_fresh_block_guards:
+                if g_start <= at_pos <= g_end:
+                    if not any(ls <= at_pos <= le and g_start < ls for ls, le in loop_intervals):
+                        last_dom_end = max(last_dom_end, g_start)
+            for dom_p, fresh_p in cg_fresh_dom_guards:
+                if fresh_p <= at_pos and (dom_p == at_pos or _event_dominates(dom_p, at_pos)):
+                    last_dom_end = max(last_dom_end, fresh_p)
+            inherits_entry = last_dom_end == -1
+            local_prev_geoms: list[dict[str, Any]] = []
+            seen_sp: set[int] = set()
+            for s_pos, s_rec in cg_start_events:
+                if last_dom_end < s_pos < at_pos and not _is_disjoint_if_else(s_pos, at_pos):
+                    if s_pos not in seen_sp:
+                        seen_sp.add(s_pos)
+                        local_prev_geoms.append(s_rec)
+            pre_callees: list[list[Any]] = []
+            dom_pre_callees: list[list[Any]] = []
+            seen_pc: set[tuple[int, str]] = set()
+            for c_pos, c_nm in cg_callee_calls:
+                if last_dom_end < c_pos < at_pos and not _is_disjoint_if_else(c_pos, at_pos):
+                    if (c_pos, c_nm) not in seen_pc:
+                        seen_pc.add((c_pos, c_nm))
+                        pre_callees.append([c_pos, c_nm])
+                        if _event_dominates(c_pos, at_pos):
+                            dom_pre_callees.append([c_pos, c_nm])
+            # Loop-carried CG starts and callees when no dominating CG end stands between
+            # loop header `ls` and `at_pos` (4936580916).
+            for ls, le in loop_intervals:
+                if not (ls <= at_pos <= le) or last_dom_end >= ls:
+                    continue
+                for s_pos, s_rec in cg_start_events:
+                    if ls <= s_pos <= le and not _cg_end_kills_before_loop_back(s_pos, ls, le):
+                        if s_pos not in seen_sp:
+                            seen_sp.add(s_pos)
+                            rec_copy = dict(s_rec)
+                            if self_site_pos is not None and s_pos == self_site_pos:
+                                rec_copy["loop_self"] = True
+                            local_prev_geoms.append(rec_copy)
+                for c_pos, c_nm in cg_callee_calls:
+                    if ls <= c_pos <= le and not _cg_end_kills_before_loop_back(c_pos, ls, le):
+                        if (c_pos, c_nm) not in seen_pc:
+                            seen_pc.add((c_pos, c_nm))
+                            pre_callees.append([c_pos, c_nm])
+            ctx_out: dict[str, Any] = {
+                "inherits_entry": inherits_entry,
+            }
+            if local_prev_geoms:
+                ctx_out["local_prev_geoms"] = local_prev_geoms
+            if pre_callees:
+                ctx_out["pre_callees"] = pre_callees
+            if dom_pre_callees:
+                ctx_out["dom_pre_callees"] = dom_pre_callees
+            if self_site_pos is not None:
+                ctx_out["site_pos"] = self_site_pos
+                ctx_out["in_loop"] = any(ls <= self_site_pos <= le for ls, le in loop_intervals)
+            return ctx_out
+
+        if (
+            cg_start_events
+            or cg_end_positions
+            or cg_fresh_block_guards
+            or cg_fresh_dom_guards
+            or cg_callee_calls
+            or cg_proc_goto_positions
+        ):
+            _cg_exit_pos = (
+                scopes[0][1] - 1
+                if scopes and scopes[0][1] > scopes[0][0] + 1
+                else _fn_exit_pos
+            )
+            _cg_exit_positions: list[int] = [
+                rm.start()
+                for rm in re.finditer(r"\breturn\b", masked_block)
+                if not masked_block[masked_block.rfind("\n", 0, rm.start()) + 1 : rm.start()]
+                .lstrip()
+                .startswith(";;")
+            ]
+            # Include fallthrough exit unless an unconditional top-level return precedes `}`.
+            if not any(_event_dominates(rp, _cg_exit_pos) for rp in _cg_exit_positions):
+                _cg_exit_positions.append(_cg_exit_pos)
+            _exit_ctxs = [_cg_context_at(ep) for ep in _cg_exit_positions]
+            _exit_local_starts: list[dict[str, Any]] = []
+            _seen_ex_sp: set[int] = set()
+            _exit_pre_callees: list[list[Any]] = []
+            _seen_ex_pc: set[tuple[int, str]] = set()
+            for _ec in _exit_ctxs:
+                for _eg in _ec.get("local_prev_geoms", ()):
+                    _esp = int(_eg.get("site_pos", -1))
+                    if _esp not in _seen_ex_sp:
+                        _seen_ex_sp.add(_esp)
+                        _exit_local_starts.append(_eg)
+                for _epc in _ec.get("pre_callees", ()):
+                    _epk = (int(_epc[0]), str(_epc[1]))
+                    if _epk not in _seen_ex_pc:
+                        _seen_ex_pc.add(_epk)
+                        _exit_pre_callees.append(_epc)
+            _cg_summary: dict[str, Any] = {
+                "exit_inherits_entry": any(_ec["inherits_entry"] for _ec in _exit_ctxs),
+            }
+            if _exit_local_starts:
+                _cg_summary["exit_local_starts"] = _exit_local_starts
+            if _exit_pre_callees:
+                _cg_summary["exit_pre_callees"] = _exit_pre_callees
+            if len(_exit_ctxs) == 1 and _exit_ctxs[0].get("dom_pre_callees"):
+                _cg_summary["exit_dom_pre_callees"] = _exit_ctxs[0]["dom_pre_callees"]
+            if _cg_exit_positions and all(
+                not _ec["inherits_entry"]
+                and any(
+                    e_pos < ep and _event_dominates(e_pos, ep)
+                    for e_pos in cg_end_positions
+                )
+                for ep, _ec in zip(_cg_exit_positions, _exit_ctxs)
+            ):
+                _cg_summary["has_dom_end_at_exit"] = True
+            if cg_proc_goto_positions:
+                _cg_summary["goto_contexts"] = [
+                    _cg_context_at(gp) for gp in cg_proc_goto_positions
+                ]
+            _cg_call_edges: list[dict[str, Any]] = []
+            for _c_pos, _c_nm in cg_callee_calls:
+                _ce_ctx = _cg_context_at(_c_pos)
+                _edge: dict[str, Any] = {
+                    "callee": _c_nm,
+                    "inherits_entry": _ce_ctx["inherits_entry"],
+                }
+                if _ce_ctx.get("local_prev_geoms"):
+                    _edge["local_prev_geoms"] = _ce_ctx["local_prev_geoms"]
+                if _ce_ctx.get("pre_callees"):
+                    _edge["pre_callees"] = _ce_ctx["pre_callees"]
+                if _ce_ctx.get("dom_pre_callees"):
+                    _edge["dom_pre_callees"] = _ce_ctx["dom_pre_callees"]
+                _cg_call_edges.append(_edge)
+            if _cg_call_edges:
+                _cg_summary["call_edges"] = _cg_call_edges
+            func_cg_summaries[caller_fn] = _cg_summary
+
         enclosing_getstring_spans: list[tuple[int, int, str, str, int | None, dict[str, Any] | None]] = []
         for enc_call, s_open, s_close in _iter_engine_call_matches(
             _ENCLOSING_GETSTRING_RE,
@@ -11628,93 +12129,25 @@ def _parse_tree_original(
                 else:
                     raw_args.append(part)
 
-            def _eval_finite_int_expr(
-                raw_expr: str,
-                outer_casts: Sequence[Sequence[Any]] = (),
-            ) -> list[int] | None:
-                op, l_casts, unres = _strip_tree_casts_checked(
-                    raw_expr,
-                    plain_char_signed=plain_char_signed,
-                    typedef_int_specs=typedef_int_specs,
-                )
-                if unres:
-                    return None
-                all_c = list(outer_casts) + l_casts
-                tern = _split_top_level_ternary(op)
-                if tern is not None:
-                    lhs_vals = _eval_finite_int_expr(tern[0], all_c)
-                    rhs_vals = _eval_finite_int_expr(tern[1], all_c)
-                    if lhs_vals is None or rhs_vals is None:
-                        return None
-                    return lhs_vals + [v for v in rhs_vals if v not in lhs_vals]
-                if _INT_LITERAL_RE.fullmatch(op):
-                    return [_apply_c_int_casts(int(op, 0), all_c)]
-                return None
-
             cg_viewport_px: int | None = None
             cg_viewport_unresolved: str | None = None
             cg_auto_size: bool = False
             cg_box_height: int | None = None
+            cg_call_context: dict[str, Any] | None = None
             helpbox_items: list[int] | None = None
             helpbox_item_unresolved: str | None = None
-            if func_name == "StartCgText" and len(raw_args) > 2:
-                def _to_s8(v: int) -> int:
-                    b = v & 0xFF
-                    return b - 0x100 if (b & 0x80) else b
-
-                raw_w_vals = _eval_finite_int_expr(raw_args[2])
-                raw_h_vals = (
-                    _eval_finite_int_expr(raw_args[3]) if len(raw_args) > 3 else None
+            call_pos = match.start()
+            if func_name in ("StartCgText", "EventText_StartCgTextMsg"):
+                cg_viewport_px, cg_box_height, cg_auto_size, cg_viewport_unresolved = (
+                    _parse_cg_call_geometry(func_name, raw_args, _eval_finite_int_expr)
                 )
-                # StartCgText stores width/height into s8 boxWidth/boxHeight (include/cgtext.h,
-                # src/cgtext.c:651-652) before CgText_Init checks `< 0` and initializes
-                # `for (i = 0; i <= boxHeight / 2; i++) InitSpriteText(proc->pTexts[i])`
-                # over the 6-entry gCgTextSt.texts[6] array (src/cgtext.c:356-358).
-                width_vals = [_to_s8(w) for w in raw_w_vals] if raw_w_vals is not None else None
-                height_vals = [_to_s8(h) for h in raw_h_vals] if raw_h_vals is not None else None
-                all_auto_width = bool(width_vals) and all(w < 0 for w in width_vals)
-                all_auto_height = bool(height_vals) and all(h < 0 for h in height_vals)
-                any_auto_height = bool(height_vals) and any(h < 0 for h in height_vals)
-                fixed_heights = [h for h in (height_vals or ()) if h >= 0]
-                if not all_auto_width and height_vals is None and len(raw_args) > 3:
-                    cg_viewport_unresolved = f"height {raw_args[3].strip()}"
-                elif not all_auto_width and height_vals is not None and any(
-                    h >= 0 and (h // 2) >= 6 for h in height_vals
-                ):
-                    cg_viewport_unresolved = (
-                        f"height {raw_args[3].strip()} (exceeds 6-slot CgTextSt.texts capacity)"
-                    )
-                elif all_auto_height:
-                    cg_viewport_px = _CG_AUTO_MAX_PIXELS
-                    cg_auto_size = True
-                elif width_vals is None or any(w == 0 for w in width_vals):
-                    cg_viewport_unresolved = raw_args[2].strip()
-                elif any(w > _CG_FIXED_MAX_TILES for w in width_vals):
-                    cg_viewport_unresolved = (
-                        f"width {raw_args[2].strip()} (exceeds {_CG_FIXED_MAX_TILES}-tile/240px "
-                        "CG viewport and u8 Text.x capacity)"
-                    )
-                else:
-                    cand_px = [w * 8 for w in width_vals if w > 0]
-                    if any(w < 0 for w in width_vals) or any_auto_height:
-                        cand_px.append(_CG_AUTO_MAX_PIXELS)
-                        cg_auto_size = True
-                    if cand_px:
-                        cg_viewport_px = min(cand_px)
-                    else:
-                        cg_viewport_unresolved = raw_args[2].strip()
-                    if fixed_heights and not all_auto_width:
-                        cg_box_height = min(fixed_heights)
-            elif func_name == "EventText_StartCgTextMsg":
-                # EventText_StartCgTextMsg invokes StartCgText with fixed boxHeight=4 (src/cgtext.c, 4925751650).
-                cg_box_height = 4
+                cg_call_context = _cg_context_at(call_pos, self_site_pos=call_pos)
             elif func_name == "StartHelpBoxTextInit" and len(raw_args) > 0:
                 item_vals = _eval_finite_int_expr(raw_args[0])
                 if item_vals:
                     helpbox_items = [v & 0xFFFF for v in item_vals]
                 else:
                     helpbox_item_unresolved = raw_args[0].strip()
-            call_pos = match.start()
             call_enclosing = _enclosing_scopes(scopes, call_pos)
             enclosing_renderers: list[list[Any]] = []
             if func_name in (
@@ -11990,6 +12423,16 @@ def _parse_tree_original(
                     entry["dest_buffer_limit_refs"] = list(call_dest_buffer_limit_refs)
                 if call_dest_buffer_excluded_locales:
                     entry["dest_buffer_excluded_locales"] = list(call_dest_buffer_excluded_locales)
+                if cg_call_context is not None:
+                    entry["cg_context"] = cg_call_context
+                    if cg_viewport_px is not None and "viewport_px" not in entry:
+                        entry["viewport_px"] = cg_viewport_px
+                    if cg_viewport_unresolved is not None and "viewport_unresolved" not in entry:
+                        entry["viewport_unresolved"] = cg_viewport_unresolved
+                    if cg_auto_size and "cg_auto_size" not in entry:
+                        entry["cg_auto_size"] = True
+                    if cg_box_height is not None and "cg_box_height" not in entry:
+                        entry["cg_box_height"] = cg_box_height
 
             def _inspect_operand(
                 arg_index: int,
@@ -12052,7 +12495,10 @@ def _parse_tree_original(
                         return
                     val = _apply_c_int_casts(int(operand, 0), all_casts)
                     if is_shop:
-                        shop_calls.append({"function": func_name, "base_value": val})
+                        _sc_e: dict[str, Any] = {"function": func_name, "base_value": val}
+                        if caller_fn:
+                            _sc_e["caller"] = caller_fn
+                        shop_calls.append(_sc_e)
                     else:
                         call_entry: dict[str, Any] = {
                             "function": func_name, "arg_index": arg_index, "value": val,
@@ -12334,7 +12780,10 @@ def _parse_tree_original(
                                 _apply_c_int_casts(cv, s_base_casts) + use_delta, eff_outer_casts
                             )
                             if is_shop:
-                                shop_calls.append({"function": func_name, "base_value": eff_cv})
+                                _sc_e2: dict[str, Any] = {"function": func_name, "base_value": eff_cv}
+                                if caller_fn:
+                                    _sc_e2["caller"] = caller_fn
+                                shop_calls.append(_sc_e2)
                             else:
                                 sc_call_entry: dict[str, Any] = {
                                     "function": func_name, "arg_index": arg_index, "value": eff_cv,
@@ -12777,6 +13226,10 @@ def _parse_tree_original(
                 _g_lit = _parse_int_lit_simple(block[_g_open + 1 : _g_close])
                 if _g_lit is not None:
                     subtitle_help_targets.add(_g_lit)
+                    _sub_rec: dict[str, Any] = {"value": _g_lit}
+                    if caller_fn and caller_fn != "<anon>":
+                        _sub_rec["caller"] = caller_fn
+                    subtitle_help_calls.append(_sub_rec)
         for slotc_call, sc_open, sc_close in _iter_engine_call_matches(
             _SET_EVENT_SLOT_C_RE,
             block,
@@ -13038,10 +13491,13 @@ def _parse_tree_original(
             if fn_has_unresolved_return:
                 g_entry["has_unresolved_return"] = True
             message_getters[caller_fn] = g_entry
+        if caller_fn != "<anon>":
+            for _lf_item in local_fields[_prev_local_fields_len:]:
+                _lf_item.setdefault("caller", caller_fn)
 
     # Deduplicate local_fields preserving order (GCC prints declarations twice in -tree-original).
     dedup_local: list[dict[str, Any]] = []
-    seen_local: set[tuple[str, str, str, int, str | None]] = set()
+    seen_local: set[tuple[str, str, str, int, str | None, str | None]] = set()
     for item in local_fields:
         sig = (
             item["symbol"],
@@ -13049,6 +13505,7 @@ def _parse_tree_original(
             item["field"],
             item["value"],
             item.get("unresolved_mutation"),
+            item.get("caller"),
         )
         if sig not in seen_local:
             seen_local.add(sig)
@@ -13108,6 +13565,8 @@ def _parse_tree_original(
         cache_overwrite_helper_calls,
         fixed_width_surface_allocations,
         fixed_width_surface_resolvers,
+        subtitle_help_calls,
+        func_cg_summaries,
     )
 
 
@@ -13421,6 +13880,8 @@ def observe_compile_unit(
             cache_overwrite_helper_calls,
             fixed_width_surface_allocations,
             fixed_width_surface_resolvers,
+            subtitle_help_calls,
+            func_cg_summaries,
         ) = _parse_tree_original(
             dump_text,
             valid_struct_fields=valid_struct_fields,
@@ -13573,6 +14034,10 @@ def observe_compile_unit(
         event_portraits: list[dict[str, Any]] = []
         event_continuations: list[dict[str, Any]] = []
         unit_event_ir: dict[str, dict[str, Any]] = {}
+        cg_proc_scripts: list[dict[str, Any]] = []
+        proc_script_ranges: set[tuple[int, int, int]] = set()
+        referenced_local_functions: set[str] = set()
+        referenced_global_functions: set[str] = set()
         unit_call_target_relocs: set[tuple[int, int]] = set()
         global_event_ir_names: set[str] = set()
         weak_global_event_ir_names: set[str] = set()
@@ -13698,6 +14163,46 @@ def observe_compile_unit(
                             )
                         if is_weak_global or global_symbol_bindings.get(ev_key) == "weak":
                             weak_global_event_ir_names.add(ev_key)
+                continue
+
+            if _is_proccmd_array_type(dies, type_off):
+                proc_script_ranges.add((shndx, offset, offset + size))
+                proc_ops: list[list[Any]] = []
+                for p_off in range(0, len(raw) - (len(raw) % 8), 8):
+                    p_op, p_imm = struct.unpack_from("<hh", raw, p_off)
+                    p_tgt = rmap.get(p_off + 4)
+                    if p_op == 0x00:
+                        proc_ops.append(["end"])
+                    elif p_op in (0x02, 0x03, 0x04, 0x16, 0x18) and p_tgt:
+                        proc_ops.append(["call", p_op, p_tgt, p_tgt in local_defined_functions])
+                    elif p_op == 0x14:
+                        if p_tgt == "CgTextExists":
+                            proc_ops.append(["wait_cg"])
+                        elif p_tgt:
+                            proc_ops.append(["call", p_op, p_tgt, p_tgt in local_defined_functions])
+                    elif p_op in (0x08, 0x09) and p_tgt == "gProcScr_CgTextMain":
+                        proc_ops.append(["wait_cg"])
+                    elif p_op == 0x0B:
+                        proc_ops.append(["label", p_imm])
+                    elif p_op == 0x0C:
+                        proc_ops.append(["goto", p_imm])
+                    elif p_op == 0x0D and p_tgt:
+                        proc_ops.append(["jump", p_tgt, p_tgt in unit_static_defined_names])
+                    elif p_op in (0x0E, 0x10):
+                        proc_ops.append(["yield"])
+                if proc_ops:
+                    p_key = (
+                        sym["name"]
+                        if (sym is not None and sym.get("name"))
+                        else f"{name}@{shndx}:{offset}"
+                    )
+                    cg_proc_scripts.append({
+                        "symbol": p_key,
+                        "binding": (
+                            "weak" if is_weak_global else ("global" if is_global else "local")
+                        ),
+                        "ops": proc_ops,
+                    })
                 continue
 
             if name not in _EXCLUDED_GLOBAL_ARRAYS:
@@ -14094,6 +14599,41 @@ def observe_compile_unit(
                         else:
                             data_scalar_escaped_global.add(t_name)
 
+        # Collect non-ProcCmd function relocation targets across allocated code/data sections
+        # so CG proc lifetime analysis distinguishes ProcCmd-synchronized callbacks and
+        # unreferenced dead functions from arbitrary external/address-taken callbacks (4936580916).
+        for fsec_idx, fsec_rmap in relocs.items():
+            if not (0 < fsec_idx < len(sections)):
+                continue
+            fsec = sections[fsec_idx]
+            if fsec["type"] != 1 or not (fsec["flags"] & 0x2):
+                continue
+            fsec_data = fsec["data"]
+            fsec_proc_ranges = [
+                (ps_lo, ps_hi)
+                for (ps_sh, ps_lo, ps_hi) in proc_script_ranges
+                if ps_sh == fsec_idx
+            ]
+            for fr_off, (fr_sym_idx, fr_sym_name, fr_sym_type, fr_sym_shndx, _fr_sym_val) in fsec_rmap.items():
+                if any(ps_lo <= fr_off < ps_hi for ps_lo, ps_hi in fsec_proc_ranges):
+                    continue
+                if fr_sym_type == 3 and 0 < fr_sym_shndx < len(sections):
+                    if fr_off + 4 <= len(fsec_data):
+                        (f_addend,) = struct.unpack_from("<I", fsec_data, fr_off)
+                        fsym = elf_func_by_loc.get((fr_sym_shndx, f_addend & ~1))
+                        if fsym is not None:
+                            if fsym["bind"] == 0:
+                                referenced_local_functions.add(fsym["name"])
+                            else:
+                                referenced_global_functions.add(fsym["name"])
+                elif fr_sym_name and not fr_sym_name.startswith("$"):
+                    fsym_rec = symbols[fr_sym_idx] if fr_sym_idx < len(symbols) else None
+                    if fsym_rec is not None and fsym_rec["type"] in (0, 2):
+                        if fsym_rec["bind"] == 0:
+                            referenced_local_functions.add(fr_sym_name)
+                        else:
+                            referenced_global_functions.add(fr_sym_name)
+
         non_readonly_struct_holders: set[str] = set()
         for sh_name in struct_holder_names:
             if not _is_holder_usage_strictly_readonly(
@@ -14208,10 +14748,15 @@ def observe_compile_unit(
         "local_integer_arrays": local_integer_arrays,
         "unresolved_local_arrays": unresolved_local_arrays,
         "subtitle_help_targets": subtitle_help_targets,
+        "subtitle_help_calls": subtitle_help_calls,
         "event_slot_c_targets": event_slot_c_targets,
         "event_slot_c_calls": event_slot_c_calls,
         "function_calls": function_calls,
         "func_font_summaries": func_font_summaries,
+        "func_cg_summaries": func_cg_summaries,
+        "cg_proc_scripts": cg_proc_scripts,
+        "referenced_local_functions": sorted(referenced_local_functions),
+        "referenced_global_functions": sorted(referenced_global_functions),
         "cache_overwrite_helper_calls": cache_overwrite_helper_calls,
         "fixed_width_surface_allocations": fixed_width_surface_allocations,
         "fixed_width_surface_resolvers": fixed_width_surface_resolvers,
@@ -14813,8 +15358,15 @@ class _ResolvedElfProgram:
         )
 
     def is_overridden_weak_retained_field(
-        self, cand_idx: int, item: Mapping[str, Any]
+        self,
+        cand_idx: int,
+        item: Mapping[str, Any],
+        unit_obs: Mapping[str, Any] | None = None,
     ) -> bool:
+        if unit_obs is not None:
+            caller = item.get("caller")
+            if caller and self.is_overridden_weak_function(cand_idx, unit_obs, caller):
+                return True
         if not item.get("weak_definition") or _entry_owner_binding(item, "symbol") != "external":
             return False
         base = _base_elf_symbol(str(item.get("symbol", "")))
@@ -14903,12 +15455,12 @@ class _ResolvedElfProgram:
             for rf in any_obs.get("retained_fields", ()):
                 if not _owner_matches(rf, "symbol", cand_idx):
                     continue
+                if self.is_overridden_weak_retained_field(cand_idx, rf, any_obs):
+                    continue
                 if _entry_owner_binding(rf, "symbol") == "external":
                     rf_base = _base_elf_symbol(str(rf.get("symbol", "")))
                     if rf_base in self.elf_sym_ambiguous:
                         raise CompiledInputError(f"{rf_src}: {self.elf_sym_ambiguous[rf_base]}")
-                    if self.is_overridden_weak_retained_field(cand_idx, rf):
-                        continue
                 if rf.get("unresolved_mutation"):
                     if fail_on_unresolved_mutation:
                         raise CompiledInputError(
@@ -14921,6 +15473,9 @@ class _ResolvedElfProgram:
                     rf_vals.append(rv)
             for ft in any_obs.get("field_table_refs", ()):
                 if ft.get("unresolved_expr"):
+                    continue
+                ft_caller = ft.get("caller")
+                if ft_caller and self.is_overridden_weak_function(cand_idx, any_obs, ft_caller):
                     continue
                 if not _owner_matches(ft, "field_symbol", cand_idx):
                     continue
@@ -15628,7 +16183,7 @@ def _index_retained_field_values(
         for item in obs.get("retained_fields", ()):
             if item.get("unresolved_mutation"):
                 continue
-            if elf.is_overridden_weak_retained_field(obs_idx, item):
+            if elf.is_overridden_weak_retained_field(obs_idx, item, obs):
                 continue
             val = int(item["value"])
             sname = str(item.get("struct", ""))
@@ -15644,6 +16199,9 @@ def _index_retained_field_values(
         local_arrays = obs.get("local_integer_arrays", {})
         for fref in obs.get("field_table_refs", ()):
             if fref.get("unresolved_expr"):
+                continue
+            f_caller = fref.get("caller")
+            if f_caller and elf.is_overridden_weak_function(obs_idx, obs, f_caller):
                 continue
             sym = fref["symbol"]
             local_key = fref.get("local_key")
@@ -16033,6 +16591,385 @@ def extract_renderer_observations(
                     if edge_talk:
                         func_can_enter_in_talk.add(ck)
                         _fp_changed = True
+
+    # Interprocedural & ProcCmd CG proc retained-geometry analysis (src/cgtext.c:610-628, 4936580916):
+    # When gProcScr_CgTextMain is already active, StartCgText replaces proc->str while retaining
+    # the active proc's boxWidth and boxHeight (including initialized CgTextSt.texts choice slots).
+    # Geometry key: (width_px, box_height, auto_size, unresolved, site_oi, site_fn, site_pos, const_tid, in_loop)
+    _cg_summaries: dict[tuple[int | None, str], list[tuple[int, Mapping[str, Any]]]] = {}
+    for oi, obs in enumerate(observations):
+        for fn_nm, csum in obs.get("func_cg_summaries", {}).items():
+            if elf.is_overridden_weak_function(oi, obs, fn_nm):
+                continue
+            _cg_summaries.setdefault(_fn_key(oi, fn_nm), []).append((oi, csum))
+
+    def _cg_geom_key(
+        oi: int, fn_nm: str, g: Mapping[str, Any]
+    ) -> tuple[int | None, int | None, bool, str | None, int, str, int, int | None, bool]:
+        return (
+            g.get("width_px"),
+            g.get("box_height"),
+            bool(g.get("auto_size", False)),
+            g.get("unresolved"),
+            oi,
+            fn_nm,
+            int(g.get("site_pos", -1)),
+            g.get("const_tid"),
+            bool(g.get("in_loop", False) or g.get("loop_self", False)),
+        )
+
+    # Bottom-up fixed point: compute functions that unconditionally end CG proc (`fn_must_end_cg`)
+    # and CG geometries a function may leave active on exit (`fn_exit_cg_geoms`).
+    fn_must_end_cg: set[tuple[int | None, str]] = {(None, "EndCgText")}
+    fn_exit_cg_geoms: dict[
+        tuple[int | None, str],
+        set[tuple[int | None, int | None, bool, str | None, int, str, int, int | None, bool]],
+    ] = {}
+    if (None, "EventText_StartCgTextMsg") not in _cg_summaries:
+        fn_exit_cg_geoms[(None, "EventText_StartCgTextMsg")] = {
+            (160, 4, False, None, -1, "EventText_StartCgTextMsg", -1, None, False)
+        }
+
+    def _cg_ctx_geoms(
+        oi: int,
+        caller_nm: str,
+        ctx: Mapping[str, Any],
+        entry_geoms: set[tuple[int | None, int | None, bool, str | None, int, str, int, int | None, bool]],
+    ) -> set[tuple[int | None, int | None, bool, str | None, int, str, int, int | None, bool]]:
+        eff_dom_end = -1
+        for c_pos, c_nm in ctx.get("dom_pre_callees", ()):
+            if _fn_key(oi, c_nm) in fn_must_end_cg:
+                eff_dom_end = max(eff_dom_end, int(c_pos))
+        eff_inherits = bool(ctx.get("inherits_entry", True)) and (eff_dom_end == -1)
+        out: set[tuple[int | None, int | None, bool, str | None, int, str, int, int | None, bool]] = (
+            set(entry_geoms) if eff_inherits else set()
+        )
+        for g in ctx.get("local_prev_geoms", ()):
+            if eff_dom_end != -1 and int(g.get("site_pos", -1)) <= eff_dom_end:
+                continue
+            out.add(_cg_geom_key(oi, caller_nm, g))
+        for c_pos, c_nm in ctx.get("pre_callees", ()):
+            if eff_dom_end != -1 and int(c_pos) <= eff_dom_end:
+                continue
+            out |= fn_exit_cg_geoms.get(_fn_key(oi, c_nm), set())
+        return out
+
+    _cg_fp = True
+    while _cg_fp:
+        _cg_fp = False
+        for fk, entries in _cg_summaries.items():
+            cur_geoms = fn_exit_cg_geoms.setdefault(fk, set())
+            before_len = len(cur_geoms)
+            all_end = bool(entries)
+            for oi, csum in entries:
+                fn_nm = fk[1]
+                eff_dom_end = -1
+                for c_pos, c_nm in csum.get("exit_dom_pre_callees", ()):
+                    if _fn_key(oi, c_nm) in fn_must_end_cg:
+                        eff_dom_end = max(eff_dom_end, int(c_pos))
+                has_end = bool(csum.get("has_dom_end_at_exit")) or (eff_dom_end != -1)
+                entry_has_after = False
+                for g in csum.get("exit_local_starts", ()):
+                    if eff_dom_end != -1 and int(g.get("site_pos", -1)) <= eff_dom_end:
+                        continue
+                    cur_geoms.add(_cg_geom_key(oi, fn_nm, g))
+                    entry_has_after = True
+                for c_pos, c_nm in csum.get("exit_pre_callees", ()):
+                    if eff_dom_end != -1 and int(c_pos) <= eff_dom_end:
+                        continue
+                    cg_c = fn_exit_cg_geoms.get(_fn_key(oi, c_nm), set())
+                    if cg_c:
+                        cur_geoms |= cg_c
+                        entry_has_after = True
+                if not has_end or entry_has_after:
+                    all_end = False
+            if len(cur_geoms) > before_len:
+                _cg_fp = True
+            if all_end and fk not in fn_must_end_cg:
+                fn_must_end_cg.add(fk)
+                _cg_fp = True
+
+    def _fn_cg_exit_inherits_entry(fk: tuple[int | None, str]) -> bool:
+        if fk in fn_must_end_cg:
+            return False
+        entries = _cg_summaries.get(fk)
+        if not entries:
+            return True
+        for oi, csum in entries:
+            if not csum.get("exit_inherits_entry", True):
+                continue
+            if any(
+                _fn_key(oi, c_nm) in fn_must_end_cg
+                for _, c_nm in csum.get("exit_dom_pre_callees", ())
+            ):
+                continue
+            return True
+        return False
+
+    # Collect non-overridden ProcCmd scripts and function reachability sets.
+    live_proc_scripts: list[tuple[int, str, str, Sequence[Sequence[Any]]]] = []
+    proc_script_by_key: dict[tuple[int | None, str], int] = {}
+    all_proc_script_fns: set[tuple[int | None, str]] = set()
+    for oi, obs in enumerate(observations):
+        for pscr in obs.get("cg_proc_scripts", ()):
+            p_sym = str(pscr["symbol"])
+            p_bind = str(pscr.get("binding", "global"))
+            if p_bind == "weak":
+                p_win = elf.elf_sym_winner.get(p_sym)
+                if p_win is not None and p_win[0] != oi:
+                    continue
+            p_ops = pscr.get("ops", ())
+            p_idx = len(live_proc_scripts)
+            live_proc_scripts.append((oi, p_sym, p_bind, p_ops))
+            p_key = (oi, p_sym) if p_bind == "local" else (None, p_sym)
+            proc_script_by_key[p_key] = p_idx
+            for op in p_ops:
+                if op and op[0] == "call" and len(op) >= 4:
+                    op_fk = (oi, op[2]) if (op[3] or op[2] in _local_only_fns.get(oi, ())) else (None, op[2])
+                    all_proc_script_fns.add(op_fk)
+
+    all_called_fns: set[tuple[int | None, str]] = set()
+    all_nonproc_reloc_fns: set[tuple[int | None, str]] = set()
+    for fk_c, c_entries in _cg_summaries.items():
+        for oi_c, csum_c in c_entries:
+            for edge_c in csum_c.get("call_edges", ()):
+                all_called_fns.add(_fn_key(oi_c, edge_c["callee"]))
+    for oi, obs in enumerate(observations):
+        for r_lfn in obs.get("referenced_local_functions", ()):
+            all_nonproc_reloc_fns.add((oi, r_lfn))
+        for r_gfn in obs.get("referenced_global_functions", ()):
+            all_nonproc_reloc_fns.add((None, r_gfn))
+
+    has_rom_entry = any(
+        "AgbMain" in obs.get("global_defined_functions", ()) for obs in observations
+    )
+    _ROM_ENTRY_FNS = frozenset(((None, "AgbMain"), (None, "IrqMain"), (None, "IntrMain")))
+
+    def _is_dead_cg_fn(fk: tuple[int | None, str]) -> bool:
+        return (
+            has_rom_entry
+            and fk not in _ROM_ENTRY_FNS
+            and fk not in all_called_fns
+            and fk not in all_nonproc_reloc_fns
+            and fk not in all_proc_script_fns
+        )
+
+    def _is_proccmd_only_cg_fn(fk: tuple[int | None, str]) -> bool:
+        return (
+            fk in all_proc_script_fns
+            and fk not in all_called_fns
+            and fk not in all_nonproc_reloc_fns
+        )
+
+    global_escaped_cg_geoms: set[
+        tuple[int | None, int | None, bool, str | None, int, str, int, int | None, bool]
+    ] = set()
+    for fk, ex_geoms in fn_exit_cg_geoms.items():
+        if not ex_geoms or fk not in _cg_summaries or _is_dead_cg_fn(fk) or _is_proccmd_only_cg_fn(fk):
+            continue
+        if fk[0] is None or fk not in all_called_fns or fk in all_nonproc_reloc_fns:
+            global_escaped_cg_geoms |= ex_geoms
+
+    fn_entry_cg_geoms: dict[
+        tuple[int | None, str],
+        set[tuple[int | None, int | None, bool, str | None, int, str, int, int | None, bool]],
+    ] = {}
+
+    # Top-down + ProcCmd dataflow fixed point until global_escaped_cg_geoms & fn_entry_cg_geoms stabilize.
+    _cg_td_fp = True
+    while _cg_td_fp:
+        _cg_td_fp = False
+        # Seed non-dead, non-ProcCmd-only top-level/callback functions with global_escaped_cg_geoms.
+        if global_escaped_cg_geoms:
+            for fk in _cg_summaries:
+                if _is_dead_cg_fn(fk) or _is_proccmd_only_cg_fn(fk):
+                    continue
+                if fk[0] is None or fk not in all_called_fns or fk in all_nonproc_reloc_fns:
+                    ent = fn_entry_cg_geoms.setdefault(fk, set())
+                    if not global_escaped_cg_geoms.issubset(ent):
+                        ent |= global_escaped_cg_geoms
+                        _cg_td_fp = True
+
+        # Forward dataflow over every live ProcCmd script (respecting PROC_WHILE(CgTextExists),
+        # PROC_WHILE_EXISTS/PROC_END_EACH(gProcScr_CgTextMain), PROC_REPEAT, PROC_GOTO/JUMP,
+        # and callback-initiated Proc_Goto skipping wait_cg).
+        if live_proc_scripts:
+            scr_in: list[
+                list[set[tuple[int | None, int | None, bool, str | None, int, str, int, int | None, bool]]]
+            ] = [
+                [set() for _ in p_ops] for _oi, _psym, _pbind, p_ops in live_proc_scripts
+            ]
+            for s_idx, (_oi, _psym, _pbind, p_ops) in enumerate(live_proc_scripts):
+                if p_ops and global_escaped_cg_geoms:
+                    scr_in[s_idx][0] |= global_escaped_cg_geoms
+            scr_labels: list[dict[int, list[int]]] = []
+            for _oi, _psym, _pbind, p_ops in live_proc_scripts:
+                lmap: dict[int, list[int]] = {}
+                for idx_op, op in enumerate(p_ops):
+                    if op and op[0] == "label":
+                        lmap.setdefault(int(op[1]), []).append(idx_op)
+                scr_labels.append(lmap)
+            _ps_fp = True
+            while _ps_fp:
+                _ps_fp = False
+                for s_idx, (s_oi, _psym, _pbind, p_ops) in enumerate(live_proc_scripts):
+                    s_in = scr_in[s_idx]
+                    lmap = scr_labels[s_idx]
+                    n_ops = len(p_ops)
+                    for idx_op, op in enumerate(p_ops):
+                        if not op:
+                            continue
+                        cur_g = s_in[idx_op]
+                        kind = op[0]
+                        if kind == "end":
+                            if cur_g and not cur_g.issubset(global_escaped_cg_geoms):
+                                global_escaped_cg_geoms |= cur_g
+                                _cg_td_fp = True
+                        elif kind == "wait_cg":
+                            pass  # Clears active CG proc: out = set()
+                        elif kind == "yield":
+                            if cur_g and not cur_g.issubset(global_escaped_cg_geoms):
+                                global_escaped_cg_geoms |= cur_g
+                                _cg_td_fp = True
+                            if idx_op + 1 < n_ops and cur_g and not cur_g.issubset(s_in[idx_op + 1]):
+                                s_in[idx_op + 1] |= cur_g
+                                _ps_fp = True
+                        elif kind == "label":
+                            if idx_op + 1 < n_ops and not cur_g.issubset(s_in[idx_op + 1]):
+                                s_in[idx_op + 1] |= cur_g
+                                _ps_fp = True
+                        elif kind == "goto":
+                            tgts = lmap.get(int(op[1]), ())
+                            if tgts:
+                                for ti in tgts:
+                                    if not cur_g.issubset(s_in[ti]):
+                                        s_in[ti] |= cur_g
+                                        _ps_fp = True
+                            elif cur_g and not cur_g.issubset(global_escaped_cg_geoms):
+                                global_escaped_cg_geoms |= cur_g
+                                _cg_td_fp = True
+                        elif kind == "jump":
+                            jk = (s_oi, op[1]) if op[2] else (None, op[1])
+                            j_idx = proc_script_by_key.get(jk)
+                            if j_idx is not None and live_proc_scripts[j_idx][3]:
+                                if not cur_g.issubset(scr_in[j_idx][0]):
+                                    scr_in[j_idx][0] |= cur_g
+                                    _ps_fp = True
+                            elif cur_g and not cur_g.issubset(global_escaped_cg_geoms):
+                                global_escaped_cg_geoms |= cur_g
+                                _cg_td_fp = True
+                        elif kind == "call":
+                            c_opcode, c_fn, c_is_loc = int(op[1]), str(op[2]), bool(op[3])
+                            cfk = (
+                                (s_oi, c_fn)
+                                if (c_is_loc or c_fn in _local_only_fns.get(s_oi, ()))
+                                else (None, c_fn)
+                            )
+                            if cur_g:
+                                c_ent = fn_entry_cg_geoms.setdefault(cfk, set())
+                                if not cur_g.issubset(c_ent):
+                                    c_ent |= cur_g
+                                    _cg_td_fp = True
+                            if cfk in fn_must_end_cg:
+                                out_g: set[
+                                    tuple[int | None, int | None, bool, str | None, int, str, int, int | None, bool]
+                                ] = set()
+                            elif not _fn_cg_exit_inherits_entry(cfk):
+                                out_g = set(fn_exit_cg_geoms.get(cfk, set()))
+                            else:
+                                out_g = cur_g | fn_exit_cg_geoms.get(cfk, set())
+                            if c_opcode == 0x03 and out_g:  # PROC_REPEAT loops on itself
+                                if not out_g.issubset(s_in[idx_op]):
+                                    s_in[idx_op] |= out_g
+                                    _ps_fp = True
+                            # If callback calls Proc_Goto/Proc_GotoScript while CG proc can be active,
+                            # it may bypass a following PROC_WHILE(CgTextExists).
+                            for g_oi, g_csum in _cg_summaries.get(cfk, ()):
+                                for gctx in g_csum.get("goto_contexts", ()):
+                                    g_geoms = _cg_ctx_geoms(g_oi, c_fn, gctx, cur_g)
+                                    if g_geoms:
+                                        for l_indices in lmap.values():
+                                            for li in l_indices:
+                                                if not g_geoms.issubset(s_in[li]):
+                                                    s_in[li] |= g_geoms
+                                                    _ps_fp = True
+                                        if not g_geoms.issubset(global_escaped_cg_geoms):
+                                            global_escaped_cg_geoms |= g_geoms
+                                            _cg_td_fp = True
+                            if idx_op + 1 < n_ops:
+                                if out_g and not out_g.issubset(s_in[idx_op + 1]):
+                                    s_in[idx_op + 1] |= out_g
+                                    _ps_fp = True
+                            elif out_g and not out_g.issubset(global_escaped_cg_geoms):
+                                global_escaped_cg_geoms |= out_g
+                                _cg_td_fp = True
+
+        # Propagate top-down along C call edges.
+        for fk, entries in _cg_summaries.items():
+            if _is_dead_cg_fn(fk):
+                continue
+            caller_entry = fn_entry_cg_geoms.get(fk, set())
+            for oi, csum in entries:
+                for edge in csum.get("call_edges", ()):
+                    edge_g = _cg_ctx_geoms(oi, fk[1], edge, caller_entry)
+                    if not edge_g:
+                        continue
+                    ck = _fn_key(oi, edge["callee"])
+                    c_ent = fn_entry_cg_geoms.setdefault(ck, set())
+                    if not edge_g.issubset(c_ent):
+                        c_ent |= edge_g
+                        _cg_td_fp = True
+
+    def _apply_retained_cg_geoms(
+        tid: int,
+        src: str,
+        fn: str,
+        prev_geoms: Iterable[
+            tuple[int | None, int | None, bool, str | None, int, str, int, int | None, bool]
+        ],
+        *,
+        cur_site_key: tuple[int | None, str | None, int | None] = (None, None, None),
+        cur_in_loop: bool = False,
+    ) -> None:
+        for (
+            p_w,
+            p_h,
+            p_auto,
+            p_unres,
+            p_oi,
+            p_fn,
+            p_pos,
+            p_const_tid,
+            p_in_loop,
+        ) in prev_geoms:
+            if p_unres:
+                raise CompiledInputError(
+                    f"{src}: {fn} target 0x{tid:04X} may reuse an active CG proc with "
+                    f"unresolved geometry ({p_unres})"
+                )
+            if p_auto:
+                # Re-entering the exact same non-loop single-literal auto-size StartCgText
+                # for the exact same message ID retains identical measured dimensions; any
+                # other auto-sized prior proc retains data-dependent geometry from an earlier
+                # message and must fail closed unless proven ended.
+                if (
+                    cur_site_key == (p_oi, p_fn, p_pos)
+                    and not cur_in_loop
+                    and not p_in_loop
+                    and p_const_tid is not None
+                    and p_const_tid == tid
+                ):
+                    continue
+                raise CompiledInputError(
+                    f"{src}: {fn} target 0x{tid:04X} may reuse an active auto-sized CG proc "
+                    f"(from {p_fn}) without establishing that the previous CG proc ended"
+                )
+            if isinstance(p_w, int) and p_w > 0:
+                prev_w = direct_cg_widths.get(tid)
+                direct_cg_widths[tid] = p_w if prev_w is None else min(prev_w, p_w)
+            if isinstance(p_h, int) and p_h >= 0:
+                prev_h = direct_cg_heights.get(tid)
+                direct_cg_heights[tid] = p_h if prev_h is None else min(prev_h, p_h)
     direct_single_line_system: dict[int, set[str]] = {}
     direct_talk: dict[int, set[str]] = {}
     direct_talk_single_line: dict[int, set[str]] = {}
@@ -16064,6 +17001,7 @@ def extract_renderer_observations(
         viewport_unresolved: str | None = None,
         cg_auto_size: bool = False,
         cg_box_height: int | None = None,
+        cg_context: Mapping[str, Any] | None = None,
         helpbox_item: int | None = None,
         helpbox_items: Sequence[int] | None = None,
         helpbox_item_unresolved: str | None = None,
@@ -16073,6 +17011,12 @@ def extract_renderer_observations(
         enclosing_renderers: Sequence[Sequence[Any]] | None = None,
     ) -> None:
         if not (0 <= tid < target_count):
+            return
+        if (
+            obs_idx is not None
+            and caller
+            and elf.is_overridden_weak_function(obs_idx, observations[obs_idx], caller)
+        ):
             return
         enc_items: list[tuple[str | None, str, int | None, Mapping[str, Any] | None]] = []
         if enclosing_renderers:
@@ -16308,12 +17252,29 @@ def extract_renderer_observations(
                 direct_cg_heights[tid] = (
                     eff_cg_h if prev_h is None else min(prev_h, eff_cg_h)
                 )
+            if cg_context is not None and obs_idx is not None and caller:
+                c_fk_cg = _fn_key(obs_idx, caller)
+                prev_cg = _cg_ctx_geoms(
+                    obs_idx,
+                    caller,
+                    cg_context,
+                    fn_entry_cg_geoms.get(c_fk_cg, set()),
+                )
+                if prev_cg:
+                    _apply_retained_cg_geoms(
+                        tid,
+                        src,
+                        fn,
+                        prev_cg,
+                        cur_site_key=(obs_idx, caller, cg_context.get("site_pos")),
+                        cur_in_loop=bool(cg_context.get("in_loop", False)),
+                    )
 
     # First collect ItemData attributes by item index and finite message-ID getters by linkage.
     item_attrs_by_index: dict[int, int] = {}
     for oi_attr, obs in enumerate(observations):
         for item in obs.get("retained_fields", ()):
-            if elf.is_overridden_weak_retained_field(oi_attr, item):
+            if elf.is_overridden_weak_retained_field(oi_attr, item, obs):
                 continue
             if item.get("struct") == "ItemData" and item.get("field") == "descTextId":
                 idx = item.get("item_index")
@@ -16402,12 +17363,12 @@ def extract_renderer_observations(
         unit_arrays = obs.get("integer_arrays", {})
         local_arrays = obs.get("local_integer_arrays", {})
         for item in obs.get("retained_fields", ()):
+            if elf.is_overridden_weak_retained_field(obs_idx, item, obs):
+                continue
             if _entry_owner_binding(item, "symbol") == "external":
                 item_base = _base_elf_symbol(str(item.get("symbol", "")))
                 if item_base in elf.elf_sym_ambiguous:
                     raise CompiledInputError(f"{src}: {elf.elf_sym_ambiguous[item_base]}")
-            if elf.is_overridden_weak_retained_field(obs_idx, item):
-                continue
             _record_retained_field(
                 item.get("struct", ""),
                 item.get("field", "").split("[", 1)[0],
@@ -16420,6 +17381,9 @@ def extract_renderer_observations(
         # (e.g. `character->nameTextId = ids[i]`, `item->descTextId = ids[i]`, 4925575367).
         for fref in obs.get("field_table_refs", ()):
             if fref.get("unresolved_expr"):
+                continue
+            f_caller = fref.get("caller")
+            if f_caller and elf.is_overridden_weak_function(obs_idx, obs, f_caller):
                 continue
             sym = fref["symbol"]
             local_key = fref.get("local_key")
@@ -16461,7 +17425,7 @@ def extract_renderer_observations(
         # never overwrite each other (4929330461).
         choice_by_sym: dict[tuple[str, int | None], dict[int, int]] = {}
         for item in obs.get("retained_fields", ()):
-            if elf.is_overridden_weak_retained_field(obs_idx, item):
+            if elf.is_overridden_weak_retained_field(obs_idx, item, obs):
                 continue
             if item.get("struct") == "ChoiceEntryInfo" and item.get("field") == "msgid":
                 val = item["value"]
@@ -16476,19 +17440,23 @@ def extract_renderer_observations(
                     choice_entry_pairs.add((idx_map[even_i], idx_map[even_i + 1]))
 
         for call in obs.get("direct_calls", ()):
+            c_caller = call.get("caller")
+            if c_caller and elf.is_overridden_weak_function(obs_idx, obs, c_caller):
+                continue
             if call["function"] == "GetStringFromIndex":
-                _record_gsi_target(obs_idx, obs, call.get("caller"), int(call["value"]), src)
+                _record_gsi_target(obs_idx, obs, c_caller, int(call["value"]), src)
             _record_renderer_call(
                 call["function"],
                 call["value"],
                 src,
                 obs_idx=obs_idx,
                 arg_index=call.get("arg_index"),
-                caller=call.get("caller"),
+                caller=c_caller,
                 viewport_px=call.get("viewport_px"),
                 viewport_unresolved=call.get("viewport_unresolved"),
                 cg_auto_size=bool(call.get("cg_auto_size", False)),
                 cg_box_height=call.get("cg_box_height"),
+                cg_context=call.get("cg_context"),
                 helpbox_item=call.get("helpbox_item"),
                 helpbox_items=call.get("helpbox_items"),
                 helpbox_item_unresolved=call.get("helpbox_item_unresolved"),
@@ -16504,6 +17472,8 @@ def extract_renderer_observations(
             fn = ref["function"]
             sym = ref["symbol"]
             caller = ref.get("caller")
+            if caller and elf.is_overridden_weak_function(obs_idx, obs, caller):
+                continue
             delta = int(ref.get("offset_delta", 0))
             guarded = set(ref.get("guarded_sentinels", ()))
             base_casts = ref.get("base_casts", ())
@@ -16571,6 +17541,7 @@ def extract_renderer_observations(
                         viewport_unresolved=ref.get("viewport_unresolved"),
                         cg_auto_size=bool(ref.get("cg_auto_size", False)),
                         cg_box_height=ref.get("cg_box_height"),
+                        cg_context=ref.get("cg_context"),
                         helpbox_item=ref.get("helpbox_item"),
                         helpbox_items=ref.get("helpbox_items"),
                         helpbox_item_unresolved=ref.get("helpbox_item_unresolved"),
@@ -16584,6 +17555,8 @@ def extract_renderer_observations(
             callee = gref["callee"]
             fn = gref["function"]
             caller = gref.get("caller")
+            if caller and elf.is_overridden_weak_function(obs_idx, obs, caller):
+                continue
             resolved = _resolve_getter_call_values(
                 obs_idx,
                 gref,
@@ -16633,6 +17606,7 @@ def extract_renderer_observations(
                         viewport_unresolved=gref.get("viewport_unresolved"),
                         cg_auto_size=bool(gref.get("cg_auto_size", False)),
                         cg_box_height=gref.get("cg_box_height"),
+                        cg_context=gref.get("cg_context"),
                         helpbox_item=gref.get("helpbox_item"),
                         helpbox_items=gref.get("helpbox_items"),
                         helpbox_item_unresolved=gref.get("helpbox_item_unresolved"),
@@ -16643,6 +17617,9 @@ def extract_renderer_observations(
                     )
 
         for call in obs.get("shop_calls", ()):
+            s_caller = call.get("caller")
+            if s_caller and elf.is_overridden_weak_function(obs_idx, obs, s_caller):
+                continue
             base = call["base_value"]
             _, offset_table_name = WRAPPER_OFFSET_CALLS[call["function"]]
             offsets = _resolve_renderer_shop_offsets(obs, offset_table_name, call["function"])
@@ -16651,9 +17628,22 @@ def extract_renderer_observations(
                 if 0 <= tid < target_count:
                     direct_talk.setdefault(tid, set()).add(f"shop talk consumer in {src}")
 
-        for tid in obs.get("subtitle_help_targets", ()):
-            if 0 <= tid < target_count:
-                direct_subtitle.setdefault(tid, set()).add(f"StartSubtitleHelp consumer in {src}")
+        if "subtitle_help_calls" in obs:
+            for sc in obs["subtitle_help_calls"]:
+                sc_caller = sc.get("caller")
+                if sc_caller and elf.is_overridden_weak_function(obs_idx, obs, sc_caller):
+                    continue
+                tid = sc["value"]
+                if 0 <= tid < target_count:
+                    direct_subtitle.setdefault(tid, set()).add(
+                        f"StartSubtitleHelp consumer in {src}"
+                    )
+        else:
+            for tid in obs.get("subtitle_help_targets", ()):
+                if 0 <= tid < target_count:
+                    direct_subtitle.setdefault(tid, set()).add(
+                        f"StartSubtitleHelp consumer in {src}"
+                    )
 
     # Compiler-observed event popups (NOTIFY -> NewPopup_VerySimple, BROWNBOXTEXT -> StartBrownTextBoxCore)
     # render in single-line System font and must retain System requirements alongside any Talk uses.
@@ -16684,6 +17674,38 @@ def extract_renderer_observations(
                 direct_single_line_system.setdefault(tid, set()).add(
                     f"event {ev_sym} {ev_kind} single-line system consumer in {src}"
                 )
+        # Apply any retained CG proc geometry to event-script mode-2 CG continuations as well.
+        if global_escaped_cg_geoms and any(
+            p_auto
+            or p_unres
+            or (isinstance(p_w, int) and p_w < 160)
+            or (isinstance(p_h, int) and p_h < 4)
+            for p_w, p_h, p_auto, p_unres, *_ in global_escaped_cg_geoms
+        ):
+            eff_ev_conts_r = [
+                ec for ec in obs.get("event_continuations", ())
+                if ec.get("symbol") not in skip
+            ]
+            for sym in sorted(redecoded_syms - suppressed_syms):
+                eff_ev_conts_r.extend(redecoded_map[(obs_idx, sym)][2])
+            for ec in eff_ev_conts_r:
+                if int(ec.get("text_mode", 0)) != int(EventTextMode.CG):
+                    continue
+                ec_tid = ec.get("target_id")
+                if isinstance(ec_tid, int) and 0 <= ec_tid < target_count:
+                    direct_cg.setdefault(ec_tid, set()).add(
+                        f"event {ec.get('symbol', '')} CG consumer in {src}"
+                    )
+                    prev_h_ec = direct_cg_heights.get(ec_tid)
+                    direct_cg_heights[ec_tid] = (
+                        4 if prev_h_ec is None else min(prev_h_ec, 4)
+                    )
+                    _apply_retained_cg_geoms(
+                        ec_tid,
+                        src,
+                        "EventText_StartCgTextMsg",
+                        global_escaped_cg_geoms,
+                    )
 
     for call_src, tid, ev_sym, ev_kind, tmode in _resolve_slot_c_text_bindings(
         observations,
@@ -16704,6 +17726,13 @@ def extract_renderer_observations(
             direct_cg.setdefault(tid, set()).add(reason)
             prev_h = direct_cg_heights.get(tid)
             direct_cg_heights[tid] = 4 if prev_h is None else min(prev_h, 4)
+            if global_escaped_cg_geoms:
+                _apply_retained_cg_geoms(
+                    tid,
+                    call_src,
+                    "EventText_StartCgTextMsg",
+                    global_escaped_cg_geoms,
+                )
         else:
             direct_talk.setdefault(tid, set()).add(reason)
 
@@ -16995,6 +18024,7 @@ def validate_compiled_references(
     _is_unit_local_scalar = elf_program.is_unit_local_scalar
     _resolve_scalar_global_values = elf_program.resolve_scalar_global_values
     _is_overridden_weak_retained_field = elf_program.is_overridden_weak_retained_field
+    _is_overridden_weak_function = elf_program.is_overridden_weak_function
 
     def _resolve_retained_field_values(
         ref_obs_idx: int,
@@ -17157,10 +18187,16 @@ def validate_compiled_references(
             )
 
         for call in obs["direct_calls"]:
+            c_caller = call.get("caller")
+            if c_caller and _is_overridden_weak_function(obs_idx, obs, c_caller):
+                continue
             _require_active(call["value"], src, f"{call['function']}(arg{call['arg_index']})")
             direct_count += 1
 
         for call in obs["shop_calls"]:
+            s_caller = call.get("caller")
+            if s_caller and _is_overridden_weak_function(obs_idx, obs, s_caller):
+                continue
             base = call["base_value"]
             _, offset_table_name = WRAPPER_OFFSET_CALLS[call["function"]]
             offsets = _resolve_shop_offsets(obs, offset_table_name, call["function"], src)
@@ -17177,6 +18213,8 @@ def validate_compiled_references(
             if sym in _EXCLUDED_GLOBAL_ARRAYS:
                 continue
             caller = ref.get("caller")
+            if caller and _is_overridden_weak_function(obs_idx, obs, caller):
+                continue
             delta = int(ref.get("offset_delta", 0))
             if "local_key" in ref:
                 local_key = ref["local_key"]
@@ -17355,6 +18393,9 @@ def validate_compiled_references(
                     table_count += 1
 
         for gref in obs.get("getter_call_refs", ()):
+            g_caller = gref.get("caller")
+            if g_caller and _is_overridden_weak_function(obs_idx, obs, g_caller):
+                continue
             fn = gref["function"]
             callee = gref["callee"]
             resolved = _resolve_getter_call_values(
@@ -17406,6 +18447,8 @@ def validate_compiled_references(
             if sym in _EXCLUDED_GLOBAL_ARRAYS:
                 continue
             caller = fref.get("caller")
+            if caller and _is_overridden_weak_function(obs_idx, obs, caller):
+                continue
             delta = int(fref.get("offset_delta", 0))
             local_key = fref.get("local_key")
             local_arrays = obs.get("local_integer_arrays", {})
@@ -17546,12 +18589,12 @@ def validate_compiled_references(
                 table_count += 1
 
         for item in obs["retained_fields"]:
+            if _is_overridden_weak_retained_field(obs_idx, item, obs):
+                continue
             if _entry_owner_binding(item, "symbol") == "external":
                 item_base = _base_elf_symbol(str(item.get("symbol", "")))
                 if item_base in elf_sym_ambiguous:
                     raise CompiledInputError(f"{src}: {elf_sym_ambiguous[item_base]}")
-                if _is_overridden_weak_retained_field(obs_idx, item):
-                    continue
             if item.get("unresolved_mutation"):
                 raise CompiledInputError(
                     f"{src}: unresolved mutation of retained message field "
@@ -17812,6 +18855,9 @@ def validate_compiled_references(
         unit_arrays = obs["integer_arrays"]
         local_arrays = obs.get("local_integer_arrays", {})
         for call in obs["direct_calls"]:
+            c_caller_tr = call.get("caller")
+            if c_caller_tr and _is_overridden_weak_function(obs_idx, obs, c_caller_tr):
+                continue
             if not (0 <= call["value"] < target_count):
                 continue
             fn = call["function"]
@@ -17842,6 +18888,9 @@ def validate_compiled_references(
         for ref in obs["array_call_refs"]:
             if ref.get("unresolved_expr"):
                 continue
+            caller = ref.get("caller")
+            if caller and _is_overridden_weak_function(obs_idx, obs, caller):
+                continue
             fn = ref["function"]
             arg_idx = ref.get("arg_index")
             is_uncond_special = bool(ref.get("unconditional_special_transform"))
@@ -17857,7 +18906,6 @@ def validate_compiled_references(
             if not (is_special or is_cond_special or is_tact or ref_dest_cap is not None):
                 continue
             sym = ref["symbol"]
-            caller = ref.get("caller")
             delta = int(ref.get("offset_delta", 0))
             guarded = set(ref.get("guarded_sentinels", ()))
             base_casts = ref.get("base_casts", ())
@@ -17907,6 +18955,9 @@ def validate_compiled_references(
                         if ref_dest_cap is not None:
                             _record_dest_buffer_limit(eff, ref_dest_cap, r_desc, r_excl)
         for gref in obs.get("getter_call_refs", ()):
+            g_caller_tr = gref.get("caller")
+            if g_caller_tr and _is_overridden_weak_function(obs_idx, obs, g_caller_tr):
+                continue
             fn = gref["function"]
             arg_idx = gref.get("arg_index")
             resolved = _resolve_getter_call_values(
@@ -17967,7 +19018,7 @@ def validate_compiled_references(
                     if g_dest_cap is not None:
                         _record_dest_buffer_limit(eff, g_dest_cap, g_desc, g_excl)
         for item in obs["retained_fields"]:
-            if _is_overridden_weak_retained_field(obs_idx, item):
+            if _is_overridden_weak_retained_field(obs_idx, item, obs):
                 continue
             val = item["value"]
             if val < 0 or val >= target_count:
@@ -17996,6 +19047,9 @@ def validate_compiled_references(
                 special_transform_targets.add(val)
         for fref in obs.get("field_table_refs", ()):
             if fref.get("unresolved_expr"):
+                continue
+            f_caller_tr = fref.get("caller")
+            if f_caller_tr and _is_overridden_weak_function(obs_idx, obs, f_caller_tr):
                 continue
             sym = fref["symbol"]
             delta = int(fref.get("offset_delta", 0))
