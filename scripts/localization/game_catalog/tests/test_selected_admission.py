@@ -3799,6 +3799,20 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                 encoding="ascii",
             )
             validate_compiled_references(ctx, target_count=3)
+            # And DISPLAYFACE(0xFFFF) consuming an unknown SDEQUEUE fails cleanly (no TypeError)!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern void SomeNonTextAsmc(struct EventEngineProc *proc);\n"
+                "const EventScr gDequeueDisplayFace[] = {\n"
+                "    ASMC(SomeNonTextAsmc)\n"
+                "    SDEQUEUE(EVT_SLOT_2)\n"
+                "    EvtDisplayFace(0, 0xFFFF)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unreconstructable queue mutation"):
+                validate_compiled_references(ctx, target_count=3)
 
             # (c) Exact 10-byte playerName limit: 245 ASCII + [Tact][X] == 256B passes, 246B fails (4923201474)!
             from scripts.localization.game_catalog.control_streams import (

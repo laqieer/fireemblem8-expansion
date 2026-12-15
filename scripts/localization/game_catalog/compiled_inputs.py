@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 26
+OBSERVATION_SCHEMA_VERSION = 27
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -76,7 +76,7 @@ _SAFE_NON_SLOT_C_RUNTIME_SYMBOLS: frozenset[str] = frozenset((
     "Div", "DivArm", "Sqrt", "ArcTan", "ArcTan2", "BgAffineSet", "ObjAffineSet",
     "BitUnPack", "SoundBiasReset", "SoundBiasSet",
     "CallARM_FillTileRect", "CallARM_PushToSecondaryOAM", "CallARM_PushToPrimaryOAM",
-    "CallARM_DecompText", "CallARM_Func5",
+    "CallARM_DecompText", "CallARM_DecompTextBounded", "CallARM_Func5",
     "m4aSongNumStart", "m4aSongNumStop", "m4aMPlayAllStop", "m4aMPlayFadeOut",
     "memset", "memcpy", "memmove", "memcmp", "strlen", "strcpy", "strncpy", "strcmp", "strncmp",
     "__aeabi_idiv", "__aeabi_uidiv", "__aeabi_idivmod", "__aeabi_uidivmod",
@@ -180,6 +180,7 @@ _C_CALL_KEYWORDS = frozenset((
     "goto", "typedef", "struct", "union", "enum", "_Static_assert", "typeof",
     "__typeof__", "__alignof__", "SetEventSlotC",
     "void", "int", "char", "short", "long", "unsigned", "signed", "const", "volatile",
+    "u8", "u16", "u32", "s8", "s16", "s32",
 ))
 
 # Enclosing calls around GetStringFromIndex(...) that determine its runtime renderer
@@ -1561,7 +1562,7 @@ def _eval_event_slot_op(sub: int, v1: Any, v2: Any) -> Any:
         return (_SLOT_C_BAD_OP_TAG, origin)
     if v1 == _WIDENED_SLOT or v2 == _WIDENED_SLOT:
         return _WIDENED_SLOT
-    if v1 is None or v2 is None:
+    if not isinstance(v1, int) or not isinstance(v2, int):
         return None
     a = v1 & 0xFFFFFFFF
     b = v2 & 0xFFFFFFFF
@@ -2388,6 +2389,12 @@ def _decode_eventscr_ir(
                         f"event {root_symbol}: DISPLAYFACE slot 2 operand widened across loop bound "
                         "and cannot be statically admitted"
                     )
+                if isinstance(slot2, tuple) and slot2[0] == _UNKNOWN_QUEUE_TAG:
+                    if strict_unknown_queue or slot2[1] == "EVT_SLOT_D":
+                        raise CompiledInputError(
+                            f"event {root_symbol}: DISPLAYFACE consumes event queue after "
+                            f"unreconstructable queue mutation ({slot2[1] or '<unknown>'})"
+                        )
                 if isinstance(slot2, int):
                     fid = slot2 & 0xFFFF
             if fid in (0xFFFF, 0xFFFE, 0xFFFD):
