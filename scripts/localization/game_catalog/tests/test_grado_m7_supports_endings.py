@@ -3,21 +3,76 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import pathlib
+import shutil
+import subprocess
+import tempfile
 import unittest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[4]
 
 
-def _load_m7_verifier():
-    spec = importlib.util.spec_from_file_location(
-        "verify_m7_slice",
-        REPO_ROOT / "examples/restoration-of-grado/m7/verify_m7_slice.py",
-    )
+def _load_module(name: str, rel_path: str):
+    spec = importlib.util.spec_from_file_location(name, REPO_ROOT / rel_path)
     mod = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
+    assert spec is not None and spec.loader is not None
     spec.loader.exec_module(mod)
     return mod
+
+
+def _load_m7_verifier():
+    return _load_module(
+        "verify_m7_slice",
+        "examples/restoration-of-grado/m7/verify_m7_slice.py",
+    )
+
+
+def _eval_make_profile_vars(project: str, profile: str = "") -> dict[str, str]:
+    marker = "M7_PROF_JSON="
+    cmd = [
+        "make", "--no-print-directory", "-s", "NODEP=1",
+        f"FE8_PROJECT={project}",
+        "--eval",
+        (
+            "print-grado-m7-profile:; "
+            '@P_REPLACE="$(FE8_PROJECT_REPLACE)" '
+            'P_INHERIT="$(FE8_PROJECT_INHERIT)" '
+            'P_SUPPORTS="$(FE8_PROJECT_SOURCE_supports)" '
+            'P_CHAPTERBUNDLE="$(FE8_PROJECT_SOURCE_chapterbundle)" '
+            'P_CODE_REPL="$(FE8_PROJECT_CODE_REPLACEMENTS)" '
+            "python3 -c 'import json,os; "
+            f'print("{marker}" + json.dumps({{'
+            '"replace": os.environ["P_REPLACE"].split(), '
+            '"inherit": os.environ["P_INHERIT"].split(), '
+            '"supports": os.environ["P_SUPPORTS"], '
+            '"chapterbundle": os.environ["P_CHAPTERBUNDLE"], '
+            '"code_replacements": os.environ["P_CODE_REPL"].split()'
+            "}))'"
+        ),
+        "print-grado-m7-profile",
+    ]
+    if profile:
+        cmd.append(f"FE8_PROJECT_PROFILE={profile}")
+    cp = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, check=True)
+    for line in cp.stdout.splitlines():
+        if line.startswith(marker):
+            return json.loads(line[len(marker):])
+    raise AssertionError(f"missing {marker} in make output:\n{cp.stdout}\n{cp.stderr}")
+
+
+def _stage_emitter_copy(dest_root: pathlib.Path) -> pathlib.Path:
+    (dest_root / "graphics/fonts").mkdir(parents=True)
+    (dest_root / "graphics/fonts/grado").symlink_to(REPO_ROOT / "graphics/fonts/grado")
+    text_dst = dest_root / "examples/restoration-of-grado/text"
+    shutil.copytree(REPO_ROOT / "examples/restoration-of-grado/text", text_dst)
+    prov_dst = dest_root / "examples/restoration-of-grado/providers"
+    prov_dst.mkdir(parents=True)
+    shutil.copy2(
+        REPO_ROOT / "examples/restoration-of-grado/providers/grado_support_tables.inc",
+        prov_dst / "grado_support_tables.inc",
+    )
+    return text_dst
 
 
 class GradoM7SupportsEndingsTests(unittest.TestCase):
@@ -47,13 +102,149 @@ class GradoM7SupportsEndingsTests(unittest.TestCase):
     def test_m7_native_c_support_and_paired_ending_controls(self) -> None:
         mod = _load_m7_verifier()
         res = mod.check_native_tests(REPO_ROOT)
-        self.assertGreaterEqual(res["native_output_lines"], 4)
+        self.assertGreaterEqual(res["native_output_lines"], 7)
+
+    def test_m7_emitter_retired_identity_and_high_water_mark_controls(self) -> None:
+        builder = _load_module(
+            "build_grado_supports",
+            "examples/restoration-of-grado/data/build_grado_supports.py",
+        )
+        adapter = _load_module(
+            "grado_text_adapter",
+            "examples/restoration-of-grado/text/adapter.py",
+        )
+        build_dir = REPO_ROOT / "build"
+        build_dir.mkdir(parents=True, exist_ok=True)
+
+        # 1. Retired M7 semantic key must be rejected before writing any output files.
+        with tempfile.TemporaryDirectory(prefix="grado-m7-retired-key-", dir=build_dir) as tmp:
+            fake_root = pathlib.Path(tmp)
+            text_dst = _stage_emitter_copy(fake_root)
+            bpath = text_dst / "bindings.json"
+            bdoc = json.loads(bpath.read_text(encoding="utf-8"))
+            retired_seg = next(s for s in bdoc["segments"] if s["segment_id"] == "SUP-001-C")
+            bdoc["segments"] = [s for s in bdoc["segments"] if s["segment_id"] != "SUP-001-C"]
+            bdoc["retired_identities"].append({
+                "segment_id": "SUP-001-C",
+                "msg_id": retired_seg["msg_id"],
+                "reason": "negative control: retired M7 segment must never be reactivated",
+            })
+            bpath.write_text(json.dumps(bdoc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            for loc in ("en", "ja", "zh-Hans"):
+                cpath = text_dst / f"catalog.{loc}.json"
+                cdoc = json.loads(cpath.read_text(encoding="utf-8"))
+                cdoc["strings"].pop("SUP-001-C", None)
+                cdoc["segment_count"] = len(cdoc["strings"])
+                cpath.write_text(json.dumps(cdoc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+            before_bindings = bpath.read_bytes()
+            before_en = (text_dst / "catalog.en.json").read_bytes()
+            before_inc = (fake_root / "examples/restoration-of-grado/providers/grado_support_tables.inc").read_bytes()
+
+            with self.assertRaisesRegex(ValueError, "SUP-001-C"):
+                builder.emit_m7_catalog_segments(fake_root)
+
+            self.assertEqual(bpath.read_bytes(), before_bindings)
+            self.assertEqual((text_dst / "catalog.en.json").read_bytes(), before_en)
+            self.assertEqual(
+                (fake_root / "examples/restoration-of-grado/providers/grado_support_tables.inc").read_bytes(),
+                before_inc,
+            )
+
+        # 2. High-water mark target_count is preserved and tombstoned msg_ids are skipped.
+        with tempfile.TemporaryDirectory(prefix="grado-m7-tombstone-id-", dir=build_dir) as tmp:
+            fake_root = pathlib.Path(tmp)
+            text_dst = _stage_emitter_copy(fake_root)
+            bpath = text_dst / "bindings.json"
+            bdoc = json.loads(bpath.read_text(encoding="utf-8"))
+
+            # Remove the highest-ID M7 segment so max_used drops, then tombstone both
+            # its old slot AND the next slot at target_count!
+            highest_seg = max(bdoc["segments"], key=lambda s: int(s["msg_id"], 16))
+            removed_seg_id = highest_seg["segment_id"]
+            removed_mid = int(highest_seg["msg_id"], 16)
+            orig_target = int(bdoc["target_count"])
+            self.assertEqual(orig_target, removed_mid + 1)
+
+            bdoc["segments"] = [s for s in bdoc["segments"] if s["segment_id"] != removed_seg_id]
+            bdoc["retired_identities"].extend([
+                {
+                    "segment_id": "SCN-TAIL-TOMBSTONE-A",
+                    "msg_id": f"0x{removed_mid:04X}",
+                    "reason": "retires previous tail slot; high-water target_count must not shrink",
+                },
+                {
+                    "segment_id": "SCN-NEXT-TOMBSTONE-B",
+                    "msg_id": f"0x{orig_target:04X}",
+                    "reason": "tombstones next candidate ID; allocator must skip it",
+                },
+            ])
+            bpath.write_text(json.dumps(bdoc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            for loc in ("en", "ja", "zh-Hans"):
+                cpath = text_dst / f"catalog.{loc}.json"
+                cdoc = json.loads(cpath.read_text(encoding="utf-8"))
+                cdoc["strings"].pop(removed_seg_id, None)
+                cdoc["segment_count"] = len(cdoc["strings"])
+                cpath.write_text(json.dumps(cdoc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+            res = builder.emit_m7_catalog_segments(fake_root)
+            after_bdoc = json.loads(bpath.read_text(encoding="utf-8"))
+            reallocated = next(s for s in after_bdoc["segments"] if s["segment_id"] == removed_seg_id)
+            expected_new_mid = orig_target + 1
+            self.assertEqual(res["added"], 1)
+            self.assertEqual(int(reallocated["msg_id"], 16), expected_new_mid)
+            self.assertEqual(after_bdoc["target_count"], expected_new_mid + 1)
+            # Re-running idempotently with a trailing retired slot above max_used preserves target_count!
+            trailing_tomb = after_bdoc["target_count"]
+            after_bdoc["retired_identities"].append({
+                "segment_id": "SCN-TRAILING-HIGH-WATER",
+                "msg_id": f"0x{trailing_tomb:04X}",
+                "reason": "verifies idempotent re-run preserves target_count high-water mark",
+            })
+            after_bdoc["target_count"] = trailing_tomb + 1
+            bpath.write_text(json.dumps(after_bdoc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            res2 = builder.emit_m7_catalog_segments(fake_root)
+            self.assertEqual(res2["added"], 0)
+            self.assertEqual(res2["target_count"], trailing_tomb + 1)
+            final_bdoc = json.loads(bpath.read_text(encoding="utf-8"))
+            self.assertEqual(final_bdoc["target_count"], trailing_tomb + 1)
+            # And real text/adapter.py accepts the resulting bindings + catalogs!
+            validated = adapter.validate_grado_bindings(text_dst, repo_root=REPO_ROOT)
+            self.assertEqual(validated["target_count"], trailing_tomb + 1)
 
     def test_m7_reference_profile_negative_control(self) -> None:
-        mk = (REPO_ROOT / "examples/restoration-of-grado/project.mk").read_text(encoding="utf-8")
-        self.assertIn("FE8_PROJECT_REPLACE := code", mk)
-        self.assertIn("FE8_PROJECT_SOURCE_supports := examples/restoration-of-grado/data/supports.json", mk)
-        self.assertIn("src/ending_details.c=examples/restoration-of-grado/providers/ending_details.c", mk)
+        default_prof = _eval_make_profile_vars("default")
+        ref_prof = _eval_make_profile_vars("restoration-of-grado", "reference")
+        primary_prof = _eval_make_profile_vars("restoration-of-grado", "primary")
+
+        ending_repl = "src/ending_details.c=examples/restoration-of-grado/providers/ending_details.c"
+        trigger_repl = "src/data_event_trigger.c=examples/restoration-of-grado/providers/data_event_trigger.c"
+
+        for label, prof in (("default", default_prof), ("reference", ref_prof)):
+            with self.subTest(profile=label):
+                self.assertIn("supports", prof["inherit"])
+                self.assertIn("chapterbundle", prof["inherit"])
+                self.assertNotIn("supports", prof["replace"])
+                self.assertNotIn("chapterbundle", prof["replace"])
+                self.assertEqual(prof["supports"], "")
+                self.assertEqual(prof["chapterbundle"], "")
+                self.assertFalse(
+                    any("providers/ending_details.c" in item for item in prof["code_replacements"]),
+                    prof["code_replacements"],
+                )
+                self.assertFalse(
+                    any("providers/data_event_trigger.c" in item for item in prof["code_replacements"]),
+                    prof["code_replacements"],
+                )
+
+        self.assertIn("supports", primary_prof["replace"])
+        self.assertIn("chapterbundle", primary_prof["replace"])
+        self.assertNotIn("supports", primary_prof["inherit"])
+        self.assertNotIn("chapterbundle", primary_prof["inherit"])
+        self.assertEqual(primary_prof["supports"], "examples/restoration-of-grado/data/supports.json")
+        self.assertEqual(primary_prof["chapterbundle"], "examples/restoration-of-grado/data/chapterbundle")
+        self.assertIn(ending_repl, primary_prof["code_replacements"])
+        self.assertIn(trigger_repl, primary_prof["code_replacements"])
 
 
 if __name__ == "__main__":

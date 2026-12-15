@@ -4,16 +4,69 @@
 #include "bmreliance.h"
 #include "bmunit.h"
 #include "ending_details.h"
+#include "constants/characters.h"
+#include "constants/msg.h"
 #include "grado_campaign_state.h"
 #include "grado_roster.h"
 
 struct Unit * GetUnitForCharacterEnding(int pid);
 
 /*
- * Production paired-ending eligibility and resolution rules for Restoration of
- * Grado M7 (#335). Included by providers/ending_details.c (target ROM) and
- * directly exercised by m7/test_m7_supports_endings.c (host test harness).
+ * Production paired-ending eligibility, title lookup, and resolution rules for
+ * Restoration of Grado M7 (#335). Included by providers/ending_details.c
+ * (target ROM) and directly exercised by m7/test_m7_supports_endings.c (host
+ * test harness).
  */
+
+#define GRADO_ENDING_TITLE_LUT_ENTRIES \
+    { GRADO_CHAR_AMELIA,  GRADO_MSG_UI_NAME_CHAR_AMELIA }, \
+    { GRADO_CHAR_DUESSEL, GRADO_MSG_UI_NAME_CHAR_DUESSEL }, \
+    { GRADO_CHAR_KNOLL,   GRADO_MSG_UI_NAME_CHAR_KNOLL }, \
+    { GRADO_CHAR_CORMAG,  GRADO_MSG_UI_NAME_CHAR_CORMAG }, \
+    { GRADO_CHAR_NATASHA, GRADO_MSG_UI_NAME_CHAR_NATASHA }, \
+    { GRADO_CHAR_ODO,     GRADO_MSG_UI_NAME_CHAR_ODO }, \
+    { GRADO_CHAR_REVA,    GRADO_MSG_UI_NAME_CHAR_REVA }, \
+    { GRADO_CHAR_REIN,    GRADO_MSG_UI_NAME_CHAR_REIN }, \
+    { GRADO_CHAR_ELNA,    GRADO_MSG_UI_NAME_CHAR_ELNA }, \
+    { GRADO_CHAR_FALK,    GRADO_MSG_UI_NAME_CHAR_FALK }, \
+    { GRADO_CHAR_PERRIN,  GRADO_MSG_UI_NAME_CHAR_PERRIN }, \
+    { GRADO_CHAR_VERA,    GRADO_MSG_UI_NAME_CHAR_VERA }, \
+    { GRADO_CHAR_HALRIC,  GRADO_MSG_UI_NAME_CHAR_HALRIC }, \
+    { CHARACTER_GERIK,    MSG_7FB }, \
+    { CHARACTER_TETHYS,   MSG_7FD }, \
+    { CHARACTER_MARISA,   MSG_7FF }, \
+    { CHARACTER_VANESSA,  MSG_7DF }, \
+    { CHARACTER_FRANZ,    MSG_7DB }, \
+    { CHARACTER_NEIMI,    MSG_7E3 }, \
+    { CHARACTER_COLM,     MSG_7E5 }, \
+    { CHARACTER_SALEH,    MSG_801 }, \
+    { CHARACTER_EWAN,     MSG_803 }, \
+    { CHARACTER_ARTUR,    MSG_7F9 }, \
+    { CHARACTER_LARACHEL, MSG_805 }, \
+    { CHARACTER_DOZLA,    MSG_807 }, \
+    { CHARACTER_TANA,     MSG_815 }, \
+    { CHARACTER_NONE,     0 }
+
+static inline int GradoEnding_GetPidTitleTextId(
+    const struct EndingTitleEnt * lut, int pid)
+{
+    const struct EndingTitleEnt * ent;
+
+    if (lut == NULL)
+    {
+        return 0;
+    }
+
+    for (ent = lut; ent->pid != 0; ent++)
+    {
+        if (ent->pid == pid)
+        {
+            return ent->titleTextId;
+        }
+    }
+
+    return 0;
+}
 
 static inline bool GradoEnding_IsCoreRetired(int pid)
 {

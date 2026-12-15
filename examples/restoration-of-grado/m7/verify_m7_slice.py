@@ -170,7 +170,9 @@ def check_support_textbox(repo_root: pathlib.Path = REPO_ROOT) -> dict:
 
 
 def check_native_tests(repo_root: pathlib.Path = REPO_ROOT) -> dict:
-    with tempfile.TemporaryDirectory(prefix="grado_m7_native_") as tmp:
+    build_dir = repo_root / "build"
+    build_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="grado_m7_native_", dir=build_dir) as tmp:
         td = pathlib.Path(tmp)
         gen_dir = td / "gen"
         inc_dir = td / "inc"
@@ -224,8 +226,7 @@ def check_native_tests(repo_root: pathlib.Path = REPO_ROOT) -> dict:
             encoding="ascii",
         )
 
-        bin_path = td / "test_m7_supports_endings"
-        cmd = [
+        common = [
             "gcc",
             "-std=gnu11",
             "-O2",
@@ -233,8 +234,20 @@ def check_native_tests(repo_root: pathlib.Path = REPO_ROOT) -> dict:
             "-Wextra",
             "-Wno-unused-parameter",
             "-Wno-unused-variable",
+            "-Wno-unused-but-set-variable",
             "-Wno-missing-field-initializers",
+            "-Wno-missing-braces",
+            "-Wno-unused-value",
             "-Wno-override-init",
+            "-Wno-sign-compare",
+            "-Wno-return-type",
+            "-Wno-pointer-to-int-cast",
+            "-Wno-int-to-pointer-cast",
+            "-Wno-address-of-packed-member",
+            "-no-pie",
+            "-funsigned-char",
+            "-ffunction-sections",
+            "-fdata-sections",
             "-DMODERN=1",
             "-DNONMATCHING=1",
             "-DBUGFIX=1",
@@ -245,18 +258,40 @@ def check_native_tests(repo_root: pathlib.Path = REPO_ROOT) -> dict:
             f"-I{repo_root}",
             "-include",
             str(inc_dir / "constants/msg.h"),
-            str(repo_root / "examples/restoration-of-grado/m7/test_m7_supports_endings.c"),
-            str(repo_root / "examples/restoration-of-grado/src/state.c"),
-            str(repo_root / "examples/restoration-of-grado/src/values.c"),
-            str(repo_root / "examples/restoration-of-grado/src/campaign_state.c"),
-            "-o",
-            str(bin_path),
         ]
-        subprocess.check_call(cmd, cwd=str(repo_root))
+        sources = [
+            repo_root / "examples/restoration-of-grado/m7/test_m7_supports_endings.c",
+            repo_root / "src/bmreliance.c",
+            repo_root / "src/bmreliance-data.c",
+            repo_root / "src/bmtarget.c",
+            repo_root / "examples/restoration-of-grado/providers/data_event_trigger.c",
+            repo_root / "examples/restoration-of-grado/src/native_flags.c",
+            repo_root / "examples/restoration-of-grado/src/state.c",
+            repo_root / "examples/restoration-of-grado/src/values.c",
+            repo_root / "examples/restoration-of-grado/src/campaign_state.c",
+        ]
+        objs: list[str] = []
+        for idx, src in enumerate(sources):
+            obj = td / f"o{idx}.o"
+            subprocess.check_call(common + ["-c", str(src), "-o", str(obj)], cwd=str(repo_root))
+            objs.append(str(obj))
+
+        bin_path = td / "test_m7_supports_endings"
+        subprocess.check_call(
+            common + objs + ["-Wl,--gc-sections", "-o", str(bin_path)],
+            cwd=str(repo_root),
+        )
         out = subprocess.check_output([str(bin_path)], text=True)
         if "ALL M7 NATIVE SUPPORT & PAIRED-ENDING TESTS PASSED!" not in out:
             raise RuntimeError(f"unexpected native test output:\n{out}")
         return {"native_output_lines": len(out.strip().splitlines())}
+
+
+def _disasm_function(path: pathlib.Path, func_name: str) -> str:
+    return subprocess.check_output(
+        ["arm-none-eabi-objdump", "-dr", f"--disassemble={func_name}", str(path)],
+        text=True,
+    )
 
 
 def check_rom_symbols(repo_root: pathlib.Path = REPO_ROOT) -> dict:
@@ -269,6 +304,11 @@ def check_rom_symbols(repo_root: pathlib.Path = REPO_ROOT) -> dict:
         "gSupportTalkList",
         "gCharacterEndings_Eirika",
         "gCharacterEndings_Ephraim",
+        "gCharacterEndingTitleLut",
+        "GetPidTitleTextId",
+        "SoloEndingBattleDisp_Init",
+        "PairedEndingBattleDisp_Init",
+        "CharacterEnding_StartBattleDisplay",
         "DoesUnitHavePairedEnding",
         "LoadNextCharacterEnding",
         "SupportData_Amelia",
@@ -283,7 +323,49 @@ def check_rom_symbols(repo_root: pathlib.Path = REPO_ROOT) -> dict:
     missing = sorted(required - syms)
     if missing:
         raise RuntimeError(f"missing M7 symbols in primary ARM ELF: {missing}")
-    return {"elf_symbols_verified": len(required)}
+
+    # Verify compiled ending_details.o / ELF binds GetPidTitleTextId,
+    # SoloEndingBattleDisp_Init, and PairedEndingBattleDisp_Init to Grado's
+    # gCharacterEndingTitleLut (never GradoNative_*).
+    sym_addrs = {
+        parts[2]: int(parts[0], 16)
+        for line in nm_out.splitlines()
+        for parts in [line.split()]
+        if len(parts) >= 3
+    }
+    grado_lut_hex = f"0x{sym_addrs['gCharacterEndingTitleLut']:08x}"
+    native_lut_hex = (
+        f"0x{sym_addrs['GradoNative_gCharacterEndingTitleLut']:08x}"
+        if "GradoNative_gCharacterEndingTitleLut" in sym_addrs
+        else None
+    )
+    if native_lut_hex is not None and grado_lut_hex == native_lut_hex:
+        raise RuntimeError("gCharacterEndingTitleLut aliases GradoNative_gCharacterEndingTitleLut")
+
+    ending_obj = (
+        repo_root
+        / "build/projects/restoration-of-grado/primary/release/aapcs/src/ending_details.o"
+    )
+    for fn in ("GetPidTitleTextId", "SoloEndingBattleDisp_Init", "PairedEndingBattleDisp_Init"):
+        elf_dis = _disasm_function(elf, fn)
+        if native_lut_hex is not None and native_lut_hex in elf_dis:
+            raise RuntimeError(f"{fn} in ELF still references GradoNative_gCharacterEndingTitleLut ({native_lut_hex})")
+        if "GradoNative_GetPidTitleTextId" in elf_dis:
+            raise RuntimeError(f"{fn} in ELF still calls GradoNative_GetPidTitleTextId")
+        if grado_lut_hex not in elf_dis and "<GetPidTitleTextId>" not in elf_dis.split("\n", 6)[-1]:
+            raise RuntimeError(f"{fn} in ELF does not reference Grado gCharacterEndingTitleLut ({grado_lut_hex})")
+        if ending_obj.is_file():
+            obj_dis = _disasm_function(ending_obj, fn)
+            reloc_lines = [ln for ln in obj_dis.splitlines() if "R_ARM_" in ln]
+            if any("GradoNative_gCharacterEndingTitleLut" in ln or "GradoNative_GetPidTitleTextId" in ln for ln in reloc_lines):
+                raise RuntimeError(f"{fn} in ending_details.o still has GradoNative title relocation")
+            if not any(
+                ln.endswith("\tgCharacterEndingTitleLut") or ln.endswith("\tGetPidTitleTextId")
+                for ln in reloc_lines
+            ):
+                raise RuntimeError(f"{fn} in ending_details.o missing Grado title relocation: {reloc_lines}")
+
+    return {"elf_symbols_verified": len(required), "ending_title_lut_addr": grado_lut_hex}
 
 
 def check_all(repo_root: pathlib.Path = REPO_ROOT) -> dict:

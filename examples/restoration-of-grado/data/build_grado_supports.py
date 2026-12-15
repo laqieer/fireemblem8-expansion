@@ -313,8 +313,21 @@ def emit_m7_catalog_segments(repo_root: pathlib.Path = REPO_ROOT) -> dict[str, i
     if missing:
         raise RuntimeError(f"M7 missing CJK glyphs ({len(missing)}): {missing[:15]}")
 
+    retired_entries = bdoc.get("retired_identities", [])
+    retired_seg_ids = {r["segment_id"] for r in retired_entries}
+    retired_ids = {int(r["msg_id"], 16) for r in retired_entries}
+    retired_conflicts = sorted({seg_id for seg_id, *_ in segs_to_add if seg_id in retired_seg_ids})
+    if retired_conflicts:
+        raise ValueError(
+            f"refusing to regenerate retired M7 segment(s): {', '.join(retired_conflicts)}"
+        )
+
     existing = {s["segment_id"] for s in bdoc["segments"]}
-    next_id = max(int(s["msg_id"], 16) for s in bdoc["segments"]) + 1
+    used_ids = {int(k, 16) for k in bdoc.get("required_slots", {})} | {
+        int(s["msg_id"], 16) for s in bdoc["segments"]
+    }
+    max_used = max(used_ids, default=0)
+    next_id = max(int(bdoc.get("target_count", 1)), max_used + 1)
     added = 0
     for seg_id, ch, rnd, spk, en, ja, zh in segs_to_add:
         cats["en"]["strings"][seg_id] = en
@@ -322,7 +335,10 @@ def emit_m7_catalog_segments(repo_root: pathlib.Path = REPO_ROOT) -> dict[str, i
         cats["zh-Hans"]["strings"][seg_id] = zh
         if seg_id in existing:
             continue
+        while next_id in used_ids or next_id in retired_ids:
+            next_id += 1
         mid = f"0x{next_id:04X}"
+        used_ids.add(next_id)
         next_id += 1
         bdoc["segments"].append({
             "segment_id": seg_id,
