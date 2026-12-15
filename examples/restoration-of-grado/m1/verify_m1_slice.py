@@ -446,7 +446,10 @@ def check_native_c_suite(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         sources = [
             ("harness", repo_root / "examples/restoration-of-grado/m1/test_m1_vertical_slice.c"),
             ("ch00", repo_root / "examples/restoration-of-grado/src/ch00_events.c"),
+            ("ch01", repo_root / "examples/restoration-of-grado/src/ch01_events.c"),
             ("ch02", repo_root / "examples/restoration-of-grado/src/ch02_events.c"),
+            ("ch03", repo_root / "examples/restoration-of-grado/src/ch03_events.c"),
+            ("ch04", repo_root / "examples/restoration-of-grado/src/ch04_events.c"),
             ("state", repo_root / "examples/restoration-of-grado/src/state.c"),
             ("values", repo_root / "examples/restoration-of-grado/src/values.c"),
             ("campaign_state", repo_root / "examples/restoration-of-grado/src/campaign_state.c"),

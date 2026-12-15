@@ -264,7 +264,7 @@ Perrin joined your party.[A][X]
 [OpenMidRight][LoadFace][FID_GradoPerrin]The border... Don't lose it...[NL]The country must hold...[A][X]
 
 ## GRADO_MSG_SCN_CH02_DEATH_ORDINARY_REVA
-[OpenLeft][LoadFace][FID_Vanessa]Fighting in the capital...[NL]Not what I thought...[A][NL2]Amelia...[A][X]
+[OpenLeft][LoadFace][FID_GradoReva]Fighting in the capital...[NL]Not what I thought...[A][NL2]Amelia...[A][X]
 
 ## GRADO_MSG_SCN_CH02_DEATH_ORDINARY_INGRID
 [OpenMidLeft][LoadFace][FID_Amelia]We couldn't even protect[NL]the person who spoke for them...[A][X]
@@ -391,3 +391,252 @@ Mourners bearing the coffins at[NL]Grado's delayed imperial funeral.[X]
 
 ## GRADO_MSG_UI_DESC_ENEMY_CH00_RAIDER
 A masked soldier clinging to[NL]the late emperor's old imperial flag.[X]
+
+## GRADO_MSG_UI_TITLE_CH_01
+A Recruit Returns[X]
+
+## GRADO_MSG_UI_TITLE_CH_03
+Wyverns Return[X]
+
+## GRADO_MSG_UI_TITLE_CH_04
+Village in Ashes[X]
+
+## GRADO_MSG_UI_NAME_CHAR_CORMAG
+Cormag[X]
+
+## GRADO_MSG_UI_NAME_CHAR_REIN
+Rein[X]
+
+## GRADO_MSG_UI_NAME_CHAR_BALDRIC
+Baldric[X]
+
+## GRADO_MSG_UI_NAME_BOSS_CH01_GARR
+Garr[X]
+
+## GRADO_MSG_UI_NAME_NPC_CH03_KAHN
+Kahn[X]
+
+## GRADO_MSG_UI_NAME_BOSS_CH04_HAGEN
+Hagen[X]
+
+## GRADO_MSG_UI_NAME_NPC_CH04_CIVILIAN
+Villager[X]
+
+## GRADO_MSG_UI_OBJ_CH_01
+Rout all foes[X]
+
+## GRADO_MSG_UI_OBJ_CH_03
+Rout / Persuade[X]
+
+## GRADO_MSG_UI_OBJ_CH_04
+Escape west[X]
+
+## GRADO_MSG_UI_NOTICE_SCN_CH01_TALK_REVA
+Reva joined the party.[X]
+
+## GRADO_MSG_UI_NOTICE_SCN_CH04_TALK_REIN
+Rein joined the party.[X]
+
+## GRADO_MSG_SCN_CH01_OPEN_01_NARRATION
+The inland valley.[NL]Where Amelia grew up,[A][NL2]now rises with smoke.[A][X]
+
+## GRADO_MSG_SCN_CH01_OPEN_01_TALK
+[OpenMidLeft][LoadFace][FID_Amelia]That's the village gate...[....][NL]Why is it burning?[A][OpenMidRight][LoadFace][FID_VillagerMan2]Soldiers again! Here to seize[NL]grain and take our sons?[A][OpenMidLeft]No, we came to protect you![....][NL]It's me, Amelia of Silva![A][X]
+
+## GRADO_MSG_SCN_CH01_OPEN_01_DUESSEL_ACTIVE
+[OpenFarLeft][LoadFace][FID_Duessel]They cannot tell the difference.[....][NL]In this uniform, we are[A][NL2]still the army of Grado.[A][X]
+
+## GRADO_MSG_SCN_CH01_OPEN_01_NATASHA_ACTIVE
+[OpenLeft][LoadFace][FID_Natasha]Drive back the bandits and[NL]monsters first.[....] Words can wait.[A][X]
+
+## GRADO_MSG_SCN_CH01_VISIT_V1
+[OpenMidRight][LoadFace][FID_VillagerMan2]Please... this coin is all[NL]the village has left.[....][A][NL2]Don't take our grain too.[A][OpenMidLeft][LoadFace][FID_Active]We're not seizing grain.[....][NL]We'll hold the raiders back.[A][X]
+
+## GRADO_MSG_SCN_CH01_TALK_REVA
+[OpenLeft][LoadFace][FID_GradoReva]Hold it.[....] Keep that uniform[NL]out of my yard.[A][OpenMidLeft][LoadFace][FID_Amelia]Reva? It's me, Amelia![NL]We grew up right here![A][OpenLeft]...Amelia.[....] You really joined[NL]the army after all.[A][OpenMidLeft]I want to protect this place.[....][NL]I can't do it alone.[A][OpenLeft]My bow's fed half this village.[NL]Fine. I'll come and see[A][NL2]if your word holds up.[A][X]
+
+## GRADO_MSG_SCN_CH01_VISIT_V2_OTHER
+[OpenMidRight][LoadFace][FID_VillagerMan2]Take these funds for defense.[....][NL]Our archer only trusts Amelia.[A][OpenMidLeft][LoadFace][FID_Active]Understood. We will use it[NL]to secure the road.[A][X]
+
+## GRADO_MSG_SCN_CH01_OMEN_WISPER
+[OpenMidRight][LoadFace][FID_Soldier1]...All ranks, salute the throne...[....][NL]Salute... salute...[A][OpenMidLeft][LoadFace][FID_Amelia]He keeps chanting old army orders...[....][NL]His eyes aren't seeing anyone.[A][X]
+
+## GRADO_MSG_SCN_CH01_REINFORCE_WARN
+More raiders stir in the northeast[NL]fort, and monsters creep from[A][NL2]the eastern hills.[A][X]
+
+## GRADO_MSG_SCN_CH01_BOSS_AGGRO
+[OpenMidRight][LoadFace][FID_GradoGarr]What's the pay in guarding a road?[....][NL]Charge! Cut down those soldiers[A][NL2]and take the grain![A][X]
+
+## GRADO_MSG_SCN_CH01_BATTLE_GARR_AMELIA
+[OpenMidRight][LoadFace][FID_GradoGarr]A little girl blocking my road?[....][NL]Someone paid grain for this![A][OpenMidLeft][LoadFace][FID_Amelia]Whoever paid you is using[NL]my neighbors as pawns![A][X]
+
+## GRADO_MSG_SCN_CH01_BATTLE_GARR_OTHER
+[OpenMidRight][LoadFace][FID_GradoGarr]Anyone in my way dies here![A][X]
+
+## GRADO_MSG_SCN_CH01_BATTLE_GARR_DEFEAT
+[OpenMidRight][LoadFace][FID_GradoGarr]The promised grain...[....][NL]Those robed liars... played me...[A][X]
+
+## GRADO_MSG_SCN_CH01_RETREAT_DUESSEL
+[OpenFarLeft][LoadFace][FID_Duessel]I failed to hold this line...[NL]Amelia, flank them.[....] Do not[A][NL2]meet them head-on.[A][X]
+
+## GRADO_MSG_SCN_CH01_RETREAT_NATASHA
+[OpenLeft][LoadFace][FID_Natasha]Keep the vulneraries up front...[....][NL]My staff cannot reach you now.[A][X]
+
+## GRADO_MSG_SCN_CH01_DEATH_REVA
+[OpenLeft][LoadFace][FID_GradoReva]Who'll feed half the village now...[....][NL]Amelia... take care of them...[A][X]
+
+## GRADO_MSG_SCN_CH01_GAMEOVER_AMELIA
+[OpenMidLeft][LoadFace][FID_Amelia]I came home... to protect them...[A][X]
+
+## GRADO_MSG_SCN_CH01_END_01_PART1
+[OpenMidRight][LoadFace][FID_VillagerMan2]...You really came to help us.[....][NL]Even so, we still fear uniforms.[A][OpenMidLeft][LoadFace][FID_Amelia]Saving one village isn't enough.[....][NL]No village in Grado should[A][NL2]fear a soldier's coat again.[A][X]
+
+## GRADO_MSG_SCN_CH01_END_01_DUESSEL_ACTIVE
+[OpenFarLeft][LoadFace][FID_Duessel]Then we must return to the capital[NL]and settle who gives the orders.[A][X]
+
+## GRADO_MSG_SCN_CH01_END_01_DUESSEL_RETIRED
+The company turns back toward the[NL]capital, where the council awaits[A][NL2]a voice to lead Grado.[A][X]
+
+## GRADO_MSG_SCN_CH03_OPEN_01_NARRATION
+The highland wyvern camp is split[NL]in two: those who want to go home,[A][NL2]and those who will not lay down[NL]their lances.[A][X]
+
+## GRADO_MSG_SCN_CH03_OPEN_01_TALK
+[OpenFarLeft][LoadFace][FID_Cormag]Valter's poison still lingers.[....][NL]They're trapped by old glory.[A][OpenMidLeft][LoadFace][FID_Amelia]Cormag, should I talk to them?[A][OpenFarLeft]No.[....] I have to go myself.[NL]I am Glen's brother -- but I carry[A][NL2]no title in his place.[A][X]
+
+## GRADO_MSG_SCN_CH03_OPEN_01_LOCAL
+With the capital's reach loosened,[NL]the Oathsworn press even harder[A][NL2]to win the wyvern riders.[A][X]
+
+## GRADO_MSG_SCN_CH03_REINFORCE_WARN
+[OpenFarRight][LoadFace][FID_GradoBaldric]Stall any longer, Cormag, and the[NL]northern camp will all fly for me![A][X]
+
+## GRADO_MSG_SCN_CH03_OMEN_BANNER
+Beneath the torn standard, monsters[NL]wheel in crisp formation -- as if[A][NL2]the banner itself remembers[NL]how to command.[A][X]
+
+## GRADO_MSG_SCN_CH03_TALK_KAHN
+[OpenMidRight][LoadFace][FID_GradoKahn]Cormag... Lord Glen's brother.[....][NL]You want us to surrender our arms?[A][OpenFarLeft][LoadFace][FID_Cormag]Not surrender.[....] Stop dying for[NL]an empire that is already gone.[A][NL2]Honor means knowing why you[NL]raise your lance.[A][OpenMidRight]...Only you could say that.[....][NL]The wavering squad is with you.[A][X]
+
+## GRADO_MSG_SCN_CH03_FACTION_SWITCH_ALIVE
+The wavering wyvern squad lowers[NL]its lances and breaks away from[A][NL2]Baldric's command.[A][X]
+
+## GRADO_MSG_SCN_CH03_FACTION_SWITCH_KAHN_FALLEN
+With Kahn fallen, no one can rally[NL]the wavering riders; they must be[A][NL2]fought alongside the holdouts.[A][X]
+
+## GRADO_MSG_SCN_CH03_BATTLE_BALDRIC_CORMAG
+[OpenFarRight][LoadFace][FID_GradoBaldric]Cormag! Glen died for the empire.[....][NL]Fly with me to honor him![A][OpenFarLeft][LoadFace][FID_Cormag]Keep my brother's name out of[NL]your mouth.[....] He fought for people![A][X]
+
+## GRADO_MSG_SCN_CH03_BATTLE_BALDRIC_OTHER
+[OpenFarRight][LoadFace][FID_GradoBaldric]You have no right to define the[NL]honor of the wyvern corps![A][X]
+
+## GRADO_MSG_SCN_CH03_BALDRIC_WITHDRAW
+[OpenFarRight][LoadFace][FID_GradoBaldric]You win this squad, Cormag.[....][NL]Our reckoning is not over.[A][NL2]Pull back to the northern ridges![A][X]
+
+## GRADO_MSG_SCN_CH03_RETREAT_CORMAG
+[OpenFarLeft][LoadFace][FID_Cormag]I couldn't even hold my own men...[NL]Amelia, don't let this corps[A][NL2]become a spear of conquest again.[A][X]
+
+## GRADO_MSG_SCN_CH03_RETREAT_DUESSEL
+[OpenFarLeft][LoadFace][FID_Duessel]The highland wind hits harder than[NL]I thought... Cormag, lead the riders.[A][X]
+
+## GRADO_MSG_SCN_CH03_RETREAT_KNOLL
+[OpenRight][LoadFace][FID_Knoll]Don't mistake those echoes for[NL]the dead...[....] Not without me.[A][X]
+
+## GRADO_MSG_SCN_CH03_RETREAT_NATASHA
+[OpenLeft][LoadFace][FID_Natasha]Save your vulneraries...[....][NL]My staff cannot help from here.[A][X]
+
+## GRADO_MSG_SCN_CH03_GAMEOVER_AMELIA
+[OpenMidLeft][LoadFace][FID_Amelia]I still wanted to know...[NL]who an army fights for...[A][X]
+
+## GRADO_MSG_SCN_CH03_END_01_HIGH
+Many wyvern riders return to the[NL]fold. Grado's skies have a shield[A][NL2]once more. (1,500G reorganization)[A][X]
+
+## GRADO_MSG_SCN_CH03_END_01_LOW
+Few riders could be brought back.[NL]The corps will take long to mend.[A][NL2](1,500G reorganization granted)[A][X]
+
+## GRADO_MSG_SCN_CH03_END_01_CLOSE
+[OpenMidLeft][LoadFace][FID_Amelia]Why does an army exist?[....][NL]Today gave us half an answer.[A][NL2]Now word arrives from the south:[NL]a ruined village needs evacuation.[A][X]
+
+## GRADO_MSG_SCN_CH04_OPEN_01_NARRATION
+The quake reduced the southern[NL]village to ash. Survivors flee[A][NL2]toward the western road.[A][X]
+
+## GRADO_MSG_SCN_CH04_OPEN_01_TALK
+[OpenMidRight][LoadFace][FID_VillagerWoman]Soldiers again?! Come to take[NL]our last sack of grain?[A][OpenMidLeft][LoadFace][FID_Amelia]We're here to get you out![....][NL]Monsters are pouring from the rift.[A][NL2]Head west! Who we can save...[NL]depends on what we do today.[A][X]
+
+## GRADO_MSG_SCN_CH04_TALK_REIN
+[OpenRight][LoadFace][FID_GradoRein]I know every alley and lock here.[....][NL]If you're getting folks out,[A][NL2]I don't mind lending a hand.[A][OpenMidLeft][LoadFace][FID_Amelia]Put that knowledge to saving lives.[....][NL]The locks and chests are yours.[A][OpenRight]Deal.[....] Least you don't preach.[A][X]
+
+## GRADO_MSG_SCN_CH04_VISIT_VILLAGE
+[OpenMidRight][LoadFace][FID_VillagerWoman]Our homes collapsed, we can't carry[NL]this coin.[....] Take it and hold them![A][OpenMidLeft][LoadFace][FID_Active]Keep moving west. We'll cover you.[A][X]
+
+## GRADO_MSG_SCN_CH04_VISIT_HOUSE
+[OpenMidRight][LoadFace][FID_VillagerMan2]Your troops pulled me from the[NL]fire yesterday.[....] Please, take this.[A][OpenMidLeft][LoadFace][FID_Active]Stay safe and head west.[A][X]
+
+## GRADO_MSG_SCN_CH04_CHEST
+Recovered 800G and a spare[NL]Lockpick from the ruined storehouse.[A][X]
+
+## GRADO_MSG_SCN_CH04_OMEN_CELLAR
+From the tainted cellar, villagers[NL]mutter in sleep: 'The empire still[A][NL2]stands... the emperor commands...'[A][X]
+
+## GRADO_MSG_SCN_CH04_REINFORCE_WARN
+The eastern chasm widens with fresh[NL]monsters, while the northern granary[A][NL2]calls out reinforcements.[A][X]
+
+## GRADO_MSG_SCN_CH04_EVAC_SAFE
+Another villager crosses the western[NL]pass alive.[A][X]
+
+## GRADO_MSG_SCN_CH04_BOSS_AGGRO
+[OpenMidRight][LoadFace][FID_GradoHagen]Show them who feeds this village![....][NL]Cut off the fleeing civilians![A][X]
+
+## GRADO_MSG_SCN_CH04_BATTLE_HAGEN_AMELIA
+[OpenMidRight][LoadFace][FID_GradoHagen]We hand out grain while you drive[NL]them out! The blame is yours![A][OpenMidLeft][LoadFace][FID_Amelia]Using food as bait in a disaster...[....][NL]You're worse than the monsters![A][X]
+
+## GRADO_MSG_SCN_CH04_BATTLE_HAGEN_OTHER
+[OpenMidRight][LoadFace][FID_GradoHagen]This granary buys the people's[NL]loyalty! Touch it and die![A][X]
+
+## GRADO_MSG_SCN_CH04_BATTLE_HAGEN_DEFEAT
+[OpenMidRight][LoadFace][FID_GradoHagen]The grain... was meant to buy[NL]their loyalty... How...[A][X]
+
+## GRADO_MSG_SCN_CH04_RETREAT_DUESSEL
+[OpenFarLeft][LoadFace][FID_Duessel]The evacuation is yours, Amelia.[....][NL]Don't let go of those you can save.[A][X]
+
+## GRADO_MSG_SCN_CH04_RETREAT_KNOLL
+[OpenRight][LoadFace][FID_Knoll]Those cellar dreams are only[NL]echoes mimicking the past...[A][X]
+
+## GRADO_MSG_SCN_CH04_RETREAT_CORMAG
+[OpenFarLeft][LoadFace][FID_Cormag]I could have carried more out...[....][NL]Bring them through on foot, Amelia.[A][X]
+
+## GRADO_MSG_SCN_CH04_RETREAT_NATASHA
+[OpenLeft][LoadFace][FID_Natasha]Leave healing to vulneraries...[....][NL]Lead everyone who can walk to safety.[A][X]
+
+## GRADO_MSG_SCN_CH04_DEATH_REIN
+[OpenRight][LoadFace][FID_GradoRein]Shouldn't have played the hero...[....][NL]Open your own locks from here...[A][X]
+
+## GRADO_MSG_SCN_CH04_GAMEOVER_AMELIA
+[OpenMidLeft][LoadFace][FID_Amelia]People are still waiting...[NL]I can't fall here...[A][X]
+
+## GRADO_MSG_SCN_CH04_END_01_HIGH
+[OpenMidLeft][LoadFace][FID_Amelia]We brought almost everyone out...[....][NL]Yet 'almost' is a word I will[A][NL2]never forget.[A][X]
+
+## GRADO_MSG_SCN_CH04_END_01_MID
+[OpenMidLeft][LoadFace][FID_Amelia]We saved some, and lost others.[....][NL]That is the weight of triage.[A][X]
+
+## GRADO_MSG_SCN_CH04_END_01_ZERO
+[OpenMidLeft][LoadFace][FID_Amelia]Too many couldn't keep up...[....][NL]I won't excuse myself by saying[A][NL2]I tried my best.[A][X]
+
+## GRADO_MSG_SCN_CH04_END_01_CLOSE
+Part I: Ruins concludes.[NL]The company turns north toward[A][NL2]Prince Lyon's archives in the capital.[A][X]
+
+## GRADO_MSG_UI_DESC_CHAR_REIN
+A streetwise Grado thief who knows[NL]every back alley and lock in town.[X]
+
+## GRADO_MSG_UI_DESC_BOSS_CH01_GARR
+A ruthless bandit chief preying on[NL]Grado's shattered inland farms.[X]
+
+## GRADO_MSG_UI_DESC_BOSS_CH04_HAGEN
+A desperate outlaw captain hoarding[NL]relief grain against the imperial army.[X]
+
+## GRADO_MSG_UI_DESC_NPC_CH03_KAHN
+A seasoned wyvern-corps veteran torn[NL]between old oaths and Cormag's call.[X]
+
+## GRADO_MSG_UI_DESC_CHAR_BALDRIC
+A proud wyvern commander clinging[NL]fiercely to Grado's old imperial glory.[X]
+
+## GRADO_MSG_UI_DESC_NPC_CH04_CIV
+A displaced Grado villager fleeing[NL]monster attacks along the eastern road.[X]

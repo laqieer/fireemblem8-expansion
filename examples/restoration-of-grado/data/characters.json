@@ -207,7 +207,7 @@
       "nameTextId": 3420,
       "descTextId": 3537,
       "defaultClass": "CLASS_ARCHER_F",
-      "portrait": 8,
+      "portrait": 9,
       "affinity": "UNIT_AFFIN_WIND",
       "sortOrder": 10,
       "baseLevel": 2,
@@ -340,36 +340,40 @@
     },
     {
       "character": "CHARACTER_INNES",
-      "nameTextId": 540,
-      "descTextId": 632,
-      "defaultClass": "CLASS_SNIPER",
+      "nameTextId": 3548,
+      "descTextId": 3621,
+      "defaultClass": "CLASS_THIEF",
       "portrait": 15,
-      "affinity": "UNIT_AFFIN_ICE",
+      "affinity": "UNIT_AFFIN_WIND",
       "sortOrder": 20,
-      "baseLevel": 1,
+      "baseLevel": 3,
       "base": {
-        "hp": 10,
-        "pow": 7,
-        "skl": 7,
-        "spd": 10,
-        "def": 5,
-        "res": 7,
-        "lck": 14,
-        "con": 1
+        "hp": 3,
+        "pow": 2,
+        "skl": 2,
+        "spd": 1,
+        "def": 1,
+        "res": 1,
+        "con": 1,
+        "lck": 3
       },
       "baseRanks": {
-        "ITYPE_BOW": "WPN_EXP_A"
+        "ITYPE_SWORD": "WPN_EXP_D"
       },
       "growth": {
-        "hp": 75,
-        "pow": 40,
-        "skl": 40,
-        "spd": 45,
+        "hp": 60,
+        "pow": 35,
+        "skl": 45,
+        "spd": 65,
         "def": 20,
-        "res": 25,
+        "res": 15,
         "lck": 45
       },
-      "supportData": "SupportData_Innes"
+      "supportData": "SupportData_Innes",
+      "attributes": [
+        "CA_STEAL",
+        "CA_THIEF"
+      ]
     },
     {
       "character": "CHARACTER_LUTE",
@@ -444,7 +448,7 @@
     },
     {
       "character": "CHARACTER_CORMAG",
-      "nameTextId": 543,
+      "nameTextId": 3547,
       "descTextId": 635,
       "defaultClass": "CLASS_WYVERN_RIDER",
       "portrait": 19,
@@ -458,8 +462,8 @@
         "spd": 5,
         "def": 4,
         "res": 2,
-        "lck": 4,
-        "con": 1
+        "con": 1,
+        "lck": 4
       },
       "baseRanks": {
         "ITYPE_LANCE": "WPN_EXP_C"
@@ -2028,20 +2032,23 @@
     },
     {
       "character": "CHARACTER_BONE",
-      "nameTextId": 570,
-      "descTextId": 661,
+      "nameTextId": 3550,
+      "descTextId": 3622,
       "defaultClass": "CLASS_BRIGAND",
       "portrait": 50,
       "affinity": "UNIT_AFFIN_ICE",
-      "baseLevel": 4,
+      "baseLevel": 7,
       "base": {
-        "hp": 3,
-        "pow": 1,
-        "skl": 3,
-        "def": 1
+        "hp": 12,
+        "pow": 6,
+        "skl": 5,
+        "spd": 1,
+        "def": 2,
+        "con": 2,
+        "lck": 2
       },
       "baseRanks": {
-        "ITYPE_AXE": "WPN_EXP_D"
+        "ITYPE_AXE": "WPN_EXP_C"
       },
       "growth": {
         "hp": 85,
@@ -2058,23 +2065,24 @@
     },
     {
       "character": "CHARACTER_BAZBA",
-      "nameTextId": 571,
-      "descTextId": 662,
-      "defaultClass": "CLASS_BRIGAND",
+      "nameTextId": 3552,
+      "descTextId": 3623,
+      "defaultClass": "CLASS_MERCENARY",
       "portrait": 51,
       "affinity": "UNIT_AFFIN_FIRE",
-      "baseLevel": 6,
+      "baseLevel": 8,
       "base": {
-        "hp": 5,
-        "pow": 3,
-        "skl": 4,
-        "spd": 2,
-        "def": 2,
-        "res": 2,
-        "lck": 1
+        "hp": 13,
+        "pow": 7,
+        "skl": 3,
+        "spd": 3,
+        "def": 5,
+        "res": 3,
+        "con": 2,
+        "lck": 4
       },
       "baseRanks": {
-        "ITYPE_AXE": "WPN_EXP_C"
+        "ITYPE_SWORD": "WPN_EXP_C"
       },
       "growth": {
         "hp": 85,
@@ -2112,23 +2120,24 @@
     },
     {
       "character": "CHARACTER_SAAR",
-      "nameTextId": 572,
-      "descTextId": 663,
-      "defaultClass": "CLASS_ARMOR_KNIGHT",
+      "nameTextId": 3551,
+      "descTextId": 3624,
+      "defaultClass": "CLASS_WYVERN_RIDER",
       "portrait": 52,
       "affinity": "UNIT_AFFIN_ANIMA",
-      "baseLevel": 8,
+      "baseLevel": 6,
       "base": {
-        "hp": 13,
-        "pow": 6,
+        "hp": 8,
+        "pow": 4,
         "skl": 5,
         "spd": 3,
         "def": 2,
-        "res": 3,
-        "lck": 4
+        "res": 2,
+        "con": 1,
+        "lck": 3
       },
       "baseRanks": {
-        "ITYPE_LANCE": "WPN_EXP_C"
+        "ITYPE_LANCE": "WPN_EXP_D"
       },
       "growth": {
         "hp": 85,
@@ -2212,25 +2221,24 @@
     },
     {
       "character": "CHARACTER_TIRADO",
-      "nameTextId": 575,
-      "descTextId": 666,
-      "defaultClass": "CLASS_GENERAL",
+      "nameTextId": 3549,
+      "descTextId": 3625,
+      "defaultClass": "CLASS_WYVERN_RIDER",
       "portrait": 56,
       "affinity": "UNIT_AFFIN_ANIMA",
-      "baseLevel": 1,
+      "baseLevel": 8,
       "base": {
-        "hp": 19,
-        "pow": 5,
-        "skl": 4,
-        "spd": 2,
-        "def": 1,
-        "res": 5,
-        "lck": 2
+        "hp": 15,
+        "pow": 7,
+        "skl": 7,
+        "spd": 4,
+        "def": 5,
+        "res": 3,
+        "con": 2,
+        "lck": 4
       },
       "baseRanks": {
-        "ITYPE_SWORD": "WPN_EXP_B",
-        "ITYPE_LANCE": "WPN_EXP_A",
-        "ITYPE_AXE": "WPN_EXP_B"
+        "ITYPE_LANCE": "WPN_EXP_C"
       },
       "growth": {
         "hp": 85,
@@ -4618,14 +4626,19 @@
     },
     {
       "character": "CHARACTER_HAYDEN",
-      "nameTextId": 604,
-      "descTextId": 692,
-      "defaultClass": "CLASS_PEER",
+      "nameTextId": 3553,
+      "descTextId": 3626,
+      "defaultClass": "CLASS_CIVILIAN_F2",
       "portrait": 82,
       "affinity": "UNIT_AFFIN_ANIMA",
       "baseLevel": 1,
       "base": {
-        "con": 1
+        "hp": 7,
+        "skl": -1,
+        "spd": 4,
+        "def": 1,
+        "con": 1,
+        "lck": 5
       },
       "growth": {
         "hp": 85,
@@ -4666,9 +4679,9 @@
     },
     {
       "character": "CHARACTER_KLIMT",
-      "nameTextId": 605,
-      "descTextId": 694,
-      "defaultClass": "CLASS_BISHOP",
+      "nameTextId": 3553,
+      "descTextId": 3626,
+      "defaultClass": "CLASS_CIVILIAN_F2",
       "portrait": 84,
       "affinity": "UNIT_AFFIN_ANIMA",
       "baseLevel": 1,
@@ -4680,13 +4693,21 @@
         "def": 25,
         "res": 25,
         "lck": 20
+      },
+      "base": {
+        "hp": 7,
+        "skl": -1,
+        "spd": 4,
+        "def": 1,
+        "con": 1,
+        "lck": 5
       }
     },
     {
       "character": "CHARACTER_DARA",
-      "nameTextId": 607,
-      "descTextId": 695,
-      "defaultClass": "CLASS_DRUID",
+      "nameTextId": 3553,
+      "descTextId": 3626,
+      "defaultClass": "CLASS_CIVILIAN_F2",
       "portrait": 85,
       "affinity": "UNIT_AFFIN_DARK",
       "baseLevel": 1,
@@ -4698,24 +4719,31 @@
         "def": 25,
         "res": 25,
         "lck": 20
+      },
+      "base": {
+        "hp": 7,
+        "skl": -1,
+        "spd": 4,
+        "def": 1,
+        "con": 1,
+        "lck": 5
       }
     },
     {
       "character": "CHARACTER_ISMAIRE",
-      "nameTextId": 608,
-      "descTextId": 696,
-      "defaultClass": "CLASS_QUEEN",
+      "nameTextId": 3553,
+      "descTextId": 3626,
+      "defaultClass": "CLASS_CIVILIAN_F2",
       "portrait": 86,
       "affinity": "UNIT_AFFIN_WIND",
-      "baseLevel": 4,
+      "baseLevel": 1,
       "base": {
-        "hp": 14,
-        "pow": 10,
-        "skl": 9,
-        "spd": 11,
-        "def": 4,
-        "res": 12,
-        "lck": 12
+        "hp": 7,
+        "skl": -1,
+        "spd": 4,
+        "def": 1,
+        "con": 1,
+        "lck": 5
       },
       "baseRanks": {
         "ITYPE_SWORD": "WPN_EXP_A"

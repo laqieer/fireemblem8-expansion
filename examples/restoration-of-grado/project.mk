@@ -103,5 +103,8 @@ FE8_PROJECT_C_SOURCES := \
 	$(_GRADO_STATE_C_SOURCES) \
 	examples/restoration-of-grado/src/grado_narrative_consumers.c \
 	examples/restoration-of-grado/src/ch00_events.c \
-	examples/restoration-of-grado/src/ch02_events.c
+	examples/restoration-of-grado/src/ch01_events.c \
+	examples/restoration-of-grado/src/ch02_events.c \
+	examples/restoration-of-grado/src/ch03_events.c \
+	examples/restoration-of-grado/src/ch04_events.c
 endif

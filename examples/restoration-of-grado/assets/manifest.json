@@ -401,6 +401,366 @@
           "scripts/mar_to_map.py"
         ]
       }
+    },
+    {
+      "id": "GRADO_CH01_MAP",
+      "kind": "chapter-map-layout",
+      "sources": [
+        "graphics/map/layout/grado/CH01.mar",
+        "graphics/map/layout/grado/CH01.json"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "mar",
+        "compression": "lz77"
+      },
+      "ownership": {
+        "seam": "chapter-data-asset-table",
+        "tableSource": "src/data/data_8B363C.c",
+        "chapterSettings": "src/data/chapter_settings.json",
+        "chapterSettingsIndex": 1,
+        "mainLayerId": 8,
+        "symbol": "Ch1Map",
+        "consumer": "GetChapterMapPointer"
+      },
+      "resources": {
+        "mapWidth": 17,
+        "mapHeight": 12,
+        "mapBufferBytes": 2048
+      },
+      "provenance": {
+        "origin": "Original Restoration of Grado CH-01 valley layout per DOC-CH01 §C.",
+        "license": "No legal-review decision is encoded by this technical record.",
+        "modifications": "Authored directly for TileConfiguration1 metatiles.",
+        "tools": [
+          "scripts.assets",
+          "scripts/mar_to_map.py"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_CH03_MAP",
+      "kind": "chapter-map-layout",
+      "sources": [
+        "graphics/map/layout/grado/CH03.mar",
+        "graphics/map/layout/grado/CH03.json"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "mar",
+        "compression": "lz77"
+      },
+      "ownership": {
+        "seam": "chapter-data-asset-table",
+        "tableSource": "src/data/data_8B363C.c",
+        "chapterSettings": "src/data/chapter_settings.json",
+        "chapterSettingsIndex": 3,
+        "mainLayerId": 17,
+        "symbol": "Ch3Map",
+        "consumer": "GetChapterMapPointer"
+      },
+      "resources": {
+        "mapWidth": 17,
+        "mapHeight": 13,
+        "mapBufferBytes": 2048
+      },
+      "provenance": {
+        "origin": "Original Restoration of Grado CH-03 wyvern plateau layout per DOC-CH03 §C.",
+        "license": "No legal-review decision is encoded by this technical record.",
+        "modifications": "Authored directly for TileConfiguration1 metatiles.",
+        "tools": [
+          "scripts.assets",
+          "scripts/mar_to_map.py"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_CH04_MAP",
+      "kind": "chapter-map-layout",
+      "sources": [
+        "graphics/map/layout/grado/CH04.mar",
+        "graphics/map/layout/grado/CH04.json"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "mar",
+        "compression": "lz77"
+      },
+      "ownership": {
+        "seam": "chapter-data-asset-table",
+        "tableSource": "src/data/data_8B363C.c",
+        "chapterSettings": "src/data/chapter_settings.json",
+        "chapterSettingsIndex": 4,
+        "mainLayerId": 21,
+        "symbol": "Ch4Map",
+        "consumer": "GetChapterMapPointer"
+      },
+      "resources": {
+        "mapWidth": 18,
+        "mapHeight": 13,
+        "mapBufferBytes": 2048
+      },
+      "provenance": {
+        "origin": "Original Restoration of Grado CH-04 ruined village evacuation layout per DOC-CH04 §C.",
+        "license": "No legal-review decision is encoded by this technical record.",
+        "modifications": "Authored directly for TileConfiguration1 metatiles.",
+        "tools": [
+          "scripts.assets",
+          "scripts/mar_to_map.py"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_REVA_PORTRAIT",
+      "kind": "formatted-portrait-package",
+      "sources": [
+        "graphics/portraits/grado/reva/reva.png",
+        "graphics/portraits/grado/reva/metadata.json",
+        "graphics/portraits/grado/reva/reva.pal"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "fe7-fe8-formatted-png",
+        "adapterVersion": 1,
+        "jascSidecar": true
+      },
+      "ownership": {
+        "seam": "portrait-data-table",
+        "tableSource": "src/portrait_data.c",
+        "registrySource": "assets/portrait_registry.json",
+        "portraitId": 9,
+        "symbol": "GradoReva",
+        "consumer": "GetPortraitData"
+      },
+      "resources": {
+        "sheetWidth": 128,
+        "sheetHeight": 112,
+        "paletteColors": 16,
+        "mainBytes": 2880,
+        "minimugBytes": 512,
+        "eyeFrameBytes": 256,
+        "mouthFrameBytes": 256
+      },
+      "provenance": {
+        "origin": "Newly created original AI-assisted and pixel-polished GBA portrait artwork for CHAR-REVA, authorized by issue #534 (not historical original artwork).",
+        "license": "Repository provenance is recorded separately; this is not legal clearance.",
+        "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
+        "tools": [
+          "image_generation",
+          "Pillow",
+          "scripts.assets"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_REIN_PORTRAIT",
+      "kind": "formatted-portrait-package",
+      "sources": [
+        "graphics/portraits/grado/rein/rein.png",
+        "graphics/portraits/grado/rein/metadata.json",
+        "graphics/portraits/grado/rein/rein.pal"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "fe7-fe8-formatted-png",
+        "adapterVersion": 1,
+        "jascSidecar": true
+      },
+      "ownership": {
+        "seam": "portrait-data-table",
+        "tableSource": "src/portrait_data.c",
+        "registrySource": "assets/portrait_registry.json",
+        "portraitId": 15,
+        "symbol": "GradoRein",
+        "consumer": "GetPortraitData"
+      },
+      "resources": {
+        "sheetWidth": 128,
+        "sheetHeight": 112,
+        "paletteColors": 16,
+        "mainBytes": 2880,
+        "minimugBytes": 512,
+        "eyeFrameBytes": 256,
+        "mouthFrameBytes": 256
+      },
+      "provenance": {
+        "origin": "Newly created original AI-assisted and pixel-polished GBA portrait artwork for CHAR-REIN, authorized by issue #534 (not historical original artwork).",
+        "license": "Repository provenance is recorded separately; this is not legal clearance.",
+        "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
+        "tools": [
+          "image_generation",
+          "Pillow",
+          "scripts.assets"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_GARR_PORTRAIT",
+      "kind": "formatted-portrait-package",
+      "sources": [
+        "graphics/portraits/grado/garr/garr.png",
+        "graphics/portraits/grado/garr/metadata.json",
+        "graphics/portraits/grado/garr/garr.pal"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "fe7-fe8-formatted-png",
+        "adapterVersion": 1,
+        "jascSidecar": true
+      },
+      "ownership": {
+        "seam": "portrait-data-table",
+        "tableSource": "src/portrait_data.c",
+        "registrySource": "assets/portrait_registry.json",
+        "portraitId": 50,
+        "symbol": "GradoGarr",
+        "consumer": "GetPortraitData"
+      },
+      "resources": {
+        "sheetWidth": 128,
+        "sheetHeight": 112,
+        "paletteColors": 16,
+        "mainBytes": 2880,
+        "minimugBytes": 512,
+        "eyeFrameBytes": 256,
+        "mouthFrameBytes": 256
+      },
+      "provenance": {
+        "origin": "Newly created original AI-assisted and pixel-polished GBA portrait artwork for BOSS-CH01-GARR, authorized by issue #534 (not historical original artwork).",
+        "license": "Repository provenance is recorded separately; this is not legal clearance.",
+        "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
+        "tools": [
+          "image_generation",
+          "Pillow",
+          "scripts.assets"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_HAGEN_PORTRAIT",
+      "kind": "formatted-portrait-package",
+      "sources": [
+        "graphics/portraits/grado/hagen/hagen.png",
+        "graphics/portraits/grado/hagen/metadata.json",
+        "graphics/portraits/grado/hagen/hagen.pal"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "fe7-fe8-formatted-png",
+        "adapterVersion": 1,
+        "jascSidecar": true
+      },
+      "ownership": {
+        "seam": "portrait-data-table",
+        "tableSource": "src/portrait_data.c",
+        "registrySource": "assets/portrait_registry.json",
+        "portraitId": 51,
+        "symbol": "GradoHagen",
+        "consumer": "GetPortraitData"
+      },
+      "resources": {
+        "sheetWidth": 128,
+        "sheetHeight": 112,
+        "paletteColors": 16,
+        "mainBytes": 2880,
+        "minimugBytes": 512,
+        "eyeFrameBytes": 256,
+        "mouthFrameBytes": 256
+      },
+      "provenance": {
+        "origin": "Newly created original AI-assisted and pixel-polished GBA portrait artwork for BOSS-CH04-HAGEN, authorized by issue #534 (not historical original artwork).",
+        "license": "Repository provenance is recorded separately; this is not legal clearance.",
+        "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
+        "tools": [
+          "image_generation",
+          "Pillow",
+          "scripts.assets"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_KAHN_PORTRAIT",
+      "kind": "formatted-portrait-package",
+      "sources": [
+        "graphics/portraits/grado/kahn/kahn.png",
+        "graphics/portraits/grado/kahn/metadata.json",
+        "graphics/portraits/grado/kahn/kahn.pal"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "fe7-fe8-formatted-png",
+        "adapterVersion": 1,
+        "jascSidecar": true
+      },
+      "ownership": {
+        "seam": "portrait-data-table",
+        "tableSource": "src/portrait_data.c",
+        "registrySource": "assets/portrait_registry.json",
+        "portraitId": 52,
+        "symbol": "GradoKahn",
+        "consumer": "GetPortraitData"
+      },
+      "resources": {
+        "sheetWidth": 128,
+        "sheetHeight": 112,
+        "paletteColors": 16,
+        "mainBytes": 2880,
+        "minimugBytes": 512,
+        "eyeFrameBytes": 256,
+        "mouthFrameBytes": 256
+      },
+      "provenance": {
+        "origin": "Newly created original AI-assisted and pixel-polished GBA portrait artwork for NPC-CH03-KAHN, authorized by issue #534 (not historical original artwork).",
+        "license": "Repository provenance is recorded separately; this is not legal clearance.",
+        "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
+        "tools": [
+          "image_generation",
+          "Pillow",
+          "scripts.assets"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_BALDRIC_PORTRAIT",
+      "kind": "formatted-portrait-package",
+      "sources": [
+        "graphics/portraits/grado/baldric/baldric.png",
+        "graphics/portraits/grado/baldric/metadata.json",
+        "graphics/portraits/grado/baldric/baldric.pal"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "fe7-fe8-formatted-png",
+        "adapterVersion": 1,
+        "jascSidecar": true
+      },
+      "ownership": {
+        "seam": "portrait-data-table",
+        "tableSource": "src/portrait_data.c",
+        "registrySource": "assets/portrait_registry.json",
+        "portraitId": 56,
+        "symbol": "GradoBaldric",
+        "consumer": "GetPortraitData"
+      },
+      "resources": {
+        "sheetWidth": 128,
+        "sheetHeight": 112,
+        "paletteColors": 16,
+        "mainBytes": 2880,
+        "minimugBytes": 512,
+        "eyeFrameBytes": 256,
+        "mouthFrameBytes": 256
+      },
+      "provenance": {
+        "origin": "Newly created original AI-assisted and pixel-polished GBA portrait artwork for CHAR-BALDRIC, authorized by issue #534 (not historical original artwork).",
+        "license": "Repository provenance is recorded separately; this is not legal clearance.",
+        "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
+        "tools": [
+          "image_generation",
+          "Pillow",
+          "scripts.assets"
+        ]
+      }
     }
   ]
 }

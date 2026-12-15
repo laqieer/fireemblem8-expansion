@@ -47,6 +47,18 @@ bool IsCharacterForceDeployed_(u16 pid)
         return false;
     }
 
+    if (gPlaySt.chapterIndex == CHAPTER_L_3)
+    {
+        if (pid == GRADO_CHAR_CORMAG)
+        {
+            if (GradoState_ReadSymbol(GRADO_STATE_RETREAT_CORMAG, CHAPTER_L_3, &retired)
+                == GRADO_STATE_VALUE_VALID && retired == 0)
+                return true;
+            return false;
+        }
+        return false;
+    }
+
     return false;
 }
 
@@ -55,11 +67,11 @@ void DisplayDefeatTalkForPid(u8 pid)
     GradoNative_DisplayDefeatTalkForPid(pid);
 
     if (pid == GRADO_CHAR_DUESSEL)
-    {
         GradoState_WriteSymbol(GRADO_STATE_RETREAT_DUESSEL, gPlaySt.chapterIndex, 1);
-    }
     else if (pid == GRADO_CHAR_NATASHA)
-    {
         GradoState_WriteSymbol(GRADO_STATE_RETREAT_NATASHA, gPlaySt.chapterIndex, 1);
-    }
+    else if (pid == GRADO_CHAR_KNOLL)
+        GradoState_WriteSymbol(GRADO_STATE_RETREAT_KNOLL, gPlaySt.chapterIndex, 1);
+    else if (pid == GRADO_CHAR_CORMAG)
+        GradoState_WriteSymbol(GRADO_STATE_RETREAT_CORMAG, gPlaySt.chapterIndex, 1);
 }

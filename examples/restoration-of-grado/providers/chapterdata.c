@@ -125,18 +125,193 @@ static const struct ROMChapterData sGradoCh02ChapterData = {
     .destPosY = 1,
 };
 
+static const struct ROMChapterData sGradoCh01ChapterData = {
+    .internalName = "GRADO_CH01",
+    .map = {
+        .obj1Id = 1,         /* ObjectType1 (Plains/Village) */
+        .obj2Id = 0,
+        .paletteId = 2,      /* MapPalette1 */
+        .tileConfigId = 3,   /* TileConfiguration1 */
+        .mainLayerId = 8,    /* Ch1Map -> graphics/map/layout/grado/CH01.bin.lz */
+        .objAnimId = 5,
+        .paletteAnimId = 0,
+        .changeLayerId = 0,
+    },
+    .initialFogLevel = 0,
+    .hasPrepScreen = TRUE,
+    .chapTitleId = 1,
+    .chapTitleIdInHectorStory = 1,
+    .initialPosX = 2,
+    .initialPosY = 2,
+    .initialWeather = WEATHER_FINE,
+    .battleTileSet = 0,
+    .easyModeLevelMalus = 2,
+    .difficultModeLevelBonus = 2,
+    .normalModeLevelMalus = 0,
+    .mapBgmIds = {
+        [MAP_BGM_BLUE] = SONG_DISTANT_ROADS,
+        [MAP_BGM_RED] = SONG_SHADOW_OF_THE_ENEMY,
+        [MAP_BGM_GREEN] = SONG_ADVANCE,
+        [MAP_BGM_BLUE_HECTOR] = SONG_DISTANT_ROADS,
+        [MAP_BGM_RED_HECTOR] = SONG_SHADOW_OF_THE_ENEMY,
+        [MAP_BGM_GREEN_HECTOR] = SONG_ADVANCE,
+        [MAP_BGM_BLUE_GREEN_ALT] = 0xFFFF,
+        [MAP_BGM_RED_ALT] = 0xFFFF,
+        [MAP_BGM_PROLOGUE_LYN] = SONG_SOLVE_THE_RIDDLE,
+        [MAP_BGM_PROLOGUE] = 0xFFFF,
+        [MAP_BGM_PROLOGUE_HECTOR] = 0xFFFF,
+    },
+    .mapCrackedWallHeath = 50,
+    .chapTitleTextId = GRADO_MSG_UI_TITLE_CH_01,
+    .chapTitleTextIdInHectorStory = GRADO_MSG_UI_TITLE_CH_01,
+    .mapEventDataId = 10,
+    .gmapEventId = 2,
+    .prepScreenNumber = 1,
+    .merchantPosX = 0xFF,
+    .merchantPosXInHectorStory = 0xFF,
+    .victorySongEnemyThreshold = 1,
+    .fadeToBlack = 0,
+    .statusObjectiveTextId = GRADO_MSG_UI_OBJ_CH_01,
+    .goalWindowTextId = GRADO_MSG_UI_OBJ_CH_01,
+    .goalWindowDataType = GOAL_TYPE_DEFEAT_ALL,
+    .goalWindowEndTurnNumber = 0,
+    .protectCharacterIndex = 0,
+    .destPosX = 0xFF,
+    .destPosY = 0,
+};
+
+static const struct ROMChapterData sGradoCh03ChapterData = {
+    .internalName = "GRADO_CH03",
+    .map = {
+        .obj1Id = 1,         /* ObjectType1 (Plateau/Mountain/Forts) */
+        .obj2Id = 0,
+        .paletteId = 2,      /* MapPalette1 */
+        .tileConfigId = 3,   /* TileConfiguration1 */
+        .mainLayerId = 17,   /* Ch3Map -> graphics/map/layout/grado/CH03.bin.lz */
+        .objAnimId = 5,
+        .paletteAnimId = 0,
+        .changeLayerId = 0,
+    },
+    .initialFogLevel = 0,
+    .hasPrepScreen = TRUE,
+    .chapTitleId = 3,
+    .chapTitleIdInHectorStory = 3,
+    .initialPosX = 8,
+    .initialPosY = 9,
+    .initialWeather = WEATHER_FINE,
+    .battleTileSet = 0,
+    .easyModeLevelMalus = 2,
+    .difficultModeLevelBonus = 2,
+    .normalModeLevelMalus = 0,
+    .mapBgmIds = {
+        [MAP_BGM_BLUE] = SONG_TRUTH_DESPAIR_AND_HOPE,
+        [MAP_BGM_RED] = SONG_SHADOW_OF_THE_ENEMY,
+        [MAP_BGM_GREEN] = SONG_ADVANCE,
+        [MAP_BGM_BLUE_HECTOR] = SONG_TRUTH_DESPAIR_AND_HOPE,
+        [MAP_BGM_RED_HECTOR] = SONG_SHADOW_OF_THE_ENEMY,
+        [MAP_BGM_GREEN_HECTOR] = SONG_ADVANCE,
+        [MAP_BGM_BLUE_GREEN_ALT] = 0xFFFF,
+        [MAP_BGM_RED_ALT] = 0xFFFF,
+        [MAP_BGM_PROLOGUE_LYN] = SONG_SOLVE_THE_RIDDLE,
+        [MAP_BGM_PROLOGUE] = 0xFFFF,
+        [MAP_BGM_PROLOGUE_HECTOR] = 0xFFFF,
+    },
+    .mapCrackedWallHeath = 50,
+    .chapTitleTextId = GRADO_MSG_UI_TITLE_CH_03,
+    .chapTitleTextIdInHectorStory = GRADO_MSG_UI_TITLE_CH_03,
+    .mapEventDataId = 20,
+    .gmapEventId = 4,
+    .prepScreenNumber = 3,
+    .merchantPosX = 0xFF,
+    .merchantPosXInHectorStory = 0xFF,
+    .victorySongEnemyThreshold = 1,
+    .fadeToBlack = 0,
+    .statusObjectiveTextId = GRADO_MSG_UI_OBJ_CH_03,
+    .goalWindowTextId = GRADO_MSG_UI_OBJ_CH_03,
+    .goalWindowDataType = GOAL_TYPE_DEFEAT_ALL,
+    .goalWindowEndTurnNumber = 0,
+    .protectCharacterIndex = 0,
+    .destPosX = 8,
+    .destPosY = 2,
+};
+
+static const struct ROMChapterData sGradoCh04ChapterData = {
+    .internalName = "GRADO_CH04",
+    .map = {
+        .obj1Id = 1,         /* ObjectType1 (Ruined Village/Chasm/Chest) */
+        .obj2Id = 0,
+        .paletteId = 2,      /* MapPalette1 */
+        .tileConfigId = 3,   /* TileConfiguration1 */
+        .mainLayerId = 21,   /* Ch4Map -> graphics/map/layout/grado/CH04.bin.lz */
+        .objAnimId = 5,
+        .paletteAnimId = 0,
+        .changeLayerId = 0,
+    },
+    .initialFogLevel = 0,
+    .hasPrepScreen = TRUE,
+    .chapTitleId = 4,
+    .chapTitleIdInHectorStory = 4,
+    .initialPosX = 2,
+    .initialPosY = 4,
+    .initialWeather = WEATHER_FINE,
+    .battleTileSet = 0,
+    .easyModeLevelMalus = 2,
+    .difficultModeLevelBonus = 2,
+    .normalModeLevelMalus = 0,
+    .mapBgmIds = {
+        [MAP_BGM_BLUE] = SONG_SHADOW_OF_THE_ENEMY,
+        [MAP_BGM_RED] = SONG_SHADOW_OF_THE_ENEMY,
+        [MAP_BGM_GREEN] = SONG_ADVANCE,
+        [MAP_BGM_BLUE_HECTOR] = SONG_SHADOW_OF_THE_ENEMY,
+        [MAP_BGM_RED_HECTOR] = SONG_SHADOW_OF_THE_ENEMY,
+        [MAP_BGM_GREEN_HECTOR] = SONG_ADVANCE,
+        [MAP_BGM_BLUE_GREEN_ALT] = 0xFFFF,
+        [MAP_BGM_RED_ALT] = 0xFFFF,
+        [MAP_BGM_PROLOGUE_LYN] = SONG_SOLVE_THE_RIDDLE,
+        [MAP_BGM_PROLOGUE] = 0xFFFF,
+        [MAP_BGM_PROLOGUE_HECTOR] = 0xFFFF,
+    },
+    .mapCrackedWallHeath = 50,
+    .chapTitleTextId = GRADO_MSG_UI_TITLE_CH_04,
+    .chapTitleTextIdInHectorStory = GRADO_MSG_UI_TITLE_CH_04,
+    .mapEventDataId = 23,
+    .gmapEventId = 5,
+    .prepScreenNumber = 4,
+    .merchantPosX = 0xFF,
+    .merchantPosXInHectorStory = 0xFF,
+    .victorySongEnemyThreshold = 0,
+    .fadeToBlack = 0,
+    .statusObjectiveTextId = GRADO_MSG_UI_OBJ_CH_04,
+    .goalWindowTextId = GRADO_MSG_UI_OBJ_CH_04,
+    .goalWindowDataType = GOAL_TYPE_SPECIAL,
+    .goalWindowEndTurnNumber = 0,
+    .protectCharacterIndex = 0,
+    .destPosX = 0,
+    .destPosY = 4,
+};
+
 const struct ROMChapterData * GetROMChapterStruct(unsigned chIndex)
 {
     if (chIndex == CHAPTER_L_PROLOGUE)
         return &sGradoCh00ChapterData;
+    if (chIndex == CHAPTER_L_1)
+        return &sGradoCh01ChapterData;
     if (chIndex == CHAPTER_L_2)
         return &sGradoCh02ChapterData;
+    if (chIndex == CHAPTER_L_3)
+        return &sGradoCh03ChapterData;
+    if (chIndex == CHAPTER_L_4)
+        return &sGradoCh04ChapterData;
     return GradoNative_GetROMChapterStruct(chIndex);
 }
 
 const void * GetChapterMapChangesPointer(unsigned chIndex)
 {
-    if (chIndex == CHAPTER_L_PROLOGUE || chIndex == CHAPTER_L_2)
+    if (chIndex == CHAPTER_L_PROLOGUE
+        || chIndex == CHAPTER_L_1
+        || chIndex == CHAPTER_L_2
+        || chIndex == CHAPTER_L_3
+        || chIndex == CHAPTER_L_4)
         return sGradoEmptyMapChanges;
     return GradoNative_GetChapterMapChangesPointer(chIndex);
 }
@@ -145,7 +320,13 @@ const struct ChapterEventGroup * GetChapterEventDataPointer(unsigned chIndex)
 {
     if (chIndex == CHAPTER_L_PROLOGUE)
         return &gGradoCh00Events;
+    if (chIndex == CHAPTER_L_1)
+        return &gGradoCh01Events;
     if (chIndex == CHAPTER_L_2)
         return &gGradoCh02Events;
+    if (chIndex == CHAPTER_L_3)
+        return &gGradoCh03Events;
+    if (chIndex == CHAPTER_L_4)
+        return &gGradoCh04Events;
     return GradoNative_GetChapterEventDataPointer(chIndex);
 }

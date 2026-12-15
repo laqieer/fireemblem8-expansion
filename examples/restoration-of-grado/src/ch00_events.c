@@ -675,13 +675,10 @@ void GradoCh00_RecordClear(void)
 {
     GradoState_WriteSymbol(GRADO_FLAG_CH00_CLEAR, CHAPTER_L_PROLOGUE, 1);
     GradoCh00_RecordOmenFlag();
-    /* Mark NODE_IDE (CHAPTER_L_2) as the active uncleared story node so
-     * MNC2(CHAPTER_L_2) enters EventScr_GradoCh02_Opening as BATTLEMAP_KIND_STORY
-     * rather than misclassifying Chapter 2 as a skirmish. */
+    /* Advance active world-map story node from CH-00 to CH-01 (NODE_CASTLE_FRELIA). */
     gGMData.nodes[NODE_BORDER_MULAN].state = GM_NODE_STATE_VALID;
-    gGMData.nodes[NODE_CASTLE_FRELIA].state = GM_NODE_STATE_VALID;
-    gGMData.nodes[NODE_IDE].state = GM_NODE_STATE_VALID | GM_NODE_STATE_CLEARED;
-    gGMData.units[0].location = NODE_IDE;
+    gGMData.nodes[NODE_CASTLE_FRELIA].state = GM_NODE_STATE_VALID | GM_NODE_STATE_CLEARED;
+    gGMData.units[0].location = NODE_CASTLE_FRELIA;
 }
 
 static void GradoCh00_SlotCDuesselActive(void)
@@ -842,7 +839,7 @@ LABEL(0x5)
     TEXTSHOW(GRADO_MSG_SCN_WM_CH00_PART4)
     TEXTEND
     REMA
-    MNC2(CHAPTER_L_2)
+    MNC2(CHAPTER_L_1)
     ENDA
 };
 

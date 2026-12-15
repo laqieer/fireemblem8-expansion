@@ -48,6 +48,7 @@ Markdown library, so it stays stdlib-parseable and diff-friendly.
 - examples/restoration-of-grado/fonts/README.md | laqieer | current | Optional Grado full-corpus FEHRR-first + FEBuilderGBA fallback CJK font assets and TC-GRADO-CJK-FONTS-001; not game qualification
 - examples/restoration-of-grado/m0b/README.md | laqieer | current | Restoration of Grado M0B four-profile, CJK glyph, resource-budget, and save-compat qualification and TC-GRADO-M0B-001
 - examples/restoration-of-grado/m1/README.md | laqieer | current | Restoration of Grado M1 vertical slice (CH-00 Prologue + CH-02 Opening Politics & Choice) and TC-GRADO-M1-001
+- examples/restoration-of-grado/m2/README.md | laqieer | current | Restoration of Grado M2 early campaign (CH-01 / CH-03 / CH-04, 4-axis retirement, and soft-lock safety) and TC-GRADO-M2-001
 - examples/restoration-of-grado/text/README.md | laqieer | current | Optional Grado typed narrative bindings, CH00/CH02 trilingual catalogs, FE8 text adapter, and TC-GRADO-NARRATIVE-001
 - examples/restoration-of-grado/README.md | laqieer | current | Optional native allocation and guide ownership; TC-GRADO-ALLOCATION-001/TC-GRADO-GUIDE-001, not a qualified game/save implementation
 - docs/text_generation.md | laqieer | current | Shared text CLI, atomic per-file publication, and TC-TEXT-ATOMIC-PUBLICATION-001

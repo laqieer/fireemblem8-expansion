@@ -121,7 +121,18 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     )
     knoll["baseRanks"] = {"ITYPE_DARK": "WPN_EXP_C"}
 
-    # 2. Original Grado CH00/CH02 allies (Odo, Perrin, Reva).
+    cormag = by_id["CHARACTER_CORMAG"]
+    cormag["nameTextId"] = msg_ids["UI-NAME-CHAR-CORMAG"]
+    cormag["defaultClass"] = "CLASS_WYVERN_RIDER"
+    cormag["affinity"] = "UNIT_AFFIN_FIRE"
+    cormag["baseLevel"] = 9
+    cormag["base"] = _personal_base(
+        {"hp": 30, "pow": 14, "skl": 9, "spd": 10, "lck": 4, "def": 12, "res": 2, "con": 11},
+        cls_bases["CLASS_WYVERN_RIDER"],
+    )
+    cormag["baseRanks"] = {"ITYPE_LANCE": "WPN_EXP_C"}
+
+    # 2. Original Grado CH00..CH04 allies (Odo, Perrin, Reva, Rein).
     odo = by_id["CHARACTER_GILLIAM"]
     odo["nameTextId"] = msg_ids["UI-NAME-CHAR-ODO"]
     odo["descTextId"] = msg_ids["UI-DESC-CHAR-ODO"]
@@ -154,7 +165,7 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     reva["nameTextId"] = msg_ids["UI-NAME-CHAR-REVA"]
     reva["descTextId"] = msg_ids["UI-DESC-CHAR-REVA"]
     reva["defaultClass"] = "CLASS_ARCHER_F"
-    reva["portrait"] = 8
+    reva["portrait"] = 9
     reva["affinity"] = "UNIT_AFFIN_WIND"
     reva["baseLevel"] = 2
     reva["base"] = _personal_base(
@@ -164,6 +175,21 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     reva["baseRanks"] = {"ITYPE_BOW": "WPN_EXP_D"}
     reva["growth"] = {"hp": 70, "pow": 50, "skl": 55, "spd": 50, "def": 20, "res": 15, "lck": 30}
     reva["attributes"] = ["CA_FEMALE"]
+
+    rein = by_id["CHARACTER_INNES"]
+    rein["nameTextId"] = msg_ids["UI-NAME-CHAR-REIN"]
+    rein["descTextId"] = msg_ids["UI-DESC-CHAR-REIN"]
+    rein["defaultClass"] = "CLASS_THIEF"
+    rein["portrait"] = 15
+    rein["affinity"] = "UNIT_AFFIN_WIND"
+    rein["baseLevel"] = 3
+    rein["base"] = _personal_base(
+        {"hp": 19, "pow": 5, "skl": 3, "spd": 10, "lck": 3, "def": 3, "res": 1, "con": 7},
+        cls_bases["CLASS_THIEF"],
+    )
+    rein["baseRanks"] = {"ITYPE_SWORD": "WPN_EXP_D"}
+    rein["growth"] = {"hp": 60, "pow": 35, "skl": 45, "spd": 65, "def": 20, "res": 15, "lck": 45}
+    rein["attributes"] = ["CA_STEAL", "CA_THIEF"]
 
     # 3. CH00/CH02 Bosses, Event Antagonist, NPCs, and CH00 Banner-Guard Raiders.
     raider = by_id["CHARACTER_ONEILL"]
@@ -212,6 +238,69 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     for ch00_enemy in (by_id["CHARACTER_BANDIT_CH5"], by_cid[0x67]):
         ch00_enemy["nameTextId"] = 0x024D  # Soldier
         ch00_enemy["descTextId"] = msg_ids["UI-DESC-ENEMY-CH00-RAIDER"]
+
+    # 4. M2 (CH01 / CH03 / CH04) Bosses, Antagonist, NPCs, and CH04 Civilians.
+    garr = by_id["CHARACTER_BONE"]
+    garr["nameTextId"] = msg_ids["UI-NAME-BOSS-CH01-GARR"]
+    garr["descTextId"] = msg_ids["UI-DESC-BOSS-CH01-GARR"]
+    garr["defaultClass"] = "CLASS_BRIGAND"
+    garr["portrait"] = 50
+    garr["baseLevel"] = 7
+    garr["base"] = _personal_base(
+        {"hp": 32, "pow": 11, "skl": 6, "spd": 6, "lck": 2, "def": 5, "res": 0, "con": 14},
+        cls_bases["CLASS_BRIGAND"],
+    )
+    garr["baseRanks"] = {"ITYPE_AXE": "WPN_EXP_C"}
+    garr["attributes"] = ["CA_BOSS"]
+
+    baldric = by_id["CHARACTER_TIRADO"]
+    baldric["nameTextId"] = msg_ids["UI-NAME-CHAR-BALDRIC"]
+    baldric["descTextId"] = msg_ids["UI-DESC-CHAR-BALDRIC"]
+    baldric["defaultClass"] = "CLASS_WYVERN_RIDER"
+    baldric["portrait"] = 56
+    baldric["baseLevel"] = 8
+    baldric["base"] = _personal_base(
+        {"hp": 35, "pow": 14, "skl": 10, "spd": 9, "lck": 4, "def": 13, "res": 3, "con": 12},
+        cls_bases["CLASS_WYVERN_RIDER"],
+    )
+    baldric["baseRanks"] = {"ITYPE_LANCE": "WPN_EXP_C"}
+    baldric["attributes"] = ["CA_BOSS"]
+
+    kahn = by_id["CHARACTER_SAAR"]
+    kahn["nameTextId"] = msg_ids["UI-NAME-NPC-CH03-KAHN"]
+    kahn["descTextId"] = msg_ids["UI-DESC-NPC-CH03-KAHN"]
+    kahn["defaultClass"] = "CLASS_WYVERN_RIDER"
+    kahn["portrait"] = 52
+    kahn["baseLevel"] = 6
+    kahn["base"] = _personal_base(
+        {"hp": 28, "pow": 11, "skl": 8, "spd": 8, "lck": 3, "def": 10, "res": 2, "con": 11},
+        cls_bases["CLASS_WYVERN_RIDER"],
+    )
+    kahn["baseRanks"] = {"ITYPE_LANCE": "WPN_EXP_D"}
+
+    hagen = by_id["CHARACTER_BAZBA"]
+    hagen["nameTextId"] = msg_ids["UI-NAME-BOSS-CH04-HAGEN"]
+    hagen["descTextId"] = msg_ids["UI-DESC-BOSS-CH04-HAGEN"]
+    hagen["defaultClass"] = "CLASS_MERCENARY"
+    hagen["portrait"] = 51
+    hagen["baseLevel"] = 8
+    hagen["base"] = _personal_base(
+        {"hp": 31, "pow": 11, "skl": 11, "spd": 11, "lck": 4, "def": 9, "res": 3, "con": 11},
+        cls_bases["CLASS_MERCENARY"],
+    )
+    hagen["baseRanks"] = {"ITYPE_SWORD": "WPN_EXP_C"}
+    hagen["attributes"] = ["CA_BOSS"]
+
+    for civ_key in ("CHARACTER_KLIMT", "CHARACTER_DARA", "CHARACTER_ISMAIRE", "CHARACTER_HAYDEN"):
+        civ = by_id[civ_key]
+        civ["nameTextId"] = msg_ids["UI-NAME-NPC-CH04-CIVILIAN"]
+        civ["descTextId"] = msg_ids["UI-DESC-NPC-CH04-CIV"]
+        civ["defaultClass"] = "CLASS_CIVILIAN_F2"
+        civ["baseLevel"] = 1
+        civ["base"] = _personal_base(
+            {"hp": 16, "pow": 0, "skl": 0, "spd": 4, "lck": 5, "def": 1, "res": 1, "con": 5},
+            cls_bases["CLASS_CIVILIAN_F2"],
+        )
 
     return stock
 
