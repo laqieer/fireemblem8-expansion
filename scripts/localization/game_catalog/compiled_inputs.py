@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 46
+OBSERVATION_SCHEMA_VERSION = 47
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -1415,6 +1415,8 @@ def _collect_struct_fields(
                         elif struct_name == "ChoiceEntryInfo" and member_name == "msgid":
                             if array_index is not None:
                                 entry["array_index"] = array_index
+                                elem_sz = _type_byte_size(dies, type_offset) or 8
+                                entry["array_base_offset"] = base_offset - array_index * elem_sz
                         out_fields.append(entry)
                 continue
             member_size = _type_byte_size(dies, member_type_off)
@@ -7152,8 +7154,29 @@ def _parse_tree_original(
                     return False
             return True
 
+        # Collect every GetStringFromIndex(...) shared-cache write position so auto-sizing
+        # proofs invalidate when another GetStringFromIndex overwrites the shared buffer
+        # between assignment and measurement/draw (src/msg.c:1237-1303, 4929330306).
+        auto_cache_write_positions: list[int] = []
+        for _cw in re.finditer(r"\bGetStringFromIndex\s*\(", masked_block):
+            _cw_ls = masked_block.rfind("\n", 0, _cw.start()) + 1
+            if not masked_block[_cw_ls : _cw.start()].lstrip().startswith(";;"):
+                auto_cache_write_positions.append(_cw.start())
+
+        def _cache_overwritten_between(def_pos: int, use_pos: int) -> bool:
+            stmt_end = masked_block.find(";", def_pos)
+            if stmt_end == -1:
+                stmt_end = def_pos
+            for cw_p in auto_cache_write_positions:
+                if stmt_end < cw_p < use_pos and not _is_disjoint_if_else_early(cw_p, use_pos):
+                    return True
+                for ls, le in loop_intervals:
+                    if ls <= use_pos <= le and ls <= cw_p <= le and not (def_pos <= cw_p <= stmt_end):
+                        return True
+            return False
+
         def _resolve_str_payload_alternatives(str_expr: str, at_pos: int, depth: int = 0) -> list[frozenset[str]] | None:
-            """Return one key-set per possible reaching string payload (None if unproven, 4928112724)."""
+            """Return one key-set per possible reaching string payload (None if unproven, 4928112724, 4929330306)."""
             if depth > 6:
                 return None
             cleaned, _, _ = _strip_tree_casts_checked(
@@ -7180,6 +7203,16 @@ def _parse_tree_original(
                     return None
                 alts: list[frozenset[str]] = []
                 for dp, rhs in rdefs:
+                    rhs_clean, _, _ = _strip_tree_casts_checked(
+                        rhs.strip(),
+                        plain_char_signed=plain_char_signed,
+                        typedef_int_specs=typedef_int_specs,
+                    )
+                    # GetStringFromIndex returns shared decode storage; any intervening
+                    # GetStringFromIndex overwrites its contents and invalidates the proof (4929330306).
+                    if _extract_balanced_call_arg(rhs_clean, "GetStringFromIndex") is not None:
+                        if _cache_overwritten_between(dp, at_pos):
+                            return None
                     sub = _resolve_str_payload_alternatives(rhs, dp, depth + 1)
                     if sub is None:
                         alts.append(frozenset((f"var:{cleaned}@{dp}",)))
@@ -8226,15 +8259,26 @@ def _parse_tree_original(
 
                 call_scope_set = set(call_enclosing)
                 assign_inner = call_enclosing[0] if call_enclosing else default_scope
-                for tracked_var in propagated_str_vars:
+                # Transitive forward propagation of string pointer aliases (`q = s;`, `r = flag ? q : other;`)
+                # so copied message pointers retain every renderer/width constraint (4929330385).
+                str_worklist: list[tuple[str, int, set[tuple[int, int]], tuple[int, int]]] = [
+                    (v, close_idx + 1, call_scope_set, assign_inner) for v in propagated_str_vars
+                ]
+                seen_str_states: set[tuple[str, int]] = set()
+                while str_worklist:
+                    tracked_var, start_pos, cur_scope_set, cur_inner = str_worklist.pop(0)
+                    state_k = (tracked_var, start_pos)
+                    if state_k in seen_str_states:
+                        continue
+                    seen_str_states.add(state_k)
                     use_limit = len(masked_block)
                     reassign_re = re.compile(
                         rf"(?<![.\w>])\b{re.escape(tracked_var)}\b\s*=(?!=)"
                     )
-                    for rm in reassign_re.finditer(masked_block, close_idx + 1):
+                    for rm in reassign_re.finditer(masked_block, start_pos):
                         rm_abs = rm.start()
                         rm_scope = _innermost_scope(rm_abs)
-                        if rm_scope not in call_scope_set:
+                        if rm_scope not in cur_scope_set:
                             # Reassignment in a sibling branch (e.g. `else { str = ...; }`)
                             # does not kill this reaching definition at the post-branch join.
                             continue
@@ -8251,19 +8295,37 @@ def _parse_tree_original(
                         rf"(?<![.\w>])\b{re.escape(tracked_var)}\b(?!\s*(?:\.|->|\())"
                     )
                     for s_open, s_close, e_fn, e_role, e_px in enclosing_getstring_spans:
-                        if close_idx < s_open < use_limit:
+                        if start_pos - 1 < s_open < use_limit:
                             use_scope = _innermost_scope(s_open)
                             # Reachable if in the same/inner block OR in an enclosing scope
                             # after our branch joins (never inside a disjoint sibling branch).
                             if (
-                                use_scope in call_scope_set
-                                or (assign_inner[0] <= s_open <= assign_inner[1])
+                                use_scope in cur_scope_set
+                                or (cur_inner[0] <= s_open <= cur_inner[1])
                             ) and var_use_re.search(masked_block[s_open + 1 : s_close]):
                                 pair: list[Any] = [e_fn, e_role]
                                 if e_px is not None:
                                     pair.append(e_px)
                                 if pair not in enclosing_renderers:
                                     enclosing_renderers.append(pair)
+                    # Enqueue downstream local copies `alias_var = ...tracked_var...;` within (start_pos, use_limit).
+                    copy_re = re.compile(r"(?<![=!<>.\w>])([A-Za-z_]\w*)\s*=(?!=)([^;]+);")
+                    for cm in copy_re.finditer(masked_block, start_pos, use_limit):
+                        c_lhs = cm.group(1)
+                        if c_lhs in _C_KEYWORDS or c_lhs == tracked_var:
+                            continue
+                        c_pos = cm.start(1)
+                        c_scope = _innermost_scope(c_pos)
+                        if not (
+                            c_scope in cur_scope_set
+                            or (cur_inner[0] <= c_pos <= cur_inner[1])
+                        ):
+                            continue
+                        c_rhs = cm.group(2)
+                        if var_use_re.search(c_rhs):
+                            c_enc = _enclosing_scopes(scopes, c_pos)
+                            c_inner = c_enc[0] if c_enc else default_scope
+                            str_worklist.append((c_lhs, cm.end(), set(c_enc), c_inner))
             enclosing_fn = enclosing_renderers[0][0] if enclosing_renderers else None
             enclosing_renderer = enclosing_renderers[0][1] if enclosing_renderers else None
             in_subtitle_help = any(r[1] == "subtitle" for r in enclosing_renderers)
@@ -11225,15 +11287,17 @@ def extract_renderer_observations(
                 _record_retained_field(f_sname, f_fname, eff_val, src)
 
         # Pair consecutive ChoiceEntryInfo[2] entries (src/scene.c:StartTalkChoice)
-        # so width_contract validates combined GetTalkChoiceLabelLayout width.
-        choice_by_sym: dict[str, dict[int, int]] = {}
+        # keyed by (symbol, array_base_offset) so nested choice arrays inside one struct
+        # never overwrite each other (4929330461).
+        choice_by_sym: dict[tuple[str, int | None], dict[int, int]] = {}
         for item in obs.get("retained_fields", ()):
             if item.get("struct") == "ChoiceEntryInfo" and item.get("field") == "msgid":
                 val = item["value"]
                 sym_name = str(item.get("symbol", ""))
                 aidx = item.get("array_index")
+                abase = item.get("array_base_offset")
                 if isinstance(aidx, int) and 0 <= val < target_count:
-                    choice_by_sym.setdefault(sym_name, {})[aidx] = val
+                    choice_by_sym.setdefault((sym_name, abase if isinstance(abase, int) else None), {})[aidx] = val
         for idx_map in choice_by_sym.values():
             for even_i in sorted(idx_map):
                 if even_i % 2 == 0 and (even_i + 1) in idx_map:

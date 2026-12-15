@@ -5328,7 +5328,8 @@ class RendererQualificationTests(unittest.TestCase):
                     ctx, target_count=16, return_renderer_observations=True
                 )
 
-            # (b) InitText(&th, strlen(s)) records direct_system_strlen_ids and rejects 12px 1-byte glyph (4928851693):
+            # (b) InitText(&th, strlen(s)) records direct_system_strlen_ids, admits 6px <= 8px,
+            # and rejects 12px > 8px 1-byte glyph (4928851693, 4929330552):
             src_a.write_text(
                 '#include "global.h"\n#include "fontgrp.h"\n#include <string.h>\n'
                 "void DrawStrlenSized(void) {\n"
@@ -5343,24 +5344,93 @@ class RendererQualificationTests(unittest.TestCase):
                 ctx, target_count=16, return_renderer_observations=True
             )
             self.assertIn(1, robs_r46b["direct_system_strlen_ids"])
+            fit_sys_widths = {c: 6 for c in range(0x20, 0x80)}
+            fit_metrics = {
+                "ascii": {"system": fit_sys_widths, "talk": fit_sys_widths},
+                "cjk": {},
+            }
             wide_sys_widths = {c: (12 if c == ord("A") else 6) for c in range(0x20, 0x80)}
             wide_metrics = {
                 "ascii": {"system": wide_sys_widths, "talk": wide_sys_widths},
                 "cjk": {},
             }
-            with self.assertRaisesRegex(TextWidthContractError, "width|exceed"):
-                apply_width_contract(
-                    repo_root=ROOT,
-                    locale="en",
-                    target_payloads=[b"\x00", b"A\x00"],
-                    registry=load_width_registry(ROOT),
-                    compiled_direct_system={1: ("DrawStrlenSized",)},
-                    compiled_direct_single_line_system={1: ("DrawStrlenSized",)},
-                    compiled_direct_system_strlen_ids=robs_r46b["direct_system_strlen_ids"],
-                    font_metrics=wide_metrics,
-                    rewrite=False,
-                    native_english=False,
+            # Positive control: 6px 'A' fits in strlen("A")*8 == 8px!
+            isolated_kwargs = dict(
+                repo_root=ROOT,
+                locale="en",
+                target_payloads=[b"\x00", b"A\x00"],
+                registry=registry,
+                compiled_models={},
+                compiled_direct_system={1: ("DrawStrlenSized",)},
+                compiled_direct_single_line_system={1: ("DrawStrlenSized",)},
+                compiled_direct_system_strlen_ids=robs_r46b["direct_system_strlen_ids"],
+                compiled_direct_talk={},
+                compiled_direct_talk_single_line={},
+                compiled_direct_box={},
+                compiled_direct_helpbox={},
+                compiled_direct_cg={},
+                compiled_direct_subtitle={},
+                compiled_ending_targets=(),
+                compiled_choice_pairs=(),
+                rewrite=False,
+                native_english=False,
+            )
+            apply_width_contract(**isolated_kwargs, font_metrics=fit_metrics)
+            # Negative control: 12px 'A' overflows 8px strlen allocation (assert exact 12px vs 8px)!
+            with self.assertRaisesRegex(TextWidthContractError, r"12px.*8px"):
+                apply_width_contract(**isolated_kwargs, font_metrics=wide_metrics)
+
+            # PR #531 Round-47 regressions (review 6350974232):
+            # (a) Intervening GetStringFromIndex(2) invalidates shared-cache sizing proof for s (4929330306):
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawStaleCacheSizeBad(void) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    GetStringFromIndex(2);\n"
+                "    int n = GetStringTextLen(s);\n"
+                "    InitText(&th, (n + 7) >> 3);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved Text allocation width"):
+                validate_compiled_references(
+                    ctx, target_count=16, return_renderer_observations=True
                 )
+
+            # (b) Copied message pointer `q = s` retains 16px Text_DrawString renderer bound (4929330385):
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawCopiedStrAlias(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    const char *q = s;\n"
+                "    Text_DrawString(&th, q);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r47b = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r47b["direct_system_widths"].get(1), 16)
+
+            # (c) Two nested ChoiceEntryInfo[2] members inside one struct produce BOTH choice pairs (4929330461):
+            src_a.write_text(
+                '#include "global.h"\n#include "scene.h"\n'
+                "struct TwoChoices { struct ChoiceEntryInfo a[2]; struct ChoiceEntryInfo b[2]; };\n"
+                "const struct TwoChoices gTwoChoices = {\n"
+                "    .a = { { .msgid = 1 }, { .msgid = 2 } },\n"
+                "    .b = { { .msgid = 3 }, { .msgid = 4 } },\n"
+                "};\n",
+                encoding="ascii",
+            )
+            _, _, robs_r47c = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertIn((1, 2), robs_r47c["choice_entry_pairs"])
+            self.assertIn((3, 4), robs_r47c["choice_entry_pairs"])
 
             # (c) GetStringTextCenteredPos(8, "") does not match drawn GetStringFromIndex(1) (4928851751):
             src_a.write_text(
