@@ -87,8 +87,11 @@ def _baseline_sections(*, rom_used: int = 19_000_000, ewram_used: int = 260_000,
     ]
 
 
-def _baseline_symbols(prof: str, *, msg_count: int = 3535) -> dict[str, tuple[int, int]]:
+def _baseline_symbols(
+    prof: str, *, msg_count: int = 3535, floating_end: int = 0x08B80000
+) -> dict[str, tuple[int, int]]:
     syms: dict[str, tuple[int, int]] = {
+        "__floating_end": (floating_end, 0),
         "gPlaySt": (0x0202BCF0, 76),
         "gUnitArrayBlue": (0x0202BE4C, 4464),
         "gUnitArrayRed": (0x0202CFBC, 3600),
@@ -306,6 +309,51 @@ class GradoM0bQualificationTests(unittest.TestCase):
             shutil.rmtree(miss_root / "docs/05_scripts/locales/ja/supports")
             with self.assertRaisesRegex(M0bQualificationError, "missing required manuscript root"):
                 self.mod.measure_full_corpus_message_storage(miss_root)
+
+            # 1e. Negative controls (4926311730): a nearly-full lower floating region (<= 0x08C00000)
+            #     MUST fail closed even when 13+ MiB remain free in the upper 32 MiB locale bank,
+            #     both directly and after deducting native textprocess.py English storage.
+            with (
+                mock.patch.object(self.mod, "verify_rom_header", side_effect=_fake_verify_rom_header),
+                mock.patch.object(self.mod.subprocess, "run", side_effect=_fake_objcopy_runner(elf_bins)),
+                mock.patch.object(self.mod, "_read_elf_sections", side_effect=lambda elf, _r: _baseline_sections()),
+                mock.patch.object(
+                    self.mod,
+                    "_read_elf_symbols",
+                    side_effect=lambda elf, _n: _baseline_symbols(_prof_of(elf), floating_end=0x08BF0000),
+                ),
+            ):
+                with self.assertRaisesRegex(M0bQualificationError, "lower floating ROM headroom"):
+                    self.mod.check_built_roms(base, repo_root=ROOT)
+
+            with (
+                mock.patch.object(self.mod, "verify_rom_header", side_effect=_fake_verify_rom_header),
+                mock.patch.object(self.mod.subprocess, "run", side_effect=_fake_objcopy_runner(elf_bins)),
+                mock.patch.object(self.mod, "_read_elf_sections", side_effect=lambda elf, _r: _baseline_sections()),
+                mock.patch.object(
+                    self.mod,
+                    "_read_elf_symbols",
+                    side_effect=lambda elf, _n: _baseline_symbols(_prof_of(elf), floating_end=0x08BDFE00),
+                ),
+            ):
+                with self.assertRaisesRegex(M0bQualificationError, "lower floating ROM headroom after native English"):
+                    self.mod.check_built_roms(base, repo_root=ROOT, design_repo=design_stub, render_probe_passed=True)
+
+            # 1f. Native textprocess.py measurement check (4926311678): control-aware native packing
+            #     (e.g. 0x23 '#' single-symbol isolation, no suffix sharing) yields distinct tree/blob
+            #     sizes from multilang_codec.build_catalog, and compute_profile_full_corpus_storage
+            #     uses native textprocess.py sizes for lower_floating_bytes (english_legacy_bytes).
+            ctrl_entries = [f"Chapter #{i}: #A#B#C#D#E#F#G#H#I#J.\x00".encode("utf-8") for i in range(40)]
+            nat_rep = self.mod._measure_native_english_textprocess(ctrl_entries, repo_root=ROOT)
+            cat_rep = self.mod.build_catalog(tuple(ctrl_entries), suffix_share=True, bit_framed=True)
+            self.assertNotEqual(
+                (nat_rep["compressed_bytes"], nat_rep["huffman_table_bytes"]),
+                (len(cat_rep.compressed_blob), len(cat_rep.nodes) * 4),
+            )
+            self.assertGreater(
+                nat_rep["compressed_bytes"] + nat_rep["huffman_table_bytes"],
+                len(cat_rep.compressed_blob) + len(cat_rep.nodes) * 4,
+            )
 
             miss_chap = _make_complete_design_stub(self.mod, base / "design-miss-chap")
             (miss_chap / "docs/05_scripts/locales/en/chapters/CH02_SCRIPT.md").unlink()

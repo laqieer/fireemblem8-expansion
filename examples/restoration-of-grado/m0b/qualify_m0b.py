@@ -33,6 +33,8 @@ from scripts.localization.game_catalog.english_source import (
     load_english_definitions,
 )
 from scripts.localization.game_locales.width_contract import load_width_metrics
+from scripts.texttools import huffman as native_huffman
+from scripts.texttools import textprocess as native_textprocess
 from scripts.texttools.multilang_codec import DecodeStatus, build_catalog
 from scripts.modernize.expansion_config import ConfigError, load_identity
 from scripts.modernize.verify_rom_header import (
@@ -42,6 +44,10 @@ from scripts.modernize.verify_rom_header import (
 )
 
 ROM_32M_BYTES = 32 * 1024 * 1024
+ROM_BASE = 0x08000000
+FLOATING_ROM_LIMIT = 0x08C00000
+LOCALE_BANK_BASE = 0x09000000
+ROM_32M_END = ROM_BASE + ROM_32M_BYTES
 EWRAM_LIMIT_BYTES = 256 * 1024
 IWRAM_LIMIT_BYTES = 32 * 1024
 IWRAM_BASE = 0x03000000
@@ -53,8 +59,11 @@ IWRAM_BASE = 0x03000000
 IWRAM_SP_IRQ = 0x03007FA0
 IWRAM_SP_USR = 0x03007E00
 MIN_IWRAM_STACK_HEADROOM_BYTES = 0x1000
-# Explicit M1-M8 remaining content headroom reserve inside 32 MiB primary ROM
-# (remaining 21 maps + 15 BG + 13 CG + remaining campaign/support/ending scripts).
+# Per-destination ROM reserves (linker/expansion.ld:418 caps lower floating ROM at 0x08C00000;
+# upper 16 MiB bank 0x09000000..0x0A000000 holds .locale_data and future 32M upper-bank payloads):
+#   - Lower floating reserve (after native textprocess.py full-corpus EN): 128 KiB floor for M1-M8 code/events.
+#   - Upper 32M bank reserve (after full-corpus localized catalogs): 6 MiB floor for remaining M1-M8 growth.
+LOWER_FLOATING_CODE_RESERVE_BYTES = 128 * 1024
 M1_TO_M8_REMAINING_ROM_RESERVE_BYTES = 6 * 1024 * 1024
 
 # Exact production C emitter struct sizes (scripts/localization/game_catalog/c_emitter.py):
@@ -528,7 +537,48 @@ def _extract_ui_entries(ui_path: Path, locale: str) -> list[bytes]:
     return entries
 
 
-def measure_full_corpus_message_storage(design_repo: Path) -> dict[str, dict[str, int]]:
+def _measure_native_english_textprocess(
+    entries: Sequence[bytes],
+    *,
+    repo_root: Path = REPO_ROOT,
+) -> dict[str, int]:
+    """Measure legacy English gMsgTable/gMsgHuffmanTable/CompressedText_* using native textprocess.py (4926311678)."""
+    defs_path = repo_root / "examples/restoration-of-grado/text/textdefs.txt"
+    control_chars = native_textprocess.load_control_chars(str(defs_path))
+    u16_messages: list[list[int]] = []
+    all_u16: list[int] = []
+    for raw in entries:
+        # Manuscript prose is raw UTF-8 + NUL; neutralize literal '['/']' so it is encoded
+        # as literal text rather than parsed as unknown control tags, and append [X].
+        body = raw[:-1].decode("utf-8").replace("[", "(").replace("]", ")") + "[X]"
+        arr = native_textprocess.text_to_utf8_u16_array(body, control_chars, "utf8")
+        u16_messages.append(arr)
+        all_u16.extend(arr)
+    freq_table = native_textprocess.GenerateFreqTable(all_u16)
+    native_huffman.all_nodes.clear()
+    native_huffman.cache.clear()
+    huff_tree = native_huffman.BuildHuffmanTree(freq_table)
+    if huff_tree.is_leaf():
+        huff_tree = native_huffman.HuffNodeCreateNode(huff_tree, huff_tree)
+    huff_table = native_huffman.BuildHuffmanTable()
+    code_table = native_huffman.build_code_table(huff_tree)
+    # textprocess.py emits each message as its own static const u8 CompressedText_*[] without suffix sharing.
+    compressed_bytes = sum(len(native_huffman.CompressData(arr, code_table)) for arr in u16_messages)
+    huffman_table_bytes = len(huff_table) * 4
+    return {
+        "entries": len(u16_messages),
+        "compressed_bytes": compressed_bytes,
+        "huffman_table_bytes": huffman_table_bytes,
+        "root_bytes": LEGACY_MSG_ROOT_BYTES,
+        "pointer_table_bytes": len(u16_messages) * LEGACY_MSG_POINTER_BYTES,
+    }
+
+
+def measure_full_corpus_message_storage(
+    design_repo: Path,
+    *,
+    repo_root: Path = REPO_ROOT,
+) -> dict[str, dict[str, int]]:
     """Validate all accepted chapter/support/ending/UI manuscripts and measure Huffman storage per locale."""
     scripts_root = design_repo.resolve() / "docs/05_scripts"
     if not scripts_root.is_dir():
@@ -599,7 +649,7 @@ def measure_full_corpus_message_storage(design_repo: Path) -> dict[str, dict[str
         raw_bytes = sum(len(e) for e in entries)
         compressed_bytes = len(huff.compressed_blob)
         huffman_table_bytes = len(huff.nodes) * 4
-        measured[loc] = {
+        loc_rec: dict[str, int] = {
             "files": len(required_files) + 1,
             "chapters": len(REQUIRED_CHAPTER_SCRIPTS),
             "supports": len(REQUIRED_SUPPORT_SCRIPTS),
@@ -612,6 +662,11 @@ def measure_full_corpus_message_storage(design_repo: Path) -> dict[str, dict[str
             "catalog_entry_table_bytes": len(entries) * GAME_LOCALIZATION_CATALOG_ENTRY_BYTES,
             "catalog_descriptor_bytes": GAME_LOCALIZATION_LOCALE_CATALOG_BYTES,
         }
+        if loc == "en":
+            native_en = _measure_native_english_textprocess(entries, repo_root=repo_root)
+            loc_rec["native_textprocess_compressed_bytes"] = native_en["compressed_bytes"]
+            loc_rec["native_textprocess_huffman_table_bytes"] = native_en["huffman_table_bytes"]
+        measured[loc] = loc_rec
     return measured
 
 
@@ -619,31 +674,34 @@ def compute_profile_full_corpus_storage(
     profile: str,
     full_corpus_storage: Mapping[str, Mapping[str, int]],
 ) -> dict[str, Any]:
-    """Compute exact production message/catalog ROM storage for a release profile (4925817362).
+    """Compute exact production message/catalog ROM storage split by destination region (4925817362, 4926311678, 4926311730).
 
-    Distinguishes English-only legacy gMsgTable storage (`en-backup`) from localized
-    profiles (`primary`, `ja-backup`, `zh-Hans-backup`), which emit:
-      - legacy English `gMsgTable` (4 B/entry) + `gMsgHuffmanTable` + root (4 B) + compressed blob,
-      - `gGameLocalizationEnglishCatalog` (44 B descriptor + 20 B/entry + tree + compressed blob),
-      - each enabled non-English `gGameLocalizationCatalog<Loc>` (44 B descriptor + 20 B/entry + tree + compressed blob),
-      - `gGameLocalizationCatalogs` pointer table (24 B).
+    Splits storage into its exact linker destination regions:
+      - Lower floating ROM (<= 0x08C00000): legacy English gMsgTable/gMsgHuffmanTable/CompressedText_*
+        measured by the native textprocess.py producer (no suffix sharing).
+      - Upper 32 MiB locale bank (0x09000000..0x0A000000, localized profiles only):
+        gGameLocalizationEnglishCatalog + enabled gGameLocalizationCatalog<Loc> + gGameLocalizationCatalogs.
     """
     raw_enabled = EXPECTED_RELEASE_PROFILES[profile]["enabled_locales"]
     enabled = raw_enabled.split(",") if isinstance(raw_enabled, str) else list(raw_enabled)
     en_data = full_corpus_storage["en"]
+    native_en_comp = en_data.get("native_textprocess_compressed_bytes", en_data["compressed_bytes"])
+    native_en_tree = en_data.get("native_textprocess_huffman_table_bytes", en_data["huffman_table_bytes"])
     translated = [loc for loc in enabled if loc != "en"]
 
     if not translated:
         en_slots = en_data["entries"]
         english_legacy = (
-            en_data["compressed_bytes"]
-            + en_data["huffman_table_bytes"]
+            native_en_comp
+            + native_en_tree
             + LEGACY_MSG_ROOT_BYTES
             + en_slots * LEGACY_MSG_POINTER_BYTES
         )
         return {
             "mode": "english-only",
             "shared_slot_count": en_slots,
+            "lower_floating_bytes": english_legacy,
+            "upper_locale_bank_bytes": 0,
             "english_legacy_bytes": english_legacy,
             "english_catalog_bytes": 0,
             "translated_catalog_bytes": 0,
@@ -653,8 +711,8 @@ def compute_profile_full_corpus_storage(
 
     shared_slots = max(full_corpus_storage[loc]["entries"] for loc in enabled)
     english_legacy = (
-        en_data["compressed_bytes"]
-        + en_data["huffman_table_bytes"]
+        native_en_comp
+        + native_en_tree
         + LEGACY_MSG_ROOT_BYTES
         + shared_slots * LEGACY_MSG_POINTER_BYTES
     )
@@ -673,15 +731,17 @@ def compute_profile_full_corpus_storage(
             + ldata["huffman_table_bytes"]
             + ldata["compressed_bytes"]
         )
-    total = (
-        english_legacy
-        + english_catalog
+    upper_bank_bytes = (
+        english_catalog
         + translated_catalog
         + GAME_LOCALIZATION_CATALOG_TABLE_BYTES
     )
+    total = english_legacy + upper_bank_bytes
     return {
         "mode": "localized-catalog",
         "shared_slot_count": shared_slots,
+        "lower_floating_bytes": english_legacy,
+        "upper_locale_bank_bytes": upper_bank_bytes,
         "english_legacy_bytes": english_legacy,
         "english_catalog_bytes": english_catalog,
         "translated_catalog_bytes": translated_catalog,
@@ -1033,28 +1093,58 @@ def check_built_roms(
         sections = _read_elf_sections(elf_path, readelf)
         syms = _read_elf_symbols(elf_path, nm)
 
-        rom_end = 0x08000000
+        rom_end = ROM_BASE
+        upper_bank_end = LOCALE_BANK_BASE
         ewram_end = 0x02000000
         iwram_end = IWRAM_BASE
         for sec in sections:
             if "A" not in sec["flags"] or sec["size"] == 0:
                 continue
             start, end = sec["addr"], sec["addr"] + sec["size"]
-            if 0x08000000 <= start < 0x0A000000:
+            if ROM_BASE <= start < ROM_32M_END:
                 rom_end = max(rom_end, end)
+                if start >= LOCALE_BANK_BASE:
+                    upper_bank_end = max(upper_bank_end, end)
             elif 0x02000000 <= start < 0x02040000:
                 ewram_end = max(ewram_end, end)
             elif IWRAM_BASE <= start < IWRAM_BASE + IWRAM_LIMIT_BYTES:
                 iwram_end = max(iwram_end, end)
 
-        rom_used = rom_end - 0x08000000
+        if "__floating_end" not in syms:
+            raise M0bQualificationError(
+                f"profile {prof}: missing __floating_end linker symbol (required for 0x08C00000 lower-region qualification)"
+            )
+        floating_end = syms["__floating_end"][0]
+        if not (ROM_BASE <= floating_end <= FLOATING_ROM_LIMIT):
+            raise M0bQualificationError(
+                f"profile {prof}: __floating_end 0x{floating_end:08X} exceeds lower floating limit 0x{FLOATING_ROM_LIMIT:08X}"
+            )
+        if "__locale_bank_end" in syms:
+            upper_bank_end = max(upper_bank_end, syms["__locale_bank_end"][0])
+
+        rom_used = rom_end - ROM_BASE
         rom_free = ROM_32M_BYTES - rom_used
+        lower_floating_used = floating_end - ROM_BASE
+        lower_floating_free = FLOATING_ROM_LIMIT - floating_end
+        upper_bank_used = upper_bank_end - LOCALE_BANK_BASE
+        upper_bank_free = ROM_32M_END - upper_bank_end
         ewram_used = ewram_end - 0x02000000
         iwram_used = iwram_end - IWRAM_BASE
         stack_headroom = IWRAM_SP_USR - iwram_end
 
         if rom_used > ROM_32M_BYTES:
             raise M0bQualificationError(f"profile {prof}: ROM used {rom_used} exceeds 32 MiB")
+        if lower_floating_free < LOWER_FLOATING_CODE_RESERVE_BYTES:
+            raise M0bQualificationError(
+                f"profile {prof}: lower floating ROM headroom {lower_floating_free} B "
+                f"(__floating_end=0x{floating_end:08X} vs 0x{FLOATING_ROM_LIMIT:08X}) "
+                f"< required code/event reserve {LOWER_FLOATING_CODE_RESERVE_BYTES} B"
+            )
+        if upper_bank_free < M1_TO_M8_REMAINING_ROM_RESERVE_BYTES:
+            raise M0bQualificationError(
+                f"profile {prof}: upper 32 MiB ROM bank headroom {upper_bank_free} B "
+                f"< required M1-M8 reserve {M1_TO_M8_REMAINING_ROM_RESERVE_BYTES} B"
+            )
         if rom_free < M1_TO_M8_REMAINING_ROM_RESERVE_BYTES:
             raise M0bQualificationError(
                 f"profile {prof}: ROM headroom {rom_free} B < required M1-M8 reserve "
@@ -1144,6 +1234,11 @@ def check_built_roms(
             "rom_used_bytes": rom_used,
             "rom_free_bytes": rom_free,
             "rom_used_pct": round(rom_used * 100.0 / ROM_32M_BYTES, 2),
+            "floating_end": f"0x{floating_end:08X}",
+            "lower_floating_used_bytes": lower_floating_used,
+            "lower_floating_free_bytes": lower_floating_free,
+            "upper_bank_used_bytes": upper_bank_used,
+            "upper_bank_free_bytes": upper_bank_free,
             "ewram_used_bytes": ewram_used,
             "ewram_free_bytes": EWRAM_LIMIT_BYTES - ewram_used,
             "iwram_used_bytes": iwram_used,
@@ -1163,14 +1258,31 @@ def check_built_roms(
     full_corpus_storage: dict[str, dict[str, int]] | None = None
     pending_deterministic: list[str] = []
     if design_repo is not None:
-        full_corpus_storage = measure_full_corpus_message_storage(design_repo)
+        full_corpus_storage = measure_full_corpus_message_storage(design_repo, repo_root=repo_root)
         for prof, pdata in per_profile.items():
             breakdown = compute_profile_full_corpus_storage(prof, full_corpus_storage)
             corpus_bytes = breakdown["total_storage_bytes"]
+            lower_needed = breakdown["lower_floating_bytes"]
+            upper_needed = breakdown["upper_locale_bank_bytes"]
+            lower_after = pdata["lower_floating_free_bytes"] - lower_needed
+            upper_after = pdata["upper_bank_free_bytes"] - upper_needed
             after_corpus_free = pdata["rom_free_bytes"] - corpus_bytes
             pdata["full_corpus_message_storage_bytes"] = corpus_bytes
             pdata["full_corpus_storage_breakdown"] = breakdown
+            pdata["lower_floating_free_after_full_corpus_bytes"] = lower_after
+            pdata["upper_bank_free_after_full_corpus_bytes"] = upper_after
             pdata["rom_free_after_full_corpus_bytes"] = after_corpus_free
+            if lower_after < LOWER_FLOATING_CODE_RESERVE_BYTES:
+                raise M0bQualificationError(
+                    f"profile {prof}: lower floating ROM headroom after native English message storage "
+                    f"({lower_after} B, __floating_end={pdata['floating_end']} vs 0x{FLOATING_ROM_LIMIT:08X}) "
+                    f"< required lower-region code/event reserve {LOWER_FLOATING_CODE_RESERVE_BYTES} B"
+                )
+            if upper_after < M1_TO_M8_REMAINING_ROM_RESERVE_BYTES:
+                raise M0bQualificationError(
+                    f"profile {prof}: upper 32 MiB locale bank headroom after full-corpus localized catalogs "
+                    f"({upper_after} B) < required M1-M8 reserve {M1_TO_M8_REMAINING_ROM_RESERVE_BYTES} B"
+                )
             if after_corpus_free < M1_TO_M8_REMAINING_ROM_RESERVE_BYTES:
                 raise M0bQualificationError(
                     f"profile {prof}: ROM headroom after full-corpus message storage "
