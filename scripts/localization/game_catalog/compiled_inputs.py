@@ -76,7 +76,7 @@ _SAFE_NON_SLOT_C_RUNTIME_SYMBOLS: frozenset[str] = frozenset((
     "Div", "DivArm", "Sqrt", "ArcTan", "ArcTan2", "BgAffineSet", "ObjAffineSet",
     "BitUnPack", "SoundBiasReset", "SoundBiasSet",
     "CallARM_FillTileRect", "CallARM_PushToSecondaryOAM", "CallARM_PushToPrimaryOAM",
-    "CallARM_DecompText", "CallARM_Func5",
+    "CallARM_DecompText", "CallARM_DecompTextBounded", "CallARM_Func5",
     "m4aSongNumStart", "m4aSongNumStop", "m4aMPlayAllStop", "m4aMPlayFadeOut",
     "memset", "memcpy", "memmove", "memcmp", "strlen", "strcpy", "strncpy", "strcmp", "strncmp",
     "__aeabi_idiv", "__aeabi_uidiv", "__aeabi_idivmod", "__aeabi_uidivmod",
@@ -180,6 +180,7 @@ _C_CALL_KEYWORDS = frozenset((
     "goto", "typedef", "struct", "union", "enum", "_Static_assert", "typeof",
     "__typeof__", "__alignof__", "SetEventSlotC",
     "void", "int", "char", "short", "long", "unsigned", "signed", "const", "volatile",
+    "u8", "u16", "u32", "s8", "s16", "s32",
 ))
 
 # Enclosing calls around GetStringFromIndex(...) that determine its runtime renderer
