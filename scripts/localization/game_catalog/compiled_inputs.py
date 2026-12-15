@@ -2043,6 +2043,10 @@ def _decode_eventscr_ir(
                             live_set.add(src_s)
                             changed = True
     live_slots = frozenset(live_set)
+    # Track queue length whenever slot 0xD feeds any message or branch, even without SDEQUEUE (4928776468).
+    tracks_queue = tracks_queue or (0xD in live_slots)
+    if 0xD in live_slots:
+        max_queue_len = EVENT_SLOT_QUEUE_COUNT
 
     # Exact interprocedural backward slot & queue liveness over reachable_scripts:
     # drops dead scratch slots (e.g. loop counters in EventScr_9EE84C) and dead queues
@@ -2171,11 +2175,13 @@ def _decode_eventscr_ir(
                         for src_s in ((rarg0 >> 4) & 0xF, (rarg0 >> 8) & 0xF):
                             if src_s in live_slots:
                                 out_s.add(src_s)
-                    elif rcmd == 0x07:  # Queue ops
+                    elif rcmd == 0x07:  # Queue ops (read-modify-write queue length slot 0xD, 4928776468)
+                        if 0xD in out_s:
+                            out_q = True
                         out_s.discard(0xD)
-                        if rsub == 0 and out_q and rarg0 in live_slots:
+                        if rsub == 0 and (has_dequeue or has_tut_exec) and out_q and rarg0 in live_slots:
                             out_s.add(rarg0)
-                        elif rsub == 1 and out_q and 1 in live_slots:
+                        elif rsub == 1 and (has_dequeue or has_tut_exec) and out_q and 1 in live_slots:
                             out_s.add(1)
                         elif rsub == 2:
                             out_s.discard(rarg0)
@@ -5455,11 +5461,19 @@ def _parse_tree_original(
         raw_ptr_edges: dict[tuple[tuple[int, int], str], list[tuple[str, int, tuple[int, bool] | None, bool]]] = {}
         scalar_assign_stmts: list[tuple[int, tuple[tuple[int, int], str], str]] = []
         mutated_scalar_positions: dict[tuple[tuple[int, int], str], list[int]] = {}
+        # Track address-taken scalars (`&id`) separately so later overwrites `id = 1;`
+        # cannot clear the escape warning while aliases can still write through `*p` (4929057361).
+        addr_escaped_scalar_positions: dict[tuple[tuple[int, int], str], list[int]] = {}
 
         def _record_mutated_scalar(m_key: tuple[tuple[int, int], str], m_pos: int) -> None:
             pts = mutated_scalar_positions.setdefault(m_key, [])
             if m_pos not in pts:
                 pts.append(m_pos)
+
+        def _record_addr_escaped_scalar(e_key: tuple[tuple[int, int], str], e_pos: int) -> None:
+            pts = addr_escaped_scalar_positions.setdefault(e_key, [])
+            if e_pos not in pts:
+                pts.append(e_pos)
 
         # Pass 1b: track element writes (plain, compound, ++/--, &arr[idx]), address escapes, & pointer/scalar provenance.
         for line_off, line_text, masked_text in line_spans:
@@ -5510,7 +5524,7 @@ def _parse_tree_original(
                         _record_mutated_scalar(_resolve_ident_key(mpos, mv), mpos)
                 for amp_off, amp_var in _iter_unary_addr_of_idents(masked_text):
                     apos_amp = line_off + amp_off
-                    _record_mutated_scalar(_resolve_ident_key(apos_amp, amp_var), apos_amp)
+                    _record_addr_escaped_scalar(_resolve_ident_key(apos_amp, amp_var), apos_amp)
                 # Collect scalar assignments nested inside larger expressions (e.g.
                 # `Consume(id = 99);`, `if ((id = get_id()) != 0)`, 4925308243).
                 for n_off, n_ident, n_rhs in _iter_nested_scalar_assigns(masked_text):
@@ -6076,14 +6090,27 @@ def _parse_tree_original(
                         scalar_unres_refs.append((dest_key, _resolve_ident_key(assign_pos, src_id), assign_pos))
             # Clean retained message-field reads (e.g. `goalTextId = GetROMChapterStruct(...)->goalWindowTextId`
             # in src/player_interface.c) draw from struct tables already exhaustively validated
-            # via retained_fields; record them so downstream arithmetic (`goalTextId + 1`) still
-            # fails closed while clean uses remain admitted (4928492302).
+            # via retained_fields; record owning type/object and field so downstream arithmetic
+            # (`goalTextId + 1`) and shop wrappers validate only reaching values (4928492302, 4929057540).
             if not any_unres and _is_clean_message_field_access(op):
                 m_mf = re.search(r"(?:\.|->)\s*([A-Za-z_]\w*)\s*$", op.strip())
                 if m_mf is not None:
+                    mf_fname = m_mf.group(1)
+                    mf_base_m = re.match(r"^\s*(?:&\s*|\*\s*)*([A-Za-z_]\w*)\b", op.strip())
+                    mf_owner_sym: str | None = None
+                    mf_struct_hint: str | None = None
+                    if mf_base_m is not None:
+                        bv = mf_base_m.group(1)
+                        ls_keys = _resolve_local_struct(assign_pos, bv)
+                        if ls_keys:
+                            mf_owner_sym = f"<local:{bv}>"
+                            mf_struct_hint = disp_map.get(ls_keys[0], ls_keys[0])
+                        else:
+                            mf_owner_sym = bv
                     mfb = scalar_msg_field_events.setdefault(dest_key, [])
-                    if (assign_pos, m_mf.group(1)) not in mfb:
-                        mfb.append((assign_pos, m_mf.group(1)))
+                    mf_rec = (mf_fname, mf_owner_sym, mf_struct_hint)
+                    if (assign_pos, mf_rec) not in mfb:
+                        mfb.append((assign_pos, mf_rec))
                 return
             # Arithmetic on retained message fields assigned to a scalar (`id = row.msgId + 1`)
             # must taint the scalar so downstream calls fail closed (4928492302).
@@ -6230,7 +6257,10 @@ def _parse_tree_original(
                             if (assign_pos, mf) not in mfb:
                                 mfb.append((assign_pos, mf))
                                 progressed = True
-                if any(_scalar_def_reaches(mp, assign_pos, src_key) for mp in mutated_scalar_positions.get(src_key, ())):
+                if any(_scalar_def_reaches(mp, assign_pos, src_key) for mp in mutated_scalar_positions.get(src_key, ())) or any(
+                    _scalar_def_reaches(ep, assign_pos, None)
+                    for ep in addr_escaped_scalar_positions.get(src_key, ())
+                ):
                     if assign_pos not in mutated_scalar_positions.get(dest_key, ()):
                         _record_mutated_scalar(dest_key, assign_pos)
                         progressed = True
@@ -6320,7 +6350,12 @@ def _parse_tree_original(
             for p, cv in scalar_const_events.get(vkey, ()):
                 if _scalar_def_reaches(p, use_pos, vkey) and cv not in consts:
                     consts.append(cv)
-            is_mut = any(_scalar_def_reaches(p, use_pos, vkey) for p in mutated_scalar_positions.get(vkey, ()))
+            is_mut = any(
+                _scalar_def_reaches(p, use_pos, vkey) for p in mutated_scalar_positions.get(vkey, ())
+            ) or any(
+                _scalar_def_reaches(p, use_pos, None)
+                for p in addr_escaped_scalar_positions.get(vkey, ())
+            )
             is_unres = any(_scalar_def_reaches(p, use_pos, vkey) for p in scalar_unresolved_positions.get(vkey, ()))
             is_taint = any(_scalar_def_reaches(p, use_pos, vkey) for p in scalar_tainted_const_positions.get(vkey, ()))
             if tbls and is_mut:
@@ -8653,22 +8688,42 @@ def _parse_tree_original(
                                     sc_call_entry["special_transform"] = True
                                 direct_calls.append(sc_call_entry)
                         return
-                    if s_vkey is not None and (use_delta != 0 or any_unresolved_cast or s_base_unres):
+                    if s_vkey is not None:
                         reaching_mf = [
                             mf for (sp, mf) in scalar_msg_field_events.get(s_vkey, ())
                             if _scalar_def_reaches(sp, call_pos, s_vkey)
                         ]
                         if reaching_mf:
-                            array_call_refs.append({
-                                "caller": caller_fn,
-                                "function": func_name,
-                                "symbol": f"<field:{reaching_mf[0]}>",
-                                "local_key": None,
-                                "is_shop": is_shop,
-                                "offset_delta": 0,
-                                "unresolved_expr": raw_operand.strip(),
-                            })
-                            return
+                            if use_delta != 0 or any_unresolved_cast or s_base_unres:
+                                array_call_refs.append({
+                                    "caller": caller_fn,
+                                    "function": func_name,
+                                    "symbol": f"<field:{reaching_mf[0][0]}>",
+                                    "local_key": None,
+                                    "is_shop": is_shop,
+                                    "offset_delta": 0,
+                                    "unresolved_expr": raw_operand.strip(),
+                                })
+                                return
+                            if is_shop:
+                                # Shop wrappers add gShopDialogueOffsetLut to the retained field base (4928776779, 4929057540).
+                                for mf_fname, mf_owner, mf_struct in reaching_mf:
+                                    shop_ref: dict[str, Any] = {
+                                        "caller": caller_fn,
+                                        "function": func_name,
+                                        "arg_index": arg_index,
+                                        "symbol": f"<retained_field:{mf_fname}>",
+                                        "local_key": mf_struct,
+                                        "owner_symbol": mf_owner,
+                                        "is_shop": True,
+                                        "offset_delta": 0,
+                                    }
+                                    if s_base_casts:
+                                        shop_ref["base_casts"] = list(s_base_casts)
+                                    if all_casts:
+                                        shop_ref["casts"] = list(all_casts)
+                                    array_call_refs.append(shop_ref)
+                                return
                     # Detect unsupported arithmetic/bitwise expressions over finite integer tables
                     # or pointer aliases / table- or literal-derived scalar temporaries (e.g. `ids[i] * 2`, `p[i] * 2`, `id * 2`, 4925051025).
                     seen_unres_pairs: set[tuple[str, str | None]] = set()
@@ -8687,7 +8742,35 @@ def _parse_tree_original(
                     # Clean retained struct-field reads (e.g. `(ptr + (sizetype)((unsigned int)i * 16))->menuTextId`
                     # lowered from `ptr[i].menuTextId` in src/sio_teamlist.c) use index arithmetic inside the base
                     # pointer expression, not on a message-ID scalar; their tables are validated via retained_fields.
+                    # For shop wrappers, still validate every retained base value plus gShopDialogueOffsetLut (4928776779).
                     if _is_clean_message_field_access(operand):
+                        if is_shop:
+                            m_shop_f = re.search(r"(?:\.|->)\s*([A-Za-z_]\w*)\s*$", operand.strip())
+                            if m_shop_f is not None:
+                                sf_base_m = re.match(r"^\s*(?:&\s*|\*\s*)*([A-Za-z_]\w*)\b", operand.strip())
+                                sf_owner: str | None = None
+                                sf_struct: str | None = None
+                                if sf_base_m is not None:
+                                    sbv = sf_base_m.group(1)
+                                    sls = _resolve_local_struct(call_pos, sbv)
+                                    if sls:
+                                        sf_owner = f"<local:{sbv}>"
+                                        sf_struct = disp_map.get(sls[0], sls[0])
+                                    else:
+                                        sf_owner = sbv
+                                shop_f_ref: dict[str, Any] = {
+                                    "caller": caller_fn,
+                                    "function": func_name,
+                                    "arg_index": arg_index,
+                                    "symbol": f"<retained_field:{m_shop_f.group(1)}>",
+                                    "local_key": sf_struct,
+                                    "owner_symbol": sf_owner,
+                                    "is_shop": True,
+                                    "offset_delta": 0,
+                                }
+                                if all_casts:
+                                    shop_f_ref["casts"] = list(all_casts)
+                                array_call_refs.append(shop_f_ref)
                         return
                     # Strip bracketed subscripts (`arr[i]`) and function-call argument
                     # lists (`fn(arg)`) while preserving `.` and `->` so arithmetic on
@@ -11852,6 +11935,45 @@ def validate_compiled_references(
                 for wval in global_const_writes.get(sym, ()):
                     if wval not in values:
                         values.append(wval)
+            elif sym.startswith("<retained_field:") and sym.endswith(">"):
+                # Validate retained message-field values passed to shop wrappers with gShopDialogueOffsetLut,
+                # scoped to the owning type/object so unrelated structs never pollute shop offsets (4928776779, 4929057540).
+                rf_name = sym[len("<retained_field:") : -1]
+                rf_struct_hint = ref.get("local_key")
+                rf_owner_sym = ref.get("owner_symbol")
+                rf_vals: list[int] = []
+
+                def _rf_matches(entry: Mapping[str, Any]) -> bool:
+                    f_raw = str(entry.get("field", ""))
+                    if f_raw != rf_name and f_raw.split("[", 1)[0] != rf_name:
+                        return False
+                    if rf_struct_hint and entry.get("struct") and entry.get("struct") != rf_struct_hint:
+                        return False
+                    if rf_owner_sym:
+                        e_sym = entry.get("symbol")
+                        if e_sym and e_sym != rf_owner_sym:
+                            return False
+                    return True
+
+                is_local_owner = bool(rf_owner_sym and str(rf_owner_sym).startswith("<local:"))
+                search_obs = (obs,) if is_local_owner else observations
+                for any_obs in search_obs:
+                    for rf in any_obs.get("retained_fields", ()):
+                        if _rf_matches(rf):
+                            if rf.get("unresolved_mutation"):
+                                raise CompiledInputError(
+                                    f"{src}: unresolved retained field {rf_name} passed to {ref['function']}"
+                                )
+                            rv = int(rf["value"])
+                            if rv not in rf_vals:
+                                rf_vals.append(rv)
+                if not rf_vals:
+                    raise CompiledInputError(
+                        f"{src}: retained message field {rf_name} passed to {ref['function']} "
+                        "has no statically validated values"
+                    )
+                is_known_table = True
+                values = rf_vals
             elif f"<global>::{sym}" in local_arrays:
                 # Zero-initialized (.bss) file-scope table with constant writes.
                 is_known_table = True
