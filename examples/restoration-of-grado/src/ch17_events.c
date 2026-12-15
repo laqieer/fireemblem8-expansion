@@ -95,6 +95,44 @@ void GradoCh17_WithdrawRoderich(void)
     GradoState_WriteSymbol(GRADO_FLAG_CH17_RODERICH_RELICS, GRADO_CHAPTER_CH17, 1);
 }
 
+/* Sets EVT_SLOT_C = 1 when all five fallen-general phantoms are dead/absent and CH-17 has not yet cleared. */
+void GradoCh17_AreAllPhantomsDefeated(void)
+{
+    static const u8 kPhantoms[5] = {
+        GRADO_CHAR_PHANTOM_VALTER,
+        GRADO_CHAR_PHANTOM_SELENA,
+        GRADO_CHAR_PHANTOM_CAELLACH,
+        GRADO_CHAR_PHANTOM_RIEV,
+        GRADO_CHAR_PHANTOM_GLEN,
+    };
+    u16 cleared = 0;
+    int i;
+
+    if (CheckFlag(EVFLAG_WIN))
+    {
+        gEventSlots[EVT_SLOT_C] = 0;
+        return;
+    }
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH17_CLEAR, GRADO_CHAPTER_CH17, &cleared) == GRADO_STATE_VALUE_VALID
+        && cleared != 0)
+    {
+        gEventSlots[EVT_SLOT_C] = 0;
+        return;
+    }
+
+    for (i = 0; i < 5; i++)
+    {
+        struct Unit * u = GetUnitFromCharId(kPhantoms[i]);
+        if (u != NULL && (u->state & US_DEAD) == 0)
+        {
+            gEventSlots[EVT_SLOT_C] = 0;
+            return;
+        }
+    }
+
+    gEventSlots[EVT_SLOT_C] = 1;
+}
+
 void GradoCh17_RecordClear(void)
 {
     u16 cleared = 0, duesRet = 0, cormRet = 0;
@@ -118,6 +156,7 @@ void GradoCh17_RecordClear(void)
 
     if (GradoState_ReadSymbol(GRADO_FLAG_CH17_CLEAR, GRADO_CHAPTER_CH17, &cleared) != GRADO_STATE_VALUE_VALID || cleared == 0)
         GradoState_WriteSymbol(GRADO_FLAG_CH17_CLEAR, GRADO_CHAPTER_CH17, 1);
+    SetFlag(EVFLAG_WIN);
 }
 
 static CONST_DATA EventScr EventScr_GradoCh17_Opening[] = {
@@ -182,6 +221,15 @@ static CONST_DATA EventScr EventScr_GradoCh17_Ending[] = {
     ENDA
 };
 
+CONST_DATA EventScr EventScr_GradoCh17_CheckPhantomsDefeated[] = {
+    ASMC(GradoCh17_AreAllPhantomsDefeated)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    CALL(EventScr_GradoCh17_Ending)
+LABEL(0x1)
+    EVBIT_T(7)
+    ENDA
+};
+
 static CONST_DATA EventListScr sGradoCh17Empty[] = { END_MAIN };
 static CONST_DATA EventListScr sGradoCh17LocationEvents[] = {
     Village(EVFLAG_TMP(20), EventScr_GradoCh17_PrayerStele, 10, 2)
@@ -193,6 +241,7 @@ static CONST_DATA EventListScr sGradoCh17LocationEvents[] = {
 static CONST_DATA EventListScr sGradoCh17MiscEvents[] = {
     AFEV(EVFLAG_TMP(27), EventScr_GradoCh17_CleanupRoderich, EVFLAG_TMP(19))
     DefeatAll(EventScr_GradoCh17_Ending)
+    AFEV(0, EventScr_GradoCh17_CheckPhantomsDefeated, 0)
     CauseGameOverIfLordDies
     END_MAIN
 };

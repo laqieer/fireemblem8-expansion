@@ -290,6 +290,7 @@ extern CONST_DATA EventScr EventScr_GradoCh17_ChestGarm[];
 extern CONST_DATA EventScr EventScr_GradoCh17_ChestGleipnir[];
 extern CONST_DATA EventScr EventScr_GradoCh17_ChestRelic[];
 extern CONST_DATA EventScr EventScr_GradoCh17_RoderichWithdraw[];
+extern CONST_DATA EventScr EventScr_GradoCh17_CheckPhantomsDefeated[];
 extern CONST_DATA EventScr EventScr_GradoCh18_CaptureRoderich[];
 extern CONST_DATA EventScr EventScr_GradoCh18_LundTurnEscape[];
 extern CONST_DATA EventScr EventScr_GradoCh18_LundEscapeArea[];
@@ -535,6 +536,7 @@ void GradoCh17_OpenChestGleipnir(void);
 void GradoCh17_OpenChestRelic(void);
 void GradoCh17_MarkRoderichWithdraw(void);
 void GradoCh17_WithdrawRoderich(void);
+void GradoCh17_AreAllPhantomsDefeated(void);
 void GradoCh17_RecordClear(void);
 
 void GradoCh18_InitOpeningState(void);

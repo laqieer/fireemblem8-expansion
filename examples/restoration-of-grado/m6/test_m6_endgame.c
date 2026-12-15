@@ -810,6 +810,97 @@ static void RunTestCh17LastOfSix(void)
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH17_GLEIPNIR, GRADO_CHAPTER_CH17, &val) == GRADO_STATE_VALUE_VALID && val == 1);
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH17_DUESSEL_STAND, GRADO_CHAPTER_CH17, &val) == GRADO_STATE_VALUE_VALID && val == 1);
     }
+
+    /* Post-action phantom victory regression (PR #546 finding 4938166666):
+     * 1. With ANY 4 phantoms defeated and 1 phantom alive (+ Roderich alive), no victory or withdrawal occurs.
+     * 2. With all 5 phantoms defeated while Roderich is STILL ALIVE, post-action AFEV withdraws Roderich and clears CH-17.
+     * 3. Double-execution guard: re-running after clear (or after DefeatAll sets EVFLAG_WIN) is a no-op. */
+    {
+        static const u8 kCh17Phantoms[5] = {
+            GRADO_CHAR_PHANTOM_VALTER,
+            GRADO_CHAR_PHANTOM_SELENA,
+            GRADO_CHAR_PHANTOM_CAELLACH,
+            GRADO_CHAR_PHANTOM_RIEV,
+            GRADO_CHAR_PHANTOM_GLEN,
+        };
+        struct ExecTrace tr;
+        int keepIdx, j;
+
+        /* 1. Every individual phantom (each of the 5) alone + Roderich alive prevents victory */
+        for (keepIdx = 0; keepIdx < 5; keepIdx++)
+        {
+            ResetTestWorld(GRADO_CHAPTER_CH17, 0, 1);
+            GradoCh17_InitOpeningState();
+            for (j = 0; j < 5; j++)
+            {
+                struct Unit * pu = GetUnitFromCharId(kCh17Phantoms[j]);
+                EXPECT(pu != NULL);
+                if (j == keepIdx)
+                    continue;
+                if (j % 2 == 0)
+                    ClearUnit(pu);
+                else
+                    pu->state |= US_DEAD;
+            }
+            EXPECT(GetUnitFromCharId(GRADO_CHAR_RODERICH) != NULL);
+            gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+            sLastCalledEvent = NULL;
+            EXPECT(HostRunWaitEvents() == 1);
+            EXPECT(sLastCalledEvent == (const u16 *)EventScr_GradoCh17_CheckPhantomsDefeated);
+            memset(&tr, 0, sizeof(tr));
+            RunEventScr((const EventScr *)sLastCalledEvent, &tr);
+            EXPECT(gEventSlots[EVT_SLOT_C] == 0);
+            EXPECT(tr.textCount == 0 && tr.nextChapter == 0);
+            EXPECT(GetUnitFromCharId(GRADO_CHAR_RODERICH) != NULL);
+            EXPECT(CheckFlag(EVFLAG_WIN) == 0);
+            EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH17_CLEAR, GRADO_CHAPTER_CH17, &val) == GRADO_STATE_VALUE_VALID && val == 0);
+        }
+
+        /* 2. Defeat the 5th phantom (Glen) while Roderich is STILL ALIVE -> victory + Roderich withdrawal! */
+        ClearUnit(GetUnitFromCharId(GRADO_CHAR_PHANTOM_GLEN));
+        EXPECT(AreAnyEnemyUnitDead() == 1); /* Roderich is still alive so DefeatAll cannot fire */
+        sLastCalledEvent = NULL;
+        EXPECT(HostRunWaitEvents() == 1);
+        EXPECT(sLastCalledEvent == (const u16 *)EventScr_GradoCh17_CheckPhantomsDefeated);
+        memset(&tr, 0, sizeof(tr));
+        RunEventScr((const EventScr *)sLastCalledEvent, &tr);
+        EXPECT(tr.textCount == 2);
+        EXPECT(tr.textShown[0] == GRADO_MSG_SCN_CH17_DUESSEL_STAND);
+        EXPECT(tr.textShown[1] == GRADO_MSG_SCN_CH17_END_01);
+        EXPECT(tr.nextChapter == GRADO_CHAPTER_CH18);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_RODERICH) == NULL);
+        EXPECT(CheckFlag(EVFLAG_TMP(19)) == 1);
+        EXPECT(CheckFlag(EVFLAG_WIN) == 1);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH17_RODERICH_RELICS, GRADO_CHAPTER_CH17, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH17_PHANTOM_VALTER, GRADO_CHAPTER_CH17, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH17_PHANTOM_SELENA, GRADO_CHAPTER_CH17, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH17_PHANTOM_CAELLACH, GRADO_CHAPTER_CH17, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH17_PHANTOM_RIEV, GRADO_CHAPTER_CH17, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH17_PHANTOM_GLEN, GRADO_CHAPTER_CH17, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH17_CLEAR, GRADO_CHAPTER_CH17, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+
+        /* 3a. Re-running CheckPhantomsDefeated after clear must NOT double-trigger victory */
+        memset(&tr, 0, sizeof(tr));
+        RunEventScr(EventScr_GradoCh17_CheckPhantomsDefeated, &tr);
+        EXPECT(gEventSlots[EVT_SLOT_C] == 0);
+        EXPECT(tr.textCount == 0 && tr.nextChapter == 0);
+
+        /* 3b. When DefeatAll already sets EVFLAG_WIN (Roderich defeated earlier), CheckPhantomsDefeated must NOT double-trigger */
+        ResetTestWorld(GRADO_CHAPTER_CH17, 0, 1);
+        GradoCh17_InitOpeningState();
+        for (j = 0; j < 5; j++)
+            ClearUnit(GetUnitFromCharId(kCh17Phantoms[j]));
+        GradoCh17_WithdrawRoderich();
+        SetFlag(EVFLAG_TMP(27));
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        EXPECT(AreAnyEnemyUnitDead() == 0);
+        EXPECT(HostRunWaitEvents() == 2); /* DefeatAll (sets EVFLAG_WIN) + queued CheckPhantomsDefeated */
+        EXPECT(CheckFlag(EVFLAG_WIN) == 1);
+        memset(&tr, 0, sizeof(tr));
+        RunEventScr(EventScr_GradoCh17_CheckPhantomsDefeated, &tr);
+        EXPECT(gEventSlots[EVT_SLOT_C] == 0);
+        EXPECT(tr.textCount == 0 && tr.nextChapter == 0);
+    }
 }
 
 /* TEST-CH18-MAIN + TEST-CHOICE-FOURWAY: REAL EventScr bytecode execution across ALL 4 directions + cancel/B + EVBIT_MODIFY(0x1)/(0x0) + TEXTEND slot-C clobber regression + CH-18X locked vs unlocked + all 3 transition tones + ALL 3 playable Roderich outcomes (CAPTURED/KILLED/EXILED) + ALL 3 playable Lund outcomes (ABANDONED/CAPTURED/ESCAPED) through real chapter events! */
