@@ -1840,6 +1840,7 @@ def classify_targets(
     compiled_direct_single_line_system: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_talk: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_talk_single_line: Mapping[int, Tuple[str, ...]] | None = None,
+    compiled_direct_talk_single_line_widths: Mapping[int, int] | None = None,
     compiled_direct_box: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_helpbox: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg: Mapping[int, Tuple[str, ...]] | None = None,
@@ -2115,8 +2116,10 @@ def classify_targets(
             add(target_id, registry.talk_context, TextRenderer.TALK, reason)
 
     if compiled_direct_talk_single_line is not None:
+        talk_single_widths = compiled_direct_talk_single_line_widths or {}
         for target_id, reasons in compiled_direct_talk_single_line.items():
             if target_id in uses:
+                tk_limit = talk_single_widths.get(target_id)
                 for reason in reasons:
                     add(
                         target_id,
@@ -2124,6 +2127,7 @@ def classify_targets(
                         TextRenderer.TEXT,
                         reason,
                         style="talk",
+                        max_pixels=tk_limit,
                         max_lines=1,
                     )
     elif compiled_direct_talk is None:
@@ -2317,6 +2321,7 @@ def apply_width_contract(
     compiled_direct_single_line_system: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_talk: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_talk_single_line: Mapping[int, Tuple[str, ...]] | None = None,
+    compiled_direct_talk_single_line_widths: Mapping[int, int] | None = None,
     compiled_choice_pairs: Sequence[Tuple[int, int]] | None = None,
     compiled_direct_box: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_helpbox: Mapping[int, Tuple[str, ...]] | None = None,
@@ -2363,6 +2368,7 @@ def apply_width_contract(
         compiled_direct_single_line_system=compiled_direct_single_line_system,
         compiled_direct_talk=compiled_direct_talk,
         compiled_direct_talk_single_line=compiled_direct_talk_single_line,
+        compiled_direct_talk_single_line_widths=compiled_direct_talk_single_line_widths,
         compiled_direct_box=compiled_direct_box,
         compiled_direct_helpbox=compiled_direct_helpbox,
         compiled_direct_cg=compiled_direct_cg,

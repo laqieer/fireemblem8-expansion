@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 40
+OBSERVATION_SCHEMA_VERSION = 44
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -205,6 +205,7 @@ _ENCLOSING_GETSTRING_CONSUMERS: Mapping[str, str] = {
     "StartTalkExt": "talk",
     "Text_DrawString": "single_line_system",
     "PutDrawText": "single_line_system",
+    "PutDrawTextCentered": "single_line_system",
     "Text_InsertDrawString": "single_line_system",
     "Text_AppendString": "single_line_system",
 }
@@ -281,6 +282,7 @@ DIRECT_MESSAGE_CALLS: Mapping[str, tuple[int, ...]] = {
     "StartHelpoxDirect": (0,),
     "StartBonusClaimHelpBox": (2,),
     "StartPopupHelpBox": (2,),
+    "StartSaveMenuPopupHelpBox": (2,),
     "MenuFrozenHelpBox": (1,),
     "StartLockingHelpBox_Unused": (0,),
     "EventText_StartBoxDialogueMsg": (1,),
@@ -316,6 +318,7 @@ CALL_ARG_RENDERER_FAMILIES: Mapping[tuple[str, int], str] = {
     ("StartHelpoxDirect", 0): "helpbox",
     ("StartBonusClaimHelpBox", 2): "helpbox",
     ("StartPopupHelpBox", 2): "helpbox",
+    ("StartSaveMenuPopupHelpBox", 2): "helpbox",
     ("MenuFrozenHelpBox", 1): "helpbox",
     ("StartLockingHelpBox_Unused", 0): "helpbox",
     ("StartBoxDialogue", 2): "box",
@@ -391,9 +394,14 @@ _IA_LOCK_3 = 0x00000400  # 1 << 10 (include/bmitem.h:47; 0x4000 is IA_NEGATE_FLY
 
 
 def _helpbox_rows_for_item_attributes(attributes: int | None) -> int:
-    """Return remaining HelpBoxTextScroll rows (3 - pretext_lines) from src/helpbox.c."""
+    """Return remaining HelpBoxTextScroll rows (3 - pretext_lines) from src/helpbox.c.
+
+    When attributes are unknown (e.g. finite-table assignments to ItemData.descTextId
+    without proven item attributes), conservatively enforce 1 description row so weapon
+    stat pretext lines cannot index past texts[2] in HelpBoxTextScroll_OnLoop (4927785355).
+    """
     if attributes is None:
-        return 3
+        return 1
     if attributes & _IA_LOCK_3:
         return 3
     if attributes & _IA_WEAPON:
@@ -411,6 +419,7 @@ _SPECIAL_TRANSFORM_CALLS = frozenset((
     "StartHelpoxDirect",
     "StartBonusClaimHelpBox",
     "StartPopupHelpBox",
+    "StartSaveMenuPopupHelpBox",
     "MenuFrozenHelpBox",
     "StartLockingHelpBox_Unused",
     "StartBoxDialogue",
@@ -1540,6 +1549,136 @@ def _extract_integer_array(
             continue
         values.append(_read_int(raw, off, size, signed))
     return values
+
+
+def _array_elem_int_spec(
+    dies: Mapping[int, dict[str, Any]],
+    type_offset: int | None,
+) -> tuple[int, bool] | None:
+    die, _ = _unwrap_type(dies, type_offset)
+    if die is None or die["tag"] != "DW_TAG_array_type":
+        return None
+    elem_off = _die_ref(die, "DW_AT_type")
+    while True:
+        elem_die, _ = _unwrap_type(dies, elem_off)
+        if elem_die is not None and elem_die["tag"] == "DW_TAG_array_type":
+            elem_off = _die_ref(elem_die, "DW_AT_type")
+        else:
+            break
+    return _scalar_int_spec(dies, elem_off)
+
+
+def _collect_member_integer_arrays(
+    dies: Mapping[int, dict[str, Any]],
+    type_offset: int | None,
+    raw: bytes,
+    rel_offsets: set[int],
+    base_offset: int,
+    prefix: str,
+    out_arrays: dict[str, list[int]],
+    out_reloc: set[str],
+    out_specs: dict[str, tuple[int, bool]],
+    *,
+    referenced_arrays: set[str],
+    max_bytes: int | None = None,
+) -> None:
+    """Recursively extract finite integer-array members of struct/union/array-of-struct symbols (4927398506)."""
+    if max_bytes is None:
+        max_bytes = len(raw)
+    die, _ = _unwrap_type(dies, type_offset)
+    if die is None:
+        return
+    if die["tag"] == "DW_TAG_array_type":
+        elem_type_off = _die_ref(die, "DW_AT_type")
+        elem_die, _ = _unwrap_type(dies, elem_type_off)
+        if elem_die is None or elem_die["tag"] not in ("DW_TAG_structure_type", "DW_TAG_union_type", "DW_TAG_array_type"):
+            return
+        elem_size = _type_byte_size(dies, elem_type_off)
+        if not elem_size or elem_size <= 0:
+            return
+        count = (max_bytes - base_offset) // elem_size
+        elem_prefix = f"{prefix}[]"
+        for idx in range(count):
+            elem_off = base_offset + idx * elem_size
+            if elem_off + elem_size > max_bytes:
+                break
+            sub_arrays: dict[str, list[int]] = {}
+            sub_reloc: set[str] = set()
+            sub_specs: dict[str, tuple[int, bool]] = {}
+            _collect_member_integer_arrays(
+                dies,
+                elem_type_off,
+                raw,
+                rel_offsets,
+                elem_off,
+                elem_prefix,
+                sub_arrays,
+                sub_reloc,
+                sub_specs,
+                referenced_arrays=referenced_arrays,
+                max_bytes=elem_off + elem_size,
+            )
+            for k, vals in sub_arrays.items():
+                out_arrays.setdefault(k, []).extend(vals)
+            out_reloc.update(sub_reloc)
+            out_specs.update(sub_specs)
+        return
+    if die["tag"] not in ("DW_TAG_structure_type", "DW_TAG_union_type"):
+        return
+    for child_off in die["children"]:
+        child = dies.get(child_off)
+        if child is None or child["tag"] != "DW_TAG_member":
+            continue
+        member_name = _die_name(dies, child)
+        if not member_name:
+            continue
+        member_type_off = _die_ref(child, "DW_AT_type")
+        if member_type_off is None:
+            continue
+        member_off_raw = child["attrs"].get("DW_AT_data_member_location")
+        member_off = _parse_dwarf_int(member_off_raw) if member_off_raw is not None else 0
+        if member_off is None:
+            continue
+        abs_off = base_offset + member_off
+        member_size = _type_byte_size(dies, member_type_off)
+        if not member_size or member_size <= 0 or abs_off + member_size > max_bytes:
+            continue
+        full_name = f"{prefix}.{member_name}"
+        shifted_rel = {
+            off - abs_off
+            for off in rel_offsets
+            if abs_off <= off < abs_off + member_size
+        }
+        m_reloc: list[bool] = []
+        vals = _extract_integer_array(
+            dies,
+            member_type_off,
+            raw[abs_off : abs_off + member_size],
+            shifted_rel,
+            allow_byte_elements=True,
+            has_reloc_out=m_reloc,
+        )
+        if vals is not None:
+            out_arrays[full_name] = vals
+            if m_reloc:
+                out_reloc.add(full_name)
+            spec = _array_elem_int_spec(dies, member_type_off)
+            if spec is not None:
+                out_specs[full_name] = spec
+            continue
+        _collect_member_integer_arrays(
+            dies,
+            member_type_off,
+            raw,
+            rel_offsets,
+            abs_off,
+            full_name,
+            out_arrays,
+            out_reloc,
+            out_specs,
+            referenced_arrays=referenced_arrays,
+            max_bytes=abs_off + member_size,
+        )
 
 
 # Always prefer selected compiled EventScr IR over name-based summaries.
@@ -3494,7 +3633,7 @@ def _is_clean_message_field_access(expr: str) -> bool:
             depth += 1
         elif ch in ")]":
             depth = max(0, depth - 1)
-        elif depth == 0 and ch in "+-*/%&|^~":
+        elif depth == 0 and ch in "+-*/%&|^~<>!=":
             return False
     return True
 
@@ -3683,7 +3822,7 @@ def _parse_full_array_operand(
         plain_char_signed=plain_char_signed,
         typedef_int_specs=typedef_int_specs,
     )
-    ident = re.match(r"^([A-Za-z_]\w*)\s*\[", text)
+    ident = re.match(r"^([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)\s*\[", text)
     if not ident:
         # Also match pointer-arithmetic indirect table reads dumped by GCC -fdump-tree-original,
         # e.g. `*(gIds + (sizetype) ((unsigned int) i * 2))` or `*gIds`.
@@ -3709,9 +3848,10 @@ def _parse_full_array_operand(
                 if m_deref and m_deref.group(1) not in _C_UNRESOLVED_DEREF_KEYWORDS:
                     return m_deref.group(1), delta, "*", base_casts, base_unresolved
         return None
-    sym = ident.group(1)
+    sym = re.sub(r"\s+", "", ident.group(1))
     pos = ident.end() - 1
     subscripts: list[str] = []
+    chained_member = False
     while pos < len(text) and text[pos] == "[":
         depth = 0
         end = None
@@ -3729,9 +3869,17 @@ def _parse_full_array_operand(
         pos = end + 1
         while pos < len(text) and text[pos].isspace():
             pos += 1
+        # Handle array-of-struct member arrays such as `gRows[i].ids[j]` -> `gRows[].ids` (4927398506).
+        if pos < len(text) and text[pos] == ".":
+            m_mem = re.match(r"^\.\s*([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)\s*\[", text[pos:])
+            if m_mem:
+                sym = f"{sym}[].{re.sub(r'\\s+', '', m_mem.group(1))}"
+                pos += m_mem.end() - 1
+                chained_member = True
+                continue
     if text[pos:].strip():
         return None
-    norm_idx = "][".join(_normalize_index_expr(s) for s in subscripts)
+    norm_idx = "*" if chained_member else "][".join(_normalize_index_expr(s) for s in subscripts)
     return sym, delta, norm_idx, base_casts, base_unresolved
 
 
@@ -4358,7 +4506,7 @@ def _decode_c_byte_string(literal: str, *, signed: bool = False) -> list[int]:
         values.append(byte - 256 if (signed and byte >= 128) else byte)
     return values
 _LOCAL_ARRAY_ELEM_ASSIGN_RE = re.compile(
-    r"\b([A-Za-z_]\w*)\s*((?:\[[^\]]+\])+)\s*=(?!=)\s*([^;]+);"
+    r"\b([A-Za-z_]\w*(?:\s*(?:\[[^\]]+\])*\s*\.\s*[A-Za-z_]\w*)*)\s*((?:\[[^\]]+\])+)\s*=(?!=)\s*([^;]+);"
 )
 _C_KEYWORDS: frozenset[str] = frozenset((
     "auto", "break", "case", "char", "const", "continue", "default", "do",
@@ -4371,10 +4519,15 @@ _C_KEYWORDS: frozenset[str] = frozenset((
 # prefix/postfix ++/--, and taking the address of an element (&arr[idx]).
 _ARRAY_ELEM_MUTATE_RE = re.compile(
     r"(?:"
-    r"(?:\+\+|--|&)\s*\b([A-Za-z_]\w*)\s*\["
-    r"|\b([A-Za-z_]\w*)\s*(?:\[[^\]]+\])+\s*(?:\+\+|--|[+\-*/%&|^]=|<<=|>>=)"
+    r"(?:\+\+|--|&)\s*\b([A-Za-z_]\w*(?:\s*(?:\[[^\]]+\])*\s*\.\s*[A-Za-z_]\w*)*)\s*\["
+    r"|\b([A-Za-z_]\w*(?:\s*(?:\[[^\]]+\])*\s*\.\s*[A-Za-z_]\w*)*)\s*(?:\[[^\]]+\])+\s*(?:\+\+|--|[+\-*/%&|^]=|<<=|>>=)"
     r")"
 )
+
+
+def _norm_member_array_path(raw_path: str) -> str:
+    compact = re.sub(r"\s+", "", raw_path)
+    return re.sub(r"\[[^\]]+\]", "[]", compact)
 
 
 def _compute_lexical_scopes(block: str) -> list[tuple[int, int]]:
@@ -5298,7 +5451,12 @@ def _parse_tree_original(
         # Keyed by lexical declaration `(decl_scope, var_name)` so sibling scopes never leak (4924688618).
         raw_ptr_edges: dict[tuple[tuple[int, int], str], list[tuple[str, int, tuple[int, bool] | None, bool]]] = {}
         scalar_assign_stmts: list[tuple[int, tuple[tuple[int, int], str], str]] = []
-        mutated_scalars: set[tuple[tuple[int, int], str]] = set()
+        mutated_scalar_positions: dict[tuple[tuple[int, int], str], list[int]] = {}
+
+        def _record_mutated_scalar(m_key: tuple[tuple[int, int], str], m_pos: int) -> None:
+            pts = mutated_scalar_positions.setdefault(m_key, [])
+            if m_pos not in pts:
+                pts.append(m_pos)
 
         # Pass 1b: track element writes (plain, compound, ++/--, &arr[idx]), address escapes, & pointer/scalar provenance.
         for line_off, line_text, masked_text in line_spans:
@@ -5345,9 +5503,11 @@ def _parse_tree_original(
                 for sm_mut in _SCALAR_MUTATE_RE.finditer(masked_text):
                     mv = sm_mut.group(1) or sm_mut.group(2)
                     if mv and mv not in _C_KEYWORDS:
-                        mutated_scalars.add(_resolve_ident_key(line_off + sm_mut.start(), mv))
+                        mpos = line_off + sm_mut.start()
+                        _record_mutated_scalar(_resolve_ident_key(mpos, mv), mpos)
                 for amp_off, amp_var in _iter_unary_addr_of_idents(masked_text):
-                    mutated_scalars.add(_resolve_ident_key(line_off + amp_off, amp_var))
+                    apos_amp = line_off + amp_off
+                    _record_mutated_scalar(_resolve_ident_key(apos_amp, amp_var), apos_amp)
                 # Collect scalar assignments nested inside larger expressions (e.g.
                 # `Consume(id = 99);`, `if ((id = get_id()) != 0)`, 4925308243).
                 for n_off, n_ident, n_rhs in _iter_nested_scalar_assigns(masked_text):
@@ -5355,7 +5515,7 @@ def _parse_tree_original(
                     scalar_assign_stmts.append((n_pos, _resolve_ident_key(n_pos, n_ident), n_rhs))
 
             for em in _LOCAL_ARRAY_ELEM_ASSIGN_RE.finditer(masked_text):
-                vname, _idx_expr, rhs = em.group(1), em.group(2), em.group(3)
+                vname, _idx_expr, rhs = _norm_member_array_path(em.group(1)), em.group(2), em.group(3)
                 key, _ = _resolve_local_array(line_off + em.start(), vname)
                 target_key = key if key is not None else f"<global>::{vname}"
                 cleaned, rhs_casts, rhs_unresolved = _strip_tree_casts_checked(
@@ -5371,9 +5531,10 @@ def _parse_tree_original(
                     elem_nonconst_arrays.add(target_key)
 
             for mm in _ARRAY_ELEM_MUTATE_RE.finditer(masked_text):
-                vname = mm.group(1) or mm.group(2)
-                if not vname:
+                vname_raw = mm.group(1) or mm.group(2)
+                if not vname_raw:
                     continue
+                vname = _norm_member_array_path(vname_raw)
                 is_addr_take = mm.group(0).lstrip().startswith("&")
                 key, _ = _resolve_local_array(line_off + mm.start(), vname)
                 if is_addr_take:
@@ -5532,9 +5693,9 @@ def _parse_tree_original(
                     idx_pos += 1
                     continue
                 if bracket_depth == 0 and (ch.isalpha() or ch == "_"):
-                    m_sym = re.match(r"([A-Za-z_]\w*)\s*\[", operand_text[idx_pos:])
+                    m_sym = re.match(r"([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)\s*\[", operand_text[idx_pos:])
                     if m_sym:
-                        sym = m_sym.group(1)
+                        sym = re.sub(r"\s+", "", m_sym.group(1))
                         sub_pos = idx_pos + m_sym.end() - 1
                         while sub_pos < n_op and operand_text[sub_pos] == "[":
                             bd = 0
@@ -5552,6 +5713,15 @@ def _parse_tree_original(
                             sub_pos = end_b + 1
                             while sub_pos < n_op and operand_text[sub_pos].isspace():
                                 sub_pos += 1
+                            if sub_pos < n_op and operand_text[sub_pos] == ".":
+                                m_mem = re.match(
+                                    r"^\.\s*([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)\s*\[",
+                                    operand_text[sub_pos:],
+                                )
+                                if m_mem:
+                                    sym = f"{sym}[].{re.sub(r'\\s+', '', m_mem.group(1))}"
+                                    sub_pos += m_mem.end() - 1
+                                    continue
                         after_sub = operand_text[sub_pos:].lstrip()
                         prev_nonws = operand_text[:idx_pos].rstrip()
                         is_member = prev_nonws.endswith((".", "->")) or after_sub.startswith((".", "->"))
@@ -5613,16 +5783,134 @@ def _parse_tree_original(
                         _add_sym(sym)
             return found
 
-        # Pass 1d: collect scope-keyed finite-table provenance AND literal/unresolved reassignments
-        # through scalar temporaries (`id = sIds[i]`, `id = p[i]`, `id = 99`, `id2 = (s8)id`, ternary).
+        # Pass 1d: collect scope-keyed AND position-aware finite-table provenance plus
+        # literal/unresolved reassignments through scalar temporaries (4927398582).
+        # Compute loop intervals (backward gotos and structured loops) so writes after
+        # a lookup only reach that lookup if a loop back-edge can carry them around.
+        scalar_loop_intervals: list[tuple[int, int]] = []
+        _sc_label_pos: dict[str, int] = {}
+        for _lm in re.finditer(
+            r"(?:^|[;{}]\s*)(<[^>]+>|[A-Za-z_]\w*)\s*:(?!:)",
+            masked_block,
+            re.MULTILINE,
+        ):
+            _ln = _lm.group(1)
+            if _ln != "default" and _ln not in _sc_label_pos:
+                _sc_label_pos[_ln] = _lm.start(1)
+        for _gm in re.finditer(r"\bgoto\s+(<[^>]+>|[A-Za-z_]\w*)\s*;", masked_block):
+            _lp = _sc_label_pos.get(_gm.group(1))
+            if _lp is not None and _lp < _gm.start():
+                scalar_loop_intervals.append((_lp, _gm.end()))
+        for _sc_open, _sc_close in scopes:
+            _pre = masked_block[max(0, _sc_open - 120) : _sc_open].rstrip()
+            if re.search(r"\bdo$", _pre):
+                scalar_loop_intervals.append((_sc_open, _sc_close))
+            elif _pre.endswith(")"):
+                _dp = 0
+                _pi = len(_pre) - 1
+                while _pi >= 0:
+                    if _pre[_pi] == ")":
+                        _dp += 1
+                    elif _pre[_pi] == "(":
+                        _dp -= 1
+                        if _dp == 0:
+                            if re.search(r"\b(?:while|for)\s*$", _pre[:_pi]):
+                                scalar_loop_intervals.append((_sc_open, _sc_close))
+                            break
+                    _pi -= 1
+
+        def _scalar_is_disjoint_if_else(def_pos: int, use_pos: int) -> bool:
+            def_sc = _enclosing_scopes(scopes, def_pos)
+            use_sc = _enclosing_scopes(scopes, use_pos)
+            for sc in def_sc:
+                if sc not in use_sc and sc[1] < use_pos:
+                    after = masked_block[sc[1] + 1 : use_pos]
+                    else_m = re.match(r"^\s*else\b", after)
+                    if else_m:
+                        else_end = sc[1] + 1 + else_m.end()
+                        rest_after = masked_block[else_end:]
+                        lb = re.match(r"^\s*\{", rest_after)
+                        if lb:
+                            else_open = else_end + lb.end() - 1
+                            if any(usc[0] == else_open for usc in use_sc):
+                                return True
+                        else:
+                            semi = masked_block.find(";", else_end)
+                            if semi != -1 and use_pos < semi:
+                                return True
+            return False
+
+        def _scalar_event_dominates(ev_pos: int, target_pos: int) -> bool:
+            """Return True iff ev_pos unconditionally executes on every CFG path to target_pos (4927675199)."""
+            if ev_pos >= target_pos:
+                return False
+            ev_sc = _enclosing_scopes(scopes, ev_pos)
+            tgt_sc = _enclosing_scopes(scopes, target_pos)
+            if len(ev_sc) > len(tgt_sc) or ev_sc != tgt_sc[len(tgt_sc) - len(ev_sc) :]:
+                return False
+            stmt_sep = max(
+                masked_block.rfind(";", 0, ev_pos),
+                masked_block.rfind("{", 0, ev_pos),
+                masked_block.rfind("}", 0, ev_pos),
+            )
+            prefix = masked_block[stmt_sep + 1 : ev_pos]
+            if re.search(r"\b(?:if|else|for|while|do|switch)\b|\?", prefix):
+                return False
+            between = masked_block[ev_pos:target_pos]
+            if re.search(r"(?:^|[;{}]\s*)(?:<[^>]+>|[A-Za-z_]\w*)\s*:(?!:)", between, re.MULTILINE):
+                return False
+            if re.search(r"\b(?:case|default)\b", prefix):
+                if re.search(r"\b(?:case|default|break|return|goto)\b", between):
+                    return False
+            return True
+
+        scalar_all_assign_positions: dict[tuple[tuple[int, int], str], list[int]] = {}
+        for _ap_all, _ak_all, _ in scalar_assign_stmts:
+            _ap_list = scalar_all_assign_positions.setdefault(_ak_all, [])
+            if _ap_all not in _ap_list:
+                _ap_list.append(_ap_all)
+
+        def _scalar_def_reaches(
+            def_pos: int,
+            use_pos: int,
+            vkey: tuple[tuple[int, int], str] | None = None,
+        ) -> bool:
+            """Return True iff a write at def_pos reaches use_pos without being dominantly overwritten (4927398582, 4927675199)."""
+            kills = scalar_all_assign_positions.get(vkey, ()) if vkey is not None else ()
+            if def_pos < use_pos and not _scalar_is_disjoint_if_else(def_pos, use_pos):
+                killed_forward = False
+                for k_pos in kills:
+                    if def_pos < k_pos < use_pos and _scalar_event_dominates(k_pos, use_pos):
+                        # Forward path is killed unless a loop carries def_pos around k_pos back to use_pos.
+                        if all(
+                            ls <= k_pos < use_pos
+                            for ls, le in scalar_loop_intervals
+                            if ls <= def_pos <= le and ls <= use_pos <= le
+                        ):
+                            killed_forward = True
+                            break
+                if not killed_forward:
+                    return True
+            for l_start, l_end in scalar_loop_intervals:
+                if l_start <= use_pos <= l_end and l_start <= def_pos <= l_end:
+                    # Back-edge carries def_pos to use_pos unless an unconditional overwrite executes
+                    # between loop header and use_pos on every iteration.
+                    killed_back = any(
+                        l_start <= k_pos < use_pos and _scalar_event_dominates(k_pos, use_pos)
+                        for k_pos in kills
+                    )
+                    if not killed_back:
+                        return True
+            return False
+
         # Origin tuple: (sym, local_key, offset_delta, base_casts, outer_casts, guards_tuple, unresolved_expr, ptr_elem_spec)
-        scalar_table_origins: dict[
+        scalar_table_events: dict[
             tuple[tuple[int, int], str],
-            list[tuple[str, str | None, int, list[list[Any]], list[list[Any]], tuple[int, ...], str | None, tuple[int, bool] | None]],
+            list[tuple[int, tuple[str, str | None, int, list[list[Any]], list[list[Any]], tuple[int, ...], str | None, tuple[int, bool] | None]]],
         ] = {}
-        scalar_const_origins: dict[tuple[tuple[int, int], str], list[int]] = {}
-        scalar_unresolved_assigns: set[tuple[tuple[int, int], str]] = set()
-        scalar_tainted_from_const: set[tuple[tuple[int, int], str]] = set()
+        scalar_const_events: dict[tuple[tuple[int, int], str], list[tuple[int, int]]] = {}
+        scalar_unresolved_positions: dict[tuple[tuple[int, int], str], list[int]] = {}
+        scalar_tainted_const_positions: dict[tuple[tuple[int, int], str], list[int]] = {}
         scalar_copy_edges: list[
             tuple[
                 tuple[tuple[int, int], str],
@@ -5636,6 +5924,20 @@ def _parse_tree_original(
             ]
         ] = []
         scalar_unres_refs: list[tuple[tuple[tuple[int, int], str], tuple[tuple[int, int], str], int]] = []
+
+        def _add_scalar_unresolved(dkey: tuple[tuple[int, int], str], pos: int) -> bool:
+            pts = scalar_unresolved_positions.setdefault(dkey, [])
+            if pos not in pts:
+                pts.append(pos)
+                return True
+            return False
+
+        def _add_scalar_tainted(dkey: tuple[tuple[int, int], str], pos: int) -> bool:
+            pts = scalar_tainted_const_positions.setdefault(dkey, [])
+            if pos not in pts:
+                pts.append(pos)
+                return True
+            return False
 
         def _collect_scalar_rhs(
             dest_key: tuple[tuple[int, int], str],
@@ -5658,12 +5960,12 @@ def _parse_tree_original(
                 return
             if _INT_LITERAL_RE.fullmatch(op):
                 if any_unres:
-                    scalar_unresolved_assigns.add(dest_key)
+                    _add_scalar_unresolved(dest_key, assign_pos)
                     return
                 cval = _apply_c_int_casts(int(op, 0), all_casts)
-                cbucket = scalar_const_origins.setdefault(dest_key, [])
-                if cval not in cbucket:
-                    cbucket.append(cval)
+                cbucket = scalar_const_events.setdefault(dest_key, [])
+                if (assign_pos, cval) not in cbucket:
+                    cbucket.append((assign_pos, cval))
                 return
             arr_parsed = _parse_full_array_operand(
                 op,
@@ -5705,9 +6007,9 @@ def _parse_tree_original(
                     else:
                         unres_str = None
                     entry = (t_sym, t_lkey, offset_delta, list(base_casts), list(eff_outer), guards, unres_str, p_spec)
-                    bucket = scalar_table_origins.setdefault(dest_key, [])
-                    if entry not in bucket:
-                        bucket.append(entry)
+                    bucket = scalar_table_events.setdefault(dest_key, [])
+                    if (assign_pos, entry) not in bucket:
+                        bucket.append((assign_pos, entry))
                 return
             # Check for scalar-to-scalar copy (`id2 = (u16)id1 + 1`).
             split = _split_top_level_additive_offset(op)
@@ -5721,7 +6023,7 @@ def _parse_tree_original(
                 src_key = _resolve_ident_key(assign_pos, s_ident)
                 if src_key == dest_key:
                     if s_delta != 0 or any_unres or s_base_unres or all_casts or s_base_casts:
-                        mutated_scalars.add(dest_key)
+                        _record_mutated_scalar(dest_key, assign_pos)
                     return
                 eff_outer = list(all_casts)
                 if (
@@ -5748,10 +6050,10 @@ def _parse_tree_original(
                 if t_sym == own_shop_offset_tbl:
                     continue
                 entry = (t_sym, t_lkey, 0, [], [], (), op, None)
-                bucket = scalar_table_origins.setdefault(dest_key, [])
-                if entry not in bucket:
-                    bucket.append(entry)
-            if any(ch in op for ch in "+-*/%&|^<>~"):
+                bucket = scalar_table_events.setdefault(dest_key, [])
+                if (assign_pos, entry) not in bucket:
+                    bucket.append((assign_pos, entry))
+            if any(ch in op.replace("->", " ") for ch in "+-*/%&|^<>~!="):
                 for id_m in re.finditer(r"\b([A-Za-z_]\w*)\b", op):
                     src_id = id_m.group(1)
                     if src_id not in _C_KEYWORDS:
@@ -5762,23 +6064,26 @@ def _parse_tree_original(
             if not any_unres and _is_clean_message_field_access(op):
                 return
             # Any other non-literal, non-table assignment (`id = runtime_val;`, `id = foo();`)
-            # invalidates treating a table-backed scalar as exclusively its prior table (4924688499).
+            # invalidates treating a table-backed scalar as exclusively its prior table at downstream uses (4924688499, 4927398582).
             if not (own_shop_offset_tbl and any(ts == own_shop_offset_tbl for ts, _ in unres_tbls)):
-                scalar_unresolved_assigns.add(dest_key)
+                _add_scalar_unresolved(dest_key, assign_pos)
 
         for assign_pos, lhs_key, rhs_txt in scalar_assign_stmts:
             _collect_scalar_rhs(lhs_key, rhs_txt, assign_pos)
 
-        # Fixed-point propagate scalar-to-scalar table & literal provenance with outermost-first casts (4924688538, 4924890995).
-        # Run until true fixed point (bounding cyclic self-increment growth by widening to unresolved).
+        # Flow-sensitive fixed-point propagation of scalar-to-scalar table, literal, and
+        # mutation/unresolved provenance along reaching copy edges (4924688538, 4927398582).
         _MAX_SCALAR_ORIGINS = 128
         max_fp_iters = max(64, len(scalar_copy_edges) * 2 + 4)
         fp_converged = False
         for _ in range(max_fp_iters):
             progressed = False
             for dest_key, src_key, s_delta, s_base_casts, s_outer_casts, s_unres, raw_s, assign_pos in scalar_copy_edges:
-                src_origins = scalar_table_origins.get(src_key)
-                if src_origins:
+                src_tbl_events = [
+                    orig for (sp, orig) in scalar_table_events.get(src_key, ())
+                    if _scalar_def_reaches(sp, assign_pos, src_key)
+                ]
+                if src_tbl_events:
                     assign_enc = _enclosing_scopes(scopes, assign_pos)
                     src_guards = tuple(
                         _dominating_scalar_excluded_sentinels(
@@ -5790,10 +6095,8 @@ def _parse_tree_original(
                             ident_decl_scopes=ident_decl_scopes,
                         )
                     )
-                    bucket = scalar_table_origins.setdefault(dest_key, [])
-                    for t_sym, t_lkey, o_delta, o_base, o_outer, o_guards, o_unres, o_psp in src_origins:
-                        # Only exempt a scalar sentinel guard against raw table values when no offset
-                        # or cast transformed the scalar away from raw element values (4924688569).
+                    bucket = scalar_table_events.setdefault(dest_key, [])
+                    for t_sym, t_lkey, o_delta, o_base, o_outer, o_guards, o_unres, o_psp in src_tbl_events:
                         can_guard_raw = (o_delta == 0 and not o_base and not o_outer)
                         merged_guards = (
                             tuple(sorted(set(o_guards) | set(src_guards)))
@@ -5803,7 +6106,6 @@ def _parse_tree_original(
                         if o_unres or s_unres:
                             new_entry = (t_sym, t_lkey, 0, [], [], merged_guards, o_unres or raw_s, o_psp)
                         elif o_delta == 0:
-                            # Outermost-first cast order: newer casts wrap outside older casts (4924688538).
                             new_entry = (
                                 t_sym,
                                 t_lkey,
@@ -5838,15 +6140,18 @@ def _parse_tree_original(
                             )
                         else:
                             new_entry = (t_sym, t_lkey, 0, [], [], merged_guards, raw_s, o_psp)
-                        if new_entry not in bucket:
+                        if (assign_pos, new_entry) not in bucket:
                             if len(bucket) >= _MAX_SCALAR_ORIGINS:
-                                if dest_key not in scalar_unresolved_assigns:
-                                    scalar_unresolved_assigns.add(dest_key)
+                                if _add_scalar_unresolved(dest_key, assign_pos):
                                     progressed = True
                             else:
-                                bucket.append(new_entry)
+                                bucket.append((assign_pos, new_entry))
                                 progressed = True
-                if src_key in scalar_const_origins:
+                src_const_vals = [
+                    cv for (sp, cv) in scalar_const_events.get(src_key, ())
+                    if _scalar_def_reaches(sp, assign_pos, src_key)
+                ]
+                if src_const_vals:
                     assign_enc = _enclosing_scopes(scopes, assign_pos)
                     src_c_guards = set(
                         _dominating_scalar_excluded_sentinels(
@@ -5858,107 +6163,128 @@ def _parse_tree_original(
                             ident_decl_scopes=ident_decl_scopes,
                         )
                     )
-                    cbucket = scalar_const_origins.setdefault(dest_key, [])
-                    for cv in scalar_const_origins[src_key]:
+                    cbucket = scalar_const_events.setdefault(dest_key, [])
+                    for cv in src_const_vals:
                         if cv in src_c_guards:
                             continue
                         if s_unres:
-                            if dest_key not in scalar_unresolved_assigns:
-                                scalar_unresolved_assigns.add(dest_key)
+                            if _add_scalar_unresolved(dest_key, assign_pos):
                                 progressed = True
                         else:
                             eff_cv = _apply_c_int_casts(
                                 _apply_c_int_casts(cv, s_base_casts) + s_delta, s_outer_casts
                             )
-                            if eff_cv not in cbucket:
+                            if (assign_pos, eff_cv) not in cbucket:
                                 if len(cbucket) >= _MAX_SCALAR_ORIGINS:
-                                    if dest_key not in scalar_unresolved_assigns:
-                                        scalar_unresolved_assigns.add(dest_key)
+                                    if _add_scalar_unresolved(dest_key, assign_pos):
                                         progressed = True
                                 else:
-                                    cbucket.append(eff_cv)
+                                    cbucket.append((assign_pos, eff_cv))
                                     progressed = True
-                if src_key in mutated_scalars and dest_key not in mutated_scalars:
-                    mutated_scalars.add(dest_key)
-                    progressed = True
-                if src_key in scalar_unresolved_assigns and dest_key not in scalar_unresolved_assigns:
-                    scalar_unresolved_assigns.add(dest_key)
-                    progressed = True
-                if src_key in scalar_tainted_from_const and dest_key not in scalar_tainted_from_const:
-                    scalar_tainted_from_const.add(dest_key)
-                    progressed = True
-            for dest_key, src_key, _apos in scalar_unres_refs:
-                src_origins = scalar_table_origins.get(src_key)
-                if src_origins:
-                    bucket = scalar_table_origins.setdefault(dest_key, [])
-                    for t_sym, t_lkey, *_ in src_origins:
+                if any(_scalar_def_reaches(mp, assign_pos, src_key) for mp in mutated_scalar_positions.get(src_key, ())):
+                    if assign_pos not in mutated_scalar_positions.get(dest_key, ()):
+                        _record_mutated_scalar(dest_key, assign_pos)
+                        progressed = True
+                if any(_scalar_def_reaches(up, assign_pos, src_key) for up in scalar_unresolved_positions.get(src_key, ())):
+                    if _add_scalar_unresolved(dest_key, assign_pos):
+                        progressed = True
+                if any(_scalar_def_reaches(tp, assign_pos, src_key) for tp in scalar_tainted_const_positions.get(src_key, ())):
+                    if _add_scalar_tainted(dest_key, assign_pos):
+                        progressed = True
+            for dest_key, src_key, u_pos in scalar_unres_refs:
+                src_tbl_u = [
+                    orig for (sp, orig) in scalar_table_events.get(src_key, ())
+                    if _scalar_def_reaches(sp, u_pos)
+                ]
+                if src_tbl_u:
+                    bucket = scalar_table_events.setdefault(dest_key, [])
+                    for t_sym, t_lkey, *_ in src_tbl_u:
                         new_entry = (t_sym, t_lkey, 0, [], [], (), f"arithmetic over {src_key[1]}", None)
-                        if new_entry not in bucket:
-                            bucket.append(new_entry)
+                        if (u_pos, new_entry) not in bucket:
+                            bucket.append((u_pos, new_entry))
                             progressed = True
                 if (
-                    src_key in scalar_const_origins or src_key in scalar_tainted_from_const
-                ) and dest_key not in scalar_tainted_from_const:
-                    scalar_tainted_from_const.add(dest_key)
-                    scalar_unresolved_assigns.add(dest_key)
-                    progressed = True
-                elif (
-                    (src_key in mutated_scalars or src_key in scalar_unresolved_assigns)
-                    and dest_key not in scalar_unresolved_assigns
+                    any(_scalar_def_reaches(sp, u_pos) for sp, _ in scalar_const_events.get(src_key, ()))
+                    or any(_scalar_def_reaches(tp, u_pos) for tp in scalar_tainted_const_positions.get(src_key, ()))
                 ):
-                    scalar_unresolved_assigns.add(dest_key)
-                    progressed = True
+                    changed_t = _add_scalar_tainted(dest_key, u_pos)
+                    changed_u = _add_scalar_unresolved(dest_key, u_pos)
+                    if changed_t or changed_u:
+                        progressed = True
+                elif (
+                    any(_scalar_def_reaches(mp, u_pos) for mp in mutated_scalar_positions.get(src_key, ()))
+                    or any(_scalar_def_reaches(up, u_pos) for up in scalar_unresolved_positions.get(src_key, ()))
+                ):
+                    if _add_scalar_unresolved(dest_key, u_pos):
+                        progressed = True
             if not progressed:
                 fp_converged = True
                 break
         if not fp_converged:
-            for dest_key, *_ in scalar_copy_edges:
-                scalar_unresolved_assigns.add(dest_key)
+            for dest_key, *_, assign_pos in scalar_copy_edges:
+                _add_scalar_unresolved(dest_key, assign_pos)
 
         # If a table-backed or literal-backed scalar is reassigned from an untracked
-        # scalar/parameter (`int id = sIds[i]; id = dyn;`), its value set is no longer finite (4924688499),
-        # and that unresolved/mutated state must propagate to downstream copies (4925050908).
-        for dest_key, src_key, *_ in scalar_copy_edges:
-            if (
-                (dest_key in scalar_table_origins or dest_key in scalar_const_origins)
-                and src_key not in scalar_table_origins
-                and src_key not in scalar_const_origins
+        # scalar/parameter (`int id = sIds[i]; id = dyn;`), record that reassignment at
+        # assign_pos (flow-sensitively, so earlier uses are not rejected, 4927398582)
+        # and propagate to downstream copies (4925050908).
+        for dest_key, src_key, *_, assign_pos in scalar_copy_edges:
+            src_has_reaching_finite = (
+                any(_scalar_def_reaches(sp, assign_pos) for sp, _ in scalar_table_events.get(src_key, ()))
+                or any(_scalar_def_reaches(sp, assign_pos) for sp, _ in scalar_const_events.get(src_key, ()))
+            )
+            if not src_has_reaching_finite and (
+                dest_key in scalar_table_events or dest_key in scalar_const_events
             ):
-                scalar_unresolved_assigns.add(dest_key)
+                _add_scalar_unresolved(dest_key, assign_pos)
         for _ in range(max_fp_iters):
             taint_progressed = False
-            for dest_key, src_key, *_ in scalar_copy_edges:
-                if src_key in mutated_scalars and dest_key not in mutated_scalars:
-                    mutated_scalars.add(dest_key)
-                    taint_progressed = True
-                if src_key in scalar_unresolved_assigns and dest_key not in scalar_unresolved_assigns:
-                    scalar_unresolved_assigns.add(dest_key)
-                    taint_progressed = True
-                if src_key in scalar_tainted_from_const and dest_key not in scalar_tainted_from_const:
-                    scalar_tainted_from_const.add(dest_key)
-                    taint_progressed = True
+            for dest_key, src_key, *_, assign_pos in scalar_copy_edges:
+                if any(_scalar_def_reaches(mp, assign_pos) for mp in mutated_scalar_positions.get(src_key, ())):
+                    if assign_pos not in mutated_scalar_positions.get(dest_key, ()):
+                        _record_mutated_scalar(dest_key, assign_pos)
+                        taint_progressed = True
+                if any(_scalar_def_reaches(up, assign_pos) for up in scalar_unresolved_positions.get(src_key, ())):
+                    if _add_scalar_unresolved(dest_key, assign_pos):
+                        taint_progressed = True
+                if any(_scalar_def_reaches(tp, assign_pos) for tp in scalar_tainted_const_positions.get(src_key, ())):
+                    if _add_scalar_tainted(dest_key, assign_pos):
+                        taint_progressed = True
             if not taint_progressed:
                 break
 
-        for mkey in list(scalar_table_origins):
-            if mkey in mutated_scalars:
-                bucket = scalar_table_origins[mkey]
-                extras = [
-                    (t_sym, t_lkey, 0, [], [], (), f"mutated scalar {mkey[1]}", None)
-                    for (t_sym, t_lkey, *_) in bucket
-                ]
-                for ex in extras:
-                    if ex not in bucket:
-                        bucket.append(ex)
-            if mkey in scalar_unresolved_assigns:
-                bucket = scalar_table_origins[mkey]
-                extras = [
-                    (t_sym, t_lkey, 0, [], [], (), f"reassigned scalar {mkey[1]}", None)
-                    for (t_sym, t_lkey, *_) in bucket
-                ]
-                for ex in extras:
-                    if ex not in bucket:
-                        bucket.append(ex)
+        def _reaching_scalar_state(
+            vkey: tuple[tuple[int, int], str], use_pos: int
+        ) -> tuple[
+            list[tuple[str, str | None, int, list[list[Any]], list[list[Any]], tuple[int, ...], str | None, tuple[int, bool] | None]],
+            list[int],
+            bool,
+            bool,
+            bool,
+        ]:
+            """Return (table_origins, const_vals, is_mutated, is_unresolved, is_tainted) reaching use_pos."""
+            tbls: list[tuple[str, str | None, int, list[list[Any]], list[list[Any]], tuple[int, ...], str | None, tuple[int, bool] | None]] = []
+            for p, orig in scalar_table_events.get(vkey, ()):
+                if _scalar_def_reaches(p, use_pos, vkey) and orig not in tbls:
+                    tbls.append(orig)
+            consts: list[int] = []
+            for p, cv in scalar_const_events.get(vkey, ()):
+                if _scalar_def_reaches(p, use_pos, vkey) and cv not in consts:
+                    consts.append(cv)
+            is_mut = any(_scalar_def_reaches(p, use_pos, vkey) for p in mutated_scalar_positions.get(vkey, ()))
+            is_unres = any(_scalar_def_reaches(p, use_pos, vkey) for p in scalar_unresolved_positions.get(vkey, ()))
+            is_taint = any(_scalar_def_reaches(p, use_pos, vkey) for p in scalar_tainted_const_positions.get(vkey, ()))
+            if tbls and is_mut:
+                for t_sym, t_lkey, *_ in list(tbls):
+                    ex = (t_sym, t_lkey, 0, [], [], (), f"mutated scalar {vkey[1]}", None)
+                    if ex not in tbls:
+                        tbls.append(ex)
+            if tbls and is_unres:
+                for t_sym, t_lkey, *_ in list(tbls):
+                    ex = (t_sym, t_lkey, 0, [], [], (), f"reassigned scalar {vkey[1]}", None)
+                    if ex not in tbls:
+                        tbls.append(ex)
+            return tbls, consts, is_mut, is_unres, is_taint
 
         def _combine_scalar_origin_with_use(
             origin: tuple[str, str | None, int, list[list[Any]], list[list[Any]], tuple[int, ...], str | None, tuple[int, bool] | None],
@@ -6151,10 +6477,18 @@ def _parse_tree_original(
                 typedef_int_specs=typedef_int_specs,
             )
             s_vkey = _resolve_ident_key(pos, s_ident) if re.fullmatch(r"[A-Za-z_]\w*", s_ident) else None
+            if s_vkey is not None:
+                r_tbls, r_consts, r_mut, r_unres, r_taint = _reaching_scalar_state(s_vkey, pos)
+            else:
+                r_tbls, r_consts, r_mut, r_unres, r_taint = ([], [], False, False, False)
             if s_vkey is not None and (
-                s_vkey in scalar_table_origins
-                or s_vkey in scalar_const_origins
-                or s_vkey in scalar_tainted_from_const
+                r_tbls
+                or r_consts
+                or r_taint
+                or (
+                    (r_mut or r_unres)
+                    and (s_vkey in scalar_table_events or s_vkey in scalar_const_events)
+                )
             ):
                 eff_outer = list(all_casts)
                 if (
@@ -6173,7 +6507,7 @@ def _parse_tree_original(
                     enclosing_call_scopes=pos_enc,
                     ident_decl_scopes=ident_decl_scopes,
                 )
-                for origin in scalar_table_origins.get(s_vkey, ()):
+                for origin in r_tbls:
                     t_sym, t_lkey, c_delta, c_base, c_outer, c_guards, c_unres, c_psp = _combine_scalar_origin_with_use(
                         origin, use_delta, s_base_casts, eff_outer, any_unres or s_base_unres, raw_expr.strip(), sc_guards
                     )
@@ -6198,12 +6532,8 @@ def _parse_tree_original(
                         if c_guards:
                             fref["guarded_sentinels"] = c_guards
                     field_table_refs.append(fref)
-                # Validate literal-backed scalars both standalone and alongside table provenance (4924688499, 4924891033, 4925050908).
-                if s_vkey not in scalar_table_origins and (
-                    s_vkey in mutated_scalars
-                    or s_vkey in scalar_unresolved_assigns
-                    or s_vkey in scalar_tainted_from_const
-                ):
+                # Validate literal-backed scalars both standalone and alongside table provenance (4924688499, 4924891033, 4925050908, 4927398582).
+                if not r_tbls and (r_mut or r_unres or r_taint):
                     local_fields.append({
                         "symbol": field_symbol,
                         "struct": struct_label,
@@ -6212,7 +6542,7 @@ def _parse_tree_original(
                         "unresolved_mutation": unresolved_label or raw_expr.strip(),
                     })
                     return
-                for cv in scalar_const_origins.get(s_vkey, ()):
+                for cv in r_consts:
                     if cv in sc_guards:
                         continue
                     if any_unres or s_base_unres:
@@ -6249,7 +6579,7 @@ def _parse_tree_original(
                     })
                 return
             rhs_no_arrow = raw_expr.replace("->", " ")
-            has_arith = bool(re.search(r"[+\-*/%&|^~]|<<|>>", rhs_no_arrow))
+            has_arith = bool(re.search(r"[+\-*/%&|^~<>!=]", rhs_no_arrow))
             if strict_unresolved or any_unres or has_arith:
                 local_fields.append({
                     "symbol": field_symbol,
@@ -6392,6 +6722,7 @@ def _parse_tree_original(
             "Text_InsertDrawString",
             "Text_InsertDrawNumberOrBlank",
             "PutDrawText",
+            "PutDrawTextCentered",
         ))
         def _is_null_text_handle(expr_txt: str) -> bool:
             norm = _norm_text_handle(expr_txt)
@@ -6400,16 +6731,452 @@ def _parse_tree_original(
             parsed = _parse_int_lit_simple(expr_txt)
             return parsed == 0
 
-        text_alloc_events: list[tuple[int, str, int | None]] = []
+        # Precompute TU-wide font-object glyph styles so SetTextFont(&gKnownSysFont) retains
+        # proven system style while unknown/mixed fonts conservatively enforce both (4927241259).
+        tu_font_styles: dict[str, set[str]] = {}
+        _TU_FONT_RE = re.compile(
+            r"\b(InitTextFont|ResetText|InitSystemTextFont|InitTalkTextFont|SetTextFont|SetTextFontGlyphs)\s*\("
+        )
+        _tu_cur_font = "__default__"
+        for tf_m in _TU_FONT_RE.finditer(dump_text):
+            tf_fn = tf_m.group(1)
+            tf_open = tf_m.end() - 1
+            tf_close = _matching_paren(dump_text, tf_open)
+            if tf_close is None:
+                continue
+            tf_args = _split_top_level(dump_text[tf_open + 1 : tf_close], ",")
+            if tf_fn == "InitTextFont":
+                fk = "__default__" if (not tf_args or _is_null_text_handle(tf_args[0])) else _norm_text_handle(tf_args[0])
+                _tu_cur_font = fk
+                tu_font_styles.setdefault(fk, set()).add("system")
+            elif tf_fn == "ResetText":
+                _tu_cur_font = "__default__"
+                tu_font_styles.setdefault("__default__", set()).add("system")
+            elif tf_fn == "SetTextFont" and tf_args:
+                _tu_cur_font = "__default__" if _is_null_text_handle(tf_args[0]) else _norm_text_handle(tf_args[0])
+            elif tf_fn == "InitSystemTextFont":
+                tu_font_styles.setdefault(_tu_cur_font, set()).add("system")
+            elif tf_fn == "InitTalkTextFont":
+                tu_font_styles.setdefault(_tu_cur_font, set()).add("talk")
+            elif tf_fn == "SetTextFontGlyphs" and tf_args:
+                gv = _parse_int_lit_simple(tf_args[0])
+                if gv == 1:
+                    tu_font_styles.setdefault(_tu_cur_font, set()).add("talk")
+                elif gv == 0:
+                    tu_font_styles.setdefault(_tu_cur_font, set()).add("system")
+                else:
+                    tu_font_styles.setdefault(_tu_cur_font, set()).update(("system", "talk"))
+
+        # Collect backward-jump and structured loop intervals inside this function so cumulative
+        # Text_Skip advances inside a loop are treated as unknown unless reset per iteration (4927241408).
+        loop_intervals: list[tuple[int, int]] = []
+        label_first_pos: dict[str, int] = {}
+        for lm in re.finditer(r"(?:^|[;{}]\s*)(<[^>]+>|[A-Za-z_]\w*)\s*:(?!:)", masked_block, re.MULTILINE):
+            lname = lm.group(1)
+            if lname not in ("default",) and lname not in label_first_pos:
+                label_first_pos[lname] = lm.start(1)
+        for gm in re.finditer(r"\bgoto\s+(<[^>]+>|[A-Za-z_]\w*)\s*;", masked_block):
+            tgt_lbl = gm.group(1)
+            lpos = label_first_pos.get(tgt_lbl)
+            if lpos is not None and lpos < gm.start():
+                loop_intervals.append((lpos, gm.end()))
+        for sc_open, sc_close in scopes:
+            pre_sc = masked_block[max(0, sc_open - 120) : sc_open].rstrip()
+            if re.search(r"\bdo$", pre_sc):
+                loop_intervals.append((sc_open, sc_close))
+            elif pre_sc.endswith(")"):
+                # Check matching '(' for `while (...)` or `for (...)`
+                depth_p = 0
+                p_idx = len(pre_sc) - 1
+                while p_idx >= 0:
+                    if pre_sc[p_idx] == ")":
+                        depth_p += 1
+                    elif pre_sc[p_idx] == "(":
+                        depth_p -= 1
+                        if depth_p == 0:
+                            if re.search(r"\b(?:while|for)\s*$", pre_sc[:p_idx]):
+                                loop_intervals.append((sc_open, sc_close))
+                            break
+                    p_idx -= 1
+
+        # Collect local Text* pointer alias definitions (e.g. `struct Text *p = &th;`,
+        # `p = q;`, `p = flag ? &a : &b;`) to unify object identity across spellings (4927241349).
+        text_ptr_alias_events: list[tuple[int, str, tuple[str, ...]]] = []
+        for am in re.finditer(r"(?<![=!<>.\w>])([A-Za-z_]\w*)\s*=(?!=)([^;]+);", masked_block):
+            a_var = am.group(1)
+            if a_var in _C_KEYWORDS:
+                continue
+            a_pos = am.start(1)
+            a_rhs_raw = block[am.start(2) : am.end(2)].strip()
+            if not a_rhs_raw:
+                continue
+            # Split top-level ternary branches for alias targets.
+            rhs_branches: list[str] = []
+            _work_rhs = [a_rhs_raw]
+            while _work_rhs:
+                cur_r = _work_rhs.pop().strip()
+                cur_clean, _, _ = _strip_tree_casts_checked(
+                    cur_r,
+                    plain_char_signed=plain_char_signed,
+                    typedef_int_specs=typedef_int_specs,
+                )
+                tern_r = _split_top_level_ternary(cur_clean)
+                if tern_r is not None:
+                    _work_rhs.append(tern_r[0])
+                    _work_rhs.append(tern_r[1])
+                else:
+                    rhs_branches.append(cur_clean)
+            norm_targets: list[str] = []
+            for rb in rhs_branches:
+                nk = _norm_text_handle(rb)
+                if nk:
+                    # Normalize `&arr[0]` / `(T*)arr` / `&th` cleanly.
+                    if nk not in norm_targets:
+                        norm_targets.append(nk)
+            if norm_targets:
+                text_ptr_alias_events.append((a_pos, a_var, tuple(norm_targets)))
+
+        def _is_disjoint_if_else_early(ev_pos: int, target_pos: int) -> bool:
+            ev_sc = _enclosing_scopes(scopes, ev_pos)
+            tgt_sc = _enclosing_scopes(scopes, target_pos)
+            for sc in ev_sc:
+                if sc not in tgt_sc and sc[1] < target_pos:
+                    after = masked_block[sc[1] + 1 : target_pos]
+                    if re.match(r"^\s*else\b", after):
+                        else_m = re.match(r"^\s*else\b", after)
+                        assert else_m is not None
+                        else_end = sc[1] + 1 + else_m.end()
+                        rest_after_else = masked_block[else_end:]
+                        lbrace_m = re.match(r"^\s*\{", rest_after_else)
+                        if lbrace_m:
+                            else_open = else_end + lbrace_m.end() - 1
+                            for tsc in tgt_sc:
+                                if tsc[0] == else_open:
+                                    return True
+                        else:
+                            semi = masked_block.find(";", else_end)
+                            if semi != -1 and target_pos < semi:
+                                return True
+            return False
+
+        def _event_dominates_early(ev_pos: int, target_pos: int) -> bool:
+            if ev_pos >= target_pos:
+                return False
+            ev_sc = _enclosing_scopes(scopes, ev_pos)
+            tgt_sc = _enclosing_scopes(scopes, target_pos)
+            if len(ev_sc) > len(tgt_sc) or ev_sc != tgt_sc[len(tgt_sc) - len(ev_sc) :]:
+                return False
+            stmt_sep = max(
+                masked_block.rfind(";", 0, ev_pos),
+                masked_block.rfind("{", 0, ev_pos),
+                masked_block.rfind("}", 0, ev_pos),
+            )
+            prefix = masked_block[stmt_sep + 1 : ev_pos]
+            if re.search(r"\b(?:if|else|for|while|do|switch)\b|\?", prefix):
+                return False
+            between = masked_block[ev_pos:target_pos]
+            if re.search(r"(?:^|[;{}]\s*)(?:<[^>]+>|[A-Za-z_]\w*)\s*:(?!:)", between, re.MULTILINE):
+                return False
+            if re.search(r"\b(?:case|default)\b", prefix):
+                if re.search(r"\b(?:case|default|break|return|goto)\b", between):
+                    return False
+            return True
+
+        def _resolve_text_handle_keys(expr_txt: str, at_pos: int) -> tuple[str, ...]:
+            """Resolve a Text* expression to canonical object identity key(s) at assignment time (4927241349, 4927564291)."""
+            hkey = _norm_text_handle(expr_txt)
+            if not hkey:
+                return ()
+            out: list[str] = []
+            visited: set[tuple[str, int]] = set()
+            queue: list[tuple[str, int]] = [(hkey, at_pos)]
+
+            def _alias_def_reaches(ap: int, cur_p: int) -> bool:
+                if ap < cur_p and not _is_disjoint_if_else_early(ap, cur_p):
+                    return True
+                for l_start, l_end in loop_intervals:
+                    if l_start <= cur_p <= l_end and l_start <= ap <= l_end:
+                        return True
+                return False
+
+            while queue:
+                cur, cur_pos = queue.pop(0)
+                state = (cur, cur_pos)
+                if state in visited:
+                    continue
+                visited.add(state)
+                if re.fullmatch(r"[A-Za-z_]\w*", cur):
+                    reaching_tgts: list[tuple[int, str]] = []
+                    for ap, av, atgts in text_ptr_alias_events:
+                        if av != cur or not _alias_def_reaches(ap, cur_pos):
+                            continue
+                        in_shared_loop = any(
+                            ls <= cur_pos <= le and ls <= ap <= le for ls, le in loop_intervals
+                        )
+                        if ap < cur_pos and _event_dominates_early(ap, cur_pos) and not in_shared_loop:
+                            reaching_tgts = [(ap, t) for t in atgts]
+                        else:
+                            for t in atgts:
+                                if (ap, t) not in reaching_tgts:
+                                    reaching_tgts.append((ap, t))
+                    if reaching_tgts:
+                        for ap_t, t in reaching_tgts:
+                            if (t, ap_t) not in visited:
+                                queue.append((t, ap_t))
+                        continue
+                if cur not in out:
+                    out.append(cur)
+            return tuple(out) if out else (hkey,)
+
+        # Bind auto-sizing proofs strictly to reaching assignments AND measured string payloads
+        # (invalidating on reassignment/mutation and rejecting unrelated strings, 4927785420).
+        _auto_var_defs: dict[str, list[tuple[int, str]]] = {}
+        for _am in re.finditer(r"(?<![=!<>.\w>])([A-Za-z_]\w*)\s*=(?!=)([^;]+);", masked_block):
+            _av = _am.group(1)
+            if _av in _C_KEYWORDS:
+                continue
+            _auto_var_defs.setdefault(_av, []).append((_am.start(1), block[_am.start(2) : _am.end(2)].strip()))
+        for _mm in _SCALAR_MUTATE_RE.finditer(masked_block):
+            _mv = _mm.group(1) or _mm.group(2)
+            if _mv and _mv not in _C_KEYWORDS:
+                _auto_var_defs.setdefault(_mv, []).append((_mm.start(), "<mutated>"))
+
+        def _auto_reaching_defs(var_name: str, at_pos: int) -> list[tuple[int, str]]:
+            defs = _auto_var_defs.get(var_name)
+            if not defs:
+                return []
+            reaching: list[tuple[int, str]] = []
+            for dp, rhs in defs:
+                reaches = False
+                if dp < at_pos and not _is_disjoint_if_else_early(dp, at_pos):
+                    reaches = True
+                else:
+                    for ls, le in loop_intervals:
+                        if ls <= at_pos <= le and ls <= dp <= le:
+                            reaches = True
+                            break
+                if not reaches:
+                    continue
+                # Check if another assignment to var_name dominantly kills dp before at_pos.
+                killed = False
+                if dp < at_pos:
+                    for kp, _ in defs:
+                        if dp < kp < at_pos and _event_dominates_early(kp, at_pos):
+                            if all(
+                                ls <= kp < at_pos
+                                for ls, le in loop_intervals
+                                if ls <= dp <= le and ls <= at_pos <= le
+                            ):
+                                killed = True
+                                break
+                else:
+                    killed = all(
+                        any(ls <= kp < at_pos and _event_dominates_early(kp, at_pos) for kp, _ in defs)
+                        for ls, le in loop_intervals
+                        if ls <= at_pos <= le and ls <= dp <= le
+                    )
+                if not killed:
+                    reaching.append((dp, rhs))
+            return reaching
+
+        def _extract_balanced_call_arg(expr_txt: str, fn_name: str) -> str | None:
+            m_fn = re.match(rf"^{re.escape(fn_name)}\s*\(", expr_txt)
+            if not m_fn:
+                return None
+            op_i = m_fn.end() - 1
+            cl_i = _matching_paren(expr_txt, op_i)
+            if cl_i is None or expr_txt[cl_i + 1 :].strip():
+                return None
+            return expr_txt[op_i + 1 : cl_i].strip()
+
+        def _resolve_str_payload_keys(str_expr: str, at_pos: int, depth: int = 0) -> frozenset[str]:
+            if depth > 6:
+                return frozenset()
+            cleaned, _, _ = _strip_tree_casts_checked(
+                str_expr.strip(),
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            if not cleaned:
+                return frozenset()
+            for dec_fn in ("GetStringFromIndex", "GetStringFromIndexInBuffer", "GetStringFromIndexInBufferWithLimit"):
+                arg_body = _extract_balanced_call_arg(cleaned, dec_fn)
+                if arg_body is not None:
+                    d_args = _split_top_level(arg_body, ",")
+                    if d_args:
+                        lit_id = _parse_int_lit_simple(d_args[0])
+                        if lit_id is not None:
+                            return frozenset((f"msg:{lit_id}",))
+                    return frozenset()
+            if re.fullmatch(r"[A-Za-z_]\w*", cleaned) and cleaned not in _C_KEYWORDS:
+                rdefs = _auto_reaching_defs(cleaned, at_pos)
+                if not rdefs:
+                    return frozenset()
+                keys: set[str] = set()
+                for dp, rhs in rdefs:
+                    keys.add(f"var:{cleaned}@{dp}")
+                    sub = _resolve_str_payload_keys(rhs, dp, depth + 1)
+                    keys.update(sub)
+                return frozenset(keys)
+            return frozenset()
+
+        def _eval_proven_px_sum(expr_txt: str, at_pos: int, depth: int = 0) -> tuple[bool, frozenset[str]]:
+            if depth > 8:
+                return (False, frozenset())
+            cleaned, _, _ = _strip_tree_casts_checked(
+                expr_txt.strip(),
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            if not cleaned or cleaned == "<mutated>":
+                return (False, frozenset())
+            terms = _split_top_level(cleaned, "+")
+            has_proven = False
+            payloads: set[str] = set()
+            for term in terms:
+                t_clean, _, _ = _strip_tree_casts_checked(
+                    term.strip(),
+                    plain_char_signed=plain_char_signed,
+                    typedef_int_specs=typedef_int_specs,
+                )
+                len_arg = _extract_balanced_call_arg(t_clean, "GetStringTextLen")
+                if len_arg is not None:
+                    has_proven = True
+                    payloads.update(_resolve_str_payload_keys(len_arg, at_pos))
+                    continue
+                if len(_split_top_level(t_clean, "+")) >= 2:
+                    ok_sub, keys_sub = _eval_proven_px_sum(t_clean, at_pos, depth + 1)
+                    if not ok_sub:
+                        return (False, frozenset())
+                    has_proven = True
+                    payloads.update(keys_sub)
+                    continue
+                lit_v = _parse_int_lit_simple(t_clean)
+                if lit_v is not None and lit_v >= 0:
+                    continue
+                if re.fullmatch(r"[A-Za-z_]\w*", t_clean) and t_clean not in _C_KEYWORDS:
+                    rdefs = _auto_reaching_defs(t_clean, at_pos)
+                    if not rdefs:
+                        return (False, frozenset())
+                    var_all_ok = True
+                    var_has_measured = False
+                    var_payloads: set[str] = set()
+                    for dp, rhs in rdefs:
+                        ok_d, keys_d = _eval_proven_px_sum(rhs, dp, depth + 1)
+                        if ok_d:
+                            var_has_measured = True
+                            var_payloads.update(keys_d)
+                        else:
+                            # Allow a branch that sets a non-negative base padding literal (e.g. `width2 = 0x10`)
+                            # ONLY when another term in this sum already provides GetStringTextLen.
+                            lit_d = _parse_int_lit_simple(rhs)
+                            if lit_d is None or lit_d < 0:
+                                var_all_ok = False
+                                break
+                    if not var_all_ok:
+                        return (False, frozenset())
+                    if var_has_measured:
+                        has_proven = True
+                        payloads.update(var_payloads)
+                    continue
+                return (False, frozenset())
+            return (has_proven, frozenset(payloads))
+
+        def _eval_proven_tile_width(expr_txt: str, at_pos: int, depth: int = 0) -> frozenset[str] | None:
+            if depth > 8:
+                return None
+            cleaned, _, _ = _strip_tree_casts_checked(
+                expr_txt.strip(),
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            if not cleaned or cleaned == "<mutated>":
+                return None
+            sl_arg = _extract_balanced_call_arg(cleaned, "strlen")
+            if sl_arg is not None:
+                pks = _resolve_str_payload_keys(sl_arg, at_pos)
+                return pks if pks else None
+            if re.fullmatch(r"[A-Za-z_]\w*", cleaned) and cleaned not in _C_KEYWORDS:
+                rdefs = _auto_reaching_defs(cleaned, at_pos)
+                if not rdefs:
+                    return None
+                all_keys: set[str] = set()
+                for dp, rhs in rdefs:
+                    rk = _eval_proven_tile_width(rhs, dp, depth + 1)
+                    if rk is None:
+                        return None
+                    all_keys.update(rk)
+                return frozenset(all_keys) if all_keys else None
+            # Form 1: `(px_sum + C) >> 3` or `(px_sum + C) / 8` with C >= 7
+            m_div = re.match(r"^(.*)\s*(>>|/)\s*(0x[0-9a-fA-F]+|\d+)[uUlL]*$", cleaned, re.DOTALL)
+            if m_div:
+                lhs_raw, op_div, rhs_lit = m_div.group(1).strip(), m_div.group(2), int(m_div.group(3), 0)
+                if (op_div == ">>" and rhs_lit == 3) or (op_div == "/" and rhs_lit == 8):
+                    lhs_clean, _, _ = _strip_tree_casts_checked(
+                        lhs_raw,
+                        plain_char_signed=plain_char_signed,
+                        typedef_int_specs=typedef_int_specs,
+                    )
+                    terms = _split_top_level(lhs_clean, "+")
+                    if len(terms) >= 2:
+                        const_sum = 0
+                        non_const: list[str] = []
+                        ok_terms = True
+                        for term in terms:
+                            lit_v = _parse_int_lit_simple(term)
+                            if lit_v is not None:
+                                if lit_v < 0:
+                                    ok_terms = False
+                                    break
+                                const_sum += lit_v
+                            else:
+                                non_const.append(term)
+                        if ok_terms and const_sum >= 7 and non_const:
+                            ok_px, pks = _eval_proven_px_sum(" + ".join(non_const), at_pos, depth + 1)
+                            if ok_px and pks:
+                                return pks
+            # Form 2: `(px_sum >> 3) + C` or `(px_sum / 8) + C` with C >= 1
+            sum_parts = _split_top_level(cleaned, "+")
+            if len(sum_parts) >= 2:
+                const_sum = 0
+                div_parts: list[str] = []
+                ok_p = True
+                for p in sum_parts:
+                    lv = _parse_int_lit_simple(p)
+                    if lv is not None:
+                        if lv < 0:
+                            ok_p = False
+                            break
+                        const_sum += lv
+                    else:
+                        div_parts.append(p.strip())
+                if ok_p and const_sum >= 1 and len(div_parts) == 1:
+                    dp_clean, _, _ = _strip_tree_casts_checked(
+                        div_parts[0],
+                        plain_char_signed=plain_char_signed,
+                        typedef_int_specs=typedef_int_specs,
+                    )
+                    m_d2 = re.match(r"^(.*)\s*(>>|/)\s*(0x[0-9a-fA-F]+|\d+)[uUlL]*$", dp_clean, re.DOTALL)
+                    if m_d2:
+                        op2, rhs2 = m_d2.group(2), int(m_d2.group(3), 0)
+                        if (op2 == ">>" and rhs2 == 3) or (op2 == "/" and rhs2 == 8):
+                            ok_px, pks = _eval_proven_px_sum(m_d2.group(1), at_pos, depth + 1)
+                            if ok_px and pks:
+                                return pks
+            return None
+
+        text_alloc_events: list[tuple[int, str, int | str | tuple[str, frozenset[str]]]] = []
         text_cursor_events: list[tuple[int, str, str, int | None]] = []
+        text_glyph_style_events: list[tuple[int, str]] = []
         _TEXT_EVENT_RE = re.compile(
             r"\b("
             r"InitText|InitTextDb|InitSpriteText|ClearText|SpriteText_Clear|"
+            r"SetTextFontGlyphs|InitTalkTextFont|InitSystemTextFont|InitTextFont|ResetText|SetTextFont|"
             r"Text_SetCursor|Text_SetParams|Text_Skip|"
             r"Text_DrawString|Text_AppendString|Text_DrawNumber|Text_DrawNumberOrSpace|"
             r"Text_DrawNumberOrBlank|Text_DrawCharacter|Text_DrawStringASCII|"
             r"Text_DrawCharacterAscii|Text_InsertDrawString|Text_InsertDrawNumberOrBlank|"
-            r"PutDrawText"
+            r"PutDrawText|PutDrawTextCentered"
             r")\s*\("
         )
         for th_m in _TEXT_EVENT_RE.finditer(masked_block):
@@ -6419,28 +7186,73 @@ def _parse_tree_original(
             if th_close is None:
                 continue
             th_args = _split_top_level(block[th_open + 1 : th_close], ",")
+            if th_fn == "InitTalkTextFont":
+                text_glyph_style_events.append((th_m.start(), "talk"))
+                continue
+            if th_fn in ("InitSystemTextFont", "InitTextFont", "ResetText"):
+                text_glyph_style_events.append((th_m.start(), "system"))
+                continue
+            if th_fn == "SetTextFont":
+                if not th_args:
+                    text_glyph_style_events.append((th_m.start(), "both"))
+                elif _is_null_text_handle(th_args[0]):
+                    def_styles = tu_font_styles.get("__default__", {"system"})
+                    if def_styles == {"talk"}:
+                        text_glyph_style_events.append((th_m.start(), "talk"))
+                    elif def_styles <= {"system"}:
+                        text_glyph_style_events.append((th_m.start(), "system"))
+                    else:
+                        text_glyph_style_events.append((th_m.start(), "both"))
+                else:
+                    fk = _norm_text_handle(th_args[0])
+                    f_styles = tu_font_styles.get(fk)
+                    if f_styles == {"system"}:
+                        text_glyph_style_events.append((th_m.start(), "system"))
+                    elif f_styles == {"talk"}:
+                        text_glyph_style_events.append((th_m.start(), "talk"))
+                    else:
+                        text_glyph_style_events.append((th_m.start(), "both"))
+                continue
             if not th_args:
+                continue
+            if th_fn == "SetTextFontGlyphs":
+                gval = _parse_int_lit_simple(th_args[0])
+                if gval == 1:
+                    text_glyph_style_events.append((th_m.start(), "talk"))
+                elif gval == 0:
+                    text_glyph_style_events.append((th_m.start(), "system"))
+                else:
+                    text_glyph_style_events.append((th_m.start(), "both"))
                 continue
             if th_fn == "PutDrawText" and _is_null_text_handle(th_args[0]):
                 continue
-            hkey = _norm_text_handle(th_args[0])
-            if not hkey:
+            hkeys = _resolve_text_handle_keys(th_args[0], th_m.start())
+            if not hkeys:
                 continue
-            if th_fn in ("InitText", "InitTextDb") and len(th_args) >= 2:
-                tw = _parse_int_lit_simple(th_args[1])
-                text_alloc_events.append((th_m.start(), hkey, tw * 8 if tw is not None else None))
-            elif th_fn == "InitSpriteText":
-                text_alloc_events.append((th_m.start(), hkey, None))
-            elif th_fn in ("ClearText", "SpriteText_Clear"):
-                text_cursor_events.append((th_m.start(), hkey, "set", 0))
-            elif th_fn in ("Text_SetCursor", "Text_SetParams") and len(th_args) >= 2:
-                cx = _parse_int_lit_simple(th_args[1])
-                text_cursor_events.append((th_m.start(), hkey, "set" if cx is not None else "unknown", cx))
-            elif th_fn == "Text_Skip" and len(th_args) >= 2:
-                dx = _parse_int_lit_simple(th_args[1])
-                text_cursor_events.append((th_m.start(), hkey, "add" if dx is not None else "unknown", dx))
-            elif th_fn in _TEXT_DRAW_ADVANCE_FNS:
-                text_cursor_events.append((th_m.start(), hkey, "draw", None))
+            for hkey in hkeys:
+                if th_fn in ("InitText", "InitTextDb") and len(th_args) >= 2:
+                    tw = _parse_int_lit_simple(th_args[1])
+                    if tw is not None:
+                        alloc_val: int | str | tuple[str, frozenset[str]] = tw * 8
+                    else:
+                        auto_keys = _eval_proven_tile_width(th_args[1], th_m.start())
+                        if auto_keys is not None:
+                            alloc_val = ("auto_sized", auto_keys)
+                        else:
+                            alloc_val = "unresolved"
+                    text_alloc_events.append((th_m.start(), hkey, alloc_val))
+                elif th_fn == "InitSpriteText":
+                    text_alloc_events.append((th_m.start(), hkey, "sprite"))
+                elif th_fn in ("ClearText", "SpriteText_Clear"):
+                    text_cursor_events.append((th_m.start(), hkey, "set", 0))
+                elif th_fn in ("Text_SetCursor", "Text_SetParams") and len(th_args) >= 2:
+                    cx = _parse_int_lit_simple(th_args[1])
+                    text_cursor_events.append((th_m.start(), hkey, "set" if cx is not None else "unknown", cx))
+                elif th_fn == "Text_Skip" and len(th_args) >= 2:
+                    dx = _parse_int_lit_simple(th_args[1])
+                    text_cursor_events.append((th_m.start(), hkey, "add" if dx is not None else "unknown", dx))
+                elif th_fn in _TEXT_DRAW_ADVANCE_FNS:
+                    text_cursor_events.append((th_m.start(), hkey, "draw", None))
 
         def _parse_centered_pos_width(expr_txt: str) -> tuple[int, int] | None:
             """Recognize [base_x +] (cast)GetStringTextCenteredPos(width, str) -> (base_x, width)."""
@@ -6531,16 +7343,33 @@ def _parse_tree_original(
                     return False
             return True
 
-        # Sentinel returned by _enclosing_call_pixel_cap when a tracked Text handle
-        # has an unproven cursor position (non-literal cursor/skip or prior draw without reset).
+        # Sentinels returned by _enclosing_call_pixel_cap when a tracked Text handle
+        # has an unproven cursor position or an unresolved InitText/InitTextDb width (4926868191).
         _UNKNOWN_TEXT_CURSOR_SENTINEL = -2000000
+        _UNKNOWN_TEXT_ALLOC_SENTINEL = -3000000
+
+        def _reaching_glyph_styles(enc_pos: int) -> tuple[str, ...]:
+            styles: set[str] = {"system"}
+            for gpos, gkind in text_glyph_style_events:
+                if gpos >= enc_pos:
+                    continue
+                if _is_disjoint_if_else(gpos, enc_pos):
+                    continue
+                if gkind == "both":
+                    styles = {"system", "talk"}
+                elif _event_dominates(gpos, enc_pos):
+                    styles = {gkind}
+                else:
+                    styles.add(gkind)
+            return tuple(sorted(styles))
 
         def _resolve_handle_capacity(
-            hkey: str,
+            hkeys: Sequence[str],
             enc_pos: int,
             *,
             explicit_x_expr: str | None,
             has_explicit_x: bool,
+            draw_str_expr: str | None = None,
         ) -> int | None:
             explicit_x = _parse_int_lit_simple(explicit_x_expr) if (has_explicit_x and explicit_x_expr is not None) else None
             centered_spec = _parse_centered_pos_width(explicit_x_expr) if (has_explicit_x and explicit_x is None and explicit_x_expr is not None) else None
@@ -6548,63 +7377,97 @@ def _parse_tree_original(
                 return -1
             if has_explicit_x and centered_spec is not None and (centered_spec[0] < 0 or centered_spec[1] < 0):
                 return -1
-            reaching_allocs: list[tuple[int, int | None]] = []
-            for apos, ahkey, apx in text_alloc_events:
-                if apos >= enc_pos or ahkey != hkey:
-                    continue
-                if _is_disjoint_if_else(apos, enc_pos):
-                    continue
-                if _event_dominates(apos, enc_pos):
-                    reaching_allocs = [(apos, apx)]
-                else:
-                    reaching_allocs.append((apos, apx))
-            known_allocs = [(apos, apx) for apos, apx in reaching_allocs if apx is not None]
-            if not known_allocs:
-                return None
-            worst_rem: int | None = None
-            for apos, apx in known_allocs:
-                if apx <= 0:
-                    return -1
-                if has_explicit_x:
-                    if explicit_x is not None:
-                        rem = apx - explicit_x
-                    elif centered_spec is not None:
-                        c_base, c_w = centered_spec
-                        if c_base + c_w > apx:
-                            return -1
-                        rem = min(apx - c_base, c_w)
+            drawn_payload_keys = (
+                _resolve_str_payload_keys(draw_str_expr, enc_pos)
+                if draw_str_expr is not None
+                else frozenset()
+            )
+            overall_worst: int | None = None
+            for hkey in hkeys:
+                reaching_allocs: list[tuple[int, int | str | tuple[str, frozenset[str]]]] = []
+                for apos, ahkey, apx in text_alloc_events:
+                    if apos >= enc_pos or ahkey != hkey:
+                        continue
+                    if _is_disjoint_if_else(apos, enc_pos):
+                        continue
+                    if _event_dominates(apos, enc_pos):
+                        reaching_allocs = [(apos, apx)]
                     else:
-                        return _UNKNOWN_TEXT_CURSOR_SENTINEL
-                else:
-                    cursor_x = 0
-                    cursor_unknown = False
-                    for cpos, chkey, ckind, cval in text_cursor_events:
-                        if not (apos <= cpos < enc_pos) or chkey != hkey:
-                            continue
-                        if _is_disjoint_if_else(cpos, enc_pos):
-                            continue
-                        if ckind == "set" and cval is not None:
-                            if cval < 0:
+                        reaching_allocs.append((apos, apx))
+                # Fail closed if any reaching InitText/InitTextDb allocation is unresolved OR
+                # auto-sized from a different string payload than the one drawn (4926868191, 4927785420).
+                for _, apx in reaching_allocs:
+                    if apx == "unresolved":
+                        return _UNKNOWN_TEXT_ALLOC_SENTINEL
+                    if isinstance(apx, tuple) and apx[0] == "auto_sized":
+                        measured_keys = apx[1]
+                        if not drawn_payload_keys or not (drawn_payload_keys & measured_keys):
+                            return _UNKNOWN_TEXT_ALLOC_SENTINEL
+                known_allocs = [(apos, apx) for apos, apx in reaching_allocs if isinstance(apx, int)]
+                if not known_allocs:
+                    continue
+                for apos, apx in known_allocs:
+                    if apx <= 0:
+                        return -1
+                    if has_explicit_x:
+                        if explicit_x is not None:
+                            rem = apx - explicit_x
+                        elif centered_spec is not None:
+                            c_base, c_w = centered_spec
+                            if c_base + c_w > apx:
                                 return -1
-                            if _event_dominates(cpos, enc_pos):
-                                cursor_x = cval
-                                cursor_unknown = False
-                            else:
-                                cursor_x = max(cursor_x, cval)
-                        elif ckind == "add" and cval is not None:
-                            if cval < 0:
-                                return -1
-                            cursor_x += cval
+                            rem = min(apx - c_base, c_w)
                         else:
-                            # Non-literal Text_SetCursor/Text_SetParams/Text_Skip or prior
-                            # cursor-advancing draw call leaves remaining capacity unproven (4926215766/5865).
-                            cursor_unknown = True
-                    if cursor_unknown:
-                        return _UNKNOWN_TEXT_CURSOR_SENTINEL
-                    rem = apx - cursor_x
-                if worst_rem is None or rem < worst_rem:
-                    worst_rem = rem
-            return worst_rem
+                            return _UNKNOWN_TEXT_CURSOR_SENTINEL
+                    else:
+                        cursor_x = 0
+                        cursor_unknown = False
+                        last_dom_reset_pos = apos
+                        for cpos, chkey, ckind, cval in text_cursor_events:
+                            if not (apos <= cpos < enc_pos) or chkey != hkey:
+                                continue
+                            if _is_disjoint_if_else(cpos, enc_pos):
+                                continue
+                            if ckind == "set" and cval is not None:
+                                if cval < 0:
+                                    return -1
+                                if _event_dominates(cpos, enc_pos):
+                                    cursor_x = cval
+                                    cursor_unknown = False
+                                    last_dom_reset_pos = cpos
+                                else:
+                                    cursor_x = max(cursor_x, cval)
+                            elif ckind == "add" and cval is not None:
+                                if cval < 0:
+                                    return -1
+                                # Any positive Text_Skip inside a loop whose cumulative executions
+                                # are not reset within the same iteration is unproven (4927241408).
+                                in_unreset_loop = False
+                                if cval > 0:
+                                    for l_start, l_end in loop_intervals:
+                                        if l_start <= cpos <= l_end:
+                                            reset_in_same_iter = (
+                                                l_start <= last_dom_reset_pos <= cpos
+                                                and enc_pos <= l_end
+                                                and _event_dominates(last_dom_reset_pos, cpos)
+                                            )
+                                            if not reset_in_same_iter:
+                                                in_unreset_loop = True
+                                                break
+                                if in_unreset_loop:
+                                    cursor_unknown = True
+                                else:
+                                    cursor_x += cval
+                            else:
+                                # Non-literal Text_SetCursor/Text_SetParams/Text_Skip or prior
+                                # cursor-advancing draw call leaves remaining capacity unproven (4926215766/5865).
+                                cursor_unknown = True
+                        if cursor_unknown:
+                            return _UNKNOWN_TEXT_CURSOR_SENTINEL
+                        rem = apx - cursor_x
+                    if overall_worst is None or rem < overall_worst:
+                        overall_worst = rem
+            return overall_worst
 
         def _enclosing_call_pixel_cap(enc_fn: str, enc_pos: int, enc_args: Sequence[str]) -> int | None:
             if enc_fn == "PutDrawText" and len(enc_args) >= 5:
@@ -6628,23 +7491,60 @@ def _parse_tree_original(
                         c_base, c_w = centered_spec
                         return -1 if c_base + c_w > alloc_px else min(alloc_px - c_base, c_w)
                     return _UNKNOWN_TEXT_CURSOR_SENTINEL
-                hkey = _norm_text_handle(enc_args[0])
-                if not hkey:
+                hkeys = _resolve_text_handle_keys(enc_args[0], enc_pos)
+                if not hkeys:
                     return None
                 return _resolve_handle_capacity(
-                    hkey, enc_pos, explicit_x_expr=x_expr, has_explicit_x=True
+                    hkeys,
+                    enc_pos,
+                    explicit_x_expr=x_expr,
+                    has_explicit_x=True,
+                    draw_str_expr=enc_args[5] if len(enc_args) >= 6 else None,
                 )
+            if enc_fn == "PutDrawTextCentered" and len(enc_args) >= 5:
+                # PutDrawTextCentered(text, x, y, str, tile_width) centers str in tile_width*8 px
+                # via `(width*8 - GetStringTextLen(str)) >> 1` (src/bmlib.c, 4927564117).
+                tw = _parse_int_lit_simple(enc_args[4])
+                if tw is None:
+                    return _UNKNOWN_TEXT_ALLOC_SENTINEL
+                if tw <= 0:
+                    return -1
+                centered_px = tw * 8
+                hkeys = _resolve_text_handle_keys(enc_args[0], enc_pos)
+                if hkeys:
+                    h_cap = _resolve_handle_capacity(
+                        hkeys,
+                        enc_pos,
+                        explicit_x_expr="0",
+                        has_explicit_x=True,
+                        draw_str_expr=enc_args[3],
+                    )
+                    if h_cap is not None:
+                        if h_cap <= _UNKNOWN_TEXT_CURSOR_SENTINEL or h_cap < 0:
+                            return h_cap
+                        if centered_px > h_cap:
+                            return -1
+                        return min(centered_px, h_cap)
+                return centered_px
             if enc_fn not in ("Text_DrawString", "Text_InsertDrawString", "Text_AppendString") or not enc_args:
                 return None
-            hkey = _norm_text_handle(enc_args[0])
-            if not hkey:
+            hkeys = _resolve_text_handle_keys(enc_args[0], enc_pos)
+            if not hkeys:
                 return None
             if enc_fn == "Text_InsertDrawString" and len(enc_args) >= 2:
                 return _resolve_handle_capacity(
-                    hkey, enc_pos, explicit_x_expr=enc_args[1], has_explicit_x=True
+                    hkeys,
+                    enc_pos,
+                    explicit_x_expr=enc_args[1],
+                    has_explicit_x=True,
+                    draw_str_expr=enc_args[3] if len(enc_args) >= 4 else None,
                 )
             return _resolve_handle_capacity(
-                hkey, enc_pos, explicit_x_expr=None, has_explicit_x=False
+                hkeys,
+                enc_pos,
+                explicit_x_expr=None,
+                has_explicit_x=False,
+                draw_str_expr=enc_args[1] if len(enc_args) >= 2 else None,
             )
 
         enclosing_getstring_spans: list[tuple[int, int, str, str, int | None]] = []
@@ -6655,9 +7555,17 @@ def _parse_tree_original(
             if s_close is not None:
                 enc_args = _split_top_level(block[s_open + 1 : s_close], ",")
                 enc_px = _enclosing_call_pixel_cap(enc_fn, enc_call.start(), enc_args)
-                enclosing_getstring_spans.append((
-                    s_open, s_close, enc_fn, _ENCLOSING_GETSTRING_CONSUMERS[enc_fn], enc_px,
-                ))
+                base_role = _ENCLOSING_GETSTRING_CONSUMERS[enc_fn]
+                if base_role == "single_line_system":
+                    for st_kind in _reaching_glyph_styles(enc_call.start()):
+                        eff_role = "single_line_talk" if st_kind == "talk" else "single_line_system"
+                        enclosing_getstring_spans.append((
+                            s_open, s_close, enc_fn, eff_role, enc_px,
+                        ))
+                else:
+                    enclosing_getstring_spans.append((
+                        s_open, s_close, enc_fn, base_role, enc_px,
+                    ))
 
         # 2. Inspect direct text/shop calls within this function block (scanning masked_block
         #    so quoted string literals never match as calls), binding each array operand,
@@ -6776,22 +7684,32 @@ def _parse_tree_original(
             call_pos = match.start()
             call_enclosing = _enclosing_scopes(scopes, call_pos)
             enclosing_renderers: list[list[Any]] = []
-            if func_name == "GetStringFromIndex":
+            if func_name in (
+                "GetStringFromIndex",
+                "GetStringFromIndexInBuffer",
+                "GetStringFromIndexInBufferWithLimit",
+            ):
                 best_span: int | None = None
-                direct_enc: tuple[str, str, int | None] | None = None
+                direct_encs: list[tuple[str, str, int | None]] = []
                 for s_open, s_close, e_fn, e_role, e_px in enclosing_getstring_spans:
                     if s_open < call_pos < s_close:
                         span_len = s_close - s_open
                         if best_span is None or span_len < best_span:
                             best_span = span_len
-                            direct_enc = (e_fn, e_role, e_px)
-                if direct_enc is not None:
-                    entry_enc: list[Any] = [direct_enc[0], direct_enc[1]]
-                    if direct_enc[2] is not None:
-                        entry_enc.append(direct_enc[2])
-                    enclosing_renderers.append(entry_enc)
-                # Propagate local pointer assignments (e.g. `str = GetStringFromIndex(0x5AD);
-                # Text_InsertDrawString(th, x, c, str);` in src/uisupport.c:358-359).
+                            direct_encs = [(e_fn, e_role, e_px)]
+                        elif span_len == best_span:
+                            direct_encs.append((e_fn, e_role, e_px))
+                for de_fn, de_role, de_px in direct_encs:
+                    entry_enc: list[Any] = [de_fn, de_role]
+                    if de_px is not None:
+                        entry_enc.append(de_px)
+                    if entry_enc not in enclosing_renderers:
+                        enclosing_renderers.append(entry_enc)
+
+                # Collect pointer/buffer variables populated by this decoder call:
+                #   1. Assigned return pointer (`str = GetStringFromIndex*(...)`)
+                #   2. Destination buffer argument (`GetStringFromIndexInBuffer*(id, buf[, lim])`, 4927241497)
+                propagated_str_vars: list[str] = []
                 stmt_sep = max(
                     masked_block.rfind(";", 0, call_pos),
                     masked_block.rfind("{", 0, call_pos),
@@ -6805,45 +7723,63 @@ def _parse_tree_original(
                 if assign_m is not None:
                     assigned_var = assign_m.group(1)
                     if assigned_var not in ("return", "case"):
-                        call_scope_set = set(call_enclosing)
-                        assign_inner = call_enclosing[0] if call_enclosing else default_scope
-                        use_limit = len(masked_block)
-                        reassign_re = re.compile(
-                            rf"(?<![.\w>])\b{re.escape(assigned_var)}\b\s*=(?!=)"
+                        propagated_str_vars.append(assigned_var)
+                if func_name in ("GetStringFromIndexInBuffer", "GetStringFromIndexInBufferWithLimit") and len(raw_args) >= 2:
+                    buf_clean, _, _ = _strip_tree_casts_checked(
+                        raw_args[1].strip(),
+                        plain_char_signed=plain_char_signed,
+                        typedef_int_specs=typedef_int_specs,
+                    )
+                    m_buf_addr = re.fullmatch(r"&\s*([A-Za-z_]\w*)\s*(?:\[\s*0\s*\])?", buf_clean)
+                    if m_buf_addr:
+                        buf_var = m_buf_addr.group(1)
+                    elif re.fullmatch(r"[A-Za-z_]\w*", buf_clean):
+                        buf_var = buf_clean
+                    else:
+                        buf_var = None
+                    if buf_var and buf_var not in _C_KEYWORDS and buf_var not in propagated_str_vars:
+                        propagated_str_vars.append(buf_var)
+
+                call_scope_set = set(call_enclosing)
+                assign_inner = call_enclosing[0] if call_enclosing else default_scope
+                for tracked_var in propagated_str_vars:
+                    use_limit = len(masked_block)
+                    reassign_re = re.compile(
+                        rf"(?<![.\w>])\b{re.escape(tracked_var)}\b\s*=(?!=)"
+                    )
+                    for rm in reassign_re.finditer(masked_block, close_idx + 1):
+                        rm_abs = rm.start()
+                        rm_scope = _innermost_scope(rm_abs)
+                        if rm_scope not in call_scope_set:
+                            # Reassignment in a sibling branch (e.g. `else { str = ...; }`)
+                            # does not kill this reaching definition at the post-branch join.
+                            continue
+                        rm_sep = max(
+                            masked_block.rfind(";", 0, rm_abs),
+                            masked_block.rfind("{", 0, rm_abs),
+                            masked_block.rfind("}", 0, rm_abs),
                         )
-                        for rm in reassign_re.finditer(masked_block, close_idx + 1):
-                            rm_abs = rm.start()
-                            rm_scope = _innermost_scope(rm_abs)
-                            if rm_scope not in call_scope_set:
-                                # Reassignment in a sibling branch (e.g. `else { str = ...; }`)
-                                # does not kill this reaching definition at the post-branch join.
-                                continue
-                            rm_sep = max(
-                                masked_block.rfind(";", 0, rm_abs),
-                                masked_block.rfind("{", 0, rm_abs),
-                                masked_block.rfind("}", 0, rm_abs),
-                            )
-                            if re.match(r"^\s*else\b", masked_block[rm_sep + 1 : rm_abs]):
-                                continue
-                            use_limit = rm_abs
-                            break
-                        var_use_re = re.compile(
-                            rf"(?<![.\w>])\b{re.escape(assigned_var)}\b(?!\s*(?:\.|->|\())"
-                        )
-                        for s_open, s_close, e_fn, e_role, e_px in enclosing_getstring_spans:
-                            if close_idx < s_open < use_limit:
-                                use_scope = _innermost_scope(s_open)
-                                # Reachable if in the same/inner block OR in an enclosing scope
-                                # after our branch joins (never inside a disjoint sibling branch).
-                                if (
-                                    use_scope in call_scope_set
-                                    or (assign_inner[0] <= s_open <= assign_inner[1])
-                                ) and var_use_re.search(masked_block[s_open + 1 : s_close]):
-                                    pair: list[Any] = [e_fn, e_role]
-                                    if e_px is not None:
-                                        pair.append(e_px)
-                                    if pair not in enclosing_renderers:
-                                        enclosing_renderers.append(pair)
+                        if re.match(r"^\s*else\b", masked_block[rm_sep + 1 : rm_abs]):
+                            continue
+                        use_limit = rm_abs
+                        break
+                    var_use_re = re.compile(
+                        rf"(?<![.\w>])\b{re.escape(tracked_var)}\b(?!\s*(?:\.|->|\())"
+                    )
+                    for s_open, s_close, e_fn, e_role, e_px in enclosing_getstring_spans:
+                        if close_idx < s_open < use_limit:
+                            use_scope = _innermost_scope(s_open)
+                            # Reachable if in the same/inner block OR in an enclosing scope
+                            # after our branch joins (never inside a disjoint sibling branch).
+                            if (
+                                use_scope in call_scope_set
+                                or (assign_inner[0] <= s_open <= assign_inner[1])
+                            ) and var_use_re.search(masked_block[s_open + 1 : s_close]):
+                                pair: list[Any] = [e_fn, e_role]
+                                if e_px is not None:
+                                    pair.append(e_px)
+                                if pair not in enclosing_renderers:
+                                    enclosing_renderers.append(pair)
             enclosing_fn = enclosing_renderers[0][0] if enclosing_renderers else None
             enclosing_renderer = enclosing_renderers[0][1] if enclosing_renderers else None
             in_subtitle_help = any(r[1] == "subtitle" for r in enclosing_renderers)
@@ -6880,7 +7816,7 @@ def _parse_tree_original(
                         re.fullmatch(r"[A-Za-z_]\w*", lhs_ident) is not None
                         and re.search(rf"\b{re.escape(lhs_ident)}\b", a_rhs) is not None
                     )
-                    if a_op != "=" or (lhs_self_ref and any(ch in a_rhs for ch in "+-*/%&|^<>~")):
+                    if a_op != "=" or (lhs_self_ref and any(ch in a_rhs.replace("->", " ") for ch in "+-*/%&|^<>~!=")):
                         array_call_refs.append({
                             "caller": caller_fn,
                             "function": func_name,
@@ -7076,10 +8012,18 @@ def _parse_tree_original(
                         typedef_int_specs=typedef_int_specs,
                     )
                     s_vkey = _resolve_ident_key(call_pos, s_ident) if re.fullmatch(r"[A-Za-z_]\w*", s_ident) else None
+                    if s_vkey is not None:
+                        r_tbls, r_consts, r_mut, r_unres, r_taint = _reaching_scalar_state(s_vkey, call_pos)
+                    else:
+                        r_tbls, r_consts, r_mut, r_unres, r_taint = ([], [], False, False, False)
                     if s_vkey is not None and (
-                        s_vkey in scalar_table_origins
-                        or s_vkey in scalar_const_origins
-                        or s_vkey in scalar_tainted_from_const
+                        r_tbls
+                        or r_consts
+                        or r_taint
+                        or (
+                            (r_mut or r_unres)
+                            and (s_vkey in scalar_table_events or s_vkey in scalar_const_events)
+                        )
                     ):
                         eff_outer_casts = list(all_casts)
                         if (
@@ -7098,7 +8042,7 @@ def _parse_tree_original(
                             enclosing_call_scopes=call_enclosing,
                             ident_decl_scopes=ident_decl_scopes,
                         )
-                        for origin in scalar_table_origins.get(s_vkey, ()):
+                        for origin in r_tbls:
                             t_sym, t_lkey, c_delta, c_base, c_outer, c_guards, c_unres, c_psp = _combine_scalar_origin_with_use(
                                 origin,
                                 use_delta,
@@ -7148,13 +8092,9 @@ def _parse_tree_original(
                                 if c_guards:
                                     ref_entry["guarded_sentinels"] = c_guards
                             array_call_refs.append(ref_entry)
-                        # Validate literal-backed scalars both standalone and alongside table provenance (4924688499, 4924891033, 4925050908).
-                        if s_vkey not in scalar_table_origins and (
-                            s_vkey in mutated_scalars
-                            or s_vkey in scalar_unresolved_assigns
-                            or s_vkey in scalar_tainted_from_const
-                        ):
-                            reason_kind = "mutated" if s_vkey in mutated_scalars else "reassigned"
+                        # Validate literal-backed scalars both standalone and alongside table provenance (4924688499, 4924891033, 4925050908, 4927398582).
+                        if not r_tbls and (r_mut or r_unres or r_taint):
+                            reason_kind = "mutated" if r_mut else "reassigned"
                             array_call_refs.append({
                                 "caller": caller_fn,
                                 "function": func_name,
@@ -7165,7 +8105,7 @@ def _parse_tree_original(
                                 "unresolved_expr": f"{reason_kind} scalar {s_ident}",
                             })
                             return
-                        for cv in scalar_const_origins.get(s_vkey, ()):
+                        for cv in r_consts:
                             if cv in sc_guards:
                                 continue
                             if any_unresolved_cast or s_base_unres:
@@ -7271,7 +8211,7 @@ def _parse_tree_original(
                             no_sub_chars.append(ch)
                         idx_c += 1
                     op_no_sub = "".join(no_sub_chars)
-                    if any(ch in op_no_sub for ch in "+-*/%&|^<>~"):
+                    if any(ch in op_no_sub.replace("->", " ") for ch in "+-*/%&|^<>~!="):
                         for id_m in re.finditer(r"\b([A-Za-z_]\w*)\b", op_no_sub):
                             sv = id_m.group(1)
                             before_sv = op_no_sub[: id_m.start()].rstrip()
@@ -7279,8 +8219,9 @@ def _parse_tree_original(
                             if before_sv.endswith((".", "->")) or after_sv.startswith((".", "->", "(")):
                                 continue
                             sv_key = _resolve_ident_key(call_pos, sv)
-                            if sv_key in scalar_table_origins:
-                                for origin in scalar_table_origins[sv_key]:
+                            sv_tbls, sv_consts, _sv_m, _sv_u, sv_taint = _reaching_scalar_state(sv_key, call_pos)
+                            if sv_tbls:
+                                for origin in sv_tbls:
                                     t_sym, t_lkey = origin[0], origin[1]
                                     if (t_sym, t_lkey) not in seen_unres_pairs:
                                         seen_unres_pairs.add((t_sym, t_lkey))
@@ -7294,7 +8235,7 @@ def _parse_tree_original(
                                             "unresolved_expr": operand,
                                         })
                             elif (
-                                (sv_key in scalar_const_origins or sv_key in scalar_tainted_from_const)
+                                (sv_consts or sv_taint)
                                 and sv not in _C_KEYWORDS
                                 and (f"<scalar:{sv}>", None) not in seen_unres_pairs
                             ):
@@ -8057,29 +8998,71 @@ def observe_compile_unit(
                         global_event_ir_names.add(ev_key)
                 continue
 
-            if name not in _EXCLUDED_GLOBAL_ARRAYS and (name in referenced_arrays or is_global):
-                arr_has_reloc: list[bool] = []
-                arr_vals = _extract_integer_array(
-                    dies, type_off, raw, rset,
-                    allow_byte_elements=True,
-                    has_reloc_out=arr_has_reloc,
-                )
-                if arr_vals is not None:
-                    is_mutable_arr = bool(sec["flags"] & 0x1) and not _is_dwarf_const_type(
-                        dies, type_off
+            if name not in _EXCLUDED_GLOBAL_ARRAYS:
+                if name in referenced_arrays or is_global:
+                    arr_has_reloc: list[bool] = []
+                    arr_vals = _extract_integer_array(
+                        dies, type_off, raw, rset,
+                        allow_byte_elements=True,
+                        has_reloc_out=arr_has_reloc,
                     )
-                    if name in referenced_arrays:
-                        integer_arrays[name] = arr_vals
-                        if is_mutable_arr:
-                            unit_mutable_arrays.add(name)
-                        if arr_has_reloc:
-                            unit_relocated_arrays.add(name)
-                    if is_global and name not in _EXCLUDED_GLOBAL_ARRAYS:
-                        global_integer_arrays[name] = arr_vals
-                        if is_mutable_arr:
-                            global_mutable_arrays.add(name)
-                        if arr_has_reloc:
-                            global_relocated_arrays.add(name)
+                    if arr_vals is not None:
+                        is_mutable_arr = bool(sec["flags"] & 0x1) and not _is_dwarf_const_type(
+                            dies, type_off
+                        )
+                        if name in referenced_arrays:
+                            integer_arrays[name] = arr_vals
+                            if is_mutable_arr:
+                                unit_mutable_arrays.add(name)
+                            if arr_has_reloc:
+                                unit_relocated_arrays.add(name)
+                        if is_global and name not in _EXCLUDED_GLOBAL_ARRAYS:
+                            global_integer_arrays[name] = arr_vals
+                            if is_mutable_arr:
+                                global_mutable_arrays.add(name)
+                            if arr_has_reloc:
+                                global_relocated_arrays.add(name)
+                # Extract finite integer-array members of struct/union/array-of-struct symbols (4927398506).
+                need_member_arrays = is_global or any(
+                    r.startswith(f"{name}.") or r.startswith(f"{name}[].")
+                    for r in referenced_arrays
+                )
+                if need_member_arrays:
+                    mem_arrays: dict[str, list[int]] = {}
+                    mem_relocs: set[str] = set()
+                    mem_specs: dict[str, tuple[int, bool]] = {}
+                    _collect_member_integer_arrays(
+                        dies,
+                        type_off,
+                        raw,
+                        rset,
+                        0,
+                        name,
+                        mem_arrays,
+                        mem_relocs,
+                        mem_specs,
+                        referenced_arrays=referenced_arrays,
+                        max_bytes=len(raw),
+                    )
+                    if mem_arrays:
+                        is_mutable_struct = bool(sec["flags"] & 0x1) and not _is_dwarf_const_type(
+                            dies, type_off
+                        )
+                        for m_name, m_vals in mem_arrays.items():
+                            if m_name in mem_specs:
+                                dwarf_arr_elem_specs[(None, m_name)] = mem_specs[m_name]
+                            if m_name in referenced_arrays:
+                                integer_arrays[m_name] = m_vals
+                                if is_mutable_struct:
+                                    unit_mutable_arrays.add(m_name)
+                                if m_name in mem_relocs:
+                                    unit_relocated_arrays.add(m_name)
+                            if is_global:
+                                global_integer_arrays[m_name] = m_vals
+                                if is_mutable_struct:
+                                    global_mutable_arrays.add(m_name)
+                                if m_name in mem_relocs:
+                                    global_relocated_arrays.add(m_name)
 
             _collect_struct_fields(
                 dies,
@@ -9288,6 +10271,7 @@ def extract_renderer_observations(
     direct_single_line_system: dict[int, set[str]] = {}
     direct_talk: dict[int, set[str]] = {}
     direct_talk_single_line: dict[int, set[str]] = {}
+    direct_talk_single_line_widths: dict[int, int] = {}
     choice_entry_pairs: set[tuple[int, int]] = set()
     direct_box: dict[int, set[str]] = {}
     direct_helpbox: dict[int, set[str]] = {}
@@ -9344,15 +10328,14 @@ def extract_renderer_observations(
                     direct_talk.setdefault(tid, set()).add(
                         f"{enc_fn_i or 'StartTalkExt'}({fn}) consumer in {src}"
                     )
-                elif enc_role_i == "single_line_system":
+                elif enc_role_i in ("single_line_system", "single_line_talk"):
                     enc_label = enc_fn_i or "Text_DrawString"
-                    direct_system.setdefault(tid, set()).add(
-                        f"{enc_label}({fn}) system consumer in {src}"
-                    )
-                    direct_single_line_system.setdefault(tid, set()).add(
-                        f"{enc_label}({fn}) single-line system consumer in {src}"
-                    )
                     if isinstance(enc_px_i, int):
+                        if enc_px_i <= -3000000:
+                            raise CompiledInputError(
+                                f"{src}: {caller} -> {enc_label}({fn}) has unresolved Text allocation width "
+                                f"for message ID 0x{tid:04X}"
+                            )
                         if enc_px_i <= -2000000:
                             raise CompiledInputError(
                                 f"{src}: {caller} -> {enc_label}({fn}) has unproven Text cursor/remaining "
@@ -9363,16 +10346,39 @@ def extract_renderer_observations(
                                 f"{src}: {caller} -> {enc_label}({fn}) has out-of-range Text allocation/cursor "
                                 f"(remaining_px={enc_px_i}) for message ID 0x{tid:04X}"
                             )
-                        prev_sys = direct_system_widths.get(tid)
-                        direct_system_widths[tid] = (
-                            enc_px_i if prev_sys is None else min(prev_sys, enc_px_i)
+                    if enc_role_i == "single_line_talk":
+                        direct_talk_single_line.setdefault(tid, set()).add(
+                            f"{enc_label}({fn}) single-line Talk-font consumer in {src}"
                         )
-                    if caller in _CALLER_ENCLOSING_SYSTEM_PIXEL_LIMITS:
-                        c_cap = _CALLER_ENCLOSING_SYSTEM_PIXEL_LIMITS[caller]
-                        prev_sys = direct_system_widths.get(tid)
-                        direct_system_widths[tid] = (
-                            c_cap if prev_sys is None else min(prev_sys, c_cap)
+                        if isinstance(enc_px_i, int):
+                            prev_tk = direct_talk_single_line_widths.get(tid)
+                            direct_talk_single_line_widths[tid] = (
+                                enc_px_i if prev_tk is None else min(prev_tk, enc_px_i)
+                            )
+                        if caller in _CALLER_ENCLOSING_SYSTEM_PIXEL_LIMITS:
+                            c_cap = _CALLER_ENCLOSING_SYSTEM_PIXEL_LIMITS[caller]
+                            prev_tk = direct_talk_single_line_widths.get(tid)
+                            direct_talk_single_line_widths[tid] = (
+                                c_cap if prev_tk is None else min(prev_tk, c_cap)
+                            )
+                    else:
+                        direct_system.setdefault(tid, set()).add(
+                            f"{enc_label}({fn}) system consumer in {src}"
                         )
+                        direct_single_line_system.setdefault(tid, set()).add(
+                            f"{enc_label}({fn}) single-line system consumer in {src}"
+                        )
+                        if isinstance(enc_px_i, int):
+                            prev_sys = direct_system_widths.get(tid)
+                            direct_system_widths[tid] = (
+                                enc_px_i if prev_sys is None else min(prev_sys, enc_px_i)
+                            )
+                        if caller in _CALLER_ENCLOSING_SYSTEM_PIXEL_LIMITS:
+                            c_cap = _CALLER_ENCLOSING_SYSTEM_PIXEL_LIMITS[caller]
+                            prev_sys = direct_system_widths.get(tid)
+                            direct_system_widths[tid] = (
+                                c_cap if prev_sys is None else min(prev_sys, c_cap)
+                            )
             return
         if arg_index is None:
             args = DIRECT_MESSAGE_CALLS.get(fn, ())
@@ -9830,6 +10836,7 @@ def extract_renderer_observations(
         "direct_talk_single_line": {
             k: tuple(sorted(v)) for k, v in sorted(direct_talk_single_line.items())
         },
+        "direct_talk_single_line_widths": dict(sorted(direct_talk_single_line_widths.items())),
         "choice_entry_pairs": tuple(sorted(choice_entry_pairs)),
         "direct_box": {k: tuple(sorted(v)) for k, v in sorted(direct_box.items())},
         "direct_helpbox": {k: tuple(sorted(v)) for k, v in sorted(direct_helpbox.items())},
