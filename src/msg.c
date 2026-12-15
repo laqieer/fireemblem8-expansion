@@ -44,7 +44,11 @@ EWRAM_DATA struct MsgBuffer sMsgString = {0};
 EWRAM_DATA int sActiveMsg = 0;
 
 #if defined(MODERN) && !FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
-/* 0 = invalid, 1 = valid within buffer1, 2 = valid and spilled past buffer1 */
+/* Bitmask stored in existing 1-byte sActiveMsgValid (zero extra EWRAM):
+ * 0 = invalid, bit 0 = valid, bit 1 = spilled past buffer1, bit 2 = spilled past buffer3. */
+#define ACTIVE_MSG_VALID_BIT            0x01u
+#define ACTIVE_MSG_SPILLED_BUFFER1_BIT  0x02u
+#define ACTIVE_MSG_SPILLED_BUFFER3_BIT  0x04u
 static EWRAM_DATA u8 sActiveMsgValid = 0;
 #endif
 
@@ -1092,7 +1096,7 @@ InsertPrefix(char *str, const char *prefix, bool capital)
     selectedPrefix = prefix == NULL ? GetStrPrefix((s8 *)str, capital) : prefix;
     prefixLength = NativeMsgUnboundedLength(selectedPrefix);
     capacity = str == (char *)MSG_BUFFER5 ? sizeof(sMsgString.buffer5) : 0;
-    if (capacity != 0 && sActiveMsgValid == 2)
+    if (capacity != 0 && (sActiveMsgValid & ACTIVE_MSG_SPILLED_BUFFER1_BIT))
         sActiveMsgValid = 0;
 
     if (capacity == 0)
@@ -1277,7 +1281,19 @@ char * GetStringFromIndex(int index)
     if (ok)
         SetMsgTerminator((signed char *)MSG_BUFFER1);
     sActiveMsg = index;
-    sActiveMsgValid = ok ? (decodedLength > sizeof(sMsgString.buffer1) ? 2 : 1) : 0;
+    if (ok)
+    {
+        u8 flags = ACTIVE_MSG_VALID_BIT;
+        if (decodedLength > sizeof(sMsgString.buffer1))
+            flags |= ACTIVE_MSG_SPILLED_BUFFER1_BIT;
+        if (decodedLength > sizeof(sMsgString.buffer3))
+            flags |= ACTIVE_MSG_SPILLED_BUFFER3_BIT;
+        sActiveMsgValid = flags;
+    }
+    else
+    {
+        sActiveMsgValid = 0;
+    }
 #else
     CallARM_DecompText((const char *)gMsgTable[index], (char *)MSG_BUFFER1);
     SetMsgTerminator((signed char *)MSG_BUFFER1);
@@ -1420,7 +1436,7 @@ char * StringInsertSpecialPrefixByCtrl(void)
     char *result = NativeMsgTransform(
         MSG_BUFFER2, sizeof(sMsgString.buffer2),
         MSG_BUFFER3, sizeof(sMsgString.buffer3), TRUE);
-    if (sActiveMsgValid == 2)
+    if (sActiveMsgValid & ACTIVE_MSG_SPILLED_BUFFER1_BIT)
         sActiveMsgValid = 0;
     return result;
 #else
@@ -1532,7 +1548,8 @@ char * StringInsertSpecialPrefixIfNeeded(void)
         && length >= MSG_TRANSFORM_OUTPUT_CAPACITY)
         return (char *)MSG_LOCALIZED_STORAGE;
 #else
-    if (!NativeMsgHasSpecialSubstitution(
+    if ((sActiveMsgValid == 0 || (sActiveMsgValid & ACTIVE_MSG_SPILLED_BUFFER3_BIT))
+        && !NativeMsgHasSpecialSubstitution(
             (const char *)&sMsgString, sizeof(sMsgString), &length)
         && length >= sizeof(sMsgString.buffer3))
         return (char *)MSG_BUFFER1;
@@ -1596,7 +1613,7 @@ char * StrInsertTact(void)
     char *result = NativeMsgTransform(
         MSG_BUFFER4, sizeof(sMsgString.buffer4),
         MSG_BUFFER5, sizeof(sMsgString.buffer5), FALSE);
-    if (sActiveMsgValid == 2)
+    if (sActiveMsgValid & ACTIVE_MSG_SPILLED_BUFFER1_BIT)
         sActiveMsgValid = 0;
     return result;
 #else

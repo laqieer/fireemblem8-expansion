@@ -4054,36 +4054,62 @@ class RendererQualificationTests(unittest.TestCase):
             zh_both_grid = _tactician_grid_scalars(ROOT, "zh-Hans", enabled_locales=("ja", "zh-Hans"))
             self.assertNotIn(0x3042, zh_only_grid)
             self.assertIn(0x3042, zh_both_grid)
-            zh_no_kana_metrics = WidthMetrics(
+            # Own-locale tactician glyph absence must fail loudly.
+            zh_missing_own_metrics = WidthMetrics(
                 locale="zh-Hans",
                 style="talk",
                 ascii_widths={c: 6 for c in range(0x20, 0x7F)},
-                cjk_widths={cp: 12 for cp in zh_both_grid if cp != 0x3042},
+                cjk_widths={cp: 12 for cp in zh_both_grid if cp != 0x4E2A},
+                native_english=False,
+            )
+            bounds_missing_own = compute_substitution_bounds(
+                ROOT, metrics=zh_missing_own_metrics, enabled_locales=("zh-Hans",)
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"\[Tact\] replacement.*U\+4E2A"):
+                validate_payload_width(
+                    b"\x80\x20\x00",
+                    metrics=zh_missing_own_metrics,
+                    max_pixels=240,
+                    source_name="tact-zh-missing-own",
+                    renderer=TextRenderer.TALK,
+                    substitution_bounds=bounds_missing_own,
+                )
+            # Cross-locale CJK glyph present in font widens tact_px; absent cross-locale
+            # glyph falls back to '?' width (matching src/fontgrp.c:Text_DrawLocalizedScalar).
+            zh_wide_kana_metrics = WidthMetrics(
+                locale="zh-Hans",
+                style="talk",
+                ascii_widths={c: 4 for c in range(0x20, 0x7F)},
+                cjk_widths={cp: (16 if cp == 0x3042 else 8) for cp in zh_both_grid},
                 native_english=False,
             )
             bounds_zh_only = compute_substitution_bounds(
-                ROOT, metrics=zh_no_kana_metrics, enabled_locales=("zh-Hans",)
-            )
-            validate_payload_width(
-                b"\x80\x20\x00",
-                metrics=zh_no_kana_metrics,
-                max_pixels=240,
-                source_name="tact-zh-only",
-                renderer=TextRenderer.TALK,
-                substitution_bounds=bounds_zh_only,
+                ROOT, metrics=zh_wide_kana_metrics, enabled_locales=("zh-Hans",)
             )
             bounds_zh_ja = compute_substitution_bounds(
-                ROOT, metrics=zh_no_kana_metrics, enabled_locales=("ja", "zh-Hans")
+                ROOT, metrics=zh_wide_kana_metrics, enabled_locales=("ja", "zh-Hans")
             )
-            with self.assertRaisesRegex(TextWidthContractError, r"\[Tact\] replacement.*U\+3042"):
-                validate_payload_width(
-                    b"\x80\x20\x00",
-                    metrics=zh_no_kana_metrics,
-                    max_pixels=240,
-                    source_name="tact-zh-ja-switch",
-                    renderer=TextRenderer.TALK,
-                    substitution_bounds=bounds_zh_ja,
-                )
+            self.assertGreater(bounds_zh_ja.tact_px, bounds_zh_only.tact_px)
+            zh_absent_kana_wide_q = WidthMetrics(
+                locale="zh-Hans",
+                style="talk",
+                ascii_widths={c: (15 if c == 0x3F else 4) for c in range(0x20, 0x7F)},
+                cjk_widths={cp: 8 for cp in zh_only_grid},
+                native_english=False,
+            )
+            bounds_zh_ja_fallback = compute_substitution_bounds(
+                ROOT, metrics=zh_absent_kana_wide_q, enabled_locales=("ja", "zh-Hans")
+            )
+            # 3-byte absent kana falls back to '?' (15px) vs own 8px -> 3*15 + 1*4 = 49px.
+            self.assertGreaterEqual(bounds_zh_ja_fallback.tact_px, 45)
+            validate_payload_width(
+                b"\x80\x20\x00",
+                metrics=zh_absent_kana_wide_q,
+                max_pixels=240,
+                source_name="tact-zh-ja-fallback",
+                renderer=TextRenderer.TALK,
+                substitution_bounds=bounds_zh_ja_fallback,
+            )
 
             # 26 (Round-30):
             # (a) ParsePrepMenuDescTexts & StartPrepMenuDesc enforce 112px x 5-row limits (4923457932)!
@@ -4357,6 +4383,264 @@ class RendererQualificationTests(unittest.TestCase):
                     font_metrics=synth_metrics,
                     rewrite=True,
                     native_english=True,
+                )
+
+            # 23 (Round-32).
+            # (a) Wrapper-TU shop offsets: caller-local static gShopDialogueOffsetLut={0} MUST NOT
+            #     shadow wrapper TU's gShopDialogueOffsetLut={0, 1, 2} in renderer observations (4924056162)!
+            src_b.write_text(
+                '#include "global.h"\n'
+                "static const int gShopDialogueOffsetLut[3] = { 0, 1, 2 };\n"
+                "void StartShopDialogue(int baseMsgId, void *parent) {\n"
+                "    (void)parent; (void)gShopDialogueOffsetLut[baseMsgId & 1];\n"
+                "}\n",
+                encoding="ascii",
+            )
+            src_a.write_text(
+                '#include "global.h"\n'
+                "extern void StartShopDialogue(int baseMsgId, void *parent);\n"
+                "static const int gShopDialogueOffsetLut[1] = { 0 };\n"
+                "static int GetShopBase(void) { return 1; }\n"
+                "void CallShopShadowed(void) {\n"
+                "    (void)gShopDialogueOffsetLut[0];\n"
+                "    StartShopDialogue(1, 0);\n"
+                "    StartShopDialogue(GetShopBase(), 0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_shop32, robs_shop32 = validate_compiled_references(
+                ctx, target_count=5, return_renderer_observations=True
+            )
+            self.assertIn(1, robs_shop32["direct_talk"])
+            self.assertIn(2, robs_shop32["direct_talk"])
+            self.assertIn(3, robs_shop32["direct_talk"])
+            self.assertTrue({1, 2, 3}.issubset(sum_shop32["special_transform_targets"]))
+
+            # (b) ItemData.descTextId == 0 preserves description requirement & IA_WEAPON 1-row cap (4924056198)!
+            src_b.write_text('#include "global.h"\n', encoding="ascii")
+            src_a.write_text(
+                '#include "global.h"\n#include "bmitem.h"\n'
+                "const struct ItemData gZeroDescWeapon[1] = {\n"
+                "    { .nameTextId = 1, .descTextId = 0, .attributes = IA_WEAPON, .number = 1 }\n"
+                "};\n",
+                encoding="ascii",
+            )
+            _, sum_zdesc, robs_zdesc = validate_compiled_references(
+                ctx, target_count=3, return_renderer_observations=True
+            )
+            self.assertIn(0, robs_zdesc["description_targets"])
+            self.assertEqual(robs_zdesc["helpbox_max_lines"].get(0), 1)
+            self.assertIn(0, sum_zdesc["special_transform_targets"])
+            with self.assertRaisesRegex(TextWidthContractError, r"rendered row 2, exceeding 1-row capacity"):
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=(b"line1\x01line2\x00", b"Sword\x00", b"ok\x00"),
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system={},
+                    compiled_direct_talk={},
+                    compiled_direct_box={},
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg={},
+                    compiled_direct_cg_widths={},
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines=robs_zdesc["helpbox_max_lines"],
+                    fixed_label_ids=(),
+                    description_target_ids=robs_zdesc["description_targets"],
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_metrics,
+                    rewrite=False,
+                    native_english=True,
+                )
+
+            # (c) Getter returning message ID 0 preserves BOX/Talk 192px requirement (4924056240)!
+            src_a.write_text(
+                '#include "global.h"\n'
+                "extern void StartBoxDialogue(int x, int y, int msgId, void *parent);\n"
+                "static int GetZeroBoxMsg(void) { return 0; }\n"
+                "void CallZeroBoxGetter(void) { StartBoxDialogue(0, 0, GetZeroBoxMsg(), 0); }\n",
+                encoding="ascii",
+            )
+            _, sum_zget, robs_zget = validate_compiled_references(
+                ctx, target_count=3, return_renderer_observations=True
+            )
+            self.assertIn(0, robs_zget["direct_box"])
+            self.assertIn(0, sum_zget["special_transform_targets"])
+            with self.assertRaisesRegex(TextWidthContractError, r"exceeding 192px"):
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=(b"W" * 35 + b"\x00", b"ok\x00", b"ok\x00"),  # 210px > 192px BOX!
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system={},
+                    compiled_direct_talk={},
+                    compiled_direct_box=robs_zget["direct_box"],
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg={},
+                    compiled_direct_cg_widths={},
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_metrics,
+                    rewrite=False,
+                    native_english=True,
+                )
+
+            # (d) Getter returning out-of-range ID 99 fails reference admission (4924056274)!
+            src_a.write_text(
+                '#include "global.h"\n'
+                "extern void StartHelpBox(int x, int y, int msgId);\n"
+                "static int GetOobHelpMsg(void) { return 99; }\n"
+                "void CallOobHelpGetter(void) { StartHelpBox(0, 0, GetOobHelpMsg()); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 24 (Round-34 — review 4924237392 / 4924237423 / 4924237487 / 4924237450):
+            # (a) Getter with mixed known + unresolved non-constant return fails closed (4924237392)!
+            src_a.write_text(
+                '#include "global.h"\n'
+                "extern void StartHelpBox(int x, int y, int msgId);\n"
+                "static int GetPartialMsg(int flag, int runtime_id) {\n"
+                "    if (flag) return 1;\n"
+                "    return runtime_id;\n"
+                "}\n"
+                "void CallPartialGetter(int f, int r) { StartHelpBox(0, 0, GetPartialMsg(f, r)); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"unresolved non-constant return"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (b) Getter returning mutable table with non-constant write fails closed (4924237423)!
+            src_a.write_text(
+                '#include "global.h"\n'
+                "extern void StartBoxDialogue(int x, int y, int msgId, void *parent);\n"
+                "static int sMutGetterIds[1] = { 1 };\n"
+                "static int GetMutMsg(int i, int v) { sMutGetterIds[0] = v; return sMutGetterIds[i]; }\n"
+                "void CallMutGetter(int i, int v) { StartBoxDialogue(0, 0, GetMutMsg(i, v), 0); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"mutable integer table sMutGetterIds"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (c) Caller cast wraps outside getter return cast: (unsigned char)((signed char)255) == 255 (4924237487)!
+            src_a.write_text(
+                '#include "global.h"\n'
+                "extern void StartBoxDialogue(int x, int y, int msgId, void *parent);\n"
+                "static const int sCastGetterIds[1] = { 255 };\n"
+                "static int GetSignedByte(int i) { return (signed char)sCastGetterIds[i]; }\n"
+                "void CallOuterUnsigned(int i) { StartBoxDialogue(0, 0, (unsigned char)GetSignedByte(i), 0); }\n",
+                encoding="ascii",
+            )
+            _, _, robs_cast = validate_compiled_references(
+                ctx, target_count=256, return_renderer_observations=True
+            )
+            self.assertIn(255, robs_cast["direct_box"])
+
+            # (d) CG-name-only System path preserves [SetName][Tact][NL] substitutions in inventory.py (4924237450)!
+            from scripts.fonttools.cjk.inventory import _runtime_catalog_usage
+            from scripts.localization.game_catalog.build import build_game_catalog
+            cg_dir = work / "cg_sub"
+            cg_dir.mkdir()
+            (cg_dir / "defs.txt").write_text("[X] = 0\n[NL] = 1\n[Tact] = 0x80, 0x20\n[SetName] = 0x80, 0x23\n", encoding="utf-8")
+            (cg_dir / "texts.txt").write_text("#0x0\n[SetName][Tact][NL]Body[X]\n", encoding="utf-8")
+            (cg_dir / "ja.txt").write_text("#0x0000\n[SetName][Tact][NL]本文[X]\n", encoding="utf-8")
+            (cg_dir / "zh.txt").write_text("#0x0000\n[SetName][Tact][NL]正文[X]\n", encoding="utf-8")
+            (cg_dir / "map.json").write_text(json.dumps({
+                "schema_version": 2, "target_count": 1, "translated_count": 1,
+                "fallback_count": 0, "authored_queue_count": 0, "entries": [
+                    {"target_id": "0x0000", "status": "translated", "source_kind": "indexed", "ja": "0x0000", "zh-Hans": "0x0000"}
+                ]
+            }), encoding="utf-8")
+            # Verify tokenize_payload detects 0x20 inside [SetName] prefix bytes.
+            from scripts.localization.game_catalog.control_streams import tokenize_payload
+            from scripts.localization.game_locales.width_contract import _split_cg_name_prefix
+            cg_bytes = b"\x80\x23\x80\x20\x01" + "本文".encode("utf-8") + b"\x00"
+            cg_name_bytes, _, _ = _split_cg_name_prefix(cg_bytes)
+            self.assertIsNotNone(cg_name_bytes)
+            name_subs = {
+                tok.scalar for tok in tokenize_payload(cg_name_bytes, source_name="cg-name", native_english=False)
+                if tok.kind == "extended" and tok.scalar == 0x20
+            }
+            self.assertIn(0x20, name_subs)
+
+            # 25 (Round-35 — review 6345378775):
+            # (a) Getter returning retained struct field (`return ptr[idx].helpTextId;`)
+            #     propagates PutSioText's 192px single-line System cap to every retained
+            #     LATeamListConfig.helpTextId entry (4924954340)!
+            # (b) LATeamListConfig.menuTextId carries a 56px single-line System cap matching
+            #     DrawLinkArenaTeamListMenu's PutDrawTextCentered(..., 7) (4924954388)!
+            # (c) Fixed-height StartCgText(..., 20, 4, ...) preserves cg_box_height=4 and
+            #     rejects [Yes]/[No] choice streams that advance thIndex past boxHeight/2
+            #     while allowing ordinary [NL] scrolling and [2NL]-reset pages (4924954429)!
+            src_a.write_text(
+                '#include "global.h"\n'
+                "extern void PutSioText(int msgId, int idx);\n"
+                "extern void StartCgText(int x, int y, int w, int h, int id, void *v, int p, ProcPtr pr);\n"
+                "struct LATeamListConfig { u16 menuTextId; u16 helpTextId; };\n"
+                "static const struct LATeamListConfig sLaCfg[2] = {\n"
+                "    { .menuTextId = 1, .helpTextId = 2 },\n"
+                "    { .menuTextId = 0, .helpTextId = 0 },\n"
+                "};\n"
+                "static u16 GetLaHelp(int i) {\n"
+                "    const struct LATeamListConfig *ptr = sLaCfg;\n"
+                "    return ptr[i].helpTextId;\n"
+                "}\n"
+                "void CallLaAndCg(int i) {\n"
+                "    PutSioText(GetLaHelp(i), 0);\n"
+                "    StartCgText(2, 2, 20, 4, 1, 0, -1, 0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r35 = validate_compiled_references(
+                ctx, target_count=3, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r35["direct_system_widths"].get(1), 56)
+            self.assertIn(1, robs_r35["direct_single_line_system"])
+            self.assertEqual(robs_r35["direct_system_widths"].get(2), 192)
+            self.assertIn(2, robs_r35["direct_single_line_system"])
+            self.assertEqual(robs_r35["direct_cg_heights"].get(1), 4)
+
+            # Verify width_contract enforces fixed CG boxHeight=4 [Yes]/[No] slot bounds:
+            # boxHeight=4 initializes pTexts[0..2]; 6 [NL]s scroll safely, [Yes][2NL][Yes] resets
+            # cleanly, while [NL][Yes][Yes] advances thIndex to 3 > 2 and must fail!
+            validate_payload_width(
+                b"A\x01B\x01C\x01D\x01E\x01F\x01G\x00",
+                metrics=shared_en_5_8,
+                max_pixels=160,
+                source_name="fixed-cg-nl-scroll-ok",
+                renderer=TextRenderer.CG,
+                cg_box_height=4,
+            )
+            validate_payload_width(
+                b"Q1\x18\x02Q2\x19\x00",
+                metrics=shared_en_5_8,
+                max_pixels=160,
+                source_name="fixed-cg-2nl-reset-ok",
+                renderer=TextRenderer.CG,
+                cg_box_height=4,
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"CG choice opcode 0x18 advances thIndex to 3"):
+                validate_payload_width(
+                    b"L1\x01L2\x18\x18\x00",
+                    metrics=shared_en_5_8,
+                    max_pixels=160,
+                    source_name="fixed-cg-choice-overflow",
+                    renderer=TextRenderer.CG,
+                    cg_box_height=4,
                 )
 
 
