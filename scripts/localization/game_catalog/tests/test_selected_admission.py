@@ -4212,6 +4212,267 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             )
             validate_compiled_references(ctx, target_count=3)
 
+            # 35 (Round-40 — review 6345278730):
+            # (a) `if (id == 99) { GetStringFromIndex(id); return; }` MUST NOT exclude 99 inside the equality branch (4924890927):
+            src.write_text(
+                '#include "global.h"\n'
+                "static const u16 sEqIds[2] = { 1, 99 };\n"
+                "void InsideEqBranch(int i) {\n"
+                "    int id = sEqIds[i];\n"
+                "    if (id == 99) { GetStringFromIndex(id); return; }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (b) Reverse-ordered 10-step scalar copy chain converges to full fixed point (4924890995):
+            src.write_text(
+                '#include "global.h"\n'
+                "static const u16 sChainIds[2] = { 1, 99 };\n"
+                "void LongChain(int i, int k) {\n"
+                "    int v0 = 0, v1 = 0, v2 = 0, v3 = 0, v4 = 0, v5 = 0, v6 = 0, v7 = 0, v8 = 0, v9 = 0, v10 = 0;\n"
+                "    for (; k > 0; k--) {\n"
+                "        v10 = v9; v9 = v8; v8 = v7; v7 = v6; v6 = v5;\n"
+                "        v5 = v4; v4 = v3; v3 = v2; v2 = v1; v1 = v0;\n"
+                "        v0 = sChainIds[i];\n"
+                "    }\n"
+                "    GetStringFromIndex(v10);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (c) Standalone literal-backed scalars (without table provenance) validate direct, shop, and field writes (4924891033):
+            src.write_text(
+                '#include "global.h"\n'
+                "void StandaloneLitBad(void) { int id = 99; GetStringFromIndex(id); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n#include "bmshop.h"\n'
+                "int CONST_DATA gShopDialogueOffsetLut[3] = { 0, 1, 2 };\n"
+                "void StandaloneShopLitBad(struct ProcShop *proc) { int base = 2; StartShopDialogue(base, proc); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=4)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "struct LitFieldRow { u16 msgId; };\n"
+                "void StandaloneFieldGood(void) {\n"
+                "    int id = 1;\n"
+                "    struct LitFieldRow row = { .msgId = 0 };\n"
+                "    row.msgId = id;\n"
+                "    GetStringFromIndex(row.msgId);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "struct LitFieldRow { u16 msgId; };\n"
+                "void StandaloneFieldBad(void) {\n"
+                "    int id = 99;\n"
+                "    struct LitFieldRow row = { .msgId = 0 };\n"
+                "    row.msgId = id;\n"
+                "    GetStringFromIndex(row.msgId);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 36 (Round-41 — review 6345516698):
+            # (a) Scalar mutations and unresolved reassignments propagate through copies and fail
+            #     closed on direct calls, shop bases, and fields rather than admitting stale values (4925050908):
+            src.write_text(
+                '#include "global.h"\n'
+                "void MutatedLitCall(void) { int id = 2; ++id; GetStringFromIndex(id); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "static const u16 sMutTbl[1] = { 2 };\n"
+                "void MutatedTableCopy(int i) {\n"
+                "    int id = sMutTbl[i];\n"
+                "    ++id;\n"
+                "    int copy = id;\n"
+                "    GetStringFromIndex(copy);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "void MutatedLitCopyAndArith(void) {\n"
+                "    int id = 2;\n"
+                "    int copy = id * 2;\n"
+                "    GetStringFromIndex(copy);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "struct MutFieldRow { u16 msgId; };\n"
+                "void MutatedLitField(struct MutFieldRow *row) {\n"
+                "    int id = 2;\n"
+                "    ++id;\n"
+                "    row->msgId = id;\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved mutation"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (b) Assignment-expression call operands validate their RHS or fail closed (4925050968):
+            src.write_text(
+                '#include "global.h"\n'
+                "void AssignExprBad(void) { int id = 1; GetStringFromIndex(id = 99); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "void CompoundAssignExprBad(void) { int id = 2; GetStringFromIndex(id += 1); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n#include "bmshop.h"\n'
+                "int CONST_DATA gShopDialogueOffsetLut[3] = { 0, 1, 2 };\n"
+                "void AssignExprShopBad(struct ProcShop *proc) { int base = 0; StartShopDialogue(base = 2, proc); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=4)
+
+            # (c) Unsupported arithmetic/bitwise expressions over literal-backed scalars fail closed (4925051025):
+            src.write_text(
+                '#include "global.h"\n'
+                "void LitScalarArithBad(void) { int id = 99; GetStringFromIndex(id * 2); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n#include "bmshop.h"\n'
+                "int CONST_DATA gShopDialogueOffsetLut[3] = { 0, 1, 2 };\n"
+                "void LitScalarShopArithBad(struct ProcShop *proc) { int base = 99; StartShopDialogue(base * 2, proc); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=4)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "void LitScalarBitnotBad(void) { int id = 1; GetStringFromIndex(~id); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 37 (Round-42 — review 6345839757):
+            # (a) Relocated integer message fields fail closed rather than being silently omitted (4925308170):
+            src.write_text(
+                '#include "global.h"\n'
+                "extern int gExternalSym;\n"
+                "struct RelocMsgRow { u32 msgId; };\n"
+                "const struct RelocMsgRow gRelocRow = { .msgId = (u32)&gExternalSym };\n"
+                "void UseRelocRow(void) { GetStringFromIndex(gRelocRow.msgId); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved mutation"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (b) Relocated elements in message-ID / field / shop-offset tables fail closed while
+            #     unrelated integer tables with relocated addresses remain unaffected (4925308220):
+            src.write_text(
+                '#include "global.h"\n'
+                "extern int gExternalSym;\n"
+                "const u32 gRelocMsgIds[2] = { 1, (u32)&gExternalSym };\n"
+                "void UseRelocIds(int i) { GetStringFromIndex(gRelocMsgIds[i]); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "relocated address-valued"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "extern int gExternalSym;\n"
+                "const u32 gUnrelatedAddrTable[2] = { 1, (u32)&gExternalSym };\n"
+                "void UseGoodOnly(void) { GetStringFromIndex(1); }\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
+            # (c) Nested assignment expressions inside calls/conditions update scalar provenance (4925308243):
+            src.write_text(
+                '#include "global.h"\n'
+                "extern void ConsumeInt(int x);\n"
+                "void NestedAssignBad(void) {\n"
+                "    int id = 1;\n"
+                "    ConsumeInt(id = 99);\n"
+                "    GetStringFromIndex(id);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "extern void ConsumeInt(int x);\n"
+                "extern int RuntimeId(void);\n"
+                "void NestedAssignUnresolved(void) {\n"
+                "    int id = 1;\n"
+                "    ConsumeInt(id = RuntimeId());\n"
+                "    GetStringFromIndex(id);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 38 (Round-43 — review 6345988015):
+            # (a) Bitwise complement temporary (`int copy = ~id; GetStringFromIndex(copy);`) fails closed (4925424127):
+            src.write_text(
+                '#include "global.h"\n'
+                "void BitnotTempBad(void) { int id = 1; int copy = ~id; GetStringFromIndex(copy); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (b) Bitwise complement pointer-field assignment (`row->msgId = ~id;`) fails closed (4925424172):
+            src.write_text(
+                '#include "global.h"\n'
+                "struct BitnotRow { u16 msgId; };\n"
+                "void BitnotPtrFieldBad(struct BitnotRow *row) { int id = 1; row->msgId = ~id; }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved mutation"):
+                validate_compiled_references(ctx, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()
