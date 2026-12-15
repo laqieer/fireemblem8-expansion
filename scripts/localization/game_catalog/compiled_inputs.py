@@ -58,7 +58,7 @@ class RendererConstraint:
     sources: tuple[str, ...] = ()
 
 
-OBSERVATION_SCHEMA_VERSION = 50
+OBSERVATION_SCHEMA_VERSION = 51
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -10178,7 +10178,26 @@ def observe_compile_unit(
             relocs.get(debug_info_shndx, {}) if debug_info_shndx is not None else {}
         )
 
-        retained_fields: list[dict[str, Any]] = list(local_fields)
+        # Preserve each retained struct owner's ELF linkage ("local" for automatic or
+        # file-scope STB_LOCAL static symbols, "external" for cross-TU global/weak owners)
+        # so retained-field joins never cross unrelated file-scope static owners (4931796856).
+        def _sym_owner_binding(owner_name: str) -> str:
+            if str(owner_name).startswith("<local:") or owner_name in unit_static_defined_names:
+                return "local"
+            return "external"
+
+        retained_fields: list[dict[str, Any]] = []
+        for lf in local_fields:
+            lf_rec = dict(lf)
+            lf_rec["owner_binding"] = _sym_owner_binding(str(lf_rec["symbol"]))
+            retained_fields.append(lf_rec)
+        for fref in field_table_refs:
+            fref["owner_binding"] = _sym_owner_binding(str(fref["field_symbol"]))
+        for ref in array_call_refs:
+            if str(ref.get("symbol", "")).startswith("<retained_field:"):
+                ref_owner = ref.get("owner_symbol")
+                if ref_owner:
+                    ref["owner_binding"] = _sym_owner_binding(str(ref_owner))
         integer_arrays: dict[str, list[int]] = {}
         global_integer_arrays: dict[str, list[int]] = {}
         integer_scalars: dict[str, int] = {}
@@ -10221,7 +10240,7 @@ def observe_compile_unit(
                 sym = elf_by_loc.get((shndx, offset))
                 size = sym["size"] if sym is not None else (_type_byte_size(dies, type_off) or 0)
                 is_global = (
-                    (sym["bind"] == 1)
+                    (sym["bind"] != 0)
                     if sym is not None
                     else ("DW_AT_external" in die["attrs"])
                 )
@@ -10230,7 +10249,7 @@ def observe_compile_unit(
                 if sym is None:
                     continue
                 shndx, offset, size = sym["shndx"], sym["value"], sym["size"]
-                is_global = sym["bind"] == 1
+                is_global = sym["bind"] != 0
 
             if size <= 0 or shndx <= 0 or shndx >= len(sections):
                 continue
@@ -10394,6 +10413,7 @@ def observe_compile_unit(
                                 if m_name in mem_relocs:
                                     global_relocated_arrays.add(m_name)
 
+            rf_start = len(retained_fields)
             _collect_struct_fields(
                 dies,
                 type_off,
@@ -10405,6 +10425,9 @@ def observe_compile_unit(
                 max_bytes=len(raw),
                 rel_map=rmap,
             )
+            dwarf_owner_binding = "external" if is_global else "local"
+            for rf_item in retained_fields[rf_start:]:
+                rf_item["owner_binding"] = dwarf_owner_binding
 
         # Collect symbols referenced by any ELF relocation outside EventScr 0x0A CALL
         # operands, separating private unit-local (STB_LOCAL) references from external
@@ -12694,6 +12717,139 @@ def validate_compiled_references(
                 f"the active message set of {target_count} targets"
             )
 
+    def _resolve_scalar_global_values(
+        unit_obs: Mapping[str, Any], sym_name: str
+    ) -> list[int] | None:
+        unit_scalars = unit_obs.get("integer_scalars", {})
+        unit_larr = unit_obs.get("local_integer_arrays", {})
+        sgkey = f"<scalar_global>::{sym_name}"
+        if sym_name in unit_scalars:
+            is_ext_sc = sym_name in unit_obs.get("global_integer_scalars", {})
+            extra_sc = (
+                global_scalar_const_writes.get(sym_name, ())
+                if is_ext_sc
+                else unit_larr.get(sgkey, ())
+            )
+            init_v = int(unit_scalars[sym_name])
+            return [init_v] + [v for v in extra_sc if v != init_v]
+        if sym_name in global_scalars:
+            init_v = int(global_scalars[sym_name][1])
+            return [init_v] + [
+                v for v in global_scalar_const_writes.get(sym_name, ()) if v != init_v
+            ]
+        if sgkey in unit_larr:
+            return [0] + [v for v in unit_larr[sgkey] if v != 0]
+        return None
+
+    def _entry_owner_binding(entry: Mapping[str, Any], owner_key: str) -> str | None:
+        binding = entry.get("owner_binding")
+        if binding is not None:
+            return str(binding)
+        owner_val = entry.get(owner_key)
+        if not owner_val:
+            return None
+        return "local" if str(owner_val).startswith("<local:") else "external"
+
+    def _resolve_retained_field_values(
+        ref_obs_idx: int,
+        ref_obs: Mapping[str, Any],
+        ref: Mapping[str, Any],
+        *,
+        fail_on_unresolved_mutation: bool,
+    ) -> list[int]:
+        ref_sym = str(ref["symbol"])
+        rf_name = ref_sym[len("<retained_field:") : -1]
+        rf_struct_hint = ref.get("local_key")
+        rf_owner_sym = ref.get("owner_symbol")
+        rf_owner_binding = _entry_owner_binding(ref, "owner_symbol")
+        rf_src = ref_obs["selected_source"]
+        rf_vals: list[int] = []
+
+        def _owner_matches(
+            entry: Mapping[str, Any],
+            owner_key: str,
+            cand_obs_idx: int,
+        ) -> bool:
+            f_raw = str(entry.get("field", ""))
+            if f_raw != rf_name and f_raw.split("[", 1)[0] != rf_name:
+                return False
+            if rf_struct_hint and entry.get("struct") and entry.get("struct") != rf_struct_hint:
+                return False
+            if rf_owner_sym:
+                c_sym = entry.get(owner_key)
+                if not c_sym or c_sym != rf_owner_sym:
+                    return False
+                c_binding = _entry_owner_binding(entry, owner_key)
+                if rf_owner_binding == "local":
+                    if cand_obs_idx != ref_obs_idx or c_binding != "local":
+                        return False
+                elif rf_owner_binding == "external":
+                    if c_binding != "external":
+                        return False
+            return True
+
+        search_units = (
+            ((ref_obs_idx, ref_obs),)
+            if (rf_owner_sym and rf_owner_binding == "local")
+            else tuple(enumerate(observations))
+        )
+        for cand_idx, any_obs in search_units:
+            for rf in any_obs.get("retained_fields", ()):
+                if not _owner_matches(rf, "symbol", cand_idx):
+                    continue
+                if rf.get("unresolved_mutation"):
+                    if fail_on_unresolved_mutation:
+                        raise CompiledInputError(
+                            f"{rf_src}: unresolved mutation of retained message field "
+                            f"{rf_name} passed to {ref['function']}"
+                        )
+                    continue
+                rv = int(rf["value"])
+                if rv not in rf_vals:
+                    rf_vals.append(rv)
+            for ft in any_obs.get("field_table_refs", ()):
+                if ft.get("unresolved_expr"):
+                    continue
+                if not _owner_matches(ft, "field_symbol", cand_idx):
+                    continue
+                ft_tsym = ft["symbol"]
+                ft_lkey = ft.get("local_key")
+                ft_larr = any_obs.get("local_integer_arrays", {})
+                ft_uarr = any_obs.get("integer_arrays", {})
+                if ft.get("is_scalar_global"):
+                    ft_vals: Sequence[int] = _resolve_scalar_global_values(any_obs, ft_tsym) or ()
+                elif ft_lkey is not None and ft_lkey in ft_larr:
+                    ft_vals = ft_larr[ft_lkey]
+                elif ft_tsym in ft_uarr:
+                    ft_vals = list(ft_uarr[ft_tsym]) + [
+                        v for v in (
+                            global_const_writes.get(ft_tsym, ())
+                            if ft_tsym in any_obs.get("global_integer_arrays", {})
+                            else ft_larr.get(f"<global>::{ft_tsym}", ())
+                        )
+                        if v not in ft_uarr[ft_tsym]
+                    ]
+                elif ft_tsym in global_arrays:
+                    ft_base = global_arrays[ft_tsym][1]
+                    ft_vals = list(ft_base) + [
+                        v for v in global_const_writes.get(ft_tsym, ()) if v not in ft_base
+                    ]
+                elif f"<global>::{ft_tsym}" in ft_larr:
+                    ft_vals = [0] + [v for v in ft_larr[f"<global>::{ft_tsym}"] if v != 0]
+                else:
+                    ft_vals = ()
+                ft_guarded = set(ft.get("guarded_sentinels", ()))
+                ft_delta = int(ft.get("offset_delta", 0))
+                ft_bc = ft.get("base_casts", ())
+                ft_oc = ft.get("casts", ())
+                for fv in ft_vals:
+                    if fv in ft_guarded:
+                        continue
+                    fe = _apply_c_int_casts(_apply_c_int_casts(fv, ft_bc) + ft_delta, ft_oc)
+                    if fe not in rf_vals:
+                        rf_vals.append(fe)
+        return rf_vals
+
     direct_count = 0
     shop_count = 0
     table_count = 0
@@ -13042,104 +13198,12 @@ def validate_compiled_references(
                         values.append(wval)
             elif sym.startswith("<retained_field:") and sym.endswith(">"):
                 # Validate retained message-field values passed to shop wrappers with gShopDialogueOffsetLut,
-                # scoped to the owning type/object so unrelated structs never pollute shop offsets (4928776779, 4929057540).
+                # scoped to the owning type, unit, and ELF binding so unrelated private static rows never
+                # pollute shop offsets (4928776779, 4929057540, 4931796856).
                 rf_name = sym[len("<retained_field:") : -1]
-                rf_struct_hint = ref.get("local_key")
-                rf_owner_sym = ref.get("owner_symbol")
-                rf_vals: list[int] = []
-
-                def _rf_matches(entry: Mapping[str, Any]) -> bool:
-                    f_raw = str(entry.get("field", ""))
-                    if f_raw != rf_name and f_raw.split("[", 1)[0] != rf_name:
-                        return False
-                    if rf_struct_hint and entry.get("struct") and entry.get("struct") != rf_struct_hint:
-                        return False
-                    if rf_owner_sym:
-                        e_sym = entry.get("symbol")
-                        if e_sym and e_sym != rf_owner_sym:
-                            return False
-                    return True
-
-                is_local_owner = bool(rf_owner_sym and str(rf_owner_sym).startswith("<local:"))
-                search_obs = (obs,) if is_local_owner else observations
-                for any_obs in search_obs:
-                    for rf in any_obs.get("retained_fields", ()):
-                        if _rf_matches(rf):
-                            if rf.get("unresolved_mutation"):
-                                raise CompiledInputError(
-                                    f"{src}: unresolved mutation of retained message field {rf_name} passed to {ref['function']}"
-                                )
-                            rv = int(rf["value"])
-                            if rv not in rf_vals:
-                                rf_vals.append(rv)
-                    # Also include matching table-derived assignments (`field_table_refs`) with
-                    # their own casts and sentinel guards before applying wrapper offsets (4930248546).
-                    for ft in any_obs.get("field_table_refs", ()):
-                        if ft.get("unresolved_expr"):
-                            continue
-                        ft_raw = str(ft.get("field", ""))
-                        if ft_raw != rf_name and ft_raw.split("[", 1)[0] != rf_name:
-                            continue
-                        if rf_struct_hint and ft.get("struct") and ft.get("struct") != rf_struct_hint:
-                            continue
-                        if rf_owner_sym:
-                            ft_sym = ft.get("field_symbol")
-                            if ft_sym and ft_sym != rf_owner_sym:
-                                continue
-                        ft_tsym = ft["symbol"]
-                        ft_lkey = ft.get("local_key")
-                        ft_larr = any_obs.get("local_integer_arrays", {})
-                        ft_uarr = any_obs.get("integer_arrays", {})
-                        if ft.get("is_scalar_global"):
-                            ft_usc = any_obs.get("integer_scalars", {})
-                            ft_sgk = f"<scalar_global>::{ft_tsym}"
-                            if ft_tsym in ft_usc:
-                                ft_ext = ft_tsym in any_obs.get("global_integer_scalars", {})
-                                ft_ex = (
-                                    global_scalar_const_writes.get(ft_tsym, ())
-                                    if ft_ext
-                                    else ft_larr.get(ft_sgk, ())
-                                )
-                                ft_vals = [int(ft_usc[ft_tsym])] + [
-                                    v for v in ft_ex if v != int(ft_usc[ft_tsym])
-                                ]
-                            elif ft_tsym in global_scalars:
-                                ft_iv = int(global_scalars[ft_tsym][1])
-                                ft_vals = [ft_iv] + [
-                                    v for v in global_scalar_const_writes.get(ft_tsym, ()) if v != ft_iv
-                                ]
-                            else:
-                                ft_vals = ()
-                        elif ft_lkey is not None and ft_lkey in ft_larr:
-                            ft_vals = ft_larr[ft_lkey]
-                        elif ft_tsym in ft_uarr:
-                            ft_vals = list(ft_uarr[ft_tsym]) + [
-                                v for v in (
-                                    global_const_writes.get(ft_tsym, ())
-                                    if ft_tsym in any_obs.get("global_integer_arrays", {})
-                                    else ft_larr.get(f"<global>::{ft_tsym}", ())
-                                )
-                                if v not in ft_uarr[ft_tsym]
-                            ]
-                        elif ft_tsym in global_arrays:
-                            ft_base = global_arrays[ft_tsym][1]
-                            ft_vals = list(ft_base) + [
-                                v for v in global_const_writes.get(ft_tsym, ()) if v not in ft_base
-                            ]
-                        elif f"<global>::{ft_tsym}" in ft_larr:
-                            ft_vals = [0] + [v for v in ft_larr[f"<global>::{ft_tsym}"] if v != 0]
-                        else:
-                            ft_vals = ()
-                        ft_guarded = set(ft.get("guarded_sentinels", ()))
-                        ft_delta = int(ft.get("offset_delta", 0))
-                        ft_bc = ft.get("base_casts", ())
-                        ft_oc = ft.get("casts", ())
-                        for fv in ft_vals:
-                            if fv in ft_guarded:
-                                continue
-                            fe = _apply_c_int_casts(_apply_c_int_casts(fv, ft_bc) + ft_delta, ft_oc)
-                            if fe not in rf_vals:
-                                rf_vals.append(fe)
+                rf_vals = _resolve_retained_field_values(
+                    obs_idx, obs, ref, fail_on_unresolved_mutation=True
+                )
                 if not rf_vals:
                     if not ref.get("provenance_only"):
                         raise CompiledInputError(
@@ -13574,25 +13638,7 @@ def validate_compiled_references(
             else:
                 local_key = f"{caller}::{sym}" if caller else None
             if ref.get("is_scalar_global"):
-                unit_scalars = obs.get("integer_scalars", {})
-                sgkey = f"<scalar_global>::{sym}"
-                if sym in unit_scalars:
-                    is_ext_sc = sym in obs.get("global_integer_scalars", {})
-                    extra_sc = (
-                        global_scalar_const_writes.get(sym, ())
-                        if is_ext_sc
-                        else local_arrays.get(sgkey, ())
-                    )
-                    values = [int(unit_scalars[sym])] + [
-                        v for v in extra_sc if v != int(unit_scalars[sym])
-                    ]
-                elif sym in global_scalars:
-                    gs_init = int(global_scalars[sym][1])
-                    values = [gs_init] + [
-                        v for v in global_scalar_const_writes.get(sym, ()) if v != gs_init
-                    ]
-                else:
-                    values = None
+                values = _resolve_scalar_global_values(obs, sym)
             elif local_key is not None and local_key in local_arrays:
                 values = local_arrays[local_key]
             elif sym in unit_arrays:
@@ -13608,94 +13654,9 @@ def validate_compiled_references(
                 base_vals = global_arrays[sym][1]
                 values = list(base_vals) + [v for v in global_const_writes.get(sym, ()) if v not in base_vals]
             elif sym.startswith("<retained_field:") and sym.endswith(">"):
-                rf_name = sym[len("<retained_field:") : -1]
-                rf_struct_hint = ref.get("local_key")
-                rf_owner_sym = ref.get("owner_symbol")
-                rf_vals_tr: list[int] = []
-                is_local_owner = bool(rf_owner_sym and str(rf_owner_sym).startswith("<local:"))
-                search_obs = (obs,) if is_local_owner else observations
-                for any_obs in search_obs:
-                    for rf in any_obs.get("retained_fields", ()):
-                        f_raw = str(rf.get("field", ""))
-                        if f_raw != rf_name and f_raw.split("[", 1)[0] != rf_name:
-                            continue
-                        if rf_struct_hint and rf.get("struct") and rf.get("struct") != rf_struct_hint:
-                            continue
-                        if rf_owner_sym:
-                            e_sym = rf.get("symbol")
-                            if e_sym and e_sym != rf_owner_sym:
-                                continue
-                        if rf.get("unresolved_mutation"):
-                            continue
-                        rv = int(rf["value"])
-                        if rv not in rf_vals_tr:
-                            rf_vals_tr.append(rv)
-                    for ft in any_obs.get("field_table_refs", ()):
-                        if ft.get("unresolved_expr"):
-                            continue
-                        ft_raw = str(ft.get("field", ""))
-                        if ft_raw != rf_name and ft_raw.split("[", 1)[0] != rf_name:
-                            continue
-                        if rf_struct_hint and ft.get("struct") and ft.get("struct") != rf_struct_hint:
-                            continue
-                        if rf_owner_sym:
-                            ft_sym = ft.get("field_symbol")
-                            if ft_sym and ft_sym != rf_owner_sym:
-                                continue
-                        ft_tsym = ft["symbol"]
-                        ft_lkey = ft.get("local_key")
-                        ft_larr = any_obs.get("local_integer_arrays", {})
-                        ft_uarr = any_obs.get("integer_arrays", {})
-                        if ft.get("is_scalar_global"):
-                            ft_usc = any_obs.get("integer_scalars", {})
-                            ft_sgk = f"<scalar_global>::{ft_tsym}"
-                            if ft_tsym in ft_usc:
-                                ft_ext = ft_tsym in any_obs.get("global_integer_scalars", {})
-                                ft_ex = (
-                                    global_scalar_const_writes.get(ft_tsym, ())
-                                    if ft_ext
-                                    else ft_larr.get(ft_sgk, ())
-                                )
-                                ft_vals = [int(ft_usc[ft_tsym])] + [
-                                    v for v in ft_ex if v != int(ft_usc[ft_tsym])
-                                ]
-                            elif ft_tsym in global_scalars:
-                                ft_iv = int(global_scalars[ft_tsym][1])
-                                ft_vals = [ft_iv] + [
-                                    v for v in global_scalar_const_writes.get(ft_tsym, ()) if v != ft_iv
-                                ]
-                            else:
-                                ft_vals = ()
-                        elif ft_lkey is not None and ft_lkey in ft_larr:
-                            ft_vals = ft_larr[ft_lkey]
-                        elif ft_tsym in ft_uarr:
-                            ft_vals = list(ft_uarr[ft_tsym]) + [
-                                v for v in (
-                                    global_const_writes.get(ft_tsym, ())
-                                    if ft_tsym in any_obs.get("global_integer_arrays", {})
-                                    else ft_larr.get(f"<global>::{ft_tsym}", ())
-                                )
-                                if v not in ft_uarr[ft_tsym]
-                            ]
-                        elif ft_tsym in global_arrays:
-                            ft_base = global_arrays[ft_tsym][1]
-                            ft_vals = list(ft_base) + [
-                                v for v in global_const_writes.get(ft_tsym, ()) if v not in ft_base
-                            ]
-                        elif f"<global>::{ft_tsym}" in ft_larr:
-                            ft_vals = [0] + [v for v in ft_larr[f"<global>::{ft_tsym}"] if v != 0]
-                        else:
-                            ft_vals = ()
-                        ft_guarded = set(ft.get("guarded_sentinels", ()))
-                        ft_delta = int(ft.get("offset_delta", 0))
-                        ft_bc = ft.get("base_casts", ())
-                        ft_oc = ft.get("casts", ())
-                        for fv in ft_vals:
-                            if fv in ft_guarded:
-                                continue
-                            fe = _apply_c_int_casts(_apply_c_int_casts(fv, ft_bc) + ft_delta, ft_oc)
-                            if fe not in rf_vals_tr:
-                                rf_vals_tr.append(fe)
+                rf_vals_tr = _resolve_retained_field_values(
+                    obs_idx, obs, ref, fail_on_unresolved_mutation=False
+                )
                 values = rf_vals_tr if rf_vals_tr else None
             elif f"<global>::{sym}" in local_arrays:
                 values = [0] + [v for v in local_arrays[f"<global>::{sym}"] if v != 0]
@@ -13794,7 +13755,9 @@ def validate_compiled_references(
             base_casts = fref.get("base_casts", ())
             outer_casts = fref.get("casts", ())
             local_key = fref.get("local_key")
-            if local_key is not None and local_key in local_arrays:
+            if fref.get("is_scalar_global"):
+                values = _resolve_scalar_global_values(obs, sym)
+            elif local_key is not None and local_key in local_arrays:
                 values = local_arrays[local_key]
             elif sym in unit_arrays:
                 gkey = f"<global>::{sym}"

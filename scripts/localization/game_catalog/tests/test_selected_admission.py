@@ -5050,26 +5050,29 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, "mutated scalar|unsupported expression"):
                 validate_compiled_references(ctx, target_count=3)
 
-            # (b) Native replacement raw bound uses normalized post-SetMsgTerminator length (4929057456):
+            # (b) Native replacement raw bound uses normalized post-SetMsgTerminator length (4929057456)
+            # while separately retaining original pre-normalization decode length (4931796464):
             from scripts.localization.game_catalog.build import _replacement_bounds
             item_255_term = (b"R" * 255) + b"\x1f\x00"
-            nat_raw, nat_exp = _replacement_bounds(
+            nat_decode, nat_raw, nat_exp = _replacement_bounds(
                 [b"\x00", item_255_term],
                 frozenset((1,)),
                 source_prefix="English target",
                 native_english=True,
                 expand_tact=True,
             )
+            self.assertEqual(nat_decode, 257)
             self.assertEqual(nat_raw, 256)
             self.assertEqual(nat_exp, 255)
             # Localized catalog retains raw encoded length (257) because it decodes directly into insertion buffer:
-            loc_raw, _ = _replacement_bounds(
+            loc_decode, loc_raw, _ = _replacement_bounds(
                 [b"\x00", item_255_term],
                 frozenset((1,)),
                 source_prefix="Localized target",
                 native_english=False,
                 expand_tact=True,
             )
+            self.assertEqual(loc_decode, 257)
             self.assertEqual(loc_raw, 257)
 
             # (c) Retained-field shop validation scopes to owning struct/object so unrelated UnrelatedRow{.msgId=2}
@@ -5342,6 +5345,374 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                 )
                 with self.assertRaisesRegex(CompiledInputError, "unresolved non-constant write"):
                     validate_compiled_references(ctx, target_count=3)
+
+            # 50 (Round-58 — findings 4931796464, 4931796651, 4931796738, 4931796856):
+            # (a) 4931796464: nested decoder write footprint BEFORE SetMsgTerminator must fit the
+            #     live decode region (sMsgString.buffer1 = 0x555B in native English, 0x100B in localized)
+            #     separately from normalized insertion/output lengths so `[Char]Z[X]` and `[Item]Z[X]`
+            #     cannot overwrite parent scratch buffer2!
+            cat_dir = work / "r58_decode_overlap"
+            cat_dir.mkdir(exist_ok=True)
+            (cat_dir / "textdefs.txt").write_text(
+                "[X] = 0\n"
+                "[.] = 0x1F\n"
+                "[Char] = 0x80, 0x12\n"
+                "[Item] = 0x80, 0x22\n"
+                "[SetColor0] = 0x80, 0x00\n"
+                "[BadColorFF] = 0xFF\n"
+                "[OkColor0C] = 0x0C\n"
+                "[BadColor0D] = 0x0D\n",
+                encoding="utf-8",
+            )
+            (cat_dir / "msg.h").write_text(
+                "#ifndef MSG_H\n#define MSG_H\n"
+                "#define MSG_000 0x0000\n"
+                "#define MSG_001 0x0001\n"
+                "#define MSG_002 0x0002\n"
+                "#define MSG_COUNT 0x0003\n#endif\n",
+                encoding="utf-8",
+            )
+            ev_dir = cat_dir / "events"
+            ev_dir.mkdir(exist_ok=True)
+            # Failing adversarial [Char]: A + 2000 [.] + [X] (2002B raw > 0x555, 2B normalized):
+            (cat_dir / "texts.txt").write_text(
+                "#0x0\nZero[X]\n"
+                "## MSG_001\nA" + ("[.]" * 2000) + "[X]\n"
+                "## MSG_002\n[Char]Z[X]\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(GameCatalogError, "live decode region"):
+                admit_english_catalog(
+                    english_texts_path=cat_dir / "texts.txt",
+                    english_definitions_path=cat_dir / "textdefs.txt",
+                    target_header_path=cat_dir / "msg.h",
+                    event_root_path=ev_dir,
+                    character_name_targets=(1,),
+                )
+            # Exact off-by-one failing [Char]: A + 1364 [.] + [X] (1366 == 0x556 > 0x555):
+            (cat_dir / "texts.txt").write_text(
+                "#0x0\nZero[X]\n"
+                "## MSG_001\nA" + ("[.]" * 1364) + "[X]\n"
+                "## MSG_002\n[Char]Z[X]\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(GameCatalogError, "live decode region"):
+                admit_english_catalog(
+                    english_texts_path=cat_dir / "texts.txt",
+                    english_definitions_path=cat_dir / "textdefs.txt",
+                    target_header_path=cat_dir / "msg.h",
+                    event_root_path=ev_dir,
+                    character_name_targets=(1,),
+                )
+            # Positive boundary [Char]: A + 1363 [.] + [X] (1365 == 0x555 <= 0x555) -> ADMITTED!
+            (cat_dir / "texts.txt").write_text(
+                "#0x0\nZero[X]\n"
+                "## MSG_001\nA" + ("[.]" * 1363) + "[X]\n"
+                "## MSG_002\n[Char]Z[X]\n",
+                encoding="utf-8",
+            )
+            admit_english_catalog(
+                english_texts_path=cat_dir / "texts.txt",
+                english_definitions_path=cat_dir / "textdefs.txt",
+                target_header_path=cat_dir / "msg.h",
+                event_root_path=ev_dir,
+                character_name_targets=(1,),
+            )
+            # Failing adversarial [Item]: A + 2000 [.] + [X] (2002B raw > 0x555, 2B normalized):
+            (cat_dir / "texts.txt").write_text(
+                "#0x0\nZero[X]\n"
+                "## MSG_001\nA" + ("[.]" * 2000) + "[X]\n"
+                "## MSG_002\n[Item]Z[X]\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(GameCatalogError, "live decode region"):
+                admit_english_catalog(
+                    english_texts_path=cat_dir / "texts.txt",
+                    english_definitions_path=cat_dir / "textdefs.txt",
+                    target_header_path=cat_dir / "msg.h",
+                    event_root_path=ev_dir,
+                    item_name_targets=(1,),
+                )
+            # Positive [Item] preserving 4929057456: 255 'R' + [.] + [X] (257B decode <= 0x555, 256B norm <= 0x100):
+            (cat_dir / "texts.txt").write_text(
+                "#0x0\nZero[X]\n"
+                "## MSG_001\n" + ("R" * 255) + "[.][X]\n"
+                "## MSG_002\n[Item]Z[X]\n",
+                encoding="utf-8",
+            )
+            admit_english_catalog(
+                english_texts_path=cat_dir / "texts.txt",
+                english_definitions_path=cat_dir / "textdefs.txt",
+                target_header_path=cat_dir / "msg.h",
+                event_root_path=ev_dir,
+                item_name_targets=(1,),
+                item_article_kinds={1: "none"},
+            )
+            # Localized/CJK profile checks raw decode length against 0x100 insertion buffer:
+            with self.assertRaisesRegex(ControlStreamError, "live decode region"):
+                validate_final_payload_storage(
+                    b"\x80\x12Z\x00",
+                    source_name="cjk_char_decode_overlap",
+                    max_storage_bytes=4000,
+                    english_native_buffers=False,
+                    native_english=False,
+                    strict_opcodes=True,
+                    char_decode_max_bytes=257,
+                    char_raw_max_bytes=2,
+                    char_substitution_max_bytes=1,
+                )
+
+            # (b) 4931796738: out-of-range color operands (e.g. 80 00 FF 41 00, 80 00 0D 41 00) rejected
+            #     by admit_english_catalog, while valid 0x00..0x0C operands pass!
+            for bad_tok in ("[BadColorFF]", "[BadColor0D]"):
+                (cat_dir / "texts.txt").write_text(
+                    "#0x0\nZero[X]\n"
+                    f"## MSG_001\n[SetColor0]{bad_tok}A[X]\n"
+                    "## MSG_002\nTwo[X]\n",
+                    encoding="utf-8",
+                )
+                with self.assertRaisesRegex(GameCatalogError, "out-of-range color operand"):
+                    admit_english_catalog(
+                        english_texts_path=cat_dir / "texts.txt",
+                        english_definitions_path=cat_dir / "textdefs.txt",
+                        target_header_path=cat_dir / "msg.h",
+                        event_root_path=ev_dir,
+                    )
+            (cat_dir / "texts.txt").write_text(
+                "#0x0\nZero[X]\n"
+                "## MSG_001\n[SetColor0][OkColor0C]A[X]\n"
+                "## MSG_002\nTwo[X]\n",
+                encoding="utf-8",
+            )
+            admit_english_catalog(
+                english_texts_path=cat_dir / "texts.txt",
+                english_definitions_path=cat_dir / "textdefs.txt",
+                target_header_path=cat_dir / "msg.h",
+                event_root_path=ev_dir,
+            )
+
+            # (c) 4931796651: cross-unit scalar global (initializer + recorded writes) assigned to
+            #     ItemData.nameTextId propagates into item_name_targets & item_article_kinds and
+            #     rejects a 300-byte item name through admit_english_catalog!
+            src_ext.write_text(
+                '#include "global.h"\n'
+                "int gSelectedId = 1;\n"
+                "void UpdateSelectedId(void) { gSelectedId = 2; }\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n#include "bmitem.h"\n'
+                "extern struct ItemData gItemData[];\n"
+                "extern int gSelectedId;\n"
+                "void AssignItemNameFromGlobal(void) { gItemData[0].nameTextId = gSelectedId; }\n",
+                encoding="ascii",
+            )
+            _, summary_sg_item = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, summary_sg_item["item_name_targets"])
+            self.assertIn(2, summary_sg_item["item_name_targets"])
+            self.assertEqual(summary_sg_item["item_article_kinds"].get("0x0001"), ITEM_ARTICLE_JUNA_FRUIT)
+            self.assertEqual(summary_sg_item["item_article_kinds"].get("0x0002"), ITEM_ARTICLE_JUNA_FRUIT)
+            # End-to-end: 300-byte item name at target 1 (initializer) MUST be rejected by admit_english_catalog:
+            (cat_dir / "texts.txt").write_text(
+                "#0x0\nZero[X]\n"
+                "## MSG_001\n" + ("I" * 300) + "[X]\n"
+                "## MSG_002\nShort[X]\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(GameCatalogError, "0x100|Tact"):
+                admit_english_catalog(
+                    english_texts_path=cat_dir / "texts.txt",
+                    english_definitions_path=cat_dir / "textdefs.txt",
+                    target_header_path=cat_dir / "msg.h",
+                    compile_context_path=ctx,
+                    event_root_path=ev_dir,
+                )
+            # End-to-end: 300-byte item name at target 2 (recorded write) MUST ALSO be rejected:
+            (cat_dir / "texts.txt").write_text(
+                "#0x0\nZero[X]\n"
+                "## MSG_001\nShort[X]\n"
+                "## MSG_002\n" + ("I" * 300) + "[X]\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(GameCatalogError, "0x100|Tact"):
+                admit_english_catalog(
+                    english_texts_path=cat_dir / "texts.txt",
+                    english_definitions_path=cat_dir / "textdefs.txt",
+                    target_header_path=cat_dir / "msg.h",
+                    compile_context_path=ctx,
+                    event_root_path=ev_dir,
+                )
+            # Positive control: short item names at both 1 and 2 pass end-to-end!
+            (cat_dir / "texts.txt").write_text(
+                "#0x0\nZero[X]\n"
+                "## MSG_001\nShort1[X]\n"
+                "## MSG_002\nShort2[X]\n",
+                encoding="utf-8",
+            )
+            admit_english_catalog(
+                english_texts_path=cat_dir / "texts.txt",
+                english_definitions_path=cat_dir / "textdefs.txt",
+                target_header_path=cat_dir / "msg.h",
+                compile_context_path=ctx,
+                event_root_path=ev_dir,
+            )
+
+            # (d) 4931796856: file-scope `static` struct owners are isolated by unit and ELF binding
+            #     in BOTH shop-offset validation AND helpbox/special-transform provenance, while
+            #     external/global struct owners continue to resolve across units!
+            # (d1) Shop validation: private `static sRow = {2}` in unit B must NOT break unit A's `static sRow = {0}`:
+            src_ext.write_text(
+                '#include "global.h"\n'
+                "struct ShopRow { int msgId; };\n"
+                "static const struct ShopRow sRow = { 2 };\n"
+                "int KeepOtherStaticRow(void) { return sRow.msgId; }\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n'
+                "struct ShopRow { int msgId; };\n"
+                "const u16 gShopDialogueOffsetLut[3] = { 0, 1, 2 };\n"
+                "static const struct ShopRow sRow = { 0 };\n"
+                "void StartShopDialogue(int baseTextId, void *proc);\n"
+                "void ShopOwnStaticOk(void *proc) { StartShopDialogue(sRow.msgId, proc); }\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+            # Negative control: same-unit `static sRow = {2}` MUST still fail shop offset validation!
+            src.write_text(
+                '#include "global.h"\n'
+                "struct ShopRow { int msgId; };\n"
+                "const u16 gShopDialogueOffsetLut[3] = { 0, 1, 2 };\n"
+                "static const struct ShopRow sRow = { 2 };\n"
+                "void StartShopDialogue(int baseTextId, void *proc);\n"
+                "void ShopOwnStaticBad(void *proc) { StartShopDialogue(sRow.msgId, proc); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (d2) Helpbox/transform provenance (compiled_inputs.py:9005-9006): private `static sRow = {1}`
+            #      in unit B must NOT inherit helpbox transform limits from unit A's `static sRow = {0}`!
+            src_ext.write_text(
+                '#include "global.h"\n'
+                "struct CustomMsgRow { int msgId; };\n"
+                "static const struct CustomMsgRow sRow = { 1 };\n"
+                "char *GetStringFromIndex(int index);\n"
+                "char *ReadOtherStaticRow(void) { return GetStringFromIndex(sRow.msgId); }\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n'
+                "struct CustomMsgRow { int msgId; };\n"
+                "static const struct CustomMsgRow sRow = { 0 };\n"
+                "void StartHelpBox(int x, int y, int mid, void *proc);\n"
+                "void OpenOwnStaticHelp(void *proc) { StartHelpBox(0, 0, sRow.msgId, proc); }\n",
+                encoding="ascii",
+            )
+            _, summary_static_hb = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(0, summary_static_hb["special_transform_targets"])
+            self.assertNotIn(1, summary_static_hb["special_transform_targets"])
+
+            # (d3) External/global owner STILL resolves across units (both shop failure & helpbox transform),
+            #      AND ignores an unrelated 3rd unit's private `static` struct with the exact same name!
+            src_priv = work / "priv_static_owner.c"
+            obj_priv = work / "priv_static_owner.o"
+            ctx3 = _write_context(
+                work / "ctx3_r58.json",
+                [
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/r58_main.c",
+                        source_path=src,
+                        object_path=work / "r58_main.o",
+                    ),
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/r58_ext.c",
+                        source_path=src_ext,
+                        object_path=work / "r58_ext.o",
+                    ),
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/r58_priv.c",
+                        source_path=src_priv,
+                        object_path=obj_priv,
+                    ),
+                ],
+            )
+            # External gRow = {0} in unit B, valid shop call in unit A, unrelated private static gRow = {2} in unit C -> PASSES!
+            src_ext.write_text(
+                '#include "global.h"\n'
+                "struct ShopRow { int msgId; };\n"
+                "const struct ShopRow gSharedRow = { 0 };\n",
+                encoding="ascii",
+            )
+            src_priv.write_text(
+                '#include "global.h"\n'
+                "struct ShopRow { int msgId; };\n"
+                "static const struct ShopRow gSharedRow = { 2 };\n"
+                "int KeepPrivSameName(void) { return gSharedRow.msgId; }\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n'
+                "struct ShopRow { int msgId; };\n"
+                "const u16 gShopDialogueOffsetLut[3] = { 0, 1, 2 };\n"
+                "extern const struct ShopRow gSharedRow;\n"
+                "void StartShopDialogue(int baseTextId, void *proc);\n"
+                "void StartHelpBox(int x, int y, int mid, void *proc);\n"
+                "void UseExternalRowOk(void *proc) {\n"
+                "    StartShopDialogue(gSharedRow.msgId, proc);\n"
+                "    StartHelpBox(0, 0, gSharedRow.msgId, proc);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, summary_ext_iso = validate_compiled_references(ctx3, target_count=3)
+            self.assertIn(0, summary_ext_iso["special_transform_targets"])
+            self.assertNotIn(2, summary_ext_iso["special_transform_targets"])
+            # Negative control: external gSharedRow = {2} in unit B MUST fail unit A's shop call AND propagate to helpbox!
+            src_ext.write_text(
+                '#include "global.h"\n'
+                "struct ShopRow { int msgId; };\n"
+                "const struct ShopRow gSharedRow = { 2 };\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx3, target_count=3)
+            src.write_text(
+                '#include "global.h"\n'
+                "struct ShopRow { int msgId; };\n"
+                "extern const struct ShopRow gSharedRow;\n"
+                "void StartHelpBox(int x, int y, int mid, void *proc);\n"
+                "void HelpExternalRow(void *proc) { StartHelpBox(0, 0, gSharedRow.msgId, proc); }\n",
+                encoding="ascii",
+            )
+            _, summary_ext_hb = validate_compiled_references(ctx3, target_count=3)
+            self.assertIn(2, summary_ext_hb["special_transform_targets"])
+
+            # (d4) Table-derived writes (`field_table_refs`) to file-scope static owners are also unit-isolated:
+            src_ext.write_text(
+                '#include "global.h"\n'
+                "struct ShopRow { int msgId; };\n"
+                "static struct ShopRow sDynRow = { 0 };\n"
+                "static const int sBadTbl[1] = { 2 };\n"
+                "void WriteOtherStatic(int i) { sDynRow.msgId = sBadTbl[i]; }\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n'
+                "struct ShopRow { int msgId; };\n"
+                "const u16 gShopDialogueOffsetLut[3] = { 0, 1, 2 };\n"
+                "static struct ShopRow sDynRow = { 0 };\n"
+                "static const int sOkTbl[1] = { 0 };\n"
+                "void StartShopDialogue(int baseTextId, void *proc);\n"
+                "void WriteAndShopOwnStatic(int i, void *proc) {\n"
+                "    sDynRow.msgId = sOkTbl[i];\n"
+                "    StartShopDialogue(sDynRow.msgId, proc);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
 
 
 if __name__ == "__main__":

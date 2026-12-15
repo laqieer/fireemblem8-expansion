@@ -1768,7 +1768,7 @@ class RendererQualificationTests(unittest.TestCase):
         en_hb = WidthMetrics(
             locale="en", style="talk", ascii_widths=ascii_hb, cjk_widths={}, native_english=True
         )
-        for bad_ctrl in (b"AB\x02C\x00", b"A" * 32 + b"\x03\x00", b"B" * 32 + b"\x04\x00", b"\x80\x01A\x00"):
+        for bad_ctrl in (b"AB\x02C\x00", b"A" * 32 + b"\x03\x00", b"B" * 32 + b"\x04\x00", b"\x80\x01\x05\x00"):
             with self.assertRaisesRegex(TextWidthContractError, "unsupported in non-UTF-8 HelpBox"):
                 validate_payload_width(
                     bad_ctrl,
@@ -2418,13 +2418,13 @@ class RendererQualificationTests(unittest.TestCase):
             validate_payload_width,
         )
 
-        # 1. Native TextRenderer.TEXT counts ALL 3 bytes of 0x80 0x03 0x41 AND 3-byte LoadFace 0x10 0x01 0x01!
+        # 1. Native TextRenderer.TEXT counts ALL 3 bytes of 0x80 0x03 0x05 AND 3-byte LoadFace 0x10 0x01 0x01!
         ascii_6 = {c: 6 for c in range(0x20, 0x7F)}
         ascii_6[0x1F] = 0
         en_sys = WidthMetrics(
             locale="en", style="system", ascii_widths=ascii_6, cjk_widths={}, native_english=True
         )
-        for three_byte_tok in (b"\x80\x03\x41", b"\x10\x01\x01"):
+        for three_byte_tok in (b"\x80\x03\x05", b"\x10\x01\x01"):
             with self.assertRaisesRegex(TextWidthContractError, "exceeding 240px"):
                 validate_payload_width(
                     b"A" * 38 + three_byte_tok + b"\x00",  # 38*6=228 + 3*6=18 = 246 > 240!
