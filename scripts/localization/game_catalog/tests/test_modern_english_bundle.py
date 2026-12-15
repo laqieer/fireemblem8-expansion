@@ -235,11 +235,11 @@ class ModernEnglishBundleTests(unittest.TestCase):
             b"corrupted and cannot be read.\x00",
             0xD4E: b"The save data's expansion\x1F\x01"
             b"info is corrupted and\x1F\x01cannot be read.\x00",
-            0xD4F: b"This save data is from an\x1F\x01"
-            b"older version of this\x1F\x01expansion. It can be migrated\x1F\x01"
+            0xD4F: b"This save data is from an older\x1F\x01"
+            b"expansion version. Migrate it\x1F\x01"
             b"using an external tool.\x00",
-            0xD50: b"This save data is from a\x1F\x01"
-            b"newer version of this\x1F\x01expansion and is not\x1F\x01"
+            0xD50: b"This save data is from a newer\x1F\x01"
+            b"expansion version and is not\x1F\x01"
             b"supported here.\x00",
             0xD54: b"Erase All Save Data\x00",
         }

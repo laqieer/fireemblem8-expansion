@@ -12305,9 +12305,9 @@
       "sha256": "9777cb1c1bbf1a908692575a5cb8cafec47e175dfc88d3639a2d05fb9dce1012"
     },
     "english_texts": {
-      "byte_count": 1470206,
+      "byte_count": 1470168,
       "path": "texts/texts.txt",
-      "sha256": "abb320b4767423df3b66fe2f4309cae797becf0405b45e5fcebaccfd2241155f"
+      "sha256": "28dc432abe82cd9b31defdb6096e102951ecc9abe8c7e47fb1922802a1a5c8b9"
     },
     "fixed_width_display_aliases": {
       "byte_count": 856,
@@ -12315,9 +12315,9 @@
       "sha256": "abcf6b5d882d42e0a36a9de8afcad281872fe4c6ac537e7d4476eb37b7bb061e"
     },
     "ja_authored": {
-      "byte_count": 53070,
+      "byte_count": 53055,
       "path": "texts/locales/authored/catalog.ja.json",
-      "sha256": "f7b419886b702132c518845df4036872f994b7ef969addda391474710422e339"
+      "sha256": "f263a0cd9f1e07125d0166956e5b45d7f9c1fc33813266e5ceb07a91c31dcce7"
     },
     "ja_expansion": {
       "byte_count": 7145,
@@ -12343,7 +12343,7 @@
     "mapping": {
       "byte_count": 5503061,
       "path": "texts/locales/mapping/fe8u_target_map.json",
-      "sha256": "0ec770175b42fc5f5babe2bd1af7a27597f5e0f1dc75d0a2d3ff18f32c821313"
+      "sha256": "bab96d1a2411754c18f2bbf1a0688369936b52fa7f0d5866f941b6ec8ec9f636"
     },
     "raw_closure": {
       "byte_count": 280381,
@@ -12361,9 +12361,9 @@
       "sha256": "abd3159eb4ab86175a0d6c6e8fd3bf8dc063ba357417463a720b972b8bdf978d"
     },
     "zh-Hans_authored": {
-      "byte_count": 46135,
+      "byte_count": 46117,
       "path": "texts/locales/authored/catalog.zh-Hans.json",
-      "sha256": "04bdf7ec490cfe4b165aa4d3d9358144473998b0dc55be93506751fed7976a85"
+      "sha256": "3542297fc601a1d1318432275e7f49126151d2ea3590bca5989ccbe04f82895d"
     },
     "zh-Hans_expansion": {
       "byte_count": 6979,

@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 34
+OBSERVATION_SCHEMA_VERSION = 35
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -365,6 +365,12 @@ SYSTEM_STRUCT_FIELDS: frozenset[tuple[str, str]] = frozenset((
     ("LATeamListConfig", "menuTextId"),
     ("PopupInstruction", "data"),
 ))
+# Tight single-line System pixel caps for retained struct fields whose consumers use fixed
+# tile widths (e.g. src/sio_teamlist.c:477 DrawLinkArenaTeamListMenu calls
+# PutDrawTextCentered(&gUnk_Sio_7[i], ..., GetStringFromIndex(ptr[i].menuTextId), 7) -> 56px).
+SYSTEM_STRUCT_FIELD_WIDTHS: Mapping[tuple[str, str], int] = {
+    ("LATeamListConfig", "menuTextId"): 56,
+}
 # ChoiceEntryInfo.msgid is measured and drawn in Talk font by StartTalkChoice (src/scene.c:1573-1588).
 TALK_SINGLE_LINE_STRUCT_FIELDS: frozenset[tuple[str, str]] = frozenset((
     ("ChoiceEntryInfo", "msgid"),
@@ -3427,6 +3433,70 @@ def _mask_c_string_literals(text: str) -> str:
     return "".join(out)
 
 
+def _is_clean_message_field_access(expr: str) -> bool:
+    """Return True if expr is a clean `base.field`/`base->field` read of a retained message field."""
+    fm = re.search(r"(?:\.|->)\s*([A-Za-z_]\w*)\s*$", expr)
+    if not fm or fm.group(1) not in MESSAGE_FIELD_NAMES:
+        return False
+    if _split_top_level_additive_offset(expr) is not None:
+        return False
+    before = expr[: fm.start()]
+    depth = 0
+    for ch in before:
+        if ch in "([":
+            depth += 1
+        elif ch in ")]":
+            depth = max(0, depth - 1)
+        elif depth == 0 and ch in "+-*/%&|^~":
+            return False
+    return True
+
+
+def _split_top_level_assignment(expr: str) -> tuple[str, str, str] | None:
+    """Split a top-level C assignment expression (`lhs = rhs`, `lhs += rhs`, etc.) into `(lhs, op, rhs)`."""
+    depth = 0
+    in_string: str | None = None
+    escaped = False
+    n = len(expr)
+    i = 0
+    while i < n:
+        ch = expr[i]
+        if in_string is not None:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == in_string:
+                in_string = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            in_string = ch
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+        elif depth == 0:
+            for op in ("<<=", ">>=", "+=", "-=", "*=", "/=", "%=", "&=", "^=", "|="):
+                if expr.startswith(op, i):
+                    lhs = expr[:i].strip()
+                    rhs = expr[i + len(op) :].strip()
+                    if lhs and rhs:
+                        return lhs, op, rhs
+                    return None
+            if ch == "=":
+                prev = expr[i - 1] if i > 0 else ""
+                nxt = expr[i + 1] if i + 1 < n else ""
+                if prev not in ("=", "!", "<", ">") and nxt != "=":
+                    lhs = expr[:i].strip()
+                    rhs = expr[i + 1 :].strip()
+                    if lhs and rhs:
+                        return lhs, "=", rhs
+                    return None
+        i += 1
+    return None
+
+
 def _split_top_level_ternary(expr: str) -> tuple[str, str] | None:
     """If expr is a top-level C ternary 'cond ? then_expr : else_expr', return (then, else)."""
     depth = 0
@@ -4482,6 +4552,9 @@ def _dominating_scalar_excluded_sentinels(
                 if not write_re.search(region) and not label_re.search(region) and not call_re.search(region):
                     excluded.add(val)
             continue
+        # op == "==": never exclude sentinel when call_pos is inside the equality branch (4924890927).
+        if then_start <= call_pos <= then_end:
+            continue
         after = then_end + 1
         while after < len(block) and block[after].isspace():
             after += 1
@@ -5380,6 +5453,7 @@ def _parse_tree_original(
         ] = {}
         scalar_const_origins: dict[tuple[tuple[int, int], str], list[int]] = {}
         scalar_unresolved_assigns: set[tuple[tuple[int, int], str]] = set()
+        scalar_tainted_from_const: set[tuple[tuple[int, int], str]] = set()
         scalar_copy_edges: list[
             tuple[
                 tuple[tuple[int, int], str],
@@ -5513,6 +5587,11 @@ def _parse_tree_original(
                     src_id = id_m.group(1)
                     if src_id not in _C_KEYWORDS:
                         scalar_unres_refs.append((dest_key, _resolve_ident_key(assign_pos, src_id), assign_pos))
+            # Clean retained message-field reads (e.g. `goalTextId = GetROMChapterStruct(...)->goalWindowTextId`
+            # in src/player_interface.c) draw from struct tables already exhaustively validated
+            # via retained_fields, so they do not make a scalar an unresolved mutation.
+            if not any_unres and _is_clean_message_field_access(op):
+                return
             # Any other non-literal, non-table assignment (`id = runtime_val;`, `id = foo();`)
             # invalidates treating a table-backed scalar as exclusively its prior table (4924688499).
             if not (own_shop_offset_tbl and any(ts == own_shop_offset_tbl for ts, _ in unres_tbls)):
@@ -5521,8 +5600,12 @@ def _parse_tree_original(
         for assign_pos, lhs_key, rhs_txt in scalar_assign_stmts:
             _collect_scalar_rhs(lhs_key, rhs_txt, assign_pos)
 
-        # Fixed-point propagate scalar-to-scalar table & literal provenance with outermost-first casts (4924688538).
-        for _ in range(8):
+        # Fixed-point propagate scalar-to-scalar table & literal provenance with outermost-first casts (4924688538, 4924890995).
+        # Run until true fixed point (bounding cyclic self-increment growth by widening to unresolved).
+        _MAX_SCALAR_ORIGINS = 128
+        max_fp_iters = max(64, len(scalar_copy_edges) * 2 + 4)
+        fp_converged = False
+        for _ in range(max_fp_iters):
             progressed = False
             for dest_key, src_key, s_delta, s_base_casts, s_outer_casts, s_unres, raw_s, assign_pos in scalar_copy_edges:
                 src_origins = scalar_table_origins.get(src_key)
@@ -5587,11 +5670,29 @@ def _parse_tree_original(
                         else:
                             new_entry = (t_sym, t_lkey, 0, [], [], merged_guards, raw_s, o_psp)
                         if new_entry not in bucket:
-                            bucket.append(new_entry)
-                            progressed = True
+                            if len(bucket) >= _MAX_SCALAR_ORIGINS:
+                                if dest_key not in scalar_unresolved_assigns:
+                                    scalar_unresolved_assigns.add(dest_key)
+                                    progressed = True
+                            else:
+                                bucket.append(new_entry)
+                                progressed = True
                 if src_key in scalar_const_origins:
+                    assign_enc = _enclosing_scopes(scopes, assign_pos)
+                    src_c_guards = set(
+                        _dominating_scalar_excluded_sentinels(
+                            masked_block,
+                            assign_pos,
+                            src_key[1],
+                            min_guard_pos=src_key[0][0],
+                            enclosing_call_scopes=assign_enc,
+                            ident_decl_scopes=ident_decl_scopes,
+                        )
+                    )
                     cbucket = scalar_const_origins.setdefault(dest_key, [])
                     for cv in scalar_const_origins[src_key]:
+                        if cv in src_c_guards:
+                            continue
                         if s_unres:
                             if dest_key not in scalar_unresolved_assigns:
                                 scalar_unresolved_assigns.add(dest_key)
@@ -5601,33 +5702,74 @@ def _parse_tree_original(
                                 _apply_c_int_casts(cv, s_base_casts) + s_delta, s_outer_casts
                             )
                             if eff_cv not in cbucket:
-                                cbucket.append(eff_cv)
-                                progressed = True
+                                if len(cbucket) >= _MAX_SCALAR_ORIGINS:
+                                    if dest_key not in scalar_unresolved_assigns:
+                                        scalar_unresolved_assigns.add(dest_key)
+                                        progressed = True
+                                else:
+                                    cbucket.append(eff_cv)
+                                    progressed = True
+                if src_key in mutated_scalars and dest_key not in mutated_scalars:
+                    mutated_scalars.add(dest_key)
+                    progressed = True
                 if src_key in scalar_unresolved_assigns and dest_key not in scalar_unresolved_assigns:
                     scalar_unresolved_assigns.add(dest_key)
                     progressed = True
+                if src_key in scalar_tainted_from_const and dest_key not in scalar_tainted_from_const:
+                    scalar_tainted_from_const.add(dest_key)
+                    progressed = True
             for dest_key, src_key, _apos in scalar_unres_refs:
                 src_origins = scalar_table_origins.get(src_key)
-                if not src_origins:
-                    continue
-                bucket = scalar_table_origins.setdefault(dest_key, [])
-                for t_sym, t_lkey, *_ in src_origins:
-                    new_entry = (t_sym, t_lkey, 0, [], [], (), f"arithmetic over {src_key[1]}", None)
-                    if new_entry not in bucket:
-                        bucket.append(new_entry)
-                        progressed = True
+                if src_origins:
+                    bucket = scalar_table_origins.setdefault(dest_key, [])
+                    for t_sym, t_lkey, *_ in src_origins:
+                        new_entry = (t_sym, t_lkey, 0, [], [], (), f"arithmetic over {src_key[1]}", None)
+                        if new_entry not in bucket:
+                            bucket.append(new_entry)
+                            progressed = True
+                if (
+                    src_key in scalar_const_origins or src_key in scalar_tainted_from_const
+                ) and dest_key not in scalar_tainted_from_const:
+                    scalar_tainted_from_const.add(dest_key)
+                    scalar_unresolved_assigns.add(dest_key)
+                    progressed = True
+                elif (
+                    (src_key in mutated_scalars or src_key in scalar_unresolved_assigns)
+                    and dest_key not in scalar_unresolved_assigns
+                ):
+                    scalar_unresolved_assigns.add(dest_key)
+                    progressed = True
             if not progressed:
+                fp_converged = True
                 break
+        if not fp_converged:
+            for dest_key, *_ in scalar_copy_edges:
+                scalar_unresolved_assigns.add(dest_key)
 
-        # If a table-backed scalar is reassigned from an untracked scalar/parameter
-        # (`int id = sIds[i]; id = dyn;`), its value set is no longer finite (4924688499).
+        # If a table-backed or literal-backed scalar is reassigned from an untracked
+        # scalar/parameter (`int id = sIds[i]; id = dyn;`), its value set is no longer finite (4924688499),
+        # and that unresolved/mutated state must propagate to downstream copies (4925050908).
         for dest_key, src_key, *_ in scalar_copy_edges:
             if (
-                dest_key in scalar_table_origins
+                (dest_key in scalar_table_origins or dest_key in scalar_const_origins)
                 and src_key not in scalar_table_origins
                 and src_key not in scalar_const_origins
             ):
                 scalar_unresolved_assigns.add(dest_key)
+        for _ in range(max_fp_iters):
+            taint_progressed = False
+            for dest_key, src_key, *_ in scalar_copy_edges:
+                if src_key in mutated_scalars and dest_key not in mutated_scalars:
+                    mutated_scalars.add(dest_key)
+                    taint_progressed = True
+                if src_key in scalar_unresolved_assigns and dest_key not in scalar_unresolved_assigns:
+                    scalar_unresolved_assigns.add(dest_key)
+                    taint_progressed = True
+                if src_key in scalar_tainted_from_const and dest_key not in scalar_tainted_from_const:
+                    scalar_tainted_from_const.add(dest_key)
+                    taint_progressed = True
+            if not taint_progressed:
+                break
 
         for mkey in list(scalar_table_origins):
             if mkey in mutated_scalars:
@@ -5730,6 +5872,24 @@ def _parse_tree_original(
                     outer_casts=all_casts, outer_unres=any_unres,
                 )
                 return
+            assign_expr = _split_top_level_assignment(operand)
+            if assign_expr is not None:
+                _a_lhs, a_op, a_rhs = assign_expr
+                if a_op == "=":
+                    _record_field_value_expr(
+                        field_symbol, struct_label, fname, a_rhs, pos,
+                        strict_unresolved=strict_unresolved, unresolved_label=unresolved_label,
+                        outer_casts=all_casts, outer_unres=any_unres,
+                    )
+                else:
+                    local_fields.append({
+                        "symbol": field_symbol,
+                        "struct": struct_label,
+                        "field": fname,
+                        "value": -1,
+                        "unresolved_mutation": unresolved_label or raw_expr.strip(),
+                    })
+                return
             if _INT_LITERAL_RE.fullmatch(operand):
                 if any_unres:
                     local_fields.append({
@@ -5822,7 +5982,11 @@ def _parse_tree_original(
                 typedef_int_specs=typedef_int_specs,
             )
             s_vkey = _resolve_ident_key(pos, s_ident) if re.fullmatch(r"[A-Za-z_]\w*", s_ident) else None
-            if s_vkey is not None and s_vkey in scalar_table_origins:
+            if s_vkey is not None and (
+                s_vkey in scalar_table_origins
+                or s_vkey in scalar_const_origins
+                or s_vkey in scalar_tainted_from_const
+            ):
                 eff_outer = list(all_casts)
                 if (
                     eff_outer
@@ -5840,7 +6004,7 @@ def _parse_tree_original(
                     enclosing_call_scopes=pos_enc,
                     ident_decl_scopes=ident_decl_scopes,
                 )
-                for origin in scalar_table_origins[s_vkey]:
+                for origin in scalar_table_origins.get(s_vkey, ()):
                     t_sym, t_lkey, c_delta, c_base, c_outer, c_guards, c_unres, c_psp = _combine_scalar_origin_with_use(
                         origin, use_delta, s_base_casts, eff_outer, any_unres or s_base_unres, raw_expr.strip(), sc_guards
                     )
@@ -5865,7 +6029,20 @@ def _parse_tree_original(
                         if c_guards:
                             fref["guarded_sentinels"] = c_guards
                     field_table_refs.append(fref)
-                # Also validate literal reassignments reaching this table-backed scalar (4924688499).
+                # Validate literal-backed scalars both standalone and alongside table provenance (4924688499, 4924891033, 4925050908).
+                if s_vkey not in scalar_table_origins and (
+                    s_vkey in mutated_scalars
+                    or s_vkey in scalar_unresolved_assigns
+                    or s_vkey in scalar_tainted_from_const
+                ):
+                    local_fields.append({
+                        "symbol": field_symbol,
+                        "struct": struct_label,
+                        "field": fname,
+                        "value": -1,
+                        "unresolved_mutation": unresolved_label or raw_expr.strip(),
+                    })
+                    return
                 for cv in scalar_const_origins.get(s_vkey, ()):
                     if cv in sc_guards:
                         continue
@@ -6077,6 +6254,7 @@ def _parse_tree_original(
             cg_viewport_px: int | None = None
             cg_viewport_unresolved: str | None = None
             cg_auto_size: bool = False
+            cg_box_height: int | None = None
             helpbox_items: list[int] | None = None
             helpbox_item_unresolved: str | None = None
             if func_name == "StartCgText" and len(raw_args) > 2:
@@ -6097,6 +6275,7 @@ def _parse_tree_original(
                 all_auto_width = bool(width_vals) and all(w < 0 for w in width_vals)
                 all_auto_height = bool(height_vals) and all(h < 0 for h in height_vals)
                 any_auto_height = bool(height_vals) and any(h < 0 for h in height_vals)
+                fixed_heights = [h for h in (height_vals or ()) if h >= 0]
                 if not all_auto_width and height_vals is None and len(raw_args) > 3:
                     cg_viewport_unresolved = f"height {raw_args[3].strip()}"
                 elif not all_auto_width and height_vals is not None and any(
@@ -6124,6 +6303,8 @@ def _parse_tree_original(
                         cg_viewport_px = min(cand_px)
                     else:
                         cg_viewport_unresolved = raw_args[2].strip()
+                    if fixed_heights and not all_auto_width:
+                        cg_box_height = min(fixed_heights)
             elif func_name == "StartHelpBoxTextInit" and len(raw_args) > 0:
                 item_vals = _eval_finite_int_expr(raw_args[0])
                 if item_vals:
@@ -6223,6 +6404,30 @@ def _parse_tree_original(
                         arg_index, ternary[1], is_shop, all_casts, any_unresolved_cast
                     )
                     return
+                assign_expr = _split_top_level_assignment(operand)
+                if assign_expr is not None:
+                    a_lhs, a_op, a_rhs = assign_expr
+                    # Validate assignment-expression result instead of silently dropping it (4925050968).
+                    lhs_ident = re.sub(r"^\(+|\)+$", "", a_lhs).strip()
+                    lhs_self_ref = (
+                        re.fullmatch(r"[A-Za-z_]\w*", lhs_ident) is not None
+                        and re.search(rf"\b{re.escape(lhs_ident)}\b", a_rhs) is not None
+                    )
+                    if a_op != "=" or (lhs_self_ref and any(ch in a_rhs for ch in "+-*/%&|^<>")):
+                        array_call_refs.append({
+                            "caller": caller_fn,
+                            "function": func_name,
+                            "symbol": f"<assign:{lhs_ident or 'expr'}>",
+                            "local_key": None,
+                            "is_shop": is_shop,
+                            "offset_delta": 0,
+                            "unresolved_expr": raw_operand.strip(),
+                        })
+                        return
+                    _inspect_operand(
+                        arg_index, a_rhs, is_shop, all_casts, any_unresolved_cast
+                    )
+                    return
                 if _INT_LITERAL_RE.fullmatch(operand):
                     if any_unresolved_cast:
                         array_call_refs.append({
@@ -6256,6 +6461,8 @@ def _parse_tree_original(
                             call_entry["viewport_unresolved"] = cg_viewport_unresolved
                         if cg_auto_size:
                             call_entry["cg_auto_size"] = True
+                        if cg_box_height is not None:
+                            call_entry["cg_box_height"] = cg_box_height
                         if helpbox_items is not None:
                             call_entry["helpbox_items"] = helpbox_items
                             call_entry["helpbox_item"] = helpbox_items[0]
@@ -6339,6 +6546,8 @@ def _parse_tree_original(
                             ref_entry["viewport_unresolved"] = cg_viewport_unresolved
                         if cg_auto_size:
                             ref_entry["cg_auto_size"] = True
+                        if cg_box_height is not None:
+                            ref_entry["cg_box_height"] = cg_box_height
                         if helpbox_items is not None:
                             ref_entry["helpbox_items"] = helpbox_items
                             ref_entry["helpbox_item"] = helpbox_items[0]
@@ -6381,6 +6590,8 @@ def _parse_tree_original(
                                 gref["viewport_unresolved"] = cg_viewport_unresolved
                             if cg_auto_size:
                                 gref["cg_auto_size"] = True
+                            if cg_box_height is not None:
+                                gref["cg_box_height"] = cg_box_height
                             if helpbox_items is not None:
                                 gref["helpbox_items"] = helpbox_items
                                 gref["helpbox_item"] = helpbox_items[0]
@@ -6398,7 +6609,11 @@ def _parse_tree_original(
                         typedef_int_specs=typedef_int_specs,
                     )
                     s_vkey = _resolve_ident_key(call_pos, s_ident) if re.fullmatch(r"[A-Za-z_]\w*", s_ident) else None
-                    if s_vkey is not None and s_vkey in scalar_table_origins:
+                    if s_vkey is not None and (
+                        s_vkey in scalar_table_origins
+                        or s_vkey in scalar_const_origins
+                        or s_vkey in scalar_tainted_from_const
+                    ):
                         eff_outer_casts = list(all_casts)
                         if (
                             eff_outer_casts
@@ -6416,7 +6631,7 @@ def _parse_tree_original(
                             enclosing_call_scopes=call_enclosing,
                             ident_decl_scopes=ident_decl_scopes,
                         )
-                        for origin in scalar_table_origins[s_vkey]:
+                        for origin in scalar_table_origins.get(s_vkey, ()):
                             t_sym, t_lkey, c_delta, c_base, c_outer, c_guards, c_unres, c_psp = _combine_scalar_origin_with_use(
                                 origin,
                                 use_delta,
@@ -6447,6 +6662,8 @@ def _parse_tree_original(
                                 ref_entry["viewport_unresolved"] = cg_viewport_unresolved
                             if cg_auto_size:
                                 ref_entry["cg_auto_size"] = True
+                            if cg_box_height is not None:
+                                ref_entry["cg_box_height"] = cg_box_height
                             if helpbox_items is not None:
                                 ref_entry["helpbox_items"] = helpbox_items
                                 ref_entry["helpbox_item"] = helpbox_items[0]
@@ -6464,7 +6681,23 @@ def _parse_tree_original(
                                 if c_guards:
                                     ref_entry["guarded_sentinels"] = c_guards
                             array_call_refs.append(ref_entry)
-                        # Also validate literal reassignments reaching this table-backed scalar (4924688499).
+                        # Validate literal-backed scalars both standalone and alongside table provenance (4924688499, 4924891033, 4925050908).
+                        if s_vkey not in scalar_table_origins and (
+                            s_vkey in mutated_scalars
+                            or s_vkey in scalar_unresolved_assigns
+                            or s_vkey in scalar_tainted_from_const
+                        ):
+                            reason_kind = "mutated" if s_vkey in mutated_scalars else "reassigned"
+                            array_call_refs.append({
+                                "caller": caller_fn,
+                                "function": func_name,
+                                "symbol": f"<scalar:{s_ident}>",
+                                "local_key": None,
+                                "is_shop": is_shop,
+                                "offset_delta": 0,
+                                "unresolved_expr": f"{reason_kind} scalar {s_ident}",
+                            })
+                            return
                         for cv in scalar_const_origins.get(s_vkey, ()):
                             if cv in sc_guards:
                                 continue
@@ -6485,12 +6718,34 @@ def _parse_tree_original(
                             if is_shop:
                                 shop_calls.append({"function": func_name, "base_value": eff_cv})
                             else:
-                                direct_calls.append({
+                                sc_call_entry: dict[str, Any] = {
                                     "function": func_name, "arg_index": arg_index, "value": eff_cv,
-                                })
+                                }
+                                if caller_fn:
+                                    sc_call_entry["caller"] = caller_fn
+                                if in_subtitle_help:
+                                    sc_call_entry["is_subtitle"] = True
+                                if enclosing_renderers:
+                                    sc_call_entry["enclosing_renderers"] = enclosing_renderers
+                                    sc_call_entry["enclosing_renderer"] = enclosing_renderer
+                                    sc_call_entry["enclosing_function"] = enclosing_fn
+                                if cg_viewport_px is not None:
+                                    sc_call_entry["viewport_px"] = cg_viewport_px
+                                if cg_viewport_unresolved is not None:
+                                    sc_call_entry["viewport_unresolved"] = cg_viewport_unresolved
+                                if cg_auto_size:
+                                    sc_call_entry["cg_auto_size"] = True
+                                if cg_box_height is not None:
+                                    sc_call_entry["cg_box_height"] = cg_box_height
+                                if helpbox_items is not None:
+                                    sc_call_entry["helpbox_items"] = helpbox_items
+                                    sc_call_entry["helpbox_item"] = helpbox_items[0]
+                                if helpbox_item_unresolved is not None:
+                                    sc_call_entry["helpbox_item_unresolved"] = helpbox_item_unresolved
+                                direct_calls.append(sc_call_entry)
                         return
                     # Detect unsupported arithmetic/bitwise expressions over finite integer tables
-                    # or pointer aliases / table-derived scalar temporaries (e.g. `ids[i] * 2`, `p[i] * 2`, `id * 2`).
+                    # or pointer aliases / table- or literal-derived scalar temporaries (e.g. `ids[i] * 2`, `p[i] * 2`, `id * 2`, 4925051025).
                     seen_unres_pairs: set[tuple[str, str | None]] = set()
                     for t_sym, t_lkey in _find_unresolved_table_syms(operand, call_pos):
                         if (t_sym, t_lkey) not in seen_unres_pairs:
@@ -6504,9 +6759,58 @@ def _parse_tree_original(
                                 "offset_delta": 0,
                                 "unresolved_expr": operand,
                             })
-                    if any(ch in operand for ch in "+-*/%&|^<>"):
-                        for id_m in re.finditer(r"\b([A-Za-z_]\w*)\b", operand):
+                    # Clean retained struct-field reads (e.g. `(ptr + (sizetype)((unsigned int)i * 16))->menuTextId`
+                    # lowered from `ptr[i].menuTextId` in src/sio_teamlist.c) use index arithmetic inside the base
+                    # pointer expression, not on a message-ID scalar; their tables are validated via retained_fields.
+                    if _is_clean_message_field_access(operand):
+                        return
+                    # Strip `->`, bracketed subscripts (`arr[i]`), and function-call argument
+                    # lists (`fn(arg)`) before checking arithmetic/bitwise operators so
+                    # `*EkrLvupMsgsStr[i]` and `GetCharacterData(fn(slot))->nameTextId` do not
+                    # mistake index/argument scalars for arithmetic on a message ID.
+                    op_clean = operand.replace("->", "  ")
+                    no_sub_chars: list[str] = []
+                    bdepth = 0
+                    p_call_depths: list[int] = []
+                    pdepth = 0
+                    idx_c = 0
+                    n_c = len(op_clean)
+                    while idx_c < n_c:
+                        ch = op_clean[idx_c]
+                        if ch == "[":
+                            bdepth += 1
+                            no_sub_chars.append(" ")
+                        elif ch == "]":
+                            bdepth = max(0, bdepth - 1)
+                            no_sub_chars.append(" ")
+                        elif bdepth > 0:
+                            pass
+                        elif ch == "(":
+                            pdepth += 1
+                            prev_txt = "".join(no_sub_chars).rstrip()
+                            if prev_txt and (prev_txt[-1].isalnum() or prev_txt[-1] == "_"):
+                                p_call_depths.append(pdepth)
+                                no_sub_chars.append(" ")
+                            elif not p_call_depths:
+                                no_sub_chars.append(ch)
+                        elif ch == ")":
+                            if p_call_depths and p_call_depths[-1] == pdepth:
+                                p_call_depths.pop()
+                                no_sub_chars.append(" ")
+                            elif not p_call_depths:
+                                no_sub_chars.append(ch)
+                            pdepth = max(0, pdepth - 1)
+                        elif not p_call_depths:
+                            no_sub_chars.append(ch)
+                        idx_c += 1
+                    op_no_sub = "".join(no_sub_chars)
+                    if any(ch in op_no_sub for ch in "+-*/%&|^<>~"):
+                        for id_m in re.finditer(r"\b([A-Za-z_]\w*)\b", op_no_sub):
                             sv = id_m.group(1)
+                            before_sv = op_no_sub[: id_m.start()].rstrip()
+                            after_sv = op_no_sub[id_m.end() :].lstrip()
+                            if before_sv.endswith((".", "->")) or after_sv.startswith((".", "->", "(")):
+                                continue
                             sv_key = _resolve_ident_key(call_pos, sv)
                             if sv_key in scalar_table_origins:
                                 for origin in scalar_table_origins[sv_key]:
@@ -6522,6 +6826,21 @@ def _parse_tree_original(
                                             "offset_delta": 0,
                                             "unresolved_expr": operand,
                                         })
+                            elif (
+                                (sv_key in scalar_const_origins or sv_key in scalar_tainted_from_const)
+                                and sv not in _C_KEYWORDS
+                                and (f"<scalar:{sv}>", None) not in seen_unres_pairs
+                            ):
+                                seen_unres_pairs.add((f"<scalar:{sv}>", None))
+                                array_call_refs.append({
+                                    "caller": caller_fn,
+                                    "function": func_name,
+                                    "symbol": f"<scalar:{sv}>",
+                                    "local_key": None,
+                                    "is_shop": is_shop,
+                                    "offset_delta": 0,
+                                    "unresolved_expr": operand,
+                                })
 
             if func_name in DIRECT_MESSAGE_CALLS:
                 for arg_index in DIRECT_MESSAGE_CALLS[func_name]:
@@ -6634,11 +6953,14 @@ def _parse_tree_original(
 
             _collect_slotc_vals(sc_raw)
 
-        # 2c. Capture finite message-ID getter return values (integer literals & observed
-        #     integer-array subscripts) for interprocedural message-consumer resolution.
+        # 2c. Capture finite message-ID getter return values (integer literals, observed
+        #     integer-array subscripts, and retained struct-field reads) for interprocedural
+        #     message-consumer and renderer-limit propagation (4924954340).
         fn_ret_literals: set[int] = set()
         fn_ret_arrays: list[dict[str, Any]] = []
         seen_ret_arrays: set[str] = set()
+        fn_ret_fields: list[dict[str, Any]] = []
+        seen_ret_fields: set[str] = set()
         fn_has_unresolved_return = False
 
         def _collect_getter_return(
@@ -6706,12 +7028,14 @@ def _parse_tree_original(
                         fn_ret_arrays.append(arec)
                 return
             # Recognize validated retained struct-field returns (e.g. `return ent->titleTextId;`
-            # in GetPidTitleTextId or `return (ptr + (sizetype)...)->helpTextId;` in GetLATeamListHelpTextId):
-            # their underlying struct tables are already exhaustively validated via retained_fields.
+            # in GetPidTitleTextId or `return (ptr + (sizetype)...)->helpTextId;` in GetLATeamListHelpTextId)
+            # and record their struct/field binding so caller renderer/width caps propagate to every
+            # retained message ID in those struct tables (4924954340).
             fm_ret = re.search(r"(?:\.|->)\s*([A-Za-z_]\w*)\s*$", op)
             if fm_ret and fm_ret.group(1) in MESSAGE_FIELD_NAMES and _split_top_level_additive_offset(op) is None:
+                fname_ret = fm_ret.group(1)
                 # Ensure no top-level binary operator wraps the member access itself (e.g. `p->mid * 2`).
-                before_member = op[: fm_ret.start()]
+                before_member = op[: fm_ret.start()].strip()
                 depth = 0
                 has_outer_op = False
                 for ch in before_member:
@@ -6719,11 +7043,52 @@ def _parse_tree_original(
                         depth += 1
                     elif ch in ")]":
                         depth = max(0, depth - 1)
-                    elif depth == 0 and ch in "+-*/%&|^":
+                    elif depth == 0 and ch in "+-*/%&|^~":
                         has_outer_op = True
                         break
                 if not has_outer_op:
-                    return
+                    # Unwrap outer balanced parens & leading casts from `before_member` to find base var/symbol.
+                    base_expr = before_member
+                    while base_expr.startswith("(") and _matching_paren(base_expr, 0) == len(base_expr) - 1:
+                        base_expr = base_expr[1:-1].strip()
+                    base_expr = re.sub(
+                        r"^(?:\(\s*(?:(?:const|volatile|restrict|struct|union|enum)\s+)*[A-Za-z_]\w*(?:\s*\*)*\s*\)\s*)+",
+                        "",
+                        base_expr,
+                    ).strip()
+                    while base_expr.startswith("(") and _matching_paren(base_expr, 0) == len(base_expr) - 1:
+                        base_expr = base_expr[1:-1].strip()
+                    base_m = re.match(r"^([A-Za-z_]\w*)(?:\s*(?:\[|[+-]|$))", base_expr)
+                    base_ident = base_m.group(1) if base_m and base_m.group(1) not in _C_KEYWORDS else None
+                    matched_structs: list[str] = []
+                    if base_ident is not None:
+                        for tk in _resolve_local_struct(ret_pos, base_ident):
+                            if _struct_type_accepts_field(tk, fname_ret, valid_map, excluded_map, ordered_map):
+                                st_lbl = disp_map.get(tk, tk)
+                                if st_lbl not in matched_structs:
+                                    matched_structs.append(st_lbl)
+                    if matched_structs:
+                        for st_lbl in matched_structs:
+                            frec: dict[str, Any] = {"struct": st_lbl, "field": fname_ret}
+                            if all_c:
+                                frec["casts"] = all_c
+                            fsig_r = json.dumps(frec, sort_keys=True)
+                            if fsig_r not in seen_ret_fields:
+                                seen_ret_fields.add(fsig_r)
+                                fn_ret_fields.append(frec)
+                        return
+                    if base_ident is not None:
+                        # Global struct array/variable (e.g. `gFoo[i].helpTextId`) — resolved
+                        # against retained_fields/field_table_refs by symbol+field at call validation time
+                        # (failing closed if no matching retained struct symbol exists).
+                        frec = {"symbol": base_ident, "field": fname_ret}
+                        if all_c:
+                            frec["casts"] = all_c
+                        fsig_r = json.dumps(frec, sort_keys=True)
+                        if fsig_r not in seen_ret_fields:
+                            seen_ret_fields.add(fsig_r)
+                            fn_ret_fields.append(frec)
+                        return
             fn_has_unresolved_return = True
 
         for ret_m in re.finditer(r"\breturn\b\s*([^;{}]+);", masked_block):
@@ -6734,11 +7099,13 @@ def _parse_tree_original(
             ret_expr = block[ret_m.start(1) : ret_m.end(1)].strip()
             if ret_expr:
                 _collect_getter_return(ret_expr, ret_pos)
-        if fn_ret_literals or fn_ret_arrays:
+        if fn_ret_literals or fn_ret_arrays or fn_ret_fields:
             g_entry: dict[str, Any] = {
                 "literals": sorted(fn_ret_literals),
                 "arrays": fn_ret_arrays,
             }
+            if fn_ret_fields:
+                g_entry["fields"] = fn_ret_fields
             if fn_has_unresolved_return:
                 g_entry["has_unresolved_return"] = True
             message_getters[caller_fn] = g_entry
@@ -8070,6 +8437,72 @@ def _resolve_slot_c_text_bindings(
     return bound
 
 
+def _index_retained_field_values(
+    observations: Sequence[Mapping[str, Any]],
+    *,
+    global_arrays: Mapping[str, Any],
+    global_const_writes: Mapping[str, Sequence[int]],
+) -> tuple[dict[tuple[str, str], list[int]], dict[tuple[str, str], list[int]]]:
+    """Index retained struct-field message IDs by `(struct, field)` and `(symbol, field)`."""
+    by_struct: dict[tuple[str, str], set[int]] = {}
+    by_symbol: dict[tuple[str, str], set[int]] = {}
+    for obs in observations:
+        for item in obs.get("retained_fields", ()):
+            if item.get("unresolved_mutation"):
+                continue
+            val = int(item["value"])
+            sname = str(item.get("struct", ""))
+            fname = str(item.get("field", "")).split("[", 1)[0]
+            sym = str(item.get("symbol", ""))
+            if sname and fname:
+                by_struct.setdefault((sname, fname), set()).add(val)
+            if sym and fname and not sym.startswith("<"):
+                by_symbol.setdefault((sym, fname), set()).add(val)
+        unit_arrays = obs.get("integer_arrays", {})
+        local_arrays = obs.get("local_integer_arrays", {})
+        for fref in obs.get("field_table_refs", ()):
+            if fref.get("unresolved_expr"):
+                continue
+            sym = fref["symbol"]
+            local_key = fref.get("local_key")
+            delta = int(fref.get("offset_delta", 0))
+            guarded = set(fref.get("guarded_sentinels", ()))
+            base_casts = fref.get("base_casts", ())
+            outer_casts = fref.get("casts", ())
+            if local_key is not None and local_key in local_arrays:
+                vals = local_arrays[local_key]
+            elif sym in unit_arrays:
+                gkey = f"<global>::{sym}"
+                is_ext = sym in obs.get("global_integer_arrays", {})
+                extra = global_const_writes.get(sym, ()) if is_ext else local_arrays.get(gkey, ())
+                vals = list(unit_arrays[sym]) + [v for v in extra if v not in unit_arrays[sym]]
+            elif sym in global_arrays:
+                raw_g = global_arrays[sym]
+                base_vals = raw_g[1] if isinstance(raw_g, tuple) else raw_g
+                vals = list(base_vals) + [v for v in global_const_writes.get(sym, ()) if v not in base_vals]
+            elif f"<global>::{sym}" in local_arrays:
+                vals = [0] + [v for v in local_arrays[f"<global>::{sym}"] if v != 0]
+            else:
+                continue
+            sname = str(fref.get("struct", ""))
+            fname = str(fref.get("field", "")).split("[", 1)[0]
+            fsym = str(fref.get("field_symbol", ""))
+            for raw_v in vals:
+                if raw_v in guarded:
+                    continue
+                eff_v = _apply_c_int_casts(
+                    _apply_c_int_casts(raw_v, base_casts) + delta, outer_casts
+                )
+                if sname and fname:
+                    by_struct.setdefault((sname, fname), set()).add(eff_v)
+                if fsym and fname and not fsym.startswith("<"):
+                    by_symbol.setdefault((fsym, fname), set()).add(eff_v)
+    return (
+        {k: sorted(v) for k, v in by_struct.items()},
+        {k: sorted(v) for k, v in by_symbol.items()},
+    )
+
+
 def _resolve_getter_call_values(
     obs_idx: int,
     gref: Mapping[str, Any],
@@ -8080,6 +8513,8 @@ def _resolve_getter_call_values(
     global_const_writes: Mapping[str, Sequence[int]],
     global_nonconst_writes: frozenset[str] | set[str] = frozenset(),
     global_incbin_arrays_map: Mapping[str, str] = (),
+    retained_field_values: Mapping[tuple[str, str], Sequence[int]] | None = None,
+    retained_symbol_field_values: Mapping[tuple[str, str], Sequence[int]] | None = None,
 ) -> tuple[str, list[int]] | None:
     callee = gref["callee"]
     fn = gref["function"]
@@ -8168,6 +8603,27 @@ def _resolve_getter_call_values(
                 _apply_c_int_casts(raw_v, ab_casts) + adelta, ao_casts
             )
             resolved_vals.append(eff_v)
+    for fref in g_spec.get("fields", ()):
+        fname = fref["field"]
+        fo_casts = list(outer_casts) + list(fref.get("casts", ()))
+        if "struct" in fref:
+            sname = fref["struct"]
+            fvals = (retained_field_values or {}).get((sname, fname), ())
+        else:
+            fsym = fref["symbol"]
+            if retained_symbol_field_values is not None and (fsym, fname) in retained_symbol_field_values:
+                fvals = retained_symbol_field_values[(fsym, fname)]
+            else:
+                raise CompiledInputError(
+                    f"{g_src}: getter {callee} passed to {fn} returns unresolved struct field "
+                    f"{fsym}.{fname} not present in observed retained tables"
+                )
+        for raw_v in fvals:
+            # Retained table zero sentinels (e.g. menu terminators / unset optional fields)
+            # are already validated separately and are not rendered as text IDs via getters.
+            if raw_v == 0:
+                continue
+            resolved_vals.append(_apply_c_int_casts(raw_v, fo_casts))
     return g_src, resolved_vals
 
 
@@ -8315,6 +8771,7 @@ def extract_renderer_observations(
     direct_cg: dict[int, set[str]] = {}
     direct_cg_widths: dict[int, int] = {}
     direct_cg_auto_size: set[int] = set()
+    direct_cg_heights: dict[int, int] = {}
     direct_subtitle: dict[int, set[str]] = {}
 
     struct_to_surface = {
@@ -8333,6 +8790,7 @@ def extract_renderer_observations(
         viewport_px: int | None = None,
         viewport_unresolved: str | None = None,
         cg_auto_size: bool = False,
+        cg_box_height: int | None = None,
         helpbox_item: int | None = None,
         helpbox_items: Sequence[int] | None = None,
         helpbox_item_unresolved: str | None = None,
@@ -8443,6 +8901,11 @@ def extract_renderer_observations(
                 )
             if cg_auto_size:
                 direct_cg_auto_size.add(tid)
+            if isinstance(cg_box_height, int) and cg_box_height >= 0:
+                prev_h = direct_cg_heights.get(tid)
+                direct_cg_heights[tid] = (
+                    cg_box_height if prev_h is None else min(prev_h, cg_box_height)
+                )
 
     # First collect ItemData attributes by item index and finite message-ID getters by linkage.
     item_attrs_by_index: dict[int, int] = {}
@@ -8464,6 +8927,12 @@ def extract_renderer_observations(
             if (not has_linkage) or (gname in global_defined) or (gname not in local_defined):
                 global_getters[gname] = (obs, gspec)
         unit_getters_by_idx.append(u_map)
+
+    retained_field_values, retained_symbol_field_values = _index_retained_field_values(
+        observations,
+        global_arrays=global_arrays,
+        global_const_writes=global_const_writes,
+    )
 
     for obs_idx, obs in enumerate(observations):
         src = obs["selected_source"]
@@ -8504,6 +8973,10 @@ def extract_renderer_observations(
                 direct_single_line_system.setdefault(val, set()).add(
                     f"{sname}.{fname} single-line system consumer in {src}"
                 )
+                if (sname, fname) in SYSTEM_STRUCT_FIELD_WIDTHS:
+                    w_px = SYSTEM_STRUCT_FIELD_WIDTHS[(sname, fname)]
+                    prev_w = direct_system_widths.get(val)
+                    direct_system_widths[val] = w_px if prev_w is None else min(prev_w, w_px)
             elif (sname, fname) in TALK_SINGLE_LINE_STRUCT_FIELDS:
                 direct_talk_single_line.setdefault(val, set()).add(
                     f"{sname}.{fname} Talk-font label consumer in {src}"
@@ -8534,6 +9007,7 @@ def extract_renderer_observations(
                 viewport_px=call.get("viewport_px"),
                 viewport_unresolved=call.get("viewport_unresolved"),
                 cg_auto_size=bool(call.get("cg_auto_size", False)),
+                cg_box_height=call.get("cg_box_height"),
                 helpbox_item=call.get("helpbox_item"),
                 helpbox_items=call.get("helpbox_items"),
                 helpbox_item_unresolved=call.get("helpbox_item_unresolved"),
@@ -8606,6 +9080,7 @@ def extract_renderer_observations(
                         viewport_px=ref.get("viewport_px"),
                         viewport_unresolved=ref.get("viewport_unresolved"),
                         cg_auto_size=bool(ref.get("cg_auto_size", False)),
+                        cg_box_height=ref.get("cg_box_height"),
                         helpbox_item=ref.get("helpbox_item"),
                         helpbox_items=ref.get("helpbox_items"),
                         helpbox_item_unresolved=ref.get("helpbox_item_unresolved"),
@@ -8628,6 +9103,8 @@ def extract_renderer_observations(
                 global_const_writes=global_const_writes,
                 global_nonconst_writes=global_nonconst_writes,
                 global_incbin_arrays_map=global_incbin_arrays_map,
+                retained_field_values=retained_field_values,
+                retained_symbol_field_values=retained_symbol_field_values,
             )
             if resolved is None:
                 continue
@@ -8655,6 +9132,7 @@ def extract_renderer_observations(
                         viewport_px=gref.get("viewport_px"),
                         viewport_unresolved=gref.get("viewport_unresolved"),
                         cg_auto_size=bool(gref.get("cg_auto_size", False)),
+                        cg_box_height=gref.get("cg_box_height"),
                         helpbox_item=gref.get("helpbox_item"),
                         helpbox_items=gref.get("helpbox_items"),
                         helpbox_item_unresolved=gref.get("helpbox_item_unresolved"),
@@ -8747,6 +9225,7 @@ def extract_renderer_observations(
         "direct_cg": {k: tuple(sorted(v)) for k, v in sorted(direct_cg.items())},
         "direct_cg_widths": dict(sorted(direct_cg_widths.items())),
         "direct_cg_auto_size": frozenset(direct_cg_auto_size),
+        "direct_cg_heights": dict(sorted(direct_cg_heights.items())),
         "direct_subtitle": {k: tuple(sorted(v)) for k, v in sorted(direct_subtitle.items())},
     }
 
@@ -9071,6 +9550,11 @@ def validate_compiled_references(
     }
 
     unit_getters_by_idx, global_getters = _index_message_getters(observations)
+    retained_field_values_v, retained_symbol_field_values_v = _index_retained_field_values(
+        observations,
+        global_arrays=global_arrays,
+        global_const_writes=global_const_writes,
+    )
 
     for obs_idx, obs in enumerate(observations):
         src = obs["selected_source"]
@@ -9168,7 +9652,7 @@ def validate_compiled_references(
                 is_known_table = True
                 values = [0] + [v for v in local_arrays[f"<global>::{sym}"] if v != 0]
             if ref.get("unresolved_expr"):
-                if is_known_table or sym == "<cast>":
+                if is_known_table or sym.startswith("<"):
                     raise CompiledInputError(
                         f"{src}: unsupported expression {ref['unresolved_expr']!r} over "
                         f"finite integer table {sym} passed to {ref['function']}"
@@ -9228,6 +9712,8 @@ def validate_compiled_references(
                 global_const_writes=global_const_writes,
                 global_nonconst_writes=global_nonconst_writes,
                 global_incbin_arrays_map=global_incbin_arrays_map,
+                retained_field_values=retained_field_values_v,
+                retained_symbol_field_values=retained_symbol_field_values_v,
             )
             if resolved is None:
                 continue
@@ -9322,7 +9808,7 @@ def validate_compiled_references(
                 is_known_table = True
                 values = [0] + [v for v in local_arrays[f"<global>::{sym}"] if v != 0]
             if fref.get("unresolved_expr"):
-                if is_known_table or sym == "<cast>":
+                if is_known_table or sym.startswith("<"):
                     raise CompiledInputError(
                         f"{src}: unsupported expression {fref['unresolved_expr']!r} over "
                         f"finite integer table {sym} assigned to {field_desc}"
@@ -9573,6 +10059,8 @@ def validate_compiled_references(
                 global_const_writes=global_const_writes,
                 global_nonconst_writes=global_nonconst_writes,
                 global_incbin_arrays_map=global_incbin_arrays_map,
+                retained_field_values=retained_field_values_v,
+                retained_symbol_field_values=retained_symbol_field_values_v,
             )
             if resolved is None:
                 continue

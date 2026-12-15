@@ -4577,6 +4577,72 @@ class RendererQualificationTests(unittest.TestCase):
             }
             self.assertIn(0x20, name_subs)
 
+            # 25 (Round-35 — review 6345378775):
+            # (a) Getter returning retained struct field (`return ptr[idx].helpTextId;`)
+            #     propagates PutSioText's 192px single-line System cap to every retained
+            #     LATeamListConfig.helpTextId entry (4924954340)!
+            # (b) LATeamListConfig.menuTextId carries a 56px single-line System cap matching
+            #     DrawLinkArenaTeamListMenu's PutDrawTextCentered(..., 7) (4924954388)!
+            # (c) Fixed-height StartCgText(..., 20, 4, ...) preserves cg_box_height=4 and
+            #     rejects [Yes]/[No] choice streams that advance thIndex past boxHeight/2
+            #     while allowing ordinary [NL] scrolling and [2NL]-reset pages (4924954429)!
+            src_a.write_text(
+                '#include "global.h"\n'
+                "extern void PutSioText(int msgId, int idx);\n"
+                "extern void StartCgText(int x, int y, int w, int h, int id, void *v, int p, ProcPtr pr);\n"
+                "struct LATeamListConfig { u16 menuTextId; u16 helpTextId; };\n"
+                "static const struct LATeamListConfig sLaCfg[2] = {\n"
+                "    { .menuTextId = 1, .helpTextId = 2 },\n"
+                "    { .menuTextId = 0, .helpTextId = 0 },\n"
+                "};\n"
+                "static u16 GetLaHelp(int i) {\n"
+                "    const struct LATeamListConfig *ptr = sLaCfg;\n"
+                "    return ptr[i].helpTextId;\n"
+                "}\n"
+                "void CallLaAndCg(int i) {\n"
+                "    PutSioText(GetLaHelp(i), 0);\n"
+                "    StartCgText(2, 2, 20, 4, 1, 0, -1, 0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r35 = validate_compiled_references(
+                ctx, target_count=3, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r35["direct_system_widths"].get(1), 56)
+            self.assertIn(1, robs_r35["direct_single_line_system"])
+            self.assertEqual(robs_r35["direct_system_widths"].get(2), 192)
+            self.assertIn(2, robs_r35["direct_single_line_system"])
+            self.assertEqual(robs_r35["direct_cg_heights"].get(1), 4)
+
+            # Verify width_contract enforces fixed CG boxHeight=4 [Yes]/[No] slot bounds:
+            # boxHeight=4 initializes pTexts[0..2]; 6 [NL]s scroll safely, [Yes][2NL][Yes] resets
+            # cleanly, while [NL][Yes][Yes] advances thIndex to 3 > 2 and must fail!
+            validate_payload_width(
+                b"A\x01B\x01C\x01D\x01E\x01F\x01G\x00",
+                metrics=shared_en_5_8,
+                max_pixels=160,
+                source_name="fixed-cg-nl-scroll-ok",
+                renderer=TextRenderer.CG,
+                cg_box_height=4,
+            )
+            validate_payload_width(
+                b"Q1\x18\x02Q2\x19\x00",
+                metrics=shared_en_5_8,
+                max_pixels=160,
+                source_name="fixed-cg-2nl-reset-ok",
+                renderer=TextRenderer.CG,
+                cg_box_height=4,
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"CG choice opcode 0x18 advances thIndex to 3"):
+                validate_payload_width(
+                    b"L1\x01L2\x18\x18\x00",
+                    metrics=shared_en_5_8,
+                    max_pixels=160,
+                    source_name="fixed-cg-choice-overflow",
+                    renderer=TextRenderer.CG,
+                    cg_box_height=4,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

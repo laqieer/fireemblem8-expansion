@@ -77,6 +77,7 @@ class RendererRequirement:
     max_lines: int | None = None
     cg_auto_size: bool = False
     strict_ascii_glyphs: bool = False
+    cg_box_height: int | None = None
 
 
 def _tokenize_payload(
@@ -1285,6 +1286,7 @@ def validate_payload_width(
     max_lines: int | None = None,
     cg_auto_size: bool = False,
     strict_ascii_glyphs: bool = False,
+    cg_box_height: int | None = None,
 ) -> Dict[str, int]:
     """Reject any control-delimited rendered line exceeding its VWF or row limit."""
 
@@ -1361,6 +1363,40 @@ def validate_payload_width(
                 f"{source_name}: auto-sized CG page requires {required_slots} Text slots "
                 f"(height {max_h}px), exceeding 6-slot CgTextSt.texts capacity"
             )
+    if cg_box_height is not None and renderer in (TextRenderer.CG, TextRenderer.CG_MEASURE):
+        # Mirror src/cgtext.c:356 (`for (i = 0; i <= boxHeight / 2; i++) InitSpriteText(pTexts[i])`),
+        # src/cgtext.c:1315 (`[NL]` scrolls once `thIndex + 1 >= boxHeight / 2`),
+        # src/cgtext.c:1374-1394 & 1532/1553 (`[2NL]` consumes optional `[NL]` and resets `thIndex = 0`),
+        # and src/cgtext.c:1258-1290 (`[Yes]` 0x18 / `[No]` 0x19 increment `thIndex++` unconditionally
+        # and pass `pTexts[thIndex]` without checking `boxHeight / 2` or scrolling, 4924954429).
+        max_slots_idx = min(cg_box_height // 2, 5)
+        th_index = 0
+        skip_nl_after_2nl = False
+        for tok in tokens:
+            if tok.kind == "control" and tok.control is not None:
+                ctrl = tok.control
+                if ctrl == 0x02:  # [2NL]
+                    th_index = 0
+                    skip_nl_after_2nl = True
+                    continue
+                if ctrl == 0x01:  # [NL]
+                    if skip_nl_after_2nl:
+                        skip_nl_after_2nl = False
+                        continue
+                    if th_index + 1 < (cg_box_height // 2):
+                        th_index += 1
+                    continue
+                skip_nl_after_2nl = False
+                if ctrl in (0x18, 0x19):  # [Yes] / [No]
+                    th_index += 1
+                    if th_index > max_slots_idx:
+                        raise TextWidthContractError(
+                            f"{source_name}: CG choice opcode 0x{ctrl:02X} advances thIndex "
+                            f"to {th_index}, exceeding initialized CgTextSt.texts slots "
+                            f"0..{max_slots_idx} (boxHeight={cg_box_height})"
+                        )
+            else:
+                skip_nl_after_2nl = False
 
     # For strict ASCII premeasurement (GetStringTextCenteredPos -> GetStringTextLenASCII
     # in src/fontgrp.c:1230-1241), every raw byte > 1 before effective_end (after
@@ -1801,6 +1837,7 @@ def classify_targets(
     compiled_direct_cg: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg_widths: Mapping[int, int] | None = None,
     compiled_direct_cg_auto_size: Iterable[int] | None = None,
+    compiled_direct_cg_heights: Mapping[int, int] | None = None,
     compiled_direct_subtitle: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_ending_targets: Iterable[int] | None = None,
     compiled_ending_title_targets: Iterable[int] | None = None,
@@ -1819,7 +1856,7 @@ def classify_targets(
         raise TextWidthContractError("renderer payloads differ from the active target set")
     uses: Dict[
         int,
-        Dict[Tuple[str, TextRenderer, str, bool, int | None, int | None, bool, bool], set[str]],
+        Dict[Tuple[str, TextRenderer, str, bool, int | None, int | None, bool, bool, int | None], set[str]],
     ] = {target: {} for target in range(target_count)}
 
     def add(
@@ -1834,6 +1871,7 @@ def classify_targets(
         max_lines: int | None = None,
         cg_auto_size: bool = False,
         strict_ascii_glyphs: bool = False,
+        cg_box_height: int | None = None,
     ) -> None:
         if target not in uses:
             raise TextWidthContractError(
@@ -1848,6 +1886,7 @@ def classify_targets(
             max_lines,
             cg_auto_size,
             strict_ascii_glyphs,
+            cg_box_height,
         )
         uses[target].setdefault(key, set()).add(source)
 
@@ -2136,13 +2175,16 @@ def classify_targets(
         ]
         cg_widths = compiled_direct_cg_widths or {}
         cg_auto_ids = frozenset(compiled_direct_cg_auto_size or ())
+        cg_heights = compiled_direct_cg_heights or {}
     else:
         raw_cg, cg_widths = _direct_cg_target_ids(repo_root, target_count)
         cg_items = list(raw_cg.items())
         cg_auto_ids = frozenset()
+        cg_heights = {}
     for target_id, reason in cg_items:
         cg_limit = cg_widths.get(target_id)
         is_auto = target_id in cg_auto_ids
+        cg_h = cg_heights.get(target_id)
         add(
             target_id,
             registry.cg_context,
@@ -2150,6 +2192,7 @@ def classify_targets(
             reason,
             max_pixels=cg_limit,
             cg_auto_size=is_auto,
+            cg_box_height=cg_h,
         )
         add(
             target_id,
@@ -2159,6 +2202,7 @@ def classify_targets(
             measure_only=True,
             max_pixels=cg_limit,
             cg_auto_size=is_auto,
+            cg_box_height=cg_h,
         )
 
     if compiled_direct_subtitle is not None:
@@ -2212,6 +2256,7 @@ def classify_targets(
                 max_lines,
                 cg_auto_size,
                 strict_ascii_glyphs,
+                cg_box_height,
             )
             for (
                 context,
@@ -2222,6 +2267,7 @@ def classify_targets(
                 max_lines,
                 cg_auto_size,
                 strict_ascii_glyphs,
+                cg_box_height,
             ), sources in sorted(
                 requirements.items(),
                 key=lambda kv: (
@@ -2233,6 +2279,7 @@ def classify_targets(
                     kv[0][5] or 0,
                     kv[0][6],
                     kv[0][7],
+                    -1 if kv[0][8] is None else kv[0][8],
                 ),
             )
         )
@@ -2266,6 +2313,7 @@ def apply_width_contract(
     compiled_direct_cg: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg_widths: Mapping[int, int] | None = None,
     compiled_direct_cg_auto_size: Iterable[int] | None = None,
+    compiled_direct_cg_heights: Mapping[int, int] | None = None,
     compiled_direct_subtitle: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_ending_targets: Iterable[int] | None = None,
     compiled_ending_title_targets: Iterable[int] | None = None,
@@ -2310,6 +2358,7 @@ def apply_width_contract(
         compiled_direct_cg=compiled_direct_cg,
         compiled_direct_cg_widths=compiled_direct_cg_widths,
         compiled_direct_cg_auto_size=compiled_direct_cg_auto_size,
+        compiled_direct_cg_heights=compiled_direct_cg_heights,
         compiled_direct_subtitle=compiled_direct_subtitle,
         compiled_ending_targets=compiled_ending_targets,
         compiled_ending_title_targets=compiled_ending_title_targets,
@@ -2467,6 +2516,7 @@ def apply_width_contract(
                 max_lines=None if item.measure_only else item.max_lines,
                 cg_auto_size=item.cg_auto_size,
                 strict_ascii_glyphs=item.strict_ascii_glyphs,
+                cg_box_height=item.cg_box_height,
             )
             observations.append({
                 "context": item.context,
