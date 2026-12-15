@@ -5214,6 +5214,26 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             self.assertEqual(summary_juna_tbl["item_article_kinds"].get("0x0001"), ITEM_ARTICLE_JUNA_FRUIT)
             self.assertEqual(summary_juna_tbl["item_article_kinds"].get("0x0002"), ITEM_ARTICLE_JUNA_FRUIT)
 
+            # (d) Round-55 (4929968549): retained-field reads (direct AND scalar aliases) preserve
+            #     consumer provenance into special_transform_targets & conditional_special_transform_targets:
+            src.write_text(
+                '#include "global.h"\n'
+                "struct CustomMsgRow { int msgId; };\n"
+                "struct CustomMsgRow gRow = { 0 };\n"
+                "struct CustomMsgRow gRow2 = { 0 };\n"
+                "void StartHelpBox(int x, int y, int mid, void *proc);\n"
+                "void InitRow(void) { gRow.msgId = 1; gRow2.msgId = 2; }\n"
+                "void OpenHelpDirectAndAlias(void *proc) {\n"
+                "    int aliased = gRow2.msgId;\n"
+                "    StartHelpBox(0, 0, gRow.msgId, proc);\n"
+                "    StartHelpBox(0, 0, aliased, proc);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, summary_rf_tr = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, summary_rf_tr["special_transform_targets"])
+            self.assertIn(2, summary_rf_tr["special_transform_targets"])
+
 
 if __name__ == "__main__":
     unittest.main()
