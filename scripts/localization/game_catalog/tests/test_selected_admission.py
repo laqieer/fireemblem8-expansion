@@ -4537,6 +4537,89 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, "unresolved mutation"):
                 validate_compiled_references(ctx, target_count=1)
 
+            # 41 (Round-46 — review 6348531005):
+            # (a) StartSaveMenuPopupHelpBox arg 2 validated as direct + special-transform consumer (4927398408):
+            src.write_text(
+                '#include "global.h"\n'
+                "void StartSaveMenuPopupHelpBox(int x, int y, int msgId, ProcPtr parent);\n"
+                "void BadSavePopup(ProcPtr p) { StartSaveMenuPopupHelpBox(0, 0, 99, p); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "void StartSaveMenuPopupHelpBox(int x, int y, int msgId, ProcPtr parent);\n"
+                "void GoodSavePopup(ProcPtr p) { StartSaveMenuPopupHelpBox(0, 0, 2, p); }\n",
+                encoding="ascii",
+            )
+            _, summary_sp = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(2, summary_sp["special_transform_targets"])
+
+            # (b) Member-owned finite ID arrays (gBundle.ids[i], gRows[i].ids[j]) validated across
+            #     direct calls, shop calls, and retained-field assignments (4927398506):
+            src.write_text(
+                '#include "global.h"\n'
+                "const struct { u16 ids[2]; } gBundle = { { 1, 99 } };\n"
+                "void BadMemberDirect(int i) { GetStringFromIndex(gBundle.ids[i]); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "const struct { u16 ids[2]; } gBundle = { { 1, 99 } };\n"
+                "struct MemberRow { u16 msgId; };\n"
+                "void BadMemberField(struct MemberRow *row, int i) { row->msgId = gBundle.ids[i]; }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "const struct { u16 ids[2]; } gRows[1] = { { { 1, 99 } } };\n"
+                "void BadArrOfStructMember(int i, int j) { GetStringFromIndex(gRows[i].ids[j]); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (c) Flow-sensitive scalar reaching definitions: reassignment AFTER lookup does not
+            #     falsely reject the earlier lookup, while reassignment BEFORE lookup or inside
+            #     a shared loop still fails closed (4927398582):
+            src.write_text(
+                '#include "global.h"\n'
+                "extern int RuntimeId(void);\n"
+                "int ReassignAfterOk(void) {\n"
+                "    int id = 1;\n"
+                "    GetStringFromIndex(id);\n"
+                "    id = RuntimeId();\n"
+                "    return id;\n"
+                "}\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "extern int RuntimeId(void);\n"
+                "int ReassignInLoopBad(int n) {\n"
+                "    int id = 1;\n"
+                "    int i;\n"
+                "    for (i = 0; i < n; i++) {\n"
+                "        GetStringFromIndex(id);\n"
+                "        id = RuntimeId();\n"
+                "    }\n"
+                "    return id;\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "reassigned scalar id"):
+                validate_compiled_references(ctx, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()
