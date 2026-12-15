@@ -3834,6 +3834,87 @@ class RendererQualificationTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, r"indirect call.*EVT_SLOT_C"):
                 validate_compiled_references(ctx, target_count=3)
 
+            # 24 (Round-26):
+            # (a) Cross-unit CALL executes unit B's static PickMsg (99), NOT root unit A's
+            #     unrelated static PickMsg (1) (4923079816)!
+            src_b.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "static void PickMsg(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(99); }\n"
+                "const EventScr gUnitBPickHelper[] = {\n"
+                "    ASMC(PickMsg)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern const EventScr gUnitBPickHelper[];\n"
+                "static void PickMsg(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(1); }\n"
+                "void KeepPickMsgA(struct EventEngineProc *proc) { PickMsg(proc); }\n"
+                "const EventScr gRootCallsUnitB[] = {\n"
+                "    CALL(gUnitBPickHelper)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "0x0063.*outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (b) Binary `&` and logical `&&` reads of gEventSlots[12] are NOT raw Slot-C writes (4923079858)!
+            src_b.write_text(
+                '#include "global.h"\n#include "event.h"\n'
+                "unsigned gAmpFlag, gAmpMask, gAmpOut;\n"
+                "void ReadAmpSlotC(struct EventEngineProc *proc) {\n"
+                "    (void)proc;\n"
+                "    if (gAmpFlag && gEventSlots[12])\n"
+                "        gAmpOut = gAmpMask & gEventSlots[12];\n"
+                "}\n",
+                encoding="ascii",
+            )
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern void ReadAmpSlotC(struct EventEngineProc *proc);\n"
+                "static void Set1Amp(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(1); }\n"
+                "const EventScr gAmpReadPreserves[] = {\n"
+                "    ASMC(Set1Amp)\n"
+                "    ASMC(ReadAmpSlotC)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TUTORIALTEXTBOXSTART\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            conts_amp, _ = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, conts_amp)
+            self.assertEqual({m.text_mode for m in conts_amp[1]}, {EventTextMode.TUTORIAL_BOX})
+
+            # (c) Zero Slot-C callback result at TEXTSHOW(0xFFFF) is a no-op preserving active
+            #     message 1 and its following TEXTCONT (4923079894)!
+            src_b.write_text('#include "global.h"\n', encoding="ascii")
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "static void PickZeroMsg(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(0); }\n"
+                "const EventScr gZeroSlotCNoOp[] = {\n"
+                "    TEXTSHOW(1)\n"
+                "    ASMC(PickZeroMsg)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    TEXTCONT\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            conts_z, _ = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, conts_z)
+            self.assertEqual({m.continuation_count for m in conts_z[1]}, {1})
+            self.assertNotIn(0, conts_z)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 22
+OBSERVATION_SCHEMA_VERSION = 24
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -89,17 +89,33 @@ _EVENT_SLOTS_REF_RE = re.compile(
 _BRANCH_OR_EXIT_RE = re.compile(r"\b(?:if|else|switch|case|for|while|do|goto|return)\b|\?")
 
 
-_LVALUE_PREFIX_RE = re.compile(r"(?:&|\+\+|--)\s*$")
 _LVALUE_SUFFIX_RE = re.compile(r"^\s*(?:=(?!=)|[+\-*/%&|^]=|<<=|>>=|\+\+|--)")
+
+
+def _is_lvalue_prefix(prefix: str) -> bool:
+    """Return True iff `prefix` ends with pre-increment/decrement or unary address-of `&`
+    (NOT binary `&` like `mask & gEventSlots[12]` or logical `&&` like `flag && gEventSlots[12]`).
+    """
+    s = prefix.rstrip()
+    if s.endswith(("++", "--")):
+        return True
+    if not s.endswith("&") or s.endswith("&&"):
+        return False
+    before_amp = s[:-1].rstrip()
+    if not before_amp:
+        return True
+    return before_amp[-1] in "(,[=;:?{+-*/%&|^!<>~" or bool(
+        re.search(r"\b(?:return|case|sizeof)\s*$", before_amp)
+    )
 
 
 def _classify_event_slot_mutations(masked_block: str) -> tuple[bool, bool, bool, bool, bool]:
     """Classify a function body's queue/Slot-C mutation behavior conservatively.
 
     Returns (mutates_queue, mutates_slot_c, mutates_raw_slot_c, unconditional_slot_c, has_indirect).
-    Pure rvalue reads (e.g. `unsigned x = gEventSlots[12];`) are NOT treated as writes;
-    any store, increment/decrement, or address escape (`u32 *s = gEventSlots;`, `&gEventSlots[...]`)
-    is classified conservatively.
+    Pure rvalue reads (e.g. `unsigned x = gEventSlots[12];`, `flag && gEventSlots[12]`,
+    `mask & gEventSlots[12]`) are NOT treated as writes; any store, increment/decrement,
+    or unary address escape (`u32 *s = gEventSlots;`, `&gEventSlots[...]`) is classified conservatively.
     """
     has_indirect = bool(_INDIRECT_CALL_RE.search(masked_block))
     mut_queue = has_indirect or bool(_QUEUE_API_RE.search(masked_block))
@@ -109,7 +125,7 @@ def _classify_event_slot_mutations(masked_block: str) -> tuple[bool, bool, bool,
     n_blk = len(masked_block)
     for m in _EVENT_SLOTS_REF_RE.finditer(masked_block):
         lit_idx = m.group(1)
-        prefix_write = bool(_LVALUE_PREFIX_RE.search(masked_block[: m.start()]))
+        prefix_write = _is_lvalue_prefix(masked_block[: m.start()])
         if lit_idx is not None:
             is_write = prefix_write or bool(_LVALUE_SUFFIX_RE.match(masked_block[m.end() :]))
             if not is_write:
@@ -1683,6 +1699,7 @@ def _decode_eventscr_ir(
     asmc_queue_safe: Any = None,
     asmc_slot_c_safe: Any = None,
     asmc_slot_c_uncond: Any = None,
+    slot_c_resolver: Any = None,
     strict_unknown_queue: bool = False,
 ) -> tuple[
     list[dict[str, Any]],
@@ -2220,10 +2237,11 @@ def _decode_eventscr_ir(
             elif asmc_slot_c_uncond is not None and asmc_slot_c_uncond(cur_unit, call_target):
                 # Proven unconditional SetEventSlotC callback overwrites any prior producer.
                 next_slots = ()
-                next_slot_c_asmc = call_target
+                next_slot_c_asmc = (cur_unit, call_target) if call_target is not None else None
             else:
                 # Potentially conditional Slot-C writer: explore BOTH the new callback
                 # overwriting slot C AND the incoming slot C value/producer surviving!
+                new_prov = (cur_unit, call_target) if call_target is not None else None
                 sc_val = _slot_get(slots, 0xC)
                 if sc_val is not None:
                     keep_slots = _slot_set((), 0xC, sc_val, live_slots=live_slots)
@@ -2232,14 +2250,14 @@ def _decode_eventscr_ir(
                         start_kind, cont, skipped, active_mode, text_mode, keep_slots,
                         next_queue, slot_c_asmc, next_queued,
                     ))
-                elif slot_c_asmc is not None and slot_c_asmc != call_target:
+                elif slot_c_asmc is not None and slot_c_asmc != new_prov:
                     stack.append((
                         cur_unit, cur_sym, pc + 1, cur_entry_pc, call_stack, target_id,
                         start_kind, cont, skipped, active_mode, text_mode, (),
                         next_queue, slot_c_asmc, next_queued,
                     ))
                 next_slots = ()
-                next_slot_c_asmc = call_target
+                next_slot_c_asmc = new_prov
         elif cmd == 0x1A:  # EV_CMD_SETTEXTTYPE (src/eventscr.c:Event1A_TEXTSTART)
             next_mode = sub if sub <= 5 else int(EventTextMode.TALK)
             if next_mode != active_mode and next_mode != int(EventTextMode.BOX_TYPE5):
@@ -2257,7 +2275,7 @@ def _decode_eventscr_ir(
                     dynamic = 0x8000 <= arg0 <= 0xFFFF
                     resolved_id = arg0
                     slot_c_used = False
-                    slot_c_origin: str | None = None
+                    slot_c_origin: Any = None
                     slot_c_ops: tuple[Any, ...] = ()
                     if dynamic:
                         if slot2 == _WIDENED_SLOT:
@@ -2287,6 +2305,52 @@ def _decode_eventscr_ir(
                     if not dynamic and not slot_c_used and resolved_id == 0:
                         # Slot-resolved 0 is also a no-op preserving the active continuation.
                         pass
+                    elif slot_c_used and slot_c_resolver is not None:
+                        if isinstance(slot_c_origin, tuple):
+                            sc_u, sc_fn = slot_c_origin
+                        else:
+                            sc_u, sc_fn = cur_unit, slot_c_origin
+                        sc_cands = slot_c_resolver(sc_u, sc_fn)
+                        if sc_cands:
+                            resolved_vals = sorted({
+                                _apply_slot_c_ops(
+                                    val, slot_c_ops, kind=kind, symbol=root_symbol
+                                ) & 0xFFFF
+                                for _csrc, val in sc_cands
+                            })
+                            # Event1B_TEXTSHOW treats 0 as a no-op preserving the active
+                            # message and its following TEXTCONT continuations (src/eventscr.c:1032).
+                            if 0 in resolved_vals:
+                                stack.append((
+                                    cur_unit, cur_sym, pc + 1, cur_entry_pc, call_stack,
+                                    target_id, start_kind, cont, skipped, active_mode,
+                                    text_mode, next_slots, next_queue, next_slot_c_asmc,
+                                    next_queued,
+                                ))
+                            nz_vals = [v for v in resolved_vals if v != 0]
+                            if nz_vals:
+                                _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
+                                messages.add((
+                                    kind, 0xFFFF, True, True, slot_c_origin, slot_c_ops, active_mode,
+                                ))
+                                for nz_id in nz_vals:
+                                    stack.append((
+                                        cur_unit, cur_sym, pc + 1, cur_entry_pc, call_stack,
+                                        nz_id, kind, 0, False, active_mode, active_mode,
+                                        next_slots, next_queue, next_slot_c_asmc,
+                                        next_queued,
+                                    ))
+                            continue
+                        _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
+                        messages.add((
+                            kind, resolved_id, dynamic, slot_c_used, slot_c_origin, slot_c_ops,
+                            active_mode,
+                        ))
+                        target_id = (_SLOT_C_TAG, slot_c_origin, slot_c_ops)
+                        start_kind = kind
+                        text_mode = active_mode
+                        cont = 0
+                        skipped = False
                     else:
                         _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
                         messages.add((
@@ -2465,14 +2529,26 @@ def _decode_eventscr_ir(
             skipped, active_mode, text_mode, next_slots, next_queue, next_slot_c_asmc, next_queued,
         ))
 
+    def _unpack_sc_prov(sc_prov: Any) -> tuple[int | None, str | None]:
+        if isinstance(sc_prov, tuple) and len(sc_prov) == 2:
+            return int(sc_prov[0]), sc_prov[1]
+        return None, sc_prov
+
+    def _sc_sort_key(sc_prov: Any) -> tuple[int, str]:
+        u, fn = _unpack_sc_prov(sc_prov)
+        return (-1 if u is None else u, fn or "")
+
     def _msg_rec(
-        entry: tuple[str, int, bool, bool, str | None, tuple[Any, ...], int]
+        entry: tuple[str, int, bool, bool, Any, tuple[Any, ...], int]
     ) -> dict[str, Any]:
-        k, tid, dyn, sc_used, sc_asmc, sc_ops, tmode = entry
+        k, tid, dyn, sc_used, sc_prov, sc_ops, tmode = entry
         rec: dict[str, Any] = {"symbol": root_symbol, "kind": k, "target_id": tid, "dynamic": dyn}
         if sc_used:
+            sc_u, sc_fn = _unpack_sc_prov(sc_prov)
             rec["slot_c_consumer"] = True
-            rec["slot_c_asmc"] = sc_asmc
+            rec["slot_c_asmc"] = sc_fn
+            if sc_u is not None:
+                rec["slot_c_unit"] = sc_u
             rec["text_mode"] = tmode
             if sc_ops:
                 rec["slot_c_ops"] = [[op[0], op[1], op[2]] for op in sc_ops]
@@ -2489,20 +2565,23 @@ def _decode_eventscr_ir(
         }
         for tid, k, c, sk, m in sorted(continuations_found)
     ]
-    for sc_asmc, sc_ops, k, c, sk, m in sorted(
+    for sc_prov, sc_ops, k, c, sk, m in sorted(
         slot_c_continuations_found,
-        key=lambda e: (e[0] or "", e[1], e[2], e[3], e[4], e[5]),
+        key=lambda e: (_sc_sort_key(e[0]), e[1], e[2], e[3], e[4], e[5]),
     ):
+        sc_u, sc_fn = _unpack_sc_prov(sc_prov)
         crec: dict[str, Any] = {
             "symbol": root_symbol,
             "target_id": None,
             "slot_c_consumer": True,
-            "slot_c_asmc": sc_asmc,
+            "slot_c_asmc": sc_fn,
             "start_kind": k,
             "continuation_count": c,
             "dialogue_skipped": sk,
             "text_mode": m,
         }
+        if sc_u is not None:
+            crec["slot_c_unit"] = sc_u
         if sc_ops:
             crec["slot_c_ops"] = [[op[0], op[1], op[2]] for op in sc_ops]
         cont_records.append(crec)
@@ -2512,7 +2591,7 @@ def _decode_eventscr_ir(
             _msg_rec(entry)
             for entry in sorted(
                 messages,
-                key=lambda e: (e[0], e[1], e[2], e[3], e[4] or "", e[5], e[6]),
+                key=lambda e: (e[0], e[1], e[2], e[3], _sc_sort_key(e[4]), e[5], e[6]),
             )
         ],
         [
@@ -5087,6 +5166,10 @@ def observe_compile_unit(
                 else:
                     global_defined_functions.add(sname)
                 elf_func_by_loc[(sym["shndx"], sym["value"] & ~1)] = sym
+                if sym["bind"] == 0:
+                    local_defined_functions.add(sname)
+                else:
+                    global_defined_functions.add(sname)
                 continue
             if sym["type"] not in (0, 1):  # STT_NOTYPE / STT_OBJECT
                 continue
@@ -5100,6 +5183,10 @@ def observe_compile_unit(
                 elf_by_loc[loc] = sym
             if sname not in elf_by_exact_name or sym["bind"] == 1:
                 elf_by_exact_name[sname] = sym
+        defined_functions = local_defined_functions | global_defined_functions
+        for w_fn, (_, w_tbl) in WRAPPER_OFFSET_CALLS.items():
+            if w_fn in defined_functions:
+                referenced_arrays.add(w_tbl)
 
         # Follow ELF data-section relocations from dispatched menu/proc tables
         # (e.g. StartMenu(&MenuDef_RouteSplit) -> MenuItemDef_RouteSplit ->
@@ -6091,7 +6178,8 @@ def _resolve_slot_c_text_bindings(
             if not ev.get("slot_c_consumer"):
                 continue
             sc_asmc = ev.get("slot_c_asmc")
-            candidates = resolve_cb(obs_idx, sc_asmc)
+            sc_unit = ev.get("slot_c_unit", obs_idx)
+            candidates = resolve_cb(sc_unit, sc_asmc)
             ev_sym = str(ev.get("symbol", ""))
             ev_kind = str(ev.get("kind", "TEXTSHOW"))
             tmode = int(ev.get("text_mode", int(EventTextMode.TUTORIAL_BOX)))
@@ -6103,6 +6191,8 @@ def _resolve_slot_c_text_bindings(
             sc_ops = ev.get("slot_c_ops")
             for call_src, val in candidates:
                 eff_val = _apply_slot_c_ops(val, sc_ops, kind=ev_kind, symbol=ev_sym)
+                if eff_val == 0 and ev_kind in ("TEXTSHOW", "EvtTextShow2", "Text_BG", "TutEventExecType0", "TutEventExecType1"):
+                    continue
                 sig = (call_src, eff_val, ev_sym, ev_kind, tmode)
                 if sig not in seen:
                     seen.add(sig)
@@ -6667,38 +6757,60 @@ def validate_compiled_references(
     event_portrait_count = 0
     cont_by_target: dict[int, list[EventContinuationModel]] = {}
 
+    global_fn_def_obs: dict[str, Mapping[str, Any]] = {}
+    for _obs in observations:
+        for _gfn in _obs.get("global_defined_functions", ()):
+            global_fn_def_obs[_gfn] = _obs
+
     def _resolve_shop_offsets(
         obs: Mapping[str, Any], offset_table_name: str, fn_name: str, src: str
     ) -> list[int]:
-        unit_arrays = obs["integer_arrays"]
-        local_arrays = obs.get("local_integer_arrays", {})
-        unresolved_locals = set(obs.get("unresolved_local_arrays", ()))
-        unit_incbin = set(obs.get("incbin_stubbed_arrays", ()))
+        # Resolve shop offset tables in the shop wrapper's defining TU (NOT the caller's TU)
+        # so an unrelated caller-local `static const gShopDialogueOffsetLut[]` cannot shadow
+        # the actual wrapper's offset table (4923049071).
+        if fn_name in obs.get("local_defined_functions", ()) or fn_name in obs.get(
+            "global_defined_functions", ()
+        ):
+            wrapper_obs: Mapping[str, Any] | None = obs
+        else:
+            wrapper_obs = global_fn_def_obs.get(fn_name)
         gkey = f"<global>::{offset_table_name}"
-        if offset_table_name in unit_incbin:
-            raise CompiledInputError(
-                f"{src}: INCBIN-backed offset table {offset_table_name} used by {fn_name} "
-                "cannot be validated through stubbed observation"
-            )
-        if offset_table_name in unit_arrays:
-            is_external = offset_table_name in obs.get("global_integer_arrays", {})
-            if gkey in unresolved_locals or (
-                is_external and offset_table_name in global_nonconst_writes
-            ):
+        if wrapper_obs is not None:
+            w_arrays = wrapper_obs["integer_arrays"]
+            w_local_arrays = wrapper_obs.get("local_integer_arrays", {})
+            w_unresolved_locals = set(wrapper_obs.get("unresolved_local_arrays", ()))
+            w_incbin = set(wrapper_obs.get("incbin_stubbed_arrays", ()))
+            if offset_table_name in w_incbin:
+                raise CompiledInputError(
+                    f"{src}: INCBIN-backed offset table {offset_table_name} used by {fn_name} "
+                    "cannot be validated through stubbed observation"
+                )
+            if offset_table_name in w_arrays:
+                is_external = offset_table_name in wrapper_obs.get("global_integer_arrays", {})
+                if gkey in w_unresolved_locals or (
+                    is_external and offset_table_name in global_nonconst_writes
+                ):
+                    raise CompiledInputError(
+                        f"{src}: mutable offset table {offset_table_name} used by {fn_name} "
+                        "has an unresolved non-constant write"
+                    )
+                vals = list(w_arrays[offset_table_name])
+                extra = (
+                    global_const_writes.get(offset_table_name, ())
+                    if is_external
+                    else w_local_arrays.get(gkey, ())
+                )
+                for wval in extra:
+                    if wval not in vals:
+                        vals.append(wval)
+                return vals
+            if gkey in w_unresolved_locals:
                 raise CompiledInputError(
                     f"{src}: mutable offset table {offset_table_name} used by {fn_name} "
                     "has an unresolved non-constant write"
                 )
-            vals = list(unit_arrays[offset_table_name])
-            extra = (
-                global_const_writes.get(offset_table_name, ())
-                if is_external
-                else local_arrays.get(gkey, ())
-            )
-            for wval in extra:
-                if wval not in vals:
-                    vals.append(wval)
-            return vals
+            if gkey in w_local_arrays:
+                return [0] + [v for v in w_local_arrays[gkey] if v != 0]
         if offset_table_name in global_incbin_arrays_map:
             raise CompiledInputError(
                 f"{src}: cross-unit INCBIN-backed offset table {offset_table_name} "
@@ -6716,13 +6828,13 @@ def validate_compiled_references(
                 if wval not in vals:
                     vals.append(wval)
             return vals
-        if gkey in unresolved_locals or offset_table_name in global_nonconst_writes:
+        if offset_table_name in global_nonconst_writes:
             raise CompiledInputError(
                 f"{src}: mutable offset table {offset_table_name} used by {fn_name} "
                 "has an unresolved non-constant write"
             )
-        if gkey in local_arrays:
-            return [0] + [v for v in local_arrays[gkey] if v != 0]
+        if offset_table_name in global_const_writes:
+            return [0] + [v for v in global_const_writes[offset_table_name] if v != 0]
         return [0, 1, 2]
 
     # Build unit-scoped EventScr IR maps and external-only global index so private
@@ -6777,6 +6889,7 @@ def validate_compiled_references(
         g_units = global_uncond_slot_c_units.get(fn_name)
         return bool(g_units) and all(fn_name in unit_uncond_slot_c[oi] for oi in g_units)
 
+    resolve_slot_c_cb = _build_slot_c_callback_resolver(observations)
     cross_unit_called_targets: set[tuple[int, str]] = set()
     cross_unit_event_results: dict[tuple[int, str], tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]] = {}
     for obs_idx, obs in enumerate(observations):
@@ -6796,6 +6909,7 @@ def validate_compiled_references(
                     asmc_queue_safe=asmc_queue_safe,
                     asmc_slot_c_safe=asmc_slot_c_safe,
                     asmc_slot_c_uncond=asmc_slot_c_uncond,
+                    slot_c_resolver=resolve_slot_c_cb,
                     strict_unknown_queue=True,
                 )
     suppressed_cross_unit_helpers: set[tuple[int, str]] = {
@@ -6804,7 +6918,6 @@ def validate_compiled_references(
         if sym not in unit_local_non_call_refs[oi]
         and not (sym in unit_global_event_names[oi] and sym in program_external_non_call_refs)
     }
-    resolve_slot_c_cb = _build_slot_c_callback_resolver(observations)
 
     for obs_idx, obs in enumerate(observations):
         src = obs["selected_source"]
@@ -7006,13 +7119,16 @@ def validate_compiled_references(
         for ec in eff_event_continuations:
             if ec.get("slot_c_consumer"):
                 sc_ops = ec.get("slot_c_ops")
-                for _call_src, bound_val in resolve_slot_c_cb(obs_idx, ec.get("slot_c_asmc")):
+                sc_u = ec.get("slot_c_unit", obs_idx)
+                for _call_src, bound_val in resolve_slot_c_cb(sc_u, ec.get("slot_c_asmc")):
                     eff_bound = _apply_slot_c_ops(
                         bound_val,
                         sc_ops,
                         kind=ec["start_kind"],
                         symbol=str(ec.get("symbol", "")),
                     )
+                    if eff_bound == 0 and ec["start_kind"] in ("TEXTSHOW", "EvtTextShow2", "Text_BG", "TutEventExecType0", "TutEventExecType1"):
+                        continue
                     if 0 <= eff_bound < target_count:
                         cont_by_target.setdefault(eff_bound, []).append(
                             EventContinuationModel(
