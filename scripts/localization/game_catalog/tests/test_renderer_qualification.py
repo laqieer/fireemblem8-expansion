@@ -1768,7 +1768,7 @@ class RendererQualificationTests(unittest.TestCase):
         en_hb = WidthMetrics(
             locale="en", style="talk", ascii_widths=ascii_hb, cjk_widths={}, native_english=True
         )
-        for bad_ctrl in (b"AB\x02C\x00", b"A" * 32 + b"\x03\x00", b"B" * 32 + b"\x04\x00", b"\x80\x01A\x00"):
+        for bad_ctrl in (b"AB\x02C\x00", b"A" * 32 + b"\x03\x00", b"B" * 32 + b"\x04\x00", b"\x80\x01\x05\x00"):
             with self.assertRaisesRegex(TextWidthContractError, "unsupported in non-UTF-8 HelpBox"):
                 validate_payload_width(
                     bad_ctrl,
@@ -2418,13 +2418,13 @@ class RendererQualificationTests(unittest.TestCase):
             validate_payload_width,
         )
 
-        # 1. Native TextRenderer.TEXT counts ALL 3 bytes of 0x80 0x03 0x41 AND 3-byte LoadFace 0x10 0x01 0x01!
+        # 1. Native TextRenderer.TEXT counts ALL 3 bytes of 0x80 0x03 0x05 AND 3-byte LoadFace 0x10 0x01 0x01!
         ascii_6 = {c: 6 for c in range(0x20, 0x7F)}
         ascii_6[0x1F] = 0
         en_sys = WidthMetrics(
             locale="en", style="system", ascii_widths=ascii_6, cjk_widths={}, native_english=True
         )
-        for three_byte_tok in (b"\x80\x03\x41", b"\x10\x01\x01"):
+        for three_byte_tok in (b"\x80\x03\x05", b"\x10\x01\x01"):
             with self.assertRaisesRegex(TextWidthContractError, "exceeding 240px"):
                 validate_payload_width(
                     b"A" * 38 + three_byte_tok + b"\x00",  # 38*6=228 + 3*6=18 = 246 > 240!
@@ -5553,6 +5553,907 @@ class RendererQualificationTests(unittest.TestCase):
             )
             self.assertEqual(robs_r48i["direct_system_widths"].get(2), 8)
             self.assertIn(2, robs_r48i["direct_single_line_system"])
+
+            # (j) Round-49 (4930225460) + Round-50 (4932018013): Text_DrawStringASCII records per-consumer
+            #     bytewise-ASCII constraints (style + allocation paired together) and preserves bytewise
+            #     rendering semantics on localized UTF-8 profiles (3-byte CJK = 3x'?'):
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawAsciiCap(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    Text_DrawStringASCII(&th, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r49j = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertNotIn(1, robs_r49j["direct_system_widths"])
+            self.assertNotIn(1, robs_r49j["direct_single_line_system"])
+            ascii_r49j = robs_r49j["direct_ascii_constraints"].get(1, ())
+            self.assertEqual(len(ascii_r49j), 1)
+            self.assertEqual(ascii_r49j[0].style, "system")
+            self.assertEqual(ascii_r49j[0].max_pixels, 16)
+            self.assertEqual(ascii_r49j[0].max_lines, 1)
+            self.assertTrue(ascii_r49j[0].bytewise_ascii)
+            # In a UTF-8 localized profile where CJK '古' is 12px but '?' is 6px, Text_DrawStringASCII
+            # draws 3 bytes as '???' = 18px > 16px allocation!
+            zh_ascii_m = WidthMetrics(
+                locale="zh-Hans",
+                style="system",
+                ascii_widths={c: 6 for c in range(0x20, 0x80)},
+                cjk_widths={ord("古"): 12},
+                native_english=False,
+            )
+            with self.assertRaisesRegex(TextWidthContractError, "18px.*16px"):
+                validate_payload_width(
+                    "古".encode("utf-8") + b"\x00",
+                    metrics=zh_ascii_m,
+                    max_pixels=16,
+                    source_name="ascii_utf8_bytewise",
+                    renderer=TextRenderer.TEXT,
+                    bytewise_ascii=True,
+                )
+
+            # (k) Round-49 (4930225521): helper call that transitively decodes GetStringFromIndex(2)
+            #     invalidates auto-sizing proof AND receives fixed-size allocation constraints:
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "static void DecodeOther(void) { (void)GetStringFromIndex(2); }\n"
+                "void DrawAutoHelperOverwriteBad(void) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    int n = GetStringTextLen(s);\n"
+                "    InitText(&th, (n + 7) >> 3);\n"
+                "    DecodeOther();\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved Text allocation width"):
+                validate_compiled_references(
+                    ctx, target_count=16, return_renderer_observations=True
+                )
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "static void DecodeOtherFixed(void) { (void)GetStringFromIndex(2); }\n"
+                "void DrawFixedHelperOverwrite(void) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    InitText(&th, 1);\n"
+                "    DecodeOtherFixed();\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r49k = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r49k["direct_system_widths"].get(2), 8)
+            self.assertIn(2, robs_r49k["direct_single_line_system"])
+
+            # (l) Round-49 (4930225571): active Talk font propagates across helper calls (caller->callee AND callee->caller):
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "static void HelperDrawEntry(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "}\n"
+                "static void HelperSwitchTalk(void) { SetTextFontGlyphs(1); }\n"
+                "void CallerSetsTalkThenDraws(void) {\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    HelperDrawEntry();\n"
+                "}\n"
+                "void CallerUsesTalkHelper(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 3);\n"
+                "    HelperSwitchTalk();\n"
+                "    Text_DrawString(&th, GetStringFromIndex(2));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r49l = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r49l["direct_talk_single_line_widths"].get(1), 16)
+            self.assertIn(1, robs_r49l["direct_talk_single_line"])
+            self.assertEqual(robs_r49l["direct_talk_single_line_widths"].get(2), 24)
+            self.assertIn(2, robs_r49l["direct_talk_single_line"])
+
+            # PR #531 Round-50 regressions (4932018013, 4932018109):
+            # (m) Shared message ID used by BOTH Text_DrawStringASCII (32px) AND Text_DrawString (16px)
+            #     preserves each consumer's (mode, style, allocation) independently: a Japanese glyph
+            #     measuring 18px bytewise and 12px localized PASSES when both fit, and FAILS if either
+            #     allocation is narrowed (ASCII -> 16px or localized -> 8px), for both System and Talk fonts!
+            ja_shared_font_metrics = _synthetic_font_metrics(
+                ascii_system={c: 6 for c in range(0x20, 0x80)},
+                ascii_talk={c: 6 for c in range(0x20, 0x80)},
+                ja_system={ord("古"): 12},
+                ja_talk={ord("古"): 12},
+            )
+            ja_shared_payloads = (
+                b"\x00",
+                "古".encode("utf-8") + b"\x00",
+                "古".encode("utf-8") + b"\x00",
+            )
+
+            def _apply_from_robs(robs_cur: dict) -> None:
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="ja",
+                    target_payloads=ja_shared_payloads,
+                    registry=registry,
+                    fallback_payloads=(b"\x00", b"ok\x00", b"ok\x00"),
+                    compiled_models={},
+                    compiled_direct_system=robs_cur["direct_system"],
+                    compiled_direct_system_widths=robs_cur["direct_system_widths"],
+                    compiled_direct_system_strlen_ids=robs_cur["direct_system_strlen_ids"],
+                    compiled_direct_ascii_constraints=robs_cur["direct_ascii_constraints"],
+                    compiled_direct_system_max_lines=robs_cur["direct_system_max_lines"],
+                    compiled_direct_single_line_system=robs_cur["direct_single_line_system"],
+                    compiled_direct_talk=robs_cur["direct_talk"],
+                    compiled_direct_talk_single_line=robs_cur["direct_talk_single_line"],
+                    compiled_direct_talk_single_line_widths=robs_cur["direct_talk_single_line_widths"],
+                    compiled_choice_pairs=(),
+                    compiled_direct_box={},
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg={},
+                    compiled_direct_cg_widths={},
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=ja_shared_font_metrics,
+                    rewrite=False,
+                    native_english=False,
+                )
+
+            # Both System (ID 1) and Talk (ID 2) shared IDs: ASCII=32px (>=18px) + localized=16px (>=12px) -> PASS!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawSharedOk(void) {\n"
+                "    struct Text th_ascii, th_loc, th_tk_ascii, th_tk_loc;\n"
+                "    InitText(&th_ascii, 4);\n"
+                "    Text_DrawStringASCII(&th_ascii, GetStringFromIndex(1));\n"
+                "    InitText(&th_loc, 2);\n"
+                "    Text_DrawString(&th_loc, GetStringFromIndex(1));\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    InitText(&th_tk_ascii, 4);\n"
+                "    Text_DrawStringASCII(&th_tk_ascii, GetStringFromIndex(2));\n"
+                "    InitText(&th_tk_loc, 2);\n"
+                "    Text_DrawString(&th_tk_loc, GetStringFromIndex(2));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r50_ok = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r50_ok["direct_system_widths"].get(1), 16)
+            self.assertEqual(robs_r50_ok["direct_talk_single_line_widths"].get(2), 16)
+            self.assertEqual(robs_r50_ok["direct_ascii_constraints"][1][0].style, "system")
+            self.assertEqual(robs_r50_ok["direct_ascii_constraints"][1][0].max_pixels, 32)
+            self.assertEqual(robs_r50_ok["direct_ascii_constraints"][2][0].style, "talk")
+            self.assertEqual(robs_r50_ok["direct_ascii_constraints"][2][0].max_pixels, 32)
+            _apply_from_robs(robs_r50_ok)
+            # Also exercise full build_game_catalog -> compiled_inputs -> build -> width_contract wiring!
+            shared_fix = _write_minimal_fixture(
+                work / "r50_shared_fix",
+                en_texts=[
+                    ("MSG_000", "[X]"),
+                    ("MSG_001", "Ok[X]"),
+                    ("MSG_002", "Ok[X]"),
+                ],
+                ja_texts=["あ", "古", "古"],
+            )
+            r50_build = build_game_catalog(
+                english_texts_path=shared_fix["texts"],
+                english_definitions_path=shared_fix["defs"],
+                ja_indexed_path=shared_fix["ja_indexed"],
+                ja_raw_path=shared_fix["ja_raw"],
+                zh_indexed_path=shared_fix["zh_indexed"],
+                zh_raw_path=shared_fix["zh_raw"],
+                mapping_path=shared_fix["mapping"],
+                target_header_path=shared_fix["header"],
+                fixed_width_aliases_path=shared_fix["aliases"],
+                event_root_path=shared_fix["events"],
+                font_metrics=ja_shared_font_metrics,
+                compile_context_path=ctx,
+                enabled_locales=("ja",),
+                ja_raw_expected_repository=None,
+                ja_raw_expected_revision=None,
+            )
+            self.assertEqual(r50_build.report["width_validation"]["ja"]["target_count"], 3)
+
+            # Narrow ASCII allocation to 16px (< 18px bytewise) while localized stays 16px -> FAIL!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawSharedNarrowAscii(void) {\n"
+                "    struct Text th_ascii, th_loc;\n"
+                "    InitText(&th_ascii, 2);\n"
+                "    Text_DrawStringASCII(&th_ascii, GetStringFromIndex(1));\n"
+                "    InitText(&th_loc, 2);\n"
+                "    Text_DrawString(&th_loc, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r50_bad_ascii = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"18px.*16px"):
+                _apply_from_robs(robs_r50_bad_ascii)
+            with self.assertRaisesRegex(GameCatalogError, r"18px.*16px"):
+                build_game_catalog(
+                    english_texts_path=shared_fix["texts"],
+                    english_definitions_path=shared_fix["defs"],
+                    ja_indexed_path=shared_fix["ja_indexed"],
+                    ja_raw_path=shared_fix["ja_raw"],
+                    zh_indexed_path=shared_fix["zh_indexed"],
+                    zh_raw_path=shared_fix["zh_raw"],
+                    mapping_path=shared_fix["mapping"],
+                    target_header_path=shared_fix["header"],
+                    fixed_width_aliases_path=shared_fix["aliases"],
+                    event_root_path=shared_fix["events"],
+                    font_metrics=ja_shared_font_metrics,
+                    compile_context_path=ctx,
+                    enabled_locales=("ja",),
+                    ja_raw_expected_repository=None,
+                    ja_raw_expected_revision=None,
+                )
+
+            # Narrow localized allocation to 8px (< 12px localized) while ASCII stays 32px -> FAIL!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawSharedNarrowLocalized(void) {\n"
+                "    struct Text th_ascii, th_loc;\n"
+                "    InitText(&th_ascii, 4);\n"
+                "    Text_DrawStringASCII(&th_ascii, GetStringFromIndex(1));\n"
+                "    InitText(&th_loc, 1);\n"
+                "    Text_DrawString(&th_loc, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r50_bad_loc = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"12px.*8px"):
+                _apply_from_robs(robs_r50_bad_loc)
+
+            # Narrow Talk-font ASCII allocation to 16px while Talk localized stays 16px -> FAIL!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawSharedNarrowTalkAscii(void) {\n"
+                "    struct Text th_tk_ascii, th_tk_loc;\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    InitText(&th_tk_ascii, 2);\n"
+                "    Text_DrawStringASCII(&th_tk_ascii, GetStringFromIndex(2));\n"
+                "    InitText(&th_tk_loc, 2);\n"
+                "    Text_DrawString(&th_tk_loc, GetStringFromIndex(2));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r50_bad_tk_ascii = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"18px.*16px"):
+                _apply_from_robs(robs_r50_bad_tk_ascii)
+
+            # (n) Round-50 (4932018109): bytewise_ascii applies consistently to controls,
+            #     substitutions, NUL/LF termination, and U+3000 spacing!
+            from scripts.localization.game_locales.width_contract import SubstitutionBounds
+
+            zh_r50_ascii = {c: 6 for c in range(0x20, 0x80)}
+            zh_r50_ascii[0x20] = 4
+            zh_r50_m = WidthMetrics(
+                locale="zh-Hans",
+                style="system",
+                ascii_widths=zh_r50_ascii,
+                cjk_widths={ord("古"): 12},
+                native_english=False,
+            )
+            # 20 'A's + interior [.] (0x1F) + 20 'A's = 246px > 240px under bytewise_ascii=True!
+            with self.assertRaisesRegex(TextWidthContractError, r"246px.*240px"):
+                validate_payload_width(
+                    b"A" * 20 + b"\x1f" + b"A" * 20 + b"\x00",
+                    metrics=zh_r50_m,
+                    max_pixels=240,
+                    source_name="ascii_interior_dot",
+                    renderer=TextRenderer.TEXT,
+                    bytewise_ascii=True,
+                )
+            self.assertEqual(
+                validate_payload_width(
+                    b"A" * 20 + b"\x1f" + b"A" * 20 + b"\x00",
+                    metrics=zh_r50_m,
+                    max_pixels=246,
+                    source_name="ascii_interior_dot_exact",
+                    renderer=TextRenderer.TEXT,
+                    bytewise_ascii=True,
+                ),
+                {"line_count": 1, "max_line_width": 246},
+            )
+            # Trailing [.] (0x1F) before [X] is stripped by SetLocalizedMsgTerminator -> 240px fits!
+            self.assertEqual(
+                validate_payload_width(
+                    b"A" * 40 + b"\x1f\x00",
+                    metrics=zh_r50_m,
+                    max_pixels=240,
+                    source_name="ascii_trailing_dot",
+                    renderer=TextRenderer.TEXT,
+                    bytewise_ascii=True,
+                ),
+                {"line_count": 1, "max_line_width": 240},
+            )
+            # Substitutions ([Tact] 0x80 0x20, userString 0x80 0x06) draw raw bytes, NOT expanded!
+            sub_bounds = SubstitutionBounds(tact_px=100, tact_scalars=(ord("A"),))
+            self.assertEqual(
+                validate_payload_width(
+                    b"A" * 20 + b"\x80\x20" + b"A" * 20 + b"\x00",
+                    metrics=zh_r50_m,
+                    max_pixels=250,
+                    source_name="ascii_raw_tact",
+                    renderer=TextRenderer.TEXT,
+                    substitution_bounds=sub_bounds,
+                    bytewise_ascii=True,
+                ),
+                {"line_count": 1, "max_line_width": 250},
+            )
+            self.assertEqual(
+                validate_payload_width(
+                    b"A\x80\x06B\x00",
+                    metrics=zh_r50_m,
+                    max_pixels=24,
+                    source_name="ascii_raw_userstring",
+                    renderer=TextRenderer.TEXT,
+                    substitution_bounds=sub_bounds,
+                    bytewise_ascii=True,
+                ),
+                {"line_count": 1, "max_line_width": 24},
+            )
+            # LF (0x01) and NUL (0x00) termination (standalone and embedded inside 0x80 0x00/0x01):
+            self.assertEqual(
+                validate_payload_width(
+                    b"A" * 20 + b"\x01" + b"A" * 20 + b"\x00",
+                    metrics=zh_r50_m,
+                    max_pixels=120,
+                    source_name="ascii_lf_split",
+                    renderer=TextRenderer.TEXT,
+                    bytewise_ascii=True,
+                ),
+                {"line_count": 2, "max_line_width": 120},
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"exceeding 1-row capacity"):
+                validate_payload_width(
+                    b"A" * 20 + b"\x01" + b"A" * 20 + b"\x00",
+                    metrics=zh_r50_m,
+                    max_pixels=240,
+                    max_lines=1,
+                    source_name="ascii_lf_single_line",
+                    renderer=TextRenderer.TEXT,
+                    bytewise_ascii=True,
+                )
+            self.assertEqual(
+                validate_payload_width(
+                    b"A" * 39 + b"\x80\x00\x41" + b"B" * 30 + b"\x00",
+                    metrics=zh_r50_m,
+                    max_pixels=240,
+                    max_lines=1,
+                    source_name="ascii_embedded_nul",
+                    renderer=TextRenderer.TEXT,
+                    bytewise_ascii=True,
+                ),
+                {"line_count": 1, "max_line_width": 240},
+            )
+            self.assertEqual(
+                validate_payload_width(
+                    b"A" * 39 + b"\x80\x01\x41\x00",
+                    metrics=zh_r50_m,
+                    max_pixels=240,
+                    source_name="ascii_embedded_lf",
+                    renderer=TextRenderer.TEXT,
+                    bytewise_ascii=True,
+                ),
+                {"line_count": 2, "max_line_width": 240},
+            )
+            # U+3000 spacing special case (16px atomic under FE8_TEXT_UTF8_ENABLED):
+            self.assertEqual(
+                validate_payload_width(
+                    ("A" * 20 + "\u3000" + "A" * 17).encode("utf-8") + b"\x00",
+                    metrics=zh_r50_m,
+                    max_pixels=240,
+                    source_name="ascii_u3000_fit",
+                    renderer=TextRenderer.TEXT,
+                    bytewise_ascii=True,
+                ),
+                {"line_count": 1, "max_line_width": 238},
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"244px.*240px"):
+                validate_payload_width(
+                    ("A" * 20 + "\u3000" + "A" * 18).encode("utf-8") + b"\x00",
+                    metrics=zh_r50_m,
+                    max_pixels=240,
+                    source_name="ascii_u3000_over",
+                    renderer=TextRenderer.TEXT,
+                    bytewise_ascii=True,
+                )
+
+    def test_round51_short_circuit_dynamic_alloc_cross_tu_getter_cg_choice_and_strlen_isolation(
+        self,
+    ) -> None:
+        """PR #531 Round-51 regressions (4932778220, 4932778315, 4932778392, 4932778490, 4932931079, 4932931189)."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            CompiledInputError,
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+        from scripts.localization.game_locales.width_contract import validate_payload_width
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if compiler is None:
+            self.skipTest("arm-none-eabi-gcc is required for compiled renderer observations")
+        registry = load_width_registry(REGISTRY_PATH)
+
+        with tempfile.TemporaryDirectory(prefix="pr531-r51-") as tmp:
+            work = Path(tmp)
+            src_a = work / "r51_a.c"
+            src_b = work / "r51_b.c"
+            src_c = work / "r51_c.c"
+            u_a = _unit_dict(
+                compiler,
+                logical_source="src/r51_a.c",
+                source_path=src_a,
+                object_path=work / "r51_a.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            u_b = _unit_dict(
+                compiler,
+                logical_source="src/r51_b.c",
+                source_path=src_b,
+                object_path=work / "r51_b.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            u_c = _unit_dict(
+                compiler,
+                logical_source="src/r51_c.c",
+                source_path=src_c,
+                object_path=work / "r51_c.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            ctx_1 = _write_context(work / "ctx1.json", [u_a])
+            ctx_2 = _write_context(work / "ctx2.json", [u_a, u_b])
+            ctx_3 = _write_context(work / "ctx3.json", [u_a, u_b, u_c])
+
+            # 1. Finding 4932778220: short-circuit `&&` and `||` SetEventSlotC callbacks are conditional,
+            #    preserving incoming Slot-C values (rejecting 99) while unconditional SetEventSlotC overwrites!
+            ev_hdr = (
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern volatile int gFlag;\n"
+                "void SetBad99(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(99); }\n"
+            )
+            ev_script_body = (
+                "CONST_DATA EventScr EventScr_ShortCircuitSlotC[] = {\n"
+                "    ASMC(SetBad99)\n"
+                "    ASMC(MaybeSet1)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    TEXTEND\n"
+                "    ENDA\n"
+                "};\n"
+            )
+            # Adversarial (&&): incoming 99 survives when gFlag == 0 -> REJECTED!
+            src_a.write_text(
+                ev_hdr
+                + "void MaybeSet1(struct EventEngineProc *proc) { (void)proc; gFlag && (SetEventSlotC(1), 1); }\n"
+                + ev_script_body,
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"99|0x0063"):
+                validate_compiled_references(ctx_1, target_count=4, return_renderer_observations=True)
+
+            # Adversarial (||): incoming 99 survives when gFlag != 0 -> REJECTED!
+            src_a.write_text(
+                ev_hdr
+                + "void MaybeSet1(struct EventEngineProc *proc) { (void)proc; gFlag || (SetEventSlotC(1), 1); }\n"
+                + ev_script_body,
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"99|0x0063"):
+                validate_compiled_references(ctx_1, target_count=4, return_renderer_observations=True)
+
+            # Positive control: unconditional SetEventSlotC(1) overwrites prior 99 -> ADMITTED!
+            src_a.write_text(
+                ev_hdr
+                + "void MaybeSet1(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(1); }\n"
+                + ev_script_body,
+                encoding="ascii",
+            )
+            _, _, robs_r51_sc_ok = validate_compiled_references(
+                ctx_1, target_count=4, return_renderer_observations=True
+            )
+            self.assertIn(1, robs_r51_sc_ok["direct_talk"])
+
+            # 2. Finding 4932778315: dynamic InitText tile-width expressions enforce 1..255 u8 bounds
+            #    against selected payload metrics (both `n / 8 + 255`, `(n + 7) >> 3`, and `strlen(s)`).
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawOverflowAutoTile(void) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    int n = GetStringTextLen(s);\n"
+                "    InitText(&th, n / 8 + 255);\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r51_dyn = validate_compiled_references(
+                ctx_1, target_count=4, return_renderer_observations=True
+            )
+            self.assertIn(1, robs_r51_dyn["direct_text_constraints"])
+            dyn_c = robs_r51_dyn["direct_text_constraints"][1][0]
+            self.assertEqual(dyn_c.dynamic_allocs[0].kind, "auto_div8")
+            self.assertEqual(dyn_c.dynamic_allocs[0].const_px, 2040)
+
+            def _apply_dyn(robs_cur: dict, payloads: Sequence[bytes], fmetrics: dict) -> None:
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=payloads,
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system=robs_cur["direct_system"],
+                    compiled_direct_system_widths=robs_cur["direct_system_widths"],
+                    compiled_direct_system_strlen_ids=robs_cur["direct_system_strlen_ids"],
+                    compiled_direct_ascii_constraints=robs_cur["direct_ascii_constraints"],
+                    compiled_direct_text_constraints=robs_cur["direct_text_constraints"],
+                    compiled_direct_system_max_lines=robs_cur["direct_system_max_lines"],
+                    compiled_direct_single_line_system=robs_cur["direct_single_line_system"],
+                    compiled_direct_talk=robs_cur["direct_talk"],
+                    compiled_direct_talk_single_line=robs_cur["direct_talk_single_line"],
+                    compiled_direct_talk_single_line_widths=robs_cur["direct_talk_single_line_widths"],
+                    compiled_choice_pairs=(),
+                    compiled_direct_box={},
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg={},
+                    compiled_direct_cg_widths={},
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=fmetrics,
+                    rewrite=False,
+                    native_english=False,
+                )
+
+            m_7px = _synthetic_font_metrics(
+                ascii_system={c: 7 for c in range(0x20, 0x80)},
+                ascii_talk={c: 7 for c in range(0x20, 0x80)},
+            )
+            m_8px = _synthetic_font_metrics(
+                ascii_system={c: 8 for c in range(0x20, 0x80)},
+                ascii_talk={c: 8 for c in range(0x20, 0x80)},
+            )
+            # Positive control: n == 7 -> 7 / 8 + 255 == 255 tiles -> PASS!
+            _apply_dyn(robs_r51_dyn, (b"\x00", b"A\x00"), m_7px)
+            # Adversarial: n == 8 -> 8 / 8 + 255 == 256 tiles (wraps to 0 in u8!) -> FAIL!
+            with self.assertRaisesRegex(TextWidthContractError, r"256.*1\.\.255"):
+                _apply_dyn(robs_r51_dyn, (b"\x00", b"A\x00"), m_8px)
+            # Also exercise full build_game_catalog end-to-end wiring for dynamic 256-tile wrap!
+            dyn_fix = _write_minimal_fixture(
+                work / "r51_dyn_fix",
+                en_texts=[("MSG_000", "[X]"), ("MSG_001", "A[X]"), ("MSG_002", "Ok[X]")],
+                ja_texts=["あ", "A", "あ"],
+            )
+            with self.assertRaisesRegex(GameCatalogError, r"256.*1\.\.255"):
+                build_game_catalog(
+                    english_texts_path=dyn_fix["texts"],
+                    english_definitions_path=dyn_fix["defs"],
+                    ja_indexed_path=dyn_fix["ja_indexed"],
+                    ja_raw_path=dyn_fix["ja_raw"],
+                    zh_indexed_path=dyn_fix["zh_indexed"],
+                    zh_raw_path=dyn_fix["zh_raw"],
+                    mapping_path=dyn_fix["mapping"],
+                    target_header_path=dyn_fix["header"],
+                    fixed_width_aliases_path=dyn_fix["aliases"],
+                    event_root_path=dyn_fix["events"],
+                    font_metrics=m_8px,
+                    compile_context_path=ctx_1,
+                    enabled_locales=("ja",),
+                    ja_raw_expected_repository=None,
+                    ja_raw_expected_revision=None,
+                )
+            # Underflow: (n + 7) >> 3 on empty string (n == 0 -> 0 tiles) -> FAIL!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawEmptyAutoTile(void) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    int n = GetStringTextLen(s);\n"
+                "    InitText(&th, (n + 7) >> 3);\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r51_zero = validate_compiled_references(
+                ctx_1, target_count=4, return_renderer_observations=True
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"0\.\.0.*1\.\.255"):
+                _apply_dyn(robs_r51_zero, (b"\x00", b"\x00"), m_7px)
+            # strlen(s) bounds: 0 bytes -> FAIL, 256 bytes (even with 0px glyphs!) -> FAIL, 1 byte -> PASS!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n#include <string.h>\n'
+                "void DrawStrlenBounds(void) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    InitText(&th, strlen(s));\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r51_sl = validate_compiled_references(
+                ctx_1, target_count=4, return_renderer_observations=True
+            )
+            m_0px = _synthetic_font_metrics(
+                ascii_system={c: 0 for c in range(0x20, 0x80)},
+                ascii_talk={c: 0 for c in range(0x20, 0x80)},
+            )
+            _apply_dyn(robs_r51_sl, (b"\x00", b"A\x00"), m_7px)
+            with self.assertRaisesRegex(TextWidthContractError, r"0 tiles.*1\.\.255"):
+                _apply_dyn(robs_r51_sl, (b"\x00", b"\x00"), m_7px)
+            with self.assertRaisesRegex(TextWidthContractError, r"256 tiles.*1\.\.255"):
+                _apply_dyn(robs_r51_sl, (b"\x00", b"A" * 256 + b"\x00"), m_0px)
+
+            # 3. Finding 4932778392: short-circuit `&&`/`||` resets and allocations are NOT dominating!
+            for op_sym in ("&&", "||"):
+                src_a.write_text(
+                    '#include "global.h"\n#include "fontgrp.h"\n'
+                    "extern volatile int gFlag;\n"
+                    "void DrawShortCircuitReset(void) {\n"
+                    "    struct Text th;\n"
+                    "    InitText(&th, 2);\n"
+                    "    Text_SetCursor(&th, 16);\n"
+                    f"    gFlag {op_sym} (ClearText(&th), 1);\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                    "}\n"
+                    "void DrawShortCircuitAlloc(void) {\n"
+                    "    struct Text th;\n"
+                    "    InitText(&th, 1);\n"
+                    f"    gFlag {op_sym} (InitText(&th, 10), 1);\n"
+                    "    Text_DrawString(&th, GetStringFromIndex(2));\n"
+                    "}\n",
+                    encoding="ascii",
+                )
+                _, _, robs_r51_dom = validate_compiled_references(
+                    ctx_1, target_count=4, return_renderer_observations=True
+                )
+                self.assertEqual(robs_r51_dom["direct_system_widths"].get(1), 0)
+                self.assertEqual(robs_r51_dom["direct_system_widths"].get(2), 8)
+                with self.assertRaisesRegex(TextWidthContractError, r"7px.*0px"):
+                    _apply_dyn(robs_r51_dom, (b"\x00", b"A\x00", b"A\x00"), m_7px)
+
+            # Adversarial: short-circuit ClearText after prior draw leaves cursor unproven -> FAIL CLOSED!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "extern volatile int gFlag;\n"
+                "void DrawShortCircuitAfterDraw(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 4);\n"
+                '    Text_DrawString(&th, "x");\n'
+                "    gFlag && (ClearText(&th), 1);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unproven Text cursor/remaining capacity"):
+                validate_compiled_references(ctx_1, target_count=4, return_renderer_observations=True)
+
+            # Positive control: unconditional ClearText and InitText DO dominate!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawUncondResetAndAlloc(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    Text_SetCursor(&th, 16);\n"
+                "    ClearText(&th);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "    InitText(&th, 1);\n"
+                "    InitText(&th, 10);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(2));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r51_dom_ok = validate_compiled_references(
+                ctx_1, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r51_dom_ok["direct_system_widths"].get(1), 16)
+            self.assertEqual(robs_r51_dom_ok["direct_system_widths"].get(2), 80)
+
+            # 4. Finding 4932778490: cross-TU global getter with only unresolved returns fails closed,
+            #    while unrelated file-local `static` functions in other TUs are never confused!
+            src_a.write_text(
+                '#include "global.h"\n#include "helpbox.h"\n'
+                "extern int PickMsg(int n);\n"
+                "void CallCrossGetter(void) {\n"
+                "    StartBoxDialogue(0, 0, PickMsg(0), 0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            src_b.write_text(
+                '#include "global.h"\n'
+                "int PickMsg(int n) { return n + 99; }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"globally defined getter PickMsg"):
+                validate_compiled_references(ctx_2, target_count=3, return_renderer_observations=True)
+
+            # Even if a third TU defines a same-named `static` finite getter, TU A's call still
+            # resolves to TU B's global unresolved PickMsg and fails closed!
+            src_c.write_text(
+                '#include "global.h"\n#include "helpbox.h"\n'
+                "static int PickMsg(void) { return 1; }\n"
+                "void CallLocalStaticGetter(void) { StartBoxDialogue(0, 0, PickMsg(), 0); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"globally defined getter PickMsg"):
+                validate_compiled_references(ctx_3, target_count=3, return_renderer_observations=True)
+
+            # Positive control: an unrelated file-local `static` unresolved function in TU B
+            # does NOT falsely reject an external call in TU A!
+            src_a.write_text(
+                '#include "global.h"\n#include "helpbox.h"\n'
+                "extern int ExternalOnlyMsg(int n);\n"
+                "void CallExternal(void) {\n"
+                "    StartBoxDialogue(0, 0, ExternalOnlyMsg(0), 0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            src_b.write_text(
+                '#include "global.h"\n'
+                "static int ExternalOnlyMsg(int n) { return n + 99; }\n"
+                "int KeepStaticAlive(int n) { return ExternalOnlyMsg(n); }\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx_2, target_count=3, return_renderer_observations=True)
+
+            # 5. Finding 4932931079: auto-sized UTF-8 CG boxes validate thIndex against measured
+            #    auto-size boxHeight (preserving stricter fixed height & keeping [2NL] as reset)!
+            utf8_cg_metrics = WidthMetrics(
+                locale="ja",
+                style="talk",
+                ascii_widths={c: 6 for c in range(0x20, 0x80)},
+                cjk_widths={},
+                native_english=False,
+            )
+            # Adversarial: "A[Yes][A]" * 6 passes height check (max_h=32px, boxHeight=4, slots 0..2),
+            # but [A] does NOT reset thIndex -> 3rd [Yes] reaches thIndex=3 (>2), 6th reaches pTexts[6]!
+            with self.assertRaisesRegex(TextWidthContractError, r"thIndex.*3.*0\.\.2.*boxHeight=4"):
+                validate_payload_width(
+                    b"A\x18\x03" * 6 + b"\x00",
+                    metrics=utf8_cg_metrics,
+                    max_pixels=224,
+                    source_name="cg_auto_yes_a_overflow",
+                    renderer=TextRenderer.CG,
+                    cg_auto_size=True,
+                )
+            # Adversarial: stricter fixed cg_box_height=2 (slots 0..1) is preserved alongside auto height=4!
+            with self.assertRaisesRegex(TextWidthContractError, r"thIndex.*2.*0\.\.1.*boxHeight=2"):
+                validate_payload_width(
+                    b"A\x18\x03" * 2 + b"\x00",
+                    metrics=utf8_cg_metrics,
+                    max_pixels=224,
+                    source_name="cg_auto_plus_stricter_fixed",
+                    renderer=TextRenderer.CG,
+                    cg_auto_size=True,
+                    cg_box_height=2,
+                )
+            # Adversarial: stricter auto height=4 (slots 0..2) is enforced even if fixed cg_box_height=6!
+            with self.assertRaisesRegex(TextWidthContractError, r"thIndex.*3.*0\.\.2.*boxHeight=4"):
+                validate_payload_width(
+                    b"A\x18\x03" * 3 + b"\x00",
+                    metrics=utf8_cg_metrics,
+                    max_pixels=224,
+                    source_name="cg_stricter_auto_plus_fixed6",
+                    renderer=TextRenderer.CG,
+                    cg_auto_size=True,
+                    cg_box_height=6,
+                )
+            # Positive control: [2NL] DOES reset thIndex, so "A[Yes][2NL]" * 6 passes!
+            validate_payload_width(
+                b"A\x18\x02" * 6 + b"\x00",
+                metrics=utf8_cg_metrics,
+                max_pixels=224,
+                source_name="cg_auto_yes_2nl_ok",
+                renderer=TextRenderer.CG,
+                cg_auto_size=True,
+            )
+
+            # 6. Finding 4932931189: strlen_sized is preserved per consumer/style, NEVER leaked across
+            #    System and Talk consumers of the same message ID!
+            mixed_metrics = _synthetic_font_metrics(
+                ascii_system={c: 6 for c in range(0x20, 0x80)},
+                ascii_talk={c: 9 for c in range(0x20, 0x80)},
+            )
+            # Positive mixed-consumer case: System uses strlen(s) (6px <= 8px) and Talk uses InitText(30) (9px <= 240px)!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n#include <string.h>\n'
+                "void DrawMixedSystemStrlenAndTalkFixed(void) {\n"
+                "    struct Text th_sys, th_tk;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    InitText(&th_sys, strlen(s));\n"
+                "    Text_DrawString(&th_sys, s);\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    InitText(&th_tk, 30);\n"
+                "    Text_DrawString(&th_tk, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r51_mix = validate_compiled_references(
+                ctx_1, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r51_mix["direct_talk_single_line_widths"].get(1), 240)
+            self.assertEqual(len(robs_r51_mix["direct_text_constraints"][1]), 1)
+            self.assertEqual(robs_r51_mix["direct_text_constraints"][1][0].style, "system")
+            self.assertTrue(robs_r51_mix["direct_text_constraints"][1][0].strlen_sized)
+            _apply_dyn(robs_r51_mix, (b"\x00", b"A\x00"), mixed_metrics)
+            # Full build_game_catalog end-to-end verification for mixed System strlen + Talk fixed!
+            mix_fix = _write_minimal_fixture(
+                work / "r51_mix_fix",
+                en_texts=[("MSG_000", "[X]"), ("MSG_001", "A[X]"), ("MSG_002", "Ok[X]")],
+                ja_texts=["あ", "A", "あ"],
+            )
+            r51_mix_built = build_game_catalog(
+                english_texts_path=mix_fix["texts"],
+                english_definitions_path=mix_fix["defs"],
+                ja_indexed_path=mix_fix["ja_indexed"],
+                ja_raw_path=mix_fix["ja_raw"],
+                zh_indexed_path=mix_fix["zh_indexed"],
+                zh_raw_path=mix_fix["zh_raw"],
+                mapping_path=mix_fix["mapping"],
+                target_header_path=mix_fix["header"],
+                fixed_width_aliases_path=mix_fix["aliases"],
+                event_root_path=mix_fix["events"],
+                font_metrics=mixed_metrics,
+                compile_context_path=ctx_1,
+                enabled_locales=("ja",),
+                ja_raw_expected_repository=None,
+                ja_raw_expected_revision=None,
+            )
+            self.assertEqual(r51_mix_built.report["width_validation"]["en"]["target_count"], 3)
+
+            # Adversarial: Talk uses strlen(s) (9px > 8px -> FAIL!) while System uses InitText(30)!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n#include <string.h>\n'
+                "void DrawMixedSystemFixedAndTalkStrlen(void) {\n"
+                "    struct Text th_sys, th_tk;\n"
+                "    InitText(&th_sys, 30);\n"
+                "    Text_DrawString(&th_sys, GetStringFromIndex(1));\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    InitText(&th_tk, strlen(s));\n"
+                "    Text_DrawString(&th_tk, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r51_mix_bad = validate_compiled_references(
+                ctx_1, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r51_mix_bad["direct_text_constraints"][1][0].style, "talk")
+            self.assertNotIn(1, robs_r51_mix_bad["direct_system_strlen_ids"])
+            with self.assertRaisesRegex(TextWidthContractError, r"9px.*8px"):
+                _apply_dyn(robs_r51_mix_bad, (b"\x00", b"A\x00"), mixed_metrics)
 
 
 if __name__ == "__main__":

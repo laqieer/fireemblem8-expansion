@@ -801,16 +801,18 @@ def _replacement_bounds(
     source_prefix: str,
     native_english: bool,
     expand_tact: bool,
-) -> tuple[int | None, int | None]:
-    """Return (max_raw_bytes_with_nul, max_expanded_bytes_without_nul) for targets."""
+) -> tuple[int | None, int | None, int | None]:
+    """Return (max_decode_bytes_with_nul, max_insertion_bytes_with_nul, max_expanded_bytes_without_nul)."""
     if not targets:
-        return None, None
+        return None, None, None
+    decode_max: int | None = None
     raw_max: int | None = None
     exp_max: int | None = None
     for tid in targets:
         if not (0 <= tid < len(payloads)):
             continue
         payload = payloads[tid]
+        decode_len = len(payload)
         raw_len = (
             expanded_replacement_length(
                 payload,
@@ -828,9 +830,10 @@ def _replacement_bounds(
             native_english=native_english,
             expand_tact=expand_tact,
         )
+        decode_max = decode_len if decode_max is None else max(decode_max, decode_len)
         raw_max = raw_len if raw_max is None else max(raw_max, raw_len)
         exp_max = exp_len if exp_max is None else max(exp_max, exp_len)
-    return raw_max, exp_max
+    return decode_max, raw_max, exp_max
 
 
 def _parse_item_article_kinds(
@@ -889,14 +892,14 @@ def _validate_final_catalog_payloads(
     )
     en_payloads = tuple(entry.encoded_bytes for entry in english_entries)
     try:
-        en_char_raw, en_char_max = _replacement_bounds(
+        en_char_decode, en_char_raw, en_char_max = _replacement_bounds(
             en_payloads,
             character_name_targets,
             source_prefix="English target",
             native_english=False,
             expand_tact=True,
         )
-        en_item_raw, en_item_max = _replacement_bounds(
+        en_item_decode, en_item_raw, en_item_max = _replacement_bounds(
             en_payloads,
             item_name_targets,
             source_prefix="English target",
@@ -930,6 +933,8 @@ def _validate_final_catalog_payloads(
                 item_substitution_max_bytes=en_item_max,
                 char_raw_max_bytes=en_char_raw,
                 item_raw_max_bytes=en_item_raw,
+                char_decode_max_bytes=en_char_decode,
+                item_decode_max_bytes=en_item_decode,
             )
             validate_english_control_stream(
                 entry.encoded_bytes,
@@ -951,14 +956,14 @@ def _validate_final_catalog_payloads(
             for entry in bundle.entries
         )
         try:
-            loc_char_raw, loc_char_max = _replacement_bounds(
+            loc_char_decode, loc_char_raw, loc_char_max = _replacement_bounds(
                 loc_payloads,
                 character_name_targets,
                 source_prefix=f"{bundle.locale} target",
                 native_english=False,
                 expand_tact=True,
             )
-            loc_item_raw, loc_item_max = _replacement_bounds(
+            loc_item_decode, loc_item_raw, loc_item_max = _replacement_bounds(
                 loc_payloads,
                 item_name_targets,
                 source_prefix=f"{bundle.locale} target",
@@ -1002,6 +1007,8 @@ def _validate_final_catalog_payloads(
                     item_substitution_max_bytes=loc_item_max,
                     char_raw_max_bytes=loc_char_raw,
                     item_raw_max_bytes=loc_item_raw,
+                    char_decode_max_bytes=loc_char_decode,
+                    item_decode_max_bytes=loc_item_decode,
                 )
                 stats = validate_final_payload(
                     entry.encoded_bytes,
@@ -1792,6 +1799,16 @@ def build_game_catalog(
             if renderer_observations is not None
             else None
         )
+        compiled_direct_ascii_constraints = (
+            renderer_observations.get("direct_ascii_constraints")
+            if renderer_observations is not None
+            else None
+        )
+        compiled_direct_text_constraints = (
+            renderer_observations.get("direct_text_constraints")
+            if renderer_observations is not None
+            else None
+        )
         compiled_direct_talk = (
             renderer_observations["direct_talk"]
             if renderer_observations is not None
@@ -1927,6 +1944,8 @@ def build_game_catalog(
             compiled_direct_system=compiled_direct_system,
             compiled_direct_system_widths=compiled_direct_system_widths,
             compiled_direct_system_strlen_ids=compiled_direct_system_strlen_ids,
+            compiled_direct_ascii_constraints=compiled_direct_ascii_constraints,
+            compiled_direct_text_constraints=compiled_direct_text_constraints,
             compiled_direct_system_max_lines=compiled_direct_system_max_lines,
             compiled_direct_single_line_system=compiled_direct_single_line_system,
             compiled_direct_talk=compiled_direct_talk,
@@ -1967,6 +1986,8 @@ def build_game_catalog(
                 compiled_direct_system=compiled_direct_system,
                 compiled_direct_system_widths=compiled_direct_system_widths,
                 compiled_direct_system_strlen_ids=compiled_direct_system_strlen_ids,
+                compiled_direct_ascii_constraints=compiled_direct_ascii_constraints,
+                compiled_direct_text_constraints=compiled_direct_text_constraints,
                 compiled_direct_system_max_lines=compiled_direct_system_max_lines,
                 compiled_direct_single_line_system=compiled_direct_single_line_system,
                 compiled_direct_talk=compiled_direct_talk,
@@ -2275,14 +2296,14 @@ def admit_english_catalog(
     max_expanded_bytes = 0
     total_face_operands = 0
     try:
-        char_raw_max, char_sub_max = _replacement_bounds(
+        char_decode_max, char_raw_max, char_sub_max = _replacement_bounds(
             raw_english_payloads,
             effective_char_names,
             source_prefix="English target",
             native_english=True,
             expand_tact=False,
         )
-        item_raw_max, item_sub_max = _replacement_bounds(
+        item_decode_max, item_raw_max, item_sub_max = _replacement_bounds(
             raw_english_payloads,
             effective_item_names,
             source_prefix="English target",
@@ -2310,6 +2331,8 @@ def admit_english_catalog(
                 item_substitution_max_bytes=item_sub_max,
                 char_raw_max_bytes=char_raw_max,
                 item_raw_max_bytes=item_raw_max,
+                char_decode_max_bytes=char_decode_max,
+                item_decode_max_bytes=item_decode_max,
             )
             stream = validate_english_control_stream(
                 payload,
@@ -2409,6 +2432,16 @@ def admit_english_catalog(
             ),
             compiled_direct_system_strlen_ids=(
                 renderer_observations.get("direct_system_strlen_ids")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_ascii_constraints=(
+                renderer_observations.get("direct_ascii_constraints")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_text_constraints=(
+                renderer_observations.get("direct_text_constraints")
                 if renderer_observations is not None
                 else None
             ),
