@@ -9,6 +9,7 @@
 #include "event.h"
 #include "eventinfo.h"
 #include "eventscript.h"
+#include "hardware.h"
 #include "uimenu.h"
 #include "worldmap.h"
 #include "constants/chapters.h"
@@ -23,7 +24,22 @@
 #include "../include/grado_campaign_state.h"
 #include "../include/grado_roster.h"
 
-static u16 sGradoCh06PendingRenais = GRADO_RENAIS_UNSET;
+static EWRAM_DATA u16 sGradoCh06PendingRenais = GRADO_RENAIS_UNSET;
+
+/* Full 10-slot walkable deployment table for CH-06 prep screen (West Frontier Road). */
+static const struct UnitDefinition sGradoCh06PlayerDeploySlots[] = {
+    { .charIndex = GRADO_CHAR_AMELIA,  .classIndex = CLASS_RECRUIT,        .allegiance = FACTION_ID_BLUE, .level = 7, .xPosition = 2, .yPosition = 6, .items = { ITEM_LANCE_IRON, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_DUESSEL, .classIndex = CLASS_GREAT_KNIGHT,   .allegiance = FACTION_ID_BLUE, .level = 9, .xPosition = 3, .yPosition = 6, .items = { ITEM_LANCE_STEEL, ITEM_AXE_STEEL } },
+    { .charIndex = GRADO_CHAR_NATASHA, .classIndex = CLASS_CLERIC,         .allegiance = FACTION_ID_BLUE, .level = 6, .xPosition = 2, .yPosition = 5, .items = { ITEM_STAFF_HEAL } },
+    { .charIndex = GRADO_CHAR_KNOLL,   .classIndex = CLASS_SHAMAN,         .allegiance = FACTION_ID_BLUE, .level = 9, .xPosition = 2, .yPosition = 7, .items = { ITEM_DARK_FLUX, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_CORMAG,  .classIndex = CLASS_WYVERN_RIDER,   .allegiance = FACTION_ID_BLUE, .level = 9, .xPosition = 1, .yPosition = 6, .items = { ITEM_LANCE_STEEL, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_FRANZ,   .classIndex = CLASS_CAVALIER,       .allegiance = FACTION_ID_BLUE, .level = 6, .xPosition = 3, .yPosition = 5, .items = { ITEM_LANCE_IRON, ITEM_SWORD_IRON } },
+    { .charIndex = GRADO_CHAR_VANESSA, .classIndex = CLASS_PEGASUS_KNIGHT, .allegiance = FACTION_ID_BLUE, .level = 6, .xPosition = 3, .yPosition = 7, .items = { ITEM_LANCE_SLIM, ITEM_LANCE_JAVELIN } },
+    { .charIndex = GRADO_CHAR_NEIMI,   .classIndex = CLASS_ARCHER_F,       .allegiance = FACTION_ID_BLUE, .level = 5, .xPosition = 1, .yPosition = 5, .items = { ITEM_BOW_IRON, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_COLM,    .classIndex = CLASS_THIEF,          .allegiance = FACTION_ID_BLUE, .level = 5, .xPosition = 1, .yPosition = 7, .items = { ITEM_SWORD_IRON, ITEM_LOCKPICK } },
+    { .charIndex = GRADO_CHAR_VERA,    .classIndex = CLASS_MAGE_F,         .allegiance = FACTION_ID_BLUE, .level = 5, .xPosition = 4, .yPosition = 6, .items = { ITEM_ANIMA_FIRE, ITEM_VULNERARY } },
+    { 0 },
+};
 
 static const struct UnitDefinition sGradoCh06FallbackPlayer[] = {
     {
@@ -235,14 +251,85 @@ void GradoCh06_RecordClear(void)
     GradoState_WriteSymbol(GRADO_FLAG_CH06_CLEAR, GRADO_CHAPTER_CH06, 1);
 }
 
+void GradoCh06_SelectPendingRenais(u16 choice)
+{
+    if (choice >= GRADO_RENAIS_FULL && choice <= GRADO_RENAIS_DECLINE)
+        sGradoCh06PendingRenais = choice;
+    else
+        sGradoCh06PendingRenais = GRADO_RENAIS_UNSET;
+    gEventSlots[EVT_SLOT_C] = sGradoCh06PendingRenais;
+}
+
+u16 GradoCh06_GetPendingRenais(void)
+{
+    return sGradoCh06PendingRenais;
+}
+
+int GradoCh06_ConfirmPendingRenais(int confirmed)
+{
+    if (confirmed
+        && sGradoCh06PendingRenais >= GRADO_RENAIS_FULL
+        && sGradoCh06PendingRenais <= GRADO_RENAIS_DECLINE)
+    {
+        u16 chosen = sGradoCh06PendingRenais;
+        sGradoCh06PendingRenais = GRADO_RENAIS_UNSET;
+        GradoCh06_ApplyRenaisChoice(chosen);
+        gEventSlots[EVT_SLOT_C] = 1;
+        return TRUE;
+    }
+
+    /* Cancellation leaves campaign state and party gold untouched and returns to the 3-way choice. */
+    sGradoCh06PendingRenais = GRADO_RENAIS_UNSET;
+    gEventSlots[EVT_SLOT_C] = 0;
+    return FALSE;
+}
+
 static u8 GradoCh06_SelectFull(struct MenuProc * m, struct MenuItemProc * it)
-{ (void)m; (void)it; sGradoCh06PendingRenais = GRADO_RENAIS_FULL; return MENU_ACT_CLEAR | MENU_ACT_SND6A | MENU_ACT_END; }
+{
+    (void)m;
+    (void)it;
+    GradoCh06_SelectPendingRenais(GRADO_RENAIS_FULL);
+    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A | MENU_ACT_CLEAR;
+}
+
 static u8 GradoCh06_SelectLimited(struct MenuProc * m, struct MenuItemProc * it)
-{ (void)m; (void)it; sGradoCh06PendingRenais = GRADO_RENAIS_LIMITED; return MENU_ACT_CLEAR | MENU_ACT_SND6A | MENU_ACT_END; }
+{
+    (void)m;
+    (void)it;
+    GradoCh06_SelectPendingRenais(GRADO_RENAIS_LIMITED);
+    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A | MENU_ACT_CLEAR;
+}
+
 static u8 GradoCh06_SelectDecline(struct MenuProc * m, struct MenuItemProc * it)
-{ (void)m; (void)it; sGradoCh06PendingRenais = GRADO_RENAIS_DECLINE; return MENU_ACT_CLEAR | MENU_ACT_SND6A | MENU_ACT_END; }
+{
+    (void)m;
+    (void)it;
+    GradoCh06_SelectPendingRenais(GRADO_RENAIS_DECLINE);
+    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A | MENU_ACT_CLEAR;
+}
+
 static u8 GradoCh06_BlockB(struct MenuProc * m, struct MenuItemProc * it)
-{ (void)m; (void)it; return MENU_ACT_SND6B; }
+{
+    (void)m;
+    (void)it;
+    return MENU_ACT_SND6B;
+}
+
+static u8 GradoCh06_ConfirmYes(struct MenuProc * m, struct MenuItemProc * it)
+{
+    (void)m;
+    (void)it;
+    GradoCh06_ConfirmPendingRenais(TRUE);
+    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A | MENU_ACT_CLEAR;
+}
+
+static u8 GradoCh06_ConfirmNo(struct MenuProc * m, struct MenuItemProc * it)
+{
+    (void)m;
+    (void)it;
+    GradoCh06_ConfirmPendingRenais(FALSE);
+    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6B | MENU_ACT_CLEAR;
+}
 
 static CONST_DATA struct MenuItemDef sGradoCh06RenaisMenuItems[] = {
     { "", GRADO_MSG_CHOICE_CH06_RENAIS_FULL_LABEL, 0, TEXT_COLOR_SYSTEM_WHITE, 0, MenuAlwaysEnabled, NULL, GradoCh06_SelectFull, NULL, NULL, NULL },
@@ -258,15 +345,55 @@ static CONST_DATA struct MenuDef sGradoCh06RenaisMenuDef = {
     .onBPress = GradoCh06_BlockB,
 };
 
+static CONST_DATA struct MenuItemDef sGradoCh06ConfirmMenuItems[] = {
+    { "", GRADO_MSG_CHOICE_CONFIRM_YES, 0, TEXT_COLOR_SYSTEM_WHITE, 0, MenuAlwaysEnabled, NULL, GradoCh06_ConfirmYes, NULL, NULL, NULL },
+    { "", GRADO_MSG_CHOICE_CONFIRM_NO, 0, TEXT_COLOR_SYSTEM_WHITE, 0, MenuAlwaysEnabled, NULL, GradoCh06_ConfirmNo, NULL, NULL, NULL },
+    MenuItemsEnd
+};
+
+static CONST_DATA struct MenuDef sGradoCh06ConfirmMenuDef = {
+    .rect = { 10, 6, 10, 0 },
+    .style = 1,
+    .menuItems = sGradoCh06ConfirmMenuItems,
+    .onBPress = GradoCh06_ConfirmNo,
+};
+
+static void GradoCh06_EnsureDisplayVisible(void)
+{
+    SetDispEnable(1, 1, 1, 1, 1);
+    SetBlendConfig(0, 0, 0, 0);
+}
+
 static void GradoCh06_StartRenaisMenu(ProcPtr proc)
 {
     sGradoCh06PendingRenais = GRADO_RENAIS_UNSET;
     StartMenu(&sGradoCh06RenaisMenuDef, proc);
 }
 
-static void GradoCh06_CommitPendingRenais(void)
+static void GradoCh06_StartRenaisConfirmMenu(ProcPtr proc)
 {
-    GradoCh06_ApplyRenaisChoice(sGradoCh06PendingRenais);
+    StartMenu(&sGradoCh06ConfirmMenuDef, proc);
+}
+
+static void GradoCh06_SlotCPendingRenais(void)
+{
+    gEventSlots[EVT_SLOT_C] = sGradoCh06PendingRenais;
+}
+
+static void GradoCh06_EnsureRenaisResolved(void)
+{
+    u16 choice = GRADO_RENAIS_UNSET;
+
+    if (GradoState_ReadSymbol(GRADO_STATE_RENAIS, GRADO_CHAPTER_CH06, &choice)
+            != GRADO_STATE_VALUE_VALID
+        || choice == GRADO_RENAIS_UNSET)
+    {
+        GradoCh06_ApplyRenaisChoice(GRADO_RENAIS_LIMITED);
+    }
+    else
+    {
+        gEventSlots[EVT_SLOT_C] = choice;
+    }
 }
 
 static void GradoCh06_SpawnT4(void) { GradoCh06_SpawnReinforceWave(4); }
@@ -334,8 +461,44 @@ static CONST_DATA EventScr EventScr_GradoCh06_Ending[] = {
     TEXTSHOW(GRADO_MSG_SCN_CH06_CHOICE_RENAIS_PROMPT)
     TEXTEND
     REMA
+    /* Place CHOICE-RENAIS after skip boundary; restore display if START skipped
+     * exposition, then lock no-skip (EVBIT_MODIFY(0x1)) across choice, confirm
+     * prompt, and Yes/No confirm/back loop so START can never hide menus. */
+    EVBIT_MODIFY(0x1)
+    EVBIT_F(2)
+    CHECK_EVBIT(8)
+    BEQ(0x21, EVT_SLOT_C, EVT_SLOT_0)
+    FADU(16)
+LABEL(0x21)
+    ASMC(GradoCh06_EnsureDisplayVisible)
+LABEL(0x20)
     ASMC(GradoCh06_StartRenaisMenu)
-    ASMC(GradoCh06_CommitPendingRenais)
+    ASMC(GradoCh06_SlotCPendingRenais)
+    SVAL(EVT_SLOT_1, GRADO_RENAIS_FULL)
+    BNE(0x22, EVT_SLOT_C, EVT_SLOT_1)
+    TUTORIALTEXTBOXSTART
+    TEXTSHOW(GRADO_MSG_CHOICE_CH06_RENAIS_FULL_CONFIRM)
+    TEXTEND
+    REMA
+    GOTO(0x24)
+LABEL(0x22)
+    SVAL(EVT_SLOT_1, GRADO_RENAIS_DECLINE)
+    BNE(0x23, EVT_SLOT_C, EVT_SLOT_1)
+    TUTORIALTEXTBOXSTART
+    TEXTSHOW(GRADO_MSG_CHOICE_CH06_RENAIS_DECLINE_CONFIRM)
+    TEXTEND
+    REMA
+    GOTO(0x24)
+LABEL(0x23)
+    TUTORIALTEXTBOXSTART
+    TEXTSHOW(GRADO_MSG_CHOICE_CH06_RENAIS_LIMITED_CONFIRM)
+    TEXTEND
+    REMA
+LABEL(0x24)
+    ASMC(GradoCh06_StartRenaisConfirmMenu)
+    BEQ(0x20, EVT_SLOT_C, EVT_SLOT_0)
+    ASMC(GradoCh06_EnsureRenaisResolved)
+    EVBIT_MODIFY(0x0)
     SVAL(EVT_SLOT_1, GRADO_RENAIS_FULL)
     BNE(0x1, EVT_SLOT_C, EVT_SLOT_1)
     TUTORIALTEXTBOXSTART
@@ -400,8 +563,8 @@ CONST_DATA struct ChapterEventGroup gGradoCh06Events = {
     .tutorialEvents = NULL,
     .traps = sGradoCh06Traps,
     .extraTrapsInHard = sGradoCh06Traps,
-    .playerUnitsInNormal = sGradoCh06FallbackPlayer,
-    .playerUnitsInHard = sGradoCh06FallbackPlayer,
+    .playerUnitsInNormal = sGradoCh06PlayerDeploySlots,
+    .playerUnitsInHard = sGradoCh06PlayerDeploySlots,
     .beginningSceneEvents = EventScr_GradoCh06_Opening,
     .endingSceneEvents = EventScr_GradoCh06_Ending,
 };

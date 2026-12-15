@@ -243,12 +243,22 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             repo_root / "examples/restoration-of-grado/providers/data_battlequotes.c",
             repo_root / "examples/restoration-of-grado/providers/data_event_trigger.c",
         ]
+        objcopy = shutil.which("objcopy")
+        if not objcopy:
+            raise M3VerificationError("host objcopy not found")
         objs: list[str] = []
         for idx, src in enumerate(sources):
             obj = td / f"o{idx}.o"
             cp_c = subprocess.run(common + ["-c", str(src), "-o", str(obj)], cwd=repo_root, capture_output=True, text=True, check=False)
             if cp_c.returncode != 0:
                 raise M3VerificationError(f"M3 host compile failed for {src.name}:\n{cp_c.stderr}")
+            if src.name == "native_flags.c":
+                cp_oc = subprocess.run(
+                    [objcopy, "--weaken-symbol=GetAvailableTileEventCommand", str(obj)],
+                    cwd=repo_root, capture_output=True, text=True, check=False,
+                )
+                if cp_oc.returncode != 0:
+                    raise M3VerificationError(f"M3 host objcopy failed:\n{cp_oc.stderr}")
             objs.append(str(obj))
         bin_path = td / "test_m3_mid_campaign"
         cp_l = subprocess.run(

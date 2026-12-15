@@ -9,6 +9,7 @@
 #include "event.h"
 #include "eventinfo.h"
 #include "eventscript.h"
+#include "hardware.h"
 #include "uimenu.h"
 #include "worldmap.h"
 #include "constants/chapters.h"
@@ -23,7 +24,22 @@
 #include "../include/grado_campaign_state.h"
 #include "../include/grado_roster.h"
 
-static u16 sGradoCh08PendingSaltroad = GRADO_SALTROAD_UNSET;
+static EWRAM_DATA u16 sGradoCh08PendingSaltroad = GRADO_SALTROAD_UNSET;
+
+/* Full 10-slot walkable deployment table for CH-08 prep screen (South-West Salt Road). */
+static const struct UnitDefinition sGradoCh08PlayerDeploySlots[] = {
+    { .charIndex = GRADO_CHAR_AMELIA,  .classIndex = CLASS_RECRUIT,        .allegiance = FACTION_ID_BLUE, .level = 9,  .xPosition = 4, .yPosition = 11, .items = { ITEM_LANCE_STEEL, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_DUESSEL, .classIndex = CLASS_GREAT_KNIGHT,   .allegiance = FACTION_ID_BLUE, .level = 10, .xPosition = 5, .yPosition = 11, .items = { ITEM_AXE_SILVER, ITEM_LANCE_STEEL } },
+    { .charIndex = GRADO_CHAR_NATASHA, .classIndex = CLASS_CLERIC,         .allegiance = FACTION_ID_BLUE, .level = 7,  .xPosition = 4, .yPosition = 12, .items = { ITEM_STAFF_HEAL } },
+    { .charIndex = GRADO_CHAR_KNOLL,   .classIndex = CLASS_SHAMAN,         .allegiance = FACTION_ID_BLUE, .level = 10, .xPosition = 5, .yPosition = 12, .items = { ITEM_DARK_FLUX, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_CORMAG,  .classIndex = CLASS_WYVERN_RIDER,   .allegiance = FACTION_ID_BLUE, .level = 10, .xPosition = 3, .yPosition = 12, .items = { ITEM_LANCE_STEEL, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_VERA,    .classIndex = CLASS_MAGE_F,         .allegiance = FACTION_ID_BLUE, .level = 7,  .xPosition = 2, .yPosition = 11, .items = { ITEM_ANIMA_FIRE, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_FALK,    .classIndex = CLASS_WYVERN_RIDER,   .allegiance = FACTION_ID_BLUE, .level = 8,  .xPosition = 2, .yPosition = 12, .items = { ITEM_LANCE_IRON, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_FRANZ,   .classIndex = CLASS_CAVALIER,       .allegiance = FACTION_ID_BLUE, .level = 8,  .xPosition = 4, .yPosition = 10, .items = { ITEM_LANCE_IRON, ITEM_SWORD_IRON } },
+    { .charIndex = GRADO_CHAR_VANESSA, .classIndex = CLASS_PEGASUS_KNIGHT, .allegiance = FACTION_ID_BLUE, .level = 8,  .xPosition = 5, .yPosition = 10, .items = { ITEM_LANCE_SLIM, ITEM_LANCE_JAVELIN } },
+    { .charIndex = GRADO_CHAR_NEIMI,   .classIndex = CLASS_ARCHER_F,       .allegiance = FACTION_ID_BLUE, .level = 7,  .xPosition = 6, .yPosition = 12, .items = { ITEM_BOW_IRON, ITEM_VULNERARY } },
+    { 0 },
+};
 
 static const struct UnitDefinition sGradoCh08FallbackPlayer[] = {
     {
@@ -214,6 +230,15 @@ void GradoCh08_RecordOmenFlag(void)
     GradoState_WriteSymbol(GRADO_FLAG_CH08_OMEN, GRADO_CHAPTER_CH08, 1);
 }
 
+/* Safe mid-combat defeat-event hook: records withdrawal & arms post-combat AFEV cleanup
+ * WITHOUT calling ClearUnit so BattleApplyGameStateUpdates -> UnitCheckStatCaps keeps valid pClassData. */
+void GradoCh08_MarkKrahlWithdrawing(void)
+{
+    SetFlag(EVFLAG_TMP(19));
+    SetFlag(EVFLAG_TMP(24));
+    GradoState_WriteSymbol(GRADO_FLAG_CH08_KRAHL_GONE, GRADO_CHAPTER_CH08, 1);
+}
+
 void GradoCh08_WithdrawKrahl(void)
 {
     struct Unit * krahl = GetUnitFromCharId(GRADO_CHAR_KRAHL);
@@ -221,6 +246,7 @@ void GradoCh08_WithdrawKrahl(void)
     if (krahl != NULL)
         ClearUnit(krahl);
     SetFlag(EVFLAG_TMP(19));
+    ClearFlag(EVFLAG_TMP(24));
     GradoState_WriteSymbol(GRADO_FLAG_CH08_KRAHL_GONE, GRADO_CHAPTER_CH08, 1);
 }
 
@@ -274,14 +300,85 @@ void GradoCh08_RecordClear(void)
     GradoState_WriteSymbol(GRADO_FLAG_CH08_CLEAR, GRADO_CHAPTER_CH08, 1);
 }
 
+void GradoCh08_SelectPendingSaltroad(u16 choice)
+{
+    if (choice >= GRADO_SALTROAD_SUPPRESS && choice <= GRADO_SALTROAD_AUTONOMY)
+        sGradoCh08PendingSaltroad = choice;
+    else
+        sGradoCh08PendingSaltroad = GRADO_SALTROAD_UNSET;
+    gEventSlots[EVT_SLOT_C] = sGradoCh08PendingSaltroad;
+}
+
+u16 GradoCh08_GetPendingSaltroad(void)
+{
+    return sGradoCh08PendingSaltroad;
+}
+
+int GradoCh08_ConfirmPendingSaltroad(int confirmed)
+{
+    if (confirmed
+        && sGradoCh08PendingSaltroad >= GRADO_SALTROAD_SUPPRESS
+        && sGradoCh08PendingSaltroad <= GRADO_SALTROAD_AUTONOMY)
+    {
+        u16 chosen = sGradoCh08PendingSaltroad;
+        sGradoCh08PendingSaltroad = GRADO_SALTROAD_UNSET;
+        GradoCh08_ApplySaltroadChoice(chosen);
+        gEventSlots[EVT_SLOT_C] = 1;
+        return TRUE;
+    }
+
+    /* Cancellation leaves campaign state untouched and returns to the 3-way choice. */
+    sGradoCh08PendingSaltroad = GRADO_SALTROAD_UNSET;
+    gEventSlots[EVT_SLOT_C] = 0;
+    return FALSE;
+}
+
 static u8 GradoCh08_SelectSuppress(struct MenuProc * m, struct MenuItemProc * it)
-{ (void)m; (void)it; sGradoCh08PendingSaltroad = GRADO_SALTROAD_SUPPRESS; return MENU_ACT_CLEAR | MENU_ACT_SND6A | MENU_ACT_END; }
+{
+    (void)m;
+    (void)it;
+    GradoCh08_SelectPendingSaltroad(GRADO_SALTROAD_SUPPRESS);
+    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A | MENU_ACT_CLEAR;
+}
+
 static u8 GradoCh08_SelectConcede(struct MenuProc * m, struct MenuItemProc * it)
-{ (void)m; (void)it; sGradoCh08PendingSaltroad = GRADO_SALTROAD_CONCEDE; return MENU_ACT_CLEAR | MENU_ACT_SND6A | MENU_ACT_END; }
+{
+    (void)m;
+    (void)it;
+    GradoCh08_SelectPendingSaltroad(GRADO_SALTROAD_CONCEDE);
+    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A | MENU_ACT_CLEAR;
+}
+
 static u8 GradoCh08_SelectAutonomy(struct MenuProc * m, struct MenuItemProc * it)
-{ (void)m; (void)it; sGradoCh08PendingSaltroad = GRADO_SALTROAD_AUTONOMY; return MENU_ACT_CLEAR | MENU_ACT_SND6A | MENU_ACT_END; }
+{
+    (void)m;
+    (void)it;
+    GradoCh08_SelectPendingSaltroad(GRADO_SALTROAD_AUTONOMY);
+    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A | MENU_ACT_CLEAR;
+}
+
 static u8 GradoCh08_BlockB(struct MenuProc * m, struct MenuItemProc * it)
-{ (void)m; (void)it; return MENU_ACT_SND6B; }
+{
+    (void)m;
+    (void)it;
+    return MENU_ACT_SND6B;
+}
+
+static u8 GradoCh08_ConfirmYes(struct MenuProc * m, struct MenuItemProc * it)
+{
+    (void)m;
+    (void)it;
+    GradoCh08_ConfirmPendingSaltroad(TRUE);
+    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A | MENU_ACT_CLEAR;
+}
+
+static u8 GradoCh08_ConfirmNo(struct MenuProc * m, struct MenuItemProc * it)
+{
+    (void)m;
+    (void)it;
+    GradoCh08_ConfirmPendingSaltroad(FALSE);
+    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6B | MENU_ACT_CLEAR;
+}
 
 static CONST_DATA struct MenuItemDef sGradoCh08SaltroadMenuItems[] = {
     { "", GRADO_MSG_CHOICE_CH08_SALTROAD_SUPPRESS_LABEL, 0, TEXT_COLOR_SYSTEM_WHITE, 0, MenuAlwaysEnabled, NULL, GradoCh08_SelectSuppress, NULL, NULL, NULL },
@@ -297,15 +394,55 @@ static CONST_DATA struct MenuDef sGradoCh08SaltroadMenuDef = {
     .onBPress = GradoCh08_BlockB,
 };
 
+static CONST_DATA struct MenuItemDef sGradoCh08ConfirmMenuItems[] = {
+    { "", GRADO_MSG_CHOICE_CONFIRM_YES, 0, TEXT_COLOR_SYSTEM_WHITE, 0, MenuAlwaysEnabled, NULL, GradoCh08_ConfirmYes, NULL, NULL, NULL },
+    { "", GRADO_MSG_CHOICE_CONFIRM_NO, 0, TEXT_COLOR_SYSTEM_WHITE, 0, MenuAlwaysEnabled, NULL, GradoCh08_ConfirmNo, NULL, NULL, NULL },
+    MenuItemsEnd
+};
+
+static CONST_DATA struct MenuDef sGradoCh08ConfirmMenuDef = {
+    .rect = { 10, 6, 10, 0 },
+    .style = 1,
+    .menuItems = sGradoCh08ConfirmMenuItems,
+    .onBPress = GradoCh08_ConfirmNo,
+};
+
+static void GradoCh08_EnsureDisplayVisible(void)
+{
+    SetDispEnable(1, 1, 1, 1, 1);
+    SetBlendConfig(0, 0, 0, 0);
+}
+
 static void GradoCh08_StartSaltroadMenu(ProcPtr proc)
 {
     sGradoCh08PendingSaltroad = GRADO_SALTROAD_UNSET;
     StartMenu(&sGradoCh08SaltroadMenuDef, proc);
 }
 
-static void GradoCh08_CommitPendingSaltroad(void)
+static void GradoCh08_StartSaltroadConfirmMenu(ProcPtr proc)
 {
-    GradoCh08_ApplySaltroadChoice(sGradoCh08PendingSaltroad);
+    StartMenu(&sGradoCh08ConfirmMenuDef, proc);
+}
+
+static void GradoCh08_SlotCPendingSaltroad(void)
+{
+    gEventSlots[EVT_SLOT_C] = sGradoCh08PendingSaltroad;
+}
+
+static void GradoCh08_EnsureSaltroadResolved(void)
+{
+    u16 choice = GRADO_SALTROAD_UNSET;
+
+    if (GradoState_ReadSymbol(GRADO_STATE_SALTROAD, GRADO_CHAPTER_CH08, &choice)
+            != GRADO_STATE_VALUE_VALID
+        || choice == GRADO_SALTROAD_UNSET)
+    {
+        GradoCh08_ApplySaltroadChoice(GRADO_SALTROAD_CONCEDE);
+    }
+    else
+    {
+        gEventSlots[EVT_SLOT_C] = choice;
+    }
 }
 
 static void GradoCh08_SpawnT4(void) { GradoCh08_SpawnReinforceWave(4); }
@@ -359,12 +496,19 @@ CONST_DATA EventScr EventScr_GradoCh08_OpenChest[] = {
     ENDA
 };
 
-/* Non-lethal Krahl defeat event bound in gDefeatTalkList so Krahl always survives to CH-11! */
+/* Non-lethal Krahl defeat event bound in gDefeatTalkList so Krahl always survives to CH-11!
+ * Unit removal is deferred to post-combat AFEV so BattleApplyGameStateUpdates stays crash-free. */
 CONST_DATA EventScr EventScr_GradoCh08_KrahlWithdraw[] = {
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH08_KRAHL_WITHDRAW)
     TEXTEND
     REMA
+    ASMC(GradoCh08_MarkKrahlWithdrawing)
+    EVBIT_T(7)
+    ENDA
+};
+
+static CONST_DATA EventScr EventScr_GradoCh08_CleanupKrahl[] = {
     ASMC(GradoCh08_WithdrawKrahl)
     EVBIT_T(7)
     ENDA
@@ -398,8 +542,44 @@ static CONST_DATA EventScr EventScr_GradoCh08_Ending[] = {
     TEXTSHOW(GRADO_MSG_SCN_CH08_CHOICE_SALTROAD_PROMPT)
     TEXTEND
     REMA
+    /* Place CHOICE-SALTROAD after skip boundary; restore display if START skipped
+     * exposition, then lock no-skip (EVBIT_MODIFY(0x1)) across choice, confirm
+     * prompt, and Yes/No confirm/back loop so START can never hide menus. */
+    EVBIT_MODIFY(0x1)
+    EVBIT_F(2)
+    CHECK_EVBIT(8)
+    BEQ(0x21, EVT_SLOT_C, EVT_SLOT_0)
+    FADU(16)
+LABEL(0x21)
+    ASMC(GradoCh08_EnsureDisplayVisible)
+LABEL(0x20)
     ASMC(GradoCh08_StartSaltroadMenu)
-    ASMC(GradoCh08_CommitPendingSaltroad)
+    ASMC(GradoCh08_SlotCPendingSaltroad)
+    SVAL(EVT_SLOT_1, GRADO_SALTROAD_SUPPRESS)
+    BNE(0x22, EVT_SLOT_C, EVT_SLOT_1)
+    TUTORIALTEXTBOXSTART
+    TEXTSHOW(GRADO_MSG_CHOICE_CH08_SALTROAD_SUPPRESS_CONFIRM)
+    TEXTEND
+    REMA
+    GOTO(0x24)
+LABEL(0x22)
+    SVAL(EVT_SLOT_1, GRADO_SALTROAD_AUTONOMY)
+    BNE(0x23, EVT_SLOT_C, EVT_SLOT_1)
+    TUTORIALTEXTBOXSTART
+    TEXTSHOW(GRADO_MSG_CHOICE_CH08_SALTROAD_AUTONOMY_CONFIRM)
+    TEXTEND
+    REMA
+    GOTO(0x24)
+LABEL(0x23)
+    TUTORIALTEXTBOXSTART
+    TEXTSHOW(GRADO_MSG_CHOICE_CH08_SALTROAD_CONCEDE_CONFIRM)
+    TEXTEND
+    REMA
+LABEL(0x24)
+    ASMC(GradoCh08_StartSaltroadConfirmMenu)
+    BEQ(0x20, EVT_SLOT_C, EVT_SLOT_0)
+    ASMC(GradoCh08_EnsureSaltroadResolved)
+    EVBIT_MODIFY(0x0)
     SVAL(EVT_SLOT_1, GRADO_SALTROAD_SUPPRESS)
     BNE(0x1, EVT_SLOT_C, EVT_SLOT_1)
     TUTORIALTEXTBOXSTART
@@ -452,6 +632,7 @@ static CONST_DATA EventListScr sGradoCh08LocationEvents[] = {
 static CONST_DATA EventListScr sGradoCh08Empty[] = { END_MAIN };
 
 static CONST_DATA EventListScr sGradoCh08MiscEvents[] = {
+    AFEV(EVFLAG_TMP(25), EventScr_GradoCh08_CleanupKrahl, EVFLAG_TMP(24))
     CauseGameOverIfLordDies
     END_MAIN
 };
@@ -469,8 +650,8 @@ CONST_DATA struct ChapterEventGroup gGradoCh08Events = {
     .tutorialEvents = NULL,
     .traps = sGradoCh08Traps,
     .extraTrapsInHard = sGradoCh08Traps,
-    .playerUnitsInNormal = sGradoCh08FallbackPlayer,
-    .playerUnitsInHard = sGradoCh08FallbackPlayer,
+    .playerUnitsInNormal = sGradoCh08PlayerDeploySlots,
+    .playerUnitsInHard = sGradoCh08PlayerDeploySlots,
     .beginningSceneEvents = EventScr_GradoCh08_Opening,
     .endingSceneEvents = EventScr_GradoCh08_Ending,
 };

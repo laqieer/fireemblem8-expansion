@@ -22,6 +22,7 @@
 #include "bmunit.h"
 #include "chapterdata.h"
 #include "cp_common.h"
+#include "EAstdlib.h"
 #include "event.h"
 #include "eventinfo.h"
 #include "constants/chapters.h"
@@ -80,6 +81,67 @@ static int sCallEventCount = 0;
 static const u16 * sLastBattleEvent = NULL;
 static char sLastTitleStr[64];
 static int sBonusLevelCalls = 0;
+static u32 sTestBattleMapKind = 0;
+static int sBlendClearCount = 0;
+static int sLastNextChapter = -1;
+static u32 sExecEvBits = 0;
+static int sExecFaduCount = 0;
+static int sExecEvBitModCount = 0;
+static u16 sExecEvBitModSeq[16];
+static int sExecGiveItemCount = 0;
+
+enum TestMenuActionKind
+{
+    TEST_MENU_SELECT_ITEM = 1,
+    TEST_MENU_PRESS_B = 2,
+};
+
+struct TestMenuAction
+{
+    enum TestMenuActionKind kind;
+    int itemIdx;
+    u16 expectFirstMsg;
+    int expectBBlocked;
+};
+
+static struct TestMenuAction sMenuQueue[16];
+static int sMenuQueueLen = 0;
+static int sMenuQueuePos = 0;
+static int sMenuCallCount = 0;
+
+static void ResetMenuQueue(void)
+{
+    sMenuQueueLen = 0;
+    sMenuQueuePos = 0;
+    sMenuCallCount = 0;
+}
+
+static void PushMenuSelect(u16 expectFirstMsg, int itemIdx)
+{
+    sMenuQueue[sMenuQueueLen].kind = TEST_MENU_SELECT_ITEM;
+    sMenuQueue[sMenuQueueLen].itemIdx = itemIdx;
+    sMenuQueue[sMenuQueueLen].expectFirstMsg = expectFirstMsg;
+    sMenuQueue[sMenuQueueLen].expectBBlocked = 0;
+    sMenuQueueLen++;
+}
+
+static void PushMenuBBlockedThenSelect(u16 expectFirstMsg, int itemIdx)
+{
+    sMenuQueue[sMenuQueueLen].kind = TEST_MENU_PRESS_B;
+    sMenuQueue[sMenuQueueLen].itemIdx = itemIdx;
+    sMenuQueue[sMenuQueueLen].expectFirstMsg = expectFirstMsg;
+    sMenuQueue[sMenuQueueLen].expectBBlocked = 1;
+    sMenuQueueLen++;
+}
+
+static void PushMenuBCancel(u16 expectFirstMsg)
+{
+    sMenuQueue[sMenuQueueLen].kind = TEST_MENU_PRESS_B;
+    sMenuQueue[sMenuQueueLen].itemIdx = -1;
+    sMenuQueue[sMenuQueueLen].expectFirstMsg = expectFirstMsg;
+    sMenuQueue[sMenuQueueLen].expectBBlocked = 0;
+    sMenuQueueLen++;
+}
 
 static void FailTest(const char * msg, int line)
 {
@@ -96,6 +158,7 @@ static void FailTest(const char * msg, int line)
 extern int GradoChapterTitle_RenderToBuffer(u32 * dst64Tiles, u32 titleId);
 extern void DisplayDefeatTalkForPid(u8 pid);
 extern void StartAvailableTileEvent(s8 x, s8 y);
+extern void StartAvailableChestTileEvent(s8 x, s8 y);
 
 static void ResetTestWorld(u8 chapterIndex, u8 chapterStateBits, u8 controller)
 {
@@ -106,11 +169,20 @@ static void ResetTestWorld(u8 chapterIndex, u8 chapterStateBits, u8 controller)
     memset(gPermanentFlagBits, 0, sizeof(gPermanentFlagBits));
     memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
     memset(&gGMData, 0, sizeof(gGMData));
+    memset(&gLCDControlBuffer, 0, sizeof(gLCDControlBuffer));
     gActiveUnit = NULL;
     sLastCalledEvent = NULL;
     sCallEventCount = 0;
     sLastBattleEvent = NULL;
     sBonusLevelCalls = 0;
+    sTestBattleMapKind = 0;
+    sBlendClearCount = 0;
+    sLastNextChapter = -1;
+    sExecEvBits = 0;
+    sExecFaduCount = 0;
+    sExecEvBitModCount = 0;
+    sExecGiveItemCount = 0;
+    ResetMenuQueue();
 
     for (y = 0; y < 20; y++)
     {
@@ -132,6 +204,70 @@ static void ResetTestWorld(u8 chapterIndex, u8 chapterStateBits, u8 controller)
     gPlaySt.config.controller = controller;
     gPlaySt.partyGoldAmount = 1000;
     ResetPermanentFlags();
+}
+
+static void PrepareUnitsForHostSave(void)
+{
+    int i;
+    for (i = 0; i < 62; i++)
+    {
+        gUnitArrayBlue[i].index = (u8)(FACTION_BLUE + i + 1);
+        if (gUnitArrayBlue[i].pClassData == NULL)
+            gUnitArrayBlue[i].pClassData = &sTestClassData[0];
+    }
+    for (i = 0; i < 50; i++)
+    {
+        gUnitArrayRed[i].index = (u8)(FACTION_RED + i + 1);
+        if (gUnitArrayRed[i].pClassData == NULL)
+            gUnitArrayRed[i].pClassData = &sTestClassData[0];
+    }
+    for (i = 0; i < 20; i++)
+    {
+        gUnitArrayGreen[i].index = (u8)(FACTION_GREEN + i + 1);
+        if (gUnitArrayGreen[i].pClassData == NULL)
+            gUnitArrayGreen[i].pClassData = &sTestClassData[0];
+    }
+}
+
+static bool TestUnitHasItemId(const struct Unit * unit, int itemId)
+{
+    int i;
+    if (unit == NULL)
+        return FALSE;
+    for (i = 0; i < UNIT_ITEM_COUNT; i++)
+        if ((unit->items[i] & 0xFF) == itemId)
+            return TRUE;
+    return FALSE;
+}
+
+/* Decode real compiled EventListScr locationBasedEvents safely on 64-bit host so
+ * native IsThereClosedChestAt / StartAvailableChestTileEvent execute faithfully. */
+int GetAvailableTileEventCommand(s8 x, s8 y)
+{
+    const struct ChapterEventGroup * grp = GetChapterEventDataPointer(gPlaySt.chapterIndex);
+    const EventListScr * scr;
+
+    if (GetBattleMapKind() == BATTLEMAP_KIND_SKIRMISH)
+        return TILE_COMMAND_NONE;
+    if (grp == NULL || grp->locationBasedEvents == NULL)
+        return TILE_COMMAND_NONE;
+
+    scr = grp->locationBasedEvents;
+    while ((scr[0] & 0xFFFFu) != EVT_LIST_CMD_END)
+    {
+        u16 cmd = (u16)(scr[0] & 0xFFFFu);
+        u16 flag = (u16)((scr[0] >> 16) & 0xFFFFu);
+        if (cmd == EVT_LIST_CMD_LOCA || cmd == EVT_LIST_CMD_VILL || cmd == EVT_LIST_CMD_SHOP)
+        {
+            s8 ex = (s8)(scr[2] & 0xFFu);
+            s8 ey = (s8)((scr[2] >> 8) & 0xFFu);
+            u8 tcmd = (u8)((scr[2] >> 16) & 0xFFu);
+            if (ex == x && ey == y && (flag == 0 || !CheckFlag(flag)))
+                return tcmd;
+        }
+        scr += 3;
+    }
+    return TILE_COMMAND_NONE;
 }
 
 struct Unit * GetUnit(int id)
@@ -181,7 +317,6 @@ void ClearUnit(struct Unit * unit)
         u8 idx = unit->index;
         memset(unit, 0, sizeof(*unit));
         unit->index = idx;
-        unit->pClassData = &sTestClassData[0];
     }
 }
 
@@ -263,16 +398,54 @@ static int CountFaction(int faction)
 
 bool8 HasConvoyAccess(void) { return TRUE; }
 u8 MenuAlwaysEnabled(const struct MenuItemDef * d, int n) { (void)d; (void)n; return MENU_ENABLED; }
-struct MenuProc * StartMenu(const struct MenuDef * d, ProcPtr p) { (void)d; (void)p; return NULL; }
+
+struct MenuProc * StartMenu(const struct MenuDef * d, ProcPtr p)
+{
+    (void)p;
+    EXPECT(d != NULL && d->menuItems != NULL);
+    sMenuCallCount++;
+    if (sMenuQueuePos < sMenuQueueLen)
+    {
+        const struct TestMenuAction * act = &sMenuQueue[sMenuQueuePos++];
+        EXPECT(d->menuItems[0].nameMsgId == act->expectFirstMsg);
+        if (act->kind == TEST_MENU_PRESS_B)
+        {
+            u8 bres;
+            EXPECT(d->onBPress != NULL);
+            bres = d->onBPress(NULL, NULL);
+            if (act->expectBBlocked)
+            {
+                EXPECT((bres & MENU_ACT_END) == 0 && (bres & MENU_ACT_SND6B) != 0);
+                EXPECT(act->itemIdx >= 0 && d->menuItems[act->itemIdx].onSelected != NULL);
+                EXPECT((d->menuItems[act->itemIdx].onSelected(NULL, NULL) & MENU_ACT_END) != 0);
+            }
+            else
+            {
+                EXPECT((bres & MENU_ACT_END) != 0);
+            }
+        }
+        else
+        {
+            EXPECT(act->itemIdx >= 0 && d->menuItems[act->itemIdx].onSelected != NULL);
+            EXPECT((d->menuItems[act->itemIdx].onSelected(NULL, NULL) & MENU_ACT_END) != 0);
+        }
+    }
+    return NULL;
+}
+
 void StartArmoryScreen(struct Unit * u, const u16 * l, ProcPtr p) { (void)u; (void)l; (void)p; }
 void CallEvent(const u16 * ev, u8 t) { (void)t; sCallEventCount++; sLastCalledEvent = ev; }
 void SetEventId_08083D80(int eid) { SetFlag(eid); }
 void StartBattleTalk(u16 m) { (void)m; }
 void CallBattleQuoteEventInBattle(u16 m) { (void)m; }
 void EventEngine_CreateBattle(const u16 * ev) { sLastBattleEvent = ev; }
-u32 GetBattleMapKind(void) { return 0; }
+u32 GetBattleMapKind(void) { return sTestBattleMapKind; }
 void ExpansionBgm_Start(int s, struct MusicPlayerInfo * p) { (void)s; (void)p; }
-void SetBlendConfig(u16 e, u8 a, u8 b, u8 y) { (void)e; (void)a; (void)b; (void)y; }
+void SetBlendConfig(u16 e, u8 a, u8 b, u8 y)
+{
+    if (e == 0 && a == 0 && b == 0 && y == 0)
+        sBlendClearCount++;
+}
 bool IsUnitMagicSealed(struct Unit * u) { (void)u; return FALSE; }
 int GetUnitItemSlot(struct Unit * u, int i) { (void)u; (void)i; return -1; }
 s8 GetEventTriggerState(u16 eid) { return CheckFlag(eid) ? 1 : 0; }
@@ -373,50 +546,471 @@ static void ResetTestSram(void)
     WriteAndVerifySramFast(&meta, &gSram->expansionSaveMeta, sizeof(meta));
 }
 
+static int FindEventLabel(const EventScr * scr, u16 labelId)
+{
+    int i;
+    EventScr endWord = _EvtArg0(EV_CMD_END, 2, 0, 0);
+    EventScr labelWord = _EvtArg0(EV_CMD_LABEL, 2, 0, labelId);
+
+    for (i = 0; i < 1024; i++)
+    {
+        if (scr[i] == endWord)
+            break;
+        if (scr[i] == labelWord)
+            return i;
+    }
+    return -1;
+}
+
+/* Deterministic bytecode interpreter executing real production EventScr arrays. */
+static int ExecuteTestEventScript(const EventScr * scr, u16 * msgsOut, int maxMsgs)
+{
+    int pc = 0;
+    int steps = 0;
+    int msgCount = 0;
+
+    EXPECT(scr != NULL);
+    while (steps < 2048)
+    {
+        EventScr word = scr[pc];
+        u8 cmd = (u8)((word >> 8) & 0xFFu);
+        u8 lenHalf = (u8)((word >> 4) & 0xFu);
+        u8 sub = (u8)(word & 0xFu);
+        u16 arg0 = (u16)((word >> 16) & 0xFFFFu);
+        int stride = (lenHalf >= 2) ? (lenHalf / 2) : 1;
+
+        steps++;
+        gEventSlots[0] = 0;
+
+        if (cmd == EV_CMD_END)
+            break;
+
+        if (cmd == EV_CMD_DISPLAYTEXT && sub == EVSUBCMD_TEXTSHOW)
+        {
+            if (msgsOut != NULL)
+            {
+                EXPECT(msgCount < maxMsgs);
+                msgsOut[msgCount] = arg0;
+            }
+            msgCount++;
+            pc += stride;
+            continue;
+        }
+
+        if (cmd == EV_CMD_ASMC)
+        {
+            void (*fn)(void *) = (void (*)(void *))(uintptr_t)scr[pc + 1];
+            EXPECT(fn != NULL);
+            fn(NULL);
+            pc += stride;
+            continue;
+        }
+
+        if (cmd == EV_CMD_SVAL)
+        {
+            EXPECT(arg0 < EVENT_SLOT_COUNT);
+            gEventSlots[arg0] = scr[pc + 1];
+            pc += stride;
+            continue;
+        }
+
+        if (cmd == EV_CMD_EVSET)
+        {
+            if (sub == EVSUBCMD_ENUT)
+                SetFlag(arg0);
+            else if (sub == EVSUBCMD_ENUF)
+                ClearFlag(arg0);
+            else if (sub == EVSUBCMD_EVBIT_T && arg0 < 32)
+                sExecEvBits |= (1u << arg0);
+            else if (sub == EVSUBCMD_EVBIT_F && arg0 < 32)
+                sExecEvBits &= ~(1u << arg0);
+            pc += stride;
+            continue;
+        }
+
+        if (cmd == EV_CMD_EVCHECK)
+        {
+            if (sub == EVSUBCMD_CHECK_EVBIT)
+                gEventSlots[EVT_SLOT_C] = (arg0 < 32 && (sExecEvBits & (1u << arg0)) != 0) ? 1u : 0u;
+            else if (sub == EVSUBCMD_CHECK_EVENTID)
+                gEventSlots[EVT_SLOT_C] = CheckFlag(arg0) ? 1u : 0u;
+            pc += stride;
+            continue;
+        }
+
+        if (cmd == EV_CMD_EVBITMODIFY)
+        {
+            if (sExecEvBitModCount < 16)
+                sExecEvBitModSeq[sExecEvBitModCount] = arg0;
+            sExecEvBitModCount++;
+            pc += stride;
+            continue;
+        }
+
+        if (cmd == EV_CMD_FADE && sub == EVSUBCMD_FADU)
+        {
+            sExecFaduCount++;
+            sExecEvBits &= ~(1u << 8);
+            pc += stride;
+            continue;
+        }
+
+        if (cmd == EV_CMD_GIVEITEM && sub == EVSUBCMD_GIVEITEMTO)
+        {
+            s16 pid = (s16)arg0;
+            struct Unit * target = (pid == CHAR_EVT_ACTIVE_UNIT) ? gActiveUnit : GetUnitFromCharId(pid);
+            EXPECT(target != NULL);
+            EXPECT(UnitAddItem(target, MakeNewItem((int)(gEventSlots[EVT_SLOT_3] & 0xFFFFu))));
+            sExecGiveItemCount++;
+            pc += stride;
+            continue;
+        }
+
+        if (cmd == EV_CMD_CHANGECHAPTER && sub == EVSUBCMD_MNC2)
+        {
+            sLastNextChapter = (int)arg0;
+            pc += stride;
+            continue;
+        }
+
+        if (cmd == EV_CMD_GOTO)
+        {
+            int target = FindEventLabel(scr, arg0);
+            EXPECT(target >= 0);
+            pc = target + 1;
+            continue;
+        }
+
+        if (cmd == EV_CMD_BRANCH)
+        {
+            u16 s1 = (u16)(scr[pc + 1] & 0xFFFFu);
+            u16 s2 = (u16)((scr[pc + 1] >> 16) & 0xFFFFu);
+            int take = 0;
+            EXPECT(s1 < EVENT_SLOT_COUNT && s2 < EVENT_SLOT_COUNT);
+            if (sub == EVSUBCMD_BEQ)
+                take = (gEventSlots[s1] == gEventSlots[s2]);
+            else if (sub == EVSUBCMD_BNE)
+                take = (gEventSlots[s1] != gEventSlots[s2]);
+            if (take)
+            {
+                int target = FindEventLabel(scr, arg0);
+                EXPECT(target >= 0);
+                pc = target + 1;
+            }
+            else
+            {
+                pc += stride;
+            }
+            continue;
+        }
+
+        pc += stride;
+    }
+
+    EXPECT(steps < 2048);
+    return msgCount;
+}
+
+static bool TestHasMsg(const u16 * msgs, int count, u16 target)
+{
+    int i;
+    for (i = 0; i < count; i++)
+        if (msgs[i] == target)
+            return TRUE;
+    return FALSE;
+}
+
+static int HasCharTalkEvent(u8 pidA, u8 pidB)
+{
+    const struct ChapterEventGroup * grp = GetChapterEventDataPointer(gPlaySt.chapterIndex);
+    const EventListScr * scr;
+
+    if (grp == NULL || grp->characterBasedEvents == NULL)
+        return 0;
+    scr = grp->characterBasedEvents;
+    while ((scr[0] & 0xFFFFu) != EVT_LIST_CMD_END)
+    {
+        u16 cmd = (u16)(scr[0] & 0xFFFFu);
+        u16 flag = (u16)((scr[0] >> 16) & 0xFFFFu);
+        if (cmd == EVT_LIST_CMD_CHAR)
+        {
+            u8 ePidA = (u8)(scr[2] & 0xFFu);
+            u8 ePidB = (u8)((scr[2] >> 8) & 0xFFu);
+            if ((flag == 0 || !CheckFlag(flag)) && (ePidA == 0 || ePidA == pidA) && ePidB == pidB)
+                return 1;
+            scr += 4;
+        }
+        else
+        {
+            scr += 3;
+        }
+    }
+    return 0;
+}
+
+/* Mirrors FE8 StartCharacterEvent -> StartEventFromInfo (pre-sets flag BEFORE executing script!). */
+static int RunCharTalkEvent(u8 pidA, u8 pidB, u16 * msgsOut, int maxMsgs)
+{
+    const struct ChapterEventGroup * grp = GetChapterEventDataPointer(gPlaySt.chapterIndex);
+    const EventListScr * scr;
+
+    if (grp == NULL || grp->characterBasedEvents == NULL)
+        return -1;
+    scr = grp->characterBasedEvents;
+    while ((scr[0] & 0xFFFFu) != EVT_LIST_CMD_END)
+    {
+        u16 cmd = (u16)(scr[0] & 0xFFFFu);
+        u16 flag = (u16)((scr[0] >> 16) & 0xFFFFu);
+        if (cmd == EVT_LIST_CMD_CHAR)
+        {
+            u8 ePidA = (u8)(scr[2] & 0xFFu);
+            u8 ePidB = (u8)((scr[2] >> 8) & 0xFFu);
+            if ((flag == 0 || !CheckFlag(flag)) && (ePidA == 0 || ePidA == pidA) && ePidB == pidB)
+            {
+                const EventScr * ev = (const EventScr *)(uintptr_t)scr[1];
+                SetFlag(flag);
+                return ExecuteTestEventScript(ev, msgsOut, maxMsgs);
+            }
+            scr += 4;
+        }
+        else
+        {
+            scr += 3;
+        }
+    }
+    return -1;
+}
+
+static int RunLocationScriptAt(s8 x, s8 y, u16 * msgsOut, int maxMsgs)
+{
+    const struct ChapterEventGroup * grp = GetChapterEventDataPointer(gPlaySt.chapterIndex);
+    const EventListScr * scr;
+
+    if (grp == NULL || grp->locationBasedEvents == NULL)
+        return -1;
+    scr = grp->locationBasedEvents;
+    while ((scr[0] & 0xFFFFu) != EVT_LIST_CMD_END)
+    {
+        u16 cmd = (u16)(scr[0] & 0xFFFFu);
+        u16 flag = (u16)((scr[0] >> 16) & 0xFFFFu);
+        if (cmd == EVT_LIST_CMD_LOCA || cmd == EVT_LIST_CMD_VILL)
+        {
+            s8 ex = (s8)(scr[2] & 0xFFu);
+            s8 ey = (s8)((scr[2] >> 8) & 0xFFu);
+            if (ex == x && ey == y && (flag == 0 || !CheckFlag(flag)))
+            {
+                const EventScr * ev = (const EventScr *)(uintptr_t)scr[1];
+                SetFlag(flag);
+                return ExecuteTestEventScript(ev, msgsOut, maxMsgs);
+            }
+        }
+        scr += 3;
+    }
+    return -1;
+}
+
+/* Executes matching AFEV and AREA entries in real miscBasedEvents (mirroring RunWaitEvents). */
+static int RunMiscWaitEvents(u16 * msgsOut, int maxMsgs)
+{
+    const struct ChapterEventGroup * grp = GetChapterEventDataPointer(gPlaySt.chapterIndex);
+    const EventListScr * scr;
+    int totalMsgs = 0;
+
+    if (grp == NULL || grp->miscBasedEvents == NULL)
+        return 0;
+    scr = grp->miscBasedEvents;
+    while ((scr[0] & 0xFFFFu) != EVT_LIST_CMD_END)
+    {
+        u16 cmd = (u16)(scr[0] & 0xFFFFu);
+        u16 flag = (u16)((scr[0] >> 16) & 0xFFFFu);
+        if (cmd == EVT_LIST_CMD_FLAG)
+        {
+            u32 reqFlag = (u32)scr[2];
+            if ((flag == 0 || !CheckFlag(flag))
+                && (reqFlag == 0 || reqFlag == 100 || CheckFlag((int)reqFlag)))
+            {
+                const EventScr * ev = (const EventScr *)(uintptr_t)scr[1];
+                SetFlag(flag);
+                if (ev != NULL && (uintptr_t)ev != (uintptr_t)EVENT_NOSCRIPT)
+                    totalMsgs += ExecuteTestEventScript(ev,
+                        msgsOut ? msgsOut + totalMsgs : NULL,
+                        msgsOut ? (maxMsgs - totalMsgs) : 0);
+            }
+        }
+        else if (cmd == EVT_LIST_CMD_AREA)
+        {
+            if (gActiveUnit != NULL && (flag == 0 || !CheckFlag(flag)))
+            {
+                s8 x1 = (s8)(scr[2] & 0xFFu);
+                s8 y1 = (s8)((scr[2] >> 8) & 0xFFu);
+                s8 x2 = (s8)((scr[2] >> 16) & 0xFFu);
+                s8 y2 = (s8)((scr[2] >> 24) & 0xFFu);
+                if (gActiveUnit->xPos >= x1 && gActiveUnit->xPos <= x2
+                    && gActiveUnit->yPos >= y1 && gActiveUnit->yPos <= y2)
+                {
+                    const EventScr * ev = (const EventScr *)(uintptr_t)scr[1];
+                    SetFlag(flag);
+                    totalMsgs += ExecuteTestEventScript(ev,
+                        msgsOut ? msgsOut + totalMsgs : NULL,
+                        msgsOut ? (maxMsgs - totalMsgs) : 0);
+                }
+            }
+        }
+        scr += 3;
+    }
+    return totalMsgs;
+}
+
+static void VerifyFullDeploymentTable(const struct ChapterEventGroup * grp, int minSlots)
+{
+    const struct UnitDefinition * normal = grp->playerUnitsInNormal;
+    const struct UnitDefinition * hard = grp->playerUnitsInHard;
+    int count = 0;
+    int i, j;
+
+    EXPECT(normal != NULL && hard != NULL);
+    while (normal[count].charIndex != 0)
+        count++;
+    EXPECT(count >= minSlots);
+    for (i = 0; i < count; i++)
+    {
+        EXPECT(hard[i].charIndex != 0);
+        for (j = i + 1; j < count; j++)
+            EXPECT(!(normal[i].xPosition == normal[j].xPosition && normal[i].yPosition == normal[j].yPosition));
+    }
+}
+
 /* TEST-CH05-MAIN + TEST-CH05X-LOCKED/UNLOCKED */
 static void RunTestCh05AndGaidenGate(void)
 {
     u16 val = 0;
+    u16 msgs[16];
+    int n;
     u32 goldBefore;
+    struct Unit * amelia;
+    struct Unit * enemy;
 
-    /* 1. Locked path: clear CH-05 WITHOUT salvaging Lyon's lockbox -> EVT_SLOT_C == 0 (skips CH-05X -> CH-06)
-     *    AND surviving uncontacted Vera auto-joins! */
-    ResetTestWorld(GRADO_CHAPTER_CH05, 0, 1); /* Normal: controller=1, hard=0 */
+    /* 0. Finding 1: Full CH-05 deployment table (>= 9 unique walkable slots, separate from 2-unit fallback). */
+    VerifyFullDeploymentTable(&gGradoCh05Events, 9);
+
+    /* 1. Locked path via REAL EventScr_GradoCh05_Ending bytecode:
+     *    without salvaging Lyon's lockbox -> MNC2(GRADO_CHAPTER_CH06) & Vera auto-joins! */
+    ResetTestWorld(GRADO_CHAPTER_CH05, 0, 1);
     EXPECT(GetROMChapterStruct(GRADO_CHAPTER_CH05)->goalWindowDataType == GOAL_TYPE_SEIZE);
     EXPECT(GetChapterEventDataPointer(GRADO_CHAPTER_CH05) == &gGradoCh05Events);
     GradoCh05_InitOpeningState();
+    EXPECT(CountFaction(FACTION_BLUE) == 2); /* Fallback loads only 2 units, NOT full deploy table */
     EXPECT(GetUnitFromCharId(GRADO_CHAR_VERA) != NULL && UNIT_FACTION(GetUnitFromCharId(GRADO_CHAR_VERA)) == FACTION_GREEN);
     EXPECT(GradoCh05_IsCh05xUnlocked() == 0);
-    GradoCh05_RecordClear();
-    EXPECT(gEventSlots[EVT_SLOT_C] == 0); /* LOCKED -> CH-06! */
-    EXPECT(UNIT_FACTION(GetUnitFromCharId(GRADO_CHAR_VERA)) == FACTION_BLUE); /* Auto-joined! */
 
-    /* 2. Unlocked path: scripted chests via StartAvailableTileEvent + all 4 archives + Hard difficulty scaling + SRAM! */
+    /* Finding 7 regression: PostAction omen check MUST reset stale gEventSlots[EVT_SLOT_C]=99
+     * on early-return paths (NULL active unit, red active unit, and repeat after EVFLAG_TMP(16))! */
+    gEventSlots[EVT_SLOT_C] = 99;
+    gActiveUnit = NULL;
+    n = RunMiscWaitEvents(msgs, 16);
+    EXPECT(gEventSlots[EVT_SLOT_C] == 0 && n == 0);
+
+    enemy = GetUnitFromCharId(GRADO_CHAR_BOSS_CH05_CORBIN);
+    EXPECT(enemy != NULL);
+    enemy->xPos = 13;
+    enemy->yPos = 9;
+    gActiveUnit = enemy;
+    gEventSlots[EVT_SLOT_C] = 99;
+    n = RunMiscWaitEvents(msgs, 16);
+    EXPECT(gEventSlots[EVT_SLOT_C] == 0 && n == 0);
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH05_OMEN, GRADO_CHAPTER_CH05, &val) == GRADO_STATE_VALUE_VALID && val == 0);
+
+    amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    EXPECT(amelia != NULL);
+    amelia->xPos = 13;
+    amelia->yPos = 9;
+    gActiveUnit = amelia;
+    n = RunMiscWaitEvents(msgs, 16);
+    EXPECT(n == 1 && msgs[0] == GRADO_MSG_SCN_CH05_OMEN_RECORD);
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH05_OMEN, GRADO_CHAPTER_CH05, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+
+    /* Repeat after EVFLAG_TMP(16) set with stale EVT_SLOT_C = 99 -> resets to 0, zero replay! */
+    gEventSlots[EVT_SLOT_C] = 99;
+    n = RunMiscWaitEvents(msgs, 16);
+    EXPECT(gEventSlots[EVT_SLOT_C] == 0 && n == 0);
+
+    sLastNextChapter = -1;
+    n = ExecuteTestEventScript(gGradoCh05Events.endingSceneEvents, msgs, 16);
+    EXPECT(TestHasMsg(msgs, n, GRADO_MSG_SCN_CH05_END_01_LOCKED));
+    EXPECT(!TestHasMsg(msgs, n, GRADO_MSG_SCN_CH05_END_01_UNLOCKED));
+    EXPECT(sLastNextChapter == GRADO_CHAPTER_CH06);
+    EXPECT(UNIT_FACTION(GetUnitFromCharId(GRADO_CHAR_VERA)) == FACTION_BLUE);
+
+    /* 2. Unlocked path: BOTH StartAvailableChestTileEvent (ExecKeyItem/ActionPick path!) AND
+     *    StartAvailableTileEvent + GIVEITEMTO(ITEM_ANIMA_ELFIRE) + MNC2(CH05X) + Suspend & Normal SRAM! */
     ResetTestWorld(GRADO_CHAPTER_CH05, PLAY_FLAG_HARD, 1);
     ResetTestSram();
     GradoCh05_InitOpeningState();
-    EXPECT(sBonusLevelCalls > 0); /* Hard difficulty applied to CH-05 enemies! */
+    EXPECT(sBonusLevelCalls > 0);
+    /* Write chapter-entry backing normal save (exact FE8 lifecycle before mid-chapter Suspend). */
+    PrepareUnitsForHostSave();
+    WriteGameSave(SAVE_ID_GAME0);
+    amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    EXPECT(amelia != NULL);
+    gActiveUnit = amelia;
 
-    /* Real StartAvailableTileEvent dispatches scripted chests (8,2), (13,1), (13,10)! */
-    StartAvailableTileEvent(8, 2);
-    EXPECT(sLastCalledEvent == (const u16 *)EventScr_GradoCh05_OpenLyonBox);
-    StartAvailableTileEvent(8, 2); /* one-shot! */
+    /* Negative control: StartAvailableChestTileEvent on Village (3,2) must NOT dispatch! */
+    StartAvailableChestTileEvent(3, 2);
+    EXPECT(sCallEventCount == 0);
+
+    /* Real StartAvailableChestTileEvent on (8,2) dispatches EventScr_GradoCh05_OpenLyonBox! */
+    StartAvailableChestTileEvent(8, 2);
+    EXPECT(sCallEventCount == 1 && sLastCalledEvent == (const u16 *)EventScr_GradoCh05_OpenLyonBox);
+    StartAvailableChestTileEvent(8, 2); /* one-shot: EVFLAG_TMP(24) set -> IsThereClosedChestAt == FALSE! */
     EXPECT(sCallEventCount == 1);
-    GradoCh05_SalvageLyonBox();
+    n = ExecuteTestEventScript((const EventScr *)sLastCalledEvent, msgs, 16);
+    EXPECT(TestHasMsg(msgs, n, GRADO_MSG_SCN_CH05_LYONBOX_OPEN));
+    EXPECT(TestHasMsg(msgs, n, GRADO_MSG_UI_NOTICE_CH05X_UNLOCKED));
     EXPECT(GradoCh05_IsCh05xUnlocked() == 1);
 
+    /* Real StartAvailableChestTileEvent on (13,1) -> bytecode GIVEITEMTO gives Amelia ITEM_ANIMA_ELFIRE! */
+    StartAvailableChestTileEvent(13, 1);
+    EXPECT(sCallEventCount == 2 && sLastCalledEvent == (const u16 *)EventScr_GradoCh05_OpenChestElfire);
+    EXPECT(!TestUnitHasItemId(amelia, ITEM_ANIMA_ELFIRE));
+    ExecuteTestEventScript((const EventScr *)sLastCalledEvent, msgs, 16);
+    EXPECT(TestUnitHasItemId(amelia, ITEM_ANIMA_ELFIRE));
+
+    /* Mid-chapter Suspend save -> wipe ALL live RAM -> GradoState_LoadNativeSave(GRADO_LOAD_SUSPEND)! */
+    PrepareUnitsForHostSave();
+    WriteSuspendSave(SAVE_ID_SUSPEND);
+    memset(&gPlaySt, 0, sizeof(gPlaySt));
+    memset(gUnitArrayBlue, 0, sizeof(gUnitArrayBlue));
+    memset(gPermanentFlagBits, 0, sizeof(gPermanentFlagBits));
+    memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+    {
+        struct GradoStateLoadDiagnostic diag;
+        EXPECT(GradoState_LoadNativeSave(GRADO_LOAD_SUSPEND, SAVE_ID_SUSPEND, &diag) == GRADO_STATE_LOAD_VALID);
+        EXPECT(gPlaySt.chapterIndex == GRADO_CHAPTER_CH05);
+        EXPECT(CheckFlag(EVFLAG_TMP(24)) && CheckFlag(EVFLAG_TMP(25)));
+        EXPECT(GradoCh05_IsCh05xUnlocked() == 1);
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        EXPECT(amelia != NULL && TestUnitHasItemId(amelia, ITEM_ANIMA_ELFIRE));
+        gActiveUnit = amelia;
+    }
+
+    /* Real StartAvailableTileEvent on (13,10) + Steward Village (3,2) bytecode! */
     goldBefore = gPlaySt.partyGoldAmount;
-    GradoCh05_VisitSteward();
-    GradoCh05_OpenChestElfire();
-    GradoCh05_OpenChestGold();
+    StartAvailableTileEvent(13, 10);
+    EXPECT(sLastCalledEvent == (const u16 *)EventScr_GradoCh05_OpenChestGold);
+    ExecuteTestEventScript((const EventScr *)sLastCalledEvent, msgs, 16);
+    n = RunLocationScriptAt(3, 2, msgs, 16);
+    EXPECT(TestHasMsg(msgs, n, GRADO_MSG_SCN_CH05_VISIT_STEWARD));
     EXPECT(gPlaySt.partyGoldAmount == goldBefore + 2500);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH05_ARCHIVE_COUNT, GRADO_CHAPTER_CH05, &val) == GRADO_STATE_VALUE_VALID && val == 4);
 
-    GradoCh05_RecordOmenFlag();
-    GradoCh05_RecordClear();
-    EXPECT(gEventSlots[EVT_SLOT_C] == 1); /* UNLOCKED -> CH-05X! */
+    /* Ending bytecode branches to MNC2(GRADO_CHAPTER_CH05X)! */
+    sLastNextChapter = -1;
+    n = ExecuteTestEventScript(gGradoCh05Events.endingSceneEvents, msgs, 16);
+    EXPECT(TestHasMsg(msgs, n, GRADO_MSG_SCN_CH05_END_01_UNLOCKED));
+    EXPECT(sLastNextChapter == GRADO_CHAPTER_CH05X);
 
-    /* Persist GRADO_FLAG_CH05X_OPEN + ARCHIVE_COUNT == 4 across real SRAM save/reload! */
+    /* Persist GRADO_FLAG_CH05X_OPEN + ARCHIVE_COUNT == 4 across real Normal SRAM save/reload! */
+    PrepareUnitsForHostSave();
     WriteGameSave(SAVE_ID_GAME0);
     memset(gPermanentFlagBits, 0, sizeof(gPermanentFlagBits));
     {
@@ -431,56 +1025,186 @@ static void RunTestCh05AndGaidenGate(void)
 static void RunTestCh05xMain(void)
 {
     u16 val = 0;
+    u16 msgs[16];
+    int n;
     u32 goldBefore;
+    struct Unit * amelia;
+    struct Unit * enemy;
 
+    /* Finding 1: Full CH-05X deployment table (>= 9 unique walkable slots). */
+    VerifyFullDeploymentTable(&gGradoCh05xEvents, 9);
+
+    /* Finding 8: Reverse order Final -> Suspend/Reload -> A -> B!
+     * Reading final desk alone must NOT set GRADO_FLAG_CH05X_LETTERS_ALL; reading all 3 in any order DOES! */
     ResetTestWorld(GRADO_CHAPTER_CH05X, 0, 1);
+    ResetTestSram();
     EXPECT(GetROMChapterStruct(GRADO_CHAPTER_CH05X)->goalWindowDataType == GOAL_TYPE_DEFEAT_ALL);
     GradoCh05x_InitOpeningState();
-    EXPECT(GetUnitFromCharId(GRADO_CHAR_BOSS_CH05X_ECHO) != NULL);
+    PrepareUnitsForHostSave();
+    WriteGameSave(SAVE_ID_GAME0);
+    amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    enemy = GetUnitFromCharId(GRADO_CHAR_BOSS_CH05X_ECHO);
+    EXPECT(amelia != NULL && enemy != NULL);
 
-    StartAvailableTileEvent(3, 2);
-    EXPECT(sLastCalledEvent == (const u16 *)EventScr_GradoCh05x_LetterA);
-    GradoCh05x_ReadLetterA();
-    GradoCh05x_ReadLetterB();
-    GradoCh05x_ReadFinalLetter();
-    goldBefore = gPlaySt.partyGoldAmount;
-    GradoCh05x_OpenChest();
-    EXPECT(gPlaySt.partyGoldAmount == goldBefore + 1000);
-    GradoCh05x_OpenChest();
-    EXPECT(gPlaySt.partyGoldAmount == goldBefore + 1000);
+    /* Negative control: enemy stepping on final desk (11,2) does NOT trigger AREA reward! */
+    enemy->xPos = 11;
+    enemy->yPos = 2;
+    gActiveUnit = enemy;
+    n = RunMiscWaitEvents(msgs, 16);
+    EXPECT(n == 0 && !CheckFlag(EVFLAG_TMP(22)) && !CheckFlag(EVFLAG_TMP(24)));
 
-    GradoCh05x_RecordClear();
-    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH05X_CLEAR, GRADO_CHAPTER_CH05X, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+    /* Blue Amelia steps on final desk (11,2) -> Energy Ring granted via GIVEITEMTO, WISH=1, LETTERS_ALL still 0! */
+    amelia->xPos = 11;
+    amelia->yPos = 2;
+    gActiveUnit = amelia;
+    n = RunMiscWaitEvents(msgs, 16);
+    EXPECT(TestHasMsg(msgs, n, GRADO_MSG_SCN_CH05X_LETTERS_ALL));
+    EXPECT(TestUnitHasItemId(amelia, ITEM_BOOSTER_POW));
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH05X_WISH, GRADO_CHAPTER_CH05X, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH05X_LETTERS_ALL, GRADO_CHAPTER_CH05X, &val) == GRADO_STATE_VALUE_VALID && val == 0);
+
+    /* Suspend mid-CH05X and reload: EVFLAG_TMP(24) and Energy Ring must survive! */
+    PrepareUnitsForHostSave();
+    WriteSuspendSave(SAVE_ID_SUSPEND);
+    memset(&gPlaySt, 0, sizeof(gPlaySt));
+    memset(gUnitArrayBlue, 0, sizeof(gUnitArrayBlue));
+    memset(gPermanentFlagBits, 0, sizeof(gPermanentFlagBits));
+    memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+    {
+        struct GradoStateLoadDiagnostic diag;
+        EXPECT(GradoState_LoadNativeSave(GRADO_LOAD_SUSPEND, SAVE_ID_SUSPEND, &diag) == GRADO_STATE_LOAD_VALID);
+        EXPECT(CheckFlag(EVFLAG_TMP(24)));
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        EXPECT(amelia != NULL && TestUnitHasItemId(amelia, ITEM_BOOSTER_POW));
+        gActiveUnit = amelia;
+    }
+
+    /* Read Letter A via StartAvailableChestTileEvent(3,2) -> LETTERS_ALL still 0 (B unread)! */
+    StartAvailableChestTileEvent(3, 2);
+    EXPECT(sLastCalledEvent == (const u16 *)EventScr_GradoCh05x_LetterA);
+    ExecuteTestEventScript((const EventScr *)sLastCalledEvent, msgs, 16);
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH05X_LETTER_A, GRADO_CHAPTER_CH05X, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH05X_LETTERS_ALL, GRADO_CHAPTER_CH05X, &val) == GRADO_STATE_VALUE_VALID && val == 0);
+
+    /* Read Letter B via House (7,8) -> now all 3 reads occurred (Final -> A -> B) -> LETTERS_ALL == 1! */
+    n = RunLocationScriptAt(7, 8, msgs, 16);
+    EXPECT(TestHasMsg(msgs, n, GRADO_MSG_SCN_CH05X_LETTER_B));
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH05X_LETTER_B, GRADO_CHAPTER_CH05X, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH05X_LETTERS_ALL, GRADO_CHAPTER_CH05X, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+
+    /* Chest (10,9) via StartAvailableTileEvent -> +1000G one-shot! */
+    goldBefore = gPlaySt.partyGoldAmount;
+    StartAvailableTileEvent(10, 9);
+    EXPECT(sLastCalledEvent == (const u16 *)EventScr_GradoCh05x_OpenChest);
+    ExecuteTestEventScript((const EventScr *)sLastCalledEvent, msgs, 16);
+    EXPECT(gPlaySt.partyGoldAmount == goldBefore + 1000);
+    StartAvailableChestTileEvent(10, 9); /* already opened! */
+    EXPECT(gPlaySt.partyGoldAmount == goldBefore + 1000);
+
+    /* Ending bytecode transitions to MNC2(GRADO_CHAPTER_CH06)! */
+    sLastNextChapter = -1;
+    ExecuteTestEventScript(gGradoCh05xEvents.endingSceneEvents, msgs, 16);
+    EXPECT(sLastNextChapter == GRADO_CHAPTER_CH06);
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH05X_CLEAR, GRADO_CHAPTER_CH05X, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+
+    /* Forward order A -> B -> Final also sets LETTERS_ALL only on the 3rd read! */
+    ResetTestWorld(GRADO_CHAPTER_CH05X, 0, 1);
+    GradoCh05x_ReadLetterA();
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH05X_LETTERS_ALL, GRADO_CHAPTER_CH05X, &val) == GRADO_STATE_VALUE_VALID && val == 0);
+    GradoCh05x_ReadLetterB();
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH05X_LETTERS_ALL, GRADO_CHAPTER_CH05X, &val) == GRADO_STATE_VALUE_VALID && val == 0);
+    GradoCh05x_ReadFinalLetter();
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH05X_LETTERS_ALL, GRADO_CHAPTER_CH05X, &val) == GRADO_STATE_VALUE_VALID && val == 1);
 }
 
-/* TEST-CH06-MAIN: 4 returning envoys + all 3 CHOICE-RENAIS branches + idempotency + SRAM */
+/* TEST-CH06-MAIN: 4 returning envoys, Mend GIVEITEMTO, visible non-skippable CHOICE-RENAIS
+ * select->cancel(No)->select->cancel(B)->re-select->confirm loop across all 3 branches, MNC2(CH07), SRAM! */
 static void RunTestCh06Main(void)
 {
     u16 choice;
+
+    /* Finding 1: Full CH-06 deployment table (>= 10 unique walkable slots). */
+    VerifyFullDeploymentTable(&gGradoCh06Events, 10);
+
     for (choice = GRADO_RENAIS_FULL; choice <= GRADO_RENAIS_DECLINE; choice++)
     {
         u16 val = 0;
+        u16 msgs[24];
+        int n;
         u32 goldBefore;
         u32 expectedBonus = (choice == GRADO_RENAIS_FULL) ? 2000u : (choice == GRADO_RENAIS_LIMITED) ? 1000u : 0u;
+        int finalIdx = (choice == GRADO_RENAIS_FULL) ? 0 : (choice == GRADO_RENAIS_LIMITED) ? 1 : 2;
+        int cancelIdx = (finalIdx + 1) % 3;
+        u16 expectConfirmMsg = (choice == GRADO_RENAIS_FULL) ? GRADO_MSG_CHOICE_CH06_RENAIS_FULL_CONFIRM
+                             : (choice == GRADO_RENAIS_LIMITED) ? GRADO_MSG_CHOICE_CH06_RENAIS_LIMITED_CONFIRM
+                             : GRADO_MSG_CHOICE_CH06_RENAIS_DECLINE_CONFIRM;
+        u16 expectOutcomeMsg = (choice == GRADO_RENAIS_FULL) ? GRADO_MSG_SCN_CH06_CHOICE_RENAIS_FULL
+                             : (choice == GRADO_RENAIS_LIMITED) ? GRADO_MSG_SCN_CH06_CHOICE_RENAIS_LIMITED
+                             : GRADO_MSG_SCN_CH06_CHOICE_RENAIS_DECLINE;
+        struct Unit * amelia;
 
         ResetTestWorld(GRADO_CHAPTER_CH06, 0, 1);
         ResetTestSram();
         GradoCh06_InitOpeningState();
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        EXPECT(amelia != NULL);
         EXPECT(GetUnitFromCharId(GRADO_CHAR_FRANZ) != NULL);
         EXPECT(GetUnitFromCharId(GRADO_CHAR_VANESSA) != NULL);
         EXPECT(GetUnitFromCharId(GRADO_CHAR_NEIMI) != NULL);
         EXPECT(GetUnitFromCharId(GRADO_CHAR_COLM) != NULL);
 
+        /* South village (13,10) bytecode awards Mend staff via GIVEITEMTO(CHAR_EVT_ACTIVE_UNIT)! */
+        gActiveUnit = amelia;
+        n = RunLocationScriptAt(13, 10, msgs, 24);
+        EXPECT(TestHasMsg(msgs, n, GRADO_MSG_SCN_CH06_VILLAGE_SOUTH));
+        EXPECT(TestUnitHasItemId(amelia, ITEM_STAFF_MEND));
+
+        /* Direct mid-cancel check: selecting FULL (+2000G) then canceling leaves gold & state untouched! */
         goldBefore = gPlaySt.partyGoldAmount;
-        GradoCh06_ApplyRenaisChoice(choice);
+        GradoCh06_SelectPendingRenais(GRADO_RENAIS_FULL);
+        EXPECT(GradoCh06_GetPendingRenais() == GRADO_RENAIS_FULL);
+        EXPECT(gPlaySt.partyGoldAmount == goldBefore);
+        EXPECT(GradoState_ReadSymbol(GRADO_STATE_RENAIS, GRADO_CHAPTER_CH06, &val) == GRADO_STATE_VALUE_UNSET);
+        EXPECT(GradoCh06_ConfirmPendingRenais(FALSE) == FALSE);
+        EXPECT(GradoCh06_GetPendingRenais() == GRADO_RENAIS_UNSET);
+        EXPECT(gPlaySt.partyGoldAmount == goldBefore);
+        EXPECT(GradoState_ReadSymbol(GRADO_STATE_RENAIS, GRADO_CHAPTER_CH06, &val) == GRADO_STATE_VALUE_UNSET);
+
+        /* Finding 9: Simulate START-skipped faded state (evbit 2 + evbit 8) before CHOICE-RENAIS!
+         * Queue:
+         *   1) B-blocked on 3-way menu -> pick cancelIdx (NOT committed!)
+         *   2) Confirm menu -> select No (item 1) -> loops back, gold & state untouched!
+         *   3) Pick cancelIdx again -> Confirm menu -> press B (cancels!) -> loops back!
+         *   4) Pick finalIdx -> Confirm menu -> select Yes (item 0) -> commits choice + gold! */
+        sExecEvBits = (1u << 2) | (1u << 8);
+        ResetMenuQueue();
+        PushMenuBBlockedThenSelect(GRADO_MSG_CHOICE_CH06_RENAIS_FULL_LABEL, cancelIdx);
+        PushMenuSelect(GRADO_MSG_CHOICE_CONFIRM_YES, 1); /* No -> cancel */
+        PushMenuSelect(GRADO_MSG_CHOICE_CH06_RENAIS_FULL_LABEL, cancelIdx);
+        PushMenuBCancel(GRADO_MSG_CHOICE_CONFIRM_YES);   /* B -> cancel */
+        PushMenuSelect(GRADO_MSG_CHOICE_CH06_RENAIS_FULL_LABEL, finalIdx);
+        PushMenuSelect(GRADO_MSG_CHOICE_CONFIRM_YES, 0); /* Yes -> confirm! */
+
+        sLastNextChapter = -1;
+        n = ExecuteTestEventScript(gGradoCh06Events.endingSceneEvents, msgs, 24);
+        EXPECT(sMenuQueuePos == sMenuQueueLen && sMenuCallCount == 6);
+        EXPECT(sExecFaduCount == 1);
+        EXPECT((sExecEvBits & (1u << 2)) == 0 && (sExecEvBits & (1u << 8)) == 0);
+        EXPECT(sBlendClearCount >= 1);
+        EXPECT(gLCDControlBuffer.dispcnt.bg0_on == 1 && gLCDControlBuffer.dispcnt.obj_on == 1);
+        EXPECT(sExecEvBitModCount == 2 && sExecEvBitModSeq[0] == 0x1 && sExecEvBitModSeq[1] == 0x0);
+        EXPECT(TestHasMsg(msgs, n, expectConfirmMsg));
+        EXPECT(TestHasMsg(msgs, n, expectOutcomeMsg));
+        EXPECT(sLastNextChapter == GRADO_CHAPTER_CH07);
         EXPECT(gPlaySt.partyGoldAmount == goldBefore + expectedBonus);
-        /* Second call is strictly idempotent! */
-        GradoCh06_ApplyRenaisChoice(GRADO_RENAIS_FULL);
         EXPECT(GradoState_ReadSymbol(GRADO_STATE_RENAIS, GRADO_CHAPTER_CH06, &val) == GRADO_STATE_VALUE_VALID && val == choice);
 
-        GradoCh06_RecordClear();
+        /* Second apply call is strictly idempotent (no double gold, no overwrite)! */
+        GradoCh06_ApplyRenaisChoice(GRADO_RENAIS_FULL);
+        EXPECT(gPlaySt.partyGoldAmount == goldBefore + expectedBonus);
+        EXPECT(GradoState_ReadSymbol(GRADO_STATE_RENAIS, GRADO_CHAPTER_CH06, &val) == GRADO_STATE_VALUE_VALID && val == choice);
+
+        PrepareUnitsForHostSave();
         WriteGameSave(SAVE_ID_GAME0);
         memset(gPermanentFlagBits, 0, sizeof(gPermanentFlagBits));
         {
@@ -492,13 +1216,19 @@ static void RunTestCh06Main(void)
     }
 }
 
-/* TEST-CH07-MAIN: Cormag-only Falk recruitment (negative control with Amelia!), Oran squadron stand-down, lethal Baldric withdrawal! */
+/* TEST-CH07-MAIN: Amelia-talk-first -> Cormag-talk-succeeds regression, Oran squadron stand-down,
+ * deferred post-combat Baldric withdrawal (pClassData intact during combat, ClearUnit in AFEV), MNC2(CH08)! */
 static void RunTestCh07Main(void)
 {
     struct Unit * amelia;
     struct Unit * cormag;
     struct Unit * baldric;
+    u16 msgs[16];
+    int n;
     u16 val = 0;
+
+    /* Finding 1: Full CH-07 deployment table (>= 10 unique walkable slots). */
+    VerifyFullDeploymentTable(&gGradoCh07Events, 10);
 
     ResetTestWorld(GRADO_CHAPTER_CH07, 0, 1);
     GradoCh07_InitOpeningState();
@@ -507,69 +1237,166 @@ static void RunTestCh07Main(void)
     baldric = GetUnitFromCharId(GRADO_CHAR_BALDRIC);
     EXPECT(amelia != NULL && cormag != NULL && baldric != NULL);
 
-    /* Negative control: Amelia cannot recruit Falk! */
+    /* Finding 2 regression: Amelia talks to Falk first via REAL sGradoCh07CharEvents!
+     * StartEventFromInfo pre-sets EVFLAG_TMP(21); non-Cormag failure branch MUST clear EVFLAG_TMP(21)
+     * so Cormag can STILL talk to and recruit Falk afterward! */
+    EXPECT(HasCharTalkEvent(GRADO_CHAR_AMELIA, GRADO_CHAR_FALK) == 1);
     gActiveUnit = amelia;
-    EXPECT(GradoCh07_TryRecruitFalk() == 0);
+    n = RunCharTalkEvent(GRADO_CHAR_AMELIA, GRADO_CHAR_FALK, msgs, 16);
+    EXPECT(n == 1 && msgs[0] == GRADO_MSG_SCN_CH07_TALK_FALK_FAIL);
     EXPECT(UNIT_FACTION(GetUnitFromCharId(GRADO_CHAR_FALK)) == FACTION_GREEN);
+    EXPECT(!CheckFlag(EVFLAG_TMP(21)));
+    EXPECT(HasCharTalkEvent(GRADO_CHAR_CORMAG, GRADO_CHAR_FALK) == 1);
 
-    /* Positive control: active Cormag recruits Falk & stands down Oran's squadron! */
+    /* Now active Cormag talks to Falk via REAL sGradoCh07CharEvents -> recruits Falk! */
     gActiveUnit = cormag;
-    EXPECT(GradoCh07_TryRecruitFalk() == 1);
+    n = RunCharTalkEvent(GRADO_CHAR_CORMAG, GRADO_CHAR_FALK, msgs, 16);
+    EXPECT(n == 1 && msgs[0] == GRADO_MSG_SCN_CH07_TALK_FALK_CORMAG);
     EXPECT(UNIT_FACTION(GetUnitFromCharId(GRADO_CHAR_FALK)) == FACTION_BLUE);
-    EXPECT(GradoCh07_TalkOranByCormag() == 3);
+    EXPECT(CheckFlag(EVFLAG_TMP(21)));
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH07_FALK, GRADO_CHAPTER_CH07, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+    EXPECT(HasCharTalkEvent(GRADO_CHAR_CORMAG, GRADO_CHAR_FALK) == 0);
+
+    /* Cormag -> Oran talk via REAL sGradoCh07CharEvents stands down Oran's squadron! */
+    n = RunCharTalkEvent(GRADO_CHAR_CORMAG, GRADO_CHAR_NPC_CH07_ORAN, msgs, 16);
+    EXPECT(n == 1 && msgs[0] == GRADO_MSG_SCN_CH07_TALK_ORAN_CORMAG);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH07_GUARD_KEPT, GRADO_CHAPTER_CH07, &val) == GRADO_STATE_VALUE_VALID && val == 1);
 
-    /* Lethal combat hit on Baldric triggers EventScr_GradoCh07_BaldricWithdraw -> non-lethal withdrawal! */
+    /* Finding 3 regression: Lethal combat hit on Baldric triggers EventScr_GradoCh07_BaldricWithdraw
+     * inside DisplayDefeatTalkForPid BEFORE BattleApplyGameStateUpdates -> UnitCheckStatCaps!
+     * pCharacterData and pClassData MUST remain non-NULL right after the defeat event;
+     * actual ClearUnit runs in post-combat AFEV on sGradoCh07MiscEvents! */
     baldric->curHP = 0;
     DisplayDefeatTalkForPid(GRADO_CHAR_BALDRIC);
     EXPECT(sLastBattleEvent == (const u16 *)EventScr_GradoCh07_BaldricWithdraw);
-    GradoCh07_WithdrawBaldric();
+    n = ExecuteTestEventScript((const EventScr *)sLastBattleEvent, msgs, 16);
+    EXPECT(TestHasMsg(msgs, n, GRADO_MSG_SCN_CH07_BALDRIC_WITHDRAW));
+    EXPECT(baldric->pCharacterData != NULL && baldric->pClassData != NULL);
+    EXPECT(CheckFlag(EVFLAG_TMP(19)) && CheckFlag(EVFLAG_TMP(23)));
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH07_BALDRIC_GONE, GRADO_CHAPTER_CH07, &val) == GRADO_STATE_VALUE_VALID && val == 1);
 
-    GradoCh07_RecordClear();
+    /* Post-combat AFEV runs CleanupBaldric -> Baldric cleanly removed after combat finalization! */
+    RunMiscWaitEvents(msgs, 16);
+    EXPECT(GetUnitFromCharId(GRADO_CHAR_BALDRIC) == NULL);
+    EXPECT(baldric->pCharacterData == NULL && baldric->pClassData == NULL);
+    EXPECT(!CheckFlag(EVFLAG_TMP(23)) && CheckFlag(EVFLAG_TMP(24)));
+
+    /* Defeating Delvin triggers Ending via EVFLAG_DEFEAT_BOSS AFEV -> MNC2(GRADO_CHAPTER_CH08)! */
+    sLastNextChapter = -1;
+    SetFlag(EVFLAG_DEFEAT_BOSS);
+    n = RunMiscWaitEvents(msgs, 16);
+    EXPECT(TestHasMsg(msgs, n, GRADO_MSG_SCN_CH07_END_01_KEPT));
+    EXPECT(sLastNextChapter == GRADO_CHAPTER_CH08);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH07_CLEAR, GRADO_CHAPTER_CH07, &val) == GRADO_STATE_VALUE_VALID && val == 1);
 }
 
-/* TEST-CH08-MAIN: Halric recruit, 3-way CHOICE-SALTROAD, scripted chest, lethal Krahl non-lethal withdrawal, localized titles 0..9! */
+/* TEST-CH08-MAIN: Halric recruit, StartAvailableChestTileEvent(16,3), deferred post-combat Krahl
+ * withdrawal, Master Seal GIVEITEMTO, visible non-skippable CHOICE-SALTROAD select->cancel->confirm,
+ * MNC2(CHAPTER_E_9), Suspend & Normal SRAM, localized titles 0..9! */
 static void RunTestCh08Main(void)
 {
     u16 choice;
     u32 titleBuf[64 * 8];
     int tid;
 
+    /* Finding 1: Full CH-08 deployment table (>= 10 unique walkable slots). */
+    VerifyFullDeploymentTable(&gGradoCh08Events, 10);
+
     for (choice = GRADO_SALTROAD_SUPPRESS; choice <= GRADO_SALTROAD_AUTONOMY; choice++)
     {
         u16 val = 0;
+        u16 msgs[24];
+        int n;
         struct Unit * krahl;
+        struct Unit * amelia;
         u32 goldBefore;
+        int finalIdx = (choice == GRADO_SALTROAD_SUPPRESS) ? 0 : (choice == GRADO_SALTROAD_CONCEDE) ? 1 : 2;
+        int cancelIdx = (finalIdx + 1) % 3;
+        u16 expectConfirmMsg = (choice == GRADO_SALTROAD_SUPPRESS) ? GRADO_MSG_CHOICE_CH08_SALTROAD_SUPPRESS_CONFIRM
+                             : (choice == GRADO_SALTROAD_CONCEDE) ? GRADO_MSG_CHOICE_CH08_SALTROAD_CONCEDE_CONFIRM
+                             : GRADO_MSG_CHOICE_CH08_SALTROAD_AUTONOMY_CONFIRM;
+        u16 expectOutcomeMsg = (choice == GRADO_SALTROAD_SUPPRESS) ? GRADO_MSG_SCN_CH08_CHOICE_SALTROAD_SUPPRESS
+                             : (choice == GRADO_SALTROAD_CONCEDE) ? GRADO_MSG_SCN_CH08_CHOICE_SALTROAD_CONCEDE
+                             : GRADO_MSG_SCN_CH08_CHOICE_SALTROAD_AUTONOMY;
 
         ResetTestWorld(GRADO_CHAPTER_CH08, 0, 1);
         ResetTestSram();
         GradoCh08_InitOpeningState();
-        GradoCh08_RecruitHalric();
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        EXPECT(amelia != NULL);
+        gActiveUnit = amelia;
+
+        /* Recruit Halric via REAL sGradoCh08CharEvents bytecode! */
+        n = RunCharTalkEvent(GRADO_CHAR_AMELIA, GRADO_CHAR_HALRIC, msgs, 24);
+        EXPECT(TestHasMsg(msgs, n, GRADO_MSG_SCN_CH08_TALK_HALRIC));
         EXPECT(UNIT_FACTION(GetUnitFromCharId(GRADO_CHAR_HALRIC)) == FACTION_BLUE);
 
-        StartAvailableTileEvent(16, 3);
-        EXPECT(sLastCalledEvent == (const u16 *)EventScr_GradoCh08_OpenChest);
+        /* Real StartAvailableChestTileEvent(16,3) + Village (8,10) bytecode! */
         goldBefore = gPlaySt.partyGoldAmount;
-        GradoCh08_VisitVillage();
-        GradoCh08_OpenChest();
+        StartAvailableChestTileEvent(16, 3);
+        EXPECT(sLastCalledEvent == (const u16 *)EventScr_GradoCh08_OpenChest);
+        ExecuteTestEventScript((const EventScr *)sLastCalledEvent, msgs, 24);
+        n = RunLocationScriptAt(8, 10, msgs, 24);
+        EXPECT(TestHasMsg(msgs, n, GRADO_MSG_SCN_CH08_VILLAGE));
         EXPECT(gPlaySt.partyGoldAmount == goldBefore + 1800);
 
-        /* Lethal combat hit on Krahl triggers EventScr_GradoCh08_KrahlWithdraw so Krahl survives to CH-11! */
+        /* Finding 3 regression: Lethal combat hit on Krahl keeps pClassData/pCharacterData valid
+         * during DisplayDefeatTalkForPid; post-combat AFEV clears Krahl cleanly! */
         krahl = GetUnitFromCharId(GRADO_CHAR_KRAHL);
         EXPECT(krahl != NULL);
         krahl->curHP = 0;
         DisplayDefeatTalkForPid(GRADO_CHAR_KRAHL);
         EXPECT(sLastBattleEvent == (const u16 *)EventScr_GradoCh08_KrahlWithdraw);
-        GradoCh08_WithdrawKrahl();
+        n = ExecuteTestEventScript((const EventScr *)sLastBattleEvent, msgs, 24);
+        EXPECT(TestHasMsg(msgs, n, GRADO_MSG_SCN_CH08_KRAHL_WITHDRAW));
+        EXPECT(krahl->pCharacterData != NULL && krahl->pClassData != NULL);
+        EXPECT(CheckFlag(EVFLAG_TMP(19)) && CheckFlag(EVFLAG_TMP(24)));
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH08_KRAHL_GONE, GRADO_CHAPTER_CH08, &val) == GRADO_STATE_VALUE_VALID && val == 1);
 
-        GradoCh08_ApplySaltroadChoice(choice);
-        GradoCh08_ApplySaltroadChoice(GRADO_SALTROAD_SUPPRESS); /* idempotent! */
-        GradoCh08_RecordClear();
+        RunMiscWaitEvents(msgs, 24);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_KRAHL) == NULL);
+        EXPECT(krahl->pCharacterData == NULL && krahl->pClassData == NULL);
+        EXPECT(!CheckFlag(EVFLAG_TMP(24)) && CheckFlag(EVFLAG_TMP(25)));
+
+        /* Direct mid-cancel check: selecting pending choice then canceling leaves GRADO_STATE_SALTROAD UNSET! */
+        GradoCh08_SelectPendingSaltroad(GRADO_SALTROAD_SUPPRESS);
+        EXPECT(GradoCh08_GetPendingSaltroad() == GRADO_SALTROAD_SUPPRESS);
+        EXPECT(GradoState_ReadSymbol(GRADO_STATE_SALTROAD, GRADO_CHAPTER_CH08, &val) == GRADO_STATE_VALUE_UNSET);
+        EXPECT(GradoCh08_ConfirmPendingSaltroad(FALSE) == FALSE);
+        EXPECT(GradoCh08_GetPendingSaltroad() == GRADO_SALTROAD_UNSET);
+        EXPECT(GradoState_ReadSymbol(GRADO_STATE_SALTROAD, GRADO_CHAPTER_CH08, &val) == GRADO_STATE_VALUE_UNSET);
+
+        /* Finding 9: Execute REAL EventScr_GradoCh08_Ending bytecode (Master Seal GIVEITEMTO,
+         * visible non-skippable CHOICE-SALTROAD select -> cancel(No) -> select -> cancel(B) ->
+         * re-select -> confirm(Yes), +2000G taxpost, MNC2(CHAPTER_E_9))! */
+        sExecEvBits = (1u << 2) | (1u << 8);
+        ResetMenuQueue();
+        PushMenuBBlockedThenSelect(GRADO_MSG_CHOICE_CH08_SALTROAD_SUPPRESS_LABEL, cancelIdx);
+        PushMenuSelect(GRADO_MSG_CHOICE_CONFIRM_YES, 1); /* No -> cancel */
+        PushMenuSelect(GRADO_MSG_CHOICE_CH08_SALTROAD_SUPPRESS_LABEL, cancelIdx);
+        PushMenuBCancel(GRADO_MSG_CHOICE_CONFIRM_YES);   /* B -> cancel */
+        PushMenuSelect(GRADO_MSG_CHOICE_CH08_SALTROAD_SUPPRESS_LABEL, finalIdx);
+        PushMenuSelect(GRADO_MSG_CHOICE_CONFIRM_YES, 0); /* Yes -> confirm */
+
+        sLastNextChapter = -1;
+        n = ExecuteTestEventScript(gGradoCh08Events.endingSceneEvents, msgs, 24);
+        EXPECT(sMenuQueuePos == sMenuQueueLen && sMenuCallCount == 6);
+        EXPECT(sExecFaduCount == 1);
+        EXPECT((sExecEvBits & (1u << 2)) == 0 && (sExecEvBits & (1u << 8)) == 0);
+        EXPECT(sBlendClearCount >= 1);
+        EXPECT(gLCDControlBuffer.dispcnt.bg0_on == 1 && gLCDControlBuffer.dispcnt.obj_on == 1);
+        EXPECT(sExecEvBitModCount == 2 && sExecEvBitModSeq[0] == 0x1 && sExecEvBitModSeq[1] == 0x0);
+        EXPECT(TestUnitHasItemId(amelia, ITEM_MASTERSEAL));
+        EXPECT(TestHasMsg(msgs, n, expectConfirmMsg));
+        EXPECT(TestHasMsg(msgs, n, expectOutcomeMsg));
+        EXPECT(sLastNextChapter == CHAPTER_E_9);
         EXPECT(gPlaySt.partyGoldAmount == goldBefore + 3800); /* +2000 taxpost */
 
+        /* Idempotency check */
+        GradoCh08_ApplySaltroadChoice(GRADO_SALTROAD_SUPPRESS);
+        EXPECT(GradoState_ReadSymbol(GRADO_STATE_SALTROAD, GRADO_CHAPTER_CH08, &val) == GRADO_STATE_VALUE_VALID && val == choice);
+
+        PrepareUnitsForHostSave();
         WriteGameSave(SAVE_ID_GAME0);
         memset(gPermanentFlagBits, 0, sizeof(gPermanentFlagBits));
         {
@@ -578,6 +1405,7 @@ static void RunTestCh08Main(void)
             EXPECT(GradoState_ReadSymbol(GRADO_STATE_SALTROAD, GRADO_CHAPTER_CH08, &val) == GRADO_STATE_VALUE_VALID && val == choice);
             EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH08_CONVOY_SAFE, GRADO_CHAPTER_CH08, &val) == GRADO_STATE_VALUE_VALID && val == 1);
             EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH08_CLEAR, GRADO_CHAPTER_CH08, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+            EXPECT(TestUnitHasItemId(GetUnitFromCharId(GRADO_CHAR_AMELIA), ITEM_MASTERSEAL));
         }
     }
 

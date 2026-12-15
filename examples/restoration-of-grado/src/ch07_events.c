@@ -21,6 +21,21 @@
 #include "../include/grado_campaign_state.h"
 #include "../include/grado_roster.h"
 
+/* Full 10-slot walkable deployment table for CH-07 prep screen (South Plateau). */
+static const struct UnitDefinition sGradoCh07PlayerDeploySlots[] = {
+    { .charIndex = GRADO_CHAR_AMELIA,  .classIndex = CLASS_RECRUIT,        .allegiance = FACTION_ID_BLUE, .level = 8,  .xPosition = 8,  .yPosition = 11, .items = { ITEM_LANCE_IRON, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_CORMAG,  .classIndex = CLASS_WYVERN_RIDER,   .allegiance = FACTION_ID_BLUE, .level = 10, .xPosition = 9,  .yPosition = 11, .items = { ITEM_LANCE_STEEL, ITEM_LANCE_JAVELIN, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_DUESSEL, .classIndex = CLASS_GREAT_KNIGHT,   .allegiance = FACTION_ID_BLUE, .level = 10, .xPosition = 7,  .yPosition = 11, .items = { ITEM_LANCE_STEEL, ITEM_AXE_STEEL } },
+    { .charIndex = GRADO_CHAR_NATASHA, .classIndex = CLASS_CLERIC,         .allegiance = FACTION_ID_BLUE, .level = 6,  .xPosition = 6,  .yPosition = 11, .items = { ITEM_STAFF_HEAL } },
+    { .charIndex = GRADO_CHAR_KNOLL,   .classIndex = CLASS_SHAMAN,         .allegiance = FACTION_ID_BLUE, .level = 10, .xPosition = 10, .yPosition = 11, .items = { ITEM_DARK_FLUX, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_VERA,    .classIndex = CLASS_MAGE_F,         .allegiance = FACTION_ID_BLUE, .level = 6,  .xPosition = 8,  .yPosition = 10, .items = { ITEM_ANIMA_FIRE, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_FRANZ,   .classIndex = CLASS_CAVALIER,       .allegiance = FACTION_ID_BLUE, .level = 7,  .xPosition = 7,  .yPosition = 10, .items = { ITEM_LANCE_IRON, ITEM_SWORD_IRON } },
+    { .charIndex = GRADO_CHAR_VANESSA, .classIndex = CLASS_PEGASUS_KNIGHT, .allegiance = FACTION_ID_BLUE, .level = 7,  .xPosition = 9,  .yPosition = 10, .items = { ITEM_LANCE_SLIM, ITEM_LANCE_JAVELIN } },
+    { .charIndex = GRADO_CHAR_NEIMI,   .classIndex = CLASS_ARCHER_F,       .allegiance = FACTION_ID_BLUE, .level = 6,  .xPosition = 8,  .yPosition = 12, .items = { ITEM_BOW_IRON, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_COLM,    .classIndex = CLASS_THIEF,          .allegiance = FACTION_ID_BLUE, .level = 6,  .xPosition = 9,  .yPosition = 12, .items = { ITEM_SWORD_IRON, ITEM_LOCKPICK } },
+    { 0 },
+};
+
 static const struct UnitDefinition sGradoCh07FallbackPlayer[] = {
     {
         .charIndex = GRADO_CHAR_AMELIA,
@@ -213,10 +228,14 @@ int GradoCh07_TryRecruitFalk(void)
         if (falk != NULL && UNIT_FACTION(falk) != FACTION_BLUE)
             UnitChangeFaction(falk, FACTION_BLUE);
         GradoState_WriteSymbol(GRADO_FLAG_CH07_FALK, GRADO_CHAPTER_CH07, 1);
+        SetFlag(EVFLAG_TMP(21));
         gEventSlots[EVT_SLOT_C] = 1;
         return 1;
     }
 
+    /* StartEventFromInfo pre-sets shared EVFLAG_TMP(21); clear it on non-Cormag failure
+     * so Cormag can still talk to and recruit Falk afterward. */
+    ClearFlag(EVFLAG_TMP(21));
     gEventSlots[EVT_SLOT_C] = 0;
     return 0;
 }
@@ -226,6 +245,15 @@ void GradoCh07_RecordOmenFlag(void)
     GradoState_WriteSymbol(GRADO_FLAG_CH07_OMEN, GRADO_CHAPTER_CH07, 1);
 }
 
+/* Safe mid-combat defeat-event hook: records withdrawal & arms post-combat AFEV cleanup
+ * WITHOUT calling ClearUnit so BattleApplyGameStateUpdates -> UnitCheckStatCaps keeps valid pClassData. */
+void GradoCh07_MarkBaldricWithdrawing(void)
+{
+    SetFlag(EVFLAG_TMP(19));
+    SetFlag(EVFLAG_TMP(23));
+    GradoState_WriteSymbol(GRADO_FLAG_CH07_BALDRIC_GONE, GRADO_CHAPTER_CH07, 1);
+}
+
 void GradoCh07_WithdrawBaldric(void)
 {
     struct Unit * baldric = GetUnitFromCharId(GRADO_CHAR_BALDRIC);
@@ -233,6 +261,7 @@ void GradoCh07_WithdrawBaldric(void)
     if (baldric != NULL)
         ClearUnit(baldric);
     SetFlag(EVFLAG_TMP(19));
+    ClearFlag(EVFLAG_TMP(23));
     GradoState_WriteSymbol(GRADO_FLAG_CH07_BALDRIC_GONE, GRADO_CHAPTER_CH07, 1);
 }
 
@@ -315,12 +344,19 @@ LABEL(0x2)
     ENDA
 };
 
-/* Non-lethal Baldric defeat event bound in gDefeatTalkList so even a 1-shot crit preserves him! */
+/* Non-lethal Baldric defeat event bound in gDefeatTalkList so even a 1-shot crit preserves him!
+ * Unit removal is deferred to post-combat AFEV so BattleApplyGameStateUpdates stays crash-free. */
 CONST_DATA EventScr EventScr_GradoCh07_BaldricWithdraw[] = {
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH07_BALDRIC_WITHDRAW)
     TEXTEND
     REMA
+    ASMC(GradoCh07_MarkBaldricWithdrawing)
+    EVBIT_T(7)
+    ENDA
+};
+
+static CONST_DATA EventScr EventScr_GradoCh07_CleanupBaldric[] = {
     ASMC(GradoCh07_WithdrawBaldric)
     EVBIT_T(7)
     ENDA
@@ -377,6 +413,7 @@ static CONST_DATA EventListScr sGradoCh07CharEvents[] = {
 static CONST_DATA EventListScr sGradoCh07Empty[] = { END_MAIN };
 
 static CONST_DATA EventListScr sGradoCh07MiscEvents[] = {
+    AFEV(EVFLAG_TMP(24), EventScr_GradoCh07_CleanupBaldric, EVFLAG_TMP(23))
     AFEV(EVFLAG_WIN, EventScr_GradoCh07_Ending, EVFLAG_DEFEAT_BOSS)
     CauseGameOverIfLordDies
     END_MAIN
@@ -395,8 +432,8 @@ CONST_DATA struct ChapterEventGroup gGradoCh07Events = {
     .tutorialEvents = NULL,
     .traps = sGradoCh07Traps,
     .extraTrapsInHard = sGradoCh07Traps,
-    .playerUnitsInNormal = sGradoCh07FallbackPlayer,
-    .playerUnitsInHard = sGradoCh07FallbackPlayer,
+    .playerUnitsInNormal = sGradoCh07PlayerDeploySlots,
+    .playerUnitsInHard = sGradoCh07PlayerDeploySlots,
     .beginningSceneEvents = EventScr_GradoCh07_Opening,
     .endingSceneEvents = EventScr_GradoCh07_Ending,
 };

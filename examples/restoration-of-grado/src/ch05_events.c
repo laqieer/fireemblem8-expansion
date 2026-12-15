@@ -52,6 +52,20 @@ static void GradoCh05_ApplyEnemyDifficulty(int startRedIdx)
     }
 }
 
+/* Full 9-slot walkable deployment table for CH-05 prep screen (West Archive Wing). */
+static const struct UnitDefinition sGradoCh05PlayerDeploySlots[] = {
+    { .charIndex = GRADO_CHAR_AMELIA,  .classIndex = CLASS_RECRUIT,      .allegiance = FACTION_ID_BLUE, .level = 5, .xPosition = 2, .yPosition = 5, .items = { ITEM_LANCE_IRON, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_KNOLL,   .classIndex = CLASS_SHAMAN,       .allegiance = FACTION_ID_BLUE, .level = 9, .xPosition = 2, .yPosition = 6, .items = { ITEM_DARK_FLUX, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_DUESSEL, .classIndex = CLASS_GREAT_KNIGHT, .allegiance = FACTION_ID_BLUE, .level = 9, .xPosition = 1, .yPosition = 5, .items = { ITEM_LANCE_STEEL, ITEM_AXE_STEEL } },
+    { .charIndex = GRADO_CHAR_NATASHA, .classIndex = CLASS_CLERIC,       .allegiance = FACTION_ID_BLUE, .level = 5, .xPosition = 1, .yPosition = 6, .items = { ITEM_STAFF_HEAL } },
+    { .charIndex = GRADO_CHAR_CORMAG,  .classIndex = CLASS_WYVERN_RIDER, .allegiance = FACTION_ID_BLUE, .level = 9, .xPosition = 3, .yPosition = 5, .items = { ITEM_LANCE_STEEL, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_REVA,    .classIndex = CLASS_ARCHER_F,     .allegiance = FACTION_ID_BLUE, .level = 5, .xPosition = 3, .yPosition = 6, .items = { ITEM_BOW_IRON, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_ODO,     .classIndex = CLASS_ARMOR_KNIGHT, .allegiance = FACTION_ID_BLUE, .level = 6, .xPosition = 2, .yPosition = 7, .items = { ITEM_LANCE_IRON, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_PERRIN,  .classIndex = CLASS_CAVALIER,     .allegiance = FACTION_ID_BLUE, .level = 5, .xPosition = 3, .yPosition = 7, .items = { ITEM_LANCE_IRON, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_REIN,    .classIndex = CLASS_THIEF,        .allegiance = FACTION_ID_BLUE, .level = 5, .xPosition = 1, .yPosition = 7, .items = { ITEM_SWORD_IRON, ITEM_LOCKPICK } },
+    { 0 },
+};
+
 static const struct UnitDefinition sGradoCh05FallbackPlayer[] = {
     {
         .charIndex = GRADO_CHAR_AMELIA,
@@ -320,10 +334,11 @@ void GradoCh05_RecordClear(void)
     }
 }
 
-static void GradoCh05_CheckProximityOmen(void)
+void GradoCh05_CheckProximityOmen(void)
 {
     int dx, dy;
 
+    gEventSlots[EVT_SLOT_C] = 0;
     if (gActiveUnit == NULL || UNIT_FACTION(gActiveUnit) != FACTION_BLUE)
         return;
     if (CheckFlag(EVFLAG_TMP(16)))
@@ -338,10 +353,42 @@ static void GradoCh05_CheckProximityOmen(void)
         SetFlag(EVFLAG_TMP(16));
         gEventSlots[EVT_SLOT_C] = 1;
     }
-    else
+}
+
+/* Gameplay-profile scripted-chest dispatcher overriding the weak default in native_flags.c. */
+bool Grado_TryDispatchScriptedChest(s8 x, s8 y)
+{
+    const EventScr * scripted = NULL;
+    u16 flag = 0;
+
+    if (GetBattleMapKind() == BATTLEMAP_KIND_SKIRMISH)
+        return FALSE;
+
+    if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH05)
     {
-        gEventSlots[EVT_SLOT_C] = 0;
+        if (x == 8 && y == 2)       { scripted = EventScr_GradoCh05_OpenLyonBox;     flag = EVFLAG_TMP(24); }
+        else if (x == 13 && y == 1) { scripted = EventScr_GradoCh05_OpenChestElfire; flag = EVFLAG_TMP(25); }
+        else if (x == 13 && y == 10){ scripted = EventScr_GradoCh05_OpenChestGold;   flag = EVFLAG_TMP(26); }
     }
+    else if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH05X)
+    {
+        if (x == 3 && y == 2)       { scripted = EventScr_GradoCh05x_LetterA;        flag = EVFLAG_TMP(20); }
+        else if (x == 10 && y == 9) { scripted = EventScr_GradoCh05x_OpenChest;      flag = EVFLAG_TMP(23); }
+    }
+    else if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH08)
+    {
+        if (x == 16 && y == 3)      { scripted = EventScr_GradoCh08_OpenChest;       flag = EVFLAG_TMP(23); }
+    }
+
+    if (scripted == NULL)
+        return FALSE;
+
+    if (!CheckFlag(flag))
+    {
+        SetFlag(flag);
+        CallEvent((const u16 *)scripted, EV_EXEC_CUTSCENE);
+    }
+    return TRUE;
 }
 
 static void GradoCh05_SpawnT4(void) { GradoCh05_SpawnReinforceWave(4); }
@@ -509,8 +556,8 @@ CONST_DATA struct ChapterEventGroup gGradoCh05Events = {
     .tutorialEvents = NULL,
     .traps = sGradoCh05Traps,
     .extraTrapsInHard = sGradoCh05Traps,
-    .playerUnitsInNormal = sGradoCh05FallbackPlayer,
-    .playerUnitsInHard = sGradoCh05FallbackPlayer,
+    .playerUnitsInNormal = sGradoCh05PlayerDeploySlots,
+    .playerUnitsInHard = sGradoCh05PlayerDeploySlots,
     .beginningSceneEvents = EventScr_GradoCh05_Opening,
     .endingSceneEvents = EventScr_GradoCh05_Ending,
 };

@@ -72,15 +72,21 @@ archival builds.
      `make expansion-modern-rom MODERN_CONFIG=release FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_BUILD_ROOT=build/m3 -j$(nproc)`.
   4. Verify live ARM7TDMI boot & progression on the built M3 ROM via `verify_m2_slice.py check-m2-emulator`.
 - **Observable expected results:**
-  - All 5 M3 maps and all 48 parsed production `UnitDefinition` spawns + 24
-    landmarks validate on walkable `TileConfiguration1` terrain with zero tracked `.bin`.
+  - All 5 M3 maps and all 96 parsed production `UnitDefinition` spawns (full
+    9–10 slot walkable deployment tables + fallbacks + NPCs + enemies +
+    reinforcements) + 24 landmarks validate on walkable `TileConfiguration1`
+    terrain with zero tracked `.bin`.
   - All 9 M3 authored portraits pass 4-bit indexed PNG/`tRNS`/`PLTE == .pal`/manifest checks.
   - Strict-linked native C suite passes all 6 contracts (`TEST-CH05-MAIN`,
     `TEST-CH05X-LOCKED/UNLOCKED`, `TEST-CH05X-MAIN`, `TEST-CH06-MAIN`,
-    `TEST-CH07-MAIN`, `TEST-CH08-MAIN`) including real `StartAvailableTileEvent`
-    scripted chests, lethal Baldric/Krahl defeat events, and `bmsave.c` SRAM persistence.
-  - 32 MiB `primary` ROM admits all 3,740 trilingual targets (`fallback=0`,
-    `unresolved=0`) and boots cleanly in headless `libmGBA`.
+    `TEST-CH07-MAIN`, `TEST-CH08-MAIN`) executing real `EventScr` bytecode
+    (`ASMC`, `SVAL`, `GIVEITEMTO`, `MNC2`, `BEQ`/`BNE`), real `StartAvailableChestTileEvent`
+    and `StartAvailableTileEvent` scripted chests, visible non-skippable choice
+    confirmation/cancellation loops, deferred post-combat Baldric/Krahl
+    withdrawals, and `bmsave.c` Normal + Suspend SRAM persistence.
+  - Both `FE8_PROJECT_PROFILE=primary` (32 MiB, all 3,740 trilingual targets,
+    `fallback=0`, `unresolved=0`) and `FE8_PROJECT_PROFILE=reference` build and
+    link cleanly with M3 scripted-chest dispatch isolated from `reference`.
 - **Negative controls:** Non-Cormag fails Falk recruitment; CH-05 clear without
   Lyon's lockbox skips CH-05X (`EVT_SLOT_C == 0`); second Renais/Saltroad choice
   call preserves first choice idempotently; unauthored `titleId == 10` returns

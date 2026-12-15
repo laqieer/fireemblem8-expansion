@@ -152,6 +152,7 @@ extern CONST_DATA EventScr EventScr_GradoCh08_KrahlWithdraw[];
 
 /* Typed C hooks shared by event scripts and native M1 tests. */
 void Grado_LoadUnitsSafe(const struct UnitDefinition * defs);
+bool Grado_TryDispatchScriptedChest(s8 x, s8 y);
 void GradoCh00_InitOpeningState(void);
 void GradoCh00_RecordOmenFlag(void);
 void GradoCh00_RecordReinforceWarn(void);
@@ -238,6 +239,7 @@ void GradoCh05_SalvageLyonBox(void);
 void GradoCh05_OpenChestElfire(void);
 void GradoCh05_OpenChestGold(void);
 void GradoCh05_RecordOmenFlag(void);
+void GradoCh05_CheckProximityOmen(void);
 void GradoCh05_SpawnReinforceWave(int turnNumber);
 int GradoCh05_IsCh05xUnlocked(void);
 void GradoCh05_RecordClear(void);
@@ -255,6 +257,9 @@ void GradoCh06_VisitNorthVillage(void);
 void GradoCh06_VisitSouthVillage(void);
 void GradoCh06_RecordOmenFlag(void);
 void GradoCh06_SpawnReinforceWave(int turnNumber);
+void GradoCh06_SelectPendingRenais(u16 choice);
+u16 GradoCh06_GetPendingRenais(void);
+int GradoCh06_ConfirmPendingRenais(int confirmed);
 void GradoCh06_ApplyRenaisChoice(u16 choice);
 void GradoCh06_RecordClear(void);
 
@@ -262,6 +267,7 @@ void GradoCh07_InitOpeningState(void);
 int GradoCh07_TalkOranByCormag(void);
 int GradoCh07_TryRecruitFalk(void);
 void GradoCh07_RecordOmenFlag(void);
+void GradoCh07_MarkBaldricWithdrawing(void);
 void GradoCh07_WithdrawBaldric(void);
 void GradoCh07_SpawnReinforceWave(int turnNumber);
 void GradoCh07_RecordClear(void);
@@ -272,8 +278,12 @@ void GradoCh08_VisitVillage(void);
 void GradoCh08_OpenChest(void);
 void GradoCh08_SeizeTaxPost(void);
 void GradoCh08_RecordOmenFlag(void);
+void GradoCh08_MarkKrahlWithdrawing(void);
 void GradoCh08_WithdrawKrahl(void);
 void GradoCh08_SpawnReinforceWave(int turnNumber);
+void GradoCh08_SelectPendingSaltroad(u16 choice);
+u16 GradoCh08_GetPendingSaltroad(void);
+int GradoCh08_ConfirmPendingSaltroad(int confirmed);
 void GradoCh08_ApplySaltroadChoice(u16 choice);
 void GradoCh08_RecordClear(void);
 
