@@ -3760,6 +3760,80 @@ class RendererQualificationTests(unittest.TestCase):
                     native_english=True,
                 )
 
+            # 23 (Round-25):
+            # (a) Trailing [.] (0x1F) before [X] (0x00) in an English ending title is trimmed
+            #     by SetMsgTerminator before ending_details.c measures it (4922900268) — must PASS!
+            apply_width_contract(
+                repo_root=ROOT,
+                locale="en",
+                target_payloads=(b"\x00", b"Hero\x1f\x00"),
+                registry=registry,
+                compiled_models={},
+                compiled_direct_system={},
+                compiled_direct_talk={},
+                compiled_direct_box={},
+                compiled_direct_helpbox={},
+                compiled_direct_cg={},
+                compiled_direct_cg_widths={},
+                compiled_direct_subtitle={},
+                compiled_ending_targets=(),
+                compiled_ending_title_targets=(1,),
+                compiled_ending_body_targets=(),
+                compiled_helpbox_max_lines={},
+                fixed_label_ids=(),
+                description_target_ids=(),
+                character_name_targets=(),
+                item_name_targets=(),
+                font_metrics=sparse_en_metrics,
+                rewrite=False,
+                native_english=True,
+            )
+
+            # (b) Slot-C callback calling an unresolved external function fails closed (4922900229)!
+            src_b.write_text('#include "global.h"\n', encoding="ascii")
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern void UnresolvedSlotCHelper(void);\n"
+                "static void PartialSlotCCb(struct EventEngineProc *proc) {\n"
+                "    (void)proc;\n"
+                "    SetEventSlotC(1);\n"
+                "    UnresolvedSlotCHelper();\n"
+                "}\n"
+                "const EventScr gUnresolvedHelperEvt[] = {\n"
+                "    ASMC(PartialSlotCCb)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"unresolved external function UnresolvedSlotCHelper"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (c) Slot-C callback performing an indirect call (`(*gSlotCHook)()` or `ops->hook()`)
+            #     fails closed (4922900229)!
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "struct HookOps { void (*hook)(void); };\n"
+                "extern struct HookOps *gHookOps;\n"
+                "static void IndirectSlotCCb(struct EventEngineProc *proc) {\n"
+                "    (void)proc;\n"
+                "    SetEventSlotC(1);\n"
+                "    gHookOps->hook();\n"
+                "}\n"
+                "const EventScr gIndirectHookEvt[] = {\n"
+                "    ASMC(IndirectSlotCCb)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"indirect call.*EVT_SLOT_C"):
+                validate_compiled_references(ctx, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()
