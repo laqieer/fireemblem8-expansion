@@ -854,6 +854,64 @@ def _article_kind_for_target(
     return None
 
 
+def _parse_dest_buffer_limits(
+    raw: Mapping[Any, Any] | None,
+) -> dict[int, tuple[int, str]]:
+    if not raw:
+        return {}
+    result: dict[int, tuple[int, str]] = {}
+    for key, value in raw.items():
+        tid = key if isinstance(key, int) else int(str(key), 0)
+        if isinstance(value, (list, tuple)) and len(value) == 2:
+            result[tid] = (int(value[0]), str(value[1]))
+        elif isinstance(value, dict) and "capacity_bytes" in value:
+            result[tid] = (int(value["capacity_bytes"]), str(value.get("source", "<destination buffer>")))
+        elif isinstance(value, int):
+            result[tid] = (int(value), "<destination buffer>")
+    return result
+
+
+def _parse_dest_buffer_limit_entries(
+    raw: Mapping[Any, Any] | None,
+) -> dict[int, tuple[tuple[int, str, frozenset[str]], ...]]:
+    if not raw:
+        return {}
+    result: dict[int, tuple[tuple[int, str, frozenset[str]], ...]] = {}
+    for key, entries in raw.items():
+        tid = key if isinstance(key, int) else int(str(key), 0)
+        parsed: list[tuple[int, str, frozenset[str]]] = []
+        for item in entries or ():
+            if isinstance(item, dict) and "capacity_bytes" in item:
+                parsed.append((
+                    int(item["capacity_bytes"]),
+                    str(item.get("source", "<destination buffer>")),
+                    frozenset(str(loc) for loc in item.get("excluded_locales", ())),
+                ))
+        if parsed:
+            result[tid] = tuple(parsed)
+    return result
+
+
+def _dest_buffer_limit_for_target(
+    target_id: int,
+    locale: str,
+    dest_buffer_limits: Mapping[int, tuple[int, str]] | None,
+    dest_buffer_limit_entries: Mapping[int, Sequence[tuple[int, str, frozenset[str]]]] | None,
+) -> tuple[int, str] | None:
+    if dest_buffer_limit_entries and target_id in dest_buffer_limit_entries:
+        applicable = [
+            (cap, src)
+            for cap, src, excl in dest_buffer_limit_entries[target_id]
+            if locale not in excl
+        ]
+        if not applicable:
+            return None
+        return min(applicable, key=lambda pair: (pair[0], pair[1]))
+    if dest_buffer_limits and target_id in dest_buffer_limits:
+        return dest_buffer_limits[target_id]
+    return None
+
+
 def _validate_final_catalog_payloads(
     *,
     locale_bundles: Sequence[LocaleCatalogBundle],
@@ -869,6 +927,8 @@ def _validate_final_catalog_payloads(
     unconditional_special_transform_targets: frozenset[int] | None = None,
     conditional_special_transform_targets: frozenset[int] | None = None,
     tact_transform_targets: frozenset[int] | None = None,
+    dest_buffer_limits: Mapping[int, tuple[int, str]] | None = None,
+    dest_buffer_limit_entries: Mapping[int, Sequence[tuple[int, str, frozenset[str]]]] | None = None,
 ) -> Dict[str, int]:
     totals = Counter()
     max_talk_line_width = 0
@@ -907,6 +967,12 @@ def _validate_final_catalog_payloads(
                 entry.encoded_bytes,
                 source_name=f"English target 0x{entry.target_id:04X}",
                 max_storage_bytes=storage_limit,
+                dest_buffer_limit=_dest_buffer_limit_for_target(
+                    entry.target_id,
+                    "en",
+                    dest_buffer_limits,
+                    dest_buffer_limit_entries,
+                ),
                 english_native_buffers=False,
                 native_english=False,
                 strict_opcodes=True,
@@ -979,7 +1045,22 @@ def _validate_final_catalog_payloads(
         except ControlStreamError as error:
             raise GameCatalogError(str(error)) from error
         for entry in bundle.entries:
+            loc_dest_limit = _dest_buffer_limit_for_target(
+                entry.target_id,
+                bundle.locale,
+                dest_buffer_limits,
+                dest_buffer_limit_entries,
+            )
             if entry.encoded_bytes is None:
+                if loc_dest_limit is not None:
+                    fallback_bytes = english_entries[entry.target_id].encoded_bytes
+                    if len(fallback_bytes) > loc_dest_limit[0]:
+                        raise GameCatalogError(
+                            f"{bundle.locale} fallback target 0x{entry.target_id:04X}: "
+                            f"final payload ({len(fallback_bytes)} bytes including NUL) exceeds "
+                            f"destination buffer capacity {loc_dest_limit[0]} bytes "
+                            f"(0x{loc_dest_limit[0]:X}) at {loc_dest_limit[1]}"
+                        )
                 continue
             assert entry.control_domain is not None
             try:
@@ -987,6 +1068,7 @@ def _validate_final_catalog_payloads(
                     entry.encoded_bytes,
                     source_name=f"{bundle.locale} target 0x{entry.target_id:04X}",
                     max_storage_bytes=storage_limit,
+                    dest_buffer_limit=loc_dest_limit,
                     english_native_buffers=False,
                     native_english=False,
                     strict_opcodes=True,
@@ -1602,6 +1684,16 @@ def build_game_catalog(
         if reference_validation is not None
         else None
     )
+    observed_dest_buffer_limits = (
+        _parse_dest_buffer_limits(reference_validation.get("dest_buffer_limits"))
+        if reference_validation is not None
+        else None
+    )
+    observed_dest_buffer_limit_entries = (
+        _parse_dest_buffer_limit_entries(reference_validation.get("dest_buffer_limit_entries"))
+        if reference_validation is not None
+        else None
+    )
     final_payload_validation = _validate_final_catalog_payloads(
         locale_bundles=locale_bundles,
         english_entries=english_entries,
@@ -1616,6 +1708,8 @@ def build_game_catalog(
         unconditional_special_transform_targets=observed_unconditional_special_targets,
         conditional_special_transform_targets=observed_conditional_special_targets,
         tact_transform_targets=observed_tact_targets,
+        dest_buffer_limits=observed_dest_buffer_limits,
+        dest_buffer_limit_entries=observed_dest_buffer_limit_entries,
     )
     try:
         control_validation = validate_event_continuations(
@@ -1738,6 +1832,7 @@ def admit_english_catalog(
     unconditional_special_transform_targets: Sequence[int] | None = None,
     conditional_special_transform_targets: Sequence[int] | None = None,
     tact_transform_targets: Sequence[int] | None = None,
+    dest_buffer_limits: Mapping[Any, Any] | None = None,
 ) -> Dict[str, Any]:
     """Run EN/qps-only source, allocation, control, storage, and reference admission."""
     target_count = len(load_fe8u_target_ids(target_header_path))
@@ -1830,6 +1925,26 @@ def admit_english_catalog(
             else ()
         )
     )
+    effective_dest_buffer_limits = _parse_dest_buffer_limits(
+        dest_buffer_limits
+        if dest_buffer_limits is not None
+        else (
+            reference_validation.get("dest_buffer_limits")
+            if reference_validation is not None
+            else None
+        )
+    )
+    effective_dest_buffer_limit_entries = (
+        None
+        if dest_buffer_limits is not None
+        else (
+            _parse_dest_buffer_limit_entries(
+                reference_validation.get("dest_buffer_limit_entries")
+            )
+            if reference_validation is not None
+            else None
+        )
+    )
     raw_english_payloads = tuple(entry.raw_native_bytes for entry in english_entries)
 
     max_payload_bytes = 0
@@ -1856,6 +1971,12 @@ def admit_english_catalog(
                 payload,
                 source_name=f"English target 0x{entry.target_id:04X}",
                 max_storage_bytes=max_storage_bytes,
+                dest_buffer_limit=_dest_buffer_limit_for_target(
+                    entry.target_id,
+                    "en",
+                    effective_dest_buffer_limits,
+                    effective_dest_buffer_limit_entries,
+                ),
                 english_native_buffers=True,
                 native_english=True,
                 strict_opcodes=True,
