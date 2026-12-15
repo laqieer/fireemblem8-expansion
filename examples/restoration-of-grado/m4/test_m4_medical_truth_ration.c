@@ -79,6 +79,8 @@ static u32 sTestEventSlotCounter = 0u;
 static const u16 * sLastCalledEvent = NULL;
 static int sCallEventCount = 0;
 static const u16 * sLastBattleEvent = NULL;
+static int sBattleQuoteCount = 0;
+static u16 sLastBattleQuoteMsg = 0;
 static char sLastTitleStr[64];
 static int sBonusLevelCalls = 0;
 static int sVendorOpenCount = 0;
@@ -642,6 +644,8 @@ static void ResetTestWorld(u8 chapterIndex, u8 chapterStateBits, u8 controller)
     sLastCalledEvent = NULL;
     sCallEventCount = 0;
     sLastBattleEvent = NULL;
+    sBattleQuoteCount = 0;
+    sLastBattleQuoteMsg = 0;
     sBonusLevelCalls = 0;
     sTileChangeCount = 0;
     sLastTileChangeId = -1;
@@ -841,8 +845,8 @@ struct MenuProc * StartMenu(const struct MenuDef * d, ProcPtr p)
 void StartArmoryScreen(struct Unit * u, const u16 * l, ProcPtr p) { (void)u; (void)l; (void)p; }
 void CallEvent(const u16 * ev, u8 t) { (void)t; sCallEventCount++; sLastCalledEvent = ev; }
 void SetEventId_08083D80(int eid) { SetFlag(eid); }
-void StartBattleTalk(u16 m) { (void)m; }
-void CallBattleQuoteEventInBattle(u16 m) { (void)m; }
+void StartBattleTalk(u16 m) { sBattleQuoteCount++; sLastBattleQuoteMsg = m; }
+void CallBattleQuoteEventInBattle(u16 m) { sBattleQuoteCount++; sLastBattleQuoteMsg = m; }
 void EventEngine_CreateBattle(const u16 * ev) { sLastBattleEvent = ev; }
 u32 GetBattleMapKind(void) { return 0; }
 void ExpansionBgm_Start(int s, struct MusicPlayerInfo * p) { (void)s; (void)p; }
@@ -1142,13 +1146,23 @@ static void RunTestCh09MedicalNetwork(void)
     GradoCh09_InitOpeningState();
     EXPECT(GradoCh09_ComputeMedicalNetwork() == GRADO_MEDNET_WEAK);
 
-    /* 4. WEAK (b): Natasha retired even with depot+doctors+agitator -> WEAK */
+    /* 4. WEAK (b): Natasha retired via native CheckBattleDefeatTalk + DisplayDefeatTalkForPid
+     * even with depot+doctors+agitator -> WEAK without Game Over! */
     ResetTestWorld(GRADO_CHAPTER_CH09, 0, 1);
     GradoCh09_InitOpeningState();
     GradoCh09_RetakeDepot();
     GetUnitFromCharId(GRADO_CHAR_BOSS_CH09_AGITATOR)->state |= US_DEAD;
-    GradoState_WriteSymbol(GRADO_STATE_RETREAT_NATASHA, GRADO_CHAPTER_CH09, 1);
+    EXPECT(GetUnitFromCharId(GRADO_CHAR_NATASHA) != NULL);
+    EXPECT(CheckBattleDefeatTalk(GRADO_CHAR_NATASHA) == 1);
+    DisplayDefeatTalkForPid(GRADO_CHAR_NATASHA);
+    EXPECT(sBattleQuoteCount == 1 && sLastBattleQuoteMsg == GRADO_MSG_SCN_CH03_RETREAT_NATASHA);
+    EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
+    EXPECT(GradoState_ReadSymbol(GRADO_STATE_RETREAT_NATASHA, GRADO_CHAPTER_CH09, &val) == GRADO_STATE_VALUE_VALID && val == 1);
     EXPECT(GradoCh09_ComputeMedicalNetwork() == GRADO_MEDNET_WEAK);
+    ResetScriptTrace(0);
+    RunEventScript(gGradoCh09Events.endingSceneEvents);
+    EXPECT(gEventSlots[EVT_SLOT_C] == GRADO_MEDNET_WEAK);
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH09_MEDNET, GRADO_CHAPTER_CH09, &val) == GRADO_STATE_VALUE_VALID && val == GRADO_MEDNET_WEAK);
 }
 
 /* TEST-CH10-MAIN: real EventScr_GradoCh10_Ending bytecode for all 3 CHOICE-TRUTH branches,
@@ -1607,9 +1621,21 @@ static void RunTestCh12FalseLyon(void)
     EXPECT(gPlaySt.partyGoldAmount == goldBefore + 1500);
     EXPECT(FindTextShowIndex(GRADO_MSG_SCN_CH12_CHEST_GOLD, NULL) >= 0);
 
-    /* All 4 core axes active -> CORES == 4; retreat 1 axis -> CORES == 3 */
+    /* All 4 core axes active -> CORES == 4; retreat Cormag via native CheckBattleDefeatTalk + DisplayDefeatTalkForPid -> CORES == 3 */
     EXPECT(GradoCh12_CountActiveCoreAxes() == 4);
-    GradoState_WriteSymbol(GRADO_STATE_RETREAT_CORMAG, GRADO_CHAPTER_CH12, 1);
+    {
+        static const struct UnitDefinition kCormagBlue[] = {
+            { .charIndex = GRADO_CHAR_CORMAG, .classIndex = CLASS_WYVERN_RIDER, .allegiance = FACTION_ID_BLUE, .level = 12, .xPosition = 9, .yPosition = 11 },
+            { 0 },
+        };
+        LoadUnits(kCormagBlue);
+        sBattleQuoteCount = 0;
+        sLastBattleQuoteMsg = 0;
+        EXPECT(CheckBattleDefeatTalk(GRADO_CHAR_CORMAG) == 1);
+        DisplayDefeatTalkForPid(GRADO_CHAR_CORMAG);
+        EXPECT(sBattleQuoteCount == 1 && sLastBattleQuoteMsg == GRADO_MSG_SCN_CH03_RETREAT_CORMAG);
+        EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
+    }
     EXPECT(GradoCh12_CountActiveCoreAxes() == 3);
 
     /* Boss defeat sets EVFLAG_DEFEAT_BOSS -> AFEV triggers real EventScr_GradoCh12_Ending -> MNC2(CHAPTER_E_14)! */
@@ -1697,6 +1723,95 @@ static void RunTestChapterTitles(void)
     EXPECT((sEvStateBits & (EV_STATE_NOSKIP | EV_STATE_0020 | EV_STATE_0040)) == (EV_STATE_NOSKIP | EV_STATE_0020));
 }
 
+/* Finding 4937296635: Verify native CheckBattleDefeatTalk + DisplayDefeatTalkForPid
+ * combat dispatch for all four cores (Duessel, Natasha, Knoll, Cormag) across CH-09..CH-12,
+ * chapter-specific precedence in CH-00..CH-04, and CH-12 denial total reduction 4->3->2->1->0. */
+static void RunTestM4CoreDefeatDispatch(void)
+{
+    static const u8 kM4Chapters[4] = {
+        GRADO_CHAPTER_CH09,
+        GRADO_CHAPTER_CH10,
+        GRADO_CHAPTER_CH11,
+        GRADO_CHAPTER_CH12,
+    };
+    static const struct {
+        u8 pid;
+        u8 jid;
+        enum GradoStateSymbol sym;
+        u16 fallbackMsg;
+    } kCores[4] = {
+        { GRADO_CHAR_DUESSEL, CLASS_GREAT_KNIGHT, GRADO_STATE_RETREAT_DUESSEL, GRADO_MSG_SCN_CH00_RETREAT_DUESSEL },
+        { GRADO_CHAR_NATASHA, CLASS_CLERIC,       GRADO_STATE_RETREAT_NATASHA, GRADO_MSG_SCN_CH03_RETREAT_NATASHA },
+        { GRADO_CHAR_KNOLL,   CLASS_SHAMAN,       GRADO_STATE_RETREAT_KNOLL,   GRADO_MSG_SCN_CH03_RETREAT_KNOLL   },
+        { GRADO_CHAR_CORMAG,  CLASS_WYVERN_RIDER, GRADO_STATE_RETREAT_CORMAG,  GRADO_MSG_SCN_CH03_RETREAT_CORMAG  },
+    };
+    int ci, ki;
+    u16 val = 0;
+
+    /* Earlier chapter-specific defeat quotes must remain matched before 0xFF fallbacks. */
+    ResetTestWorld(CHAPTER_L_4, 0, 1);
+    {
+        struct DefeatTalkEnt * ent = GetDefeatTalkEntry(GRADO_CHAR_DUESSEL);
+        EXPECT(ent != NULL && ent->chapter == CHAPTER_L_4 && ent->msg == GRADO_MSG_SCN_CH04_RETREAT_DUESSEL);
+        ent = GetDefeatTalkEntry(GRADO_CHAR_NATASHA);
+        EXPECT(ent != NULL && ent->chapter == CHAPTER_L_4 && ent->msg == GRADO_MSG_SCN_CH04_RETREAT_NATASHA);
+        ent = GetDefeatTalkEntry(GRADO_CHAR_KNOLL);
+        EXPECT(ent != NULL && ent->chapter == CHAPTER_L_4 && ent->msg == GRADO_MSG_SCN_CH04_RETREAT_KNOLL);
+        ent = GetDefeatTalkEntry(GRADO_CHAR_CORMAG);
+        EXPECT(ent != NULL && ent->chapter == CHAPTER_L_4 && ent->msg == GRADO_MSG_SCN_CH04_RETREAT_CORMAG);
+    }
+
+    /* Every core in every M4 chapter (CH-09..CH-12) must pass CheckBattleDefeatTalk and write its retreat flag. */
+    for (ci = 0; ci < 4; ci++)
+    {
+        for (ki = 0; ki < 4; ki++)
+        {
+            struct UnitDefinition def[2];
+            struct DefeatTalkEnt * ent;
+
+            ResetTestWorld(kM4Chapters[ci], 0, 1);
+            gPlaySt.chapterModeIndex = CHAPTER_MODE_EIRIKA;
+            memset(def, 0, sizeof(def));
+            def[0].charIndex = kCores[ki].pid;
+            def[0].classIndex = kCores[ki].jid;
+            def[0].allegiance = FACTION_ID_BLUE;
+            def[0].level = 10;
+            def[0].xPosition = 4;
+            def[0].yPosition = 4;
+            LoadUnits(def);
+
+            ent = GetDefeatTalkEntry(kCores[ki].pid);
+            EXPECT(ent != NULL && ent->chapter == 0xFF && ent->flag == 0 && ent->msg == kCores[ki].fallbackMsg);
+            EXPECT(CheckBattleDefeatTalk(kCores[ki].pid) == 1);
+            DisplayDefeatTalkForPid(kCores[ki].pid);
+            EXPECT(sBattleQuoteCount == 1 && sLastBattleQuoteMsg == kCores[ki].fallbackMsg);
+            EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
+            EXPECT(GradoState_ReadSymbol(kCores[ki].sym, kM4Chapters[ci], &val) == GRADO_STATE_VALUE_VALID && val == 1);
+        }
+    }
+
+    /* Retiring all 4 cores sequentially via native combat dispatch in CH-12 reduces denial count 4 -> 3 -> 2 -> 1 -> 0. */
+    ResetTestWorld(GRADO_CHAPTER_CH12, 0, 1);
+    gPlaySt.chapterModeIndex = CHAPTER_MODE_EIRIKA;
+    EXPECT(GradoCh12_CountActiveCoreAxes() == 4);
+    for (ki = 0; ki < 4; ki++)
+    {
+        struct UnitDefinition def[2];
+        memset(def, 0, sizeof(def));
+        def[0].charIndex = kCores[ki].pid;
+        def[0].classIndex = kCores[ki].jid;
+        def[0].allegiance = FACTION_ID_BLUE;
+        def[0].level = 10;
+        def[0].xPosition = (u8)(4 + ki);
+        def[0].yPosition = 4;
+        LoadUnits(def);
+        EXPECT(CheckBattleDefeatTalk(kCores[ki].pid) == 1);
+        DisplayDefeatTalkForPid(kCores[ki].pid);
+        EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
+        EXPECT(GradoCh12_CountActiveCoreAxes() == 3 - ki);
+    }
+}
+
 int main(void)
 {
     RunTestCh09MedicalNetwork();
@@ -1704,6 +1819,7 @@ int main(void)
     RunTestCh11FamineRationing();
     RunTestCh12FalseLyon();
     RunTestChapterTitles();
-    printf("{\"status\":\"ok\",\"tests\":[\"TEST-CH09-MAIN\",\"TEST-CH10-MAIN\",\"TEST-CH11-MAIN\",\"TEST-CH12-MAIN\",\"TEST-CH-TITLES-0..13\"]}\n");
+    RunTestM4CoreDefeatDispatch();
+    printf("{\"status\":\"ok\",\"tests\":[\"TEST-CH09-MAIN\",\"TEST-CH10-MAIN\",\"TEST-CH11-MAIN\",\"TEST-CH12-MAIN\",\"TEST-CH-TITLES-0..13\",\"TEST-M4-CORE-DEFEAT-DISPATCH\"]}\n");
     return 0;
 }

@@ -49,6 +49,7 @@ class TestGradoM4MedicalTruthRation(unittest.TestCase):
         self.assertIn("TEST-CH10-MAIN", res["tests"])
         self.assertIn("TEST-CH11-MAIN", res["tests"])
         self.assertIn("TEST-CH12-MAIN", res["tests"])
+        self.assertIn("TEST-M4-CORE-DEFEAT-DISPATCH", res["tests"])
 
 
 if __name__ == "__main__":

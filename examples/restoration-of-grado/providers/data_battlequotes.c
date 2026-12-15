@@ -234,6 +234,13 @@ CONST_DATA struct DefeatTalkEnt gDefeatTalkList[] = {
         .msg = GRADO_MSG_SCN_CH04_RETREAT_DUESSEL,
     },
     {
+        .pid = GRADO_CHAR_DUESSEL,
+        .route = CHAPTER_MODE_ANY,
+        .chapter = 0xFF,
+        .flag = 0,
+        .msg = GRADO_MSG_SCN_CH00_RETREAT_DUESSEL,
+    },
+    {
         .pid = GRADO_CHAR_NATASHA,
         .route = CHAPTER_MODE_ANY,
         .chapter = CHAPTER_L_PROLOGUE,
@@ -269,6 +276,13 @@ CONST_DATA struct DefeatTalkEnt gDefeatTalkList[] = {
         .msg = GRADO_MSG_SCN_CH04_RETREAT_NATASHA,
     },
     {
+        .pid = GRADO_CHAR_NATASHA,
+        .route = CHAPTER_MODE_ANY,
+        .chapter = 0xFF,
+        .flag = 0,
+        .msg = GRADO_MSG_SCN_CH03_RETREAT_NATASHA,
+    },
+    {
         .pid = GRADO_CHAR_KNOLL,
         .route = CHAPTER_MODE_ANY,
         .chapter = CHAPTER_L_3,
@@ -283,6 +297,13 @@ CONST_DATA struct DefeatTalkEnt gDefeatTalkList[] = {
         .msg = GRADO_MSG_SCN_CH04_RETREAT_KNOLL,
     },
     {
+        .pid = GRADO_CHAR_KNOLL,
+        .route = CHAPTER_MODE_ANY,
+        .chapter = 0xFF,
+        .flag = 0,
+        .msg = GRADO_MSG_SCN_CH03_RETREAT_KNOLL,
+    },
+    {
         .pid = GRADO_CHAR_CORMAG,
         .route = CHAPTER_MODE_ANY,
         .chapter = CHAPTER_L_3,
@@ -295,6 +316,13 @@ CONST_DATA struct DefeatTalkEnt gDefeatTalkList[] = {
         .chapter = CHAPTER_L_4,
         .flag = 0,
         .msg = GRADO_MSG_SCN_CH04_RETREAT_CORMAG,
+    },
+    {
+        .pid = GRADO_CHAR_CORMAG,
+        .route = CHAPTER_MODE_ANY,
+        .chapter = 0xFF,
+        .flag = 0,
+        .msg = GRADO_MSG_SCN_CH03_RETREAT_CORMAG,
     },
     /* Ordinary allies & civic NPC defeat quotes (permanent death / degradation, no Game Over). */
     {
