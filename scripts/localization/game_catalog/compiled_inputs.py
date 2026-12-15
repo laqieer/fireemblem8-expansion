@@ -282,6 +282,7 @@ DIRECT_MESSAGE_CALLS: Mapping[str, tuple[int, ...]] = {
     "StartHelpoxDirect": (0,),
     "StartBonusClaimHelpBox": (2,),
     "StartPopupHelpBox": (2,),
+    "StartSaveMenuPopupHelpBox": (2,),
     "MenuFrozenHelpBox": (1,),
     "StartLockingHelpBox_Unused": (0,),
     "EventText_StartBoxDialogueMsg": (1,),
@@ -317,6 +318,7 @@ CALL_ARG_RENDERER_FAMILIES: Mapping[tuple[str, int], str] = {
     ("StartHelpoxDirect", 0): "helpbox",
     ("StartBonusClaimHelpBox", 2): "helpbox",
     ("StartPopupHelpBox", 2): "helpbox",
+    ("StartSaveMenuPopupHelpBox", 2): "helpbox",
     ("MenuFrozenHelpBox", 1): "helpbox",
     ("StartLockingHelpBox_Unused", 0): "helpbox",
     ("StartBoxDialogue", 2): "box",
@@ -412,6 +414,7 @@ _SPECIAL_TRANSFORM_CALLS = frozenset((
     "StartHelpoxDirect",
     "StartBonusClaimHelpBox",
     "StartPopupHelpBox",
+    "StartSaveMenuPopupHelpBox",
     "MenuFrozenHelpBox",
     "StartLockingHelpBox_Unused",
     "StartBoxDialogue",
@@ -1541,6 +1544,136 @@ def _extract_integer_array(
             continue
         values.append(_read_int(raw, off, size, signed))
     return values
+
+
+def _array_elem_int_spec(
+    dies: Mapping[int, dict[str, Any]],
+    type_offset: int | None,
+) -> tuple[int, bool] | None:
+    die, _ = _unwrap_type(dies, type_offset)
+    if die is None or die["tag"] != "DW_TAG_array_type":
+        return None
+    elem_off = _die_ref(die, "DW_AT_type")
+    while True:
+        elem_die, _ = _unwrap_type(dies, elem_off)
+        if elem_die is not None and elem_die["tag"] == "DW_TAG_array_type":
+            elem_off = _die_ref(elem_die, "DW_AT_type")
+        else:
+            break
+    return _scalar_int_spec(dies, elem_off)
+
+
+def _collect_member_integer_arrays(
+    dies: Mapping[int, dict[str, Any]],
+    type_offset: int | None,
+    raw: bytes,
+    rel_offsets: set[int],
+    base_offset: int,
+    prefix: str,
+    out_arrays: dict[str, list[int]],
+    out_reloc: set[str],
+    out_specs: dict[str, tuple[int, bool]],
+    *,
+    referenced_arrays: set[str],
+    max_bytes: int | None = None,
+) -> None:
+    """Recursively extract finite integer-array members of struct/union/array-of-struct symbols (4927398506)."""
+    if max_bytes is None:
+        max_bytes = len(raw)
+    die, _ = _unwrap_type(dies, type_offset)
+    if die is None:
+        return
+    if die["tag"] == "DW_TAG_array_type":
+        elem_type_off = _die_ref(die, "DW_AT_type")
+        elem_die, _ = _unwrap_type(dies, elem_type_off)
+        if elem_die is None or elem_die["tag"] not in ("DW_TAG_structure_type", "DW_TAG_union_type", "DW_TAG_array_type"):
+            return
+        elem_size = _type_byte_size(dies, elem_type_off)
+        if not elem_size or elem_size <= 0:
+            return
+        count = (max_bytes - base_offset) // elem_size
+        elem_prefix = f"{prefix}[]"
+        for idx in range(count):
+            elem_off = base_offset + idx * elem_size
+            if elem_off + elem_size > max_bytes:
+                break
+            sub_arrays: dict[str, list[int]] = {}
+            sub_reloc: set[str] = set()
+            sub_specs: dict[str, tuple[int, bool]] = {}
+            _collect_member_integer_arrays(
+                dies,
+                elem_type_off,
+                raw,
+                rel_offsets,
+                elem_off,
+                elem_prefix,
+                sub_arrays,
+                sub_reloc,
+                sub_specs,
+                referenced_arrays=referenced_arrays,
+                max_bytes=elem_off + elem_size,
+            )
+            for k, vals in sub_arrays.items():
+                out_arrays.setdefault(k, []).extend(vals)
+            out_reloc.update(sub_reloc)
+            out_specs.update(sub_specs)
+        return
+    if die["tag"] not in ("DW_TAG_structure_type", "DW_TAG_union_type"):
+        return
+    for child_off in die["children"]:
+        child = dies.get(child_off)
+        if child is None or child["tag"] != "DW_TAG_member":
+            continue
+        member_name = _die_name(dies, child)
+        if not member_name:
+            continue
+        member_type_off = _die_ref(child, "DW_AT_type")
+        if member_type_off is None:
+            continue
+        member_off_raw = child["attrs"].get("DW_AT_data_member_location")
+        member_off = _parse_dwarf_int(member_off_raw) if member_off_raw is not None else 0
+        if member_off is None:
+            continue
+        abs_off = base_offset + member_off
+        member_size = _type_byte_size(dies, member_type_off)
+        if not member_size or member_size <= 0 or abs_off + member_size > max_bytes:
+            continue
+        full_name = f"{prefix}.{member_name}"
+        shifted_rel = {
+            off - abs_off
+            for off in rel_offsets
+            if abs_off <= off < abs_off + member_size
+        }
+        m_reloc: list[bool] = []
+        vals = _extract_integer_array(
+            dies,
+            member_type_off,
+            raw[abs_off : abs_off + member_size],
+            shifted_rel,
+            allow_byte_elements=(full_name in referenced_arrays),
+            has_reloc_out=m_reloc,
+        )
+        if vals is not None:
+            out_arrays[full_name] = vals
+            if m_reloc:
+                out_reloc.add(full_name)
+            spec = _array_elem_int_spec(dies, member_type_off)
+            if spec is not None:
+                out_specs[full_name] = spec
+            continue
+        _collect_member_integer_arrays(
+            dies,
+            member_type_off,
+            raw,
+            rel_offsets,
+            abs_off,
+            full_name,
+            out_arrays,
+            out_reloc,
+            out_specs,
+            referenced_arrays=referenced_arrays,
+            max_bytes=abs_off + member_size,
+        )
 
 
 # Always prefer selected compiled EventScr IR over name-based summaries.
@@ -3684,7 +3817,7 @@ def _parse_full_array_operand(
         plain_char_signed=plain_char_signed,
         typedef_int_specs=typedef_int_specs,
     )
-    ident = re.match(r"^([A-Za-z_]\w*)\s*\[", text)
+    ident = re.match(r"^([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)\s*\[", text)
     if not ident:
         # Also match pointer-arithmetic indirect table reads dumped by GCC -fdump-tree-original,
         # e.g. `*(gIds + (sizetype) ((unsigned int) i * 2))` or `*gIds`.
@@ -3710,9 +3843,10 @@ def _parse_full_array_operand(
                 if m_deref and m_deref.group(1) not in _C_UNRESOLVED_DEREF_KEYWORDS:
                     return m_deref.group(1), delta, "*", base_casts, base_unresolved
         return None
-    sym = ident.group(1)
+    sym = re.sub(r"\s+", "", ident.group(1))
     pos = ident.end() - 1
     subscripts: list[str] = []
+    chained_member = False
     while pos < len(text) and text[pos] == "[":
         depth = 0
         end = None
@@ -3730,9 +3864,17 @@ def _parse_full_array_operand(
         pos = end + 1
         while pos < len(text) and text[pos].isspace():
             pos += 1
+        # Handle array-of-struct member arrays such as `gRows[i].ids[j]` -> `gRows[].ids` (4927398506).
+        if pos < len(text) and text[pos] == ".":
+            m_mem = re.match(r"^\.\s*([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)\s*\[", text[pos:])
+            if m_mem:
+                sym = f"{sym}[].{re.sub(r'\\s+', '', m_mem.group(1))}"
+                pos += m_mem.end() - 1
+                chained_member = True
+                continue
     if text[pos:].strip():
         return None
-    norm_idx = "][".join(_normalize_index_expr(s) for s in subscripts)
+    norm_idx = "*" if chained_member else "][".join(_normalize_index_expr(s) for s in subscripts)
     return sym, delta, norm_idx, base_casts, base_unresolved
 
 
@@ -5299,7 +5441,12 @@ def _parse_tree_original(
         # Keyed by lexical declaration `(decl_scope, var_name)` so sibling scopes never leak (4924688618).
         raw_ptr_edges: dict[tuple[tuple[int, int], str], list[tuple[str, int, tuple[int, bool] | None, bool]]] = {}
         scalar_assign_stmts: list[tuple[int, tuple[tuple[int, int], str], str]] = []
-        mutated_scalars: set[tuple[tuple[int, int], str]] = set()
+        mutated_scalar_positions: dict[tuple[tuple[int, int], str], list[int]] = {}
+
+        def _record_mutated_scalar(m_key: tuple[tuple[int, int], str], m_pos: int) -> None:
+            pts = mutated_scalar_positions.setdefault(m_key, [])
+            if m_pos not in pts:
+                pts.append(m_pos)
 
         # Pass 1b: track element writes (plain, compound, ++/--, &arr[idx]), address escapes, & pointer/scalar provenance.
         for line_off, line_text, masked_text in line_spans:
@@ -5346,9 +5493,11 @@ def _parse_tree_original(
                 for sm_mut in _SCALAR_MUTATE_RE.finditer(masked_text):
                     mv = sm_mut.group(1) or sm_mut.group(2)
                     if mv and mv not in _C_KEYWORDS:
-                        mutated_scalars.add(_resolve_ident_key(line_off + sm_mut.start(), mv))
+                        mpos = line_off + sm_mut.start()
+                        _record_mutated_scalar(_resolve_ident_key(mpos, mv), mpos)
                 for amp_off, amp_var in _iter_unary_addr_of_idents(masked_text):
-                    mutated_scalars.add(_resolve_ident_key(line_off + amp_off, amp_var))
+                    apos_amp = line_off + amp_off
+                    _record_mutated_scalar(_resolve_ident_key(apos_amp, amp_var), apos_amp)
                 # Collect scalar assignments nested inside larger expressions (e.g.
                 # `Consume(id = 99);`, `if ((id = get_id()) != 0)`, 4925308243).
                 for n_off, n_ident, n_rhs in _iter_nested_scalar_assigns(masked_text):
@@ -5533,9 +5682,9 @@ def _parse_tree_original(
                     idx_pos += 1
                     continue
                 if bracket_depth == 0 and (ch.isalpha() or ch == "_"):
-                    m_sym = re.match(r"([A-Za-z_]\w*)\s*\[", operand_text[idx_pos:])
+                    m_sym = re.match(r"([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)\s*\[", operand_text[idx_pos:])
                     if m_sym:
-                        sym = m_sym.group(1)
+                        sym = re.sub(r"\s+", "", m_sym.group(1))
                         sub_pos = idx_pos + m_sym.end() - 1
                         while sub_pos < n_op and operand_text[sub_pos] == "[":
                             bd = 0
@@ -5553,6 +5702,15 @@ def _parse_tree_original(
                             sub_pos = end_b + 1
                             while sub_pos < n_op and operand_text[sub_pos].isspace():
                                 sub_pos += 1
+                            if sub_pos < n_op and operand_text[sub_pos] == ".":
+                                m_mem = re.match(
+                                    r"^\.\s*([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)\s*\[",
+                                    operand_text[sub_pos:],
+                                )
+                                if m_mem:
+                                    sym = f"{sym}[].{re.sub(r'\\s+', '', m_mem.group(1))}"
+                                    sub_pos += m_mem.end() - 1
+                                    continue
                         after_sub = operand_text[sub_pos:].lstrip()
                         prev_nonws = operand_text[:idx_pos].rstrip()
                         is_member = prev_nonws.endswith((".", "->")) or after_sub.startswith((".", "->"))
@@ -5614,16 +5772,81 @@ def _parse_tree_original(
                         _add_sym(sym)
             return found
 
-        # Pass 1d: collect scope-keyed finite-table provenance AND literal/unresolved reassignments
-        # through scalar temporaries (`id = sIds[i]`, `id = p[i]`, `id = 99`, `id2 = (s8)id`, ternary).
+        # Pass 1d: collect scope-keyed AND position-aware finite-table provenance plus
+        # literal/unresolved reassignments through scalar temporaries (4927398582).
+        # Compute loop intervals (backward gotos and structured loops) so writes after
+        # a lookup only reach that lookup if a loop back-edge can carry them around.
+        scalar_loop_intervals: list[tuple[int, int]] = []
+        _sc_label_pos: dict[str, int] = {}
+        for _lm in re.finditer(
+            r"(?:^|[;{}]\s*)(<[^>]+>|[A-Za-z_]\w*)\s*:(?!:)",
+            masked_block,
+            re.MULTILINE,
+        ):
+            _ln = _lm.group(1)
+            if _ln != "default" and _ln not in _sc_label_pos:
+                _sc_label_pos[_ln] = _lm.start(1)
+        for _gm in re.finditer(r"\bgoto\s+(<[^>]+>|[A-Za-z_]\w*)\s*;", masked_block):
+            _lp = _sc_label_pos.get(_gm.group(1))
+            if _lp is not None and _lp < _gm.start():
+                scalar_loop_intervals.append((_lp, _gm.end()))
+        for _sc_open, _sc_close in scopes:
+            _pre = masked_block[max(0, _sc_open - 120) : _sc_open].rstrip()
+            if re.search(r"\bdo$", _pre):
+                scalar_loop_intervals.append((_sc_open, _sc_close))
+            elif _pre.endswith(")"):
+                _dp = 0
+                _pi = len(_pre) - 1
+                while _pi >= 0:
+                    if _pre[_pi] == ")":
+                        _dp += 1
+                    elif _pre[_pi] == "(":
+                        _dp -= 1
+                        if _dp == 0:
+                            if re.search(r"\b(?:while|for)\s*$", _pre[:_pi]):
+                                scalar_loop_intervals.append((_sc_open, _sc_close))
+                            break
+                    _pi -= 1
+
+        def _scalar_is_disjoint_if_else(def_pos: int, use_pos: int) -> bool:
+            def_sc = _enclosing_scopes(scopes, def_pos)
+            use_sc = _enclosing_scopes(scopes, use_pos)
+            for sc in def_sc:
+                if sc not in use_sc and sc[1] < use_pos:
+                    after = masked_block[sc[1] + 1 : use_pos]
+                    else_m = re.match(r"^\s*else\b", after)
+                    if else_m:
+                        else_end = sc[1] + 1 + else_m.end()
+                        rest_after = masked_block[else_end:]
+                        lb = re.match(r"^\s*\{", rest_after)
+                        if lb:
+                            else_open = else_end + lb.end() - 1
+                            if any(usc[0] == else_open for usc in use_sc):
+                                return True
+                        else:
+                            semi = masked_block.find(";", else_end)
+                            if semi != -1 and use_pos < semi:
+                                return True
+            return False
+
+        def _scalar_def_reaches(def_pos: int, use_pos: int) -> bool:
+            """Return True iff a write at def_pos can reach a read at use_pos along CFG paths."""
+            if def_pos < use_pos:
+                if not _scalar_is_disjoint_if_else(def_pos, use_pos):
+                    return True
+            for l_start, l_end in scalar_loop_intervals:
+                if l_start <= use_pos <= l_end and l_start <= def_pos <= l_end:
+                    return True
+            return False
+
         # Origin tuple: (sym, local_key, offset_delta, base_casts, outer_casts, guards_tuple, unresolved_expr, ptr_elem_spec)
-        scalar_table_origins: dict[
+        scalar_table_events: dict[
             tuple[tuple[int, int], str],
-            list[tuple[str, str | None, int, list[list[Any]], list[list[Any]], tuple[int, ...], str | None, tuple[int, bool] | None]],
+            list[tuple[int, tuple[str, str | None, int, list[list[Any]], list[list[Any]], tuple[int, ...], str | None, tuple[int, bool] | None]]],
         ] = {}
-        scalar_const_origins: dict[tuple[tuple[int, int], str], list[int]] = {}
-        scalar_unresolved_assigns: set[tuple[tuple[int, int], str]] = set()
-        scalar_tainted_from_const: set[tuple[tuple[int, int], str]] = set()
+        scalar_const_events: dict[tuple[tuple[int, int], str], list[tuple[int, int]]] = {}
+        scalar_unresolved_positions: dict[tuple[tuple[int, int], str], list[int]] = {}
+        scalar_tainted_const_positions: dict[tuple[tuple[int, int], str], list[int]] = {}
         scalar_copy_edges: list[
             tuple[
                 tuple[tuple[int, int], str],
@@ -5637,6 +5860,20 @@ def _parse_tree_original(
             ]
         ] = []
         scalar_unres_refs: list[tuple[tuple[tuple[int, int], str], tuple[tuple[int, int], str], int]] = []
+
+        def _add_scalar_unresolved(dkey: tuple[tuple[int, int], str], pos: int) -> bool:
+            pts = scalar_unresolved_positions.setdefault(dkey, [])
+            if pos not in pts:
+                pts.append(pos)
+                return True
+            return False
+
+        def _add_scalar_tainted(dkey: tuple[tuple[int, int], str], pos: int) -> bool:
+            pts = scalar_tainted_const_positions.setdefault(dkey, [])
+            if pos not in pts:
+                pts.append(pos)
+                return True
+            return False
 
         def _collect_scalar_rhs(
             dest_key: tuple[tuple[int, int], str],
@@ -5659,12 +5896,12 @@ def _parse_tree_original(
                 return
             if _INT_LITERAL_RE.fullmatch(op):
                 if any_unres:
-                    scalar_unresolved_assigns.add(dest_key)
+                    _add_scalar_unresolved(dest_key, assign_pos)
                     return
                 cval = _apply_c_int_casts(int(op, 0), all_casts)
-                cbucket = scalar_const_origins.setdefault(dest_key, [])
-                if cval not in cbucket:
-                    cbucket.append(cval)
+                cbucket = scalar_const_events.setdefault(dest_key, [])
+                if (assign_pos, cval) not in cbucket:
+                    cbucket.append((assign_pos, cval))
                 return
             arr_parsed = _parse_full_array_operand(
                 op,
@@ -5706,9 +5943,9 @@ def _parse_tree_original(
                     else:
                         unres_str = None
                     entry = (t_sym, t_lkey, offset_delta, list(base_casts), list(eff_outer), guards, unres_str, p_spec)
-                    bucket = scalar_table_origins.setdefault(dest_key, [])
-                    if entry not in bucket:
-                        bucket.append(entry)
+                    bucket = scalar_table_events.setdefault(dest_key, [])
+                    if (assign_pos, entry) not in bucket:
+                        bucket.append((assign_pos, entry))
                 return
             # Check for scalar-to-scalar copy (`id2 = (u16)id1 + 1`).
             split = _split_top_level_additive_offset(op)
@@ -5722,7 +5959,7 @@ def _parse_tree_original(
                 src_key = _resolve_ident_key(assign_pos, s_ident)
                 if src_key == dest_key:
                     if s_delta != 0 or any_unres or s_base_unres or all_casts or s_base_casts:
-                        mutated_scalars.add(dest_key)
+                        _record_mutated_scalar(dest_key, assign_pos)
                     return
                 eff_outer = list(all_casts)
                 if (
@@ -5749,9 +5986,9 @@ def _parse_tree_original(
                 if t_sym == own_shop_offset_tbl:
                     continue
                 entry = (t_sym, t_lkey, 0, [], [], (), op, None)
-                bucket = scalar_table_origins.setdefault(dest_key, [])
-                if entry not in bucket:
-                    bucket.append(entry)
+                bucket = scalar_table_events.setdefault(dest_key, [])
+                if (assign_pos, entry) not in bucket:
+                    bucket.append((assign_pos, entry))
             if any(ch in op.replace("->", " ") for ch in "+-*/%&|^<>~!="):
                 for id_m in re.finditer(r"\b([A-Za-z_]\w*)\b", op):
                     src_id = id_m.group(1)
@@ -5763,23 +6000,26 @@ def _parse_tree_original(
             if not any_unres and _is_clean_message_field_access(op):
                 return
             # Any other non-literal, non-table assignment (`id = runtime_val;`, `id = foo();`)
-            # invalidates treating a table-backed scalar as exclusively its prior table (4924688499).
+            # invalidates treating a table-backed scalar as exclusively its prior table at downstream uses (4924688499, 4927398582).
             if not (own_shop_offset_tbl and any(ts == own_shop_offset_tbl for ts, _ in unres_tbls)):
-                scalar_unresolved_assigns.add(dest_key)
+                _add_scalar_unresolved(dest_key, assign_pos)
 
         for assign_pos, lhs_key, rhs_txt in scalar_assign_stmts:
             _collect_scalar_rhs(lhs_key, rhs_txt, assign_pos)
 
-        # Fixed-point propagate scalar-to-scalar table & literal provenance with outermost-first casts (4924688538, 4924890995).
-        # Run until true fixed point (bounding cyclic self-increment growth by widening to unresolved).
+        # Flow-sensitive fixed-point propagation of scalar-to-scalar table, literal, and
+        # mutation/unresolved provenance along reaching copy edges (4924688538, 4927398582).
         _MAX_SCALAR_ORIGINS = 128
         max_fp_iters = max(64, len(scalar_copy_edges) * 2 + 4)
         fp_converged = False
         for _ in range(max_fp_iters):
             progressed = False
             for dest_key, src_key, s_delta, s_base_casts, s_outer_casts, s_unres, raw_s, assign_pos in scalar_copy_edges:
-                src_origins = scalar_table_origins.get(src_key)
-                if src_origins:
+                src_tbl_events = [
+                    orig for (sp, orig) in scalar_table_events.get(src_key, ())
+                    if _scalar_def_reaches(sp, assign_pos)
+                ]
+                if src_tbl_events:
                     assign_enc = _enclosing_scopes(scopes, assign_pos)
                     src_guards = tuple(
                         _dominating_scalar_excluded_sentinels(
@@ -5791,10 +6031,8 @@ def _parse_tree_original(
                             ident_decl_scopes=ident_decl_scopes,
                         )
                     )
-                    bucket = scalar_table_origins.setdefault(dest_key, [])
-                    for t_sym, t_lkey, o_delta, o_base, o_outer, o_guards, o_unres, o_psp in src_origins:
-                        # Only exempt a scalar sentinel guard against raw table values when no offset
-                        # or cast transformed the scalar away from raw element values (4924688569).
+                    bucket = scalar_table_events.setdefault(dest_key, [])
+                    for t_sym, t_lkey, o_delta, o_base, o_outer, o_guards, o_unres, o_psp in src_tbl_events:
                         can_guard_raw = (o_delta == 0 and not o_base and not o_outer)
                         merged_guards = (
                             tuple(sorted(set(o_guards) | set(src_guards)))
@@ -5804,7 +6042,6 @@ def _parse_tree_original(
                         if o_unres or s_unres:
                             new_entry = (t_sym, t_lkey, 0, [], [], merged_guards, o_unres or raw_s, o_psp)
                         elif o_delta == 0:
-                            # Outermost-first cast order: newer casts wrap outside older casts (4924688538).
                             new_entry = (
                                 t_sym,
                                 t_lkey,
@@ -5839,15 +6076,18 @@ def _parse_tree_original(
                             )
                         else:
                             new_entry = (t_sym, t_lkey, 0, [], [], merged_guards, raw_s, o_psp)
-                        if new_entry not in bucket:
+                        if (assign_pos, new_entry) not in bucket:
                             if len(bucket) >= _MAX_SCALAR_ORIGINS:
-                                if dest_key not in scalar_unresolved_assigns:
-                                    scalar_unresolved_assigns.add(dest_key)
+                                if _add_scalar_unresolved(dest_key, assign_pos):
                                     progressed = True
                             else:
-                                bucket.append(new_entry)
+                                bucket.append((assign_pos, new_entry))
                                 progressed = True
-                if src_key in scalar_const_origins:
+                src_const_vals = [
+                    cv for (sp, cv) in scalar_const_events.get(src_key, ())
+                    if _scalar_def_reaches(sp, assign_pos)
+                ]
+                if src_const_vals:
                     assign_enc = _enclosing_scopes(scopes, assign_pos)
                     src_c_guards = set(
                         _dominating_scalar_excluded_sentinels(
@@ -5859,107 +6099,128 @@ def _parse_tree_original(
                             ident_decl_scopes=ident_decl_scopes,
                         )
                     )
-                    cbucket = scalar_const_origins.setdefault(dest_key, [])
-                    for cv in scalar_const_origins[src_key]:
+                    cbucket = scalar_const_events.setdefault(dest_key, [])
+                    for cv in src_const_vals:
                         if cv in src_c_guards:
                             continue
                         if s_unres:
-                            if dest_key not in scalar_unresolved_assigns:
-                                scalar_unresolved_assigns.add(dest_key)
+                            if _add_scalar_unresolved(dest_key, assign_pos):
                                 progressed = True
                         else:
                             eff_cv = _apply_c_int_casts(
                                 _apply_c_int_casts(cv, s_base_casts) + s_delta, s_outer_casts
                             )
-                            if eff_cv not in cbucket:
+                            if (assign_pos, eff_cv) not in cbucket:
                                 if len(cbucket) >= _MAX_SCALAR_ORIGINS:
-                                    if dest_key not in scalar_unresolved_assigns:
-                                        scalar_unresolved_assigns.add(dest_key)
+                                    if _add_scalar_unresolved(dest_key, assign_pos):
                                         progressed = True
                                 else:
-                                    cbucket.append(eff_cv)
+                                    cbucket.append((assign_pos, eff_cv))
                                     progressed = True
-                if src_key in mutated_scalars and dest_key not in mutated_scalars:
-                    mutated_scalars.add(dest_key)
-                    progressed = True
-                if src_key in scalar_unresolved_assigns and dest_key not in scalar_unresolved_assigns:
-                    scalar_unresolved_assigns.add(dest_key)
-                    progressed = True
-                if src_key in scalar_tainted_from_const and dest_key not in scalar_tainted_from_const:
-                    scalar_tainted_from_const.add(dest_key)
-                    progressed = True
-            for dest_key, src_key, _apos in scalar_unres_refs:
-                src_origins = scalar_table_origins.get(src_key)
-                if src_origins:
-                    bucket = scalar_table_origins.setdefault(dest_key, [])
-                    for t_sym, t_lkey, *_ in src_origins:
+                if any(_scalar_def_reaches(mp, assign_pos) for mp in mutated_scalar_positions.get(src_key, ())):
+                    if assign_pos not in mutated_scalar_positions.get(dest_key, ()):
+                        _record_mutated_scalar(dest_key, assign_pos)
+                        progressed = True
+                if any(_scalar_def_reaches(up, assign_pos) for up in scalar_unresolved_positions.get(src_key, ())):
+                    if _add_scalar_unresolved(dest_key, assign_pos):
+                        progressed = True
+                if any(_scalar_def_reaches(tp, assign_pos) for tp in scalar_tainted_const_positions.get(src_key, ())):
+                    if _add_scalar_tainted(dest_key, assign_pos):
+                        progressed = True
+            for dest_key, src_key, u_pos in scalar_unres_refs:
+                src_tbl_u = [
+                    orig for (sp, orig) in scalar_table_events.get(src_key, ())
+                    if _scalar_def_reaches(sp, u_pos)
+                ]
+                if src_tbl_u:
+                    bucket = scalar_table_events.setdefault(dest_key, [])
+                    for t_sym, t_lkey, *_ in src_tbl_u:
                         new_entry = (t_sym, t_lkey, 0, [], [], (), f"arithmetic over {src_key[1]}", None)
-                        if new_entry not in bucket:
-                            bucket.append(new_entry)
+                        if (u_pos, new_entry) not in bucket:
+                            bucket.append((u_pos, new_entry))
                             progressed = True
                 if (
-                    src_key in scalar_const_origins or src_key in scalar_tainted_from_const
-                ) and dest_key not in scalar_tainted_from_const:
-                    scalar_tainted_from_const.add(dest_key)
-                    scalar_unresolved_assigns.add(dest_key)
-                    progressed = True
-                elif (
-                    (src_key in mutated_scalars or src_key in scalar_unresolved_assigns)
-                    and dest_key not in scalar_unresolved_assigns
+                    any(_scalar_def_reaches(sp, u_pos) for sp, _ in scalar_const_events.get(src_key, ()))
+                    or any(_scalar_def_reaches(tp, u_pos) for tp in scalar_tainted_const_positions.get(src_key, ()))
                 ):
-                    scalar_unresolved_assigns.add(dest_key)
-                    progressed = True
+                    changed_t = _add_scalar_tainted(dest_key, u_pos)
+                    changed_u = _add_scalar_unresolved(dest_key, u_pos)
+                    if changed_t or changed_u:
+                        progressed = True
+                elif (
+                    any(_scalar_def_reaches(mp, u_pos) for mp in mutated_scalar_positions.get(src_key, ()))
+                    or any(_scalar_def_reaches(up, u_pos) for up in scalar_unresolved_positions.get(src_key, ()))
+                ):
+                    if _add_scalar_unresolved(dest_key, u_pos):
+                        progressed = True
             if not progressed:
                 fp_converged = True
                 break
         if not fp_converged:
-            for dest_key, *_ in scalar_copy_edges:
-                scalar_unresolved_assigns.add(dest_key)
+            for dest_key, *_, assign_pos in scalar_copy_edges:
+                _add_scalar_unresolved(dest_key, assign_pos)
 
         # If a table-backed or literal-backed scalar is reassigned from an untracked
-        # scalar/parameter (`int id = sIds[i]; id = dyn;`), its value set is no longer finite (4924688499),
-        # and that unresolved/mutated state must propagate to downstream copies (4925050908).
-        for dest_key, src_key, *_ in scalar_copy_edges:
-            if (
-                (dest_key in scalar_table_origins or dest_key in scalar_const_origins)
-                and src_key not in scalar_table_origins
-                and src_key not in scalar_const_origins
+        # scalar/parameter (`int id = sIds[i]; id = dyn;`), record that reassignment at
+        # assign_pos (flow-sensitively, so earlier uses are not rejected, 4927398582)
+        # and propagate to downstream copies (4925050908).
+        for dest_key, src_key, *_, assign_pos in scalar_copy_edges:
+            src_has_reaching_finite = (
+                any(_scalar_def_reaches(sp, assign_pos) for sp, _ in scalar_table_events.get(src_key, ()))
+                or any(_scalar_def_reaches(sp, assign_pos) for sp, _ in scalar_const_events.get(src_key, ()))
+            )
+            if not src_has_reaching_finite and (
+                dest_key in scalar_table_events or dest_key in scalar_const_events
             ):
-                scalar_unresolved_assigns.add(dest_key)
+                _add_scalar_unresolved(dest_key, assign_pos)
         for _ in range(max_fp_iters):
             taint_progressed = False
-            for dest_key, src_key, *_ in scalar_copy_edges:
-                if src_key in mutated_scalars and dest_key not in mutated_scalars:
-                    mutated_scalars.add(dest_key)
-                    taint_progressed = True
-                if src_key in scalar_unresolved_assigns and dest_key not in scalar_unresolved_assigns:
-                    scalar_unresolved_assigns.add(dest_key)
-                    taint_progressed = True
-                if src_key in scalar_tainted_from_const and dest_key not in scalar_tainted_from_const:
-                    scalar_tainted_from_const.add(dest_key)
-                    taint_progressed = True
+            for dest_key, src_key, *_, assign_pos in scalar_copy_edges:
+                if any(_scalar_def_reaches(mp, assign_pos) for mp in mutated_scalar_positions.get(src_key, ())):
+                    if assign_pos not in mutated_scalar_positions.get(dest_key, ()):
+                        _record_mutated_scalar(dest_key, assign_pos)
+                        taint_progressed = True
+                if any(_scalar_def_reaches(up, assign_pos) for up in scalar_unresolved_positions.get(src_key, ())):
+                    if _add_scalar_unresolved(dest_key, assign_pos):
+                        taint_progressed = True
+                if any(_scalar_def_reaches(tp, assign_pos) for tp in scalar_tainted_const_positions.get(src_key, ())):
+                    if _add_scalar_tainted(dest_key, assign_pos):
+                        taint_progressed = True
             if not taint_progressed:
                 break
 
-        for mkey in list(scalar_table_origins):
-            if mkey in mutated_scalars:
-                bucket = scalar_table_origins[mkey]
-                extras = [
-                    (t_sym, t_lkey, 0, [], [], (), f"mutated scalar {mkey[1]}", None)
-                    for (t_sym, t_lkey, *_) in bucket
-                ]
-                for ex in extras:
-                    if ex not in bucket:
-                        bucket.append(ex)
-            if mkey in scalar_unresolved_assigns:
-                bucket = scalar_table_origins[mkey]
-                extras = [
-                    (t_sym, t_lkey, 0, [], [], (), f"reassigned scalar {mkey[1]}", None)
-                    for (t_sym, t_lkey, *_) in bucket
-                ]
-                for ex in extras:
-                    if ex not in bucket:
-                        bucket.append(ex)
+        def _reaching_scalar_state(
+            vkey: tuple[tuple[int, int], str], use_pos: int
+        ) -> tuple[
+            list[tuple[str, str | None, int, list[list[Any]], list[list[Any]], tuple[int, ...], str | None, tuple[int, bool] | None]],
+            list[int],
+            bool,
+            bool,
+            bool,
+        ]:
+            """Return (table_origins, const_vals, is_mutated, is_unresolved, is_tainted) reaching use_pos."""
+            tbls: list[tuple[str, str | None, int, list[list[Any]], list[list[Any]], tuple[int, ...], str | None, tuple[int, bool] | None]] = []
+            for p, orig in scalar_table_events.get(vkey, ()):
+                if _scalar_def_reaches(p, use_pos) and orig not in tbls:
+                    tbls.append(orig)
+            consts: list[int] = []
+            for p, cv in scalar_const_events.get(vkey, ()):
+                if _scalar_def_reaches(p, use_pos) and cv not in consts:
+                    consts.append(cv)
+            is_mut = any(_scalar_def_reaches(p, use_pos) for p in mutated_scalar_positions.get(vkey, ()))
+            is_unres = any(_scalar_def_reaches(p, use_pos) for p in scalar_unresolved_positions.get(vkey, ()))
+            is_taint = any(_scalar_def_reaches(p, use_pos) for p in scalar_tainted_const_positions.get(vkey, ()))
+            if tbls and is_mut:
+                for t_sym, t_lkey, *_ in list(tbls):
+                    ex = (t_sym, t_lkey, 0, [], [], (), f"mutated scalar {vkey[1]}", None)
+                    if ex not in tbls:
+                        tbls.append(ex)
+            if tbls and is_unres:
+                for t_sym, t_lkey, *_ in list(tbls):
+                    ex = (t_sym, t_lkey, 0, [], [], (), f"reassigned scalar {vkey[1]}", None)
+                    if ex not in tbls:
+                        tbls.append(ex)
+            return tbls, consts, is_mut, is_unres, is_taint
 
         def _combine_scalar_origin_with_use(
             origin: tuple[str, str | None, int, list[list[Any]], list[list[Any]], tuple[int, ...], str | None, tuple[int, bool] | None],
@@ -6152,11 +6413,11 @@ def _parse_tree_original(
                 typedef_int_specs=typedef_int_specs,
             )
             s_vkey = _resolve_ident_key(pos, s_ident) if re.fullmatch(r"[A-Za-z_]\w*", s_ident) else None
-            if s_vkey is not None and (
-                s_vkey in scalar_table_origins
-                or s_vkey in scalar_const_origins
-                or s_vkey in scalar_tainted_from_const
-            ):
+            if s_vkey is not None:
+                r_tbls, r_consts, r_mut, r_unres, r_taint = _reaching_scalar_state(s_vkey, pos)
+            else:
+                r_tbls, r_consts, r_mut, r_unres, r_taint = ([], [], False, False, False)
+            if s_vkey is not None and (r_tbls or r_consts or r_taint):
                 eff_outer = list(all_casts)
                 if (
                     eff_outer
@@ -6174,7 +6435,7 @@ def _parse_tree_original(
                     enclosing_call_scopes=pos_enc,
                     ident_decl_scopes=ident_decl_scopes,
                 )
-                for origin in scalar_table_origins.get(s_vkey, ()):
+                for origin in r_tbls:
                     t_sym, t_lkey, c_delta, c_base, c_outer, c_guards, c_unres, c_psp = _combine_scalar_origin_with_use(
                         origin, use_delta, s_base_casts, eff_outer, any_unres or s_base_unres, raw_expr.strip(), sc_guards
                     )
@@ -6199,12 +6460,8 @@ def _parse_tree_original(
                         if c_guards:
                             fref["guarded_sentinels"] = c_guards
                     field_table_refs.append(fref)
-                # Validate literal-backed scalars both standalone and alongside table provenance (4924688499, 4924891033, 4925050908).
-                if s_vkey not in scalar_table_origins and (
-                    s_vkey in mutated_scalars
-                    or s_vkey in scalar_unresolved_assigns
-                    or s_vkey in scalar_tainted_from_const
-                ):
+                # Validate literal-backed scalars both standalone and alongside table provenance (4924688499, 4924891033, 4925050908, 4927398582).
+                if not r_tbls and (r_mut or r_unres or r_taint):
                     local_fields.append({
                         "symbol": field_symbol,
                         "struct": struct_label,
@@ -6213,7 +6470,7 @@ def _parse_tree_original(
                         "unresolved_mutation": unresolved_label or raw_expr.strip(),
                     })
                     return
-                for cv in scalar_const_origins.get(s_vkey, ()):
+                for cv in r_consts:
                     if cv in sc_guards:
                         continue
                     if any_unres or s_base_unres:
@@ -7539,11 +7796,11 @@ def _parse_tree_original(
                         typedef_int_specs=typedef_int_specs,
                     )
                     s_vkey = _resolve_ident_key(call_pos, s_ident) if re.fullmatch(r"[A-Za-z_]\w*", s_ident) else None
-                    if s_vkey is not None and (
-                        s_vkey in scalar_table_origins
-                        or s_vkey in scalar_const_origins
-                        or s_vkey in scalar_tainted_from_const
-                    ):
+                    if s_vkey is not None:
+                        r_tbls, r_consts, r_mut, r_unres, r_taint = _reaching_scalar_state(s_vkey, call_pos)
+                    else:
+                        r_tbls, r_consts, r_mut, r_unres, r_taint = ([], [], False, False, False)
+                    if s_vkey is not None and (r_tbls or r_consts or r_taint):
                         eff_outer_casts = list(all_casts)
                         if (
                             eff_outer_casts
@@ -7561,7 +7818,7 @@ def _parse_tree_original(
                             enclosing_call_scopes=call_enclosing,
                             ident_decl_scopes=ident_decl_scopes,
                         )
-                        for origin in scalar_table_origins.get(s_vkey, ()):
+                        for origin in r_tbls:
                             t_sym, t_lkey, c_delta, c_base, c_outer, c_guards, c_unres, c_psp = _combine_scalar_origin_with_use(
                                 origin,
                                 use_delta,
@@ -7611,13 +7868,9 @@ def _parse_tree_original(
                                 if c_guards:
                                     ref_entry["guarded_sentinels"] = c_guards
                             array_call_refs.append(ref_entry)
-                        # Validate literal-backed scalars both standalone and alongside table provenance (4924688499, 4924891033, 4925050908).
-                        if s_vkey not in scalar_table_origins and (
-                            s_vkey in mutated_scalars
-                            or s_vkey in scalar_unresolved_assigns
-                            or s_vkey in scalar_tainted_from_const
-                        ):
-                            reason_kind = "mutated" if s_vkey in mutated_scalars else "reassigned"
+                        # Validate literal-backed scalars both standalone and alongside table provenance (4924688499, 4924891033, 4925050908, 4927398582).
+                        if not r_tbls and (r_mut or r_unres or r_taint):
+                            reason_kind = "mutated" if r_mut else "reassigned"
                             array_call_refs.append({
                                 "caller": caller_fn,
                                 "function": func_name,
@@ -7628,7 +7881,7 @@ def _parse_tree_original(
                                 "unresolved_expr": f"{reason_kind} scalar {s_ident}",
                             })
                             return
-                        for cv in scalar_const_origins.get(s_vkey, ()):
+                        for cv in r_consts:
                             if cv in sc_guards:
                                 continue
                             if any_unresolved_cast or s_base_unres:
@@ -7742,8 +7995,9 @@ def _parse_tree_original(
                             if before_sv.endswith((".", "->")) or after_sv.startswith((".", "->", "(")):
                                 continue
                             sv_key = _resolve_ident_key(call_pos, sv)
-                            if sv_key in scalar_table_origins:
-                                for origin in scalar_table_origins[sv_key]:
+                            sv_tbls, sv_consts, _sv_m, _sv_u, sv_taint = _reaching_scalar_state(sv_key, call_pos)
+                            if sv_tbls:
+                                for origin in sv_tbls:
                                     t_sym, t_lkey = origin[0], origin[1]
                                     if (t_sym, t_lkey) not in seen_unres_pairs:
                                         seen_unres_pairs.add((t_sym, t_lkey))
@@ -7757,7 +8011,7 @@ def _parse_tree_original(
                                             "unresolved_expr": operand,
                                         })
                             elif (
-                                (sv_key in scalar_const_origins or sv_key in scalar_tainted_from_const)
+                                (sv_consts or sv_taint)
                                 and sv not in _C_KEYWORDS
                                 and (f"<scalar:{sv}>", None) not in seen_unres_pairs
                             ):
@@ -8520,29 +8774,71 @@ def observe_compile_unit(
                         global_event_ir_names.add(ev_key)
                 continue
 
-            if name not in _EXCLUDED_GLOBAL_ARRAYS and (name in referenced_arrays or is_global):
-                arr_has_reloc: list[bool] = []
-                arr_vals = _extract_integer_array(
-                    dies, type_off, raw, rset,
-                    allow_byte_elements=True,
-                    has_reloc_out=arr_has_reloc,
-                )
-                if arr_vals is not None:
-                    is_mutable_arr = bool(sec["flags"] & 0x1) and not _is_dwarf_const_type(
-                        dies, type_off
+            if name not in _EXCLUDED_GLOBAL_ARRAYS:
+                if name in referenced_arrays or is_global:
+                    arr_has_reloc: list[bool] = []
+                    arr_vals = _extract_integer_array(
+                        dies, type_off, raw, rset,
+                        allow_byte_elements=True,
+                        has_reloc_out=arr_has_reloc,
                     )
-                    if name in referenced_arrays:
-                        integer_arrays[name] = arr_vals
-                        if is_mutable_arr:
-                            unit_mutable_arrays.add(name)
-                        if arr_has_reloc:
-                            unit_relocated_arrays.add(name)
-                    if is_global and name not in _EXCLUDED_GLOBAL_ARRAYS:
-                        global_integer_arrays[name] = arr_vals
-                        if is_mutable_arr:
-                            global_mutable_arrays.add(name)
-                        if arr_has_reloc:
-                            global_relocated_arrays.add(name)
+                    if arr_vals is not None:
+                        is_mutable_arr = bool(sec["flags"] & 0x1) and not _is_dwarf_const_type(
+                            dies, type_off
+                        )
+                        if name in referenced_arrays:
+                            integer_arrays[name] = arr_vals
+                            if is_mutable_arr:
+                                unit_mutable_arrays.add(name)
+                            if arr_has_reloc:
+                                unit_relocated_arrays.add(name)
+                        if is_global and name not in _EXCLUDED_GLOBAL_ARRAYS:
+                            global_integer_arrays[name] = arr_vals
+                            if is_mutable_arr:
+                                global_mutable_arrays.add(name)
+                            if arr_has_reloc:
+                                global_relocated_arrays.add(name)
+                # Extract finite integer-array members of struct/union/array-of-struct symbols (4927398506).
+                need_member_arrays = is_global or any(
+                    r.startswith(f"{name}.") or r.startswith(f"{name}[].")
+                    for r in referenced_arrays
+                )
+                if need_member_arrays:
+                    mem_arrays: dict[str, list[int]] = {}
+                    mem_relocs: set[str] = set()
+                    mem_specs: dict[str, tuple[int, bool]] = {}
+                    _collect_member_integer_arrays(
+                        dies,
+                        type_off,
+                        raw,
+                        rset,
+                        0,
+                        name,
+                        mem_arrays,
+                        mem_relocs,
+                        mem_specs,
+                        referenced_arrays=referenced_arrays,
+                        max_bytes=len(raw),
+                    )
+                    if mem_arrays:
+                        is_mutable_struct = bool(sec["flags"] & 0x1) and not _is_dwarf_const_type(
+                            dies, type_off
+                        )
+                        for m_name, m_vals in mem_arrays.items():
+                            if m_name in mem_specs:
+                                dwarf_arr_elem_specs[(None, m_name)] = mem_specs[m_name]
+                            if m_name in referenced_arrays:
+                                integer_arrays[m_name] = m_vals
+                                if is_mutable_struct:
+                                    unit_mutable_arrays.add(m_name)
+                                if m_name in mem_relocs:
+                                    unit_relocated_arrays.add(m_name)
+                            if is_global:
+                                global_integer_arrays[m_name] = m_vals
+                                if is_mutable_struct:
+                                    global_mutable_arrays.add(m_name)
+                                if m_name in mem_relocs:
+                                    global_relocated_arrays.add(m_name)
 
             _collect_struct_fields(
                 dies,
