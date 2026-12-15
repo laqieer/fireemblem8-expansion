@@ -459,7 +459,18 @@ class GradoM0bQualificationTests(unittest.TestCase):
                 subprocess.check_call(
                     [cc, "-nostdlib", "-no-pie", f"-Wl,-T,{elf_dir / 't.ld'}", str(elf_dir / "t.c"), "-o", str(out_elf)]
                 )
-                real_syms = self.mod._read_elf_symbols(out_elf, nm)
+                has_arm_toolchain = bool(
+                    shutil.which("arm-none-eabi-gcc") and shutil.which("arm-none-eabi-objcopy")
+                )
+                if has_arm_toolchain:
+                    real_syms = self.mod._read_elf_symbols(out_elf, nm)
+                else:
+                    with mock.patch.object(
+                        self.mod,
+                        "_measure_compiler_linker_symbol_sizes",
+                        return_value={"gGMData": 208, "gPermanentFlagBits": 32, "gChapterFlagBits": 16},
+                    ):
+                        real_syms = self.mod._read_elf_symbols(out_elf, nm)
                 self.assertIn("__floating_end", real_syms)
                 self.assertGreaterEqual(real_syms["__floating_end"][0], 0x08000000)
                 self.assertIn("gVal", real_syms)
