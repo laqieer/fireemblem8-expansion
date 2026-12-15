@@ -7724,6 +7724,205 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                 item_article_kinds={0: ITEM_ARTICLE_JUNA_FRUIT},
             )
 
+    def test_pr530_round63_compiler_generated_labels_block_sentinel_exclusion(self):
+        """PR #530 Round-63 (4936809601): compiler-generated labels (<D.N>:, <bb N>:) must block sentinel exclusion in both indexed and scalar helpers."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            _dominating_excluded_sentinels,
+            _dominating_scalar_excluded_sentinels,
+        )
+
+        (ROOT / "build").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="fe8-r63-4936809601-", dir=ROOT / "build") as td:
+            work = Path(td)
+            cat_dir = work / "cat"
+            cat_dir.mkdir()
+            files = _write_minimal_english_set(cat_dir, count=3)
+            ev_dir = work / "events"
+            ev_dir.mkdir()
+            src = work / "unit.c"
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/unit.c",
+                        source_path=src,
+                        object_path=work / "unit.o",
+                    ),
+                ],
+            )
+
+            # Adversarial (1): exact Round-63 finding cases where a loop guard can be skipped
+            # when flag == 0 (or exited early via break), leaving compiler-generated <D.N>: labels
+            # between the guard and GetStringFromIndex. Both indexed and scalar helpers must fail closed.
+            for label, body in (
+                (
+                    "indexed-while-loop",
+                    "while (flag)\n"
+                    "    if (sIds[i] == 99)\n"
+                    "        return;\n"
+                    "GetStringFromIndex(sIds[i]);",
+                ),
+                (
+                    "scalar-table-while-loop",
+                    "int ids[2] = { 1, 99 };\n"
+                    "int id = ids[i];\n"
+                    "while (flag)\n"
+                    "    if (id == 99)\n"
+                    "        return;\n"
+                    "GetStringFromIndex(id);",
+                ),
+                (
+                    "scalar-const-while-loop",
+                    "int id = i ? 1 : 99;\n"
+                    "while (flag)\n"
+                    "    if (id == 99)\n"
+                    "        return;\n"
+                    "GetStringFromIndex(id);",
+                ),
+                (
+                    "indexed-for-loop",
+                    "for (; flag; )\n"
+                    "    if (sIds[i] == 99)\n"
+                    "        return;\n"
+                    "GetStringFromIndex(sIds[i]);",
+                ),
+                (
+                    "indexed-do-break",
+                    "do {\n"
+                    "    if (flag) break;\n"
+                    "    if (sIds[i] == 99) return;\n"
+                    "} while (0);\n"
+                    "GetStringFromIndex(sIds[i]);",
+                ),
+                (
+                    "scalar-do-break",
+                    "int ids[2] = { 1, 99 };\n"
+                    "int id = ids[i];\n"
+                    "do {\n"
+                    "    if (flag) break;\n"
+                    "    if (id == 99) return;\n"
+                    "} while (0);\n"
+                    "GetStringFromIndex(id);",
+                ),
+            ):
+                with self.subTest(adversarial=label):
+                    src.write_text(
+                        '#include "global.h"\n'
+                        "static const u16 sIds[2] = { 1, 99 };\n"
+                        "void F(int flag, int i) {\n"
+                        f"{body}\n"
+                        "}\n",
+                        encoding="ascii",
+                    )
+                    with self.assertRaisesRegex(CompiledInputError, r"99.*outside the active message set"):
+                        validate_compiled_references(ctx, target_count=3)
+                    with self.assertRaisesRegex(GameCatalogError, r"99.*outside the active message set"):
+                        admit_english_catalog(
+                            english_texts_path=files["texts"],
+                            english_definitions_path=files["defs"],
+                            target_header_path=files["header"],
+                            compile_context_path=ctx,
+                            event_root_path=ev_dir,
+                        )
+
+            # Positive controls (2): genuine dominating guards without any intervening
+            # compiler-generated label still exclude sentinel 99 cleanly in both helpers.
+            for label, body in (
+                (
+                    "indexed-dominating-early-return",
+                    "if (sIds[i] == 99) return;\n"
+                    "GetStringFromIndex(sIds[i]);",
+                ),
+                (
+                    "indexed-dominating-ne",
+                    "if (sIds[i] != 99) {\n"
+                    "    GetStringFromIndex(sIds[i]);\n"
+                    "}",
+                ),
+                (
+                    "indexed-dominating-else",
+                    "if (sIds[i] == 99) {\n"
+                    "    return;\n"
+                    "} else {\n"
+                    "    GetStringFromIndex(sIds[i]);\n"
+                    "}",
+                ),
+                (
+                    "scalar-table-dominating-early-return",
+                    "int ids[2] = { 1, 99 };\n"
+                    "int id = ids[i];\n"
+                    "if (id == 99) return;\n"
+                    "GetStringFromIndex(id);",
+                ),
+                (
+                    "scalar-table-dominating-ne",
+                    "int ids[2] = { 1, 99 };\n"
+                    "int id = ids[i];\n"
+                    "if (id != 99) {\n"
+                    "    GetStringFromIndex(id);\n"
+                    "}",
+                ),
+                (
+                    "scalar-const-dominating-early-return",
+                    "int id = i ? 1 : 99;\n"
+                    "if (id == 99) return;\n"
+                    "GetStringFromIndex(id);",
+                ),
+            ):
+                with self.subTest(positive=label):
+                    src.write_text(
+                        '#include "global.h"\n'
+                        "static const u16 sIds[2] = { 1, 99 };\n"
+                        "void F(int flag, int i) {\n"
+                        "    (void)flag;\n"
+                        f"{body}\n"
+                        "}\n",
+                        encoding="ascii",
+                    )
+                    validate_compiled_references(ctx, target_count=3)
+                    admit_english_catalog(
+                        english_texts_path=files["texts"],
+                        english_definitions_path=files["defs"],
+                        target_header_path=files["header"],
+                        compile_context_path=ctx,
+                        event_root_path=ev_dir,
+                    )
+
+        # Direct helper checks for both <D.100>: and <bb 2>: generated label formats across
+        # early-return, !=, and else branches in both indexed and scalar sentinel helpers.
+        for gen_label in ("<D.100>:", "<bb 2>:"):
+            for branch_name, idx_block, sc_block in (
+                (
+                    "early-return",
+                    f"{{\n  if (sIds[i] == 99)\n    {{\n      return;\n    }}\n  {gen_label};\n  GetStringFromIndex(sIds[i]);\n}}",
+                    f"{{\n  if (id == 99)\n    {{\n      return;\n    }}\n  {gen_label};\n  GetStringFromIndex(id);\n}}",
+                ),
+                (
+                    "ne-branch",
+                    f"{{\n  if (sIds[i] != 99)\n    {{\n      {gen_label};\n      GetStringFromIndex(sIds[i]);\n    }}\n}}",
+                    f"{{\n  if (id != 99)\n    {{\n      {gen_label};\n      GetStringFromIndex(id);\n    }}\n}}",
+                ),
+                (
+                    "else-branch",
+                    f"{{\n  if (sIds[i] == 99)\n    {{\n      return;\n    }}\n  else\n    {{\n      {gen_label};\n      GetStringFromIndex(sIds[i]);\n    }}\n}}",
+                    f"{{\n  if (id == 99)\n    {{\n      return;\n    }}\n  else\n    {{\n      {gen_label};\n      GetStringFromIndex(id);\n    }}\n}}",
+                ),
+            ):
+                with self.subTest(gen_label=gen_label, branch=branch_name):
+                    self.assertEqual(
+                        _dominating_excluded_sentinels(
+                            idx_block, idx_block.index("GetStringFromIndex"), "sIds", "i"
+                        ),
+                        [],
+                    )
+                    self.assertEqual(
+                        _dominating_scalar_excluded_sentinels(
+                            sc_block, sc_block.index("GetStringFromIndex"), "id"
+                        ),
+                        [],
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -46,7 +46,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 43
+OBSERVATION_SCHEMA_VERSION = 44
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _UNKNOWN_QUEUE_TAG = "__unknown_queue__"
@@ -315,7 +315,8 @@ _TRAILING_IDENT_RE = re.compile(r"\b([A-Za-z_]\w*)\s*$")
 _PLAIN_IDENT_RE = re.compile(r"[A-Za-z_]\w*")
 _ADDR_TAKEN_IDENT_RE = re.compile(r"&\s*(?:\(\s*)*([A-Za-z_]\w*)\b")
 _LABEL_OR_CASE_RE = re.compile(
-    r"(?:^|[;{}])\s*(?:[A-Za-z_]\w*|case\b[^:]*|default)\s*:"
+    r"(?:^|[;{}])\s*(?:<[^>]+>|[A-Za-z_]\w*|case\b[^:]*|default)\s*:(?!:)",
+    re.MULTILINE,
 )
 _LOCAL_SCALAR_DECL_RE = re.compile(
     r"^\s*(?:const\s+|volatile\s+|register\s+|static\s+|unsigned\s+|signed\s+)*"
