@@ -818,7 +818,7 @@
       "note": "M3 CH-05 short UI resource."
     }
   ],
-  "target_count": 327,
+  "target_count": 330,
   "segments": [
     {
       "segment_id": "UI-TITLE-CH-00",
@@ -6252,6 +6252,60 @@
         "CHAR-HALRIC"
       ],
       "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH08.md#SCN-M3-DEATH-HALRIC",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-CH06-CHOICE-RENAIS.PROMPT_NO_FRANZ",
+      "kind": "branch",
+      "chapter": "CH-06",
+      "msg_id": "0x0147",
+      "macro": "GRADO_MSG_SCN_CH06_CHOICE_RENAIS_PROMPT_NO_FRANZ",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "unit_unavailable",
+        "unit": "CHAR-FRANZ"
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH06.md#SCN-CH06-CHOICE-RENAIS",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-CH07-OPEN-01.TALK_CORMAG_RETIRED",
+      "kind": "branch",
+      "chapter": "CH-07",
+      "msg_id": "0x0148",
+      "macro": "GRADO_MSG_SCN_CH07_OPEN_01_TALK_CORMAG_RETIRED",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": {
+        "kind": "flag_set",
+        "field": "GRADO_STATE_RETREAT_CORMAG"
+      },
+      "speakers": [
+        "CHAR-AMELIA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH07_SCRIPT.md#SCN-CH07-OPEN-01",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-CH08-CHOICE-SALTROAD.PROMPT_NO_HALRIC",
+      "kind": "branch",
+      "chapter": "CH-08",
+      "msg_id": "0x0149",
+      "macro": "GRADO_MSG_SCN_CH08_CHOICE_SALTROAD_PROMPT_NO_HALRIC",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": {
+        "kind": "unit_unavailable",
+        "unit": "CHAR-HALRIC"
+      },
+      "speakers": [
+        "NARRATION"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH08.md#SCN-CH08-CHOICE-SALTROAD",
       "lqa_status": "ai-lqa-accepted"
     }
   ]

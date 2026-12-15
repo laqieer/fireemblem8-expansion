@@ -254,6 +254,8 @@ void GradoCh05x_RecordPersuadeOmen(void);
 void GradoCh05x_RecordClear(void);
 
 void GradoCh06_InitOpeningState(void);
+int GradoCh06_IsFranzAlive(void);
+int GradoCh06_AreEnvoysSafe(void);
 void GradoCh06_VisitNorthVillage(void);
 void GradoCh06_VisitSouthVillage(void);
 void GradoCh06_RecordOmenFlag(void);
@@ -265,6 +267,7 @@ void GradoCh06_ApplyRenaisChoice(u16 choice);
 void GradoCh06_RecordClear(void);
 
 void GradoCh07_InitOpeningState(void);
+int GradoCh07_IsCormagActive(void);
 int GradoCh07_TalkOranByCormag(void);
 int GradoCh07_TryRecruitFalk(void);
 void GradoCh07_RecordOmenFlag(void);
@@ -274,6 +277,7 @@ void GradoCh07_SpawnReinforceWave(int turnNumber);
 void GradoCh07_RecordClear(void);
 
 void GradoCh08_InitOpeningState(void);
+int GradoCh08_IsHalricAlive(void);
 void GradoCh08_RecruitHalric(void);
 void GradoCh08_VisitVillage(void);
 void GradoCh08_OpenChest(void);

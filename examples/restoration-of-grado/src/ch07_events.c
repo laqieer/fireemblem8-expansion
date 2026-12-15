@@ -299,6 +299,27 @@ void GradoCh07_RecordClear(void)
     gEventSlots[EVT_SLOT_C] = (kept == 1) ? 1 : 0;
 }
 
+int GradoCh07_IsCormagActive(void)
+{
+    u16 retired = 0;
+    struct Unit * cormag;
+
+    if (GradoState_ReadSymbol(GRADO_STATE_RETREAT_CORMAG, GRADO_CHAPTER_CH07, &retired)
+        == GRADO_STATE_VALUE_VALID && retired != 0)
+        return FALSE;
+
+    cormag = GetUnitFromCharId(GRADO_CHAR_CORMAG);
+    if (cormag == NULL || (cormag->state & US_DEAD) != 0)
+        return FALSE;
+
+    return TRUE;
+}
+
+static void GradoCh07_SlotCCormagActive(void)
+{
+    gEventSlots[EVT_SLOT_C] = GradoCh07_IsCormagActive() ? 1 : 0;
+}
+
 static void GradoCh07_SpawnT4(void) { GradoCh07_SpawnReinforceWave(4); }
 
 static CONST_DATA EventScr EventScr_GradoCh07_Opening[] = {
@@ -309,10 +330,19 @@ static CONST_DATA EventScr EventScr_GradoCh07_Opening[] = {
     TEXTSHOW(GRADO_MSG_SCN_CH07_OPEN_01_NARRATION)
     TEXTEND
     REMA
+    ASMC(GradoCh07_SlotCCormagActive)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH07_OPEN_01_TALK)
     TEXTEND
     REMA
+    GOTO(0x2)
+LABEL(0x1)
+    TEXTSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH07_OPEN_01_TALK_CORMAG_RETIRED)
+    TEXTEND
+    REMA
+LABEL(0x2)
     CALL(EventScr_CommonPrep)
     ASMC(GradoCh07_InitOpeningState)
     FADU(16)

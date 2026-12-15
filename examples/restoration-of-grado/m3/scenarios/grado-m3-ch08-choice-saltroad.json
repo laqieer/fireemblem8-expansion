@@ -1,0 +1,697 @@
+{
+  "schema_version": 1,
+  "name": "grado-m3-ch08-choice-saltroad",
+  "frames": [
+    {
+      "start": 90,
+      "end": 95,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 155,
+      "end": 160,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 220,
+      "end": 225,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 285,
+      "end": 290,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 700,
+      "end": 705,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 950,
+      "end": 955,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 1100,
+      "end": 1105,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 1220,
+      "end": 1225,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 1700,
+      "end": 1705,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 1740,
+      "end": 1745,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 1780,
+      "end": 1785,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 1820,
+      "end": 1859,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 1860,
+      "end": 1866,
+      "keys": [
+        "A",
+        "START"
+      ]
+    },
+    {
+      "start": 1867,
+      "end": 1979,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 1980,
+      "end": 1986,
+      "keys": [
+        "A",
+        "START"
+      ]
+    },
+    {
+      "start": 1987,
+      "end": 2220,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 2260,
+      "end": 2265,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 2310,
+      "end": 2315,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 2450,
+      "end": 2455,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 2590,
+      "end": 2595,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 2730,
+      "end": 2779,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 2780,
+      "end": 2786,
+      "keys": [
+        "A",
+        "START"
+      ]
+    },
+    {
+      "start": 2787,
+      "end": 2860,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 2900,
+      "end": 2905,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 3020,
+      "end": 3025,
+      "keys": [
+        "DOWN"
+      ]
+    },
+    {
+      "start": 3060,
+      "end": 3065,
+      "keys": [
+        "DOWN"
+      ]
+    },
+    {
+      "start": 3100,
+      "end": 3105,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 3240,
+      "end": 3245,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 3380,
+      "end": 3385,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 3520,
+      "end": 3525,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 3660,
+      "end": 3665,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 3800,
+      "end": 3805,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 3940,
+      "end": 3945,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 4080,
+      "end": 4085,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 4220,
+      "end": 4225,
+      "keys": [
+        "A"
+      ]
+    }
+  ],
+  "checkpoints": [
+    {
+      "name": "ch08_resumed_on_customs",
+      "frame": 1620,
+      "framebuffer": true,
+      "probes": [
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1
+        },
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4
+        },
+        {
+          "address": "gBmMapSize",
+          "size": 4
+        },
+        {
+          "address": "sGradoCh08PendingSaltroad+0x00",
+          "size": 2
+        },
+        {
+          "address": "0x03005255",
+          "size": 1
+        },
+        {
+          "address": "0x0300525D",
+          "size": 1
+        },
+        {
+          "address": "0x03005267",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayBlue+0x20",
+          "size": 2
+        },
+        {
+          "address": "0x03003080",
+          "size": 2
+        },
+        {
+          "address": "0x030030C6",
+          "size": 1
+        },
+        {
+          "address": "gBG0TilemapBuffer+0x14C",
+          "size": 4
+        },
+        {
+          "address": "gBG1TilemapBuffer+0x14C",
+          "size": 4
+        },
+        {
+          "address": "gBG0TilemapBuffer+0x1D4",
+          "size": 4
+        },
+        {
+          "address": "gBG1TilemapBuffer+0x1D4",
+          "size": 4
+        }
+      ]
+    },
+    {
+      "name": "ch08_held_a_start_no_commit",
+      "frame": 2210,
+      "framebuffer": true,
+      "probes": [
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1
+        },
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4
+        },
+        {
+          "address": "gBmMapSize",
+          "size": 4
+        },
+        {
+          "address": "sGradoCh08PendingSaltroad+0x00",
+          "size": 2
+        },
+        {
+          "address": "0x03005255",
+          "size": 1
+        },
+        {
+          "address": "0x0300525D",
+          "size": 1
+        },
+        {
+          "address": "0x03005267",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayBlue+0x20",
+          "size": 2
+        },
+        {
+          "address": "0x03003080",
+          "size": 2
+        },
+        {
+          "address": "0x030030C6",
+          "size": 1
+        },
+        {
+          "address": "gBG0TilemapBuffer+0x14C",
+          "size": 4
+        },
+        {
+          "address": "gBG1TilemapBuffer+0x14C",
+          "size": 4
+        },
+        {
+          "address": "gBG0TilemapBuffer+0x1D4",
+          "size": 4
+        },
+        {
+          "address": "gBG1TilemapBuffer+0x1D4",
+          "size": 4
+        }
+      ]
+    },
+    {
+      "name": "ch08_b_blocked_on_choice",
+      "frame": 2290,
+      "framebuffer": true,
+      "probes": [
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1
+        },
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4
+        },
+        {
+          "address": "gBmMapSize",
+          "size": 4
+        },
+        {
+          "address": "sGradoCh08PendingSaltroad+0x00",
+          "size": 2
+        },
+        {
+          "address": "0x03005255",
+          "size": 1
+        },
+        {
+          "address": "0x0300525D",
+          "size": 1
+        },
+        {
+          "address": "0x03005267",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayBlue+0x20",
+          "size": 2
+        },
+        {
+          "address": "0x03003080",
+          "size": 2
+        },
+        {
+          "address": "0x030030C6",
+          "size": 1
+        },
+        {
+          "address": "gBG0TilemapBuffer+0x14C",
+          "size": 4
+        },
+        {
+          "address": "gBG1TilemapBuffer+0x14C",
+          "size": 4
+        },
+        {
+          "address": "gBG0TilemapBuffer+0x1D4",
+          "size": 4
+        },
+        {
+          "address": "gBG1TilemapBuffer+0x1D4",
+          "size": 4
+        }
+      ]
+    },
+    {
+      "name": "ch08_pending_held_a_confirm_no_commit",
+      "frame": 2850,
+      "framebuffer": true,
+      "probes": [
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1
+        },
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4
+        },
+        {
+          "address": "gBmMapSize",
+          "size": 4
+        },
+        {
+          "address": "sGradoCh08PendingSaltroad+0x00",
+          "size": 2
+        },
+        {
+          "address": "0x03005255",
+          "size": 1
+        },
+        {
+          "address": "0x0300525D",
+          "size": 1
+        },
+        {
+          "address": "0x03005267",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayBlue+0x20",
+          "size": 2
+        },
+        {
+          "address": "0x03003080",
+          "size": 2
+        },
+        {
+          "address": "0x030030C6",
+          "size": 1
+        },
+        {
+          "address": "gBG0TilemapBuffer+0x14C",
+          "size": 4
+        },
+        {
+          "address": "gBG1TilemapBuffer+0x14C",
+          "size": 4
+        },
+        {
+          "address": "gBG0TilemapBuffer+0x1D4",
+          "size": 4
+        },
+        {
+          "address": "gBG1TilemapBuffer+0x1D4",
+          "size": 4
+        }
+      ]
+    },
+    {
+      "name": "ch08_after_b_cancel_back",
+      "frame": 2980,
+      "framebuffer": true,
+      "probes": [
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1
+        },
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4
+        },
+        {
+          "address": "gBmMapSize",
+          "size": 4
+        },
+        {
+          "address": "sGradoCh08PendingSaltroad+0x00",
+          "size": 2
+        },
+        {
+          "address": "0x03005255",
+          "size": 1
+        },
+        {
+          "address": "0x0300525D",
+          "size": 1
+        },
+        {
+          "address": "0x03005267",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayBlue+0x20",
+          "size": 2
+        },
+        {
+          "address": "0x03003080",
+          "size": 2
+        },
+        {
+          "address": "0x030030C6",
+          "size": 1
+        },
+        {
+          "address": "gBG0TilemapBuffer+0x14C",
+          "size": 4
+        },
+        {
+          "address": "gBG1TilemapBuffer+0x14C",
+          "size": 4
+        },
+        {
+          "address": "gBG0TilemapBuffer+0x1D4",
+          "size": 4
+        },
+        {
+          "address": "gBG1TilemapBuffer+0x1D4",
+          "size": 4
+        }
+      ]
+    },
+    {
+      "name": "ch08_pending_autonomy",
+      "frame": 3180,
+      "framebuffer": true,
+      "probes": [
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1
+        },
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4
+        },
+        {
+          "address": "gBmMapSize",
+          "size": 4
+        },
+        {
+          "address": "sGradoCh08PendingSaltroad+0x00",
+          "size": 2
+        },
+        {
+          "address": "0x03005255",
+          "size": 1
+        },
+        {
+          "address": "0x0300525D",
+          "size": 1
+        },
+        {
+          "address": "0x03005267",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayBlue+0x20",
+          "size": 2
+        },
+        {
+          "address": "0x03003080",
+          "size": 2
+        },
+        {
+          "address": "0x030030C6",
+          "size": 1
+        },
+        {
+          "address": "gBG0TilemapBuffer+0x14C",
+          "size": 4
+        },
+        {
+          "address": "gBG1TilemapBuffer+0x14C",
+          "size": 4
+        },
+        {
+          "address": "gBG0TilemapBuffer+0x1D4",
+          "size": 4
+        },
+        {
+          "address": "gBG1TilemapBuffer+0x1D4",
+          "size": 4
+        }
+      ]
+    },
+    {
+      "name": "ch08_confirmed_autonomy_to_ch09",
+      "frame": 4420,
+      "framebuffer": true,
+      "probes": [
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1
+        },
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4
+        },
+        {
+          "address": "gBmMapSize",
+          "size": 4
+        },
+        {
+          "address": "sGradoCh08PendingSaltroad+0x00",
+          "size": 2
+        },
+        {
+          "address": "0x03005255",
+          "size": 1
+        },
+        {
+          "address": "0x0300525D",
+          "size": 1
+        },
+        {
+          "address": "0x03005267",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayBlue+0x20",
+          "size": 2
+        },
+        {
+          "address": "0x03003080",
+          "size": 2
+        },
+        {
+          "address": "0x030030C6",
+          "size": 1
+        },
+        {
+          "address": "gBG0TilemapBuffer+0x14C",
+          "size": 4
+        },
+        {
+          "address": "gBG1TilemapBuffer+0x14C",
+          "size": 4
+        },
+        {
+          "address": "gBG0TilemapBuffer+0x1D4",
+          "size": 4
+        },
+        {
+          "address": "gBG1TilemapBuffer+0x1D4",
+          "size": 4
+        }
+      ]
+    }
+  ]
+}

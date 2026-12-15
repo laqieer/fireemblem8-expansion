@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import shutil
 import subprocess
 import tempfile
@@ -91,6 +92,98 @@ class GradoM3MidCampaignTests(unittest.TestCase):
                 "TEST-CH08-MAIN",
             ],
         )
+
+    def test_m3_target_rom_choice_scenarios_and_baselines(self) -> None:
+        mod = _load_verify_m3()
+        m3_dir = ROOT / "examples/restoration-of-grado/m3"
+        scen_dir = m3_dir / "scenarios"
+        fp_dir = m3_dir / "fingerprints"
+
+        # Dynamic Suspend+Backing SRAM generator produces valid 32 KiB Grado epoch-256 images.
+        for slug in ("ch06", "ch08"):
+            img = mod.build_m3_choice_suspend_sram(slug, ROOT)
+            self.assertEqual(len(img), 0x8000)
+        with self.assertRaises(mod.M3VerificationError):
+            mod.build_m3_choice_suspend_sram("invalid", ROOT)
+
+        loaded: dict[str, tuple[dict[str, dict[str, int]], dict[str, str]]] = {}
+        for name in ("grado-m3-ch06-choice-renais", "grado-m3-ch08-choice-saltroad"):
+            self.assertTrue((scen_dir / f"{name}.json").is_file(), f"missing M3 scenario: {name}")
+            fp_path = fp_dir / f"{name}.json"
+            self.assertTrue(fp_path.is_file(), f"missing M3 fingerprint: {name}")
+            data = json.loads(fp_path.read_text(encoding="utf-8"))
+            self.assertNotIn("rom", data, "behavior baselines must omit ROM identity metadata (#29)")
+            for cp in data.get("checkpoints", []):
+                for pr in cp.get("probes", []):
+                    val = int(pr["value"], 0)
+                    self.assertFalse(
+                        0x08000000 <= val < 0x0A000000,
+                        f"{name} checkpoint {cp['name']} probe {pr['address']} pins ROM pointer {pr['value']}",
+                    )
+            loaded[name] = (
+                {
+                    cp["name"]: {p["address"].lower(): int(p["value"], 0) for p in cp["probes"]}
+                    for cp in data["checkpoints"]
+                },
+                {cp["name"]: str(cp.get("framebuffer_hash", "")) for cp in data["checkpoints"]},
+            )
+
+        # CH-06 CHOICE-RENAIS target-ROM behavior assertions
+        c6, fb6 = loaded["grado-m3-ch06-choice-renais"]
+        for cp_name, bg_off in (
+            ("ch06_held_a_start_no_commit", "0x14c"),
+            ("ch06_b_blocked_on_choice", "0x14c"),
+            ("ch06_pending_held_a_confirm_no_commit", "0x1d4"),
+            ("ch06_after_b_cancel_back", "0x14c"),
+        ):
+            self.assertTrue(fb6[cp_name] and fb6[cp_name] != mod.ALL_BLACK_FRAMEBUFFER_HASH)
+            self.assertEqual(c6[cp_name]["0x03003080"] & 0x1300, 0x1300)
+            self.assertEqual(c6[cp_name]["0x030030c6"], 0)
+            self.assertNotEqual(c6[cp_name][f"gbg0tilemapbuffer+{bg_off}"], 0)
+            self.assertNotEqual(c6[cp_name][f"gbg1tilemapbuffer+{bg_off}"], 0)
+        self.assertEqual(c6["ch06_held_a_start_no_commit"]["sgradoch06pendingrenais+0x00"], 0)
+        self.assertEqual((c6["ch06_held_a_start_no_commit"]["0x03005255"] >> 1) & 7, 0)
+        self.assertEqual(c6["ch06_b_blocked_on_choice"]["sgradoch06pendingrenais+0x00"], 0)
+        self.assertEqual(c6["ch06_pending_held_a_confirm_no_commit"]["sgradoch06pendingrenais+0x00"], 1)
+        self.assertEqual((c6["ch06_pending_held_a_confirm_no_commit"]["0x03005255"] >> 1) & 7, 0)
+        self.assertEqual(c6["ch06_after_b_cancel_back"]["sgradoch06pendingrenais+0x00"], 0)
+        self.assertEqual((c6["ch06_after_b_cancel_back"]["0x03005255"] >> 1) & 7, 0)
+        self.assertEqual(c6["ch06_pending_limited"]["sgradoch06pendingrenais+0x00"], 2)
+        f6 = c6["ch06_confirmed_limited_to_ch07"]
+        self.assertEqual(f6["gplayst+0x0e"], 8)
+        self.assertEqual((f6["0x03005255"] >> 1) & 7, 2)
+        self.assertEqual(f6["gplayst+0x08"], 2000)
+        self.assertEqual(f6["0x0300525d"] & 0x08, 0x08)
+        self.assertEqual(f6["0x03005268"] & 0x01, 0x01)
+
+        # CH-08 CHOICE-SALTROAD target-ROM behavior assertions
+        c8, fb8 = loaded["grado-m3-ch08-choice-saltroad"]
+        for cp_name, bg_off in (
+            ("ch08_held_a_start_no_commit", "0x14c"),
+            ("ch08_b_blocked_on_choice", "0x14c"),
+            ("ch08_pending_held_a_confirm_no_commit", "0x1d4"),
+            ("ch08_after_b_cancel_back", "0x14c"),
+        ):
+            self.assertTrue(fb8[cp_name] and fb8[cp_name] != mod.ALL_BLACK_FRAMEBUFFER_HASH)
+            self.assertEqual(c8[cp_name]["0x03003080"] & 0x1300, 0x1300)
+            self.assertEqual(c8[cp_name]["0x030030c6"], 0)
+            self.assertNotEqual(c8[cp_name][f"gbg0tilemapbuffer+{bg_off}"], 0)
+            self.assertNotEqual(c8[cp_name][f"gbg1tilemapbuffer+{bg_off}"], 0)
+        self.assertEqual(c8["ch08_held_a_start_no_commit"]["sgradoch08pendingsaltroad+0x00"], 0)
+        self.assertEqual((c8["ch08_held_a_start_no_commit"]["0x03005255"] >> 4) & 7, 0)
+        self.assertEqual(c8["ch08_b_blocked_on_choice"]["sgradoch08pendingsaltroad+0x00"], 0)
+        self.assertEqual(c8["ch08_pending_held_a_confirm_no_commit"]["sgradoch08pendingsaltroad+0x00"], 1)
+        self.assertEqual((c8["ch08_pending_held_a_confirm_no_commit"]["0x03005255"] >> 4) & 7, 0)
+        self.assertEqual(c8["ch08_after_b_cancel_back"]["sgradoch08pendingsaltroad+0x00"], 0)
+        self.assertEqual((c8["ch08_after_b_cancel_back"]["0x03005255"] >> 4) & 7, 0)
+        self.assertEqual(c8["ch08_pending_autonomy"]["sgradoch08pendingsaltroad+0x00"], 3)
+        f8 = c8["ch08_confirmed_autonomy_to_ch09"]
+        self.assertEqual(f8["gplayst+0x0e"], 10)
+        self.assertEqual((f8["0x03005255"] >> 4) & 7, 4)
+        self.assertEqual(f8["gplayst+0x08"], 3000)
+        self.assertEqual(f8["gunitarrayblue+0x20"] & 0xFF, 0x88)
+        self.assertEqual(f8["0x0300525d"] & 0x20, 0x20)
+        self.assertEqual(f8["0x03005267"] & 0x80, 0x80)
 
     def test_m3_providers_remain_isolated_behind_project_mk(self) -> None:
         m3_sources = (

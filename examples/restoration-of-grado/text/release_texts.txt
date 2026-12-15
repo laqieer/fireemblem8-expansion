@@ -979,3 +979,12 @@ Local Autonomy granted: Salt Road[NL]towns govern their own trade.[A][X]
 
 ## GRADO_MSG_SCN_M3_DEATH_HALRIC
 [OpenLeft][LoadFace][FID_GradoHalric]Keep the road open... for the[NL]townsfolk...[A][X]
+
+## GRADO_MSG_SCN_CH06_CHOICE_RENAIS_PROMPT_NO_FRANZ
+The waystation is held, though[NL]Franz fell on the road.[A][NL2]Grado must still decide what[NL]terms to offer Renais.[A][X]
+
+## GRADO_MSG_SCN_CH07_OPEN_01_TALK_CORMAG_RETIRED
+[OpenMidLeft][LoadFace][FID_Amelia]Cormag is retired. Without him, Oran[NL]will not stand down, nor Falk join.[A][NL2]Watch the ballistae and break[NL]Delvin's command line directly![A][X]
+
+## GRADO_MSG_SCN_CH08_CHOICE_SALTROAD_PROMPT_NO_HALRIC
+The customs post is ours, though[NL]Halric fell before victory.[A][NL2]Merchants and workers still await[NL]Grado's Salt Road decree.[A][X]

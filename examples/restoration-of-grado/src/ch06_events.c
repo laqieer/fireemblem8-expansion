@@ -239,15 +239,50 @@ void GradoCh06_ApplyRenaisChoice(u16 choice)
     gEventSlots[EVT_SLOT_C] = choice;
 }
 
+static int GradoCh06_IsUnitAlive(u8 charId)
+{
+    struct Unit * unit = GetUnitFromCharId(charId);
+
+    return (unit != NULL && (unit->state & US_DEAD) == 0) ? TRUE : FALSE;
+}
+
+int GradoCh06_IsFranzAlive(void)
+{
+    return GradoCh06_IsUnitAlive(GRADO_CHAR_FRANZ);
+}
+
+/* Per DOC-CH06 §E: FLAG-CH06-ENVOY-SAFE requires zero envoy escort losses
+ * (all four Renais escort units — Franz, Vanessa, Neimi, and Colm — alive). */
+int GradoCh06_AreEnvoysSafe(void)
+{
+    return (GradoCh06_IsUnitAlive(GRADO_CHAR_FRANZ)
+        && GradoCh06_IsUnitAlive(GRADO_CHAR_VANESSA)
+        && GradoCh06_IsUnitAlive(GRADO_CHAR_NEIMI)
+        && GradoCh06_IsUnitAlive(GRADO_CHAR_COLM)) ? TRUE : FALSE;
+}
+
+static void GradoCh06_SlotCFranzAlive(void)
+{
+    gEventSlots[EVT_SLOT_C] = GradoCh06_IsFranzAlive() ? 1 : 0;
+}
+
 void GradoCh06_RecordClear(void)
 {
     u16 choice = GRADO_RENAIS_UNSET;
+    u16 cleared = 0;
 
     if (GradoState_ReadSymbol(GRADO_STATE_RENAIS, GRADO_CHAPTER_CH06, &choice)
         != GRADO_STATE_VALUE_VALID || choice == GRADO_RENAIS_UNSET)
         GradoCh06_ApplyRenaisChoice(GRADO_RENAIS_LIMITED);
 
-    GradoState_WriteSymbol(GRADO_FLAG_CH06_ENVOY_SAFE, GRADO_CHAPTER_CH06, 1);
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH06_CLEAR, GRADO_CHAPTER_CH06, &cleared)
+        != GRADO_STATE_VALUE_VALID || cleared == 0)
+    {
+        GradoState_WriteSymbol(
+            GRADO_FLAG_CH06_ENVOY_SAFE,
+            GRADO_CHAPTER_CH06,
+            GradoCh06_AreEnvoysSafe() ? 1 : 0);
+    }
     GradoState_WriteSymbol(GRADO_FLAG_CH06_CLEAR, GRADO_CHAPTER_CH06, 1);
     /* Advance active world-map story node from NODE_ADLAS_PLAINS to NODE_RENVALL_07 (GRADO_CHAPTER_CH07). */
     gGMData.nodes[NODE_ADLAS_PLAINS].state = GM_NODE_STATE_VALID;
@@ -461,10 +496,19 @@ static CONST_DATA EventScr EventScr_GradoCh06_Turn4[] = { ASMC(GradoCh06_SpawnT4
 
 static CONST_DATA EventScr EventScr_GradoCh06_Ending[] = {
     MUSC(SONG_VICTORY)
+    ASMC(GradoCh06_SlotCFranzAlive)
+    BEQ(0x10, EVT_SLOT_C, EVT_SLOT_0)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH06_CHOICE_RENAIS_PROMPT)
     TEXTEND
     REMA
+    GOTO(0x11)
+LABEL(0x10)
+    TUTORIALTEXTBOXSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH06_CHOICE_RENAIS_PROMPT_NO_FRANZ)
+    TEXTEND
+    REMA
+LABEL(0x11)
     /* Place CHOICE-RENAIS after skip boundary; restore display if START skipped
      * exposition, then lock no-skip (EVBIT_MODIFY(0x1)) across choice, confirm
      * prompt, and Yes/No confirm/back loop so START can never hide menus. */

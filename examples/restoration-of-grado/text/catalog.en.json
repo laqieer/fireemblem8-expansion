@@ -3,7 +3,7 @@
   "kind": "grado-narrative-locale-catalog",
   "locale": "en",
   "lqa_status": "ai-lqa-accepted",
-  "segment_count": 326,
+  "segment_count": 329,
   "strings": {
     "UI-TITLE-CH-00": "Funeral of an Empire[X]",
     "UI-TITLE-CH-02": "An Empire Without an Emperor[X]",
@@ -330,6 +330,9 @@
     "SCN-M3-GAMEOVER-AMELIA": "[OpenMidLeft][LoadFace][FID_Amelia]No... not here... Grado still[NL]needs us...[A][X]",
     "SCN-M3-DEATH-VERA": "[OpenLeft][LoadFace][FID_GradoVera]The scrolls... please keep the[NL]records safe...[A][X]",
     "SCN-M3-DEATH-FALK": "[OpenRight][LoadFace][FID_GradoFalk]General Glen... I flew as far[NL]as these wings could carry me...[A][X]",
-    "SCN-M3-DEATH-HALRIC": "[OpenLeft][LoadFace][FID_GradoHalric]Keep the road open... for the[NL]townsfolk...[A][X]"
+    "SCN-M3-DEATH-HALRIC": "[OpenLeft][LoadFace][FID_GradoHalric]Keep the road open... for the[NL]townsfolk...[A][X]",
+    "SCN-CH06-CHOICE-RENAIS.PROMPT_NO_FRANZ": "The waystation is held, though[NL]Franz fell on the road.[A][NL2]Grado must still decide what[NL]terms to offer Renais.[A][X]",
+    "SCN-CH07-OPEN-01.TALK_CORMAG_RETIRED": "[OpenMidLeft][LoadFace][FID_Amelia]Cormag is retired. Without him, Oran[NL]will not stand down, nor Falk join.[A][NL2]Watch the ballistae and break[NL]Delvin's command line directly![A][X]",
+    "SCN-CH08-CHOICE-SALTROAD.PROMPT_NO_HALRIC": "The customs post is ours, though[NL]Halric fell before victory.[A][NL2]Merchants and workers still await[NL]Grado's Salt Road decree.[A][X]"
   }
 }

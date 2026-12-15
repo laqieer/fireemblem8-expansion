@@ -6203,6 +6203,63 @@
         "rationale": "Typed Restoration of Grado narrative segment SCN-M3-DEATH-HALRIC.",
         "confidence": "explicit"
       }
+    },
+    {
+      "target_id": "0x0E9C",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH06-CHOICE-RENAIS.PROMPT_NO_FRANZ"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH06.md#SCN-CH06-CHOICE-RENAIS",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH06_CHOICE_RENAIS_PROMPT_NO_FRANZ",
+        "source_key": "SCN-CH06-CHOICE-RENAIS.PROMPT_NO_FRANZ",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH06-CHOICE-RENAIS.PROMPT_NO_FRANZ.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0E9D",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH07-OPEN-01.TALK_CORMAG_RETIRED"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/05_scripts/chapters/CH07_SCRIPT.md#SCN-CH07-OPEN-01",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH07_OPEN_01_TALK_CORMAG_RETIRED",
+        "source_key": "SCN-CH07-OPEN-01.TALK_CORMAG_RETIRED",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH07-OPEN-01.TALK_CORMAG_RETIRED.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0E9E",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH08-CHOICE-SALTROAD.PROMPT_NO_HALRIC"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH08.md#SCN-CH08-CHOICE-SALTROAD",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH08_CHOICE_SALTROAD_PROMPT_NO_HALRIC",
+        "source_key": "SCN-CH08-CHOICE-SALTROAD.PROMPT_NO_HALRIC",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH08-CHOICE-SALTROAD.PROMPT_NO_HALRIC.",
+        "confidence": "explicit"
+      }
     }
   ]
 }

@@ -180,11 +180,23 @@ void GradoCh08_InitOpeningState(void)
     SetCursorMapPosition(4, 11);
 }
 
+int GradoCh08_IsHalricAlive(void)
+{
+    struct Unit * halric = GetUnitFromCharId(GRADO_CHAR_HALRIC);
+
+    return (halric != NULL && (halric->state & US_DEAD) == 0) ? TRUE : FALSE;
+}
+
+static void GradoCh08_SlotCHalricAlive(void)
+{
+    gEventSlots[EVT_SLOT_C] = GradoCh08_IsHalricAlive() ? 1 : 0;
+}
+
 void GradoCh08_RecruitHalric(void)
 {
     struct Unit * halric = GetUnitFromCharId(GRADO_CHAR_HALRIC);
 
-    if (halric != NULL && UNIT_FACTION(halric) != FACTION_BLUE)
+    if (halric != NULL && (halric->state & US_DEAD) == 0 && UNIT_FACTION(halric) != FACTION_BLUE)
         UnitChangeFaction(halric, FACTION_BLUE);
     GradoState_WriteSymbol(GRADO_FLAG_CH08_HALRIC, GRADO_CHAPTER_CH08, 1);
 }
@@ -216,13 +228,20 @@ void GradoCh08_OpenChest(void)
 void GradoCh08_SeizeTaxPost(void)
 {
     u16 done = 0;
+    u16 cleared = 0;
 
-    if (GradoState_ReadSymbol(GRADO_FLAG_CH08_TAXPOST, GRADO_CHAPTER_CH08, &done)
-        == GRADO_STATE_VALUE_VALID && done != 0)
+    if ((GradoState_ReadSymbol(GRADO_FLAG_CH08_TAXPOST, GRADO_CHAPTER_CH08, &done)
+            == GRADO_STATE_VALUE_VALID && done != 0)
+        || (GradoState_ReadSymbol(GRADO_FLAG_CH08_CLEAR, GRADO_CHAPTER_CH08, &cleared)
+            == GRADO_STATE_VALUE_VALID && cleared != 0))
+    {
+        gEventSlots[EVT_SLOT_C] = 0;
         return;
+    }
 
     gPlaySt.partyGoldAmount += 2000;
     GradoState_WriteSymbol(GRADO_FLAG_CH08_TAXPOST, GRADO_CHAPTER_CH08, 1);
+    gEventSlots[EVT_SLOT_C] = 1;
 }
 
 void GradoCh08_RecordOmenFlag(void)
@@ -536,16 +555,28 @@ static CONST_DATA EventScr EventScr_GradoCh08_Turn4[] = { ASMC(GradoCh08_SpawnT4
 
 static CONST_DATA EventScr EventScr_GradoCh08_Ending[] = {
     MUSC(SONG_VICTORY)
+    ASMC(GradoCh08_SeizeTaxPost)
+    BEQ(0x10, EVT_SLOT_C, EVT_SLOT_0)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH08_TAXPOST)
     TEXTEND
     REMA
     SVAL(EVT_SLOT_3, ITEM_MASTERSEAL)
     GIVEITEMTO(GRADO_CHAR_AMELIA)
+LABEL(0x10)
+    ASMC(GradoCh08_SlotCHalricAlive)
+    BEQ(0x11, EVT_SLOT_C, EVT_SLOT_0)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH08_CHOICE_SALTROAD_PROMPT)
     TEXTEND
     REMA
+    GOTO(0x12)
+LABEL(0x11)
+    TUTORIALTEXTBOXSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH08_CHOICE_SALTROAD_PROMPT_NO_HALRIC)
+    TEXTEND
+    REMA
+LABEL(0x12)
     /* Place CHOICE-SALTROAD after skip boundary; restore display if START skipped
      * exposition, then lock no-skip (EVBIT_MODIFY(0x1)) across choice, confirm
      * prompt, and Yes/No confirm/back loop so START can never hide menus. */

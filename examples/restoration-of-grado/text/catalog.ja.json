@@ -3,7 +3,7 @@
   "kind": "grado-narrative-locale-catalog",
   "locale": "ja",
   "lqa_status": "ai-lqa-accepted",
-  "segment_count": 326,
+  "segment_count": 329,
   "strings": {
     "UI-TITLE-CH-00": "帝国の葬儀[X]",
     "UI-TITLE-CH-02": "皇帝のいない帝国[X]",
@@ -330,6 +330,9 @@
     "SCN-M3-GAMEOVER-AMELIA": "[OpenMidLeft][LoadFace][FID_Amelia]だめ……ここで倒れるわけには……[NL]グラドはまだ……[A][X]",
     "SCN-M3-DEATH-VERA": "[OpenLeft][LoadFace][FID_GradoVera]記録を……どうか……[NL]未来へ残して……[A][X]",
     "SCN-M3-DEATH-FALK": "[OpenRight][LoadFace][FID_GradoFalk]グレン隊長……この翼の[NL]限界まで飛びました……[A][X]",
-    "SCN-M3-DEATH-HALRIC": "[OpenLeft][LoadFace][FID_GradoHalric]街道を……町の奴らのために[NL]開けてやってくれ……[A][X]"
+    "SCN-M3-DEATH-HALRIC": "[OpenLeft][LoadFace][FID_GradoHalric]街道を……町の奴らのために[NL]開けてやってくれ……[A][X]",
+    "SCN-CH06-CHOICE-RENAIS.PROMPT_NO_FRANZ": "駅站は確保したが、フランツは[NL]道中で倒れた。[A][NL2]それでもグラドはルネスへの[NL]条件を決めねばならない。[A][X]",
+    "SCN-CH07-OPEN-01.TALK_CORMAG_RETIRED": "[OpenMidLeft][LoadFace][FID_Amelia]クーガーはもういない。オランの[NL]説得もファルクの勧誘もできない。[A][NL2]アーチに気をつけて、デルビンの[NL]陣地を正面から突破しましょう！[A][X]",
+    "SCN-CH08-CHOICE-SALTROAD.PROMPT_NO_HALRIC": "税関は制圧した。ハルリクは[NL]勝利の前に倒れたが、[A][NL2]商人も労働者も塩の道の[NL]決断を待っている。[A][X]"
   }
 }

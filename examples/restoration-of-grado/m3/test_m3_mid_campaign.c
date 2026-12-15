@@ -284,15 +284,20 @@ static void PrepareUnitsForHostSave(void)
     }
 }
 
-static bool TestUnitHasItemId(const struct Unit * unit, int itemId)
+static int CountUnitItemId(const struct Unit * unit, int itemId)
 {
-    int i;
+    int i, count = 0;
     if (unit == NULL)
-        return FALSE;
+        return 0;
     for (i = 0; i < UNIT_ITEM_COUNT; i++)
         if ((unit->items[i] & 0xFF) == itemId)
-            return TRUE;
-    return FALSE;
+            count++;
+    return count;
+}
+
+static bool TestUnitHasItemId(const struct Unit * unit, int itemId)
+{
+    return CountUnitItemId(unit, itemId) > 0;
 }
 
 /* Decode real compiled EventListScr locationBasedEvents safely on 64-bit host so
@@ -1310,11 +1315,14 @@ static void RunTestCh06Main(void)
         EXPECT(sBlendClearCount >= 1);
         EXPECT(gLCDControlBuffer.dispcnt.bg0_on == 1 && gLCDControlBuffer.dispcnt.obj_on == 1);
         EXPECT(sExecEvBitModCount == 2 && sExecEvBitModSeq[0] == 0x1 && sExecEvBitModSeq[1] == 0x0);
+        EXPECT(TestHasMsg(msgs, n, GRADO_MSG_SCN_CH06_CHOICE_RENAIS_PROMPT));
+        EXPECT(!TestHasMsg(msgs, n, GRADO_MSG_SCN_CH06_CHOICE_RENAIS_PROMPT_NO_FRANZ));
         EXPECT(TestHasMsg(msgs, n, expectConfirmMsg));
         EXPECT(TestHasMsg(msgs, n, expectOutcomeMsg));
         EXPECT(sLastNextChapter == GRADO_CHAPTER_CH07);
         EXPECT(gPlaySt.partyGoldAmount == goldBefore + expectedBonus);
         EXPECT(GradoState_ReadSymbol(GRADO_STATE_RENAIS, GRADO_CHAPTER_CH06, &val) == GRADO_STATE_VALUE_VALID && val == choice);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH06_ENVOY_SAFE, GRADO_CHAPTER_CH06, &val) == GRADO_STATE_VALUE_VALID && val == 1);
 
         /* Second apply call is strictly idempotent (no double gold, no overwrite)! */
         GradoCh06_ApplyRenaisChoice(GRADO_RENAIS_FULL);
@@ -1328,6 +1336,89 @@ static void RunTestCh06Main(void)
             struct GradoStateLoadDiagnostic diag;
             EXPECT(GradoState_LoadNativeSave(GRADO_LOAD_NORMAL, SAVE_ID_GAME0, &diag) == GRADO_STATE_LOAD_VALID);
             EXPECT(GradoState_ReadSymbol(GRADO_STATE_RENAIS, GRADO_CHAPTER_CH06, &val) == GRADO_STATE_VALUE_VALID && val == choice);
+            EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH06_ENVOY_SAFE, GRADO_CHAPTER_CH06, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+            EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH06_CLEAR, GRADO_CHAPTER_CH06, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+        }
+    }
+
+    /* Round-4 Finding 4937006818: Franz-dead casualty-path regression (Vanessa/Neimi/Colm alive).
+     * Ending MUST branch to GRADO_MSG_SCN_CH06_CHOICE_RENAIS_PROMPT_NO_FRANZ (no FID_Franz!),
+     * preserve the explicit 3-way CHOICE-RENAIS menu, and leave GRADO_FLAG_CH06_ENVOY_SAFE == 0. */
+    {
+        u16 val = 0;
+        u16 msgs[24];
+        int n;
+        struct Unit * franz;
+
+        ResetTestWorld(GRADO_CHAPTER_CH06, 0, 1);
+        GradoCh06_InitOpeningState();
+        franz = GetUnitFromCharId(GRADO_CHAR_FRANZ);
+        EXPECT(franz != NULL);
+        franz->state |= US_DEAD | US_HIDDEN;
+        EXPECT(GradoCh06_IsFranzAlive() == FALSE);
+        EXPECT(GradoCh06_AreEnvoysSafe() == FALSE);
+
+        ResetMenuQueue();
+        PushMenuSelect(GRADO_MSG_CHOICE_CH06_RENAIS_FULL_LABEL, 2); /* DECLINE */
+        PushMenuSelect(GRADO_MSG_CHOICE_CONFIRM_YES, 0);            /* Yes */
+        sLastNextChapter = -1;
+        n = ExecuteTestEventScript(gGradoCh06Events.endingSceneEvents, msgs, 24);
+        EXPECT(TestHasMsg(msgs, n, GRADO_MSG_SCN_CH06_CHOICE_RENAIS_PROMPT_NO_FRANZ));
+        EXPECT(!TestHasMsg(msgs, n, GRADO_MSG_SCN_CH06_CHOICE_RENAIS_PROMPT));
+        EXPECT(TestHasMsg(msgs, n, GRADO_MSG_SCN_CH06_CHOICE_RENAIS_DECLINE));
+        EXPECT(sLastNextChapter == GRADO_CHAPTER_CH07);
+        EXPECT(GradoState_ReadSymbol(GRADO_STATE_RENAIS, GRADO_CHAPTER_CH06, &val) == GRADO_STATE_VALUE_VALID && val == GRADO_RENAIS_DECLINE);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH06_ENVOY_SAFE, GRADO_CHAPTER_CH06, &val) == GRADO_STATE_VALUE_VALID && val == 0);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH06_CLEAR, GRADO_CHAPTER_CH06, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+    }
+
+    /* Round-4 Finding 4937006644: All-envoys-lost save/reload negative control.
+     * Even when Franz, Vanessa, Neimi, and Colm have all died, Amelia can seize the waystation
+     * without softlock: CH06 clear and CHOICE-RENAIS succeed, no FID_Franz prompt plays,
+     * and GRADO_FLAG_CH06_ENVOY_SAFE persists as 0 across Normal SRAM save/reload. */
+    {
+        static const u8 sEnvoyIds[4] = {
+            GRADO_CHAR_FRANZ, GRADO_CHAR_VANESSA, GRADO_CHAR_NEIMI, GRADO_CHAR_COLM,
+        };
+        u16 val = 0;
+        u16 msgs[24];
+        int i, n;
+        u32 goldBefore;
+
+        ResetTestWorld(GRADO_CHAPTER_CH06, 0, 1);
+        ResetTestSram();
+        GradoCh06_InitOpeningState();
+        for (i = 0; i < 4; i++)
+        {
+            struct Unit * escort = GetUnitFromCharId(sEnvoyIds[i]);
+            EXPECT(escort != NULL);
+            escort->state |= US_DEAD | US_HIDDEN;
+        }
+        EXPECT(GradoCh06_IsFranzAlive() == FALSE);
+        EXPECT(GradoCh06_AreEnvoysSafe() == FALSE);
+
+        goldBefore = gPlaySt.partyGoldAmount;
+        ResetMenuQueue();
+        PushMenuSelect(GRADO_MSG_CHOICE_CH06_RENAIS_FULL_LABEL, 1); /* LIMITED */
+        PushMenuSelect(GRADO_MSG_CHOICE_CONFIRM_YES, 0);            /* Yes */
+        sLastNextChapter = -1;
+        n = ExecuteTestEventScript(gGradoCh06Events.endingSceneEvents, msgs, 24);
+        EXPECT(TestHasMsg(msgs, n, GRADO_MSG_SCN_CH06_CHOICE_RENAIS_PROMPT_NO_FRANZ));
+        EXPECT(!TestHasMsg(msgs, n, GRADO_MSG_SCN_CH06_CHOICE_RENAIS_PROMPT));
+        EXPECT(sLastNextChapter == GRADO_CHAPTER_CH07);
+        EXPECT(gPlaySt.partyGoldAmount == goldBefore + 1000u);
+        EXPECT(GradoState_ReadSymbol(GRADO_STATE_RENAIS, GRADO_CHAPTER_CH06, &val) == GRADO_STATE_VALUE_VALID && val == GRADO_RENAIS_LIMITED);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH06_ENVOY_SAFE, GRADO_CHAPTER_CH06, &val) == GRADO_STATE_VALUE_VALID && val == 0);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH06_CLEAR, GRADO_CHAPTER_CH06, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+
+        PrepareUnitsForHostSave();
+        WriteGameSave(SAVE_ID_GAME0);
+        memset(gPermanentFlagBits, 0, sizeof(gPermanentFlagBits));
+        {
+            struct GradoStateLoadDiagnostic diag;
+            EXPECT(GradoState_LoadNativeSave(GRADO_LOAD_NORMAL, SAVE_ID_GAME0, &diag) == GRADO_STATE_LOAD_VALID);
+            EXPECT(GradoState_ReadSymbol(GRADO_STATE_RENAIS, GRADO_CHAPTER_CH06, &val) == GRADO_STATE_VALUE_VALID && val == GRADO_RENAIS_LIMITED);
+            EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH06_ENVOY_SAFE, GRADO_CHAPTER_CH06, &val) == GRADO_STATE_VALUE_VALID && val == 0);
             EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH06_CLEAR, GRADO_CHAPTER_CH06, &val) == GRADO_STATE_VALUE_VALID && val == 1);
         }
     }
@@ -1348,7 +1439,11 @@ static void RunTestCh07Main(void)
     VerifyFullDeploymentTable(&gGradoCh07Events, 10);
 
     ResetTestWorld(GRADO_CHAPTER_CH07, 0, 1);
-    GradoCh07_InitOpeningState();
+    n = ExecuteTestEventScript(gGradoCh07Events.beginningSceneEvents, msgs, 16);
+    EXPECT(TestHasMsg(msgs, n, GRADO_MSG_SCN_CH07_OPEN_01_NARRATION));
+    EXPECT(TestHasMsg(msgs, n, GRADO_MSG_SCN_CH07_OPEN_01_TALK));
+    EXPECT(!TestHasMsg(msgs, n, GRADO_MSG_SCN_CH07_OPEN_01_TALK_CORMAG_RETIRED));
+    EXPECT(GradoCh07_IsCormagActive() == TRUE);
     amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
     cormag = GetUnitFromCharId(GRADO_CHAR_CORMAG);
     baldric = GetUnitFromCharId(GRADO_CHAR_BALDRIC);
@@ -1405,6 +1500,20 @@ static void RunTestCh07Main(void)
     EXPECT(TestHasMsg(msgs, n, GRADO_MSG_SCN_CH07_END_01_KEPT));
     EXPECT(sLastNextChapter == GRADO_CHAPTER_CH08);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH07_CLEAR, GRADO_CHAPTER_CH07, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+
+    /* Round-4 Finding 4937006908: Cormag-retired opening regression.
+     * When GRADO_STATE_RETREAT_CORMAG is already set, CH-07 opening MUST branch to
+     * GRADO_MSG_SCN_CH07_OPEN_01_TALK_CORMAG_RETIRED (no active-Cormag recruitment plan!)
+     * and keep Cormag undeployable. */
+    ResetTestWorld(GRADO_CHAPTER_CH07, 0, 1);
+    GradoState_WriteSymbol(GRADO_STATE_RETREAT_CORMAG, GRADO_CHAPTER_CH07, 1);
+    n = ExecuteTestEventScript(gGradoCh07Events.beginningSceneEvents, msgs, 16);
+    EXPECT(TestHasMsg(msgs, n, GRADO_MSG_SCN_CH07_OPEN_01_NARRATION));
+    EXPECT(TestHasMsg(msgs, n, GRADO_MSG_SCN_CH07_OPEN_01_TALK_CORMAG_RETIRED));
+    EXPECT(!TestHasMsg(msgs, n, GRADO_MSG_SCN_CH07_OPEN_01_TALK));
+    EXPECT(GradoCh07_IsCormagActive() == FALSE);
+    cormag = GetUnitFromCharId(GRADO_CHAR_CORMAG);
+    EXPECT(cormag != NULL && (cormag->state & (US_DEAD | US_HIDDEN | US_NOT_DEPLOYED)) == (US_DEAD | US_HIDDEN | US_NOT_DEPLOYED));
 }
 
 /* TEST-CH08-MAIN: Halric recruit, StartAvailableChestTileEvent(16,3), deferred post-combat Krahl
@@ -1496,6 +1605,7 @@ static void RunTestCh08Main(void)
         PushMenuSelect(GRADO_MSG_CHOICE_CONFIRM_YES, 0); /* Yes -> confirm */
 
         sLastNextChapter = -1;
+        sExecGiveItemCount = 0;
         n = ExecuteTestEventScript(gGradoCh08Events.endingSceneEvents, msgs, 24);
         EXPECT(sMenuQueuePos == sMenuQueueLen && sMenuCallCount == 6);
         EXPECT(sExecFaduCount == 1);
@@ -1503,14 +1613,38 @@ static void RunTestCh08Main(void)
         EXPECT(sBlendClearCount >= 1);
         EXPECT(gLCDControlBuffer.dispcnt.bg0_on == 1 && gLCDControlBuffer.dispcnt.obj_on == 1);
         EXPECT(sExecEvBitModCount == 2 && sExecEvBitModSeq[0] == 0x1 && sExecEvBitModSeq[1] == 0x0);
-        EXPECT(TestUnitHasItemId(amelia, ITEM_MASTERSEAL));
+        EXPECT(TestHasMsg(msgs, n, GRADO_MSG_SCN_CH08_TAXPOST));
+        EXPECT(TestHasMsg(msgs, n, GRADO_MSG_SCN_CH08_CHOICE_SALTROAD_PROMPT));
+        EXPECT(!TestHasMsg(msgs, n, GRADO_MSG_SCN_CH08_CHOICE_SALTROAD_PROMPT_NO_HALRIC));
+        EXPECT(CountUnitItemId(amelia, ITEM_MASTERSEAL) == 1);
+        EXPECT(sExecGiveItemCount == 1);
         EXPECT(TestHasMsg(msgs, n, expectConfirmMsg));
         EXPECT(TestHasMsg(msgs, n, expectOutcomeMsg));
         EXPECT(sLastNextChapter == CHAPTER_E_9);
         EXPECT(gPlaySt.partyGoldAmount == goldBefore + 3800); /* +2000 taxpost */
 
-        /* Idempotency check */
-        GradoCh08_ApplySaltroadChoice(GRADO_SALTROAD_SUPPRESS);
+        /* Round-4 Finding 4937006995: Replaying the FULL completed CH-08 ending script
+         * (both immediately AND after clearing chapter flags) MUST NOT grant duplicate
+         * 2000G gold, MUST NOT grant a duplicate Master Seal, and MUST preserve choice! */
+        ResetMenuQueue();
+        PushMenuSelect(GRADO_MSG_CHOICE_CH08_SALTROAD_SUPPRESS_LABEL, cancelIdx);
+        PushMenuSelect(GRADO_MSG_CHOICE_CONFIRM_YES, 0);
+        n = ExecuteTestEventScript(gGradoCh08Events.endingSceneEvents, msgs, 24);
+        EXPECT(!TestHasMsg(msgs, n, GRADO_MSG_SCN_CH08_TAXPOST));
+        EXPECT(CountUnitItemId(amelia, ITEM_MASTERSEAL) == 1);
+        EXPECT(sExecGiveItemCount == 1);
+        EXPECT(gPlaySt.partyGoldAmount == goldBefore + 3800);
+        EXPECT(GradoState_ReadSymbol(GRADO_STATE_SALTROAD, GRADO_CHAPTER_CH08, &val) == GRADO_STATE_VALUE_VALID && val == choice);
+
+        memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+        ResetMenuQueue();
+        PushMenuSelect(GRADO_MSG_CHOICE_CH08_SALTROAD_SUPPRESS_LABEL, cancelIdx);
+        PushMenuSelect(GRADO_MSG_CHOICE_CONFIRM_YES, 0);
+        n = ExecuteTestEventScript(gGradoCh08Events.endingSceneEvents, msgs, 24);
+        EXPECT(!TestHasMsg(msgs, n, GRADO_MSG_SCN_CH08_TAXPOST));
+        EXPECT(CountUnitItemId(amelia, ITEM_MASTERSEAL) == 1);
+        EXPECT(sExecGiveItemCount == 1);
+        EXPECT(gPlaySt.partyGoldAmount == goldBefore + 3800);
         EXPECT(GradoState_ReadSymbol(GRADO_STATE_SALTROAD, GRADO_CHAPTER_CH08, &val) == GRADO_STATE_VALUE_VALID && val == choice);
 
         PrepareUnitsForHostSave();
@@ -1522,7 +1656,60 @@ static void RunTestCh08Main(void)
             EXPECT(GradoState_ReadSymbol(GRADO_STATE_SALTROAD, GRADO_CHAPTER_CH08, &val) == GRADO_STATE_VALUE_VALID && val == choice);
             EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH08_CONVOY_SAFE, GRADO_CHAPTER_CH08, &val) == GRADO_STATE_VALUE_VALID && val == 1);
             EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH08_CLEAR, GRADO_CHAPTER_CH08, &val) == GRADO_STATE_VALUE_VALID && val == 1);
-            EXPECT(TestUnitHasItemId(GetUnitFromCharId(GRADO_CHAR_AMELIA), ITEM_MASTERSEAL));
+            EXPECT(CountUnitItemId(GetUnitFromCharId(GRADO_CHAR_AMELIA), ITEM_MASTERSEAL) == 1);
+        }
+    }
+
+    /* Round-4 Finding 4937007077: Halric dies before Amelia seizes customs (both as unrecruited
+     * green NPC AND after blue recruitment). Ending MUST branch to the absent/narration prompt
+     * without FID_GradoHalric while preserving the explicit 3-way CHOICE-SALTROAD menu. */
+    {
+        int recruitedFirst;
+        for (recruitedFirst = 0; recruitedFirst <= 1; recruitedFirst++)
+        {
+            u16 val = 0;
+            u16 msgs[24];
+            int n;
+            struct Unit * amelia;
+            struct Unit * halric;
+            u16 targetChoice = recruitedFirst ? GRADO_SALTROAD_AUTONOMY : GRADO_SALTROAD_CONCEDE;
+            int targetIdx = recruitedFirst ? 2 : 1;
+            u32 goldBefore;
+
+            ResetTestWorld(GRADO_CHAPTER_CH08, 0, 1);
+            GradoCh08_InitOpeningState();
+            amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+            EXPECT(amelia != NULL);
+            gActiveUnit = amelia;
+
+            if (recruitedFirst)
+            {
+                RunCharTalkEvent(GRADO_CHAR_AMELIA, GRADO_CHAR_HALRIC, msgs, 24);
+                halric = GetUnitFromCharId(GRADO_CHAR_HALRIC);
+                EXPECT(halric != NULL && UNIT_FACTION(halric) == FACTION_BLUE);
+            }
+            else
+            {
+                halric = GetUnitFromCharId(GRADO_CHAR_HALRIC);
+                EXPECT(halric != NULL && UNIT_FACTION(halric) == FACTION_GREEN);
+            }
+            halric->state |= US_DEAD | US_HIDDEN;
+            EXPECT(GradoCh08_IsHalricAlive() == FALSE);
+
+            goldBefore = gPlaySt.partyGoldAmount;
+            ResetMenuQueue();
+            PushMenuSelect(GRADO_MSG_CHOICE_CH08_SALTROAD_SUPPRESS_LABEL, targetIdx);
+            PushMenuSelect(GRADO_MSG_CHOICE_CONFIRM_YES, 0);
+            sLastNextChapter = -1;
+            sExecGiveItemCount = 0;
+            n = ExecuteTestEventScript(gGradoCh08Events.endingSceneEvents, msgs, 24);
+            EXPECT(TestHasMsg(msgs, n, GRADO_MSG_SCN_CH08_CHOICE_SALTROAD_PROMPT_NO_HALRIC));
+            EXPECT(!TestHasMsg(msgs, n, GRADO_MSG_SCN_CH08_CHOICE_SALTROAD_PROMPT));
+            EXPECT(CountUnitItemId(amelia, ITEM_MASTERSEAL) == 1 && sExecGiveItemCount == 1);
+            EXPECT(gPlaySt.partyGoldAmount == goldBefore + 2000u);
+            EXPECT(sLastNextChapter == CHAPTER_E_9);
+            EXPECT(GradoState_ReadSymbol(GRADO_STATE_SALTROAD, GRADO_CHAPTER_CH08, &val) == GRADO_STATE_VALUE_VALID && val == targetChoice);
+            EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH08_CLEAR, GRADO_CHAPTER_CH08, &val) == GRADO_STATE_VALUE_VALID && val == 1);
         }
     }
 

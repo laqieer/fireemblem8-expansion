@@ -329,6 +329,9 @@
     "SCN-M3-GAMEOVER-AMELIA": "[OpenMidLeft][LoadFace][FID_Amelia]不行……不能倒在这里……[NL]古拉德还需要我们……[A][X]",
     "SCN-M3-DEATH-VERA": "[OpenLeft][LoadFace][FID_GradoVera]档案……请一定要替我[NL]守住记录……[A][X]",
     "SCN-M3-DEATH-FALK": "[OpenRight][LoadFace][FID_GradoFalk]格伦将军……我已飞到这双[NL]羽翼的尽头了……[A][X]",
-    "SCN-M3-DEATH-HALRIC": "[OpenLeft][LoadFace][FID_GradoHalric]替乡亲们……把盐路[NL]守下去……[A][X]"
+    "SCN-M3-DEATH-HALRIC": "[OpenLeft][LoadFace][FID_GradoHalric]替乡亲们……把盐路[NL]守下去……[A][X]",
+    "SCN-CH06-CHOICE-RENAIS.PROMPT_NO_FRANZ": "驿站已经守住，但弗兰兹[NL]倒在了护送途中。[A][NL2]即便如此，古拉德仍须决定[NL]向鲁内斯提出怎样的条件。[A][X]",
+    "SCN-CH07-OPEN-01.TALK_CORMAG_RETIRED": "[OpenMidLeft][LoadFace][FID_Amelia]科玛古已经退役，我们无法劝退[NL]奥兰旧部，也不能让法尔克归队。[A][NL2]小心弩台，我们直接正面突破[NL]德尔文的防线！[A][X]",
+    "SCN-CH08-CHOICE-SALTROAD.PROMPT_NO_HALRIC": "税关已经收复。虽未能保住[NL]哈里克，但商行与盐工[A][NL2]仍等待古拉德对盐路的决断。[A][X]"
   }
 }
