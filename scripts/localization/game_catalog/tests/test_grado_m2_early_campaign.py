@@ -127,7 +127,7 @@ class GradoM2EarlyCampaignTests(unittest.TestCase):
         )
         self.assertGreaterEqual(report["manifest_asset_count"], 19)
 
-        # Negative control: stripping tRNS chunk from a portrait PNG must fail closed.
+        # Negative control 1: shifting a portrait's mouth anchor by 1 tile must fail closed on mouthClosed alignment.
         with tempfile.TemporaryDirectory(prefix="grado-m2-neg-png-") as td_str:
             td = Path(td_str)
             shutil.copytree(ROOT / "graphics/portraits/grado", td / "graphics/portraits/grado")
@@ -136,6 +136,16 @@ class GradoM2EarlyCampaignTests(unittest.TestCase):
                 ROOT / "examples/restoration-of-grado/assets/manifest.json",
                 td / "examples/restoration-of-grado/assets/manifest.json",
             )
+            reva_meta = td / "graphics/portraits/grado/reva/metadata.json"
+            orig_meta_text = reva_meta.read_text(encoding="utf-8")
+            bad_meta = json.loads(orig_meta_text)
+            bad_meta["anchors"]["mouth"][0] -= 1
+            reva_meta.write_text(json.dumps(bad_meta), encoding="utf-8")
+            with self.assertRaisesRegex(mod.M2VerificationError, "mouthClosed"):
+                mod.check_portraits(td)
+            reva_meta.write_text(orig_meta_text, encoding="utf-8")
+
+            # Negative control 2: stripping tRNS chunk from a portrait PNG must fail closed.
             reva_png = td / "graphics/portraits/grado/reva/reva.png"
             raw = reva_png.read_bytes()
             # Rewrite tRNS chunk type to tEXt so index-0 transparency is absent.
@@ -242,26 +252,110 @@ class GradoM2EarlyCampaignTests(unittest.TestCase):
         self.assertEqual(c4_clr["0x0300525c"] & 0x01F0, 0x01F0)
 
     def test_m2_providers_remain_isolated_behind_project_mk(self) -> None:
-        proj_mk = (ROOT / "examples/restoration-of-grado/project.mk").read_text(encoding="utf-8")
-        for src_name in (
-            "ch01_events.c",
-            "ch03_events.c",
-            "ch04_events.c",
-            "src/bmunit.c=examples/restoration-of-grado/providers/bmunit.c",
-            "src/cp_data.c=examples/restoration-of-grado/providers/cp_data.c",
-            "src/cp_perform.c=examples/restoration-of-grado/providers/cp_perform.c",
-        ):
-            self.assertIn(src_name, proj_mk)
-        modern_mk = (ROOT / "modern.mk").read_text(encoding="utf-8")
-        for src_name in (
-            "ch01_events.c",
-            "ch03_events.c",
-            "ch04_events.c",
-            "providers/bmunit.c",
-            "providers/cp_data.c",
-            "providers/cp_perform.c",
-        ):
-            self.assertNotIn(src_name, modern_mk)
+        m2_providers = {
+            "src/data/const_data_chapter_maps.c": "examples/restoration-of-grado/providers/const_data_chapter_maps.c",
+            "src/chapterdata.c": "examples/restoration-of-grado/providers/chapterdata.c",
+            "src/chapter_title.c": "examples/restoration-of-grado/providers/chapter_title.c",
+            "src/bmdifficulty.c": "examples/restoration-of-grado/providers/bmdifficulty.c",
+            "src/bmmenu.c": "examples/restoration-of-grado/providers/bmmenu.c",
+            "src/bmunit.c": "examples/restoration-of-grado/providers/bmunit.c",
+            "src/cp_data.c": "examples/restoration-of-grado/providers/cp_data.c",
+            "src/cp_perform.c": "examples/restoration-of-grado/providers/cp_perform.c",
+            "src/prep_sallycursor.c": "examples/restoration-of-grado/providers/prep_sallycursor.c",
+            "src/data_event_trigger.c": "examples/restoration-of-grado/providers/data_event_trigger.c",
+            "src/data_battlequotes.c": "examples/restoration-of-grado/providers/data_battlequotes.c",
+        }
+        m2_event_sources = {
+            "examples/restoration-of-grado/src/ch00_events.c",
+            "examples/restoration-of-grado/src/ch01_events.c",
+            "examples/restoration-of-grado/src/ch02_events.c",
+            "examples/restoration-of-grado/src/ch03_events.c",
+            "examples/restoration-of-grado/src/ch04_events.c",
+            "examples/restoration-of-grado/src/grado_narrative_consumers.c",
+        }
+
+        def _evaluate_selection(*make_vars: str) -> tuple[dict[str, str], set[str], dict[str, str], dict]:
+            slot_exprs = " ".join(
+                f"{slot}=$(call fe8_project_c_source,{slot})" for slot in sorted(m2_providers)
+            )
+            probe = subprocess.run(
+                [
+                    "make",
+                    "--no-print-directory",
+                    "-s",
+                    "-f",
+                    "project_selection.mk",
+                    (
+                        "--eval=probe-m2-selection:;"
+                        "@printf 'REPL:%s\\nSRCS:%s\\nSLOTS:%s\\n' "
+                        "'$(FE8_PROJECT_CODE_REPLACEMENTS)' "
+                        "'$(FE8_PROJECT_C_SOURCES)' "
+                        f"'{slot_exprs}'"
+                    ),
+                    "probe-m2-selection",
+                    *make_vars,
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=30,
+            )
+            fields = dict(line.split(":", 1) for line in probe.stdout.splitlines() if ":" in line)
+            replacements = dict(item.split("=", 1) for item in fields["REPL"].split())
+            extra_sources = set(fields["SRCS"].split())
+            resolved_slots = dict(item.split("=", 1) for item in fields["SLOTS"].split())
+            cfg_proc = subprocess.run(
+                [
+                    "make",
+                    "--no-print-directory",
+                    "-s",
+                    "-f",
+                    "project_selection.mk",
+                    "project-selection-config",
+                    *make_vars,
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=30,
+            )
+            return replacements, extra_sources, resolved_slots, json.loads(cfg_proc.stdout)
+
+        # 1. Default build excludes all Grado providers, event sources, and asset manifest.
+        def_repl, def_srcs, def_slots, def_cfg = _evaluate_selection("FE8_PROJECT=default")
+        self.assertEqual(def_cfg["project"], "default")
+        self.assertIsNone(def_cfg["asset_manifest"])
+        self.assertEqual(def_repl, {})
+        self.assertEqual(def_srcs, set())
+        for slot in m2_providers:
+            self.assertEqual(def_slots[slot], slot)
+
+        # 2. Grado reference profile retains only #327 state overrides and excludes all M2 gameplay/visual providers.
+        ref_repl, ref_srcs, ref_slots, ref_cfg = _evaluate_selection(
+            "FE8_PROJECT=restoration-of-grado",
+            "FE8_PROJECT_PROFILE=reference",
+        )
+        self.assertEqual(ref_cfg["profile"], "reference")
+        self.assertIsNone(ref_cfg["asset_manifest"])
+        self.assertIn("src/savemenu.c", ref_repl)
+        for slot in m2_providers:
+            self.assertNotIn(slot, ref_repl)
+            self.assertEqual(ref_slots[slot], slot)
+        self.assertTrue(m2_event_sources.isdisjoint(ref_srcs))
+
+        # 3. Grado primary profile selects every M2 provider, event source, and project asset manifest.
+        pri_repl, pri_srcs, pri_slots, pri_cfg = _evaluate_selection(
+            "FE8_PROJECT=restoration-of-grado",
+            "FE8_PROJECT_PROFILE=primary",
+        )
+        self.assertEqual(pri_cfg["profile"], "primary")
+        self.assertEqual(pri_cfg["asset_manifest"], "examples/restoration-of-grado/assets/manifest.json")
+        for slot, provider_path in m2_providers.items():
+            self.assertEqual(pri_repl.get(slot), provider_path)
+            self.assertEqual(pri_slots[slot], provider_path)
+        self.assertTrue(m2_event_sources.issubset(pri_srcs))
 
 
 if __name__ == "__main__":

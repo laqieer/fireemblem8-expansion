@@ -297,7 +297,10 @@ def _parse_png_chunks(data: bytes) -> dict[bytes, bytes]:
 
 
 def check_portraits(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
-    """Verify all 6 new M2 authored portrait PNGs (4-bit indexed, tRNS, PLTE==.pal) & manifest entries."""
+    """Verify all 6 new M2 authored portrait PNGs (4-bit indexed, tRNS, PLTE==.pal,
+    1-based FE8 anchor/frame alignment, and unstored outer-column bounds) & manifest entries."""
+    from PIL import Image
+
     manifest = json.loads(
         (repo_root / "examples/restoration-of-grado/assets/manifest.json").read_text(encoding="utf-8")
     )
@@ -308,7 +311,8 @@ def check_portraits(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         pdir = repo_root / "graphics/portraits/grado" / slug
         png_path = pdir / f"{slug}.png"
         pal_path = pdir / f"{slug}.pal"
-        if not png_path.is_file() or not pal_path.is_file():
+        meta_path = pdir / "metadata.json"
+        if not png_path.is_file() or not pal_path.is_file() or not meta_path.is_file():
             raise M2VerificationError(f"missing portrait asset files under {pdir}")
         chunks = _parse_png_chunks(png_path.read_bytes())
         ihdr = chunks.get(b"IHDR", b"")
@@ -334,6 +338,62 @@ def check_portraits(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             pr, pg, pb = plte[idx * 3 : idx * 3 + 3]
             if (r, g, b) != (pr, pg, pb):
                 raise M2VerificationError(f"{png_path}: PLTE[{idx}] {(pr,pg,pb)} != .pal {(r,g,b)}")
+
+        # Verify metadata anchors and 1-based FE8 frame alignment ((x - 1) * 8, y * 8) in 80x72 space.
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        if meta.get("portraitId") != pid:
+            raise M2VerificationError(f"{meta_path}: expected portraitId {pid}, got {meta.get('portraitId')}")
+        if meta.get("blinkKind") != "FACE_BLINK_NORMAL":
+            raise M2VerificationError(f"{meta_path}: unexpected blinkKind {meta.get('blinkKind')!r}")
+        if meta.get("alias") != {"mode": "generated", "components": {}}:
+            raise M2VerificationError(f"{meta_path}: unexpected alias {meta.get('alias')!r}")
+        ex, ey = meta["anchors"]["eyes"]
+        mx, my = meta["anchors"]["mouth"]
+        if not (1 <= ex <= 7 and 1 <= mx <= 7 and 0 <= ey <= 7 and 0 <= my <= 7):
+            raise M2VerificationError(f"{meta_path}: out-of-range anchors eyes={[ex, ey]} mouth={[mx, my]}")
+        if my - ey < 2:
+            raise M2VerificationError(
+                f"{meta_path}: blink and mouth 32x16 frames overlap (eyes={[ex, ey]}, mouth={[mx, my]})"
+            )
+
+        with Image.open(png_path) as sheet:
+            if sheet.mode != "P" or sheet.size != (128, 112):
+                raise M2VerificationError(f"{png_path}: expected mode P 128x112, got {sheet.mode} {sheet.size}")
+            if sheet.info.get("transparency") != 0:
+                raise M2VerificationError(
+                    f"{png_path}: expected tRNS index-0 transparency == 0, got {sheet.info.get('transparency')!r}"
+                )
+            main_eye = sheet.crop(((ex - 1) * 8, ey * 8, (ex - 1) * 8 + 32, ey * 8 + 16)).tobytes()
+            main_mouth = sheet.crop(((mx - 1) * 8, my * 8, (mx - 1) * 8 + 32, my * 8 + 16)).tobytes()
+            eye_open = sheet.crop((0, 72, 32, 88)).tobytes()
+            eye_closed = sheet.crop((32, 72, 64, 88)).tobytes()
+            mouth_closed = sheet.crop((64, 72, 96, 88)).tobytes()
+            mouth_open = sheet.crop((96, 72, 128, 88)).tobytes()
+            minimug = sheet.crop((80, 0, 112, 32)).tobytes()
+
+            if mouth_closed != main_mouth:
+                raise M2VerificationError(
+                    f"{png_path}: mouthClosed patch differs from main-face crop at 1-based anchor "
+                    f"({(mx - 1) * 8}, {my * 8}) for mouth={[mx, my]}"
+                )
+            if mouth_open == mouth_closed:
+                raise M2VerificationError(f"{png_path}: mouthOpen patch must differ from mouthClosed")
+            if eye_open == main_eye:
+                raise M2VerificationError(f"{png_path}: eyeOpen (half-blink) patch must differ from main eye crop")
+            if eye_closed == main_eye:
+                raise M2VerificationError(f"{png_path}: eyeClosed (full-blink) patch must differ from main eye crop")
+            if eye_open == eye_closed:
+                raise M2VerificationError(f"{png_path}: eyeOpen and eyeClosed patches must be distinct")
+            if not any(px != 0 for px in minimug):
+                raise M2VerificationError(f"{png_path}: minimug frame is empty")
+            for y in range(48):
+                if any(sheet.crop((0, y, 8, y + 1)).tobytes()):
+                    raise M2VerificationError(f"{png_path}: non-zero pixels in unstored left strip x=0..7, y={y}")
+                if any(sheet.crop((72, y, 80, y + 1)).tobytes()):
+                    raise M2VerificationError(f"{png_path}: non-zero pixels in unstored right strip x=72..79, y={y}")
+            if any(sheet.crop((64, 0, 72, 8)).tobytes()):
+                raise M2VerificationError(f"{png_path}: tile (8,0) must be blank for shared TSA 0x07")
+
         rec_id = f"GRADO_{slug.upper()}_PORTRAIT"
         if rec_id not in manifest_ids:
             raise M2VerificationError(f"manifest.json missing asset record {rec_id}")
