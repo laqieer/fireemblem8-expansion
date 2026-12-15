@@ -2479,6 +2479,25 @@
         "rationale": "Typed Restoration of Grado narrative segment UI-DESC-ENEMY-CH00-RAIDER.",
         "confidence": "explicit"
       }
+    },
+    {
+      "target_id": "0x0DD8",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-RETREAT-DUESSEL.INGRID_ABSENT"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-RETREAT-DUESSEL",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_RETREAT_DUESSEL_INGRID_ABSENT",
+        "source_key": "SCN-CH02-RETREAT-DUESSEL.INGRID_ABSENT",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-RETREAT-DUESSEL.INGRID_ABSENT.",
+        "confidence": "explicit"
+      }
     }
   ]
 }

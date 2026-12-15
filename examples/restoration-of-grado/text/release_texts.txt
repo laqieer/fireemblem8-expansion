@@ -391,3 +391,6 @@ Mourners bearing the coffins at[NL]Grado's delayed imperial funeral.[X]
 
 ## GRADO_MSG_UI_DESC_ENEMY_CH00_RAIDER
 A masked soldier clinging to[NL]the late emperor's old imperial flag.[X]
+
+## GRADO_MSG_SCN_CH02_RETREAT_DUESSEL_INGRID_ABSENT
+[OpenFarLeft][LoadFace][FID_Duessel]In this battle, of all battles...[NL]The commanding hand falters first...[A][NL2]Amelia, give the orders for me.[....][NL]Fewer will listen...[A][NL2]But you must not stop.[A][OpenMidLeft][LoadFace][FID_Amelia]General! I'll hold the line.[....][NL]I won't let the orders stop here.[A][X]

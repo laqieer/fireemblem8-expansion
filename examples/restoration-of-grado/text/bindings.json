@@ -354,7 +354,7 @@
       "note": "Status-screen character help-box description bound via CharacterData.descTextId."
     }
   ],
-  "target_count": 131,
+  "target_count": 132,
   "segments": [
     {
       "segment_id": "UI-TITLE-CH-00",
@@ -2693,6 +2693,26 @@
       "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH00_PROLOGUE.md#BOSS-CH00-RAIDER",
       "lqa_status": "ai-lqa-accepted",
       "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "SCN-CH02-RETREAT-DUESSEL.INGRID_ABSENT",
+      "kind": "branch",
+      "chapter": "CH-02",
+      "msg_id": "0x0083",
+      "macro": "GRADO_MSG_SCN_CH02_RETREAT_DUESSEL_INGRID_ABSENT",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": {
+        "kind": "unit_unavailable",
+        "unit": "NPC-CH02-INGRID"
+      },
+      "speakers": [
+        "CHAR-DUESSEL",
+        "CHAR-AMELIA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-RETREAT-DUESSEL",
+      "lqa_status": "draft-unreviewed",
+      "short_ui_surface": null
     }
   ]
 }

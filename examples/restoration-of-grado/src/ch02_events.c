@@ -1041,6 +1041,24 @@ static void GradoCh02_SlotCIngridAlive(void)
     gEventSlots[EVT_SLOT_C] = GradoCh02_IsIngridAlive() ? 1 : 0;
 }
 
+CONST_DATA EventScr EventScr_GradoCh02_RetreatDuessel[] = {
+    EVBIT_MODIFY(0x3)
+    ASMC(GradoCh02_SlotCIngridAlive)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    TEXTSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH02_RETREAT_DUESSEL)
+    TEXTEND
+    REMA
+    GOTO(0x2)
+LABEL(0x1)
+    TEXTSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH02_RETREAT_DUESSEL_INGRID_ABSENT)
+    TEXTEND
+    REMA
+LABEL(0x2)
+    ENDA
+};
+
 static void GradoCh02_SlotCLegitimacy(void)
 {
     u16 leg = GRADO_LEGITIMACY_COUNCIL;

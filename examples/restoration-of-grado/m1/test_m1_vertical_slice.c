@@ -1450,6 +1450,14 @@ u8 Img_ChapterTitleBg[32] = { 0 };
 u8 Img_ChapterTitleBgAlt[32] = { 0 };
 u8 Tsa_ChapterTitleBg[32] = { 0 };
 ChapTitle chap_title_data[0x60] = { { 0 } };
+u16 gPaletteBuffer[0x200] = { 0 };
+s8 sModifiedPalette = 0;
+static CONST_DATA u16 sTestPalText[16] = {
+    0x7FFF, 0x7FFF, 0x5AD6, 0x294A,
+    0x7FFF, 0x6B5A, 0x4A52, 0x2108,
+    0x7FFF, 0x7E10, 0x6940, 0x3800,
+    0x7FFF, 0x3FE0, 0x2680, 0x1140,
+};
 static int sLastTitleMsgId = -1;
 static struct Font sTestSavedFont;
 
@@ -1457,7 +1465,14 @@ int GradoChapterTitle_RenderToBuffer(u32 * dst64Tiles, u32 titleId);
 
 extern CONST_DATA struct ChapterEventGroup gGradoCh02Events;
 
-void CopyToPaletteBuffer(const void * src, int b, int size) { (void)src; (void)b; (void)size; }
+void CopyToPaletteBuffer(const void * src, int b, int size)
+{
+    if (src != NULL && b >= 0 && size > 0 && (size_t)((b >> 1) + (size >> 1)) <= 0x200u)
+    {
+        memcpy(gPaletteBuffer + (b >> 1), src, (size_t)size);
+        sModifiedPalette = 1;
+    }
+}
 void Decompress(const void * src, void * dst) { (void)src; (void)dst; }
 void CallARM_FillTileRect(u16 * tilemap, const void * tsa, int tileref)
 {
@@ -1485,6 +1500,9 @@ void InitTextFont(struct Font * font, void * vramDest, int chr, int palid)
     font->tileref = (u16)chr;
     font->chr_counter = 0;
     gActiveFont = font;
+    /* Mirror real src/fontgrp.c:InitTextFont -> InitSystemTextFont palette upload. */
+    ApplyPalette(sTestPalText, palid);
+    PAL_COLOR(palid, 0) = 0;
 }
 
 void SetTextFont(struct Font * font)
@@ -2391,6 +2409,127 @@ static void RunTestRound8Regressions(void)
     }
 }
 
+static void RunTestRound9Regressions(void)
+{
+    /* 1. Regression (4934926747): GradoChapterTitle_RenderToBuffer must preserve
+     *    gPaletteBuffer[0..15] (ChapterIntro lens-flare palette) and sModifiedPalette
+     *    around InitTextFont's Pal_Text upload in both sync=0 and sync=1 states. */
+    {
+        static const u32 kTitles[2] = { 0u, 2u };
+        static const s8 kSyncStates[2] = { 0, 1 };
+        int ti, si, i;
+
+        for (ti = 0; ti < 2; ti++)
+        {
+            for (si = 0; si < 2; si++)
+            {
+                u32 buf[64 * 8];
+                u16 expectedPal[32];
+
+                for (i = 0; i < 16; i++)
+                {
+                    gPaletteBuffer[i] = (u16)(0x1234u + (u16)i);
+                    expectedPal[i] = (u16)(0x1234u + (u16)i);
+                }
+                for (i = 16; i < 32; i++)
+                {
+                    gPaletteBuffer[i] = (u16)(0x5678u + (u16)(i - 16));
+                    expectedPal[i] = (u16)(0x5678u + (u16)(i - 16));
+                }
+                sModifiedPalette = kSyncStates[si];
+                gActiveFont = &sTestSavedFont;
+
+                EXPECT(GradoChapterTitle_RenderToBuffer(buf, kTitles[ti]) == TRUE);
+                EXPECT(memcmp(gPaletteBuffer, expectedPal, sizeof(expectedPal)) == 0);
+                EXPECT(sModifiedPalette == kSyncStates[si]);
+                EXPECT(gActiveFont == &sTestSavedFont);
+            }
+        }
+    }
+
+    /* 2. Regression (4934926884): CH-02 Duessel defeat event selects Ingrid-alive
+     *    vs Ingrid-absent retreat quote at runtime while preserving retirement state
+     *    (GRADO_STATE_RETREAT_DUESSEL = 1) and never setting EVFLAG_GAMEOVER. */
+    {
+        struct DefeatTalkEnt * ent;
+        struct Unit * ingrid;
+        u16 msgs[8];
+        u16 val = 0;
+        int n;
+
+        /* Case A: Ingrid alive -> plays GRADO_MSG_SCN_CH02_RETREAT_DUESSEL. */
+        ResetTestWorld(CHAPTER_L_2, GRADO_DIFF_NORMAL);
+        GradoCh02_InitOpeningState();
+        EXPECT(GradoCh02_IsIngridAlive() == TRUE);
+
+        ent = GetDefeatTalkEntry(GRADO_CHAR_DUESSEL);
+        EXPECT(ent != NULL);
+        EXPECT(ent->flag == 0);
+        EXPECT(ent->msg == 0);
+        EXPECT(ent->event == EventScr_GradoCh02_RetreatDuessel);
+        EXPECT(CheckBattleDefeatTalk(GRADO_CHAR_DUESSEL) == 1);
+
+        sLastBattleEvent = NULL;
+        DisplayDefeatTalkForPid(GRADO_CHAR_DUESSEL);
+        EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
+        EXPECT(GradoState_ReadSymbol(GRADO_STATE_RETREAT_DUESSEL, CHAPTER_L_2, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+        EXPECT(sLastBattleEvent == (const u16 *)EventScr_GradoCh02_RetreatDuessel);
+
+        n = ExecuteTestEventScript((const EventScr *)sLastBattleEvent, msgs, 8);
+        EXPECT(n == 1);
+        EXPECT(msgs[0] == GRADO_MSG_SCN_CH02_RETREAT_DUESSEL);
+        EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
+
+        /* Case B: Ingrid killed (US_DEAD) before Duessel -> plays INGRID_ABSENT variant. */
+        ResetTestWorld(CHAPTER_L_2, GRADO_DIFF_NORMAL);
+        GradoCh02_InitOpeningState();
+        ingrid = GetUnitFromCharId(GRADO_CHAR_INGRID);
+        EXPECT(ingrid != NULL);
+        ingrid->state |= US_DEAD;
+        GradoCh02_CheckIngridStatus();
+        EXPECT(GradoCh02_IsIngridAlive() == FALSE);
+        EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
+
+        val = 0;
+        sLastBattleEvent = NULL;
+        DisplayDefeatTalkForPid(GRADO_CHAR_DUESSEL);
+        EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
+        EXPECT(GradoState_ReadSymbol(GRADO_STATE_RETREAT_DUESSEL, CHAPTER_L_2, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+        EXPECT(sLastBattleEvent == (const u16 *)EventScr_GradoCh02_RetreatDuessel);
+
+        n = ExecuteTestEventScript((const EventScr *)sLastBattleEvent, msgs, 8);
+        EXPECT(n == 1);
+        EXPECT(msgs[0] == GRADO_MSG_SCN_CH02_RETREAT_DUESSEL_INGRID_ABSENT);
+        EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
+
+        /* Case C: Ingrid unit absent (cleared) -> plays INGRID_ABSENT variant. */
+        ResetTestWorld(CHAPTER_L_2, GRADO_DIFF_NORMAL);
+        GradoCh02_InitOpeningState();
+        ingrid = GetUnitFromCharId(GRADO_CHAR_INGRID);
+        EXPECT(ingrid != NULL);
+        ClearUnit(ingrid);
+        EXPECT(GradoCh02_IsIngridAlive() == FALSE);
+
+        val = 0;
+        sLastBattleEvent = NULL;
+        DisplayDefeatTalkForPid(GRADO_CHAR_DUESSEL);
+        EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
+        EXPECT(GradoState_ReadSymbol(GRADO_STATE_RETREAT_DUESSEL, CHAPTER_L_2, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+        EXPECT(sLastBattleEvent == (const u16 *)EventScr_GradoCh02_RetreatDuessel);
+
+        n = ExecuteTestEventScript((const EventScr *)sLastBattleEvent, msgs, 8);
+        EXPECT(n == 1);
+        EXPECT(msgs[0] == GRADO_MSG_SCN_CH02_RETREAT_DUESSEL_INGRID_ABSENT);
+        EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
+
+        /* Control: CH-00 Duessel defeat still uses GRADO_MSG_SCN_CH00_RETREAT_DUESSEL. */
+        ResetTestWorld(CHAPTER_L_PROLOGUE, GRADO_DIFF_NORMAL);
+        GradoCh00_InitOpeningState();
+        ent = GetDefeatTalkEntry(GRADO_CHAR_DUESSEL);
+        EXPECT(ent != NULL && ent->flag == 0 && ent->msg == GRADO_MSG_SCN_CH00_RETREAT_DUESSEL);
+    }
+}
+
 int main(void)
 {
     static const enum GradoTestDifficulty kDiffs[3] = {
@@ -2411,6 +2550,7 @@ int main(void)
     RunTestRound6Regressions();
     RunTestRound7Regressions();
     RunTestRound8Regressions();
+    RunTestRound9Regressions();
 
     printf("{\"status\":\"ok\",\"contracts\":[\"TEST-CH00-MAIN\",\"TEST-CH00-RETREAT\",\"TEST-CH00-STATE\",\"TEST-CH02-MAIN\",\"TEST-CH02-RETREAT\",\"TEST-CH02-STATE\"],\"choice_branches\":3,\"difficulties\":3}\n");
     return 0;

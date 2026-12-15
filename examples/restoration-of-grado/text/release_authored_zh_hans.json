@@ -133,6 +133,7 @@
     "UI-DESC-BOSS-CH00-RAIDER": "拒绝降下旧帝国军旗的蒙面队长。[NL]至死仍执守对先帝皇座的誓言。[X]",
     "UI-DESC-BOSS-CH02-DRUS": "效忠皇誓军的重甲骑士指挥官。[NL]死守议事厅裁决台，拒不退让。[X]",
     "UI-DESC-NPC-CH00-CORTEGE": "护送先帝与王子灵柩的送葬队列。[NL]在迟来的国葬中送故人最后一程。[X]",
-    "UI-DESC-ENEMY-CH00-RAIDER": "执守旧帝国军旗的蒙面护旗兵。[NL]不肯接受帝国落幕的旧部士兵。[X]"
+    "UI-DESC-ENEMY-CH00-RAIDER": "执守旧帝国军旗的蒙面护旗兵。[NL]不肯接受帝国落幕的旧部士兵。[X]",
+    "SCN-CH02-RETREAT-DUESSEL.INGRID_ABSENT": "[OpenFarLeft][LoadFace][FID_Duessel]偏偏在这一场……让号令的手，[NL]先软了……[A][NL2]阿米莉娅，军令由你替我发。[....][NL]会更难有人听——可不能停。[A][OpenMidLeft][LoadFace][FID_Amelia]将军！我来接手。[....][NL]这支队伍，不能在这里停下。[A][X]"
   }
 }

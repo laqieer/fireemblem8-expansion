@@ -62,6 +62,7 @@ extern CONST_DATA struct ChapterEventGroup gGradoCh00Events;
 extern CONST_DATA struct ChapterEventGroup gGradoCh02Events;
 extern CONST_DATA EventScr EventScr_GradoCh00_GameOverAmelia[];
 extern CONST_DATA EventScr EventScr_GradoCh02_GameOverAmelia[];
+extern CONST_DATA EventScr EventScr_GradoCh02_RetreatDuessel[];
 
 /* Typed C hooks shared by event scripts and native M1 tests. */
 int Grado_IsEasyMode(void);
