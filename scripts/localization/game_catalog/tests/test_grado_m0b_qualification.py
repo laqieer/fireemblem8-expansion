@@ -226,7 +226,17 @@ class GradoM0bQualificationTests(unittest.TestCase):
             #     still keeps native render probe pending (4925817236); only with BOTH
             #     complete manuscripts AND render_probe_passed=True is deterministic_checks_passed True.
             design_stub = _make_complete_design_stub(self.mod, base / "design-stub")
+            accepted_rev = json.loads(
+                (ROOT / "examples/restoration-of-grado/text/bindings.json").read_text(encoding="utf-8")
+            )["design_source"]["revision"]
+            fake_verified_design = {
+                "revision": accepted_rev,
+                "clean": True,
+                "bindings_revision": accepted_rev,
+                "fonts_inventory_commit": accepted_rev,
+            }
             with (
+                mock.patch.object(self.mod, "_verify_design_repo_checkout", return_value=fake_verified_design),
                 mock.patch.object(self.mod, "verify_rom_header", side_effect=_fake_verify_rom_header),
                 mock.patch.object(self.mod.subprocess, "run", side_effect=_fake_objcopy_runner(elf_bins)),
                 mock.patch.object(self.mod, "_read_elf_sections", side_effect=lambda elf, _r: _baseline_sections()),
@@ -237,11 +247,13 @@ class GradoM0bQualificationTests(unittest.TestCase):
                 )
             self.assertFalse(rep_no_render["deterministic_checks_passed"])
             self.assertTrue(rep_no_render["full_corpus_storage_measured"])
+            self.assertEqual(rep_no_render["design_source"]["revision"], accepted_rev)
             self.assertFalse(rep_no_render["render_probe_passed"])
             self.assertEqual(len(rep_no_render["pending_deterministic_criteria"]), 1)
             self.assertIn("native rendering probe", rep_no_render["pending_deterministic_criteria"][0])
 
             with (
+                mock.patch.object(self.mod, "_verify_design_repo_checkout", return_value=fake_verified_design),
                 mock.patch.object(self.mod, "verify_rom_header", side_effect=_fake_verify_rom_header),
                 mock.patch.object(self.mod.subprocess, "run", side_effect=_fake_objcopy_runner(elf_bins)),
                 mock.patch.object(self.mod, "_read_elf_sections", side_effect=lambda elf, _r: _baseline_sections()),
@@ -276,7 +288,7 @@ class GradoM0bQualificationTests(unittest.TestCase):
             # 1c. Negative control (4925817362): production catalog overhead fails ROM reserve
             #     even when a naive 4-byte pointer estimate would falsely pass.
             big_stub = _make_complete_design_stub(self.mod, base / "design-big", extra_zh_lines=5000)
-            big_storage = self.mod.measure_full_corpus_message_storage(big_stub)
+            big_storage = self.mod.measure_full_corpus_message_storage(big_stub, verify_git_revision=False)
             big_prod = self.mod.compute_profile_full_corpus_storage("primary", big_storage)["total_storage_bytes"]
             big_naive = sum(
                 big_storage[loc]["compressed_bytes"]
@@ -292,6 +304,7 @@ class GradoM0bQualificationTests(unittest.TestCase):
                 - (big_naive + (big_prod - big_naive) // 2)
             )
             with (
+                mock.patch.object(self.mod, "_verify_design_repo_checkout", return_value=fake_verified_design),
                 mock.patch.object(self.mod, "verify_rom_header", side_effect=_fake_verify_rom_header),
                 mock.patch.object(self.mod.subprocess, "run", side_effect=_fake_objcopy_runner(elf_bins)),
                 mock.patch.object(
@@ -308,7 +321,7 @@ class GradoM0bQualificationTests(unittest.TestCase):
             miss_root = _make_complete_design_stub(self.mod, base / "design-miss-root")
             shutil.rmtree(miss_root / "docs/05_scripts/locales/ja/supports")
             with self.assertRaisesRegex(M0bQualificationError, "missing required manuscript root"):
-                self.mod.measure_full_corpus_message_storage(miss_root)
+                self.mod.measure_full_corpus_message_storage(miss_root, verify_git_revision=False)
 
             # 1e. Negative controls (4926311730): a nearly-full lower floating region (<= 0x08C00000)
             #     MUST fail closed even when 13+ MiB remain free in the upper 32 MiB locale bank,
@@ -327,6 +340,7 @@ class GradoM0bQualificationTests(unittest.TestCase):
                     self.mod.check_built_roms(base, repo_root=ROOT)
 
             with (
+                mock.patch.object(self.mod, "_verify_design_repo_checkout", return_value=fake_verified_design),
                 mock.patch.object(self.mod, "verify_rom_header", side_effect=_fake_verify_rom_header),
                 mock.patch.object(self.mod.subprocess, "run", side_effect=_fake_objcopy_runner(elf_bins)),
                 mock.patch.object(self.mod, "_read_elf_sections", side_effect=lambda elf, _r: _baseline_sections()),
@@ -358,22 +372,73 @@ class GradoM0bQualificationTests(unittest.TestCase):
             miss_chap = _make_complete_design_stub(self.mod, base / "design-miss-chap")
             (miss_chap / "docs/05_scripts/locales/en/chapters/CH02_SCRIPT.md").unlink()
             with self.assertRaisesRegex(M0bQualificationError, "incomplete en manuscript set"):
-                self.mod.measure_full_corpus_message_storage(miss_chap)
+                self.mod.measure_full_corpus_message_storage(miss_chap, verify_git_revision=False)
 
             miss_supp = _make_complete_design_stub(self.mod, base / "design-miss-supp")
             (miss_supp / "docs/05_scripts/supports/SUPPORT_AMELIA_DUESSEL.md").unlink()
             with self.assertRaisesRegex(M0bQualificationError, "incomplete zh-Hans manuscript set"):
-                self.mod.measure_full_corpus_message_storage(miss_supp)
+                self.mod.measure_full_corpus_message_storage(miss_supp, verify_git_revision=False)
 
             miss_end = _make_complete_design_stub(self.mod, base / "design-miss-end")
             (miss_end / "docs/05_scripts/locales/ja/ENDING_PAIRS.md").unlink()
             with self.assertRaisesRegex(M0bQualificationError, "incomplete ja manuscript set"):
-                self.mod.measure_full_corpus_message_storage(miss_end)
+                self.mod.measure_full_corpus_message_storage(miss_end, verify_git_revision=False)
 
             miss_ui = _make_complete_design_stub(self.mod, base / "design-miss-ui")
             (miss_ui / "docs/05_scripts/locales/EARLY_UI_TEXT.md").unlink()
             with self.assertRaisesRegex(M0bQualificationError, "missing required UI manuscript"):
-                self.mod.measure_full_corpus_message_storage(miss_ui)
+                self.mod.measure_full_corpus_message_storage(miss_ui, verify_git_revision=False)
+
+            # 1g. Design checkout verification negative controls (4926643109):
+            #     non-git dir, mismatched HEAD revision, and dirty working tree must all fail closed.
+            with self.assertRaisesRegex(M0bQualificationError, "not a valid git checkout"):
+                self.mod.measure_full_corpus_message_storage(design_stub, repo_root=ROOT)
+            git_stub = _make_complete_design_stub(self.mod, base / "design-git-wrong-rev")
+            subprocess.check_call(["git", "-C", str(git_stub), "init", "-q"])
+            subprocess.check_call(["git", "-C", str(git_stub), "config", "user.email", "test@example.com"])
+            subprocess.check_call(["git", "-C", str(git_stub), "config", "user.name", "Test"])
+            subprocess.check_call(["git", "-C", str(git_stub), "add", "."])
+            subprocess.check_call(["git", "-C", str(git_stub), "commit", "-q", "-m", "stub"])
+            with self.assertRaisesRegex(M0bQualificationError, "accepted revision"):
+                self.mod.measure_full_corpus_message_storage(git_stub, repo_root=ROOT)
+            # Dirty working tree at the accepted revision must also fail closed.
+            (git_stub / "DIRTY.txt").write_text("dirty\n", encoding="utf-8")
+            real_check_output = subprocess.check_output
+
+            def _fake_head_dirty(cmd, **kwargs):
+                if isinstance(cmd, list) and "rev-parse" in cmd:
+                    return accepted_rev + "\n"
+                return real_check_output(cmd, **kwargs)
+
+            with mock.patch.object(self.mod.subprocess, "check_output", side_effect=_fake_head_dirty):
+                with self.assertRaisesRegex(M0bQualificationError, "uncommitted changes"):
+                    self.mod._verify_design_repo_checkout(git_stub, ROOT)
+
+            # 1h. Real ELF zero-sized linker symbol extraction test (4926643168):
+            #     compile & link a real ELF with linker-defined __floating_end and verify
+            #     _read_elf_symbols extracts it without mocking.
+            cc = shutil.which("cc")
+            nm = shutil.which("nm")
+            if cc and nm:
+                elf_dir = base / "real-elf"
+                elf_dir.mkdir()
+                (elf_dir / "t.c").write_text("int gVal = 42;\nint main(void) { return gVal; }\n", encoding="ascii")
+                (elf_dir / "t.ld").write_text(
+                    "SECTIONS {\n"
+                    "  .text 0x08000000 : { *(.text) }\n"
+                    "  .data : { *(.data) __floating_end = .; }\n"
+                    "}\n",
+                    encoding="ascii",
+                )
+                out_elf = elf_dir / "t.elf"
+                subprocess.check_call(
+                    [cc, "-nostdlib", "-no-pie", f"-Wl,-T,{elf_dir / 't.ld'}", str(elf_dir / "t.c"), "-o", str(out_elf)]
+                )
+                real_syms = self.mod._read_elf_symbols(out_elf, nm)
+                self.assertIn("__floating_end", real_syms)
+                self.assertGreaterEqual(real_syms["__floating_end"][0], 0x08000000)
+                self.assertIn("gVal", real_syms)
+                self.assertGreater(real_syms["gVal"][1], 0)
 
             # 2. Negative control: ROM free headroom below M1-M8 reserve must fail loudly.
             with (

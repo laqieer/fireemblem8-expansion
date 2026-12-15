@@ -574,12 +574,62 @@ def _measure_native_english_textprocess(
     }
 
 
+def _verify_design_repo_checkout(design_repo: Path, repo_root: Path) -> dict[str, Any]:
+    """Verify design_repo is a clean git checkout matching text/bindings.json and fonts/inventory.json (4926643109)."""
+    design_repo = design_repo.resolve()
+    bindings_path = repo_root / "examples/restoration-of-grado/text/bindings.json"
+    inv_path = repo_root / "examples/restoration-of-grado/fonts/inventory.json"
+    bindings_rev = json.loads(bindings_path.read_text(encoding="utf-8")).get("design_source", {}).get("revision")
+    inv_rev = json.loads(inv_path.read_text(encoding="utf-8")).get("design_source", {}).get("commit")
+    if not isinstance(bindings_rev, str) or not re.fullmatch(r"[0-9a-f]{40}", bindings_rev):
+        raise M0bQualificationError(f"invalid design_source.revision in {bindings_path}: {bindings_rev!r}")
+    if bindings_rev != inv_rev:
+        raise M0bQualificationError(
+            f"accepted Design revision mismatch between {bindings_path} ({bindings_rev}) and {inv_path} ({inv_rev})"
+        )
+    try:
+        head = subprocess.check_output(
+            ["git", "-C", str(design_repo), "rev-parse", "HEAD"],
+            text=True,
+            stderr=subprocess.PIPE,
+        ).strip()
+        status = subprocess.check_output(
+            ["git", "-C", str(design_repo), "status", "--porcelain"],
+            text=True,
+            stderr=subprocess.PIPE,
+        ).strip()
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise M0bQualificationError(
+            f"design repository ({design_repo}) is not a valid git checkout: {exc}"
+        ) from exc
+    if head != bindings_rev:
+        raise M0bQualificationError(
+            f"design repository ({design_repo}) HEAD {head} != accepted revision {bindings_rev} "
+            f"(from text/bindings.json and fonts/inventory.json)"
+        )
+    if status:
+        raise M0bQualificationError(
+            f"design repository ({design_repo}) has uncommitted changes; clean checkout required"
+        )
+    return {
+        "revision": head,
+        "clean": True,
+        "bindings_revision": bindings_rev,
+        "fonts_inventory_commit": inv_rev,
+    }
+
+
 def measure_full_corpus_message_storage(
     design_repo: Path,
     *,
     repo_root: Path = REPO_ROOT,
-) -> dict[str, dict[str, int]]:
-    """Validate all accepted chapter/support/ending/UI manuscripts and measure Huffman storage per locale."""
+    verify_git_revision: bool = True,
+) -> dict[str, Any]:
+    """Validate accepted Design revision, clean state, all manuscripts, and measure Huffman storage per locale."""
+    repo_root = repo_root.resolve()
+    design_identity: dict[str, Any] | None = None
+    if verify_git_revision:
+        design_identity = _verify_design_repo_checkout(design_repo, repo_root)
     scripts_root = design_repo.resolve() / "docs/05_scripts"
     if not scripts_root.is_dir():
         raise M0bQualificationError(
@@ -667,6 +717,8 @@ def measure_full_corpus_message_storage(
             loc_rec["native_textprocess_compressed_bytes"] = native_en["compressed_bytes"]
             loc_rec["native_textprocess_huffman_table_bytes"] = native_en["huffman_table_bytes"]
         measured[loc] = loc_rec
+    if design_identity is not None:
+        measured["_design_source"] = design_identity
     return measured
 
 
@@ -965,19 +1017,36 @@ def _read_elf_sections(elf_path: Path, readelf: str) -> list[dict[str, Any]]:
 
 
 def _read_elf_symbols(elf_path: Path, nm: str) -> dict[str, tuple[int, int]]:
-    proc = subprocess.run(
-        [nm, "-S", "--size-sort", str(elf_path)],
+    # Two-pass symbol extraction (4926643168):
+    #   1. `nm -S -n` emits EVERY symbol including zero-sized linker-defined symbols
+    #      (__floating_end, __locale_bank_end) that `--size-sort` omits at section end / ABS.
+    #   2. `nm -S --size-sort` supplies span-to-next-symbol sizes for linker-script PROVIDE
+    #      symbols (gGMData, gPermanentFlagBits, gChapterFlagBits) whose ELF st_size is 0.
+    syms: dict[str, tuple[int, int]] = {}
+    proc_n = subprocess.run(
+        [nm, "-S", "-n", str(elf_path)],
         capture_output=True,
         text=True,
         check=True,
     )
-    syms: dict[str, tuple[int, int]] = {}
-    for line in proc.stdout.splitlines():
+    for line in proc_n.stdout.splitlines():
         parts = line.split()
         if len(parts) == 4:
             syms[parts[3]] = (int(parts[0], 16), int(parts[1], 16))
         elif len(parts) == 3 and parts[2] not in syms:
             syms[parts[2]] = (int(parts[0], 16), 0)
+    proc_sz = subprocess.run(
+        [nm, "-S", "--size-sort", str(elf_path)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    for line in proc_sz.stdout.splitlines():
+        parts = line.split()
+        if len(parts) == 4:
+            name = parts[3]
+            if name not in syms or syms[name][1] == 0:
+                syms[name] = (int(parts[0], 16), int(parts[1], 16))
     return syms
 
 
@@ -1255,10 +1324,12 @@ def check_built_roms(
             "parity_data_sizes": parity_sizes,
         }
 
-    full_corpus_storage: dict[str, dict[str, int]] | None = None
+    full_corpus_storage: dict[str, Any] | None = None
+    design_source_verified: dict[str, Any] | None = None
     pending_deterministic: list[str] = []
     if design_repo is not None:
         full_corpus_storage = measure_full_corpus_message_storage(design_repo, repo_root=repo_root)
+        design_source_verified = full_corpus_storage.get("_design_source")
         for prof, pdata in per_profile.items():
             breakdown = compute_profile_full_corpus_storage(prof, full_corpus_storage)
             corpus_bytes = breakdown["total_storage_bytes"]
@@ -1304,6 +1375,7 @@ def check_built_roms(
         "go_decision": "conditional-primary",
         "deterministic_checks_passed": not pending_deterministic,
         "full_corpus_storage_measured": full_corpus_storage is not None,
+        "design_source": design_source_verified,
         "render_probe_passed": render_probe_passed,
         "full_corpus_storage": full_corpus_storage,
         "pending_deterministic_criteria": pending_deterministic,
