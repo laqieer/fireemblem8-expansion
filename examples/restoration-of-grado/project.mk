@@ -11,6 +11,7 @@ _GRADO_VISUAL_CODE_REPLACEMENTS := \
 	src/data/const_data_chapter_maps.c=examples/restoration-of-grado/providers/const_data_chapter_maps.c
 
 _GRADO_M1_GAMEPLAY_CODE_REPLACEMENTS := \
+	src/bmcontainer.c=examples/restoration-of-grado/providers/bmcontainer.c \
 	src/chapterdata.c=examples/restoration-of-grado/providers/chapterdata.c \
 	src/chapter_title.c=examples/restoration-of-grado/providers/chapter_title.c \
 	src/bmdifficulty.c=examples/restoration-of-grado/providers/bmdifficulty.c \

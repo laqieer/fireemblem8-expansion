@@ -152,6 +152,7 @@ extern CONST_DATA EventScr EventScr_GradoCh08_KrahlWithdraw[];
 
 /* Typed C hooks shared by event scripts and native M1 tests. */
 void Grado_LoadUnitsSafe(const struct UnitDefinition * defs);
+void GradoM3_LoadEnemyUnits(const struct UnitDefinition * defs, u8 chapterIndex);
 bool Grado_TryDispatchScriptedChest(s8 x, s8 y);
 void GradoCh00_InitOpeningState(void);
 void GradoCh00_RecordOmenFlag(void);

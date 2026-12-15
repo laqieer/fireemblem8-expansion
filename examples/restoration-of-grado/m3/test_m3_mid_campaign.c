@@ -7,6 +7,7 @@
 #include "agb_sram.h"
 #include "bm.h"
 #include "bmbattle.h"
+#include "bmcontainer.h"
 #include "bmdifficulty.h"
 #include "bmitem.h"
 #include "bmmind.h"
@@ -31,6 +32,7 @@
 #include "constants/event-flags.h"
 #include "constants/items.h"
 #include "constants/msg.h"
+#include "constants/terrains.h"
 
 #include "../include/grado_campaign_state.h"
 #include "../include/grado_roster.h"
@@ -70,15 +72,18 @@ u8 ** gBmMapUnit = sTestBmMapUnitPtrs;
 static u8 sTestBmMapTerrainRows[20][20];
 static u8 * sTestBmMapTerrainPtrs[20];
 u8 ** gBmMapTerrain = sTestBmMapTerrainPtrs;
+static u16 sTestBmMapBaseTileRows[20][20];
 struct Vec2 gBmMapSize = { 19, 14 };
 static u8 sTestSram[CART_SRAM_SIZE];
-static u16 sTestConvoyItems[200];
 static struct Trap sTestTraps[64];
 static int sTestGameClock = 4321;
 static u32 sTestEventSlotCounter = 0u;
 static const u16 * sLastCalledEvent = NULL;
 static int sCallEventCount = 0;
 static const u16 * sLastBattleEvent = NULL;
+static u16 sLastBattleQuoteMsg = 0;
+static int sTileChangeCallCount = 0;
+static int sLastTileChangeId = -1;
 static char sLastTitleStr[64];
 static int sBonusLevelCalls = 0;
 static u32 sTestBattleMapKind = 0;
@@ -156,9 +161,15 @@ static void FailTest(const char * msg, int line)
     } while (0)
 
 extern int GradoChapterTitle_RenderToBuffer(u32 * dst64Tiles, u32 titleId);
+extern bool8 GradoNative_HasConvoyAccess(void);
+extern s8 CheckBattleDefeatTalk(u8 pid);
 extern void DisplayDefeatTalkForPid(u8 pid);
 extern void StartAvailableTileEvent(s8 x, s8 y);
 extern void StartAvailableChestTileEvent(s8 x, s8 y);
+extern s8 TryCallSelectEvents(void);
+extern s8 StartDestSelectedEvent(void);
+extern s8 StartAfterUnitMovedEvent(void);
+extern u8 SupplyUsability(const struct MenuItemDef * def, int number);
 
 static void ResetTestWorld(u8 chapterIndex, u8 chapterStateBits, u8 controller)
 {
@@ -174,6 +185,9 @@ static void ResetTestWorld(u8 chapterIndex, u8 chapterStateBits, u8 controller)
     sLastCalledEvent = NULL;
     sCallEventCount = 0;
     sLastBattleEvent = NULL;
+    sLastBattleQuoteMsg = 0;
+    sTileChangeCallCount = 0;
+    sLastTileChangeId = -1;
     sBonusLevelCalls = 0;
     sTestBattleMapKind = 0;
     sBlendClearCount = 0;
@@ -190,6 +204,7 @@ static void ResetTestWorld(u8 chapterIndex, u8 chapterStateBits, u8 controller)
         sTestBmMapTerrainPtrs[y] = sTestBmMapTerrainRows[y];
         memset(sTestBmMapUnitRows[y], 0, sizeof(sTestBmMapUnitRows[y]));
         memset(sTestBmMapTerrainRows[y], 1, sizeof(sTestBmMapTerrainRows[y]));
+        memset(sTestBmMapBaseTileRows[y], 0, sizeof(sTestBmMapBaseTileRows[y]));
     }
     for (i = 0; i < 0x100; i++)
     {
@@ -396,7 +411,7 @@ static int CountFaction(int faction)
     return c;
 }
 
-bool8 HasConvoyAccess(void) { return TRUE; }
+u32 GetNextUnclearedChapter(void) { return gPlaySt.chapterIndex; }
 u8 MenuAlwaysEnabled(const struct MenuItemDef * d, int n) { (void)d; (void)n; return MENU_ENABLED; }
 
 struct MenuProc * StartMenu(const struct MenuDef * d, ProcPtr p)
@@ -437,7 +452,7 @@ void StartArmoryScreen(struct Unit * u, const u16 * l, ProcPtr p) { (void)u; (vo
 void CallEvent(const u16 * ev, u8 t) { (void)t; sCallEventCount++; sLastCalledEvent = ev; }
 void SetEventId_08083D80(int eid) { SetFlag(eid); }
 void StartBattleTalk(u16 m) { (void)m; }
-void CallBattleQuoteEventInBattle(u16 m) { (void)m; }
+void CallBattleQuoteEventInBattle(u16 m) { sLastBattleQuoteMsg = m; }
 void EventEngine_CreateBattle(const u16 * ev) { sLastBattleEvent = ev; }
 u32 GetBattleMapKind(void) { return sTestBattleMapKind; }
 void ExpansionBgm_Start(int s, struct MusicPlayerInfo * p) { (void)s; (void)p; }
@@ -462,10 +477,63 @@ void SetTextFont(struct Font * f) { gActiveFont = f; }
 void CopyToPaletteBuffer(const void * s, int b, int sz) { (void)s; (void)b; (void)sz; }
 struct ActiveEventRegistry gActiveEventRegistry;
 void RefreshAllies(void) {}
-int GetConvoyItemSlot(int item) { (void)item; return -1; }
 int GetItemIndex(int item) { return item & 0xFF; }
-int GetMapChangeIdAt(int x, int y) { (void)x; (void)y; return -1; }
-void CallTileChangeEvent(u16 id) { (void)id; }
+
+int GetMapChangeIdAt(int x, int y)
+{
+    int result = -1;
+    const struct MapChange * mc = (const struct MapChange *)GetChapterMapChangesPointer(gPlaySt.chapterIndex);
+
+    if (mc == NULL)
+        return result;
+    while (mc->id >= 0)
+    {
+        if (x >= mc->xOrigin && y >= mc->yOrigin
+            && x <= mc->xOrigin + mc->xSize - 1
+            && y <= mc->yOrigin + mc->ySize - 1)
+            result = mc->id;
+        ++mc;
+    }
+    return result;
+}
+
+void CallTileChangeEvent(u16 id)
+{
+    const struct MapChange * mc = (const struct MapChange *)GetChapterMapChangesPointer(gPlaySt.chapterIndex);
+
+    sTileChangeCallCount++;
+    sLastTileChangeId = (int)id;
+    if (mc == NULL)
+        return;
+    while (mc->id >= 0)
+    {
+        if (mc->id == (s8)id && mc->data != NULL)
+        {
+            const u16 * tileIt = (const u16 *)mc->data;
+            int iy, ix;
+            for (iy = 0; iy < mc->ySize; iy++)
+            {
+                for (ix = 0; ix < mc->xSize; ix++)
+                {
+                    u16 tile = *tileIt++;
+                    if (tile != 0)
+                    {
+                        int tx = mc->xOrigin + ix;
+                        int ty = mc->yOrigin + iy;
+                        EXPECT(tx >= 0 && tx < gBmMapSize.x && ty >= 0 && ty < gBmMapSize.y);
+                        sTestBmMapBaseTileRows[ty][tx] = tile;
+                        if ((tile >> 2) == 1u)
+                            sTestBmMapTerrainRows[ty][tx] = TERRAIN_CHEST_EMPTY;
+                        else if ((tile >> 2) == 33u)
+                            sTestBmMapTerrainRows[ty][tx] = TERRAIN_CHEST_FULL;
+                    }
+                }
+            }
+            break;
+        }
+        ++mc;
+    }
+}
 int NextRN_100(void) { return 50; }
 void CallChestOpeningEvent(u16 id, u16 item) { (void)id; (void)item; }
 void StartArmoryScreenOrphaned(struct Unit * u, const u16 * l) { (void)u; (void)l; }
@@ -490,7 +558,6 @@ void InitUnits(void)
 }
 int GetUnitMaxHp(struct Unit * u) { return (u != NULL && u->maxHP > 0) ? u->maxHP : 20; }
 void SetUnitHp(struct Unit * u, int v) { if (u != NULL) u->curHP = (s8)v; }
-u16 * GetConvoyItemArray(void) { return sTestConvoyItems; }
 struct Trap * GetTrap(int id) { return &sTestTraps[id & 63]; }
 int StringCompare(const char * a, const char * b) { return strcmp(a, b) == 0; }
 u32 GetGameClock(void) { return (u32)sTestGameClock; }
@@ -1419,6 +1486,272 @@ static void RunTestCh08Main(void)
     EXPECT(GradoChapterTitle_RenderToBuffer(titleBuf, 10) == FALSE);
 }
 
+static void RunTestReviewRegressions(void)
+{
+    static const struct {
+        u8 ch;
+        const struct ChapterEventGroup * grp;
+    } sM3Groups[] = {
+        { GRADO_CHAPTER_CH05,  &gGradoCh05Events },
+        { GRADO_CHAPTER_CH05X, &gGradoCh05xEvents },
+        { GRADO_CHAPTER_CH06,  &gGradoCh06Events },
+        { GRADO_CHAPTER_CH07,  &gGradoCh07Events },
+        { GRADO_CHAPTER_CH08,  &gGradoCh08Events },
+    };
+    static const struct {
+        u8 pid;
+        enum GradoStateSymbol sym;
+        u16 ch04FallbackMsg;
+    } sCoreAxes[] = {
+        { GRADO_CHAR_DUESSEL, GRADO_STATE_RETREAT_DUESSEL, GRADO_MSG_SCN_CH04_RETREAT_DUESSEL },
+        { GRADO_CHAR_NATASHA, GRADO_STATE_RETREAT_NATASHA, GRADO_MSG_SCN_CH04_RETREAT_NATASHA },
+        { GRADO_CHAR_KNOLL,   GRADO_STATE_RETREAT_KNOLL,   GRADO_MSG_SCN_CH04_RETREAT_KNOLL },
+        { GRADO_CHAR_CORMAG,  GRADO_STATE_RETREAT_CORMAG,  GRADO_MSG_SCN_CH04_RETREAT_CORMAG },
+    };
+    static const struct {
+        u8 ch;
+        s8 x;
+        s8 y;
+        int expectId;
+        const EventScr * expectEvent;
+    } sScriptedChests[] = {
+        { GRADO_CHAPTER_CH05,  8,  2,  0, EventScr_GradoCh05_OpenLyonBox },
+        { GRADO_CHAPTER_CH05,  13, 1,  1, EventScr_GradoCh05_OpenChestElfire },
+        { GRADO_CHAPTER_CH05,  13, 10, 2, EventScr_GradoCh05_OpenChestGold },
+        { GRADO_CHAPTER_CH05X, 3,  2,  0, EventScr_GradoCh05x_LetterA },
+        { GRADO_CHAPTER_CH05X, 10, 9,  1, EventScr_GradoCh05x_OpenChest },
+        { GRADO_CHAPTER_CH08,  16, 3,  0, EventScr_GradoCh08_OpenChest },
+    };
+    static const struct {
+        u8 ch;
+        void (*initFn)(void);
+        void (*reinforceFn)(int);
+        int easyTurn;
+        int normalTurn;
+        int hardTurn2;
+    } sDiffChapters[] = {
+        { GRADO_CHAPTER_CH05,  GradoCh05_InitOpeningState,  GradoCh05_SpawnReinforceWave, 5, 4, 6 },
+        { GRADO_CHAPTER_CH05X, GradoCh05x_InitOpeningState, NULL,                         0, 0, 0 },
+        { GRADO_CHAPTER_CH06,  GradoCh06_InitOpeningState,  GradoCh06_SpawnReinforceWave, 0, 4, 0 },
+        { GRADO_CHAPTER_CH07,  GradoCh07_InitOpeningState,  GradoCh07_SpawnReinforceWave, 0, 4, 0 },
+        { GRADO_CHAPTER_CH08,  GradoCh08_InitOpeningState,  GradoCh08_SpawnReinforceWave, 0, 4, 0 },
+    };
+    int i, j;
+
+    /* 1. Finding 4935865721: non-character special event hooks must be empty END_MAIN lists
+     *    across all 5 M3 chapters, and calling select/dest/moved hooks in CH-05 never recruits Vera. */
+    for (i = 0; i < (int)(sizeof(sM3Groups) / sizeof(sM3Groups[0])); i++)
+    {
+        const struct ChapterEventGroup * grp = sM3Groups[i].grp;
+        const EventListScr * sel = (const EventListScr *)grp->specialEventsWhenUnitSelected;
+        const EventListScr * dst = (const EventListScr *)grp->specialEventsWhenDestSelected;
+        const EventListScr * mov = (const EventListScr *)grp->specialEventsAfterUnitMoved;
+        const EventListScr * chr = (const EventListScr *)grp->characterBasedEvents;
+
+        EXPECT(sel != NULL && dst != NULL && mov != NULL);
+        EXPECT((sel[0] & 0xFFFFu) == EVT_LIST_CMD_END);
+        EXPECT((dst[0] & 0xFFFFu) == EVT_LIST_CMD_END);
+        EXPECT((mov[0] & 0xFFFFu) == EVT_LIST_CMD_END);
+        if (chr != NULL && (chr[0] & 0xFFFFu) != EVT_LIST_CMD_END)
+        {
+            EXPECT(sel != chr);
+            EXPECT(dst != chr);
+            EXPECT(mov != chr);
+        }
+    }
+    ResetTestWorld(GRADO_CHAPTER_CH05, 0, 1);
+    GradoCh05_InitOpeningState();
+    gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    EXPECT(TryCallSelectEvents() == 0);
+    EXPECT(StartDestSelectedEvent() == 0);
+    EXPECT(StartAfterUnitMovedEvent() == 0);
+    EXPECT(sCallEventCount == 0 && !CheckFlag(EVFLAG_TMP(20)));
+    EXPECT(UNIT_FACTION(GetUnitFromCharId(GRADO_CHAR_VERA)) == FACTION_GREEN);
+
+    /* 2. Finding 4935865804: remapped CH-05 (slot 5) restores convoy & Supply access
+     *    while vanilla GradoNative_HasConvoyAccess() returns FALSE for slot 5. */
+    ResetTestWorld(GRADO_CHAPTER_CH05, 0, 1);
+    GradoCh05_InitOpeningState();
+    EXPECT(GradoNative_HasConvoyAccess() == FALSE);
+    EXPECT(HasConvoyAccess() == TRUE);
+    gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    EXPECT(SupplyUsability(NULL, 0) == MENU_ENABLED);
+    gPlaySt.chapterIndex = GRADO_CHAPTER_CH05X;
+    EXPECT(HasConvoyAccess() == TRUE);
+    gPlaySt.chapterIndex = GRADO_CHAPTER_CH06;
+    EXPECT(HasConvoyAccess() == TRUE);
+    gPlaySt.chapterIndex = GRADO_CHAPTER_CH07;
+    EXPECT(HasConvoyAccess() == TRUE);
+    gPlaySt.chapterIndex = GRADO_CHAPTER_CH08;
+    EXPECT(HasConvoyAccess() == TRUE);
+    gPlaySt.chapterIndex = CHAPTER_L_PROLOGUE;
+    EXPECT(HasConvoyAccess() == FALSE);
+    gPlaySt.chapterIndex = CHAPTER_L_1;
+    EXPECT(HasConvoyAccess() == FALSE);
+
+    /* 3. Finding 4935865878: REAL CheckBattleDefeatTalk(pid) gate succeeds for all 4 core axes
+     *    in CH-05..CH-08 and reaches DisplayDefeatTalkForPid -> GRADO_STATE_RETREAT_* without Game Over. */
+    for (i = 0; i < (int)(sizeof(sM3Groups) / sizeof(sM3Groups[0])); i++)
+    {
+        u8 ch = sM3Groups[i].ch;
+        for (j = 0; j < (int)(sizeof(sCoreAxes) / sizeof(sCoreAxes[0])); j++)
+        {
+            static const struct UnitDefinition oneBlue[2] = {
+                { .charIndex = 0, .classIndex = CLASS_CAVALIER, .allegiance = FACTION_ID_BLUE, .level = 5, .xPosition = 2, .yPosition = 2 },
+                { 0 },
+            };
+            struct UnitDefinition udef[2];
+            u16 val = 0;
+
+            ResetTestWorld(ch, 0, 1);
+            udef[0] = oneBlue[0];
+            udef[0].charIndex = sCoreAxes[j].pid;
+            udef[1] = oneBlue[1];
+            LoadUnits(udef);
+            EXPECT(CheckBattleDefeatTalk(sCoreAxes[j].pid) == 1);
+            DisplayDefeatTalkForPid(sCoreAxes[j].pid);
+            EXPECT(sLastBattleQuoteMsg == sCoreAxes[j].ch04FallbackMsg);
+            EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
+            EXPECT(GradoState_ReadSymbol(sCoreAxes[j].sym, ch, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+        }
+        /* Amelia still triggers Game Over through CheckBattleDefeatTalk in M3. */
+        ResetTestWorld(ch, 0, 1);
+        {
+            struct UnitDefinition amDef[2] = {
+                { .charIndex = GRADO_CHAR_AMELIA, .classIndex = CLASS_RECRUIT, .allegiance = FACTION_ID_BLUE, .level = 5, .xPosition = 2, .yPosition = 2 },
+                { 0 },
+            };
+            LoadUnits(amDef);
+        }
+        EXPECT(CheckBattleDefeatTalk(GRADO_CHAR_AMELIA) == 1);
+        DisplayDefeatTalkForPid(GRADO_CHAR_AMELIA);
+        EXPECT(CheckFlag(EVFLAG_GAMEOVER));
+    }
+    /* Chapter-specific CH-00 entry stays ahead of the 0xFF wildcard. */
+    ResetTestWorld(CHAPTER_L_PROLOGUE, 0, 1);
+    {
+        struct UnitDefinition duDef[2] = {
+            { .charIndex = GRADO_CHAR_DUESSEL, .classIndex = CLASS_GREAT_KNIGHT, .allegiance = FACTION_ID_BLUE, .level = 8, .xPosition = 2, .yPosition = 4 },
+            { 0 },
+        };
+        LoadUnits(duDef);
+    }
+    EXPECT(CheckBattleDefeatTalk(GRADO_CHAR_DUESSEL) == 1);
+    DisplayDefeatTalkForPid(GRADO_CHAR_DUESSEL);
+    EXPECT(sLastBattleQuoteMsg == GRADO_MSG_SCN_CH00_RETREAT_DUESSEL);
+
+    /* 4. Finding 4935865941: all 6 scripted chest coordinates expose valid MapChange entries
+     *    mapping TERRAIN_CHEST_FULL (0x0084) -> TERRAIN_CHEST_EMPTY (0x0004), and collecting
+     *    each chest invokes CallTileChangeEvent once and flips the tile. */
+    for (i = 0; i < (int)(sizeof(sScriptedChests) / sizeof(sScriptedChests[0])); i++)
+    {
+        const struct MapChange * mc;
+        int found = 0;
+
+        ResetTestWorld(sScriptedChests[i].ch, 0, 1);
+        sTestBmMapBaseTileRows[sScriptedChests[i].y][sScriptedChests[i].x] = 0x0084;
+        sTestBmMapTerrainRows[sScriptedChests[i].y][sScriptedChests[i].x] = TERRAIN_CHEST_FULL;
+
+        mc = (const struct MapChange *)GetChapterMapChangesPointer(sScriptedChests[i].ch);
+        EXPECT(mc != NULL);
+        while (mc->id >= 0)
+        {
+            if (mc->xOrigin == sScriptedChests[i].x && mc->yOrigin == sScriptedChests[i].y)
+            {
+                EXPECT(mc->id == sScriptedChests[i].expectId);
+                EXPECT(mc->xSize == 1 && mc->ySize == 1);
+                EXPECT(mc->data != NULL && *(const u16 *)mc->data == 0x0004);
+                found = 1;
+            }
+            ++mc;
+        }
+        EXPECT(found == 1);
+        EXPECT(GetMapChangeIdAt(sScriptedChests[i].x, sScriptedChests[i].y) == sScriptedChests[i].expectId);
+        EXPECT(GetMapChangeIdAt(0, 0) == -1);
+
+        StartAvailableChestTileEvent(sScriptedChests[i].x, sScriptedChests[i].y);
+        EXPECT(sTileChangeCallCount == 1);
+        EXPECT(sLastTileChangeId == sScriptedChests[i].expectId);
+        EXPECT(sCallEventCount == 1 && sLastCalledEvent == (const u16 *)sScriptedChests[i].expectEvent);
+        EXPECT(sTestBmMapBaseTileRows[sScriptedChests[i].y][sScriptedChests[i].x] == 0x0004);
+        EXPECT(sTestBmMapTerrainRows[sScriptedChests[i].y][sScriptedChests[i].x] == TERRAIN_CHEST_EMPTY);
+
+        /* Repeat on an already-opened chest must not fire another tile change or event. */
+        StartAvailableTileEvent(sScriptedChests[i].x, sScriptedChests[i].y);
+        EXPECT(sTileChangeCallCount == 1 && sCallEventCount == 1);
+    }
+
+    /* 5. Finding 4935866009: Easy (-malus), Normal (0), and Hard (+bonus) apply ONCE to all
+     *    initial enemies and newly spawned reinforcements across CH-05..CH-08 with zero double-scaling! */
+    for (i = 0; i < (int)(sizeof(sDiffChapters) / sizeof(sDiffChapters[0])); i++)
+    {
+        int mode;
+        for (mode = 0; mode < 3; mode++)
+        {
+            u8 bits = (mode == 2) ? PLAY_FLAG_HARD : 0;
+            u8 ctrl = (mode == 0) ? 0 : 1;
+            const struct ROMChapterData * romCh = GetROMChapterStruct(sDiffChapters[i].ch);
+            int expectedDelta = (mode == 0) ? -(int)romCh->easyModeLevelMalus
+                              : (mode == 2) ? (int)romCh->difficultModeLevelBonus
+                              : -(int)romCh->normalModeLevelMalus;
+            int initialCount;
+            int slot;
+
+            ResetTestWorld(sDiffChapters[i].ch, bits, ctrl);
+            sDiffChapters[i].initFn();
+            initialCount = CountFaction(FACTION_RED);
+            EXPECT(initialCount > 0);
+            EXPECT(sBonusLevelCalls == ((expectedDelta == 0) ? 0 : initialCount));
+            for (slot = FACTION_RED + 1; slot < FACTION_PURPLE; slot++)
+            {
+                struct Unit * u = GetUnit(slot);
+                if (u != NULL && u->pCharacterData != NULL)
+                    EXPECT(u->pow == (s8)(10 + expectedDelta));
+            }
+
+            if (sDiffChapters[i].reinforceFn != NULL)
+            {
+                int turn = (mode == 0) ? sDiffChapters[i].easyTurn : sDiffChapters[i].normalTurn;
+                if (turn > 0)
+                {
+                    int beforeCount = CountFaction(FACTION_RED);
+                    int beforeCalls = sBonusLevelCalls;
+                    int afterCount;
+
+                    sDiffChapters[i].reinforceFn(turn);
+                    afterCount = CountFaction(FACTION_RED);
+                    EXPECT(afterCount > beforeCount);
+                    EXPECT(sBonusLevelCalls - beforeCalls
+                        == ((expectedDelta == 0) ? 0 : (afterCount - beforeCount)));
+                    for (slot = FACTION_RED + 1; slot < FACTION_PURPLE; slot++)
+                    {
+                        struct Unit * u = GetUnit(slot);
+                        if (u != NULL && u->pCharacterData != NULL)
+                            EXPECT(u->pow == (s8)(10 + expectedDelta));
+                    }
+                }
+                if (mode == 2 && sDiffChapters[i].hardTurn2 > 0)
+                {
+                    int beforeCount = CountFaction(FACTION_RED);
+                    int beforeCalls = sBonusLevelCalls;
+                    int afterCount;
+
+                    sDiffChapters[i].reinforceFn(sDiffChapters[i].hardTurn2);
+                    afterCount = CountFaction(FACTION_RED);
+                    EXPECT(afterCount > beforeCount);
+                    EXPECT(sBonusLevelCalls - beforeCalls == (afterCount - beforeCount));
+                    for (slot = FACTION_RED + 1; slot < FACTION_PURPLE; slot++)
+                    {
+                        struct Unit * u = GetUnit(slot);
+                        if (u != NULL && u->pCharacterData != NULL)
+                            EXPECT(u->pow == (s8)(10 + expectedDelta));
+                    }
+                }
+            }
+        }
+    }
+}
+
 int main(void)
 {
     RunTestCh05AndGaidenGate();
@@ -1426,6 +1759,7 @@ int main(void)
     RunTestCh06Main();
     RunTestCh07Main();
     RunTestCh08Main();
+    RunTestReviewRegressions();
     printf(
         "{\"status\":\"ok\","
         "\"tests\":[\"TEST-CH05-MAIN\",\"TEST-CH05X-LOCKED/UNLOCKED\","

@@ -185,7 +185,7 @@ void GradoCh07_InitOpeningState(void)
         Grado_LoadUnitsSafe(sGradoCh07FalkNpc);
 
     if (GetUnitFromCharId(GRADO_CHAR_BOSS_CH07_DELVIN) == NULL)
-        LoadUnits(sGradoCh07Enemies);
+        GradoM3_LoadEnemyUnits(sGradoCh07Enemies, GRADO_CHAPTER_CH07);
 
     gPlaySt.xCursor = 8;
     gPlaySt.yCursor = 11;
@@ -272,7 +272,7 @@ void GradoCh07_SpawnReinforceWave(int turnNumber)
     if (!(gPlaySt.chapterStateBits & PLAY_FLAG_HARD) && gPlaySt.config.controller == 0)
         return;
 
-    Grado_LoadUnitsSafe(sGradoCh07Reinforce);
+    GradoM3_LoadEnemyUnits(sGradoCh07Reinforce, GRADO_CHAPTER_CH07);
     SetFlag(EVFLAG_TMP(22));
     GradoState_WriteSymbol(GRADO_FLAG_CH07_WARN, GRADO_CHAPTER_CH07, 1);
 }

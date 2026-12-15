@@ -110,7 +110,7 @@ void GradoCh05x_InitOpeningState(void)
         LoadUnits(sGradoCh05xFallbackPlayer);
 
     if (GetUnitFromCharId(GRADO_CHAR_BOSS_CH05X_ECHO) == NULL)
-        LoadUnits(sGradoCh05xEnemies);
+        GradoM3_LoadEnemyUnits(sGradoCh05xEnemies, GRADO_CHAPTER_CH05X);
 
     gPlaySt.xCursor = 2;
     gPlaySt.yCursor = 5;

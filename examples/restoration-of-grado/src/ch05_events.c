@@ -2,6 +2,7 @@
 
 #include "bm.h"
 #include "bmitem.h"
+#include "bmtrick.h"
 #include "bmunit.h"
 #include "chapterdata.h"
 #include "cp_common.h"
@@ -31,22 +32,47 @@ static int GradoCh05_IsHardMode(void)
     return (gPlaySt.chapterStateBits & PLAY_FLAG_HARD) ? 1 : 0;
 }
 
-static void GradoCh05_ApplyEnemyDifficulty(int startRedIdx)
+/* Shared difficulty-aware enemy loader for M3 initial squads and reinforcements:
+ * snapshots occupied red slots first so existing enemies are never double-scaled. */
+void GradoM3_LoadEnemyUnits(const struct UnitDefinition * defs, u8 chapterIndex)
 {
-    int i;
+    u8 occupied[FACTION_PURPLE - (FACTION_RED + 1)];
+    const struct ROMChapterData * ch;
     int delta = 0;
+    int i;
 
-    if (GradoCh05_IsEasyMode())
-        delta = -(int)GetROMChapterStruct(GRADO_CHAPTER_CH05)->easyModeLevelMalus;
-    else if (GradoCh05_IsHardMode())
-        delta = (int)GetROMChapterStruct(GRADO_CHAPTER_CH05)->difficultModeLevelBonus;
+    if (defs == NULL)
+        return;
+
+    for (i = FACTION_RED + 1; i < FACTION_PURPLE; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        occupied[i - (FACTION_RED + 1)] = (u != NULL && UNIT_IS_VALID(u)) ? 1 : 0;
+    }
+
+    Grado_LoadUnitsSafe(defs);
+
+    ch = GetROMChapterStruct(chapterIndex);
+    if (ch == NULL)
+        return;
+
+    if (!(gPlaySt.chapterStateBits & PLAY_FLAG_HARD) && gPlaySt.config.controller == 0)
+        delta = -(int)ch->easyModeLevelMalus;
+    else if (gPlaySt.chapterStateBits & PLAY_FLAG_HARD)
+        delta = (int)ch->difficultModeLevelBonus;
+    else
+        delta = -(int)ch->normalModeLevelMalus;
 
     if (delta == 0)
         return;
 
-    for (i = startRedIdx; i < FACTION_PURPLE; i++)
+    for (i = FACTION_RED + 1; i < FACTION_PURPLE; i++)
     {
-        struct Unit * u = GetUnit(i);
+        struct Unit * u;
+
+        if (occupied[i - (FACTION_RED + 1)])
+            continue;
+        u = GetUnit(i);
         if (UNIT_IS_VALID(u) && !(u->state & US_DEAD))
             UnitApplyBonusLevels(u, delta);
     }
@@ -206,10 +232,7 @@ void GradoCh05_InitOpeningState(void)
         Grado_LoadUnitsSafe(sGradoCh05VeraNpc);
 
     if (GetUnitFromCharId(GRADO_CHAR_BOSS_CH05_CORBIN) == NULL)
-    {
-        LoadUnits(sGradoCh05EnemiesNormal);
-        GradoCh05_ApplyEnemyDifficulty(FACTION_RED + 1);
-    }
+        GradoM3_LoadEnemyUnits(sGradoCh05EnemiesNormal, GRADO_CHAPTER_CH05);
 
     gPlaySt.xCursor = 2;
     gPlaySt.yCursor = 5;
@@ -301,7 +324,7 @@ void GradoCh05_SpawnReinforceWave(int turnNumber)
     if (CheckFlag(flag))
         return;
 
-    Grado_LoadUnitsSafe(sGradoCh05ReinforceWave);
+    GradoM3_LoadEnemyUnits(sGradoCh05ReinforceWave, GRADO_CHAPTER_CH05);
     SetFlag(flag);
     GradoState_WriteSymbol(GRADO_FLAG_CH05_RWARN, GRADO_CHAPTER_CH05, 1);
 }
@@ -385,7 +408,11 @@ bool Grado_TryDispatchScriptedChest(s8 x, s8 y)
 
     if (!CheckFlag(flag))
     {
+        int changeId = GetMapChangeIdAt(x, y);
+
         SetFlag(flag);
+        if (changeId >= 0)
+            CallTileChangeEvent((u16)changeId);
         CallEvent((const u16 *)scripted, EV_EXEC_CUTSCENE);
     }
     return TRUE;
@@ -528,6 +555,8 @@ static CONST_DATA EventListScr sGradoCh05CharEvents[] = {
     END_MAIN
 };
 
+static CONST_DATA EventListScr sGradoCh05Empty[] = { END_MAIN };
+
 static CONST_DATA EventListScr sGradoCh05LocationEvents[] = {
     Seize(15, 5)
     Village(EVFLAG_TMP(21), EventScr_GradoCh05_VisitSteward, 3, 2)
@@ -550,9 +579,9 @@ CONST_DATA struct ChapterEventGroup gGradoCh05Events = {
     .characterBasedEvents = sGradoCh05CharEvents,
     .locationBasedEvents = sGradoCh05LocationEvents,
     .miscBasedEvents = sGradoCh05MiscEvents,
-    .specialEventsWhenUnitSelected = sGradoCh05CharEvents,
-    .specialEventsWhenDestSelected = sGradoCh05CharEvents,
-    .specialEventsAfterUnitMoved = sGradoCh05CharEvents,
+    .specialEventsWhenUnitSelected = sGradoCh05Empty,
+    .specialEventsWhenDestSelected = sGradoCh05Empty,
+    .specialEventsAfterUnitMoved = sGradoCh05Empty,
     .tutorialEvents = NULL,
     .traps = sGradoCh05Traps,
     .extraTrapsInHard = sGradoCh05Traps,

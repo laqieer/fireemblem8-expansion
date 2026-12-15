@@ -13,7 +13,30 @@
 #undef GetChapterMapChangesPointer
 #undef GetChapterEventDataPointer
 
-static const u8 sGradoEmptyMapChanges[] = { 0xFF, 0x00, 0x00, 0x00 };
+/* TileConfiguration1.S metatile 1 (base-tile offset 1 << 2 = 0x0004) is TERRAIN_CHEST_EMPTY. */
+static const u16 sGradoChestEmptyTile[] = { 0x0004 };
+
+static const struct MapChange sGradoEmptyMapChanges[] = {
+    { .id = -1 },
+};
+
+static const struct MapChange sGradoCh05MapChanges[] = {
+    { .id = 0, .xOrigin = 8,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoChestEmptyTile },
+    { .id = 1, .xOrigin = 13, .yOrigin = 1,  .xSize = 1, .ySize = 1, .data = sGradoChestEmptyTile },
+    { .id = 2, .xOrigin = 13, .yOrigin = 10, .xSize = 1, .ySize = 1, .data = sGradoChestEmptyTile },
+    { .id = -1 },
+};
+
+static const struct MapChange sGradoCh05xMapChanges[] = {
+    { .id = 0, .xOrigin = 3,  .yOrigin = 2,  .xSize = 1, .ySize = 1, .data = sGradoChestEmptyTile },
+    { .id = 1, .xOrigin = 10, .yOrigin = 9,  .xSize = 1, .ySize = 1, .data = sGradoChestEmptyTile },
+    { .id = -1 },
+};
+
+static const struct MapChange sGradoCh08MapChanges[] = {
+    { .id = 0, .xOrigin = 16, .yOrigin = 3,  .xSize = 1, .ySize = 1, .data = sGradoChestEmptyTile },
+    { .id = -1 },
+};
 
 static const struct ROMChapterData sGradoCh00ChapterData = {
     .internalName = "GRADO_CH00",
@@ -373,6 +396,12 @@ const struct ROMChapterData * GetROMChapterStruct(unsigned chIndex)
 
 const void * GetChapterMapChangesPointer(unsigned chIndex)
 {
+    if (chIndex == GRADO_CHAPTER_CH05)
+        return sGradoCh05MapChanges;
+    if (chIndex == GRADO_CHAPTER_CH05X)
+        return sGradoCh05xMapChanges;
+    if (chIndex == GRADO_CHAPTER_CH08)
+        return sGradoCh08MapChanges;
     if (chIndex <= GRADO_CHAPTER_CH08)
         return sGradoEmptyMapChanges;
     return GradoNative_GetChapterMapChangesPointer(chIndex);
