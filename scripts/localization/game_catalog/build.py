@@ -1051,22 +1051,21 @@ def _validate_final_catalog_payloads(
                 dest_buffer_limits,
                 dest_buffer_limit_entries,
             )
-            if entry.encoded_bytes is None:
-                if loc_dest_limit is not None:
-                    fallback_bytes = english_entries[entry.target_id].encoded_bytes
-                    if len(fallback_bytes) > loc_dest_limit[0]:
-                        raise GameCatalogError(
-                            f"{bundle.locale} fallback target 0x{entry.target_id:04X}: "
-                            f"final payload ({len(fallback_bytes)} bytes including NUL) exceeds "
-                            f"destination buffer capacity {loc_dest_limit[0]} bytes "
-                            f"(0x{loc_dest_limit[0]:X}) at {loc_dest_limit[1]}"
-                        )
-                continue
-            assert entry.control_domain is not None
+            is_fallback = entry.encoded_bytes is None
+            effective_payload = (
+                english_entries[entry.target_id].encoded_bytes
+                if is_fallback
+                else entry.encoded_bytes
+            )
+            source_name = (
+                f"{bundle.locale} fallback target 0x{entry.target_id:04X}"
+                if is_fallback
+                else f"{bundle.locale} target 0x{entry.target_id:04X}"
+            )
             try:
                 validate_final_payload_storage(
-                    entry.encoded_bytes,
-                    source_name=f"{bundle.locale} target 0x{entry.target_id:04X}",
+                    effective_payload,
+                    source_name=source_name,
                     max_storage_bytes=storage_limit,
                     dest_buffer_limit=loc_dest_limit,
                     english_native_buffers=False,
@@ -1098,7 +1097,7 @@ def _validate_final_catalog_payloads(
                         _article_kind_for_target(
                             entry.target_id, item_name_targets, item_article_kinds,
                         )
-                        if entry.fallback_kind != FALLBACK_KIND_NONE
+                        if (is_fallback or entry.fallback_kind != FALLBACK_KIND_NONE)
                         else None
                     ),
                     char_substitution_max_bytes=loc_char_max,
@@ -1108,6 +1107,12 @@ def _validate_final_catalog_payloads(
                     char_decode_max_bytes=loc_char_decode,
                     item_decode_max_bytes=loc_item_decode,
                 )
+            except ControlStreamError as error:
+                raise GameCatalogError(str(error)) from error
+            if is_fallback:
+                continue
+            assert entry.control_domain is not None
+            try:
                 stats = validate_final_payload(
                     entry.encoded_bytes,
                     english_payload=english_entries[entry.target_id].encoded_bytes,

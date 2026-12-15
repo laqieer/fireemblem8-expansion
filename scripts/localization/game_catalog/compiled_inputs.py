@@ -46,7 +46,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 42
+OBSERVATION_SCHEMA_VERSION = 43
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _UNKNOWN_QUEUE_TAG = "__unknown_queue__"
@@ -3002,6 +3002,9 @@ def _collect_dwarf_buffer_sizes(
             cur_off = _die_ref(cur_die, "DW_AT_type")
         if not dims:
             return None
+        elem_die, _ = _unwrap_type(dies, cur_off)
+        if elem_die is not None and elem_die["tag"] == "DW_TAG_pointer_type":
+            return None
         elem_size = _type_byte_size(dies, cur_off)
         if elem_size is None or elem_size <= 0:
             return None
@@ -3090,42 +3093,120 @@ def _strip_outer_ptr_casts(
     return cur, last_pointee_bytes
 
 
+def _split_top_level_additive_any(expr: str) -> tuple[str, str, str] | None:
+    """Split a trailing top-level binary '+' or '-' from expr, returning (lhs, op, rhs)."""
+    depth = 0
+    in_string: str | None = None
+    escaped = False
+    last_op: tuple[int, str] | None = None
+    n = len(expr)
+    idx = 0
+    while idx < n:
+        ch = expr[idx]
+        if in_string is not None:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == in_string:
+                in_string = None
+            idx += 1
+            continue
+        if ch in ('"', "'"):
+            in_string = ch
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif depth == 0 and ch == "-" and idx + 1 < n and expr[idx + 1] == ">":
+            idx += 2
+            continue
+        elif depth == 0 and ch in "+-" and idx > 0:
+            if idx + 1 < n and expr[idx + 1] == ch:
+                idx += 2
+                continue
+            prev = expr[:idx].rstrip()
+            if prev and prev[-1] not in "(,[+-*/%&|^?:=!<>~":
+                if not (_PTR_CAST_PREFIX_RE.fullmatch(prev) or _LEADING_CAST_RE.fullmatch(prev)):
+                    last_op = (idx, ch)
+        idx += 1
+    if last_op is None:
+        return None
+    op_idx, op_ch = last_op
+    lhs = expr[:op_idx].strip()
+    rhs = expr[op_idx + 1 :].strip()
+    if not lhs or not rhs:
+        return None
+    return lhs, op_ch, rhs
+
+
 def _apply_subscripts_to_buffer_spec(
     elem_bytes: int,
     dims: Sequence[int],
-    subscripts: Sequence[str],
+    subscripts: Sequence[str | int | None],
     *,
     plain_char_signed: bool = False,
     typedef_int_specs: Mapping[str, tuple[int, bool]] | None = None,
-) -> int | None:
+    expr_desc: str = "<destination buffer>",
+) -> tuple[int | None, str | None]:
+    """Return (remaining_capacity_bytes, unresolved_reason) for array[subscripts...]."""
     if elem_bytes <= 0 or not dims:
-        return None
+        return None, None
     n_sub = len(subscripts)
     n_dim = len(dims)
     if n_sub == 0:
         total = elem_bytes
         for d in dims:
             total *= d
-        return total
-    if n_sub < n_dim:
-        total = elem_bytes
-        for d in dims[n_sub:]:
-            total *= d
-        return total
-    if n_sub == n_dim:
-        last_sub = subscripts[-1].strip()
+        return total, None
+    if n_sub > n_dim:
+        return None, (
+            f"cannot establish remaining capacity for over-subscripted "
+            f"destination buffer {expr_desc!r}"
+        )
+
+    def _parse_const_sub(sub: str | int | None) -> tuple[bool, int | None]:
+        if sub is None:
+            return False, None
+        if isinstance(sub, int):
+            return True, sub
+        s_txt = sub.strip()
         cleaned, casts, unres = _strip_tree_casts_checked(
-            last_sub,
+            s_txt,
             plain_char_signed=plain_char_signed,
             typedef_int_specs=typedef_int_specs,
         )
         if not unres and _INT_LITERAL_RE.fullmatch(cleaned):
-            idx_val = _apply_c_int_casts(int(cleaned, 0), casts)
-            if idx_val < 0:
-                return None
-            return max(0, dims[-1] - idx_val) * elem_bytes
-        return dims[-1] * elem_bytes
-    return None
+            return True, _apply_c_int_casts(int(cleaned, 0), casts)
+        return False, None
+
+    outer_count = n_sub if n_sub < n_dim else n_dim - 1
+    for dim_i in range(outer_count):
+        is_const, idx_val = _parse_const_sub(subscripts[dim_i])
+        if is_const and idx_val is not None:
+            if idx_val < 0 or idx_val >= dims[dim_i]:
+                return None, (
+                    f"out-of-range constant index {idx_val} (dimension {dims[dim_i]}) "
+                    f"in destination buffer {expr_desc!r}"
+                )
+
+    if n_sub < n_dim:
+        total = elem_bytes
+        for d in dims[n_sub:]:
+            total *= d
+        return total, None
+
+    is_const, last_val = _parse_const_sub(subscripts[-1])
+    if not is_const or last_val is None:
+        return None, (
+            f"cannot establish remaining capacity for destination buffer {expr_desc!r} "
+            "with non-constant final element index"
+        )
+    if last_val < 0:
+        return None, (
+            f"negative final element index {last_val} in destination buffer {expr_desc!r}"
+        )
+    return max(0, dims[-1] - last_val) * elem_bytes, None
 
 
 def _parse_dst_lvalue_chain(
@@ -5936,6 +6017,14 @@ def _parse_tree_original(
                     (line_off + cm.start(), vname, chain_str, assign_op, rhs, cm.group(0).strip())
                 )
 
+        # Preserve full unmodified pointer RHS expressions so destination buffer aliases
+        # retain subscripts and pointer arithmetic (e.g. `char *p = &buf[i];`, `p = buf + 5;`).
+        raw_ptr_rhs_edges: dict[tuple[tuple[int, int], str], list[tuple[str, int]]] = {}
+        for _pp, _pk, _pr in ptr_decl_init_stmts:
+            raw_ptr_rhs_edges.setdefault(_pk, []).append((_pr, _pp))
+        for _ap, _ak, _ar in scalar_assign_stmts:
+            raw_ptr_rhs_edges.setdefault(_ak, []).append((_ar, _ap))
+
         # Pass 1c: close scope-keyed pointer-to-table aliases (`p = sIds`, `p = &sIds[0]`,
         # `q = p`, ternary) while preserving element width/signedness (4924688470, 4924688618).
         # Entry: (target_sym, local_key, min_guard_pos, reinterpreted, ptr_elem_spec)
@@ -7547,57 +7636,153 @@ def _parse_tree_original(
             return scope_array_buffer_specs.get((default_scope, name))
 
         def _resolve_dst_buffer_capacity(
-            raw_dst_expr: str, pos: int, _seen_ptrs: frozenset[tuple[tuple[int, int], str]] = frozenset()
-        ) -> tuple[int | None, list[dict[str, Any]]]:
-            expr_clean, outer_ptee = _strip_outer_ptr_casts(
-                raw_dst_expr,
-                plain_char_signed=plain_char_signed,
-                typedef_int_specs=typedef_int_specs,
-            )
-            if not expr_clean:
-                return None, []
-            ternary = _split_top_level_ternary(expr_clean)
+            raw_dst_expr: str,
+            pos: int,
+            _seen_ptrs: frozenset[tuple[tuple[int, int], str]] = frozenset(),
+            _outer_ptee: int | None = None,
+        ) -> tuple[int | None, list[dict[str, Any]], str | None]:
+            cur = _strip_outer_parens_balanced(raw_dst_expr)
+            if not cur:
+                return None, [], None
+            ternary = _split_top_level_ternary(cur)
             if ternary is not None:
-                c1, r1 = _resolve_dst_buffer_capacity(ternary[0], pos, _seen_ptrs)
-                c2, r2 = _resolve_dst_buffer_capacity(ternary[1], pos, _seen_ptrs)
+                c1, r1, u1 = _resolve_dst_buffer_capacity(
+                    ternary[0], pos, _seen_ptrs, _outer_ptee
+                )
+                c2, r2, u2 = _resolve_dst_buffer_capacity(
+                    ternary[1], pos, _seen_ptrs, _outer_ptee
+                )
+                if u1 is not None or u2 is not None:
+                    return None, [], (u1 or u2)
                 caps = [c for c in (c1, c2) if c is not None]
-                return (min(caps) if caps else None), (r1 + r2)
-            # Handle pointer arithmetic `base + const_offset` (e.g. `(char *)(storage + 1)`).
-            add_split = _split_top_level_additive_offset(expr_clean)
-            if add_split is not None:
-                inner_expr, add_delta = add_split
-                if add_delta < 0:
-                    return None, []
+                return (min(caps) if caps else None), (r1 + r2), None
+            # Handle pointer arithmetic `base +/- offset` BEFORE stripping prefix pointer casts,
+            # because in C `(char *) &storage + 4` parses as `((char *) &storage) + 4`.
+            add_any = _split_top_level_additive_any(cur)
+            if add_any is not None:
+                inner_expr, op_ch, rhs_expr = add_any
                 inner_clean, inner_ptee = _strip_outer_ptr_casts(
                     inner_expr,
                     plain_char_signed=plain_char_signed,
                     typedef_int_specs=typedef_int_specs,
                 )
-                base_cap, base_refs = _resolve_dst_buffer_capacity(inner_clean, pos, _seen_ptrs)
+                base_cap, base_refs, base_unres = _resolve_dst_buffer_capacity(
+                    inner_expr, pos, _seen_ptrs
+                )
+                if base_unres is not None:
+                    return None, [], base_unres
+                has_global_buf_refs = any(r.get("kind") == "global_buf" for r in base_refs)
+                if base_cap is None and not has_global_buf_refs:
+                    return None, [], None
+                rhs_clean, rhs_casts, rhs_unres = _strip_tree_casts_checked(
+                    rhs_expr,
+                    plain_char_signed=plain_char_signed,
+                    typedef_int_specs=typedef_int_specs,
+                )
+                is_const_rhs = (
+                    not rhs_unres and _INT_LITERAL_RE.fullmatch(rhs_clean) is not None
+                )
+                if not is_const_rhs:
+                    if base_cap is not None:
+                        return None, [], (
+                            f"cannot establish remaining capacity for destination buffer "
+                            f"{raw_dst_expr.strip()!r} with non-constant offset "
+                            f"{rhs_expr.strip()!r}"
+                        )
+                    upd_refs = [
+                        {**r, "offset_unknown": True, "raw_expr": raw_dst_expr.strip()}
+                        if r.get("kind") == "global_buf"
+                        else r
+                        for r in base_refs
+                    ]
+                    return None, upd_refs, None
+                raw_delta = _apply_c_int_casts(int(rhs_clean, 0), rhs_casts)
+                add_delta = raw_delta if op_ch == "+" else -raw_delta
+                if add_delta < 0 or add_delta >= 0x80000000:
+                    if base_cap is not None:
+                        return None, [], (
+                            f"negative or out-of-range offset in destination buffer "
+                            f"{raw_dst_expr.strip()!r}"
+                        )
+                    upd_refs = [
+                        {**r, "offset_delta": add_delta, "raw_expr": raw_dst_expr.strip()}
+                        if r.get("kind") == "global_buf"
+                        else r
+                        for r in base_refs
+                    ]
+                    return None, upd_refs, None
+                stride: int | None = inner_ptee
+                if stride is None:
+                    parsed_in = _parse_dst_lvalue_chain(inner_clean)
+                    if parsed_in is not None and not parsed_in[1] and not parsed_in[3]:
+                        bname_in, _, bsubs_in, _ = parsed_in
+                        sp_in = _resolve_local_array_buffer_spec(pos, bname_in)
+                        if sp_in is None and bname_in not in ident_decl_scopes:
+                            sp_in = dwarf_var_buf_map.get((None, bname_in))
+                        if sp_in is not None:
+                            eb_in, dims_in = sp_in
+                            rem_dims = (
+                                dims_in[len(bsubs_in) + 1 :]
+                                if len(bsubs_in) < len(dims_in)
+                                else ()
+                            )
+                            st = eb_in
+                            for rd in rem_dims:
+                                st *= rd
+                            stride = st
+                        elif bname_in in ident_decl_scopes:
+                            pkey_in = _resolve_ident_key(pos, bname_in)
+                            pspec_in = scope_ptr_elem_specs.get(pkey_in)
+                            if pspec_in is None:
+                                pspec_in = dwarf_ptr_specs_map.get((caller_fn, bname_in))
+                            if pspec_in is not None and pspec_in[0] > 0:
+                                stride = pspec_in[0] // 8
+                out_cap: int | None = None
                 if base_cap is not None:
-                    if inner_ptee is not None:
-                        stride = inner_ptee
+                    if add_delta == 0:
+                        out_cap = base_cap
+                    elif stride is not None:
+                        out_cap = max(0, base_cap - add_delta * stride)
                     else:
-                        parsed_in = _parse_dst_lvalue_chain(inner_clean)
-                        stride = None
-                        if parsed_in is not None and not parsed_in[1] and not parsed_in[3]:
-                            bname_in, _, bsubs_in, _ = parsed_in
-                            sp_in = _resolve_local_array_buffer_spec(pos, bname_in)
-                            if sp_in is None and bname_in not in ident_decl_scopes:
-                                sp_in = dwarf_var_buf_map.get((None, bname_in))
-                            if sp_in is not None:
-                                eb_in, dims_in = sp_in
-                                rem_dims = dims_in[len(bsubs_in) + 1 :]
-                                st = eb_in
-                                for rd in rem_dims:
-                                    st *= rd
-                                stride = st
-                    if stride is not None:
-                        return max(0, base_cap - add_delta * stride), []
-                return None, []
+                        return None, [], (
+                            f"cannot establish element stride for offset destination buffer "
+                            f"{raw_dst_expr.strip()!r}"
+                        )
+                out_refs: list[dict[str, Any]] = []
+                for r in base_refs:
+                    if r.get("kind") == "global_buf":
+                        nr = dict(r)
+                        nr["raw_expr"] = raw_dst_expr.strip()
+                        if add_delta != 0:
+                            prev_d = int(nr.get("offset_delta", 0))
+                            prev_s = nr.get("offset_stride")
+                            if prev_d == 0:
+                                nr["offset_delta"] = add_delta
+                                if stride is not None:
+                                    nr["offset_stride"] = stride
+                            elif prev_s == stride:
+                                nr["offset_delta"] = prev_d + add_delta
+                            else:
+                                nr["offset_unknown"] = True
+                        out_refs.append(nr)
+                    else:
+                        out_refs.append(r)
+                return out_cap, out_refs, None
+
+            expr_clean, cast_ptee = _strip_outer_ptr_casts(
+                cur,
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            outer_ptee = cast_ptee if cast_ptee is not None else _outer_ptee
+            if expr_clean != cur:
+                return _resolve_dst_buffer_capacity(
+                    expr_clean, pos, _seen_ptrs, outer_ptee
+                )
+
             parsed = _parse_dst_lvalue_chain(expr_clean)
             if parsed is None:
-                return None, []
+                return None, [], None
             base_name, is_call, base_subs, members = parsed
             if members:
                 if is_call:
@@ -7618,54 +7803,119 @@ def _parse_tree_original(
                     _leaf_op, leaf_name, leaf_subs = members[-1]
                     mspec = _lookup_member_buffer_spec(cur_tkey, leaf_name)
                     if mspec is not None:
-                        mcap = _apply_subscripts_to_buffer_spec(
+                        mcap, munres = _apply_subscripts_to_buffer_spec(
                             mspec[0],
                             mspec[1],
                             leaf_subs,
                             plain_char_signed=plain_char_signed,
                             typedef_int_specs=typedef_int_specs,
+                            expr_desc=raw_dst_expr.strip(),
                         )
+                        if munres is not None:
+                            return None, [], munres
                         if mcap is not None:
                             leaf_caps.append(mcap)
-                return (min(leaf_caps) if leaf_caps else None), []
+                return (min(leaf_caps) if leaf_caps else None), [], None
 
             # Direct variable (local array, local pointer alias, CU-scope array, or cross-TU extern array).
             local_spec = _resolve_local_array_buffer_spec(pos, base_name)
             if local_spec is not None:
-                cap = _apply_subscripts_to_buffer_spec(
+                cap, unres = _apply_subscripts_to_buffer_spec(
                     local_spec[0],
                     local_spec[1],
                     base_subs,
                     plain_char_signed=plain_char_signed,
                     typedef_int_specs=typedef_int_specs,
+                    expr_desc=raw_dst_expr.strip(),
                 )
-                return cap, []
+                return cap, [], unres
             if base_name in ident_decl_scopes:
                 pkey = _resolve_ident_key(pos, base_name)
-                if pkey not in _seen_ptrs and pkey in raw_ptr_edges:
+                if pkey not in _seen_ptrs and pkey in raw_ptr_rhs_edges:
                     next_seen = _seen_ptrs | {pkey}
                     ptr_caps: list[int] = []
                     ptr_refs: list[dict[str, Any]] = []
-                    for tsym, epos, _ec, _eb in raw_ptr_edges[pkey]:
-                        if not _scalar_def_reaches(epos, pos, pkey):
-                            continue
-                        sub_expr = tsym + "".join(f"[{s}]" for s in base_subs)
-                        pc, pr = _resolve_dst_buffer_capacity(sub_expr, pos, next_seen)
+                    self_mut_positions: list[int] = []
+                    def _eval_ptr_rhs(rhs_expr: str, epos: int) -> str | None:
+                        if base_subs:
+                            rhs_clean, _ = _strip_outer_ptr_casts(
+                                rhs_expr,
+                                plain_char_signed=plain_char_signed,
+                                typedef_int_specs=typedef_int_specs,
+                            )
+                            if _parse_dst_lvalue_chain(rhs_clean) is not None:
+                                sub_expr = rhs_clean + "".join(f"[{s}]" for s in base_subs)
+                            else:
+                                sub_expr = rhs_expr
+                        else:
+                            sub_expr = rhs_expr
+                        pc, pr, pu = _resolve_dst_buffer_capacity(sub_expr, epos, next_seen)
+                        if pu is not None:
+                            return pu
                         if pc is not None:
                             ptr_caps.append(pc)
                         ptr_refs.extend(pr)
-                    return (min(ptr_caps) if ptr_caps else None), ptr_refs
-                return None, []
+                        return None
+
+                    for rhs_expr, epos in raw_ptr_rhs_edges[pkey]:
+                        if not _scalar_def_reaches(epos, pos, pkey):
+                            continue
+                        if re.search(rf"\b{re.escape(base_name)}\b", rhs_expr) and any(
+                            ch in rhs_expr.replace("->", " ") for ch in "+-["
+                        ):
+                            self_mut_positions.append(epos)
+                            continue
+                        pu = _eval_ptr_rhs(rhs_expr, epos)
+                        if pu is not None:
+                            return None, [], pu
+                    # A dominating self-shift (`p = p + 1;`) kills the prior init at `pos`,
+                    # so inspect definitions reaching `sm_pos` to detect shifts of known buffers.
+                    for sm_pos in self_mut_positions:
+                        for prev_rhs, prev_pos in raw_ptr_rhs_edges[pkey]:
+                            if prev_pos == sm_pos or not _scalar_def_reaches(prev_pos, sm_pos, pkey):
+                                continue
+                            if re.search(rf"\b{re.escape(base_name)}\b", prev_rhs) and any(
+                                ch in prev_rhs.replace("->", " ") for ch in "+-["
+                            ):
+                                continue
+                            pu = _eval_ptr_rhs(prev_rhs, prev_pos)
+                            if pu is not None:
+                                return None, [], pu
+                    ptr_mut = bool(self_mut_positions) or any(
+                        _scalar_def_reaches(mp, pos, pkey)
+                        for mp in mutated_scalar_positions.get(pkey, ())
+                    ) or any(
+                        _scalar_def_reaches(ap, pos, None)
+                        for ap in addr_escaped_scalar_positions.get(pkey, ())
+                    )
+                    if ptr_mut and (
+                        ptr_caps or any(r.get("kind") == "global_buf" for r in ptr_refs)
+                    ):
+                        if ptr_caps:
+                            return None, [], (
+                                f"cannot establish remaining capacity for mutated pointer alias "
+                                f"{base_name!r} in destination buffer {raw_dst_expr.strip()!r}"
+                            )
+                        upd_refs = [
+                            {**r, "offset_unknown": True, "raw_expr": raw_dst_expr.strip()}
+                            if r.get("kind") == "global_buf"
+                            else r
+                            for r in ptr_refs
+                        ]
+                        return None, upd_refs, None
+                    return (min(ptr_caps) if ptr_caps else None), ptr_refs, None
+                return None, [], None
             cu_spec = dwarf_var_buf_map.get((None, base_name))
             if cu_spec is not None:
-                cap = _apply_subscripts_to_buffer_spec(
+                cap, unres = _apply_subscripts_to_buffer_spec(
                     cu_spec[0],
                     cu_spec[1],
                     base_subs,
                     plain_char_signed=plain_char_signed,
                     typedef_int_specs=typedef_int_specs,
+                    expr_desc=raw_dst_expr.strip(),
                 )
-                return cap, []
+                return cap, [], unres
             # Incomplete extern array (e.g. `extern char gBuf[];`) resolved across TUs in validate_compiled_references.
             # Skip pointers whose DWARF type in this TU is already known to be DW_TAG_pointer_type.
             if (
@@ -7688,15 +7938,16 @@ def _parse_tree_original(
                     "kind": "global_buf",
                     "symbol": base_name,
                     "subscripts": const_subs,
-                }]
-            return None, []
+                    "raw_expr": raw_dst_expr.strip(),
+                }], None
+            return None, [], None
 
         def _resolve_limit_arg(
             raw_limit_expr: str,
             pos: int,
             outer_casts: Sequence[Sequence[Any]] = (),
             outer_unres: bool = False,
-        ) -> tuple[int | None, list[dict[str, Any]]]:
+        ) -> tuple[int | None, list[dict[str, Any]], str | None]:
             operand, local_casts, local_unres = _strip_tree_casts_checked(
                 raw_limit_expr,
                 plain_char_signed=plain_char_signed,
@@ -7705,19 +7956,21 @@ def _parse_tree_original(
             all_casts = list(outer_casts) + local_casts
             any_unres = outer_unres or local_unres
             if not operand:
-                return None, []
+                return None, [], None
             ternary = _split_top_level_ternary(operand)
             if ternary is not None:
-                c1, r1 = _resolve_limit_arg(ternary[0], pos, all_casts, any_unres)
-                c2, r2 = _resolve_limit_arg(ternary[1], pos, all_casts, any_unres)
+                c1, r1, u1 = _resolve_limit_arg(ternary[0], pos, all_casts, any_unres)
+                c2, r2, u2 = _resolve_limit_arg(ternary[1], pos, all_casts, any_unres)
+                if u1 is not None or u2 is not None:
+                    return None, [], (u1 or u2)
                 caps = [c for c in (c1, c2) if c is not None]
-                return (min(caps) if caps else None), (r1 + r2)
+                return (min(caps) if caps else None), (r1 + r2), None
             assign_expr = _split_top_level_assignment(operand)
             if assign_expr is not None:
                 _lhs, a_op, a_rhs = assign_expr
                 if a_op == "=":
                     return _resolve_limit_arg(a_rhs, pos, all_casts, any_unres)
-                return None, []
+                return None, [], None
             bos_m = re.match(r"^__builtin_object_size\s*\(", operand)
             if bos_m is not None:
                 bos_open = bos_m.end() - 1
@@ -7729,8 +7982,8 @@ def _parse_tree_original(
             u32_casts = [[int(c[0]), bool(c[1])] for c in all_casts] + [[32, False]]
             if _INT_LITERAL_RE.fullmatch(operand):
                 if any_unres:
-                    return None, []
-                return _apply_c_int_casts(int(operand, 0), u32_casts), []
+                    return None, [], None
+                return _apply_c_int_casts(int(operand, 0), u32_casts), [], None
             arr_parsed = _parse_full_array_operand(
                 operand,
                 plain_char_signed=plain_char_signed,
@@ -7739,7 +7992,7 @@ def _parse_tree_original(
             if arr_parsed is not None:
                 sym, offset_delta, _norm_idx, base_casts, base_unres = arr_parsed
                 if any_unres or base_unres:
-                    return None, []
+                    return None, [], None
                 eff_outer = [[int(c[0]), bool(c[1])] for c in all_casts]
                 if (
                     eff_outer
@@ -7772,7 +8025,7 @@ def _parse_tree_original(
                             "base_casts": [[int(c[0]), bool(c[1])] for c in base_casts],
                             "casts": eff_outer_u32,
                         })
-                return (min(caps_arr) if caps_arr else None), refs_arr
+                return (min(caps_arr) if caps_arr else None), refs_arr, None
 
             split = _split_top_level_additive_offset(operand)
             base_expr, use_delta = split if split is not None else (operand, 0)
@@ -7782,7 +8035,7 @@ def _parse_tree_original(
                 typedef_int_specs=typedef_int_specs,
             )
             if any_unres or s_base_unres or not re.fullmatch(r"[A-Za-z_]\w*", s_ident) or s_ident in _C_KEYWORDS:
-                return None, []
+                return None, [], None
             eff_outer_s = [[int(c[0]), bool(c[1])] for c in all_casts]
             if (
                 eff_outer_s
@@ -7847,14 +8100,14 @@ def _parse_tree_original(
                             + [[32, False]]
                         ),
                     })
-                return (min(caps_sc) if caps_sc else None), refs_sc
+                return (min(caps_sc) if caps_sc else None), refs_sc, None
             return None, [{
                 "kind": "limit_scalar_global",
                 "symbol": s_ident,
                 "offset_delta": use_delta,
                 "base_casts": [[int(c[0]), bool(c[1])] for c in s_base_casts],
                 "casts": eff_outer_s_u32,
-            }]
+            }], None
 
         # 2. Inspect direct text/shop calls within this function block (scanning masked_block
         #    so quoted string literals never match as calls and excluding member-qualified or
@@ -7884,6 +8137,7 @@ def _parse_tree_original(
             call_dest_buffer_limit: int | None = None
             call_dest_buffer_limit_refs: list[dict[str, Any]] = []
             call_dest_buffer_excluded_locales: list[str] = []
+            call_dest_buffer_unresolved: str | None = None
             if func_name == "GetStringFromIndex" and cache_transform_spans:
                 # GetStringTextBox (under MODERN), StringInsertSpecialPrefixIfNeeded,
                 # StringInsertSpecialPrefixByCtrl, and StrInsertTact transform ONLY the active
@@ -7907,28 +8161,48 @@ def _parse_tree_original(
             ):
                 observed_caps: list[int] = []
                 if len(raw_args) >= 2:
-                    dst_cap, dst_refs = _resolve_dst_buffer_capacity(raw_args[1], call_pos)
+                    dst_cap, dst_refs, dst_unres = _resolve_dst_buffer_capacity(
+                        raw_args[1], call_pos
+                    )
+                    if dst_unres is not None:
+                        call_dest_buffer_unresolved = dst_unres
                     if dst_cap is not None:
                         observed_caps.append(dst_cap)
                     call_dest_buffer_limit_refs.extend(dst_refs)
                 if func_name == "GetStringFromIndexInBufferWithLimit" and len(raw_args) >= 3:
-                    lim_cap, lim_refs = _resolve_limit_arg(raw_args[2], call_pos)
+                    lim_cap, lim_refs, lim_unres = _resolve_limit_arg(
+                        raw_args[2], call_pos
+                    )
+                    if lim_unres is not None and call_dest_buffer_unresolved is None:
+                        call_dest_buffer_unresolved = lim_unres
                     if lim_cap is not None:
                         observed_caps.append(lim_cap)
                     call_dest_buffer_limit_refs.extend(lim_refs)
                 if observed_caps:
                     call_dest_buffer_limit = min(observed_caps)
-                if call_dest_buffer_limit is not None or call_dest_buffer_limit_refs:
+                if (
+                    call_dest_buffer_limit is not None
+                    or call_dest_buffer_limit_refs
+                    or call_dest_buffer_unresolved is not None
+                ):
                     call_dest_buffer_excluded_locales = _call_excluded_locales(call_pos)
 
+            call_emitted_transform_entry = False
+
             def _apply_call_transform_flags(entry: dict[str, Any]) -> None:
+                nonlocal call_emitted_transform_entry
+                call_emitted_transform_entry = True
                 if call_reaches_string_transform:
                     entry["special_transform"] = True
                 if call_reaches_unconditional_special:
                     entry["unconditional_special_transform"] = True
                 if call_reaches_tact_transform:
                     entry["tact_transform"] = True
-                if call_dest_buffer_limit is not None or call_dest_buffer_limit_refs:
+                if (
+                    call_dest_buffer_limit is not None
+                    or call_dest_buffer_limit_refs
+                    or call_dest_buffer_unresolved is not None
+                ):
                     entry.setdefault("caller", caller_fn)
                 if call_dest_buffer_limit is not None:
                     entry["dest_buffer_limit"] = call_dest_buffer_limit
@@ -7936,6 +8210,8 @@ def _parse_tree_original(
                     entry["dest_buffer_limit_refs"] = list(call_dest_buffer_limit_refs)
                 if call_dest_buffer_excluded_locales:
                     entry["dest_buffer_excluded_locales"] = list(call_dest_buffer_excluded_locales)
+                if call_dest_buffer_unresolved is not None:
+                    entry["dest_buffer_unresolved"] = call_dest_buffer_unresolved
 
             def _inspect_operand(
                 arg_index: int,
@@ -8521,6 +8797,33 @@ def _parse_tree_original(
                 arg_index, _ = WRAPPER_OFFSET_CALLS[func_name]
                 if arg_index < len(raw_args):
                     _inspect_operand(arg_index, raw_args[arg_index], True)
+            if not call_emitted_transform_entry and (
+                call_dest_buffer_unresolved is not None
+                or any(
+                    r.get("kind") == "global_buf"
+                    and (
+                        r.get("offset_unknown")
+                        or (
+                            "offset_delta" in r
+                            and (int(r["offset_delta"]) < 0 or int(r["offset_delta"]) >= 0x80000000)
+                        )
+                        or any(s is None or (isinstance(s, int) and s < 0) for s in r.get("subscripts", ()))
+                    )
+                    for r in call_dest_buffer_limit_refs
+                )
+            ):
+                dst_check_ref: dict[str, Any] = {
+                    "caller": caller_fn,
+                    "function": func_name,
+                    "arg_index": 0,
+                    "symbol": "<dest_buffer>",
+                    "local_key": None,
+                    "is_shop": False,
+                    "offset_delta": 0,
+                    "provenance_only": True,
+                }
+                _apply_call_transform_flags(dst_check_ref)
+                array_call_refs.append(dst_check_ref)
 
     # Deduplicate local_fields preserving order (GCC prints declarations twice in -tree-original).
     dedup_local: list[dict[str, Any]] = []
@@ -8816,17 +9119,22 @@ def observe_compile_unit(
             edie, _ = _unwrap_type(dies, _die_ref(udie, "DW_AT_type"))
             if edie is None or edie["tag"] != "DW_TAG_pointer_type":
                 continue
-            spec_p = dwarf_var_array_specs.get((None, v_nm))
-            if spec_p is None or spec_p[0] != 4 or len(spec_p[1]) != 1 or spec_p[1][0] <= 0:
+            ptr_dims = [
+                _subrange_count(dies[c_off])
+                for c_off in udie["children"]
+                if dies[c_off]["tag"] == "DW_TAG_subrange_type"
+            ]
+            if len(ptr_dims) != 1 or ptr_dims[0] is None or ptr_dims[0] <= 0:
                 continue
+            ptr_count = int(ptr_dims[0])
             sym_rec = elf_by_exact_name.get(v_nm)
-            if sym_rec is None or sym_rec["bind"] != 0 or sym_rec["size"] != spec_p[1][0] * 4:
+            if sym_rec is None or sym_rec["bind"] != 0 or sym_rec["size"] != ptr_count * 4:
                 continue
             sec = sections[sym_rec["shndx"]]
             sec_relocs = relocs.get(sym_rec["shndx"], {})
             sec_data = sec["data"]
             all_nonnull = True
-            for slot_i in range(spec_p[1][0]):
+            for slot_i in range(ptr_count):
                 slot_off = sym_rec["value"] + slot_i * 4
                 if slot_off in sec_relocs:
                     continue
@@ -11147,6 +11455,13 @@ def validate_compiled_references(
     def _resolve_entry_dest_buffer_limit(
         obs_rec: Mapping[str, Any], entry: Mapping[str, Any]
     ) -> int | None:
+        src_name = obs_rec["selected_source"]
+        e_caller = entry.get("caller")
+        e_fn = entry.get("function", "GetStringFromIndexInBuffer")
+        e_loc = f"{src_name}:{e_caller} ({e_fn})" if e_caller else f"{src_name} ({e_fn})"
+        unres_reason = entry.get("dest_buffer_unresolved")
+        if unres_reason:
+            raise CompiledInputError(f"{e_loc}: {unres_reason}")
         caps: list[int] = []
         raw_lim = entry.get("dest_buffer_limit")
         if raw_lim is not None:
@@ -11159,28 +11474,42 @@ def validate_compiled_references(
             if not lsym:
                 continue
             if kind == "global_buf":
+                if lsym in elf_sym_ambiguous:
+                    raise CompiledInputError(f"{e_loc}: {elf_sym_ambiguous[lsym]}")
                 bspec = global_array_buffer_specs.get(lsym)
                 if bspec is not None:
                     eb, dims = bspec
                     subs = lref.get("subscripts", ())
-                    n_sub = len(subs)
-                    n_dim = len(dims)
-                    if n_sub == 0:
-                        tot = eb
-                        for d in dims:
-                            tot *= d
-                        caps.append(tot)
-                    elif n_sub < n_dim:
-                        tot = eb
-                        for d in dims[n_sub:]:
-                            tot *= d
-                        caps.append(tot)
-                    elif n_sub == n_dim:
-                        last_idx = subs[-1]
-                        if isinstance(last_idx, int) and last_idx >= 0:
-                            caps.append(max(0, dims[-1] - last_idx) * eb)
-                        elif last_idx is None:
-                            caps.append(dims[-1] * eb)
+                    raw_expr = lref.get("raw_expr") or lsym
+                    sub_cap, sub_unres = _apply_subscripts_to_buffer_spec(
+                        eb, dims, subs, expr_desc=raw_expr
+                    )
+                    if sub_unres is not None:
+                        raise CompiledInputError(f"{e_loc}: {sub_unres}")
+                    if lref.get("offset_unknown"):
+                        raise CompiledInputError(
+                            f"{e_loc}: cannot establish remaining capacity for "
+                            f"destination buffer {raw_expr!r} with non-constant offset"
+                        )
+                    if "offset_delta" in lref and sub_cap is not None:
+                        odelta = int(lref["offset_delta"])
+                        if odelta < 0 or odelta >= 0x80000000:
+                            raise CompiledInputError(
+                                f"{e_loc}: negative or out-of-range offset in "
+                                f"destination buffer {raw_expr!r}"
+                            )
+                        ostride = lref.get("offset_stride")
+                        if ostride is None:
+                            n_sub = len(subs)
+                            n_dim = len(dims)
+                            st = eb
+                            if n_sub < n_dim:
+                                for d in dims[n_sub + 1 :]:
+                                    st *= d
+                            ostride = st
+                        sub_cap = max(0, sub_cap - odelta * int(ostride))
+                    if sub_cap is not None:
+                        caps.append(sub_cap)
             elif kind == "limit_scalar_global":
                 obs_unres = set(obs_rec.get("unresolved_local_arrays", ()))
                 sgkey = f"<scalar_global>::{lsym}"
