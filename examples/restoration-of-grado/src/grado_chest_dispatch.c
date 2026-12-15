@@ -1,5 +1,6 @@
 #include "global.h"
 
+#include "bmtrick.h"
 #include "event.h"
 #include "eventinfo.h"
 #include "constants/event-flags.h"
@@ -43,7 +44,10 @@ bool Grado_TryDispatchScriptedChest(s8 x, s8 y)
 
     if (!CheckFlag(flag))
     {
+        int cid = GetMapChangeIdAt(x, y);
         SetFlag(flag);
+        if (cid >= 0)
+            CallTileChangeEvent((u16)cid);
         CallEvent((const u16 *)scripted, EV_EXEC_CUTSCENE);
     }
     return true;

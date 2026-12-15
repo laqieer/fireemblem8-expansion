@@ -1198,3 +1198,12 @@ Recovered 1,500 gold from the[NL]southeastern ruin vault.[A][X]
 
 ## GRADO_MSG_SCN_M4_DEATH_ELNA
 [OpenLeft][LoadFace][FID_GradoElna]Sister Natasha... please tend the[NL]rest of the patients for me...[A][X]
+
+## GRADO_MSG_UI_NAME_NPC_CH09_DOCTOR
+Doctor[X]
+
+## GRADO_MSG_UI_NAME_NPC_CH10_WITNESS
+Witness[X]
+
+## GRADO_MSG_UI_NAME_NPC_CH11_WAGON
+Wagon[X]

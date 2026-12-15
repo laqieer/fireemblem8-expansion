@@ -17,7 +17,8 @@ _GRADO_M1_GAMEPLAY_CODE_REPLACEMENTS := \
 	src/bmmenu.c=examples/restoration-of-grado/providers/bmmenu.c \
 	src/prep_sallycursor.c=examples/restoration-of-grado/providers/prep_sallycursor.c \
 	src/data_event_trigger.c=examples/restoration-of-grado/providers/data_event_trigger.c \
-	src/data_battlequotes.c=examples/restoration-of-grado/providers/data_battlequotes.c
+	src/data_battlequotes.c=examples/restoration-of-grado/providers/data_battlequotes.c \
+	src/worldmap_path.c=examples/restoration-of-grado/providers/worldmap_path.c
 
 _GRADO_STATE_CODE_REPLACEMENTS := \
 	src/bmdebug.c=examples/restoration-of-grado/src/native_bmdebug.c \

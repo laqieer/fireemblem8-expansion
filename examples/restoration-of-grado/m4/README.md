@@ -12,25 +12,31 @@ four-chapter crisis arc:
   4-condition `GRADO_FLAG_CH09_MEDNET` (`STRONG` / `BASE` / `WEAK`) medical
   network evaluator persisted across SRAM.
 - **CH-10 (`GRADO_CHAPTER_CH10 = 11`, `Ch10EirikaMap`, 17×12):** Public trial
-  with 3 witnesses, scripted chests via `StartAvailableTileEvent` /
-  `StartAvailableChestTileEvent`, non-lethal Weiss (`67`) withdrawal via
+  with 3 localized Witnesses (`0x9A`), scripted chests via
+  `StartAvailableTileEvent` / `StartAvailableChestTileEvent` applying open-chest
+  `struct MapChange` tile changes (`0x0004`, `TERRAIN_CHEST_EMPTY`) via
+  `CallTileChangeEvent`, non-lethal Weiss (`67`) withdrawal via
   `gDefeatTalkList` event override, idempotent `+500G` clear reward, and 3-way
   `CHOICE-TRUTH` (`FULL` / `LIMITED` / `SEALED`) with `EVBIT_MODIFY(0x1)`
   no-skip lock across selection, `TRUTH_*_CONFIRM` prompts, and Yes/No loops,
   plus explicit witness-loss collapse directly to `SEALED` (skipping the choice
   menu) without Game Over or soft-lock.
 - **CH-11 (`GRADO_CHAPTER_CH11 = 12`, `Ch12EirikaMap`, 20×13):** Cross-chapter
-  `GRADO_FLAG_CH09_MEDNET` grain-wagon HP (`25 / 20 / 15`), `STATE-RENAIS == FULL`
-  `+1,000G` famine relief subsidy, escort grain-delivery gate on `Seize(18, 6)`
-  and depot zone `(17, 5)..(19, 7)` (walking/dropped or rescued/carried by a
-  Blue unit) plus post-action total convoy-loss `EVFLAG_GAMEOVER` check, Krahl's
-  final lethal defeat (`GRADO_FLAG_CH11_KRAHL_DEAD`), and 3-way `CHOICE-RATION`
-  (`CAPITAL` / `FRONTIER` / `EVEN`) with `EVBIT_MODIFY(0x1)` and
-  `RATION_*_CONFIRM` prompts before Yes/No confirmation.
+  `GRADO_FLAG_CH09_MEDNET` grain-wagon HP (`25 / 20 / 15`) on localized Grain
+  Wagons (`0x9C`), `STATE-RENAIS == FULL` `+1,000G` famine relief subsidy paid
+  strictly post-Prep (`GradoCh11_PayPostPrepSubsidy` after
+  `CALL(EventScr_CommonPrep)` so Prep save/reload cannot double-pay), escort
+  grain-delivery gate on `Seize(18, 6)` and depot zone `(17, 5)..(19, 7)`
+  (walking/dropped or rescued/carried by a Blue unit) plus post-action total
+  convoy-loss `EVFLAG_GAMEOVER` check, Krahl's final lethal defeat
+  (`GRADO_FLAG_CH11_KRAHL_DEAD`), and 3-way `CHOICE-RATION` (`CAPITAL` /
+  `FRONTIER` / `EVEN`) with `EVBIT_MODIFY(0x1)` and `RATION_*_CONFIRM` prompts
+  before Yes/No confirmation.
 - **CH-12 (`GRADO_CHAPTER_CH12 = 13`, `Ch13EirikaMap`, 18×13):** Saleh and Ewan
   arrival, `BOSS-NEWLYON` (`72`) finite phantom-summon waves (Turn 6 suppressed
-  when `STATE-TRUTH == FULL`), scripted chests, 4-axis active core denial count
-  (`GRADO_FLAG_CH12_CORES`), and handoff to `CHAPTER_E_14` (CH-13).
+  when `STATE-TRUTH == FULL`), scripted chests with open-chest `struct MapChange`
+  entries (`0x0004`), 4-axis active core denial count (`GRADO_FLAG_CH12_CORES`),
+  and handoff to `CHAPTER_E_14` (CH-13).
 
 ## Build and Verification
 
@@ -58,8 +64,8 @@ python3 -m unittest scripts/localization/game_catalog/tests/test_grado_m4_medica
 - **Prerequisites & Clean Start:** Clean modern build and freshly initialized SRAM save slot.
 - **Steps:**
   1. Run `python3 examples/restoration-of-grado/m4/verify_m4_slice.py check-all` to verify all 4 M4 maps (`CH09..CH12`) + unit spawns, all 4 original 4-bit indexed PNG portraits (`elna=63`, `agitator=66`, `weiss=67`, `newlyon=72`), deterministic `characters.json`, and the strict-linked native C suite (`TEST-CH09-MAIN`, `TEST-CH10-MAIN`, `TEST-CH11-MAIN`, `TEST-CH12-MAIN`, `TEST-CH-TITLES-0..13`).
-  2. Run `python3 examples/restoration-of-grado/text/adapter.py check-release` to prove all 399 trilingual segments (`3,813` release slots) pass 1,197/1,197 native C pixel render probes across `en`, `ja`, and `zh-Hans`.
-  3. Build `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary` and confirm clean ARM7TDMI link and boot.
+  2. Run `python3 examples/restoration-of-grado/text/adapter.py check-release` to prove all 402 trilingual segments (`3,816` release slots) pass 1,206/1,206 native C pixel render probes across `en`, `ja`, and `zh-Hans`.
+  3. Build `FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary` and run `verify_m4_slice.py check-m4-emulator` to confirm live ARM7TDMI entry into CH-09..CH-12, localized chapter-title VRAM, loaded Blue/Green/Red rosters, CH-11 Prep save/reload subsidy idempotency, and Suspend/Resume recovery.
 - **Expected Result:** Every map spawn and landmark sits on passable terrain; all 4 M4 portrait packages match `.pal` and `manifest.json`; CH-09 computes exact `STRONG`/`BASE`/`WEAK` medical network tiers; CH-10 persists all 3 `STATE-TRUTH` branches, collapses cleanly to `SEALED` on total witness loss without soft-lock, and withdraws Weiss non-lethally; CH-11 applies `25/20/15` wagon HP, pays `+1,000G` once under `STATE-RENAIS==FULL`, records Krahl's final defeat, and persists all 3 `STATE-RATION` branches; CH-12 suppresses Turn-6 summons under `STATE-TRUTH==FULL` and records 4-axis denial count across SRAM.
 - **Negative Control:** Omitting the depot recapture or retiring Natasha yields `GRADO_MEDNET_WEAK`; killing all 3 CH-10 witnesses overrides an attempted `FULL` choice to `SEALED` without setting `EVFLAG_GAMEOVER`; `STATE-RENAIS != FULL` pays `0G`; `GradoChapterTitle_RenderToBuffer(..., 14)` returns `FALSE`.
 - **Dependencies / Conflicts / Save Compatibility:** Depends on `#331` (M3), `#330` (M2), `#329` (M1), `#328` (M0B), `#327` (state schema), and `#316` (project overlay). No save-format bump beyond `FE8_EXPANSION_SAVE_COMPAT_EPOCH=256`.

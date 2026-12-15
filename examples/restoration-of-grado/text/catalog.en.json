@@ -3,7 +3,7 @@
   "kind": "grado-narrative-locale-catalog",
   "locale": "en",
   "lqa_status": "ai-lqa-accepted",
-  "segment_count": 399,
+  "segment_count": 402,
   "strings": {
     "UI-TITLE-CH-00": "Funeral of an Empire[X]",
     "UI-TITLE-CH-02": "An Empire Without an Emperor[X]",
@@ -403,6 +403,9 @@
     "SCN-CH12-BATTLE-NEWLYON.OTHER": "[OpenMidRight][LoadFace][FID_GradoNewLyon]Why cling to a broken kingdom?[NL]Rest inside my illusion.[A][X]",
     "SCN-CH12-BATTLE-NEWLYON.DEFEAT": "[OpenMidRight][LoadFace][FID_GradoNewLyon]Denied... by all of you... then[NL]the true core waits beyond...[A][X]",
     "SCN-CH12-END-01": "[OpenMidLeft][LoadFace][FID_Amelia]The false shadow is gone. Every[NL]axis of Grado stood together.[A][OpenMidRight][LoadFace][FID_Knoll]Now we march toward the final[NL]rift in the imperial heartland.[A][X]",
-    "SCN-M4-DEATH-ELNA": "[OpenLeft][LoadFace][FID_GradoElna]Sister Natasha... please tend the[NL]rest of the patients for me...[A][X]"
+    "SCN-M4-DEATH-ELNA": "[OpenLeft][LoadFace][FID_GradoElna]Sister Natasha... please tend the[NL]rest of the patients for me...[A][X]",
+    "UI-NAME-NPC-CH09-DOCTOR": "Doctor[X]",
+    "UI-NAME-NPC-CH10-WITNESS": "Witness[X]",
+    "UI-NAME-NPC-CH11-WAGON": "Wagon[X]"
   }
 }

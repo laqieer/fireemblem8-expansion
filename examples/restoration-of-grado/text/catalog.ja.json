@@ -3,7 +3,7 @@
   "kind": "grado-narrative-locale-catalog",
   "locale": "ja",
   "lqa_status": "ai-lqa-accepted",
-  "segment_count": 399,
+  "segment_count": 402,
   "strings": {
     "UI-TITLE-CH-00": "帝国の葬儀[X]",
     "UI-TITLE-CH-02": "皇帝のいない帝国[X]",
@@ -403,6 +403,9 @@
     "SCN-CH12-BATTLE-NEWLYON.OTHER": "[OpenMidRight][LoadFace][FID_GradoNewLyon]壊れた国になぜしがみつく？[NL]私の幻の中で眠るがいい。[A][X]",
     "SCN-CH12-BATTLE-NEWLYON.DEFEAT": "[OpenMidRight][LoadFace][FID_GradoNewLyon]お前たちに否定されたか……ならば[NL]真の核が先で待っている……[A][X]",
     "SCN-CH12-END-01": "[OpenMidLeft][LoadFace][FID_Amelia]偽りの影は消えました。[NL]皆の力で乗り越えましたね。[A][OpenMidRight][LoadFace][FID_Knoll]次は帝国の奥深く、残響の[NL]発生源へと向かう時だ。[A][X]",
-    "SCN-M4-DEATH-ELNA": "[OpenLeft][LoadFace][FID_GradoElna]ナターシャ様……残りの患者さんを[NL]どうかお願いします……[A][X]"
+    "SCN-M4-DEATH-ELNA": "[OpenLeft][LoadFace][FID_GradoElna]ナターシャ様……残りの患者さんを[NL]どうかお願いします……[A][X]",
+    "UI-NAME-NPC-CH09-DOCTOR": "医師[X]",
+    "UI-NAME-NPC-CH10-WITNESS": "証人[X]",
+    "UI-NAME-NPC-CH11-WAGON": "糧車[X]"
   }
 }

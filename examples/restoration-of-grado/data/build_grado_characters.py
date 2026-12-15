@@ -482,6 +482,19 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     newlyon["baseRanks"] = {"ITYPE_DARK": "WPN_EXP_A", "ITYPE_STAFF": "WPN_EXP_A"}
     newlyon["attributes"] = ["CA_BOSS"]
 
+    # M4 friendly objective NPCs (0x98 Doctor, 0x9A Witness, 0x9C Grain Wagon):
+    # replace inherited stock nameTextId=615 ("Enemy") and bandit miniPortrait.
+    for npc_cid, name_seg in (
+        (0x98, "UI-NAME-NPC-CH09-DOCTOR"),
+        (0x9A, "UI-NAME-NPC-CH10-WITNESS"),
+        (0x9C, "UI-NAME-NPC-CH11-WAGON"),
+    ):
+        npc_row = by_cid[npc_cid]
+        npc_row["nameTextId"] = msg_ids[name_seg]
+        npc_row["descTextId"] = msg_ids["UI-DESC-NPC-CH04-CIV"]
+        npc_row["defaultClass"] = "CLASS_CIVILIAN_M1"
+        npc_row["miniPortrait"] = 5
+
     return stock
 
 

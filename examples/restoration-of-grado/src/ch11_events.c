@@ -72,7 +72,6 @@ int GradoCh11_GetMedNetWagonHp(void)
 void GradoCh11_InitOpeningState(void)
 {
     int i, wagonHp;
-    u16 renais = 0;
 
     if (GetUnitFromCharId(GRADO_CHAR_AMELIA) == NULL)
         LoadUnits(sGradoCh11FallbackPlayer);
@@ -95,7 +94,18 @@ void GradoCh11_InitOpeningState(void)
     if (GetUnitFromCharId(GRADO_CHAR_KRAHL) == NULL)
         GradoM4_LoadEnemyUnits(sGradoCh11Enemies, GRADO_CHAPTER_CH11);
 
-    /* Per DOC-CH11: STATE-RENAIS == FULL grants +1,000G famine relief subsidy once! */
+    gPlaySt.xCursor = 2;
+    gPlaySt.yCursor = 6;
+    SetCursorMapPosition(2, 6);
+}
+
+/* Per DOC-CH11: STATE-RENAIS == FULL grants +1,000G famine relief subsidy once,
+ * paid strictly AFTER EventScr_CommonPrep returns so Prep save/reload cannot
+ * double-pay even though normal saves omit EVFLAG_TMP(18). */
+void GradoCh11_PayPostPrepSubsidy(void)
+{
+    u16 renais = 0;
+
     if (!CheckFlag(EVFLAG_TMP(18))
         && GradoState_ReadSymbol(GRADO_STATE_RENAIS, GRADO_CHAPTER_CH11, &renais) == GRADO_STATE_VALUE_VALID
         && renais == GRADO_RENAIS_FULL)
@@ -103,10 +113,6 @@ void GradoCh11_InitOpeningState(void)
         gPlaySt.partyGoldAmount += 1000;
         SetFlag(EVFLAG_TMP(18));
     }
-
-    gPlaySt.xCursor = 2;
-    gPlaySt.yCursor = 6;
-    SetCursorMapPosition(2, 6);
 }
 
 static int GradoCh11_IsNearDepot(int x, int y)
@@ -345,6 +351,7 @@ static CONST_DATA EventScr EventScr_GradoCh11_Opening[] = {
     TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH11_OPEN_01_TALK) TEXTEND REMA
     CALL(EventScr_CommonPrep)
     ASMC(GradoCh11_InitOpeningState)
+    ASMC(GradoCh11_PayPostPrepSubsidy)
     FADU(16)
     EVBIT_T(7) ENDA
 };

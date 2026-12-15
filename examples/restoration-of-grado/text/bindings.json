@@ -970,9 +970,30 @@
       "surface": "character_desc_192",
       "graphic_carrier": false,
       "note": "M4 CH-12 short UI resource."
+    },
+    {
+      "segment_id": "UI-NAME-NPC-CH09-DOCTOR",
+      "owner": "NPC-CH09-DOCTOR",
+      "surface": "character_name_40",
+      "graphic_carrier": false,
+      "note": "M4 CH-09 friendly objective NPC role name."
+    },
+    {
+      "segment_id": "UI-NAME-NPC-CH10-WITNESS",
+      "owner": "NPC-CH10-WITNESS",
+      "surface": "character_name_40",
+      "graphic_carrier": false,
+      "note": "M4 CH-10 friendly objective NPC role name."
+    },
+    {
+      "segment_id": "UI-NAME-NPC-CH11-WAGON",
+      "owner": "NPC-CH11-WAGON",
+      "surface": "character_name_40",
+      "graphic_carrier": false,
+      "note": "M4 CH-11 friendly objective NPC role name."
     }
   ],
-  "target_count": 400,
+  "target_count": 403,
   "segments": [
     {
       "segment_id": "UI-TITLE-CH-00",
@@ -7537,6 +7558,54 @@
       ],
       "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH09.md#SCN-M4-DEATH-ELNA",
       "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "UI-NAME-NPC-CH09-DOCTOR",
+      "kind": "ui_name",
+      "chapter": "CH-09",
+      "msg_id": "0x0190",
+      "macro": "GRADO_MSG_UI_NAME_NPC_CH09_DOCTOR",
+      "renderer": "character_name_40",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH09.md#UI-NAME-NPC-CH09-DOCTOR",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_name_40"
+    },
+    {
+      "segment_id": "UI-NAME-NPC-CH10-WITNESS",
+      "kind": "ui_name",
+      "chapter": "CH-10",
+      "msg_id": "0x0191",
+      "macro": "GRADO_MSG_UI_NAME_NPC_CH10_WITNESS",
+      "renderer": "character_name_40",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH10.md#UI-NAME-NPC-CH10-WITNESS",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_name_40"
+    },
+    {
+      "segment_id": "UI-NAME-NPC-CH11-WAGON",
+      "kind": "ui_name",
+      "chapter": "CH-11",
+      "msg_id": "0x0192",
+      "macro": "GRADO_MSG_UI_NAME_NPC_CH11_WAGON",
+      "renderer": "character_name_40",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH11.md#UI-NAME-NPC-CH11-WAGON",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_name_40"
     }
   ]
 }

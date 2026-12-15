@@ -3,7 +3,7 @@
   "kind": "grado-narrative-locale-catalog",
   "locale": "zh-Hans",
   "lqa_status": "ai-lqa-accepted",
-  "segment_count": 399,
+  "segment_count": 402,
   "strings": {
     "UI-TITLE-CH-00": "帝国的葬礼[X]",
     "UI-TITLE-CH-02": "没有皇帝的帝国[X]",
@@ -403,6 +403,9 @@
     "SCN-CH12-BATTLE-NEWLYON.OTHER": "[OpenMidRight][LoadFace][FID_GradoNewLyon]为何执着于破碎的王国？[NL]沉睡在我的幻梦中吧。[A][X]",
     "SCN-CH12-BATTLE-NEWLYON.DEFEAT": "[OpenMidRight][LoadFace][FID_GradoNewLyon]被你们彻底否定了么……那么[NL]真正的核心在前方等着你们……[A][X]",
     "SCN-CH12-END-01": "[OpenMidLeft][LoadFace][FID_Amelia]虚假的影子散去了。大家携手[NL]跨过了这一关。[A][OpenMidRight][LoadFace][FID_Knoll]接下来该进军帝国深处，直面[NL]残响的源头了。[A][X]",
-    "SCN-M4-DEATH-ELNA": "[OpenLeft][LoadFace][FID_GradoElna]娜塔莎修女……剩下的伤员[NL]就拜托您了……[A][X]"
+    "SCN-M4-DEATH-ELNA": "[OpenLeft][LoadFace][FID_GradoElna]娜塔莎修女……剩下的伤员[NL]就拜托您了……[A][X]",
+    "UI-NAME-NPC-CH09-DOCTOR": "医师[X]",
+    "UI-NAME-NPC-CH10-WITNESS": "证人[X]",
+    "UI-NAME-NPC-CH11-WAGON": "粮车[X]"
   }
 }

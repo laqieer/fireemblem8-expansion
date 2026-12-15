@@ -12,6 +12,7 @@
 #include "bmmind.h"
 #include "bmsave.h"
 #include "chap_title.h"
+#include "EAstdlib.h"
 #include "eventscript.h"
 #include "expansion_config.h"
 #include "fontgrp.h"
@@ -82,6 +83,9 @@ static char sLastTitleStr[64];
 static int sBonusLevelCalls = 0;
 static int sVendorOpenCount = 0;
 static const u16 * sLastVendorList = NULL;
+static int sTileChangeCount = 0;
+static int sLastTileChangeId = -1;
+static int sStopAtCommonPrep = 0;
 
 /* Production EventScr bytecode & menu execution trace state */
 enum TestMenuActionKind {
@@ -242,18 +246,32 @@ static void RunEventScript(const EventScr * scr)
             switch (arg0)
             {
                 case 0:
-                    sEvStateBits &= (u16)~(EV_STATE_NOSKIP | EV_STATE_0020 | EV_STATE_0040);
+                    sEvStateBits &= (u16)~EV_STATE_NOSKIP;
+                    sEvStateBits &= (u16)~EV_STATE_0020;
+                    sEvStateBits &= (u16)~EV_STATE_0040;
                     break;
                 case 1:
-                    sEvStateBits = (u16)((sEvStateBits | EV_STATE_NOSKIP) & ~(EV_STATE_0020 | EV_STATE_0040));
-                    break;
-                case 3:
-                    sEvStateBits = (u16)((sEvStateBits | EV_STATE_NOSKIP | EV_STATE_0020) & ~EV_STATE_0040);
-                    break;
-                case 4:
+                    sEvStateBits |= EV_STATE_NOSKIP;
+                    sEvStateBits |= EV_STATE_0020;
                     sEvStateBits |= EV_STATE_0040;
                     break;
+                case 2:
+                    sEvStateBits &= (u16)~EV_STATE_NOSKIP;
+                    sEvStateBits &= (u16)~EV_STATE_0020;
+                    sEvStateBits |= EV_STATE_0040;
+                    break;
+                case 3:
+                    sEvStateBits |= EV_STATE_NOSKIP;
+                    sEvStateBits &= (u16)~EV_STATE_0020;
+                    sEvStateBits &= (u16)~EV_STATE_0040;
+                    break;
+                case 4:
+                    sEvStateBits |= EV_STATE_NOSKIP;
+                    sEvStateBits |= EV_STATE_0020;
+                    sEvStateBits &= (u16)~EV_STATE_0040;
+                    break;
                 default:
+                    FailTest("unsupported EVBIT_MODIFY mode", __LINE__);
                     break;
             }
             pc += stride;
@@ -360,7 +378,12 @@ static void RunEventScript(const EventScr * scr)
             EXPECT(callee != NULL);
             if (callee == EventScr_GameOver)
                 sGameOverCalled++;
-            else if (callee != EventScr_CommonPrep)
+            else if (callee == EventScr_CommonPrep)
+            {
+                if (sStopAtCommonPrep)
+                    return;
+            }
+            else
                 RunEventScript(callee);
             pc += stride;
             continue;
@@ -620,6 +643,9 @@ static void ResetTestWorld(u8 chapterIndex, u8 chapterStateBits, u8 controller)
     sCallEventCount = 0;
     sLastBattleEvent = NULL;
     sBonusLevelCalls = 0;
+    sTileChangeCount = 0;
+    sLastTileChangeId = -1;
+    sStopAtCommonPrep = 0;
 
     for (y = 0; y < 20; y++)
     {
@@ -839,8 +865,26 @@ struct ActiveEventRegistry gActiveEventRegistry;
 void RefreshAllies(void) {}
 int GetConvoyItemSlot(int item) { (void)item; return -1; }
 int GetItemIndex(int item) { return item & 0xFF; }
-int GetMapChangeIdAt(int x, int y) { (void)x; (void)y; return -1; }
-void CallTileChangeEvent(u16 id) { (void)id; }
+int GetMapChangeIdAt(int x, int y)
+{
+    int result = -1;
+    const struct MapChange * mc = GetChapterMapChangesPointer(gPlaySt.chapterIndex);
+
+    if (mc == NULL)
+        return result;
+
+    while (mc->id >= 0)
+    {
+        if (x >= mc->xOrigin
+            && y >= mc->yOrigin
+            && mc->xOrigin + mc->xSize - 1 >= x
+            && mc->yOrigin + mc->ySize - 1 >= y)
+            result = mc->id;
+        ++mc;
+    }
+    return result;
+}
+void CallTileChangeEvent(u16 id) { sTileChangeCount++; sLastTileChangeId = (int)id; }
 int NextRN_100(void) { return 50; }
 void CallChestOpeningEvent(u16 id, u16 item) { (void)id; (void)item; }
 void StartArmoryScreenOrphaned(struct Unit * u, const u16 * l) { (void)u; (void)l; }
@@ -1136,22 +1180,37 @@ static void RunTestCh10PublicTruth(void)
         EXPECT(amelia != NULL);
         gActiveUnit = amelia;
 
+        /* Finding 4936488981: Verify open-chest MapChange table & CallTileChangeEvent dispatch! */
+        {
+            const struct MapChange * mc = GetChapterMapChangesPointer(GRADO_CHAPTER_CH10);
+            EXPECT(mc != NULL);
+            EXPECT(mc[0].id == 0 && mc[0].xOrigin == 2  && mc[0].yOrigin == 1 && mc[0].xSize == 1 && mc[0].ySize == 1 && *(const u16 *)mc[0].data == 0x0004);
+            EXPECT(mc[1].id == 1 && mc[1].xOrigin == 14 && mc[1].yOrigin == 1 && mc[1].xSize == 1 && mc[1].ySize == 1 && *(const u16 *)mc[1].data == 0x0004);
+            EXPECT(mc[2].id == -1);
+            EXPECT(GetMapChangeIdAt(2, 1) == 0);
+            EXPECT(GetMapChangeIdAt(14, 1) == 1);
+            EXPECT(GetMapChangeIdAt(8, 5) == -1);
+        }
+
         /* Scripted chests via BOTH real StartAvailableChestTileEvent and StartAvailableTileEvent,
          * executing real chest EventScr bytecode to verify Guiding Ring item & +1500G! */
         goldBefore = gPlaySt.partyGoldAmount;
         StartAvailableChestTileEvent(2, 1);
+        EXPECT(sTileChangeCount == 1 && sLastTileChangeId == 0);
         EXPECT(sLastCalledEvent == (const u16 *)EventScr_GradoCh10_ChestRing);
         RunEventScript(EventScr_GradoCh10_ChestRing);
         EXPECT(TestUnitHasItem(amelia, ITEM_GUIDINGRING));
         EXPECT(FindTextShowIndex(GRADO_MSG_SCN_CH10_CHEST_RING, NULL) >= 0);
 
         StartAvailableChestTileEvent(14, 1);
+        EXPECT(sTileChangeCount == 2 && sLastTileChangeId == 1);
         EXPECT(sLastCalledEvent == (const u16 *)EventScr_GradoCh10_ChestGold);
         RunEventScript(EventScr_GradoCh10_ChestGold);
         EXPECT(gPlaySt.partyGoldAmount == goldBefore + 1500);
         EXPECT(FindTextShowIndex(GRADO_MSG_SCN_CH10_CHEST_GOLD, NULL) >= 0);
         StartAvailableTileEvent(2, 1);
         EXPECT(sCallEventCount == 2); /* one-shot across both entrypoints! */
+        EXPECT(sTileChangeCount == 2); /* no duplicate tile change on already-opened chest! */
 
         /* Non-lethal Weiss defeat override + post-combat AFEV cleanup bytecode */
         DisplayDefeatTalkForPid(GRADO_CHAR_WEISS);
@@ -1186,11 +1245,11 @@ static void RunTestCh10PublicTruth(void)
         EXPECT(sMenuOpenCount == 4); /* 2x Truth menu + 2x Confirm menu */
         EXPECT(sFaduCount == 1);     /* START skip triggered FADU(16) recovery */
         EXPECT(sEvBitModifyCount == 2 && sEvBitModifyTrace[0] == 0x1 && sEvBitModifyTrace[1] == 0x0);
-        EXPECT((sEvStateBits & EV_STATE_NOSKIP) == 0); /* restored AFTER commit */
+        EXPECT((sEvStateBits & (EV_STATE_NOSKIP | EV_STATE_0020 | EV_STATE_0040)) == 0); /* restored AFTER commit */
         EXPECT(FindTextShowIndex(GRADO_MSG_CHOICE_CH10_TRUTH_SEALED_CONFIRM, &confirmEvBits) >= 0);
-        EXPECT((confirmEvBits & EV_STATE_NOSKIP) != 0);
+        EXPECT((confirmEvBits & (EV_STATE_NOSKIP | EV_STATE_0020 | EV_STATE_0040)) == (EV_STATE_NOSKIP | EV_STATE_0020 | EV_STATE_0040));
         EXPECT(FindTextShowIndex(kTruth[k].confirmMsg, &confirmEvBits) >= 0);
-        EXPECT((confirmEvBits & EV_STATE_NOSKIP) != 0);
+        EXPECT((confirmEvBits & (EV_STATE_NOSKIP | EV_STATE_0020 | EV_STATE_0040)) == (EV_STATE_NOSKIP | EV_STATE_0020 | EV_STATE_0040));
         EXPECT(FindTextShowIndex(kTruth[k].outcomeMsg, NULL) >= 0);
         EXPECT(sNextChapter == GRADO_CHAPTER_CH11);
         EXPECT(GradoState_ReadSymbol(GRADO_STATE_TRUTH, GRADO_CHAPTER_CH10, &val) == GRADO_STATE_VALUE_VALID && val == kTruth[k].choice);
@@ -1267,13 +1326,49 @@ static void RunTestCh11FamineRationing(void)
         GradoState_WriteSymbol(GRADO_FLAG_CH09_MEDNET, GRADO_CHAPTER_CH11, kCases[k].mednet);
         GradoState_WriteSymbol(GRADO_STATE_RENAIS, GRADO_CHAPTER_CH11, kCases[k].renais);
 
+        /* Finding 4936488655: Prep save/reload regression test!
+         * Run REAL EventScr_GradoCh11_Opening pre-Prep -> WriteGameSave -> reload (clears
+         * temporary flags just like StartBattleMap) -> pre-Prep again -> complete post-Prep:
+         * +1,000G Renais subsidy MUST be paid STRICTLY AFTER EventScr_CommonPrep and EXACTLY ONCE! */
         goldBefore = gPlaySt.partyGoldAmount;
-        GradoCh11_InitOpeningState();
-        EXPECT(gPlaySt.partyGoldAmount == goldBefore + kCases[k].expectedBonus);
+        sStopAtCommonPrep = 1;
+        RunEventScript(gGradoCh11Events.beginningSceneEvents);
+        EXPECT(gPlaySt.partyGoldAmount == goldBefore); /* NOT paid before Prep! */
+        EXPECT(!CheckFlag(EVFLAG_TMP(18)));
         wagon = GetUnitFromCharId(GRADO_CHAR_CH11_GRAIN_WAGON);
         EXPECT(wagon != NULL && wagon->maxHP == kCases[k].expectedHp && wagon->curHP == kCases[k].expectedHp);
-        /* Second InitOpeningState after prep must NOT double-pay +1,000G subsidy! */
+
+        /* Save from Prep and cold-reload via native normal save (clears gChapterFlagBits!) */
+        gPlaySt.gameSaveSlot = SAVE_ID_GAME0;
+        WriteGameSave(SAVE_ID_GAME0);
+        memset(&gPlaySt, 0, sizeof(gPlaySt));
+        memset(gPermanentFlagBits, 0, sizeof(gPermanentFlagBits));
+        memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+        {
+            struct GradoStateLoadDiagnostic diag;
+            EXPECT(GradoState_LoadNativeSave(GRADO_LOAD_NORMAL, SAVE_ID_GAME0, &diag) == GRADO_STATE_LOAD_VALID);
+        }
+        EXPECT(gPlaySt.partyGoldAmount == goldBefore);
+        EXPECT(!CheckFlag(EVFLAG_TMP(18)));
+
+        /* Re-run pre-Prep opening after reload -> still 0 bonus paid! */
+        ResetScriptTrace(0);
+        sStopAtCommonPrep = 1;
+        RunEventScript(gGradoCh11Events.beginningSceneEvents);
+        EXPECT(gPlaySt.partyGoldAmount == goldBefore);
+        EXPECT(!CheckFlag(EVFLAG_TMP(18)));
+
+        /* Finish Prep and run full post-Prep opening -> awards +1,000G (when FULL) EXACTLY ONCE! */
+        ResetScriptTrace(0);
+        sStopAtCommonPrep = 0;
+        RunEventScript(gGradoCh11Events.beginningSceneEvents);
+        EXPECT(gPlaySt.partyGoldAmount == goldBefore + kCases[k].expectedBonus);
+        EXPECT(kCases[k].expectedBonus > 0 ? CheckFlag(EVFLAG_TMP(18)) : !CheckFlag(EVFLAG_TMP(18)));
+        wagon = GetUnitFromCharId(GRADO_CHAR_CH11_GRAIN_WAGON);
+        EXPECT(wagon != NULL && wagon->maxHP == kCases[k].expectedHp && wagon->curHP == kCases[k].expectedHp);
+        /* Repeated post-Prep call inside battle must NOT double-pay! */
         GradoCh11_InitOpeningState();
+        GradoCh11_PayPostPrepSubsidy();
         EXPECT(gPlaySt.partyGoldAmount == goldBefore + kCases[k].expectedBonus);
 
         amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
@@ -1378,11 +1473,11 @@ static void RunTestCh11FamineRationing(void)
         EXPECT(sMenuOpenCount == 4);
         EXPECT(sFaduCount == 1);
         EXPECT(sEvBitModifyCount == 2 && sEvBitModifyTrace[0] == 0x1 && sEvBitModifyTrace[1] == 0x0);
-        EXPECT((sEvStateBits & EV_STATE_NOSKIP) == 0);
+        EXPECT((sEvStateBits & (EV_STATE_NOSKIP | EV_STATE_0020 | EV_STATE_0040)) == 0);
         EXPECT(FindTextShowIndex(GRADO_MSG_CHOICE_CH11_RATION_CAPITAL_CONFIRM, &confirmEvBits) >= 0);
-        EXPECT((confirmEvBits & EV_STATE_NOSKIP) != 0);
+        EXPECT((confirmEvBits & (EV_STATE_NOSKIP | EV_STATE_0020 | EV_STATE_0040)) == (EV_STATE_NOSKIP | EV_STATE_0020 | EV_STATE_0040));
         EXPECT(FindTextShowIndex(kCases[k].confirmMsg, &confirmEvBits) >= 0);
-        EXPECT((confirmEvBits & EV_STATE_NOSKIP) != 0);
+        EXPECT((confirmEvBits & (EV_STATE_NOSKIP | EV_STATE_0020 | EV_STATE_0040)) == (EV_STATE_NOSKIP | EV_STATE_0020 | EV_STATE_0040));
         EXPECT(FindTextShowIndex(kCases[k].outcomeMsg, NULL) >= 0);
         EXPECT(sNextChapter == GRADO_CHAPTER_CH12);
 
@@ -1471,17 +1566,33 @@ static void RunTestCh12FalseLyon(void)
     EXPECT(HostRunTurnEvents() == 1);
     EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH12_SUMMON_SHADE) == 6);
 
+    /* Finding 4936488981: Verify CH-12 open-chest MapChange table & CallTileChangeEvent dispatch! */
+    {
+        const struct MapChange * mc = GetChapterMapChangesPointer(GRADO_CHAPTER_CH12);
+        EXPECT(mc != NULL);
+        EXPECT(mc[0].id == 0 && mc[0].xOrigin == 2  && mc[0].yOrigin == 2  && mc[0].xSize == 1 && mc[0].ySize == 1 && *(const u16 *)mc[0].data == 0x0004);
+        EXPECT(mc[1].id == 1 && mc[1].xOrigin == 15 && mc[1].yOrigin == 2  && mc[1].xSize == 1 && mc[1].ySize == 1 && *(const u16 *)mc[1].data == 0x0004);
+        EXPECT(mc[2].id == 2 && mc[2].xOrigin == 15 && mc[2].yOrigin == 10 && mc[2].xSize == 1 && mc[2].ySize == 1 && *(const u16 *)mc[2].data == 0x0004);
+        EXPECT(mc[3].id == -1);
+        EXPECT(GetMapChangeIdAt(2, 2) == 0);
+        EXPECT(GetMapChangeIdAt(15, 2) == 1);
+        EXPECT(GetMapChangeIdAt(15, 10) == 2);
+        EXPECT(GetMapChangeIdAt(9, 2) == -1);
+    }
+
     /* Scripted chests via real StartAvailableChestTileEvent + bytecode execution */
     amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
     EXPECT(amelia != NULL);
     gActiveUnit = amelia;
     StartAvailableChestTileEvent(2, 2);
+    EXPECT(sTileChangeCount == 1 && sLastTileChangeId == 0);
     EXPECT(sLastCalledEvent == (const u16 *)EventScr_GradoCh12_ChestWhip);
     RunEventScript(EventScr_GradoCh12_ChestWhip);
     EXPECT(TestUnitHasItem(amelia, ITEM_ELYSIANWHIP));
     EXPECT(FindTextShowIndex(GRADO_MSG_SCN_CH12_CHEST_WHIP, NULL) >= 0);
 
     StartAvailableChestTileEvent(15, 2);
+    EXPECT(sTileChangeCount == 2 && sLastTileChangeId == 1);
     EXPECT(sLastCalledEvent == (const u16 *)EventScr_GradoCh12_ChestSeal);
     RunEventScript(EventScr_GradoCh12_ChestSeal);
     EXPECT(TestUnitHasItem(amelia, ITEM_MASTERSEAL));
@@ -1489,6 +1600,7 @@ static void RunTestCh12FalseLyon(void)
 
     goldBefore = gPlaySt.partyGoldAmount;
     StartAvailableChestTileEvent(15, 10);
+    EXPECT(sTileChangeCount == 3 && sLastTileChangeId == 2);
     EXPECT(sLastCalledEvent == (const u16 *)EventScr_GradoCh12_ChestGold);
     RunEventScript(EventScr_GradoCh12_ChestGold);
     GradoCh12_OpenChestGold(); /* one-shot */
@@ -1535,14 +1647,54 @@ static void RunTestCh12FalseLyon(void)
     EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH12_SUMMON_SHADE) == 4); /* suppressed! */
 }
 
-/* Chapter title coverage 0..13 (negative control 14 == FALSE) */
+/* Chapter title coverage 0..13 (negative control 14 == FALSE) + M4 chapter metadata & EVBIT_MODIFY modes */
 static void RunTestChapterTitles(void)
 {
+    static const struct { u8 ch; const char * name; u8 evId; } kM4Meta[4] = {
+        { GRADO_CHAPTER_CH09, "GRADO_CH09", 45 },
+        { GRADO_CHAPTER_CH10, "GRADO_CH10", 51 },
+        { GRADO_CHAPTER_CH11, "GRADO_CH11", 55 },
+        { GRADO_CHAPTER_CH12, "GRADO_CH12", 59 },
+    };
+    static const EventScr kMode0[] = { EVBIT_MODIFY(0) ENDA };
+    static const EventScr kMode1[] = { EVBIT_MODIFY(1) ENDA };
+    static const EventScr kMode2[] = { EVBIT_MODIFY(2) ENDA };
+    static const EventScr kMode3[] = { EVBIT_MODIFY(3) ENDA };
+    static const EventScr kMode4[] = { EVBIT_MODIFY(4) ENDA };
     u32 buf[64 * 8];
     u32 id;
+    int i;
     for (id = 0; id <= 13; id++)
         EXPECT(GradoChapterTitle_RenderToBuffer(buf, id) == TRUE);
     EXPECT(GradoChapterTitle_RenderToBuffer(buf, 14) == FALSE);
+
+    for (i = 0; i < 4; i++)
+    {
+        const struct ROMChapterData * cd = GetROMChapterStruct(kM4Meta[i].ch);
+        EXPECT(cd != NULL && cd->internalName != NULL && strcmp(cd->internalName, kM4Meta[i].name) == 0);
+        EXPECT(cd->mapEventDataId == kM4Meta[i].evId);
+    }
+
+    /* Verify exact src/eventscr.c:568-592 Event10_ModifyEvBit masks for modes 0..4 */
+    ResetScriptTrace(EV_STATE_NOSKIP | EV_STATE_0020 | EV_STATE_0040);
+    RunEventScript(kMode0);
+    EXPECT((sEvStateBits & (EV_STATE_NOSKIP | EV_STATE_0020 | EV_STATE_0040)) == 0);
+
+    ResetScriptTrace(0);
+    RunEventScript(kMode1);
+    EXPECT((sEvStateBits & (EV_STATE_NOSKIP | EV_STATE_0020 | EV_STATE_0040)) == (EV_STATE_NOSKIP | EV_STATE_0020 | EV_STATE_0040));
+
+    ResetScriptTrace(EV_STATE_NOSKIP | EV_STATE_0020);
+    RunEventScript(kMode2);
+    EXPECT((sEvStateBits & (EV_STATE_NOSKIP | EV_STATE_0020 | EV_STATE_0040)) == EV_STATE_0040);
+
+    ResetScriptTrace(EV_STATE_0020 | EV_STATE_0040);
+    RunEventScript(kMode3);
+    EXPECT((sEvStateBits & (EV_STATE_NOSKIP | EV_STATE_0020 | EV_STATE_0040)) == EV_STATE_NOSKIP);
+
+    ResetScriptTrace(EV_STATE_0040);
+    RunEventScript(kMode4);
+    EXPECT((sEvStateBits & (EV_STATE_NOSKIP | EV_STATE_0020 | EV_STATE_0040)) == (EV_STATE_NOSKIP | EV_STATE_0020));
 }
 
 int main(void)

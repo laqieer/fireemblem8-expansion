@@ -3825,9 +3825,9 @@
     },
     {
       "characterId": 152,
-      "nameTextId": 615,
-      "defaultClass": "CLASS_BRIGAND",
-      "miniPortrait": 3,
+      "nameTextId": 3813,
+      "defaultClass": "CLASS_CIVILIAN_M1",
+      "miniPortrait": 5,
       "growth": {
         "hp": 0,
         "pow": 0,
@@ -3836,7 +3836,8 @@
         "def": 0,
         "res": 0,
         "lck": 0
-      }
+      },
+      "descTextId": 3626
     },
     {
       "characterId": 153,
@@ -3855,9 +3856,9 @@
     },
     {
       "characterId": 154,
-      "nameTextId": 615,
-      "defaultClass": "CLASS_BRIGAND",
-      "miniPortrait": 3,
+      "nameTextId": 3814,
+      "defaultClass": "CLASS_CIVILIAN_M1",
+      "miniPortrait": 5,
       "growth": {
         "hp": 0,
         "pow": 0,
@@ -3866,7 +3867,8 @@
         "def": 0,
         "res": 0,
         "lck": 0
-      }
+      },
+      "descTextId": 3626
     },
     {
       "characterId": 155,
@@ -3885,9 +3887,9 @@
     },
     {
       "characterId": 156,
-      "nameTextId": 615,
-      "defaultClass": "CLASS_BRIGAND",
-      "miniPortrait": 3,
+      "nameTextId": 3815,
+      "defaultClass": "CLASS_CIVILIAN_M1",
+      "miniPortrait": 5,
       "growth": {
         "hp": 0,
         "pow": 0,
@@ -3896,7 +3898,8 @@
         "def": 0,
         "res": 0,
         "lck": 0
-      }
+      },
+      "descTextId": 3626
     },
     {
       "characterId": 157,

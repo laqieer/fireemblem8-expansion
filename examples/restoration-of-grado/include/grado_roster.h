@@ -359,6 +359,7 @@ void GradoCh10_ApplyTruthChoice(u16 choice);
 void GradoCh10_RecordClear(void);
 
 void GradoCh11_InitOpeningState(void);
+void GradoCh11_PayPostPrepSubsidy(void);
 int GradoCh11_GetMedNetWagonHp(void);
 int GradoCh11_IsGrainDelivered(void);
 void GradoCh11_CheckGrainDelivered(void);

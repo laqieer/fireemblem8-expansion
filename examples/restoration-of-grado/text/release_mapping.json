@@ -7590,6 +7590,63 @@
         "rationale": "Typed Restoration of Grado narrative segment SCN-M4-DEATH-ELNA.",
         "confidence": "explicit"
       }
+    },
+    {
+      "target_id": "0x0EE5",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NAME-NPC-CH09-DOCTOR"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH09.md#UI-NAME-NPC-CH09-DOCTOR",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NAME_NPC_CH09_DOCTOR",
+        "source_key": "UI-NAME-NPC-CH09-DOCTOR",
+        "subsystem": "ui_name",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NAME-NPC-CH09-DOCTOR.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0EE6",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NAME-NPC-CH10-WITNESS"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH10.md#UI-NAME-NPC-CH10-WITNESS",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NAME_NPC_CH10_WITNESS",
+        "source_key": "UI-NAME-NPC-CH10-WITNESS",
+        "subsystem": "ui_name",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NAME-NPC-CH10-WITNESS.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0EE7",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NAME-NPC-CH11-WAGON"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH11.md#UI-NAME-NPC-CH11-WAGON",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NAME_NPC_CH11_WAGON",
+        "source_key": "UI-NAME-NPC-CH11-WAGON",
+        "subsystem": "ui_name",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NAME-NPC-CH11-WAGON.",
+        "confidence": "explicit"
+      }
     }
   ]
 }

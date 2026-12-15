@@ -40,6 +40,7 @@ class TestGradoM4MedicalTruthRation(unittest.TestCase):
         res = self.verifier.check_roster(REPO_ROOT)
         self.assertEqual(res["character_count"], 256)
         self.assertEqual(res["m4_desc_and_portraits_verified"], 4)
+        self.assertEqual(len(res["m4_friendly_npc_names_verified"]), 3)
 
     def test_m4_native_c_suite_ch09_to_ch12(self) -> None:
         res = self.verifier.check_native(REPO_ROOT)
