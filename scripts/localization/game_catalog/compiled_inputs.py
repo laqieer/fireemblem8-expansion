@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 30
+OBSERVATION_SCHEMA_VERSION = 31
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _UNKNOWN_QUEUE_TAG = "__unknown_queue__"
@@ -1663,6 +1663,8 @@ def _decode_eventscr_ir(
                             live_set.add(src_s)
                             changed = True
     live_slots = frozenset(live_set)
+    # Track queue length whenever slot 0xD feeds any message or branch, even without SDEQUEUE (4928776468).
+    track_queue = has_dequeue or (0xD in live_slots)
 
     # Exact interprocedural backward slot & queue liveness over reachable_scripts:
     # drops dead scratch slots (e.g. loop counters in EventScr_9EE84C) and dead queues
@@ -1791,11 +1793,13 @@ def _decode_eventscr_ir(
                         for src_s in ((rarg0 >> 4) & 0xF, (rarg0 >> 8) & 0xF):
                             if src_s in live_slots:
                                 out_s.add(src_s)
-                    elif rcmd == 0x07:  # Queue ops
+                    elif rcmd == 0x07:  # Queue ops (read-modify-write queue length slot 0xD, 4928776468)
+                        if 0xD in out_s:
+                            out_q = True
                         out_s.discard(0xD)
-                        if rsub == 0 and out_q and rarg0 in live_slots:
+                        if rsub == 0 and has_dequeue and out_q and rarg0 in live_slots:
                             out_s.add(rarg0)
-                        elif rsub == 1 and out_q and 1 in live_slots:
+                        elif rsub == 1 and has_dequeue and out_q and 1 in live_slots:
                             out_s.add(1)
                         elif rsub == 2:
                             out_s.discard(rarg0)
@@ -1985,7 +1989,7 @@ def _decode_eventscr_ir(
             next_slots = _slot_set(next_slots, 0xD, None, live_slots=live_slots)
 
         def _reconcile_queue_slot_d(cur_q: tuple[Any, ...], new_len: Any) -> tuple[Any, ...]:
-            if not has_dequeue:
+            if not track_queue:
                 return ()
             if isinstance(new_len, int) and new_len != _WIDENED_SLOT:
                 n = new_len & 0xFFFFFFFF
@@ -2023,12 +2027,12 @@ def _decode_eventscr_ir(
             if dest_slot == 0xD:
                 next_queue = _reconcile_queue_slot_d(queue, op_res)
         elif cmd == 0x07:  # Event07_SlotQueueOperations (src/eventscr.c:216-247)
-            if has_dequeue:
+            if track_queue:
                 is_unknown_q = bool(
                     queue and isinstance(queue[0], tuple) and queue[0][0] == _UNKNOWN_QUEUE_TAG
                 )
                 if sub == 0:  # SENQUEUE(slot)
-                    pushed = _slot_get(slots, arg0)
+                    pushed = _slot_get(slots, arg0) if has_dequeue else 0
                     if not is_unknown_q and len(queue) < EVENT_SLOT_QUEUE_COUNT:
                         next_queue = (*queue, pushed)
                     elif is_unknown_q:
@@ -2038,8 +2042,9 @@ def _decode_eventscr_ir(
                         live_slots=live_slots,
                     )
                 elif sub == 1:  # SENQUEUE1 / SAVETOQUEUE
+                    pushed1 = slot1 if has_dequeue else 0
                     if not is_unknown_q and len(queue) < EVENT_SLOT_QUEUE_COUNT:
-                        next_queue = (*queue, slot1)
+                        next_queue = (*queue, pushed1)
                     elif is_unknown_q:
                         next_queue = queue
                     next_slots = _slot_set(
@@ -2164,7 +2169,7 @@ def _decode_eventscr_ir(
                 active_mode = int(EventTextMode.TALK)
             else:
                 next_slots = ()
-                if has_dequeue:
+                if track_queue:
                     next_queue = ((_UNKNOWN_QUEUE_TAG, eff_call_target, True),)
         elif cmd == 0x0B:  # EV_CMD_ENQUEUE_CALL (Event0B_EnqueueCall preserves slots into queued event)
             eff_q_target = call_target
@@ -2201,7 +2206,7 @@ def _decode_eventscr_ir(
                     )
         elif cmd == 0x0D:  # ASMC (0x0B ENQUEUE_CALL only queues an event without altering slots)
             next_slots = ()
-            if has_dequeue:
+            if track_queue:
                 next_queue = ((_UNKNOWN_QUEUE_TAG, call_target),)
         elif cmd == 0x1A:  # EV_CMD_SETTEXTTYPE (src/eventscr.c:Event1A_TEXTSTART)
             next_mode = sub if sub <= 5 else int(EventTextMode.TALK)
@@ -6378,22 +6383,41 @@ def _parse_tree_original(
                                     sc_entry["special_transform"] = True
                                 direct_calls.append(sc_entry)
                         return
-                    if s_vkey is not None and (use_delta != 0 or any_unresolved_cast or s_base_unres):
+                    if s_vkey is not None:
                         reaching_mf = [
                             mf for (sp, mf) in scalar_msg_field_events.get(s_vkey, ())
                             if _scalar_def_reaches(sp, call_pos, s_vkey)
                         ]
                         if reaching_mf:
-                            array_call_refs.append({
-                                "caller": caller_fn,
-                                "function": func_name,
-                                "symbol": f"<field:{reaching_mf[0]}>",
-                                "local_key": None,
-                                "is_shop": is_shop,
-                                "offset_delta": 0,
-                                "unresolved_expr": raw_operand.strip(),
-                            })
-                            return
+                            if use_delta != 0 or any_unresolved_cast or s_base_unres:
+                                array_call_refs.append({
+                                    "caller": caller_fn,
+                                    "function": func_name,
+                                    "symbol": f"<field:{reaching_mf[0]}>",
+                                    "local_key": None,
+                                    "is_shop": is_shop,
+                                    "offset_delta": 0,
+                                    "unresolved_expr": raw_operand.strip(),
+                                })
+                                return
+                            if is_shop:
+                                # Shop wrappers add gShopDialogueOffsetLut to the retained field base (4928776779).
+                                for mf_item in reaching_mf:
+                                    shop_ref: dict[str, Any] = {
+                                        "caller": caller_fn,
+                                        "function": func_name,
+                                        "arg_index": arg_index,
+                                        "symbol": f"<retained_field:{mf_item}>",
+                                        "local_key": None,
+                                        "is_shop": True,
+                                        "offset_delta": 0,
+                                    }
+                                    if s_base_casts:
+                                        shop_ref["base_casts"] = list(s_base_casts)
+                                    if all_casts:
+                                        shop_ref["casts"] = list(all_casts)
+                                    array_call_refs.append(shop_ref)
+                                return
                     # Detect unsupported arithmetic/bitwise expressions over finite integer tables
                     # or pointer aliases / table- or literal-derived scalar temporaries (e.g. `ids[i] * 2`, `p[i] * 2`, `id * 2`, 4925051025).
                     seen_unres_pairs: set[tuple[str, str | None]] = set()
@@ -6412,7 +6436,23 @@ def _parse_tree_original(
                     # Clean retained struct-field reads (e.g. `(ptr + (sizetype)((unsigned int)i * 16))->menuTextId`
                     # lowered from `ptr[i].menuTextId` in src/sio_teamlist.c) use index arithmetic inside the base
                     # pointer expression, not on a message-ID scalar; their tables are validated via retained_fields.
+                    # For shop wrappers, still validate every retained base value plus gShopDialogueOffsetLut (4928776779).
                     if _is_clean_message_field_access(operand):
+                        if is_shop:
+                            m_shop_f = re.search(r"(?:\.|->)\s*([A-Za-z_]\w*)\s*$", operand.strip())
+                            if m_shop_f is not None:
+                                shop_f_ref: dict[str, Any] = {
+                                    "caller": caller_fn,
+                                    "function": func_name,
+                                    "arg_index": arg_index,
+                                    "symbol": f"<retained_field:{m_shop_f.group(1)}>",
+                                    "local_key": None,
+                                    "is_shop": True,
+                                    "offset_delta": 0,
+                                }
+                                if all_casts:
+                                    shop_f_ref["casts"] = list(all_casts)
+                                array_call_refs.append(shop_f_ref)
                         return
                     # Strip bracketed subscripts (`arr[i]`) and function-call argument
                     # lists (`fn(arg)`) while preserving `.` and `->` so arithmetic on
@@ -7782,6 +7822,32 @@ def validate_compiled_references(
                 for wval in global_const_writes.get(sym, ()):
                     if wval not in values:
                         values.append(wval)
+            elif sym.startswith("<retained_field:") and sym.endswith(">"):
+                # Validate retained message-field values passed to shop wrappers with gShopDialogueOffsetLut (4928776779).
+                rf_name = sym[len("<retained_field:") : -1]
+                rf_vals: list[int] = []
+                for lf in obs.get("local_fields", ()):
+                    if lf.get("field") == rf_name:
+                        if lf.get("unresolved_mutation"):
+                            raise CompiledInputError(
+                                f"{src}: unresolved retained field {rf_name} passed to {ref['function']}"
+                            )
+                        lv = int(lf["value"])
+                        if lv not in rf_vals:
+                            rf_vals.append(lv)
+                for any_obs in observations:
+                    for rf in any_obs.get("retained_fields", ()):
+                        if rf.get("field") == rf_name or str(rf.get("field", "")).split("[", 1)[0] == rf_name:
+                            rv = int(rf["value"])
+                            if rv not in rf_vals:
+                                rf_vals.append(rv)
+                if not rf_vals:
+                    raise CompiledInputError(
+                        f"{src}: retained message field {rf_name} passed to {ref['function']} "
+                        "has no statically validated values"
+                    )
+                is_known_table = True
+                values = rf_vals
             elif f"<global>::{sym}" in local_arrays:
                 # Zero-initialized (.bss) file-scope table with constant writes.
                 is_known_table = True

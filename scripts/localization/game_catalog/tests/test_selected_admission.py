@@ -4882,6 +4882,120 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
                 validate_compiled_references(ctx, target_count=3)
 
+            # 46 (Round-51 — review 6350203256):
+            # (a) Slot-D queue length tracked both without SDEQUEUE and with SDEQUEUE across multiple pushes (4928776468):
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gQueueLenNoDequeue[] = {\n"
+                "    SVAL(0xD, 0)\n"
+                "    SVAL(1, 1)\n"
+                "    SENQUEUE1\n"
+                "    SENQUEUE1\n"
+                "    SADD(2, 0xD, 0)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            # Queue length == 2 -> copied into slot 2; target_count=2 rejects dangling ID 2!
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=2)
+
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gQueueLenWithDequeue[] = {\n"
+                "    SVAL(0xD, 0)\n"
+                "    SVAL(1, 0)\n"
+                "    SENQUEUE1\n"
+                "    SENQUEUE1\n"
+                "    SADD(2, 0xD, 0)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    SDEQUEUE(1)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=2)
+
+            # (b) Retained message field passed to StartShopDialogue validates base + gShopDialogueOffsetLut (4928776779):
+            src.write_text(
+                '#include "global.h"\n'
+                "const u16 gShopDialogueOffsetLut[3] = { 0, 1, 2 };\n"
+                "struct MsgRow { u16 msgId; };\n"
+                "void StartShopDialogue(int baseTextId, void *proc);\n"
+                "void ShopFromRetainedFieldBad(void *proc) {\n"
+                "    struct MsgRow row = { .msgId = 2 };\n"
+                "    StartShopDialogue(row.msgId, proc);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "const u16 gShopDialogueOffsetLut[3] = { 0, 1, 2 };\n"
+                "struct MsgRow { u16 msgId; };\n"
+                "void StartShopDialogue(int baseTextId, void *proc);\n"
+                "void ShopFromRetainedFieldScalarBad(void *proc) {\n"
+                "    struct MsgRow row = { .msgId = 2 };\n"
+                "    int id = row.msgId;\n"
+                "    StartShopDialogue(id, proc);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "const u16 gShopDialogueOffsetLut[3] = { 0, 1, 2 };\n"
+                "struct MsgRow { u16 msgId; };\n"
+                "void StartShopDialogue(int baseTextId, void *proc);\n"
+                "void ShopFromRetainedFieldGood(void *proc) {\n"
+                "    struct MsgRow row = { .msgId = 0 };\n"
+                "    StartShopDialogue(row.msgId, proc);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
+            # (c) SetMsgTerminator strips trailing standalone 0x1F ([.]) before article/transform sizing (4928776932):
+            from scripts.localization.game_catalog.control_streams import (
+                ITEM_ARTICLE_INDEFINITE,
+                expanded_replacement_length,
+            )
+            # 252 'A' + [.] (0x1F) + NUL -> normalized 253 bytes + "an " (3B) = 256 == 0x100 -> ADMITTED!
+            item_252_term = (b"A" * 252) + b"\x1f\x00"
+            self.assertEqual(
+                expanded_replacement_length(item_252_term, source_name="item252", native_english=True),
+                252,
+            )
+            validate_final_payload_storage(
+                item_252_term,
+                source_name="item252",
+                max_storage_bytes=4000,
+                english_native_buffers=True,
+                native_english=True,
+                strict_opcodes=True,
+                item_article_kind=ITEM_ARTICLE_INDEFINITE,
+            )
+            # Negative control: 253 'A' + [.] + NUL -> normalized 254 + 3 = 257 > 256 -> REJECTED!
+            item_253_term = (b"A" * 253) + b"\x1f\x00"
+            with self.assertRaisesRegex(ControlStreamError, "0x100|256|exceed"):
+                validate_final_payload_storage(
+                    item_253_term,
+                    source_name="item253",
+                    max_storage_bytes=4000,
+                    english_native_buffers=True,
+                    native_english=True,
+                    strict_opcodes=True,
+                    item_article_kind=ITEM_ARTICLE_INDEFINITE,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
