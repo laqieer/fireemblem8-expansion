@@ -25,7 +25,7 @@
     "UI-NOTICE-SCN-CH02-TALK-PERRIN": "佩兰加入了队伍。[X]",
     "UI-NOTICE-SCN-CH02-END-KNOLL": "克诺鲁加入了队伍。[X]",
     "CHOICE-CH02-LEGITIMACY.CENTRAL.LABEL": "强力摄政令[X]",
-    "CHOICE-CH02-LEGITIMACY.CENTRAL.CONFIRM": "以摄政之名，即刻统一号令。[NL]秩序会稳，[A][NL2]但地方会记住是谁替他们做了决定。[A][X]",
+    "CHOICE-CH02-LEGITIMACY.CENTRAL.CONFIRM": "以摄政之名，即刻统一号令。[NL]秩序会稳，[A][NL2]但地方会记住，[NL]是谁替他们做了决定。[A][X]",
     "CHOICE-CH02-LEGITIMACY.COUNCIL.LABEL": "会议共治[X]",
     "CHOICE-CH02-LEGITIMACY.COUNCIL.CONFIRM": "让会议共同署名。名分周全，[NL]只是没人保证他们会照令而行。[A][X]",
     "CHOICE-CH02-LEGITIMACY.LOCAL.LABEL": "地方让步[X]",

@@ -659,6 +659,20 @@ class GradoM0bQualificationTests(unittest.TestCase):
                 }],
             )
 
+        # Negative control 5 (4926091973): Box text that fits System (35 * 5 + 8 = 183 <= 192)
+        # but overflows Talk (35 * 6 + 8 = 218 > 192) MUST fail closed.
+        with self.assertRaisesRegex(M0bQualificationError, r"Box dialogue \(Talk\) measurement failed"):
+            self.mod.check_native_render_probe(
+                ROOT,
+                custom_records=[{
+                    "locale": "en",
+                    "surface": 1,
+                    "max_px": 192,
+                    "segment_id": "NEG:BOX_SYSTEM_FITS_TALK_OVERFLOWS",
+                    "payload": b"A" * 35 + b"\x00",
+                }],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

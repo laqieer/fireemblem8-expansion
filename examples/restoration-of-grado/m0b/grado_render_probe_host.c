@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "fontgrp.h"
 #include "localized_font.h"
 #include "scene.h"
 #include "text_utf8.h"
@@ -49,7 +50,7 @@ static u32 ReadU32LE(const u8 *p)
 
 static int BitmapHasInk(const u8 *bitmap)
 {
-    int i;
+    u32 i;
 
     for (i = 0; i < LOCALIZED_FONT_BITMAP_STRIDE; i++)
     {
@@ -187,7 +188,9 @@ char *GetTacticianName(void)
 
 void SetTextFontGlyphs(int glyphSet)
 {
-    (void)glyphSet;
+    sActiveStyle = (glyphSet == TEXT_GLYPHS_TALK)
+        ? LOCALIZED_FONT_STYLE_TALK
+        : LOCALIZED_FONT_STYLE_SYSTEM;
 }
 
 void Text_InsertDrawString(struct Text *text, int x, int colorId, const char *str)
@@ -483,24 +486,37 @@ int main(int argc, char **argv)
         }
         else if (surface == GRADO_SURFACE_BOX)
         {
-            int boxW = 0;
-            int boxH = 0;
-            u8 glyphLen = 0;
-            int cgBoxW = 0;
-            int cgBoxH = 0;
+            int styleIdx;
+            int maxBoxW = 0;
 
             boxCount++;
-            sActiveStyle = LOCALIZED_FONT_STYLE_SYSTEM;
-            GetBoxDialogueSize(payload, &boxW, &boxH);
-            DialogBoxGetGlyphLen(payload, &glyphLen);
-            GetCgTextBoxDimensions(payload, &cgBoxW, &cgBoxH);
-            if (sLookupError || boxW <= 0 || boxW > (int)maxPx || boxH <= 0 || glyphLen == 0 || cgBoxW <= 0 || cgBoxH <= 0)
+            for (styleIdx = 0; styleIdx < 2; styleIdx++)
             {
-                fprintf(stderr, "FAIL: %s Box dialogue measurement failed (w=%d/%u h=%d glen=%u cg=%dx%d err=%d)\n",
-                    segId, boxW, (unsigned)maxPx, boxH, (unsigned)glyphLen, cgBoxW, cgBoxH, sLookupError);
-                failures++;
+                int glyphSet = (styleIdx == 0) ? TEXT_GLYPHS_SYSTEM : TEXT_GLYPHS_TALK;
+                const char *styleName = (styleIdx == 0) ? "System" : "Talk";
+                int boxW = 0;
+                int boxH = 0;
+                u8 glyphLen = 0;
+                int cgBoxW = 0;
+                int cgBoxH = 0;
+
+                SetTextFontGlyphs(glyphSet);
+                GetBoxDialogueSize(payload, &boxW, &boxH);
+                SetTextFontGlyphs(glyphSet);
+                DialogBoxGetGlyphLen(payload, &glyphLen);
+                SetTextFontGlyphs(glyphSet);
+                GetCgTextBoxDimensions(payload, &cgBoxW, &cgBoxH);
+                if (sLookupError || boxW <= 0 || boxW > (int)maxPx || boxH <= 0
+                    || glyphLen == 0 || cgBoxW <= 0 || cgBoxH <= 0)
+                {
+                    fprintf(stderr, "FAIL: %s Box dialogue (%s) measurement failed (w=%d/%u h=%d glen=%u cg=%dx%d err=%d)\n",
+                        segId, styleName, boxW, (unsigned)maxPx, boxH, (unsigned)glyphLen, cgBoxW, cgBoxH, sLookupError);
+                    failures++;
+                }
+                if (boxW > maxBoxW)
+                    maxBoxW = boxW;
             }
-            measuredPx = boxW;
+            measuredPx = maxBoxW;
         }
         else
         {

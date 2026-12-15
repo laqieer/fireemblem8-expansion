@@ -123,7 +123,7 @@
     "SCN-CH00-CORTEGE-LOST.NARRATION": "乱戦の中、棺が倒れた。[....][NL]最後の道のりさえ、[A][NL2]安らかには送れなかった。[A][X]",
     "SCN-CH00-END-01.WITHDRAW_NARRATION": "顔を隠した兵たちは去った。[NL]その徽章と、かつての近衛の誓いだけが[A][NL2]その場に残された。[A][X]",
     "SCN-CH02-OMEN-OATH.NARRATION": "誓いの声が途切れた時、[NL]壇上の古い紋様が応えたように見えた。[....][A][NL2]誰も気づかなかった。[A][X]",
-    "SCN-CH02-RODERICH-WITHDRAW.NARRATION": "「鋼玉の将軍」は護衛と共に去った。[NL]裁決壇には、席を譲らぬドルスだけが残る。[A][X]",
+    "SCN-CH02-RODERICH-WITHDRAW.NARRATION": "「鋼玉の将軍」は護衛と共に去った。[A][NL2]裁決壇には、席を譲らぬ[NL]ドルスだけが残る。[A][X]",
     "SCN-CH02-DEATH-ORDINARY.INGRID_NARRATION": "民政の代表イングリットは乱戦に倒れた。[....][NL]街の帳面も、寄せられた思いも、[A][NL2]共に散っていった。[A][X]",
     "SCN-CH02-END-KNOLL.RECRUIT_NOTICE": "ノールが監督下で帰還した。[NL]第３章から出撃可能。[A][X]"
   }
