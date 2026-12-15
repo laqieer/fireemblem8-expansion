@@ -5236,6 +5236,77 @@ class RendererQualificationTests(unittest.TestCase):
                     ctx, target_count=16, return_renderer_observations=True
                 )
 
+            # PR #531 Round-45 regressions (review 6349392643):
+            # (a) Conditional overwrite `if (flag) n = 1;` breaks auto-sizing proof (4928112670):
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawCondOverwriteLenBad(int flag) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    int n = GetStringTextLen(s);\n"
+                "    if (flag)\n"
+                "        n = 1;\n"
+                "    InitText(&th, (n + 7) >> 3);\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved Text allocation width"):
+                validate_compiled_references(
+                    ctx, target_count=16, return_renderer_observations=True
+                )
+
+            # (b) Conditional string reassignment `if (flag) s = GetStringFromIndex(2);` fails payload proof (4928112724):
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawCondReassignStrBad(int flag) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    int n = GetStringTextLen(s);\n"
+                "    if (flag)\n"
+                "        s = GetStringFromIndex(2);\n"
+                "    InitText(&th, (n + 7) >> 3);\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved Text allocation width"):
+                validate_compiled_references(
+                    ctx, target_count=16, return_renderer_observations=True
+                )
+
+            # (c) Auto-sized handle with cursor=8 fails closed, and InitSpriteText with cursor=248 enforces 8px (4928112773):
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawAutoSizedCursorOverrunBad(void) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    int n = GetStringTextLen(s);\n"
+                "    InitText(&th, (n + 7) >> 3);\n"
+                "    Text_SetCursor(&th, 8);\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unproven Text cursor/remaining capacity"):
+                validate_compiled_references(
+                    ctx, target_count=16, return_renderer_observations=True
+                )
+
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawSpriteCursorTight(struct Text *sp) {\n"
+                "    InitSpriteText(sp);\n"
+                "    Text_SetCursor(sp, 248);\n"
+                "    Text_DrawString(sp, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r45c = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r45c["direct_system_widths"].get(1), 8)
+
 
 if __name__ == "__main__":
     unittest.main()
