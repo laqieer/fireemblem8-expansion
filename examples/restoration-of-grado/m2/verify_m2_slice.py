@@ -434,6 +434,13 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             "};\n",
             encoding="ascii",
         )
+        tc1_bytes = _load_tileconfig1_terrains(repo_root)
+        (fallback_inc / "tileconfig1_terrains.h").write_text(
+            "static const u8 sRealTileConfig1Terrains[1024] = {\n"
+            + ", ".join(str(b) for b in tc1_bytes)
+            + "\n};\n",
+            encoding="ascii",
+        )
 
         common = [
             cc,
@@ -508,6 +515,26 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         )
         native_flags_host.write_text(native_flags_patched, encoding="utf-8")
 
+        # Allow -fdata-sections to split PopupScr_CpPerform_0 from gProcScr_CpPerform on host.
+        cp_perform_host = td / "cp_perform_host.c"
+        cp_perform_src = (repo_root / "examples/restoration-of-grado/providers/cp_perform.c").read_text(encoding="utf-8")
+        cp_perform_host.write_text(
+            cp_perform_src.replace(
+                '#include "global.h"',
+                '#include "global.h"\n#undef CONST_DATA\n#define CONST_DATA',
+                1,
+            )
+            .replace(
+                '#include "../../../src/cp_perform.c"',
+                f'#include "{repo_root / "src/cp_perform.c"}"',
+            )
+            .replace(
+                '#include "../include/',
+                f'#include "{repo_root / "examples/restoration-of-grado/include"}/',
+            ),
+            encoding="utf-8",
+        )
+
         sources = [
             ("harness", repo_root / "examples/restoration-of-grado/m2/test_m2_early_campaign.c"),
             ("ch00", repo_root / "examples/restoration-of-grado/src/ch00_events.c"),
@@ -522,11 +549,12 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             ("native_save_load", repo_root / "examples/restoration-of-grado/src/native_save_load.c"),
             ("bmsave", bmsave_wrapper),
             ("bmsave_lib", repo_root / "src/bmsave-lib.c"),
+            ("bmtrick", repo_root / "src/bmtrick.c"),
             ("native_flags", native_flags_host),
             ("bmdifficulty", repo_root / "examples/restoration-of-grado/providers/bmdifficulty.c"),
             ("bmmenu", repo_root / "examples/restoration-of-grado/providers/bmmenu.c"),
             ("cp_data", repo_root / "examples/restoration-of-grado/providers/cp_data.c"),
-            ("cp_perform", repo_root / "examples/restoration-of-grado/providers/cp_perform.c"),
+            ("cp_perform", cp_perform_host),
             ("chapterdata", repo_root / "examples/restoration-of-grado/providers/chapterdata.c"),
             ("chapter_title", repo_root / "examples/restoration-of-grado/providers/chapter_title.c"),
             ("battlequotes", repo_root / "examples/restoration-of-grado/providers/data_battlequotes.c"),

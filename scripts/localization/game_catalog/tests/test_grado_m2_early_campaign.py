@@ -166,6 +166,14 @@ class GradoM2EarlyCampaignTests(unittest.TestCase):
                 "TEST-SOFTLOCK",
             ],
         )
+        self.assertEqual(
+            report["regressions"],
+            [
+                "CH04-EVAC-DEFEAT-ORDER",
+                "VILLAGE-MAPCHANGES-PILLAGE",
+                "CH04-REINFORCE-ALL-DIFFICULTIES",
+            ],
+        )
 
     def test_m2_live_emulator_baselines_cover_ch03_ch04_suspend_resume_and_omit_rom_pointers(self) -> None:
         m2_dir = ROOT / "examples/restoration-of-grado/m2"

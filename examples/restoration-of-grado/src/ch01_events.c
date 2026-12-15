@@ -757,7 +757,7 @@ LABEL(0x2)
     ENDA
 };
 
-static CONST_DATA EventScr EventScr_GradoCh01_VisitV1[] = {
+CONST_DATA EventScr EventScr_GradoCh01_VisitV1[] = {
     ASMC(GradoCh01_VisitVillage1)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH01_VISIT_V1)
@@ -767,7 +767,7 @@ static CONST_DATA EventScr EventScr_GradoCh01_VisitV1[] = {
     ENDA
 };
 
-static CONST_DATA EventScr EventScr_GradoCh01_VisitV2[] = {
+CONST_DATA EventScr EventScr_GradoCh01_VisitV2[] = {
     ASMC(GradoCh01_VisitVillage2)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     TEXTSTART

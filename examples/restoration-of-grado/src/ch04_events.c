@@ -376,6 +376,9 @@ int GradoCh04_ProcessEscapeTileUnit(struct Unit * unit)
                     rescued->state &= ~US_RESCUED;
                     rescued->state |= (US_HIDDEN | US_NOT_DEPLOYED | US_BIT16);
                     rescued->rescue = 0;
+                    if (rescued->pCharacterData != NULL
+                        && rescued->pCharacterData->number == GRADO_CHAR_AMELIA)
+                        SetFlag(EVFLAG_TMP(28));
                 }
             }
             unit->state &= ~US_RESCUING;
@@ -383,10 +386,34 @@ int GradoCh04_ProcessEscapeTileUnit(struct Unit * unit)
         }
 
         unit->state |= (US_HIDDEN | US_NOT_DEPLOYED | US_BIT16);
+        if (unit->pCharacterData != NULL
+            && unit->pCharacterData->number == GRADO_CHAR_AMELIA)
+            SetFlag(EVFLAG_TMP(28));
         return 1;
     }
 
     return 0;
+}
+
+int GradoCh04_IsEvacuationComplete(void)
+{
+    struct Unit * amelia;
+
+    if (gPlaySt.chapterIndex != CHAPTER_L_4
+        || GetBattleMapKind() == BATTLEMAP_KIND_SKIRMISH)
+        return 0;
+
+    if (CheckFlag(EVFLAG_GAMEOVER) || CheckFlag(EVFLAG_WIN))
+        return 0;
+
+    amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    if (amelia == NULL
+        || (amelia->state & US_DEAD) != 0
+        || (amelia->state & US_BIT16) == 0
+        || !CheckFlag(EVFLAG_TMP(28)))
+        return 0;
+
+    return (GradoCh04_CountRemainingBlueUnits() == 0) ? 1 : 0;
 }
 
 void GradoCh04_SpawnReinforceWave1(int turnNumber)
@@ -435,6 +462,7 @@ void GradoCh04_RecordClear(void)
             u->state &= ~(US_HIDDEN | US_NOT_DEPLOYED | US_BIT16);
     }
 
+    SetFlag(EVFLAG_WIN);
     GradoState_WriteSymbol(GRADO_FLAG_CH04_CLEAR, CHAPTER_L_4, 1);
     gGMData.nodes[NODE_ZAHA_WOODS].state = GM_NODE_STATE_VALID;
     gGMData.nodes[NODE_SERAFEW].state = GM_NODE_STATE_VALID | GM_NODE_STATE_CLEARED;
@@ -504,7 +532,7 @@ static CONST_DATA EventScr EventScr_GradoCh04_TalkRein[] = {
     ENDA
 };
 
-static CONST_DATA EventScr EventScr_GradoCh04_VisitVillage[] = {
+CONST_DATA EventScr EventScr_GradoCh04_VisitVillage[] = {
     ASMC(GradoCh04_VisitVillage)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH04_VISIT_VILLAGE)

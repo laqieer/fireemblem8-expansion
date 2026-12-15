@@ -10,11 +10,14 @@
 #include "bmitem.h"
 #include "bmmind.h"
 #include "bmsave.h"
+#include "bmtrick.h"
 #include "chap_title.h"
 #include "eventscript.h"
+#include "expansion_bgm.h"
 #include "expansion_config.h"
 #include "fontgrp.h"
 #include "hardware.h"
+#include "popup.h"
 #include "worldmap.h"
 #include "uimenu.h"
 #include "bmmenu.h"
@@ -30,6 +33,7 @@
 #include "constants/event-flags.h"
 #include "constants/items.h"
 #include "constants/msg.h"
+#include "constants/terrains.h"
 
 #include "../include/grado_campaign_state.h"
 #include "../include/grado_roster.h"
@@ -79,16 +83,24 @@ static int sOverflowConvoyCount = 0;
 static u16 sLastOverflowItem = 0;
 static int sAutoRunCalledEvents = 0;
 static int sVanillaChestOpeningCalled = 0;
+static int sGameOverEventCalled = 0;
+static int sPillagePopupCount = 0;
+static u16 sLastTileChangeId = 0xFFFF;
+static int sTileChangeCallCount = 0;
 static u8 sTestBmMapUnitRows[20][20];
 static u8 * sTestBmMapUnitPtrs[20];
 u8 ** gBmMapUnit = sTestBmMapUnitPtrs;
 static u8 sTestBmMapTerrainRows[20][20];
 static u8 * sTestBmMapTerrainPtrs[20];
 u8 ** gBmMapTerrain = sTestBmMapTerrainPtrs;
+static u16 sTestBmMapBaseTileRows[20][20];
+static u16 * sTestBmMapBaseTilePtrs[20];
+u16 ** gBmMapBaseTiles = sTestBmMapBaseTilePtrs;
+static u8 sTestTilesetTerrainLookup[1024];
+u8 * gTilesetTerrainLookup = sTestTilesetTerrainLookup;
 struct Vec2 gBmMapSize = { 18, 14 };
 static u8 sTestSram[CART_SRAM_SIZE];
 static u16 sTestConvoyItems[200];
-static struct Trap sTestTraps[64];
 static int sTestGameClock = 2468;
 static u32 sTestEventSlotCounter = 0u;
 static char sLastTitleString[64];
@@ -166,11 +178,75 @@ extern s8 CheckBattleDefeatTalk(u8 pid);
 extern void StartAvailableTileEvent(s8 x, s8 y);
 extern void StartAvailableChestTileEvent(s8 x, s8 y);
 extern bool IsThereClosedChestAt(s8 x, s8 y);
+extern s8 CheckForWaitEvents(void);
+extern void RunWaitEvents(void);
 extern s8 CanUnitSeize(struct Unit * unit);
+extern u8 VisitCommandUsability(const struct MenuItemDef * def, int number);
 extern s8 AiEscapeAction(struct CpPerformProc * proc);
+extern s8 AiPillageAction(struct CpPerformProc * proc);
 extern int GradoChapterTitle_RenderToBuffer(u32 * dst64Tiles, u32 titleId);
 extern struct BattleTalkExtEnt gBattleTalkList[];
 extern struct DefeatTalkEnt gDefeatTalkList[];
+
+#include "tileconfig1_terrains.h"
+
+static void TestInitTileConfiguration1Lookup(void)
+{
+    memcpy(sTestTilesetTerrainLookup, sRealTileConfig1Terrains, sizeof(sTestTilesetTerrainLookup));
+}
+
+void RefreshTerrainBmMap(void)
+{
+    int ix, iy;
+
+    for (iy = 0; iy < gBmMapSize.y; iy++)
+        for (ix = 0; ix < gBmMapSize.x; ix++)
+            gBmMapTerrain[iy][ix] = gTilesetTerrainLookup[(gBmMapBaseTiles[iy][ix] >> 2) & 0x3FFu];
+}
+
+static void TestSetupChapterMapTiles(u8 chapterIndex)
+{
+    int ix, iy;
+
+    TestInitTileConfiguration1Lookup();
+    if (chapterIndex == CHAPTER_L_1)
+    {
+        gBmMapSize.x = 17;
+        gBmMapSize.y = 12;
+    }
+    else if (chapterIndex == CHAPTER_L_3)
+    {
+        gBmMapSize.x = 17;
+        gBmMapSize.y = 13;
+    }
+    else if (chapterIndex == CHAPTER_L_4)
+    {
+        gBmMapSize.x = 18;
+        gBmMapSize.y = 13;
+    }
+    else
+    {
+        gBmMapSize.x = 18;
+        gBmMapSize.y = 14;
+    }
+
+    for (iy = 0; iy < 20; iy++)
+        for (ix = 0; ix < 20; ix++)
+            sTestBmMapBaseTileRows[iy][ix] = 0x000C; /* TERRAIN_PLAINS */
+
+    if (chapterIndex == CHAPTER_L_1)
+    {
+        sTestBmMapBaseTileRows[4][5] = 0x0DA0;  /* Village 1 (5,4) */
+        sTestBmMapBaseTileRows[7][11] = 0x0DA0; /* Village 2 (11,7) */
+    }
+    else if (chapterIndex == CHAPTER_L_4)
+    {
+        sTestBmMapBaseTileRows[5][9] = 0x0DA0;  /* Village (9,5) */
+        sTestBmMapBaseTileRows[10][5] = 0x0C90; /* House (5,10) */
+        sTestBmMapBaseTileRows[3][14] = 0x0084; /* Chest (14,3) */
+    }
+    RefreshTerrainBmMap();
+}
 
 /* -------------------------------------------------------------------------
  * Minimal deterministic FE8 runtime stubs.
@@ -205,11 +281,17 @@ static void ResetTestWorld(u8 chapterIndex, u8 chapterStateBits)
     sLastOverflowItem = 0;
     sAutoRunCalledEvents = 0;
     sVanillaChestOpeningCalled = 0;
+    sGameOverEventCalled = 0;
+    sPillagePopupCount = 0;
+    sLastTileChangeId = 0xFFFF;
+    sTileChangeCallCount = 0;
+    memset(&gAiDecision, 0, sizeof(gAiDecision));
 
     for (y = 0; y < 20; y++)
     {
         sTestBmMapUnitPtrs[y] = sTestBmMapUnitRows[y];
         sTestBmMapTerrainPtrs[y] = sTestBmMapTerrainRows[y];
+        sTestBmMapBaseTilePtrs[y] = sTestBmMapBaseTileRows[y];
         memset(sTestBmMapUnitRows[y], 0, sizeof(sTestBmMapUnitRows[y]));
         memset(sTestBmMapTerrainRows[y], 1, sizeof(sTestBmMapTerrainRows[y]));
     }
@@ -221,10 +303,12 @@ static void ResetTestWorld(u8 chapterIndex, u8 chapterStateBits)
     }
     sTestCharData[GRADO_CHAR_AMELIA].attributes = CA_FEMALE | CA_LORD;
     InitUnits();
+    ClearTraps();
 
     gPlaySt.chapterIndex = chapterIndex;
     gPlaySt.chapterStateBits = chapterStateBits;
     gPlaySt.partyGoldAmount = 1000;
+    TestSetupChapterMapTiles(chapterIndex);
     ResetPermanentFlags();
 }
 
@@ -254,8 +338,14 @@ static void ResetChapterOnly(u8 chapterIndex, u8 chapterStateBits)
     sLastMnc2Chapter = -1;
     sDisplayedMsgCount = 0;
     sVanillaChestOpeningCalled = 0;
+    sGameOverEventCalled = 0;
+    sPillagePopupCount = 0;
+    sLastTileChangeId = 0xFFFF;
+    sTileChangeCallCount = 0;
+    ClearTraps();
     gPlaySt.chapterIndex = chapterIndex;
     gPlaySt.chapterStateBits = chapterStateBits;
+    TestSetupChapterMapTiles(chapterIndex);
 }
 
 struct Unit * GetUnit(int id)
@@ -590,6 +680,52 @@ static int CountFactionUnits(int faction, u8 filterPid)
     return count;
 }
 
+/* Mirrors src/eventinfo.c::RunPhaseSwitchEvents / EvCheck02_TURN on compiled turnBasedEvents. */
+static void RunChapterTurnEvents(int turnNumber, int faction)
+{
+    const struct ChapterEventGroup * grp = GetChapterEventDataPointer(gPlaySt.chapterIndex);
+    const EventListScr * scr;
+
+    gPlaySt.chapterTurnNumber = (u16)turnNumber;
+    gPlaySt.faction = (u8)faction;
+
+    if (grp == NULL || grp->turnBasedEvents == NULL)
+        return;
+
+    scr = grp->turnBasedEvents;
+    while ((scr[0] & 0xFFFFu) != EVT_LIST_CMD_END)
+    {
+        u16 cmd = (u16)(scr[0] & 0xFFFFu);
+        u16 entFlag = (u16)((scr[0] >> 16) & 0xFFFFu);
+
+        if (cmd == EVT_LIST_CMD_TURN)
+        {
+            int turn = (int)(scr[2] & 0xFFu);
+            int maxTurn = (int)((scr[2] >> 8) & 0xFFu);
+            int evtFaction = (int)((scr[2] >> 16) & 0xFFFFu);
+            if (maxTurn == 0)
+                maxTurn = turn;
+            else if (maxTurn == 0xFF)
+                maxTurn = 0x7FFFFFFF;
+
+            if ((entFlag == 0 || !CheckFlag(entFlag))
+                && turn <= turnNumber && turnNumber <= maxTurn
+                && faction == evtFaction)
+            {
+                if (entFlag != 0)
+                    SetFlag(entFlag);
+                sLastCalledEvent = (const u16 *)(uintptr_t)scr[1];
+                RunCompiledEventScr((const EventScr *)(uintptr_t)scr[1]);
+            }
+            scr += 3;
+        }
+        else
+        {
+            scr += 3;
+        }
+    }
+}
+
 /* Mirrors src/eventinfo.c::RunWaitEvents on compiled miscBasedEvents (AREA, DefeatAll/DefeatBoss/AFEV). */
 static void RunChapterWaitEvents(void)
 {
@@ -671,15 +807,60 @@ int BattleEventEngineExists(void) { return sTestBattleEventActive; }
 bool MuExistsActive(void) { return sTestMuActive ? TRUE : FALSE; }
 u32 GetBattleMapKind(void) { return 0; }
 
-/* Stubs required to link real eventinfo.c (StartAvailableTileEvent) and cp_data.c (gGreenAiEscapePoints). */
+/* Stubs required to link real eventinfo.c (StartAvailableTileEvent, RunWaitEvents), bmtrick.c, and cp_perform.c. */
 struct ActiveEventRegistry gActiveEventRegistry;
 struct AiState gAiState;
+struct AiDecision gAiDecision;
 struct UnitDefinition gUnitDefSumDK[2];
 void RefreshAllies(void) {}
 int GetConvoyItemSlot(int item) { (void)item; return -1; }
 int GetItemIndex(int item) { return item & 0xFF; }
-int GetMapChangeIdAt(int x, int y) { (void)x; (void)y; return -1; }
-void CallTileChangeEvent(u16 tileChangeIndex) { (void)tileChangeIndex; }
+int AreAnyEnemyUnitDead(void)
+{
+    return CountFactionUnits(FACTION_RED, 0) > 0 ? 1 : 0;
+}
+u16 CountAvailableBlueUnits(void)
+{
+    int i;
+    u16 result = 0;
+
+    for (i = 1; i < FACTION_GREEN; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        if (!UNIT_IS_VALID(u))
+            continue;
+        if (u->state & US_UNAVAILABLE)
+            continue;
+        result++;
+    }
+    return result;
+}
+void CallGameOverEvent(void)
+{
+    sGameOverEventCalled++;
+}
+void CallTileChangeEvent(u16 tileChangeIndex)
+{
+    sTileChangeCallCount++;
+    sLastTileChangeId = tileChangeIndex;
+    if (!IsMapChangeEnabled((int)(s16)tileChangeIndex))
+    {
+        ApplyMapChangesById((int)(s16)tileChangeIndex);
+        EnableMapChange((int)(s16)tileChangeIndex);
+        RefreshTerrainBmMap();
+    }
+}
+void ActionStaffDoorChestUseItem(ProcPtr proc) { (void)proc; }
+void m4aSongNumStart(u16 songId) { (void)songId; }
+ProcPtr NewPopup_Simple(const struct PopupInstruction * inst, int clock, int winStyle, ProcPtr parent)
+{
+    (void)inst;
+    (void)clock;
+    (void)winStyle;
+    (void)parent;
+    sPillagePopupCount++;
+    return NULL;
+}
 int NextRN_100(void) { return 0; }
 void CallChestOpeningEvent(u16 tileChangeIndex, u16 idr) { (void)tileChangeIndex; (void)idr; sVanillaChestOpeningCalled++; }
 void StartArmoryScreenOrphaned(struct Unit * unit, u16 * shopItems) { (void)unit; (void)shopItems; }
@@ -699,7 +880,13 @@ s8 AiFunc_TryHealStaffByChance(const void * arg) { (void)arg; return 0; }
 s8 AiFunc_TrySpecialItemsByChance(const void * arg) { (void)arg; return 0; }
 s8 AiFunc_CheckUnitInBoundingBox(const void * arg) { (void)arg; return 0; }
 s8 AiFunc_MoveTowardsInputPosition(const void * arg) { (void)arg; return 0; }
-void ExpansionBgm_Start(int songId, struct MusicPlayerInfo * player) { (void)songId; (void)player; }
+void ExpansionBgm_Start(enum ExpansionBgmContext context, int fallbackSong, int speed, struct MusicPlayerInfo * player)
+{
+    (void)context;
+    (void)fallbackSong;
+    (void)speed;
+    (void)player;
+}
 void SetBlendConfig(u16 effect, u8 coeffA, u8 coeffB, u8 blendY) { (void)effect; (void)coeffA; (void)coeffB; (void)blendY; }
 bool IsUnitMagicSealed(struct Unit * unit) { (void)unit; return FALSE; }
 int GetUnitItemSlot(struct Unit * unit, int itemIndex) { (void)unit; (void)itemIndex; return -1; }
@@ -733,6 +920,7 @@ void CpuFastSet(const void * src, void * dst, u32 mode)
 
 CONST_DATA EventScr EventScr_GameOver[] = { 0 };
 CONST_DATA EventListScr EventScr_CommonPrep[] = { 0 };
+CONST_DATA EventListScr EventScr_SkirmishCommonEnd[] = { 0 };
 
 /* Chapter-title text stubs so providers/chapter_title.c links and executes on host. */
 char * GetStringFromIndex(int index)
@@ -826,7 +1014,6 @@ void InitUnits(void)
 int GetUnitMaxHp(struct Unit * unit) { return (unit != NULL && unit->maxHP > 0) ? unit->maxHP : 20; }
 void SetUnitHp(struct Unit * unit, int value) { if (unit != NULL) unit->curHP = (s8)value; }
 u16 * GetConvoyItemArray(void) { return sTestConvoyItems; }
-struct Trap * GetTrap(int id) { return (id >= 0 && id < 64) ? &sTestTraps[id] : &sTestTraps[0]; }
 int StringCompare(const char * a, const char * b) { return strcmp(a, b) == 0; }
 u32 GetGameClock(void) { return (u32)sTestGameClock; }
 void SetGameTime(int newTime) { sTestGameClock = newTime; }
@@ -1665,6 +1852,648 @@ static void RunTestSoftlockAndCarryover(void)
     EXPECT(gGMData.nodes[NODE_SERAFEW].state == (GM_NODE_STATE_VALID | GM_NODE_STATE_CLEARED));
 }
 
+/* -------------------------------------------------------------------------
+ * Regression (4936186191): CH-04 Amelia escapes first, then the last
+ * remaining blue ally dies or retires (player phase, enemy phase, after
+ * Rescue-carry + Suspend/Resume) -> native RunWaitEvents() completes the
+ * chapter cleanly via EventScr_GradoCh04_Ending instead of ForceGameOver(),
+ * while Amelia dying BEFORE escaping still triggers ForceGameOver().
+ * ------------------------------------------------------------------------- */
+static void RunTestCh04AmeliaEscapedThenLastAllyDefeated(void)
+{
+    struct Unit * amelia;
+    struct Unit * duessel;
+    struct Unit * cormag;
+    struct Unit * natasha;
+    struct Unit * knoll;
+    struct Unit * rein;
+    struct Unit * hagen;
+    u16 val = 0;
+
+    /* 1a. Player phase: Amelia escapes first, last remaining core ally Duessel retires. */
+    ResetTestWorld(CHAPTER_L_4, 0);
+    GradoCh04_InitOpeningState();
+    amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    duessel = GetUnitFromCharId(GRADO_CHAR_DUESSEL);
+    cormag = GetUnitFromCharId(GRADO_CHAR_CORMAG);
+    natasha = GetUnitFromCharId(GRADO_CHAR_NATASHA);
+    knoll = GetUnitFromCharId(GRADO_CHAR_KNOLL);
+    EXPECT(amelia != NULL && duessel != NULL && cormag != NULL && natasha != NULL && knoll != NULL);
+    cormag->state |= (US_DEAD | US_HIDDEN | US_NOT_DEPLOYED);
+    natasha->state |= (US_DEAD | US_HIDDEN | US_NOT_DEPLOYED);
+    knoll->state |= (US_DEAD | US_HIDDEN | US_NOT_DEPLOYED);
+    EXPECT(CountAvailableBlueUnits() == 2);
+    EXPECT(GradoCh04_CountRemainingBlueUnits() == 2);
+
+    amelia->xPos = 0;
+    amelia->yPos = 4;
+    gActiveUnit = amelia;
+    RunChapterWaitEvents();
+    EXPECT(CheckFlag(EVFLAG_TMP(28)));
+    EXPECT((amelia->state & US_BIT16) != 0 && (amelia->state & US_DEAD) == 0);
+    EXPECT(CountAvailableBlueUnits() == 1);
+    EXPECT(GradoCh04_IsEvacuationComplete() == 0);
+    EXPECT(sLastMnc2Chapter == -1);
+
+    /* Last ally Duessel is defeated/retires on player phase. */
+    gPlaySt.faction = FACTION_BLUE;
+    gActiveUnit = duessel;
+    DisplayDefeatTalkForPid(GRADO_CHAR_DUESSEL);
+    duessel->curHP = 0;
+    duessel->state |= US_DEAD;
+    EXPECT(CountAvailableBlueUnits() == 0);
+    EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
+    EXPECT(GradoCh04_IsEvacuationComplete() == 1);
+    EXPECT(CheckForWaitEvents() == 1);
+    sAutoRunCalledEvents = 1;
+    RunWaitEvents();
+    sAutoRunCalledEvents = 0;
+
+    EXPECT(sGameOverEventCalled == 0);
+    EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
+    EXPECT(CheckFlag(EVFLAG_WIN));
+    EXPECT(sLastCalledEvent == (const u16 *)gGradoCh04Events.endingSceneEvents);
+    EXPECT(sLastMnc2Chapter == CHAPTER_L_5);
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH04_CLEAR, CHAPTER_L_4, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+    EXPECT(GradoState_ReadSymbol(GRADO_STATE_RETREAT_DUESSEL, CHAPTER_L_4, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+    EXPECT((amelia->state & (US_DEAD | US_HIDDEN | US_NOT_DEPLOYED | US_BIT16)) == 0);
+    EXPECT((duessel->state & US_DEAD) != 0);
+    EXPECT(GradoCh04_IsEvacuationComplete() == 0);
+
+    /* 1b. Enemy phase: Amelia escapes first, last ordinary permadeath recruit Rein dies to Hagen. */
+    ResetTestWorld(CHAPTER_L_4, 0);
+    GradoCh04_InitOpeningState();
+    GradoCh04_RecruitRein();
+    amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    rein = GetUnitFromCharId(GRADO_CHAR_REIN);
+    hagen = GetUnitFromCharId(GRADO_CHAR_BOSS_CH04_HAGEN);
+    GetUnitFromCharId(GRADO_CHAR_DUESSEL)->state |= (US_DEAD | US_HIDDEN | US_NOT_DEPLOYED);
+    GetUnitFromCharId(GRADO_CHAR_CORMAG)->state |= (US_DEAD | US_HIDDEN | US_NOT_DEPLOYED);
+    GetUnitFromCharId(GRADO_CHAR_NATASHA)->state |= (US_DEAD | US_HIDDEN | US_NOT_DEPLOYED);
+    GetUnitFromCharId(GRADO_CHAR_KNOLL)->state |= (US_DEAD | US_HIDDEN | US_NOT_DEPLOYED);
+    EXPECT(amelia != NULL && rein != NULL && hagen != NULL);
+    EXPECT(CountAvailableBlueUnits() == 2);
+
+    amelia->xPos = 0;
+    amelia->yPos = 3;
+    gActiveUnit = amelia;
+    RunChapterWaitEvents();
+    EXPECT(CheckFlag(EVFLAG_TMP(28)));
+    EXPECT(CountAvailableBlueUnits() == 1);
+
+    gPlaySt.faction = FACTION_RED;
+    gActiveUnit = hagen;
+    DisplayDefeatTalkForPid(GRADO_CHAR_REIN);
+    rein->curHP = 0;
+    rein->state |= US_DEAD;
+    EXPECT(CountAvailableBlueUnits() == 0);
+    EXPECT(CheckForWaitEvents() == 1);
+    sAutoRunCalledEvents = 1;
+    RunWaitEvents();
+    sAutoRunCalledEvents = 0;
+
+    EXPECT(sGameOverEventCalled == 0);
+    EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
+    EXPECT(CheckFlag(EVFLAG_WIN));
+    EXPECT(sLastMnc2Chapter == CHAPTER_L_5);
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH04_CLEAR, CHAPTER_L_4, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+    EXPECT((amelia->state & US_UNAVAILABLE) == 0);
+    EXPECT((rein->state & US_DEAD) != 0);
+
+    /* 1c. Rescue-carried Amelia escapes + real Suspend/Resume round-trip + last ally Natasha retires on Enemy Phase. */
+    ResetTestWorld(CHAPTER_L_4, 0);
+    ResetTestSram();
+    GradoCh04_InitOpeningState();
+    amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    cormag = GetUnitFromCharId(GRADO_CHAR_CORMAG);
+    natasha = GetUnitFromCharId(GRADO_CHAR_NATASHA);
+    GetUnitFromCharId(GRADO_CHAR_DUESSEL)->state |= (US_DEAD | US_HIDDEN | US_NOT_DEPLOYED);
+    GetUnitFromCharId(GRADO_CHAR_KNOLL)->state |= (US_DEAD | US_HIDDEN | US_NOT_DEPLOYED);
+    EXPECT(CountAvailableBlueUnits() == 3);
+
+    cormag->state |= US_RESCUING;
+    cormag->rescue = amelia->index;
+    amelia->state |= US_RESCUED;
+    cormag->xPos = 0;
+    cormag->yPos = 5;
+    gActiveUnit = cormag;
+    RunChapterWaitEvents();
+    EXPECT(CheckFlag(EVFLAG_TMP(28)));
+    EXPECT((amelia->state & US_BIT16) != 0 && (cormag->state & US_BIT16) != 0);
+    EXPECT(CountAvailableBlueUnits() == 1);
+
+    gPlaySt.gameSaveSlot = SAVE_ID_GAME0;
+    WriteGameSave(SAVE_ID_GAME0);
+    WriteSuspendSave(SAVE_ID_SUSPEND);
+    memset(&gPlaySt, 0, sizeof(gPlaySt));
+    memset(gPermanentFlagBits, 0, sizeof(gPermanentFlagBits));
+    memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+    InitUnits();
+    {
+        struct GradoStateLoadDiagnostic diag;
+        EXPECT(GradoState_LoadNativeSave(GRADO_LOAD_SUSPEND, SAVE_ID_SUSPEND, &diag) == GRADO_STATE_LOAD_VALID);
+    }
+    amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    cormag = GetUnitFromCharId(GRADO_CHAR_CORMAG);
+    natasha = GetUnitFromCharId(GRADO_CHAR_NATASHA);
+    EXPECT(CheckFlag(EVFLAG_TMP(28)));
+    EXPECT(amelia != NULL && (amelia->state & US_BIT16) != 0 && (amelia->state & US_DEAD) == 0);
+    EXPECT(cormag != NULL && (cormag->state & US_BIT16) != 0 && (cormag->state & US_DEAD) == 0);
+    EXPECT(natasha != NULL && CountAvailableBlueUnits() == 1);
+
+    gPlaySt.faction = FACTION_RED;
+    gActiveUnit = GetUnitFromCharId(GRADO_CHAR_BOSS_CH04_HAGEN);
+    DisplayDefeatTalkForPid(GRADO_CHAR_NATASHA);
+    natasha->curHP = 0;
+    natasha->state |= US_DEAD;
+    EXPECT(CountAvailableBlueUnits() == 0);
+    sAutoRunCalledEvents = 1;
+    RunWaitEvents();
+    sAutoRunCalledEvents = 0;
+    EXPECT(sGameOverEventCalled == 0);
+    EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
+    EXPECT(sLastMnc2Chapter == CHAPTER_L_5);
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH04_CLEAR, CHAPTER_L_4, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+    EXPECT((amelia->state & US_UNAVAILABLE) == 0);
+    EXPECT((cormag->state & US_UNAVAILABLE) == 0);
+
+    /* 1d. Negative control: Amelia dying BEFORE escaping MUST still trigger ForceGameOver(). */
+    ResetTestWorld(CHAPTER_L_4, 0);
+    GradoCh04_InitOpeningState();
+    amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    {
+        static const u8 kOthers[4] = {
+            GRADO_CHAR_DUESSEL, GRADO_CHAR_CORMAG, GRADO_CHAR_NATASHA, GRADO_CHAR_KNOLL
+        };
+        int i;
+        for (i = 0; i < 4; i++)
+        {
+            struct Unit * ally = GetUnitFromCharId(kOthers[i]);
+            ally->xPos = 0;
+            ally->yPos = 4;
+            EXPECT(GradoCh04_ProcessEscapeTileUnit(ally) == 1);
+        }
+    }
+    EXPECT(CountAvailableBlueUnits() == 1);
+    EXPECT(!CheckFlag(EVFLAG_TMP(28)));
+    DisplayDefeatTalkForPid(GRADO_CHAR_AMELIA);
+    amelia->curHP = 0;
+    amelia->state |= US_DEAD;
+    EXPECT(CountAvailableBlueUnits() == 0);
+    EXPECT(GradoCh04_IsEvacuationComplete() == 0);
+    sAutoRunCalledEvents = 1;
+    RunWaitEvents();
+    sAutoRunCalledEvents = 0;
+    EXPECT(sGameOverEventCalled == 1);
+    EXPECT(CheckFlag(EVFLAG_GAMEOVER));
+    EXPECT(!CheckFlag(EVFLAG_WIN));
+    EXPECT(sLastMnc2Chapter == -1);
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH04_CLEAR, CHAPTER_L_4, &val) != GRADO_STATE_VALUE_VALID || val == 0);
+}
+
+/* -------------------------------------------------------------------------
+ * Regression (4936186278): CH-01 & CH-04 chapter-specific village map changes
+ * (visit closure -> TERRAIN_VILLAGE_CLOSED, native AiPillageAction ->
+ * TERRAIN_RUINS_REGULAR blocking subsequent gold/Reva recruitment, while
+ * preserving CH-01 Village 2's non-Amelia-first -> Amelia-second path).
+ * ------------------------------------------------------------------------- */
+static void RunTestVillageMapChangesAndPillage(void)
+{
+    struct Unit * amelia;
+    struct Unit * duessel;
+    struct Unit * reva;
+    u32 goldBefore;
+    u16 val = 0;
+    int id;
+
+    /* 1. CH-01 map-change table contract + visit closure + Village 2 non-Amelia-first preservation. */
+    ResetTestWorld(CHAPTER_L_1, 0);
+    GradoCh01_InitOpeningState();
+    EXPECT(GetChapterMapChangesPointer(CHAPTER_L_1) != NULL);
+    EXPECT(GetMapChangeIdAt(5, 3) == 0);
+    EXPECT(GetMapChangeIdAt(5, 4) == 2);
+    EXPECT(GetMapChangeIdAt(11, 6) == 1);
+    EXPECT(GetMapChangeIdAt(11, 7) == 3);
+    EXPECT(GetMapChangeIdAt(2, 2) == -1);
+    for (id = 0; id < 4; id++)
+    {
+        const struct MapChange * mc = GetMapChange(id);
+        EXPECT(mc != NULL && IsMapChangeInBounds(mc));
+    }
+
+    amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    duessel = GetUnitFromCharId(GRADO_CHAR_DUESSEL);
+    EXPECT(amelia != NULL && duessel != NULL);
+
+    /* Village 1 (5,4): Visit awards 1,000G and closes terrain to TERRAIN_VILLAGE_CLOSED. */
+    duessel->xPos = 5;
+    duessel->yPos = 4;
+    gActiveUnit = duessel;
+    EXPECT(gBmMapTerrain[4][5] == TERRAIN_VILLAGE_REGULAR);
+    EXPECT(VisitCommandUsability(NULL, 0) == MENU_ENABLED);
+    goldBefore = gPlaySt.partyGoldAmount;
+    sAutoRunCalledEvents = 1;
+    StartAvailableTileEvent(5, 4);
+    sAutoRunCalledEvents = 0;
+    EXPECT(gPlaySt.partyGoldAmount == goldBefore + 1000);
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH01_V1, CHAPTER_L_1, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+    EXPECT(CheckFlag(EVFLAG_TMP(20)));
+    EXPECT(IsMapChangeEnabled(2) == TRUE);
+    EXPECT(gBmMapBaseTiles[4][5] == 0x0080);
+    EXPECT(gBmMapTerrain[4][5] == TERRAIN_VILLAGE_CLOSED);
+    EXPECT(VisitCommandUsability(NULL, 0) == MENU_NOTSHOWN);
+    sAutoRunCalledEvents = 1;
+    StartAvailableTileEvent(5, 4);
+    sAutoRunCalledEvents = 0;
+    EXPECT(gPlaySt.partyGoldAmount == goldBefore + 1000);
+
+    /* Village 2 (11,7): non-Amelia visit grants 500G once and KEEPS (11,7) open for Amelia! */
+    duessel->xPos = 11;
+    duessel->yPos = 7;
+    gActiveUnit = duessel;
+    EXPECT(gBmMapTerrain[7][11] == TERRAIN_VILLAGE_REGULAR);
+    EXPECT(VisitCommandUsability(NULL, 0) == MENU_ENABLED);
+    goldBefore = gPlaySt.partyGoldAmount;
+    sAutoRunCalledEvents = 1;
+    StartAvailableTileEvent(11, 7);
+    sAutoRunCalledEvents = 0;
+    EXPECT(gPlaySt.partyGoldAmount == goldBefore + 500);
+    EXPECT(GetUnitFromCharId(GRADO_CHAR_REVA) == NULL);
+    EXPECT(!CheckFlag(EVFLAG_TMP(21)));
+    EXPECT(IsMapChangeEnabled(3) == FALSE);
+    EXPECT(gBmMapBaseTiles[7][11] == 0x0DA0);
+    EXPECT(gBmMapTerrain[7][11] == TERRAIN_VILLAGE_REGULAR);
+    EXPECT(VisitCommandUsability(NULL, 0) == MENU_ENABLED);
+
+    /* Amelia now visits Village 2 (11,7): recruits Reva (without doubling 500G) and closes Village 2! */
+    amelia->xPos = 11;
+    amelia->yPos = 7;
+    gActiveUnit = amelia;
+    EXPECT(VisitCommandUsability(NULL, 0) == MENU_ENABLED);
+    sAutoRunCalledEvents = 1;
+    StartAvailableTileEvent(11, 7);
+    sAutoRunCalledEvents = 0;
+    EXPECT(gPlaySt.partyGoldAmount == goldBefore + 500);
+    reva = GetUnitFromCharId(GRADO_CHAR_REVA);
+    EXPECT(reva != NULL && UNIT_FACTION(reva) == FACTION_BLUE);
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH01_REVA, CHAPTER_L_1, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+    EXPECT(CheckFlag(EVFLAG_TMP(21)));
+    EXPECT(IsMapChangeEnabled(3) == TRUE);
+    EXPECT(gBmMapBaseTiles[7][11] == 0x0080);
+    EXPECT(gBmMapTerrain[7][11] == TERRAIN_VILLAGE_CLOSED);
+    EXPECT(VisitCommandUsability(NULL, 0) == MENU_NOTSHOWN);
+
+    /* 2. CH-01 native Brigand AiPillageAction destroys V1 & V2 to TERRAIN_RUINS_REGULAR and blocks rewards/Reva. */
+    ResetTestWorld(CHAPTER_L_1, 0);
+    GradoCh01_InitOpeningState();
+    amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    duessel = GetUnitFromCharId(GRADO_CHAR_DUESSEL);
+
+    /* Pillage V1 (5,4) via native AiPillageAction -> StartAvailableTileEvent(5,3) -> map change 0. */
+    gAiDecision.xMove = 5;
+    gAiDecision.yMove = 4;
+    EXPECT(AiPillageAction(NULL) == 1);
+    EXPECT(sPillagePopupCount == 1);
+    EXPECT(sLastTileChangeId == 0);
+    EXPECT(IsMapChangeEnabled(0) == TRUE);
+    EXPECT(CheckFlag(EVFLAG_TMP(20)));
+    EXPECT(gBmMapBaseTiles[4][5] == 0x0DAC);
+    EXPECT(gBmMapTerrain[4][5] == TERRAIN_RUINS_REGULAR);
+    EXPECT(gBmMapBaseTiles[3][5] == 0x000C && gBmMapTerrain[3][5] == TERRAIN_PLAINS);
+    duessel->xPos = 5;
+    duessel->yPos = 4;
+    gActiveUnit = duessel;
+    goldBefore = gPlaySt.partyGoldAmount;
+    EXPECT(VisitCommandUsability(NULL, 0) == MENU_NOTSHOWN);
+    sAutoRunCalledEvents = 1;
+    StartAvailableTileEvent(5, 4);
+    sAutoRunCalledEvents = 0;
+    EXPECT(gPlaySt.partyGoldAmount == goldBefore);
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH01_V1, CHAPTER_L_1, &val) != GRADO_STATE_VALUE_VALID || val == 0);
+
+    /* Pillage untouched V2 (11,7) via native AiPillageAction -> blocks BOTH 500G and Reva recruitment! */
+    gAiDecision.xMove = 11;
+    gAiDecision.yMove = 7;
+    EXPECT(AiPillageAction(NULL) == 1);
+    EXPECT(sPillagePopupCount == 2);
+    EXPECT(sLastTileChangeId == 1);
+    EXPECT(IsMapChangeEnabled(1) == TRUE);
+    EXPECT(CheckFlag(EVFLAG_TMP(21)));
+    EXPECT(gBmMapBaseTiles[7][11] == 0x0DAC);
+    EXPECT(gBmMapTerrain[7][11] == TERRAIN_RUINS_REGULAR);
+    EXPECT(gBmMapBaseTiles[6][11] == 0x000C && gBmMapTerrain[6][11] == TERRAIN_PLAINS);
+    amelia->xPos = 11;
+    amelia->yPos = 7;
+    gActiveUnit = amelia;
+    goldBefore = gPlaySt.partyGoldAmount;
+    EXPECT(VisitCommandUsability(NULL, 0) == MENU_NOTSHOWN);
+    sAutoRunCalledEvents = 1;
+    StartAvailableTileEvent(11, 7);
+    sAutoRunCalledEvents = 0;
+    EXPECT(gPlaySt.partyGoldAmount == goldBefore);
+    EXPECT(GetUnitFromCharId(GRADO_CHAR_REVA) == NULL);
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH01_V2, CHAPTER_L_1, &val) != GRADO_STATE_VALUE_VALID || val == 0);
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH01_REVA, CHAPTER_L_1, &val) != GRADO_STATE_VALUE_VALID || val == 0);
+
+    /* Pillage V2 AFTER non-Amelia visit still destroys open V2 and prevents later Amelia recruitment! */
+    ResetTestWorld(CHAPTER_L_1, 0);
+    GradoCh01_InitOpeningState();
+    amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    duessel = GetUnitFromCharId(GRADO_CHAR_DUESSEL);
+    duessel->xPos = 11;
+    duessel->yPos = 7;
+    gActiveUnit = duessel;
+    sAutoRunCalledEvents = 1;
+    StartAvailableTileEvent(11, 7);
+    sAutoRunCalledEvents = 0;
+    EXPECT(gBmMapTerrain[7][11] == TERRAIN_VILLAGE_REGULAR && !CheckFlag(EVFLAG_TMP(21)));
+    gAiDecision.xMove = 11;
+    gAiDecision.yMove = 7;
+    EXPECT(AiPillageAction(NULL) == 1);
+    EXPECT(gBmMapTerrain[7][11] == TERRAIN_RUINS_REGULAR && CheckFlag(EVFLAG_TMP(21)));
+    amelia->xPos = 11;
+    amelia->yPos = 7;
+    gActiveUnit = amelia;
+    EXPECT(VisitCommandUsability(NULL, 0) == MENU_NOTSHOWN);
+    sAutoRunCalledEvents = 1;
+    StartAvailableTileEvent(11, 7);
+    sAutoRunCalledEvents = 0;
+    EXPECT(GetUnitFromCharId(GRADO_CHAR_REVA) == NULL);
+
+    /* 3. CH-04 map-change table + Village (9,5) visit/pillage + Chest (14,3) open. */
+    ResetTestWorld(CHAPTER_L_4, 0);
+    GradoCh04_InitOpeningState();
+    EXPECT(GetChapterMapChangesPointer(CHAPTER_L_4) != NULL);
+    EXPECT(GetMapChangeIdAt(9, 4) == 0);
+    EXPECT(GetMapChangeIdAt(9, 5) == 1);
+    EXPECT(GetMapChangeIdAt(14, 3) == 2);
+    EXPECT(GetMapChangeIdAt(5, 10) == -1);
+    for (id = 0; id < 3; id++)
+    {
+        const struct MapChange * mc = GetMapChange(id);
+        EXPECT(mc != NULL && IsMapChangeInBounds(mc));
+    }
+
+    amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    amelia->xPos = 9;
+    amelia->yPos = 5;
+    gActiveUnit = amelia;
+    EXPECT(gBmMapTerrain[5][9] == TERRAIN_VILLAGE_REGULAR);
+    EXPECT(VisitCommandUsability(NULL, 0) == MENU_ENABLED);
+    goldBefore = gPlaySt.partyGoldAmount;
+    sAutoRunCalledEvents = 1;
+    StartAvailableTileEvent(9, 5);
+    sAutoRunCalledEvents = 0;
+    EXPECT(gPlaySt.partyGoldAmount == goldBefore + 1000);
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH04_VILLAGE, CHAPTER_L_4, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+    EXPECT(IsMapChangeEnabled(1) == TRUE);
+    EXPECT(gBmMapBaseTiles[5][9] == 0x0080 && gBmMapTerrain[5][9] == TERRAIN_VILLAGE_CLOSED);
+    EXPECT(VisitCommandUsability(NULL, 0) == MENU_NOTSHOWN);
+
+    /* CH-04 Chest (14,3) turns to TERRAIN_CHEST_EMPTY when opened. */
+    amelia->xPos = 14;
+    amelia->yPos = 3;
+    sAutoRunCalledEvents = 1;
+    StartAvailableChestTileEvent(14, 3);
+    sAutoRunCalledEvents = 0;
+    EXPECT(IsMapChangeEnabled(2) == TRUE);
+    EXPECT(gBmMapBaseTiles[3][14] == 0x0004 && gBmMapTerrain[3][14] == TERRAIN_CHEST_EMPTY);
+
+    /* CH-04 native AiPillageAction on Village (9,5) turns (9,5) to TERRAIN_RUINS_REGULAR and blocks 1,000G. */
+    ResetTestWorld(CHAPTER_L_4, 0);
+    GradoCh04_InitOpeningState();
+    amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    gAiDecision.xMove = 9;
+    gAiDecision.yMove = 5;
+    EXPECT(AiPillageAction(NULL) == 1);
+    EXPECT(sLastTileChangeId == 0);
+    EXPECT(IsMapChangeEnabled(0) == TRUE);
+    EXPECT(CheckFlag(EVFLAG_TMP(21)));
+    EXPECT(gBmMapBaseTiles[5][9] == 0x0DAC && gBmMapTerrain[5][9] == TERRAIN_RUINS_REGULAR);
+    EXPECT(gBmMapBaseTiles[4][9] == 0x000C && gBmMapTerrain[4][9] == TERRAIN_PLAINS);
+    amelia->xPos = 9;
+    amelia->yPos = 5;
+    gActiveUnit = amelia;
+    goldBefore = gPlaySt.partyGoldAmount;
+    EXPECT(VisitCommandUsability(NULL, 0) == MENU_NOTSHOWN);
+    sAutoRunCalledEvents = 1;
+    StartAvailableTileEvent(9, 5);
+    sAutoRunCalledEvents = 0;
+    EXPECT(gPlaySt.partyGoldAmount == goldBefore);
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH04_VILLAGE, CHAPTER_L_4, &val) != GRADO_STATE_VALUE_VALID || val == 0);
+}
+
+static int CountRedBySpec(u8 pid, u8 classId, u8 level)
+{
+    int i;
+    int count = 0;
+
+    for (i = FACTION_RED + 1; i < FACTION_PURPLE; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        if (!UNIT_IS_VALID(u) || (u->state & US_DEAD) != 0)
+            continue;
+        if (pid != 0 && u->pCharacterData->number != pid)
+            continue;
+        if (classId != 0 && (u->pClassData == NULL || u->pClassData->number != classId))
+            continue;
+        if (level != 0 && u->level != level)
+            continue;
+        count++;
+    }
+    return count;
+}
+
+static int HasRedUnitAt(s8 x, s8 y, u8 pid, u8 classId, u8 level)
+{
+    int i;
+
+    for (i = FACTION_RED + 1; i < FACTION_PURPLE; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        if (!UNIT_IS_VALID(u) || (u->state & US_DEAD) != 0)
+            continue;
+        if (u->xPos == x && u->yPos == y
+            && u->pCharacterData->number == pid
+            && u->pClassData != NULL && u->pClassData->number == classId
+            && u->level == level)
+            return 1;
+    }
+    return 0;
+}
+
+/* -------------------------------------------------------------------------
+ * Regression (4936186342): Difficulty-parameterized (Easy, Normal, Hard,
+ * Hard+Tutorial) CH-04 reinforcement schedule driven through real compiled
+ * sGradoCh04TurnEvents bytecode, asserting exact spawned units, classes,
+ * levels, coordinates, and idempotent replay suppression for Waves 1 & 2.
+ * ------------------------------------------------------------------------- */
+static void RunTestCh04ReinforcementsAllDifficulties(void)
+{
+    static const struct {
+        u8 stateBits;
+        int isEasy;
+        int isHard;
+        int initRedCount;
+        int initMogalls;
+        u8 hagenLevel;
+        int t3Delta;
+        int t4Delta;
+        int t5Delta;
+        int t7Delta;
+        u8 r1Level;
+        int totalGargoyles;
+        int totalMercenaries;
+    } kCases[] = {
+        { PLAY_FLAG_TUTORIAL,                  1, 0, 8, 0, 8, 0, 2, 0, 0, 5, 0, 0 },
+        { 0,                                   0, 0, 9, 1, 9, 2, 2, 2, 2, 5, 0, 0 },
+        { PLAY_FLAG_HARD,                      0, 1, 9, 1, 9, 3, 3, 3, 3, 6, 3, 1 },
+        { PLAY_FLAG_HARD | PLAY_FLAG_TUTORIAL, 0, 1, 9, 1, 9, 3, 3, 3, 3, 6, 3, 1 },
+    };
+    int ci;
+
+    for (ci = 0; ci < (int)(sizeof(kCases) / sizeof(kCases[0])); ci++)
+    {
+        struct Unit * hagen;
+        int redCount;
+        u16 val = 0;
+
+        ResetTestWorld(CHAPTER_L_4, kCases[ci].stateBits);
+        GradoCh04_InitOpeningState();
+
+        EXPECT(CountFactionUnits(FACTION_RED, 0) == kCases[ci].initRedCount);
+        EXPECT(CountRedBySpec(GRADO_CHAR_CH04_CHASM_MONSTER, CLASS_MOGALL, 0) == kCases[ci].initMogalls);
+        hagen = GetUnitFromCharId(GRADO_CHAR_BOSS_CH04_HAGEN);
+        EXPECT(hagen != NULL && hagen->level == kCases[ci].hagenLevel);
+        EXPECT(hagen->ai1 == AI_A_03 && hagen->ai2 == AI_B_03);
+
+        /* Turn 1 (Blue & Red): no scheduled spawns. */
+        RunChapterTurnEvents(1, FACTION_BLUE);
+        RunChapterTurnEvents(1, FACTION_RED);
+        EXPECT(CountFactionUnits(FACTION_RED, 0) == kCases[ci].initRedCount);
+
+        /* Turn 2 Blue: warning flag + text, 0 spawns; Turn 2 Red: 0 spawns. */
+        sDisplayedMsgCount = 0;
+        RunChapterTurnEvents(2, FACTION_BLUE);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH04_WARN, CHAPTER_L_4, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+        EXPECT(TestMsgWasDisplayed(GRADO_MSG_SCN_CH04_REINFORCE_WARN));
+        RunChapterTurnEvents(2, FACTION_RED);
+        EXPECT(CountFactionUnits(FACTION_RED, 0) == kCases[ci].initRedCount);
+
+        /* Turn 3 Red: Hagen aggro + Wave 1 (0 Easy, 2 Normal, 3 Hard with Gargoyle). */
+        redCount = CountFactionUnits(FACTION_RED, 0);
+        RunChapterTurnEvents(3, FACTION_RED);
+        EXPECT(hagen->ai1 == AI_A_00 && hagen->ai2 == AI_B_00);
+        EXPECT(CheckFlag(EVFLAG_TMP(15)));
+        EXPECT(CountFactionUnits(FACTION_RED, 0) == redCount + kCases[ci].t3Delta);
+        if (kCases[ci].isEasy)
+        {
+            EXPECT(!CheckFlag(EVFLAG_TMP(22)));
+        }
+        else
+        {
+            EXPECT(CheckFlag(EVFLAG_TMP(22)));
+            EXPECT(HasRedUnitAt(17, 6, GRADO_CHAR_CH04_CHASM_MONSTER, CLASS_REVENANT, kCases[ci].r1Level));
+            EXPECT(HasRedUnitAt(17, 7, GRADO_CHAR_CH04_CHASM_MONSTER, CLASS_REVENANT, kCases[ci].r1Level));
+            EXPECT(HasRedUnitAt(17, 5, GRADO_CHAR_CH04_CHASM_MONSTER, CLASS_GARGOYLE, 6) == kCases[ci].isHard);
+        }
+        /* Turn 3 replay suppression (via Turn event AND direct hook). */
+        redCount = CountFactionUnits(FACTION_RED, 0);
+        RunChapterTurnEvents(3, FACTION_RED);
+        GradoCh04_SpawnReinforceWave1(3);
+        EXPECT(CountFactionUnits(FACTION_RED, 0) == redCount);
+
+        /* Turn 4 Red: Easy spawns its single R1 wave (no R2); Normal/Hard spawn R2 at granary (9,0). */
+        redCount = CountFactionUnits(FACTION_RED, 0);
+        RunChapterTurnEvents(4, FACTION_RED);
+        EXPECT(CountFactionUnits(FACTION_RED, 0) == redCount + kCases[ci].t4Delta);
+        if (kCases[ci].isEasy)
+        {
+            EXPECT(CheckFlag(EVFLAG_TMP(22)));
+            EXPECT(!CheckFlag(EVFLAG_TMP(25)));
+            EXPECT(HasRedUnitAt(17, 6, GRADO_CHAR_CH04_CHASM_MONSTER, CLASS_REVENANT, 5));
+            EXPECT(HasRedUnitAt(17, 7, GRADO_CHAR_CH04_CHASM_MONSTER, CLASS_REVENANT, 5));
+            EXPECT(!HasRedUnitAt(9, 0, GRADO_CHAR_CH04_GUARD_TROOP, CLASS_FIGHTER, 0));
+        }
+        else if (kCases[ci].isHard)
+        {
+            EXPECT(CheckFlag(EVFLAG_TMP(25)));
+            EXPECT(HasRedUnitAt(9, 0, GRADO_CHAR_CH04_GUARD_TROOP, CLASS_FIGHTER, 7));
+            EXPECT(HasRedUnitAt(10, 0, GRADO_CHAR_CH04_GUARD_TROOP, CLASS_ARCHER, 6));
+            EXPECT(HasRedUnitAt(8, 0, GRADO_CHAR_CH04_GUARD_TROOP, CLASS_MERCENARY, 7));
+        }
+        else
+        {
+            EXPECT(CheckFlag(EVFLAG_TMP(25)));
+            EXPECT(HasRedUnitAt(9, 0, GRADO_CHAR_CH04_GUARD_TROOP, CLASS_FIGHTER, 6));
+            EXPECT(HasRedUnitAt(10, 0, GRADO_CHAR_CH04_GUARD_TROOP, CLASS_ARCHER, 5));
+            EXPECT(CountRedBySpec(GRADO_CHAR_CH04_GUARD_TROOP, CLASS_MERCENARY, 0) == 1); /* Only opening Merc at (10,2). */
+        }
+        /* Turn 4 replay suppression (via Turn event AND direct hooks). */
+        redCount = CountFactionUnits(FACTION_RED, 0);
+        RunChapterTurnEvents(4, FACTION_RED);
+        GradoCh04_SpawnReinforceWave1(4);
+        GradoCh04_SpawnReinforceWave2();
+        EXPECT(CountFactionUnits(FACTION_RED, 0) == redCount);
+
+        /* Advance T3 chasm spawns west so T5 exact coordinates (17,5..7) are free to verify. */
+        {
+            int ri;
+            for (ri = FACTION_RED + 1; ri < FACTION_PURPLE; ri++)
+            {
+                struct Unit * ru = GetUnit(ri);
+                if (UNIT_IS_VALID(ru) && ru->xPos == 17)
+                    ru->xPos = 13;
+            }
+        }
+
+        /* Turn 5 Red: Wave 1 (0 Easy, 2 Normal, 3 Hard). */
+        redCount = CountFactionUnits(FACTION_RED, 0);
+        RunChapterTurnEvents(5, FACTION_RED);
+        EXPECT(CountFactionUnits(FACTION_RED, 0) == redCount + kCases[ci].t5Delta);
+        if (kCases[ci].isEasy)
+        {
+            EXPECT(!CheckFlag(EVFLAG_TMP(23)));
+        }
+        else
+        {
+            EXPECT(CheckFlag(EVFLAG_TMP(23)));
+            EXPECT(HasRedUnitAt(17, 6, GRADO_CHAR_CH04_CHASM_MONSTER, CLASS_REVENANT, kCases[ci].r1Level));
+            EXPECT(HasRedUnitAt(17, 7, GRADO_CHAR_CH04_CHASM_MONSTER, CLASS_REVENANT, kCases[ci].r1Level));
+            EXPECT(HasRedUnitAt(17, 5, GRADO_CHAR_CH04_CHASM_MONSTER, CLASS_GARGOYLE, 6) == kCases[ci].isHard);
+        }
+        redCount = CountFactionUnits(FACTION_RED, 0);
+        RunChapterTurnEvents(5, FACTION_RED);
+        GradoCh04_SpawnReinforceWave1(5);
+        EXPECT(CountFactionUnits(FACTION_RED, 0) == redCount);
+
+        /* Turn 6 Red: no scheduled spawn. */
+        RunChapterTurnEvents(6, FACTION_RED);
+        EXPECT(CountFactionUnits(FACTION_RED, 0) == redCount);
+
+        /* Turn 7 Red: Wave 1 with (17,5..7) still occupied -> safe non-overlapping spawn + replay suppression! */
+        redCount = CountFactionUnits(FACTION_RED, 0);
+        RunChapterTurnEvents(7, FACTION_RED);
+        EXPECT(CountFactionUnits(FACTION_RED, 0) == redCount + kCases[ci].t7Delta);
+        EXPECT(CheckFlag(EVFLAG_TMP(24)) == (kCases[ci].isEasy ? 0 : 1));
+        redCount = CountFactionUnits(FACTION_RED, 0);
+        RunChapterTurnEvents(7, FACTION_RED);
+        GradoCh04_SpawnReinforceWave1(7);
+        EXPECT(CountFactionUnits(FACTION_RED, 0) == redCount);
+
+        /* Turn 8 Red: finite schedule exhausted -> 0 spawns. */
+        RunChapterTurnEvents(8, FACTION_RED);
+        EXPECT(CountFactionUnits(FACTION_RED, 0) == redCount);
+
+        /* Exact cumulative composition across all waves for this difficulty! */
+        EXPECT(CountFactionUnits(FACTION_RED, 0)
+            == kCases[ci].initRedCount + kCases[ci].t3Delta + kCases[ci].t4Delta
+               + kCases[ci].t5Delta + kCases[ci].t7Delta);
+        EXPECT(CountRedBySpec(GRADO_CHAR_CH04_CHASM_MONSTER, CLASS_GARGOYLE, 6) == kCases[ci].totalGargoyles);
+        EXPECT(CountRedBySpec(GRADO_CHAR_CH04_GUARD_TROOP, CLASS_MERCENARY, 7) == kCases[ci].totalMercenaries);
+    }
+}
+
 int main(void)
 {
     RunTestCh01Main();
@@ -1672,11 +2501,16 @@ int main(void)
     RunTestCh04Main();
     RunTestRetreatAllFourAxes();
     RunTestSoftlockAndCarryover();
+    RunTestCh04AmeliaEscapedThenLastAllyDefeated();
+    RunTestVillageMapChangesAndPillage();
+    RunTestCh04ReinforcementsAllDifficulties();
 
     printf(
         "{\"status\":\"ok\","
         "\"tests\":[\"TEST-CH01-MAIN\",\"TEST-CH03-MAIN\",\"TEST-CH04-MAIN\","
-        "\"TEST-RETREAT-ALL\",\"TEST-SOFTLOCK\"]}\n"
+        "\"TEST-RETREAT-ALL\",\"TEST-SOFTLOCK\"],"
+        "\"regressions\":[\"CH04-EVAC-DEFEAT-ORDER\",\"VILLAGE-MAPCHANGES-PILLAGE\","
+        "\"CH04-REINFORCE-ALL-DIFFICULTIES\"]}\n"
     );
     return 0;
 }

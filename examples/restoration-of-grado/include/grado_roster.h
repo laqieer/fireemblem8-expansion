@@ -85,8 +85,11 @@ extern CONST_DATA struct ChapterEventGroup gGradoCh02Events;
 extern CONST_DATA struct ChapterEventGroup gGradoCh03Events;
 extern CONST_DATA struct ChapterEventGroup gGradoCh04Events;
 extern CONST_DATA EventScr EventScr_GradoCh00_GameOverAmelia[];
+extern CONST_DATA EventScr EventScr_GradoCh01_VisitV1[];
+extern CONST_DATA EventScr EventScr_GradoCh01_VisitV2[];
 extern CONST_DATA EventScr EventScr_GradoCh02_GameOverAmelia[];
 extern CONST_DATA EventScr EventScr_GradoCh03_BaldricWithdraw[];
+extern CONST_DATA EventScr EventScr_GradoCh04_VisitVillage[];
 extern CONST_DATA EventScr EventScr_GradoCh04_OpenChest[];
 
 /* Typed C hooks shared by event scripts and native M1 tests. */
@@ -166,6 +169,7 @@ void GradoCh04_CheckBossProximityAggro(void);
 int GradoCh04_EvacuateCivilianByPid(u8 pid);
 int GradoCh04_ProcessEscapeTileUnit(struct Unit * unit);
 int GradoCh04_CountRemainingBlueUnits(void);
+int GradoCh04_IsEvacuationComplete(void);
 void GradoCh04_SpawnReinforceWave1(int turnNumber);
 void GradoCh04_SpawnReinforceWave2(void);
 void GradoCh04_RecordClear(void);
