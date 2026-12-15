@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 28
+OBSERVATION_SCHEMA_VERSION = 29
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _UNKNOWN_QUEUE_TAG = "__unknown_queue__"
@@ -161,6 +161,9 @@ _SPECIAL_TRANSFORM_CALLS = frozenset((
 _SPECIAL_TRANSFORM_CALL_ARGS: frozenset[tuple[str, int]] = frozenset((
     ("SetPrepScreenMenuItem", 4),
 ))
+# String-taking native consumers that run StringInsertSpecialPrefixIfNeeded/ByCtrl on
+# the decoded string returned by GetStringFromIndex* (src/fontgrp.c:717, 4928256078).
+_STRING_TRANSFORM_CONSUMERS_RE = re.compile(r"\b(GetStringTextBox)\s*\(")
 # StartCgText / EventText_StartCgTextMsg call StringInsertSpecialPrefixByCtrl only when DoesStringContainTact() succeeds (src/cgtext.c:608,671).
 _CONDITIONAL_SPECIAL_TRANSFORM_CALLS = frozenset(("StartCgText", "EventText_StartCgTextMsg"))
 # include/popup.h enum popup_opcode_index: POPUP_OP_MSG == 6 stores a message ID in PopupInstruction.data.
@@ -5951,6 +5954,14 @@ def _parse_tree_original(
             if gkey.startswith("<global>::"):
                 unresolved_local_arrays.add(gkey)
 
+        # Collect spans of string-taking special-transform consumers (e.g. GetStringTextBox, 4928256078).
+        string_transform_spans: list[tuple[int, int]] = []
+        for st_m in _STRING_TRANSFORM_CONSUMERS_RE.finditer(masked_block):
+            st_open = st_m.end() - 1
+            st_close = _matching_paren(block, st_open)
+            if st_close is not None:
+                string_transform_spans.append((st_open, st_close))
+
         # 2. Inspect direct text/shop calls within this function block (scanning masked_block
         #    so quoted string literals never match as calls), binding each array operand,
         #    integer cast conversion, and sentinel guard to its exact lexical declaration.
@@ -5981,6 +5992,45 @@ def _parse_tree_original(
 
             call_pos = match.start()
             call_enclosing = _enclosing_scopes(scopes, call_pos)
+            call_reaches_string_transform = False
+            if func_name in (
+                "GetStringFromIndex",
+                "GetStringFromIndexInBuffer",
+                "GetStringFromIndexInBufferWithLimit",
+            ) and string_transform_spans:
+                if any(s_open < call_pos < s_close for s_open, s_close in string_transform_spans):
+                    call_reaches_string_transform = True
+                else:
+                    # Also propagate assigned return pointer or destination buffer into downstream GetStringTextBox.
+                    tracked_str_vars: list[str] = []
+                    st_sep = max(
+                        masked_block.rfind(";", 0, call_pos),
+                        masked_block.rfind("{", 0, call_pos),
+                        masked_block.rfind("}", 0, call_pos),
+                    )
+                    st_lhs = masked_block[st_sep + 1 : call_pos]
+                    st_am = re.search(r"\b([A-Za-z_]\w*)\s*=\s*(?:\([^)]*\)\s*)*$", st_lhs)
+                    if st_am is not None and st_am.group(1) not in ("return", "case"):
+                        tracked_str_vars.append(st_am.group(1))
+                    if func_name != "GetStringFromIndex" and len(raw_args) >= 2:
+                        bc, _, _ = _strip_tree_casts_checked(
+                            raw_args[1].strip(),
+                            plain_char_signed=plain_char_signed,
+                            typedef_int_specs=typedef_int_specs,
+                        )
+                        mb = re.fullmatch(r"&\s*([A-Za-z_]\w*)\s*(?:\[\s*0\s*\])?", bc)
+                        bvar = mb.group(1) if mb else (bc if re.fullmatch(r"[A-Za-z_]\w*", bc) else None)
+                        if bvar and bvar not in _C_KEYWORDS and bvar not in tracked_str_vars:
+                            tracked_str_vars.append(bvar)
+                    for tv in tracked_str_vars:
+                        tv_re = re.compile(rf"(?<![.\w>])\b{re.escape(tv)}\b(?!\s*(?:\.|->|\())")
+                        for s_open, s_close in string_transform_spans:
+                            if close_idx < s_open and not _scalar_is_disjoint_if_else(call_pos, s_open):
+                                if tv_re.search(masked_block[s_open + 1 : s_close]):
+                                    call_reaches_string_transform = True
+                                    break
+                        if call_reaches_string_transform:
+                            break
 
             def _inspect_operand(
                 arg_index: int,
@@ -6045,9 +6095,12 @@ def _parse_tree_original(
                     if is_shop:
                         shop_calls.append({"function": func_name, "base_value": val})
                     else:
-                        direct_calls.append({
+                        dc_entry: dict[str, Any] = {
                             "function": func_name, "arg_index": arg_index, "value": val,
-                        })
+                        }
+                        if call_reaches_string_transform:
+                            dc_entry["special_transform"] = True
+                        direct_calls.append(dc_entry)
                     return
                 arr_parsed = _parse_full_array_operand(
                     operand,
@@ -6113,6 +6166,8 @@ def _parse_tree_original(
                             ref_entry["casts"] = eff_outer_casts
                         if sentinels:
                             ref_entry["guarded_sentinels"] = sentinels
+                        if call_reaches_string_transform:
+                            ref_entry["special_transform"] = True
                         array_call_refs.append(ref_entry)
                 else:
                     # Preserve finite-table provenance through scalar temporaries (`id = sIds[i]; fn(id)`),
@@ -6185,6 +6240,8 @@ def _parse_tree_original(
                                     ref_entry["casts"] = c_outer
                                 if c_guards:
                                     ref_entry["guarded_sentinels"] = c_guards
+                            if call_reaches_string_transform:
+                                ref_entry["special_transform"] = True
                             array_call_refs.append(ref_entry)
                         # Validate literal-backed scalars both standalone and alongside table provenance (4924688499, 4924891033, 4925050908, 4927398582).
                         if not r_tbls and (r_mut or r_unres or r_taint):
@@ -6219,9 +6276,12 @@ def _parse_tree_original(
                             if is_shop:
                                 shop_calls.append({"function": func_name, "base_value": eff_cv})
                             else:
-                                direct_calls.append({
+                                sc_entry: dict[str, Any] = {
                                     "function": func_name, "arg_index": arg_index, "value": eff_cv,
-                                })
+                                }
+                                if call_reaches_string_transform:
+                                    sc_entry["special_transform"] = True
+                                direct_calls.append(sc_entry)
                         return
                     # Detect unsupported arithmetic/bitwise expressions over finite integer tables
                     # or pointer aliases / table- or literal-derived scalar temporaries (e.g. `ids[i] * 2`, `p[i] * 2`, `id * 2`, 4925051025).
@@ -7866,7 +7926,7 @@ def validate_compiled_references(
                 continue
             fn = call["function"]
             arg_idx = call.get("arg_index")
-            if fn in _SPECIAL_TRANSFORM_CALLS or (fn, arg_idx) in _SPECIAL_TRANSFORM_CALL_ARGS:
+            if call.get("special_transform") or fn in _SPECIAL_TRANSFORM_CALLS or (fn, arg_idx) in _SPECIAL_TRANSFORM_CALL_ARGS:
                 special_transform_targets.add(call["value"])
             elif fn in _CONDITIONAL_SPECIAL_TRANSFORM_CALLS:
                 conditional_special_transform_targets.add(call["value"])
@@ -7876,7 +7936,8 @@ def validate_compiled_references(
             fn = ref["function"]
             arg_idx = ref.get("arg_index")
             is_uncond = (
-                fn in _SPECIAL_TRANSFORM_CALLS
+                bool(ref.get("special_transform"))
+                or fn in _SPECIAL_TRANSFORM_CALLS
                 or (fn, arg_idx) in _SPECIAL_TRANSFORM_CALL_ARGS
             )
             if not is_uncond and fn not in _CONDITIONAL_SPECIAL_TRANSFORM_CALLS:

@@ -4742,6 +4742,41 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
                 validate_compiled_references(ctx, target_count=3)
 
+            # 44 (Round-49 — review 6349559242 / 4928256078):
+            # GetStringTextBox(GetStringFromIndex(id), &w, &h) runs StringInsertSpecialPrefixIfNeeded,
+            # so message IDs passed directly or via a local pointer join special_transform_targets
+            # and reject 845-byte + [Tact][X] payloads whose 10-byte tactician expansion exceeds 0x356!
+            from scripts.localization.game_catalog.control_streams import (
+                ControlStreamError,
+                validate_final_payload_storage,
+            )
+            src.write_text(
+                '#include "global.h"\n'
+                "void GetStringTextBox(const char *str, int *w, int *h);\n"
+                "void MeasureBox(int *w, int *h) {\n"
+                "    GetStringTextBox(GetStringFromIndex(1), w, h);\n"
+                "    const char *s = GetStringFromIndex(2);\n"
+                "    GetStringTextBox(s, w, h);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, summary_tb = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, summary_tb["special_transform_targets"])
+            self.assertIn(2, summary_tb["special_transform_targets"])
+            # 845 ASCII bytes + [Tact] (0x80 0x20) + NUL = 848 bytes raw; 10-byte Tact expands to 856 > 0x356 (854)!
+            overflow_payload = (b"A" * 845) + b"\x80\x20\x00"
+            self.assertEqual(len(overflow_payload), 848)
+            with self.assertRaisesRegex(ControlStreamError, "0x356|854|exceeds|buffer"):
+                validate_final_payload_storage(
+                    overflow_payload,
+                    source_name="GetStringTextBox target 0x0001",
+                    max_storage_bytes=4000,
+                    english_native_buffers=True,
+                    native_english=True,
+                    strict_opcodes=True,
+                    force_special_transform=(1 in summary_tb["special_transform_targets"]),
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
