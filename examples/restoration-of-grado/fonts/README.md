@@ -35,13 +35,13 @@ CJK font assets for **Restoration of Grado** (`FE8_PROJECT=restoration-of-grado`
 
 | Asset Slot | Total Glyphs | FEHRR | FEBuilderGBA Fallback | Aligned Bytes |
 |---|---:|---:|---:|---:|
-| `ja.system` | 1,252 | 1,251 (99.9%) | 1 | 86,388 B |
-| `ja.talk` | 1,883 | 1,871 (99.4%) | 12 | 129,928 B |
-| `zh-Hans.system` | 1,536 | 1,536 (100.0%) | 0 | 105,984 B |
-| `zh-Hans.talk` | 2,573 | 2,571 (99.9%) | 2 | 177,540 B |
-| **Primary trilingual (`en,ja,zh-Hans`)** | **7,244** | **7,229 (99.79%)** | **15 (0.21%)** | **499,840 B (0.48 MiB / 32 MiB)** |
-| `ja-backup` bilingual (`en,ja`) | 3,135 | 3,122 | 13 | 216,316 B (0.21 MiB) |
-| `zh-Hans-backup` bilingual (`en,zh-Hans`) | 4,109 | 4,107 | 2 | 283,524 B (0.27 MiB) |
+| `ja.system` | 1,497 | 1,489 (99.5%) | 8 | 103,296 B |
+| `ja.talk` | 1,889 | 1,877 (99.4%) | 12 | 130,344 B |
+| `zh-Hans.system` | 1,857 | 1,856 (99.9%) | 1 | 128,136 B |
+| `zh-Hans.talk` | 2,585 | 2,583 (99.9%) | 2 | 178,368 B |
+| **Primary trilingual (`en,ja,zh-Hans`)** | **7,828** | **7,805 (99.71%)** | **23 (0.29%)** | **540,144 B (0.52 MiB / 32 MiB)** |
+| `ja-backup` bilingual (`en,ja`) | 3,386 | 3,366 | 20 | 233,640 B (0.22 MiB) |
+| `zh-Hans-backup` bilingual (`en,zh-Hans`) | 4,442 | 4,439 | 3 | 306,504 B (0.29 MiB) |
 | `en-backup` (`en` only) | 0 CJK | — | — | 0 B CJK (Latin only) |
 
 ## Reproducible Commands

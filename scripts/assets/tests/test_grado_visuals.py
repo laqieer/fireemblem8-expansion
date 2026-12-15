@@ -18,7 +18,7 @@ ASSETS = ROOT / "examples/restoration-of-grado/assets"
 
 class GradoVisualAssetTests(unittest.TestCase):
     def test_project_profiles_keep_visual_and_state_providers_separate(self):
-        for profile in ("primary", "reference"):
+        for profile in ("primary", "en-backup", "ja-backup", "zh-Hans-backup", "reference"):
             with self.subTest(profile=profile):
                 result = subprocess.run(
                     [
@@ -30,12 +30,13 @@ class GradoVisualAssetTests(unittest.TestCase):
                     cwd=ROOT, capture_output=True, text=True, check=True, timeout=30,
                 )
                 replacements = dict(item.split("=", 1) for item in result.stdout.split())
-                if profile == "primary":
-                    self.assertIn("src/cg.c", replacements)
-                    self.assertNotIn("src/savemenu.c", replacements)
-                else:
+                if profile == "reference":
                     self.assertIn("src/savemenu.c", replacements)
                     self.assertNotIn("src/cg.c", replacements)
+                else:
+                    # M0B release profiles unify #325 visual providers and #327 state/save providers.
+                    self.assertIn("src/cg.c", replacements)
+                    self.assertIn("src/savemenu.c", replacements)
                 config = subprocess.run(
                     [
                         "make", "-sf", "project_selection.mk", "project-selection-config",
@@ -47,13 +48,17 @@ class GradoVisualAssetTests(unittest.TestCase):
                 self.assertEqual(selection["profile"], profile)
                 self.assertEqual(
                     selection["asset_manifest"],
-                    "examples/restoration-of-grado/assets/manifest.json"
-                    if profile == "primary" else None,
+                    None if profile == "reference"
+                    else "examples/restoration-of-grado/assets/manifest.json",
                 )
                 self.assertEqual(
-                    selection["settings"],
-                    {} if profile == "primary" else {"EXPANSION_SAVE_COMPAT_EPOCH": "256"},
+                    selection["settings"]["EXPANSION_SAVE_COMPAT_EPOCH"], "256",
                 )
+                if profile == "reference":
+                    self.assertEqual(selection["settings"], {"EXPANSION_SAVE_COMPAT_EPOCH": "256"})
+                else:
+                    self.assertEqual(selection["settings"]["MODERN_ROM_SIZE"], "32M")
+                    self.assertEqual(selection["settings"]["EXPANSION_ROM_TITLE"], "GRADO RESTOR")
 
     def test_early_portrait_packages_alias_complete_live_entries(self):
         registry = json.loads((ROOT / "assets/portrait_registry.json").read_text())["entries"]
