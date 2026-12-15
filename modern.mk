@@ -1606,7 +1606,7 @@ endif
 endif
 endif
 ifeq ($(MODERN_DRY_RUN),)
-ifneq (,$(filter $(MODERN_ALL_SOURCE_GOALS),$(MAKECMDGOALS)))
+ifneq (,$(filter $(MODERN_ALL_SOURCE_GOALS) expansion-modern-text-admit $(MODERN_TEXT_ADMISSION_REPORT),$(MAKECMDGOALS)))
 include $(MODERN_ALL_DATA_ASSET_DEPS)
 else
 ifneq ($(strip $(MODERN_GAME_LOCALIZATION_CATALOG_LOCALES)),)
@@ -1718,7 +1718,7 @@ $(MODERN_ALL_C_HEADER_DEPS): $(MODERN_OUTPUT_DIR)/%.headers.d: $$(call modern_c_
 	@mv -f "$@.tmp2" "$@"
 
 ifeq ($(MODERN_DRY_RUN),)
-ifneq (,$(filter $(MODERN_ALL_SOURCE_GOALS),$(MAKECMDGOALS)))
+ifneq (,$(filter $(MODERN_ALL_SOURCE_GOALS) expansion-modern-text-admit $(MODERN_TEXT_ADMISSION_REPORT),$(MAKECMDGOALS)))
 include $(MODERN_ALL_C_HEADER_DEPS)
 endif
 endif
