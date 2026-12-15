@@ -1,0 +1,555 @@
+{
+  "$schema": "fe8.supports.v1",
+  "records": [
+    {
+      "owner": "CHARACTER_AMELIA",
+      "symbol": "SupportData_Amelia",
+      "characters": [
+        "CHARACTER_DUESSEL",
+        "CHARACTER_CORMAG",
+        "CHARACTER_NATASHA",
+        "CHARACTER_ROSS",
+        "CHARACTER_FORDE"
+      ],
+      "supportExpBase": [
+        15,
+        15,
+        15,
+        15,
+        15
+      ],
+      "supportExpGrowth": [
+        8,
+        8,
+        8,
+        8,
+        8
+      ],
+      "supportCount": 5
+    },
+    {
+      "owner": "CHARACTER_DUESSEL",
+      "symbol": "SupportData_Duessel",
+      "characters": [
+        "CHARACTER_AMELIA",
+        "CHARACTER_NATASHA",
+        "CHARACTER_CORMAG",
+        "CHARACTER_GILLIAM",
+        "CHARACTER_GERIK"
+      ],
+      "supportExpBase": [
+        15,
+        15,
+        15,
+        15,
+        15
+      ],
+      "supportExpGrowth": [
+        8,
+        8,
+        8,
+        8,
+        8
+      ],
+      "supportCount": 5
+    },
+    {
+      "owner": "CHARACTER_KNOLL",
+      "symbol": "SupportData_Knoll",
+      "characters": [
+        "CHARACTER_NATASHA",
+        "CHARACTER_SYRENE",
+        "CHARACTER_SALEH",
+        "CHARACTER_LARACHEL",
+        "CHARACTER_EWAN"
+      ],
+      "supportExpBase": [
+        15,
+        15,
+        25,
+        25,
+        25
+      ],
+      "supportExpGrowth": [
+        8,
+        8,
+        15,
+        15,
+        15
+      ],
+      "supportCount": 5
+    },
+    {
+      "owner": "CHARACTER_CORMAG",
+      "symbol": "SupportData_Cormag",
+      "characters": [
+        "CHARACTER_AMELIA",
+        "CHARACTER_NATASHA",
+        "CHARACTER_DUESSEL",
+        "CHARACTER_KYLE",
+        "CHARACTER_TANA"
+      ],
+      "supportExpBase": [
+        15,
+        15,
+        15,
+        15,
+        25
+      ],
+      "supportExpGrowth": [
+        8,
+        8,
+        8,
+        8,
+        15
+      ],
+      "supportCount": 5
+    },
+    {
+      "owner": "CHARACTER_NATASHA",
+      "symbol": "SupportData_Natasha",
+      "characters": [
+        "CHARACTER_AMELIA",
+        "CHARACTER_DUESSEL",
+        "CHARACTER_KNOLL",
+        "CHARACTER_CORMAG",
+        "CHARACTER_MOULDER"
+      ],
+      "supportExpBase": [
+        15,
+        15,
+        15,
+        15,
+        15
+      ],
+      "supportExpGrowth": [
+        8,
+        8,
+        8,
+        8,
+        8
+      ],
+      "supportCount": 5
+    },
+    {
+      "owner": "CHARACTER_GILLIAM",
+      "symbol": "SupportData_Gilliam",
+      "characters": [
+        "CHARACTER_DUESSEL",
+        "CHARACTER_GARCIA",
+        "CHARACTER_KYLE"
+      ],
+      "supportExpBase": [
+        15,
+        15,
+        15
+      ],
+      "supportExpGrowth": [
+        8,
+        8,
+        8
+      ],
+      "supportCount": 3
+    },
+    {
+      "owner": "CHARACTER_ROSS",
+      "symbol": "SupportData_Ross",
+      "characters": [
+        "CHARACTER_AMELIA",
+        "CHARACTER_GARCIA",
+        "CHARACTER_INNES"
+      ],
+      "supportExpBase": [
+        15,
+        15,
+        15
+      ],
+      "supportExpGrowth": [
+        8,
+        8,
+        8
+      ],
+      "supportCount": 3
+    },
+    {
+      "owner": "CHARACTER_INNES",
+      "symbol": "SupportData_Innes",
+      "characters": [
+        "CHARACTER_COLM",
+        "CHARACTER_ROSS",
+        "CHARACTER_TANA"
+      ],
+      "supportExpBase": [
+        15,
+        15,
+        25
+      ],
+      "supportExpGrowth": [
+        8,
+        8,
+        15
+      ],
+      "supportCount": 3
+    },
+    {
+      "owner": "CHARACTER_MOULDER",
+      "symbol": "SupportData_Moulder",
+      "characters": [
+        "CHARACTER_NATASHA",
+        "CHARACTER_SYRENE",
+        "CHARACTER_ARTUR"
+      ],
+      "supportExpBase": [
+        15,
+        15,
+        15
+      ],
+      "supportExpGrowth": [
+        8,
+        8,
+        8
+      ],
+      "supportCount": 3
+    },
+    {
+      "owner": "CHARACTER_KYLE",
+      "symbol": "SupportData_Kyle",
+      "characters": [
+        "CHARACTER_CORMAG",
+        "CHARACTER_VANESSA",
+        "CHARACTER_GILLIAM"
+      ],
+      "supportExpBase": [
+        15,
+        15,
+        15
+      ],
+      "supportExpGrowth": [
+        8,
+        8,
+        8
+      ],
+      "supportCount": 3
+    },
+    {
+      "owner": "CHARACTER_FORDE",
+      "symbol": "SupportData_Forde",
+      "characters": [
+        "CHARACTER_AMELIA",
+        "CHARACTER_FRANZ",
+        "CHARACTER_VANESSA"
+      ],
+      "supportExpBase": [
+        15,
+        15,
+        15
+      ],
+      "supportExpGrowth": [
+        8,
+        8,
+        8
+      ],
+      "supportCount": 3
+    },
+    {
+      "owner": "CHARACTER_SYRENE",
+      "symbol": "SupportData_Syrene",
+      "characters": [
+        "CHARACTER_KNOLL",
+        "CHARACTER_MOULDER",
+        "CHARACTER_EWAN"
+      ],
+      "supportExpBase": [
+        15,
+        15,
+        25
+      ],
+      "supportExpGrowth": [
+        8,
+        8,
+        15
+      ],
+      "supportCount": 3
+    },
+    {
+      "owner": "CHARACTER_GARCIA",
+      "symbol": "SupportData_Garcia",
+      "characters": [
+        "CHARACTER_GILLIAM",
+        "CHARACTER_ROSS",
+        "CHARACTER_DOZLA"
+      ],
+      "supportExpBase": [
+        15,
+        15,
+        25
+      ],
+      "supportExpGrowth": [
+        8,
+        8,
+        15
+      ],
+      "supportCount": 3
+    },
+    {
+      "owner": "CHARACTER_GERIK",
+      "symbol": "SupportData_Gerik",
+      "characters": [
+        "CHARACTER_DUESSEL",
+        "CHARACTER_MARISA",
+        "CHARACTER_DOZLA"
+      ],
+      "supportExpBase": [
+        15,
+        15,
+        25
+      ],
+      "supportExpGrowth": [
+        8,
+        8,
+        15
+      ],
+      "supportCount": 3
+    },
+    {
+      "owner": "CHARACTER_TETHYS",
+      "symbol": "SupportData_Tethys",
+      "characters": [
+        "CHARACTER_MARISA",
+        "CHARACTER_COLM",
+        "CHARACTER_NEIMI"
+      ],
+      "supportExpBase": [
+        15,
+        15,
+        15
+      ],
+      "supportExpGrowth": [
+        8,
+        8,
+        8
+      ],
+      "supportCount": 3
+    },
+    {
+      "owner": "CHARACTER_MARISA",
+      "symbol": "SupportData_Marisa",
+      "characters": [
+        "CHARACTER_GERIK",
+        "CHARACTER_TETHYS",
+        "CHARACTER_TANA"
+      ],
+      "supportExpBase": [
+        15,
+        15,
+        25
+      ],
+      "supportExpGrowth": [
+        8,
+        8,
+        15
+      ],
+      "supportCount": 3
+    },
+    {
+      "owner": "CHARACTER_VANESSA",
+      "symbol": "SupportData_Vanessa",
+      "characters": [
+        "CHARACTER_FRANZ",
+        "CHARACTER_KYLE",
+        "CHARACTER_FORDE"
+      ],
+      "supportExpBase": [
+        15,
+        15,
+        15
+      ],
+      "supportExpGrowth": [
+        8,
+        8,
+        8
+      ],
+      "supportCount": 3
+    },
+    {
+      "owner": "CHARACTER_FRANZ",
+      "symbol": "SupportData_Franz",
+      "characters": [
+        "CHARACTER_NEIMI",
+        "CHARACTER_VANESSA",
+        "CHARACTER_FORDE"
+      ],
+      "supportExpBase": [
+        15,
+        15,
+        15
+      ],
+      "supportExpGrowth": [
+        8,
+        8,
+        8
+      ],
+      "supportCount": 3
+    },
+    {
+      "owner": "CHARACTER_NEIMI",
+      "symbol": "SupportData_Neimi",
+      "characters": [
+        "CHARACTER_COLM",
+        "CHARACTER_FRANZ",
+        "CHARACTER_TETHYS"
+      ],
+      "supportExpBase": [
+        15,
+        15,
+        15
+      ],
+      "supportExpGrowth": [
+        8,
+        8,
+        8
+      ],
+      "supportCount": 3
+    },
+    {
+      "owner": "CHARACTER_COLM",
+      "symbol": "SupportData_Colm",
+      "characters": [
+        "CHARACTER_NEIMI",
+        "CHARACTER_INNES",
+        "CHARACTER_TETHYS"
+      ],
+      "supportExpBase": [
+        15,
+        15,
+        15
+      ],
+      "supportExpGrowth": [
+        8,
+        8,
+        8
+      ],
+      "supportCount": 3
+    },
+    {
+      "owner": "CHARACTER_SALEH",
+      "symbol": "SupportData_Saleh",
+      "characters": [
+        "CHARACTER_KNOLL",
+        "CHARACTER_EWAN",
+        "CHARACTER_ARTUR"
+      ],
+      "supportExpBase": [
+        25,
+        25,
+        25
+      ],
+      "supportExpGrowth": [
+        15,
+        15,
+        15
+      ],
+      "supportCount": 3
+    },
+    {
+      "owner": "CHARACTER_EWAN",
+      "symbol": "SupportData_Ewan",
+      "characters": [
+        "CHARACTER_SALEH",
+        "CHARACTER_SYRENE",
+        "CHARACTER_KNOLL"
+      ],
+      "supportExpBase": [
+        25,
+        25,
+        25
+      ],
+      "supportExpGrowth": [
+        15,
+        15,
+        15
+      ],
+      "supportCount": 3
+    },
+    {
+      "owner": "CHARACTER_ARTUR",
+      "symbol": "SupportData_Artur",
+      "characters": [
+        "CHARACTER_MOULDER",
+        "CHARACTER_LARACHEL",
+        "CHARACTER_SALEH"
+      ],
+      "supportExpBase": [
+        15,
+        25,
+        25
+      ],
+      "supportExpGrowth": [
+        8,
+        15,
+        15
+      ],
+      "supportCount": 3
+    },
+    {
+      "owner": "CHARACTER_LARACHEL",
+      "symbol": "SupportData_LArachel",
+      "characters": [
+        "CHARACTER_KNOLL",
+        "CHARACTER_ARTUR",
+        "CHARACTER_DOZLA"
+      ],
+      "supportExpBase": [
+        25,
+        25,
+        25
+      ],
+      "supportExpGrowth": [
+        15,
+        15,
+        15
+      ],
+      "supportCount": 3
+    },
+    {
+      "owner": "CHARACTER_DOZLA",
+      "symbol": "SupportData_Dozla",
+      "characters": [
+        "CHARACTER_LARACHEL",
+        "CHARACTER_GERIK",
+        "CHARACTER_GARCIA"
+      ],
+      "supportExpBase": [
+        25,
+        25,
+        25
+      ],
+      "supportExpGrowth": [
+        15,
+        15,
+        15
+      ],
+      "supportCount": 3
+    },
+    {
+      "owner": "CHARACTER_TANA",
+      "symbol": "SupportData_Tana",
+      "characters": [
+        "CHARACTER_CORMAG",
+        "CHARACTER_MARISA",
+        "CHARACTER_INNES"
+      ],
+      "supportExpBase": [
+        25,
+        25,
+        25
+      ],
+      "supportExpGrowth": [
+        15,
+        15,
+        15
+      ],
+      "supportCount": 3
+    }
+  ]
+}

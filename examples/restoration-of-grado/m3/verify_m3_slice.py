@@ -176,9 +176,16 @@ def check_roster(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             raise M3VerificationError(f"{cid} ({slug}): portrait {by_id[cid]['portrait']} != {pid}")
         if int(by_id[cid].get("descTextId", 0)) < 3414:
             raise M3VerificationError(f"{cid}: retained stock descTextId")
+    sup_path = repo_root / "examples/restoration-of-grado/data/supports.json"
+    grado_sup_owners = (
+        {r["owner"]: r["symbol"] for r in json.loads(sup_path.read_text(encoding="utf-8"))["records"]}
+        if sup_path.is_file()
+        else {}
+    )
     for recruit_cid in ("CHARACTER_SYRENE", "CHARACTER_KYLE", "CHARACTER_GARCIA"):
-        if by_id[recruit_cid].get("supportData") is not None:
-            raise M3VerificationError(f"{recruit_cid}: retained stock supportData")
+        expected_sd = grado_sup_owners.get(recruit_cid)
+        if by_id[recruit_cid].get("supportData") != expected_sd:
+            raise M3VerificationError(f"{recruit_cid}: unexpected supportData {by_id[recruit_cid].get('supportData')!r}")
     return {"character_count": len(committed["characters"]), "m3_desc_and_portraits_verified": len(M3_PORTRAIT_SPECS)}
 
 

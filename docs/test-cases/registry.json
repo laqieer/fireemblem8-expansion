@@ -69,7 +69,8 @@
       "grado-m3-mid-campaign",
       "grado-m4-crisis-arc",
       "grado-m5-late-campaign",
-      "grado-m6-final-campaign"
+      "grado-m6-final-campaign",
+      "grado-m7-supports-endings"
     ],
     "deferred_issues": []
   },
@@ -209,6 +210,18 @@
       "status": "current",
       "required_cases": [
         "TC-GRADO-M6-001"
+      ]
+    },
+    {
+      "id": "grado-m7-supports-endings",
+      "title": "Restoration of Grado M7 supports (44 reciprocal C/B/A pairs, 132 conversations) and paired-ending overlays",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/335"
+      ],
+      "reference": "examples/restoration-of-grado/m7/README.md",
+      "status": "current",
+      "required_cases": [
+        "TC-GRADO-M7-001"
       ]
     },
     {
@@ -6514,6 +6527,40 @@
         {
           "command": "python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m6_endgame -v",
           "evidence": "scripts/localization/game_catalog/tests/test_grado_m6_endgame.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-GRADO-M7-001",
+      "title": "Verify Restoration of Grado M7 44-pair reciprocal supports, paired-ending overlays, reserved-ID exclusions, and trilingual textbox probes",
+      "feature_id": "grado-m7-supports-endings",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/335",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/311"
+      ],
+      "document": "examples/restoration-of-grado/m7/README.md",
+      "anchor": "tester-facing-case-tc-grado-m7-001",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; default en; 32M; epoch 256)",
+        "Negative controls FE8_PROJECT=default and FE8_PROJECT_PROFILE=reference (16M)"
+      ],
+      "purpose": "Prove Restoration of Grado M7 delivers all 44 adopted reciprocal C/B/A support chains (132 trilingual conversations across 26 playable owners: Core 5 degree 5, 21 others degree 3, 0 stale links on the other 230 characters), all 44 paired-ending overlays + 26 solo endings across all 4 parallel national endings with strict platonic/canon-safe returning-character policy (romantic ambiguity scoped solely to original x original SUP-033 Rein x Reva), exclusion of all 7 reserved SUP-* IDs, death and 4-axis core retirement paired-ending disqualification, and 2,265/2,265 native C trilingual pixel render probes.",
+      "prerequisites": "Clean checkout with modern arm-none-eabi toolchain, host C compiler, and headless libmGBA; no persistent SRAM required.",
+      "actions": "Run python3 examples/restoration-of-grado/m7/verify_m7_slice.py check-all, run python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m7_supports_endings -v, and build both primary (32 MiB) and reference (16 MiB) modern release ROMs.",
+      "expected_result": "All 26 playable owners validate against fe8.supports.v1 with 88 reciprocal edges and 0 stale links; 132 C/B/A conversations, 44 paired endings, and 26 solo endings link in gSupportTalkList and gCharacterEndings_*; paired endings overlay cleanly across all 4 parallel national endings without a hidden true ending; 2,265/2,265 native C render probes pass (<= 240px, 0 locale leakage); both primary (32 MiB) and reference (16 MiB) ROMs boot cleanly.",
+      "negative_control": "All 7 reserved SUP-* IDs and forbidden canon-overwriting pairs remain absent; B-rank-only pairs, dead partners (US_DEAD), and each of the 4 core retirement states (GRADO_STATE_RETREAT_* != 0 without US_DEAD) disqualify paired endings and fall back to solo endings; reference profile inherits stock supports and endings.",
+      "interactions": "Isolated behind FE8_PROJECT=restoration-of-grado using existing supports, chapterbundle, data_event_trigger.c, and ending_details.c provider seams; no new core compile flags.",
+      "save_compatibility": "Reuses existing packed support arrays and Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256 with no save layout or migration changes.",
+      "cleanup": "Host verification runs in temporary directories and leaves the repository clean.",
+      "limitations": "Covers the 26-character adopted M7 support graph; reserved SUP-* slots stay intentionally unassigned.",
+      "automation": [
+        {
+          "command": "python3 examples/restoration-of-grado/m7/verify_m7_slice.py check-all",
+          "evidence": "examples/restoration-of-grado/m7/verify_m7_slice.py"
+        },
+        {
+          "command": "python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m7_supports_endings -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_m7_supports_endings.py"
         }
       ]
     }

@@ -170,8 +170,15 @@ def check_roster(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             raise M4VerificationError(f"{cid} ({slug}): portrait {by_id[cid]['portrait']} != {pid}")
         if int(by_id[cid].get("descTextId", 0)) < 3414:
             raise M4VerificationError(f"{cid}: retained stock descTextId")
-    if by_id["CHARACTER_MOULDER"].get("supportData") is not None:
-        raise M4VerificationError("CHARACTER_MOULDER (Elna): retained stock supportData")
+    sup_path = repo_root / "examples/restoration-of-grado/data/supports.json"
+    grado_sup_owners = (
+        {r["owner"]: r["symbol"] for r in json.loads(sup_path.read_text(encoding="utf-8"))["records"]}
+        if sup_path.is_file()
+        else {}
+    )
+    expected_elna_sd = grado_sup_owners.get("CHARACTER_MOULDER")
+    if by_id["CHARACTER_MOULDER"].get("supportData") != expected_elna_sd:
+        raise M4VerificationError(f"CHARACTER_MOULDER (Elna): unexpected supportData {by_id['CHARACTER_MOULDER'].get('supportData')!r}")
     return {"character_count": len(committed["characters"]), "m4_desc_and_portraits_verified": len(M4_PORTRAIT_SPECS)}
 
 

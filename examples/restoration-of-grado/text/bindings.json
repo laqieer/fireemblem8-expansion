@@ -352,6 +352,36 @@
       "portrait_id": 76,
       "portrait_status": "authored-original",
       "slot": "OpenMidRight"
+    },
+    "CHAR-GERIK": {
+      "fid_token": "FID_Gerik",
+      "portrait_id": 27,
+      "portrait_status": "provisional-standin",
+      "slot": "OpenMidLeft"
+    },
+    "CHAR-TETHYS": {
+      "fid_token": "FID_Tethys",
+      "portrait_id": 28,
+      "portrait_status": "provisional-standin",
+      "slot": "OpenMidLeft"
+    },
+    "CHAR-MARISA": {
+      "fid_token": "FID_Marisa",
+      "portrait_id": 30,
+      "portrait_status": "provisional-standin",
+      "slot": "OpenMidLeft"
+    },
+    "CHAR-NEIMI": {
+      "fid_token": "FID_Neimi",
+      "portrait_id": 10,
+      "portrait_status": "provisional-standin",
+      "slot": "OpenMidLeft"
+    },
+    "CHAR-COLM": {
+      "fid_token": "FID_Colm",
+      "portrait_id": 12,
+      "portrait_status": "provisional-standin",
+      "slot": "OpenMidLeft"
     }
   },
   "short_ui_resources": [
@@ -1206,7 +1236,7 @@
       "msg_id": "0x01F5"
     }
   ],
-  "target_count": 554,
+  "target_count": 756,
   "segments": [
     {
       "segment_id": "UI-TITLE-CH-00",
@@ -10136,6 +10166,3168 @@
         "SYSTEM"
       ],
       "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH_FINAL.md#SCN-CHFINAL-END-RECKONING",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-001-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x022A",
+      "macro": "GRADO_MSG_SUP_001_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-AMELIA",
+        "CHAR-DUESSEL"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-001-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-001-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x022B",
+      "macro": "GRADO_MSG_SUP_001_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-AMELIA",
+        "CHAR-DUESSEL"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-001-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-001-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x022C",
+      "macro": "GRADO_MSG_SUP_001_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-AMELIA",
+        "CHAR-DUESSEL"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-001-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-002-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x022D",
+      "macro": "GRADO_MSG_SUP_002_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-AMELIA",
+        "CHAR-CORMAG"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-002-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-002-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x022E",
+      "macro": "GRADO_MSG_SUP_002_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-AMELIA",
+        "CHAR-CORMAG"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-002-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-002-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x022F",
+      "macro": "GRADO_MSG_SUP_002_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-AMELIA",
+        "CHAR-CORMAG"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-002-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-003-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0230",
+      "macro": "GRADO_MSG_SUP_003_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-AMELIA",
+        "CHAR-NATASHA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-003-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-003-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0231",
+      "macro": "GRADO_MSG_SUP_003_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-AMELIA",
+        "CHAR-NATASHA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-003-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-003-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0232",
+      "macro": "GRADO_MSG_SUP_003_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-AMELIA",
+        "CHAR-NATASHA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-003-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-006-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0233",
+      "macro": "GRADO_MSG_SUP_006_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-DUESSEL",
+        "CHAR-NATASHA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-006-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-006-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0234",
+      "macro": "GRADO_MSG_SUP_006_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-DUESSEL",
+        "CHAR-NATASHA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-006-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-006-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0235",
+      "macro": "GRADO_MSG_SUP_006_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-DUESSEL",
+        "CHAR-NATASHA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-006-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-007-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0236",
+      "macro": "GRADO_MSG_SUP_007_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-KNOLL",
+        "CHAR-NATASHA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-007-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-007-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0237",
+      "macro": "GRADO_MSG_SUP_007_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-KNOLL",
+        "CHAR-NATASHA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-007-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-007-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0238",
+      "macro": "GRADO_MSG_SUP_007_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-KNOLL",
+        "CHAR-NATASHA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-007-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-008-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0239",
+      "macro": "GRADO_MSG_SUP_008_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-CORMAG",
+        "CHAR-NATASHA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-008-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-008-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x023A",
+      "macro": "GRADO_MSG_SUP_008_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-CORMAG",
+        "CHAR-NATASHA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-008-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-008-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x023B",
+      "macro": "GRADO_MSG_SUP_008_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-CORMAG",
+        "CHAR-NATASHA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-008-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-009-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x023C",
+      "macro": "GRADO_MSG_SUP_009_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-CORMAG",
+        "CHAR-DUESSEL"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-009-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-009-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x023D",
+      "macro": "GRADO_MSG_SUP_009_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-CORMAG",
+        "CHAR-DUESSEL"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-009-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-009-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x023E",
+      "macro": "GRADO_MSG_SUP_009_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-CORMAG",
+        "CHAR-DUESSEL"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-009-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-010-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x023F",
+      "macro": "GRADO_MSG_SUP_010_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-AMELIA",
+        "CHAR-REVA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-010-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-010-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0240",
+      "macro": "GRADO_MSG_SUP_010_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-AMELIA",
+        "CHAR-REVA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-010-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-010-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0241",
+      "macro": "GRADO_MSG_SUP_010_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-AMELIA",
+        "CHAR-REVA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-010-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-011-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0242",
+      "macro": "GRADO_MSG_SUP_011_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-AMELIA",
+        "CHAR-PERRIN"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-011-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-011-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0243",
+      "macro": "GRADO_MSG_SUP_011_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-AMELIA",
+        "CHAR-PERRIN"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-011-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-011-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0244",
+      "macro": "GRADO_MSG_SUP_011_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-AMELIA",
+        "CHAR-PERRIN"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-011-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-012-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0245",
+      "macro": "GRADO_MSG_SUP_012_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-DUESSEL",
+        "CHAR-ODO"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-012-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-012-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0246",
+      "macro": "GRADO_MSG_SUP_012_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-DUESSEL",
+        "CHAR-ODO"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-012-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-012-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0247",
+      "macro": "GRADO_MSG_SUP_012_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-DUESSEL",
+        "CHAR-ODO"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-012-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-013-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0248",
+      "macro": "GRADO_MSG_SUP_013_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-DUESSEL",
+        "CHAR-GERIK"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-013-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-013-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0249",
+      "macro": "GRADO_MSG_SUP_013_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-DUESSEL",
+        "CHAR-GERIK"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-013-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-013-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x024A",
+      "macro": "GRADO_MSG_SUP_013_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-DUESSEL",
+        "CHAR-GERIK"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-013-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-014-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x024B",
+      "macro": "GRADO_MSG_SUP_014_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-KNOLL",
+        "CHAR-VERA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-014-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-014-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x024C",
+      "macro": "GRADO_MSG_SUP_014_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-KNOLL",
+        "CHAR-VERA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-014-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-014-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x024D",
+      "macro": "GRADO_MSG_SUP_014_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-KNOLL",
+        "CHAR-VERA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-014-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-015-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x024E",
+      "macro": "GRADO_MSG_SUP_015_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-KNOLL",
+        "CHAR-SALEH"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-015-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-015-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x024F",
+      "macro": "GRADO_MSG_SUP_015_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-KNOLL",
+        "CHAR-SALEH"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-015-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-015-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0250",
+      "macro": "GRADO_MSG_SUP_015_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-KNOLL",
+        "CHAR-SALEH"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-015-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-016-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0251",
+      "macro": "GRADO_MSG_SUP_016_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-KNOLL",
+        "CHAR-LARACHEL"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-016-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-016-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0252",
+      "macro": "GRADO_MSG_SUP_016_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-KNOLL",
+        "CHAR-LARACHEL"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-016-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-016-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0253",
+      "macro": "GRADO_MSG_SUP_016_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-KNOLL",
+        "CHAR-LARACHEL"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-016-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-017-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0254",
+      "macro": "GRADO_MSG_SUP_017_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-CORMAG",
+        "CHAR-FALK"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-017-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-017-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0255",
+      "macro": "GRADO_MSG_SUP_017_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-CORMAG",
+        "CHAR-FALK"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-017-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-017-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0256",
+      "macro": "GRADO_MSG_SUP_017_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-CORMAG",
+        "CHAR-FALK"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-017-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-019-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0257",
+      "macro": "GRADO_MSG_SUP_019_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-CORMAG",
+        "CHAR-TANA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-019-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-019-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0258",
+      "macro": "GRADO_MSG_SUP_019_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-CORMAG",
+        "CHAR-TANA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-019-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-019-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0259",
+      "macro": "GRADO_MSG_SUP_019_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-CORMAG",
+        "CHAR-TANA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-019-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-020-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x025A",
+      "macro": "GRADO_MSG_SUP_020_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-NATASHA",
+        "CHAR-ELNA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-020-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-020-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x025B",
+      "macro": "GRADO_MSG_SUP_020_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-NATASHA",
+        "CHAR-ELNA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-020-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-020-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x025C",
+      "macro": "GRADO_MSG_SUP_020_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-NATASHA",
+        "CHAR-ELNA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-020-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-023-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x025D",
+      "macro": "GRADO_MSG_SUP_023_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-GERIK",
+        "CHAR-MARISA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-023-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-023-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x025E",
+      "macro": "GRADO_MSG_SUP_023_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-GERIK",
+        "CHAR-MARISA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-023-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-023-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x025F",
+      "macro": "GRADO_MSG_SUP_023_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-GERIK",
+        "CHAR-MARISA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-023-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-024-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0260",
+      "macro": "GRADO_MSG_SUP_024_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-MARISA",
+        "CHAR-TETHYS"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-024-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-024-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0261",
+      "macro": "GRADO_MSG_SUP_024_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-MARISA",
+        "CHAR-TETHYS"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-024-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-024-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0262",
+      "macro": "GRADO_MSG_SUP_024_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-MARISA",
+        "CHAR-TETHYS"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-024-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-025-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0263",
+      "macro": "GRADO_MSG_SUP_025_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-MARISA",
+        "CHAR-TANA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-025-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-025-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0264",
+      "macro": "GRADO_MSG_SUP_025_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-MARISA",
+        "CHAR-TANA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-025-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-025-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0265",
+      "macro": "GRADO_MSG_SUP_025_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-MARISA",
+        "CHAR-TANA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-025-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-026-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0266",
+      "macro": "GRADO_MSG_SUP_026_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-NEIMI",
+        "CHAR-COLM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-026-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-026-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0267",
+      "macro": "GRADO_MSG_SUP_026_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-NEIMI",
+        "CHAR-COLM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-026-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-026-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0268",
+      "macro": "GRADO_MSG_SUP_026_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-NEIMI",
+        "CHAR-COLM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-026-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-027-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0269",
+      "macro": "GRADO_MSG_SUP_027_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-FRANZ",
+        "CHAR-NEIMI"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-027-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-027-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x026A",
+      "macro": "GRADO_MSG_SUP_027_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-FRANZ",
+        "CHAR-NEIMI"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-027-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-027-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x026B",
+      "macro": "GRADO_MSG_SUP_027_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-FRANZ",
+        "CHAR-NEIMI"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-027-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-028-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x026C",
+      "macro": "GRADO_MSG_SUP_028_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-FRANZ",
+        "CHAR-VANESSA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-028-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-028-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x026D",
+      "macro": "GRADO_MSG_SUP_028_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-FRANZ",
+        "CHAR-VANESSA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-028-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-028-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x026E",
+      "macro": "GRADO_MSG_SUP_028_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-FRANZ",
+        "CHAR-VANESSA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-028-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-029-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x026F",
+      "macro": "GRADO_MSG_SUP_029_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-FRANZ",
+        "CHAR-PERRIN"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-029-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-029-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0270",
+      "macro": "GRADO_MSG_SUP_029_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-FRANZ",
+        "CHAR-PERRIN"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-029-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-029-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0271",
+      "macro": "GRADO_MSG_SUP_029_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-FRANZ",
+        "CHAR-PERRIN"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-029-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-030-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0272",
+      "macro": "GRADO_MSG_SUP_030_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-COLM",
+        "CHAR-REIN"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-030-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-030-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0273",
+      "macro": "GRADO_MSG_SUP_030_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-COLM",
+        "CHAR-REIN"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-030-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-030-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0274",
+      "macro": "GRADO_MSG_SUP_030_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-COLM",
+        "CHAR-REIN"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-030-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-031-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0275",
+      "macro": "GRADO_MSG_SUP_031_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-ODO",
+        "CHAR-HALRIC"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-031-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-031-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0276",
+      "macro": "GRADO_MSG_SUP_031_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-ODO",
+        "CHAR-HALRIC"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-031-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-031-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0277",
+      "macro": "GRADO_MSG_SUP_031_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-ODO",
+        "CHAR-HALRIC"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-031-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-032-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0278",
+      "macro": "GRADO_MSG_SUP_032_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-REVA",
+        "CHAR-HALRIC"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-032-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-032-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0279",
+      "macro": "GRADO_MSG_SUP_032_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-REVA",
+        "CHAR-HALRIC"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-032-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-032-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x027A",
+      "macro": "GRADO_MSG_SUP_032_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-REVA",
+        "CHAR-HALRIC"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-032-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-033-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x027B",
+      "macro": "GRADO_MSG_SUP_033_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-REIN",
+        "CHAR-REVA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-033-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-033-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x027C",
+      "macro": "GRADO_MSG_SUP_033_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-REIN",
+        "CHAR-REVA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-033-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-033-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x027D",
+      "macro": "GRADO_MSG_SUP_033_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-REIN",
+        "CHAR-REVA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-033-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-034-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x027E",
+      "macro": "GRADO_MSG_SUP_034_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-ELNA",
+        "CHAR-VERA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-034-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-034-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x027F",
+      "macro": "GRADO_MSG_SUP_034_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-ELNA",
+        "CHAR-VERA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-034-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-034-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0280",
+      "macro": "GRADO_MSG_SUP_034_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-ELNA",
+        "CHAR-VERA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-034-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-036-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0281",
+      "macro": "GRADO_MSG_SUP_036_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-FALK",
+        "CHAR-VANESSA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-036-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-036-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0282",
+      "macro": "GRADO_MSG_SUP_036_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-FALK",
+        "CHAR-VANESSA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-036-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-036-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0283",
+      "macro": "GRADO_MSG_SUP_036_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-FALK",
+        "CHAR-VANESSA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-036-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-037-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0284",
+      "macro": "GRADO_MSG_SUP_037_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-ELNA",
+        "CHAR-ARTUR"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-037-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-037-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0285",
+      "macro": "GRADO_MSG_SUP_037_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-ELNA",
+        "CHAR-ARTUR"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-037-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-037-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0286",
+      "macro": "GRADO_MSG_SUP_037_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-ELNA",
+        "CHAR-ARTUR"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-037-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-038-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0287",
+      "macro": "GRADO_MSG_SUP_038_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-ARTUR",
+        "CHAR-LARACHEL"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-038-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-038-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0288",
+      "macro": "GRADO_MSG_SUP_038_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-ARTUR",
+        "CHAR-LARACHEL"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-038-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-038-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0289",
+      "macro": "GRADO_MSG_SUP_038_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-ARTUR",
+        "CHAR-LARACHEL"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-038-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-039-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x028A",
+      "macro": "GRADO_MSG_SUP_039_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-SALEH",
+        "CHAR-EWAN"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-039-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-039-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x028B",
+      "macro": "GRADO_MSG_SUP_039_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-SALEH",
+        "CHAR-EWAN"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-039-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-039-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x028C",
+      "macro": "GRADO_MSG_SUP_039_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-SALEH",
+        "CHAR-EWAN"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-039-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-040-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x028D",
+      "macro": "GRADO_MSG_SUP_040_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-EWAN",
+        "CHAR-VERA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-040-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-040-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x028E",
+      "macro": "GRADO_MSG_SUP_040_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-EWAN",
+        "CHAR-VERA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-040-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-040-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x028F",
+      "macro": "GRADO_MSG_SUP_040_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-EWAN",
+        "CHAR-VERA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-040-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-041-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0290",
+      "macro": "GRADO_MSG_SUP_041_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-LARACHEL",
+        "CHAR-DOZLA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-041-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-041-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0291",
+      "macro": "GRADO_MSG_SUP_041_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-LARACHEL",
+        "CHAR-DOZLA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-041-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-041-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0292",
+      "macro": "GRADO_MSG_SUP_041_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-LARACHEL",
+        "CHAR-DOZLA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-041-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-042-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0293",
+      "macro": "GRADO_MSG_SUP_042_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-DOZLA",
+        "CHAR-GERIK"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-042-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-042-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0294",
+      "macro": "GRADO_MSG_SUP_042_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-DOZLA",
+        "CHAR-GERIK"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-042-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-042-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0295",
+      "macro": "GRADO_MSG_SUP_042_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-DOZLA",
+        "CHAR-GERIK"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-042-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-043-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0296",
+      "macro": "GRADO_MSG_SUP_043_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-DOZLA",
+        "CHAR-HALRIC"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-043-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-043-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0297",
+      "macro": "GRADO_MSG_SUP_043_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-DOZLA",
+        "CHAR-HALRIC"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-043-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-043-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0298",
+      "macro": "GRADO_MSG_SUP_043_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-DOZLA",
+        "CHAR-HALRIC"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-043-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-044-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x0299",
+      "macro": "GRADO_MSG_SUP_044_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-SALEH",
+        "CHAR-ARTUR"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-044-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-044-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x029A",
+      "macro": "GRADO_MSG_SUP_044_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-SALEH",
+        "CHAR-ARTUR"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-044-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-044-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x029B",
+      "macro": "GRADO_MSG_SUP_044_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-SALEH",
+        "CHAR-ARTUR"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-044-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-046-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x029C",
+      "macro": "GRADO_MSG_SUP_046_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-TANA",
+        "CHAR-REIN"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-046-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-046-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x029D",
+      "macro": "GRADO_MSG_SUP_046_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-TANA",
+        "CHAR-REIN"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-046-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-046-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x029E",
+      "macro": "GRADO_MSG_SUP_046_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-TANA",
+        "CHAR-REIN"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-046-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-047-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x029F",
+      "macro": "GRADO_MSG_SUP_047_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-FALK",
+        "CHAR-ODO"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-047-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-047-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x02A0",
+      "macro": "GRADO_MSG_SUP_047_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-FALK",
+        "CHAR-ODO"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-047-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-047-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x02A1",
+      "macro": "GRADO_MSG_SUP_047_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-FALK",
+        "CHAR-ODO"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-047-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-048-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x02A2",
+      "macro": "GRADO_MSG_SUP_048_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-PERRIN",
+        "CHAR-VANESSA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-048-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-048-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x02A3",
+      "macro": "GRADO_MSG_SUP_048_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-PERRIN",
+        "CHAR-VANESSA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-048-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-048-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x02A4",
+      "macro": "GRADO_MSG_SUP_048_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-PERRIN",
+        "CHAR-VANESSA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-048-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-049-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x02A5",
+      "macro": "GRADO_MSG_SUP_049_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-KNOLL",
+        "CHAR-EWAN"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-049-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-049-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x02A6",
+      "macro": "GRADO_MSG_SUP_049_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-KNOLL",
+        "CHAR-EWAN"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-049-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-049-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x02A7",
+      "macro": "GRADO_MSG_SUP_049_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-KNOLL",
+        "CHAR-EWAN"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-049-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-050-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x02A8",
+      "macro": "GRADO_MSG_SUP_050_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-TETHYS",
+        "CHAR-COLM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-050-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-050-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x02A9",
+      "macro": "GRADO_MSG_SUP_050_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-TETHYS",
+        "CHAR-COLM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-050-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-050-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x02AA",
+      "macro": "GRADO_MSG_SUP_050_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-TETHYS",
+        "CHAR-COLM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-050-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-051-C",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x02AB",
+      "macro": "GRADO_MSG_SUP_051_C",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-NEIMI",
+        "CHAR-TETHYS"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-051-C",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-051-B",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x02AC",
+      "macro": "GRADO_MSG_SUP_051_B",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-NEIMI",
+        "CHAR-TETHYS"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-051-B",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SUP-051-A",
+      "kind": "scene",
+      "chapter": "CH-SUP",
+      "msg_id": "0x02AD",
+      "macro": "GRADO_MSG_SUP_051_A",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "CHAR-NEIMI",
+        "CHAR-TETHYS"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#SUP-051-A",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-001",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02AE",
+      "macro": "GRADO_MSG_END_PAIR_SUP_001",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-001",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-002",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02AF",
+      "macro": "GRADO_MSG_END_PAIR_SUP_002",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-002",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-003",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02B0",
+      "macro": "GRADO_MSG_END_PAIR_SUP_003",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-003",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-006",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02B1",
+      "macro": "GRADO_MSG_END_PAIR_SUP_006",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-006",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-007",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02B2",
+      "macro": "GRADO_MSG_END_PAIR_SUP_007",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-007",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-008",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02B3",
+      "macro": "GRADO_MSG_END_PAIR_SUP_008",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-008",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-009",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02B4",
+      "macro": "GRADO_MSG_END_PAIR_SUP_009",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-009",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-010",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02B5",
+      "macro": "GRADO_MSG_END_PAIR_SUP_010",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-010",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-011",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02B6",
+      "macro": "GRADO_MSG_END_PAIR_SUP_011",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-011",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-012",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02B7",
+      "macro": "GRADO_MSG_END_PAIR_SUP_012",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-012",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-013",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02B8",
+      "macro": "GRADO_MSG_END_PAIR_SUP_013",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-013",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-014",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02B9",
+      "macro": "GRADO_MSG_END_PAIR_SUP_014",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-014",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-015",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02BA",
+      "macro": "GRADO_MSG_END_PAIR_SUP_015",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-015",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-016",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02BB",
+      "macro": "GRADO_MSG_END_PAIR_SUP_016",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-016",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-017",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02BC",
+      "macro": "GRADO_MSG_END_PAIR_SUP_017",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-017",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-019",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02BD",
+      "macro": "GRADO_MSG_END_PAIR_SUP_019",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-019",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-020",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02BE",
+      "macro": "GRADO_MSG_END_PAIR_SUP_020",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-020",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-023",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02BF",
+      "macro": "GRADO_MSG_END_PAIR_SUP_023",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-023",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-024",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02C0",
+      "macro": "GRADO_MSG_END_PAIR_SUP_024",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-024",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-025",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02C1",
+      "macro": "GRADO_MSG_END_PAIR_SUP_025",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-025",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-026",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02C2",
+      "macro": "GRADO_MSG_END_PAIR_SUP_026",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-026",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-027",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02C3",
+      "macro": "GRADO_MSG_END_PAIR_SUP_027",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-027",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-028",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02C4",
+      "macro": "GRADO_MSG_END_PAIR_SUP_028",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-028",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-029",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02C5",
+      "macro": "GRADO_MSG_END_PAIR_SUP_029",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-029",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-030",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02C6",
+      "macro": "GRADO_MSG_END_PAIR_SUP_030",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-030",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-031",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02C7",
+      "macro": "GRADO_MSG_END_PAIR_SUP_031",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-031",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-032",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02C8",
+      "macro": "GRADO_MSG_END_PAIR_SUP_032",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-032",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-033",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02C9",
+      "macro": "GRADO_MSG_END_PAIR_SUP_033",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-033",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-034",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02CA",
+      "macro": "GRADO_MSG_END_PAIR_SUP_034",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-034",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-036",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02CB",
+      "macro": "GRADO_MSG_END_PAIR_SUP_036",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-036",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-037",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02CC",
+      "macro": "GRADO_MSG_END_PAIR_SUP_037",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-037",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-038",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02CD",
+      "macro": "GRADO_MSG_END_PAIR_SUP_038",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-038",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-039",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02CE",
+      "macro": "GRADO_MSG_END_PAIR_SUP_039",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-039",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-040",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02CF",
+      "macro": "GRADO_MSG_END_PAIR_SUP_040",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-040",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-041",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02D0",
+      "macro": "GRADO_MSG_END_PAIR_SUP_041",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-041",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-042",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02D1",
+      "macro": "GRADO_MSG_END_PAIR_SUP_042",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-042",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-043",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02D2",
+      "macro": "GRADO_MSG_END_PAIR_SUP_043",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-043",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-044",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02D3",
+      "macro": "GRADO_MSG_END_PAIR_SUP_044",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-044",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-046",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02D4",
+      "macro": "GRADO_MSG_END_PAIR_SUP_046",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-046",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-047",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02D5",
+      "macro": "GRADO_MSG_END_PAIR_SUP_047",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-047",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-048",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02D6",
+      "macro": "GRADO_MSG_END_PAIR_SUP_048",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-048",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-049",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02D7",
+      "macro": "GRADO_MSG_END_PAIR_SUP_049",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-049",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-050",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02D8",
+      "macro": "GRADO_MSG_END_PAIR_SUP_050",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-050",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-PAIR-SUP-051",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02D9",
+      "macro": "GRADO_MSG_END_PAIR_SUP_051",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-PAIR-SUP-051",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-SOLO-AMELIA",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02DA",
+      "macro": "GRADO_MSG_END_SOLO_AMELIA",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-SOLO-AMELIA",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-SOLO-DUESSEL",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02DB",
+      "macro": "GRADO_MSG_END_SOLO_DUESSEL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-SOLO-DUESSEL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-SOLO-KNOLL",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02DC",
+      "macro": "GRADO_MSG_END_SOLO_KNOLL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-SOLO-KNOLL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-SOLO-CORMAG",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02DD",
+      "macro": "GRADO_MSG_END_SOLO_CORMAG",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-SOLO-CORMAG",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-SOLO-NATASHA",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02DE",
+      "macro": "GRADO_MSG_END_SOLO_NATASHA",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-SOLO-NATASHA",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-SOLO-ODO",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02DF",
+      "macro": "GRADO_MSG_END_SOLO_ODO",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-SOLO-ODO",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-SOLO-REVA",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02E0",
+      "macro": "GRADO_MSG_END_SOLO_REVA",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-SOLO-REVA",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-SOLO-REIN",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02E1",
+      "macro": "GRADO_MSG_END_SOLO_REIN",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-SOLO-REIN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-SOLO-ELNA",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02E2",
+      "macro": "GRADO_MSG_END_SOLO_ELNA",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-SOLO-ELNA",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-SOLO-FALK",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02E3",
+      "macro": "GRADO_MSG_END_SOLO_FALK",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-SOLO-FALK",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-SOLO-PERRIN",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02E4",
+      "macro": "GRADO_MSG_END_SOLO_PERRIN",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-SOLO-PERRIN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-SOLO-VERA",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02E5",
+      "macro": "GRADO_MSG_END_SOLO_VERA",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-SOLO-VERA",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-SOLO-HALRIC",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02E6",
+      "macro": "GRADO_MSG_END_SOLO_HALRIC",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-SOLO-HALRIC",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-SOLO-GERIK",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02E7",
+      "macro": "GRADO_MSG_END_SOLO_GERIK",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-SOLO-GERIK",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-SOLO-TETHYS",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02E8",
+      "macro": "GRADO_MSG_END_SOLO_TETHYS",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-SOLO-TETHYS",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-SOLO-MARISA",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02E9",
+      "macro": "GRADO_MSG_END_SOLO_MARISA",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-SOLO-MARISA",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-SOLO-VANESSA",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02EA",
+      "macro": "GRADO_MSG_END_SOLO_VANESSA",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-SOLO-VANESSA",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-SOLO-FRANZ",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02EB",
+      "macro": "GRADO_MSG_END_SOLO_FRANZ",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-SOLO-FRANZ",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-SOLO-NEIMI",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02EC",
+      "macro": "GRADO_MSG_END_SOLO_NEIMI",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-SOLO-NEIMI",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-SOLO-COLM",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02ED",
+      "macro": "GRADO_MSG_END_SOLO_COLM",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-SOLO-COLM",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-SOLO-SALEH",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02EE",
+      "macro": "GRADO_MSG_END_SOLO_SALEH",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-SOLO-SALEH",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-SOLO-EWAN",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02EF",
+      "macro": "GRADO_MSG_END_SOLO_EWAN",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-SOLO-EWAN",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-SOLO-ARTUR",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02F0",
+      "macro": "GRADO_MSG_END_SOLO_ARTUR",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-SOLO-ARTUR",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-SOLO-LARACHEL",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02F1",
+      "macro": "GRADO_MSG_END_SOLO_LARACHEL",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-SOLO-LARACHEL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-SOLO-DOZLA",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02F2",
+      "macro": "GRADO_MSG_END_SOLO_DOZLA",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-SOLO-DOZLA",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "END-SOLO-TANA",
+      "kind": "scene",
+      "chapter": "CH-FINAL",
+      "msg_id": "0x02F3",
+      "macro": "GRADO_MSG_END_SOLO_TANA",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#END-SOLO-TANA",
       "lqa_status": "ai-lqa-accepted"
     }
   ]

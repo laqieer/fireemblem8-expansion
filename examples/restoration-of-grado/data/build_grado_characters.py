@@ -540,7 +540,21 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
         stock["characters"][npc_idx]["nameTextId"] = msg_ids["UI-NAME-NPC-CH04-CIVILIAN"]
         stock["characters"][npc_idx]["descTextId"] = msg_ids["UI-DESC-NPC-CH04-CIV"]
 
+    # 9. M7 (#335): bind authoritative SupportData_* strictly to the 26 playable
+    # Grado characters and strip stale vanilla supportData from all other 230 rows.
+    sup_doc = json.loads(
+        (repo_root / "examples/restoration-of-grado/data/supports.json").read_text(encoding="utf-8")
+    )
+    playable_support_map = {rec["owner"]: rec["symbol"] for rec in sup_doc["records"]}
+    for row in stock["characters"]:
+        char_key = row.get("character")
+        if char_key in playable_support_map:
+            row["supportData"] = playable_support_map[char_key]
+        else:
+            row.pop("supportData", None)
+
     return stock
+
 
 
 def main() -> int:
