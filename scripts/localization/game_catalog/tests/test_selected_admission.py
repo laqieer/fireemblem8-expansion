@@ -4521,6 +4521,60 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
                 validate_compiled_references(ctx, target_count=3)
 
+            # 40 (Round-45 — review 6348079076 / 4927077050):
+            # Equality (`==`, `!=`), relational (`<`, `>`), and logical-negation (`!`)
+            # expressions over known scalars fail closed in direct calls, temporaries,
+            # and retained-field pointer assignments.
+            src.write_text(
+                '#include "global.h"\n'
+                "void EqDirectBad(void) { int id = 0; GetStringFromIndex(id == 0); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=1)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "void NotDirectBad(void) { int id = 0; GetStringFromIndex(!id); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=1)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "void EqTempBad(void) { int id = 0; int copy = (id == 0); GetStringFromIndex(copy); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=1)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "void NotTempBad(void) { int id = 0; int copy = !id; GetStringFromIndex(copy); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=1)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "struct CmpRow { u16 msgId; };\n"
+                "void EqPtrFieldBad(struct CmpRow *row) { int id = 0; row->msgId = (id == 0); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved mutation"):
+                validate_compiled_references(ctx, target_count=1)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "struct CmpRow { u16 msgId; };\n"
+                "void NotPtrFieldBad(struct CmpRow *row) { int id = 0; row->msgId = !id; }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved mutation"):
+                validate_compiled_references(ctx, target_count=1)
+
 
 if __name__ == "__main__":
     unittest.main()
