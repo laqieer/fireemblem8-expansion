@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 12
+OBSERVATION_SCHEMA_VERSION = 13
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 
 # Exact item-index article rules from src/bmitem.c:GetItemNameWithArticle.
@@ -1496,9 +1496,11 @@ def _decode_eventscr_ir(
         _emit_continuation(tid, kind, c_cnt, sk, t_mode)
         if q_calls:
             q_unit, q_sym, q_entry = q_calls[0]
+            # CallNextQueuedEvent -> EventEngine_Create resets activeTextType to TALK
+            # while preserving shared gEventSlots (src/event.c:228-268).
             stack.append((
                 q_unit, q_sym, q_entry, q_entry, (), None, None, 0, False,
-                a_mode, t_mode, sl, q_calls[1:],
+                int(EventTextMode.TALK), int(EventTextMode.TALK), sl, q_calls[1:],
             ))
 
     while stack:
@@ -1649,7 +1651,8 @@ def _decode_eventscr_ir(
                                 "does not land on an EventScr instruction boundary"
                             ) from err
                     q_item = (q_unit, q_sym, q_entry_pc)
-                    if q_item not in next_queued and len(next_queued) < 4:
+                    # EnqueueEventCall preserves duplicate calls in a 16-entry FIFO (src/event.c:209-226).
+                    if len(next_queued) < 16:
                         if called_targets_out is not None:
                             called_targets_out.add(q_callee)
                         next_queued = (*next_queued, q_item)

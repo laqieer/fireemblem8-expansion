@@ -3560,6 +3560,67 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             )
             self.assertEqual(en_rep["target_count"], 2)
 
+            # 16 (Round-30):
+            # (a) Duplicate 0x0B EvtEnqueueCallDirectly calls preserve multiplicity (4922723667)!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "static const EventScr gIncAndShow[] = {\n"
+                "    SVAL(1, 1)\n"
+                "    SADD(2, 2, 1)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n"
+                "const EventScr gDupQueueCaller[] = {\n"
+                "    SVAL(2, 97)\n"
+                "    EvtEnqueueCallDirectly(gIncAndShow)\n"
+                "    EvtEnqueueCallDirectly(gIncAndShow)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "0x0063.*outside the active message set"):
+                validate_compiled_references(ctx, target_count=99)
+
+            # (b) 5th..16th queued scripts are preserved and checked (16-entry FIFO, 4922723667)!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "static const EventScr gNoOpQ[] = { ENDA };\n"
+                "static const EventScr gFifthBad[] = { TEXTSHOW(99) REMA ENDA };\n"
+                "const EventScr gFiveQueuedCaller[] = {\n"
+                "    EvtEnqueueCallDirectly(gNoOpQ)\n"
+                "    EvtEnqueueCallDirectly(gNoOpQ)\n"
+                "    EvtEnqueueCallDirectly(gNoOpQ)\n"
+                "    EvtEnqueueCallDirectly(gNoOpQ)\n"
+                "    EvtEnqueueCallDirectly(gFifthBad)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "0x0063.*outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (c) Queued script resets active_mode/text_mode to TALK while preserving slots (4922723715)!
+            from scripts.localization.game_catalog.control_streams import EventTextMode
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "static const EventScr gQueuedTalk[] = {\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n"
+                "const EventScr gTutorialQueuesTalk[] = {\n"
+                "    SVAL(2, 1)\n"
+                "    TUTORIALTEXTBOXSTART\n"
+                "    EvtEnqueueCallDirectly(gQueuedTalk)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            conts_qt, _ = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, conts_qt)
+            self.assertEqual({m.text_mode for m in conts_qt[1]}, {EventTextMode.TALK})
+
 
 if __name__ == "__main__":
     unittest.main()
