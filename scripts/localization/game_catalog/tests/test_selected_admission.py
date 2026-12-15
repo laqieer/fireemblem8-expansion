@@ -3433,6 +3433,39 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
                 validate_compiled_references(ctx, target_count=3)
 
+            # 33 (Round-28). (a) EvtGetCursorPosition (0x3C sub 0) invalidates stale slot C so a
+            # subsequent branch cannot hide a reachable TEXTSHOW(99), and (b) REMOVEPORTRAITS (mode 1)
+            # from mode 0 tears down active dialogue matching Event1A_TEXTSTART (continuation_count == 0)!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gCursorClearsSlotC[] = {\n"
+                "    SVAL(EVT_SLOT_2, 1)\n"
+                "    SVAL(EVT_SLOT_C, 1)\n"
+                "    EvtGetCursorPosition\n"
+                "    BEQ(1, EVT_SLOT_2, EVT_SLOT_C)\n"
+                "    TEXTSHOW(99)\n"
+                "    LABEL(1)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gRemovePortraitsEndsTalk[] = {\n"
+                "    TEXTSHOW(1)\n"
+                "    REMOVEPORTRAITS\n"
+                "    TEXTCONT\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            conts_rp, _ = validate_compiled_references(ctx, target_count=3)
+            self.assertEqual({m.continuation_count for m in conts_rp[1]}, {0})
+
 
 if __name__ == "__main__":
     unittest.main()
