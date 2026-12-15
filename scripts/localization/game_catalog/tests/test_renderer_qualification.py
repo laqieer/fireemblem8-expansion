@@ -4958,6 +4958,52 @@ class RendererQualificationTests(unittest.TestCase):
                     ctx, target_count=16, return_renderer_observations=True
                 )
 
+            # PR #531 Round-41 regressions:
+            # (a) Unresolved reaching InitText allocation fails closed instead of falling back to an older wider bound (4926868191)
+            # (b) InitSpriteText remains supported without failing unresolved-width check (4926868191)
+            # (c) SetTextFontGlyphs(1) (TEXT_GLYPHS_TALK) routes enclosing Text draws to direct_talk_single_line + width bound (4926868268)
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawUnresolvedAlloc(int flag, int width) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    if (flag)\n"
+                "        InitText(&th, width);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved Text allocation width"):
+                validate_compiled_references(
+                    ctx, target_count=16, return_renderer_observations=True
+                )
+
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawTalkAndSprite(struct Text *sp) {\n"
+                "    struct Text th;\n"
+                "    InitSpriteText(sp);\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    Text_DrawString(sp, GetStringFromIndex(1));\n"
+                "    InitText(&th, 6);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(2));\n"
+                "    SetTextFontGlyphs(0);\n"
+                "    ClearText(&th);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(3));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r41 = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertIn(1, robs_r41["direct_talk_single_line"])
+            self.assertNotIn(1, robs_r41["direct_system"])
+            self.assertIn(2, robs_r41["direct_talk_single_line"])
+            self.assertEqual(robs_r41["direct_talk_single_line_widths"].get(2), 48)
+            self.assertIn(3, robs_r41["direct_system"])
+            self.assertNotIn(3, robs_r41["direct_talk_single_line"])
+            self.assertEqual(robs_r41["direct_system_widths"].get(3), 48)
+
 
 if __name__ == "__main__":
     unittest.main()

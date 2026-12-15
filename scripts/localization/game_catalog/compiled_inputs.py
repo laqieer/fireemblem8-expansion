@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 40
+OBSERVATION_SCHEMA_VERSION = 41
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -6400,11 +6400,13 @@ def _parse_tree_original(
             parsed = _parse_int_lit_simple(expr_txt)
             return parsed == 0
 
-        text_alloc_events: list[tuple[int, str, int | None]] = []
+        text_alloc_events: list[tuple[int, str, int | str]] = []
         text_cursor_events: list[tuple[int, str, str, int | None]] = []
+        text_glyph_style_events: list[tuple[int, str]] = []
         _TEXT_EVENT_RE = re.compile(
             r"\b("
             r"InitText|InitTextDb|InitSpriteText|ClearText|SpriteText_Clear|"
+            r"SetTextFontGlyphs|"
             r"Text_SetCursor|Text_SetParams|Text_Skip|"
             r"Text_DrawString|Text_AppendString|Text_DrawNumber|Text_DrawNumberOrSpace|"
             r"Text_DrawNumberOrBlank|Text_DrawCharacter|Text_DrawStringASCII|"
@@ -6421,6 +6423,15 @@ def _parse_tree_original(
             th_args = _split_top_level(block[th_open + 1 : th_close], ",")
             if not th_args:
                 continue
+            if th_fn == "SetTextFontGlyphs":
+                gval = _parse_int_lit_simple(th_args[0])
+                if gval == 1:
+                    text_glyph_style_events.append((th_m.start(), "talk"))
+                elif gval == 0:
+                    text_glyph_style_events.append((th_m.start(), "system"))
+                else:
+                    text_glyph_style_events.append((th_m.start(), "both"))
+                continue
             if th_fn == "PutDrawText" and _is_null_text_handle(th_args[0]):
                 continue
             hkey = _norm_text_handle(th_args[0])
@@ -6428,9 +6439,9 @@ def _parse_tree_original(
                 continue
             if th_fn in ("InitText", "InitTextDb") and len(th_args) >= 2:
                 tw = _parse_int_lit_simple(th_args[1])
-                text_alloc_events.append((th_m.start(), hkey, tw * 8 if tw is not None else None))
+                text_alloc_events.append((th_m.start(), hkey, tw * 8 if tw is not None else "unresolved"))
             elif th_fn == "InitSpriteText":
-                text_alloc_events.append((th_m.start(), hkey, None))
+                text_alloc_events.append((th_m.start(), hkey, "sprite"))
             elif th_fn in ("ClearText", "SpriteText_Clear"):
                 text_cursor_events.append((th_m.start(), hkey, "set", 0))
             elif th_fn in ("Text_SetCursor", "Text_SetParams") and len(th_args) >= 2:
@@ -6531,9 +6542,25 @@ def _parse_tree_original(
                     return False
             return True
 
-        # Sentinel returned by _enclosing_call_pixel_cap when a tracked Text handle
-        # has an unproven cursor position (non-literal cursor/skip or prior draw without reset).
+        # Sentinels returned by _enclosing_call_pixel_cap when a tracked Text handle
+        # has an unproven cursor position or an unresolved InitText/InitTextDb width (4926868191).
         _UNKNOWN_TEXT_CURSOR_SENTINEL = -2000000
+        _UNKNOWN_TEXT_ALLOC_SENTINEL = -3000000
+
+        def _reaching_glyph_styles(enc_pos: int) -> tuple[str, ...]:
+            styles: set[str] = {"system"}
+            for gpos, gkind in text_glyph_style_events:
+                if gpos >= enc_pos:
+                    continue
+                if _is_disjoint_if_else(gpos, enc_pos):
+                    continue
+                if gkind == "both":
+                    styles = {"system", "talk"}
+                elif _event_dominates(gpos, enc_pos):
+                    styles = {gkind}
+                else:
+                    styles.add(gkind)
+            return tuple(sorted(styles))
 
         def _resolve_handle_capacity(
             hkey: str,
@@ -6548,7 +6575,7 @@ def _parse_tree_original(
                 return -1
             if has_explicit_x and centered_spec is not None and (centered_spec[0] < 0 or centered_spec[1] < 0):
                 return -1
-            reaching_allocs: list[tuple[int, int | None]] = []
+            reaching_allocs: list[tuple[int, int | str]] = []
             for apos, ahkey, apx in text_alloc_events:
                 if apos >= enc_pos or ahkey != hkey:
                     continue
@@ -6558,7 +6585,11 @@ def _parse_tree_original(
                     reaching_allocs = [(apos, apx)]
                 else:
                     reaching_allocs.append((apos, apx))
-            known_allocs = [(apos, apx) for apos, apx in reaching_allocs if apx is not None]
+            # Fail closed if any reaching InitText/InitTextDb allocation has an unresolved width,
+            # while distinguishing the supported InitSpriteText case (4926868191).
+            if any(apx == "unresolved" for _, apx in reaching_allocs):
+                return _UNKNOWN_TEXT_ALLOC_SENTINEL
+            known_allocs = [(apos, apx) for apos, apx in reaching_allocs if isinstance(apx, int)]
             if not known_allocs:
                 return None
             worst_rem: int | None = None
@@ -6655,9 +6686,17 @@ def _parse_tree_original(
             if s_close is not None:
                 enc_args = _split_top_level(block[s_open + 1 : s_close], ",")
                 enc_px = _enclosing_call_pixel_cap(enc_fn, enc_call.start(), enc_args)
-                enclosing_getstring_spans.append((
-                    s_open, s_close, enc_fn, _ENCLOSING_GETSTRING_CONSUMERS[enc_fn], enc_px,
-                ))
+                base_role = _ENCLOSING_GETSTRING_CONSUMERS[enc_fn]
+                if base_role == "single_line_system":
+                    for st_kind in _reaching_glyph_styles(enc_call.start()):
+                        eff_role = "single_line_talk" if st_kind == "talk" else "single_line_system"
+                        enclosing_getstring_spans.append((
+                            s_open, s_close, enc_fn, eff_role, enc_px,
+                        ))
+                else:
+                    enclosing_getstring_spans.append((
+                        s_open, s_close, enc_fn, base_role, enc_px,
+                    ))
 
         # 2. Inspect direct text/shop calls within this function block (scanning masked_block
         #    so quoted string literals never match as calls), binding each array operand,
@@ -6778,18 +6817,21 @@ def _parse_tree_original(
             enclosing_renderers: list[list[Any]] = []
             if func_name == "GetStringFromIndex":
                 best_span: int | None = None
-                direct_enc: tuple[str, str, int | None] | None = None
+                direct_encs: list[tuple[str, str, int | None]] = []
                 for s_open, s_close, e_fn, e_role, e_px in enclosing_getstring_spans:
                     if s_open < call_pos < s_close:
                         span_len = s_close - s_open
                         if best_span is None or span_len < best_span:
                             best_span = span_len
-                            direct_enc = (e_fn, e_role, e_px)
-                if direct_enc is not None:
-                    entry_enc: list[Any] = [direct_enc[0], direct_enc[1]]
-                    if direct_enc[2] is not None:
-                        entry_enc.append(direct_enc[2])
-                    enclosing_renderers.append(entry_enc)
+                            direct_encs = [(e_fn, e_role, e_px)]
+                        elif span_len == best_span:
+                            direct_encs.append((e_fn, e_role, e_px))
+                for de_fn, de_role, de_px in direct_encs:
+                    entry_enc: list[Any] = [de_fn, de_role]
+                    if de_px is not None:
+                        entry_enc.append(de_px)
+                    if entry_enc not in enclosing_renderers:
+                        enclosing_renderers.append(entry_enc)
                 # Propagate local pointer assignments (e.g. `str = GetStringFromIndex(0x5AD);
                 # Text_InsertDrawString(th, x, c, str);` in src/uisupport.c:358-359).
                 stmt_sep = max(
@@ -9288,6 +9330,7 @@ def extract_renderer_observations(
     direct_single_line_system: dict[int, set[str]] = {}
     direct_talk: dict[int, set[str]] = {}
     direct_talk_single_line: dict[int, set[str]] = {}
+    direct_talk_single_line_widths: dict[int, int] = {}
     choice_entry_pairs: set[tuple[int, int]] = set()
     direct_box: dict[int, set[str]] = {}
     direct_helpbox: dict[int, set[str]] = {}
@@ -9344,15 +9387,14 @@ def extract_renderer_observations(
                     direct_talk.setdefault(tid, set()).add(
                         f"{enc_fn_i or 'StartTalkExt'}({fn}) consumer in {src}"
                     )
-                elif enc_role_i == "single_line_system":
+                elif enc_role_i in ("single_line_system", "single_line_talk"):
                     enc_label = enc_fn_i or "Text_DrawString"
-                    direct_system.setdefault(tid, set()).add(
-                        f"{enc_label}({fn}) system consumer in {src}"
-                    )
-                    direct_single_line_system.setdefault(tid, set()).add(
-                        f"{enc_label}({fn}) single-line system consumer in {src}"
-                    )
                     if isinstance(enc_px_i, int):
+                        if enc_px_i <= -3000000:
+                            raise CompiledInputError(
+                                f"{src}: {caller} -> {enc_label}({fn}) has unresolved Text allocation width "
+                                f"for message ID 0x{tid:04X}"
+                            )
                         if enc_px_i <= -2000000:
                             raise CompiledInputError(
                                 f"{src}: {caller} -> {enc_label}({fn}) has unproven Text cursor/remaining "
@@ -9363,16 +9405,39 @@ def extract_renderer_observations(
                                 f"{src}: {caller} -> {enc_label}({fn}) has out-of-range Text allocation/cursor "
                                 f"(remaining_px={enc_px_i}) for message ID 0x{tid:04X}"
                             )
-                        prev_sys = direct_system_widths.get(tid)
-                        direct_system_widths[tid] = (
-                            enc_px_i if prev_sys is None else min(prev_sys, enc_px_i)
+                    if enc_role_i == "single_line_talk":
+                        direct_talk_single_line.setdefault(tid, set()).add(
+                            f"{enc_label}({fn}) single-line Talk-font consumer in {src}"
                         )
-                    if caller in _CALLER_ENCLOSING_SYSTEM_PIXEL_LIMITS:
-                        c_cap = _CALLER_ENCLOSING_SYSTEM_PIXEL_LIMITS[caller]
-                        prev_sys = direct_system_widths.get(tid)
-                        direct_system_widths[tid] = (
-                            c_cap if prev_sys is None else min(prev_sys, c_cap)
+                        if isinstance(enc_px_i, int):
+                            prev_tk = direct_talk_single_line_widths.get(tid)
+                            direct_talk_single_line_widths[tid] = (
+                                enc_px_i if prev_tk is None else min(prev_tk, enc_px_i)
+                            )
+                        if caller in _CALLER_ENCLOSING_SYSTEM_PIXEL_LIMITS:
+                            c_cap = _CALLER_ENCLOSING_SYSTEM_PIXEL_LIMITS[caller]
+                            prev_tk = direct_talk_single_line_widths.get(tid)
+                            direct_talk_single_line_widths[tid] = (
+                                c_cap if prev_tk is None else min(prev_tk, c_cap)
+                            )
+                    else:
+                        direct_system.setdefault(tid, set()).add(
+                            f"{enc_label}({fn}) system consumer in {src}"
                         )
+                        direct_single_line_system.setdefault(tid, set()).add(
+                            f"{enc_label}({fn}) single-line system consumer in {src}"
+                        )
+                        if isinstance(enc_px_i, int):
+                            prev_sys = direct_system_widths.get(tid)
+                            direct_system_widths[tid] = (
+                                enc_px_i if prev_sys is None else min(prev_sys, enc_px_i)
+                            )
+                        if caller in _CALLER_ENCLOSING_SYSTEM_PIXEL_LIMITS:
+                            c_cap = _CALLER_ENCLOSING_SYSTEM_PIXEL_LIMITS[caller]
+                            prev_sys = direct_system_widths.get(tid)
+                            direct_system_widths[tid] = (
+                                c_cap if prev_sys is None else min(prev_sys, c_cap)
+                            )
             return
         if arg_index is None:
             args = DIRECT_MESSAGE_CALLS.get(fn, ())
@@ -9830,6 +9895,7 @@ def extract_renderer_observations(
         "direct_talk_single_line": {
             k: tuple(sorted(v)) for k, v in sorted(direct_talk_single_line.items())
         },
+        "direct_talk_single_line_widths": dict(sorted(direct_talk_single_line_widths.items())),
         "choice_entry_pairs": tuple(sorted(choice_entry_pairs)),
         "direct_box": {k: tuple(sorted(v)) for k, v in sorted(direct_box.items())},
         "direct_helpbox": {k: tuple(sorted(v)) for k, v in sorted(direct_helpbox.items())},
