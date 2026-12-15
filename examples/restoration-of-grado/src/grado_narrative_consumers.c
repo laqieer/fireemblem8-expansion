@@ -7,19 +7,20 @@
 #include "helpbox.h"
 #include "constants/msg.h"
 
-const struct CharacterData gGradoNarrativeCharacters[12] = {
+const struct CharacterData gGradoNarrativeCharacters[13] = {
     [0] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_AMELIA },
     [1] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_DUESSEL },
     [2] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_NATASHA },
     [3] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_KNOLL },
-    [4] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_REVA },
-    [5] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_ODO },
-    [6] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_PERRIN },
-    [7] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_RODERICH },
-    [8] = { .nameTextId = GRADO_MSG_UI_NAME_NPC_CH02_INGRID },
-    [9] = { .nameTextId = GRADO_MSG_UI_NAME_BOSS_CH00_RAIDER },
-    [10] = { .nameTextId = GRADO_MSG_UI_NAME_BOSS_CH02_DRUS },
-    [11] = { .nameTextId = GRADO_MSG_UI_NAME_NPC_CH00_CORTEGE },
+    [4] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_REVA, .descTextId = GRADO_MSG_UI_DESC_CHAR_REVA },
+    [5] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_ODO, .descTextId = GRADO_MSG_UI_DESC_CHAR_ODO },
+    [6] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_PERRIN, .descTextId = GRADO_MSG_UI_DESC_CHAR_PERRIN },
+    [7] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_RODERICH, .descTextId = GRADO_MSG_UI_DESC_CHAR_RODERICH },
+    [8] = { .nameTextId = GRADO_MSG_UI_NAME_NPC_CH02_INGRID, .descTextId = GRADO_MSG_UI_DESC_NPC_CH02_INGRID },
+    [9] = { .nameTextId = GRADO_MSG_UI_NAME_BOSS_CH00_RAIDER, .descTextId = GRADO_MSG_UI_DESC_BOSS_CH00_RAIDER },
+    [10] = { .nameTextId = GRADO_MSG_UI_NAME_BOSS_CH02_DRUS, .descTextId = GRADO_MSG_UI_DESC_BOSS_CH02_DRUS },
+    [11] = { .nameTextId = GRADO_MSG_UI_NAME_NPC_CH00_CORTEGE, .descTextId = GRADO_MSG_UI_DESC_NPC_CH00_CORTEGE },
+    [12] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_AMELIA, .descTextId = GRADO_MSG_UI_DESC_ENEMY_CH00_RAIDER },
 };
 
 CONST_DATA EventScr EventScr_GRADO_MSG_SCN_CH00_OPEN_01[] = {

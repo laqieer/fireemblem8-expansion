@@ -305,6 +305,7 @@ def check_roster_contract(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         raise M1VerificationError("examples/restoration-of-grado/data/characters.json is out of sync with build_grado_characters.py")
 
     by_id = {r["character"]: r for r in committed["characters"] if "character" in r}
+    by_cid = {r["characterId"]: r for r in committed["characters"] if "characterId" in r}
     amelia = by_id["CHARACTER_AMELIA"]
     if "CA_LORD" not in amelia.get("attributes", []):
         raise M1VerificationError("Amelia missing CA_LORD attribute in Grado characters.json")
@@ -317,10 +318,38 @@ def check_roster_contract(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     for cid, pid in expected_portraits.items():
         if by_id[cid].get("portrait") != pid:
             raise M1VerificationError(f"{cid} portrait {by_id[cid].get('portrait')} != expected {pid}")
+
+    # Verify every remapped M1 character binds its project-authored GRADO_MSG_UI_DESC_* ID (>= 3414)
+    # rather than retaining a stock FE8 description (e.g. Frelia/Renais/Rausten/Carcino/Vigarde) or 0.
+    msg_ids = mod._load_grado_msg_ids(repo_root)
+    base_count = 3414
+    expected_remapped_descs: dict[str, tuple[dict[str, Any], str]] = {
+        "CHARACTER_GILLIAM": (by_id["CHARACTER_GILLIAM"], "UI-DESC-CHAR-ODO"),
+        "CHARACTER_FORDE": (by_id["CHARACTER_FORDE"], "UI-DESC-CHAR-PERRIN"),
+        "CHARACTER_ROSS": (by_id["CHARACTER_ROSS"], "UI-DESC-CHAR-REVA"),
+        "CHARACTER_VIGARDE": (by_id["CHARACTER_VIGARDE"], "UI-DESC-CHAR-RODERICH"),
+        "CHARACTER_MANSEL": (by_id["CHARACTER_MANSEL"], "UI-DESC-NPC-CH02-INGRID"),
+        "CHARACTER_ONEILL": (by_id["CHARACTER_ONEILL"], "UI-DESC-BOSS-CH00-RAIDER"),
+        "CHARACTER_BREGUET": (by_id["CHARACTER_BREGUET"], "UI-DESC-BOSS-CH02-DRUS"),
+        "CHARACTER_CITIZEN": (by_id["CHARACTER_CITIZEN"], "UI-DESC-NPC-CH00-CORTEGE"),
+        "CHARACTER_BANDIT_CH5": (by_id["CHARACTER_BANDIT_CH5"], "UI-DESC-ENEMY-CH00-RAIDER"),
+        "CHARACTER_0x67": (by_cid[0x67], "UI-DESC-ENEMY-CH00-RAIDER"),
+    }
+    verified_descs: dict[str, int] = {}
+    for label, (row, seg_id) in expected_remapped_descs.items():
+        exp_desc_id = msg_ids[seg_id]
+        actual_desc_id = row.get("descTextId")
+        if actual_desc_id != exp_desc_id or not isinstance(actual_desc_id, int) or actual_desc_id < base_count:
+            raise M1VerificationError(
+                f"{label} descTextId {actual_desc_id!r} != project-authored {seg_id} ({exp_desc_id})"
+            )
+        verified_descs[label] = actual_desc_id
+
     return {
         "characters": len(committed["characters"]),
         "amelia_ca_lord": True,
         "original_portraits_verified": expected_portraits,
+        "remapped_descriptions_verified": verified_descs,
     }
 
 

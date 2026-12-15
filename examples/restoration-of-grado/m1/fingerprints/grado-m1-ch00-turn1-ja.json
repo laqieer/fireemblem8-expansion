@@ -2,7 +2,7 @@
   "checkpoints": [
     {
       "frame": 2600,
-      "framebuffer_hash": "fnv1a64-rgb24:7461f5c19862decc",
+      "framebuffer_hash": "fnv1a64-rgb24:3a5a5aff6c5e2304",
       "name": "turn1-amelia-focused",
       "probes": [
         {

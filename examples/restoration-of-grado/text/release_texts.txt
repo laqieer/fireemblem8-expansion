@@ -364,3 +364,30 @@ Ingrid falls amid the fighting.[....][NL]The district's accounts[A][NL2]and good
 
 ## GRADO_MSG_SCN_CH02_END_KNOLL_RECRUIT_NOTICE
 Knoll returns under supervision.[NL]Deployable from Chapter 3.[A][X]
+
+## GRADO_MSG_UI_DESC_CHAR_ODO
+A veteran gate guard of Grado's[NL]capital. Steadfast and bound by duty.[X]
+
+## GRADO_MSG_UI_DESC_CHAR_PERRIN
+A young cavalier of Grado's border.[NL]He seeks order without chains.[X]
+
+## GRADO_MSG_UI_DESC_CHAR_REVA
+A hunter from an inland Grado town.[NL]Sharp-tongued, practical, and loyal.[X]
+
+## GRADO_MSG_UI_DESC_CHAR_RODERICH
+Leader of the Oathsworn who calls[NL]himself Corundum, the seventh general.[X]
+
+## GRADO_MSG_UI_DESC_NPC_CH02_INGRID
+A civil official of Grado's capital[NL]who speaks for the council's districts.[X]
+
+## GRADO_MSG_UI_DESC_BOSS_CH00_RAIDER
+A masked officer of the old guard[NL]who refuses to lower the imperial flag.[X]
+
+## GRADO_MSG_UI_DESC_BOSS_CH02_DRUS
+An Oathsworn knight holding the dais[NL]in the name of Roderich's order.[X]
+
+## GRADO_MSG_UI_DESC_NPC_CH00_CORTEGE
+Mourners bearing the coffins at[NL]Grado's delayed imperial funeral.[X]
+
+## GRADO_MSG_UI_DESC_ENEMY_CH00_RAIDER
+A masked soldier clinging to[NL]the late emperor's old imperial flag.[X]

@@ -47,6 +47,7 @@ ALLOWED_KINDS: frozenset[str] = frozenset((
     "choice_confirm",
     "ui_title",
     "ui_name",
+    "ui_desc",
     "ui_objective",
     "ui_notice",
     "support",
@@ -74,6 +75,7 @@ BOOLEAN_FIELD_KINDS: frozenset[str] = frozenset((
 SHORT_UI_SURFACE_CONTRACT: Mapping[str, tuple[str, str]] = {
     "chapter_title_text": ("ui_title", "system_default_240"),
     "character_name_40": ("ui_name", "character_name_40"),
+    "character_desc_192": ("ui_desc", "box_dialogue_192"),
     "chapter_objective_text": ("ui_objective", "system_default_240"),
     "event_popup_notice": ("ui_notice", "system_default_240"),
     "choice_menu_label": ("choice_label", "system_default_240"),
@@ -361,6 +363,7 @@ def _check_payload_controls(
     seg_id: str,
     locale: str,
     renderer: str,
+    kind: str = "",
     continuations: int,
     declared_pids: frozenset[int],
     valid_fid_map: Mapping[str, int],
@@ -485,6 +488,7 @@ def _check_payload_controls(
     break_count = 0
     mouth_toggles = 0
     page_breaks = 0
+    nl_count = 0
     rendered_units = 0
     def _check_talk_active_face() -> None:
         if renderer == "talk_dialogue_240" and (
@@ -502,6 +506,12 @@ def _check_payload_controls(
                 rendered_units += 1
         elif token.kind == "control" and token.control is not None:
             ctrl = token.control
+            if kind == "ui_desc" and ctrl not in (0x00, 0x01):
+                raise GradoNarrativeError(
+                    f"{locale}:{seg_id}: single-byte control 0x{ctrl:02X} is unsupported in HelpBox character description"
+                )
+            if ctrl == 0x01:
+                nl_count += 1
             if ctrl not in _RENDERER_ALLOWED_SINGLE_BYTE_CONTROLS[renderer]:
                 raise GradoNarrativeError(
                     f"{locale}:{seg_id}: single-byte control 0x{ctrl:02X} is unsupported by renderer {renderer!r}"
@@ -560,6 +570,10 @@ def _check_payload_controls(
                 semantic_controls.append(("ctrl", ctrl))
         elif token.kind == "extended" and token.scalar is not None:
             ext = token.scalar
+            if kind == "ui_desc":
+                raise GradoNarrativeError(
+                    f"{locale}:{seg_id}: extended control 0x80 0x{ext:02X} is unsupported in HelpBox character description"
+                )
             if ext in _FACE_MOVE_EXTENDED_CONTROLS:
                 if renderer != "talk_dialogue_240":
                     raise GradoNarrativeError(
@@ -606,6 +620,10 @@ def _check_payload_controls(
             f"{locale}:{seg_id}: talk_dialogue_240 cannot leave an unloaded face slot selected"
         )
 
+    if kind == "ui_desc" and nl_count > 2:
+        raise GradoNarrativeError(
+            f"{locale}:{seg_id}: HelpBox character description has {nl_count + 1} lines (max 3)"
+        )
     if rendered_units == 0:
         raise GradoNarrativeError(
             f"{locale}:{seg_id}: active translation has no rendered content (empty payloads are reserved for required slots and retired tombstones)"
@@ -883,6 +901,7 @@ def validate_grado_bindings(
                 seg_id=seg_id,
                 locale=locale,
                 renderer=renderer,
+                kind=kind,
                 continuations=continuations,
                 declared_pids=frozenset(declared_pids),
                 valid_fid_map=valid_fid_map,
@@ -963,6 +982,33 @@ def validate_grado_bindings(
         "catalogs": catalogs,
         "page_counts": page_counts,
     }
+
+
+def _build_character_consumer_entries(
+    segments: Sequence[Mapping[str, Any]],
+) -> list[tuple[str, str | None]]:
+    char_segs = [s for s in segments if s["renderer"] == "character_name_40"]
+    desc_segs = [s for s in segments if s["kind"] == "ui_desc"]
+    desc_by_suffix = {
+        s["segment_id"][len("UI-DESC-") :]: s
+        for s in desc_segs
+        if s["segment_id"].startswith("UI-DESC-")
+    }
+    used_desc: set[str] = set()
+    entries: list[tuple[str, str | None]] = []
+    for seg in char_segs:
+        suffix = seg["segment_id"][len("UI-NAME-") :] if seg["segment_id"].startswith("UI-NAME-") else ""
+        dseg = desc_by_suffix.get(suffix)
+        if dseg is not None:
+            used_desc.add(dseg["segment_id"])
+            entries.append((seg["macro"], dseg["macro"]))
+        else:
+            entries.append((seg["macro"], None))
+    fallback_name = char_segs[0]["macro"] if char_segs else "0"
+    for dseg in desc_segs:
+        if dseg["segment_id"] not in used_desc:
+            entries.append((fallback_name, dseg["macro"]))
+    return entries
 
 
 def emit_grado_build_inputs(
@@ -1139,10 +1185,13 @@ def emit_grado_build_inputs(
         f'#include "{aliases_h_path.name}"',
         "",
     ]
-    char_segs = [s for s in segments if s["renderer"] == "character_name_40"]
-    c_lines.append(f"const struct CharacterData gGradoTestChars[{max(1, len(char_segs))}] = {{")
-    for idx, seg in enumerate(char_segs):
-        c_lines.append(f"    [{idx}] = {{ .nameTextId = {seg['macro']} }},")
+    char_entries = _build_character_consumer_entries(segments)
+    c_lines.append(f"const struct CharacterData gGradoTestChars[{max(1, len(char_entries))}] = {{")
+    for idx, (name_macro, desc_macro) in enumerate(char_entries):
+        if desc_macro is not None:
+            c_lines.append(f"    [{idx}] = {{ .nameTextId = {name_macro}, .descTextId = {desc_macro} }},")
+        else:
+            c_lines.append(f"    [{idx}] = {{ .nameTextId = {name_macro} }},")
     c_lines.append("};")
     c_lines.append("")
     for seg in segments:
@@ -1160,7 +1209,7 @@ def emit_grado_build_inputs(
     c_lines.append("")
     c_lines.append("void GradoTestTextConsumers(void) {")
     for seg in segments:
-        if seg["renderer"] == "box_dialogue_192":
+        if seg["renderer"] == "box_dialogue_192" and seg["kind"] != "ui_desc":
             c_lines.append(f"    StartBoxDialogue(0, 0, {seg['macro']}, 0);")
         elif seg["renderer"] == "system_default_240":
             c_lines.append(f"    GetStringFromIndex({seg['macro']});")
@@ -1290,7 +1339,7 @@ def render_grado_release_providers(
         "strings": authored_strings["zh-Hans"],
     }
 
-    char_segs = [s for s in segments if s["renderer"] == "character_name_40"]
+    char_entries = _build_character_consumer_entries(segments)
     c_lines = [
         "/* Generated by examples/restoration-of-grado/text/adapter.py emit-release. */",
         "/* Do not hand-edit; binds all Restoration of Grado narrative segments to real FE8 consumers. */",
@@ -1301,10 +1350,13 @@ def render_grado_release_providers(
         '#include "helpbox.h"',
         '#include "constants/msg.h"',
         "",
-        f"const struct CharacterData gGradoNarrativeCharacters[{max(1, len(char_segs))}] = {{",
+        f"const struct CharacterData gGradoNarrativeCharacters[{max(1, len(char_entries))}] = {{",
     ]
-    for idx, seg in enumerate(char_segs):
-        c_lines.append(f"    [{idx}] = {{ .nameTextId = {seg['macro']} }},")
+    for idx, (name_macro, desc_macro) in enumerate(char_entries):
+        if desc_macro is not None:
+            c_lines.append(f"    [{idx}] = {{ .nameTextId = {name_macro}, .descTextId = {desc_macro} }},")
+        else:
+            c_lines.append(f"    [{idx}] = {{ .nameTextId = {name_macro} }},")
     c_lines.append("};")
     c_lines.append("")
     for seg in segments:
@@ -1323,7 +1375,7 @@ def render_grado_release_providers(
     c_lines.append("void GradoNarrative_ReferenceConsumers(void)")
     c_lines.append("{")
     for seg in segments:
-        if seg["renderer"] == "box_dialogue_192":
+        if seg["renderer"] == "box_dialogue_192" and seg["kind"] != "ui_desc":
             c_lines.append(f"    StartBoxDialogue(0, 0, {seg['macro']}, 0);")
         elif seg["renderer"] == "system_default_240":
             c_lines.append(f"    (void)GetStringFromIndex({seg['macro']});")

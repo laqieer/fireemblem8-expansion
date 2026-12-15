@@ -69,7 +69,7 @@
     {
       "character": "CHARACTER_GILLIAM",
       "nameTextId": 3421,
-      "descTextId": 624,
+      "descTextId": 3535,
       "defaultClass": "CLASS_ARMOR_KNIGHT",
       "portrait": 110,
       "affinity": "UNIT_AFFIN_ICE",
@@ -205,7 +205,7 @@
     {
       "character": "CHARACTER_ROSS",
       "nameTextId": 3420,
-      "descTextId": 628,
+      "descTextId": 3537,
       "defaultClass": "CLASS_ARCHER_F",
       "portrait": 8,
       "affinity": "UNIT_AFFIN_WIND",
@@ -511,7 +511,7 @@
     {
       "character": "CHARACTER_FORDE",
       "nameTextId": 3422,
-      "descTextId": 637,
+      "descTextId": 3536,
       "defaultClass": "CLASS_CAVALIER",
       "portrait": 112,
       "affinity": "UNIT_AFFIN_ANIMA",
@@ -1995,7 +1995,7 @@
     {
       "character": "CHARACTER_BREGUET",
       "nameTextId": 3426,
-      "descTextId": 660,
+      "descTextId": 3541,
       "defaultClass": "CLASS_ARMOR_KNIGHT",
       "portrait": 49,
       "affinity": "UNIT_AFFIN_THUNDER",
@@ -2901,8 +2901,8 @@
     },
     {
       "character": "CHARACTER_BANDIT_CH5",
-      "nameTextId": 591,
-      "descTextId": 685,
+      "nameTextId": 589,
+      "descTextId": 3543,
       "defaultClass": "CLASS_BRIGAND",
       "portrait": 76,
       "miniPortrait": 6,
@@ -2929,8 +2929,8 @@
     },
     {
       "characterId": 103,
-      "nameTextId": 591,
-      "descTextId": 685,
+      "nameTextId": 589,
+      "descTextId": 3543,
       "defaultClass": "CLASS_BRIGAND",
       "portrait": 77,
       "miniPortrait": 6,
@@ -2948,7 +2948,7 @@
     {
       "character": "CHARACTER_ONEILL",
       "nameTextId": 3425,
-      "descTextId": 675,
+      "descTextId": 3540,
       "defaultClass": "CLASS_FIGHTER",
       "portrait": 48,
       "affinity": "UNIT_AFFIN_FIRE",
@@ -3049,7 +3049,7 @@
     {
       "character": "CHARACTER_VIGARDE",
       "nameTextId": 3423,
-      "descTextId": 678,
+      "descTextId": 3538,
       "defaultClass": "CLASS_GENERAL",
       "portrait": 113,
       "affinity": "UNIT_AFFIN_ANIMA",
@@ -4640,7 +4640,7 @@
     {
       "character": "CHARACTER_MANSEL",
       "nameTextId": 3424,
-      "descTextId": 693,
+      "descTextId": 3539,
       "defaultClass": "CLASS_PONTIFEX",
       "portrait": 108,
       "affinity": "UNIT_AFFIN_LIGHT",
@@ -5507,7 +5507,8 @@
         "res": 15,
         "lck": 25
       },
-      "visitGroup": 3
+      "visitGroup": 3,
+      "descTextId": 3542
     },
     {
       "character": "CHARACTER_ARENA_OPPONENT",

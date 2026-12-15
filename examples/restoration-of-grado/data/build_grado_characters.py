@@ -64,6 +64,7 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     cls_bases = _load_class_bases(repo_root)
 
     by_id = {row["character"]: row for row in stock["characters"] if "character" in row}
+    by_cid = {row["characterId"]: row for row in stock["characters"] if "characterId" in row}
 
     # 1. Core 5 (CH00/CH02 active: Amelia, Duessel, Natasha, Knoll).
     amelia = by_id["CHARACTER_AMELIA"]
@@ -123,6 +124,7 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     # 2. Original Grado CH00/CH02 allies (Odo, Perrin, Reva).
     odo = by_id["CHARACTER_GILLIAM"]
     odo["nameTextId"] = msg_ids["UI-NAME-CHAR-ODO"]
+    odo["descTextId"] = msg_ids["UI-DESC-CHAR-ODO"]
     odo["defaultClass"] = "CLASS_ARMOR_KNIGHT"
     odo["portrait"] = 110
     odo["affinity"] = "UNIT_AFFIN_ICE"
@@ -136,6 +138,7 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
 
     perrin = by_id["CHARACTER_FORDE"]
     perrin["nameTextId"] = msg_ids["UI-NAME-CHAR-PERRIN"]
+    perrin["descTextId"] = msg_ids["UI-DESC-CHAR-PERRIN"]
     perrin["defaultClass"] = "CLASS_CAVALIER"
     perrin["portrait"] = 112
     perrin["affinity"] = "UNIT_AFFIN_ANIMA"
@@ -149,6 +152,7 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
 
     reva = by_id["CHARACTER_ROSS"]
     reva["nameTextId"] = msg_ids["UI-NAME-CHAR-REVA"]
+    reva["descTextId"] = msg_ids["UI-DESC-CHAR-REVA"]
     reva["defaultClass"] = "CLASS_ARCHER_F"
     reva["portrait"] = 8
     reva["affinity"] = "UNIT_AFFIN_WIND"
@@ -161,9 +165,10 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     reva["growth"] = {"hp": 70, "pow": 50, "skl": 55, "spd": 50, "def": 20, "res": 15, "lck": 30}
     reva["attributes"] = ["CA_FEMALE"]
 
-    # 3. CH00/CH02 Bosses, Event Antagonist, and NPCs.
+    # 3. CH00/CH02 Bosses, Event Antagonist, NPCs, and CH00 Banner-Guard Raiders.
     raider = by_id["CHARACTER_ONEILL"]
     raider["nameTextId"] = msg_ids["UI-NAME-BOSS-CH00-RAIDER"]
+    raider["descTextId"] = msg_ids["UI-DESC-BOSS-CH00-RAIDER"]
     raider["defaultClass"] = "CLASS_FIGHTER"
     raider["portrait"] = 48
     raider["baseLevel"] = 6
@@ -176,6 +181,7 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
 
     drus = by_id["CHARACTER_BREGUET"]
     drus["nameTextId"] = msg_ids["UI-NAME-BOSS-CH02-DRUS"]
+    drus["descTextId"] = msg_ids["UI-DESC-BOSS-CH02-DRUS"]
     drus["defaultClass"] = "CLASS_ARMOR_KNIGHT"
     drus["portrait"] = 49
     drus["baseLevel"] = 8
@@ -188,16 +194,24 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
 
     roderich = by_id["CHARACTER_VIGARDE"]
     roderich["nameTextId"] = msg_ids["UI-NAME-CHAR-RODERICH"]
+    roderich["descTextId"] = msg_ids["UI-DESC-CHAR-RODERICH"]
     roderich["defaultClass"] = "CLASS_GENERAL"
     roderich["portrait"] = 113
     roderich["attributes"] = ["CA_BOSS"]
 
     ingrid = by_id["CHARACTER_MANSEL"]
     ingrid["nameTextId"] = msg_ids["UI-NAME-NPC-CH02-INGRID"]
+    ingrid["descTextId"] = msg_ids["UI-DESC-NPC-CH02-INGRID"]
     ingrid["portrait"] = 108
 
     cortege = by_id["CHARACTER_CITIZEN"]
     cortege["nameTextId"] = msg_ids["UI-NAME-NPC-CH00-CORTEGE"]
+    cortege["descTextId"] = msg_ids["UI-DESC-NPC-CH00-CORTEGE"]
+
+    # Replace misleading stock Carcino-bandit descriptions on CH-00 banner-guard soldiers.
+    for ch00_enemy in (by_id["CHARACTER_BANDIT_CH5"], by_cid[0x67]):
+        ch00_enemy["nameTextId"] = 0x024D  # Soldier
+        ch00_enemy["descTextId"] = msg_ids["UI-DESC-ENEMY-CH00-RAIDER"]
 
     return stock
 

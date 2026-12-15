@@ -85,6 +85,23 @@ class GradoM1VerticalSliceTests(unittest.TestCase):
                 "CHARACTER_VIGARDE": 113,
             },
         )
+        remapped = report["remapped_descriptions_verified"]
+        self.assertEqual(
+            set(remapped.keys()),
+            {
+                "CHARACTER_GILLIAM",
+                "CHARACTER_FORDE",
+                "CHARACTER_ROSS",
+                "CHARACTER_VIGARDE",
+                "CHARACTER_MANSEL",
+                "CHARACTER_ONEILL",
+                "CHARACTER_BREGUET",
+                "CHARACTER_CITIZEN",
+                "CHARACTER_BANDIT_CH5",
+                "CHARACTER_0x67",
+            },
+        )
+        self.assertTrue(all(mid >= 3414 for mid in remapped.values()))
 
     def test_native_c_suite_proves_ch00_and_ch02_contracts_across_all_branches_and_difficulties(self) -> None:
         mod = _load_m1()

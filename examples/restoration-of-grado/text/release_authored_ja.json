@@ -124,6 +124,15 @@
     "SCN-CH02-OMEN-OATH.NARRATION": "誓いの声が途切れた時、[NL]壇上の古い紋様が応えたように見えた。[....][A][NL2]誰も気づかなかった。[A][X]",
     "SCN-CH02-RODERICH-WITHDRAW.NARRATION": "「鋼玉の将軍」は護衛と共に去った。[A][NL2]裁決壇には、席を譲らぬ[NL]ドルスだけが残る。[A][X]",
     "SCN-CH02-DEATH-ORDINARY.INGRID_NARRATION": "民政の代表イングリットは乱戦に倒れた。[....][NL]街の帳面も、寄せられた思いも、[A][NL2]共に散っていった。[A][X]",
-    "SCN-CH02-END-KNOLL.RECRUIT_NOTICE": "ノールが監督下で帰還した。[NL]第３章から出撃可能。[A][X]"
+    "SCN-CH02-END-KNOLL.RECRUIT_NOTICE": "ノールが監督下で帰還した。[NL]第３章から出撃可能。[A][X]",
+    "UI-DESC-CHAR-ODO": "グラド帝都の城門を守る古参の重甲兵。[NL]誠実で、持ち場への忠義に厚い。[X]",
+    "UI-DESC-CHAR-PERRIN": "グラド国境の軍鎮に仕える若い騎兵。[NL]偽りのない秩序と安定を求めている。[X]",
+    "UI-DESC-CHAR-REVA": "グラド内陸の町出身の若い狩人。[NL]口は悪いが実直で、村人を支える。[X]",
+    "UI-DESC-CHAR-RODERICH": "皇誓軍を率いる旧帝都の重臣。[NL]自ら「鋼玉の将軍」と名乗る。[X]",
+    "UI-DESC-NPC-CH02-INGRID": "グラド帝都の文官にして民政の代表。[NL]会議と市民の間をつなぐ実務家。[X]",
+    "UI-DESC-BOSS-CH00-RAIDER": "旧帝国の軍旗を守る仮面の隊長。[NL]失われた王座への誓いを手放せない。[X]",
+    "UI-DESC-BOSS-CH02-DRUS": "皇誓軍に従う重甲の指揮官。[NL]議場の裁決壇を譲らず守り続ける。[X]",
+    "UI-DESC-NPC-CH00-CORTEGE": "半年遅れの国葬で棺を運ぶ人々。[NL]静かに先帝と殿下を見送ろうとする。[X]",
+    "UI-DESC-ENEMY-CH00-RAIDER": "先帝の軍旗にしがみつく仮面の兵。[NL]旧帝国の終わりを受け入れられない。[X]"
   }
 }

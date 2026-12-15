@@ -3,7 +3,7 @@
   "kind": "grado-narrative-locale-catalog",
   "locale": "en",
   "lqa_status": "ai-lqa-accepted",
-  "segment_count": 121,
+  "segment_count": 130,
   "strings": {
     "UI-TITLE-CH-00": "Funeral of an Empire[X]",
     "UI-TITLE-CH-02": "An Empire Without an Emperor[X]",
@@ -125,6 +125,15 @@
     "SCN-CH02-OMEN-OATH.NARRATION": "As the oath falls silent,[NL]the old pattern on the dais[A][NL2]seems to answer.[....][NL]No one notices.[A][X]",
     "SCN-CH02-RODERICH-WITHDRAW.NARRATION": "The \"Corundum\" leaves with his guards.[NL]Only Drus remains on the dais,[A][NL2]refusing to yield.[A][X]",
     "SCN-CH02-DEATH-ORDINARY.INGRID_NARRATION": "Ingrid falls amid the fighting.[....][NL]The district's accounts[A][NL2]and goodwill scatter together.[A][X]",
-    "SCN-CH02-END-KNOLL.RECRUIT_NOTICE": "Knoll returns under supervision.[NL]Deployable from Chapter 3.[A][X]"
+    "SCN-CH02-END-KNOLL.RECRUIT_NOTICE": "Knoll returns under supervision.[NL]Deployable from Chapter 3.[A][X]",
+    "UI-DESC-CHAR-ODO": "A veteran gate guard of Grado's[NL]capital. Steadfast and bound by duty.[X]",
+    "UI-DESC-CHAR-PERRIN": "A young cavalier of Grado's border.[NL]He seeks order without chains.[X]",
+    "UI-DESC-CHAR-REVA": "A hunter from an inland Grado town.[NL]Sharp-tongued, practical, and loyal.[X]",
+    "UI-DESC-CHAR-RODERICH": "Leader of the Oathsworn who calls[NL]himself Corundum, the seventh general.[X]",
+    "UI-DESC-NPC-CH02-INGRID": "A civil official of Grado's capital[NL]who speaks for the council's districts.[X]",
+    "UI-DESC-BOSS-CH00-RAIDER": "A masked officer of the old guard[NL]who refuses to lower the imperial flag.[X]",
+    "UI-DESC-BOSS-CH02-DRUS": "An Oathsworn knight holding the dais[NL]in the name of Roderich's order.[X]",
+    "UI-DESC-NPC-CH00-CORTEGE": "Mourners bearing the coffins at[NL]Grado's delayed imperial funeral.[X]",
+    "UI-DESC-ENEMY-CH00-RAIDER": "A masked soldier clinging to[NL]the late emperor's old imperial flag.[X]"
   }
 }

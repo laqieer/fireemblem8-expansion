@@ -11,7 +11,7 @@ and without mutating tracked `include/constants/msg.h` or default ROM builds.
 ## Authoritative files
 
 - `bindings.json` — single authoritative typed registry (`schema_version: 1`,
-  `target_count: 122`: retained empty sentinel `0x0000` / `MSG_000` plus 121
+  `target_count: 131`: retained empty sentinel `0x0000` / `MSG_000` plus 130
   CH00/CH02 scene, branch, choice, speakerless narration/system, and short-UI segments). Declares:
   - retained slot `0x0000` (`MSG_000`);
   - reserved namespaces (`SCN-`, `CHOICE-`, `UI-`, `SUP-`, `END-`) so later

@@ -11,6 +11,7 @@
 #include "bmmind.h"
 #include "bmsave.h"
 #include "chap_title.h"
+#include "EAstdlib.h"
 #include "eventscript.h"
 #include "expansion_config.h"
 #include "fontgrp.h"
@@ -1836,6 +1837,98 @@ static void RunTestRound6Regressions(void)
     }
 }
 
+static void RunTestRound7Regressions(void)
+{
+    /* 1. Regression (4933582968): EventScr_GradoCh00_Opening must display
+     *    GRADO_MSG_SCN_CH00_OPEN_01_OBJECTIVE_NOTICE via TUTORIALTEXTBOXSTART
+     *    before handing control to the player! */
+    {
+        const EventScr * openScr = (const EventScr *)gGradoCh00Events.beginningSceneEvents;
+        const EventScr tutStartWords[] = { TUTORIALTEXTBOXSTART };
+        int idxOpen, idxTut, idxNotice;
+        u16 msgs[8];
+        int n;
+
+        idxOpen = FindEventTextShow(openScr, GRADO_MSG_SCN_CH00_OPEN_01, 0);
+        idxNotice = FindEventTextShow(openScr, GRADO_MSG_SCN_CH00_OPEN_01_OBJECTIVE_NOTICE, 0);
+        idxTut = FindEventWord(openScr, tutStartWords[0], idxOpen + 1);
+        EXPECT(idxOpen >= 0);
+        EXPECT(idxTut > idxOpen);
+        EXPECT(idxNotice == idxTut + 1);
+
+        ResetTestWorld(CHAPTER_L_PROLOGUE, 0);
+        n = ExecuteTestEventScript(openScr, msgs, 8);
+        EXPECT(n == 2);
+        EXPECT(msgs[0] == GRADO_MSG_SCN_CH00_OPEN_01);
+        EXPECT(msgs[1] == GRADO_MSG_SCN_CH00_OPEN_01_OBJECTIVE_NOTICE);
+    }
+
+    /* 2. Regression (4933583041): EventScr_GradoCh02_Ending must play the complete
+     *    SCN-WM-CH02 interlude before MNC2(CHAPTER_L_3), preserving active/retired
+     *    Duessel and Local-legitimacy variants across all 6 state combinations! */
+    {
+        const EventScr * endScr = (const EventScr *)gGradoCh02Events.endingSceneEvents;
+        const EventScr mnc2Words[] = { MNC2(CHAPTER_L_3) };
+        int idxEnd10, idxWm1, idxWmAct1, idxWmRet1, idxWm4, idxWmAct2, idxWmRet2, idxWmLoc, idxMnc2;
+        int duesselRetired, legIdx;
+        static const u16 kLegChoices[3] = {
+            GRADO_LEGITIMACY_CENTRAL,
+            GRADO_LEGITIMACY_COUNCIL,
+            GRADO_LEGITIMACY_LOCAL,
+        };
+
+        idxEnd10 = FindEventTextShow(endScr, GRADO_MSG_SCN_CH02_END_01_PART10, 0);
+        idxWm1 = FindEventTextShow(endScr, GRADO_MSG_SCN_WM_CH02_PART1, idxEnd10 + 1);
+        idxWmAct1 = FindEventTextShow(endScr, GRADO_MSG_SCN_WM_CH02_DUESSEL_ACTIVE, idxWm1 + 1);
+        idxWmRet1 = FindEventTextShow(endScr, GRADO_MSG_SCN_WM_CH02_DUESSEL_RETIRED, idxWmAct1 + 1);
+        idxWm4 = FindEventTextShow(endScr, GRADO_MSG_SCN_WM_CH02_PART4, idxWmRet1 + 1);
+        idxWmAct2 = FindEventTextShow(endScr, GRADO_MSG_SCN_WM_CH02_DUESSEL_ACTIVE_2, idxWm4 + 1);
+        idxWmRet2 = FindEventTextShow(endScr, GRADO_MSG_SCN_WM_CH02_DUESSEL_RETIRED_2, idxWmAct2 + 1);
+        idxWmLoc = FindEventTextShow(endScr, GRADO_MSG_SCN_WM_CH02_LOCAL, idxWmRet2 + 1);
+        idxMnc2 = FindEventWord(endScr, mnc2Words[0], idxWmLoc + 1);
+        EXPECT(idxEnd10 > 0);
+        EXPECT(idxWm1 > idxEnd10);
+        EXPECT(idxWmAct1 > idxWm1);
+        EXPECT(idxWmRet1 > idxWmAct1);
+        EXPECT(idxWm4 > idxWmRet1);
+        EXPECT(idxWmAct2 > idxWm4);
+        EXPECT(idxWmRet2 > idxWmAct2);
+        EXPECT(idxWmLoc > idxWmRet2);
+        EXPECT(idxMnc2 > idxWmLoc);
+
+        for (duesselRetired = 0; duesselRetired <= 1; duesselRetired++)
+        {
+            for (legIdx = 0; legIdx < 3; legIdx++)
+            {
+                u16 msgs[20];
+                u16 leg = kLegChoices[legIdx];
+                int n;
+                int expectedCount = (leg == GRADO_LEGITIMACY_LOCAL) ? 12 : 11;
+
+                ResetTestWorld(CHAPTER_L_2, 0);
+                GradoCh02_InitOpeningState();
+                if (duesselRetired)
+                    DisplayDefeatTalkForPid(GRADO_CHAR_DUESSEL);
+                GradoCh02_ApplyLegitimacyChoice(leg);
+
+                n = ExecuteTestEventScript(endScr, msgs, 20);
+                EXPECT(n == expectedCount);
+                EXPECT(msgs[6] == GRADO_MSG_SCN_CH02_END_01_PART10);
+                EXPECT(msgs[7] == GRADO_MSG_SCN_WM_CH02_PART1);
+                EXPECT(msgs[8] == (duesselRetired
+                    ? GRADO_MSG_SCN_WM_CH02_DUESSEL_RETIRED
+                    : GRADO_MSG_SCN_WM_CH02_DUESSEL_ACTIVE));
+                EXPECT(msgs[9] == GRADO_MSG_SCN_WM_CH02_PART4);
+                EXPECT(msgs[10] == (duesselRetired
+                    ? GRADO_MSG_SCN_WM_CH02_DUESSEL_RETIRED_2
+                    : GRADO_MSG_SCN_WM_CH02_DUESSEL_ACTIVE_2));
+                if (leg == GRADO_LEGITIMACY_LOCAL)
+                    EXPECT(msgs[11] == GRADO_MSG_SCN_WM_CH02_LOCAL);
+            }
+        }
+    }
+}
+
 int main(void)
 {
     static const int kDiffs[3] = { PLAY_FLAG_TUTORIAL, 0, PLAY_FLAG_HARD };
@@ -1852,6 +1945,7 @@ int main(void)
     RunTestCh02RetreatAndSoftlockSafety();
     RunTestRound5Regressions();
     RunTestRound6Regressions();
+    RunTestRound7Regressions();
 
     printf("{\"status\":\"ok\",\"contracts\":[\"TEST-CH00-MAIN\",\"TEST-CH00-RETREAT\",\"TEST-CH00-STATE\",\"TEST-CH02-MAIN\",\"TEST-CH02-RETREAT\",\"TEST-CH02-STATE\"],\"choice_branches\":3,\"difficulties\":3}\n");
     return 0;
