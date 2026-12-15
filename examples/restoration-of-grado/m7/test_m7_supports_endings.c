@@ -6,13 +6,19 @@
 #include "global.h"
 #include "bm.h"
 #include "bmreliance.h"
+#include "bmsave.h"
 #include "bmtarget.h"
 #include "bmunit.h"
 #include "chapterdata.h"
 #include "ending_details.h"
 #include "event.h"
 #include "eventinfo.h"
+#include "fontgrp.h"
+#include "hardware.h"
+#include "proc.h"
+#include "scene.h"
 #include "uiselecttarget.h"
+#include "worldmap.h"
 #include "constants/characters.h"
 #include "constants/msg.h"
 #include "../include/grado_ending_rules.h"
@@ -20,15 +26,34 @@
 /*
  * Native host test suite for Restoration of Grado M7 (#335 / TC-GRADO-M7-001):
  * compiles and executes REAL generated data_supports.c, REAL generated
- * data_characters.c, REAL src/bmreliance.c + src/bmreliance-data.c, REAL
- * src/bmtarget.c (MakeTargetListForSupport), REAL providers/data_event_trigger.c
- * (gSupportTalkList), REAL src/native_flags.c (src/eventinfo.c:
- * GetSupportTalkEntry, StartSupportTalk, flag storage), REAL grado_ending_rules.h
- * (production eligibility, title lookup, and LoadNextCharacterEnding selection),
+ * data_characters.c, REAL generated msg_data.c (Huffman-encoded release text),
+ * REAL src/bmreliance.c + src/bmreliance-data.c, REAL src/bmtarget.c
+ * (MakeTargetListForSupport), REAL providers/data_event_trigger.c
+ * (gSupportTalkList), REAL providers/ending_details.c (gCharacterEndings_*,
+ * gCharacterEndingTitleLut, gCharacterEndingDefeatLut, GetPidTitleTextId,
+ * GetPidDefeatType, GetPidDefeatedEndingString, PrepareUnitDefeatLocationString,
+ * EndingBattleInitText, DoesUnitHavePairedEnding, LoadNextCharacterEnding,
+ * GetUnitForCharacterEnding), REAL src/sysutil.c (AppendString, AppendCharacter),
+ * REAL src/native_flags.c (GetSupportTalkEntry, StartSupportTalk, flags),
  * and REAL Grado campaign_state.c!
  */
 
 #include "grado_m7_generated_tables.inc"
+#include "grado_m7_locale_msgs.inc"
+
+/* Production symbols linked from examples/restoration-of-grado/providers/ending_details.c */
+extern struct CharacterEndingEnt CONST_DATA gCharacterEndings_Eirika[];
+extern struct CharacterEndingEnt CONST_DATA gCharacterEndings_Ephraim[];
+extern struct CharacterEndingEnt * CONST_DATA gCharacterEndingsByRoute[];
+extern struct EndingTitleEnt CONST_DATA gCharacterEndingTitleLut[];
+extern struct EndingDefeatEnt CONST_DATA gCharacterEndingDefeatLut[];
+extern struct Text * CONST_DATA gpCharacterEndingTexts;
+extern int GetPidTitleTextId(int pid);
+extern int GetPidDefeatType(int pid);
+extern char * GetPidDefeatedEndingString(int pid);
+extern void EndingBattleInitText(struct EndingBattleTextProc * proc);
+extern bool DoesUnitHavePairedEnding(struct CharacterEndingEnt * pairingEnt, struct Unit * unit);
+extern void LoadNextCharacterEnding(struct CharacterEndingProc * proc);
 
 struct PlaySt gPlaySt;
 struct BmSt gBmSt;
@@ -36,12 +61,82 @@ struct Unit gUnitArrayBlue[62];
 struct Unit * gActiveUnit = NULL;
 u8 gPermanentFlagBits[0x20];
 u8 gChapterFlagBits[0x10];
+u16 gBG0TilemapBuffer[32 * 32];
 
 int GetUnitItemSlot(struct Unit * unit, int itemIndex)
 {
     (void)unit;
     (void)itemIndex;
     return -1;
+}
+
+/* Minimal GBA hardware/display/text/BWL/proc stubs at the platform boundary */
+static struct UnitUsageStats sHostBwlStats[0x100];
+static struct ROMChapterData sHostChapterCh00;
+static struct ROMChapterData sHostChapterCh02;
+static int sClearTextCount = 0;
+static int sPutTextCount = 0;
+static int sBgSyncMask = 0;
+static int sLastTextCursor = -1;
+static int sLastTextColor = -1;
+static int sLastProcGotoLabel = -1;
+
+struct UnitUsageStats * GetPidStats(u8 pid)
+{
+    return &sHostBwlStats[pid];
+}
+
+const struct ROMChapterData * GetROMChapterStruct(unsigned chIndex)
+{
+    if (chIndex == 2u)
+    {
+        sHostChapterCh02.chapTitleTextId = GRADO_MSG_UI_TITLE_CH_02;
+        return &sHostChapterCh02;
+    }
+    sHostChapterCh00.chapTitleTextId = GRADO_MSG_UI_TITLE_CH_00;
+    return &sHostChapterCh00;
+}
+
+const char * GetWorldMapNodeName(u32 nodeId)
+{
+    (void)nodeId;
+    return GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_00);
+}
+
+void Text_SetCursor(struct Text * text, int x)
+{
+    (void)text;
+    sLastTextCursor = x;
+}
+
+void Text_SetColor(struct Text * text, int colorId)
+{
+    (void)text;
+    sLastTextColor = colorId;
+}
+
+void ClearText(struct Text * text)
+{
+    (void)text;
+    sClearTextCount++;
+}
+
+void PutText(struct Text * th, u16 * dest)
+{
+    (void)th;
+    (void)dest;
+    sPutTextCount++;
+}
+
+void BG_EnableSyncByMask(int bg)
+{
+    sBgSyncMask |= bg;
+}
+
+void Proc_Goto(ProcPtr proc, int label)
+{
+    (void)proc;
+    sLastProcGotoLabel = label;
 }
 
 /* Host spy for StartSupportTalk -> CallMapSupportEvent / UpdateBestGlobalSupportValue */
@@ -108,79 +203,118 @@ static bool TargetListContainsUnit(int unitIndex)
     return false;
 }
 
-char * GetStringFromIndex(int index)
-{
-    static char sBuf[64];
-    switch (index)
-    {
-        case MSG_7D1: return "Died at";
-        case MSG_022: return ".";
-        case MSG_7D3: return "Wounded at";
-        case MSG_7D4: return ",\x01""but remained until the end.";
-        case GRADO_MSG_END_SOLO_DUESSEL_RETIRED: return "Wounds forced him from the front. Duessel retired.";
-        case GRADO_MSG_END_SOLO_KNOLL_RETIRED:   return "Wounds forced him from the front. Knoll retired.";
-        case GRADO_MSG_END_SOLO_CORMAG_RETIRED:  return "Wounds forced him from the front. Cormag retired.";
-        case GRADO_MSG_END_SOLO_NATASHA_RETIRED: return "Wounds forced her from the front. Natasha retired.";
-        case GRADO_MSG_END_SOLO_REIN_DEAD:       return "The smuggler who hoped to change never lived to see that day.";
-        case GRADO_MSG_END_SOLO_LARACHEL_DEAD:   return "Rausten's holy princess left prayers yet unfulfilled.";
-        default:
-            snprintf(sBuf, sizeof(sBuf), "MSG#0x%04X", index);
-            return sBuf;
-    }
-}
-
-static struct EndingDefeatEnt CONST_DATA sGradoEndingDefeatLut[] = {
-    GRADO_ENDING_DEFEAT_LUT_ENTRIES,
+/*
+ * Real message decoder for host tests:
+ *  - HOST_LOCALE_EN: decodes REAL Huffman-encoded gMsgTable[index] from msg_data.c
+ *  - HOST_LOCALE_JA / HOST_LOCALE_ZH: returns REAL Huffman-round-tripped release
+ *    locale bytes from grado_m7_locale_msgs.inc
+ */
+enum HostTestLocale {
+    HOST_LOCALE_EN = 0,
+    HOST_LOCALE_JA = 1,
+    HOST_LOCALE_ZH = 2,
 };
 
-static char sHostDefeatedEndingBuf[256];
+static enum HostTestLocale sHostLocale = HOST_LOCALE_EN;
+static char sHostMsgBuf[2048];
 
-static int Host_GetPidDefeatType(int pid)
+static void DecodeMsgDataHuffmanInto(int index, char * outBuf, size_t outCap)
 {
-    return GradoEnding_GetPidDefeatType(sGradoEndingDefeatLut, pid);
+    const u8 * input;
+    const u32 * current;
+    u32 rootIndex;
+    u32 nodeCount;
+    u32 inputByteIndex = 0;
+    u32 bitIndex = 8;
+    u8 inputByte = 0;
+    size_t outLen = 0;
+
+    assert(index >= 0);
+    assert(gMsgHuffmanTableRoot >= gMsgHuffmanTable);
+    input = gMsgTable[index];
+    assert(input != NULL);
+
+    rootIndex = (u32)(gMsgHuffmanTableRoot - gMsgHuffmanTable);
+    nodeCount = rootIndex + 1u;
+
+    for (;;)
+    {
+        u32 node;
+        u32 steps = 0;
+        u32 symbol;
+        u8 low, high;
+
+        current = gMsgHuffmanTableRoot;
+        for (;;)
+        {
+            u32 bit, childIndex;
+            assert(steps++ < nodeCount);
+            node = *current;
+            assert((node & 0x80000000u) == 0u);
+            if (bitIndex == 8u)
+            {
+                inputByte = input[inputByteIndex++];
+                bitIndex = 0u;
+            }
+            bit = (inputByte >> bitIndex) & 1u;
+            bitIndex++;
+            childIndex = bit ? ((node >> 16) & 0xFFFFu) : (node & 0xFFFFu);
+            assert(childIndex < nodeCount);
+            current = &gMsgHuffmanTable[childIndex];
+            node = *current;
+            if ((node & 0x80000000u) != 0u)
+                break;
+        }
+
+        symbol = node & 0xFFFFu;
+        low = (u8)(symbol & 0xFFu);
+        high = (u8)((symbol >> 8) & 0xFFu);
+
+        assert(outLen + 1 < outCap);
+        outBuf[outLen++] = (char)low;
+        if (low == 0)
+            return;
+        if (high != 0)
+        {
+            assert(outLen + 1 < outCap);
+            outBuf[outLen++] = (char)high;
+        }
+    }
 }
 
-/* Host mirror of providers/ending_details.c:GetPidDefeatedEndingString using real grado_ending_rules.h */
-char * GetPidDefeatedEndingString(int pid)
+static const char * LookupHostLocaleMsg(const struct HostLocaleMsgEnt * table, int index)
 {
-    int type = Host_GetPidDefeatType(pid);
-
-    sHostDefeatedEndingBuf[0] = '\0';
-    if (type == DEFEAT_WOUNDED_REMAINED)
+    int i;
+    for (i = 0; table[i].msgId >= 0; i++)
     {
-        snprintf(
-            sHostDefeatedEndingBuf,
-            sizeof(sHostDefeatedEndingBuf),
-            "%s\x01""Grado Border%s",
-            GetStringFromIndex(MSG_7D3),
-            GetStringFromIndex(MSG_7D4));
-        return sHostDefeatedEndingBuf;
-    }
-    if (type == DEFEAT_DIED)
-    {
-        int epitaphId = GradoEnding_GetPermadeathEpitaphTextId(pid);
-        if (epitaphId != 0)
-        {
-            snprintf(
-                sHostDefeatedEndingBuf,
-                sizeof(sHostDefeatedEndingBuf),
-                "%s\x01""Grado Border%s\x01""%s",
-                GetStringFromIndex(MSG_7D1),
-                GetStringFromIndex(MSG_022),
-                GetStringFromIndex(epitaphId));
-        }
-        else
-        {
-            snprintf(
-                sHostDefeatedEndingBuf,
-                sizeof(sHostDefeatedEndingBuf),
-                "%s\x01""Grado Border%s",
-                GetStringFromIndex(MSG_7D1),
-                GetStringFromIndex(MSG_022));
-        }
-        return sHostDefeatedEndingBuf;
+        if (table[i].msgId == index)
+            return table[i].text;
     }
     return NULL;
+}
+
+char * GetStringFromIndex(int index)
+{
+    if (sHostLocale == HOST_LOCALE_JA || sHostLocale == HOST_LOCALE_ZH)
+    {
+        const struct HostLocaleMsgEnt * tbl =
+            (sHostLocale == HOST_LOCALE_JA) ? sHostLocaleMsgs_ja : sHostLocaleMsgs_zh;
+        const char * locStr = LookupHostLocaleMsg(tbl, index);
+        assert(locStr != NULL);
+        assert(strlen(locStr) < sizeof(sHostMsgBuf));
+        strcpy(sHostMsgBuf, locStr);
+        return sHostMsgBuf;
+    }
+
+    DecodeMsgDataHuffmanInto(index, sHostMsgBuf, sizeof(sHostMsgBuf));
+    return sHostMsgBuf;
+}
+
+static void CopyMsgFromIndex(int index, char * dst, size_t cap)
+{
+    const char * s = GetStringFromIndex(index);
+    assert(s != NULL && strlen(s) < cap);
+    strcpy(dst, s);
 }
 
 static void ResetHostWorld(void)
@@ -190,6 +324,8 @@ static void ResetHostWorld(void)
     memset(gUnitArrayBlue, 0, sizeof(gUnitArrayBlue));
     memset(gPermanentFlagBits, 0, sizeof(gPermanentFlagBits));
     memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+    memset(gBG0TilemapBuffer, 0, sizeof(gBG0TilemapBuffer));
+    memset(sHostBwlStats, 0, sizeof(sHostBwlStats));
     ResetPermanentFlags();
     gPlaySt.chapterTurnNumber = 2;
     sLastSupportSong = 0;
@@ -199,6 +335,12 @@ static void ResetHostWorld(void)
     sLastBestPidB = 0;
     sLastBestRank = 0;
     sTargetCount = 0;
+    sClearTextCount = 0;
+    sPutTextCount = 0;
+    sBgSyncMask = 0;
+    sLastTextCursor = -1;
+    sLastTextColor = -1;
+    sLastProcGotoLabel = -1;
 }
 
 struct Unit * GetUnit(int id)
@@ -220,14 +362,6 @@ struct Unit * GetUnitFromCharId(int charId)
         }
     }
     return NULL;
-}
-
-struct Unit * GetUnitForCharacterEnding(int pid)
-{
-    struct Unit * u = GetUnitFromCharId(pid);
-    if (u == NULL || (u->state & US_BIT16) != 0)
-        return NULL;
-    return u;
 }
 
 const struct CharacterData * GetCharacterData(int charId)
@@ -266,39 +400,72 @@ static void SetPairSupportExp(struct Unit * a, struct Unit * b, u8 exp)
     b->supports[ib] = exp;
 }
 
-static struct CharacterEndingEnt CONST_DATA sCharacterEndings[] = {
-#define GRADO_EMIT_CHARACTER_ENDINGS
-#include "../providers/grado_support_tables.inc"
-#undef GRADO_EMIT_CHARACTER_ENDINGS
-    { CHARACTER_ENDING_NONE, CHARACTER_NONE, CHARACTER_NONE, 0 },
-};
-
-static struct EndingTitleEnt CONST_DATA sGradoEndingTitleLut[] = {
-    GRADO_ENDING_TITLE_LUT_ENTRIES,
-};
-
-static int Host_GetPidTitleTextId(int pid)
+static struct CharacterEndingEnt * ResolveEndingForPid(int targetPid)
 {
-    return GradoEnding_GetPidTitleTextId(sGradoEndingTitleLut, pid);
-}
+    struct CharacterEndingProc proc;
 
-static const struct CharacterEndingEnt * ResolveEndingForPid(int targetPid)
-{
-    u32 shown[8] = {0};
-    const struct CharacterEndingEnt * cursor = sCharacterEndings;
-    while (cursor->type != CHARACTER_ENDING_NONE)
+    memset(&proc, 0, sizeof(proc));
+    proc.pCharacterEnding = gCharacterEndingsByRoute[0];
+    proc.pCharacterEndingBkp = gCharacterEndingsByRoute[0];
+
+    while (proc.pCharacterEnding->type != CHARACTER_ENDING_NONE)
     {
-        struct Unit * ua = NULL;
-        struct Unit * ub = NULL;
-        const struct CharacterEndingEnt * sel =
-            GradoEnding_SelectNextEntry(cursor, sCharacterEndings, shown, &ua, &ub);
-        if (sel->type == CHARACTER_ENDING_NONE)
+        sLastProcGotoLabel = -1;
+        LoadNextCharacterEnding(&proc);
+        if (proc.pCharacterEnding->type == CHARACTER_ENDING_NONE)
+        {
+            assert(sLastProcGotoLabel == 100);
             break;
-        if (sel->pidA == targetPid || sel->pidB == targetPid)
-            return sel;
-        cursor = sel + 1;
+        }
+        if (proc.pCharacterEnding->pidA == targetPid || proc.pCharacterEnding->pidB == targetPid)
+            return proc.pCharacterEnding;
+        proc.pCharacterEnding++;
     }
     return NULL;
+}
+
+static const char * RunProductionEndingBattleInitText(
+    struct CharacterEndingEnt * ent,
+    struct Unit * unitA,
+    struct Unit * unitB)
+{
+    struct EndingBattleTextProc proc;
+
+    memset(&proc, 0, sizeof(proc));
+    proc.pCharacterEnding = ent;
+    proc.unitA = unitA;
+    proc.unitB = unitB;
+
+    sClearTextCount = 0;
+    sPutTextCount = 0;
+    sBgSyncMask = 0;
+    sLastTextCursor = -1;
+    sLastTextColor = -1;
+
+    EndingBattleInitText(&proc);
+
+    assert(proc.text == gpCharacterEndingTexts);
+    assert(proc.defaultPauseDelay == 4);
+    assert(proc.pauseTimer == 4);
+    assert(sLastTextCursor == 0);
+    assert(sLastTextColor == TEXT_COLOR_SYSTEM_WHITE);
+    assert(sClearTextCount == 5);
+    assert(sPutTextCount == 5);
+    assert((sBgSyncMask & BG0_SYNC_BIT) != 0);
+    assert(proc.str != NULL);
+    return proc.str;
+}
+
+static int CountNewlines(const char * s)
+{
+    int n = 0;
+    while (*s != '\0')
+    {
+        if (*s == CHFE_L_NL)
+            n++;
+        s++;
+    }
+    return n;
 }
 
 static const u8 sPlayable26[26] = {
@@ -379,17 +546,20 @@ static void Test_SupportGraphAndTalkList(void)
         talkCount++;
     assert(talkCount == 44);
 
-    for (i = 0; sCharacterEndings[i].type != CHARACTER_ENDING_NONE; i++)
+    for (i = 0; gCharacterEndings_Eirika[i].type != CHARACTER_ENDING_NONE; i++)
     {
-        assert(sCharacterEndings[i].textId != 0);
-        if (sCharacterEndings[i].type == CHARACTER_ENDING_PAIRED)
+        assert(gCharacterEndings_Eirika[i].textId != 0);
+        assert(gCharacterEndings_Ephraim[i].type == gCharacterEndings_Eirika[i].type);
+        assert(gCharacterEndings_Ephraim[i].textId == gCharacterEndings_Eirika[i].textId);
+        if (gCharacterEndings_Eirika[i].type == CHARACTER_ENDING_PAIRED)
             pairedEndCount++;
-        else if (sCharacterEndings[i].type == CHARACTER_ENDING_SOLO)
+        else if (gCharacterEndings_Eirika[i].type == CHARACTER_ENDING_SOLO)
             soloEndCount++;
     }
+    assert(gCharacterEndings_Ephraim[i].type == CHARACTER_ENDING_NONE);
     assert(pairedEndCount == 44);
     assert(soloEndCount == 26);
-    printf("PASS: Test_SupportGraphAndTalkList (26 owners, 44 reciprocal pairs, 132 C/B/A convs via real GetSupportTalkEntry, 44 paired + 26 solo endings, 0 stale links)\n");
+    printf("PASS: Test_SupportGraphAndTalkList (26 owners, 44 reciprocal pairs, 132 C/B/A convs via real GetSupportTalkEntry, 44 paired + 26 solo production endings, 0 stale links)\n");
 }
 
 static void Test_All44ChainsProductionProgression(void)
@@ -757,27 +927,31 @@ static void Test_EndingTitleLookupAll26Playable(void)
     };
     size_t i;
 
-    assert(Host_GetPidTitleTextId(GRADO_CHAR_ODO) == GRADO_MSG_UI_NAME_CHAR_ODO);
-    assert(Host_GetPidTitleTextId(GRADO_CHAR_ODO) != MSG_7D9);
+    sHostLocale = HOST_LOCALE_EN;
+    assert(GetPidTitleTextId(GRADO_CHAR_ODO) == GRADO_MSG_UI_NAME_CHAR_ODO);
+    assert(GetPidTitleTextId(GRADO_CHAR_ODO) != MSG_7D9);
+    assert(strcmp(GetStringFromIndex(GetPidTitleTextId(GRADO_CHAR_ODO)), "Odo") == 0);
+    assert(strcmp(GetStringFromIndex(GetPidTitleTextId(GRADO_CHAR_REIN)), "Rein") == 0);
 
     for (i = 0; i < 26; i++)
     {
-        int got = Host_GetPidTitleTextId(expected26[i].pid);
+        int got = GetPidTitleTextId(expected26[i].pid);
         assert(got == expected26[i].expectedTitle);
         assert(got != 0);
         if (expected26[i].stockSlotTitle != 0)
             assert(got != expected26[i].stockSlotTitle);
+        assert(GetStringFromIndex(got)[0] != '\0');
     }
 
-    assert(Host_GetPidTitleTextId(CHARACTER_EIRIKA) == 0);
-    assert(Host_GetPidTitleTextId(CHARACTER_SETH) == 0);
-    assert(Host_GetPidTitleTextId(CHARACTER_NONE) == 0);
-    printf("PASS: Test_EndingTitleLookupAll26Playable (all 26 playable titles resolve to Grado LUT; Odo + 7 repurposed slots never fall back to stock titles)\n");
+    assert(GetPidTitleTextId(CHARACTER_EIRIKA) == 0);
+    assert(GetPidTitleTextId(CHARACTER_SETH) == 0);
+    assert(GetPidTitleTextId(CHARACTER_NONE) == 0);
+    printf("PASS: Test_EndingTitleLookupAll26Playable (all 26 playable titles resolve via production providers/ending_details.c:GetPidTitleTextId + msg_data.c)\n");
 }
 
 static void Test_PairedEndingOverlayAndExclusionControls(void)
 {
-    const struct CharacterEndingEnt * ent;
+    struct CharacterEndingEnt * ent;
     u16 dir;
     int e;
 
@@ -796,14 +970,14 @@ static void Test_PairedEndingOverlayAndExclusionControls(void)
 
         /* B-rank only -> solo fallback */
         SetPairSupportExp(&gUnitArrayBlue[0], &gUnitArrayBlue[1], SUPPORT_EXP_B);
-        assert(!GradoEnding_DoesUnitHavePairedEnding(sCharacterEndings, &gUnitArrayBlue[0]));
+        assert(!DoesUnitHavePairedEnding(gCharacterEndings_Eirika, &gUnitArrayBlue[0]));
         ent = ResolveEndingForPid(GRADO_CHAR_AMELIA);
         assert(ent != NULL && ent->type == CHARACTER_ENDING_SOLO && ent->textId == GRADO_MSG_END_SOLO_AMELIA);
 
         /* A-rank -> paired ending overlay applies cleanly on every national ending */
         SetPairSupportExp(&gUnitArrayBlue[0], &gUnitArrayBlue[1], SUPPORT_EXP_A);
         SetPairSupportExp(&gUnitArrayBlue[2], &gUnitArrayBlue[3], SUPPORT_EXP_A);
-        assert(GradoEnding_DoesUnitHavePairedEnding(sCharacterEndings, &gUnitArrayBlue[0]));
+        assert(DoesUnitHavePairedEnding(gCharacterEndings_Eirika, &gUnitArrayBlue[0]));
         ent = ResolveEndingForPid(GRADO_CHAR_AMELIA);
         assert(ent != NULL && ent->type == CHARACTER_ENDING_PAIRED && ent->textId == GRADO_MSG_END_PAIR_SUP_001);
         ent = ResolveEndingForPid(GRADO_CHAR_REIN);
@@ -816,7 +990,7 @@ static void Test_PairedEndingOverlayAndExclusionControls(void)
     SetupBlueUnitAt(1, GRADO_CHAR_DUESSEL, 2, 1);
     SetPairSupportExp(&gUnitArrayBlue[0], &gUnitArrayBlue[1], SUPPORT_EXP_A);
     gUnitArrayBlue[1].state |= US_DEAD;
-    assert(!GradoEnding_DoesUnitHavePairedEnding(sCharacterEndings, &gUnitArrayBlue[0]));
+    assert(!DoesUnitHavePairedEnding(gCharacterEndings_Eirika, &gUnitArrayBlue[0]));
     ent = ResolveEndingForPid(GRADO_CHAR_AMELIA);
     assert(ent != NULL && ent->type == CHARACTER_ENDING_SOLO && ent->textId == GRADO_MSG_END_SOLO_AMELIA);
 
@@ -833,14 +1007,14 @@ static void Test_PairedEndingOverlayAndExclusionControls(void)
         SetupBlueUnitAt(0, coreCases[e].corePid, 1, 1);
         SetupBlueUnitAt(1, coreCases[e].partnerPid, 2, 1);
         SetPairSupportExp(&gUnitArrayBlue[0], &gUnitArrayBlue[1], SUPPORT_EXP_A);
-        assert(GradoEnding_DoesUnitHavePairedEnding(sCharacterEndings, &gUnitArrayBlue[1]));
+        assert(DoesUnitHavePairedEnding(gCharacterEndings_Eirika, &gUnitArrayBlue[1]));
         assert(GradoState_WriteSymbol(coreCases[e].retreatSym, 10u, 1u) == GRADO_STATE_VALUE_VALID);
-        assert(!GradoEnding_DoesUnitHavePairedEnding(sCharacterEndings, &gUnitArrayBlue[1]));
+        assert(!DoesUnitHavePairedEnding(gCharacterEndings_Eirika, &gUnitArrayBlue[1]));
         ent = ResolveEndingForPid(coreCases[e].partnerPid);
         assert(ent != NULL && ent->type == CHARACTER_ENDING_SOLO && ent->textId == coreCases[e].soloPartnerMsg);
     }
 
-    printf("PASS: Test_PairedEndingOverlayAndExclusionControls (all 4 national endings + death + 4-axis core retirement)\n");
+    printf("PASS: Test_PairedEndingOverlayAndExclusionControls (production DoesUnitHavePairedEnding + LoadNextCharacterEnding across 4 national endings + death + 4-axis core retirement)\n");
 }
 
 static void Test_DefeatClassificationAndDisplayedText(void)
@@ -857,101 +1031,233 @@ static void Test_DefeatClassificationAndDisplayedText(void)
         { GRADO_CHAR_CORMAG,  GRADO_STATE_RETREAT_CORMAG,  GRADO_MSG_END_SOLO_CORMAG_RETIRED,  GRADO_MSG_END_SOLO_CORMAG },
     };
     size_t i;
+    int locIdx;
 
-    /* 1. Defeat LUT classification for all 26 playable characters:
+    /* 1. Production providers/ending_details.c:GetPidDefeatType for all 26 playable characters:
      *    - Core 4 (Duessel, Natasha, Knoll, Cormag) -> DEFEAT_WOUNDED_REMAINED
      *    - All other 22 (specifically including Rein/CHARACTER_INNES & L'Arachel/CHARACTER_LARACHEL!) -> DEFEAT_DIED */
-    assert(Host_GetPidDefeatType(GRADO_CHAR_REIN) == DEFEAT_DIED);
-    assert(Host_GetPidDefeatType(CHARACTER_INNES) == DEFEAT_DIED);
-    assert(Host_GetPidDefeatType(CHARACTER_LARACHEL) == DEFEAT_DIED);
+    assert(GetPidDefeatType(GRADO_CHAR_REIN) == DEFEAT_DIED);
+    assert(GetPidDefeatType(CHARACTER_INNES) == DEFEAT_DIED);
+    assert(GetPidDefeatType(CHARACTER_LARACHEL) == DEFEAT_DIED);
     for (i = 0; i < 26; i++)
     {
         u8 pid = sPlayable26[i];
         int expectedType = GradoEnding_IsCoreRetreaterPid(pid)
             ? DEFEAT_WOUNDED_REMAINED
             : DEFEAT_DIED;
-        assert(Host_GetPidDefeatType(pid) == expectedType);
+        assert(GetPidDefeatType(pid) == expectedType);
     }
 
-    /* 2. Actual displayed ending text for all 4 retired core characters across all 3 retirement modes:
-     *    (a) GRADO_STATE_RETREAT_* set only, (b) US_DEAD set only, (c) BOTH set! */
-    for (i = 0; i < 4; i++)
+    /* 2. Exercise ACTUAL production GetPidDefeatedEndingString & EndingBattleInitText
+     *    across ALL 3 locales (en from real msg_data.c Huffman; ja & zh-Hans from real
+     *    Huffman-round-tripped release authored catalogs)! */
+    for (locIdx = 0; locIdx < 3; locIdx++)
     {
-        int mode;
-        const char * directDefeat;
+        char diedPrefix[128];
+        char periodSuffix[64];
+        char woundedPrefix[128];
+        char woundedSuffix[256];
+        char ch00Title[128];
+        char ch02Title[128];
+        char expectedBuf[1024];
 
-        /* Direct GetPidDefeatedEndingString returns wounded-survivor text, NEVER death text! */
-        directDefeat = GetPidDefeatedEndingString(coreRetreaters[i].pid);
-        assert(directDefeat != NULL);
-        assert(strstr(directDefeat, "Wounded at") != NULL);
-        assert(strstr(directDefeat, "Died at") == NULL);
+        sHostLocale = (enum HostTestLocale)locIdx;
+        CopyMsgFromIndex(MSG_7D1, diedPrefix, sizeof(diedPrefix));
+        CopyMsgFromIndex(MSG_022, periodSuffix, sizeof(periodSuffix));
+        CopyMsgFromIndex(MSG_7D3, woundedPrefix, sizeof(woundedPrefix));
+        CopyMsgFromIndex(MSG_7D4, woundedSuffix, sizeof(woundedSuffix));
+        CopyMsgFromIndex(GRADO_MSG_UI_TITLE_CH_00, ch00Title, sizeof(ch00Title));
+        CopyMsgFromIndex(GRADO_MSG_UI_TITLE_CH_02, ch02Title, sizeof(ch02Title));
 
-        for (mode = 0; mode < 3; mode++)
+        /* 2a. Retired Core 4 (Duessel, Natasha, Knoll, Cormag) */
+        for (i = 0; i < 4; i++)
         {
-            const struct CharacterEndingEnt * ent;
-            struct Unit * u;
-            const char * displayed;
+            int mode;
+            char expectedRetired[512];
+            char expectedActive[512];
+            char * directDefeat;
 
             ResetHostWorld();
-            u = SetupBlueUnitAt(0, coreRetreaters[i].pid, 1, 1);
-            if (mode == 0 || mode == 2)
-            {
-                assert(GradoState_WriteSymbol(coreRetreaters[i].retreatSym, 10u, 1u) == GRADO_STATE_VALUE_VALID);
-            }
-            if (mode == 1 || mode == 2)
-            {
-                u->state |= US_DEAD;
-            }
-            /* Even under DIRECTION=FOREIGN (for Natasha), retirement takes precedence! */
-            assert(GradoState_WriteSymbol(GRADO_STATE_DIRECTION, GRADO_CHAPTER_CHFINAL, GRADO_DIR_FOREIGN) == GRADO_STATE_VALUE_VALID);
+            sHostBwlStats[coreRetreaters[i].pid].deathLoc = 0;
+            sHostBwlStats[coreRetreaters[i].pid].deathSkirm = 0;
 
-            ent = ResolveEndingForPid(coreRetreaters[i].pid);
+            /* Production GetPidDefeatedEndingString returns exact wounded-remained composition, NEVER death text! */
+            snprintf(
+                expectedBuf, sizeof(expectedBuf), "%s\x01%s%s",
+                woundedPrefix, ch00Title, woundedSuffix);
+            directDefeat = GetPidDefeatedEndingString(coreRetreaters[i].pid);
+            assert(directDefeat == gpDefeatedEndingLocString);
+            assert(strcmp(directDefeat, expectedBuf) == 0);
+            assert(strstr(directDefeat, diedPrefix) == NULL);
+
+            CopyMsgFromIndex(coreRetreaters[i].retiredMsgId, expectedRetired, sizeof(expectedRetired));
+            CopyMsgFromIndex(coreRetreaters[i].activeMsgId, expectedActive, sizeof(expectedActive));
+            assert(strcmp(expectedRetired, expectedActive) != 0);
+
+            for (mode = 0; mode < 3; mode++)
+            {
+                struct CharacterEndingEnt * ent;
+                struct Unit * u;
+                const char * displayed;
+
+                ResetHostWorld();
+                sHostBwlStats[coreRetreaters[i].pid].deathLoc = 0;
+                sHostBwlStats[coreRetreaters[i].pid].deathSkirm = 0;
+                u = SetupBlueUnitAt(0, coreRetreaters[i].pid, 1, 1);
+                if (mode == 0 || mode == 2)
+                {
+                    assert(GradoState_WriteSymbol(coreRetreaters[i].retreatSym, 10u, 1u) == GRADO_STATE_VALUE_VALID);
+                }
+                if (mode == 1 || mode == 2)
+                {
+                    u->state |= US_DEAD;
+                }
+                /* Even under DIRECTION=FOREIGN (for Natasha), retirement takes precedence! */
+                assert(GradoState_WriteSymbol(GRADO_STATE_DIRECTION, GRADO_CHAPTER_CHFINAL, GRADO_DIR_FOREIGN) == GRADO_STATE_VALUE_VALID);
+
+                ent = ResolveEndingForPid(coreRetreaters[i].pid);
+                assert(ent != NULL && ent->type == CHARACTER_ENDING_SOLO);
+                assert(GradoEnding_ResolveEndingTextId(ent, u, NULL) == coreRetreaters[i].retiredMsgId);
+                assert(GradoEnding_ResolveEndingTextId(ent, u, NULL) != coreRetreaters[i].activeMsgId);
+
+                /* Production providers/ending_details.c:EndingBattleInitText */
+                displayed = RunProductionEndingBattleInitText(ent, u, NULL);
+                assert(strcmp(displayed, expectedRetired) == 0);
+                assert(strstr(displayed, diedPrefix) == NULL);
+                assert(strstr(displayed, woundedPrefix) == NULL);
+                assert(CountNewlines(displayed) <= 4);
+                if (sHostLocale == HOST_LOCALE_EN)
+                    assert(strstr(displayed, "Wounds forced") != NULL);
+            }
+        }
+
+        /* 2b. Permanently dead Rein (CHARACTER_INNES), L'Arachel (CHARACTER_LARACHEL),
+         *     and ALL 19 other dead non-core playable characters! */
+        for (i = 0; i < 26; i++)
+        {
+            u8 pid = sPlayable26[i];
+            struct CharacterEndingEnt * ent;
+            struct Unit * u;
+            const char * displayed;
+            char epitaphCopy[512];
+            int epitaphId;
+
+            if (pid == GRADO_CHAR_AMELIA || GradoEnding_IsCoreRetreaterPid(pid))
+                continue;
+
+            ResetHostWorld();
+            sHostBwlStats[pid].deathLoc = (pid == CHARACTER_LARACHEL) ? 2u : 0u;
+            sHostBwlStats[pid].deathSkirm = 0;
+            u = SetupBlueUnitAt(0, pid, 1, 1);
+            u->state |= US_DEAD;
+
+            ent = ResolveEndingForPid(pid);
             assert(ent != NULL && ent->type == CHARACTER_ENDING_SOLO);
-            assert(GradoEnding_ResolveEndingTextId(ent, u, NULL) == coreRetreaters[i].retiredMsgId);
-            assert(GradoEnding_ResolveEndingTextId(ent, u, NULL) != coreRetreaters[i].activeMsgId);
 
-            displayed = GradoEnding_ResolveDisplayedText(ent, u, NULL);
-            assert(displayed != NULL);
-            assert(strstr(displayed, "Wounds forced") != NULL);
-            assert(strstr(displayed, "Died at") == NULL);
+            epitaphId = GradoEnding_GetPermadeathEpitaphTextId(pid);
+            assert(epitaphId != 0);
+            CopyMsgFromIndex(epitaphId, epitaphCopy, sizeof(epitaphCopy));
+            assert(epitaphCopy[0] != '\0');
+
+            snprintf(
+                expectedBuf, sizeof(expectedBuf), "%s\x01%s%s\x01%s",
+                diedPrefix, (pid == CHARACTER_LARACHEL) ? ch02Title : ch00Title, periodSuffix, epitaphCopy);
+
+            /* Production EndingBattleInitText -> production GetPidDefeatedEndingString -> PrepareUnitDefeatLocationString + #324 epitaph append! */
+            displayed = RunProductionEndingBattleInitText(ent, u, NULL);
+            assert(displayed == gpDefeatedEndingLocString);
+            assert(strcmp(displayed, expectedBuf) == 0);
+            assert(strstr(displayed, woundedPrefix) == NULL);
+            assert(CountNewlines(displayed) <= 4);
+
+            if (sHostLocale == HOST_LOCALE_EN)
+            {
+                if (pid == GRADO_CHAR_REIN)
+                {
+                    assert(strcmp(
+                        displayed,
+                        "Died at\x1F\x01""Funeral of an Empire.\x1F\x01"
+                        "The smuggler who hoped to change never\x01""lived to see that day.") == 0);
+                }
+                else if (pid == CHARACTER_LARACHEL)
+                {
+                    assert(strcmp(
+                        displayed,
+                        "Died at\x1F\x01""An Empire Without an Emperor.\x1F\x01"
+                        "Rausten's holy princess left prayers yet\x01""unfulfilled.") == 0);
+                }
+            }
+            else if (sHostLocale == HOST_LOCALE_JA)
+            {
+                if (pid == GRADO_CHAR_REIN || pid == CHARACTER_LARACHEL)
+                {
+                    assert(strncmp(displayed, "\xE6\x88\xA6\xE6\xAD\xBB\xE5\x9C\xB0\xEF\xBC\x9A\x1F\x01", 14) == 0);
+                    assert(strstr(displayed, epitaphCopy) != NULL);
+                }
+            }
+            else if (sHostLocale == HOST_LOCALE_ZH)
+            {
+                if (pid == GRADO_CHAR_REIN || pid == CHARACTER_LARACHEL)
+                {
+                    assert(strncmp(displayed, "\xE6\x88\x98\xE6\xAD\xBB\xE4\xBA\x8E\x1F\x01", 11) == 0);
+                    assert(strstr(displayed, epitaphCopy) != NULL);
+                }
+            }
+        }
+
+        /* 2c. Production EndingBattleInitText on living END-PAIR-SUP-015 (Knoll x Saleh):
+         *     asserts BOTH 'knowledge harmed' AND 'can save' sentences are preserved in all 3 locales! */
+        {
+            struct Unit * knoll;
+            struct Unit * saleh;
+            struct CharacterEndingEnt * ent;
+            const char * displayed;
+            char flat[512];
+            size_t fi = 0;
+            const char * p;
+
+            ResetHostWorld();
+            knoll = SetupBlueUnitAt(0, GRADO_CHAR_KNOLL, 1, 1);
+            saleh = SetupBlueUnitAt(1, CHARACTER_SALEH, 2, 1);
+            SetPairSupportExp(knoll, saleh, SUPPORT_EXP_A);
+            ent = ResolveEndingForPid(GRADO_CHAR_KNOLL);
+            assert(ent != NULL && ent->type == CHARACTER_ENDING_PAIRED && ent->textId == GRADO_MSG_END_PAIR_SUP_015);
+            displayed = RunProductionEndingBattleInitText(ent, knoll, saleh);
+            assert(CountNewlines(displayed) <= 4);
+            for (p = displayed; *p != '\0' && fi + 1 < sizeof(flat); p++)
+            {
+                if (*p == CHFE_L_NL)
+                {
+                    if (sHostLocale == HOST_LOCALE_EN)
+                        flat[fi++] = ' ';
+                }
+                else
+                {
+                    flat[fi++] = *p;
+                }
+            }
+            flat[fi] = '\0';
+            if (sHostLocale == HOST_LOCALE_EN)
+            {
+                assert(strstr(flat, "Knowledge has harmed people.") != NULL);
+                assert(strstr(flat, "It can save them too") != NULL);
+                assert(strstr(flat, "Caer Pelyn") != NULL);
+            }
+            else if (sHostLocale == HOST_LOCALE_JA)
+            {
+                assert(strstr(flat, "\xE7\x9F\xA5\xE8\xAD\x98\xE3\x81\xAF\xE4\xBA\xBA\xE3\x82\x92\xE5\x82\xB7\xE3\x81\xA4\xE3\x81\x91\xE3\x81\x9F") != NULL);
+                assert(strstr(flat, "\xE6\x95\x91\xE3\x81\x86\xE3\x81\x93\xE3\x81\xA8\xE3\x82\x82\xE3\x81\xA7\xE3\x81\x8D\xE3\x81\xBE\xE3\x81\x99") != NULL);
+            }
+            else
+            {
+                assert(strstr(flat, "\xE7\x9F\xA5\xE8\xAF\x86\xE5\xAE\xB3\xE8\xBF\x87\xE4\xBA\xBA") != NULL);
+                assert(strstr(flat, "\xE4\xB9\x9F\xE8\x83\xBD\xE6\x95\x91\xE4\xBA\xBA") != NULL);
+            }
         }
     }
 
-    /* 3. Actual displayed ending text for permanently dead Rein (CHARACTER_INNES),
-     *    L'Arachel (CHARACTER_LARACHEL), and all other 19 non-core playable characters! */
-    for (i = 0; i < 26; i++)
-    {
-        u8 pid = sPlayable26[i];
-        const struct CharacterEndingEnt * ent;
-        struct Unit * u;
-        const char * displayed;
-        int epitaphId;
-
-        if (pid == GRADO_CHAR_AMELIA || GradoEnding_IsCoreRetreaterPid(pid))
-            continue;
-
-        ResetHostWorld();
-        u = SetupBlueUnitAt(0, pid, 1, 1);
-        u->state |= US_DEAD;
-
-        ent = ResolveEndingForPid(pid);
-        assert(ent != NULL && ent->type == CHARACTER_ENDING_SOLO);
-
-        epitaphId = GradoEnding_GetPermadeathEpitaphTextId(pid);
-        assert(epitaphId != 0);
-
-        displayed = GradoEnding_ResolveDisplayedText(ent, u, NULL);
-        assert(displayed != NULL);
-        assert(strstr(displayed, "Died at") != NULL);
-        assert(strstr(displayed, "Wounded at") == NULL);
-        assert(strstr(displayed, "remained until the end") == NULL);
-        if (pid == GRADO_CHAR_REIN)
-            assert(strstr(displayed, "smuggler who hoped to change") != NULL);
-        if (pid == CHARACTER_LARACHEL)
-            assert(strstr(displayed, "holy princess left prayers") != NULL);
-    }
-
-    printf("PASS: Test_DefeatClassificationAndDisplayedText (4 core retreaters get wounded-retired text; Rein, L'Arachel, and all 19 other non-core US_DEAD units get permanent-death text + epitaph)\n");
+    sHostLocale = HOST_LOCALE_EN;
+    printf("PASS: Test_DefeatClassificationAndDisplayedText (production providers/ending_details.c GetPidDefeatedEndingString + EndingBattleInitText verified across en/ja/zh-Hans for 4 retired core + 21 dead non-core incl. Rein & L'Arachel + SUP-015 parity)\n");
 }
 
 static void Test_StateDependentEndingPredicatesAllDirectionsAndFlags(void)

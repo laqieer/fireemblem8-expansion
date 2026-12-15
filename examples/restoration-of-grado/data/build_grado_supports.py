@@ -279,22 +279,79 @@ def build_policy_document() -> dict[str, Any]:
 
 
 def _load_width_tables(repo_root: pathlib.Path) -> tuple[dict[str, dict[int, int]], dict[tuple[str, str], dict[int, int]]]:
-    if str(repo_root) not in sys.path:
-        sys.path.insert(0, str(repo_root))
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
     from scripts.localization.game_locales.width_contract import load_width_metrics
 
+    en_root = repo_root if (repo_root / "src").is_dir() else REPO_ROOT
+    cjk_root = repo_root if (repo_root / "graphics/fonts/grado").is_dir() else REPO_ROOT
+
     en_w = {
-        "system": dict(load_width_metrics(repo_root, locale="en", style="system").ascii_widths),
-        "talk": dict(load_width_metrics(repo_root, locale="en", style="talk").ascii_widths),
+        "system": dict(load_width_metrics(en_root, locale="en", style="system").ascii_widths),
+        "talk": dict(load_width_metrics(en_root, locale="en", style="talk").ascii_widths),
     }
     cjk_w: dict[tuple[str, str], dict[int, int]] = {}
     for loc in ("ja", "zh-Hans"):
         for st in ("system", "talk"):
-            cp_raw = (repo_root / f"graphics/fonts/grado/{loc}.{st}.codepoints.u32le").read_bytes()
-            w_raw = (repo_root / f"graphics/fonts/grado/{loc}.{st}.widths.u8").read_bytes()
+            cp_raw = (cjk_root / f"graphics/fonts/grado/{loc}.{st}.codepoints.u32le").read_bytes()
+            w_raw = (cjk_root / f"graphics/fonts/grado/{loc}.{st}.widths.u8").read_bytes()
             cps = struct.unpack(f"<{len(w_raw)}I", cp_raw)
             cjk_w[(loc, st)] = {cp: int(w) for cp, w in zip(cps, w_raw)}
     return en_w, cjk_w
+
+
+def _measure_ending_line_px(
+    text: str,
+    loc: str,
+    en_w: dict[str, dict[int, int]],
+    cjk_w: dict[tuple[str, str], dict[int, int]],
+) -> int:
+    best = 0
+    for st in ("system", "talk"):
+        tot = 0
+        for ch in text:
+            o = ord(ch)
+            if o < 128:
+                tot += en_w[st].get(o, 0)
+            else:
+                if loc == "en":
+                    raise ValueError(f"non-ASCII character in en ending: {ch!r} (U+{o:04X})")
+                w = cjk_w[(loc, st)].get(o)
+                if w is None:
+                    raise ValueError(f"missing glyph {loc}/{st}: {ch} (U+{o:04X})")
+                tot += w
+        if tot > best:
+            best = tot
+    return best
+
+
+def validate_ending_card_payload(
+    seg_id: str,
+    payload: str,
+    loc: str,
+    max_lines: int,
+    en_w: dict[str, dict[int, int]],
+    cjk_w: dict[tuple[str, str], dict[int, int]],
+) -> list[str]:
+    """Fail closed if an ending payload exceeds max_lines or 192px in System/Talk fonts."""
+    if not payload.endswith("[X]"):
+        raise ValueError(f"{loc}:{seg_id}: ending payload must end with [X]")
+    if "[A]" in payload or "[NL2]" in payload:
+        raise ValueError(f"{loc}:{seg_id}: ending payload forbids [A]/[NL2]")
+    body = payload[:-3]
+    lines = body.split("[NL]")
+    if len(lines) > max_lines:
+        raise ValueError(
+            f"{loc}:{seg_id}: ending has {len(lines)} lines, exceeding {max_lines}-line card limit: {payload!r}"
+        )
+    for idx, ln in enumerate(lines, start=1):
+        plain = re.sub(r"\[[^\]]+\]", "", ln)
+        px = _measure_ending_line_px(plain, loc, en_w, cjk_w)
+        if px > 192:
+            raise ValueError(
+                f"{loc}:{seg_id}: line {idx} exceeds 192px ending card width ({px}px): {ln!r}"
+            )
+    return lines
 
 
 def _parse_fenced_scenes(path: pathlib.Path, *, is_zh: bool = False) -> dict[str, list[str]]:
@@ -414,24 +471,10 @@ def _format_ending_card(
     en_w: dict[str, dict[int, int]],
     cjk_w: dict[tuple[str, str], dict[int, int]],
 ) -> str:
-    """Wrap reviewed #324 ending sentences cleanly into <= max_lines lines at <= 192px (System & Talk)."""
+    """Wrap reviewed #324 ending sentences into <= max_lines lines at <= 192px; fail closed on overflow."""
 
     def mbox(text: str) -> int:
-        best = 0
-        for st in ("system", "talk"):
-            tot = 0
-            for ch in text:
-                o = ord(ch)
-                if o < 128:
-                    tot += en_w[st].get(o, 0)
-                else:
-                    w = cjk_w[(loc, st)].get(o)
-                    if w is None:
-                        raise RuntimeError(f"missing glyph {loc}/{st}: {ch} (U+{o:04X})")
-                    tot += w
-            if tot > best:
-                best = tot
-        return best
+        return _measure_ending_line_px(text, loc, en_w, cjk_w)
 
     def clean_part(raw: str) -> str:
         sep = " " if loc == "en" else ""
@@ -473,27 +516,18 @@ def _format_ending_card(
     base_clean = [clean_part(b) for b in base_bodies if clean_part(b)]
     over_clean = [clean_part(b) for b in overlay_bodies if clean_part(b)]
     joiner = " " if loc == "en" else ""
-
-    # Try full verbatim lines first; if > max_lines, drop only intermediate middle base
-    # lines while always retaining the opening line and 100% of any conditional overlay!
-    selected_base = list(base_clean)
-    while True:
-        combined = joiner.join(selected_base + over_clean)
-        wrapped = wrap(combined)
-        if len(wrapped) <= max_lines:
-            for ln in wrapped:
-                if mbox(ln) > 192:
-                    raise RuntimeError(f"ending line exceeds 192px ({mbox(ln)}px): {ln!r}")
-            return "[NL]".join(wrapped) + "[X]"
-        if len(selected_base) > 2:
-            # Drop the middle base line (preserving opening [0] and concluding [-1])
-            selected_base.pop(1)
-        elif len(selected_base) == 2 and over_clean:
-            selected_base.pop(1)
-        elif len(selected_base) == 1 and over_clean:
-            selected_base.pop(0)
-        else:
-            raise RuntimeError(f"cannot fit ending into {max_lines} lines ({loc}): {combined!r}")
+    combined = joiner.join(base_clean + over_clean)
+    wrapped = wrap(combined)
+    if len(wrapped) > max_lines:
+        raise ValueError(
+            f"ending overflow ({loc}): {len(wrapped)} lines exceeds {max_lines}-line card limit "
+            f"(refusing to drop sentences): {combined!r}"
+        )
+    for ln in wrapped:
+        px = mbox(ln)
+        if px > 192:
+            raise ValueError(f"ending line exceeds 192px ({loc}, {px}px): {ln!r}")
+    return "[NL]".join(wrapped) + "[X]"
 
 
 def import_design_corpus(design_repo: pathlib.Path, repo_root: pathlib.Path = REPO_ROOT) -> dict[str, Any]:
@@ -728,12 +762,17 @@ def emit_m7_catalog_segments(repo_root: pathlib.Path = REPO_ROOT) -> dict[str, i
             }
 
     corpus_segs = load_reviewed_corpus(repo_root)
+    en_w, cjk_w = _load_width_tables(repo_root)
 
-    # Verify 100% in-font CJK glyphs BEFORE writing!
+    # Fail closed on ending card line/width bounds AND verify 100% in-font CJK glyphs BEFORE writing!
     missing = []
     for seg in corpus_segs:
         seg_id = seg["segment_id"]
         rnd = seg["renderer"]
+        if seg.get("kind") == "ending":
+            max_lines = 2 if seg_id.endswith("-DEAD") else 5
+            for loc in ("en", "ja", "zh-Hans"):
+                validate_ending_card_payload(seg_id, seg[loc], loc, max_lines, en_w, cjk_w)
         styles = ("system", "talk") if rnd == "box_dialogue_192" else ("talk",)
         for loc in ("ja", "zh-Hans"):
             for ch in re.sub(r"\[[^\]]+\]", "", seg[loc]):

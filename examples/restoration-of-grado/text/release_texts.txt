@@ -2058,7 +2058,7 @@ The Dream is sealed. Open records[NL]guide a republic of truth.[A][X]
 [OpenMidLeft][LoadFace][FID_Tethys][OpenMidRight][LoadFace][FID_Neimi][OpenMidLeft]Hold still.[NL]Almost finished.[A][OpenMidRight]It's been so long[NL]since someone did this for me.[A][OpenMidLeft]From now on,[NL]you have me.[A][OpenMidRight]But I cry all the time,[NL]and I'm no use...[A][OpenMidLeft]Who says?[NL]You kept watch for me.[A][OpenMidRight]That wasn't[NL]anything special...[A][OpenMidLeft]It was.[NL]Don't belittle yourself, little sister.[A][OpenMidRight]Little sister...?[A][OpenMidLeft]Call me your big sister.[NL]As good as family.[A][OpenMidRight]Yes![NL]My big sister, Tethys![A][OpenMidLeft]There's your smile.[NL]How lovely.[A][X]
 
 ## GRADO_MSG_END_PAIR_SUP_001
-A veteran general and the recruit he[NL]once trained. That part, I learned for[NL]myself. You are no mere successor now.[NL]You are your own person. General, watch[NL]where I go from here.[X]
+A veteran general and his old recruit. I[NL]taught you to fight, not how to think.[NL]That I learned myself. You are no mere[NL]successor; you are your own person.[NL]General, watch where I go.[X]
 
 ## GRADO_MSG_END_PAIR_SUP_002
 Two young soldiers, side by side to the[NL]end. You asked why I still fought for[NL]Grado. Do you have an answer now? For[NL]those still alive. And you? The same. We[NL]each found our own answer.[X]
@@ -2076,13 +2076,13 @@ Truth and healing, each burdened with[NL]guilt. I want the truth to survive. I w
 On the battlefield, a soldier and a healer.[NL]I brought you the wounded. You took them[NL]in. I could save them because you[NL]protected me. Duty and healing hold each[NL]other up. They always have.[X]
 
 ## GRADO_MSG_END_PAIR_SUP_009
-The old army and the new: two[NL]generations of soldiers. Loyalty means[NL]knowing why you raise it. You learned that[NL]sooner than my generation did. General, I[NL]learned much from you.[X]
+Old army and new: two generations of[NL]soldiers. Never raise your lance for glory.[NL]Loyalty means knowing why you raise it.[NL]You learned sooner than my generation.[NL]Thank you, General.[X]
 
 ## GRADO_MSG_END_PAIR_SUP_010
 Two old acquaintances from the same[NL]home. Once, I didn't trust anyone in[NL]uniform. And now? I trust you. And I[NL]trust you to protect home. We'll shoulder[NL]its troubles together.[X]
 
 ## GRADO_MSG_END_PAIR_SUP_011
-Two who had argued over the meaning of[NL]order. Strong order need not mean[NL]restoring the old regime. I'll remember[NL]those words. We're counting on you at[NL]the border.[X]
+Two who argued over order. I fear chaos,[NL]yet I fear the old chains too. Strong[NL]order need not restore the old regime. I'll[NL]remember those words. We count on you[NL]at the border.[X]
 
 ## GRADO_MSG_END_PAIR_SUP_012
 Two soldiers of the old order. All my life, I[NL]was loyal to an empty throne. Duty to[NL]your post need not mean loyalty to an old[NL]dream. That, I can accept. Guard those[NL]still living.[X]
@@ -2094,13 +2094,13 @@ A veteran general and a mercenary[NL]captain. I fight for money. You fight to[NL
 In the library, a survivor and an[NL]apprentice. I copied that research too.[NL]Then let us record the truth together.[NL]The guilt and the truth... I'll bear them[NL]with you. No longer alone.[X]
 
 ## GRADO_MSG_END_PAIR_SUP_015
-Two scholars of lingering echoes. It can[NL]save them too. It depends on who uses it,[NL]and how. Set rules for its use before[NL]passing it on. Until we meet again in Caer[NL]Pelyn.[X]
+Two scholars of echoes. Knowledge has[NL]harmed people. It can save them too,[NL]depending on who uses it and how. Set[NL]rules before passing it on. Until we meet[NL]again in Caer Pelyn.[X]
 
 ## GRADO_MSG_END_PAIR_SUP_016
 A seeker of knowledge under scrutiny, and[NL]a wary envoy. I came here to keep an eye[NL]on you. Then look closely. In watching you,[NL]I found a little trust. Cautious trust is[NL]enough.[X]
 
 ## GRADO_MSG_END_PAIR_SUP_017
-An old comrade won back, and a new path.[NL]I'll remember. No more living only for past[NL]glory. We walk the same road now,[NL]brother.[X]
+An old comrade won back, on a new path.[NL]I let go of glory. Wherever wyverns fly,[NL]remember those on the ground. I will; no[NL]more living for past glory. Same road[NL]now, brother.[X]
 
 ## GRADO_MSG_END_PAIR_SUP_019
 Two fliers side by side once more. The[NL]rescue is over. I must return to Frelia.[NL]Our own countries, our own roads.[NL]Whatever comes, I respect your choice.[NL]And I respect yours.[X]
@@ -2139,7 +2139,7 @@ A guardsman and a laborer. Once, I looked[NL]down on manual laborers. Once, I co
 Two neighbors from a mining town. Those[NL]grain levies... Those were hard days. We[NL]got through them. We'll face the days[NL]ahead together. Yes. Together.[X]
 
 ## GRADO_MSG_END_PAIR_SUP_033
-In the morning light of the salt road.[NL]Then my bow won't be aimed at you[NL]anymore. It's rare for someone to trust[NL]me. With you at this end, I'll come back[NL]often. ...See you at the crossroads.[X]
+Morning light on the salt road. You[NL]patrol this road now. Then my bow won't[NL]aim at you again. Few ever trust me.[NL]With you at this end, I'll return often.[NL]...See you at the crossroads.[X]
 
 ## GRADO_MSG_END_PAIR_SUP_034
 The temple's hands, the scholar's pen. I'm[NL]afraid knowledge will hurt people again.[NL]Then use it to care for them. Care,[NL]walking alongside truth. Let's walk[NL]together.[X]
@@ -2190,7 +2190,7 @@ A dancer and a master thief. No one[NL]plays a part better than you. You're[NL]r
 A shy archer and a warm-hearted dancer.[NL]Don't be afraid. I'm here. Yes... Thank you.[NL]Sisters help each other. As close as[NL]sisters.[X]
 
 ## GRADO_MSG_END_SOLO_AMELIA
-The novice recruit who feared Grado[NL]would vanish had grown. She never[NL]stopped asking questions. Along the way,[NL]she learned to answer.[X]
+The recruit who feared Grado would[NL]vanish grew up. Grado is its people, not a[NL]throne. I still want to go home and farm,[NL]and Mother stays on my mind. She kept[NL]asking and learned to answer.[X]
 
 ## GRADO_MSG_END_SOLO_DUESSEL
 I surrendered my authority. I kept none[NL]for myself. An old soldier must step aside.[NL]The rest belongs to the young. As[NL]though keeping a vigil, he saw the old[NL]order to its end.[X]
@@ -2268,28 +2268,28 @@ I'm returning to Rausten. My duties there[NL]aren't done yet. Gwah ha ha! That w
 My observation mission is over. Frelia is[NL]waiting for me. When a neighbor is in[NL]trouble, we will not turn away.[X]
 
 ## GRADO_MSG_END_PAIR_SUP_010_SELF
-Two old acquaintances from the same[NL]home. And now? I trust you. And I trust[NL]you to protect home. We'll shoulder its[NL]troubles together. Their home governed[NL]itself; both guarded that freedom.[X]
+Two old faces from home. Once I[NL]distrusted uniforms. Now? I trust you,[NL]and trust you to protect home. We'll bear[NL]its cares together. Their home ruled[NL]itself; both guarded that freedom.[X]
 
 ## GRADO_MSG_END_PAIR_SUP_016_MED_REFUSE
-A seeker of knowledge under scrutiny, and[NL]a wary envoy. In watching you, I found a[NL]little trust. Cautious trust is enough.[NL]Cooperation was refused; she returned[NL]home with respect.[X]
+A watched scholar and wary envoy. I came[NL]to watch you. Then look closely. Watching,[NL]I found some trust. Cautious trust[NL]suffices. Cooperation was refused; she[NL]returned home with respect.[X]
 
 ## GRADO_MSG_END_PAIR_SUP_017_WYVERN_SHIELD
-An old comrade won back, and a new path.[NL]I'll remember. No more living only for past[NL]glory. We walk the same road now,[NL]brother. The people's shield took shape;[NL]both led wyvern rescue efforts.[X]
+Comrade won back, new path. I let go of[NL]glory. Wherever wyverns fly, remember[NL]those below. I will; no more past glory.[NL]Same road, brother. The people's shield[NL]formed; both led wyvern rescues.[X]
 
 ## GRADO_MSG_END_PAIR_SUP_019_FOREIGN
-Two fliers side by side once more. Our own[NL]countries, our own roads. Whatever comes,[NL]I respect your choice. And I respect yours.[NL]As their countries grew closer, they often[NL]met again in the skies.[X]
+Two fliers side by side again. Rescue done,[NL]I return to Frelia. Each our own land and[NL]road. I respect your choice. And I yours.[NL]As their realms drew closer, they often[NL]met in the skies.[X]
 
 ## GRADO_MSG_END_PAIR_SUP_033_AUTONOMY
-In the morning light of the salt road.[NL]With you at this end, I'll come back often.[NL]...See you at the crossroads. The salt[NL]road governed itself; their meetings grew[NL]more frequent.[X]
+Salt road at dawn. You patrol it now. My[NL]bow won't aim at you. Few trust me. With[NL]you here, I'll come back often.[NL]...Crossroads, then. The salt road won[NL]self-rule; they met more often.[X]
 
 ## GRADO_MSG_END_PAIR_SUP_038_MED_FULL
-Light magic and sealing. Too far, and it[NL]harms people. I will remember. A companion[NL]in faith. I'm pleased we met. As am I. With[NL]close cooperation, both upheld Rausten's[NL]healing practices.[X]
+Light magic and seals. Purification needs[NL]limits. Too far harms people; I'll remember.[NL]A companion in faith, glad we met. As am[NL]I. Working closely, both upheld Rausten's[NL]healing ways.[X]
 
 ## GRADO_MSG_END_PAIR_SUP_046_AUTONOMY
-A princess and a smuggler. Depends on[NL]the cargo. Grain or contraband? Then[NL]hold fast to that line. You have my word.[NL]The salt road governed itself now. Their[NL]promise still had to be kept.[X]
+Princess and smuggler. Can a gray road[NL]save lives? Depends on the cargo: grain[NL]or contraband. Hold that line, then. You[NL]have my word. Even with the salt road[NL]self-ruled, their vow held.[X]
 
 ## GRADO_MSG_END_SOLO_AMELIA_CH18X
-The novice recruit who feared Grado[NL]would vanish had grown. Lyon, we[NL]remember you. And we remember what must[NL]be answered for.[X]
+The recruit who feared Grado's end grew[NL]up. Grado is its people, not a throne.[NL]Longing to farm and minding Mother, she[NL]kept asking and learned to answer. Lyon,[NL]we remember you and what we owe.[X]
 
 ## GRADO_MSG_END_SOLO_DUESSEL_RETIRED
 Wounds forced him from the front. Others[NL]had to steady the realm ahead. What we[NL]have done still stands. The rest I must[NL]entrust to you.[X]
@@ -2301,7 +2301,7 @@ Wounds forced him from the front.[NL]Interpreting the truth passed to others.[NL
 Wounds forced him from the front. He[NL]could no longer lead the flights himself.[NL]Others must carry on the wyverns' mission[NL]from here.[X]
 
 ## GRADO_MSG_END_SOLO_NATASHA_FOREIGN
-I could not save everyone. But I built a[NL]network of care. Her mission ended, but[NL]she remained beside the sick. Her network[NL]joined the foreign relief effort. She still[NL]spoke for no patron.[X]
+I could not save all, yet I built a care[NL]network. Even in a system, see each[NL]person. Mission done, she stayed by the[NL]sick. Her network joined foreign relief,[NL]serving no patron.[X]
 
 ## GRADO_MSG_END_SOLO_NATASHA_RETIRED
 Wounds forced her from the front. The[NL]medical network must now rely on others.[NL]Others must go on weaving that net.[X]
@@ -2343,7 +2343,7 @@ I copied that research. I bear a share of[NL]the responsibility. I will stay and
 I copied that research. I bear a share of[NL]the responsibility. I will stay and keep[NL]recording the truth. After Knoll's[NL]retirement, the burden of interpretation[NL]fell to her.[X]
 
 ## GRADO_MSG_END_SOLO_VERA_TRUTH_KNOLL_RETIRED
-I copied that research. I bear a share of[NL]the responsibility. When the full truth was[NL]published, she signed her own name to it.[NL]After Knoll's retirement, the burden of[NL]interpretation fell to her.[X]
+I copied that research and bear my share.[NL]I will stay and record the truth. When the[NL]full truth was published, she signed her[NL]name. After Knoll retired, its[NL]interpretation fell to her.[X]
 
 ## GRADO_MSG_END_SOLO_HALRIC_SUPPRESS
 Whoever puts food on people's tables, I'll[NL]help them build houses. Restoring the old[NL]regime won't fill an empty belly. The salt[NL]road had been suppressed. He kept his[NL]head down and carried on.[X]

@@ -240,6 +240,84 @@ class GradoM7SupportsEndingsTests(unittest.TestCase):
             validated = adapter.validate_grado_bindings(text_dst, repo_root=REPO_ROOT)
             self.assertEqual(validated["target_count"], trailing_tomb + 1)
 
+    def test_m7_builder_rejects_overflowing_endings_without_dropping_sentences(self) -> None:
+        builder = _load_module(
+            "build_grado_supports",
+            "examples/restoration-of-grado/data/build_grado_supports.py",
+        )
+        en_w, cjk_w = builder._load_width_tables(REPO_ROOT)
+
+        # 1. Exact previously-overflowing END-PAIR-SUP-015 English sentences (6 lines)
+        #    MUST raise ValueError instead of silently dropping "Knowledge has harmed people."
+        overflow_sup015 = [
+            "Two scholars of lingering echoes.",
+            "Knowledge has harmed people.",
+            "It can save them too. It depends on who uses it, and how.",
+            "Set rules for its use before passing it on.",
+            "Until we meet again in Caer Pelyn.",
+        ]
+        with self.assertRaisesRegex(ValueError, r"6 lines exceeds 5-line card limit"):
+            builder._format_ending_card(overflow_sup015, [], "en", 5, en_w, cjk_w)
+
+        # 2. Overflowing Japanese ending (> 5 lines) MUST also fail closed with ValueError.
+        overflow_ja = [
+            "塩の道を照らす、朝の光の中で。",
+            "この道は、これからお前が見回るんだな。",
+            "じゃあ、この弓も、もうあんたには向けないよ。",
+            "珍しいな。俺を信じてくれる奴なんて。",
+            "こっちにあんたがいるなら、ちょくちょく戻ってくるよ。",
+            "……辻で会おう。",
+        ]
+        with self.assertRaisesRegex(ValueError, r"6 lines exceeds 5-line card limit"):
+            builder._format_ending_card(overflow_ja, [], "ja", 5, en_w, cjk_w)
+
+        # 3. Single unbreakable token > 192px MUST fail closed with ValueError.
+        with self.assertRaisesRegex(ValueError, r"exceeds 192px"):
+            builder._format_ending_card(["W" * 40], [], "en", 5, en_w, cjk_w)
+
+        # 4. emit_m7_catalog_segments() MUST reject an overflowing ending in m7_reviewed_corpus.json
+        #    before touching bindings.json, catalogs, or grado_support_tables.inc.
+        build_dir = REPO_ROOT / "build"
+        build_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="grado-m7-ending-overflow-", dir=build_dir) as tmp:
+            fake_root = pathlib.Path(tmp)
+            text_dst = _stage_emitter_copy(fake_root)
+            data_dst = fake_root / "examples/restoration-of-grado/data"
+            data_dst.mkdir(parents=True)
+            corpus_doc = json.loads(
+                (REPO_ROOT / "examples/restoration-of-grado/data/m7_reviewed_corpus.json").read_text(encoding="utf-8")
+            )
+            for seg in corpus_doc["segments"]:
+                if seg["segment_id"] == "END-PAIR-SUP-015":
+                    seg["en"] = "Line 1[NL]Line 2[NL]Line 3[NL]Line 4[NL]Line 5[NL]Line 6[X]"
+                    break
+            builder.write_corpus_file(corpus_doc, data_dst / "m7_reviewed_corpus.json")
+
+            bpath = text_dst / "bindings.json"
+            en_path = text_dst / "catalog.en.json"
+            inc_path = fake_root / "examples/restoration-of-grado/providers/grado_support_tables.inc"
+            before_b = bpath.read_bytes()
+            before_en = en_path.read_bytes()
+            before_inc = inc_path.read_bytes()
+
+            with self.assertRaisesRegex(ValueError, r"END-PAIR-SUP-015.*6 lines.*5-line"):
+                builder.emit_m7_catalog_segments(fake_root)
+
+            self.assertEqual(bpath.read_bytes(), before_b)
+            self.assertEqual(en_path.read_bytes(), before_en)
+            self.assertEqual(inc_path.read_bytes(), before_inc)
+
+        # 5. Committed corpus retains full semantic parity for END-PAIR-SUP-015 across en/ja/zh-Hans.
+        committed = {s["segment_id"]: s for s in builder.load_reviewed_corpus(REPO_ROOT)}
+        sup015 = committed["END-PAIR-SUP-015"]
+        en_flat = sup015["en"].replace("[NL]", " ")
+        self.assertIn("Knowledge has harmed people.", en_flat)
+        self.assertIn("It can save them too", en_flat)
+        self.assertIn("知識は人を傷つけた", sup015["ja"].replace("[NL]", ""))
+        self.assertIn("救うこともできます", sup015["ja"].replace("[NL]", ""))
+        self.assertIn("知识害过人", sup015["zh-Hans"].replace("[NL]", ""))
+        self.assertIn("也能救人", sup015["zh-Hans"].replace("[NL]", ""))
+
     def test_m7_reference_profile_negative_control(self) -> None:
         default_prof = _eval_make_profile_vars("default")
         ref_prof = _eval_make_profile_vars("restoration-of-grado", "reference")
