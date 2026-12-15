@@ -3621,6 +3621,47 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             self.assertIn(1, conts_qt)
             self.assertEqual({m.text_mode for m in conts_qt[1]}, {EventTextMode.TALK})
 
+            # 17 (Round-31):
+            # (a) Indirect pointer-arithmetic table read `*(gIds + i)` fails closed rather than
+            #     silently omitting the finite table (4922885557), including `*(gIds + i) * 2`!
+            src.write_text(
+                '#include "global.h"\n'
+                "static const u16 gPtrBadIds[2] = { 1, 99 };\n"
+                "void ReadIndirectBad(int i) { GetStringFromIndex(*(gPtrBadIds + i)); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(
+                CompiledInputError,
+                r"(?:0x0063.*outside the active message set|unsupported expression.*gPtrBadIds)",
+            ):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "static const u16 gPtrMulIds[2] = { 1, 2 };\n"
+                "void ReadIndirectMul(int i) { GetStringFromIndex(*(gPtrMulIds + i) * 2); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (b) Two functions each defining `static const EventScr script[]` must NOT overwrite
+            #     each other in unit_event_ir (keyed by ELF symbol `script.0`/`script.1`, 4922885595)!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr *GetScriptA(void) {\n"
+                "    static const EventScr script[] = { TEXTSHOW(99) REMA ENDA };\n"
+                "    return script;\n"
+                "}\n"
+                "const EventScr *GetScriptB(void) {\n"
+                "    static const EventScr script[] = { TEXTSHOW(1) REMA ENDA };\n"
+                "    return script;\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "0x0063.*outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()

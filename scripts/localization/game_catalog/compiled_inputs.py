@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 13
+OBSERVATION_SCHEMA_VERSION = 14
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 
 # Exact item-index article rules from src/bmitem.c:GetItemNameWithArticle.
@@ -2315,6 +2315,13 @@ def _split_top_level_ternary(expr: str) -> tuple[str, str] | None:
     return None
 
 
+_C_UNRESOLVED_DEREF_KEYWORDS: frozenset[str] = frozenset((
+    "const", "volatile", "restrict", "unsigned", "signed", "char", "short", "int",
+    "long", "float", "double", "void", "struct", "union", "enum", "sizeof", "sizetype",
+    "u8", "u16", "u32", "s8", "s16", "s32", "bool", "bool8",
+))
+
+
 def _split_top_level_additive_offset(expr: str) -> tuple[str, int] | None:
     """Split a trailing top-level '+/- INT_CONST' from expr, returning (lhs, delta)."""
     depth = 0
@@ -2370,6 +2377,29 @@ def _parse_full_array_operand(
     )
     ident = re.match(r"^([A-Za-z_]\w*)\s*\[", text)
     if not ident:
+        # Also match pointer-arithmetic indirect table reads dumped by GCC -fdump-tree-original,
+        # e.g. `*(gIds + (sizetype) ((unsigned int) i * 2))` or `*gIds`.
+        if text.startswith("*"):
+            ptr_expr = text[1:].strip()
+            while ptr_expr.startswith("(") and ptr_expr.endswith(")"):
+                depth = 0
+                wrapped = True
+                for pos_i, ch in enumerate(ptr_expr):
+                    if ch == "(":
+                        depth += 1
+                    elif ch == ")":
+                        depth -= 1
+                        if depth == 0 and pos_i < len(ptr_expr) - 1:
+                            wrapped = False
+                            break
+                if not wrapped or depth != 0:
+                    break
+                ptr_expr = ptr_expr[1:-1].strip()
+            # Reject pointer casts (which reinterpret element width) and member accesses.
+            if not ptr_expr.startswith("(") and "->" not in ptr_expr and "." not in ptr_expr:
+                m_deref = re.match(r"^([A-Za-z_]\w*)(?:\s*(?:[+-].*)?)?$", ptr_expr)
+                if m_deref and m_deref.group(1) not in _C_UNRESOLVED_DEREF_KEYWORDS:
+                    return m_deref.group(1), delta, "*", base_casts, base_unresolved
         return None
     sym = ident.group(1)
     pos = ident.end() - 1
@@ -3739,6 +3769,69 @@ def _parse_tree_original(
                                 idx_pos = sub_pos
                                 continue
                         idx_pos += 1
+                    # Also detect indirect dereferences over finite integer tables that did not
+                    # parse as simple `*(sym + idx)` (e.g. `*(gIds + i) * 2` or `*(const u8 *)gIds`).
+                    if "*" in operand:
+                        seen_deref_syms: set[str] = set()
+                        for star_m in re.finditer(r"\*", operand):
+                            prev_star = operand[: star_m.start()].rstrip()
+                            if prev_star and prev_star[-1] not in "(,[+-*/%&|^?:=!<>~)":
+                                continue
+                            if prev_star.endswith(")"):
+                                # Distinguish unary `*` after a C cast `(int) *p` from binary `((a)) * b`.
+                                cp = len(prev_star) - 1
+                                pd = 0
+                                open_p = -1
+                                while cp >= 0:
+                                    if prev_star[cp] == ")":
+                                        pd += 1
+                                    elif prev_star[cp] == "(":
+                                        pd -= 1
+                                        if pd == 0:
+                                            open_p = cp
+                                            break
+                                    cp -= 1
+                                if open_p < 0 or not re.fullmatch(
+                                    r"\(\s*(?:(?:const|volatile|restrict|unsigned|signed|struct|union|enum)\s+)*"
+                                    r"[A-Za-z_]\w*(?:\s*\*)*\s*\)",
+                                    prev_star[open_p:],
+                                ):
+                                    continue
+                            tail = operand[star_m.end() :].lstrip()
+                            if tail.startswith("("):
+                                pd = 0
+                                end_p = len(tail)
+                                for k, ch in enumerate(tail):
+                                    if ch == "(":
+                                        pd += 1
+                                    elif ch == ")":
+                                        pd -= 1
+                                        if pd == 0:
+                                            end_p = k + 1
+                                            break
+                                deref_span = tail[:end_p]
+                            else:
+                                m_id = re.match(r"([A-Za-z_]\w*)", tail)
+                                deref_span = m_id.group(1) if m_id else ""
+                            for id_m in re.finditer(r"\b([A-Za-z_]\w*)\b", deref_span):
+                                sym = id_m.group(1)
+                                if sym in _C_UNRESOLVED_DEREF_KEYWORDS or sym in seen_deref_syms:
+                                    continue
+                                before_id = deref_span[: id_m.start()].rstrip()
+                                after_id = deref_span[id_m.end() :].lstrip()
+                                if before_id.endswith((".", "->")) or after_id.startswith((".", "->", "(")):
+                                    continue
+                                seen_deref_syms.add(sym)
+                                local_key, _ = _resolve_local_array(call_pos, sym)
+                                array_call_refs.append({
+                                    "caller": caller_fn,
+                                    "function": func_name,
+                                    "symbol": sym,
+                                    "local_key": local_key,
+                                    "is_shop": is_shop,
+                                    "offset_delta": 0,
+                                    "unresolved_expr": operand,
+                                })
 
             if func_name in DIRECT_MESSAGE_CALLS:
                 for arg_index in DIRECT_MESSAGE_CALLS[func_name]:
@@ -4057,13 +4150,21 @@ def observe_compile_unit(
                 continue
 
             if event_typedef is not None:
-                ir = _parse_eventscr_ir(name, raw, ev_rmap, event_typedef=event_typedef)
+                # Key by resolved ELF symbol name (e.g. `script.0`, `script.1`) so
+                # function-scoped `static const EventScr script[]` arrays never overwrite
+                # one another and stay aligned with ELF relocation targets.
+                ev_key = (
+                    sym["name"]
+                    if (sym is not None and sym.get("name"))
+                    else f"{name}@{shndx}:{offset}"
+                )
+                ir = _parse_eventscr_ir(ev_key, raw, ev_rmap, event_typedef=event_typedef)
                 if ir is not None:
                     for rel_off in ir.pop("call_reloc_offsets", ()):
                         unit_call_target_relocs.add((shndx, offset + rel_off))
-                    unit_event_ir[name] = ir
+                    unit_event_ir[ev_key] = ir
                     if is_global:
-                        global_event_ir_names.add(name)
+                        global_event_ir_names.add(ev_key)
                 continue
 
             if name in referenced_arrays or (is_global and name not in _EXCLUDED_GLOBAL_ARRAYS):
