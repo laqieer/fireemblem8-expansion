@@ -4473,6 +4473,54 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, "unresolved mutation"):
                 validate_compiled_references(ctx, target_count=3)
 
+            # 39 (Round-44 — review 6346080345):
+            # (a) Indirect function-pointer calls (`callbacks[j]()`, `(*fp)()`) invalidate
+            #     sentinel guards over global/aliased indices (4925498712):
+            src.write_text(
+                '#include "global.h"\n'
+                "typedef void (*CbFn)(void);\n"
+                "extern CbFn gCbs[2];\n"
+                "extern int gGuardIdx;\n"
+                "static const u16 sCbIds[2] = { 1, 99 };\n"
+                "void IndirectCallMutatesIdx(int j) {\n"
+                "    if (sCbIds[gGuardIdx] != 99) {\n"
+                "        gCbs[j]();\n"
+                "        GetStringFromIndex(sCbIds[gGuardIdx]);\n"
+                "    }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (b) Binary AND (`mask & id`) does NOT falsely flag `id` as address-escaped,
+            #     while actual unary address-of (`&id`) DOES fail closed (4925498772):
+            src.write_text(
+                '#include "global.h"\n'
+                "extern void ConsumeBits(int b);\n"
+                "void BitwiseAndReadOk(int mask) {\n"
+                "    int id = 1;\n"
+                "    int bits = mask & id;\n"
+                "    ConsumeBits(bits);\n"
+                "    GetStringFromIndex(id);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "extern void MutateByPtr(int *p);\n"
+                "void UnaryAddrOfBad(void) {\n"
+                "    int id = 1;\n"
+                "    MutateByPtr(&id);\n"
+                "    GetStringFromIndex(id);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()

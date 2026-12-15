@@ -4643,6 +4643,321 @@ class RendererQualificationTests(unittest.TestCase):
                     cg_box_height=4,
                 )
 
+            # 26 (Round-36 — review 6346173855):
+            # (a) Static struct tables with the same symbol name in separate TUs do NOT merge
+            #     into another TU's getter resolution (4925575239)!
+            # (b) Message ID 0 in retained fields is preserved through getter resolution (4925575315)!
+            # (c) Finite-table field assignments (`ch->nameTextId = ids[i]`) propagate surface
+            #     & renderer limits (4925575367)!
+            src_a.write_text(
+                '#include "global.h"\n#include "bmunit.h"\n'
+                "extern void PutSioText(int msgId, int idx);\n"
+                "struct StaticCfgA { u16 helpTextId; };\n"
+                "static const struct StaticCfgA sStaticCfg[2] = {\n"
+                "    { .helpTextId = 0 },\n"
+                "    { .helpTextId = 1 },\n"
+                "};\n"
+                "static const u16 sCharNameIds[1] = { 2 };\n"
+                "static u16 GetHelpA(int i) { return sStaticCfg[i].helpTextId; }\n"
+                "void UseGetterAndFieldTable(int i, struct CharacterData *ch) {\n"
+                "    PutSioText(GetHelpA(i), 0);\n"
+                "    ch->nameTextId = sCharNameIds[i];\n"
+                "}\n",
+                encoding="ascii",
+            )
+            src_b.write_text(
+                '#include "global.h"\n'
+                "struct StaticCfgB { u16 helpTextId; };\n"
+                "static const struct StaticCfgB sStaticCfg[1] = { { .helpTextId = 2 } };\n"
+                "u16 ReadOtherStatic(int i) { return sStaticCfg[i].helpTextId; }\n",
+                encoding="ascii",
+            )
+            _, _, robs_r36 = validate_compiled_references(
+                ctx, target_count=3, return_renderer_observations=True
+            )
+            # Target 0 and 1 get PutSioText 192px; target 2 from src_b's static sStaticCfg does NOT!
+            self.assertEqual(robs_r36["direct_system_widths"].get(0), 192)
+            self.assertEqual(robs_r36["direct_system_widths"].get(1), 192)
+            self.assertNotIn(2, robs_r36["direct_system_widths"])
+            # Finite-table field assignment `ch->nameTextId = sCharNameIds[i]` classifies 2 as character_name_40!
+            self.assertIn(2, robs_r36["surface_targets"]["character_name_40"])
+
+            # 27 (Round-37 — review 6346394937):
+            # (a) Unmodeled local getter rejects instead of falling back to an unrelated global
+            #     getter of the same name in another TU (4925751396)!
+            src_a.write_text(
+                '#include "global.h"\n'
+                "extern void StartBoxDialogue(int x, int y, int msgId, void *parent);\n"
+                "static int PickMsg(int n) { return n + 99; }\n"
+                "void CallLocalPick(int n) { StartBoxDialogue(0, 0, PickMsg(n), 0); }\n",
+                encoding="ascii",
+            )
+            src_b.write_text(
+                '#include "global.h"\n'
+                "int PickMsg(int n) { (void)n; return 1; }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"locally defined getter PickMsg"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (b) Per-call enclosing Text allocation (`InitText(&t[6], 2); Text_DrawString(&t[6], GetStringFromIndex(1))`)
+            #     and cursor offset (`InitText(&t[0], 5); Text_InsertDrawString(&t[0], 8, 0, GetStringFromIndex(2))`)
+            #     propagate 16px and 32px bounds independently in one function (4925751479)!
+            # (c) Zero-valued ClassData.descTextId is preserved in description_targets (4925751527)!
+            # (d) Direct EventText_StartCgTextMsg records fixed cg_box_height=4 (4925751650)!
+            src_b.write_text('#include "global.h"\n', encoding="ascii")
+            src_a.write_text(
+                '#include "global.h"\n#include "bmunit.h"\n#include "fontgrp.h"\n'
+                "extern void EventText_StartCgTextMsg(void *proc, int msgId);\n"
+                "const struct ClassData gClsDescZero[1] = { { .number = 1, .nameTextId = 1, .descTextId = 0 } };\n"
+                "void MultiTextAllocs(struct Text *texts, void *proc) {\n"
+                "    InitText(&texts[0], 5);\n"
+                "    Text_InsertDrawString(&texts[0], 8, 0, GetStringFromIndex(2));\n"
+                "    InitText(&texts[6], 2);\n"
+                "    Text_DrawString(&texts[6], GetStringFromIndex(1));\n"
+                "    EventText_StartCgTextMsg(proc, 2);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r37 = validate_compiled_references(
+                ctx, target_count=3, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r37["direct_system_widths"].get(1), 16)
+            self.assertEqual(robs_r37["direct_system_widths"].get(2), 32)
+            self.assertIn(0, robs_r37["description_targets"])
+            self.assertEqual(robs_r37["direct_cg_heights"].get(2), 4)
+
+            # (e) [G] (0x80 0x22? No, 0x80 0x05) includes '-' in both width bound and required glyph set (4925751604)!
+            from scripts.localization.game_locales.width_contract import compute_substitution_bounds
+            no_minus_metrics = WidthMetrics(
+                locale="en",
+                style="talk",
+                ascii_widths={c: 6 for c in range(0x20, 0x7F) if c != ord("-")},
+                cjk_widths={},
+                native_english=False,
+            )
+            with_minus_metrics = WidthMetrics(
+                locale="en",
+                style="talk",
+                ascii_widths={c: 6 for c in range(0x20, 0x7F)},
+                cjk_widths={},
+                native_english=False,
+            )
+            b_with_minus = compute_substitution_bounds(ROOT, metrics=with_minus_metrics)
+            self.assertIn(ord("-"), b_with_minus.number_scalars)
+            self.assertEqual(b_with_minus.number_px, 6 + 6 * 6)  # '-' + 6 digits
+            b_no_minus = compute_substitution_bounds(ROOT, metrics=no_minus_metrics)
+            with self.assertRaisesRegex(TextWidthContractError, r"\[G\] replacement"):
+                validate_payload_width(
+                    b"\x80\x05\x00",
+                    metrics=no_minus_metrics,
+                    max_pixels=240,
+                    source_name="missing-minus-for-g",
+                    renderer=TextRenderer.TALK,
+                    substitution_bounds=b_no_minus,
+                )
+
+            # (f) Event-driven CG (EventTextMode.CG) carries cg_box_height=4 and rejects [NL][Yes][Yes] (4925751650)!
+            from scripts.localization.game_catalog.control_streams import EventContinuationModel, EventTextMode
+            from scripts.localization.game_locales.width_contract import load_width_registry, apply_width_contract
+            reg_r37 = load_width_registry()
+            cg_ev_model = EventContinuationModel(
+                target_id=1,
+                source_path=Path("probe_ev.c"),
+                start_kind="TEXTSHOW",
+                text_mode=EventTextMode.CG,
+                continuation_count=0,
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"CG choice opcode 0x18 advances thIndex to 3"):
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=(b"\x00", b"A\x01B\x18\x18\x00", b"ok\x00"),
+                    registry=reg_r37,
+                    compiled_models={1: (cg_ev_model,)},
+                    rewrite=False,
+                    native_english=True,
+                )
+
+            # PR #531 Round-38 regressions:
+            # (a) PutDrawText non-NULL handle uses handle allocation + explicit cursor; NULL uses tile_width (4925957192)
+            # (b) Conditional InitText allocations are order-independent min across reaching paths (4925957240)
+            # (c) Exhausted capacity preserves 0px and rejects visible content; out-of-range cursor fails closed (4925957277)
+            # (d) Zero-valued ClassData.descTextId preserved in collect_selected_transform_targets (4925751527)
+            src_b.write_text('#include "global.h"\n', encoding="ascii")
+            src_a.write_text(
+                '#include "global.h"\n#include "bmunit.h"\n#include "fontgrp.h"\n'
+                "const struct ClassData gR38Cls[1] = { { .nameTextId = 1, .descTextId = 0, .number = 1 } };\n"
+                "static const u16 sClsDescIds[2] = { 0, 2 };\n"
+                "void SetDynClsDesc(struct ClassData *c, int i) { c->descTextId = sClsDescIds[i]; }\n"
+                "void DrawPutDrawTextNonNull(u16 *tm) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    PutDrawText(&th, tm, 0, 0, 10, GetStringFromIndex(1));\n"
+                "    PutDrawText(&th, tm, 0, 8, 10, GetStringFromIndex(2));\n"
+                "    PutDrawText((struct Text *)0, tm, 0, 8, 10, GetStringFromIndex(3));\n"
+                "}\n"
+                "void DrawConditionalOrderA(struct Text *th, int flag) {\n"
+                "    if (flag)\n"
+                "        InitText(th, 2);\n"
+                "    else\n"
+                "        InitText(th, 10);\n"
+                "    Text_DrawString(th, GetStringFromIndex(4));\n"
+                "}\n"
+                "void DrawConditionalOrderB(struct Text *th, int flag) {\n"
+                "    if (flag)\n"
+                "        InitText(th, 10);\n"
+                "    else\n"
+                "        InitText(th, 2);\n"
+                "    Text_DrawString(th, GetStringFromIndex(5));\n"
+                "}\n"
+                "void DrawExhaustedZero(u16 *tm) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 7);\n"
+                "    Text_SetCursor(&th, 56);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(6));\n"
+                "    PutDrawText((struct Text *)0, tm, 0, 56, 7, GetStringFromIndex(7));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, t_r38, robs_r38 = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r38["direct_system_widths"].get(1), 16)
+            self.assertEqual(robs_r38["direct_system_widths"].get(2), 8)
+            self.assertEqual(robs_r38["direct_system_widths"].get(3), 72)
+            self.assertEqual(robs_r38["direct_system_widths"].get(4), 16)
+            self.assertEqual(robs_r38["direct_system_widths"].get(5), 16)
+            self.assertEqual(robs_r38["direct_system_widths"].get(6), 0)
+            self.assertEqual(robs_r38["direct_system_widths"].get(7), 0)
+            self.assertIn(0, robs_r38["description_targets"])
+            self.assertIn(0, t_r38["special_transform_targets"])
+
+            # Exhausted 0px bound rejects visible content and accepts empty [X].
+            with self.assertRaisesRegex(TextWidthContractError, r"exceeding 0px|cannot fit in 0px"):
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=(b"\x00",) * 6 + (b"A\x00", b"\x00"),
+                    registry=reg_r37,
+                    compiled_models={},
+                    compiled_direct_system={6: ("Text_DrawString zero cap",)},
+                    compiled_direct_single_line_system={6: ("Text_DrawString zero cap",)},
+                    compiled_direct_system_widths={6: 0},
+                    rewrite=False,
+                    native_english=True,
+                )
+            ok_zero = apply_width_contract(
+                repo_root=ROOT,
+                locale="en",
+                target_payloads=(b"\x00",) * 6 + (b"\x00", b"\x00"),
+                registry=reg_r37,
+                compiled_models={},
+                compiled_direct_system={6: ("Text_DrawString zero cap",)},
+                compiled_direct_single_line_system={6: ("Text_DrawString zero cap",)},
+                compiled_direct_system_widths={6: 0},
+                rewrite=False,
+                native_english=True,
+            )
+            self.assertEqual(ok_zero[0][6], b"\x00")
+
+            # Out-of-range cursors fail closed with CompiledInputError for both Text_DrawString and PutDrawText.
+            for bad_body in (
+                "void BadCursor(void) { struct Text th; InitText(&th, 7); Text_SetCursor(&th, 64); Text_DrawString(&th, GetStringFromIndex(1)); }\n",
+                "void BadPut(u16 *tm) { PutDrawText((struct Text *)0, tm, 0, 64, 7, GetStringFromIndex(1)); }\n",
+                "void BadNeg(u16 *tm) { PutDrawText((struct Text *)0, tm, 0, -4, 7, GetStringFromIndex(1)); }\n",
+            ):
+                src_a.write_text(
+                    '#include "global.h"\n#include "fontgrp.h"\n' + bad_body,
+                    encoding="ascii",
+                )
+                with self.assertRaisesRegex(CompiledInputError, "out-of-range Text allocation/cursor"):
+                    validate_compiled_references(
+                        ctx, target_count=16, return_renderer_observations=True
+                    )
+
+            # PR #531 Round-39 regressions:
+            # (a) Text_SetParams updates Text.x cursor bound (4926215821)
+            # (b) Proven cursor resets (ClearText, literal Text_SetCursor/Text_SetParams, Text_InsertDrawString)
+            #     allow subsequent draws after an earlier draw (4926215865)
+            # (c) Unresolved cursor/skip or prior draw without reset fails closed (4926215766, 4926215865)
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawSetParamsAndResets(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 4);\n"
+                "    Text_SetParams(&th, 24, 0);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "    ClearText(&th);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(2));\n"
+                "    Text_SetCursor(&th, 8);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(3));\n"
+                "    Text_InsertDrawString(&th, 12, 0, GetStringFromIndex(4));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r39 = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r39["direct_system_widths"].get(1), 8)
+            self.assertEqual(robs_r39["direct_system_widths"].get(2), 32)
+            self.assertEqual(robs_r39["direct_system_widths"].get(3), 24)
+            self.assertEqual(robs_r39["direct_system_widths"].get(4), 20)
+
+            for unproven_body in (
+                "void UnkSetCursor(int x) { struct Text th; InitText(&th, 4); Text_SetCursor(&th, x); Text_DrawString(&th, GetStringFromIndex(1)); }\n",
+                "void UnkSkip(int x) { struct Text th; InitText(&th, 4); Text_Skip(&th, x); Text_DrawString(&th, GetStringFromIndex(1)); }\n",
+                "void UnkSetParams(int x) { struct Text th; InitText(&th, 4); Text_SetParams(&th, x, 0); Text_DrawString(&th, GetStringFromIndex(1)); }\n",
+                "void TwoDrawsNoReset(void) { struct Text th; InitText(&th, 4); Text_DrawString(&th, GetStringFromIndex(1)); Text_DrawString(&th, GetStringFromIndex(2)); }\n",
+            ):
+                src_a.write_text(
+                    '#include "global.h"\n#include "fontgrp.h"\n' + unproven_body,
+                    encoding="ascii",
+                )
+                with self.assertRaisesRegex(CompiledInputError, "unproven Text cursor/remaining capacity"):
+                    validate_compiled_references(
+                        ctx, target_count=16, return_renderer_observations=True
+                    )
+
+            # PR #531 Round-40 regressions:
+            # (a) Unconditional ClearText in outer scope dominates draw inside nested if-block (4926577821)
+            # (b) goto bypassing ClearText to a later label retains unknown cursor and fails closed (4926577756)
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawNestedAfterClear(int flag) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    Text_DrawString(&th, \"A\");\n"
+                "    ClearText(&th);\n"
+                "    if (flag) {\n"
+                "        Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "    }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r40 = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r40["direct_system_widths"].get(1), 16)
+
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawGotoBypassesClear(int flag) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    Text_DrawString(&th, \"A\");\n"
+                "    if (flag) goto draw;\n"
+                "    ClearText(&th);\n"
+                "draw:\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unproven Text cursor/remaining capacity"):
+                validate_compiled_references(
+                    ctx, target_count=16, return_renderer_observations=True
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

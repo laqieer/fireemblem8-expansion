@@ -579,9 +579,13 @@ def compute_substitution_bounds(
     enabled_locales: Iterable[str] | None = None,
 ) -> SubstitutionBounds:
     """Compute bounded worst-case pixel widths and required glyphs for [Tact]/[Item]/[Char*]/[G]."""
+    # SetTalkNumber(int) accepts negative values and NumberToStringAscii prepends '-' (4925751604).
     digit_scalars = tuple(ord(ch) for ch in "0123456789")
+    minus_scalar = ord("-")
+    number_scalars = (minus_scalar,) + digit_scalars
     digit_widths = [metrics.ascii_widths[s] for s in digit_scalars if s in metrics.ascii_widths]
-    number_px = (max(digit_widths) * _GOLD_NUMBER_MAX_DIGITS) if digit_widths else 0
+    minus_width = metrics.ascii_widths.get(minus_scalar, 0)
+    number_px = (minus_width + max(digit_widths) * _GOLD_NUMBER_MAX_DIGITS) if digit_widths else 0
 
     # Permitted replacement scalars must NEVER be filtered by font coverage so
     # _substitution_advance fails loudly whenever a selected font lacks a permitted glyph.
@@ -685,7 +689,7 @@ def compute_substitution_bounds(
         tact_scalars=tact_scalars,
         item_scalars=item_scalars,
         char_scalars=char_scalars,
-        number_scalars=digit_scalars,
+        number_scalars=number_scalars,
     )
 
 
@@ -1264,6 +1268,10 @@ def validate_token_widths(
             if renderer == TextRenderer.SUBTITLE and token.kind == "control" and token.control == 0x01:
                 continue
             break
+    if max_pixels is not None and max_pixels <= 0 and saw_visible:
+        raise TextWidthContractError(
+            f"{source_name}: visible content cannot fit in {max_pixels}px allocation"
+        )
     if max_lines is not None and max_physical_row_used > max_lines:
         raise TextWidthContractError(
             f"{source_name}: rendered row {max_physical_row_used}, exceeding "
@@ -2044,13 +2052,15 @@ def classify_targets(
                     measure_only=True,
                 )
             elif model.text_mode.value == 2:
-                add(target_id, registry.cg_context, TextRenderer.CG, source)
+                # Event mode 2 (CG) calls EventText_StartCgTextMsg -> StartCgText with fixed boxHeight=4 (4925751650).
+                add(target_id, registry.cg_context, TextRenderer.CG, source, cg_box_height=4)
                 add(
                     target_id,
                     registry.cg_context,
                     TextRenderer.CG_MEASURE,
                     source + " Talk-font box measurement",
                     measure_only=True,
+                    cg_box_height=4,
                 )
             else:
                 add(target_id, registry.talk_context, TextRenderer.TALK, source)
