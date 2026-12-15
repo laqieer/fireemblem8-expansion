@@ -4682,6 +4682,103 @@ class RendererQualificationTests(unittest.TestCase):
             # Finite-table field assignment `ch->nameTextId = sCharNameIds[i]` classifies 2 as character_name_40!
             self.assertIn(2, robs_r36["surface_targets"]["character_name_40"])
 
+            # 27 (Round-37 — review 6346394937):
+            # (a) Unmodeled local getter rejects instead of falling back to an unrelated global
+            #     getter of the same name in another TU (4925751396)!
+            src_a.write_text(
+                '#include "global.h"\n'
+                "extern void StartBoxDialogue(int x, int y, int msgId, void *parent);\n"
+                "static int PickMsg(int n) { return n + 99; }\n"
+                "void CallLocalPick(int n) { StartBoxDialogue(0, 0, PickMsg(n), 0); }\n",
+                encoding="ascii",
+            )
+            src_b.write_text(
+                '#include "global.h"\n'
+                "int PickMsg(int n) { (void)n; return 1; }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"locally defined getter PickMsg"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (b) Per-call enclosing Text allocation (`InitText(&t[6], 2); Text_DrawString(&t[6], GetStringFromIndex(1))`)
+            #     and cursor offset (`InitText(&t[0], 5); Text_InsertDrawString(&t[0], 8, 0, GetStringFromIndex(2))`)
+            #     propagate 16px and 32px bounds independently in one function (4925751479)!
+            # (c) Zero-valued ClassData.descTextId is preserved in description_targets (4925751527)!
+            # (d) Direct EventText_StartCgTextMsg records fixed cg_box_height=4 (4925751650)!
+            src_b.write_text('#include "global.h"\n', encoding="ascii")
+            src_a.write_text(
+                '#include "global.h"\n#include "bmunit.h"\n#include "fontgrp.h"\n'
+                "extern void EventText_StartCgTextMsg(void *proc, int msgId);\n"
+                "const struct ClassData gClsDescZero[1] = { { .number = 1, .nameTextId = 1, .descTextId = 0 } };\n"
+                "void MultiTextAllocs(struct Text *texts, void *proc) {\n"
+                "    InitText(&texts[0], 5);\n"
+                "    Text_InsertDrawString(&texts[0], 8, 0, GetStringFromIndex(2));\n"
+                "    InitText(&texts[6], 2);\n"
+                "    Text_DrawString(&texts[6], GetStringFromIndex(1));\n"
+                "    EventText_StartCgTextMsg(proc, 2);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r37 = validate_compiled_references(
+                ctx, target_count=3, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r37["direct_system_widths"].get(1), 16)
+            self.assertEqual(robs_r37["direct_system_widths"].get(2), 32)
+            self.assertIn(0, robs_r37["description_targets"])
+            self.assertEqual(robs_r37["direct_cg_heights"].get(2), 4)
+
+            # (e) [G] (0x80 0x22? No, 0x80 0x05) includes '-' in both width bound and required glyph set (4925751604)!
+            from scripts.localization.game_locales.width_contract import compute_substitution_bounds
+            no_minus_metrics = WidthMetrics(
+                locale="en",
+                style="talk",
+                ascii_widths={c: 6 for c in range(0x20, 0x7F) if c != ord("-")},
+                cjk_widths={},
+                native_english=False,
+            )
+            with_minus_metrics = WidthMetrics(
+                locale="en",
+                style="talk",
+                ascii_widths={c: 6 for c in range(0x20, 0x7F)},
+                cjk_widths={},
+                native_english=False,
+            )
+            b_with_minus = compute_substitution_bounds(ROOT, metrics=with_minus_metrics)
+            self.assertIn(ord("-"), b_with_minus.number_scalars)
+            self.assertEqual(b_with_minus.number_px, 6 + 6 * 6)  # '-' + 6 digits
+            b_no_minus = compute_substitution_bounds(ROOT, metrics=no_minus_metrics)
+            with self.assertRaisesRegex(TextWidthContractError, r"\[G\] replacement"):
+                validate_payload_width(
+                    b"\x80\x05\x00",
+                    metrics=no_minus_metrics,
+                    max_pixels=240,
+                    source_name="missing-minus-for-g",
+                    renderer=TextRenderer.TALK,
+                    substitution_bounds=b_no_minus,
+                )
+
+            # (f) Event-driven CG (EventTextMode.CG) carries cg_box_height=4 and rejects [NL][Yes][Yes] (4925751650)!
+            from scripts.localization.game_catalog.control_streams import EventContinuationModel, EventTextMode
+            from scripts.localization.game_locales.width_contract import load_width_registry, apply_width_contract
+            reg_r37 = load_width_registry()
+            cg_ev_model = EventContinuationModel(
+                target_id=1,
+                source_path=Path("probe_ev.c"),
+                start_kind="TEXTSHOW",
+                text_mode=EventTextMode.CG,
+                continuation_count=0,
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"CG choice opcode 0x18 advances thIndex to 3"):
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=(b"\x00", b"A\x01B\x18\x18\x00", b"ok\x00"),
+                    registry=reg_r37,
+                    compiled_models={1: (cg_ev_model,)},
+                    rewrite=False,
+                    native_english=True,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

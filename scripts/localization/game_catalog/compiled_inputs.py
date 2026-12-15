@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 36
+OBSERVATION_SCHEMA_VERSION = 37
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -6356,17 +6356,105 @@ def _parse_tree_original(
             if gkey.startswith("<global>::"):
                 unresolved_local_arrays.add(gkey)
 
-        # Pre-compute enclosing renderer call spans so any nested GetStringFromIndex(...)
-        # inherits its enclosing consumer role (subtitle, talk, or single-line system)
-        # across both literal and finite-table operands.
-        enclosing_getstring_spans: list[tuple[int, int, str, str]] = []
+        # Pre-compute per-Text-handle tile-width allocations (`InitText` / `InitTextDb`)
+        # and cursor advances (`Text_SetCursor` / `Text_Skip`) plus enclosing renderer call spans
+        # so every enclosing single-line Text call carries its per-call pixel bound (4925751479).
+        def _norm_text_handle(expr_txt: str) -> str:
+            cleaned_th, _, _ = _strip_tree_casts_checked(
+                expr_txt.strip(),
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            return re.sub(r"\s+", "", cleaned_th)
+
+        def _parse_int_lit_simple(expr_txt: str) -> int | None:
+            cleaned_v, l_c, unres_v = _strip_tree_casts_checked(
+                expr_txt.strip(),
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            if not unres_v and _INT_LITERAL_RE.fullmatch(cleaned_v):
+                return _apply_c_int_casts(int(cleaned_v, 0), l_c)
+            return None
+
+        # Track (pos, handle_key, tile_width) from InitText/InitTextDb and (pos, handle_key, cursor_x) from Text_SetCursor/ClearText.
+        text_alloc_events: list[tuple[int, str, int]] = []
+        text_cursor_events: list[tuple[int, str, str, int]] = []
+        for th_m in re.finditer(r"\b(InitText|InitTextDb|Text_SetCursor|Text_Skip|ClearText)\s*\(", masked_block):
+            th_fn = th_m.group(1)
+            th_open = th_m.end() - 1
+            th_close = _matching_paren(block, th_open)
+            if th_close is None:
+                continue
+            th_args = _split_top_level(block[th_open + 1 : th_close], ",")
+            if not th_args:
+                continue
+            hkey = _norm_text_handle(th_args[0])
+            if not hkey:
+                continue
+            if th_fn in ("InitText", "InitTextDb") and len(th_args) >= 2:
+                tw = _parse_int_lit_simple(th_args[1])
+                if tw is not None and tw > 0:
+                    text_alloc_events.append((th_m.start(), hkey, tw * 8))
+            elif th_fn == "ClearText":
+                text_cursor_events.append((th_m.start(), hkey, "set", 0))
+            elif th_fn == "Text_SetCursor" and len(th_args) >= 2:
+                cx = _parse_int_lit_simple(th_args[1])
+                if cx is not None and cx >= 0:
+                    text_cursor_events.append((th_m.start(), hkey, "set", cx))
+            elif th_fn == "Text_Skip" and len(th_args) >= 2:
+                dx = _parse_int_lit_simple(th_args[1])
+                if dx is not None and dx >= 0:
+                    text_cursor_events.append((th_m.start(), hkey, "add", dx))
+
+        def _enclosing_call_pixel_cap(enc_fn: str, enc_pos: int, enc_args: Sequence[str]) -> int | None:
+            if enc_fn == "PutDrawText" and len(enc_args) >= 5:
+                tw = _parse_int_lit_simple(enc_args[4])
+                if tw is not None and tw > 0:
+                    x_val = _parse_int_lit_simple(enc_args[3])
+                    x_off = x_val if (x_val is not None and x_val > 0) else 0
+                    rem = tw * 8 - x_off
+                    return rem if rem > 0 else tw * 8
+                return None
+            if enc_fn not in ("Text_DrawString", "Text_InsertDrawString", "Text_AppendString") or not enc_args:
+                return None
+            hkey = _norm_text_handle(enc_args[0])
+            if not hkey:
+                return None
+            # Find latest InitText/InitTextDb for the exact same Text handle before this draw call.
+            alloc_px: int | None = None
+            alloc_pos = -1
+            for apos, ahkey, apx in text_alloc_events:
+                if apos < enc_pos and ahkey == hkey:
+                    alloc_px = apx
+                    alloc_pos = apos
+            if alloc_px is None:
+                return None
+            cursor_x = 0
+            if enc_fn == "Text_InsertDrawString" and len(enc_args) >= 2:
+                x_val = _parse_int_lit_simple(enc_args[1])
+                if x_val is not None and x_val > 0:
+                    cursor_x = x_val
+            else:
+                for cpos, chkey, ckind, cval in text_cursor_events:
+                    if alloc_pos <= cpos < enc_pos and chkey == hkey:
+                        if ckind == "set":
+                            cursor_x = cval
+                        else:
+                            cursor_x += cval
+            rem = alloc_px - cursor_x
+            return rem if rem > 0 else alloc_px
+
+        enclosing_getstring_spans: list[tuple[int, int, str, str, int | None]] = []
         for enc_call in _ENCLOSING_GETSTRING_RE.finditer(masked_block):
             enc_fn = enc_call.group(1)
             s_open = enc_call.end() - 1
             s_close = _matching_paren(block, s_open)
             if s_close is not None:
+                enc_args = _split_top_level(block[s_open + 1 : s_close], ",")
+                enc_px = _enclosing_call_pixel_cap(enc_fn, enc_call.start(), enc_args)
                 enclosing_getstring_spans.append((
-                    s_open, s_close, enc_fn, _ENCLOSING_GETSTRING_CONSUMERS[enc_fn],
+                    s_open, s_close, enc_fn, _ENCLOSING_GETSTRING_CONSUMERS[enc_fn], enc_px,
                 ))
 
         # 2. Inspect direct text/shop calls within this function block (scanning masked_block
@@ -6474,6 +6562,9 @@ def _parse_tree_original(
                         cg_viewport_unresolved = raw_args[2].strip()
                     if fixed_heights and not all_auto_width:
                         cg_box_height = min(fixed_heights)
+            elif func_name == "EventText_StartCgTextMsg":
+                # EventText_StartCgTextMsg invokes StartCgText with fixed boxHeight=4 (src/cgtext.c, 4925751650).
+                cg_box_height = 4
             elif func_name == "StartHelpBoxTextInit" and len(raw_args) > 0:
                 item_vals = _eval_finite_int_expr(raw_args[0])
                 if item_vals:
@@ -6482,18 +6573,21 @@ def _parse_tree_original(
                     helpbox_item_unresolved = raw_args[0].strip()
             call_pos = match.start()
             call_enclosing = _enclosing_scopes(scopes, call_pos)
-            enclosing_renderers: list[list[str]] = []
+            enclosing_renderers: list[list[Any]] = []
             if func_name == "GetStringFromIndex":
                 best_span: int | None = None
-                direct_enc: tuple[str, str] | None = None
-                for s_open, s_close, e_fn, e_role in enclosing_getstring_spans:
+                direct_enc: tuple[str, str, int | None] | None = None
+                for s_open, s_close, e_fn, e_role, e_px in enclosing_getstring_spans:
                     if s_open < call_pos < s_close:
                         span_len = s_close - s_open
                         if best_span is None or span_len < best_span:
                             best_span = span_len
-                            direct_enc = (e_fn, e_role)
+                            direct_enc = (e_fn, e_role, e_px)
                 if direct_enc is not None:
-                    enclosing_renderers.append([direct_enc[0], direct_enc[1]])
+                    entry_enc: list[Any] = [direct_enc[0], direct_enc[1]]
+                    if direct_enc[2] is not None:
+                        entry_enc.append(direct_enc[2])
+                    enclosing_renderers.append(entry_enc)
                 # Propagate local pointer assignments (e.g. `str = GetStringFromIndex(0x5AD);
                 # Text_InsertDrawString(th, x, c, str);` in src/uisupport.c:358-359).
                 stmt_sep = max(
@@ -6534,7 +6628,7 @@ def _parse_tree_original(
                         var_use_re = re.compile(
                             rf"(?<![.\w>])\b{re.escape(assigned_var)}\b(?!\s*(?:\.|->|\())"
                         )
-                        for s_open, s_close, e_fn, e_role in enclosing_getstring_spans:
+                        for s_open, s_close, e_fn, e_role, e_px in enclosing_getstring_spans:
                             if close_idx < s_open < use_limit:
                                 use_scope = _innermost_scope(s_open)
                                 # Reachable if in the same/inner block OR in an enclosing scope
@@ -6543,12 +6637,14 @@ def _parse_tree_original(
                                     use_scope in call_scope_set
                                     or (assign_inner[0] <= s_open <= assign_inner[1])
                                 ) and var_use_re.search(masked_block[s_open + 1 : s_close]):
-                                    pair = [e_fn, e_role]
+                                    pair: list[Any] = [e_fn, e_role]
+                                    if e_px is not None:
+                                        pair.append(e_px)
                                     if pair not in enclosing_renderers:
                                         enclosing_renderers.append(pair)
             enclosing_fn = enclosing_renderers[0][0] if enclosing_renderers else None
             enclosing_renderer = enclosing_renderers[0][1] if enclosing_renderers else None
-            in_subtitle_help = any(r == "subtitle" for _, r in enclosing_renderers)
+            in_subtitle_help = any(r[1] == "subtitle" for r in enclosing_renderers)
 
             def _inspect_operand(
                 arg_index: int,
@@ -8712,11 +8808,23 @@ def _resolve_getter_call_values(
     retained_field_values: Mapping[tuple[str, str], Sequence[int]] | None = None,
     unit_symbol_field_values: Mapping[int, Mapping[tuple[str, str], Sequence[int]]] | None = None,
     global_symbol_field_values: Mapping[tuple[str, str], Sequence[int]] | None = None,
+    unit_defined_fns_by_idx: Sequence[tuple[str, frozenset[str]]] | None = None,
 ) -> tuple[str, list[int]] | None:
     callee = gref["callee"]
     fn = gref["function"]
     outer_casts = gref.get("casts", ())
-    g_entry = unit_getters_by_idx[obs_idx].get(callee) or global_getters.get(callee)
+    g_entry = unit_getters_by_idx[obs_idx].get(callee)
+    if g_entry is None:
+        # Never fall back to an unrelated external/global getter when `callee` is defined
+        # in the caller's own translation unit with only unresolved returns (4925751396).
+        if unit_defined_fns_by_idx is not None and obs_idx < len(unit_defined_fns_by_idx):
+            caller_src, local_fns = unit_defined_fns_by_idx[obs_idx]
+            if callee in local_fns:
+                raise CompiledInputError(
+                    f"{caller_src}: locally defined getter {callee} passed to {fn} has an "
+                    "unresolved non-constant return and cannot be admitted as a complete finite set"
+                )
+        g_entry = global_getters.get(callee)
     if g_entry is None:
         return None
     g_obs, g_spec = g_entry
@@ -9010,21 +9118,22 @@ def extract_renderer_observations(
         is_subtitle: bool = False,
         enclosing_renderer: str | None = None,
         enclosing_function: str | None = None,
-        enclosing_renderers: Sequence[Sequence[str]] | None = None,
+        enclosing_renderers: Sequence[Sequence[Any]] | None = None,
     ) -> None:
         if not (0 <= tid < target_count):
             return
-        enc_pairs: list[tuple[str | None, str]] = []
+        enc_items: list[tuple[str | None, str, int | None]] = []
         if enclosing_renderers:
             for item_pair in enclosing_renderers:
-                if len(item_pair) == 2:
-                    enc_pairs.append((item_pair[0], item_pair[1]))
+                if len(item_pair) >= 2:
+                    epx = int(item_pair[2]) if len(item_pair) >= 3 and isinstance(item_pair[2], int) else None
+                    enc_items.append((item_pair[0], item_pair[1], epx))
         else:
             eff_enc = enclosing_renderer or ("subtitle" if is_subtitle else None)
             if eff_enc is not None:
-                enc_pairs.append((enclosing_function, eff_enc))
-        if enc_pairs:
-            for enc_fn_i, enc_role_i in enc_pairs:
+                enc_items.append((enclosing_function, eff_enc, None))
+        if enc_items:
+            for enc_fn_i, enc_role_i, enc_px_i in enc_items:
                 if enc_role_i == "subtitle":
                     direct_subtitle.setdefault(tid, set()).add(
                         f"{enc_fn_i or 'StartSubtitleHelp'}({fn}) consumer in {src}"
@@ -9041,6 +9150,11 @@ def extract_renderer_observations(
                     direct_single_line_system.setdefault(tid, set()).add(
                         f"{enc_label}({fn}) single-line system consumer in {src}"
                     )
+                    if isinstance(enc_px_i, int) and enc_px_i > 0:
+                        prev_sys = direct_system_widths.get(tid)
+                        direct_system_widths[tid] = (
+                            enc_px_i if prev_sys is None else min(prev_sys, enc_px_i)
+                        )
                     if caller in _CALLER_ENCLOSING_SYSTEM_PIXEL_LIMITS:
                         c_cap = _CALLER_ENCLOSING_SYSTEM_PIXEL_LIMITS[caller]
                         prev_sys = direct_system_widths.get(tid)
@@ -9114,10 +9228,13 @@ def extract_renderer_observations(
                 )
             if cg_auto_size:
                 direct_cg_auto_size.add(tid)
-            if isinstance(cg_box_height, int) and cg_box_height >= 0:
+            eff_cg_h = cg_box_height
+            if eff_cg_h is None and fn == "EventText_StartCgTextMsg":
+                eff_cg_h = 4
+            if isinstance(eff_cg_h, int) and eff_cg_h >= 0:
                 prev_h = direct_cg_heights.get(tid)
                 direct_cg_heights[tid] = (
-                    cg_box_height if prev_h is None else min(prev_h, cg_box_height)
+                    eff_cg_h if prev_h is None else min(prev_h, eff_cg_h)
                 )
 
     # First collect ItemData attributes by item index and finite message-ID getters by linkage.
@@ -9141,6 +9258,15 @@ def extract_renderer_observations(
                 global_getters[gname] = (obs, gspec)
         unit_getters_by_idx.append(u_map)
 
+    unit_defined_fns_by_idx = [
+        (
+            obs["selected_source"],
+            frozenset(obs.get("defined_functions", ()))
+            | frozenset(obs.get("local_defined_functions", ()))
+            | frozenset(obs.get("global_defined_functions", ())),
+        )
+        for obs in observations
+    ]
     (
         retained_field_values,
         unit_symbol_field_values,
@@ -9164,7 +9290,7 @@ def extract_renderer_observations(
         if fname == "nameTextId" and sname in struct_to_surface:
             surface_targets[struct_to_surface[sname]].add(val)
         elif fname in ("descTextId", "useDescTextId") and sname in struct_to_surface and (
-            val != 0 or (sname == "ItemData" and fname == "descTextId")
+            val != 0 or (sname in ("ItemData", "ClassData") and fname == "descTextId")
         ):
             description_targets.add(val)
             if sname == "ItemData" and fname == "descTextId":
@@ -9375,6 +9501,7 @@ def extract_renderer_observations(
                 retained_field_values=retained_field_values,
                 unit_symbol_field_values=unit_symbol_field_values,
                 global_symbol_field_values=global_symbol_field_values,
+                unit_defined_fns_by_idx=unit_defined_fns_by_idx,
             )
             if resolved is None:
                 continue
@@ -9469,6 +9596,8 @@ def extract_renderer_observations(
             direct_box.setdefault(tid, set()).add(reason)
         elif tmode == int(EventTextMode.CG):
             direct_cg.setdefault(tid, set()).add(reason)
+            prev_h = direct_cg_heights.get(tid)
+            direct_cg_heights[tid] = 4 if prev_h is None else min(prev_h, 4)
         else:
             direct_talk.setdefault(tid, set()).add(reason)
 
@@ -9835,6 +9964,15 @@ def validate_compiled_references(
     }
 
     unit_getters_by_idx, global_getters = _index_message_getters(observations)
+    unit_defined_fns_by_idx_v = [
+        (
+            obs["selected_source"],
+            frozenset(obs.get("defined_functions", ()))
+            | frozenset(obs.get("local_defined_functions", ()))
+            | frozenset(obs.get("global_defined_functions", ())),
+        )
+        for obs in observations
+    ]
     (
         retained_field_values_v,
         unit_symbol_field_values_v,
@@ -10017,6 +10155,7 @@ def validate_compiled_references(
                 retained_field_values=retained_field_values_v,
                 unit_symbol_field_values=unit_symbol_field_values_v,
                 global_symbol_field_values=global_symbol_field_values_v,
+                unit_defined_fns_by_idx=unit_defined_fns_by_idx_v,
             )
             if resolved is None:
                 continue
@@ -10378,6 +10517,7 @@ def validate_compiled_references(
                 retained_field_values=retained_field_values_v,
                 unit_symbol_field_values=unit_symbol_field_values_v,
                 global_symbol_field_values=global_symbol_field_values_v,
+                unit_defined_fns_by_idx=unit_defined_fns_by_idx_v,
             )
             if resolved is None:
                 continue
