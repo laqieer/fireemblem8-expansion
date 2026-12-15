@@ -749,14 +749,6 @@ def _uses_bytewise_ascii_system_renderer(
     )
 
 
-def _strip_trailing_msg_terminators(payload: bytes) -> bytes:
-    """Strip trailing 0x1F ([.]) runs before NUL, mirroring src/msg.c:SetMsgTerminator."""
-    has_nul = payload.endswith(b"\x00")
-    body = payload[:-1] if has_nul else payload
-    trimmed = body.rstrip(b"\x1f")
-    return trimmed + (b"\x00" if has_nul else b"")
-
-
 def _native_raw_control_width(
     token: Any,
     *,
@@ -1144,9 +1136,18 @@ def validate_payload_width(
     )
     if metrics.is_native_english or metrics.locale == "en":
         # Mirror src/msg.c:SetMsgTerminator on token boundaries so trailing standalone
-        # 0x1F ([.]) control runs are stripped without corrupting extended 0x80 0x1F!
+        # 0x1F ([.]) control runs before [X] (0x00) are stripped without touching 0x80 0x1F.
+        end_toks = (
+            [tokens.pop()]
+            if (tokens and (tokens[-1].kind == "end" or (tokens[-1].kind == "control" and tokens[-1].control == 0x00)))
+            else []
+        )
         while tokens and tokens[-1].kind == "control" and tokens[-1].control == 0x1F:
             tokens.pop()
+        effective_end = (tokens[-1].offset + tokens[-1].length) if tokens else 0
+        tokens.extend(end_toks)
+    else:
+        effective_end = (tokens[-1].offset + tokens[-1].length) if tokens else 0
     if renderer == TextRenderer.HELPBOX and metrics.is_native_english:
         # Validate the raw non-UTF-8 byte stream on tokenized bounds: allow supported
         # special-transform substitutions (0x80 0x12..0x15, 0x20 [Tact], 0x22 [Item],
@@ -1155,7 +1156,6 @@ def validate_payload_width(
         # single-byte controls that trigger NULL glyph dereference in GetStringTextLenASCII.
         # Interior 0x1F bytes remaining after SetMsgTerminator trailing-run stripping require
         # an actual glyph entry in metrics.ascii_widths.
-        effective_end = (tokens[-1].offset + tokens[-1].length) if tokens else 0
         body = payload[:effective_end]
         pos = 0
         while pos < len(body):
