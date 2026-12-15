@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from dataclasses import dataclass
 import hashlib
 import json
 import os
@@ -45,7 +46,31 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 48
+@dataclass(frozen=True, order=True)
+class DynamicTileAlloc:
+    """Preserved runtime InitText/InitTextDb dynamic tile-count expression."""
+
+    kind: str
+    terms: tuple[str, ...] = ()
+    const_px: int = 0
+    cursor_px: int = 0
+    extra_tiles: int = 0
+
+
+@dataclass(frozen=True)
+class RendererConstraint:
+    """Compiled Text consumer constraint preserving rendering mode and allocation together."""
+
+    style: str
+    max_pixels: int | None
+    max_lines: int | None = 1
+    strlen_sized: bool = False
+    bytewise_ascii: bool = False
+    dynamic_allocs: tuple[DynamicTileAlloc, ...] = ()
+    sources: tuple[str, ...] = ()
+
+
+OBSERVATION_SCHEMA_VERSION = 53
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -102,7 +127,28 @@ _QUEUE_API_RE = re.compile(r"\b(?:gEventSlotQueue|SlotQueuePush|SlotQueuePop)\b"
 _EVENT_SLOTS_REF_RE = re.compile(
     r"\bgEventSlots\b(?:\s*\[\s*(0[xX][0-9A-Fa-f]+|\d+)\s*\])?"
 )
-_BRANCH_OR_EXIT_RE = re.compile(r"\b(?:if|else|switch|case|for|while|do|goto|return)\b|\?")
+_BRANCH_OR_EXIT_RE = re.compile(
+    r"\b(?:if|else|switch|case|for|while|do|goto|return)\b|\?|&&|\|\|"
+)
+_DWARF_PLUS_UCONST_RE = re.compile(r"DW_OP_plus_uconst:\s*(\d+)")
+_SIGNED_DEC_INT_RE = re.compile(r"-?\d+")
+_UNARY_ADDR_OF_IDENT_RE = re.compile(r"&\s*(?:\(\s*)*([A-Za-z_]\w*)\b")
+_NESTED_SCALAR_ASSIGN_RE = re.compile(r"(?<![=!<>.\w>])([A-Za-z_]\w*)\s*=(?!=)")
+_STMT_ASSIGN_RE = re.compile(r"(?<![=!<>.\w>])([A-Za-z_]\w*)\s*=(?!=)([^;]+);")
+_SIZEOF_CALL_RE = re.compile(r"\bsizeof\s*\([^()]*\)")
+_PLAIN_IDENT_SCAN_RE = re.compile(r"(?<![.>\w])([A-Za-z_]\w*)\b")
+_PTR_DECL_TAIL_RE = re.compile(r"^\*+\s*[A-Za-z_)]")
+_SUBSCRIPT_SYM_RE = re.compile(r"([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)\s*\[")
+_LEADING_ELSE_RE = re.compile(r"^\s*else\b")
+_LEADING_LBRACE_RE = re.compile(r"^\s*\{")
+_DOM_COND_PREFIX_RE = re.compile(r"\b(?:if|else|for|while|do|switch)\b|\?|&&|\|\|")
+_DOM_LABEL_RE = re.compile(r"(?:^|[;{}]\s*)(?:<[^>]+>|[A-Za-z_]\w*)\s*:(?!:)", re.MULTILINE)
+_DOM_CASE_DEFAULT_RE = re.compile(r"\b(?:case|default)\b")
+_DOM_BREAK_EXIT_RE = re.compile(r"\b(?:break|return|goto)\b")
+_LOOP_LABEL_RE = re.compile(r"(?:^|[;{}]\s*)(<[^>]+>|[A-Za-z_]\w*)\s*:(?!:)", re.MULTILINE)
+_LOOP_GOTO_RE = re.compile(r"\bgoto\s+(<[^>]+>|[A-Za-z_]\w*)\s*;")
+_TRAILING_DO_RE = re.compile(r"\bdo$")
+_WHITESPACE_RUN_RE = re.compile(r"\s+")
 
 
 _LVALUE_SUFFIX_RE = re.compile(r"^\s*(?:=(?!=)|[+\-*/%&|^]=|<<=|>>=|\+\+|--)")
@@ -204,6 +250,7 @@ _ENCLOSING_GETSTRING_CONSUMERS: Mapping[str, str] = {
     "StartSubtitleHelp": "subtitle",
     "StartTalkExt": "talk",
     "Text_DrawString": "single_line_system",
+    "Text_DrawStringASCII": "single_line_ascii",
     "PutDrawText": "single_line_system",
     "PutDrawTextCentered": "single_line_system",
     "Text_InsertDrawString": "single_line_system",
@@ -436,7 +483,8 @@ _SPECIAL_TRANSFORM_CALL_ARGS: frozenset[tuple[str, int]] = frozenset((
 ))
 # String-taking native consumers that run StringInsertSpecialPrefixIfNeeded/ByCtrl on
 # the decoded string returned by GetStringFromIndex* (src/fontgrp.c:717, 4928256078).
-_STRING_TRANSFORM_CONSUMERS_RE = re.compile(r"\b(GetStringTextBox)\s*\(")
+_STRING_TRANSFORM_CONSUMERS_RE = re.compile(r"(?<!\.)(?<!->)\b(GetStringTextBox)\s*\(")
+_MSG_CACHE_WRITE_RE = re.compile(r"(?<!\.)(?<!->)\b(GetStringFromIndex)\s*\(")
 # StartCgText / EventText_StartCgTextMsg call StringInsertSpecialPrefixByCtrl only when DoesStringContainTact() succeeds (src/cgtext.c:608,671).
 _CONDITIONAL_SPECIAL_TRANSFORM_CALLS = frozenset(("StartCgText", "EventText_StartCgTextMsg"))
 # include/popup.h enum popup_opcode_index: POPUP_OP_MSG == 6 stores a message ID in PopupInstruction.data.
@@ -526,8 +574,45 @@ _REF_OFFSET_RE = re.compile(r"<0x([0-9a-fA-F]+)>")
 _DW_OP_ADDR_RE = re.compile(r"DW_OP_addr:\s*(?:0x)?([0-9a-fA-F]+)")
 _INT_LITERAL_RE = re.compile(r"^-?(?:0[xX][0-9A-Fa-f]+|[0-9]+)$")
 _CALL_NAME_RE = re.compile(
-    r"\b(" + "|".join(sorted(_ALL_CALL_NAMES)) + r")\s*\("
+    r"(?<!\.)(?<!->)\b(" + "|".join(sorted(_ALL_CALL_NAMES)) + r")\s*\("
 )
+
+
+def _is_member_qualified_callee(text: str, pos: int) -> bool:
+    """Return True when the callee at `pos` is member-qualified (`.fn` or `->fn`)."""
+    idx = pos - 1
+    while idx >= 0 and text[idx].isspace():
+        idx -= 1
+    if idx < 0:
+        return False
+    if text[idx] == ".":
+        return not (idx >= 2 and text[idx - 2 : idx + 1] == "...")
+    return text[idx] == ">" and idx >= 1 and text[idx - 1] == "-"
+
+
+def _iter_engine_call_matches(
+    pattern: re.Pattern[str], block: str, masked_block: str
+):
+    """Yield `(match, open_idx, close_idx)` for unqualified engine calls in a tree-original block."""
+    for match in pattern.finditer(masked_block):
+        if _is_member_qualified_callee(masked_block, match.start()):
+            continue
+        line_start = masked_block.rfind("\n", 0, match.start()) + 1
+        prefix = masked_block[line_start : match.start()]
+        if prefix.lstrip().startswith(";;"):
+            continue
+        open_idx = match.end() - 1
+        close_idx = _matching_paren(block, open_idx)
+        if close_idx is None:
+            continue
+        line_end = masked_block.find("\n", close_idx + 1)
+        after = masked_block[close_idx + 1 : None if line_end < 0 else line_end]
+        if line_start == match.start() or (
+            not prefix.startswith(" ")
+            and not after.strip().startswith((";", ",", ")", "&&", "||"))
+        ):
+            continue
+        yield match, open_idx, close_idx
 _LOCAL_DECL_STRUCT_RE = re.compile(
     r"\b(?:struct|union)\s+([A-Za-z_]\w*)\s+(\*\s*)?([A-Za-z_]\w*)\b"
 )
@@ -937,7 +1022,7 @@ def _parse_elf32(
 
 
 def _parse_dwarf_int(raw: str) -> int | None:
-    plus = re.search(r"DW_OP_plus_uconst:\s*(\d+)", raw)
+    plus = _DWARF_PLUS_UCONST_RE.search(raw)
     if plus:
         return int(plus.group(1), 10)
     text = raw.strip()
@@ -955,7 +1040,7 @@ def _parse_dwarf_int(raw: str) -> int | None:
             return int(token, 16)
         except ValueError:
             return None
-    if re.fullmatch(r"-?\d+", token):
+    if _SIGNED_DEC_INT_RE.fullmatch(token):
         return int(token, 10)
     return None
 
@@ -1930,6 +2015,7 @@ def _decode_eventscr_ir(
     root_unit: int = 0,
     unit_ir_maps: Mapping[int, Mapping[str, Mapping[str, Any]]] | None = None,
     global_event_ir: Mapping[str, tuple[int, Mapping[str, Any]]] | None = None,
+    unit_global_event_names: Mapping[int, set[str]] | None = None,
     called_targets_out: set[tuple[int, str]] | None = None,
     asmc_queue_safe: Any = None,
     asmc_slot_c_safe: Any = None,
@@ -1944,6 +2030,7 @@ def _decode_eventscr_ir(
     """Bounded interprocedural CFG traversal of EventScr IR with unit-scoped CALL-stack propagation."""
     units = unit_ir_maps if unit_ir_maps is not None else {root_unit: ir_map}
     globals_map = global_event_ir if global_event_ir is not None else {}
+    unit_globals = unit_global_event_names if unit_global_event_names is not None else {}
 
     def _get_ir(unit_id: int, sym: str) -> Mapping[str, Any]:
         u_map = units.get(unit_id)
@@ -1953,11 +2040,17 @@ def _decode_eventscr_ir(
 
     def _resolve_call_target(unit_id: int, target: str) -> tuple[int, str] | None:
         u_map = units.get(unit_id)
-        if u_map is not None and target in u_map:
+        if (
+            u_map is not None
+            and target in u_map
+            and target not in unit_globals.get(unit_id, ())
+        ):
             return (unit_id, target)
         g_entry = globals_map.get(target)
         if g_entry is not None:
             return (g_entry[0], target)
+        if u_map is not None and target in u_map:
+            return (unit_id, target)
         return None
 
     root_ir = _get_ir(root_unit, root_symbol)
@@ -3654,7 +3747,7 @@ def _iter_nested_scalar_assigns(masked_text: str) -> list[tuple[int, str, str]]:
     """Find scalar assignments nested inside larger expressions (e.g. `Consume(id = 99)`, `if ((id = f()) != 0)`)."""
     found: list[tuple[int, str, str]] = []
     n = len(masked_text)
-    for m in re.finditer(r"(?<![=!<>.\w>])([A-Za-z_]\w*)\s*=(?!=)", masked_text):
+    for m in _NESTED_SCALAR_ASSIGN_RE.finditer(masked_text):
         ident = m.group(1)
         if ident in _C_KEYWORDS:
             continue
@@ -4026,6 +4119,14 @@ def _build_dwarf_struct_field_map(
                 sub = _enclosing_subprogram(die_off)
                 _add_unique(scoped_tag_types, (sub, tname), tkey)
                 display_names.setdefault(tkey, _die_name(dies, target_die) or tname)
+            continue
+        if tag == "DW_TAG_subprogram":
+            fname = _die_name(dies, die)
+            if fname:
+                tref = _die_type_ref(dies, die)
+                info = _nested_struct_info(tref, follow_pointers=True)
+                if info is not None:
+                    _add_unique(local_var_types, (None, f"__fnret__:{fname}"), info[0])
             continue
         if tag in ("DW_TAG_variable", "DW_TAG_formal_parameter"):
             sub = _enclosing_subprogram(die_off)
@@ -4636,7 +4737,7 @@ def _is_unary_amp_at(text: str, amp_pos: int) -> bool:
 def _iter_unary_addr_of_idents(text: str, *, allow_member_or_sub: bool = False) -> list[tuple[int, str]]:
     """Yield `(amp_pos, ident)` for every unary address-of `&ident` (or `&(ident)`) in `text`."""
     found: list[tuple[int, str]] = []
-    for m in re.finditer(r"&\s*(?:\(\s*)*([A-Za-z_]\w*)\b", text):
+    for m in _UNARY_ADDR_OF_IDENT_RE.finditer(text):
         if not _is_unary_amp_at(text, m.start()):
             continue
         ident = m.group(1)
@@ -5053,6 +5154,7 @@ def _parse_tree_original(
     member_byte_signed: Mapping[tuple[str, str], bool] | None = None,
     dwarf_ptr_elem_specs: Mapping[tuple[str | None, str], tuple[int, bool] | None] | None = None,
     dwarf_arr_elem_specs: Mapping[tuple[str | None, str], tuple[int, bool] | None] | None = None,
+    func_param_names: Mapping[str, set[str]] | None = None,
 ) -> tuple[
     list[dict[str, Any]],
     list[dict[str, Any]],
@@ -5096,6 +5198,8 @@ def _parse_tree_original(
     callback_table_refs: dict[str, list[tuple[str, str]]] = {}
     message_getters: dict[str, dict[str, Any]] = {}
     getter_call_refs: list[dict[str, Any]] = []
+    func_font_summaries: dict[str, dict[str, Any]] = {}
+    cache_overwrite_helper_calls: list[dict[str, Any]] = []
     valid_map = valid_struct_fields or {}
     excluded_map = excluded_struct_fields or {}
     nested_types = member_struct_types or {}
@@ -5214,6 +5318,8 @@ def _parse_tree_original(
         scope_struct_types: dict[tuple[tuple[int, int], str], list[str]] = {}
         scope_array_keys: dict[tuple[tuple[int, int], str], str] = {}
         ident_decl_scopes: dict[str, list[tuple[int, int]]] = {}
+        for _fp_name in (func_param_names or {}).get(caller_fn, ()):
+            ident_decl_scopes.setdefault(_fp_name, []).append(default_scope)
         declared_local_array_keys: set[str] = set()
         declared_local_array_names: set[str] = set()
         mutable_local_array_keys: set[str] = set()
@@ -5570,8 +5676,8 @@ def _parse_tree_original(
             # Detect pointer-alias / address escapes of mutable arrays (e.g. `u16 *p = gIds;`,
             # `foo(gIds);`, `gIds + 1`, `&gIds`), ignoring `sizeof(...)`, member accesses, and calls.
             if not masked_text.lstrip().startswith(";;"):
-                scan_text = re.sub(r"\bsizeof\s*\([^()]*\)", " ", masked_text)
-                for im in re.finditer(r"(?<![.>\w])([A-Za-z_]\w*)\b", scan_text):
+                scan_text = _SIZEOF_CALL_RE.sub(" ", masked_text) if "sizeof" in masked_text else masked_text
+                for im in _PLAIN_IDENT_SCAN_RE.finditer(scan_text):
                     ident = im.group(1)
                     if ident in _C_KEYWORDS:
                         continue
@@ -5579,7 +5685,7 @@ def _parse_tree_original(
                     if tail.startswith(("[", "(", ":", ".", "->")):
                         continue
                     # Skip type-name tokens in declarations like `u16 *p` or `(u16 *)`.
-                    if re.match(r"^\*+\s*[A-Za-z_)]", tail):
+                    if tail.startswith("*") and _PTR_DECL_TAIL_RE.match(tail):
                         continue
                     key, _ = _resolve_local_array(line_off + im.start(), ident)
                     if key is not None:
@@ -5614,7 +5720,11 @@ def _parse_tree_original(
                     ):
                         continue
                     local_fields.append({
-                        "symbol": f"<local:{vname}>",
+                        "symbol": (
+                            f"<local:{caller_fn}@{_resolve_ident_key(line_off + im_inc.start(), vname)[0][0]}:{vname}>"
+                            if vname in ident_decl_scopes
+                            else vname
+                        ),
                         "struct": disp_map.get(cur_struct, cur_struct) if cur_struct is not None else "<local>",
                         "field": fname,
                         "value": -1,
@@ -5713,10 +5823,10 @@ def _parse_tree_original(
                     idx_pos += 1
                     continue
                 if bracket_depth == 0 and (ch.isalpha() or ch == "_"):
-                    m_sym = re.match(r"([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)\s*\[", operand_text[idx_pos:])
+                    m_sym = _SUBSCRIPT_SYM_RE.match(operand_text, idx_pos)
                     if m_sym:
-                        sym = re.sub(r"\s+", "", m_sym.group(1))
-                        sub_pos = idx_pos + m_sym.end() - 1
+                        sym = _WHITESPACE_RUN_RE.sub("", m_sym.group(1))
+                        sub_pos = m_sym.end() - 1
                         while sub_pos < n_op and operand_text[sub_pos] == "[":
                             bd = 0
                             end_b = None
@@ -5809,21 +5919,17 @@ def _parse_tree_original(
         # a lookup only reach that lookup if a loop back-edge can carry them around.
         scalar_loop_intervals: list[tuple[int, int]] = []
         _sc_label_pos: dict[str, int] = {}
-        for _lm in re.finditer(
-            r"(?:^|[;{}]\s*)(<[^>]+>|[A-Za-z_]\w*)\s*:(?!:)",
-            masked_block,
-            re.MULTILINE,
-        ):
+        for _lm in _LOOP_LABEL_RE.finditer(masked_block):
             _ln = _lm.group(1)
             if _ln != "default" and _ln not in _sc_label_pos:
                 _sc_label_pos[_ln] = _lm.start(1)
-        for _gm in re.finditer(r"\bgoto\s+(<[^>]+>|[A-Za-z_]\w*)\s*;", masked_block):
+        for _gm in _LOOP_GOTO_RE.finditer(masked_block):
             _lp = _sc_label_pos.get(_gm.group(1))
             if _lp is not None and _lp < _gm.start():
                 scalar_loop_intervals.append((_lp, _gm.end()))
         for _sc_open, _sc_close in scopes:
             _pre = masked_block[max(0, _sc_open - 120) : _sc_open].rstrip()
-            if re.search(r"\bdo$", _pre):
+            if _TRAILING_DO_RE.search(_pre):
                 scalar_loop_intervals.append((_sc_open, _sc_close))
             elif _pre.endswith(")"):
                 _dp = 0
@@ -5844,14 +5950,12 @@ def _parse_tree_original(
             use_sc = _enclosing_scopes(scopes, use_pos)
             for sc in def_sc:
                 if sc not in use_sc and sc[1] < use_pos:
-                    after = masked_block[sc[1] + 1 : use_pos]
-                    else_m = re.match(r"^\s*else\b", after)
+                    else_m = _LEADING_ELSE_RE.match(masked_block, sc[1] + 1, use_pos)
                     if else_m:
-                        else_end = sc[1] + 1 + else_m.end()
-                        rest_after = masked_block[else_end:]
-                        lb = re.match(r"^\s*\{", rest_after)
+                        else_end = else_m.end()
+                        lb = _LEADING_LBRACE_RE.match(masked_block, else_end)
                         if lb:
-                            else_open = else_end + lb.end() - 1
+                            else_open = lb.end() - 1
                             if any(usc[0] == else_open for usc in use_sc):
                                 return True
                         else:
@@ -5874,15 +5978,15 @@ def _parse_tree_original(
                 masked_block.rfind("}", 0, ev_pos),
             )
             prefix = masked_block[stmt_sep + 1 : ev_pos]
-            if re.search(r"\b(?:if|else|for|while|do|switch)\b|\?|&&|\|\|", prefix):
+            if _DOM_COND_PREFIX_RE.search(prefix):
                 return False
             between = masked_block[ev_pos:target_pos]
-            if re.search(r"(?:^|[;{}]\s*)(?:<[^>]+>|[A-Za-z_]\w*)\s*:(?!:)", between, re.MULTILINE):
+            if _DOM_LABEL_RE.search(between):
                 return False
-            if re.search(r"\b(?:case|default)\b", between):
+            if _DOM_CASE_DEFAULT_RE.search(between):
                 return False
-            if re.search(r"\b(?:case|default)\b", prefix):
-                if re.search(r"\b(?:break|return|goto)\b", between):
+            if _DOM_CASE_DEFAULT_RE.search(prefix):
+                if _DOM_BREAK_EXIT_RE.search(between):
                     return False
             return True
 
@@ -5934,6 +6038,16 @@ def _parse_tree_original(
             return False
 
         # Origin tuple: (sym, local_key, offset_delta, base_casts, outer_casts, guards_tuple, unresolved_expr, ptr_elem_spec)
+        def _local_owner_id(vname: str, at_pos: int) -> str:
+            """Return function- and declaration-scope-qualified owner key for local struct variables (4930248396)."""
+            d_sc = _resolve_ident_key(at_pos, vname)[0]
+            return f"{caller_fn}@{d_sc[0]}:{vname}"
+
+        def _local_owner_sym(vname: str, at_pos: int) -> str:
+            if vname in ident_decl_scopes:
+                return f"<local:{_local_owner_id(vname, at_pos)}>"
+            return vname
+
         scalar_table_events: dict[
             tuple[tuple[int, int], str],
             list[tuple[int, tuple[str, str | None, int, list[list[Any]], list[list[Any]], tuple[int, ...], str | None, tuple[int, bool] | None]]],
@@ -5942,6 +6056,10 @@ def _parse_tree_original(
         scalar_msg_field_events: dict[
             tuple[tuple[int, int], str],
             list[tuple[int, tuple[str, str | None, str | None, tuple[tuple[int, bool], ...]]]],
+        ] = {}
+        scalar_global_events: dict[
+            tuple[tuple[int, int], str],
+            list[tuple[int, tuple[str, int, list[list[Any]], list[list[Any]], bool, str]]],
         ] = {}
         scalar_unresolved_positions: dict[tuple[tuple[int, int], str], list[int]] = {}
         scalar_tainted_const_positions: dict[tuple[tuple[int, int], str], list[int]] = {}
@@ -6070,6 +6188,20 @@ def _parse_tree_original(
                     and s_base_casts[0][1] is False
                 ):
                     eff_outer.append(s_base_casts[0])
+                if s_ident not in ident_decl_scopes:
+                    # Preserve cross-unit/file-scope scalar global provenance through local copies (4930248293)
+                    # while keeping the copy edge so runtime parameter reassignments (`id = dyn;`) still fail closed.
+                    sg_rec = (
+                        s_ident,
+                        s_delta,
+                        list(s_base_casts),
+                        eff_outer,
+                        bool(any_unres or s_base_unres),
+                        raw_rhs.strip(),
+                    )
+                    sgb = scalar_global_events.setdefault(dest_key, [])
+                    if (assign_pos, sg_rec) not in sgb:
+                        sgb.append((assign_pos, sg_rec))
                 scalar_copy_edges.append(
                     (dest_key, src_key, s_delta, list(s_base_casts), eff_outer, any_unres or s_base_unres, raw_rhs.strip(), assign_pos)
                 )
@@ -6111,7 +6243,7 @@ def _parse_tree_original(
                         if ls_keys:
                             mf_struct_hint = disp_map.get(ls_keys[0], ls_keys[0])
                         if "->" not in op:
-                            mf_owner_sym = f"<local:{bv}>" if bv in ident_decl_scopes else bv
+                            mf_owner_sym = _local_owner_sym(bv, assign_pos)
                     mfb = scalar_msg_field_events.setdefault(dest_key, [])
                     mf_casts = tuple((int(c[0]), bool(c[1])) for c in all_casts)
                     mf_rec = (mf_fname, mf_owner_sym, mf_struct_hint, mf_casts)
@@ -6268,6 +6400,38 @@ def _parse_tree_original(
                             if (assign_pos, composed) not in mfb:
                                 mfb.append((assign_pos, composed))
                                 progressed = True
+                src_sglobals = [
+                    sg for (sp, sg) in scalar_global_events.get(src_key, ())
+                    if _scalar_def_reaches(sp, assign_pos, src_key)
+                ]
+                if src_sglobals:
+                    sgb = scalar_global_events.setdefault(dest_key, [])
+                    for sg_sym, sg_delta, sg_bc, sg_oc, sg_unres, sg_raw in src_sglobals:
+                        if sg_unres or s_unres:
+                            c_sg = (sg_sym, 0, [], [], True, raw_s)
+                        elif s_delta == 0:
+                            c_sg = (
+                                sg_sym,
+                                sg_delta,
+                                list(sg_bc),
+                                list(s_outer_casts) + list(s_base_casts) + list(sg_oc),
+                                False,
+                                sg_raw,
+                            )
+                        elif not sg_oc and not s_base_casts:
+                            c_sg = (
+                                sg_sym,
+                                sg_delta + s_delta,
+                                list(sg_bc),
+                                list(s_outer_casts),
+                                False,
+                                sg_raw,
+                            )
+                        else:
+                            c_sg = (sg_sym, 0, [], [], True, raw_s)
+                        if (assign_pos, c_sg) not in sgb:
+                            sgb.append((assign_pos, c_sg))
+                            progressed = True
                 if any(_scalar_def_reaches(mp, assign_pos, src_key) for mp in mutated_scalar_positions.get(src_key, ())) or any(
                     _scalar_def_reaches(ep, assign_pos, None)
                     for ep in addr_escaped_scalar_positions.get(src_key, ())
@@ -6293,6 +6457,24 @@ def _parse_tree_original(
                         if (u_pos, new_entry) not in bucket:
                             bucket.append((u_pos, new_entry))
                             progressed = True
+                # Also propagate cross-unit scalar global origins through non-additive expressions (4931424494).
+                src_sg_u = [
+                    sg for (sp, sg) in scalar_global_events.get(src_key, ())
+                    if _scalar_def_reaches(sp, u_pos)
+                ]
+                if src_sg_u:
+                    sg_ub = scalar_global_events.setdefault(dest_key, [])
+                    for sg_sym, *_ in src_sg_u:
+                        bad_sg = (sg_sym, 0, [], [], True, f"arithmetic over {src_key[1]}")
+                        if (u_pos, bad_sg) not in sg_ub:
+                            sg_ub.append((u_pos, bad_sg))
+                            progressed = True
+                elif src_key[1] not in ident_decl_scopes:
+                    sg_ub = scalar_global_events.setdefault(dest_key, [])
+                    bad_sg = (src_key[1], 0, [], [], True, f"arithmetic over {src_key[1]}")
+                    if (u_pos, bad_sg) not in sg_ub:
+                        sg_ub.append((u_pos, bad_sg))
+                        progressed = True
                 if (
                     any(_scalar_def_reaches(sp, u_pos) for sp, _ in scalar_const_events.get(src_key, ()))
                     or any(_scalar_def_reaches(tp, u_pos) for tp in scalar_tainted_const_positions.get(src_key, ()))
@@ -6658,6 +6840,95 @@ def _parse_tree_original(
                             "field": fname,
                             "value": eff_cv,
                         })
+                # Also carry reaching cross-unit scalar global origins on the same local (4931424390).
+                for sg_sym, sg_delta, sg_bc, sg_oc, sg_unres, _sg_raw in [
+                    sg for (sp, sg) in scalar_global_events.get(s_vkey, ())
+                    if _scalar_def_reaches(sp, pos, s_vkey)
+                ]:
+                    sg_fref: dict[str, Any] = {
+                        "caller": caller_fn,
+                        "field_symbol": field_symbol,
+                        "struct": struct_label,
+                        "field": fname,
+                        "symbol": sg_sym,
+                        "local_key": None,
+                        "is_scalar_global": True,
+                        "offset_delta": sg_delta + use_delta,
+                    }
+                    if sg_unres or any_unres or s_base_unres or (use_delta != 0 and (sg_oc or s_base_casts)):
+                        sg_fref["unresolved_expr"] = raw_expr.strip()
+                    else:
+                        if sg_bc:
+                            sg_fref["base_casts"] = list(sg_bc)
+                        eff_foc = list(eff_outer) + list(s_base_casts) + list(sg_oc)
+                        if eff_foc:
+                            sg_fref["casts"] = eff_foc
+                        if sc_guards:
+                            sg_fref["guarded_sentinels"] = sc_guards
+                    field_table_refs.append(sg_fref)
+                return
+            if s_vkey is not None:
+                reaching_sg_f = [
+                    sg for (sp, sg) in scalar_global_events.get(s_vkey, ())
+                    if _scalar_def_reaches(sp, pos, s_vkey)
+                ]
+                if reaching_sg_f:
+                    sc_guards_f = _dominating_scalar_excluded_sentinels(
+                        masked_block,
+                        pos,
+                        s_ident,
+                        min_guard_pos=s_vkey[0][0],
+                        enclosing_call_scopes=pos_enc,
+                        ident_decl_scopes=ident_decl_scopes,
+                    )
+                    for sg_sym, sg_delta, sg_bc, sg_oc, sg_unres, _sg_raw in reaching_sg_f:
+                        sg_fref2: dict[str, Any] = {
+                            "caller": caller_fn,
+                            "field_symbol": field_symbol,
+                            "struct": struct_label,
+                            "field": fname,
+                            "symbol": sg_sym,
+                            "local_key": None,
+                            "is_scalar_global": True,
+                            "offset_delta": sg_delta + use_delta,
+                        }
+                        if sg_unres or any_unres or s_base_unres or (use_delta != 0 and (sg_oc or s_base_casts)):
+                            sg_fref2["unresolved_expr"] = raw_expr.strip()
+                        else:
+                            if sg_bc:
+                                sg_fref2["base_casts"] = list(sg_bc)
+                            eff_foc2 = list(all_casts) + list(s_base_casts) + list(sg_oc)
+                            if eff_foc2:
+                                sg_fref2["casts"] = eff_foc2
+                            if sc_guards_f:
+                                sg_fref2["guarded_sentinels"] = sc_guards_f
+                        field_table_refs.append(sg_fref2)
+                    return
+            # Direct extern/file-scope scalar global assigned to retained message field (`gRow.msgId = gSelectedId`, 4931424390).
+            if (
+                re.fullmatch(r"[A-Za-z_]\w*", s_ident)
+                and s_ident not in _C_KEYWORDS
+                and s_ident not in ident_decl_scopes
+            ):
+                sg_fref_d: dict[str, Any] = {
+                    "caller": caller_fn,
+                    "field_symbol": field_symbol,
+                    "struct": struct_label,
+                    "field": fname,
+                    "symbol": s_ident,
+                    "local_key": None,
+                    "is_scalar_global": True,
+                    "offset_delta": use_delta,
+                }
+                if s_base_casts:
+                    sg_fref_d["base_casts"] = list(s_base_casts)
+                if all_casts:
+                    sg_fref_d["casts"] = list(all_casts)
+                if any_unres or s_base_unres:
+                    sg_fref_d["unresolved_expr"] = raw_expr.strip()
+                if strict_unresolved:
+                    sg_fref_d["strict_unresolved"] = True
+                field_table_refs.append(sg_fref_d)
                 return
             unres_tbls = _find_unresolved_table_syms(operand, pos)
             if unres_tbls:
@@ -6675,6 +6946,21 @@ def _parse_tree_original(
                 return
             rhs_no_arrow = raw_expr.replace("->", " ")
             has_arith = bool(re.search(r"[+\-*/%&|^~<>!=]", rhs_no_arrow))
+            if has_arith and not _is_clean_message_field_access(operand):
+                for _gid_m in re.finditer(r"(?<![.\w>])\b([A-Za-z_]\w*)\b(?!\s*\()", operand):
+                    _gs = _gid_m.group(1)
+                    if _gs not in _C_KEYWORDS and _gs not in ident_decl_scopes:
+                        field_table_refs.append({
+                            "caller": caller_fn,
+                            "field_symbol": field_symbol,
+                            "struct": struct_label,
+                            "field": fname,
+                            "symbol": _gs,
+                            "local_key": None,
+                            "is_scalar_global": True,
+                            "offset_delta": 0,
+                            "unresolved_expr": operand,
+                        })
             if strict_unresolved or any_unres or has_arith:
                 local_fields.append({
                     "symbol": field_symbol,
@@ -6687,11 +6973,12 @@ def _parse_tree_original(
         # Walk local struct brace initializers now that local arrays, ptr_aliases, and
         # scalar_table_origins are populated (4924412739).
         for init_pos, vname, tkeys, brace_body, is_arr in pending_struct_inits:
+            owner_key = _local_owner_id(vname, init_pos)
             for tkey in tkeys:
                 _walk_struct_initializer(
                     brace_body,
                     struct_name=tkey,
-                    vname=vname,
+                    vname=owner_key,
                     valid_map=valid_map,
                     excluded_map=excluded_map,
                     member_struct_types=nested_types,
@@ -6701,8 +6988,8 @@ def _parse_tree_original(
                     display_names=disp_map,
                     member_byte_signed=member_byte_signed,
                     plain_char_signed=plain_char_signed,
-                    on_field_expr=lambda lbl, fn, expr, _vn=vname, _ip=init_pos: _record_field_value_expr(
-                        f"<local:{_vn}>", lbl, fn, expr, _ip, strict_unresolved=True
+                    on_field_expr=lambda lbl, fn, expr, _ok=owner_key, _ip=init_pos: _record_field_value_expr(
+                        f"<local:{_ok}>", lbl, fn, expr, _ip, strict_unresolved=True
                     ),
                 )
 
@@ -6732,9 +7019,7 @@ def _parse_tree_original(
                 ):
                     continue
                 struct_label = disp_map.get(cur_struct, cur_struct) if cur_struct is not None else "<local>"
-                owner_sym_label = (
-                    f"<local:{vname}>" if vname in ident_decl_scopes else vname
-                )
+                owner_sym_label = _local_owner_sym(vname, assign_pos)
                 if assign_op != "=":
                     local_fields.append({
                         "symbol": owner_sym_label,
@@ -6907,42 +7192,13 @@ def _parse_tree_original(
                 else:
                     tu_font_styles.setdefault(_tu_cur_font, set()).update(("system", "talk"))
 
-        # Collect backward-jump and structured loop intervals inside this function so cumulative
-        # Text_Skip advances inside a loop are treated as unknown unless reset per iteration (4927241408).
-        loop_intervals: list[tuple[int, int]] = []
-        label_first_pos: dict[str, int] = {}
-        for lm in re.finditer(r"(?:^|[;{}]\s*)(<[^>]+>|[A-Za-z_]\w*)\s*:(?!:)", masked_block, re.MULTILINE):
-            lname = lm.group(1)
-            if lname not in ("default",) and lname not in label_first_pos:
-                label_first_pos[lname] = lm.start(1)
-        for gm in re.finditer(r"\bgoto\s+(<[^>]+>|[A-Za-z_]\w*)\s*;", masked_block):
-            tgt_lbl = gm.group(1)
-            lpos = label_first_pos.get(tgt_lbl)
-            if lpos is not None and lpos < gm.start():
-                loop_intervals.append((lpos, gm.end()))
-        for sc_open, sc_close in scopes:
-            pre_sc = masked_block[max(0, sc_open - 120) : sc_open].rstrip()
-            if re.search(r"\bdo$", pre_sc):
-                loop_intervals.append((sc_open, sc_close))
-            elif pre_sc.endswith(")"):
-                # Check matching '(' for `while (...)` or `for (...)`
-                depth_p = 0
-                p_idx = len(pre_sc) - 1
-                while p_idx >= 0:
-                    if pre_sc[p_idx] == ")":
-                        depth_p += 1
-                    elif pre_sc[p_idx] == "(":
-                        depth_p -= 1
-                        if depth_p == 0:
-                            if re.search(r"\b(?:while|for)\s*$", pre_sc[:p_idx]):
-                                loop_intervals.append((sc_open, sc_close))
-                            break
-                    p_idx -= 1
+        # Reuse backward-jump and structured loop intervals already computed above (4927241408).
+        loop_intervals = scalar_loop_intervals
 
         # Collect local Text* pointer alias definitions (e.g. `struct Text *p = &th;`,
         # `p = q;`, `p = flag ? &a : &b;`) to unify object identity across spellings (4927241349).
         text_ptr_alias_events: list[tuple[int, str, tuple[str, ...]]] = []
-        for am in re.finditer(r"(?<![=!<>.\w>])([A-Za-z_]\w*)\s*=(?!=)([^;]+);", masked_block):
+        for am in _STMT_ASSIGN_RE.finditer(masked_block):
             a_var = am.group(1)
             if a_var in _C_KEYWORDS:
                 continue
@@ -6977,27 +7233,7 @@ def _parse_tree_original(
                 text_ptr_alias_events.append((a_pos, a_var, tuple(norm_targets)))
 
         def _is_disjoint_if_else_early(ev_pos: int, target_pos: int) -> bool:
-            ev_sc = _enclosing_scopes(scopes, ev_pos)
-            tgt_sc = _enclosing_scopes(scopes, target_pos)
-            for sc in ev_sc:
-                if sc not in tgt_sc and sc[1] < target_pos:
-                    after = masked_block[sc[1] + 1 : target_pos]
-                    if re.match(r"^\s*else\b", after):
-                        else_m = re.match(r"^\s*else\b", after)
-                        assert else_m is not None
-                        else_end = sc[1] + 1 + else_m.end()
-                        rest_after_else = masked_block[else_end:]
-                        lbrace_m = re.match(r"^\s*\{", rest_after_else)
-                        if lbrace_m:
-                            else_open = else_end + lbrace_m.end() - 1
-                            for tsc in tgt_sc:
-                                if tsc[0] == else_open:
-                                    return True
-                        else:
-                            semi = masked_block.find(";", else_end)
-                            if semi != -1 and target_pos < semi:
-                                return True
-            return False
+            return _scalar_is_disjoint_if_else(ev_pos, target_pos)
 
         def _event_dominates_early(ev_pos: int, target_pos: int) -> bool:
             if ev_pos >= target_pos:
@@ -7012,15 +7248,15 @@ def _parse_tree_original(
                 masked_block.rfind("}", 0, ev_pos),
             )
             prefix = masked_block[stmt_sep + 1 : ev_pos]
-            if re.search(r"\b(?:if|else|for|while|do|switch)\b|\?|&&|\|\|", prefix):
+            if _DOM_COND_PREFIX_RE.search(prefix):
                 return False
             between = masked_block[ev_pos:target_pos]
-            if re.search(r"(?:^|[;{}]\s*)(?:<[^>]+>|[A-Za-z_]\w*)\s*:(?!:)", between, re.MULTILINE):
+            if _DOM_LABEL_RE.search(between):
                 return False
-            if re.search(r"\b(?:case|default)\b", between):
+            if _DOM_CASE_DEFAULT_RE.search(between):
                 return False
-            if re.search(r"\b(?:case|default)\b", prefix):
-                if re.search(r"\b(?:break|return|goto)\b", between):
+            if _DOM_CASE_DEFAULT_RE.search(prefix):
+                if _DOM_BREAK_EXIT_RE.search(between):
                     return False
             return True
 
@@ -7073,7 +7309,7 @@ def _parse_tree_original(
         # Bind auto-sizing proofs strictly to reaching assignments AND measured string payloads
         # (invalidating on reassignment/mutation and rejecting unrelated strings, 4927785420).
         _auto_var_defs: dict[str, list[tuple[int, str]]] = {}
-        for _am in re.finditer(r"(?<![=!<>.\w>])([A-Za-z_]\w*)\s*=(?!=)([^;]+);", masked_block):
+        for _am in _STMT_ASSIGN_RE.finditer(masked_block):
             _av = _am.group(1)
             if _av in _C_KEYWORDS:
                 continue
@@ -7208,14 +7444,49 @@ def _parse_tree_original(
                     return False
             return True
 
-        # Collect every GetStringFromIndex(...) shared-cache write position so auto-sizing
-        # proofs invalidate when another GetStringFromIndex overwrites the shared buffer
-        # between assignment and measurement/draw (src/msg.c:1237-1303, 4929330306).
+        # Proven non-decoding / non-font-changing calls allowed inside auto-sized Text proofs
+        # (src/banim-ekrpopup.c:DrawBattlePopup). Any other call (direct GetStringFromIndex OR
+        # an arbitrary helper that may transitively decode a message or change active font)
+        # invalidates auto-sizing proofs cleanly (4929330306, 4930225521, 4930225571).
+        _NON_MSG_DECODING_CALLS = frozenset((
+            "InitText", "InitTextDb", "InitSpriteText", "ClearText", "SpriteText_Clear",
+            "Text_SetCursor", "Text_Skip", "Text_SetColor", "Text_SetParams",
+            "Text_DrawString", "Text_DrawStringASCII", "Text_InsertDrawString", "Text_AppendString",
+            "Text_DrawNumber", "Text_DrawNumberOrSpace", "Text_DrawNumberOrBlank",
+            "Text_DrawCharacter", "Text_DrawCharacterAscii", "Text_InsertDrawNumberOrBlank",
+            "GetStringTextLen", "GetStringTextCenteredPos", "GetStringTextBox", "strlen",
+            "SetTextFontGlyphs", "InitTalkTextFont", "InitSystemTextFont",
+            "InitTextFont", "ResetText", "SetTextFont",
+            "MakeBattlePopupTileMapFromTSA", "LZ77UnCompVram", "BG_SetPosition",
+            "BG_EnableSyncByMask", "ResetIconGraphics_", "LoadIconPalette",
+        ))
+        _NON_FONT_CHANGING_CALLS = _NON_MSG_DECODING_CALLS - frozenset((
+            "SetTextFontGlyphs", "InitTalkTextFont", "InitSystemTextFont",
+            "InitTextFont", "ResetText", "SetTextFont",
+        ))
+        _NON_FONT_CHANGING_CALLS = _NON_FONT_CHANGING_CALLS | frozenset((
+            "GetStringFromIndex", "GetStringFromIndexInBuffer", "GetStringFromIndexInBufferWithLimit",
+            "GetItemNameWithArticle", "PutDrawText", "PutDrawTextCentered",
+        ))
         auto_cache_write_positions: list[int] = []
-        for _cw in re.finditer(r"\bGetStringFromIndex\s*\(", masked_block):
+        potential_font_helper_calls: list[tuple[int, str]] = []
+        _fn_body_open = masked_block.find("{")
+        for _cw in re.finditer(r"\b([A-Za-z_]\w*)\s*\(", masked_block):
+            if _fn_body_open != -1 and _cw.start() <= _fn_body_open:
+                continue
+            _cw_name = _cw.group(1)
+            if _cw_name in _C_KEYWORDS:
+                continue
             _cw_ls = masked_block.rfind("\n", 0, _cw.start()) + 1
-            if not masked_block[_cw_ls : _cw.start()].lstrip().startswith(";;"):
+            if _cw_ls == 0 or masked_block[_cw_ls : _cw.start()].lstrip().startswith(";;"):
+                continue
+            if _cw_name not in _NON_MSG_DECODING_CALLS:
                 auto_cache_write_positions.append(_cw.start())
+            if _cw_name not in _NON_FONT_CHANGING_CALLS and _cw_name not in (
+                "SetTextFontGlyphs", "InitTalkTextFont", "InitSystemTextFont",
+                "InitTextFont", "ResetText", "SetTextFont",
+            ):
+                potential_font_helper_calls.append((_cw.start(), _cw_name))
 
         def _cache_overwritten_between(def_pos: int, use_pos: int) -> bool:
             stmt_end = masked_block.find(";", def_pos)
@@ -7285,17 +7556,27 @@ def _parse_tree_original(
                 merged.update(alt)
             return frozenset(merged)
 
-        # Each sizing path is (measured_counts, extra_pad_px, pos, branch_guards, meas_positions).
+        # Each sizing path is (measured_counts, extra_pad_px, pos, branch_guards, meas_positions, term_alts).
         _MAX_AUTO_PATHS = 32
 
         def _eval_proven_px_paths(
             expr_txt: str, at_pos: int, depth: int = 0
-        ) -> list[tuple[dict[str, int], int, int, tuple[tuple[str, str], ...], tuple[int, ...]]] | None:
-            """Return exact per-path (key_counts, extra_pad_px, def_pos, guards, meas_positions) or None.
+        ) -> list[
+            tuple[
+                dict[str, int],
+                int,
+                int,
+                tuple[tuple[str, str], ...],
+                tuple[int, ...],
+                tuple[frozenset[str], ...],
+            ]
+        ] | None:
+            """Return exact per-path (key_counts, extra_pad_px, def_pos, guards, meas_positions, term_alts) or None.
 
             Never unions alternative reaching definitions (4928851626), preserves exact
-            measurement multiplicities so repeated draws fail closed (4928851793), and binds
-            every GetStringTextLen measurement site so font changes before drawing fail closed (4929607651).
+            measurement multiplicities so repeated draws fail closed (4928851793), binds
+            every GetStringTextLen measurement site so font changes before drawing fail closed (4929607651),
+            and keeps exact per-call term alternatives so dynamic tile counts validate against 1..255 (4932778315).
             """
             if depth > 8:
                 return None
@@ -7309,9 +7590,16 @@ def _parse_tree_original(
             terms = _split_top_level(cleaned, "+")
             base_guards = _enclosing_branch_guards(at_pos)
             # Start with one empty path and take Cartesian sum across additive terms.
-            cur_paths: list[tuple[dict[str, int], int, int, tuple[tuple[str, str], ...], tuple[int, ...]]] = [
-                ({}, 0, at_pos, base_guards, ())
-            ]
+            cur_paths: list[
+                tuple[
+                    dict[str, int],
+                    int,
+                    int,
+                    tuple[tuple[str, str], ...],
+                    tuple[int, ...],
+                    tuple[frozenset[str], ...],
+                ]
+            ] = [({}, 0, at_pos, base_guards, (), ())]
             for term in terms:
                 t_clean, _, _ = _strip_tree_casts_checked(
                     term.strip(),
@@ -7324,13 +7612,13 @@ def _parse_tree_original(
                     if not arg_alts:
                         return None
                     next_paths = []
-                    for kc, pad, ppos, pg, mp in cur_paths:
+                    for kc, pad, ppos, pg, mp, ta in cur_paths:
                         new_mp = tuple(dict.fromkeys((*mp, at_pos)))
                         for alt in arg_alts:
                             new_kc = dict(kc)
                             for k in alt:
                                 new_kc[k] = new_kc.get(k, 0) + 1
-                            next_paths.append((new_kc, pad, ppos, pg, new_mp))
+                            next_paths.append((new_kc, pad, ppos, pg, new_mp, (*ta, alt)))
                             if len(next_paths) > _MAX_AUTO_PATHS:
                                 return None
                     cur_paths = next_paths
@@ -7340,8 +7628,8 @@ def _parse_tree_original(
                     if sub_paths is None:
                         return None
                     next_paths = []
-                    for kc, pad, ppos, pg, mp in cur_paths:
-                        for skc, spad, _spos, sg, smp in sub_paths:
+                    for kc, pad, ppos, pg, mp, ta in cur_paths:
+                        for skc, spad, _spos, sg, smp, sta in sub_paths:
                             if not _branch_guards_compatible(pg, sg, ppos, _spos):
                                 continue
                             new_kc = dict(kc)
@@ -7349,7 +7637,9 @@ def _parse_tree_original(
                                 new_kc[k] = new_kc.get(k, 0) + cnt
                             merged_g = tuple(dict.fromkeys((*pg, *sg)))
                             merged_mp = tuple(dict.fromkeys((*mp, *smp)))
-                            next_paths.append((new_kc, pad + spad, min(ppos, _spos), merged_g, merged_mp))
+                            next_paths.append((
+                                new_kc, pad + spad, min(ppos, _spos), merged_g, merged_mp, (*ta, *sta),
+                            ))
                             if len(next_paths) > _MAX_AUTO_PATHS:
                                 return None
                     if not next_paths:
@@ -7358,13 +7648,22 @@ def _parse_tree_original(
                     continue
                 lit_v = _parse_int_lit_simple(t_clean)
                 if lit_v is not None and lit_v >= 0:
-                    cur_paths = [(kc, pad + lit_v, ppos, pg, mp) for kc, pad, ppos, pg, mp in cur_paths]
+                    cur_paths = [(kc, pad + lit_v, ppos, pg, mp, ta) for kc, pad, ppos, pg, mp, ta in cur_paths]
                     continue
                 if re.fullmatch(r"[A-Za-z_]\w*", t_clean) and t_clean not in _C_KEYWORDS:
                     rdefs = _auto_reaching_defs(t_clean, at_pos)
                     if not rdefs:
                         return None
-                    var_paths: list[tuple[dict[str, int], int, int, tuple[tuple[str, str], ...], tuple[int, ...]]] = []
+                    var_paths: list[
+                        tuple[
+                            dict[str, int],
+                            int,
+                            int,
+                            tuple[tuple[str, str], ...],
+                            tuple[int, ...],
+                            tuple[frozenset[str], ...],
+                        ]
+                    ] = []
                     for dp, rhs in rdefs:
                         d_paths = _eval_proven_px_paths(rhs, dp, depth + 1)
                         if d_paths is None:
@@ -7373,8 +7672,8 @@ def _parse_tree_original(
                         if len(var_paths) > _MAX_AUTO_PATHS:
                             return None
                     next_paths = []
-                    for kc, pad, ppos, pg, mp in cur_paths:
-                        for vkc, vpad, vpos, vg, vmp in var_paths:
+                    for kc, pad, ppos, pg, mp, ta in cur_paths:
+                        for vkc, vpad, vpos, vg, vmp, vta in var_paths:
                             if not _branch_guards_compatible(pg, vg, ppos, vpos):
                                 continue
                             new_kc = dict(kc)
@@ -7382,7 +7681,9 @@ def _parse_tree_original(
                                 new_kc[k] = new_kc.get(k, 0) + cnt
                             merged_g = tuple(dict.fromkeys((*pg, *vg)))
                             merged_mp = tuple(dict.fromkeys((*mp, *vmp)))
-                            next_paths.append((new_kc, pad + vpad, min(ppos, vpos), merged_g, merged_mp))
+                            next_paths.append((
+                                new_kc, pad + vpad, min(ppos, vpos), merged_g, merged_mp, (*ta, *vta),
+                            ))
                             if len(next_paths) > _MAX_AUTO_PATHS:
                                 return None
                     if not next_paths:
@@ -7416,7 +7717,7 @@ def _parse_tree_original(
                 rdefs = _auto_reaching_defs(cleaned, at_pos)
                 if not rdefs:
                     return None
-                all_paths: list[tuple[dict[str, int], int, int, tuple[tuple[str, str], ...], tuple[int, ...]]] = []
+                all_paths: list[tuple[Any, ...]] = []
                 px_var: str | None = None
                 for dp, rhs in rdefs:
                     rk = _eval_proven_tile_width(rhs, dp, depth + 1)
@@ -7458,7 +7759,10 @@ def _parse_tree_original(
                             if paths and all(bool(p[0]) for p in paths):
                                 single_px = non_const[0] if (len(non_const) == 1 and re.fullmatch(r"[A-Za-z_]\w*", non_const[0])) else None
                                 bonus = const_sum - 7
-                                adj = [(kc, pad + bonus, ppos, pg, mp) for kc, pad, ppos, pg, mp in paths]
+                                adj = [
+                                    (kc, pad + bonus, ppos, pg, mp, ta, pad + const_sum)
+                                    for kc, pad, ppos, pg, mp, ta in paths
+                                ]
                                 return ("auto_sized", adj, None, single_px)
             # Form 2: `(px_sum >> 3) + C` or `(px_sum / 8) + C` with C >= 1
             sum_parts = _split_top_level(cleaned, "+")
@@ -7490,7 +7794,10 @@ def _parse_tree_original(
                             if paths and all(bool(p[0]) for p in paths):
                                 single_px = px_raw if re.fullmatch(r"[A-Za-z_]\w*", px_raw) else None
                                 bonus = (const_sum - 1) * 8
-                                adj = [(kc, pad + bonus, ppos, pg, mp) for kc, pad, ppos, pg, mp in paths]
+                                adj = [
+                                    (kc, pad + bonus, ppos, pg, mp, ta, pad + const_sum * 8)
+                                    for kc, pad, ppos, pg, mp, ta in paths
+                                ]
                                 return ("auto_sized", adj, None, single_px)
             return None
 
@@ -7584,7 +7891,7 @@ def _parse_tree_original(
                     text_cursor_events.append((th_m.start(), hkey, "add" if dx is not None else "unknown", dx, th_args[1].strip()))
                 elif th_fn in _TEXT_DRAW_ADVANCE_FNS:
                     draw_s_arg = None
-                    if th_fn in ("Text_DrawString", "Text_AppendString") and len(th_args) >= 2:
+                    if th_fn in ("Text_DrawString", "Text_DrawStringASCII", "Text_AppendString") and len(th_args) >= 2:
                         draw_s_arg = th_args[1].strip()
                     elif th_fn == "Text_InsertDrawString" and len(th_args) >= 4:
                         draw_s_arg = th_args[3].strip()
@@ -7660,29 +7967,7 @@ def _parse_tree_original(
 
         def _is_disjoint_if_else(ev_pos: int, target_pos: int) -> bool:
             """Return True when ev_pos is inside a closed `if (...) { ... }` block whose `else` encloses target_pos."""
-            ev_sc = _enclosing_scopes(scopes, ev_pos)
-            tgt_sc = _enclosing_scopes(scopes, target_pos)
-            for sc in ev_sc:
-                if sc not in tgt_sc and sc[1] < target_pos:
-                    # Check if `}` of `sc` is followed by `else` whose body encloses target_pos.
-                    after = masked_block[sc[1] + 1 : target_pos]
-                    if re.match(r"^\s*else\b", after):
-                        # Only disjoint if target_pos is inside the immediately following else block/statement.
-                        else_m = re.match(r"^\s*else\b", after)
-                        assert else_m is not None
-                        else_end = sc[1] + 1 + else_m.end()
-                        rest_after_else = masked_block[else_end:]
-                        lbrace_m = re.match(r"^\s*\{", rest_after_else)
-                        if lbrace_m:
-                            else_open = else_end + lbrace_m.end() - 1
-                            for tsc in tgt_sc:
-                                if tsc[0] == else_open:
-                                    return True
-                        else:
-                            semi = masked_block.find(";", else_end)
-                            if semi != -1 and target_pos < semi:
-                                return True
-            return False
+            return _scalar_is_disjoint_if_else(ev_pos, target_pos)
 
         def _event_dominates(ev_pos: int, target_pos: int) -> bool:
             """Return True only when ev_pos unconditionally executes on every path to target_pos."""
@@ -7699,15 +7984,17 @@ def _parse_tree_original(
                 masked_block.rfind("}", 0, ev_pos),
             )
             prefix = masked_block[stmt_sep + 1 : ev_pos]
-            if re.search(r"\b(?:if|else|for|while|do|switch)\b|\?", prefix):
+            if _DOM_COND_PREFIX_RE.search(prefix):
                 return False
             between = masked_block[ev_pos:target_pos]
             # Any label (C label or GCC <D.xxxx>:) between ev_pos and target_pos allows
             # a jump (goto/switch/loop back-edge) to bypass ev_pos (4926577756).
-            if re.search(r"(?:^|[;{}]\s*)(?:<[^>]+>|[A-Za-z_]\w*)\s*:(?!:)", between, re.MULTILINE):
+            if _DOM_LABEL_RE.search(between):
                 return False
-            if re.search(r"\b(?:case|default)\b", prefix):
-                if re.search(r"\b(?:case|default|break|return|goto)\b", between):
+            if _DOM_CASE_DEFAULT_RE.search(between):
+                return False
+            if _DOM_CASE_DEFAULT_RE.search(prefix):
+                if _DOM_BREAK_EXIT_RE.search(between):
                     return False
             return True
 
@@ -7739,13 +8026,13 @@ def _parse_tree_original(
             explicit_x_expr: str | None,
             has_explicit_x: bool,
             draw_str_expr: str | None = None,
-        ) -> int | None:
+        ) -> tuple[int | None, list[dict[str, Any]]]:
             explicit_x = _parse_int_lit_simple(explicit_x_expr) if (has_explicit_x and explicit_x_expr is not None) else None
             centered_spec = _parse_centered_pos_width(explicit_x_expr) if (has_explicit_x and explicit_x is None and explicit_x_expr is not None) else None
             if has_explicit_x and explicit_x is not None and explicit_x < 0:
-                return -1
+                return -1, []
             if has_explicit_x and centered_spec is not None and (centered_spec[0] < 0 or centered_spec[1] < 0):
-                return -1
+                return -1, []
             drawn_alts = (
                 _resolve_str_payload_alternatives(draw_str_expr, enc_pos)
                 if draw_str_expr is not None
@@ -7774,7 +8061,26 @@ def _parse_tree_original(
                 )
                 return re.fullmatch(pat, c_clean) is not None
 
+            def _resolve_auto_term_key(alt: frozenset[str]) -> str | None:
+                msg_ks = sorted(k for k in alt if k.startswith("msg:"))
+                if len(msg_ks) == 1:
+                    return msg_ks[0]
+                if "helper:GetItemNameWithArticle" in alt:
+                    return "helper:GetItemNameWithArticle"
+                if drawn_alts and all(bool(alt & d_alt) for d_alt in drawn_alts):
+                    return "self"
+                return None
+
             overall_worst: int | None = None
+            dynamic_allocs: list[dict[str, Any]] = []
+            seen_dyn: set[str] = set()
+
+            def _add_dyn_alloc(spec: dict[str, Any]) -> None:
+                sig = json.dumps(spec, sort_keys=True)
+                if sig not in seen_dyn:
+                    seen_dyn.add(sig)
+                    dynamic_allocs.append(spec)
+
             for hkey in hkeys:
                 reaching_allocs: list[tuple[int, int | str | tuple[Any, ...]]] = []
                 for apos, ahkey, apx in text_alloc_events:
@@ -7789,19 +8095,18 @@ def _parse_tree_original(
                 # Fail closed if any reaching InitText/InitTextDb allocation is unresolved OR
                 # auto-sized without covering EVERY possible drawn payload on EVERY compatible
                 # sizing path, OR if prior draws/cursor exceed proven budget (4926868191,
-                # 4927785420, 4928112724, 4928112773, 4928851626, 4928851693, 4928851793).
+                # 4927785420, 4928112724, 4928112773, 4928851626, 4928851693, 4928851793, 4932778315).
                 draw_guards = _enclosing_branch_guards(enc_pos)
-                saw_strlen_sized = False
                 for apos, apx in reaching_allocs:
                     if apx == "unresolved":
-                        return _UNKNOWN_TEXT_ALLOC_SENTINEL
+                        return _UNKNOWN_TEXT_ALLOC_SENTINEL, []
                     if isinstance(apx, tuple) and apx[0] == "strlen_sized":
                         sl_keys = apx[1]
                         if not drawn_alts or not all(bool(alt & sl_keys) for alt in drawn_alts):
-                            return _UNKNOWN_TEXT_ALLOC_SENTINEL
+                            return _UNKNOWN_TEXT_ALLOC_SENTINEL, []
                         if has_explicit_x:
                             if explicit_x is None or explicit_x != 0:
-                                return _UNKNOWN_TEXT_CURSOR_SENTINEL
+                                return _UNKNOWN_TEXT_CURSOR_SENTINEL, []
                         else:
                             for cpos, chkey, ckind, cval, _craw in text_cursor_events:
                                 if not (apos <= cpos < enc_pos) or chkey != hkey:
@@ -7810,36 +8115,69 @@ def _parse_tree_original(
                                     continue
                                 if ckind == "set" and cval == 0:
                                     continue
-                                return _UNKNOWN_TEXT_CURSOR_SENTINEL
-                        saw_strlen_sized = True
+                                return _UNKNOWN_TEXT_CURSOR_SENTINEL, []
+                        _add_dyn_alloc({
+                            "kind": "strlen",
+                            "extra_tiles": 0,
+                            "cursor_px": 0,
+                        })
                         continue
                     if isinstance(apx, tuple) and apx[0] == "auto_sized":
                         all_paths, auto_tile_var, auto_px_var = apx[1], apx[2], apx[3]
                         if not drawn_alts:
-                            return _UNKNOWN_TEXT_ALLOC_SENTINEL
+                            return _UNKNOWN_TEXT_ALLOC_SENTINEL, []
                         # Filter to sizing paths whose branch guards do not contradict draw_guards (4928851626).
                         compat_paths = [
                             p for p in all_paths
                             if _branch_guards_compatible(p[3], draw_guards, p[2], enc_pos)
                         ]
                         if not compat_paths:
-                            return _UNKNOWN_TEXT_ALLOC_SENTINEL
+                            return _UNKNOWN_TEXT_ALLOC_SENTINEL, []
                         # Require every GetStringTextLen measurement site to use the exact same
-                        # single reaching glyph style as the draw site (4929607651).
+                        # single reaching glyph style as the draw site, with no intervening helper
+                        # call that could switch fonts (4929607651, 4930225571).
                         draw_styles = _reaching_glyph_styles(enc_pos)
-                        for p_counts, p_pad, _p_pos, _p_guards, p_meas_positions in compat_paths:
+                        for (
+                            p_counts,
+                            p_pad,
+                            _p_pos,
+                            _p_guards,
+                            p_meas_positions,
+                            p_term_alts,
+                            p_total_const_px,
+                        ) in compat_paths:
                             if len(draw_styles) != 1 or not p_meas_positions:
-                                return _UNKNOWN_TEXT_ALLOC_SENTINEL
+                                return _UNKNOWN_TEXT_ALLOC_SENTINEL, []
                             if any(_reaching_glyph_styles(mp) != draw_styles for mp in p_meas_positions):
-                                return _UNKNOWN_TEXT_ALLOC_SENTINEL
+                                return _UNKNOWN_TEXT_ALLOC_SENTINEL, []
+                            if any(
+                                mp < fpos < enc_pos and not _is_disjoint_if_else(fpos, enc_pos)
+                                for mp in p_meas_positions
+                                for fpos, _fnm in potential_font_helper_calls
+                            ):
+                                return _UNKNOWN_TEXT_ALLOC_SENTINEL, []
                             # Every compatible sizing path MUST cover every drawn payload alternative (4928851626).
                             if not all(
                                 any(p_counts.get(k, 0) >= 1 for k in alt) for alt in drawn_alts
                             ):
-                                return _UNKNOWN_TEXT_ALLOC_SENTINEL
+                                return _UNKNOWN_TEXT_ALLOC_SENTINEL, []
+                            resolved_terms: list[str] = []
+                            for t_alt in p_term_alts:
+                                tk = _resolve_auto_term_key(t_alt)
+                                if tk is None:
+                                    return _UNKNOWN_TEXT_ALLOC_SENTINEL, []
+                                resolved_terms.append(tk)
+                            if not resolved_terms:
+                                return _UNKNOWN_TEXT_ALLOC_SENTINEL, []
                             if has_explicit_x:
                                 if explicit_x is None or explicit_x > p_pad:
-                                    return _UNKNOWN_TEXT_CURSOR_SENTINEL
+                                    return _UNKNOWN_TEXT_CURSOR_SENTINEL, []
+                                _add_dyn_alloc({
+                                    "kind": "auto_div8",
+                                    "terms": resolved_terms,
+                                    "const_px": p_total_const_px,
+                                    "cursor_px": explicit_x,
+                                })
                                 continue
                             # Track exact measurement multiplicities and cursor pad across prior events (4928851793).
                             rem_counts = dict(p_counts)
@@ -7856,7 +8194,7 @@ def _parse_tree_original(
                                     continue
                                 if ckind == "set" and cval is not None:
                                     if cval < 0:
-                                        return -1
+                                        return -1, []
                                     if _event_dominates(cpos, enc_pos):
                                         auto_cursor = cval
                                         auto_cur_unknown = False
@@ -7875,7 +8213,7 @@ def _parse_tree_original(
                                         rem_counts = dict(p_counts)
                                 elif ckind == "add" and cval is not None:
                                     if cval < 0:
-                                        return -1
+                                        return -1, []
                                     in_unreset_loop = False
                                     if cval > 0:
                                         for l_start, l_end in loop_intervals:
@@ -7918,31 +8256,35 @@ def _parse_tree_original(
                                     auto_cur_unknown = True
                             # Verify current draw STILL has >= 1 remaining measured copy on every alternative!
                             if auto_cur_unknown or auto_cursor > p_pad:
-                                return _UNKNOWN_TEXT_CURSOR_SENTINEL
+                                return _UNKNOWN_TEXT_CURSOR_SENTINEL, []
                             if not all(
                                 any(rem_counts.get(k, 0) >= 1 for k in alt) for alt in drawn_alts
                             ):
-                                return _UNKNOWN_TEXT_CURSOR_SENTINEL
+                                return _UNKNOWN_TEXT_CURSOR_SENTINEL, []
+                            _add_dyn_alloc({
+                                "kind": "auto_div8",
+                                "terms": resolved_terms,
+                                "const_px": p_total_const_px,
+                                "cursor_px": auto_cursor,
+                            })
                 known_allocs = [(apos, apx) for apos, apx in reaching_allocs if isinstance(apx, int)]
                 if not known_allocs:
-                    if saw_strlen_sized:
-                        return _STRLEN_SIZED_SENTINEL
                     continue
                 for apos, apx in known_allocs:
                     if apx <= 0:
-                        return -1
+                        return -1, []
                     if has_explicit_x:
                         if explicit_x is not None:
                             rem = apx - explicit_x
                         elif centered_spec is not None:
                             c_base, c_w, c_str = centered_spec
                             if not _centered_str_matches_drawn(c_str, draw_str_expr, enc_pos):
-                                return _UNKNOWN_TEXT_CURSOR_SENTINEL
+                                return _UNKNOWN_TEXT_CURSOR_SENTINEL, []
                             if c_base + c_w > apx:
-                                return -1
+                                return -1, []
                             rem = min(apx - c_base, c_w)
                         else:
-                            return _UNKNOWN_TEXT_CURSOR_SENTINEL
+                            return _UNKNOWN_TEXT_CURSOR_SENTINEL, []
                     else:
                         cursor_x = 0
                         cursor_unknown = False
@@ -7954,7 +8296,7 @@ def _parse_tree_original(
                                 continue
                             if ckind == "set" and cval is not None:
                                 if cval < 0:
-                                    return -1
+                                    return -1, []
                                 if _event_dominates(cpos, enc_pos):
                                     cursor_x = cval
                                     cursor_unknown = False
@@ -7963,7 +8305,7 @@ def _parse_tree_original(
                                     cursor_x = max(cursor_x, cval)
                             elif ckind == "add" and cval is not None:
                                 if cval < 0:
-                                    return -1
+                                    return -1, []
                                 # Any positive Text_Skip inside a loop whose cumulative executions
                                 # are not reset within the same iteration is unproven (4927241408).
                                 in_unreset_loop = False
@@ -7987,40 +8329,42 @@ def _parse_tree_original(
                                 # cursor-advancing draw call leaves remaining capacity unproven (4926215766/5865).
                                 cursor_unknown = True
                         if cursor_unknown:
-                            return _UNKNOWN_TEXT_CURSOR_SENTINEL
+                            return _UNKNOWN_TEXT_CURSOR_SENTINEL, []
                         rem = apx - cursor_x
                     if overall_worst is None or rem < overall_worst:
                         overall_worst = rem
-            return overall_worst
+            return overall_worst, dynamic_allocs
 
-        def _enclosing_call_pixel_cap(enc_fn: str, enc_pos: int, enc_args: Sequence[str]) -> int | None:
+        def _enclosing_call_pixel_cap(
+            enc_fn: str, enc_pos: int, enc_args: Sequence[str]
+        ) -> tuple[int | None, list[dict[str, Any]]]:
             if enc_fn == "PutDrawText" and len(enc_args) >= 5:
                 x_expr = enc_args[3]
                 x_val = _parse_int_lit_simple(x_expr)
                 centered_spec = _parse_centered_pos_width(x_expr) if x_val is None else None
                 if x_val is not None and x_val < 0:
-                    return -1
+                    return -1, []
                 if centered_spec is not None and (centered_spec[0] < 0 or centered_spec[1] < 0):
-                    return -1
+                    return -1, []
                 if _is_null_text_handle(enc_args[0]):
                     tw = _parse_int_lit_simple(enc_args[4])
                     if tw is None:
-                        return None
+                        return None, []
                     if tw <= 0 or tw > 255:
-                        return -1
+                        return -1, []
                     alloc_px = tw * 8
                     if x_val is not None:
-                        return alloc_px - x_val
+                        return alloc_px - x_val, []
                     if centered_spec is not None:
                         c_base, c_w, c_str = centered_spec
                         draw_s = enc_args[5] if len(enc_args) >= 6 else None
                         if not _centered_str_matches_drawn(c_str, draw_s, enc_pos):
-                            return _UNKNOWN_TEXT_CURSOR_SENTINEL
-                        return -1 if c_base + c_w > alloc_px else min(alloc_px - c_base, c_w)
-                    return _UNKNOWN_TEXT_CURSOR_SENTINEL
+                            return _UNKNOWN_TEXT_CURSOR_SENTINEL, []
+                        return (-1 if c_base + c_w > alloc_px else min(alloc_px - c_base, c_w)), []
+                    return _UNKNOWN_TEXT_CURSOR_SENTINEL, []
                 hkeys = _resolve_text_handle_keys(enc_args[0], enc_pos)
                 if not hkeys:
-                    return None
+                    return None, []
                 return _resolve_handle_capacity(
                     hkeys,
                     enc_pos,
@@ -8033,33 +8377,37 @@ def _parse_tree_original(
                 # via `(width*8 - GetStringTextLen(str)) >> 1` (src/bmlib.c, 4927564117).
                 tw = _parse_int_lit_simple(enc_args[4])
                 if tw is None:
-                    return _UNKNOWN_TEXT_ALLOC_SENTINEL
+                    return _UNKNOWN_TEXT_ALLOC_SENTINEL, []
                 if tw <= 0 or tw > 255:
-                    return -1
+                    return -1, []
                 centered_px = tw * 8
                 hkeys = _resolve_text_handle_keys(enc_args[0], enc_pos)
                 if hkeys:
-                    h_cap = _resolve_handle_capacity(
+                    h_cap, h_dyn = _resolve_handle_capacity(
                         hkeys,
                         enc_pos,
                         explicit_x_expr="0",
                         has_explicit_x=True,
                         draw_str_expr=enc_args[3],
                     )
+                    if any(d.get("kind") == "strlen" for d in h_dyn):
+                        return _UNKNOWN_TEXT_ALLOC_SENTINEL, []
                     if h_cap is not None:
                         if h_cap == _STRLEN_SIZED_SENTINEL:
-                            return _UNKNOWN_TEXT_ALLOC_SENTINEL
+                            return _UNKNOWN_TEXT_ALLOC_SENTINEL, []
                         if h_cap <= _UNKNOWN_TEXT_CURSOR_SENTINEL or h_cap < 0:
-                            return h_cap
+                            return h_cap, []
                         if centered_px > h_cap:
-                            return -1
-                        return min(centered_px, h_cap)
-                return centered_px
-            if enc_fn not in ("Text_DrawString", "Text_InsertDrawString", "Text_AppendString") or not enc_args:
-                return None
+                            return -1, []
+                        return min(centered_px, h_cap), h_dyn
+                    if h_dyn:
+                        return centered_px, h_dyn
+                return centered_px, []
+            if enc_fn not in ("Text_DrawString", "Text_DrawStringASCII", "Text_InsertDrawString", "Text_AppendString") or not enc_args:
+                return None, []
             hkeys = _resolve_text_handle_keys(enc_args[0], enc_pos)
             if not hkeys:
-                return None
+                return None, []
             if enc_fn == "Text_InsertDrawString" and len(enc_args) >= 2:
                 return _resolve_handle_capacity(
                     hkeys,
@@ -8076,54 +8424,94 @@ def _parse_tree_original(
                 draw_str_expr=enc_args[1] if len(enc_args) >= 2 else None,
             )
 
-        enclosing_getstring_spans: list[tuple[int, int, str, str, int | None]] = []
+        def _font_context_at(at_pos: int) -> tuple[bool, list[str]]:
+            """Return (inherits_entry_font, pre_font_callees) at `at_pos` for interprocedural propagation (4930225571)."""
+            last_dom_font = -1
+            for gpos, _gkind in text_glyph_style_events:
+                if gpos < at_pos and _event_dominates(gpos, at_pos):
+                    last_dom_font = max(last_dom_font, gpos)
+            inherits_entry = last_dom_font == -1
+            pre_callees: list[str] = []
+            for fpos, fnm in potential_font_helper_calls:
+                if last_dom_font < fpos < at_pos and not _is_disjoint_if_else(fpos, at_pos):
+                    if fnm not in pre_callees:
+                        pre_callees.append(fnm)
+            return inherits_entry, pre_callees
+
+        # Record per-function font-effect summary and call edges for cross-unit propagation (4930225571).
+        _fn_exit_pos = default_scope[1] if default_scope[1] > 0 else len(masked_block)
+        _exit_styles = _reaching_glyph_styles(_fn_exit_pos)
+        _exit_inherits, _exit_pre_callees = _font_context_at(_fn_exit_pos)
+        _fn_call_edges: list[dict[str, Any]] = []
+        for _fpos, _fnm in potential_font_helper_calls:
+            _c_styles = _reaching_glyph_styles(_fpos)
+            _c_inh, _c_pre = _font_context_at(_fpos)
+            _fn_call_edges.append({
+                "callee": _fnm,
+                "local_talk": "talk" in _c_styles,
+                "inherits_entry": _c_inh,
+                "pre_callees": _c_pre,
+            })
+        func_font_summaries[caller_fn] = {
+            "sets_talk": "talk" in _exit_styles,
+            "inherits_entry_at_exit": _exit_inherits,
+            "exit_pre_callees": _exit_pre_callees,
+            "call_edges": _fn_call_edges,
+        }
+
+        enclosing_getstring_spans: list[tuple[int, int, str, str, int | None, dict[str, Any] | None]] = []
         for enc_call in _ENCLOSING_GETSTRING_RE.finditer(masked_block):
             enc_fn = enc_call.group(1)
             s_open = enc_call.end() - 1
             s_close = _matching_paren(block, s_open)
             if s_close is not None:
                 enc_args = _split_top_level(block[s_open + 1 : s_close], ",")
-                enc_px = _enclosing_call_pixel_cap(enc_fn, enc_call.start(), enc_args)
+                enc_px, enc_dyn = _enclosing_call_pixel_cap(enc_fn, enc_call.start(), enc_args)
                 base_role = _ENCLOSING_GETSTRING_CONSUMERS[enc_fn]
-                if base_role == "single_line_system":
+                if base_role in ("single_line_system", "single_line_ascii"):
+                    _inh_e, _pre_c = _font_context_at(enc_call.start())
+                    _fmeta: dict[str, Any] | None = None
+                    if _inh_e or _pre_c or enc_dyn:
+                        _fmeta = {}
+                        if _inh_e or _pre_c:
+                            _fmeta["inherits_entry"] = _inh_e
+                            _fmeta["pre_callees"] = _pre_c
+                        if enc_dyn:
+                            _fmeta["dynamic_allocs"] = enc_dyn
                     for st_kind in _reaching_glyph_styles(enc_call.start()):
-                        eff_role = "single_line_talk" if st_kind == "talk" else "single_line_system"
+                        if base_role == "single_line_ascii":
+                            eff_role = "single_line_ascii_talk" if st_kind == "talk" else "single_line_ascii_system"
+                        else:
+                            eff_role = "single_line_talk" if st_kind == "talk" else "single_line_system"
                         enclosing_getstring_spans.append((
-                            s_open, s_close, enc_fn, eff_role, enc_px,
+                            s_open, s_close, enc_fn, eff_role, enc_px, _fmeta,
                         ))
                 else:
                     enclosing_getstring_spans.append((
-                        s_open, s_close, enc_fn, base_role, enc_px,
+                        s_open, s_close, enc_fn, base_role, enc_px, None,
                     ))
 
 
         # Collect spans of string-taking special-transform consumers (GetStringTextBox, 4928256078)
-        # AND every GetStringFromIndex(...) write to the active message cache (src/fontgrp.c:719-722, 4928492228).
-        string_transform_spans: list[tuple[int, int, int]] = []
-        for st_m in _STRING_TRANSFORM_CONSUMERS_RE.finditer(masked_block):
-            st_open = st_m.end() - 1
-            st_close = _matching_paren(block, st_open)
-            if st_close is not None:
-                string_transform_spans.append((st_m.start(), st_open, st_close))
+        # AND every GetStringFromIndex(...) write to the active message cache (src/fontgrp.c:719-722, 4928492228),
+        # excluding member-qualified callbacks (`.fn` / `->fn`, 4932541732) consistently across all scans.
+        string_transform_spans: list[tuple[int, int, int]] = [
+            (st_m.start(), st_open, st_close)
+            for st_m, st_open, st_close in _iter_engine_call_matches(
+                _STRING_TRANSFORM_CONSUMERS_RE, block, masked_block
+            )
+        ]
 
-        msg_cache_write_positions: list[int] = []
-        if string_transform_spans:
-            for cw_m in re.finditer(r"\bGetStringFromIndex\s*\(", masked_block):
-                cw_ls = masked_block.rfind("\n", 0, cw_m.start()) + 1
-                cw_pre = masked_block[cw_ls : cw_m.start()]
-                if cw_pre.lstrip().startswith(";;"):
-                    continue
-                cw_open = cw_m.end() - 1
-                cw_close = _matching_paren(block, cw_open)
-                if cw_close is None:
-                    continue
-                cw_after = masked_block[cw_close + 1 : masked_block.find("\n", cw_close + 1)]
-                if cw_ls == cw_m.start() or (
-                    not cw_pre.startswith(" ")
-                    and not cw_after.strip().startswith((";", ",", ")", "&&", "||"))
-                ):
-                    continue
-                msg_cache_write_positions.append(cw_m.start())
+        msg_cache_write_positions: list[int] = (
+            [
+                cw_m.start()
+                for cw_m, _cw_open, _cw_close in _iter_engine_call_matches(
+                    _MSG_CACHE_WRITE_RE, block, masked_block
+                )
+            ]
+            if string_transform_spans
+            else []
+        )
 
         def _msg_cache_write_reaches(write_pos: int, consumer_pos: int) -> bool:
             """Return True iff GetStringFromIndex at write_pos can supply the active cache at consumer_pos (4928492228)."""
@@ -8177,24 +8565,13 @@ def _parse_tree_original(
                 _prior_cache_str_vars.append((_pcm.start(), _pc_am.group(1)))
 
         # 2. Inspect direct text/shop calls within this function block (scanning masked_block
-        #    so quoted string literals never match as calls), binding each array operand,
-        #    integer cast conversion, and sentinel guard to its exact lexical declaration.
-        for match in _CALL_NAME_RE.finditer(masked_block):
+        #    so quoted string literals never match as calls and excluding member-qualified
+        #    callbacks), binding each array operand, integer cast conversion, and sentinel
+        #    guard to its exact lexical declaration.
+        for match, open_idx, close_idx in _iter_engine_call_matches(
+            _CALL_NAME_RE, block, masked_block
+        ):
             func_name = match.group(1)
-            line_start = masked_block.rfind("\n", 0, match.start()) + 1
-            prefix = masked_block[line_start : match.start()]
-            if prefix.lstrip().startswith(";;"):
-                continue
-            open_idx = match.end() - 1
-            close_idx = _matching_paren(block, open_idx)
-            if close_idx is None:
-                continue
-            after = masked_block[close_idx + 1 : masked_block.find("\n", close_idx + 1)]
-            if line_start == match.start() or (
-                not prefix.startswith(" ")
-                and not after.strip().startswith((";", ",", ")", "&&", "||"))
-            ):
-                continue
             arg_body = block[open_idx + 1 : close_idx]
             raw_args: list[str] = []
             parts = _split_top_level(arg_body, ",")
@@ -8299,19 +8676,21 @@ def _parse_tree_original(
                 "GetStringFromIndexInBufferWithLimit",
             ):
                 best_span: int | None = None
-                direct_encs: list[tuple[str, str, int | None]] = []
-                for s_open, s_close, e_fn, e_role, e_px in enclosing_getstring_spans:
+                direct_encs: list[tuple[str, str, int | None, dict[str, Any] | None]] = []
+                for s_open, s_close, e_fn, e_role, e_px, e_fmeta in enclosing_getstring_spans:
                     if s_open < call_pos < s_close:
                         span_len = s_close - s_open
                         if best_span is None or span_len < best_span:
                             best_span = span_len
-                            direct_encs = [(e_fn, e_role, e_px)]
+                            direct_encs = [(e_fn, e_role, e_px, e_fmeta)]
                         elif span_len == best_span:
-                            direct_encs.append((e_fn, e_role, e_px))
-                for de_fn, de_role, de_px in direct_encs:
+                            direct_encs.append((e_fn, e_role, e_px, e_fmeta))
+                for de_fn, de_role, de_px, de_fmeta in direct_encs:
                     entry_enc: list[Any] = [de_fn, de_role]
-                    if de_px is not None:
+                    if de_px is not None or de_fmeta is not None:
                         entry_enc.append(de_px)
+                    if de_fmeta is not None:
+                        entry_enc.append(de_fmeta)
                     if entry_enc not in enclosing_renderers:
                         enclosing_renderers.append(entry_enc)
 
@@ -8437,7 +8816,10 @@ def _parse_tree_original(
                     var_use_re = re.compile(
                         rf"(?<![.\w>])\b{re.escape(tracked_var)}\b(?!\s*(?:\.|->|\())"
                     )
-                    for s_open, s_close, e_fn, e_role, e_px in enclosing_getstring_spans:
+                    line_split_re = re.compile(
+                        rf"\b{re.escape(tracked_var)}\s*=\s*(?:\([^)]*\)\s*)*GetStringLineEnd\s*\([^;]*\b{re.escape(tracked_var)}\b"
+                    )
+                    for s_open, s_close, e_fn, e_role, e_px, e_fmeta in enclosing_getstring_spans:
                         if start_pos - 1 < s_open < use_limit:
                             use_scope = _innermost_scope(s_open)
                             # Reachable if in the same/inner block OR in an enclosing scope
@@ -8446,11 +8828,34 @@ def _parse_tree_original(
                                 use_scope in cur_scope_set
                                 or (cur_inner[0] <= s_open <= cur_inner[1])
                             ) and var_use_re.search(masked_block[s_open + 1 : s_close]):
-                                pair: list[Any] = [e_fn, e_role]
-                                if e_px is not None:
+                                eff_e_role = e_role
+                                if e_role in ("single_line_system", "single_line_talk") and any(
+                                    ls <= s_open and s_close < le and line_split_re.search(masked_block[s_close:le])
+                                    for ls, le in loop_intervals
+                                ):
+                                    eff_e_role = (
+                                        "multiline_talk"
+                                        if e_role == "single_line_talk"
+                                        else "multiline_system"
+                                    )
+                                pair: list[Any] = [e_fn, eff_e_role]
+                                if e_px is not None or e_fmeta is not None:
                                     pair.append(e_px)
+                                if e_fmeta is not None:
+                                    pair.append(e_fmeta)
                                 if pair not in enclosing_renderers:
                                     enclosing_renderers.append(pair)
+                                # If any helper call runs between this GetStringFromIndex and this draw
+                                # of its shared-buffer pointer, record it so transitive decoders inside
+                                # that helper receive this draw's renderer/width constraints (4930225521).
+                                if func_name == "GetStringFromIndex":
+                                    for h_pos, h_name in potential_font_helper_calls:
+                                        if call_pos < h_pos < s_open and not _is_disjoint_if_else(h_pos, s_open):
+                                            cache_overwrite_helper_calls.append({
+                                                "caller": caller_fn,
+                                                "callee": h_name,
+                                                "enclosing_renderers": [pair],
+                                            })
                     # Enqueue downstream local copies `alias_var = ...tracked_var...;` within (start_pos, use_limit).
                     copy_re = re.compile(r"(?<![=!<>.\w>])([A-Za-z_]\w*)\s*=(?!=)([^;]+);")
                     for cm in copy_re.finditer(masked_block, start_pos, use_limit):
@@ -8892,8 +9297,100 @@ def _parse_tree_original(
                                 if call_reaches_string_transform:
                                     sc_call_entry["special_transform"] = True
                                 direct_calls.append(sc_call_entry)
+                        # Also emit any reaching cross-unit scalar global origins on the same local (4930248293).
+                        for sg_sym, sg_delta, sg_bc, sg_oc, sg_unres, sg_raw in [
+                            sg for (sp, sg) in scalar_global_events.get(s_vkey, ())
+                            if _scalar_def_reaches(sp, call_pos, s_vkey)
+                        ]:
+                            sg_c_ref: dict[str, Any] = {
+                                "caller": caller_fn,
+                                "function": func_name,
+                                "arg_index": arg_index,
+                                "symbol": sg_sym,
+                                "local_key": None,
+                                "is_shop": is_shop,
+                                "is_scalar_global": True,
+                                "offset_delta": sg_delta + use_delta,
+                            }
+                            if sg_unres or any_unresolved_cast or s_base_unres or (use_delta != 0 and (sg_oc or s_base_casts)):
+                                sg_c_ref["unresolved_expr"] = raw_operand.strip()
+                            else:
+                                eff_bc = list(sg_bc)
+                                eff_oc = list(eff_outer_casts) + list(s_base_casts) + list(sg_oc)
+                                if eff_bc:
+                                    sg_c_ref["base_casts"] = eff_bc
+                                if eff_oc:
+                                    sg_c_ref["casts"] = eff_oc
+                                if sc_guards:
+                                    sg_c_ref["guarded_sentinels"] = sc_guards
+                            if in_subtitle_help:
+                                sg_c_ref["is_subtitle"] = True
+                            if enclosing_renderers:
+                                sg_c_ref["enclosing_renderers"] = enclosing_renderers
+                                sg_c_ref["enclosing_renderer"] = enclosing_renderer
+                                sg_c_ref["enclosing_function"] = enclosing_fn
+                            if cg_viewport_px is not None:
+                                sg_c_ref["viewport_px"] = cg_viewport_px
+                            if cg_viewport_unresolved is not None:
+                                sg_c_ref["viewport_unresolved"] = cg_viewport_unresolved
+                            if cg_auto_size:
+                                sg_c_ref["cg_auto_size"] = True
+                            if cg_box_height is not None:
+                                sg_c_ref["cg_box_height"] = cg_box_height
+                            if helpbox_items is not None:
+                                sg_c_ref["helpbox_items"] = helpbox_items
+                                sg_c_ref["helpbox_item"] = helpbox_items[0]
+                            if helpbox_item_unresolved is not None:
+                                sg_c_ref["helpbox_item_unresolved"] = helpbox_item_unresolved
+                            if call_reaches_string_transform:
+                                sg_c_ref["special_transform"] = True
+                            array_call_refs.append(sg_c_ref)
                         return
                     if s_vkey is not None:
+                        reaching_sg = [
+                            sg for (sp, sg) in scalar_global_events.get(s_vkey, ())
+                            if _scalar_def_reaches(sp, call_pos, s_vkey)
+                        ]
+                        if reaching_sg:
+                            sc_guards_sg = _dominating_scalar_excluded_sentinels(
+                                masked_block,
+                                call_pos,
+                                s_ident,
+                                min_guard_pos=s_vkey[0][0],
+                                enclosing_call_scopes=call_enclosing,
+                                ident_decl_scopes=ident_decl_scopes,
+                            )
+                            eff_outer_sg = list(all_casts)
+                            for sg_sym, sg_delta, sg_bc, sg_oc, sg_unres, sg_raw in reaching_sg:
+                                sg_c_ref2: dict[str, Any] = {
+                                    "caller": caller_fn,
+                                    "function": func_name,
+                                    "arg_index": arg_index,
+                                    "symbol": sg_sym,
+                                    "local_key": None,
+                                    "is_shop": is_shop,
+                                    "is_scalar_global": True,
+                                    "offset_delta": sg_delta + use_delta,
+                                }
+                                if sg_unres or any_unresolved_cast or s_base_unres or (use_delta != 0 and (sg_oc or s_base_casts)):
+                                    sg_c_ref2["unresolved_expr"] = raw_operand.strip()
+                                else:
+                                    if sg_bc:
+                                        sg_c_ref2["base_casts"] = list(sg_bc)
+                                    eff_oc2 = eff_outer_sg + list(s_base_casts) + list(sg_oc)
+                                    if eff_oc2:
+                                        sg_c_ref2["casts"] = eff_oc2
+                                    if sc_guards_sg:
+                                        sg_c_ref2["guarded_sentinels"] = sc_guards_sg
+                                if call_reaches_string_transform:
+                                    sg_c_ref2["special_transform"] = True
+                                array_call_refs.append(sg_c_ref2)
+                            reaching_mf_chk = [
+                                mf for (sp, mf) in scalar_msg_field_events.get(s_vkey, ())
+                                if _scalar_def_reaches(sp, call_pos, s_vkey)
+                            ]
+                            if not reaching_mf_chk:
+                                return
                         reaching_mf = [
                             mf for (sp, mf) in scalar_msg_field_events.get(s_vkey, ())
                             if _scalar_def_reaches(sp, call_pos, s_vkey)
@@ -8966,7 +9463,8 @@ def _parse_tree_original(
                         array_call_refs.append(sg_ref)
                         return
                     # Detect unsupported arithmetic/bitwise expressions over finite integer tables
-                    # or pointer aliases / table- or literal-derived scalar temporaries (e.g. `ids[i] * 2`, `p[i] * 2`, `id * 2`, 4925051025).
+                    # or pointer aliases / table- or literal-derived scalar temporaries / cross-unit
+                    # scalar globals (e.g. `ids[i] * 2`, `gSelectedId * 2`, `gSelectedId << 1`, 4925051025, 4931424494).
                     seen_unres_pairs: set[tuple[str, str | None]] = set()
                     for t_sym, t_lkey in _find_unresolved_table_syms(operand, call_pos):
                         if (t_sym, t_lkey) not in seen_unres_pairs:
@@ -8980,6 +9478,29 @@ def _parse_tree_original(
                                 "offset_delta": 0,
                                 "unresolved_expr": operand,
                             })
+                    if not _is_clean_message_field_access(operand) and re.search(
+                        r"[+\-*/%&|^~<>]", operand.replace("->", " ")
+                    ):
+                        seen_unres_sg: set[str] = set()
+                        for _sg_m in re.finditer(r"(?<![.\w>])\b([A-Za-z_]\w*)\b(?!\s*\()", operand):
+                            _sgs = _sg_m.group(1)
+                            if (
+                                _sgs not in _C_KEYWORDS
+                                and _sgs not in ident_decl_scopes
+                                and _sgs not in seen_unres_sg
+                            ):
+                                seen_unres_sg.add(_sgs)
+                                array_call_refs.append({
+                                    "caller": caller_fn,
+                                    "function": func_name,
+                                    "arg_index": arg_index,
+                                    "symbol": _sgs,
+                                    "local_key": None,
+                                    "is_shop": is_shop,
+                                    "is_scalar_global": True,
+                                    "offset_delta": 0,
+                                    "unresolved_expr": operand,
+                                })
                     # Clean retained struct-field reads (e.g. `(ptr + (sizetype)((unsigned int)i * 16))->menuTextId`
                     # lowered from `ptr[i].menuTextId` in src/sio_teamlist.c) use index arithmetic inside the base
                     # pointer expression, not on a message-ID scalar; preserve consumer provenance for ALL consumers
@@ -8997,7 +9518,7 @@ def _parse_tree_original(
                                 if sls:
                                     sf_struct = disp_map.get(sls[0], sls[0])
                                 if "->" not in operand:
-                                    sf_owner = f"<local:{sbv}>" if sbv in ident_decl_scopes else sbv
+                                    sf_owner = _local_owner_sym(sbv, call_pos)
                             shop_f_ref: dict[str, Any] = {
                                 "caller": caller_fn,
                                 "function": func_name,
@@ -9344,6 +9865,18 @@ def _parse_tree_original(
                                 st_lbl = disp_map.get(tk, tk)
                                 if st_lbl not in matched_structs:
                                     matched_structs.append(st_lbl)
+                    else:
+                        ret_call_m = re.match(r"^([A-Za-z_]\w*)\s*\(", base_expr)
+                        if (
+                            ret_call_m is not None
+                            and ret_call_m.group(1) not in _C_KEYWORDS
+                            and _matching_paren(base_expr, ret_call_m.end() - 1) == len(base_expr) - 1
+                        ):
+                            for tk in var_types_map.get((None, f"__fnret__:{ret_call_m.group(1)}"), ()):
+                                if _struct_type_accepts_field(tk, fname_ret, valid_map, excluded_map, ordered_map):
+                                    st_lbl = disp_map.get(tk, tk)
+                                    if st_lbl not in matched_structs:
+                                        matched_structs.append(st_lbl)
                     if matched_structs:
                         for st_lbl in matched_structs:
                             frec: dict[str, Any] = {"struct": st_lbl, "field": fname_ret}
@@ -9452,6 +9985,8 @@ def _parse_tree_original(
         message_getters,
         getter_call_refs,
         dedup_field_table_refs,
+        func_font_summaries,
+        cache_overwrite_helper_calls,
     )
 
 
@@ -9581,6 +10116,18 @@ def observe_compile_unit(
         plain_char_signed = _detect_plain_char_signed(dies, unit.get("argv", ()))
         typedef_int_specs = _collect_dwarf_int_typedefs(dies)
         dwarf_ptr_elem_specs, dwarf_arr_elem_specs = _collect_dwarf_elem_specs(dies)
+        func_param_names: dict[str, set[str]] = {}
+        for die in dies.values():
+            if die["tag"] == "DW_TAG_subprogram":
+                fn_nm = _die_name(dies, die)
+                if not fn_nm:
+                    continue
+                for c_off in die.get("children", ()):
+                    cd = dies.get(c_off)
+                    if cd and cd["tag"] == "DW_TAG_formal_parameter":
+                        p_nm = _die_name(dies, cd)
+                        if p_nm:
+                            func_param_names.setdefault(fn_nm, set()).add(p_nm)
         dump_text = dump_path.read_text(encoding="utf-8", errors="replace") if dump_path.is_file() else ""
         (
             direct_calls,
@@ -9604,6 +10151,8 @@ def observe_compile_unit(
             message_getters,
             getter_call_refs,
             field_table_refs,
+            func_font_summaries,
+            cache_overwrite_helper_calls,
         ) = _parse_tree_original(
             dump_text,
             valid_struct_fields=valid_struct_fields,
@@ -9619,6 +10168,7 @@ def observe_compile_unit(
             member_byte_signed=member_byte_signed,
             dwarf_ptr_elem_specs=dwarf_ptr_elem_specs,
             dwarf_arr_elem_specs=dwarf_arr_elem_specs,
+            func_param_names=func_param_names,
         )
         referenced_arrays = (
             {ref["symbol"] for ref in array_call_refs}
@@ -9633,8 +10183,8 @@ def observe_compile_unit(
             | _GLOBAL_TRACKED_ARRAYS
         )
 
-        # Index defined ELF OBJECT symbols by exact (shndx, offset) and exact name,
-        # plus preserve STB_LOCAL binding, defined functions, and external symbol names.
+        # Index defined ELF OBJECT and FUNC symbols by exact (shndx, offset) and exact name,
+        # plus preserve STB_LOCAL vs STB_GLOBAL vs STB_WEAK binding independently of text refs.
         elf_by_loc: dict[tuple[int, int], dict[str, Any]] = {}
         elf_func_by_loc: dict[tuple[int, int], dict[str, Any]] = {}
         elf_by_exact_name: dict[str, dict[str, Any]] = {}
@@ -9643,11 +10193,20 @@ def observe_compile_unit(
         defined_functions: set[str] = set(tree_defined_functions)
         local_defined_functions: set[str] = set()
         global_defined_functions: set[str] = set()
+        global_symbol_bindings: dict[str, str] = {}
+
+        def _elf_bind_label(bind_val: int) -> str:
+            if bind_val == 1:
+                return "global"
+            if bind_val == 2:
+                return "weak"
+            return f"bind:{bind_val}"
+
         for sym in symbols:
             sname = sym["name"]
             if not sname or sname.startswith("$"):
                 continue
-            if sym["bind"] == 1:
+            if sym["bind"] in (1, 2):
                 elf_external_names.add(sname)
             if sym["shndx"] == 0 or sym["shndx"] >= len(sections):
                 continue
@@ -9662,18 +10221,26 @@ def observe_compile_unit(
                     local_defined_functions.add(sname)
                 else:
                     global_defined_functions.add(sname)
+                    global_symbol_bindings[sname] = _elf_bind_label(sym["bind"])
                 continue
             if sym["type"] not in (0, 1):  # STT_NOTYPE / STT_OBJECT
                 continue
             if sym["bind"] == 0:
                 unit_static_defined_names.add(sname)
+            else:
+                global_symbol_bindings[sname] = _elf_bind_label(sym["bind"])
             if sym["size"] <= 0:
                 continue
             loc = (sym["shndx"], sym["value"])
             # Prefer STT_OBJECT over STT_NOTYPE at the same location.
             if loc not in elf_by_loc or sym["type"] == 1:
                 elf_by_loc[loc] = sym
-            if sname not in elf_by_exact_name or sym["bind"] == 1:
+            prev_exact = elf_by_exact_name.get(sname)
+            if (
+                prev_exact is None
+                or (sym["bind"] == 1 and prev_exact["bind"] != 1)
+                or (sym["bind"] == 2 and prev_exact["bind"] == 0)
+            ):
                 elf_by_exact_name[sname] = sym
         defined_functions = local_defined_functions | global_defined_functions
         for w_fn, (_, w_tbl) in WRAPPER_OFFSET_CALLS.items():
@@ -9744,11 +10311,32 @@ def observe_compile_unit(
             relocs.get(debug_info_shndx, {}) if debug_info_shndx is not None else {}
         )
 
-        retained_fields: list[dict[str, Any]] = list(local_fields)
+        # Preserve each retained struct owner's ELF linkage ("local" for automatic or
+        # file-scope STB_LOCAL static symbols, "external" for cross-TU global/weak owners)
+        # so retained-field joins never cross unrelated file-scope static owners (4931796856).
+        def _sym_owner_binding(owner_name: str) -> str:
+            if str(owner_name).startswith("<local:") or owner_name in unit_static_defined_names:
+                return "local"
+            return "external"
+
+        retained_fields: list[dict[str, Any]] = []
+        for lf in local_fields:
+            lf_rec = dict(lf)
+            lf_rec["owner_binding"] = _sym_owner_binding(str(lf_rec["symbol"]))
+            retained_fields.append(lf_rec)
+        for fref in field_table_refs:
+            fref["owner_binding"] = _sym_owner_binding(str(fref["field_symbol"]))
+        for ref in array_call_refs:
+            if str(ref.get("symbol", "")).startswith("<retained_field:"):
+                ref_owner = ref.get("owner_symbol")
+                if ref_owner:
+                    ref["owner_binding"] = _sym_owner_binding(str(ref_owner))
         integer_arrays: dict[str, list[int]] = {}
         global_integer_arrays: dict[str, list[int]] = {}
         integer_scalars: dict[str, int] = {}
         global_integer_scalars: dict[str, int] = {}
+        unit_mutable_scalars: set[str] = set()
+        global_mutable_scalars: set[str] = set()
         unit_mutable_arrays: set[str] = set()
         global_mutable_arrays: set[str] = set()
         unit_incbin_arrays: set[str] = set()
@@ -9762,6 +10350,7 @@ def observe_compile_unit(
         unit_event_ir: dict[str, dict[str, Any]] = {}
         unit_call_target_relocs: set[tuple[int, int]] = set()
         global_event_ir_names: set[str] = set()
+        weak_global_event_ir_names: set[str] = set()
         seen_locations: set[tuple[int, int, int]] = set()
 
         for die in dies.values():
@@ -9782,19 +10371,30 @@ def observe_compile_unit(
             sym: dict[str, Any] | None = None
             if resolved is not None:
                 shndx, offset = resolved
-                sym = elf_by_loc.get((shndx, offset))
+                exact_sym = elf_by_exact_name.get(name)
+                if exact_sym is not None and (exact_sym["shndx"], exact_sym["value"]) == (shndx, offset):
+                    sym = exact_sym
+                else:
+                    sym = elf_by_loc.get((shndx, offset))
                 size = sym["size"] if sym is not None else (_type_byte_size(dies, type_off) or 0)
-                is_global = (
-                    (sym["bind"] == 1)
-                    if sym is not None
-                    else ("DW_AT_external" in die["attrs"])
-                )
+                if sym is not None:
+                    is_global = sym["bind"] != 0
+                    is_weak_global = sym["bind"] == 2
+                else:
+                    is_global = "DW_AT_external" in die["attrs"]
+                    is_weak_global = False
             else:
                 sym = elf_by_exact_name.get(name)
                 if sym is None:
                     continue
                 shndx, offset, size = sym["shndx"], sym["value"], sym["size"]
-                is_global = sym["bind"] == 1
+                is_global = sym["bind"] != 0
+                is_weak_global = sym["bind"] == 2
+
+            if is_global and name not in global_symbol_bindings:
+                global_symbol_bindings[name] = (
+                    _elf_bind_label(sym["bind"]) if sym is not None else "global"
+                )
 
             if size <= 0 or shndx <= 0 or shndx >= len(sections):
                 continue
@@ -9867,6 +10467,12 @@ def observe_compile_unit(
                     unit_event_ir[ev_key] = ir
                     if is_global:
                         global_event_ir_names.add(ev_key)
+                        if ev_key not in global_symbol_bindings:
+                            global_symbol_bindings[ev_key] = (
+                                _elf_bind_label(sym["bind"]) if sym is not None else "global"
+                            )
+                        if is_weak_global or global_symbol_bindings.get(ev_key) == "weak":
+                            weak_global_event_ir_names.add(ev_key)
                 continue
 
             if name not in _EXCLUDED_GLOBAL_ARRAYS:
@@ -9895,10 +10501,13 @@ def observe_compile_unit(
                                 global_relocated_arrays.add(name)
                     else:
                         # Extract scalar integer globals (e.g. `CONST_DATA int gMid_Lv = 0x4E7` in
-                        # src/statscreen.c:2910 and mutable globals, 4929398130, 4929698889).
+                        # src/statscreen.c:2910 and mutable globals, 4929398130, 4929698889, 4930248483).
                         sc_spec = _scalar_int_spec(dies, type_off)
                         if sc_spec is not None and sc_spec[0] in (1, 2, 4):
                             sc_sz, sc_signed = sc_spec
+                            is_mutable_sc = bool(sec["flags"] & 0x1) and not _is_dwarf_const_type(
+                                dies, type_off
+                            )
                             if not _has_reloc(rset, 0, sc_sz):
                                 sc_val = (
                                     0
@@ -9907,8 +10516,12 @@ def observe_compile_unit(
                                 )
                                 if name in referenced_arrays:
                                     integer_scalars[name] = sc_val
+                                    if is_mutable_sc:
+                                        unit_mutable_scalars.add(name)
                                 if is_global:
                                     global_integer_scalars[name] = sc_val
+                                    if is_mutable_sc:
+                                        global_mutable_scalars.add(name)
                 # Extract finite integer-array members of struct/union/array-of-struct symbols (4927398506).
                 need_member_arrays = is_global or any(
                     r.startswith(f"{name}.") or r.startswith(f"{name}[].")
@@ -9951,6 +10564,7 @@ def observe_compile_unit(
                                 if m_name in mem_relocs:
                                     global_relocated_arrays.add(m_name)
 
+            rf_start = len(retained_fields)
             _collect_struct_fields(
                 dies,
                 type_off,
@@ -9962,6 +10576,11 @@ def observe_compile_unit(
                 max_bytes=len(raw),
                 rel_map=rmap,
             )
+            dwarf_owner_binding = "external" if is_global else "local"
+            for rf_item in retained_fields[rf_start:]:
+                rf_item["owner_binding"] = dwarf_owner_binding
+                if is_weak_global:
+                    rf_item["weak_definition"] = True
 
         # Collect symbols referenced by any ELF relocation outside EventScr 0x0A CALL
         # operands, separating private unit-local (STB_LOCAL) references from external
@@ -10028,6 +10647,8 @@ def observe_compile_unit(
                         if callee in unit_event_ir:
                             local_callees.setdefault(ev_name, set()).add(callee)
                             local_callers.setdefault(callee, set()).add(ev_name)
+                            if callee in weak_global_event_ir_names:
+                                direct_ext_callers.add(ev_name)
                         else:
                             direct_ext_callers.add(ev_name)
                     elif not inst[4] and inst[3] is not None and (inst[3] & 0x80000000):
@@ -10038,6 +10659,8 @@ def observe_compile_unit(
                     callee = inst[5]
                     local_callees.setdefault(ev_name, set()).add(callee)
                     local_callers.setdefault(callee, set()).add(ev_name)
+                    if callee in weak_global_event_ir_names:
+                        direct_ext_callers.add(ev_name)
         # Compute replay eligibility across reachable local CALLs so parents that
         # split queue pushes/ASMC/dequeues or ASMC/Slot-C reads into local helpers
         # are always replayed with the full cross-unit ASMC mutation oracles.
@@ -10124,6 +10747,81 @@ def observe_compile_unit(
         # in mutable-table escape analysis while preserving local/global symbol binding.
         data_escaped_local: set[str] = set()
         data_escaped_global: set[str] = set()
+        # Strict read-only allowlist for struct-table pointer relocations (4930248483, 4931424575):
+        # Collect exact non-pointer scalar fields of each struct/union holder, and mark a struct
+        # holder escaped UNLESS every occurrence across all units is strictly either (a) a non-pointer
+        # scalar field read (`holder[i].x`) or (b) an immediate rvalue dereference (`*holder[i].msg[...]`)
+        # not on an assignment/mutation LHS. Passing `gRef.ptr` to a function (`SetId(gRef.ptr)`)
+        # or copying it (`q = gRef.ptr`) fails closed in both single-unit and cross-unit builds.
+        struct_holder_names: set[str] = set()
+        struct_holder_nonptr_fields: dict[str, set[str]] = {}
+        for die in dies.values():
+            if die["tag"] != "DW_TAG_variable":
+                continue
+            dname = _die_name(dies, die)
+            dtype = _die_type_ref(dies, die)
+            if not dname or dtype is None:
+                continue
+            cur_t: int | None = dtype
+            seen_t: set[int] = set()
+            while cur_t is not None and cur_t in dies and cur_t not in seen_t:
+                seen_t.add(cur_t)
+                td = dies[cur_t]
+                if td["tag"] in (
+                    "DW_TAG_typedef",
+                    "DW_TAG_const_type",
+                    "DW_TAG_volatile_type",
+                    "DW_TAG_array_type",
+                ):
+                    cur_t = _die_type_ref(dies, td)
+                    continue
+                break
+            if cur_t is not None and cur_t in dies and dies[cur_t]["tag"] in ("DW_TAG_structure_type", "DW_TAG_union_type"):
+                struct_holder_names.add(dname)
+                np_fields: set[str] = set()
+                for child_off in dies[cur_t].get("children", ()):
+                    cd = dies.get(child_off)
+                    if cd and cd["tag"] == "DW_TAG_member":
+                        mname = _die_name(dies, cd)
+                        mtype = _die_type_ref(dies, cd)
+                        if mname and mtype is not None and _scalar_int_spec(dies, mtype) is not None:
+                            np_fields.add(mname)
+                struct_holder_nonptr_fields[dname] = np_fields
+
+        def _is_holder_usage_strictly_readonly(holder: str, text_dump: str, nonptr_fields: set[str]) -> bool:
+            if not text_dump or holder not in text_dump:
+                return True
+            h_esc = re.escape(holder)
+            for hm in re.finditer(rf"(?<![.\w>])\b{h_esc}\b", text_dump):
+                ls = text_dump.rfind("\n", 0, hm.start()) + 1
+                if text_dump[ls : hm.start()].lstrip().startswith(";;"):
+                    continue
+                # Extract immediate suffix after `holder` (subscripts & member accesses).
+                rest = text_dump[hm.end() : min(len(text_dump), hm.end() + 180)]
+                # Check if this occurrence accesses a proven non-pointer scalar field (e.g. `.x`, `.y`)
+                # with NO write operator following it.
+                m_fld = re.match(r"^\s*(?:\[[^\]]*\]\s*)*\.\s*([A-Za-z_]\w*)\b", rest)
+                if m_fld is not None and m_fld.group(1) in nonptr_fields:
+                    after_f = rest[m_fld.end() :].lstrip()
+                    if not re.match(r"^(?:\+\+|--|[+\-*/%&|^]?=(?!=))", after_f):
+                        continue
+                # Otherwise, REQUIRE an immediate rvalue `*` dereference (`*holder...`) with NO LHS write!
+                pre = text_dump[max(ls, hm.start() - 60) : hm.start()].rstrip()
+                if not re.search(r"\*\s*(?:\(\s*)*$", pre):
+                    return False
+                # Reject any assignment/mutation right after the dereference chain (`*holder.ptr = ...`).
+                stmt_tail = text_dump[hm.end() : text_dump.find(";", hm.end()) if text_dump.find(";", hm.end()) != -1 else len(text_dump)]
+                if re.match(r"^[^,;()]*\)\s*(?:\+\+|--|[+\-*/%&|^]?=(?!=))", stmt_tail) or re.match(
+                    r"^(?:\s*(?:\[[^\]]*\]|\.\s*\w+|->\s*\w+))*\s*(?:\+\+|--|[+\-*/%&|^]?=(?!=))",
+                    stmt_tail,
+                ):
+                    return False
+            return True
+
+        data_scalar_escaped_local: set[str] = set()
+        data_scalar_escaped_global: set[str] = set()
+        data_scalar_struct_edges_local: list[tuple[str, str]] = []
+        data_scalar_struct_edges_global: list[tuple[str, str]] = []
         for sec_idx, sec_rmap in relocs.items():
             if not (0 < sec_idx < len(sections)):
                 continue
@@ -10133,34 +10831,81 @@ def observe_compile_unit(
                 continue
             rsec_data = rsec["data"]
             for r_off, (r_sym_idx, r_sym_name, r_sym_type, r_sym_shndx, _r_sym_val) in sec_rmap.items():
+                holder_name: str | None = None
+                for (h_shndx, h_off), h_cand in elf_by_loc.items():
+                    if h_shndx == sec_idx and h_off <= r_off < h_off + h_cand["size"]:
+                        holder_name = h_cand["name"]
+                        break
+                t_name: str | None = None
+                t_is_local = False
                 if r_sym_type == 3 and 0 < r_sym_shndx < len(sections):  # STT_SECTION
                     if r_off + 4 <= len(rsec_data):
                         (addend,) = struct.unpack_from("<I", rsec_data, r_off)
                         target_sym = elf_by_loc.get((r_sym_shndx, addend))
                         if target_sym is None:
-                            # Also match interior offsets (`p = gIds + 1`) into a defined object.
                             for (t_shndx, t_off), cand in elf_by_loc.items():
                                 if t_shndx == r_sym_shndx and t_off <= addend < t_off + cand["size"]:
                                     target_sym = cand
                                     break
                         if target_sym is not None:
-                            if target_sym["bind"] == 0:
-                                data_escaped_local.add(target_sym["name"])
-                            else:
-                                data_escaped_global.add(target_sym["name"])
+                            t_name = target_sym["name"]
+                            t_is_local = target_sym["bind"] == 0
                 elif r_sym_name and not r_sym_name.startswith("$"):
                     sym_rec = symbols[r_sym_idx] if r_sym_idx < len(symbols) else None
                     if sym_rec is not None and sym_rec["type"] in (0, 1):
-                        if sym_rec["bind"] == 0:
-                            data_escaped_local.add(r_sym_name)
+                        t_name = r_sym_name
+                        t_is_local = sym_rec["bind"] == 0
+                if t_name is not None:
+                    if t_is_local:
+                        data_escaped_local.add(t_name)
+                        if holder_name in struct_holder_names:
+                            data_scalar_struct_edges_local.append((holder_name, t_name))
                         else:
-                            data_escaped_global.add(r_sym_name)
+                            data_scalar_escaped_local.add(t_name)
+                    else:
+                        data_escaped_global.add(t_name)
+                        if holder_name in struct_holder_names:
+                            data_scalar_struct_edges_global.append((holder_name, t_name))
+                        else:
+                            data_scalar_escaped_global.add(t_name)
+
+        non_readonly_struct_holders: set[str] = set()
+        for sh_name in struct_holder_names:
+            if not _is_holder_usage_strictly_readonly(
+                sh_name, dump_text, struct_holder_nonptr_fields.get(sh_name, set())
+            ):
+                non_readonly_struct_holders.add(sh_name)
+        for h_nm, t_nm in data_scalar_struct_edges_local:
+            if h_nm in non_readonly_struct_holders:
+                data_scalar_escaped_local.add(t_nm)
+        for h_nm, t_nm in data_scalar_struct_edges_global:
+            if h_nm in non_readonly_struct_holders:
+                data_scalar_escaped_global.add(t_nm)
+
+        # Export cross-unit struct-holder relocation edges & non-readonly uses so an external
+        # TU passing `gRef.ptr` to a setter (`SetId(gRef.ptr)`) still marks `gId` escaped (4931424575).
+        external_struct_scalar_edges = sorted(
+            [h, t]
+            for h, t in data_scalar_struct_edges_global
+            if t not in unit_static_defined_names
+            and h not in unit_static_defined_names
+            and h not in non_readonly_struct_holders
+        )
+        external_non_readonly_struct_holders = sorted(
+            non_readonly_struct_holders - unit_static_defined_names
+        )
 
         unresolved_set = set(unresolved_local_arrays)
         escaped_set = set(escaped_global_idents)
         for esc_name in escaped_set | data_escaped_local | data_escaped_global:
             if esc_name in unit_mutable_arrays:
                 unresolved_set.add(f"<global>::{esc_name}")
+        # Scalar globals do NOT decay to pointers when passed by value (e.g. GetStringFromIndex(gSelectedId));
+        # only explicit `&sym` (already tracked in _parse_tree_original) and non-readonly ELF data relocations
+        # (`int *p = &gId;`, or a mutated/copied struct pointer table, 4930248483) escape a mutable scalar's address.
+        for esc_name in data_scalar_escaped_local | data_scalar_escaped_global:
+            if esc_name in unit_mutable_scalars:
+                unresolved_set.add(f"<scalar_global>::{esc_name}")
         unresolved_local_arrays = sorted(unresolved_set)
         written_global_names = (
             {
@@ -10173,6 +10918,16 @@ def observe_compile_unit(
                 for k in unresolved_set
                 if k.startswith("<global>::")
             }
+            | {
+                k[len("<scalar_global>::"):]
+                for k in local_integer_arrays
+                if k.startswith("<scalar_global>::")
+            }
+            | {
+                k[len("<scalar_global>::"):]
+                for k in unresolved_set
+                if k.startswith("<scalar_global>::")
+            }
             | escaped_set
             | data_escaped_local
         )
@@ -10181,6 +10936,7 @@ def observe_compile_unit(
             ((escaped_set & elf_external_names) | data_escaped_global)
             - unit_static_defined_names
         )
+        data_escaped_globals = sorted(data_scalar_escaped_global - unit_static_defined_names)
 
     effective_use_preprocessed = bool(use_preprocessed and unit["preprocessor_argv"])
     selected_source_file = (
@@ -10230,6 +10986,8 @@ def observe_compile_unit(
         "event_slot_c_targets": event_slot_c_targets,
         "event_slot_c_calls": event_slot_c_calls,
         "function_calls": function_calls,
+        "func_font_summaries": func_font_summaries,
+        "cache_overwrite_helper_calls": cache_overwrite_helper_calls,
         "queue_mutating_functions": queue_mutating_functions,
         "slot_c_mutating_functions": slot_c_mutating_functions,
         "raw_slot_c_mutating_functions": raw_slot_c_mutating_functions,
@@ -10238,6 +10996,7 @@ def observe_compile_unit(
         "defined_functions": sorted(defined_functions),
         "local_defined_functions": sorted(local_defined_functions),
         "global_defined_functions": sorted(global_defined_functions),
+        "global_symbol_bindings": global_symbol_bindings,
         "global_integer_arrays": global_integer_arrays,
         "integer_scalars": integer_scalars,
         "global_integer_scalars": global_integer_scalars,
@@ -10247,8 +11006,12 @@ def observe_compile_unit(
             if (spec := dwarf_arr_elem_specs.get((None, sym))) is not None
         },
         "mutable_global_arrays": sorted(global_mutable_arrays),
+        "mutable_global_scalars": sorted(global_mutable_scalars),
         "escaped_globals": escaped_globals,
         "static_defined_symbols": sorted(unit_static_defined_names),
+        "data_escaped_globals": data_escaped_globals,
+        "struct_scalar_edges": external_struct_scalar_edges,
+        "non_readonly_struct_holders": external_non_readonly_struct_holders,
         "static_written_symbols": static_written_symbols,
         "incbin_stubbed_arrays": sorted(unit_incbin_arrays),
         "global_incbin_stubbed_arrays": sorted(global_incbin_arrays),
@@ -10415,6 +11178,19 @@ def _load_unit_observation(
     return data
 
 
+def _observe_compile_unit_task(
+    task: tuple[CompileUnit, Path, str | None, Path | None, bool],
+) -> dict[str, Any]:
+    unit, root, linker, generated_catalog_dir, refresh_use_pre = task
+    return observe_compile_unit(
+        unit,
+        source_root=root,
+        linker=linker,
+        generated_catalog_dir=generated_catalog_dir,
+        use_preprocessed=refresh_use_pre,
+    )
+
+
 def collect_compiled_observations(
     context_path: Path,
     *,
@@ -10470,23 +11246,26 @@ def collect_compiled_observations(
                     use_preprocessed=refresh_use_pre,
                 )
         else:
-            with ThreadPoolExecutor(max_workers=workers) as executor:
-                futures = [
-                    (
-                        index,
-                        executor.submit(
-                            observe_compile_unit,
-                            unit,
-                            source_root=root,
-                            linker=context["linker"],
-                            generated_catalog_dir=generated_catalog_dir,
-                            use_preprocessed=refresh_use_pre,
-                        ),
-                    )
-                    for index, unit, refresh_use_pre in pending
-                ]
-                for index, future in futures:
-                    results[index] = future.result()
+            tasks = [
+                (unit, root, context["linker"], generated_catalog_dir, refresh_use_pre)
+                for _index, unit, refresh_use_pre in pending
+            ]
+            try:
+                with ProcessPoolExecutor(max_workers=workers) as executor:
+                    futures = [
+                        (pending[i][0], executor.submit(_observe_compile_unit_task, task))
+                        for i, task in enumerate(tasks)
+                    ]
+                    for index, future in futures:
+                        results[index] = future.result()
+            except (OSError, PermissionError):
+                with ThreadPoolExecutor(max_workers=workers) as executor:
+                    futures = [
+                        (pending[i][0], executor.submit(_observe_compile_unit_task, task))
+                        for i, task in enumerate(tasks)
+                    ]
+                    for index, future in futures:
+                        results[index] = future.result()
 
     return context, [obs for obs in results if obs is not None]
 
@@ -10883,6 +11662,7 @@ def _resolve_getter_call_values(
     unit_symbol_field_values: Mapping[int, Mapping[tuple[str, str], Sequence[int]]] | None = None,
     global_symbol_field_values: Mapping[tuple[str, str], Sequence[int]] | None = None,
     unit_defined_fns_by_idx: Sequence[tuple[str, frozenset[str]]] | None = None,
+    global_defined_fns: Mapping[str, str] | None = None,
 ) -> tuple[str, list[int]] | None:
     callee = gref["callee"]
     fn = gref["function"]
@@ -10891,6 +11671,7 @@ def _resolve_getter_call_values(
     if g_entry is None:
         # Never fall back to an unrelated external/global getter when `callee` is defined
         # in the caller's own translation unit with only unresolved returns (4925751396).
+        caller_src = "<unknown>"
         if unit_defined_fns_by_idx is not None and obs_idx < len(unit_defined_fns_by_idx):
             caller_src, local_fns = unit_defined_fns_by_idx[obs_idx]
             if callee in local_fns:
@@ -10899,8 +11680,18 @@ def _resolve_getter_call_values(
                     "unresolved non-constant return and cannot be admitted as a complete finite set"
                 )
         g_entry = global_getters.get(callee)
-    if g_entry is None:
-        return None
+        if g_entry is None:
+            # Reject globally defined getters in other selected translation units whose returns
+            # are all unresolved, without confusing them with unrelated file-local static
+            # functions (4932778490).
+            if global_defined_fns is not None and callee in global_defined_fns:
+                def_src = global_defined_fns[callee]
+                raise CompiledInputError(
+                    f"{def_src}: globally defined getter {callee} passed to {fn} "
+                    f"(from {caller_src}) has an unresolved non-constant return and "
+                    "cannot be admitted as a complete finite set"
+                )
+            return None
     g_obs, g_spec = g_entry
     g_src = g_obs["selected_source"]
     if g_spec.get("has_unresolved_return"):
@@ -11027,12 +11818,16 @@ def _index_message_getters(
 ) -> tuple[
     list[dict[str, tuple[Mapping[str, Any], Mapping[str, Any]]]],
     dict[str, tuple[Mapping[str, Any], Mapping[str, Any]]],
+    dict[str, str],
 ]:
     unit_getters_by_idx: list[dict[str, tuple[Mapping[str, Any], Mapping[str, Any]]]] = []
     global_getters: dict[str, tuple[Mapping[str, Any], Mapping[str, Any]]] = {}
+    global_defined_fns: dict[str, str] = {}
     for obs in observations:
         local_defined = set(obs.get("local_defined_functions", ()))
         global_defined = set(obs.get("global_defined_functions", ()))
+        for gfn in global_defined:
+            global_defined_fns.setdefault(gfn, obs["selected_source"])
         has_linkage = bool(local_defined or global_defined)
         u_map: dict[str, tuple[Mapping[str, Any], Mapping[str, Any]]] = {}
         for gname, gspec in obs.get("message_getters", {}).items():
@@ -11040,7 +11835,7 @@ def _index_message_getters(
             if (not has_linkage) or (gname in global_defined) or (gname not in local_defined):
                 global_getters[gname] = (obs, gspec)
         unit_getters_by_idx.append(u_map)
-    return unit_getters_by_idx, global_getters
+    return unit_getters_by_idx, global_getters, global_defined_fns
 
 
 def extract_renderer_observations(
@@ -11157,7 +11952,72 @@ def extract_renderer_observations(
     direct_system: dict[int, set[str]] = {}
     direct_system_widths: dict[int, int] = {}
     direct_system_strlen_ids: set[int] = set()
+    # Preserve per-consumer bytewise-ASCII rendering mode and dynamic tile-allocation
+    # bounds paired with each consumer's style so shared message IDs never merge width
+    # caps or strlen_sized flags across modes/styles (4932018013, 4932778315, 4932931189).
+    direct_ascii_constraints: dict[
+        int, dict[tuple[str, int | None, bool, tuple[DynamicTileAlloc, ...]], set[str]]
+    ] = {}
+    direct_text_constraints: dict[
+        int, dict[tuple[str, int | None, int | None, bool, tuple[DynamicTileAlloc, ...]], set[str]]
+    ] = {}
     direct_system_max_lines: dict[int, int] = {}
+
+    # Interprocedural active-font propagation (4930225571):
+    #   1. Bottom-up: compute which functions can exit with Talk font active (`callee_can_set_talk`),
+    #      starting from direct SetTextFontGlyphs(1)/InitTalkTextFont() setters and closing over calls.
+    #   2. Top-down: compute which functions can be entered with Talk font active (`func_can_enter_in_talk`),
+    #      starting from any call site where Talk is active (locally or after a Talk-setting callee).
+    # Note: unit-local `static` functions are keyed by `(obs_idx, fn)` while external/global functions
+    # share `(None, fn)` so static helpers in unrelated TUs never collide.
+    _local_only_fns: dict[int, set[str]] = {
+        oi: set(obs.get("local_defined_functions", ()))
+        for oi, obs in enumerate(observations)
+    }
+
+    def _fn_key(oi: int, fn_name: str) -> tuple[int | None, str]:
+        return (oi, fn_name) if fn_name in _local_only_fns.get(oi, ()) else (None, fn_name)
+
+    _font_summaries: dict[tuple[int | None, str], list[tuple[int, Mapping[str, Any]]]] = {}
+    for oi, obs in enumerate(observations):
+        for fn_nm, fsum in obs.get("func_font_summaries", {}).items():
+            _font_summaries.setdefault(_fn_key(oi, fn_nm), []).append((oi, fsum))
+
+    callee_can_set_talk: set[tuple[int | None, str]] = set()
+    for fk, entries in _font_summaries.items():
+        if any(fsum.get("sets_talk") for _, fsum in entries):
+            callee_can_set_talk.add(fk)
+    _fp_changed = True
+    while _fp_changed:
+        _fp_changed = False
+        for fk, entries in _font_summaries.items():
+            if fk in callee_can_set_talk:
+                continue
+            for oi, fsum in entries:
+                if any(_fn_key(oi, c) in callee_can_set_talk for c in fsum.get("exit_pre_callees", ())):
+                    callee_can_set_talk.add(fk)
+                    _fp_changed = True
+                    break
+
+    func_can_enter_in_talk: set[tuple[int | None, str]] = set()
+    _fp_changed = True
+    while _fp_changed:
+        _fp_changed = False
+        for fk, entries in _font_summaries.items():
+            caller_enters_talk = fk in func_can_enter_in_talk
+            for oi, fsum in entries:
+                for edge in fsum.get("call_edges", ()):
+                    ck = _fn_key(oi, edge["callee"])
+                    if ck in func_can_enter_in_talk:
+                        continue
+                    edge_talk = (
+                        bool(edge.get("local_talk"))
+                        or (caller_enters_talk and bool(edge.get("inherits_entry")))
+                        or any(_fn_key(oi, pc) in callee_can_set_talk for pc in edge.get("pre_callees", ()))
+                    )
+                    if edge_talk:
+                        func_can_enter_in_talk.add(ck)
+                        _fp_changed = True
     direct_single_line_system: dict[int, set[str]] = {}
     direct_talk: dict[int, set[str]] = {}
     direct_talk_single_line: dict[int, set[str]] = {}
@@ -11182,6 +12042,7 @@ def extract_renderer_observations(
         tid: int,
         src: str,
         *,
+        obs_idx: int | None = None,
         arg_index: int | None = None,
         caller: str | None = None,
         viewport_px: int | None = None,
@@ -11198,18 +12059,47 @@ def extract_renderer_observations(
     ) -> None:
         if not (0 <= tid < target_count):
             return
-        enc_items: list[tuple[str | None, str, int | None]] = []
+        enc_items: list[tuple[str | None, str, int | None, Mapping[str, Any] | None]] = []
         if enclosing_renderers:
             for item_pair in enclosing_renderers:
                 if len(item_pair) >= 2:
                     epx = int(item_pair[2]) if len(item_pair) >= 3 and isinstance(item_pair[2], int) else None
-                    enc_items.append((item_pair[0], item_pair[1], epx))
+                    emeta = item_pair[3] if len(item_pair) >= 4 and isinstance(item_pair[3], Mapping) else None
+                    enc_items.append((item_pair[0], item_pair[1], epx, emeta))
         else:
             eff_enc = enclosing_renderer or ("subtitle" if is_subtitle else None)
             if eff_enc is not None:
-                enc_items.append((enclosing_function, eff_enc, None))
+                enc_items.append((enclosing_function, eff_enc, None, None))
+        # Expand any system/ascii_system entry whose caller can enter in Talk font
+        # or invokes a Talk-setting callee before drawing (4930225571).
+        if enc_items and caller:
+            extra_talk_items: list[tuple[str | None, str, int | None, Mapping[str, Any] | None]] = []
+            c_fk = _fn_key(obs_idx, caller) if obs_idx is not None else (None, caller)
+            caller_in_talk = c_fk in func_can_enter_in_talk
+            for enc_fn_i, enc_role_i, enc_px_i, emeta in enc_items:
+                if enc_role_i in ("single_line_system", "single_line_ascii_system", "multiline_system") and emeta:
+                    inh = bool(emeta.get("inherits_entry"))
+                    pre_cs = emeta.get("pre_callees", ())
+                    pre_sets_talk = any(
+                        (_fn_key(obs_idx, pc) if obs_idx is not None else (None, pc)) in callee_can_set_talk
+                        for pc in pre_cs
+                    )
+                    if (inh and caller_in_talk) or pre_sets_talk:
+                        if enc_role_i == "single_line_ascii_system":
+                            tk_role = "single_line_ascii_talk"
+                        elif enc_role_i == "multiline_system":
+                            tk_role = "multiline_talk"
+                        else:
+                            tk_role = "single_line_talk"
+                        tk_meta = (
+                            {"dynamic_allocs": emeta["dynamic_allocs"]}
+                            if emeta.get("dynamic_allocs")
+                            else None
+                        )
+                        extra_talk_items.append((enc_fn_i, tk_role, enc_px_i, tk_meta))
+            enc_items.extend(extra_talk_items)
         if enc_items:
-            for enc_fn_i, enc_role_i, enc_px_i in enc_items:
+            for enc_fn_i, enc_role_i, enc_px_i, emeta in enc_items:
                 if enc_role_i == "subtitle":
                     direct_subtitle.setdefault(tid, set()).add(
                         f"{enc_fn_i or 'StartSubtitleHelp'}({fn}) consumer in {src}"
@@ -11218,11 +12108,44 @@ def extract_renderer_observations(
                     direct_talk.setdefault(tid, set()).add(
                         f"{enc_fn_i or 'StartTalkExt'}({fn}) consumer in {src}"
                     )
-                elif enc_role_i in ("single_line_system", "single_line_talk"):
+                elif enc_role_i in (
+                    "single_line_system",
+                    "single_line_talk",
+                    "single_line_ascii_system",
+                    "single_line_ascii_talk",
+                    "multiline_system",
+                    "multiline_talk",
+                ):
                     enc_label = enc_fn_i or "Text_DrawString"
+                    is_ascii_role = enc_role_i in (
+                        "single_line_ascii_system",
+                        "single_line_ascii_talk",
+                    )
+                    is_talk_role = enc_role_i in (
+                        "single_line_talk",
+                        "single_line_ascii_talk",
+                        "multiline_talk",
+                    )
+                    is_multiline_role = enc_role_i in ("multiline_system", "multiline_talk")
+                    dyn_list: list[DynamicTileAlloc] = []
+                    if isinstance(emeta, Mapping):
+                        for raw_d in emeta.get("dynamic_allocs", ()):
+                            if isinstance(raw_d, Mapping):
+                                dyn_list.append(
+                                    DynamicTileAlloc(
+                                        kind=str(raw_d.get("kind", "")),
+                                        terms=tuple(str(t) for t in raw_d.get("terms", ())),
+                                        const_px=int(raw_d.get("const_px", 0)),
+                                        cursor_px=int(raw_d.get("cursor_px", 0)),
+                                        extra_tiles=int(raw_d.get("extra_tiles", 0)),
+                                    )
+                                )
+                    is_strlen_role = any(d.kind == "strlen" for d in dyn_list)
                     if isinstance(enc_px_i, int):
                         if enc_px_i == -4000000:
-                            direct_system_strlen_ids.add(tid)
+                            is_strlen_role = True
+                            if not any(d.kind == "strlen" for d in dyn_list):
+                                dyn_list.append(DynamicTileAlloc(kind="strlen"))
                             enc_px_i = None
                         elif enc_px_i <= -3000000:
                             raise CompiledInputError(
@@ -11239,38 +12162,57 @@ def extract_renderer_observations(
                                 f"{src}: {caller} -> {enc_label}({fn}) has out-of-range Text allocation/cursor "
                                 f"(remaining_px={enc_px_i}) for message ID 0x{tid:04X}"
                             )
-                    if enc_role_i == "single_line_talk":
-                        direct_talk_single_line.setdefault(tid, set()).add(
-                            f"{enc_label}({fn}) single-line Talk-font consumer in {src}"
+                    dyn_tuple = tuple(sorted(set(dyn_list)))
+                    eff_px: int | None = enc_px_i if isinstance(enc_px_i, int) else None
+                    if caller in _CALLER_ENCLOSING_SYSTEM_PIXEL_LIMITS:
+                        c_cap = _CALLER_ENCLOSING_SYSTEM_PIXEL_LIMITS[caller]
+                        eff_px = c_cap if eff_px is None else min(eff_px, c_cap)
+                    row_cap: int | None = None if is_multiline_role else 1
+                    if is_ascii_role:
+                        ascii_style = "talk" if is_talk_role else "system"
+                        reason_ascii = (
+                            f"{enc_label}({fn}) single-line bytewise-ASCII "
+                            f"{'Talk-font' if is_talk_role else 'system'} consumer in {src}"
                         )
-                        if isinstance(enc_px_i, int):
-                            prev_tk = direct_talk_single_line_widths.get(tid)
-                            direct_talk_single_line_widths[tid] = (
-                                enc_px_i if prev_tk is None else min(prev_tk, enc_px_i)
-                            )
-                        if caller in _CALLER_ENCLOSING_SYSTEM_PIXEL_LIMITS:
-                            c_cap = _CALLER_ENCLOSING_SYSTEM_PIXEL_LIMITS[caller]
-                            prev_tk = direct_talk_single_line_widths.get(tid)
-                            direct_talk_single_line_widths[tid] = (
-                                c_cap if prev_tk is None else min(prev_tk, c_cap)
-                            )
+                        direct_ascii_constraints.setdefault(tid, {}).setdefault(
+                            (ascii_style, eff_px, is_strlen_role, dyn_tuple), set()
+                        ).add(reason_ascii)
+                    elif is_talk_role:
+                        reason_tk = (
+                            f"{enc_label}({fn}) "
+                            f"{'multi-line' if is_multiline_role else 'single-line'} "
+                            f"Talk-font consumer in {src}"
+                        )
+                        if dyn_tuple or is_strlen_role:
+                            direct_text_constraints.setdefault(tid, {}).setdefault(
+                                ("talk", eff_px, row_cap, is_strlen_role, dyn_tuple), set()
+                            ).add(reason_tk)
+                        if is_multiline_role:
+                            direct_talk.setdefault(tid, set()).add(reason_tk)
+                        else:
+                            direct_talk_single_line.setdefault(tid, set()).add(reason_tk)
+                            if eff_px is not None:
+                                prev_tk = direct_talk_single_line_widths.get(tid)
+                                direct_talk_single_line_widths[tid] = (
+                                    eff_px if prev_tk is None else min(prev_tk, eff_px)
+                                )
                     else:
-                        direct_system.setdefault(tid, set()).add(
-                            f"{enc_label}({fn}) system consumer in {src}"
-                        )
-                        direct_single_line_system.setdefault(tid, set()).add(
-                            f"{enc_label}({fn}) single-line system consumer in {src}"
-                        )
-                        if isinstance(enc_px_i, int):
-                            prev_sys = direct_system_widths.get(tid)
-                            direct_system_widths[tid] = (
-                                enc_px_i if prev_sys is None else min(prev_sys, enc_px_i)
+                        reason_sys = f"{enc_label}({fn}) system consumer in {src}"
+                        if is_strlen_role:
+                            direct_system_strlen_ids.add(tid)
+                        if dyn_tuple or is_strlen_role:
+                            direct_text_constraints.setdefault(tid, {}).setdefault(
+                                ("system", eff_px, row_cap, is_strlen_role, dyn_tuple), set()
+                            ).add(reason_sys)
+                        direct_system.setdefault(tid, set()).add(reason_sys)
+                        if not is_multiline_role:
+                            direct_single_line_system.setdefault(tid, set()).add(
+                                f"{enc_label}({fn}) single-line system consumer in {src}"
                             )
-                        if caller in _CALLER_ENCLOSING_SYSTEM_PIXEL_LIMITS:
-                            c_cap = _CALLER_ENCLOSING_SYSTEM_PIXEL_LIMITS[caller]
+                        if eff_px is not None:
                             prev_sys = direct_system_widths.get(tid)
                             direct_system_widths[tid] = (
-                                c_cap if prev_sys is None else min(prev_sys, c_cap)
+                                eff_px if prev_sys is None else min(prev_sys, eff_px)
                             )
             return
         if arg_index is None:
@@ -11350,8 +12292,6 @@ def extract_renderer_observations(
 
     # First collect ItemData attributes by item index and finite message-ID getters by linkage.
     item_attrs_by_index: dict[int, int] = {}
-    unit_getters_by_idx: list[dict[str, tuple[Mapping[str, Any], Mapping[str, Any]]]] = []
-    global_getters: dict[str, tuple[Mapping[str, Any], Mapping[str, Any]]] = {}
     for obs in observations:
         for item in obs.get("retained_fields", ()):
             if item.get("struct") == "ItemData" and item.get("field") == "descTextId":
@@ -11359,15 +12299,7 @@ def extract_renderer_observations(
                 attrs = item.get("item_attributes")
                 if isinstance(idx, int) and isinstance(attrs, int):
                     item_attrs_by_index[idx] = attrs
-        local_defined = set(obs.get("local_defined_functions", ()))
-        global_defined = set(obs.get("global_defined_functions", ()))
-        has_linkage = bool(local_defined or global_defined)
-        u_map: dict[str, tuple[Mapping[str, Any], Mapping[str, Any]]] = {}
-        for gname, gspec in obs.get("message_getters", {}).items():
-            u_map[gname] = (obs, gspec)
-            if (not has_linkage) or (gname in global_defined) or (gname not in local_defined):
-                global_getters[gname] = (obs, gspec)
-        unit_getters_by_idx.append(u_map)
+    unit_getters_by_idx, global_getters, global_defined_fns = _index_message_getters(observations)
 
     unit_defined_fns_by_idx = [
         (
@@ -11510,6 +12442,7 @@ def extract_renderer_observations(
                 call["function"],
                 call["value"],
                 src,
+                obs_idx=obs_idx,
                 arg_index=call.get("arg_index"),
                 caller=call.get("caller"),
                 viewport_px=call.get("viewport_px"),
@@ -11583,6 +12516,7 @@ def extract_renderer_observations(
                         fn,
                         eff_val,
                         src,
+                        obs_idx=obs_idx,
                         arg_index=ref.get("arg_index"),
                         caller=caller,
                         viewport_px=ref.get("viewport_px"),
@@ -11615,6 +12549,7 @@ def extract_renderer_observations(
                 unit_symbol_field_values=unit_symbol_field_values,
                 global_symbol_field_values=global_symbol_field_values,
                 unit_defined_fns_by_idx=unit_defined_fns_by_idx,
+                global_defined_fns=global_defined_fns,
             )
             if resolved is None:
                 continue
@@ -11637,6 +12572,7 @@ def extract_renderer_observations(
                         fn,
                         eff_v,
                         f"{src} via {callee} ({g_src})",
+                        obs_idx=obs_idx,
                         arg_index=gref.get("arg_index"),
                         caller=caller,
                         viewport_px=gref.get("viewport_px"),
@@ -11714,6 +12650,46 @@ def extract_renderer_observations(
         else:
             direct_talk.setdefault(tid, set()).add(reason)
 
+    # Propagate fixed-size/enclosing renderer constraints across transitive helper calls that
+    # overwrite the shared GetStringFromIndex decode cache before drawing (4930225521).
+    _fn_direct_gsi_targets: dict[tuple[int | None, str], set[tuple[int, str]]] = {}
+    _fn_callees_graph: dict[tuple[int | None, str], set[tuple[int | None, str]]] = {}
+    for oi, obs in enumerate(observations):
+        osrc = obs["selected_source"]
+        for c_fn, c_list in obs.get("function_calls", {}).items():
+            cfk = _fn_key(oi, c_fn)
+            b = _fn_callees_graph.setdefault(cfk, set())
+            for callee_nm in c_list:
+                b.add(_fn_key(oi, callee_nm))
+        for call in obs.get("direct_calls", ()):
+            if call.get("function") == "GetStringFromIndex" and call.get("caller"):
+                val = int(call["value"])
+                if 0 <= val < target_count:
+                    _fn_direct_gsi_targets.setdefault(_fn_key(oi, call["caller"]), set()).add((val, osrc))
+    for oi, obs in enumerate(observations):
+        osrc = obs["selected_source"]
+        for ov in obs.get("cache_overwrite_helper_calls", ()):
+            start_k = _fn_key(oi, ov["callee"])
+            seen_ov: set[tuple[int | None, str]] = set()
+            stack_ov = [start_k]
+            while stack_ov:
+                cur_k = stack_ov.pop()
+                if cur_k in seen_ov:
+                    continue
+                seen_ov.add(cur_k)
+                for tid_ov, dsrc_ov in _fn_direct_gsi_targets.get(cur_k, ()):
+                    _record_renderer_call(
+                        "GetStringFromIndex",
+                        tid_ov,
+                        f"{osrc} via {ov['callee']} ({dsrc_ov})",
+                        obs_idx=oi,
+                        caller=ov.get("caller"),
+                        enclosing_renderers=ov.get("enclosing_renderers"),
+                    )
+                for nxt_k in _fn_callees_graph.get(cur_k, ()):
+                    if nxt_k not in seen_ov:
+                        stack_ov.append(nxt_k)
+
     return {
         "surface_targets": {k: frozenset(v) for k, v in surface_targets.items()},
         "description_targets": frozenset(description_targets),
@@ -11724,6 +12700,53 @@ def extract_renderer_observations(
         "direct_system": {k: tuple(sorted(v)) for k, v in sorted(direct_system.items())},
         "direct_system_widths": dict(sorted(direct_system_widths.items())),
         "direct_system_strlen_ids": tuple(sorted(direct_system_strlen_ids)),
+        "direct_ascii_constraints": {
+            tid: tuple(
+                RendererConstraint(
+                    style=style,
+                    max_pixels=max_px,
+                    max_lines=1,
+                    strlen_sized=is_strlen,
+                    bytewise_ascii=True,
+                    dynamic_allocs=dyn_allocs,
+                    sources=tuple(sorted(reasons)),
+                )
+                for (style, max_px, is_strlen, dyn_allocs), reasons in sorted(
+                    cmap.items(),
+                    key=lambda kv: (
+                        kv[0][0],
+                        -1 if kv[0][1] is None else kv[0][1],
+                        kv[0][2],
+                        kv[0][3],
+                    ),
+                )
+            )
+            for tid, cmap in sorted(direct_ascii_constraints.items())
+        },
+        "direct_text_constraints": {
+            tid: tuple(
+                RendererConstraint(
+                    style=style,
+                    max_pixels=max_px,
+                    max_lines=row_cap,
+                    strlen_sized=is_strlen,
+                    bytewise_ascii=False,
+                    dynamic_allocs=dyn_allocs,
+                    sources=tuple(sorted(reasons)),
+                )
+                for (style, max_px, row_cap, is_strlen, dyn_allocs), reasons in sorted(
+                    cmap.items(),
+                    key=lambda kv: (
+                        kv[0][0],
+                        -1 if kv[0][1] is None else kv[0][1],
+                        -1 if kv[0][2] is None else kv[0][2],
+                        kv[0][3],
+                        kv[0][4],
+                    ),
+                )
+            )
+            for tid, cmap in sorted(direct_text_constraints.items())
+        },
         "direct_system_max_lines": dict(sorted(direct_system_max_lines.items())),
         "direct_single_line_system": {
             k: tuple(sorted(v)) for k, v in sorted(direct_single_line_system.items())
@@ -11821,6 +12844,54 @@ def _build_asmc_safe_checker(
     return _is_safe
 
 
+def _base_elf_symbol(sym: str) -> str:
+    return sym.split(".", 1)[0].split("[", 1)[0]
+
+
+def _resolve_external_definitions(
+    candidates: Mapping[str, list[tuple[int, str, str, Any]]],
+    *,
+    kind_label: str,
+) -> tuple[dict[str, tuple[int, str, Any]], dict[str, str]]:
+    """Resolve external ELF definitions using strong (`STB_GLOBAL`) > weak (`STB_WEAK`) precedence.
+
+    - Exactly one strong definition wins over any number of weak definitions, independent of order.
+    - Otherwise, exactly one weak definition wins.
+    - Multiple strong definitions, multiple weak definitions without a strong override, or
+      unsupported bindings are reported in `ambiguous` with deterministic sorted sources.
+    """
+    winners: dict[str, tuple[int, str, Any]] = {}
+    ambiguous: dict[str, str] = {}
+    for sym, defs in candidates.items():
+        strong = [d for d in defs if d[2] == "global"]
+        weak = [d for d in defs if d[2] == "weak"]
+        other = [d for d in defs if d[2] not in ("global", "weak")]
+        if other:
+            srcs = ", ".join(sorted({d[1] for d in defs}))
+            ambiguous[sym] = (
+                f"ambiguous {kind_label} symbol {sym} has unsupported ELF binding across: {srcs}"
+            )
+        elif len(strong) == 1:
+            obs_idx, src, _bind, payload = strong[0]
+            winners[sym] = (obs_idx, src, payload)
+        elif len(strong) > 1:
+            srcs = ", ".join(sorted(d[1] for d in strong))
+            ambiguous[sym] = (
+                f"ambiguous {kind_label} symbol {sym} has multiple strong (STB_GLOBAL) "
+                f"definitions: {srcs}"
+            )
+        elif len(weak) == 1:
+            obs_idx, src, _bind, payload = weak[0]
+            winners[sym] = (obs_idx, src, payload)
+        elif len(weak) > 1:
+            srcs = ", ".join(sorted(d[1] for d in weak))
+            ambiguous[sym] = (
+                f"ambiguous {kind_label} symbol {sym} has multiple weak (STB_WEAK) "
+                f"definitions without a strong override: {srcs}"
+            )
+    return winners, ambiguous
+
+
 def validate_compiled_references(
     context_path: Path,
     *,
@@ -11837,42 +12908,118 @@ def validate_compiled_references(
         generated_catalog_dir=generated_catalog_dir,
     )
 
+    # Resolve program-wide external ELF symbol ownership using strong (STB_GLOBAL) >
+    # weak (STB_WEAK) precedence so cross-unit joins are strictly order-independent
+    # and reject ambiguous ownership across array, scalar, function, and event joins (4932541839).
+    elf_sym_candidates: dict[str, list[tuple[int, str, str, None]]] = {}
+    for obs_idx, obs in enumerate(observations):
+        src = obs["selected_source"]
+        unit_ext_bindings: dict[str, str] = {
+            str(sym): str(bind)
+            for sym, bind in obs.get("global_symbol_bindings", {}).items()
+        }
+        for sym in obs.get("global_integer_arrays", ()):
+            unit_ext_bindings.setdefault(_base_elf_symbol(str(sym)), "global")
+        for sym in obs.get("global_incbin_stubbed_arrays", ()):
+            unit_ext_bindings.setdefault(_base_elf_symbol(str(sym)), "global")
+        for sym in obs.get("global_integer_scalars", ()):
+            unit_ext_bindings.setdefault(str(sym), "global")
+        for sym in obs.get("global_defined_functions", ()):
+            unit_ext_bindings.setdefault(str(sym), "global")
+        for sym in obs.get("global_event_script_names", ()):
+            unit_ext_bindings.setdefault(str(sym), "global")
+        for sym, bind in unit_ext_bindings.items():
+            elf_sym_candidates.setdefault(sym, []).append((obs_idx, src, bind, None))
+    elf_sym_winner, elf_sym_ambiguous = _resolve_external_definitions(
+        elf_sym_candidates, kind_label="external ELF"
+    )
+
     global_arrays: dict[str, tuple[str, list[int]]] = {}
+    ambiguous_global_arrays: dict[str, str] = {}
+    seen_global_array_keys: set[str] = set()
     global_scalars: dict[str, tuple[str, int]] = {}
+    ambiguous_global_scalars: dict[str, str] = {}
+    seen_global_scalar_keys: set[str] = set()
     global_array_elem_specs: dict[str, tuple[int, bool]] = {}
     global_mutable_arrays: set[str] = set()
+    global_mutable_scalars: set[str] = set()
     global_escaped_symbols: dict[str, str] = {}
+    global_data_escaped_symbols: dict[str, str] = {}
+    global_struct_scalar_edges: list[tuple[str, str, str]] = []
+    global_non_readonly_struct_holders: set[str] = set()
     global_incbin_arrays_map: dict[str, str] = {}
     global_relocated_arrays_map: dict[str, str] = {}
     global_const_writes: dict[str, list[int]] = {}
     global_nonconst_writes: dict[str, str] = {}
     global_scalar_const_writes: dict[str, list[int]] = {}
     global_scalar_nonconst_writes: dict[str, str] = {}
-    for obs in observations:
+    for obs_idx, obs in enumerate(observations):
         obs_unit_arrays = obs.get("integer_arrays", {})
         obs_global_arrays = obs.get("global_integer_arrays", {})
         obs_unit_scalars = obs.get("integer_scalars", {})
         obs_global_scalars = obs.get("global_integer_scalars", {})
         obs_static_syms = set(obs.get("static_written_symbols", ()))
+        obs_elem_specs = obs.get("global_array_elem_specs", {})
+        obs_mut_arrs = set(obs.get("mutable_global_arrays", ()))
+        obs_reloc_arrs = set(obs.get("global_relocated_integer_arrays", ()))
+        obs_mut_scals = set(obs.get("mutable_global_scalars", ()))
         for sym, values in obs_global_arrays.items():
+            seen_global_array_keys.add(sym)
+            base = _base_elf_symbol(sym)
+            if base in elf_sym_ambiguous:
+                ambiguous_global_arrays[sym] = elf_sym_ambiguous[base]
+                continue
+            winner = elf_sym_winner.get(base)
+            if winner is None or winner[0] != obs_idx:
+                continue
             global_arrays[sym] = (obs["selected_source"], list(values))
-        for sym, sval in obs_global_scalars.items():
-            global_scalars[sym] = (obs["selected_source"], int(sval))
-        for sym, espec in obs.get("global_array_elem_specs", {}).items():
+            espec = obs_elem_specs.get(sym)
             if isinstance(espec, (list, tuple)) and len(espec) == 2:
                 global_array_elem_specs[sym] = (int(espec[0]), bool(espec[1]))
-        for sym in obs.get("mutable_global_arrays", ()):
-            global_mutable_arrays.add(sym)
+            if sym in obs_mut_arrs:
+                global_mutable_arrays.add(sym)
+            if sym in obs_reloc_arrs:
+                global_relocated_arrays_map[sym] = obs["selected_source"]
+        for sym in obs.get("global_incbin_stubbed_arrays", ()):
+            seen_global_array_keys.add(sym)
+            base = _base_elf_symbol(sym)
+            if base in elf_sym_ambiguous:
+                ambiguous_global_arrays[sym] = elf_sym_ambiguous[base]
+                continue
+            winner = elf_sym_winner.get(base)
+            if winner is None or winner[0] != obs_idx:
+                continue
+            global_incbin_arrays_map[sym] = obs["selected_source"]
+        for sym, sval in obs_global_scalars.items():
+            seen_global_scalar_keys.add(sym)
+            if sym in elf_sym_ambiguous:
+                ambiguous_global_scalars[sym] = elf_sym_ambiguous[sym]
+                continue
+            winner = elf_sym_winner.get(sym)
+            if winner is None or winner[0] != obs_idx:
+                continue
+            global_scalars[sym] = (obs["selected_source"], int(sval))
+            if sym in obs_mut_scals:
+                global_mutable_scalars.add(sym)
         for sym in obs.get("escaped_globals", ()):
             if sym in obs_static_syms or (
                 sym in obs_unit_arrays and sym not in obs_global_arrays
+            ) or (
+                sym in obs_unit_scalars and sym not in obs_global_scalars
             ):
                 continue
             global_escaped_symbols.setdefault(sym, obs["selected_source"])
-        for sym in obs.get("global_incbin_stubbed_arrays", ()):
-            global_incbin_arrays_map[sym] = obs["selected_source"]
-        for sym in obs.get("global_relocated_integer_arrays", ()):
-            global_relocated_arrays_map[sym] = obs["selected_source"]
+        for sym in obs.get("data_escaped_globals", ()):
+            if sym in obs_static_syms or (
+                sym in obs_unit_scalars and sym not in obs_global_scalars
+            ):
+                continue
+            global_data_escaped_symbols.setdefault(sym, obs["selected_source"])
+        for edge in obs.get("struct_scalar_edges", ()):
+            if isinstance(edge, (list, tuple)) and len(edge) == 2:
+                global_struct_scalar_edges.append((str(edge[0]), str(edge[1]), obs["selected_source"]))
+        for h_nm in obs.get("non_readonly_struct_holders", ()):
+            global_non_readonly_struct_holders.add(str(h_nm))
         for gkey, gvals in obs.get("local_integer_arrays", {}).items():
             if gkey.startswith("<global>::"):
                 gsym = gkey[len("<global>::"):]
@@ -11909,8 +13056,31 @@ def validate_compiled_references(
                 ):
                     continue
                 global_scalar_nonconst_writes.setdefault(ssym, obs["selected_source"])
+    # Fail closed if a weak global array/scalar was overridden by an incompatible strong symbol.
+    for sym in seen_global_array_keys:
+        if sym in ambiguous_global_arrays or sym in global_arrays or sym in global_incbin_arrays_map:
+            continue
+        base = _base_elf_symbol(sym)
+        if base in elf_sym_winner:
+            ambiguous_global_arrays[sym] = (
+                f"external array {sym} is overridden by incompatible strong definition "
+                f"of {base} in {elf_sym_winner[base][1]}"
+            )
+    for sym in seen_global_scalar_keys:
+        if sym in ambiguous_global_scalars or sym in global_scalars:
+            continue
+        if sym in elf_sym_winner:
+            ambiguous_global_scalars[sym] = (
+                f"external scalar {sym} is overridden by incompatible strong definition "
+                f"in {elf_sym_winner[sym][1]}"
+            )
+    for h_nm, t_nm, h_src in global_struct_scalar_edges:
+        if h_nm in global_non_readonly_struct_holders:
+            global_data_escaped_symbols.setdefault(t_nm, h_src)
     for sym in global_mutable_arrays & global_escaped_symbols.keys():
         global_nonconst_writes.setdefault(sym, global_escaped_symbols[sym])
+    for sym in global_mutable_scalars & global_data_escaped_symbols.keys():
+        global_scalar_nonconst_writes.setdefault(sym, global_data_escaped_symbols[sym])
 
     def _require_active(value: int, source: str, desc: str) -> None:
         if not (0 <= value < target_count):
@@ -11918,6 +13088,162 @@ def validate_compiled_references(
                 f"{source}: native {desc} ({value} / 0x{value & 0xFFFF:04X}) is outside "
                 f"the active message set of {target_count} targets"
             )
+
+    def _is_unit_local_array(unit_obs: Mapping[str, Any], sym_name: str) -> bool:
+        return (
+            sym_name not in unit_obs.get("global_integer_arrays", {})
+            and sym_name not in unit_obs.get("global_incbin_stubbed_arrays", ())
+        )
+
+    def _is_unit_local_scalar(unit_obs: Mapping[str, Any], sym_name: str) -> bool:
+        return (
+            sym_name in unit_obs.get("integer_scalars", {})
+            and sym_name not in unit_obs.get("global_integer_scalars", {})
+        )
+
+    def _resolve_scalar_global_values(
+        unit_obs: Mapping[str, Any], sym_name: str
+    ) -> list[int] | None:
+        unit_scalars = unit_obs.get("integer_scalars", {})
+        unit_larr = unit_obs.get("local_integer_arrays", {})
+        sgkey = f"<scalar_global>::{sym_name}"
+        if _is_unit_local_scalar(unit_obs, sym_name):
+            init_v = int(unit_scalars[sym_name])
+            extra_sc = unit_larr.get(sgkey, ())
+            return [init_v] + [v for v in extra_sc if v != init_v]
+        if sym_name in ambiguous_global_scalars:
+            raise CompiledInputError(
+                f"{unit_obs['selected_source']}: {ambiguous_global_scalars[sym_name]}"
+            )
+        if sym_name in global_scalars:
+            init_v = int(global_scalars[sym_name][1])
+            return [init_v] + [
+                v for v in global_scalar_const_writes.get(sym_name, ()) if v != init_v
+            ]
+        if sgkey in unit_larr:
+            return [0] + [v for v in unit_larr[sgkey] if v != 0]
+        return None
+
+    def _entry_owner_binding(entry: Mapping[str, Any], owner_key: str) -> str | None:
+        binding = entry.get("owner_binding")
+        if binding is not None:
+            return str(binding)
+        owner_val = entry.get(owner_key)
+        if not owner_val:
+            return None
+        return "local" if str(owner_val).startswith("<local:") else "external"
+
+    def _is_overridden_weak_retained_field(cand_idx: int, item: Mapping[str, Any]) -> bool:
+        if not item.get("weak_definition") or _entry_owner_binding(item, "symbol") != "external":
+            return False
+        base = _base_elf_symbol(str(item.get("symbol", "")))
+        winner = elf_sym_winner.get(base)
+        return winner is not None and winner[0] != cand_idx
+
+    def _resolve_retained_field_values(
+        ref_obs_idx: int,
+        ref_obs: Mapping[str, Any],
+        ref: Mapping[str, Any],
+        *,
+        fail_on_unresolved_mutation: bool,
+    ) -> list[int]:
+        ref_sym = str(ref["symbol"])
+        rf_name = ref_sym[len("<retained_field:") : -1]
+        rf_struct_hint = ref.get("local_key")
+        rf_owner_sym = ref.get("owner_symbol")
+        rf_owner_binding = _entry_owner_binding(ref, "owner_symbol")
+        rf_src = ref_obs["selected_source"]
+        rf_vals: list[int] = []
+
+        def _owner_matches(
+            entry: Mapping[str, Any],
+            owner_key: str,
+            cand_obs_idx: int,
+        ) -> bool:
+            f_raw = str(entry.get("field", ""))
+            if f_raw != rf_name and f_raw.split("[", 1)[0] != rf_name:
+                return False
+            if rf_struct_hint and entry.get("struct") and entry.get("struct") != rf_struct_hint:
+                return False
+            if rf_owner_sym:
+                c_sym = entry.get(owner_key)
+                if not c_sym or c_sym != rf_owner_sym:
+                    return False
+                c_binding = _entry_owner_binding(entry, owner_key)
+                if rf_owner_binding == "local":
+                    if cand_obs_idx != ref_obs_idx or c_binding != "local":
+                        return False
+                elif rf_owner_binding == "external":
+                    if c_binding != "external":
+                        return False
+            return True
+
+        search_units = (
+            ((ref_obs_idx, ref_obs),)
+            if (rf_owner_sym and rf_owner_binding == "local")
+            else tuple(enumerate(observations))
+        )
+        for cand_idx, any_obs in search_units:
+            for rf in any_obs.get("retained_fields", ()):
+                if not _owner_matches(rf, "symbol", cand_idx):
+                    continue
+                if _entry_owner_binding(rf, "symbol") == "external":
+                    rf_base = _base_elf_symbol(str(rf.get("symbol", "")))
+                    if rf_base in elf_sym_ambiguous:
+                        raise CompiledInputError(f"{rf_src}: {elf_sym_ambiguous[rf_base]}")
+                    if _is_overridden_weak_retained_field(cand_idx, rf):
+                        continue
+                if rf.get("unresolved_mutation"):
+                    if fail_on_unresolved_mutation:
+                        raise CompiledInputError(
+                            f"{rf_src}: unresolved mutation of retained message field "
+                            f"{rf_name} passed to {ref['function']}"
+                        )
+                    continue
+                rv = int(rf["value"])
+                if rv not in rf_vals:
+                    rf_vals.append(rv)
+            for ft in any_obs.get("field_table_refs", ()):
+                if ft.get("unresolved_expr"):
+                    continue
+                if not _owner_matches(ft, "field_symbol", cand_idx):
+                    continue
+                ft_tsym = ft["symbol"]
+                ft_lkey = ft.get("local_key")
+                ft_larr = any_obs.get("local_integer_arrays", {})
+                ft_uarr = any_obs.get("integer_arrays", {})
+                if ft.get("is_scalar_global"):
+                    ft_vals: Sequence[int] = _resolve_scalar_global_values(any_obs, ft_tsym) or ()
+                elif ft_lkey is not None and ft_lkey in ft_larr:
+                    ft_vals = ft_larr[ft_lkey]
+                elif ft_tsym in ft_uarr and _is_unit_local_array(any_obs, ft_tsym):
+                    ft_vals = list(ft_uarr[ft_tsym]) + [
+                        v
+                        for v in ft_larr.get(f"<global>::{ft_tsym}", ())
+                        if v not in ft_uarr[ft_tsym]
+                    ]
+                elif ft_tsym in ambiguous_global_arrays:
+                    raise CompiledInputError(f"{rf_src}: {ambiguous_global_arrays[ft_tsym]}")
+                elif ft_tsym in global_arrays:
+                    ft_base = global_arrays[ft_tsym][1]
+                    ft_vals = list(ft_base) + [
+                        v for v in global_const_writes.get(ft_tsym, ()) if v not in ft_base
+                    ]
+                elif f"<global>::{ft_tsym}" in ft_larr:
+                    ft_vals = [0] + [v for v in ft_larr[f"<global>::{ft_tsym}"] if v != 0]
+                else:
+                    ft_vals = ()
+                ft_guarded = set(ft.get("guarded_sentinels", ()))
+                ft_delta = int(ft.get("offset_delta", 0))
+                ft_bc = ft.get("base_casts", ())
+                ft_oc = ft.get("casts", ())
+                for fv in ft_vals:
+                    if fv in ft_guarded:
+                        continue
+                    fe = _apply_c_int_casts(_apply_c_int_casts(fv, ft_bc) + ft_delta, ft_oc)
+                    if fe not in rf_vals:
+                        rf_vals.append(fe)
+        return rf_vals
 
     direct_count = 0
     shop_count = 0
@@ -11928,21 +13254,40 @@ def validate_compiled_references(
     cont_by_target: dict[int, list[EventContinuationModel]] = {}
 
     global_fn_def_obs: dict[str, Mapping[str, Any]] = {}
-    for _obs in observations:
+    ambiguous_global_functions: dict[str, str] = {}
+    seen_global_fn_names: set[str] = set()
+    for _obs_idx, _obs in enumerate(observations):
         for _gfn in _obs.get("global_defined_functions", ()):
+            seen_global_fn_names.add(_gfn)
+            if _gfn in elf_sym_ambiguous:
+                ambiguous_global_functions[_gfn] = elf_sym_ambiguous[_gfn]
+                continue
+            _winner = elf_sym_winner.get(_gfn)
+            if _winner is None or _winner[0] != _obs_idx:
+                continue
             global_fn_def_obs[_gfn] = _obs
+    for _gfn in seen_global_fn_names:
+        if _gfn in ambiguous_global_functions or _gfn in global_fn_def_obs:
+            continue
+        if _gfn in elf_sym_winner:
+            ambiguous_global_functions[_gfn] = (
+                f"external function {_gfn} is overridden by incompatible strong definition "
+                f"in {elf_sym_winner[_gfn][1]}"
+            )
 
     def _resolve_shop_offsets(
         obs: Mapping[str, Any], offset_table_name: str, fn_name: str, src: str
     ) -> list[int]:
-        # Resolve shop offset tables in the shop wrapper's defining TU (NOT the caller's TU)
-        # so an unrelated caller-local `static const gShopDialogueOffsetLut[]` cannot shadow
-        # the actual wrapper's offset table (4923049071).
-        if fn_name in obs.get("local_defined_functions", ()) or fn_name in obs.get(
-            "global_defined_functions", ()
-        ):
+        # Resolve shop offset tables in the shop wrapper's winning ELF defining TU (NOT the caller's TU
+        # or an overridden weak definition) so an unrelated caller-local `static const gShopDialogueOffsetLut[]`
+        # or overridden weak wrapper cannot shadow the linked wrapper's offset table (4923049071, 4932541839).
+        if fn_name in obs.get("local_defined_functions", ()):
             wrapper_obs: Mapping[str, Any] | None = obs
         else:
+            if fn_name in ambiguous_global_functions:
+                raise CompiledInputError(
+                    f"{src}: {ambiguous_global_functions[fn_name]} (called via {fn_name})"
+                )
             wrapper_obs = global_fn_def_obs.get(fn_name)
         gkey = f"<global>::{offset_table_name}"
         if wrapper_obs is not None:
@@ -11951,42 +13296,41 @@ def validate_compiled_references(
             w_unresolved_locals = set(wrapper_obs.get("unresolved_local_arrays", ()))
             w_incbin = set(wrapper_obs.get("incbin_stubbed_arrays", ()))
             w_reloc = set(wrapper_obs.get("relocated_integer_arrays", ()))
-            if offset_table_name in w_incbin:
-                raise CompiledInputError(
-                    f"{src}: INCBIN-backed offset table {offset_table_name} used by {fn_name} "
-                    "cannot be validated through stubbed observation"
-                )
-            if offset_table_name in w_reloc:
-                raise CompiledInputError(
-                    f"{src}: offset table {offset_table_name} used by {fn_name} contains "
-                    "relocated address-valued element(s)"
-                )
-            if offset_table_name in w_arrays:
-                is_external = offset_table_name in wrapper_obs.get("global_integer_arrays", {})
-                if gkey in w_unresolved_locals or (
-                    is_external and offset_table_name in global_nonconst_writes
-                ):
+            w_is_local = _is_unit_local_array(wrapper_obs, offset_table_name)
+            if w_is_local:
+                if offset_table_name in w_incbin:
                     raise CompiledInputError(
-                        f"{src}: mutable offset table {offset_table_name} used by {fn_name} "
-                        "has an unresolved non-constant write"
+                        f"{src}: INCBIN-backed offset table {offset_table_name} used by {fn_name} "
+                        "cannot be validated through stubbed observation"
                     )
-                vals = list(w_arrays[offset_table_name])
-                extra = (
-                    global_const_writes.get(offset_table_name, ())
-                    if is_external
-                    else w_local_arrays.get(gkey, ())
-                )
-                for wval in extra:
-                    if wval not in vals:
-                        vals.append(wval)
-                return vals
-            if gkey in w_unresolved_locals:
-                raise CompiledInputError(
-                    f"{src}: mutable offset table {offset_table_name} used by {fn_name} "
-                    "has an unresolved non-constant write"
-                )
-            if gkey in w_local_arrays:
-                return [0] + [v for v in w_local_arrays[gkey] if v != 0]
+                if offset_table_name in w_reloc:
+                    raise CompiledInputError(
+                        f"{src}: offset table {offset_table_name} used by {fn_name} contains "
+                        "relocated address-valued element(s)"
+                    )
+                if offset_table_name in w_arrays:
+                    if gkey in w_unresolved_locals:
+                        raise CompiledInputError(
+                            f"{src}: mutable offset table {offset_table_name} used by {fn_name} "
+                            "has an unresolved non-constant write"
+                        )
+                    vals = list(w_arrays[offset_table_name])
+                    for wval in w_local_arrays.get(gkey, ()):
+                        if wval not in vals:
+                            vals.append(wval)
+                    return vals
+                if offset_table_name in wrapper_obs.get("static_written_symbols", ()):
+                    if gkey in w_unresolved_locals:
+                        raise CompiledInputError(
+                            f"{src}: mutable offset table {offset_table_name} used by {fn_name} "
+                            "has an unresolved non-constant write"
+                        )
+                    if gkey in w_local_arrays:
+                        return [0] + [v for v in w_local_arrays[gkey] if v != 0]
+        if offset_table_name in ambiguous_global_arrays:
+            raise CompiledInputError(
+                f"{src}: {ambiguous_global_arrays[offset_table_name]} (used by {fn_name})"
+            )
         if offset_table_name in global_incbin_arrays_map:
             raise CompiledInputError(
                 f"{src}: cross-unit INCBIN-backed offset table {offset_table_name} "
@@ -12017,15 +13361,26 @@ def validate_compiled_references(
             )
         if offset_table_name in global_const_writes:
             return [0] + [v for v in global_const_writes[offset_table_name] if v != 0]
+        if wrapper_obs is not None:
+            w_local_arrays = wrapper_obs.get("local_integer_arrays", {})
+            w_unresolved_locals = set(wrapper_obs.get("unresolved_local_arrays", ()))
+            if gkey in w_unresolved_locals:
+                raise CompiledInputError(
+                    f"{src}: mutable offset table {offset_table_name} used by {fn_name} "
+                    "has an unresolved non-constant write"
+                )
+            if gkey in w_local_arrays:
+                return [0] + [v for v in w_local_arrays[gkey] if v != 0]
         return [0, 1, 2]
 
-    # Build unit-scoped EventScr IR maps and external-only global index so private
-    # static scripts never collide across units and exported wrappers resolve their
-    # own private callees inside their defining unit's scope.
+    # Build unit-scoped EventScr IR maps and ELF-resolved external-only global index so
+    # private static scripts never collide across units, strong scripts beat weak scripts
+    # independent of observation order, and ambiguous event script ownership fails closed.
     unit_ir_maps: dict[int, Mapping[str, Mapping[str, Any]]] = {}
     unit_global_event_names: dict[int, set[str]] = {}
     unit_local_non_call_refs: dict[int, set[str]] = {}
     global_event_ir: dict[str, tuple[int, Mapping[str, Any]]] = {}
+    overridden_weak_events: set[tuple[int, str]] = set()
     program_external_non_call_refs: set[str] = set()
     for obs_idx, obs in enumerate(observations):
         ev_ir_map = obs.get("event_script_ir", {})
@@ -12038,9 +13393,23 @@ def validate_compiled_references(
         program_external_non_call_refs.update(obs.get("non_call_referenced_events", ()))
         global_names = set(obs.get("global_event_script_names", ()))
         unit_global_event_names[obs_idx] = global_names
-        for ev_sym in global_names:
+        for ev_sym in sorted(global_names):
+            if ev_sym in elf_sym_ambiguous:
+                raise CompiledInputError(
+                    f"{obs['selected_source']}: {elf_sym_ambiguous[ev_sym]}"
+                )
+            ev_winner = elf_sym_winner.get(ev_sym)
+            if ev_winner is not None and ev_winner[0] != obs_idx:
+                overridden_weak_events.add((obs_idx, ev_sym))
+                continue
             if ev_sym in ev_ir_map:
                 global_event_ir[ev_sym] = (obs_idx, ev_ir_map[ev_sym])
+    for _ov_idx, _ov_sym in sorted(overridden_weak_events):
+        if _ov_sym not in global_event_ir and _ov_sym in elf_sym_winner:
+            raise CompiledInputError(
+                f"{observations[_ov_idx]['selected_source']}: external event script {_ov_sym} "
+                f"is overridden by incompatible strong definition in {elf_sym_winner[_ov_sym][1]}"
+            )
 
     asmc_queue_safe = _build_asmc_safe_checker(observations, mutating_field="queue_mutating_functions")
     asmc_slot_c_safe = _build_asmc_safe_checker(observations, mutating_field="slot_c_mutating_functions")
@@ -12080,6 +13449,8 @@ def validate_compiled_references(
             continue
         u_map = unit_ir_maps[obs_idx]
         for root_sym in ext_roots:
+            if (obs_idx, root_sym) in overridden_weak_events:
+                continue
             if root_sym in u_map:
                 cross_unit_event_results[(obs_idx, root_sym)] = _decode_eventscr_ir(
                     root_sym,
@@ -12087,6 +13458,7 @@ def validate_compiled_references(
                     root_unit=obs_idx,
                     unit_ir_maps=unit_ir_maps,
                     global_event_ir=global_event_ir,
+                    unit_global_event_names=unit_global_event_names,
                     called_targets_out=cross_unit_called_targets,
                     asmc_queue_safe=asmc_queue_safe,
                     asmc_slot_c_safe=asmc_slot_c_safe,
@@ -12101,7 +13473,7 @@ def validate_compiled_references(
         and not (sym in unit_global_event_names[oi] and sym in program_external_non_call_refs)
     }
 
-    unit_getters_by_idx, global_getters = _index_message_getters(observations)
+    unit_getters_by_idx, global_getters, global_defined_fns_v = _index_message_getters(observations)
     unit_defined_fns_by_idx_v = [
         (
             obs["selected_source"],
@@ -12126,6 +13498,13 @@ def validate_compiled_references(
         unit_arrays = obs["integer_arrays"]
 
         for stub_rec in obs.get("incbin_typed_consumers", ()):
+            stub_sym = str(stub_rec["symbol"])
+            if obs.get("global_symbol_bindings", {}).get(stub_sym) == "weak":
+                if stub_sym in elf_sym_ambiguous:
+                    raise CompiledInputError(f"{src}: {elf_sym_ambiguous[stub_sym]}")
+                stub_winner = elf_sym_winner.get(stub_sym)
+                if stub_winner is not None and stub_winner[0] != obs_idx:
+                    continue
             raise CompiledInputError(
                 f"{src}: INCBIN-backed {stub_rec['kind']} symbol {stub_rec['symbol']} "
                 "cannot be validated through stubbed observation"
@@ -12167,25 +13546,21 @@ def validate_compiled_references(
             if ref.get("is_scalar_global"):
                 unit_scalars = obs.get("integer_scalars", {})
                 sgkey = f"<scalar_global>::{sym}"
-                if sym in unit_scalars:
+                if _is_unit_local_scalar(obs, sym):
                     is_known_table = True
-                    is_external_sc = sym in obs.get("global_integer_scalars", {})
-                    if (not is_external_sc and sgkey in unresolved_locals) or (
-                        is_external_sc and sym in global_scalar_nonconst_writes
-                    ):
+                    if sgkey in unresolved_locals:
                         raise CompiledInputError(
                             f"{src}: mutable scalar global {sym} passed to "
                             f"{ref['function']} has an unresolved non-constant write"
                         )
                     values = [int(unit_scalars[sym])]
-                    extra_sc = (
-                        global_scalar_const_writes.get(sym, ())
-                        if is_external_sc
-                        else local_arrays.get(sgkey, ())
-                    )
-                    for wv in extra_sc:
+                    for wv in local_arrays.get(sgkey, ()):
                         if wv not in values:
                             values.append(wv)
+                elif sym in ambiguous_global_scalars:
+                    raise CompiledInputError(
+                        f"{src}: {ambiguous_global_scalars[sym]} (passed to {ref['function']})"
+                    )
                 elif sym in global_scalars:
                     is_known_table = True
                     if sym in global_scalar_nonconst_writes:
@@ -12213,34 +13588,32 @@ def validate_compiled_references(
                     f"{src}: finite automatic array {sym} in {caller} passed to "
                     f"{ref['function']} has an unresolved non-constant initializer"
                 )
-            elif sym in unit_incbin:
+            elif _is_unit_local_array(obs, sym) and sym in unit_incbin:
                 raise CompiledInputError(
                     f"{src}: INCBIN-backed message table {sym} passed to {ref['function']} "
                     "cannot be validated through stubbed observation"
                 )
-            elif sym in unit_reloc:
+            elif _is_unit_local_array(obs, sym) and sym in unit_reloc:
                 raise CompiledInputError(
                     f"{src}: finite integer table {sym} passed to {ref['function']} "
                     "contains relocated address-valued element(s)"
                 )
-            elif sym in unit_arrays:
+            elif _is_unit_local_array(obs, sym) and sym in unit_arrays:
                 is_known_table = True
                 gkey = f"<global>::{sym}"
-                is_external = sym in obs.get("global_integer_arrays", {})
-                if gkey in unresolved_locals or (is_external and sym in global_nonconst_writes):
+                if gkey in unresolved_locals:
                     raise CompiledInputError(
                         f"{src}: mutable integer table {sym} passed to "
                         f"{ref['function']} has an unresolved non-constant write"
                     )
                 values = list(unit_arrays[sym])
-                extra_writes = (
-                    global_const_writes.get(sym, ())
-                    if is_external
-                    else local_arrays.get(gkey, ())
-                )
-                for wval in extra_writes:
+                for wval in local_arrays.get(gkey, ()):
                     if wval not in values:
                         values.append(wval)
+            elif sym in ambiguous_global_arrays:
+                raise CompiledInputError(
+                    f"{src}: {ambiguous_global_arrays[sym]} (passed to {ref['function']})"
+                )
             elif sym in global_incbin_arrays_map:
                 raise CompiledInputError(
                     f"{src}: cross-unit INCBIN-backed message table {sym} (from "
@@ -12267,36 +13640,12 @@ def validate_compiled_references(
                         values.append(wval)
             elif sym.startswith("<retained_field:") and sym.endswith(">"):
                 # Validate retained message-field values passed to shop wrappers with gShopDialogueOffsetLut,
-                # scoped to the owning type/object so unrelated structs never pollute shop offsets (4928776779, 4929057540).
+                # scoped to the owning type, unit, and ELF binding so unrelated private static rows never
+                # pollute shop offsets (4928776779, 4929057540, 4931796856).
                 rf_name = sym[len("<retained_field:") : -1]
-                rf_struct_hint = ref.get("local_key")
-                rf_owner_sym = ref.get("owner_symbol")
-                rf_vals: list[int] = []
-
-                def _rf_matches(entry: Mapping[str, Any]) -> bool:
-                    f_raw = str(entry.get("field", ""))
-                    if f_raw != rf_name and f_raw.split("[", 1)[0] != rf_name:
-                        return False
-                    if rf_struct_hint and entry.get("struct") and entry.get("struct") != rf_struct_hint:
-                        return False
-                    if rf_owner_sym:
-                        e_sym = entry.get("symbol")
-                        if e_sym and e_sym != rf_owner_sym:
-                            return False
-                    return True
-
-                is_local_owner = bool(rf_owner_sym and str(rf_owner_sym).startswith("<local:"))
-                search_obs = (obs,) if is_local_owner else observations
-                for any_obs in search_obs:
-                    for rf in any_obs.get("retained_fields", ()):
-                        if _rf_matches(rf):
-                            if rf.get("unresolved_mutation"):
-                                raise CompiledInputError(
-                                    f"{src}: unresolved mutation of retained message field {rf_name} passed to {ref['function']}"
-                                )
-                            rv = int(rf["value"])
-                            if rv not in rf_vals:
-                                rf_vals.append(rv)
+                rf_vals = _resolve_retained_field_values(
+                    obs_idx, obs, ref, fail_on_unresolved_mutation=True
+                )
                 if not rf_vals:
                     if not ref.get("provenance_only"):
                         raise CompiledInputError(
@@ -12376,6 +13725,7 @@ def validate_compiled_references(
                 unit_symbol_field_values=unit_symbol_field_values_v,
                 global_symbol_field_values=global_symbol_field_values_v,
                 unit_defined_fns_by_idx=unit_defined_fns_by_idx_v,
+                global_defined_fns=global_defined_fns_v,
             )
             if resolved is None:
                 continue
@@ -12418,7 +13768,43 @@ def validate_compiled_references(
             values = None
             owner_src = src
             is_known_table = False
-            if local_key is not None and local_key in local_arrays:
+            if fref.get("is_scalar_global"):
+                unit_scalars = obs.get("integer_scalars", {})
+                sgkey = f"<scalar_global>::{sym}"
+                if _is_unit_local_scalar(obs, sym):
+                    is_known_table = True
+                    if sgkey in unresolved_locals:
+                        raise CompiledInputError(
+                            f"{src}: mutable scalar global {sym} assigned to "
+                            f"{field_desc} has an unresolved non-constant write"
+                        )
+                    init_v = int(unit_scalars[sym])
+                    values = [init_v] + [v for v in local_arrays.get(sgkey, ()) if v != init_v]
+                elif sym in ambiguous_global_scalars:
+                    raise CompiledInputError(
+                        f"{src}: {ambiguous_global_scalars[sym]} (assigned to {field_desc})"
+                    )
+                elif sym in global_scalars:
+                    is_known_table = True
+                    if sym in global_scalar_nonconst_writes:
+                        raise CompiledInputError(
+                            f"{src}: mutable scalar global {sym} assigned to "
+                            f"{field_desc} has an unresolved non-constant write"
+                        )
+                    owner_src, init_v = global_scalars[sym]
+                    values = [int(init_v)] + [
+                        v for v in global_scalar_const_writes.get(sym, ()) if v != int(init_v)
+                    ]
+                elif sgkey in unresolved_locals or sym in global_scalar_nonconst_writes:
+                    raise CompiledInputError(
+                        f"{src}: mutable scalar global {sym} assigned to "
+                        f"{field_desc} has an unresolved non-constant write"
+                    )
+                elif fref.get("strict_unresolved"):
+                    raise CompiledInputError(
+                        f"{src}: unresolved mutation of retained message field {field_desc}: {sym}"
+                    )
+            elif local_key is not None and local_key in local_arrays:
                 values = local_arrays[local_key]
                 is_known_table = True
             elif local_key is not None and local_key in unresolved_locals:
@@ -12426,34 +13812,32 @@ def validate_compiled_references(
                     f"{src}: finite automatic array {sym} in {caller} assigned to "
                     f"{field_desc} has an unresolved non-constant initializer"
                 )
-            elif sym in unit_incbin:
+            elif _is_unit_local_array(obs, sym) and sym in unit_incbin:
                 raise CompiledInputError(
                     f"{src}: INCBIN-backed message table {sym} assigned to {field_desc} "
                     "cannot be validated through stubbed observation"
                 )
-            elif sym in unit_reloc:
+            elif _is_unit_local_array(obs, sym) and sym in unit_reloc:
                 raise CompiledInputError(
                     f"{src}: finite integer table {sym} assigned to {field_desc} "
                     "contains relocated address-valued element(s)"
                 )
-            elif sym in unit_arrays:
+            elif _is_unit_local_array(obs, sym) and sym in unit_arrays:
                 is_known_table = True
                 gkey = f"<global>::{sym}"
-                is_external = sym in obs.get("global_integer_arrays", {})
-                if gkey in unresolved_locals or (is_external and sym in global_nonconst_writes):
+                if gkey in unresolved_locals:
                     raise CompiledInputError(
                         f"{src}: mutable integer table {sym} assigned to "
                         f"{field_desc} has an unresolved non-constant write"
                     )
                 values = list(unit_arrays[sym])
-                extra_writes = (
-                    global_const_writes.get(sym, ())
-                    if is_external
-                    else local_arrays.get(gkey, ())
-                )
-                for wval in extra_writes:
+                for wval in local_arrays.get(gkey, ()):
                     if wval not in values:
                         values.append(wval)
+            elif sym in ambiguous_global_arrays:
+                raise CompiledInputError(
+                    f"{src}: {ambiguous_global_arrays[sym]} (assigned to {field_desc})"
+                )
             elif sym in global_incbin_arrays_map:
                 raise CompiledInputError(
                     f"{src}: cross-unit INCBIN-backed message table {sym} (from "
@@ -12514,6 +13898,12 @@ def validate_compiled_references(
                 table_count += 1
 
         for item in obs["retained_fields"]:
+            if _entry_owner_binding(item, "symbol") == "external":
+                item_base = _base_elf_symbol(str(item.get("symbol", "")))
+                if item_base in elf_sym_ambiguous:
+                    raise CompiledInputError(f"{src}: {elf_sym_ambiguous[item_base]}")
+                if _is_overridden_weak_retained_field(obs_idx, item):
+                    continue
             if item.get("unresolved_mutation"):
                 raise CompiledInputError(
                     f"{src}: unresolved mutation of retained message field "
@@ -12533,7 +13923,10 @@ def validate_compiled_references(
         suppressed_syms = {
             sym for (oi, sym) in suppressed_cross_unit_helpers if oi == obs_idx
         }
-        skip_standalone = redecoded_syms | suppressed_syms
+        overridden_syms = {
+            sym for (oi, sym) in overridden_weak_events if oi == obs_idx
+        }
+        skip_standalone = redecoded_syms | suppressed_syms | overridden_syms
         eff_event_messages = [
             ev for ev in obs["event_messages"] if ev["symbol"] not in skip_standalone
         ]
@@ -12691,108 +14084,20 @@ def validate_compiled_references(
             else:
                 local_key = f"{caller}::{sym}" if caller else None
             if ref.get("is_scalar_global"):
-                unit_scalars = obs.get("integer_scalars", {})
-                sgkey = f"<scalar_global>::{sym}"
-                if sym in unit_scalars:
-                    is_ext_sc = sym in obs.get("global_integer_scalars", {})
-                    extra_sc = (
-                        global_scalar_const_writes.get(sym, ())
-                        if is_ext_sc
-                        else local_arrays.get(sgkey, ())
-                    )
-                    values = [int(unit_scalars[sym])] + [
-                        v for v in extra_sc if v != int(unit_scalars[sym])
-                    ]
-                elif sym in global_scalars:
-                    gs_init = int(global_scalars[sym][1])
-                    values = [gs_init] + [
-                        v for v in global_scalar_const_writes.get(sym, ()) if v != gs_init
-                    ]
-                else:
-                    values = None
+                values = _resolve_scalar_global_values(obs, sym)
             elif local_key is not None and local_key in local_arrays:
                 values = local_arrays[local_key]
-            elif sym in unit_arrays:
+            elif _is_unit_local_array(obs, sym) and sym in unit_arrays:
                 gkey = f"<global>::{sym}"
-                is_external = sym in obs.get("global_integer_arrays", {})
-                extra = (
-                    global_const_writes.get(sym, ())
-                    if is_external
-                    else local_arrays.get(gkey, ())
-                )
+                extra = local_arrays.get(gkey, ())
                 values = list(unit_arrays[sym]) + [v for v in extra if v not in unit_arrays[sym]]
             elif sym in global_arrays:
                 base_vals = global_arrays[sym][1]
                 values = list(base_vals) + [v for v in global_const_writes.get(sym, ()) if v not in base_vals]
             elif sym.startswith("<retained_field:") and sym.endswith(">"):
-                rf_name = sym[len("<retained_field:") : -1]
-                rf_struct_hint = ref.get("local_key")
-                rf_owner_sym = ref.get("owner_symbol")
-                rf_vals_tr: list[int] = []
-                is_local_owner = bool(rf_owner_sym and str(rf_owner_sym).startswith("<local:"))
-                search_obs = (obs,) if is_local_owner else observations
-                for any_obs in search_obs:
-                    for rf in any_obs.get("retained_fields", ()):
-                        f_raw = str(rf.get("field", ""))
-                        if f_raw != rf_name and f_raw.split("[", 1)[0] != rf_name:
-                            continue
-                        if rf_struct_hint and rf.get("struct") and rf.get("struct") != rf_struct_hint:
-                            continue
-                        if rf_owner_sym:
-                            e_sym = rf.get("symbol")
-                            if e_sym and e_sym != rf_owner_sym:
-                                continue
-                        if rf.get("unresolved_mutation"):
-                            continue
-                        rv = int(rf["value"])
-                        if rv not in rf_vals_tr:
-                            rf_vals_tr.append(rv)
-                    for ft in any_obs.get("field_table_refs", ()):
-                        if ft.get("unresolved_expr"):
-                            continue
-                        ft_raw = str(ft.get("field", ""))
-                        if ft_raw != rf_name and ft_raw.split("[", 1)[0] != rf_name:
-                            continue
-                        if rf_struct_hint and ft.get("struct") and ft.get("struct") != rf_struct_hint:
-                            continue
-                        if rf_owner_sym:
-                            ft_sym = ft.get("field_symbol")
-                            if ft_sym and ft_sym != rf_owner_sym:
-                                continue
-                        ft_tsym = ft["symbol"]
-                        ft_lkey = ft.get("local_key")
-                        ft_larr = any_obs.get("local_integer_arrays", {})
-                        ft_uarr = any_obs.get("integer_arrays", {})
-                        if ft_lkey is not None and ft_lkey in ft_larr:
-                            ft_vals = ft_larr[ft_lkey]
-                        elif ft_tsym in ft_uarr:
-                            ft_vals = list(ft_uarr[ft_tsym]) + [
-                                v for v in (
-                                    global_const_writes.get(ft_tsym, ())
-                                    if ft_tsym in any_obs.get("global_integer_arrays", {})
-                                    else ft_larr.get(f"<global>::{ft_tsym}", ())
-                                )
-                                if v not in ft_uarr[ft_tsym]
-                            ]
-                        elif ft_tsym in global_arrays:
-                            ft_base = global_arrays[ft_tsym][1]
-                            ft_vals = list(ft_base) + [
-                                v for v in global_const_writes.get(ft_tsym, ()) if v not in ft_base
-                            ]
-                        elif f"<global>::{ft_tsym}" in ft_larr:
-                            ft_vals = [0] + [v for v in ft_larr[f"<global>::{ft_tsym}"] if v != 0]
-                        else:
-                            ft_vals = ()
-                        ft_guarded = set(ft.get("guarded_sentinels", ()))
-                        ft_delta = int(ft.get("offset_delta", 0))
-                        ft_bc = ft.get("base_casts", ())
-                        ft_oc = ft.get("casts", ())
-                        for fv in ft_vals:
-                            if fv in ft_guarded:
-                                continue
-                            fe = _apply_c_int_casts(_apply_c_int_casts(fv, ft_bc) + ft_delta, ft_oc)
-                            if fe not in rf_vals_tr:
-                                rf_vals_tr.append(fe)
+                rf_vals_tr = _resolve_retained_field_values(
+                    obs_idx, obs, ref, fail_on_unresolved_mutation=False
+                )
                 values = rf_vals_tr if rf_vals_tr else None
             elif f"<global>::{sym}" in local_arrays:
                 values = [0] + [v for v in local_arrays[f"<global>::{sym}"] if v != 0]
@@ -12829,6 +14134,7 @@ def validate_compiled_references(
                 unit_symbol_field_values=unit_symbol_field_values_v,
                 global_symbol_field_values=global_symbol_field_values_v,
                 unit_defined_fns_by_idx=unit_defined_fns_by_idx_v,
+                global_defined_fns=global_defined_fns_v,
             )
             if resolved is None:
                 continue
@@ -12857,6 +14163,8 @@ def validate_compiled_references(
                 if 0 <= eff < target_count:
                     dest.add(eff)
         for item in obs["retained_fields"]:
+            if _is_overridden_weak_retained_field(obs_idx, item):
+                continue
             val = item["value"]
             if val < 0 or val >= target_count:
                 continue
@@ -12891,16 +14199,13 @@ def validate_compiled_references(
             base_casts = fref.get("base_casts", ())
             outer_casts = fref.get("casts", ())
             local_key = fref.get("local_key")
-            if local_key is not None and local_key in local_arrays:
+            if fref.get("is_scalar_global"):
+                values = _resolve_scalar_global_values(obs, sym)
+            elif local_key is not None and local_key in local_arrays:
                 values = local_arrays[local_key]
-            elif sym in unit_arrays:
+            elif _is_unit_local_array(obs, sym) and sym in unit_arrays:
                 gkey = f"<global>::{sym}"
-                is_external = sym in obs.get("global_integer_arrays", {})
-                extra = (
-                    global_const_writes.get(sym, ())
-                    if is_external
-                    else local_arrays.get(gkey, ())
-                )
+                extra = local_arrays.get(gkey, ())
                 values = list(unit_arrays[sym]) + [v for v in extra if v not in unit_arrays[sym]]
             elif sym in global_arrays:
                 base_vals = global_arrays[sym][1]
@@ -12949,7 +14254,10 @@ def validate_compiled_references(
         suppressed_syms = {
             sym for (oi, sym) in suppressed_cross_unit_helpers if oi == obs_idx
         }
-        skip_standalone = redecoded_syms | suppressed_syms
+        overridden_syms = {
+            sym for (oi, sym) in overridden_weak_events if oi == obs_idx
+        }
+        skip_standalone = redecoded_syms | suppressed_syms | overridden_syms
         eff_conts = [
             ec for ec in obs["event_continuations"] if ec["symbol"] not in skip_standalone
         ]

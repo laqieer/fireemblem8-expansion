@@ -609,3 +609,55 @@ class FinalControlStreamTests(unittest.TestCase):
             "[CTRL:0001]这不是战争，而是屠杀！",
             zh[0x0AA1].source_text,
         )
+
+    def test_strict_tokenizer_enforces_color_lut_operand_bounds(self):
+        # src/scene.c:TalkInterpret routes 0x80 0x00..0x03 operands into Text_SetColor ->
+        # GetColorLut, indexing the 13-entry s2bppTo4bppLutTable (0x00..0x0C, 4931796738).
+        for subop in (0x00, 0x01, 0x02, 0x03):
+            for valid_color in (0x00, 0x01, 0x0C):
+                payload = bytes((0x80, subop, valid_color, 0x41, 0x00))
+                tokens = tokenize_payload(
+                    payload,
+                    source_name="valid color",
+                    strict_opcodes=True,
+                )
+                self.assertEqual(tokens[0].kind, "extended")
+                self.assertEqual(tokens[0].scalar, subop)
+                self.assertEqual(tokens[0].argument, valid_color)
+                tokens_en = tokenize_payload(
+                    payload,
+                    source_name="valid native color",
+                    native_english=True,
+                )
+                self.assertEqual(tokens_en[0].argument, valid_color)
+
+            for bad_color in (0x0D, 0x10, 0xFF):
+                payload = bytes((0x80, subop, bad_color, 0x41, 0x00))
+                with self.subTest(subop=subop, bad_color=bad_color):
+                    with self.assertRaisesRegex(ControlStreamError, "out-of-range color operand"):
+                        tokenize_payload(
+                            payload,
+                            source_name="bad color",
+                            strict_opcodes=True,
+                        )
+                    with self.assertRaisesRegex(ControlStreamError, "out-of-range color operand"):
+                        tokenize_payload(
+                            payload,
+                            source_name="bad native color",
+                            native_english=True,
+                        )
+                    with self.assertRaisesRegex(ControlStreamError, "out-of-range color operand"):
+                        validate_final_payload(
+                            payload,
+                            english_payload=b"A\x00",
+                            target_id=0x0001,
+                            locale="ja",
+                            control_domain=CONTROL_DOMAIN_FE8U,
+                            portrait_map=self.portrait_map,
+                            talk_metrics=TalkFontMetrics(
+                                locale="ja",
+                                ascii_widths={ord("A"): 6},
+                                cjk_widths={},
+                            ),
+                        )
+
