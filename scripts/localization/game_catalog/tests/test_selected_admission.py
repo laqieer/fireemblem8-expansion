@@ -3449,6 +3449,28 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             self.assertEqual({m.continuation_count for m in conts_z[1]}, {1})
             self.assertEqual({m.continuation_count for m in conts_z[2]}, {1})
 
+            # 32 (Round-27). CALL(helper + offset) starts Event09_Goto label search from the
+            # CALL destination entry_pc (not array index 0), catching dangling ID 99 after entry!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gOffsetLabelHelper[] = {\n"
+                "    LABEL(1)\n"
+                "    TEXTSHOW(1)\n"
+                "    ENDA\n"
+                "    GOTO(1)\n"
+                "    LABEL(1)\n"
+                "    TEXTSHOW(99)\n"
+                "    ENDA\n"
+                "};\n"
+                "const EventScr gOffsetLabelCaller[] = {\n"
+                "    CALL(gOffsetLabelHelper + 3)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()
