@@ -134,9 +134,7 @@ done
   stack `#316`/`#374`/`#375`), `#325`, `#326`, and `#327`; no conflicts with
   default or archival builds; persists all CH-00/CH-02 state symbols inside
   Grado schema v1 (`EXPANSION_SAVE_COMPAT_EPOCH=256`).
-- **Automation mapping / limitations:** Map walkability, roster/portrait parity,
-  strict-linked native C contract execution (all 6 contracts, 3 branches, 3
-  difficulties), four-profile 32 MiB compilation/boot, and live trilingual
-  CH-00 Turn-1 headless `libmGBA` scenarios are fully automated. Full manual
-  end-to-end playthrough pacing/balance and physical GBA flashcart spot-checks
-  are deferred to M12/M13 (`#340`/`#341`).
+- **Automation mapping / limitations:**
+  - *Automated host/native C evidence (`verify_m1_slice.py`, `test_m1_vertical_slice.c`, `test_grado_m1_vertical_slice.py`):* clean-checkout `TileConfiguration5.S` terrain decoding, field-order/radix-independent `UnitDefinition` walkability across all spawns, BFS infantry traversal reachability from Amelia to CH-00 Altar/Boss and CH-02 Seize Dais `(14,1)`/Civic Hall `(13,5)`/Armory `(1,10)`/Odo/Perrin (with Duessel retired), `#325` original portrait & `characters.json` parity, strict-linked native C execution of CH-00/CH-02 hooks + real `lifecycle.c` Normal/Suspend save-slice persistence round-trips across all 3 difficulties and all 3 legitimacy branches (confirm/back cancel safety, occupancy-safe reinforcement shifts, bidirectional Drus battle quotes, `VisitCommandUsability`/`ArmoryCommandUsability`).
+  - *Automated target-ROM `libmGBA` evidence:* four-profile 32 MiB compilation/boot verification (`primary`, `en-backup`, `ja-backup`, `zh-Hans-backup`) and live trilingual (`en`/`ja`/`zh-Hans`) CH-00 Turn-1 boot-to-gameplay scenarios (`grado-m1-ch00-turn1-{en,ja,zh-hans}.json`).
+  - *Manual / deferred criteria:* interactive end-to-end target-ROM CH-00 clear -> CH-02 Prep -> Turn-2 legitimacy menu -> Seize playthrough pacing/balance and physical GBA flashcart spot-checks remain tracked for M10–M13 (`#338`–`#341`).

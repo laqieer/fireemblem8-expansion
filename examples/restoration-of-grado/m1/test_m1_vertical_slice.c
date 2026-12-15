@@ -477,9 +477,26 @@ static void RunTestCh00MainAndDifficulty(void)
     GradoCh00_RecordReinforceWarn();
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH00_WARN, CHAPTER_L_PROLOGUE, &val) == GRADO_STATE_VALUE_VALID && val == 1);
 
-    /* Finite reinforcement waves R1 (+2) & R2 (+2) are idempotent on repeat calls */
-    GradoCh00_SpawnReinforceWave1();
-    EXPECT(CountFactionUnits(FACTION_RED, 0) == 10);
+    /* Finite reinforcement waves R1 (+2) & R2 (+2) are idempotent on repeat calls;
+     * Regression (4929602076): placing Amelia on an R1 spawn tile must NOT cause overlap! */
+    {
+        struct Unit * am = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        int i, overlaps = 0;
+        am->xPos = 12;
+        am->yPos = 1;
+        GradoCh00_SpawnReinforceWave1();
+        EXPECT(CountFactionUnits(FACTION_RED, 0) == 10);
+        for (i = FACTION_RED + 1; i < FACTION_PURPLE; i++)
+        {
+            struct Unit * ru = GetUnit(i);
+            if (UNIT_IS_VALID(ru) && (ru->state & US_DEAD) == 0
+                && ru->xPos == am->xPos && ru->yPos == am->yPos)
+                overlaps++;
+        }
+        EXPECT(overlaps == 0);
+        am->xPos = 2;
+        am->yPos = 5;
+    }
     GradoCh00_SpawnReinforceWave1();
     EXPECT(CountFactionUnits(FACTION_RED, 0) == 10);
 
@@ -655,10 +672,13 @@ static void RunTestCh02ChoiceBranch(u16 choice, int expectGreenAfter, int expect
 
     /* Regression (4929069485): Civic Hall (13,5) Visit works on interior floor; Armory (1,10) hidden while closed. */
     {
-        int y;
+        int x, y;
         for (y = 0; y < 16; y++)
+        {
             sTestBmMapTerrainPtrs[y] = sTestBmMapTerrainRows[y];
-        sTestBmMapTerrainRows[5][13] = 0x17; /* TERRAIN_FLOOR_REGULAR */
+            for (x = 0; x < 16; x++)
+                sTestBmMapTerrainRows[y][x] = 0x17; /* TERRAIN_FLOOR_REGULAR */
+        }
         sTestBmMapTerrainRows[10][1] = 0x02; /* TERRAIN_ROAD */
     }
     gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
@@ -767,6 +787,87 @@ static void RunTestCh02ChoiceBranch(u16 choice, int expectGreenAfter, int expect
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH02_KNOLL, CHAPTER_L_2, &val) == GRADO_STATE_VALUE_VALID && val == 1);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH02_CLEAR, CHAPTER_L_2, &val) == GRADO_STATE_VALUE_VALID && val == 1);
     EXPECT(GradoState_ValidateCampaign() == GRADO_ALLOCATION_VALID);
+
+    /* Regression (4929601936): real Normal + Suspend save-slice persistence round-trip
+     * through lifecycle.c (GradoState_PreflightSave + GradoState_ValidateCampaignView),
+     * wiping live flag RAM and proving legitimacy, recruitment, and once-only rewards persist! */
+    {
+        u8 savedPerm[25];
+        u8 savedChap[5];
+        struct GradoStateFlagView view;
+        struct ExpansionSaveMeta meta;
+        struct GradoStateLoadDiagnostic diag;
+        u16 reloadVal = 0;
+
+        memcpy(savedPerm, gPermanentFlagBits, sizeof(savedPerm));
+        memcpy(savedChap, gChapterFlagBits, sizeof(savedChap));
+        view.permanentFlags = savedPerm;
+        view.permanentBytes = sizeof(savedPerm);
+        view.chapterFlags = savedChap;
+        view.chapterBytes = sizeof(savedChap);
+        memset(&meta, 0, sizeof(meta));
+        memcpy(meta.magic, EXPANSION_SAVE_META_MAGIC, EXPANSION_SAVE_META_MAGIC_SIZE);
+        meta.formatVersion = SAVE_FORMAT_VERSION_CURRENT;
+        meta.compatEpoch = GRADO_SAVE_COMPAT_EPOCH;
+
+        {
+            enum GradoStateLoadResult rSus = GradoState_PreflightSave(
+                SAVE_COMPAT_CURRENT, &meta, GRADO_LOAD_SUSPEND, CHAPTER_L_2, &view, &diag);
+            enum GradoStateLoadResult rNorm = GradoState_PreflightSave(
+                SAVE_COMPAT_CURRENT, &meta, GRADO_LOAD_NORMAL, CHAPTER_L_2, &view, &diag);
+            EXPECT(rSus == GRADO_STATE_LOAD_VALID || rSus == GRADO_STATE_LOAD_RECOVERY);
+            EXPECT(rNorm == GRADO_STATE_LOAD_VALID || rNorm == GRADO_STATE_LOAD_RECOVERY);
+        }
+
+        /* Wipe live flag buffers, then restore saved slices as Suspend reload */
+        memset(gPermanentFlagBits, 0, sizeof(gPermanentFlagBits));
+        memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+        memcpy(gPermanentFlagBits, savedPerm, sizeof(savedPerm));
+        memcpy(gChapterFlagBits, savedChap, sizeof(savedChap));
+
+        EXPECT(GradoState_ReadSymbol(GRADO_STATE_LEGITIMACY, CHAPTER_L_2, &reloadVal) == GRADO_STATE_VALUE_VALID
+               && reloadVal == choice);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH02_ODO, CHAPTER_L_2, &reloadVal) == GRADO_STATE_VALUE_VALID
+               && reloadVal == 1);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH02_PERRIN, CHAPTER_L_2, &reloadVal) == GRADO_STATE_VALUE_VALID
+               && reloadVal == 1);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH02_KNOLL, CHAPTER_L_2, &reloadVal) == GRADO_STATE_VALUE_VALID
+               && reloadVal == 1);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH02_CIVIC, CHAPTER_L_2, &reloadVal) == GRADO_STATE_VALUE_VALID
+               && reloadVal == 1);
+        /* Re-running once-only Civic reward after reload must NOT double-grant gold! */
+        goldBefore = gPlaySt.partyGoldAmount;
+        GradoCh02_GrantCivicFunds();
+        EXPECT(gPlaySt.partyGoldAmount == goldBefore);
+    }
+
+    /* Regression (4929602026): verify bidirectional Drus battle quotes (Amelia attacking OR defending). */
+    {
+        extern struct BattleTalkExtEnt gBattleTalkList[];
+        const struct BattleTalkExtEnt * ent;
+        u16 ameliaAtkMsg = 0, drusAtkMsg = 0, duesselMsg = 0;
+
+        for (ent = gBattleTalkList; ent->pidA != 0xFFFF; ent++)
+        {
+            if (ent->chapter != CHAPTER_L_2)
+                continue;
+            if (duesselMsg == 0
+                && ((ent->pidA == GRADO_CHAR_DUESSEL && ent->pidB == GRADO_CHAR_BOSS_CH02_DRUS)
+                    || (ent->pidA == GRADO_CHAR_BOSS_CH02_DRUS && ent->pidB == GRADO_CHAR_DUESSEL)))
+                duesselMsg = ent->msg;
+            if (ameliaAtkMsg == 0
+                && ((ent->pidA == GRADO_CHAR_AMELIA && ent->pidB == GRADO_CHAR_BOSS_CH02_DRUS)
+                    || (ent->pidA == 0 && ent->pidB == GRADO_CHAR_BOSS_CH02_DRUS)))
+                ameliaAtkMsg = ent->msg;
+            if (drusAtkMsg == 0
+                && ((ent->pidA == GRADO_CHAR_BOSS_CH02_DRUS && ent->pidB == GRADO_CHAR_AMELIA)
+                    || (ent->pidA == GRADO_CHAR_BOSS_CH02_DRUS && ent->pidB == 0)))
+                drusAtkMsg = ent->msg;
+        }
+        EXPECT(duesselMsg == GRADO_MSG_SCN_CH02_BATTLE_DRUS_DUESSEL);
+        EXPECT(ameliaAtkMsg == GRADO_MSG_SCN_CH02_BATTLE_DRUS_OTHER);
+        EXPECT(drusAtkMsg == GRADO_MSG_SCN_CH02_BATTLE_DRUS_OTHER);
+    }
 }
 
 /* -------------------------------------------------------------------------

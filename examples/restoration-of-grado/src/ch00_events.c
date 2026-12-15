@@ -531,6 +531,110 @@ void GradoCh00_CheckCortegeStatus(void)
     }
 }
 
+static int Grado_IsTileOccupied(int x, int y)
+{
+    int i;
+
+    for (i = 1; i < FACTION_PURPLE; i++)
+    {
+        struct Unit * unit = GetUnit(i);
+        if (!UNIT_IS_VALID(unit))
+            continue;
+        if (unit->state & (US_DEAD | US_HIDDEN | US_NOT_DEPLOYED | US_RESCUED))
+            continue;
+        if (unit->xPos == x && unit->yPos == y)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static int Grado_IsTileWalkableForSpawn(int x, int y)
+{
+    u8 tid;
+
+    if (x < 0 || y < 0 || x >= gBmMapSize.x || y >= gBmMapSize.y)
+        return FALSE;
+    if (gBmMapTerrain == NULL || gBmMapTerrain[y] == NULL)
+        return TRUE;
+    tid = gBmMapTerrain[y][x];
+    switch (tid)
+    {
+        case 0x00: /* TERRAIN_NONE */
+        case 0x19: /* TERRAIN_FENCE_REGULAR */
+        case 0x1A: /* TERRAIN_WALL_REGULAR */
+        case 0x1B: /* TERRAIN_WALL_DAMAGED */
+        case 0x1E: /* TERRAIN_DOOR */
+        case 0x22: /* TERRAIN_ROOF */
+        case 0x26: /* TERRAIN_CLIFF */
+        case 0x32: /* TERRAIN_FENCE_32 */
+        case 0x3F: /* TERRAIN_BRACE */
+        case 0x40: /* TERRAIN_MAST */
+            return FALSE;
+        default:
+            return TRUE;
+    }
+}
+
+/* Occupancy-aware reinforcement loader (4929602076): places each unit on its
+ * target tile if free, otherwise searches nearest walkable unoccupied tile
+ * within Manhattan radius 1..4 so reinforcements never overwrite occupying units. */
+void Grado_LoadUnitsSafe(const struct UnitDefinition * defs)
+{
+    const struct UnitDefinition * d;
+
+    if (defs == NULL)
+        return;
+
+    for (d = defs; d->charIndex != 0; d++)
+    {
+        struct UnitDefinition single[2];
+        int tx = d->xPosition;
+        int ty = d->yPosition;
+        int found = FALSE;
+
+        if (!Grado_IsTileOccupied(tx, ty) && Grado_IsTileWalkableForSpawn(tx, ty))
+        {
+            found = TRUE;
+        }
+        else
+        {
+            int radius;
+            for (radius = 1; radius <= 4 && !found; radius++)
+            {
+                int dx;
+                for (dx = -radius; dx <= radius && !found; dx++)
+                {
+                    int rem = radius - (dx < 0 ? -dx : dx);
+                    int s;
+                    for (s = -1; s <= 1; s += 2)
+                    {
+                        int nx = tx + dx;
+                        int ny = ty + s * rem;
+                        if (Grado_IsTileWalkableForSpawn(nx, ny) && !Grado_IsTileOccupied(nx, ny))
+                        {
+                            tx = nx;
+                            ty = ny;
+                            found = TRUE;
+                            break;
+                        }
+                        if (rem == 0)
+                            break;
+                    }
+                }
+            }
+        }
+
+        if (!found)
+            continue;
+
+        single[0] = *d;
+        single[0].xPosition = tx;
+        single[0].yPosition = ty;
+        single[1] = (struct UnitDefinition){ 0 };
+        LoadUnits(single);
+    }
+}
+
 void GradoCh00_SpawnReinforceWave1(void)
 {
     if (CheckFlag(EVFLAG_TMP(11)))
@@ -540,15 +644,15 @@ void GradoCh00_SpawnReinforceWave1(void)
     {
         if (gPlaySt.chapterTurnNumber < 4)
             return;
-        LoadUnits(sGradoCh00Reinforce1Easy);
+        Grado_LoadUnitsSafe(sGradoCh00Reinforce1Easy);
     }
     else if (GradoCh00_IsHardMode())
     {
-        LoadUnits(sGradoCh00Reinforce1Hard);
+        Grado_LoadUnitsSafe(sGradoCh00Reinforce1Hard);
     }
     else
     {
-        LoadUnits(sGradoCh00Reinforce1Normal);
+        Grado_LoadUnitsSafe(sGradoCh00Reinforce1Normal);
     }
     SetFlag(EVFLAG_TMP(11));
 }
@@ -559,9 +663,9 @@ void GradoCh00_SpawnReinforceWave2(void)
         return;
 
     if (GradoCh00_IsHardMode())
-        LoadUnits(sGradoCh00Reinforce2Hard);
+        Grado_LoadUnitsSafe(sGradoCh00Reinforce2Hard);
     else
-        LoadUnits(sGradoCh00Reinforce2Normal);
+        Grado_LoadUnitsSafe(sGradoCh00Reinforce2Normal);
     SetFlag(EVFLAG_TMP(12));
 }
 

@@ -62,6 +62,7 @@ extern CONST_DATA struct ChapterEventGroup gGradoCh00Events;
 extern CONST_DATA struct ChapterEventGroup gGradoCh02Events;
 
 /* Typed C hooks shared by event scripts and native M1 tests. */
+void Grado_LoadUnitsSafe(const struct UnitDefinition * defs);
 void GradoCh00_InitOpeningState(void);
 void GradoCh00_RecordOmenFlag(void);
 void GradoCh00_RecordReinforceWarn(void);

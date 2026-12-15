@@ -28,7 +28,13 @@ CONST_DATA struct BattleTalkExtEnt gBattleTalkList[] = {
         .flag = EVFLAG_BATTLE_QUOTES,
         .msg = GRADO_MSG_SCN_CH00_BATTLE_RAIDER_OTHER,
     },
-    /* CH-02: BOSS-CH02-DRUS battle quotes (Duessel when active, otherwise generic). */
+    {
+        .pidB = GRADO_CHAR_BOSS_CH00_RAIDER,
+        .chapter = CHAPTER_L_PROLOGUE,
+        .flag = EVFLAG_BATTLE_QUOTES,
+        .msg = GRADO_MSG_SCN_CH00_BATTLE_RAIDER_OTHER,
+    },
+    /* CH-02: BOSS-CH02-DRUS battle quotes (Duessel when active, otherwise generic in both directions). */
     {
         .pidA = GRADO_CHAR_DUESSEL,
         .pidB = GRADO_CHAR_BOSS_CH02_DRUS,
@@ -38,6 +44,12 @@ CONST_DATA struct BattleTalkExtEnt gBattleTalkList[] = {
     },
     {
         .pidA = GRADO_CHAR_BOSS_CH02_DRUS,
+        .chapter = CHAPTER_L_2,
+        .flag = EVFLAG_BATTLE_QUOTES,
+        .msg = GRADO_MSG_SCN_CH02_BATTLE_DRUS_OTHER,
+    },
+    {
+        .pidB = GRADO_CHAR_BOSS_CH02_DRUS,
         .chapter = CHAPTER_L_2,
         .flag = EVFLAG_BATTLE_QUOTES,
         .msg = GRADO_MSG_SCN_CH02_BATTLE_DRUS_OTHER,

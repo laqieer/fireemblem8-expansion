@@ -206,6 +206,7 @@ def check_map_walkability(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             "TERRAIN_FENCE_REGULAR",
             "TERRAIN_WALL_REGULAR",
             "TERRAIN_WALL_DAMAGED",
+            "TERRAIN_DOOR",
             "TERRAIN_ROOF",
             "TERRAIN_CLIFF",
             "TERRAIN_FENCE_32",
@@ -229,6 +230,21 @@ def check_map_walkability(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     if ch02_dais_t != throne_id:
         raise M1VerificationError(f"CH02 Seize Dais (14,1) terrain 0x{ch02_dais_t:02X} != TERRAIN_THRONE (0x{throne_id:02X})")
 
+    def _bfs_reachable(w: int, h: int, grid: list[list[int]], start: tuple[int, int]) -> set[tuple[int, int]]:
+        sx, sy = start
+        if not (0 <= sx < w and 0 <= sy < h) or tc5[grid[sy][sx]] in impassable:
+            return set()
+        seen = {(sx, sy)}
+        q = [(sx, sy)]
+        while q:
+            cx, cy = q.pop(0)
+            for nx, ny in ((cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)):
+                if 0 <= nx < w and 0 <= ny < h and (nx, ny) not in seen:
+                    if tc5[grid[ny][nx]] not in impassable:
+                        seen.add((nx, ny))
+                        q.append((nx, ny))
+        return seen
+
     def _validate_chapter(label: str, w: int, h: int, grid: list[list[int]], src: str) -> dict[str, Any]:
         coords = _extract_unit_coords(src)
         if not coords:
@@ -250,6 +266,23 @@ def check_map_walkability(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
 
     r00 = _validate_chapter("CH00", ch00_w, ch00_h, ch00_grid, ch00_src)
     r02 = _validate_chapter("CH02", ch02_w, ch02_h, ch02_grid, ch02_src)
+
+    # Prove Amelia's infantry movement reaches every required objective, boss, and visit tile
+    # without needing closed-door map changes or Duessel (4929601860).
+    ch00_reach = _bfs_reachable(ch00_w, ch00_h, ch00_grid, (2, 5))
+    for lbl, pt in (("Altar", (4, 3)), ("Boss Raider", (12, 4))):
+        if pt not in ch00_reach:
+            raise M1VerificationError(f"CH00 Amelia (2,5) cannot traverse to {lbl} {pt} (reached {len(ch00_reach)} tiles)")
+    ch02_reach = _bfs_reachable(ch02_w, ch02_h, ch02_grid, (5, 10))
+    for lbl, pt in (
+        ("Seize Dais", (14, 1)),
+        ("Civic Hall", (13, 5)),
+        ("Capital Armory", (1, 10)),
+        ("Odo", (7, 4)),
+        ("Perrin", (4, 7)),
+    ):
+        if pt not in ch02_reach:
+            raise M1VerificationError(f"CH02 Amelia (5,10) cannot traverse to {lbl} {pt} (reached {len(ch02_reach)} tiles)")
     return {"ch00": r00, "ch02": r02, "ch00_altar_throne": True, "ch02_dais_throne": True}
 
 
@@ -362,6 +395,7 @@ def check_native_c_suite(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             ("state", repo_root / "examples/restoration-of-grado/src/state.c"),
             ("values", repo_root / "examples/restoration-of-grado/src/values.c"),
             ("campaign_state", repo_root / "examples/restoration-of-grado/src/campaign_state.c"),
+            ("lifecycle", repo_root / "examples/restoration-of-grado/src/lifecycle.c"),
             ("native_flags", repo_root / "examples/restoration-of-grado/src/native_flags.c"),
             ("bmdifficulty", repo_root / "examples/restoration-of-grado/providers/bmdifficulty.c"),
             ("bmmenu", repo_root / "examples/restoration-of-grado/providers/bmmenu.c"),

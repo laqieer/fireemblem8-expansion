@@ -773,11 +773,11 @@ void GradoCh02_SpawnReinforceWave1(void)
         leg = GRADO_LEGITIMACY_COUNCIL;
 
     if (leg == GRADO_LEGITIMACY_CENTRAL || GradoCh02_IsEasyMode())
-        LoadUnits(sGradoCh02R1Single);
+        Grado_LoadUnitsSafe(sGradoCh02R1Single);
     else if (GradoCh02_IsHardMode())
-        LoadUnits(sGradoCh02R1Hard);
+        Grado_LoadUnitsSafe(sGradoCh02R1Hard);
     else
-        LoadUnits(sGradoCh02R1Normal);
+        Grado_LoadUnitsSafe(sGradoCh02R1Normal);
     SetFlag(EVFLAG_TMP(16));
 }
 
@@ -800,9 +800,9 @@ void GradoCh02_SpawnReinforceWave2(int turnNumber)
         return;
 
     if (GradoCh02_IsHardMode())
-        LoadUnits(sGradoCh02R2Hard);
+        Grado_LoadUnitsSafe(sGradoCh02R2Hard);
     else
-        LoadUnits(sGradoCh02R2Normal);
+        Grado_LoadUnitsSafe(sGradoCh02R2Normal);
     SetFlag(waveFlag);
 }
 
@@ -1102,7 +1102,9 @@ LABEL(0x2)
     TEXTEND
     REMA
     /* Place CHOICE-LEGITIMACY after skip boundary; restore display if START skipped
-     * exposition so the blocking menu never opens on a black screen. */
+     * exposition, then lock no-skip (EVBIT_MODIFY(0x1)) across the entire choice,
+     * confirmation text, and Yes/No confirm/back loop so START can never hide menus (4929602134). */
+    EVBIT_MODIFY(0x1)
     EVBIT_F(2)
     CHECK_EVBIT(8)
     BEQ(0x21, EVT_SLOT_C, EVT_SLOT_0)
@@ -1136,6 +1138,7 @@ LABEL(0x24)
     ASMC(GradoCh02_StartLegitimacyConfirmMenu)
     BEQ(0x20, EVT_SLOT_C, EVT_SLOT_0)
     ASMC(GradoCh02_EnsureLegitimacyResolved)
+    EVBIT_MODIFY(0x0)
     SVAL(EVT_SLOT_1, GRADO_LEGITIMACY_CENTRAL)
     BNE(0x10, EVT_SLOT_C, EVT_SLOT_1)
     TEXTSTART
