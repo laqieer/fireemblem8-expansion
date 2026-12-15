@@ -5355,6 +5355,8 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             cat_dir.mkdir(exist_ok=True)
             (cat_dir / "textdefs.txt").write_text(
                 "[X] = 0\n"
+                "[NL] = 0x01\n"
+                "[A] = 0x03\n"
                 "[.] = 0x1F\n"
                 "[Char] = 0x80, 0x12\n"
                 "[Item] = 0x80, 0x22\n"
@@ -5433,10 +5435,12 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                     event_root_path=ev_dir,
                     item_name_targets=(1,),
                 )
-            # Positive [Item] preserving 4929057456: 255 'R' + [.] + [X] (257B decode <= 0x555, 256B norm <= 0x100):
+            # Positive [Item] preserving 4929057456: 255B wrapped across 180px lines + [.] + [X]
+            # (257B decode <= 0x555, 256B norm <= 0x100, and fits talk_dialogue_240 renderer width):
+            wrapped_255 = (("R" * 30) + "[NL]") * 8 + ("R" * 7)
             (cat_dir / "texts.txt").write_text(
                 "#0x0\nZero[X]\n"
-                "## MSG_001\n" + ("R" * 255) + "[.][X]\n"
+                "## MSG_001\n" + wrapped_255 + "[.][X]\n"
                 "## MSG_002\n[Item]Z[X]\n",
                 encoding="utf-8",
             )
