@@ -1,5 +1,15 @@
+#include "global.h"
+
+/*
+ * Forward-declare our override before including src/prep_sallycursor.c.
+ * Using a function-like macro for InitPrepScreenCursorPosition renames only the
+ * upstream declaration/definition `(void)` while leaving `PROC_CALL(InitPrepScreenCursorPosition)`
+ * inside `ProcScr_SALLYCURSOR` bound to our override below.
+ */
+void InitPrepScreenCursorPosition(void);
+
 #define GetPlayerLeaderPid GradoNative_GetPlayerLeaderPid
-#define InitPrepScreenCursorPosition GradoNative_InitPrepScreenCursorPosition
+#define InitPrepScreenCursorPosition(arg) GradoNative_InitPrepScreenCursorPosition(arg)
 #include "../../../src/prep_sallycursor.c"
 #undef GetPlayerLeaderPid
 #undef InitPrepScreenCursorPosition

@@ -75,6 +75,11 @@ for loc in en ja zh-hans; do
     --expected "examples/restoration-of-grado/m1/fingerprints/grado-m1-ch00-turn1-${loc}.json" \
     --policy behavior
 done
+
+# 5. Headless libmGBA live CH-02 Prep cursor + START-skip / held-A / cancel / 3-way choice verification
+python3 examples/restoration-of-grado/m1/verify_m1_slice.py check-ch02-emulator \
+  --rom build/m1/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.gba \
+  --elf build/m1/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.elf
 ```
 
 ## Dependencies and Conflicts

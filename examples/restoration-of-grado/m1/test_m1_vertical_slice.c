@@ -4,12 +4,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "agb_sram.h"
 #include "bmbattle.h"
 #include "bmdifficulty.h"
 #include "bmitem.h"
 #include "bmmind.h"
+#include "bmsave.h"
 #include "eventscript.h"
+#include "expansion_config.h"
 #include "hardware.h"
+#include "worldmap.h"
 #include "uimenu.h"
 #include "bmmenu.h"
 #include "bmunit.h"
@@ -307,7 +311,7 @@ void StartBattleTalk(u16 msg)
     sLastDefeatMsg = msg;
 }
 
-int GetBattleMapKind(void)
+u32 GetBattleMapKind(void)
 {
     return 0;
 }
@@ -375,6 +379,215 @@ u8 ** gBmMapTerrain = sTestBmMapTerrainPtrs;
 
 u8 VisitCommandUsability(const struct MenuItemDef * def, int number);
 u8 ArmoryCommandUsability(const struct MenuItemDef * def, int number);
+
+/* 32 KiB host SRAM backing real src/bmsave.c + src/bmsave-lib.c + GradoState_LoadNativeSave. */
+static u8 sTestSram[CART_SRAM_SIZE];
+static u16 sTestConvoyItems[200];
+static struct Trap sTestTraps[64];
+static int sTestGameClock = 1234;
+static u32 sTestEventSlotCounter = 0u;
+u8 gGenericBuffer[0x2000];
+struct GMapData gGMData;
+struct Struct030017A0 gDungeonState;
+
+const struct CharacterData * GetCharacterData(int charId)
+{
+    if (charId <= 0 || charId >= 0x100)
+        return NULL;
+    return &sTestCharData[charId];
+}
+
+const struct ClassData * GetClassData(int classId)
+{
+    if (classId <= 0 || classId >= 0x100)
+        return NULL;
+    return &sTestClassData[classId];
+}
+
+void InitUnits(void)
+{
+    int i;
+    memset(gUnitArrayBlue, 0, sizeof(gUnitArrayBlue));
+    memset(gUnitArrayRed, 0, sizeof(gUnitArrayRed));
+    memset(gUnitArrayGreen, 0, sizeof(gUnitArrayGreen));
+    memset(gUnitArrayPurple, 0, sizeof(gUnitArrayPurple));
+    for (i = 0; i < 62; i++)
+    {
+        gUnitArrayBlue[i].index = (u8)(FACTION_BLUE + i + 1);
+        gUnitArrayBlue[i].pClassData = &sTestClassData[0];
+    }
+    for (i = 0; i < 50; i++)
+    {
+        gUnitArrayRed[i].index = (u8)(FACTION_RED + i + 1);
+        gUnitArrayRed[i].pClassData = &sTestClassData[0];
+    }
+    for (i = 0; i < 20; i++)
+    {
+        gUnitArrayGreen[i].index = (u8)(FACTION_GREEN + i + 1);
+        gUnitArrayGreen[i].pClassData = &sTestClassData[0];
+    }
+    for (i = 0; i < 5; i++)
+    {
+        gUnitArrayPurple[i].index = (u8)(FACTION_PURPLE + i + 1);
+        gUnitArrayPurple[i].pClassData = &sTestClassData[0];
+    }
+}
+
+int GetUnitMaxHp(struct Unit * unit)
+{
+    return (unit != NULL && unit->maxHP > 0) ? unit->maxHP : 20;
+}
+
+void SetUnitHp(struct Unit * unit, int value)
+{
+    if (unit != NULL)
+        unit->curHP = (s8)value;
+}
+
+static bool TestUnitHasItemId(const struct Unit * unit, int itemId)
+{
+    int i;
+    if (unit == NULL)
+        return FALSE;
+    for (i = 0; i < UNIT_ITEM_COUNT; i++)
+        if ((unit->items[i] & 0xFF) == itemId)
+            return TRUE;
+    return FALSE;
+}
+
+u16 * GetConvoyItemArray(void)
+{
+    return sTestConvoyItems;
+}
+
+struct Trap * GetTrap(int id)
+{
+    return (id >= 0 && id < 64) ? &sTestTraps[id] : &sTestTraps[0];
+}
+
+int StringCompare(const char * a, const char * b)
+{
+    return strcmp(a, b) == 0;
+}
+
+u32 GetGameClock(void) { return (u32)sTestGameClock; }
+void SetGameTime(int newTime) { sTestGameClock = newTime; }
+void WritePidStats(void * dst) { (void)dst; }
+void ReadPidStats(void * src) { (void)src; }
+void WriteChapterStats(void * dst) { (void)dst; }
+void ReadChapterStats(const void * src) { (void)src; }
+void WriteWorldMapStuff(void * dst, void * src) { (void)dst; (void)src; }
+void ReadWorldMapStuff(const void * src, void * dst) { (void)src; (void)dst; }
+void StoreGMMonsterRnState(void * dst) { (void)dst; }
+void LoadGMMonsterRnState(void * src) { (void)src; }
+void StoreRNStateToActionStruct(void) {}
+void LoadRNStateFromActionStruct(void) {}
+void GetForceDisabledMenuItems(u8 list[MENU_OVERRIDE_MAX]) { memset(list, 0, MENU_OVERRIDE_MAX); }
+void SetForceDisabledMenuItems(u8 list[MENU_OVERRIDE_MAX]) { (void)list; }
+u32 GetEventSlotCounter(void) { return sTestEventSlotCounter; }
+void SetEventSlotCounter(u32 v) { sTestEventSlotCounter = v; }
+void ExpansionUiPrefs_ApplySaved(void) {}
+
+static void Host_ReadSramFast(void const * src, void * dest, u32 size)
+{
+    memcpy(dest, src, size);
+}
+
+static u32 Host_VerifySramFast(void const * src, void * dest, u32 size)
+{
+    return (memcmp(src, dest, size) == 0) ? 0u : 1u;
+}
+
+static u32 Host_VerifySramValueFast(void const * src, u8 value, u32 size)
+{
+    const u8 * p = (const u8 *)src;
+    u32 i;
+    for (i = 0; i < size; i++)
+        if (p[i] != value)
+            return 1u;
+    return 0u;
+}
+
+void (*ReadSramFast)(void const * src, void * dest, u32 size) = Host_ReadSramFast;
+u32 (*VerifySramFast)(void const * src, void * dest, u32 size) = Host_VerifySramFast;
+u32 (*VerifySramValueFast)(void const * src, u8 value, u32 size) = Host_VerifySramValueFast;
+
+void SetSramFastFunc(void)
+{
+    ReadSramFast = Host_ReadSramFast;
+    VerifySramFast = Host_VerifySramFast;
+    VerifySramValueFast = Host_VerifySramValueFast;
+}
+
+void WriteSramFast(const u8 * src, u8 * dest, u32 size)
+{
+    memcpy(dest, src, size);
+}
+
+u32 WriteAndVerifySramFast(void const * src, void * dest, u32 size)
+{
+    memcpy(dest, src, size);
+    return 0u;
+}
+
+u32 ComputeChecksum32(const u32 * buf, int size)
+{
+    const u16 * p = (const u16 *)buf;
+    u16 addAcc = 0;
+    u16 xorAcc = 0;
+    int i;
+
+    for (i = 0; i + 1 < size; i += 2)
+    {
+        u16 v = p[i / 2];
+        addAcc = (u16)(addAcc + v);
+        xorAcc = (u16)(xorAcc ^ v);
+    }
+    return (u32)addAcc | ((u32)xorAcc << 16);
+}
+
+void * __wrap_SramOffsetToAddr(u16 off)
+{
+    return (void *)(sTestSram + off);
+}
+
+u16 __wrap_SramAddrToOffset(void * addr)
+{
+    return (u16)((u8 *)addr - sTestSram);
+}
+
+static void ResetTestSram(void)
+{
+    struct GlobalSaveInfo info;
+    struct ExpansionSaveMeta meta;
+
+    gSram = (struct SaveBlocks *)sTestSram;
+    ReadSramFast = Host_ReadSramFast;
+    VerifySramFast = Host_VerifySramFast;
+    VerifySramValueFast = Host_VerifySramValueFast;
+
+    memset(sTestSram, 0, sizeof(sTestSram));
+    gBoolSramWorking = true;
+    memset(&info, 0, sizeof(info));
+    memcpy(info.name, "AGB-FE9", 8);
+    info.magic32 = SAVEMAGIC32;
+    info.magic16 = SAVEMAGIC16;
+    info.completed = 0;
+    info.flag0E_1 = 0;
+    info.Eirk_mode_easy = 0;
+    info.Eirk_mode_norm = 0;
+    info.Eirk_mode_hard = 0;
+    info.Ephy_mode_easy = 0;
+    info.Ephy_mode_norm = 0;
+    info.Ephy_mode_hard = 0;
+    info.game_end = 0;
+    info.last_game_save_id = SAVE_ID_GAME0;
+    info.last_suspend_slot = 0;
+    WriteGlobalSaveInfo(&info);
+
+    BuildCurrentExpansionSaveMeta(&meta);
+    WriteAndVerifySramFast(&meta, &gSram->expansionSaveMeta, sizeof(meta));
+}
 
 struct ExtraMapInfo * gExtraMapInfo = NULL;
 const void * gChapterDataAssetTable[0x100] = { 0 };
@@ -788,57 +1001,174 @@ static void RunTestCh02ChoiceBranch(u16 choice, int expectGreenAfter, int expect
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH02_CLEAR, CHAPTER_L_2, &val) == GRADO_STATE_VALUE_VALID && val == 1);
     EXPECT(GradoState_ValidateCampaign() == GRADO_ALLOCATION_VALID);
 
-    /* Regression (4929601936): real Normal + Suspend save-slice persistence round-trip
-     * through lifecycle.c (GradoState_PreflightSave + GradoState_ValidateCampaignView),
-     * wiping live flag RAM and proving legitimacy, recruitment, and once-only rewards persist! */
+    /*
+     * Real native Normal & Suspend save/load round-trip through 32 KiB SRAM (4929890760):
+     *   1. Serialize live CH-02 state via real production WriteGameSave(SAVE_ID_GAME0).
+     *   2. Zero ALL live RAM globals (gPlaySt, gUnitArrayBlue, gPermanentFlagBits, gChapterFlagBits).
+     *   3. Reload via real production GradoState_LoadNativeSave(GRADO_LOAD_NORMAL, SAVE_ID_GAME0, &diag)
+     *      (which invokes GradoState_PreflightNativeSave + ReadGameSave on real SRAM bytes).
+     *   4. Verify every saved unit, gold, chapter index, and M1 campaign flag restored from SRAM.
+     *   5. Negative controls: corrupt SRAM checksum (refused as GRADO_STATE_LOAD_INVALID), and zero
+     *      saved permanentFlags in SRAM with valid checksum (proves lost flag fails round-trip).
+     *   6. Repeat full WriteSuspendSave -> zero ALL live RAM -> GradoState_LoadNativeSave(GRADO_LOAD_SUSPEND)
+     *      round-trip verifying both permanent AND chapter flags, plus a lost-gold negative control.
+     */
     {
-        u8 savedPerm[25];
-        u8 savedChap[5];
-        struct GradoStateFlagView view;
-        struct ExpansionSaveMeta meta;
         struct GradoStateLoadDiagnostic diag;
+        enum GradoStateLoadResult loadRes;
+        u32 savedGold = gPlaySt.partyGoldAmount;
         u16 reloadVal = 0;
-
-        memcpy(savedPerm, gPermanentFlagBits, sizeof(savedPerm));
-        memcpy(savedChap, gChapterFlagBits, sizeof(savedChap));
-        view.permanentFlags = savedPerm;
-        view.permanentBytes = sizeof(savedPerm);
-        view.chapterFlags = savedChap;
-        view.chapterBytes = sizeof(savedChap);
-        memset(&meta, 0, sizeof(meta));
-        memcpy(meta.magic, EXPANSION_SAVE_META_MAGIC, EXPANSION_SAVE_META_MAGIC_SIZE);
-        meta.formatVersion = SAVE_FORMAT_VERSION_CURRENT;
-        meta.compatEpoch = GRADO_SAVE_COMPAT_EPOCH;
+        u8 savedSramCopy[CART_SRAM_SIZE];
+        struct Unit * uAmelia;
+        struct Unit * uKnoll;
 
         {
-            enum GradoStateLoadResult rSus = GradoState_PreflightSave(
-                SAVE_COMPAT_CURRENT, &meta, GRADO_LOAD_SUSPEND, CHAPTER_L_2, &view, &diag);
-            enum GradoStateLoadResult rNorm = GradoState_PreflightSave(
-                SAVE_COMPAT_CURRENT, &meta, GRADO_LOAD_NORMAL, CHAPTER_L_2, &view, &diag);
-            EXPECT(rSus == GRADO_STATE_LOAD_VALID || rSus == GRADO_STATE_LOAD_RECOVERY);
-            EXPECT(rNorm == GRADO_STATE_LOAD_VALID || rNorm == GRADO_STATE_LOAD_RECOVERY);
+            int ui;
+            for (ui = 0; ui < 62; ui++)
+            {
+                gUnitArrayBlue[ui].index = (u8)(ui + 1);
+                if (gUnitArrayBlue[ui].pClassData == NULL)
+                    gUnitArrayBlue[ui].pClassData = &sTestClassData[0];
+            }
+            for (ui = 0; ui < 50; ui++)
+            {
+                gUnitArrayRed[ui].index = (u8)(FACTION_RED + ui + 1);
+                if (gUnitArrayRed[ui].pClassData == NULL)
+                    gUnitArrayRed[ui].pClassData = &sTestClassData[0];
+            }
+            for (ui = 0; ui < 20; ui++)
+            {
+                gUnitArrayGreen[ui].index = (u8)(FACTION_GREEN + ui + 1);
+                if (gUnitArrayGreen[ui].pClassData == NULL)
+                    gUnitArrayGreen[ui].pClassData = &sTestClassData[0];
+            }
         }
 
-        /* Wipe live flag buffers, then restore saved slices as Suspend reload */
+        /* Give Amelia a real packed weapon so WriteGameSavePackedUnit / LoadSavedUnit proves item persistence. */
+        uAmelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        EXPECT(uAmelia != NULL);
+        uAmelia->items[0] = (u16)(ITEM_LANCE_IRON | (45u << 8));
+
+        ResetTestSram();
+        WriteGameSave(SAVE_ID_GAME0);
+
+        memcpy(savedSramCopy, sTestSram, sizeof(savedSramCopy));
+        memset(&gPlaySt, 0, sizeof(gPlaySt));
+        memset(gUnitArrayBlue, 0, sizeof(gUnitArrayBlue));
         memset(gPermanentFlagBits, 0, sizeof(gPermanentFlagBits));
         memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
-        memcpy(gPermanentFlagBits, savedPerm, sizeof(savedPerm));
-        memcpy(gChapterFlagBits, savedChap, sizeof(savedChap));
 
+        EXPECT(GradoState_ReadSymbol(GRADO_STATE_LEGITIMACY, CHAPTER_L_2, &reloadVal) == GRADO_STATE_VALUE_UNSET);
+        EXPECT(gPlaySt.partyGoldAmount == 0);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_AMELIA) == NULL);
+
+        loadRes = GradoState_LoadNativeSave(GRADO_LOAD_NORMAL, SAVE_ID_GAME0, &diag);
+        EXPECT(loadRes == GRADO_STATE_LOAD_VALID);
+        EXPECT(gPlaySt.chapterIndex == CHAPTER_L_2);
+        EXPECT(gPlaySt.partyGoldAmount == savedGold);
+
+        uAmelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        uKnoll = GetUnitFromCharId(GRADO_CHAR_KNOLL);
+        EXPECT(uAmelia != NULL && uAmelia->pClassData != NULL);
+        EXPECT(uKnoll != NULL && uKnoll->pClassData != NULL);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_ODO) != NULL);
+        EXPECT(GetUnitFromCharId(GRADO_CHAR_PERRIN) != NULL);
+        EXPECT(TestUnitHasItemId(uAmelia, ITEM_LANCE_IRON));
+
+        /* Permanent flags persist across Normal Save (WriteGameSave -> ReadGameSave). */
         EXPECT(GradoState_ReadSymbol(GRADO_STATE_LEGITIMACY, CHAPTER_L_2, &reloadVal) == GRADO_STATE_VALUE_VALID
                && reloadVal == choice);
-        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH02_ODO, CHAPTER_L_2, &reloadVal) == GRADO_STATE_VALUE_VALID
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH02_RODERICH_SEEN, CHAPTER_L_2, &reloadVal) == GRADO_STATE_VALUE_VALID
                && reloadVal == 1);
-        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH02_PERRIN, CHAPTER_L_2, &reloadVal) == GRADO_STATE_VALUE_VALID
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH02_OMEN, CHAPTER_L_2, &reloadVal) == GRADO_STATE_VALUE_VALID
                && reloadVal == 1);
-        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH02_KNOLL, CHAPTER_L_2, &reloadVal) == GRADO_STATE_VALUE_VALID
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH02_SHOP_OPEN, CHAPTER_L_2, &reloadVal) == GRADO_STATE_VALUE_VALID
                && reloadVal == 1);
-        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH02_CIVIC, CHAPTER_L_2, &reloadVal) == GRADO_STATE_VALUE_VALID
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH02_CLEAR, CHAPTER_L_2, &reloadVal) == GRADO_STATE_VALUE_VALID
                && reloadVal == 1);
-        /* Re-running once-only Civic reward after reload must NOT double-grant gold! */
-        goldBefore = gPlaySt.partyGoldAmount;
-        GradoCh02_GrantCivicFunds();
-        EXPECT(gPlaySt.partyGoldAmount == goldBefore);
+
+        /* Negative control 1a: corrupt SRAM payload -> GradoState_LoadNativeSave refuses as CORRUPT. */
+        sTestSram[offsetof(struct SaveBlocks, gameSaveBlocks[0]) + 4] ^= 0xFFu;
+        memset(&gPlaySt, 0, sizeof(gPlaySt));
+        loadRes = GradoState_LoadNativeSave(GRADO_LOAD_NORMAL, SAVE_ID_GAME0, &diag);
+        EXPECT(loadRes == GRADO_STATE_LOAD_CORRUPT);
+
+        /* Negative control 1b: drop saved permanent flags in SRAM (recomputing checksum) -> lost value caught! */
+        memcpy(sTestSram, savedSramCopy, sizeof(savedSramCopy));
+        {
+            struct SaveBlockInfo blkInfo;
+            memset(&gSram->gameSaveBlocks[0].permanentFlags, 0, sizeof(gSram->gameSaveBlocks[0].permanentFlags));
+            ReadSramFast(&gSram->saveBlockInfo[SAVE_ID_GAME0], &blkInfo, sizeof(blkInfo));
+            PopulateSaveBlockChecksum(&blkInfo);
+            WriteSaveBlockInfo(&blkInfo, SAVE_ID_GAME0);
+            memset(&gPlaySt, 0, sizeof(gPlaySt));
+            memset(gPermanentFlagBits, 0, sizeof(gPermanentFlagBits));
+            loadRes = GradoState_LoadNativeSave(GRADO_LOAD_NORMAL, SAVE_ID_GAME0, &diag);
+            EXPECT(loadRes == GRADO_STATE_LOAD_VALID || loadRes == GRADO_STATE_LOAD_RECOVERY);
+            EXPECT(GradoState_ReadSymbol(GRADO_STATE_LEGITIMACY, CHAPTER_L_2, &reloadVal) != GRADO_STATE_VALUE_VALID
+                   || reloadVal != choice);
+        }
+
+        /* Restore clean Normal SRAM & live state, restore chapter-scoped CH-02 flags, then test real Suspend! */
+        if (!(diffBits & PLAY_FLAG_TUTORIAL))
+        {
+            memcpy(sTestSram, savedSramCopy, sizeof(savedSramCopy));
+            loadRes = GradoState_LoadNativeSave(GRADO_LOAD_NORMAL, SAVE_ID_GAME0, &diag);
+            EXPECT(loadRes == GRADO_STATE_LOAD_VALID);
+            GradoState_WriteSymbol(GRADO_FLAG_CH02_CIVIC, CHAPTER_L_2, 1);
+            GradoState_WriteSymbol(GRADO_FLAG_CH02_ODO, CHAPTER_L_2, 1);
+            GradoState_WriteSymbol(GRADO_FLAG_CH02_PERRIN, CHAPTER_L_2, 1);
+            GradoState_WriteSymbol(GRADO_FLAG_CH02_KNOLL, CHAPTER_L_2, 1);
+            SetFlag(EVFLAG_TMP(20));
+
+            WriteSuspendSave(SAVE_ID_SUSPEND);
+            memcpy(savedSramCopy, sTestSram, sizeof(savedSramCopy));
+
+            memset(&gPlaySt, 0, sizeof(gPlaySt));
+            memset(gUnitArrayBlue, 0, sizeof(gUnitArrayBlue));
+            memset(gPermanentFlagBits, 0, sizeof(gPermanentFlagBits));
+            memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+            EXPECT(!CheckFlag(EVFLAG_TMP(20)));
+
+            loadRes = GradoState_LoadNativeSave(GRADO_LOAD_SUSPEND, SAVE_ID_SUSPEND, &diag);
+            EXPECT(loadRes == GRADO_STATE_LOAD_VALID);
+            EXPECT(gPlaySt.chapterIndex == CHAPTER_L_2);
+            EXPECT(gPlaySt.partyGoldAmount == savedGold);
+            EXPECT(CheckFlag(EVFLAG_TMP(20)));
+            EXPECT(GetUnitFromCharId(GRADO_CHAR_AMELIA) != NULL);
+            EXPECT(GradoState_ReadSymbol(GRADO_STATE_LEGITIMACY, CHAPTER_L_2, &reloadVal) == GRADO_STATE_VALUE_VALID
+                   && reloadVal == choice);
+            EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH02_CIVIC, CHAPTER_L_2, &reloadVal) == GRADO_STATE_VALUE_VALID
+                   && reloadVal == 1);
+            EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH02_ODO, CHAPTER_L_2, &reloadVal) == GRADO_STATE_VALUE_VALID
+                   && reloadVal == 1);
+            EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH02_PERRIN, CHAPTER_L_2, &reloadVal) == GRADO_STATE_VALUE_VALID
+                   && reloadVal == 1);
+            EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH02_KNOLL, CHAPTER_L_2, &reloadVal) == GRADO_STATE_VALUE_VALID
+                   && reloadVal == 1);
+            /* Re-running once-only Civic reward after real Suspend reload must NOT double-grant gold! */
+            goldBefore = gPlaySt.partyGoldAmount;
+            GradoCh02_GrantCivicFunds();
+            EXPECT(gPlaySt.partyGoldAmount == goldBefore);
+
+            /* Negative control 2: drop saved partyGoldAmount in Suspend SRAM (recomputing checksum) -> caught! */
+            memcpy(sTestSram, savedSramCopy, sizeof(savedSramCopy));
+            {
+                struct SaveBlockInfo blkInfo;
+                int physSus = diag.sourceSlot;
+                struct SuspendSaveBlock * susDst = (physSus == SAVE_ID_SUSPEND)
+                    ? &gSram->suspendSaveBlocks[0]
+                    : &gSram->suspendSaveBlocks[1];
+                susDst->playSt.partyGoldAmount = 0;
+                ReadSramFast(&gSram->saveBlockInfo[physSus], &blkInfo, sizeof(blkInfo));
+                PopulateSaveBlockChecksum(&blkInfo);
+                WriteSaveBlockInfo(&blkInfo, physSus);
+                memset(&gPlaySt, 0, sizeof(gPlaySt));
+                loadRes = GradoState_LoadNativeSave(GRADO_LOAD_SUSPEND, SAVE_ID_SUSPEND, &diag);
+                EXPECT(loadRes == GRADO_STATE_LOAD_VALID);
+                EXPECT(gPlaySt.partyGoldAmount != savedGold);
+            }
+        }
     }
 
     /* Regression (4929602026): verify bidirectional Drus battle quotes (Amelia attacking OR defending). */

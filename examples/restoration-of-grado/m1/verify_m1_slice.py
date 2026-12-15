@@ -377,6 +377,7 @@ def check_native_c_suite(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             "-DMODERN=1",
             "-DNONMATCHING=1",
             "-DBUGFIX=1",
+            "-DFE8_EXPANSION_DEBUGTOOLS_ENABLED=0",
             "-DFE8_EXPANSION_SAVE_COMPAT_EPOCH=256",
             "-I",
             str(gen_inc),
@@ -388,6 +389,16 @@ def check_native_c_suite(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             str(repo_root),
         ]
 
+        bmsave_wrapper = td / "bmsave_host.c"
+        bmsave_wrapper.write_text(
+            '#include "global.h"\n'
+            '#include "bmunit.h"\n'
+            '#undef UNIT_CHAR_ID\n'
+            '#define UNIT_CHAR_ID(aUnit) (((aUnit) != NULL && (aUnit)->pCharacterData != NULL) ? (aUnit)->pCharacterData->number : 0)\n'
+            '#include "src/bmsave.c"\n',
+            encoding="ascii",
+        )
+
         sources = [
             ("harness", repo_root / "examples/restoration-of-grado/m1/test_m1_vertical_slice.c"),
             ("ch00", repo_root / "examples/restoration-of-grado/src/ch00_events.c"),
@@ -396,6 +407,9 @@ def check_native_c_suite(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             ("values", repo_root / "examples/restoration-of-grado/src/values.c"),
             ("campaign_state", repo_root / "examples/restoration-of-grado/src/campaign_state.c"),
             ("lifecycle", repo_root / "examples/restoration-of-grado/src/lifecycle.c"),
+            ("native_save_load", repo_root / "examples/restoration-of-grado/src/native_save_load.c"),
+            ("bmsave", bmsave_wrapper),
+            ("bmsave_lib", repo_root / "src/bmsave-lib.c"),
             ("native_flags", repo_root / "examples/restoration-of-grado/src/native_flags.c"),
             ("bmdifficulty", repo_root / "examples/restoration-of-grado/providers/bmdifficulty.c"),
             ("bmmenu", repo_root / "examples/restoration-of-grado/providers/bmmenu.c"),
@@ -422,6 +436,8 @@ def check_native_c_suite(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             common + [str(o) for o in objs] + [
                 "-Wl,--gc-sections",
                 "-Wl,--wrap=GetAvailableTileEventCommand",
+                "-Wl,--wrap=SramOffsetToAddr",
+                "-Wl,--wrap=SramAddrToOffset",
                 "-o",
                 str(bin_path),
             ],
@@ -441,12 +457,128 @@ def check_native_c_suite(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         return json.loads(cp_r.stdout.strip())
 
 
+def _checksum32(buf: bytes) -> int:
+    add_acc = 0
+    xor_acc = 0
+    for i in range(0, len(buf) - 1, 2):
+        v = buf[i] | (buf[i + 1] << 8)
+        add_acc = (add_acc + v) & 0xFFFF
+        xor_acc = (xor_acc ^ v) & 0xFFFF
+    return add_acc | (xor_acc << 16)
+
+
+def check_ch02_emulator(
+    rom_path: Path,
+    elf_path: Path,
+    *,
+    repo_root: Path = REPO_ROOT,
+) -> dict[str, Any]:
+    """Run live target-ROM CH-02 scenarios (Prep cursor, START-skip, held-A, cancel/back, 3-way choices)."""
+    repo_root = repo_root.resolve()
+    playtest_dir = repo_root / "tools/gba-playtest"
+    if str(playtest_dir) not in sys.path:
+        sys.path.insert(0, str(playtest_dir))
+    import gba_playtest  # type: ignore[import-not-found]
+    import probe_bindings  # type: ignore[import-not-found]
+
+    resolver = probe_bindings.ElfSymbolResolver(elf_path)
+    m1_dir = repo_root / "examples/restoration-of-grado/m1"
+    with tempfile.TemporaryDirectory(prefix="grado-m1-ch02-emu-") as td_str:
+        td = Path(td_str)
+        blank = td / "blank.sav"
+        blank.write_bytes(b"\xFF" * 0x8000)
+        ch00_sav = td / "ch00_boot.sav"
+        ch00_scen = gba_playtest.load_scenario(
+            m1_dir / "scenarios/grado-m1-ch00-turn1-en.json",
+            symbol_resolver=resolver,
+        )
+        gba_playtest.capture(rom_path, ch00_scen, sram_image=blank, sram_output=ch00_sav)
+
+        # Build a clean native CH-02 start SRAM from the real ARM7TDMI CH-00 save (preserving
+        # exact GlobalSaveInfo + ExpansionSaveMeta + packed Amelia/Duessel/Natasha).
+        sram = bytearray(ch00_sav.read_bytes())
+        off_gsb0, sz_gsb, off_wm = 0x3FC4, 0xDC8, 0xD8C
+        for soff in (0x94, 0xA4):
+            sram[soff : soff + 16] = b"\xFF" * 16
+        struct.pack_into("<I", sram, off_gsb0 + 0x08, 5000)
+        sram[off_gsb0 + 0x0E] = 2  # CHAPTER_L_2
+        sram[off_gsb0 + 0x14] &= ~0x20  # Normal mode (clear PLAY_FLAG_TUTORIAL)
+        sram[off_gsb0 + 0x4A] &= ~0x0E  # save_menu_type = 0 (story chapter)
+        for flag_id in (200, 201, 278, 279):  # CH00_CLEAR/OPENED/OMEN/WARN
+            bit = flag_id - 101
+            sram[off_gsb0 + 0xD6C + (bit // 8)] |= 1 << (bit % 8)
+        sram[off_gsb0 + off_wm : off_gsb0 + off_wm + 0x20] = b"\x00" * 0x20
+        sram[off_gsb0 + off_wm + 0] = 0x03  # nodes 0..1 open
+        sram[off_gsb0 + off_wm + 4] = 0x01  # path 0 open
+        struct.pack_into("<H", sram, off_gsb0 + off_wm + 0x0C, 0x0103)  # party at NODE_CASTLE_FRELIA (1)
+        struct.pack_into("<I", sram, 0x64 + 12, _checksum32(bytes(sram[off_gsb0 : off_gsb0 + sz_gsb])))
+        ch02_sav = td / "ch02_start.sav"
+        ch02_sav.write_bytes(sram)
+
+        results: dict[str, Any] = {}
+        for branch_name, exp_onehot, exp_shop, exp_green, exp_red in (
+            ("central", 1, 1, 5, 4),
+            ("council", 2, 0, 3, 6),
+            ("local", 4, 0, 3, 6),
+        ):
+            sp = m1_dir / f"scenarios/grado-m1-ch02-choice-{branch_name}.json"
+            fp = m1_dir / f"fingerprints/grado-m1-ch02-choice-{branch_name}.json"
+            scen = gba_playtest.load_scenario(sp, symbol_resolver=resolver)
+            expected = json.loads(fp.read_text(encoding="utf-8"))
+            actual = gba_playtest.capture(rom_path, scen, sram_image=ch02_sav)
+            diffs = gba_playtest.compare_fingerprints(expected, actual, policy="behavior")
+            if diffs:
+                raise M1VerificationError(
+                    f"CH-02 target-ROM scenario {branch_name} behavior mismatch: {'; '.join(diffs[:5])}"
+                )
+            by_cp = {
+                c["name"]: {pr["address"]: int(pr["value"], 0) for pr in c["probes"]}
+                for c in actual["checkpoints"]
+            }
+            cp_t1 = by_cp["ch02_turn1_prep_cursor"]
+            cp_ha = by_cp["ch02_held_a_no_commit"]
+            cp_pb = by_cp["ch02_pending_before_cancel"]
+            cp_cb = by_cp["ch02_after_cancel_back"]
+            cp_ok = by_cp[f"ch02_confirmed_{branch_name}"]
+            g_cnt = sum(1 for i in range(6) if cp_ok[f"gUnitArrayGreen+0x{i * 0x48 + 0x08:02X}"] != 0)
+            r_cnt = sum(1 for i in range(10) if cp_ok[f"gUnitArrayRed+0x{i * 0x48 + 0x08:02X}"] != 0)
+            if (
+                cp_t1["gBmSt+0x14"] != 5
+                or cp_t1["gBmSt+0x16"] != 10
+                or cp_ha["sGradoCh02PendingLegitimacy+0x00"] != 0
+                or ((cp_ha["0x03005254"] >> 6) & 7) != 0
+                or cp_pb["sGradoCh02PendingLegitimacy+0x00"] != 1
+                or cp_cb["sGradoCh02PendingLegitimacy+0x00"] != 0
+                or ((cp_cb["0x03005254"] >> 6) & 7) != 0
+                or ((cp_ok["0x03005254"] >> 6) & 7) != exp_onehot
+                or ((cp_ok["0x03005252"] >> 3) & 1) != exp_shop
+                or ((cp_ok["0x03005268"] >> 7) & 1) != 1
+                or g_cnt != exp_green
+                or r_cnt != exp_red
+            ):
+                raise M1VerificationError(f"CH-02 semantic assertion failed for branch {branch_name}")
+            results[branch_name] = {
+                "prep_cursor": [cp_t1["gBmSt+0x14"], cp_t1["gBmSt+0x16"]],
+                "onehot": exp_onehot,
+                "shop_open": exp_shop,
+                "green_units": g_cnt,
+                "red_units": r_cnt,
+            }
+    return {"status": "ok", "branches": results}
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Restoration of Grado M1 vertical-slice verifier (#329).")
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("check-maps", help="Verify CH00.mar and CH02.tmx walkability and landmarks.")
     sub.add_parser("check-roster", help="Verify Grado characters.json and #325 original portrait bindings.")
     sub.add_parser("check-native", help="Compile and run native C M1 vertical-slice contract suite.")
+    p_emu = sub.add_parser(
+        "check-ch02-emulator",
+        help="Run live target-ROM CH-02 Prep + START-skip/held-A/cancel/3-way choice scenarios in libmGBA.",
+    )
+    p_emu.add_argument("--rom", required=True, type=Path)
+    p_emu.add_argument("--elf", required=True, type=Path)
     sub.add_parser("check-all", help="Run all offline M1 map, roster, and native C vertical-slice checks.")
 
     args = parser.parse_args(argv)
@@ -457,6 +589,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             out = check_roster_contract()
         elif args.cmd == "check-native":
             out = check_native_c_suite()
+        elif args.cmd == "check-ch02-emulator":
+            out = check_ch02_emulator(args.rom, args.elf)
         else:
             out = {
                 "maps": check_map_walkability(),

@@ -1,0 +1,906 @@
+{
+  "schema_version": 1,
+  "name": "grado-m1-ch02-choice-council",
+  "frames": [
+    {
+      "start": 90,
+      "end": 95,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 155,
+      "end": 160,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 220,
+      "end": 225,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 285,
+      "end": 290,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 700,
+      "end": 706,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 950,
+      "end": 956,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 1080,
+      "end": 1086,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 1220,
+      "end": 1226,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 1500,
+      "end": 1506,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 1700,
+      "end": 1706,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 1950,
+      "end": 1956,
+      "keys": [
+        "L"
+      ]
+    },
+    {
+      "start": 2100,
+      "end": 2106,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 2300,
+      "end": 2306,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 2650,
+      "end": 2656,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 2900,
+      "end": 2906,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 3200,
+      "end": 3206,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 3500,
+      "end": 3506,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 3900,
+      "end": 3906,
+      "keys": [
+        "UP"
+      ]
+    },
+    {
+      "start": 3960,
+      "end": 3966,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 4020,
+      "end": 4026,
+      "keys": [
+        "UP"
+      ]
+    },
+    {
+      "start": 4080,
+      "end": 4086,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 5320,
+      "end": 5359,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 5360,
+      "end": 5366,
+      "keys": [
+        "A",
+        "START"
+      ]
+    },
+    {
+      "start": 5367,
+      "end": 5439,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 5440,
+      "end": 5446,
+      "keys": [
+        "A",
+        "START"
+      ]
+    },
+    {
+      "start": 5447,
+      "end": 5560,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 5620,
+      "end": 5626,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 5760,
+      "end": 5766,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 5920,
+      "end": 5926,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 6080,
+      "end": 6086,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 6220,
+      "end": 6226,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 6340,
+      "end": 6346,
+      "keys": [
+        "DOWN"
+      ]
+    },
+    {
+      "start": 6400,
+      "end": 6406,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 6500,
+      "end": 6506,
+      "keys": [
+        "DOWN"
+      ]
+    },
+    {
+      "start": 6550,
+      "end": 6556,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 6690,
+      "end": 6696,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 6840,
+      "end": 6846,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 6990,
+      "end": 6996,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 7140,
+      "end": 7146,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 7290,
+      "end": 7296,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 7490,
+      "end": 7496,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 7690,
+      "end": 7696,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 7890,
+      "end": 7896,
+      "keys": [
+        "START"
+      ]
+    }
+  ],
+  "checkpoints": [
+    {
+      "name": "ch02_turn1_prep_cursor",
+      "frame": 3820,
+      "framebuffer": true,
+      "probes": [
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1
+        },
+        {
+          "address": "gPlaySt+0x10",
+          "size": 2
+        },
+        {
+          "address": "gBmSt+0x14",
+          "size": 2
+        },
+        {
+          "address": "gBmSt+0x16",
+          "size": 2
+        },
+        {
+          "address": "sGradoCh02PendingLegitimacy+0x00",
+          "size": 1
+        },
+        {
+          "address": "0x03005254",
+          "size": 2
+        },
+        {
+          "address": "0x03005252",
+          "size": 1
+        },
+        {
+          "address": "0x03005268",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayGreen+0x08",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayGreen+0x50",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayGreen+0x98",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayGreen+0xE0",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayGreen+0x128",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayGreen+0x170",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x08",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x50",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x98",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0xE0",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x128",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x170",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x1B8",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x200",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x248",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x290",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x42",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x8A",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0xD2",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x11A",
+          "size": 1
+        }
+      ]
+    },
+    {
+      "name": "ch02_held_a_no_commit",
+      "frame": 5560,
+      "framebuffer": true,
+      "probes": [
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1
+        },
+        {
+          "address": "gPlaySt+0x10",
+          "size": 2
+        },
+        {
+          "address": "gBmSt+0x14",
+          "size": 2
+        },
+        {
+          "address": "gBmSt+0x16",
+          "size": 2
+        },
+        {
+          "address": "sGradoCh02PendingLegitimacy+0x00",
+          "size": 1
+        },
+        {
+          "address": "0x03005254",
+          "size": 2
+        },
+        {
+          "address": "0x03005252",
+          "size": 1
+        },
+        {
+          "address": "0x03005268",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayGreen+0x08",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayGreen+0x50",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayGreen+0x98",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayGreen+0xE0",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayGreen+0x128",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayGreen+0x170",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x08",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x50",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x98",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0xE0",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x128",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x170",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x1B8",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x200",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x248",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x290",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x42",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x8A",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0xD2",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x11A",
+          "size": 1
+        }
+      ]
+    },
+    {
+      "name": "ch02_pending_before_cancel",
+      "frame": 6280,
+      "framebuffer": true,
+      "probes": [
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1
+        },
+        {
+          "address": "gPlaySt+0x10",
+          "size": 2
+        },
+        {
+          "address": "gBmSt+0x14",
+          "size": 2
+        },
+        {
+          "address": "gBmSt+0x16",
+          "size": 2
+        },
+        {
+          "address": "sGradoCh02PendingLegitimacy+0x00",
+          "size": 1
+        },
+        {
+          "address": "0x03005254",
+          "size": 2
+        },
+        {
+          "address": "0x03005252",
+          "size": 1
+        },
+        {
+          "address": "0x03005268",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayGreen+0x08",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayGreen+0x50",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayGreen+0x98",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayGreen+0xE0",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayGreen+0x128",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayGreen+0x170",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x08",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x50",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x98",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0xE0",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x128",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x170",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x1B8",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x200",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x248",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x290",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x42",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x8A",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0xD2",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x11A",
+          "size": 1
+        }
+      ]
+    },
+    {
+      "name": "ch02_after_cancel_back",
+      "frame": 6460,
+      "framebuffer": true,
+      "probes": [
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1
+        },
+        {
+          "address": "gPlaySt+0x10",
+          "size": 2
+        },
+        {
+          "address": "gBmSt+0x14",
+          "size": 2
+        },
+        {
+          "address": "gBmSt+0x16",
+          "size": 2
+        },
+        {
+          "address": "sGradoCh02PendingLegitimacy+0x00",
+          "size": 1
+        },
+        {
+          "address": "0x03005254",
+          "size": 2
+        },
+        {
+          "address": "0x03005252",
+          "size": 1
+        },
+        {
+          "address": "0x03005268",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayGreen+0x08",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayGreen+0x50",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayGreen+0x98",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayGreen+0xE0",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayGreen+0x128",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayGreen+0x170",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x08",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x50",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x98",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0xE0",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x128",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x170",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x1B8",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x200",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x248",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x290",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x42",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x8A",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0xD2",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x11A",
+          "size": 1
+        }
+      ]
+    },
+    {
+      "name": "ch02_confirmed_council",
+      "frame": 8090,
+      "framebuffer": true,
+      "probes": [
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1
+        },
+        {
+          "address": "gPlaySt+0x10",
+          "size": 2
+        },
+        {
+          "address": "gBmSt+0x14",
+          "size": 2
+        },
+        {
+          "address": "gBmSt+0x16",
+          "size": 2
+        },
+        {
+          "address": "sGradoCh02PendingLegitimacy+0x00",
+          "size": 1
+        },
+        {
+          "address": "0x03005254",
+          "size": 2
+        },
+        {
+          "address": "0x03005252",
+          "size": 1
+        },
+        {
+          "address": "0x03005268",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayGreen+0x08",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayGreen+0x50",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayGreen+0x98",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayGreen+0xE0",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayGreen+0x128",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayGreen+0x170",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x08",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x50",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x98",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0xE0",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x128",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x170",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x1B8",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x200",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x248",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x290",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x42",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x8A",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0xD2",
+          "size": 1
+        },
+        {
+          "address": "gUnitArrayRed+0x11A",
+          "size": 1
+        }
+      ]
+    }
+  ]
+}

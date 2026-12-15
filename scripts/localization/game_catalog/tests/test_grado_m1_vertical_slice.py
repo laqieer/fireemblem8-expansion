@@ -126,6 +126,97 @@ class GradoM1VerticalSliceTests(unittest.TestCase):
             seen_turn1_fbs.add(cps["turn1-amelia-focused"]["framebuffer_hash"])
         self.assertEqual(len(seen_turn1_fbs), 3, "en/ja/zh-Hans Turn-1 framebuffers must be distinct")
 
+    def test_ch02_legitimacy_choice_baselines_cover_skip_held_a_cancel_and_all_three_branches(self) -> None:
+        fp_dir = ROOT / "examples/restoration-of-grado/m1/fingerprints"
+        scen_dir = ROOT / "examples/restoration-of-grado/m1/scenarios"
+        for branch_name, exp_onehot, exp_shop, exp_green, exp_red in (
+            ("central", 1, 1, 5, 4),
+            ("council", 2, 0, 3, 6),
+            ("local", 4, 0, 3, 6),
+        ):
+            sp = scen_dir / f"grado-m1-ch02-choice-{branch_name}.json"
+            fp = fp_dir / f"grado-m1-ch02-choice-{branch_name}.json"
+            self.assertTrue(sp.is_file(), f"missing CH-02 scenario: {sp}")
+            self.assertTrue(fp.is_file(), f"missing CH-02 baseline: {fp}")
+            data = json.loads(fp.read_text(encoding="utf-8"))
+            self.assertNotIn("rom", data, "behavior baselines must omit ROM identity metadata (#29)")
+            by_cp = {
+                cp["name"]: {p["address"]: int(p["value"], 0) for p in cp["probes"]}
+                for cp in data["checkpoints"]
+            }
+            self.assertEqual(
+                set(by_cp),
+                {
+                    "ch02_turn1_prep_cursor",
+                    "ch02_held_a_no_commit",
+                    "ch02_pending_before_cancel",
+                    "ch02_after_cancel_back",
+                    f"ch02_confirmed_{branch_name}",
+                },
+            )
+            # Prep screen InitPrepScreenCursorPosition focused Amelia at (5,10) on CH-02 Turn 1!
+            self.assertEqual(by_cp["ch02_turn1_prep_cursor"]["gPlaySt+0x0E"], 2)
+            self.assertEqual(by_cp["ch02_turn1_prep_cursor"]["gBmSt+0x14"], 5)
+            self.assertEqual(by_cp["ch02_turn1_prep_cursor"]["gBmSt+0x16"], 10)
+            # START-skip + held-A never auto-selects or commits.
+            self.assertEqual(by_cp["ch02_held_a_no_commit"]["sGradoCh02PendingLegitimacy+0x00"], 0)
+            self.assertEqual((by_cp["ch02_held_a_no_commit"]["0x03005254"] >> 6) & 7, 0)
+            # Cancel / No clears pending back to 0 without committing.
+            self.assertEqual(by_cp["ch02_pending_before_cancel"]["sGradoCh02PendingLegitimacy+0x00"], 1)
+            self.assertEqual(by_cp["ch02_after_cancel_back"]["sGradoCh02PendingLegitimacy+0x00"], 0)
+            self.assertEqual((by_cp["ch02_after_cancel_back"]["0x03005254"] >> 6) & 7, 0)
+            # Confirmed branch commits exact legitimacy one-hot + immediate shop/faction/AI effects!
+            cp_ok = by_cp[f"ch02_confirmed_{branch_name}"]
+            self.assertEqual((cp_ok["0x03005254"] >> 6) & 7, exp_onehot)
+            self.assertEqual((cp_ok["0x03005252"] >> 3) & 1, exp_shop)
+            self.assertEqual((cp_ok["0x03005268"] >> 7) & 1, 1)
+            g_cnt = sum(1 for i in range(6) if cp_ok[f"gUnitArrayGreen+0x{i * 0x48 + 0x08:02X}"] != 0)
+            r_cnt = sum(1 for i in range(10) if cp_ok[f"gUnitArrayRed+0x{i * 0x48 + 0x08:02X}"] != 0)
+            self.assertEqual(g_cnt, exp_green)
+            self.assertEqual(r_cnt, exp_red)
+            if branch_name == "council":
+                self.assertEqual(cp_ok["gUnitArrayRed+0x42"], 3)
+                self.assertEqual(cp_ok["gUnitArrayRed+0x8A"], 3)
+            elif branch_name == "local":
+                self.assertEqual(cp_ok["gUnitArrayRed+0x42"], 0)
+                self.assertEqual(cp_ok["gUnitArrayRed+0x8A"], 0)
+
+    def test_prep_sallycursor_proc_binds_overridden_cursor_initializer(self) -> None:
+        import shutil
+        import subprocess
+
+        arm_gcc = shutil.which("arm-none-eabi-gcc")
+        arm_readelf = shutil.which("arm-none-eabi-readelf")
+        if not arm_gcc or not arm_readelf:
+            self.skipTest("arm-none-eabi-gcc / readelf unavailable on host-only runner")
+        with tempfile.TemporaryDirectory(prefix="grado-m1-sally-") as tmp:
+            obj = Path(tmp) / "prep_sallycursor.o"
+            subprocess.check_call(
+                [
+                    arm_gcc,
+                    "-mcpu=arm7tdmi",
+                    "-mthumb",
+                    "-mthumb-interwork",
+                    "-std=gnu11",
+                    "-fgnu89-inline",
+                    "-ffreestanding",
+                    "-DMODERN=1",
+                    "-DNONMATCHING=1",
+                    "-DBUGFIX=1",
+                    "-I",
+                    str(ROOT / "include"),
+                    "-I",
+                    str(ROOT),
+                    "-c",
+                    str(ROOT / "examples/restoration-of-grado/providers/prep_sallycursor.c"),
+                    "-o",
+                    str(obj),
+                ]
+            )
+            relocs = subprocess.check_output([arm_readelf, "-rW", str(obj)], text=True)
+            self.assertRegex(relocs, r"R_ARM_ABS32\s+[0-9a-fA-F]+\s+InitPrepScreenCursorPosition\b")
+            self.assertNotRegex(relocs, r"R_ARM_ABS32\s+[0-9a-fA-F]+\s+GradoNative_InitPrepScreenCursorPosition\b")
+
     def test_m1_providers_remain_isolated_behind_project_mk(self) -> None:
         proj_mk = (ROOT / "examples/restoration-of-grado/project.mk").read_text(encoding="utf-8")
         for expected in (

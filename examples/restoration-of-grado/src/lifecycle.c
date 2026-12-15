@@ -4,6 +4,7 @@
 
 #include "agb_sram.h"
 #include "bmsave.h"
+#include "sram-layout.h"
 #include "eventinfo.h"
 #include "../include/grado_campaign_state.h"
 #include "../include/grado_state_internal.h"
@@ -346,13 +347,13 @@ enum GradoStateLoadResult GradoState_PreflightNativeSave(
     if (resolvedSlot < 0 || resolvedSlot > 1
         || !GradoState_NativeSaveBlockReady(
             SAVE_ID_SUSPEND + resolvedSlot,
-            SAVEBLOCK_KIND_SUSPEND, sizeof(struct SuspendSaveBlock)))
+            SAVEBLOCK_KIND_SUSPEND, SRAM_SIZE_SUSPEND))
     {
         resolvedSlot = GetNextSuspendSaveId();
         if (resolvedSlot < 0 || resolvedSlot > 1
             || !GradoState_NativeSaveBlockReady(
                 SAVE_ID_SUSPEND + resolvedSlot,
-                SAVEBLOCK_KIND_SUSPEND, sizeof(struct SuspendSaveBlock)))
+                SAVEBLOCK_KIND_SUSPEND, SRAM_SIZE_SUSPEND))
             return GradoState_SetLoadResult(
                 diagnostic, GRADO_STATE_LOAD_CORRUPT, GRADO_STATE_RECOVERY_NONE,
                 GRADO_STATE_SYMBOL_COUNT, GRADO_STATE_SYMBOL_COUNT);
