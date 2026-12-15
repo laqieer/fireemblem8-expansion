@@ -1299,7 +1299,8 @@ def _extract_integer_array(
 _BUILTIN_EVENT_CALLS: frozenset[str] = frozenset()
 _TRACKED_EVENT_SLOTS: frozenset[int] = frozenset(range(1, 0xE))
 # Opcodes from src/eventscr.c that overwrite gEventSlots[0xC] or gEventSlots[0xD]
-# (0x0F Event0F_CounterOps writes 0xC only on sub == 0; world-map 0x80..0xCF never write slots).
+# (0x0F Event0F_CounterOps and 0x3C Event3C_MoveCursor write 0xC only on sub == 0;
+# world-map 0x80..0xCF never write slots).
 _SLOT_C_WRITE_CMDS: frozenset[int] = frozenset((0x03, 0x04, 0x19, 0x1D, 0x2E, 0x33, 0x36))
 _SLOT_D_WRITE_CMDS: frozenset[int] = frozenset((0x07,))
 _WIDENED_SLOT = -1
@@ -1735,7 +1736,7 @@ def _decode_eventscr_ir(
         slot2 = _slot_get(slots, 2)
         slot3 = _slot_get(slots, 3)
 
-        if cmd in _SLOT_C_WRITE_CMDS or (cmd == 0x0F and sub == 0):
+        if cmd in _SLOT_C_WRITE_CMDS or (cmd in (0x0F, 0x3C) and sub == 0):
             next_slots = _slot_set(next_slots, 0xC, None, live_slots=live_slots)
             next_slot_c_asmc = None
         if cmd in _SLOT_D_WRITE_CMDS:
@@ -2025,13 +2026,9 @@ def _decode_eventscr_ir(
                     next_queue = ((_UNKNOWN_QUEUE_TAG, call_target),)
             else:
                 next_queue = ()
-        elif cmd == 0x1A:  # EV_CMD_SETTEXTTYPE
+        elif cmd == 0x1A:  # EV_CMD_SETTEXTTYPE (src/eventscr.c:Event1A_TEXTSTART)
             next_mode = sub if sub <= 5 else int(EventTextMode.TALK)
-            if (
-                sub != int(EventTextMode.TALK_WITHOUT_PORTRAITS)
-                and next_mode != active_mode
-                and next_mode != int(EventTextMode.BOX_TYPE5)
-            ):
+            if next_mode != active_mode and next_mode != int(EventTextMode.BOX_TYPE5):
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
                 target_id, start_kind, cont, skipped = None, None, 0, False
             active_mode = next_mode
