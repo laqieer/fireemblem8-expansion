@@ -647,6 +647,32 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
                 f"generated_data characters failed: {cp_chars.stdout}\n{cp_chars.stderr}"
             )
 
+        cp_movecost = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "scripts.generated_data",
+                "generate",
+                "--table",
+                "movecost",
+                "--source",
+                str(repo_root / "src/data/movecost.json"),
+                "--out-dir",
+                str(gen_data),
+                "--inventory",
+                str(gen_data / "movecost_inventory.md"),
+                "--no-roundtrip",
+            ],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if cp_movecost.returncode != 0:
+            raise M2VerificationError(
+                f"generated_data movecost failed: {cp_movecost.stdout}\n{cp_movecost.stderr}"
+            )
+
         classes_doc = json.loads((repo_root / "src/data/classes.json").read_text(encoding="utf-8"))
         cls_lines = [
             '#include "global.h"',
@@ -666,6 +692,8 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             ranks = row.get("baseRanks") or {}
             rank_init = ", ".join(f"[{k}] = {v}" for k, v in ranks.items())
             rank_part = f".baseRanks = {{ {rank_init} }}, " if rank_init else ""
+            mov = row.get("movCostTable") or [None, None, None]
+            mov_init = ", ".join(m if m else "NULL" for m in mov)
             cls_lines.append(
                 f"    [{cname} - 1] = {{ "
                 f".number = {cname}, .promotion = {promo}, "
@@ -681,7 +709,7 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
                 f".growthSkl = {int(gr.get('skl', 0))}, .growthSpd = {int(gr.get('spd', 0))}, "
                 f".growthDef = {int(gr.get('def', 0))}, .growthRes = {int(gr.get('res', 0))}, "
                 f".growthLck = {int(gr.get('lck', 0))}, "
-                f"{rank_part}.attributes = {attrs} }},"
+                f"{rank_part}.pMovCostTable = {{ {mov_init} }}, .attributes = {attrs} }},"
             )
         cls_lines.append("};")
         gen_classes_c = gen_data / "test_classes.c"
@@ -703,6 +731,20 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         (fallback_inc / "tileconfig1_terrains.h").write_text(
             "static const u8 sRealTileConfig1Terrains[1024] = {\n"
             + ", ".join(str(b) for b in tc1_bytes)
+            + "\n};\n",
+            encoding="ascii",
+        )
+        ch03_raw = (repo_root / "graphics/map/layout/grado/CH03.mar").read_bytes()
+        ch03_rows = []
+        for y in range(13):
+            vals = [
+                f"0x{(struct.unpack_from('<H', ch03_raw, (y * 17 + x) * 2)[0] >> 3):04X}u"
+                for x in range(17)
+            ]
+            ch03_rows.append("    { " + ", ".join(vals) + " },")
+        (fallback_inc / "ch03_map_tiles.h").write_text(
+            "static const u16 sRealCh03BaseTiles[13][17] = {\n"
+            + "\n".join(ch03_rows)
             + "\n};\n",
             encoding="ascii",
         )
@@ -804,6 +846,7 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             ("harness", repo_root / "examples/restoration-of-grado/m2/test_m2_early_campaign.c"),
             ("data_characters", gen_data / "data_characters.c"),
             ("test_classes", gen_classes_c),
+            ("data_movecost", gen_data / "data_movecost.c"),
             ("ch00", repo_root / "examples/restoration-of-grado/src/ch00_events.c"),
             ("ch01", repo_root / "examples/restoration-of-grado/src/ch01_events.c"),
             ("ch02", repo_root / "examples/restoration-of-grado/src/ch02_events.c"),

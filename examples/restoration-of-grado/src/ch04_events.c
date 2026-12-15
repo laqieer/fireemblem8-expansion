@@ -306,6 +306,21 @@ int GradoCh04_EvacuateCivilianByPid(u8 pid)
     return 1;
 }
 
+/*
+ * Record an autonomous AI_ACTION_ESCAPE civilian evacuation and queue the
+ * EVAC_SAFE tutorial notice via EVFLAG_TMP(29) so post-action AREA handling
+ * displays it once even after GradoNative_AiEscapeAction clears
+ * gActiveUnit->pCharacterData.
+ */
+int GradoCh04_RecordAutonomousCivilianEscape(u8 pid)
+{
+    if (!GradoCh04_EvacuateCivilianByPid(pid))
+        return 0;
+
+    SetFlag(EVFLAG_TMP(29));
+    return 1;
+}
+
 int GradoCh04_CountRemainingBlueUnits(void)
 {
     int i;
@@ -485,6 +500,10 @@ static void GradoCh04_HandleEscapeTileActive(void)
     u16 evacBefore = 0;
     u16 evacAfter = 0;
     int escaped;
+    int pendingNotice = CheckFlag(EVFLAG_TMP(29)) ? 1 : 0;
+
+    if (pendingNotice)
+        ClearFlag(EVFLAG_TMP(29));
 
     if (GradoState_ReadSymbol(GRADO_FLAG_CH04_EVAC_COUNT, CHAPTER_L_4, &evacBefore)
         != GRADO_STATE_VALUE_VALID)
@@ -498,7 +517,7 @@ static void GradoCh04_HandleEscapeTileActive(void)
 
     if (escaped && GradoCh04_CountRemainingBlueUnits() == 0)
         gEventSlots[EVT_SLOT_C] = 2; /* All player units escaped -> trigger ending! */
-    else if (evacAfter > evacBefore)
+    else if (evacAfter > evacBefore || pendingNotice)
         gEventSlots[EVT_SLOT_C] = 1; /* Civilian evacuated -> show notice! */
     else
         gEventSlots[EVT_SLOT_C] = 0; /* Unladen blue escape (allies remain) or no escape */

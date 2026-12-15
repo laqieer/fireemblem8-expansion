@@ -24,7 +24,7 @@ s8 AiEscapeAction(struct CpPerformProc * proc)
         && gActiveUnit->pCharacterData != NULL
         && UNIT_FACTION(gActiveUnit) == FACTION_GREEN)
     {
-        GradoCh04_EvacuateCivilianByPid(gActiveUnit->pCharacterData->number);
+        GradoCh04_RecordAutonomousCivilianEscape(gActiveUnit->pCharacterData->number);
     }
 
     return GradoNative_AiEscapeAction(proc);

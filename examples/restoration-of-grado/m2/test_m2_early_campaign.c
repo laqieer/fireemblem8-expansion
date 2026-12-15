@@ -167,6 +167,7 @@ extern void GradoCh04_RecordReinforceWarn(void);
 extern void GradoCh04_SwitchBossToAggro(void);
 extern void GradoCh04_CheckBossProximityAggro(void);
 extern int GradoCh04_EvacuateCivilianByPid(u8 pid);
+extern int GradoCh04_RecordAutonomousCivilianEscape(u8 pid);
 extern int GradoCh04_CountRemainingBlueUnits(void);
 extern int GradoCh04_ProcessEscapeTileUnit(struct Unit * unit);
 extern void GradoCh04_SpawnReinforceWave1(int turnNumber);
@@ -190,6 +191,7 @@ extern struct BattleTalkExtEnt gBattleTalkList[];
 extern struct DefeatTalkEnt gDefeatTalkList[];
 
 #include "tileconfig1_terrains.h"
+#include "ch03_map_tiles.h"
 
 static void TestInitTileConfiguration1Lookup(void)
 {
@@ -239,6 +241,12 @@ static void TestSetupChapterMapTiles(u8 chapterIndex)
     {
         sTestBmMapBaseTileRows[4][5] = 0x0DA0;  /* Village 1 (5,4) */
         sTestBmMapBaseTileRows[7][11] = 0x0DA0; /* Village 2 (11,7) */
+    }
+    else if (chapterIndex == CHAPTER_L_3)
+    {
+        for (iy = 0; iy < 13; iy++)
+            for (ix = 0; ix < 17; ix++)
+                sTestBmMapBaseTileRows[iy][ix] = sRealCh03BaseTiles[iy][ix];
     }
     else if (chapterIndex == CHAPTER_L_4)
     {
@@ -1306,7 +1314,7 @@ static void RunTestCh03Main(void)
 
     /* Kahn talk stands down Kahn & waverer wyverns, sets FACTION + WYVERN_KEPT, and withdraws Baldric alive. */
     switched = GradoCh03_ApplyFactionSwitch();
-    EXPECT(switched >= 2);
+    EXPECT(switched == 3);
     EXPECT(GetUnitFromCharId(GRADO_CHAR_NPC_CH03_KAHN) == NULL);
     EXPECT(GetUnitFromCharId(GRADO_CHAR_BALDRIC) == NULL);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH03_FACTION, CHAPTER_L_3, &val) == GRADO_STATE_VALUE_VALID && val == 1);
@@ -1317,7 +1325,7 @@ static void RunTestCh03Main(void)
     GradoCh03_RecordClear();
     EXPECT(gPlaySt.partyGoldAmount == goldBefore + 1500);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH03_CLEAR, CHAPTER_L_3, &val) == GRADO_STATE_VALUE_VALID && val == 1);
-    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH03_WYVERN_KEPT, CHAPTER_L_3, &val) == GRADO_STATE_VALUE_VALID && val >= 2);
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH03_WYVERN_KEPT, CHAPTER_L_3, &val) == GRADO_STATE_VALUE_VALID && val == 3);
     EXPECT(gGMData.nodes[NODE_ZAHA_WOODS].state == (GM_NODE_STATE_VALID | GM_NODE_STATE_CLEARED));
     EXPECT(gGMData.units[0].location == NODE_ZAHA_WOODS);
 
@@ -1389,7 +1397,7 @@ static void RunTestCh03Main(void)
         EXPECT(CheckFlag(EVFLAG_TMP(21)));
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH03_OMEN, CHAPTER_L_3, &val) == GRADO_STATE_VALUE_VALID && val == 1);
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH03_FACTION, CHAPTER_L_3, &val) == GRADO_STATE_VALUE_VALID && val == 1);
-        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH03_WYVERN_KEPT, CHAPTER_L_3, &val) == GRADO_STATE_VALUE_VALID && val >= 2);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH03_WYVERN_KEPT, CHAPTER_L_3, &val) == GRADO_STATE_VALUE_VALID && val == 3);
         EXPECT(GetUnitFromCharId(GRADO_CHAR_BALDRIC) == NULL);
 
         /* Re-entering (8,2) with a blue unit is a no-op once EVFLAG_TMP(21) is consumed. */
@@ -2806,6 +2814,401 @@ static void RunTestRound3ReviewRegressions(void)
     }
 }
 
+/* -------------------------------------------------------------------------
+ * Round-4 review regressions (6361447418):
+ *   1. 4937880134: Autonomous CH-04 civilian escape via providers/cp_perform.c::AiEscapeAction
+ *      queues EVFLAG_TMP(29) when recording a new rescue so post-action AREA processing
+ *      displays GRADO_MSG_SCN_CH04_EVAC_SAFE once (even after GradoNative_AiEscapeAction
+ *      clears gActiveUnit->pCharacterData) and clears EVFLAG_TMP(29) so subsequent
+ *      events/unladen blue escapes do not re-trigger the notice.
+ *   2. 4937880201: Exact CH-03 returned-wyvern counts (0, 1, 2, 3) across every
+ *      casualty path (Kahn fallen, 1/2/3 surviving squad members), repeated activation
+ *      idempotency, ending tier selection (LOW for 0..1, HIGH for 2..3), and BOTH
+ *      Normal + Suspend SRAM save/reload round-trips.
+ *   3. 4937880248: Grado_IsTileWalkableForSpawn consults the spawning class's actual
+ *      movement-cost table (with a safe fallback rejecting TERRAIN_THICKET/peaks/walls/
+ *      water/cliffs when pMovCostTable is NULL); on Hard CH-03 with (6,0) and (5,0)
+ *      occupied on the real committed CH03.mar map, the reinforcement CLASS_ARCHER
+ *      is placed on a walkable tile (NOT (6,1) TERRAIN_THICKET!).
+ * ------------------------------------------------------------------------- */
+static void RunTestRound4ReviewRegressions(void)
+{
+    /* 1. 4937880134: AiEscapeAction -> post-action AREA displays EVAC_SAFE once and clears. */
+    {
+        struct Unit * civ1;
+        struct Unit * duessel;
+        struct Unit * rein;
+        u16 evacCount = 0;
+
+        ResetTestWorld(CHAPTER_L_4, 0);
+        GradoCh04_InitOpeningState();
+        civ1 = GetUnitFromCharId(GRADO_CHAR_CH04_CIV_01);
+        duessel = GetUnitFromCharId(GRADO_CHAR_DUESSEL);
+        rein = GetUnitFromCharId(GRADO_CHAR_REIN);
+        EXPECT(civ1 != NULL && duessel != NULL && rein != NULL);
+        EXPECT(UNIT_FACTION(civ1) == FACTION_GREEN && UNIT_FACTION(rein) == FACTION_GREEN);
+
+        /* While movement animation is active (MuExistsActive() == TRUE), nothing is recorded yet. */
+        civ1->xPos = 0;
+        civ1->yPos = 3;
+        gActiveUnit = civ1;
+        sTestMuActive = 1;
+        EXPECT(AiEscapeAction(NULL) == 0);
+        EXPECT(civ1->pCharacterData != NULL);
+        EXPECT(!CheckFlag(EVFLAG_TMP(29)));
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH04_EVAC_COUNT, CHAPTER_L_4, &evacCount) == GRADO_STATE_VALUE_VALID && evacCount == 0);
+
+        /* Once movement finishes, AiEscapeAction records CIV-01, sets EVFLAG_TMP(29), and clears pCharacterData. */
+        sTestMuActive = 0;
+        sDisplayedMsgCount = 0;
+        EXPECT(AiEscapeAction(NULL) == 1);
+        EXPECT(civ1->pCharacterData == NULL);
+        EXPECT(CheckFlag(EVFLAG_TMP(29)));
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH04_EVAC_COUNT, CHAPTER_L_4, &evacCount) == GRADO_STATE_VALUE_VALID && evacCount == 1);
+
+        /* Post-action AREA processing (matching CpPerform -> RunPotentialWaitEvents -> EvCheck0B_AREA)
+         * sees gActiveUnit at (0,3) with pCharacterData == NULL, displays EVAC_SAFE once, and clears EVFLAG_TMP(29). */
+        RunChapterWaitEvents();
+        EXPECT(sDisplayedMsgCount == 1);
+        EXPECT(TestMsgWasDisplayed(GRADO_MSG_SCN_CH04_EVAC_SAFE));
+        EXPECT(!CheckFlag(EVFLAG_TMP(29)));
+        EXPECT(sLastMnc2Chapter == -1);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH04_EVAC_COUNT, CHAPTER_L_4, &evacCount) == GRADO_STATE_VALUE_VALID && evacCount == 1);
+
+        /* Re-running post-action wait events and an unladen blue escape must NOT replay EVAC_SAFE! */
+        sDisplayedMsgCount = 0;
+        RunChapterWaitEvents();
+        EXPECT(sDisplayedMsgCount == 0);
+        EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH04_EVAC_SAFE));
+
+        duessel->xPos = 0;
+        duessel->yPos = 3;
+        gActiveUnit = duessel;
+        RunChapterWaitEvents();
+        EXPECT(sDisplayedMsgCount == 0);
+        EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH04_EVAC_SAFE));
+        EXPECT(!CheckFlag(EVFLAG_TMP(29)));
+
+        /* Negative control: duplicate civilian PID or non-civilian green unit (unrecruited Rein)
+         * must NOT queue EVFLAG_TMP(29) or display EVAC_SAFE. */
+        EXPECT(GradoCh04_RecordAutonomousCivilianEscape(GRADO_CHAR_CH04_CIV_01) == 0);
+        EXPECT(!CheckFlag(EVFLAG_TMP(29)));
+
+        sDisplayedMsgCount = 0;
+        rein->xPos = 0;
+        rein->yPos = 4;
+        gActiveUnit = rein;
+        EXPECT(AiEscapeAction(NULL) == 1);
+        EXPECT(rein->pCharacterData == NULL);
+        EXPECT(!CheckFlag(EVFLAG_TMP(29)));
+        RunChapterWaitEvents();
+        EXPECT(sDisplayedMsgCount == 0);
+        EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH04_EVAC_SAFE));
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH04_EVAC_COUNT, CHAPTER_L_4, &evacCount) == GRADO_STATE_VALUE_VALID && evacCount == 1);
+    }
+
+    /* 2. 4937880201: Exact CH-03 returned-wyvern count assertions (0, 1, 2, 3), repeated
+     *    activation idempotency, ending tier, and Normal + Suspend SRAM save/reload! */
+    {
+        static const struct {
+            int killKahn;
+            int kahnMarkDeadOnly;
+            int waverersToKill;
+            u16 expectedKept;
+            int expectBaldricGone;
+            u16 expectedEndMsg;
+        } kCases[] = {
+            /* Kahn cleared from map while both waverers survive -> exact 0 (X3/X4 stay red, Baldric stays). */
+            { 1, 0, 0, 0, 0, GRADO_MSG_SCN_CH03_END_01_LOW },
+            /* Kahn marked US_DEAD while 1 waverer fell -> exact 0. */
+            { 1, 1, 1, 0, 0, GRADO_MSG_SCN_CH03_END_01_LOW },
+            /* Kahn alive, both waverers fallen -> exact 1 (LOW ending). */
+            { 0, 0, 2, 1, 1, GRADO_MSG_SCN_CH03_END_01_LOW },
+            /* Kahn alive, 1 waverer alive + 1 fallen -> exact 2 (HIGH ending). */
+            { 0, 0, 1, 2, 1, GRADO_MSG_SCN_CH03_END_01_HIGH },
+            /* All 3 intact (Kahn + X3 + X4) -> exact 3 (HIGH ending). */
+            { 0, 0, 0, 3, 1, GRADO_MSG_SCN_CH03_END_01_HIGH },
+        };
+        int ci;
+
+        for (ci = 0; ci < (int)(sizeof(kCases) / sizeof(kCases[0])); ci++)
+        {
+            struct Unit * amelia;
+            struct Unit * kahn;
+            struct GradoStateLoadDiagnostic diag;
+            int holdoutsBefore;
+            int killed = 0;
+            int ri;
+            int switched;
+            u16 val = 0;
+
+            ResetTestWorld(CHAPTER_L_3, 0);
+            ResetTestSram();
+            GradoCh03_InitOpeningState();
+
+            holdoutsBefore = CountFactionUnits(FACTION_RED, GRADO_CHAR_CH03_HOLDOUT_WYVERN);
+            EXPECT(holdoutsBefore == 3);
+            EXPECT(CountFactionUnits(FACTION_RED, GRADO_CHAR_CH03_WAVERING_WYVERN) == 2);
+            EXPECT(CountFactionUnits(FACTION_RED, GRADO_CHAR_NPC_CH03_KAHN) == 1);
+
+            kahn = GetUnitFromCharId(GRADO_CHAR_NPC_CH03_KAHN);
+            EXPECT(kahn != NULL);
+            if (kCases[ci].killKahn)
+            {
+                if (kCases[ci].kahnMarkDeadOnly)
+                {
+                    kahn->curHP = 0;
+                    kahn->state |= US_DEAD;
+                }
+                else
+                {
+                    ClearUnit(kahn);
+                }
+            }
+
+            for (ri = FACTION_RED + 1; ri < FACTION_PURPLE && killed < kCases[ci].waverersToKill; ri++)
+            {
+                struct Unit * u = GetUnit(ri);
+                if (!UNIT_IS_VALID(u) || (u->state & US_DEAD) != 0)
+                    continue;
+                if (u->pCharacterData->number == GRADO_CHAR_CH03_WAVERING_WYVERN)
+                {
+                    if (killed == 0)
+                    {
+                        u->curHP = 0;
+                        u->state |= US_DEAD;
+                    }
+                    else
+                    {
+                        ClearUnit(u);
+                    }
+                    killed++;
+                }
+            }
+            EXPECT(killed == kCases[ci].waverersToKill);
+
+            /* Drive the real Banner (8,2) AREA event bytecode for this casualty state. */
+            amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+            EXPECT(amelia != NULL);
+            amelia->xPos = 8;
+            amelia->yPos = 2;
+            gActiveUnit = amelia;
+            sDisplayedMsgCount = 0;
+            RunChapterWaitEvents();
+
+            EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH03_FACTION, CHAPTER_L_3, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+            EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH03_WYVERN_KEPT, CHAPTER_L_3, &val) == GRADO_STATE_VALUE_VALID && val == kCases[ci].expectedKept);
+            EXPECT(CountFactionUnits(FACTION_RED, GRADO_CHAR_CH03_HOLDOUT_WYVERN) == holdoutsBefore);
+
+            if (kCases[ci].expectBaldricGone)
+            {
+                EXPECT(TestMsgWasDisplayed(GRADO_MSG_SCN_CH03_FACTION_SWITCH_ALIVE));
+                EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH03_FACTION_SWITCH_KAHN_FALLEN));
+                EXPECT(GetUnitFromCharId(GRADO_CHAR_BALDRIC) == NULL);
+                EXPECT(GetUnitFromCharId(GRADO_CHAR_NPC_CH03_KAHN) == NULL);
+                EXPECT(CountFactionUnits(FACTION_RED, GRADO_CHAR_CH03_WAVERING_WYVERN) == 0);
+                EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH03_BALDRIC_GONE, CHAPTER_L_3, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+            }
+            else
+            {
+                EXPECT(TestMsgWasDisplayed(GRADO_MSG_SCN_CH03_FACTION_SWITCH_KAHN_FALLEN));
+                EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH03_FACTION_SWITCH_ALIVE));
+                EXPECT(GetUnitFromCharId(GRADO_CHAR_BALDRIC) != NULL);
+                EXPECT(CountFactionUnits(FACTION_RED, GRADO_CHAR_CH03_WAVERING_WYVERN) == 2 - kCases[ci].waverersToKill);
+                EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH03_BALDRIC_GONE, CHAPTER_L_3, &val) != GRADO_STATE_VALUE_VALID || val == 0);
+            }
+
+            /* Repeated activation idempotency (e.g. Talk + Banner or repeat calls) preserves exact count! */
+            switched = GradoCh03_ApplyFactionSwitch();
+            EXPECT(switched == (int)kCases[ci].expectedKept);
+            EXPECT(gEventSlots[EVT_SLOT_C] == kCases[ci].expectedKept);
+            switched = GradoCh03_ApplyFactionSwitch();
+            EXPECT(switched == (int)kCases[ci].expectedKept);
+            EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH03_WYVERN_KEPT, CHAPTER_L_3, &val) == GRADO_STATE_VALUE_VALID && val == kCases[ci].expectedKept);
+
+            /* Suspend SRAM save/reload (mid-chapter) preserves BOTH chapter-scoped FACTION == 1
+             * and permanent GRADO_FLAG_CH03_WYVERN_KEPT == 0/1/2/3, plus post-resume idempotency! */
+            gPlaySt.gameSaveSlot = SAVE_ID_GAME0;
+            WriteGameSave(SAVE_ID_GAME0);
+            WriteSuspendSave(SAVE_ID_SUSPEND);
+            memset(&gPlaySt, 0, sizeof(gPlaySt));
+            memset(gPermanentFlagBits, 0, sizeof(gPermanentFlagBits));
+            memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+            InitUnits();
+            EXPECT(GradoState_LoadNativeSave(GRADO_LOAD_SUSPEND, SAVE_ID_SUSPEND, &diag) == GRADO_STATE_LOAD_VALID);
+            EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH03_FACTION, CHAPTER_L_3, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+            EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH03_WYVERN_KEPT, CHAPTER_L_3, &val) == GRADO_STATE_VALUE_VALID && val == kCases[ci].expectedKept);
+            EXPECT(GradoCh03_ApplyFactionSwitch() == (int)kCases[ci].expectedKept);
+            EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH03_WYVERN_KEPT, CHAPTER_L_3, &val) == GRADO_STATE_VALUE_VALID && val == kCases[ci].expectedKept);
+
+            /* Ending script selects exact HIGH (>=2) vs LOW (0..1) dialogue after Suspend/Resume! */
+            sDisplayedMsgCount = 0;
+            RunCompiledEventScr(gGradoCh03Events.endingSceneEvents);
+            EXPECT(TestMsgWasDisplayed(kCases[ci].expectedEndMsg));
+            EXPECT(sLastMnc2Chapter == CHAPTER_L_4);
+
+            /* Normal SRAM save/reload (post-chapter) preserves permanent WYVERN_KEPT == 0/1/2/3,
+             * CLEAR == 1, OMEN == 1, and BALDRIC_GONE == expectBaldricGone across chapter boundary! */
+            gPlaySt.gameSaveSlot = SAVE_ID_GAME0;
+            WriteGameSave(SAVE_ID_GAME0);
+            memset(&gPlaySt, 0, sizeof(gPlaySt));
+            memset(gPermanentFlagBits, 0, sizeof(gPermanentFlagBits));
+            memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+            EXPECT(GradoState_LoadNativeSave(GRADO_LOAD_NORMAL, SAVE_ID_GAME0, &diag) == GRADO_STATE_LOAD_VALID);
+            EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH03_CLEAR, CHAPTER_L_3, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+            EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH03_OMEN, CHAPTER_L_3, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+            EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH03_WYVERN_KEPT, CHAPTER_L_3, &val) == GRADO_STATE_VALUE_VALID && val == kCases[ci].expectedKept);
+            if (kCases[ci].expectBaldricGone)
+                EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH03_BALDRIC_GONE, CHAPTER_L_3, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+            else
+                EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH03_BALDRIC_GONE, CHAPTER_L_3, &val) != GRADO_STATE_VALUE_VALID || val == 0);
+        }
+    }
+
+    /* 3. 4937880248: Occupied (6,0) + (5,0) Hard CH-03 reinforcement archer regression on real CH03.mar. */
+    {
+        struct Unit * amelia;
+        struct Unit * duessel;
+        struct Unit * cormag;
+        struct Unit * spawnedArcher = NULL;
+        const struct ClassData * archerCls = GetClassData(CLASS_ARCHER);
+        const struct ClassData * wyvernCls = GetClassData(CLASS_WYVERN_RIDER);
+        const struct ClassData * eggCls = GetClassData(CLASS_GORGONEGG);
+        int archersBefore;
+        int ri;
+
+        ResetTestWorld(CHAPTER_L_3, PLAY_FLAG_HARD);
+        GradoCh03_InitOpeningState();
+
+        /* Confirm real committed CH03.mar terrain & generated class movCostTables. */
+        EXPECT(gBmMapTerrain[0][6] == TERRAIN_PLAINS);
+        EXPECT(gBmMapTerrain[0][5] == TERRAIN_PLAINS);
+        EXPECT(gBmMapTerrain[0][7] == TERRAIN_FORT);
+        EXPECT(gBmMapTerrain[0][4] == TERRAIN_PLAINS);
+        EXPECT(gBmMapTerrain[1][6] == TERRAIN_THICKET);
+        EXPECT(gBmMapTerrain[1][5] == TERRAIN_THICKET);
+        EXPECT(archerCls != NULL && archerCls->pMovCostTable[0] != NULL);
+        EXPECT(archerCls->pMovCostTable[0][TERRAIN_THICKET] == -1);
+        EXPECT(archerCls->pMovCostTable[0][TERRAIN_PLAINS] > 0);
+        EXPECT(wyvernCls != NULL && wyvernCls->pMovCostTable[0] != NULL);
+        EXPECT(wyvernCls->pMovCostTable[0][TERRAIN_THICKET] > 0);
+
+        /* Occupy (6,0) and (5,0), then run Turn 3 Red Hard reinforcement wave! */
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        duessel = GetUnitFromCharId(GRADO_CHAR_DUESSEL);
+        EXPECT(amelia != NULL && duessel != NULL);
+        amelia->xPos = 6;
+        amelia->yPos = 0;
+        duessel->xPos = 5;
+        duessel->yPos = 0;
+
+        archersBefore = CountRedBySpec(GRADO_CHAR_CH03_CAMP_ARCHER, CLASS_ARCHER, 0);
+        RunChapterTurnEvents(3, FACTION_RED);
+        EXPECT(CountRedBySpec(GRADO_CHAR_CH03_CAMP_ARCHER, CLASS_ARCHER, 0) == archersBefore + 1);
+        EXPECT(HasRedUnitAt(7, 0, GRADO_CHAR_CH03_HOLDOUT_WYVERN, CLASS_WYVERN_RIDER, 5));
+        EXPECT(HasRedUnitAt(8, 0, GRADO_CHAR_CH03_HOLDOUT_WYVERN, CLASS_WYVERN_RIDER, 5));
+
+        for (ri = FACTION_RED + 1; ri < FACTION_PURPLE; ri++)
+        {
+            struct Unit * u = GetUnit(ri);
+            if (UNIT_IS_VALID(u)
+                && u->pCharacterData->number == GRADO_CHAR_CH03_CAMP_ARCHER
+                && u->level == 5)
+            {
+                spawnedArcher = u;
+                break;
+            }
+        }
+        EXPECT(spawnedArcher != NULL);
+        EXPECT(!(spawnedArcher->xPos == 6 && spawnedArcher->yPos == 0));
+        EXPECT(!(spawnedArcher->xPos == 5 && spawnedArcher->yPos == 0));
+        EXPECT(!(spawnedArcher->xPos == 6 && spawnedArcher->yPos == 1));
+        EXPECT(!(spawnedArcher->xPos == 5 && spawnedArcher->yPos == 1));
+        EXPECT(gBmMapTerrain[spawnedArcher->yPos][spawnedArcher->xPos] != TERRAIN_THICKET);
+        EXPECT(archerCls->pMovCostTable[0][gBmMapTerrain[spawnedArcher->yPos][spawnedArcher->xPos]] > 0);
+        EXPECT(spawnedArcher->xPos == 4 && spawnedArcher->yPos == 0);
+
+        /* Also verify when (4,0) is occupied too: archer rejects BOTH (6,1) and (5,1) thickets -> lands at (6,2)! */
+        ResetTestWorld(CHAPTER_L_3, PLAY_FLAG_HARD);
+        GradoCh03_InitOpeningState();
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        duessel = GetUnitFromCharId(GRADO_CHAR_DUESSEL);
+        cormag = GetUnitFromCharId(GRADO_CHAR_CORMAG);
+        EXPECT(amelia != NULL && duessel != NULL && cormag != NULL);
+        amelia->xPos = 6; amelia->yPos = 0;
+        duessel->xPos = 5; duessel->yPos = 0;
+        cormag->xPos = 4; cormag->yPos = 0;
+
+        RunChapterTurnEvents(3, FACTION_RED);
+        spawnedArcher = NULL;
+        for (ri = FACTION_RED + 1; ri < FACTION_PURPLE; ri++)
+        {
+            struct Unit * u = GetUnit(ri);
+            if (UNIT_IS_VALID(u)
+                && u->pCharacterData->number == GRADO_CHAR_CH03_CAMP_ARCHER
+                && u->level == 5)
+            {
+                spawnedArcher = u;
+                break;
+            }
+        }
+        EXPECT(spawnedArcher != NULL);
+        EXPECT(gBmMapTerrain[spawnedArcher->yPos][spawnedArcher->xPos] != TERRAIN_THICKET);
+        EXPECT(archerCls->pMovCostTable[0][gBmMapTerrain[spawnedArcher->yPos][spawnedArcher->xPos]] > 0);
+        EXPECT(spawnedArcher->xPos == 6 && spawnedArcher->yPos == 2);
+
+        /* Contrast: flying CLASS_WYVERN_RIDER has movCost[TERRAIN_THICKET] == 1 > 0, so when (6,0)/(5,0)/(7,0)
+         * are occupied it legitimately uses (6,1), proving class-specific movement costs are honored! */
+        {
+            static const struct UnitDefinition kFlyTest[2] = {
+                {
+                    .charIndex = GRADO_CHAR_CH03_HOLDOUT_WYVERN,
+                    .classIndex = CLASS_WYVERN_RIDER,
+                    .allegiance = FACTION_ID_RED,
+                    .level = 11,
+                    .xPosition = 6,
+                    .yPosition = 0,
+                },
+                { 0 },
+            };
+            Grado_LoadUnitsSafe(kFlyTest);
+            EXPECT(HasRedUnitAt(6, 1, GRADO_CHAR_CH03_HOLDOUT_WYVERN, CLASS_WYVERN_RIDER, 11));
+        }
+
+        /* NULL pMovCostTable fallback (CLASS_GORGONEGG has NULL movCostTable) rejects TERRAIN_THICKET too! */
+        {
+            static const struct UnitDefinition kNullMovTest[2] = {
+                {
+                    .charIndex = GRADO_CHAR_CH04_CHASM_MONSTER,
+                    .classIndex = CLASS_GORGONEGG,
+                    .allegiance = FACTION_ID_RED,
+                    .level = 12,
+                    .xPosition = 5,
+                    .yPosition = 1, /* TERRAIN_THICKET on CH03.mar */
+                },
+                { 0 },
+            };
+            struct Unit * egg = NULL;
+            EXPECT(eggCls != NULL && eggCls->pMovCostTable[0] == NULL);
+            Grado_LoadUnitsSafe(kNullMovTest);
+            for (ri = FACTION_RED + 1; ri < FACTION_PURPLE; ri++)
+            {
+                struct Unit * u = GetUnit(ri);
+                if (UNIT_IS_VALID(u)
+                    && u->pCharacterData->number == GRADO_CHAR_CH04_CHASM_MONSTER
+                    && u->level == 12)
+                {
+                    egg = u;
+                    break;
+                }
+            }
+            EXPECT(egg != NULL);
+            EXPECT(!(egg->xPos == 5 && egg->yPos == 1));
+            EXPECT(gBmMapTerrain[egg->yPos][egg->xPos] != TERRAIN_THICKET);
+        }
+    }
+}
+
 int main(void)
 {
     RunTestCh01Main();
@@ -2817,13 +3220,15 @@ int main(void)
     RunTestVillageMapChangesAndPillage();
     RunTestCh04ReinforcementsAllDifficulties();
     RunTestRound3ReviewRegressions();
+    RunTestRound4ReviewRegressions();
 
     printf(
         "{\"status\":\"ok\","
         "\"tests\":[\"TEST-CH01-MAIN\",\"TEST-CH03-MAIN\",\"TEST-CH04-MAIN\","
         "\"TEST-RETREAT-ALL\",\"TEST-SOFTLOCK\"],"
         "\"regressions\":[\"CH04-EVAC-DEFEAT-ORDER\",\"VILLAGE-MAPCHANGES-PILLAGE\","
-        "\"CH04-REINFORCE-ALL-DIFFICULTIES\",\"ROUND3-ROSTER-VISIT-ESCAPE\"]}\n"
+        "\"CH04-REINFORCE-ALL-DIFFICULTIES\",\"ROUND3-ROSTER-VISIT-ESCAPE\","
+        "\"ROUND4-AUTONOMOUS-EVAC-WYVERN-COUNTS-SPAWN-MOVCOST\"]}\n"
     );
     return 0;
 }

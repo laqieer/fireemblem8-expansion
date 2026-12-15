@@ -188,6 +188,7 @@ class GradoM2EarlyCampaignTests(unittest.TestCase):
                 "VILLAGE-MAPCHANGES-PILLAGE",
                 "CH04-REINFORCE-ALL-DIFFICULTIES",
                 "ROUND3-ROSTER-VISIT-ESCAPE",
+                "ROUND4-AUTONOMOUS-EVAC-WYVERN-COUNTS-SPAWN-MOVCOST",
             ],
         )
 

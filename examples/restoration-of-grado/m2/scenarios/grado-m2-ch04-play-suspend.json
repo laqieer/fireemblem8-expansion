@@ -549,71 +549,78 @@
       ]
     },
     {
-      "start": 10262,
-      "end": 10265,
+      "start": 10150,
+      "end": 10154,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 10402,
+      "end": 10405,
       "keys": [
         "LEFT"
       ]
     },
     {
-      "start": 10274,
-      "end": 10277,
+      "start": 10414,
+      "end": 10417,
       "keys": [
         "UP"
       ]
     },
     {
-      "start": 10286,
-      "end": 10289,
+      "start": 10426,
+      "end": 10429,
       "keys": [
         "UP"
       ]
     },
     {
-      "start": 10298,
-      "end": 10301,
+      "start": 10438,
+      "end": 10441,
       "keys": [
         "UP"
       ]
     },
     {
-      "start": 10310,
-      "end": 10314,
+      "start": 10450,
+      "end": 10454,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 10340,
-      "end": 10344,
+      "start": 10480,
+      "end": 10484,
       "keys": [
         "UP"
       ]
     },
     {
-      "start": 10357,
-      "end": 10361,
+      "start": 10497,
+      "end": 10501,
       "keys": [
         "UP"
       ]
     },
     {
-      "start": 10374,
-      "end": 10378,
+      "start": 10514,
+      "end": 10518,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 10419,
-      "end": 10423,
+      "start": 10559,
+      "end": 10563,
       "keys": [
         "LEFT"
       ]
     },
     {
-      "start": 10442,
-      "end": 10446,
+      "start": 10582,
+      "end": 10586,
       "keys": [
         "A"
       ]
@@ -649,7 +656,7 @@
     },
     {
       "name": "ch04_after_green_ai_escape",
-      "frame": 10262,
+      "frame": 10402,
       "framebuffer": false,
       "probes": [
         {
@@ -676,7 +683,7 @@
     },
     {
       "name": "ch04_suspended",
-      "frame": 10567,
+      "frame": 10707,
       "framebuffer": false,
       "probes": [
         {

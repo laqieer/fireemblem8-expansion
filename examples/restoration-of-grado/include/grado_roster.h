@@ -172,6 +172,7 @@ void GradoCh04_RecordReinforceWarn(void);
 void GradoCh04_SwitchBossToAggro(void);
 void GradoCh04_CheckBossProximityAggro(void);
 int GradoCh04_EvacuateCivilianByPid(u8 pid);
+int GradoCh04_RecordAutonomousCivilianEscape(u8 pid);
 int GradoCh04_ProcessEscapeTileUnit(struct Unit * unit);
 int GradoCh04_CountRemainingBlueUnits(void);
 int GradoCh04_IsEvacuationComplete(void);
