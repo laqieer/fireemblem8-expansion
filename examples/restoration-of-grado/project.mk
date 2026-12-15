@@ -116,5 +116,9 @@ FE8_PROJECT_C_SOURCES := \
 	examples/restoration-of-grado/src/ch09_events.c \
 	examples/restoration-of-grado/src/ch10_events.c \
 	examples/restoration-of-grado/src/ch11_events.c \
-	examples/restoration-of-grado/src/ch12_events.c
+	examples/restoration-of-grado/src/ch12_events.c \
+	examples/restoration-of-grado/src/ch13_events.c \
+	examples/restoration-of-grado/src/ch14_events.c \
+	examples/restoration-of-grado/src/ch15_events.c \
+	examples/restoration-of-grado/src/ch16_events.c
 endif

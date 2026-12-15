@@ -37,6 +37,18 @@ bool Grado_TryDispatchScriptedChest(s8 x, s8 y)
         else if (x == 15 && y == 2) { scripted = EventScr_GradoCh12_ChestSeal;       flag = EVFLAG_TMP(27); }
         else if (x == 15 && y == 10){ scripted = EventScr_GradoCh12_ChestGold;       flag = EVFLAG_TMP(28); }
     }
+    else if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH14)
+    {
+        if (x == 15 && y == 2)      { scripted = EventScr_GradoCh14_ChestOceanSeal;  flag = EVFLAG_TMP(21); }
+    }
+    else if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH15)
+    {
+        if (x == 14 && y == 2)      { scripted = EventScr_GradoCh15_ChestPhysic;     flag = EVFLAG_TMP(21); }
+    }
+    else if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH16)
+    {
+        if (x == 16 && y == 10)     { scripted = EventScr_GradoCh16_ChestVault;      flag = EVFLAG_TMP(21); }
+    }
 
     if (scripted == NULL)
         return false;

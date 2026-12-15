@@ -1,0 +1,343 @@
+#include "global.h"
+
+#include "bm.h"
+#include "bmitem.h"
+#include "bmunit.h"
+#include "chapterdata.h"
+#include "cp_common.h"
+#include "event.h"
+#include "eventinfo.h"
+#include "eventscript.h"
+#include "worldmap.h"
+#include "constants/chapters.h"
+#include "constants/characters.h"
+#include "constants/classes.h"
+#include "constants/event-flags.h"
+#include "constants/items.h"
+#include "constants/msg.h"
+#include "constants/songs.h"
+#include "EAstdlib.h"
+
+#include "../include/grado_campaign_state.h"
+#include "../include/grado_roster.h"
+
+static const struct UnitDefinition sGradoCh16DeploySlots[] = {
+    { .charIndex = GRADO_CHAR_AMELIA,   .classIndex = CLASS_RECRUIT,       .allegiance = FACTION_ID_BLUE, .level = 17, .xPosition = 12, .yPosition = 6 },
+    { .charIndex = GRADO_CHAR_CORMAG,   .classIndex = CLASS_WYVERN_RIDER,  .allegiance = FACTION_ID_BLUE, .level = 17, .xPosition = 11, .yPosition = 6 },
+    { .charIndex = GRADO_CHAR_NATASHA,  .classIndex = CLASS_CLERIC,        .allegiance = FACTION_ID_BLUE, .level = 15, .xPosition = 12, .yPosition = 7 },
+    { .charIndex = GRADO_CHAR_KNOLL,    .classIndex = CLASS_SHAMAN,        .allegiance = FACTION_ID_BLUE, .level = 16, .xPosition = 11, .yPosition = 7 },
+    { .charIndex = GRADO_CHAR_DUESSEL,  .classIndex = CLASS_GREAT_KNIGHT,  .allegiance = FACTION_ID_BLUE, .level = 16, .xPosition = 13, .yPosition = 6 },
+    { .charIndex = GRADO_CHAR_TANA,     .classIndex = CLASS_FALCON_KNIGHT, .allegiance = FACTION_ID_BLUE, .level = 6,  .xPosition = 13, .yPosition = 7 },
+    { .charIndex = GRADO_CHAR_LARACHEL, .classIndex = CLASS_VALKYRIE,      .allegiance = FACTION_ID_BLUE, .level = 4,  .xPosition = 12, .yPosition = 5 },
+    { .charIndex = GRADO_CHAR_DOZLA,    .classIndex = CLASS_BERSERKER,     .allegiance = FACTION_ID_BLUE, .level = 6,  .xPosition = 11, .yPosition = 5 },
+    { 0 },
+};
+
+static const struct UnitDefinition sGradoCh16FallbackPlayer[] = {
+    { .charIndex = GRADO_CHAR_AMELIA, .classIndex = CLASS_RECRUIT, .allegiance = FACTION_ID_BLUE, .level = 17, .xPosition = 12, .yPosition = 6, .items = { ITEM_LANCE_SILVER, ITEM_ELIXIR } },
+    { 0 },
+};
+
+static const struct UnitDefinition sGradoCh16Evacuees[] = {
+    { .charIndex = GRADO_CHAR_CH16_EVACUEE, .classIndex = CLASS_CIVILIAN_M1, .allegiance = FACTION_ID_GREEN, .level = 1, .xPosition = 5, .yPosition = 4, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH16_EVACUEE, .classIndex = CLASS_CIVILIAN_F1, .allegiance = FACTION_ID_GREEN, .level = 1, .xPosition = 5, .yPosition = 6, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH16_EVACUEE, .classIndex = CLASS_CIVILIAN_M2, .allegiance = FACTION_ID_GREEN, .level = 1, .xPosition = 5, .yPosition = 8, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { 0 },
+};
+
+static const struct UnitDefinition sGradoCh16Enemies[] = {
+    { .charIndex = GRADO_CHAR_CH16_FISSURE_FOE, .classIndex = CLASS_WIGHT,   .allegiance = FACTION_ID_RED, .level = 6,  .autolevel = TRUE, .xPosition = 14, .yPosition = 4, .items = { ITEM_LANCE_SILVER }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH16_FISSURE_FOE, .classIndex = CLASS_CYCLOPS, .allegiance = FACTION_ID_RED, .level = 5,  .autolevel = TRUE, .xPosition = 14, .yPosition = 10,.items = { ITEM_AXE_BATTLEAXE }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_WEISS,            .classIndex = CLASS_DRUID,   .allegiance = FACTION_ID_RED, .level = 13, .xPosition = 17, .yPosition = 6, .itemDrop = TRUE, .items = { ITEM_DARK_FENRIR, ITEM_DARK_NOSFERATU }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { 0 },
+};
+
+static const struct UnitDefinition sGradoCh16RetainedDataExtra[] = {
+    { .charIndex = GRADO_CHAR_CH16_FISSURE_FOE, .classIndex = CLASS_GORGON, .allegiance = FACTION_ID_RED, .level = 5, .autolevel = TRUE, .xPosition = 16, .yPosition = 8, .items = { ITEM_MONSTER_SHADOWSHT }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { 0 },
+};
+
+static const u16 sGradoCh16SecretItems[] = { ITEM_LANCE_SILVER, ITEM_SWORD_SILVER, ITEM_AXE_SILVER, ITEM_MASTERSEAL, 0 };
+
+/* Prior state consequences:
+ *   - STATE-RAUSTEN-MED == FULL or MEDNET == STRONG boosts evacuee HP (26 vs 20 vs 16);
+ *   - STATE-WYVERN == SHIELD grants airlift morale bonus (+500G once);
+ *   - STATE-RAUSTEN-DATA == RETAIN spawns an extra residue Gorgon (risk of retaining research!). */
+int GradoCh16_ComputeEvacueeHp(void)
+{
+    u16 med = 0, mednet = 0;
+    GradoState_ReadSymbol(GRADO_STATE_RAUSTEN_MED, GRADO_CHAPTER_CH16, &med);
+    GradoState_ReadSymbol(GRADO_FLAG_CH09_MEDNET, GRADO_CHAPTER_CH16, &mednet);
+    if (med == GRADO_RAUSTEN_MED_FULL || mednet == GRADO_MEDNET_STRONG)
+        return 26;
+    if (med == GRADO_RAUSTEN_MED_REFUSE && mednet == GRADO_MEDNET_WEAK)
+        return 16;
+    return 20;
+}
+
+void GradoCh16_InitOpeningState(void)
+{
+    int i, hp;
+    u16 wyv = 0, data = 0;
+
+    if (GetUnitFromCharId(GRADO_CHAR_AMELIA) == NULL)
+        LoadUnits(sGradoCh16FallbackPlayer);
+    if (GetUnitFromCharId(GRADO_CHAR_CH16_EVACUEE) == NULL)
+    {
+        Grado_LoadUnitsSafe(sGradoCh16Evacuees);
+        hp = GradoCh16_ComputeEvacueeHp();
+        for (i = FACTION_GREEN + 1; i < FACTION_RED; i++)
+        {
+            struct Unit * u = GetUnit(i);
+            if (UNIT_IS_VALID(u) && u->pCharacterData->number == GRADO_CHAR_CH16_EVACUEE)
+            {
+                u->maxHP = (s8)hp;
+                u->curHP = (s8)hp;
+            }
+        }
+    }
+    if (GetUnitFromCharId(GRADO_CHAR_WEISS) == NULL)
+    {
+        GradoM4_LoadEnemyUnits(sGradoCh16Enemies, GRADO_CHAPTER_CH16);
+        if (GradoState_ReadSymbol(GRADO_STATE_RAUSTEN_DATA, GRADO_CHAPTER_CH16, &data) == GRADO_STATE_VALUE_VALID
+            && data == GRADO_RAUSTEN_DATA_RETAIN)
+            GradoM4_LoadEnemyUnits(sGradoCh16RetainedDataExtra, GRADO_CHAPTER_CH16);
+    }
+    if (!CheckFlag(EVFLAG_TMP(18))
+        && GradoState_ReadSymbol(GRADO_STATE_WYVERN, GRADO_CHAPTER_CH16, &wyv) == GRADO_STATE_VALUE_VALID
+        && wyv == GRADO_WYVERN_SHIELD)
+    {
+        gPlaySt.partyGoldAmount += 500;
+        SetFlag(EVFLAG_TMP(18));
+    }
+
+    gPlaySt.xCursor = 12;
+    gPlaySt.yCursor = 6;
+    SetCursorMapPosition(12, 6);
+}
+
+void GradoCh16_ForecastQuake(void)
+{
+    GradoState_WriteSymbol(GRADO_FLAG_CH16_QUAKE_WARN, GRADO_CHAPTER_CH16, 1);
+}
+
+/* Trigger forecasted strong aftershock rockfall (non-lethal min 1 HP) & reveal Phantom City silhouette. */
+void GradoCh16_TriggerAftershock(void)
+{
+    int i;
+    if (CheckFlag(EVFLAG_TMP(19)))
+        return;
+    SetFlag(EVFLAG_TMP(19));
+    for (i = 1; i < FACTION_PURPLE; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        if (UNIT_IS_VALID(u) && !(u->state & US_DEAD) && u->xPos >= 8 && u->xPos <= 11 && u->yPos >= 4 && u->yPos <= 9)
+        {
+            int nhp = u->curHP - 5;
+            u->curHP = (s8)(nhp > 1 ? nhp : 1);
+        }
+    }
+    GradoState_WriteSymbol(GRADO_FLAG_CH16_CITY_REVEALED, GRADO_CHAPTER_CH16, 1);
+    GradoState_WriteSymbol(GRADO_FLAG_CH16_OMEN, GRADO_CHAPTER_CH16, 1);
+}
+
+void GradoCh16_ClaimArmory(void)
+{
+    u16 done = 0;
+    gEventSlots[EVT_SLOT_C] = 0;
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH16_ARMORY, GRADO_CHAPTER_CH16, &done) == GRADO_STATE_VALUE_VALID && done != 0)
+        return;
+    if (gActiveUnit == NULL || UNIT_FACTION(gActiveUnit) != FACTION_BLUE)
+        return;
+    GradoState_WriteSymbol(GRADO_FLAG_CH16_ARMORY, GRADO_CHAPTER_CH16, 1);
+    gEventSlots[EVT_SLOT_C] = 1;
+}
+
+void GradoCh16_ResetArmoryFlagIfUnclaimed(void)
+{
+    u16 done = 0;
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH16_ARMORY, GRADO_CHAPTER_CH16, &done) != GRADO_STATE_VALUE_VALID || done == 0)
+        ClearFlag(EVFLAG_TMP(22));
+}
+
+void GradoCh16_OpenChestVault(void)
+{
+    u16 done = 0;
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH16_CHEST, GRADO_CHAPTER_CH16, &done) == GRADO_STATE_VALUE_VALID && done != 0)
+        return;
+    gPlaySt.partyGoldAmount += 1500;
+    GradoState_WriteSymbol(GRADO_FLAG_CH16_CHEST, GRADO_CHAPTER_CH16, 1);
+}
+
+/* Count safely evacuated squads (cleared via western exits (1,4)/(1,6)/(1,8) or surviving at escape). */
+int GradoCh16_CountEvacuated(void)
+{
+    u16 recorded = 0;
+    int i, alive = 0;
+    GradoState_ReadSymbol(GRADO_FLAG_CH16_EVAC, GRADO_CHAPTER_CH16, &recorded);
+    for (i = FACTION_GREEN + 1; i < FACTION_RED; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        if (UNIT_IS_VALID(u) && !(u->state & US_DEAD) && u->pCharacterData->number == GRADO_CHAR_CH16_EVACUEE)
+            alive++;
+    }
+    if ((int)recorded + alive > 3)
+        return 3;
+    return (int)recorded + alive;
+}
+
+void GradoCh16_EvacuateOneSquad(struct Unit * evac)
+{
+    u16 cur = 0;
+    if (evac == NULL || !UNIT_IS_VALID(evac) || evac->pCharacterData->number != GRADO_CHAR_CH16_EVACUEE)
+        return;
+    ClearUnit(evac);
+    GradoState_ReadSymbol(GRADO_FLAG_CH16_EVAC, GRADO_CHAPTER_CH16, &cur);
+    if (cur < 3)
+        cur++;
+    GradoState_WriteSymbol(GRADO_FLAG_CH16_EVAC, GRADO_CHAPTER_CH16, cur);
+}
+
+void GradoCh16_CheckWestEscape(void)
+{
+    gEventSlots[EVT_SLOT_C] = 0;
+    if (gActiveUnit == NULL || gActiveUnit->pCharacterData == NULL)
+        return;
+    if (gActiveUnit->pCharacterData->number == GRADO_CHAR_CH16_EVACUEE)
+    {
+        GradoCh16_EvacuateOneSquad(gActiveUnit);
+        gEventSlots[EVT_SLOT_C] = 1;
+        return;
+    }
+    if (gActiveUnit->pCharacterData->number == GRADO_CHAR_AMELIA)
+    {
+        gEventSlots[EVT_SLOT_C] = 2; /* Lord escape triggers chapter clear */
+    }
+}
+
+void GradoCh16_ResetEscapeFlag(void)
+{
+    u16 cleared = 0;
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH16_CLEAR, GRADO_CHAPTER_CH16, &cleared) != GRADO_STATE_VALUE_VALID || cleared == 0)
+        ClearFlag(EVFLAG_TMP(23));
+}
+
+void GradoCh16_RecordClear(void)
+{
+    u16 cleared = 0;
+    struct Unit * weiss = GetUnitFromCharId(GRADO_CHAR_WEISS);
+
+    if (weiss == NULL || (weiss->state & US_DEAD))
+        GradoState_WriteSymbol(GRADO_FLAG_CH16_WEISS_DOWN, GRADO_CHAPTER_CH16, 1);
+    GradoState_WriteSymbol(GRADO_FLAG_CH16_EVAC, GRADO_CHAPTER_CH16, (u16)GradoCh16_CountEvacuated());
+    if (!CheckFlag(EVFLAG_TMP(19)))
+        GradoCh16_TriggerAftershock();
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH16_CLEAR, GRADO_CHAPTER_CH16, &cleared) != GRADO_STATE_VALUE_VALID || cleared == 0)
+        GradoState_WriteSymbol(GRADO_FLAG_CH16_CLEAR, GRADO_CHAPTER_CH16, 1);
+}
+
+static CONST_DATA EventScr EventScr_GradoCh16_Opening[] = {
+    MUSC(SONG_SHADOW_OF_THE_ENEMY)
+    ASMC(GradoCh16_InitOpeningState)
+    FADU(16)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH16_OPEN_01_NARRATION) TEXTEND REMA
+    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH16_OPEN_01_TALK) TEXTEND REMA
+    CALL(EventScr_CommonPrep)
+    ASMC(GradoCh16_InitOpeningState)
+    FADU(16)
+    EVBIT_T(7) ENDA
+};
+
+static CONST_DATA EventScr EventScr_GradoCh16_Turn3Warn[] = {
+    ASMC(GradoCh16_ForecastQuake)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH16_QUAKE_WARN) TEXTEND REMA
+    EVBIT_T(7) ENDA
+};
+
+static CONST_DATA EventScr EventScr_GradoCh16_Turn4Quake[] = {
+    ASMC(GradoCh16_TriggerAftershock)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH16_CITY_REVEALED) TEXTEND REMA
+    EVBIT_T(7) ENDA
+};
+
+static CONST_DATA EventScr EventScr_GradoCh16_Armory[] = {
+    ASMC(GradoCh16_ClaimArmory)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH16_ARMORY) TEXTEND REMA
+LABEL(0x1)
+    EVBIT_T(7) ENDA
+};
+
+static CONST_DATA EventScr EventScr_GradoCh16_ResetFlags[] = {
+    ASMC(GradoCh16_ResetArmoryFlagIfUnclaimed)
+    ASMC(GradoCh16_ResetEscapeFlag)
+    EVBIT_T(7) ENDA
+};
+
+CONST_DATA EventScr EventScr_GradoCh16_ChestVault[] = {
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH16_CHEST) TEXTEND REMA
+    ASMC(GradoCh16_OpenChestVault)
+    SVAL(EVT_SLOT_3, ITEM_LANCE_SILVER)
+    GIVEITEMTO(CHAR_EVT_ACTIVE_UNIT)
+    EVBIT_T(7) ENDA
+};
+
+static CONST_DATA EventScr EventScr_GradoCh16_Ending[] = {
+    MUSC(SONG_VICTORY)
+    ASMC(GradoCh16_RecordClear)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH16_END_01) TEXTEND REMA
+    MNC2(CHAPTER_E_18)
+    ENDA
+};
+
+static CONST_DATA EventScr EventScr_GradoCh16_WestEscape[] = {
+    ASMC(GradoCh16_CheckWestEscape)
+    SVAL(EVT_SLOT_1, 1)
+    BNE(0x1, EVT_SLOT_C, EVT_SLOT_1)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH16_EVAC_DONE) TEXTEND REMA
+    GOTO(0x2)
+LABEL(0x1)
+    SVAL(EVT_SLOT_1, 2)
+    BNE(0x2, EVT_SLOT_C, EVT_SLOT_1)
+    CALL(EventScr_GradoCh16_Ending)
+LABEL(0x2)
+    EVBIT_T(7) ENDA
+};
+
+static CONST_DATA EventListScr sGradoCh16TurnEvents[] = {
+    TURN(0, EventScr_GradoCh16_ResetFlags, 1, 255, FACTION_BLUE)
+    TURN(0, EventScr_GradoCh16_Turn3Warn, 3, 0, FACTION_BLUE)
+    TURN(0, EventScr_GradoCh16_Turn4Quake, 4, 0, FACTION_BLUE)
+    END_MAIN
+};
+static CONST_DATA EventListScr sGradoCh16Empty[] = { END_MAIN };
+static CONST_DATA EventListScr sGradoCh16LocationEvents[] = {
+    Armory(sGradoCh16SecretItems, 16, 3)
+    LOCA(EVFLAG_TMP(21), EventScr_GradoCh16_ChestVault, 16, 10, TILE_COMMAND_CHEST)
+    END_MAIN
+};
+static CONST_DATA EventListScr sGradoCh16MiscEvents[] = {
+    AREA(EVFLAG_TMP(22), EventScr_GradoCh16_Armory, 16, 3, 16, 3)
+    AREA(EVFLAG_TMP(23), EventScr_GradoCh16_WestEscape, 1, 4, 1, 8)
+    DefeatAll(EventScr_GradoCh16_Ending)
+    CauseGameOverIfLordDies
+    END_MAIN
+};
+static CONST_DATA u8 sGradoCh16Traps[] = { 0 };
+
+CONST_DATA struct ChapterEventGroup gGradoCh16Events = {
+    .turnBasedEvents = sGradoCh16TurnEvents,
+    .characterBasedEvents = sGradoCh16Empty,
+    .locationBasedEvents = sGradoCh16LocationEvents,
+    .miscBasedEvents = sGradoCh16MiscEvents,
+    .specialEventsWhenUnitSelected = sGradoCh16Empty,
+    .specialEventsWhenDestSelected = sGradoCh16Empty,
+    .specialEventsAfterUnitMoved = sGradoCh16Empty,
+    .tutorialEvents = NULL,
+    .traps = sGradoCh16Traps,
+    .extraTrapsInHard = sGradoCh16Traps,
+    .playerUnitsInNormal = sGradoCh16DeploySlots,
+    .playerUnitsInHard = sGradoCh16DeploySlots,
+    .beginningSceneEvents = EventScr_GradoCh16_Opening,
+    .endingSceneEvents = EventScr_GradoCh16_Ending,
+};

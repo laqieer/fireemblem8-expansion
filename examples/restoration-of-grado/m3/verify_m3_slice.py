@@ -202,7 +202,7 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             raise M3VerificationError(f"textprocess failed: {cp_txt.stderr}")
         fb = td / "fb"
         (fb / "src/data").mkdir(parents=True, exist_ok=True)
-        (fb / "src/data/chapter_settings.h").write_text("const struct ROMChapterData gChapterDataTable[0x50] = {};\n", encoding="ascii")
+        (fb / "src/data/chapter_settings.h").write_text("struct ROMChapterData CONST_DATA gChapterDataTable[0x50] = {};\n", encoding="ascii")
         bw = td / "bmsave_host.c"
         bw.write_text('#include "global.h"\n#include "bmunit.h"\n#undef UNIT_CHAR_ID\n#define UNIT_CHAR_ID(aUnit) (((aUnit) != NULL && (aUnit)->pCharacterData != NULL) ? (aUnit)->pCharacterData->number : 0)\n#include "src/bmsave.c"\n', encoding="ascii")
         common = [
@@ -241,6 +241,10 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             repo_root / "examples/restoration-of-grado/src/ch10_events.c",
             repo_root / "examples/restoration-of-grado/src/ch11_events.c",
             repo_root / "examples/restoration-of-grado/src/ch12_events.c",
+            repo_root / "examples/restoration-of-grado/src/ch13_events.c",
+            repo_root / "examples/restoration-of-grado/src/ch14_events.c",
+            repo_root / "examples/restoration-of-grado/src/ch15_events.c",
+            repo_root / "examples/restoration-of-grado/src/ch16_events.c",
             repo_root / "examples/restoration-of-grado/providers/bmdifficulty.c",
             repo_root / "examples/restoration-of-grado/providers/bmmenu.c",
             repo_root / "examples/restoration-of-grado/providers/chapterdata.c",

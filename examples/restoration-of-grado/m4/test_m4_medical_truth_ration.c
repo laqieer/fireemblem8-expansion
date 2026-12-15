@@ -648,7 +648,7 @@ static void RunTestChapterTitles(void)
     u32 id;
     for (id = 0; id <= 13; id++)
         EXPECT(GradoChapterTitle_RenderToBuffer(buf, id) == TRUE);
-    EXPECT(GradoChapterTitle_RenderToBuffer(buf, 14) == FALSE);
+    EXPECT(GradoChapterTitle_RenderToBuffer(buf, 18) == FALSE);
 }
 
 int main(void)

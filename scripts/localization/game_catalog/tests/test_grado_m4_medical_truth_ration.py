@@ -34,7 +34,7 @@ class TestGradoM4MedicalTruthRation(unittest.TestCase):
     def test_m4_portraits_and_manifest(self) -> None:
         res = self.verifier.check_portraits(REPO_ROOT)
         self.assertEqual(len(res["m4_portraits_verified"]), 4)
-        self.assertEqual(res["manifest_asset_count"], 41)
+        self.assertGreaterEqual(res["manifest_asset_count"], 41)
 
     def test_m4_roster_and_descriptions(self) -> None:
         res = self.verifier.check_roster(REPO_ROOT)

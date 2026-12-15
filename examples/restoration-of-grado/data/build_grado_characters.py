@@ -482,6 +482,46 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     newlyon["baseRanks"] = {"ITYPE_DARK": "WPN_EXP_A", "ITYPE_STAFF": "WPN_EXP_A"}
     newlyon["attributes"] = ["CA_BOSS"]
 
+    # 7. M5 (CH13..CH16) Vosk, Lund, & Holk.
+    vosk = by_id["CHARACTER_BERAN"]
+    vosk["nameTextId"] = msg_ids["UI-NAME-BOSS-CH14-VOSK"]
+    vosk["descTextId"] = msg_ids["UI-DESC-BOSS-CH14-VOSK"]
+    vosk["defaultClass"] = "CLASS_PALADIN"
+    vosk["portrait"] = 73
+    vosk["baseLevel"] = 8
+    vosk["base"] = _personal_base(
+        {"hp": 46, "pow": 18, "skl": 16, "spd": 15, "lck": 6, "def": 15, "res": 9, "con": 13},
+        cls_bases["CLASS_PALADIN"],
+    )
+    vosk["baseRanks"] = {"ITYPE_LANCE": "WPN_EXP_A", "ITYPE_SWORD": "WPN_EXP_B"}
+    vosk["attributes"] = ["CA_BOSS"]
+
+    lund = by_id["CHARACTER_PABLO"]
+    lund["nameTextId"] = msg_ids["UI-NAME-CHAR-LUND"]
+    lund["descTextId"] = msg_ids["UI-DESC-CHAR-LUND"]
+    lund["defaultClass"] = "CLASS_SAGE"
+    lund["portrait"] = 74
+    lund["baseLevel"] = 8
+    lund["base"] = _personal_base(
+        {"hp": 38, "pow": 16, "skl": 14, "spd": 12, "lck": 7, "def": 9, "res": 16, "con": 8},
+        cls_bases["CLASS_SAGE"],
+    )
+    lund["baseRanks"] = {"ITYPE_ANIMA": "WPN_EXP_A", "ITYPE_STAFF": "WPN_EXP_B"}
+    lund["attributes"] = ["CA_BOSS"]
+
+    holk = by_id["CHARACTER_ZONTA"]
+    holk["nameTextId"] = msg_ids["UI-NAME-BOSS-CH15-HOLK"]
+    holk["descTextId"] = msg_ids["UI-DESC-BOSS-CH15-HOLK"]
+    holk["defaultClass"] = "CLASS_WARRIOR"
+    holk["portrait"] = 75
+    holk["baseLevel"] = 7
+    holk["base"] = _personal_base(
+        {"hp": 50, "pow": 20, "skl": 14, "spd": 12, "lck": 5, "def": 12, "res": 6, "con": 15},
+        cls_bases["CLASS_WARRIOR"],
+    )
+    holk["baseRanks"] = {"ITYPE_AXE": "WPN_EXP_A", "ITYPE_BOW": "WPN_EXP_C"}
+    holk["attributes"] = ["CA_BOSS"]
+
     return stock
 
 

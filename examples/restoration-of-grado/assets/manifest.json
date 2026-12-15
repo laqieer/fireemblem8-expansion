@@ -429,7 +429,7 @@
         "mapBufferBytes": 2048
       },
       "provenance": {
-        "origin": "Original Restoration of Grado CH-01 valley layout per DOC-CH01 §C.",
+        "origin": "Original Restoration of Grado CH-01 valley layout per DOC-CH01 \u00a7C.",
         "license": "No legal-review decision is encoded by this technical record.",
         "modifications": "Authored directly for TileConfiguration1 metatiles.",
         "tools": [
@@ -465,7 +465,7 @@
         "mapBufferBytes": 2048
       },
       "provenance": {
-        "origin": "Original Restoration of Grado CH-03 wyvern plateau layout per DOC-CH03 §C.",
+        "origin": "Original Restoration of Grado CH-03 wyvern plateau layout per DOC-CH03 \u00a7C.",
         "license": "No legal-review decision is encoded by this technical record.",
         "modifications": "Authored directly for TileConfiguration1 metatiles.",
         "tools": [
@@ -501,7 +501,7 @@
         "mapBufferBytes": 2048
       },
       "provenance": {
-        "origin": "Original Restoration of Grado CH-04 ruined village evacuation layout per DOC-CH04 §C.",
+        "origin": "Original Restoration of Grado CH-04 ruined village evacuation layout per DOC-CH04 \u00a7C.",
         "license": "No legal-review decision is encoded by this technical record.",
         "modifications": "Authored directly for TileConfiguration1 metatiles.",
         "tools": [
@@ -1623,6 +1623,132 @@
       },
       "provenance": {
         "origin": "original AI-assisted GBA portrait for newlyon (#534 / #332)",
+        "license": "Repository provenance is recorded separately; this is not legal clearance.",
+        "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
+        "tools": [
+          "image_generation",
+          "Pillow",
+          "scripts.assets"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_VOSK_PORTRAIT",
+      "kind": "formatted-portrait-package",
+      "sources": [
+        "graphics/portraits/grado/vosk/vosk.png",
+        "graphics/portraits/grado/vosk/metadata.json",
+        "graphics/portraits/grado/vosk/vosk.pal"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "fe7-fe8-formatted-png",
+        "adapterVersion": 1,
+        "jascSidecar": true
+      },
+      "ownership": {
+        "seam": "portrait-data-table",
+        "tableSource": "src/portrait_data.c",
+        "registrySource": "assets/portrait_registry.json",
+        "portraitId": 73,
+        "symbol": "GradoVosk",
+        "consumer": "GetPortraitData"
+      },
+      "resources": {
+        "sheetWidth": 128,
+        "sheetHeight": 112,
+        "paletteColors": 16,
+        "mainBytes": 2880,
+        "minimugBytes": 512,
+        "eyeFrameBytes": 256,
+        "mouthFrameBytes": 256
+      },
+      "provenance": {
+        "origin": "original AI-assisted GBA portrait for vosk (#534 / #333)",
+        "license": "Repository provenance is recorded separately; this is not legal clearance.",
+        "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
+        "tools": [
+          "image_generation",
+          "Pillow",
+          "scripts.assets"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_LUND_PORTRAIT",
+      "kind": "formatted-portrait-package",
+      "sources": [
+        "graphics/portraits/grado/lund/lund.png",
+        "graphics/portraits/grado/lund/metadata.json",
+        "graphics/portraits/grado/lund/lund.pal"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "fe7-fe8-formatted-png",
+        "adapterVersion": 1,
+        "jascSidecar": true
+      },
+      "ownership": {
+        "seam": "portrait-data-table",
+        "tableSource": "src/portrait_data.c",
+        "registrySource": "assets/portrait_registry.json",
+        "portraitId": 74,
+        "symbol": "GradoLund",
+        "consumer": "GetPortraitData"
+      },
+      "resources": {
+        "sheetWidth": 128,
+        "sheetHeight": 112,
+        "paletteColors": 16,
+        "mainBytes": 2880,
+        "minimugBytes": 512,
+        "eyeFrameBytes": 256,
+        "mouthFrameBytes": 256
+      },
+      "provenance": {
+        "origin": "original AI-assisted GBA portrait for lund (#534 / #333)",
+        "license": "Repository provenance is recorded separately; this is not legal clearance.",
+        "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
+        "tools": [
+          "image_generation",
+          "Pillow",
+          "scripts.assets"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_HOLK_PORTRAIT",
+      "kind": "formatted-portrait-package",
+      "sources": [
+        "graphics/portraits/grado/holk/holk.png",
+        "graphics/portraits/grado/holk/metadata.json",
+        "graphics/portraits/grado/holk/holk.pal"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "fe7-fe8-formatted-png",
+        "adapterVersion": 1,
+        "jascSidecar": true
+      },
+      "ownership": {
+        "seam": "portrait-data-table",
+        "tableSource": "src/portrait_data.c",
+        "registrySource": "assets/portrait_registry.json",
+        "portraitId": 75,
+        "symbol": "GradoHolk",
+        "consumer": "GetPortraitData"
+      },
+      "resources": {
+        "sheetWidth": 128,
+        "sheetHeight": 112,
+        "paletteColors": 16,
+        "mainBytes": 2880,
+        "minimugBytes": 512,
+        "eyeFrameBytes": 256,
+        "mouthFrameBytes": 256
+      },
+      "provenance": {
+        "origin": "original AI-assisted GBA portrait for holk (#534 / #333)",
         "license": "Repository provenance is recorded separately; this is not legal clearance.",
         "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
         "tools": [

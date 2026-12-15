@@ -304,7 +304,7 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         fallback_inc = td / "fallback_inc"
         (fallback_inc / "src/data").mkdir(parents=True, exist_ok=True)
         (fallback_inc / "src/data/chapter_settings.h").write_text(
-            "const struct ROMChapterData gChapterDataTable[0x50] = {\n"
+            "struct ROMChapterData CONST_DATA gChapterDataTable[0x50] = {\n"
             "    [0] = { .chapTitleId = 0 },\n"
             "    [1] = { .chapTitleId = 1 },\n"
             "    [2] = { .chapTitleId = 2 },\n"
@@ -378,6 +378,10 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             ("ch10", repo_root / "examples/restoration-of-grado/src/ch10_events.c"),
             ("ch11", repo_root / "examples/restoration-of-grado/src/ch11_events.c"),
             ("ch12", repo_root / "examples/restoration-of-grado/src/ch12_events.c"),
+            ("ch13", repo_root / "examples/restoration-of-grado/src/ch13_events.c"),
+            ("ch14", repo_root / "examples/restoration-of-grado/src/ch14_events.c"),
+            ("ch15", repo_root / "examples/restoration-of-grado/src/ch15_events.c"),
+            ("ch16", repo_root / "examples/restoration-of-grado/src/ch16_events.c"),
             ("chest_dispatch", repo_root / "examples/restoration-of-grado/src/grado_chest_dispatch.c"),
             ("state", repo_root / "examples/restoration-of-grado/src/state.c"),
             ("values", repo_root / "examples/restoration-of-grado/src/values.c"),

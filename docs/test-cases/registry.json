@@ -67,7 +67,8 @@
       "grado-m1-vertical-slice",
       "grado-m2-early-campaign",
       "grado-m3-mid-campaign",
-      "grado-m4-crisis-arc"
+      "grado-m4-crisis-arc",
+      "grado-m5-late-campaign"
     ],
     "deferred_issues": []
   },
@@ -183,6 +184,18 @@
       "status": "current",
       "required_cases": [
         "TC-GRADO-M4-001"
+      ]
+    },
+    {
+      "id": "grado-m5-late-campaign",
+      "title": "Restoration of Grado M5 late campaign (CH-13 / CH-14 / CH-15 / CH-16)",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/333"
+      ],
+      "reference": "examples/restoration-of-grado/m5/README.md",
+      "status": "current",
+      "required_cases": [
+        "TC-GRADO-M5-001"
       ]
     },
     {
@@ -6420,6 +6433,40 @@
         {
           "command": "python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m4_medical_truth_ration -v",
           "evidence": "scripts/localization/game_catalog/tests/test_grado_m4_medical_truth_ration.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-GRADO-M5-001",
+      "title": "Verify Restoration of Grado M5 late campaign (CH-13, CH-14, CH-15, CH-16), independent dual Rausten choices, and aftershock evacuation",
+      "feature_id": "grado-m5-late-campaign",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/333",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/311"
+      ],
+      "document": "examples/restoration-of-grado/m5/README.md",
+      "anchor": "tester-facing-case-tc-grado-m5-001",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; default en; 32M; epoch 256)",
+        "Backup profiles en-backup, ja-backup, zh-Hans-backup; negative controls FE8_PROJECT=default and FE8_PROJECT_PROFILE=reference"
+      ],
+      "purpose": "Prove Restoration of Grado M5 delivers playable CH-13, CH-14, CH-15, and CH-16 chapters with 4 validated maps, 3 authored original GBA portrait packages (44 manifest assets), Cormag old-guard persuasion, Lund forgery exposure, exhaustive 3x3 independent CHOICE-RAUSTEN (MED x DATA) with independent at-event absence substitution and post-choice immutability, forecasted aftershock with Phantom City reveal and 3-squad evacuation, final Baldric and Weiss defeats, and 3,905 admitted trilingual targets in a 32 MiB release ROM.",
+      "prerequisites": "Clean checkout with modern arm-none-eabi toolchain, host tools, and headless libmGBA; start from blank 0xFF-filled 32 KiB SRAM.",
+      "actions": "Run python3 examples/restoration-of-grado/m5/verify_m5_slice.py check-all, run python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m5_late_campaign -v, and build both primary and reference modern release ROMs.",
+      "expected_result": "All 4 M5 maps and parsed UnitDefinition spawns/landmarks are walkable with zero tracked .bin files; all 44 manifest assets validate; strict-linked native C suite passes TEST-CH13-MAIN, TEST-CH14-MAIN, TEST-CH15-MAIN, TEST-CH16-MAIN, TEST-CHOICE-DUAL (all 9 pairs + independent Natasha/Knoll absence + later retirement immutability), and TEST-CH-TITLES-0..17; 1,473/1,473 native C render probes pass with zero locale leakage; both primary (32 MiB) and reference (16 MiB) ROMs link cleanly.",
+      "negative_control": "Non-Cormag fails old-guard persuasion without consuming Cormag's flag; non-blue units cannot seal CH-13 ruin or claim CH-16 armory; cancelling confirm menus leaves state unset; later core-axis retirement never rewrites committed choices; titleId 18 returns FALSE; evaluated default and reference Make profiles exclude all M5 sources.",
+      "interactions": "Isolated behind FE8_PROJECT=restoration-of-grado in examples/restoration-of-grado/project.mk; gameplay-only chest dispatch keeps reference and default profiles unaffected.",
+      "save_compatibility": "Persists CH-13..CH-16 state symbols, WYVERN, VILLAGE, RAUSTEN_MED, RAUSTEN_DATA, absence flags, and evacuation count inside Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256.",
+      "cleanup": "Host and emulator test suites operate in temporary directories and leave the repository clean.",
+      "limitations": "CH-17 through CH-FINAL are delivered by M6 (#334); CH-13..CH-16 gameplay rules, dual choices, and SRAM persistence are verified via strict-linked native C execution against production event sources and bmsave.c.",
+      "automation": [
+        {
+          "command": "python3 examples/restoration-of-grado/m5/verify_m5_slice.py check-all",
+          "evidence": "examples/restoration-of-grado/m5/verify_m5_slice.py"
+        },
+        {
+          "command": "python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m5_late_campaign -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_m5_late_campaign.py"
         }
       ]
     }
