@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 23
+OBSERVATION_SCHEMA_VERSION = 24
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _UNKNOWN_QUEUE_TAG = "__unknown_queue__"
@@ -3754,6 +3754,78 @@ def _enclosing_scopes(scopes: Sequence[tuple[int, int]], pos: int) -> list[tuple
     return [span for span in scopes if span[0] <= pos <= span[1]]
 
 
+_INTERVENING_CALL_RE = re.compile(
+    r"\b(?!(?:if|else|for|while|switch|return|sizeof)\b)[A-Za-z_]\w*\s*\("
+    r"|\]\s*\("
+    r"|\(\s*\*[^)]+\)\s*\("
+)
+
+
+def _is_unary_amp_at(text: str, amp_pos: int) -> bool:
+    """Return True if `&` at `amp_pos` is unary address-of rather than binary/logical AND."""
+    if amp_pos > 0 and text[amp_pos - 1] == "&":
+        return False
+    if amp_pos + 1 < len(text) and text[amp_pos + 1] in ("&", "="):
+        return False
+    before = text[:amp_pos].rstrip()
+    if not before:
+        return True
+    if re.search(r"\b(?:return|case)$", before):
+        return True
+    last = before[-1]
+    if last.isalnum() or last in ("_", "]", "'", '"'):
+        return False
+    if last == ")":
+        depth = 0
+        open_p = -1
+        for k in range(len(before) - 1, -1, -1):
+            if before[k] == ")":
+                depth += 1
+            elif before[k] == "(":
+                depth -= 1
+                if depth == 0:
+                    open_p = k
+                    break
+        if open_p < 0:
+            return False
+        # Only unary `&` follows a C type cast `(T) &x` or control condition `if (cond) &x`.
+        if re.search(r"\b(?:if|while|for|switch)\s*$", before[:open_p]):
+            return True
+        return bool(
+            re.fullmatch(
+                r"\(\s*(?:(?:const|volatile|restrict|unsigned|signed|short|long|struct|union|enum)\s+)*"
+                r"[A-Za-z_]\w*(?:\s*\*)*\s*\)",
+                before[open_p:],
+            )
+        )
+    return True
+
+
+def _iter_unary_addr_of_idents(text: str, *, allow_member_or_sub: bool = False) -> list[tuple[int, str]]:
+    """Yield `(amp_pos, ident)` for every unary address-of `&ident` (or `&(ident)`) in `text`."""
+    found: list[tuple[int, str]] = []
+    for m in re.finditer(r"&\s*(?:\(\s*)*([A-Za-z_]\w*)\b", text):
+        if not _is_unary_amp_at(text, m.start()):
+            continue
+        ident = m.group(1)
+        if ident in _C_KEYWORDS:
+            continue
+        if not allow_member_or_sub:
+            tail = text[m.end() :].lstrip()
+            if tail.startswith((".", "->", "[")):
+                continue
+        found.append((m.start(), ident))
+    return found
+
+
+def _has_unary_addr_of(text: str, idents: Iterable[str]) -> bool:
+    """Return True if `text` takes the unary address (`&ident`) of any name in `idents`."""
+    wanted = set(idents)
+    if not wanted:
+        return False
+    return any(ident in wanted for _, ident in _iter_unary_addr_of_idents(text, allow_member_or_sub=True))
+
+
 def _dominating_excluded_sentinels(
     block: str,
     call_pos: int,
@@ -3782,13 +3854,13 @@ def _dominating_excluded_sentinels(
         + "|".join(re.escape(ident) for ident in sorted(tracked_idents))
         + r")\b"
     )
-    if escaped_ident_re.search(block):
+    if _has_unary_addr_of(block, tracked_idents):
         return []
     write_re = re.compile(
         r"(?:"
         + "|".join(
             rf"(?:\b{re.escape(ident)}\b(?:\s*\[[^\]]*\])*\s*(?:=(?!=)|[+\-*/%&|^]=|\+\+|--))"
-            rf"|(?:(?:\+\+|--|&)\s*\b{re.escape(ident)}\b)"
+            rf"|(?:(?:\+\+|--)\s*\b{re.escape(ident)}\b)"
             for ident in sorted(tracked_idents)
         )
         + r")"
@@ -3833,11 +3905,9 @@ def _dominating_excluded_sentinels(
     label_re = re.compile(
         r"(?:^|[;{}])\s*(?:[A-Za-z_]\w*|case\b[^:]*|default)\s*:"
     )
-    # Any intervening call between a guard and the consumer can mutate file-scope/aliased
-    # tables or indices (e.g. `if (gIds[i] != 99) { Mutate(); GetStringFromIndex(gIds[i]); }`).
-    call_re = re.compile(
-        r"\b(?!(?:if|else|for|while|switch|return|sizeof)\b)[A-Za-z_]\w*\s*\("
-    )
+    # Any intervening direct or indirect call between a guard and the consumer can mutate
+    # file-scope/aliased tables or indices (e.g. `Mutate();`, `callbacks[j]();`, `(*fp)();`, 4925498712).
+    call_re = _INTERVENING_CALL_RE
 
     for cm in cond_re.finditer(block, 0, call_pos):
         if _is_shadowed_between(cm.start()):
@@ -3916,7 +3986,7 @@ def _dominating_scalar_excluded_sentinels(
 ) -> list[int]:
     """Return sentinel values provably excluded for scalar variable `var_name` reaching `call_pos`."""
     excluded: set[int] = set()
-    if re.search(rf"&\s*(?:\(\s*)*\b{re.escape(var_name)}\b", block):
+    if _has_unary_addr_of(block, (var_name,)):
         return []
     cond_re = re.compile(
         rf"\bif\s*\(\s*(?:\([^)]*\)\s*)*\b{re.escape(var_name)}\b\s*"
@@ -3924,10 +3994,10 @@ def _dominating_scalar_excluded_sentinels(
     )
     write_re = re.compile(
         rf"(?:(?<![.>\w])\b{re.escape(var_name)}\b\s*(?:=(?!=)|[+\-*/%&|^]=|\+\+|--))"
-        rf"|(?:(?:\+\+|--|&)\s*\b{re.escape(var_name)}\b)"
+        rf"|(?:(?:\+\+|--)\s*\b{re.escape(var_name)}\b)"
     )
     label_re = re.compile(r"(?:^|[;{}])\s*(?:[A-Za-z_]\w*|case\b[^:]*|default)\s*:")
-    call_re = re.compile(r"\b(?!(?:if|else|for|while|switch|return|sizeof)\b)[A-Za-z_]\w*\s*\(")
+    call_re = _INTERVENING_CALL_RE
     decl_scopes_map = ident_decl_scopes or {}
     call_scope_set = set(enclosing_call_scopes)
 
@@ -4121,7 +4191,7 @@ _PLAIN_IDENT_ASSIGN_RE = re.compile(
 )
 _SCALAR_MUTATE_RE = re.compile(
     r"(?:(?<![.>\w])\b([A-Za-z_]\w*)\b\s*(?:\+\+|--|[+\-*/%&|^]=|<<=|>>=))"
-    r"|(?:(?:\+\+|--|&)\s*\b([A-Za-z_]\w*)\b(?![.\[\->]))"
+    r"|(?:(?:\+\+|--)\s*\b([A-Za-z_]\w*)\b(?![.\[\->]))"
 )
 _LOCAL_CHAIN_ASSIGN_RE = re.compile(
     r"(?:\(\s*([A-Za-z_]\w*)\s*[+-][^)]*\)|\b([A-Za-z_]\w*))"
@@ -4546,6 +4616,8 @@ def _parse_tree_original(
                     mv = sm_mut.group(1) or sm_mut.group(2)
                     if mv and mv not in _C_KEYWORDS:
                         mutated_scalars.add(_resolve_ident_key(line_off + sm_mut.start(), mv))
+                for amp_off, amp_var in _iter_unary_addr_of_idents(masked_text):
+                    mutated_scalars.add(_resolve_ident_key(line_off + amp_off, amp_var))
                 # Collect scalar assignments nested inside larger expressions (e.g.
                 # `Consume(id = 99);`, `if ((id = get_id()) != 0)`, 4925308243).
                 for n_off, n_ident, n_rhs in _iter_nested_scalar_assigns(masked_text):
