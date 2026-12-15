@@ -473,7 +473,7 @@ def check_native_c_suite(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         fallback_inc = td / "fallback_inc"
         (fallback_inc / "src/data").mkdir(parents=True, exist_ok=True)
         (fallback_inc / "src/data/chapter_settings.h").write_text(
-            'const struct ROMChapterData gChapterDataTable[0x50] = {\n'
+            'struct ROMChapterData CONST_DATA gChapterDataTable[0x50] = {\n'
             '    [0] = { .chapTitleId = 0 },\n'
             '    [2] = { .chapTitleId = 2 },\n'
             '};\n',
