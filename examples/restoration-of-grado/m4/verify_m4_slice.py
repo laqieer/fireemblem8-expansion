@@ -81,15 +81,208 @@ def _decode_mar(mar_path: Path, json_path: Path, w: int, h: int) -> list[list[in
     return [[((struct.unpack_from("<H", raw, (y * w + x) * 2)[0] >> 3) >> 2) & 0x3FF for x in range(w)] for y in range(h)]
 
 
+_INT_LITERAL_RE = re.compile(r"^-?(?:0[xX][0-9a-fA-F]+|0|[1-9][0-9]*)$")
+_DESIGNATOR_RE = re.compile(r"^\.([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$", re.S)
+_UNIT_DEF_ARRAY_RE = re.compile(
+    r"\bstruct\s+UnitDefinition\s+(?:const\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\[[^\]]*\]\s*=\s*\{"
+)
+_STRAY_COORD_RE = re.compile(
+    r"(?:\.|->)\s*(?:xPosition|yPosition|charIndex)\b"
+    r"|\bstruct\s+UnitDefinition\b[^;{}()*]*[={]"
+    r"|\(\s*(?:const\s+)?struct\s+UnitDefinition\s*\)\s*\{"
+)
+
+
+def _strip_c_comments(src: str) -> str:
+    """Remove C block and line comments while preserving string/char literals."""
+    out: list[str] = []
+    i = 0
+    n = len(src)
+    while i < n:
+        ch = src[i]
+        if ch in ('"', "'"):
+            quote = ch
+            out.append(ch)
+            i += 1
+            while i < n:
+                c = src[i]
+                out.append(c)
+                i += 1
+                if c == "\\" and i < n:
+                    out.append(src[i])
+                    i += 1
+                elif c == quote:
+                    break
+        elif ch == "/" and i + 1 < n and src[i + 1] == "*":
+            end = src.find("*/", i + 2)
+            if end < 0:
+                raise M4VerificationError("unterminated C block comment")
+            out.append(" ")
+            i = end + 2
+        elif ch == "/" and i + 1 < n and src[i + 1] == "/":
+            end = src.find("\n", i + 2)
+            if end < 0:
+                break
+            out.append("\n")
+            i = end + 1
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
+def _find_matching_brace(src: str, open_idx: int, label: str) -> int:
+    depth = 0
+    i = open_idx
+    n = len(src)
+    while i < n:
+        ch = src[i]
+        if ch in ('"', "'"):
+            quote = ch
+            i += 1
+            while i < n:
+                c = src[i]
+                i += 1
+                if c == "\\" and i < n:
+                    i += 1
+                elif c == quote:
+                    break
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+            if depth < 0:
+                raise M4VerificationError(f"{label}: unbalanced closing brace")
+        i += 1
+    raise M4VerificationError(f"{label}: unbalanced opening brace")
+
+
+def _split_top_level_commas(body: str, label: str) -> list[str]:
+    parts: list[str] = []
+    brace_d = paren_d = bracket_d = 0
+    start = 0
+    i = 0
+    n = len(body)
+    while i < n:
+        ch = body[i]
+        if ch in ('"', "'"):
+            quote = ch
+            i += 1
+            while i < n:
+                c = body[i]
+                i += 1
+                if c == "\\" and i < n:
+                    i += 1
+                elif c == quote:
+                    break
+            continue
+        if ch == "{":
+            brace_d += 1
+        elif ch == "}":
+            brace_d -= 1
+        elif ch == "(":
+            paren_d += 1
+        elif ch == ")":
+            paren_d -= 1
+        elif ch == "[":
+            bracket_d += 1
+        elif ch == "]":
+            bracket_d -= 1
+        elif ch == "," and brace_d == 0 and paren_d == 0 and bracket_d == 0:
+            parts.append(body[start:i].strip())
+            start = i + 1
+        if brace_d < 0 or paren_d < 0 or bracket_d < 0:
+            raise M4VerificationError(f"{label}: unbalanced delimiter")
+        i += 1
+    if brace_d != 0 or paren_d != 0 or bracket_d != 0:
+        raise M4VerificationError(f"{label}: unbalanced delimiter")
+    tail = body[start:].strip()
+    if tail:
+        parts.append(tail)
+    elif not parts:
+        return []
+    for seg in parts:
+        if not seg:
+            raise M4VerificationError(f"{label}: empty initializer item")
+    return parts
+
+
 def _parse_unit_spawns(c_path: Path) -> list[tuple[int, int]]:
-    src = c_path.read_text(encoding="utf-8")
+    src = _strip_c_comments(c_path.read_text(encoding="utf-8"))
     spawns: list[tuple[int, int]] = []
-    for m in re.finditer(
-        r"\.xPosition\s*=\s*(0x[0-9a-fA-F]+|\d+)\s*,\s*\.yPosition\s*=\s*(0x[0-9a-fA-F]+|\d+)",
-        src,
-        re.S,
-    ):
-        spawns.append((int(m.group(1), 0), int(m.group(2), 0)))
+    covered_spans: list[tuple[int, int]] = []
+
+    for m_arr in _UNIT_DEF_ARRAY_RE.finditer(src):
+        arr_name = m_arr.group(1)
+        open_idx = m_arr.end() - 1
+        close_idx = _find_matching_brace(src, open_idx, f"{c_path.name}:{arr_name}")
+        covered_spans.append((m_arr.start(), close_idx + 1))
+
+        arr_body = src[open_idx + 1 : close_idx]
+        items = _split_top_level_commas(arr_body, f"{c_path.name}:{arr_name}")
+        if not items:
+            raise M4VerificationError(f"{c_path.name}:{arr_name}: empty UnitDefinition array")
+
+        for entry_idx, raw_entry in enumerate(items):
+            entry_label = f"{c_path.name}:{arr_name}[{entry_idx}]"
+            if not (raw_entry.startswith("{") and raw_entry.endswith("}")):
+                raise M4VerificationError(f"{entry_label}: non-braced UnitDefinition entry: {raw_entry!r}")
+            if _find_matching_brace(raw_entry, 0, entry_label) != len(raw_entry) - 1:
+                raise M4VerificationError(f"{entry_label}: malformed UnitDefinition entry: {raw_entry!r}")
+
+            inner = raw_entry[1:-1].strip()
+            if re.fullmatch(r"(?:0\s*,?)?", inner):
+                continue
+
+            fields = _split_top_level_commas(inner, entry_label)
+            if not fields:
+                continue
+
+            coords: dict[str, int] = {}
+            for field in fields:
+                fm = _DESIGNATOR_RE.match(field)
+                if fm is None:
+                    raise M4VerificationError(
+                        f"{entry_label}: non-designated UnitDefinition field initializer: {field!r}"
+                    )
+                fname, fval = fm.group(1), fm.group(2).strip()
+                if fname in ("xPosition", "yPosition"):
+                    if fname in coords:
+                        raise M4VerificationError(f"{entry_label}: duplicate .{fname} initializer")
+                    if not _INT_LITERAL_RE.fullmatch(fval):
+                        raise M4VerificationError(
+                            f"{entry_label}: .{fname} must be a plain integer literal, got {fval!r}"
+                        )
+                    try:
+                        coords[fname] = int(fval, 0)
+                    except ValueError as exc:
+                        raise M4VerificationError(
+                            f"{entry_label}: invalid .{fname} integer literal {fval!r}"
+                        ) from exc
+
+            if "xPosition" not in coords or "yPosition" not in coords:
+                raise M4VerificationError(
+                    f"{entry_label}: non-sentinel UnitDefinition entry missing .xPosition or .yPosition"
+                )
+            spawns.append((coords["xPosition"], coords["yPosition"]))
+
+    residual_parts: list[str] = []
+    pos = 0
+    for start, end in covered_spans:
+        residual_parts.append(src[pos:start])
+        residual_parts.append(" ")
+        pos = end
+    residual_parts.append(src[pos:])
+    residual = "".join(residual_parts)
+    stray = _STRAY_COORD_RE.search(residual)
+    if stray is not None:
+        raise M4VerificationError(
+            f"{c_path.name}: unparsed UnitDefinition or coordinate reference outside verified arrays: {stray.group(0)!r}"
+        )
+
     return spawns
 
 

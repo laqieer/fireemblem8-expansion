@@ -115,18 +115,20 @@ void GradoCh11_PayPostPrepSubsidy(void)
     }
 }
 
-static int GradoCh11_IsNearDepot(int x, int y)
+#define GRADO_CH11_DELIVERY_X1 17
+#define GRADO_CH11_DELIVERY_Y1 5
+#define GRADO_CH11_DELIVERY_X2 19
+#define GRADO_CH11_DELIVERY_Y2 7
+
+static int GradoCh11_IsInDeliveryZone(int x, int y)
 {
-    int dx = x - 18;
-    int dy = y - 6;
-    if (dx < 0) dx = -dx;
-    if (dy < 0) dy = -dy;
-    return (dx + dy <= 3) ? TRUE : FALSE;
+    return (x >= GRADO_CH11_DELIVERY_X1 && x <= GRADO_CH11_DELIVERY_X2
+         && y >= GRADO_CH11_DELIVERY_Y1 && y <= GRADO_CH11_DELIVERY_Y2) ? TRUE : FALSE;
 }
 
 /* True iff at least one grain wagon has already been delivered (EVFLAG_TMP(22) /
- * GRADO_FLAG_CH11_GRAIN_SAFE), is currently standing within Manhattan distance <= 3 of
- * the depot (18,6), or is currently rescued by a living blue carrier within distance <= 3. */
+ * GRADO_FLAG_CH11_GRAIN_SAFE), is currently standing inside the delivery zone
+ * (17,5)..(19,7), or is currently rescued by a living blue carrier inside that zone. */
 int GradoCh11_IsGrainDelivered(void)
 {
     u16 safe = 0;
@@ -151,10 +153,10 @@ int GradoCh11_IsGrainDelivered(void)
             if (UNIT_IS_VALID(carrier)
                 && (carrier->state & US_DEAD) == 0
                 && UNIT_FACTION(carrier) == FACTION_BLUE
-                && GradoCh11_IsNearDepot(carrier->xPos, carrier->yPos))
+                && GradoCh11_IsInDeliveryZone(carrier->xPos, carrier->yPos))
                 return TRUE;
         }
-        else if (GradoCh11_IsNearDepot(u->xPos, u->yPos))
+        else if (GradoCh11_IsInDeliveryZone(u->xPos, u->yPos))
         {
             return TRUE;
         }
@@ -475,7 +477,9 @@ static CONST_DATA EventListScr sGradoCh11LocationEvents[] = {
     END_MAIN
 };
 static CONST_DATA EventListScr sGradoCh11MiscEvents[] = {
-    AREA(EVFLAG_TMP(23), EventScr_GradoCh11_CheckDeliveryZone, 17, 5, 19, 7)
+    AREA(EVFLAG_TMP(23), EventScr_GradoCh11_CheckDeliveryZone,
+         GRADO_CH11_DELIVERY_X1, GRADO_CH11_DELIVERY_Y1,
+         GRADO_CH11_DELIVERY_X2, GRADO_CH11_DELIVERY_Y2)
     _EvtParams2(EVT_LIST_CMD_E, EVFLAG_TMP(24)),
     (EventListScr)EventScr_GradoCh11_ConvoyLost,
     (EventListScr)GradoCh11_IsConvoyLostEventCond,

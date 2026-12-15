@@ -1402,6 +1402,83 @@ static void RunTestCh11FamineRationing(void)
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH11_CLEAR, GRADO_CHAPTER_CH11, &val) != GRADO_STATE_VALUE_VALID || val == 0);
         EXPECT(GetAvailableTileEventCommand(18, 6) == TILE_COMMAND_SEIZE); /* still seizeable after delivery! */
 
+        /* Finding 4938009425: delivery bounds MUST match AREA (17,5)..(19,7) exactly!
+         * A wagon or its blue carrier at (15,6), (16,6), (18,4), or (18,8) MUST return FALSE
+         * and fail to clear Seize or Ending, while exact zone corners (17,5) and (19,7) return TRUE. */
+        {
+            static const struct { s8 x; s8 y; } kOutOfZone[4] = {
+                { 15, 6 }, { 16, 6 }, { 18, 4 }, { 18, 8 },
+            };
+            static const struct { s8 x; s8 y; } kZoneCorners[2] = {
+                { 17, 5 }, { 19, 7 },
+            };
+            struct Unit * carrier = GetUnitFromCharId(GRADO_CHAR_NATASHA);
+            int bi;
+
+            EXPECT(carrier != NULL);
+            for (bi = 0; bi < 4; bi++)
+            {
+                wagon->xPos = kOutOfZone[bi].x;
+                wagon->yPos = kOutOfZone[bi].y;
+                EXPECT(GradoCh11_IsGrainDelivered() == FALSE);
+            }
+            wagon->xPos = 15;
+            wagon->yPos = 6;
+            gActiveUnit = amelia;
+            EXPECT(HostRunLocationTileEvent(18, 6) == TRUE);
+            EXPECT(!CheckFlag(EVFLAG_WIN));
+            EXPECT(!CheckFlag(EVFLAG_TMP(22)));
+
+            for (bi = 0; bi < 2; bi++)
+            {
+                wagon->xPos = kZoneCorners[bi].x;
+                wagon->yPos = kZoneCorners[bi].y;
+                EXPECT(GradoCh11_IsGrainDelivered() == TRUE);
+            }
+
+            wagon->xPos = 4;
+            wagon->yPos = 6;
+            wagon->state |= US_RESCUED | US_HIDDEN;
+            wagon->rescue = carrier->index;
+            carrier->state |= US_RESCUING;
+            carrier->rescue = wagon->index;
+            for (bi = 0; bi < 4; bi++)
+            {
+                carrier->xPos = kOutOfZone[bi].x;
+                carrier->yPos = kOutOfZone[bi].y;
+                EXPECT(GradoCh11_IsGrainDelivered() == FALSE);
+            }
+            carrier->xPos = 15;
+            carrier->yPos = 6;
+            gActiveUnit = amelia;
+            EXPECT(HostRunLocationTileEvent(18, 6) == TRUE);
+            EXPECT(!CheckFlag(EVFLAG_WIN));
+            EXPECT(!CheckFlag(EVFLAG_TMP(22)));
+            ResetScriptTrace(0);
+            RunEventScript(gGradoCh11Events.endingSceneEvents);
+            EXPECT(!CheckFlag(EVFLAG_WIN));
+            EXPECT(!CheckFlag(EVFLAG_TMP(22)));
+            EXPECT(sMenuOpenCount == 0);
+            EXPECT(sNextChapter == -1);
+
+            for (bi = 0; bi < 2; bi++)
+            {
+                carrier->xPos = kZoneCorners[bi].x;
+                carrier->yPos = kZoneCorners[bi].y;
+                EXPECT(GradoCh11_IsGrainDelivered() == TRUE);
+            }
+
+            wagon->state &= ~(US_RESCUED | US_HIDDEN);
+            wagon->rescue = 0;
+            wagon->xPos = 4;
+            wagon->yPos = 6;
+            carrier->state &= ~US_RESCUING;
+            carrier->rescue = 0;
+            carrier->xPos = 2;
+            carrier->yPos = 7;
+            EXPECT(GradoCh11_IsGrainDelivered() == FALSE);
+        }
+
         /* Enemy raider entering depot delivery zone (17,5)..(19,7) breaks AREA wait loop WITHOUT false delivery! */
         raider = GetUnitFromCharId(GRADO_CHAR_CH11_RAIDER);
         EXPECT(raider != NULL);
