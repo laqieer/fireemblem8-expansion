@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 16
+OBSERVATION_SCHEMA_VERSION = 17
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _UNKNOWN_QUEUE_TAG = "__unknown_queue__"
@@ -1246,10 +1246,10 @@ def _slot_set(
     return tuple(filtered)
 
 
-def _eval_event_slot_op(sub: int, v1: int | None, v2: int | None) -> int | None:
+def _eval_event_slot_op(sub: int, v1: Any, v2: Any) -> int | None:
     if v1 == _WIDENED_SLOT or v2 == _WIDENED_SLOT:
         return _WIDENED_SLOT
-    if v1 is None or v2 is None:
+    if not isinstance(v1, int) or not isinstance(v2, int):
         return None
     a = v1 & 0xFFFFFFFF
     b = v2 & 0xFFFFFFFF
@@ -1813,7 +1813,12 @@ def _decode_eventscr_ir(
                         f"event {root_symbol}: DISPLAYFACE slot 2 operand widened across loop bound "
                         "and cannot be statically admitted"
                     )
-                if slot2 is not None:
+                if isinstance(slot2, tuple) and slot2[0] == _UNKNOWN_QUEUE_TAG:
+                    raise CompiledInputError(
+                        f"event {root_symbol}: DISPLAYFACE consumes event queue after "
+                        f"unreconstructable queue mutation ({slot2[1] or '<unknown>'})"
+                    )
+                if isinstance(slot2, int):
                     fid = slot2 & 0xFFFF
             if fid in (0xFFFF, 0xFFFE, 0xFFFD):
                 portraits.add(("DISPLAYFACE", sub, -1))
