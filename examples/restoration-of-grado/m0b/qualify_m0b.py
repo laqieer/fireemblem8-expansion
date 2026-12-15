@@ -1066,6 +1066,77 @@ def _extract_c_func_body(source: str, func_name: str, path: Path) -> str:
     return source[m.end() : idx - 1]
 
 
+def _parse_reinforcement_waves(
+    turn_col: str,
+    stop_col: str,
+    full_row: str,
+    *,
+    chapter_label: str,
+    chapter_min_turns: int | None,
+) -> int:
+    """Derive exact reinforcement wave count from a chapter schedule; fail closed on unsupported forms (4930281349)."""
+    # 1. Explicit numeric wave count (`出 N 波` / `共 N 波` / `最多 N 波` / `至多 N 波`).
+    w_m = re.search(r"(?:出|共|最多|至多)\s*(\d+)\s*波", full_row)
+    if w_m:
+        waves = int(w_m.group(1))
+        if waves <= 0:
+            raise M0bQualificationError(f"{chapter_label}: non-positive reinforcement wave count in row {full_row!r}")
+        return waves
+
+    sched_txt = f"{turn_col} {stop_col}"
+    step_m = re.search(r"每\s*(\d+)\s*回合", sched_txt)
+    step = int(step_m.group(1)) if step_m else 1
+    if step <= 0:
+        raise M0bQualificationError(f"{chapter_label}: invalid reinforcement step {step} in row {full_row!r}")
+
+    # 2. Explicit finite turn range (`T3..T62`, `3-62`, `3~62`, `第 3 至 62 回合`, or `第 3 回合起每回合` + `至 T62`).
+    range_m = re.search(
+        r"(?:第\s*)?T?(\d+)\s*(?:回合)?\s*(?:\.\.|~|～|—|–|-|至|到)\s*(?:第\s*)?T?(\d+)",
+        turn_col,
+    )
+    if range_m is None:
+        range_m = re.search(
+            r"(?:第\s*)?T?(\d+)\s*回合起.*?(?:至|到|封顶)\s*(?:第\s*)?T?(\d+)",
+            sched_txt,
+        )
+    if range_m is not None:
+        start_t, end_t = int(range_m.group(1)), int(range_m.group(2))
+        if end_t < start_t:
+            raise M0bQualificationError(
+                f"{chapter_label}: inverted reinforcement turn range {start_t}..{end_t} in row {full_row!r}"
+            )
+        return ((end_t - start_t) // step) + 1
+
+    # 3. Objective-bounded per-turn summon (e.g. CH12 destroyable magic cores `魔核被摧毁即止`):
+    #    bound using the chapter's own documented `预计游玩回合` lower bound (never a guessed constant).
+    if "每回合" in sched_txt or step_m is not None:
+        start_m = re.search(r"(?:第\s*)?T?(\d+)", turn_col)
+        has_obj_stop = bool(re.search(r"(?:摧毁|击破|占领|封口|撤离|抵达|达成|清).*?(?:即止|即停|停止)", stop_col))
+        if start_m is not None and has_obj_stop and chapter_min_turns is not None:
+            start_t = int(start_m.group(1))
+            if chapter_min_turns < start_t:
+                raise M0bQualificationError(
+                    f"{chapter_label}: chapter turn budget {chapter_min_turns} < reinforcement start T{start_t}"
+                )
+            return ((chapter_min_turns - start_t) // step) + 1
+        raise M0bQualificationError(
+            f"{chapter_label}: unsupported or unbounded periodic reinforcement schedule {turn_col!r} / {stop_col!r}"
+        )
+
+    # 4. Explicit discrete turn list (`第 3 回合`, `第 3、5、7 回合`, `T3, T5`).
+    branch_counts = [
+        len(re.findall(r"\d+", part))
+        for part in re.split(r"[;；]", turn_col)
+        if re.findall(r"\d+", part)
+    ]
+    if branch_counts:
+        return max(branch_counts)
+
+    raise M0bQualificationError(
+        f"{chapter_label}: unable to derive reinforcement wave count from schedule {turn_col!r} / {stop_col!r}"
+    )
+
+
 def measure_campaign_unit_and_worldmap_peaks(
     design_repo: Path,
     *,
@@ -1105,10 +1176,13 @@ def measure_campaign_unit_and_worldmap_peaks(
 
     for ch_name in REQUIRED_CHAPTER_SPECS:
         txt = (chapters_dir / ch_name).read_text(encoding="utf-8")
-        m_d = re.search(r"^## D\..*?(?=^## E\.)", txt, re.M | re.S)
-        m_c = re.search(r"^## C\..*?(?=^## D\.)", txt, re.M | re.S)
+        m_d = re.search(r"^## D\..*?(?=^## E\.|\Z)", txt, re.M | re.S)
+        m_c = re.search(r"^## C\..*?(?=^## D\.|\Z)", txt, re.M | re.S)
         sec_d = m_d.group(0) if m_d else ""
         sec_c = m_c.group(0) if m_c else ""
+
+        m_turns = re.search(r"预计游玩回合[^0-9]*(\d+)\s*(?:[—–\-~～]|至|到)\s*(\d+)", txt)
+        chapter_min_turns = int(m_turns.group(1)) if m_turns else None
 
         init_red = 0
         rein_units = 0
@@ -1129,6 +1203,8 @@ def measure_campaign_unit_and_worldmap_peaks(
                 continue
             cols = [c.strip() for c in line.strip("|").split("|")]
             if in_enemy_tbl and len(cols) >= 2:
+                if cols[0] in ("自动", "招募") or cols[0].startswith(("NPC", "友军")):
+                    continue
                 m_x = re.search(r"×\s*(\d+)", cols[1])
                 cnt = int(m_x.group(1)) if m_x else 1
                 init_red += cnt
@@ -1138,13 +1214,14 @@ def measure_campaign_unit_and_worldmap_peaks(
             elif in_rein_tbl and len(cols) >= 4:
                 ms = re.findall(r"×\s*(\d+)", cols[3])
                 per_wave = sum(int(x) for x in ms) if ms else 1
-                w_m = re.search(r"(?:出|共|最多)\s*(\d+)\s*波", " ".join(cols))
-                if w_m:
-                    waves = int(w_m.group(1))
-                elif "每回合" in cols[1]:
-                    waves = 4
-                else:
-                    waves = max(1, len(re.findall(r"\d+", cols[1])))
+                stop_col = cols[5] if len(cols) >= 6 else ""
+                waves = _parse_reinforcement_waves(
+                    cols[1],
+                    stop_col,
+                    " ".join(cols),
+                    chapter_label=ch_name,
+                    chapter_min_turns=chapter_min_turns,
+                )
                 rein_units += per_wave * waves
 
         green_coords = 0
@@ -1460,11 +1537,8 @@ def _measure_compiler_linker_symbol_sizes(repo_root: Path = REPO_ROOT) -> dict[s
     probe_c = (
         '#include "global.h"\n'
         '#include "worldmap.h"\n'
-        '#include "eventinfo.h"\n'
-        'const u32 gM0bSizes[3] = {\n'
+        'const u32 gM0bSizes[1] = {\n'
         '    (u32)sizeof(struct GMapData),\n'
-        '    32u, /* gPermanentFlagBits: 0x20-byte IWRAM buffer (linker/iwram.ld) */\n'
-        '    16u, /* gChapterFlagBits: 0x10-byte IWRAM buffer (linker/iwram.ld) */\n'
         '};\n'
     )
     with tempfile.TemporaryDirectory(prefix="grado-m0b-sizeof-") as td:
@@ -1507,15 +1581,13 @@ def _measure_compiler_linker_symbol_sizes(repo_root: Path = REPO_ROOT) -> dict[s
             text=True,
             check=False,
         )
-        if cp_oc.returncode != 0 or not bin_p.is_file() or bin_p.stat().st_size < 12:
+        if cp_oc.returncode != 0 or not bin_p.is_file() or bin_p.stat().st_size < 4:
             raise M0bQualificationError(
                 f"failed to extract compiler aggregate sizes from {obj_p}: {cp_oc.stderr}"
             )
-        gmap_sz, perm_sz, chap_sz = struct.unpack_from("<III", bin_p.read_bytes(), 0)
+        (gmap_sz,) = struct.unpack_from("<I", bin_p.read_bytes(), 0)
     sizes = {
         "gGMData": int(gmap_sz),
-        "gPermanentFlagBits": int(perm_sz),
-        "gChapterFlagBits": int(chap_sz),
     }
     _COMPILER_TYPE_SIZE_CACHE[repo_root] = sizes
     return dict(sizes)
@@ -1527,13 +1599,15 @@ def _read_elf_symbols(
     *,
     repo_root: Path = REPO_ROOT,
 ) -> dict[str, tuple[int, int]]:
-    # Authoritative ELF symbol extraction (4926643168, 4928256005):
+    # Authoritative ELF symbol extraction (4926643168, 4928256005, 4930281440):
     #   1. `nm -S -n` emits EVERY symbol with its exact ELF st_size, including zero-sized
     #      section-end symbols (__floating_end, __locale_bank_end) and linker PROVIDE
     #      symbols (gGMData, gPermanentFlagBits, gChapterFlagBits).
-    #   2. For linker-provided aggregate symbols whose ELF st_size == 0, supply exact
-    #      compiler type sizes (e.g. sizeof(struct GMapData) == 208 B) rather than
-    #      `nm --size-sort` next-symbol spans, which interior aliases like gUnk_78 truncate!
+    #   2. Derive gPermanentFlagBits and gChapterFlagBits sizes directly from their owning
+    #      linker boundaries (`gChapterFlagBits - gPermanentFlagBits` and
+    #      `gGMData - gChapterFlagBits`), so any narrowed linker allocation is caught.
+    #   3. Retain compiler type sizing (`sizeof(struct GMapData)`) only for `gGMData`,
+    #      whose interior alias `gUnk_78` would otherwise truncate next-symbol span.
     syms: dict[str, tuple[int, int]] = {}
     proc_n = subprocess.run(
         [nm, "-S", "-n", str(elf_path)],
@@ -1547,13 +1621,20 @@ def _read_elf_symbols(
             syms[parts[3]] = (int(parts[0], 16), int(parts[1], 16))
         elif len(parts) == 3 and parts[2] not in syms:
             syms[parts[2]] = (int(parts[0], 16), 0)
-    compiler_sizes: dict[str, int] | None = None
-    for sname in ("gGMData", "gPermanentFlagBits", "gChapterFlagBits"):
-        if sname in syms and syms[sname][1] == 0:
-            if compiler_sizes is None:
-                compiler_sizes = _measure_compiler_linker_symbol_sizes(repo_root)
-            if sname in compiler_sizes:
-                syms[sname] = (syms[sname][0], compiler_sizes[sname])
+    for sym_name, end_sym in (
+        ("gPermanentFlagBits", "gChapterFlagBits"),
+        ("gChapterFlagBits", "gGMData"),
+    ):
+        if sym_name in syms and syms[sym_name][1] == 0:
+            if end_sym not in syms or syms[end_sym][0] <= syms[sym_name][0]:
+                raise M0bQualificationError(
+                    f"{elf_path}: cannot derive linker boundary size for {sym_name} without {end_sym} > {sym_name}"
+                )
+            syms[sym_name] = (syms[sym_name][0], syms[end_sym][0] - syms[sym_name][0])
+    if "gGMData" in syms and syms["gGMData"][1] == 0:
+        compiler_sizes = _measure_compiler_linker_symbol_sizes(repo_root)
+        if "gGMData" in compiler_sizes:
+            syms["gGMData"] = (syms["gGMData"][0], compiler_sizes["gGMData"])
     return syms
 
 
@@ -1850,7 +1931,9 @@ def check_built_roms(
             upper_needed = breakdown["upper_locale_bank_bytes"]
             lower_after = pdata["lower_floating_free_bytes"] - lower_needed
             upper_after = pdata["upper_bank_free_bytes"] - upper_needed
-            after_corpus_free = pdata["rom_free_bytes"] - corpus_bytes
+            # Aggregate remaining ROM headroom is the sum of both regional reserves (4930281506),
+            # never subtracting lower-floating English bytes a second time from the upper bank.
+            after_corpus_free = lower_after + upper_after
             pdata["full_corpus_message_storage_bytes"] = corpus_bytes
             pdata["full_corpus_storage_breakdown"] = breakdown
             pdata["lower_floating_free_after_full_corpus_bytes"] = lower_after
