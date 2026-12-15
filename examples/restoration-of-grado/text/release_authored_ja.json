@@ -301,7 +301,7 @@
     "SCN-CH07-OPEN-01.TALK": "[OpenMidLeft][LoadFace][FID_Cormag]オランとファルクがいるはずだ。[NL]俺が近づいて直接呼びかける。[A][OpenMidRight][LoadFace][FID_Amelia]アーチに気をつけて、デルビンの[NL]陣地を突破しましょう！[A][X]",
     "SCN-CH07-TALK-ORAN-CORMAG": "[OpenMidLeft][LoadFace][FID_Cormag]オラン！槍を収めろ！兄上は[NL]意地で死ねとは命じていない！[A][OpenMidRight][LoadFace][FID_GradoOran]クーガー……お前の言葉は兄君と[NL]同じだ。隊の者、武器を収めろ！[A][X]",
     "SCN-CH07-TALK-FALK-CORMAG": "[OpenMidLeft][LoadFace][FID_Cormag]ファルク、もう一度俺たちと飛べ。[NL]グラドにはお前の翼が必要だ。[A][OpenRight][LoadFace][FID_GradoFalk]グレン隊長の弟が率いるなら、[NL]この槍を預けよう。[A][X]",
-    "SCN-CH07-TALK-FALK-FAIL": "[OpenRight][LoadFace][FID_GradoFalk]クーガーはいないのか？グレン隊長の[NL]弟でなければ従えん。[A][OpenMidLeft][LoadFace][FID_Amelia]クーガーさんは負傷していて……[NL]分かり合えなくてごめんなさい。[A][X]",
+    "SCN-CH07-TALK-FALK-FAIL": "[OpenRight][LoadFace][FID_GradoFalk]話を聞くのはクーガーだけだ。[NL]グレン隊長の弟を呼んでくれ。[A][OpenMidLeft][LoadFace][FID_Amelia]分かりました。クーガーさんに[NL]直接来てもらいます。[A][X]",
     "SCN-CH07-OMEN-GLORY": "指揮天幕の周囲で、うつろな栄光を[NL]語る残響が低く鳴っている。[A][X]",
     "SCN-CH07-REINFORCE-WARN": "北の峰から飛竜の増援が[NL]急降下してくる！[A][X]",
     "SCN-CH07-BALDRIC-WITHDRAW": "[OpenFarRight][LoadFace][FID_GradoBaldric]陣が崩れたか……デルビン、後は[NL]任せろ！俺は南で立て直す！[A][X]",
@@ -332,6 +332,9 @@
     "SCN-M3-DEATH-HALRIC": "[OpenLeft][LoadFace][FID_GradoHalric]街道を……町の奴らのために[NL]開けてやってくれ……[A][X]",
     "SCN-CH06-CHOICE-RENAIS.PROMPT_NO_FRANZ": "駅站は確保したが、フランツは[NL]道中で倒れた。[A][NL2]それでもグラドはルネスへの[NL]条件を決めねばならない。[A][X]",
     "SCN-CH07-OPEN-01.TALK_CORMAG_RETIRED": "[OpenMidLeft][LoadFace][FID_Amelia]クーガーはもういない。オランの[NL]説得もファルクの勧誘もできない。[A][NL2]アーチに気をつけて、デルビンの[NL]陣地を正面から突破しましょう！[A][X]",
-    "SCN-CH08-CHOICE-SALTROAD.PROMPT_NO_HALRIC": "税関は制圧した。ハルリクは[NL]勝利の前に倒れたが、[A][NL2]商人も労働者も塩の道の[NL]決断を待っている。[A][X]"
+    "SCN-CH08-CHOICE-SALTROAD.PROMPT_NO_HALRIC": "税関は制圧した。ハルリクは[NL]勝利の前に倒れたが、[A][NL2]商人も労働者も塩の道の[NL]決断を待っている。[A][X]",
+    "SCN-CH07-TALK-FALK-FAIL.CORMAG_RETIRED": "[OpenRight][LoadFace][FID_GradoFalk]クーガーはいないのか？グレン隊長の[NL]弟でなければ従えん。[A][OpenMidLeft][LoadFace][FID_Amelia]クーガーさんは負傷していて……[NL]分かり合えなくてごめんなさい。[A][X]",
+    "UI-NAME-NPC-CH08-CONVOY": "補給車[X]",
+    "UI-DESC-NPC-CH08-CONVOY": "グラド内陸の町へ塩と食料を[NL]運ぶ補給車。必ず護衛したい。[X]"
   }
 }

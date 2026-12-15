@@ -73,6 +73,8 @@ class GradoM3MidCampaignTests(unittest.TestCase):
         rep = mod.check_roster(ROOT)
         self.assertEqual(rep["character_count"], 256)
         self.assertEqual(rep["m3_desc_and_portraits_verified"], 9)
+        self.assertGreaterEqual(rep["convoy_name_text_id"], 3414)
+        self.assertGreaterEqual(rep["convoy_desc_text_id"], 3414)
         self.assertEqual(rep["support_data_count"], 0)
 
     def test_m3_native_c_suite_proves_all_six_contracts(self) -> None:

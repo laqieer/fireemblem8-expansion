@@ -6,18 +6,22 @@
 
 #include "agb_sram.h"
 #include "bm.h"
+#include "bmarch.h"
 #include "bmbattle.h"
 #include "bmcontainer.h"
 #include "bmdifficulty.h"
 #include "bmitem.h"
 #include "bmmind.h"
 #include "bmsave.h"
+#include "bmtrap.h"
+#include "bmtrick.h"
 #include "chap_title.h"
 #include "debugtools_internal.h"
 #include "eventscript.h"
 #include "expansion_config.h"
 #include "fontgrp.h"
 #include "hardware.h"
+#include "uichapterstatus.h"
 #include "worldmap.h"
 #include "uimenu.h"
 #include "bmmenu.h"
@@ -75,7 +79,6 @@ u8 ** gBmMapTerrain = sTestBmMapTerrainPtrs;
 static u16 sTestBmMapBaseTileRows[20][20];
 struct Vec2 gBmMapSize = { 19, 14 };
 static u8 sTestSram[CART_SRAM_SIZE];
-static struct Trap sTestTraps[64];
 static int sTestGameClock = 4321;
 static u32 sTestEventSlotCounter = 0u;
 static const u16 * sLastCalledEvent = NULL;
@@ -225,10 +228,17 @@ static void ResetTestWorldRaw(u8 chapterIndex, u8 chapterStateBits, u8 controlle
     for (i = 0; i < 0x100; i++)
     {
         sTestCharData[i].number = (u8)i;
+        sTestCharData[i].attributes = 0;
         sTestClassData[i].number = (u8)i;
+        sTestClassData[i].attributes = 0;
     }
     sTestCharData[GRADO_CHAR_AMELIA].attributes = CA_FEMALE | CA_LORD;
+    sTestCharData[GRADO_CHAR_NPC_CH07_ORAN].attributes = CA_BOSS;
+    sTestCharData[GRADO_CHAR_BALDRIC].attributes = CA_BOSS;
+    sTestCharData[GRADO_CHAR_BOSS_CH07_DELVIN].attributes = CA_BOSS;
+    sTestClassData[CLASS_ARCHER].attributes = CA_BALLISTAE;
     InitUnits();
+    ClearTraps();
 
     gPlaySt.chapterIndex = chapterIndex;
     gPlaySt.chapterStateBits = chapterStateBits;
@@ -441,7 +451,16 @@ bool UnitAddItem(struct Unit * unit, int item)
     return FALSE;
 }
 
-int MakeNewItem(int item) { return item & 0xFF; }
+int MakeNewItem(int item)
+{
+    int id = item & 0xFF;
+    int uses = (id == ITEM_BALLISTA_REGULAR) ? 5 : 10;
+    return id | (uses << 8);
+}
+
+int GetItemUses(int item) { return (item >> 8) & 0xFF; }
+
+void RefreshUnitSprites(void) {}
 
 static int CountFaction(int faction)
 {
@@ -534,24 +553,7 @@ struct ActiveEventRegistry gActiveEventRegistry;
 void RefreshAllies(void) {}
 int GetItemIndex(int item) { return item & 0xFF; }
 
-int GetMapChangeIdAt(int x, int y)
-{
-    int result = -1;
-    const struct MapChange * mc = (const struct MapChange *)GetChapterMapChangesPointer(gPlaySt.chapterIndex);
-
-    if (mc == NULL)
-        return result;
-    while (mc->id >= 0)
-    {
-        if (x >= mc->xOrigin && y >= mc->yOrigin
-            && x <= mc->xOrigin + mc->xSize - 1
-            && y <= mc->yOrigin + mc->ySize - 1)
-            result = mc->id;
-        ++mc;
-    }
-    return result;
-}
-
+/* GetMapChangeIdAt() comes from real linked src/bmtrick.c. */
 void CallTileChangeEvent(u16 id)
 {
     const struct MapChange * mc = (const struct MapChange *)GetChapterMapChangesPointer(gPlaySt.chapterIndex);
@@ -615,7 +617,6 @@ void InitUnits(void)
 }
 int GetUnitMaxHp(struct Unit * u) { return (u != NULL && u->maxHP > 0) ? u->maxHP : 20; }
 void SetUnitHp(struct Unit * u, int v) { if (u != NULL) u->curHP = (s8)v; }
-struct Trap * GetTrap(int id) { return &sTestTraps[id & 63]; }
 int StringCompare(const char * a, const char * b) { return strcmp(a, b) == 0; }
 u32 GetGameClock(void) { return (u32)sTestGameClock; }
 void SetGameTime(int v) { sTestGameClock = v; }
@@ -1424,13 +1425,15 @@ static void RunTestCh06Main(void)
     }
 }
 
-/* TEST-CH07-MAIN: Amelia-talk-first -> Cormag-talk-succeeds regression, Oran squadron stand-down,
+/* TEST-CH07-MAIN: GetEnemyBossUnit() -> Delvin priority, Normal/Hard LoadChapterTraps ballistae,
+ * active-vs-retired Amelia-talk-first -> Cormag-talk-succeeds regression, Oran squadron stand-down,
  * deferred post-combat Baldric withdrawal (pClassData intact during combat, ClearUnit in AFEV), MNC2(CH08)! */
 static void RunTestCh07Main(void)
 {
     struct Unit * amelia;
     struct Unit * cormag;
     struct Unit * baldric;
+    struct Unit * boss;
     u16 msgs[16];
     int n;
     u16 val = 0;
@@ -1449,13 +1452,80 @@ static void RunTestCh07Main(void)
     baldric = GetUnitFromCharId(GRADO_CHAR_BALDRIC);
     EXPECT(amelia != NULL && cormag != NULL && baldric != NULL);
 
-    /* Finding 2 regression: Amelia talks to Falk first via REAL sGradoCh07CharEvents!
-     * StartEventFromInfo pre-sets EVFLAG_TMP(21); non-Cormag failure branch MUST clear EVFLAG_TMP(21)
-     * so Cormag can STILL talk to and recruit Falk afterward! */
+    /* Round-5 Finding 4937651841: Oran (CHARACTER_AIAS), Baldric, and Delvin all carry CA_BOSS,
+     * so Delvin MUST be loaded first in sGradoCh07Enemies and returned by real GetEnemyBossUnit()! */
+    EXPECT(GetUnitFromCharId(GRADO_CHAR_NPC_CH07_ORAN) != NULL);
+    EXPECT(GetUnitFromCharId(GRADO_CHAR_BOSS_CH07_DELVIN) != NULL);
+    boss = GetEnemyBossUnit();
+    EXPECT(boss != NULL && boss->pCharacterData != NULL);
+    EXPECT(boss->pCharacterData->number == GRADO_CHAR_BOSS_CH07_DELVIN);
+
+    /* Round-5 Finding 4937651938: LoadChapterTraps() creates the two CH-07 ballistae at the
+     * exact emplacement archer coordinates (5,2) and (11,2) in BOTH Normal and Hard modes
+     * (zero duplicate traps on Hard), GetBallistaItemAt() returns non-zero ITEM_BALLISTA_REGULAR,
+     * and both emplacement archers can ride and operate them! */
+    {
+        static const int sEmplacements[2][2] = { { 5, 2 }, { 11, 2 } };
+        int hardMode;
+        for (hardMode = 0; hardMode <= 1; hardMode++)
+        {
+            int trapCount = 0;
+            int t, e, uIdx;
+            u8 savedBits = gPlaySt.chapterStateBits;
+
+            gPlaySt.chapterStateBits = hardMode ? PLAY_FLAG_HARD : 0;
+            ClearTraps();
+            LoadChapterTraps();
+            for (t = 0; t < TRAP_MAX_COUNT; t++)
+            {
+                if (GetTrap(t)->type == TRAP_NONE)
+                    break;
+                trapCount++;
+            }
+            EXPECT(trapCount == 2);
+            for (e = 0; e < 2; e++)
+            {
+                int bx = sEmplacements[e][0];
+                int by = sEmplacements[e][1];
+                int bItem = GetBallistaItemAt(bx, by);
+                int foundArcher = 0;
+
+                EXPECT(bItem != 0);
+                EXPECT(GetItemIndex(bItem) == ITEM_BALLISTA_REGULAR);
+                EXPECT(GetItemUses(bItem) == 5);
+                for (uIdx = FACTION_RED + 1; uIdx < FACTION_PURPLE; uIdx++)
+                {
+                    struct Unit * arch = GetUnit(uIdx);
+                    if (arch != NULL && arch->pCharacterData != NULL
+                        && arch->xPos == bx && arch->yPos == by)
+                    {
+                        EXPECT(arch->pClassData->number == CLASS_ARCHER);
+                        EXPECT((UNIT_CATTRIBUTES(arch) & CA_BALLISTAE) != 0);
+                        RideBallista(arch);
+                        EXPECT((arch->state & US_IN_BALLISTA) != 0);
+                        EXPECT(GetRiddenBallistaAt(bx, by) != NULL);
+                        EXPECT(GetTrap(arch->ballistaIndex)->extra == ITEM_BALLISTA_REGULAR);
+                        TryRemoveUnitFromBallista(arch);
+                        foundArcher = 1;
+                        break;
+                    }
+                }
+                EXPECT(foundArcher == 1);
+            }
+            /* Negative control: Delvin's non-ballista fort (8,3) has no ballista trap. */
+            EXPECT(GetBallistaItemAt(8, 3) == 0);
+            gPlaySt.chapterStateBits = savedBits;
+        }
+    }
+
+    /* Finding 2 & Round-5 Finding 4937651896: Amelia talks to Falk while Cormag is alive and NOT retired!
+     * Must play the neutral wrong-speaker refusal (GRADO_MSG_SCN_CH07_TALK_FALK_FAIL, NOT the
+     * Cormag-retired dialogue), clear pre-set EVFLAG_TMP(21), and leave Falk recruitable by Cormag! */
     EXPECT(HasCharTalkEvent(GRADO_CHAR_AMELIA, GRADO_CHAR_FALK) == 1);
     gActiveUnit = amelia;
     n = RunCharTalkEvent(GRADO_CHAR_AMELIA, GRADO_CHAR_FALK, msgs, 16);
     EXPECT(n == 1 && msgs[0] == GRADO_MSG_SCN_CH07_TALK_FALK_FAIL);
+    EXPECT(!TestHasMsg(msgs, n, GRADO_MSG_SCN_CH07_TALK_FALK_FAIL_CORMAG_RETIRED));
     EXPECT(UNIT_FACTION(GetUnitFromCharId(GRADO_CHAR_FALK)) == FACTION_GREEN);
     EXPECT(!CheckFlag(EVFLAG_TMP(21)));
     EXPECT(HasCharTalkEvent(GRADO_CHAR_CORMAG, GRADO_CHAR_FALK) == 1);
@@ -1501,10 +1571,10 @@ static void RunTestCh07Main(void)
     EXPECT(sLastNextChapter == GRADO_CHAPTER_CH08);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH07_CLEAR, GRADO_CHAPTER_CH07, &val) == GRADO_STATE_VALUE_VALID && val == 1);
 
-    /* Round-4 Finding 4937006908: Cormag-retired opening regression.
-     * When GRADO_STATE_RETREAT_CORMAG is already set, CH-07 opening MUST branch to
-     * GRADO_MSG_SCN_CH07_OPEN_01_TALK_CORMAG_RETIRED (no active-Cormag recruitment plan!)
-     * and keep Cormag undeployable. */
+    /* Round-4 Finding 4937006908 & Round-5 Finding 4937651896: Cormag-retired opening & Falk talk.
+     * When GRADO_STATE_RETREAT_CORMAG is set, CH-07 opening branches to TALK_CORMAG_RETIRED,
+     * Cormag stays undeployable, AND Amelia talking to Falk branches to the Cormag-retired
+     * refusal (GRADO_MSG_SCN_CH07_TALK_FALK_FAIL_CORMAG_RETIRED, NOT the active-Cormag refusal)! */
     ResetTestWorld(GRADO_CHAPTER_CH07, 0, 1);
     GradoState_WriteSymbol(GRADO_STATE_RETREAT_CORMAG, GRADO_CHAPTER_CH07, 1);
     n = ExecuteTestEventScript(gGradoCh07Events.beginningSceneEvents, msgs, 16);
@@ -1514,6 +1584,14 @@ static void RunTestCh07Main(void)
     EXPECT(GradoCh07_IsCormagActive() == FALSE);
     cormag = GetUnitFromCharId(GRADO_CHAR_CORMAG);
     EXPECT(cormag != NULL && (cormag->state & (US_DEAD | US_HIDDEN | US_NOT_DEPLOYED)) == (US_DEAD | US_HIDDEN | US_NOT_DEPLOYED));
+    amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    EXPECT(amelia != NULL);
+    gActiveUnit = amelia;
+    n = RunCharTalkEvent(GRADO_CHAR_AMELIA, GRADO_CHAR_FALK, msgs, 16);
+    EXPECT(n == 1 && msgs[0] == GRADO_MSG_SCN_CH07_TALK_FALK_FAIL_CORMAG_RETIRED);
+    EXPECT(!TestHasMsg(msgs, n, GRADO_MSG_SCN_CH07_TALK_FALK_FAIL));
+    EXPECT(UNIT_FACTION(GetUnitFromCharId(GRADO_CHAR_FALK)) == FACTION_GREEN);
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH07_FALK, GRADO_CHAPTER_CH07, &val) == GRADO_STATE_VALUE_VALID && val == 0);
 }
 
 /* TEST-CH08-MAIN: Halric recruit, StartAvailableChestTileEvent(16,3), deferred post-combat Krahl

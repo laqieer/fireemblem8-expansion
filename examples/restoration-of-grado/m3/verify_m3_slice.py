@@ -173,11 +173,23 @@ def check_roster(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     if committed != expected:
         raise M3VerificationError("characters.json drifted from build_grado_characters.py")
     by_id = {r["character"]: r for r in committed["characters"] if "character" in r}
+    by_cid = {r["characterId"]: r for r in committed["characters"] if "characterId" in r}
     for slug, (pid, cid) in M3_PORTRAIT_SPECS.items():
         if by_id[cid]["portrait"] != pid:
             raise M3VerificationError(f"{cid} ({slug}): portrait {by_id[cid]['portrait']} != {pid}")
         if int(by_id[cid].get("descTextId", 0)) < 3414:
             raise M3VerificationError(f"{cid}: retained stock descTextId")
+    convoy = by_cid.get(0x97)
+    if convoy is None:
+        raise M3VerificationError("missing CH-08 convoy character row 0x97")
+    if int(convoy.get("nameTextId", 0)) < 3414:
+        raise M3VerificationError(
+            f"CH-08 convoy (0x97) retained stock nameTextId={convoy.get('nameTextId')!r}"
+        )
+    if int(convoy.get("descTextId", 0)) < 3414:
+        raise M3VerificationError(
+            f"CH-08 convoy (0x97) retained stock descTextId={convoy.get('descTextId')!r}"
+        )
     non_null_supports = [
         row.get("character") or row.get("characterId")
         for row in committed["characters"]
@@ -190,6 +202,8 @@ def check_roster(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     return {
         "character_count": len(committed["characters"]),
         "m3_desc_and_portraits_verified": len(M3_PORTRAIT_SPECS),
+        "convoy_name_text_id": int(convoy["nameTextId"]),
+        "convoy_desc_text_id": int(convoy["descTextId"]),
         "support_data_count": 0,
     }
 
@@ -272,6 +286,10 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             repo_root / "src/bmsave-lib.c",
             repo_root / "src/bmsave-gmap.c",
             repo_root / "src/bm.c",
+            repo_root / "src/bmarch.c",
+            repo_root / "src/bmtrap.c",
+            repo_root / "src/bmtrick.c",
+            repo_root / "src/uichapterstatus.c",
             repo_root / "src/worldmap_node_data.c",
             repo_root / "src/worldmap_shop_data.c",
             repo_root / "src/worldmap_screen2.c",

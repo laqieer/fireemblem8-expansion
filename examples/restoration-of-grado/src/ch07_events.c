@@ -2,6 +2,7 @@
 
 #include "bm.h"
 #include "bmitem.h"
+#include "bmtrick.h"
 #include "bmunit.h"
 #include "chapterdata.h"
 #include "cp_common.h"
@@ -72,7 +73,20 @@ static const struct UnitDefinition sGradoCh07FalkNpc[] = {
     { 0 },
 };
 
+/* Delvin is placed first so inherited GetEnemyBossUnit() selects the chapter's
+ * advertised defeat target ahead of Oran (CHARACTER_AIAS) and Baldric (CA_BOSS). */
 static const struct UnitDefinition sGradoCh07Enemies[] = {
+    {
+        .charIndex = GRADO_CHAR_BOSS_CH07_DELVIN,
+        .classIndex = CLASS_WYVERN_RIDER,
+        .allegiance = FACTION_ID_RED,
+        .level = 11,
+        .xPosition = 8,
+        .yPosition = 3,
+        .itemDrop = TRUE,
+        .items = { ITEM_LANCE_STEEL, ITEM_LANCE_JAVELIN },
+        .ai = { AI_A_03, AI_B_03, 0, 0 },
+    },
     {
         .charIndex = GRADO_CHAR_NPC_CH07_ORAN,
         .classIndex = CLASS_WYVERN_RIDER,
@@ -134,17 +148,6 @@ static const struct UnitDefinition sGradoCh07Enemies[] = {
         .level = 10,
         .xPosition = 8,
         .yPosition = 1,
-        .items = { ITEM_LANCE_STEEL, ITEM_LANCE_JAVELIN },
-        .ai = { AI_A_03, AI_B_03, 0, 0 },
-    },
-    {
-        .charIndex = GRADO_CHAR_BOSS_CH07_DELVIN,
-        .classIndex = CLASS_WYVERN_RIDER,
-        .allegiance = FACTION_ID_RED,
-        .level = 11,
-        .xPosition = 8,
-        .yPosition = 3,
-        .itemDrop = TRUE,
         .items = { ITEM_LANCE_STEEL, ITEM_LANCE_JAVELIN },
         .ai = { AI_A_03, AI_B_03, 0, 0 },
     },
@@ -320,6 +323,16 @@ static void GradoCh07_SlotCCormagActive(void)
     gEventSlots[EVT_SLOT_C] = GradoCh07_IsCormagActive() ? 1 : 0;
 }
 
+static void GradoCh07_SlotCCormagRetired(void)
+{
+    u16 retired = 0;
+
+    gEventSlots[EVT_SLOT_C] = (
+        GradoState_ReadSymbol(GRADO_STATE_RETREAT_CORMAG, GRADO_CHAPTER_CH07, &retired)
+            == GRADO_STATE_VALUE_VALID
+        && retired != 0) ? 1 : 0;
+}
+
 static void GradoCh07_SpawnT4(void) { GradoCh07_SpawnReinforceWave(4); }
 
 static CONST_DATA EventScr EventScr_GradoCh07_Opening[] = {
@@ -367,13 +380,21 @@ static CONST_DATA EventScr EventScr_GradoCh07_TalkFalk[] = {
     TEXTSHOW(GRADO_MSG_SCN_CH07_TALK_FALK_CORMAG)
     TEXTEND
     REMA
-    GOTO(0x2)
+    GOTO(0x3)
 LABEL(0x1)
+    ASMC(GradoCh07_SlotCCormagRetired)
+    BNE(0x2, EVT_SLOT_C, EVT_SLOT_0)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH07_TALK_FALK_FAIL)
     TEXTEND
     REMA
+    GOTO(0x3)
 LABEL(0x2)
+    TEXTSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH07_TALK_FALK_FAIL_CORMAG_RETIRED)
+    TEXTEND
+    REMA
+LABEL(0x3)
     EVBIT_T(7)
     ENDA
 };
@@ -453,7 +474,31 @@ static CONST_DATA EventListScr sGradoCh07MiscEvents[] = {
     END_MAIN
 };
 
-static CONST_DATA u8 sGradoCh07Traps[] = { 0 };
+/* Two ballista emplacements matching the CH-07 opening warning and the two
+ * CLASS_ARCHER emplacements at (5,2) and (11,2). LoadChapterTraps() always
+ * loads .traps and additionally loads .extraTrapsInHard in Hard mode, so
+ * .extraTrapsInHard stays TRAP_NONE to avoid duplicating ballistae on Hard. */
+static CONST_DATA u8 sGradoCh07Traps[] = {
+    /* type */ TRAP_BALLISTA,
+    /* xPos */ 5,
+    /* yPos */ 2,
+    /* subt */ ITEM_BALLISTA_REGULAR,
+    /* cnt  */ 0,
+    /* turn */ 0,
+
+    /* type */ TRAP_BALLISTA,
+    /* xPos */ 11,
+    /* yPos */ 2,
+    /* subt */ ITEM_BALLISTA_REGULAR,
+    /* cnt  */ 0,
+    /* turn */ 0,
+
+    /* type */ TRAP_NONE
+};
+
+static CONST_DATA u8 sGradoCh07HardExtraTraps[] = {
+    /* type */ TRAP_NONE
+};
 
 CONST_DATA struct ChapterEventGroup gGradoCh07Events = {
     .turnBasedEvents = sGradoCh07TurnEvents,
@@ -465,7 +510,7 @@ CONST_DATA struct ChapterEventGroup gGradoCh07Events = {
     .specialEventsAfterUnitMoved = sGradoCh07Empty,
     .tutorialEvents = NULL,
     .traps = sGradoCh07Traps,
-    .extraTrapsInHard = sGradoCh07Traps,
+    .extraTrapsInHard = sGradoCh07HardExtraTraps,
     .playerUnitsInNormal = sGradoCh07PlayerDeploySlots,
     .playerUnitsInHard = sGradoCh07PlayerDeploySlots,
     .beginningSceneEvents = EventScr_GradoCh07_Opening,

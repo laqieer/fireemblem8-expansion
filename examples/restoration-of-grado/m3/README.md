@@ -27,13 +27,21 @@ archival builds.
     three-way `CHOICE-RENAIS` (`FULL` +`2,000G`, `LIMITED` +`1,000G`, `DECLINE`
     `0G`) committed idempotently to `GRADO_STATE_RENAIS`.
   - **CH-07 (`GRADO_CHAPTER_CH07 = 8`, `CH07.mar`, 17×13):** Defeat-Boss
-    `BOSS-CH07-DELVIN` `(8,3)`; Cormag-only recruitment of `CHAR-FALK` `(10,8)`
-    (non-Cormag fails); Cormag–Oran `(6,8)` talk stands down the wavering wyvern
-    squadron (`GRADO_FLAG_CH07_GUARD_KEPT`); non-lethal `EventScr_GradoCh07_BaldricWithdraw`
-    bound in `gDefeatTalkList` preserves Baldric even on lethal combat hits.
+    `BOSS-CH07-DELVIN` `(8,3)` (ordered first in `sGradoCh07Enemies` so
+    `GetEnemyBossUnit()` targets Delvin ahead of Oran/Baldric); two
+    `ITEM_BALLISTA_REGULAR` trap emplacements at `(5,2)` and `(11,2)` for the
+    two `CLASS_ARCHER` emplacements (with empty `extraTrapsInHard` so Hard mode
+    never duplicates traps); Cormag-only recruitment of `CHAR-FALK` `(10,8)`
+    (neutral wrong-speaker refusal when Cormag is active, retired-Cormag refusal
+    when `GRADO_STATE_RETREAT_CORMAG != 0`); Cormag–Oran `(6,8)` talk stands
+    down the wavering wyvern squadron (`GRADO_FLAG_CH07_GUARD_KEPT`); non-lethal
+    `EventScr_GradoCh07_BaldricWithdraw` bound in `gDefeatTalkList` preserves
+    Baldric even on lethal combat hits.
   - **CH-08 (`GRADO_CHAPTER_CH08 = 9`, `CH08.mar`, 19×14):** Three-stronghold
-    Salt Road revolt; `CHAR-HALRIC` recruitment `(8,10)`; Village `800G`, Chest
-    `(16,3)` `1,000G`, Customs Treasury `2,000G` + Master Seal; non-lethal
+    Salt Road revolt; `CHAR-HALRIC` recruitment `(8,10)`; project-localized
+    friendly supply convoy wagon (`0x97`, `UI-NAME-NPC-CH08-CONVOY` /
+    `UI-DESC-NPC-CH08-CONVOY`); Village `800G`, Chest `(16,3)` `1,000G`,
+    Customs Treasury `2,000G` + Master Seal; non-lethal
     `EventScr_GradoCh08_KrahlWithdraw` bound in `gDefeatTalkList` preserves Krahl
     for `CH-11`; three-way `CHOICE-SALTROAD` (`SUPPRESS` / `CONCEDE` / `AUTONOMY`)
     committed idempotently to `GRADO_STATE_SALTROAD`.
@@ -41,11 +49,12 @@ archival builds.
   `vera=53`, `corbin=54`, `echo=55`, `selas=57`, `falk=58`, `oran=59`,
   `delvin=60`, `halric=61`, `krahl=62` — strict 128×112 4-bit indexed PNG with
   `tRNS` index-0 transparency and `PLTE == .pal` (`33` total manifest records).
-- **Trilingual localization (`en`/`ja`/`zh-Hans`):** Expanded to **329**
-  AI-LQA-accepted segments (`target_count=330`, `release_target_count=3743`, `0`
-  fallbacks, `0` unresolved, `987/987` native C render probes passing), localized
+- **Trilingual localization (`en`/`ja`/`zh-Hans`):** Expanded to **332**
+  AI-LQA-accepted segments (`target_count=333`, `release_target_count=3746`, `0`
+  fallbacks, `0` unresolved, `996/996` native C render probes passing), localized
   Grado titles for all 10 chapters (`titleId 0..9`), project-authored
-  `descTextId >= 3414` on all remapped M3 characters, and zero inherited stock
+  `descTextId >= 3414` on all remapped M3 characters and localized CH-08 convoy
+  name/description (`0x97`, `>= 3414`), and zero inherited stock
   `supportData` across all 256 character rows (until M7 `#335` authors
   reciprocal Grado support tables).
 
@@ -99,7 +108,7 @@ archival builds.
     3-way and Yes/No confirm menus, visible non-black BG0/BG1 menus, `B`
     blocked on 3-way menus, `B` cancel on confirm menus leaving state/gold
     unset, and fresh `A` confirmation transitioning to CH-07 / CH-09.
-  - Both `FE8_PROJECT_PROFILE=primary` (32 MiB, all 3,743 trilingual targets,
+  - Both `FE8_PROJECT_PROFILE=primary` (32 MiB, all 3,746 trilingual targets,
     `fallback=0`, `unresolved=0`) and `FE8_PROJECT_PROFILE=reference` build and
     link cleanly with M3 scripted-chest dispatch isolated from `reference`.
 - **Negative controls:** Non-Cormag fails Falk recruitment; all-envoys-lost

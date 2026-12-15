@@ -816,9 +816,23 @@
       "surface": "event_popup_notice",
       "graphic_carrier": false,
       "note": "M3 CH-05 short UI resource."
+    },
+    {
+      "segment_id": "UI-NAME-NPC-CH08-CONVOY",
+      "owner": "NPC-CH08-CONVOY",
+      "surface": "character_name_40",
+      "graphic_carrier": false,
+      "note": "M3 CH-08 friendly supply convoy name bound via CharacterData[0x97].nameTextId."
+    },
+    {
+      "segment_id": "UI-DESC-NPC-CH08-CONVOY",
+      "owner": "NPC-CH08-CONVOY",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "M3 CH-08 friendly supply convoy description bound via CharacterData[0x97].descTextId."
     }
   ],
-  "target_count": 330,
+  "target_count": 333,
   "segments": [
     {
       "segment_id": "UI-TITLE-CH-00",
@@ -6307,6 +6321,57 @@
       ],
       "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH08.md#SCN-CH08-CHOICE-SALTROAD",
       "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "SCN-CH07-TALK-FALK-FAIL.CORMAG_RETIRED",
+      "kind": "branch",
+      "chapter": "CH-07",
+      "msg_id": "0x014A",
+      "macro": "GRADO_MSG_SCN_CH07_TALK_FALK_FAIL_CORMAG_RETIRED",
+      "renderer": "talk_dialogue_240",
+      "continuations": 0,
+      "condition": {
+        "kind": "flag_set",
+        "field": "GRADO_STATE_RETREAT_CORMAG"
+      },
+      "speakers": [
+        "CHAR-FALK",
+        "CHAR-AMELIA"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH07.md#SCN-CH07-TALK-FALK-FAIL",
+      "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "UI-NAME-NPC-CH08-CONVOY",
+      "kind": "ui_name",
+      "chapter": "CH-08",
+      "msg_id": "0x014B",
+      "macro": "GRADO_MSG_UI_NAME_NPC_CH08_CONVOY",
+      "renderer": "character_name_40",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH08.md#UI-NAME-NPC-CH08-CONVOY",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_name_40"
+    },
+    {
+      "segment_id": "UI-DESC-NPC-CH08-CONVOY",
+      "kind": "ui_desc",
+      "chapter": "CH-08",
+      "msg_id": "0x014C",
+      "macro": "GRADO_MSG_UI_DESC_NPC_CH08_CONVOY",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH08.md#UI-DESC-NPC-CH08-CONVOY",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
     }
   ]
 }

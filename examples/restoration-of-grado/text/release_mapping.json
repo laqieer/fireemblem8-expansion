@@ -6260,6 +6260,63 @@
         "rationale": "Typed Restoration of Grado narrative segment SCN-CH08-CHOICE-SALTROAD.PROMPT_NO_HALRIC.",
         "confidence": "explicit"
       }
+    },
+    {
+      "target_id": "0x0E9F",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH07-TALK-FALK-FAIL.CORMAG_RETIRED"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH07.md#SCN-CH07-TALK-FALK-FAIL",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH07_TALK_FALK_FAIL_CORMAG_RETIRED",
+        "source_key": "SCN-CH07-TALK-FALK-FAIL.CORMAG_RETIRED",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH07-TALK-FALK-FAIL.CORMAG_RETIRED.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0EA0",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NAME-NPC-CH08-CONVOY"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH08.md#UI-NAME-NPC-CH08-CONVOY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NAME_NPC_CH08_CONVOY",
+        "source_key": "UI-NAME-NPC-CH08-CONVOY",
+        "subsystem": "ui_name",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NAME-NPC-CH08-CONVOY.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0EA1",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-DESC-NPC-CH08-CONVOY"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH08.md#UI-DESC-NPC-CH08-CONVOY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_DESC_NPC_CH08_CONVOY",
+        "source_key": "UI-DESC-NPC-CH08-CONVOY",
+        "subsystem": "ui_desc",
+        "rationale": "Typed Restoration of Grado narrative segment UI-DESC-NPC-CH08-CONVOY.",
+        "confidence": "explicit"
+      }
     }
   ]
 }

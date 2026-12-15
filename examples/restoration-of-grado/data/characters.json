@@ -3778,9 +3778,9 @@
     },
     {
       "characterId": 151,
-      "nameTextId": 615,
-      "defaultClass": "CLASS_BRIGAND",
-      "miniPortrait": 3,
+      "nameTextId": 3744,
+      "defaultClass": "CLASS_CIVILIAN_M1",
+      "miniPortrait": 5,
       "growth": {
         "hp": 0,
         "pow": 0,
@@ -3789,7 +3789,8 @@
         "def": 0,
         "res": 0,
         "lck": 0
-      }
+      },
+      "descTextId": 3745
     },
     {
       "characterId": 152,

@@ -429,6 +429,13 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     krahl["baseRanks"] = {"ITYPE_AXE": "WPN_EXP_B", "ITYPE_BOW": "WPN_EXP_D"}
     krahl["attributes"] = ["CA_BOSS"]
 
+    # CH-08 friendly supply convoy wagon (slot 0x97): replace stock "Enemy" nameTextId=615.
+    convoy = by_cid[0x97]
+    convoy["nameTextId"] = msg_ids["UI-NAME-NPC-CH08-CONVOY"]
+    convoy["descTextId"] = msg_ids["UI-DESC-NPC-CH08-CONVOY"]
+    convoy["defaultClass"] = "CLASS_CIVILIAN_M1"
+    convoy["miniPortrait"] = 5
+
     return stock
 
 

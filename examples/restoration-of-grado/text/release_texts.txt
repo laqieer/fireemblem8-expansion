@@ -894,7 +894,7 @@ Ballistae overlook the highland[NL]camp of Glen's former wyvern guard.[A][X]
 [OpenMidLeft][LoadFace][FID_Cormag]Falk, fly under our banner again.[NL]Grado still needs your wings.[A][OpenRight][LoadFace][FID_GradoFalk]If Glen's brother leads the wing,[NL]my lance is yours.[A][X]
 
 ## GRADO_MSG_SCN_CH07_TALK_FALK_FAIL
-[OpenRight][LoadFace][FID_GradoFalk]Where is Cormag? Without Glen's[NL]blood, I take no orders here.[A][OpenMidLeft][LoadFace][FID_Amelia]He couldn't take the field...[NL]I'm sorry we couldn't reach you.[A][X]
+[OpenRight][LoadFace][FID_GradoFalk]Only Cormag can reason with us.[NL]Bring Glen's brother to speak.[A][OpenMidLeft][LoadFace][FID_Amelia]Understood. I will have Cormag[NL]come speak with you himself.[A][X]
 
 ## GRADO_MSG_SCN_CH07_OMEN_GLORY
 At the command tent, a resonance[NL]hums with hollow martial glory.[A][X]
@@ -988,3 +988,12 @@ The waystation is held, though[NL]Franz fell on the road.[A][NL2]Grado must stil
 
 ## GRADO_MSG_SCN_CH08_CHOICE_SALTROAD_PROMPT_NO_HALRIC
 The customs post is ours, though[NL]Halric fell before victory.[A][NL2]Merchants and workers still await[NL]Grado's Salt Road decree.[A][X]
+
+## GRADO_MSG_SCN_CH07_TALK_FALK_FAIL_CORMAG_RETIRED
+[OpenRight][LoadFace][FID_GradoFalk]Where is Cormag? Without Glen's[NL]blood, I take no orders here.[A][OpenMidLeft][LoadFace][FID_Amelia]He couldn't take the field...[NL]I'm sorry we couldn't reach you.[A][X]
+
+## GRADO_MSG_UI_NAME_NPC_CH08_CONVOY
+Convoy[X]
+
+## GRADO_MSG_UI_DESC_NPC_CH08_CONVOY
+A grain-and-salt supply convoy[NL]bound for Grado's inland towns.[X]
