@@ -79,6 +79,8 @@ class RendererRequirement:
     strict_ascii_glyphs: bool = False
     cg_box_height: int | None = None
     strlen_sized: bool = False
+    bytewise_ascii: bool = False
+    dynamic_allocs: Tuple[Tuple[str, Tuple[str, ...], int, int, int], ...] = ()
 
 
 def _tokenize_payload(
@@ -792,15 +794,20 @@ _NATIVE_CG_HANDLED_CONTROLS = frozenset((
 
 
 def _uses_bytewise_ascii_system_renderer(
-    metrics: WidthMetrics, renderer: TextRenderer
+    metrics: WidthMetrics,
+    renderer: TextRenderer,
+    *,
+    bytewise_ascii: bool = False,
 ) -> bool:
-    """Return True when System Text_DrawString routes to byte-wise Text_DrawStringASCII.
+    """Return True when Text rendering routes to byte-wise Text_DrawStringASCII.
 
     In src/fontgrp.c:407-410 & 814-850, Text_UsesLocalizedFont() is FALSE for English
-    even in multi-locale EU/CJK builds, so English TextRenderer.TEXT always draws bytes.
+    even in multi-locale EU/CJK builds, so English TextRenderer.TEXT always draws bytes;
+    direct Text_DrawStringASCII callers set bytewise_ascii=True for every locale.
     """
-    return renderer == TextRenderer.TEXT and (
-        metrics.is_native_english or metrics.locale == "en"
+    return bytewise_ascii or (
+        renderer == TextRenderer.TEXT
+        and (metrics.is_native_english or metrics.locale == "en")
     )
 
 
@@ -1072,6 +1079,125 @@ def insert_safe_line_breaks(
     return b"".join(chunks), len(insert_offsets)
 
 
+def _tokens_to_raw_bytes(
+    tokens: Sequence[StreamToken],
+    *,
+    native_english: bool,
+) -> bytes:
+    """Reconstruct raw pre-NUL bytes from tokens when validate_token_widths has no raw_payload."""
+    parts: list[bytes] = []
+    for tok in tokens:
+        if tok.kind == "end":
+            break
+        if tok.kind == "scalar" and tok.scalar is not None:
+            if tok.scalar == LEGACY_SJIS_SPACE_SCALAR and native_english:
+                parts.append(b"\x81\x40")
+            else:
+                parts.append(chr(tok.scalar).encode("utf-8"))
+        elif tok.kind == "control" and tok.control is not None:
+            if tok.control == 0x10 and tok.argument is not None:
+                parts.append(
+                    bytes((0x10, tok.argument & 0xFF, (tok.argument >> 8) & 0xFF))
+                )
+            else:
+                parts.append(bytes((tok.control,)))
+        elif tok.kind == "extended" and tok.scalar is not None:
+            if tok.argument is not None:
+                parts.append(bytes((0x80, tok.scalar, tok.argument)))
+            else:
+                parts.append(bytes((0x80, tok.scalar)))
+    return b"".join(parts)
+
+
+def _validate_bytewise_ascii_bytes(
+    raw_body: bytes,
+    *,
+    metrics: WidthMetrics,
+    max_pixels: int | None,
+    max_lines: int | None,
+    source_name: str,
+    strict_ascii_glyphs: bool = False,
+) -> Dict[str, int]:
+    """Validate raw bytes with exact src/fontgrp.c:Text_DrawStringASCII semantics.
+
+    Applies bytewise measurement consistently across scalars, controls, and
+    substitution opcodes (no dialogue-control or substitution dispatch), terminates
+    on NUL (0x00) and line-breaks on LF/CHAR_NEWLINE (0x01) even inside multi-byte
+    control sequences, and retains the atomic 16px U+3000 (E3 80 80) special case
+    when FE8_TEXT_UTF8_ENABLED is active (not native_english).
+    """
+    width = 0
+    line_count = 0
+    physical_row = 0
+    max_physical_row_used = 0
+    max_width = 0
+    saw_visible = False
+    idx = 0
+    end = len(raw_body)
+    while idx < end:
+        raw_byte = raw_body[idx]
+        if raw_byte == 0x00:
+            break
+        if raw_byte == 0x01:
+            if saw_visible:
+                max_width = max(max_width, width)
+                if max_pixels is not None and width > max_pixels:
+                    raise TextWidthContractError(
+                        f"{source_name}: rendered line is {width}px, exceeding {max_pixels}px"
+                    )
+                line_count += 1
+            physical_row += 1
+            width = 0
+            saw_visible = False
+            idx += 1
+            continue
+        if (
+            not metrics.is_native_english
+            and idx + 3 <= end
+            and raw_body[idx : idx + 3] == b"\xE3\x80\x80"
+        ):
+            glyph_w = 16
+            idx += 3
+        else:
+            if raw_byte in metrics.ascii_widths:
+                glyph_w = metrics.ascii_widths[raw_byte]
+            elif strict_ascii_glyphs:
+                raise TextWidthContractError(
+                    f"{source_name}: byte 0x{raw_byte:02X} has no glyph in runtime font "
+                    "for GetStringTextCenteredPos / GetStringTextLenASCII"
+                )
+            elif 0x3F in metrics.ascii_widths:
+                glyph_w = metrics.ascii_widths[0x3F]
+            else:
+                raise TextWidthContractError(
+                    f"{source_name}: fallback glyph '?' (U+003F) is absent from runtime font"
+                )
+            idx += 1
+        width += glyph_w
+        saw_visible = True
+        max_physical_row_used = max(max_physical_row_used, physical_row + 1)
+    if saw_visible:
+        max_width = max(max_width, width)
+        if max_pixels is not None and width > max_pixels:
+            raise TextWidthContractError(
+                f"{source_name}: rendered line is {width}px, exceeding {max_pixels}px"
+            )
+        line_count += 1
+    if max_pixels is not None and max_pixels <= 0 and max_physical_row_used > 0:
+        raise TextWidthContractError(
+            f"{source_name}: visible content cannot fit in {max_pixels}px allocation"
+        )
+    if max_lines is not None and max_physical_row_used > max_lines:
+        raise TextWidthContractError(
+            f"{source_name}: rendered row {max_physical_row_used}, exceeding "
+            f"{max_lines}-row capacity"
+        )
+    return {
+        "line_count": line_count,
+        "max_line_width": max_width,
+    }
+
+
 def validate_token_widths(
     tokens: Sequence[StreamToken],
     *,
@@ -1083,7 +1209,28 @@ def validate_token_widths(
     max_lines: int | None = None,
     raw_payload: bytes | None = None,
     strict_ascii_glyphs: bool = False,
+    bytewise_ascii: bool = False,
 ) -> Dict[str, int]:
+    if bytewise_ascii:
+        if raw_payload is not None:
+            last_body_end = 0
+            for tok in tokens:
+                if tok.kind == "end":
+                    break
+                last_body_end = max(last_body_end, tok.offset + tok.length)
+            raw_body = raw_payload[:last_body_end]
+        else:
+            raw_body = _tokens_to_raw_bytes(
+                tokens, native_english=metrics.is_native_english
+            )
+        return _validate_bytewise_ascii_bytes(
+            raw_body,
+            metrics=metrics,
+            max_pixels=max_pixels,
+            max_lines=max_lines,
+            source_name=source_name,
+            strict_ascii_glyphs=strict_ascii_glyphs,
+        )
     boundaries = _renderer_line_boundaries(tokens, renderer)
     width = 0
     line_count = 0
@@ -1299,6 +1446,7 @@ def validate_payload_width(
     cg_auto_size: bool = False,
     strict_ascii_glyphs: bool = False,
     cg_box_height: int | None = None,
+    bytewise_ascii: bool = False,
 ) -> Dict[str, int]:
     """Reject any control-delimited rendered line exceeding its VWF or row limit."""
 
@@ -1307,9 +1455,10 @@ def validate_payload_width(
             payload, source_name=source_name, native_english=metrics.is_native_english
         )
     )
-    if metrics.is_native_english or metrics.locale == "en":
-        # Mirror src/msg.c:SetMsgTerminator on token boundaries so trailing standalone
-        # 0x1F ([.]) control runs before [X] (0x00) are stripped without touching 0x80 0x1F.
+    if metrics.is_native_english or metrics.locale == "en" or bytewise_ascii:
+        # Mirror src/msg.c:SetMsgTerminator / SetLocalizedMsgTerminator on token boundaries
+        # so trailing standalone 0x1F ([.]) control runs before [X] (0x00) are stripped
+        # without touching 0x80 0x1F or interior 0x1F.
         end_toks = (
             [tokens.pop()]
             if (tokens and (tokens[-1].kind == "end" or (tokens[-1].kind == "control" and tokens[-1].control == 0x00)))
@@ -1322,7 +1471,7 @@ def validate_payload_width(
         tokens.extend(end_toks)
     else:
         effective_end = (tokens[-1].offset + tokens[-1].length) if tokens else 0
-    if renderer == TextRenderer.HELPBOX and metrics.is_native_english:
+    if not bytewise_ascii and renderer == TextRenderer.HELPBOX and metrics.is_native_english:
         # Validate the raw non-UTF-8 byte stream on tokenized bounds: allow supported
         # special-transform substitutions (0x80 0x12..0x15, 0x20 [Tact], 0x22 [Item],
         # expanded by StringInsertSpecialPrefixIfNeeded before measurement/drawing),
@@ -1350,6 +1499,7 @@ def validate_payload_width(
                     f"{source_name}: control opcode 0x{b:02X} is unsupported in non-UTF-8 HelpBox"
                 )
             pos += 1
+    cg_choice_heights: list[int] = []
     if cg_auto_size:
         # Mirror src/cgtext.c:GetCgTextBoxDimensions (lines 863-975) and
         # CgText_Init (line 356: `for (i = 0; i <= proc->boxHeight / 2; i++)`
@@ -1369,52 +1519,61 @@ def validate_payload_width(
                     cur_h = 0
         if cur_h > max_h:
             max_h = cur_h
-        required_slots = (max_h // 8) // 2 + 1
+        auto_box_height = max_h // 8
+        required_slots = (auto_box_height // 2) + 1
         if required_slots > 6:
             raise TextWidthContractError(
                 f"{source_name}: auto-sized CG page requires {required_slots} Text slots "
                 f"(height {max_h}px), exceeding 6-slot CgTextSt.texts capacity"
             )
-    if cg_box_height is not None and renderer in (TextRenderer.CG, TextRenderer.CG_MEASURE):
+        cg_choice_heights.append(auto_box_height)
+    if cg_box_height is not None:
+        cg_choice_heights.append(cg_box_height)
+    if cg_choice_heights and renderer in (TextRenderer.CG, TextRenderer.CG_MEASURE):
         # Mirror src/cgtext.c:356 (`for (i = 0; i <= boxHeight / 2; i++) InitSpriteText(pTexts[i])`),
         # src/cgtext.c:1315 (`[NL]` scrolls once `thIndex + 1 >= boxHeight / 2`),
         # src/cgtext.c:1374-1394 & 1532/1553 (`[2NL]` consumes optional `[NL]` and resets `thIndex = 0`),
         # and src/cgtext.c:1258-1290 (`[Yes]` 0x18 / `[No]` 0x19 increment `thIndex++` unconditionally
-        # and pass `pTexts[thIndex]` without checking `boxHeight / 2` or scrolling, 4924954429).
-        max_slots_idx = min(cg_box_height // 2, 5)
-        th_index = 0
-        skip_nl_after_2nl = False
-        for tok in tokens:
-            if tok.kind == "control" and tok.control is not None:
-                ctrl = tok.control
-                if ctrl == 0x02:  # [2NL]
-                    th_index = 0
-                    skip_nl_after_2nl = True
-                    continue
-                if ctrl == 0x01:  # [NL]
-                    if skip_nl_after_2nl:
-                        skip_nl_after_2nl = False
+        # and pass `pTexts[thIndex]` without checking `boxHeight / 2` or scrolling, 4924954429, 4932931079).
+        # Note: `[A]` (0x03) waits for input without resetting `thIndex`, so UTF-8 auto-sized boxes
+        # must feed their measured auto-size height into this check too (preserving any stricter fixed height).
+        for eff_cg_box_height in dict.fromkeys(cg_choice_heights):
+            max_slots_idx = min(eff_cg_box_height // 2, 5)
+            th_index = 0
+            skip_nl_after_2nl = False
+            for tok in tokens:
+                if tok.kind == "control" and tok.control is not None:
+                    ctrl = tok.control
+                    if ctrl == 0x02:  # [2NL]
+                        th_index = 0
+                        skip_nl_after_2nl = True
                         continue
-                    if th_index + 1 < (cg_box_height // 2):
+                    if ctrl == 0x01:  # [NL]
+                        if skip_nl_after_2nl:
+                            skip_nl_after_2nl = False
+                            continue
+                        if th_index + 1 < (eff_cg_box_height // 2):
+                            th_index += 1
+                        continue
+                    skip_nl_after_2nl = False
+                    if ctrl in (0x18, 0x19):  # [Yes] / [No]
                         th_index += 1
-                    continue
-                skip_nl_after_2nl = False
-                if ctrl in (0x18, 0x19):  # [Yes] / [No]
-                    th_index += 1
-                    if th_index > max_slots_idx:
-                        raise TextWidthContractError(
-                            f"{source_name}: CG choice opcode 0x{ctrl:02X} advances thIndex "
-                            f"to {th_index}, exceeding initialized CgTextSt.texts slots "
-                            f"0..{max_slots_idx} (boxHeight={cg_box_height})"
-                        )
-            else:
-                skip_nl_after_2nl = False
+                        if th_index > max_slots_idx:
+                            raise TextWidthContractError(
+                                f"{source_name}: CG choice opcode 0x{ctrl:02X} advances thIndex "
+                                f"to {th_index}, exceeding initialized CgTextSt.texts slots "
+                                f"0..{max_slots_idx} (boxHeight={eff_cg_box_height})"
+                            )
+                else:
+                    skip_nl_after_2nl = False
 
     # For strict ASCII premeasurement (GetStringTextCenteredPos -> GetStringTextLenASCII
     # in src/fontgrp.c:1230-1241), every raw byte > 1 before effective_end (after
     # SetMsgTerminator strips trailing [.] 0x1F runs before [X]) and before 0x00/0x01
     # dereferences gActiveFont->glyphs[*str] (with atomic 3-byte U+3000 skip under FE8_TEXT_UTF8_ENABLED).
-    if strict_ascii_glyphs and _uses_bytewise_ascii_system_renderer(metrics, renderer):
+    if strict_ascii_glyphs and _uses_bytewise_ascii_system_renderer(
+        metrics, renderer, bytewise_ascii=bytewise_ascii
+    ):
         idx = 0
         while idx < effective_end:
             raw_byte = payload[idx]
@@ -1444,6 +1603,7 @@ def validate_payload_width(
         max_lines=max_lines,
         raw_payload=payload,
         strict_ascii_glyphs=strict_ascii_glyphs,
+        bytewise_ascii=bytewise_ascii,
     )
 
 
@@ -1841,6 +2001,8 @@ def classify_targets(
     compiled_direct_system: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_system_widths: Mapping[int, int] | None = None,
     compiled_direct_system_strlen_ids: Iterable[int] | None = None,
+    compiled_direct_ascii_constraints: Mapping[int, Sequence[Any]] | None = None,
+    compiled_direct_text_constraints: Mapping[int, Sequence[Any]] | None = None,
     compiled_direct_system_max_lines: Mapping[int, int] | None = None,
     compiled_direct_single_line_system: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_talk: Mapping[int, Tuple[str, ...]] | None = None,
@@ -1870,8 +2032,55 @@ def classify_targets(
         raise TextWidthContractError("renderer payloads differ from the active target set")
     uses: Dict[
         int,
-        Dict[Tuple[str, TextRenderer, str, bool, int | None, int | None, bool, bool, int | None], set[str]],
+        Dict[
+            Tuple[
+                str,
+                TextRenderer,
+                str,
+                bool,
+                int | None,
+                int | None,
+                bool,
+                bool,
+                int | None,
+                bool,
+                bool,
+                Tuple[Tuple[str, Tuple[str, ...], int, int, int], ...],
+            ],
+            set[str],
+        ],
     ] = {target: {} for target in range(target_count)}
+
+    def _norm_dynamic_allocs(
+        raw_allocs: Sequence[Any],
+    ) -> Tuple[Tuple[str, Tuple[str, ...], int, int, int], ...]:
+        norm: list[Tuple[str, Tuple[str, ...], int, int, int]] = []
+        for entry in raw_allocs:
+            if isinstance(entry, Mapping):
+                norm.append((
+                    str(entry.get("kind", "")),
+                    tuple(str(t) for t in entry.get("terms", ())),
+                    int(entry.get("const_px", 0)),
+                    int(entry.get("cursor_px", 0)),
+                    int(entry.get("extra_tiles", 0)),
+                ))
+            elif isinstance(entry, tuple) and len(entry) == 5:
+                norm.append((
+                    str(entry[0]),
+                    tuple(str(t) for t in entry[1]),
+                    int(entry[2]),
+                    int(entry[3]),
+                    int(entry[4]),
+                ))
+            else:
+                norm.append((
+                    str(entry.kind),
+                    tuple(str(t) for t in entry.terms),
+                    int(entry.const_px),
+                    int(entry.cursor_px),
+                    int(entry.extra_tiles),
+                ))
+        return tuple(sorted(set(norm)))
 
     def add(
         target: int,
@@ -1887,6 +2096,8 @@ def classify_targets(
         strict_ascii_glyphs: bool = False,
         cg_box_height: int | None = None,
         strlen_sized: bool = False,
+        bytewise_ascii: bool = False,
+        dynamic_allocs: Sequence[Any] = (),
     ) -> None:
         if target not in uses:
             raise TextWidthContractError(
@@ -1903,6 +2114,8 @@ def classify_targets(
             strict_ascii_glyphs,
             cg_box_height,
             strlen_sized,
+            bytewise_ascii,
+            _norm_dynamic_allocs(dynamic_allocs) if dynamic_allocs else (),
         )
         uses[target].setdefault(key, set()).add(source)
 
@@ -2076,7 +2289,13 @@ def classify_targets(
     if compiled_direct_system is not None:
         single_line_map = compiled_direct_single_line_system or {}
         sys_widths = compiled_direct_system_widths or {}
-        sys_strlen_ids = frozenset(compiled_direct_system_strlen_ids or ())
+        # Only fall back to the legacy System-only strlen ID set when per-consumer
+        # compiled_direct_text_constraints are not supplied (4932931189).
+        sys_strlen_ids = (
+            frozenset(compiled_direct_system_strlen_ids or ())
+            if compiled_direct_text_constraints is None
+            else frozenset()
+        )
         sys_max_lines = compiled_direct_system_max_lines or {}
         for target_id, reasons in compiled_direct_system.items():
             if target_id in uses:
@@ -2129,11 +2348,11 @@ def classify_targets(
 
     if compiled_direct_talk_single_line is not None:
         talk_single_widths = compiled_direct_talk_single_line_widths or {}
-        sys_strlen_ids_tk = frozenset(compiled_direct_system_strlen_ids or ())
+        # Never propagate System strlen sizing onto Talk consumers (4932931189);
+        # Talk strlen/dynamic consumers are preserved per-consumer in compiled_direct_text_constraints.
         for target_id, reasons in compiled_direct_talk_single_line.items():
             if target_id in uses:
                 tk_limit = talk_single_widths.get(target_id)
-                is_strlen_tk = target_id in sys_strlen_ids_tk
                 for reason in reasons:
                     add(
                         target_id,
@@ -2143,7 +2362,7 @@ def classify_targets(
                         style="talk",
                         max_pixels=tk_limit,
                         max_lines=1,
-                        strlen_sized=is_strlen_tk,
+                        strlen_sized=False,
                     )
     elif compiled_direct_talk is None:
         for target_id, reason in _direct_talk_choice_target_ids(repo_root, target_count).items():
@@ -2155,6 +2374,62 @@ def classify_targets(
                 style="talk",
                 max_lines=1,
             )
+
+    def _add_compiled_constraints(
+        constraints_map: Mapping[int, Sequence[Any]] | None,
+        *,
+        default_bytewise: bool,
+        default_reason: str,
+    ) -> None:
+        if constraints_map is None:
+            return
+        for target_id, constraints in constraints_map.items():
+            if target_id not in uses:
+                continue
+            for constraint in constraints:
+                if isinstance(constraint, Mapping):
+                    c_style = constraint["style"]
+                    c_max_px = constraint.get("max_pixels")
+                    c_max_lines = constraint.get("max_lines", 1)
+                    c_strlen = bool(constraint.get("strlen_sized", False))
+                    c_bytewise = bool(constraint.get("bytewise_ascii", default_bytewise))
+                    c_dyn = constraint.get("dynamic_allocs", ())
+                    c_sources = constraint.get("sources", ())
+                else:
+                    c_style = constraint.style
+                    c_max_px = constraint.max_pixels
+                    c_max_lines = constraint.max_lines
+                    c_strlen = bool(constraint.strlen_sized)
+                    c_bytewise = bool(constraint.bytewise_ascii)
+                    c_dyn = getattr(constraint, "dynamic_allocs", ())
+                    c_sources = constraint.sources
+                c_context = (
+                    registry.talk_context if c_style == "talk" else registry.default_context
+                )
+                for reason in (c_sources or (default_reason,)):
+                    add(
+                        target_id,
+                        c_context,
+                        TextRenderer.TEXT,
+                        reason,
+                        style=c_style,
+                        max_pixels=c_max_px,
+                        max_lines=c_max_lines,
+                        strlen_sized=c_strlen,
+                        bytewise_ascii=c_bytewise,
+                        dynamic_allocs=c_dyn,
+                    )
+
+    _add_compiled_constraints(
+        compiled_direct_ascii_constraints,
+        default_bytewise=True,
+        default_reason="compiled bytewise-ASCII Text consumer",
+    )
+    _add_compiled_constraints(
+        compiled_direct_text_constraints,
+        default_bytewise=False,
+        default_reason="compiled dynamic Text consumer",
+    )
 
     if compiled_direct_box is not None:
         box_items = [
@@ -2287,6 +2562,8 @@ def classify_targets(
                 strict_ascii_glyphs,
                 cg_box_height,
                 strlen_sized,
+                bytewise_ascii,
+                dynamic_allocs,
             )
             for (
                 context,
@@ -2299,6 +2576,8 @@ def classify_targets(
                 strict_ascii_glyphs,
                 cg_box_height,
                 strlen_sized,
+                bytewise_ascii,
+                dynamic_allocs,
             ), sources in sorted(
                 requirements.items(),
                 key=lambda kv: (
@@ -2312,6 +2591,8 @@ def classify_targets(
                     kv[0][7],
                     -1 if kv[0][8] is None else kv[0][8],
                     kv[0][9],
+                    kv[0][10],
+                    kv[0][11],
                 ),
             )
         )
@@ -2336,6 +2617,8 @@ def apply_width_contract(
     compiled_direct_system: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_system_widths: Mapping[int, int] | None = None,
     compiled_direct_system_strlen_ids: Iterable[int] | None = None,
+    compiled_direct_ascii_constraints: Mapping[int, Sequence[Any]] | None = None,
+    compiled_direct_text_constraints: Mapping[int, Sequence[Any]] | None = None,
     compiled_direct_system_max_lines: Mapping[int, int] | None = None,
     compiled_direct_single_line_system: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_talk: Mapping[int, Tuple[str, ...]] | None = None,
@@ -2384,6 +2667,8 @@ def apply_width_contract(
         compiled_direct_system=compiled_direct_system,
         compiled_direct_system_widths=compiled_direct_system_widths,
         compiled_direct_system_strlen_ids=compiled_direct_system_strlen_ids,
+        compiled_direct_ascii_constraints=compiled_direct_ascii_constraints,
+        compiled_direct_text_constraints=compiled_direct_text_constraints,
         compiled_direct_system_max_lines=compiled_direct_system_max_lines,
         compiled_direct_single_line_system=compiled_direct_single_line_system,
         compiled_direct_talk=compiled_direct_talk,
@@ -2457,6 +2742,7 @@ def apply_width_contract(
         may_wrap = rewrite and not fallback and all(
             registry.contexts[item.context].allow_generated_wrap
             and item.max_lines != 1
+            and not item.bytewise_ascii
             for item in requirements
             if not item.measure_only
         )
@@ -2540,22 +2826,134 @@ def apply_width_contract(
                         )
                     eval_payload = cg_body
             eff_max_pixels = max_pixels
-            if item.strlen_sized:
-                # InitText(th, strlen(str)) allocates (normalized byte length) * 8 px (4928851693).
-                toks_sl = _tokenize_payload(
-                    eval_payload,
-                    source_name=f"{locale} target 0x{target_id:04X}",
-                    native_english=effective_native_english,
+            item_dyn_allocs = list(item.dynamic_allocs)
+            if item.strlen_sized and not any(a[0] == "strlen" for a in item_dyn_allocs):
+                item_dyn_allocs.append(("strlen", (), 0, 0, 0))
+            if item_dyn_allocs:
+                dyn_source = (
+                    f"{locale} target 0x{target_id:04X} "
+                    f"({item.context}/{item.style}/{item.renderer.value})"
                 )
-                cut_sl = len(eval_payload) - 1
-                for tok_sl in reversed(toks_sl):
-                    if tok_sl.kind == "end":
-                        continue
-                    if tok_sl.kind == "control" and tok_sl.control == 0x1F:
-                        cut_sl = tok_sl.offset
+                dyn_metrics = metrics_by_style[item.style]
+                dyn_sub = sub_bounds_by_style[item.style]
+
+                def _measure_first_line_bounds(raw_p: bytes, label: str) -> Tuple[int, int]:
+                    # Mirror src/fontgrp.c:GetStringTextLen: measure single line up to NUL or [NL] (0x01).
+                    nul_i = raw_p.find(b"\x00")
+                    body_p = raw_p[:nul_i] if nul_i != -1 else raw_p
+                    nl_i = body_p.find(b"\x01")
+                    line_p = (body_p[:nl_i] if nl_i != -1 else body_p) + b"\x00"
+                    max_st = validate_payload_width(
+                        line_p,
+                        metrics=dyn_metrics,
+                        max_pixels=None,
+                        source_name=label,
+                        renderer=TextRenderer.TEXT,
+                        substitution_bounds=dyn_sub,
+                        bytewise_ascii=False,
+                    )
+                    max_px_v = max_st["max_line_width"]
+                    if b"\x80" in line_p:
+                        min_st = validate_payload_width(
+                            line_p,
+                            metrics=dyn_metrics,
+                            max_pixels=None,
+                            source_name=label,
+                            renderer=TextRenderer.TEXT,
+                            substitution_bounds=SubstitutionBounds(),
+                            bytewise_ascii=False,
+                        )
+                        min_px_v = min_st["max_line_width"]
                     else:
-                        break
-                eff_max_pixels = min(eff_max_pixels, cut_sl * 8)
+                        min_px_v = max_px_v
+                    return min_px_v, max_px_v
+
+                for d_kind, d_terms, d_const_px, d_cursor_px, d_extra_tiles in item_dyn_allocs:
+                    if d_kind == "strlen":
+                        # InitText(th, strlen(str)) allocates (normalized byte length) tiles in u8 Text.tile_width (4928851693, 4932778315).
+                        toks_sl = _tokenize_payload(
+                            eval_payload,
+                            source_name=f"{locale} target 0x{target_id:04X}",
+                            native_english=effective_native_english,
+                        )
+                        cut_sl = len(eval_payload) - 1
+                        for tok_sl in reversed(toks_sl):
+                            if tok_sl.kind == "end":
+                                continue
+                            if tok_sl.kind == "control" and tok_sl.control == 0x1F:
+                                cut_sl = tok_sl.offset
+                            else:
+                                break
+                        nul_idx = eval_payload.find(b"\x00")
+                        if nul_idx != -1 and nul_idx < cut_sl:
+                            cut_sl = nul_idx
+                        sl_tiles = cut_sl + d_extra_tiles
+                        if sl_tiles < 1 or sl_tiles > 255:
+                            raise TextWidthContractError(
+                                f"{dyn_source}: strlen-sized Text allocation produces {sl_tiles} "
+                                "tiles, outside valid u8 Text.tile_width range 1..255"
+                            )
+                        avail_px = sl_tiles * 8 - d_cursor_px
+                        if avail_px < 0:
+                            raise TextWidthContractError(
+                                f"{dyn_source}: strlen-sized Text cursor {d_cursor_px}px exceeds "
+                                f"allocated {sl_tiles * 8}px"
+                            )
+                        eff_max_pixels = (
+                            avail_px if eff_max_pixels is None else min(eff_max_pixels, avail_px)
+                        )
+                    elif d_kind == "auto_div8":
+                        total_min_px = 0
+                        total_max_px = 0
+                        for term in d_terms:
+                            if term == "self":
+                                t_min, t_max = _measure_first_line_bounds(eval_payload, dyn_source)
+                            elif term.startswith("msg:"):
+                                ref_tid = int(term[4:])
+                                if not (0 <= ref_tid < len(effective)):
+                                    raise TextWidthContractError(
+                                        f"{dyn_source}: dynamic Text allocation references "
+                                        f"out-of-range message 0x{ref_tid:04X}"
+                                    )
+                                t_min, t_max = _measure_first_line_bounds(
+                                    effective[ref_tid],
+                                    f"{dyn_source} term 0x{ref_tid:04X}",
+                                )
+                            elif term == "helper:GetItemNameWithArticle":
+                                art_max = max(
+                                    (
+                                        sum(dyn_metrics.ascii_widths.get(ord(ch), 0) for ch in art)
+                                        for art in ("", "a ", "an ", "some ")
+                                    ),
+                                    default=0,
+                                )
+                                t_min, t_max = 0, dyn_sub.item_px + art_max
+                            else:
+                                raise TextWidthContractError(
+                                    f"{dyn_source}: unsupported dynamic Text allocation term {term!r}"
+                                )
+                            total_min_px += t_min
+                            total_max_px += t_max
+                        min_tiles = (total_min_px + d_const_px) // 8
+                        max_tiles = (total_max_px + d_const_px) // 8
+                        if min_tiles < 1 or max_tiles > 255:
+                            raise TextWidthContractError(
+                                f"{dyn_source}: dynamic Text allocation produces tile count in "
+                                f"{min_tiles}..{max_tiles}, outside valid u8 Text.tile_width range 1..255"
+                            )
+                        avail_px = max_tiles * 8 - d_cursor_px
+                        if avail_px < 0:
+                            raise TextWidthContractError(
+                                f"{dyn_source}: dynamic Text cursor {d_cursor_px}px exceeds "
+                                f"allocated {max_tiles * 8}px"
+                            )
+                        eff_max_pixels = (
+                            avail_px if eff_max_pixels is None else min(eff_max_pixels, avail_px)
+                        )
+                    else:
+                        raise TextWidthContractError(
+                            f"{dyn_source}: unsupported dynamic Text allocation kind {d_kind!r}"
+                        )
             stats = validate_payload_width(
                 eval_payload,
                 metrics=metrics_by_style[item.style],
@@ -2570,6 +2968,7 @@ def apply_width_contract(
                 cg_auto_size=item.cg_auto_size,
                 strict_ascii_glyphs=item.strict_ascii_glyphs,
                 cg_box_height=item.cg_box_height,
+                bytewise_ascii=item.bytewise_ascii,
             )
             observations.append({
                 "context": item.context,

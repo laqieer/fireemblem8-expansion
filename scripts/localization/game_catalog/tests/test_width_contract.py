@@ -6,6 +6,8 @@ import unittest
 from pathlib import Path
 
 from scripts.localization.game_locales.width_contract import (
+    SubstitutionBounds,
+    TextRenderer,
     TextWidthContractError,
     WidthMetrics,
     classify_targets,
@@ -115,6 +117,120 @@ class WidthContractTests(unittest.TestCase):
         for target in (0x0866, 0x0867):
             entry = build.locale_bundle("ja").entries[target]
             self.assertNotIn(b"\x01", entry.encoded_bytes, hex(target))
+
+    def test_bytewise_ascii_handles_controls_substitutions_termination_and_u3000(self):
+        ascii_widths = {code: 6 for code in range(0x20, 0x80)}
+        ascii_widths[0x20] = 4
+        metrics = WidthMetrics(
+            locale="ja",
+            style="system",
+            ascii_widths=ascii_widths,
+            cjk_widths={ord("古"): 12},
+            native_english=False,
+        )
+        # 20 'A's + interior [.] (0x1F) + 20 'A's = 246px > 240px under bytewise_ascii=True,
+        # whereas localized Text_DrawString ignores interior [.] and measures 240px.
+        interior_dot = b"A" * 20 + b"\x1f" + b"A" * 20 + b"\x00"
+        self.assertEqual(
+            validate_payload_width(
+                interior_dot,
+                metrics=metrics,
+                max_pixels=240,
+                source_name="localized-interior-dot",
+                renderer=TextRenderer.TEXT,
+                bytewise_ascii=False,
+            ),
+            {"line_count": 1, "max_line_width": 240},
+        )
+        with self.assertRaisesRegex(TextWidthContractError, r"246px.*240px"):
+            validate_payload_width(
+                interior_dot,
+                metrics=metrics,
+                max_pixels=240,
+                source_name="ascii-interior-dot",
+                renderer=TextRenderer.TEXT,
+                bytewise_ascii=True,
+            )
+        # Other controls ([A] 0x03, [2NL] 0x02) also advance via '?' fallback even on TALK renderer.
+        for ctrl_byte in (b"\x02", b"\x03"):
+            with self.assertRaisesRegex(TextWidthContractError, r"246px.*240px"):
+                validate_payload_width(
+                    b"A" * 20 + ctrl_byte + b"A" * 20 + b"\x00",
+                    metrics=metrics,
+                    max_pixels=240,
+                    source_name="ascii-control",
+                    renderer=TextRenderer.TALK,
+                    bytewise_ascii=True,
+                )
+        # Substitutions ([Tact] 0x80 0x20, 0x80 0x06) draw raw bytes, never dispatch substitution bounds.
+        bounds = SubstitutionBounds(tact_px=120, tact_scalars=(ord("A"),))
+        with self.assertRaisesRegex(TextWidthContractError, r"250px.*240px"):
+            validate_payload_width(
+                b"A" * 20 + b"\x80\x20" + b"A" * 20 + b"\x00",
+                metrics=metrics,
+                max_pixels=240,
+                source_name="ascii-tact-over",
+                renderer=TextRenderer.TEXT,
+                substitution_bounds=bounds,
+                bytewise_ascii=True,
+            )
+        self.assertEqual(
+            validate_payload_width(
+                b"A" * 20 + b"\x80\x20" + b"A" * 20 + b"\x00",
+                metrics=metrics,
+                max_pixels=250,
+                source_name="ascii-tact-exact",
+                renderer=TextRenderer.TEXT,
+                substitution_bounds=bounds,
+                bytewise_ascii=True,
+            ),
+            {"line_count": 1, "max_line_width": 250},
+        )
+        # NUL (0x00) and LF (0x01) terminate bytewise lines (both standalone and embedded).
+        self.assertEqual(
+            validate_payload_width(
+                b"A" * 20 + b"\x01" + b"A" * 20 + b"\x00",
+                metrics=metrics,
+                max_pixels=120,
+                source_name="ascii-lf-lines",
+                renderer=TextRenderer.TEXT,
+                bytewise_ascii=True,
+            ),
+            {"line_count": 2, "max_line_width": 120},
+        )
+        self.assertEqual(
+            validate_payload_width(
+                b"A" * 39 + b"\x80\x00\x41" + b"B" * 30 + b"\x00",
+                metrics=metrics,
+                max_pixels=240,
+                max_lines=1,
+                source_name="ascii-nul-in-ext",
+                renderer=TextRenderer.TEXT,
+                bytewise_ascii=True,
+            ),
+            {"line_count": 1, "max_line_width": 240},
+        )
+        # U+3000 (E3 80 80) retains its atomic 16px spacing special case under FE8_TEXT_UTF8_ENABLED.
+        self.assertEqual(
+            validate_payload_width(
+                ("A" * 20 + "\u3000" + "A" * 17).encode("utf-8") + b"\x00",
+                metrics=metrics,
+                max_pixels=240,
+                source_name="ascii-u3000-fit",
+                renderer=TextRenderer.TEXT,
+                bytewise_ascii=True,
+            ),
+            {"line_count": 1, "max_line_width": 238},
+        )
+        with self.assertRaisesRegex(TextWidthContractError, r"244px.*240px"):
+            validate_payload_width(
+                ("A" * 20 + "\u3000" + "A" * 18).encode("utf-8") + b"\x00",
+                metrics=metrics,
+                max_pixels=240,
+                source_name="ascii-u3000-over",
+                renderer=TextRenderer.TEXT,
+                bytewise_ascii=True,
+            )
 
 
 if __name__ == "__main__":
