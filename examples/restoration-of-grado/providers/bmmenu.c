@@ -1,9 +1,11 @@
 #define SupplyUsability GradoNative_SupplyUsability
+#define UnitActionMenu_CanSeize GradoNative_UnitActionMenu_CanSeize
 #define VisitCommandUsability GradoNative_VisitCommandUsability
 #define ArmoryCommandUsability GradoNative_ArmoryCommandUsability
 #define VendorCommandUsability GradoNative_VendorCommandUsability
 #include "../../../src/bmmenu.c"
 #undef SupplyUsability
+#undef UnitActionMenu_CanSeize
 #undef VisitCommandUsability
 #undef ArmoryCommandUsability
 #undef VendorCommandUsability
@@ -58,6 +60,15 @@ u8 ArmoryCommandUsability(const struct MenuItemDef * def, int number)
         return MENU_NOTSHOWN;
 
     return GradoNative_ArmoryCommandUsability(def, number);
+}
+
+u8 UnitActionMenu_CanSeize(const struct MenuItemDef * def, int number)
+{
+    /* CH-15 Rausten Temple Seize (15,5) requires the envoy to have arrived at the temple hall. */
+    if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH15 && !GradoCh15_HasEnvoyArrivedAtTemple())
+        return MENU_NOTSHOWN;
+
+    return GradoNative_UnitActionMenu_CanSeize(def, number);
 }
 
 u8 VendorCommandUsability(const struct MenuItemDef * def, int number)

@@ -71,7 +71,7 @@ void GradoM4_LoadEnemyUnits(const struct UnitDefinition * defs, u8 chapterIndex)
             occupied[i] = 1;
     }
 
-    LoadUnits(defs);
+    Grado_LoadUnitsSafe(defs);
 
     if (!(gPlaySt.chapterStateBits & PLAY_FLAG_HARD) && gPlaySt.config.controller == 0)
         delta = -(int)GetROMChapterStruct(chapterIndex)->easyModeLevelMalus;

@@ -1281,7 +1281,7 @@ Retain in Grado[X]
 Quakes split the mountain pass.[NL]Wyverns circle trapped refugees.[A][X]
 
 ## GRADO_MSG_SCN_CH13_OPEN_01_TALK
-[OpenMidLeft][LoadFace][FID_Cormag][OpenMidRight][LoadFace][FID_Tana]Cormag: These wings flew for conquest[NL]too long. Today we lift the living.[A][NL][OpenMidRight]Tana: Frelia's skies lend you aid.[NL]Lead the way, Cormag![A][X]
+[OpenMidLeft][LoadFace][FID_Cormag][OpenMidRight][LoadFace][FID_Tana][OpenMidLeft]Cormag: These wings flew for conquest[NL]too long. Today we lift the living.[A][NL][OpenMidRight]Tana: Frelia's skies lend you aid.[NL]Lead the way, Cormag![A][X]
 
 ## GRADO_MSG_SCN_CH13_TANA_JOIN
 Tana swoops in from Frelia's ridge[NL]to aid the mountain rescue![A][X]
@@ -1308,7 +1308,7 @@ Dark resonance hums beneath the peak - [NL]a deeper quake is still coming.[A][X]
 [OpenMidRight][LoadFace][FID_GradoBaldric]Baldric: So the empire really is...[NL]finished... Fly on, Cormag...[A][X]
 
 ## GRADO_MSG_SCN_CH13_CHOICE_WYVERN_PROMPT
-[OpenMidLeft][LoadFace][FID_Cormag][OpenMidRight][LoadFace][FID_Amelia]Cormag: The riders look to us now.[NL]What purpose shall Grado's army serve?[A][X]
+[OpenMidLeft][LoadFace][FID_Cormag][OpenMidRight][LoadFace][FID_Amelia][OpenMidLeft]Cormag: The riders look to us now.[NL]What purpose shall Grado's army serve?[A][X]
 
 ## GRADO_MSG_SCN_CH13_CHOICE_WYVERN_SHIELD
 Grado's wyverns swear an oath as a[NL]civic shield for rescue and relief.[A][X]
@@ -1365,7 +1365,7 @@ From the east come Rausten's envoys,[NL]bearing medicine - and strict conditions
 Rausten's envoys face hostile militia.[NL]Escort them safely to the temple hall.[A][X]
 
 ## GRADO_MSG_SCN_CH15_OPEN_01_TALK
-[OpenMidLeft][LoadFace][FID_LArachel][OpenMidRight][LoadFace][FID_Dozla]L'Arachel: Fear not, good people of[NL]Grado! Aid arrives in radiant style![A][NL][OpenMidRight]Dozla: Gwahaha! Lead the way,[NL]Princess L'Arachel![A][X]
+[OpenMidLeft][LoadFace][FID_LArachel][OpenMidRight][LoadFace][FID_Dozla][OpenMidLeft]L'Arachel: Fear not, good people of[NL]Grado! Aid arrives in radiant style![A][NL][OpenMidRight]Dozla: Gwahaha! Lead the way,[NL]Princess L'Arachel![A][X]
 
 ## GRADO_MSG_SCN_CH15_CHEST
 Secured a Physic staff and 1,200 gold[NL]from the temple supply chest.[A][X]
@@ -1380,7 +1380,7 @@ Even sacred wards tremble - the southern[NL]faultline groans under dark pressure
 [OpenMidRight][LoadFace][FID_GradoHolk]Holk: Mark my words... aid always[NL]comes with chains...[A][X]
 
 ## GRADO_MSG_SCN_CH15_CHOICE_MED_PROMPT
-[OpenMidLeft][LoadFace][FID_Natasha][OpenMidRight][LoadFace][FID_Amelia]Natasha: First, we must set the terms[NL]for Rausten's clerics and medicine.[A][X]
+[OpenMidLeft][LoadFace][FID_Natasha][OpenMidRight][LoadFace][FID_Amelia][OpenMidLeft]Natasha: First, we must set the terms[NL]for Rausten's clerics and medicine.[A][X]
 
 ## GRADO_MSG_SCN_CH15_CHOICE_MED_FULL
 Grado accepts full Rausten medical aid[NL]and open temple supervision (+1,500G).[A][X]
@@ -1392,7 +1392,7 @@ Grado sets bounded medical terms,[NL]sharing supplies under local clinics.[A][X]
 Grado refuses foreign temple oversight;[NL]the temple depot closes its doors.[A][X]
 
 ## GRADO_MSG_SCN_CH15_CHOICE_DATA_PROMPT
-[OpenMidLeft][LoadFace][FID_Knoll][OpenMidRight][LoadFace][FID_Amelia]Knoll: Now the harder covenant - what[NL]becomes of Grado's dark-stone research?[A][X]
+[OpenMidLeft][LoadFace][FID_Knoll][OpenMidRight][LoadFace][FID_Amelia][OpenMidLeft]Knoll: Now the harder covenant - what[NL]becomes of Grado's dark-stone research?[A][X]
 
 ## GRADO_MSG_SCN_CH15_CHOICE_DATA_SURRENDER
 Grado surrenders the sealed research[NL]archives to Rausten's vaults.[A][X]
@@ -1410,7 +1410,7 @@ Before the ink dries, violent tremors[NL]rip open the southern borderlands.[A][X
 A massive aftershock tears three rifts[NL]in the south! Escort all evacuees west![A][X]
 
 ## GRADO_MSG_SCN_CH16_OPEN_01_TALK
-[OpenMidLeft][LoadFace][FID_Cormag][OpenMidRight][LoadFace][FID_Natasha]Cormag: Hold the western exits![NL]Get every family clear of the rockfall![A][NL][OpenMidRight]Natasha: Keep the injured moving![NL]No one gets left behind![A][X]
+[OpenMidLeft][LoadFace][FID_Cormag][OpenMidRight][LoadFace][FID_Natasha][OpenMidLeft]Cormag: Hold the western exits![NL]Get every family clear of the rockfall![A][NL][OpenMidRight]Natasha: Keep the injured moving![NL]No one gets left behind![A][X]
 
 ## GRADO_MSG_SCN_CH16_QUAKE_WARN
 Warning! The central fault is shifting - [NL]rockfall and fissures strike next turn![A][X]
@@ -1422,7 +1422,7 @@ Beyond the dust rises a phantom[NL]of the old Imperial Capital![A][X]
 Reclaimed the cracked imperial armory[NL]before Oathsworn looters stripped it.[A][X]
 
 ## GRADO_MSG_SCN_CH16_CHEST
-Salvaged a Slayer lance and 1,500 gold[NL]from the vault chest.[A][X]
+Salvaged a Bright Lance and 1,500 gold[NL]from the vault chest.[A][X]
 
 ## GRADO_MSG_SCN_CH16_EVAC_DONE
 An evacuee squad reaches the western[NL]ridge safely![A][X]

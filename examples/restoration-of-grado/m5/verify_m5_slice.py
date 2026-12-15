@@ -178,100 +178,275 @@ def check_roster(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     }
 
 
-def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
+def _emit_real_ranks_header(repo_root: Path, out_path: Path) -> None:
+    """Emit real baseRanks & attributes directly from characters.json and src/data/classes.json."""
+    chars_doc = json.loads((repo_root / "examples/restoration-of-grado/data/characters.json").read_text(encoding="utf-8"))
+    classes_doc = json.loads((repo_root / "src/data/classes.json").read_text(encoding="utf-8"))
+    lines = [
+        "#ifndef GUARD_GRADO_TEST_RANKS_H",
+        "#define GUARD_GRADO_TEST_RANKS_H",
+        '#include "bmunit.h"',
+        '#include "bmitem.h"',
+        '#include "constants/characters.h"',
+        '#include "constants/classes.h"',
+        "static void GradoTest_InitRealRanksAndAttributes(struct CharacterData * chars, struct ClassData * classes) {",
+    ]
+    for row in chars_doc["characters"]:
+        cid = row["character"] if "character" in row else f"0x{int(row['characterId']):02X}"
+        for wtype, wrank in row.get("baseRanks", {}).items():
+            lines.append(f"    chars[{cid}].baseRanks[{wtype}] = {wrank};")
+        attrs = row.get("attributes", [])
+        if attrs:
+            lines.append(f"    chars[{cid}].attributes = {' | '.join(attrs)};")
+    for row in classes_doc["classes"]:
+        cls_id = row["class"] if "class" in row else f"0x{int(row['classId']):02X}"
+        for wtype, wrank in row.get("baseRanks", {}).items():
+            lines.append(f"    classes[{cls_id}].baseRanks[{wtype}] = {wrank};")
+        attrs = row.get("attributes", [])
+        if attrs:
+            lines.append(f"    classes[{cls_id}].attributes = {' | '.join(attrs)};")
+    lines.append("}")
+    lines.append("#endif")
+    out_path.write_text("\n".join(lines) + "\n", encoding="ascii")
+
+
+def _build_native_m5_binary(repo_root: Path, td: Path) -> Path:
     cc = shutil.which("gcc") or shutil.which("cc")
     if not cc:
         raise M5VerificationError("host C compiler not found")
+    gen_inc = td / "gen_text/include"
+    (gen_inc / "constants").mkdir(parents=True, exist_ok=True)
+    cp_txt = subprocess.run(
+        [sys.executable, str(repo_root / "scripts/texttools/textprocess.py"),
+         str(repo_root / "examples/restoration-of-grado/text/release_texts.txt"),
+         str(repo_root / "examples/restoration-of-grado/text/textdefs.txt"),
+         str(td / "gen_text/msg_data.c"), str(gen_inc / "constants/msg.h"),
+         "utf8", "--grammar", "native"],
+        cwd=repo_root, capture_output=True, text=True, check=False,
+    )
+    if cp_txt.returncode != 0:
+        raise M5VerificationError(f"textprocess failed: {cp_txt.stderr}")
+    fb = td / "fb"
+    (fb / "src/data").mkdir(parents=True, exist_ok=True)
+    (fb / "src/data/chapter_settings.h").write_text("struct ROMChapterData CONST_DATA gChapterDataTable[0x50] = {};\n", encoding="ascii")
+    _emit_real_ranks_header(repo_root, fb / "grado_test_ranks.h")
+    bw = td / "bmsave_host.c"
+    bw.write_text('#include "global.h"\n#include "bmunit.h"\n#undef UNIT_CHAR_ID\n#define UNIT_CHAR_ID(aUnit) (((aUnit) != NULL && (aUnit)->pCharacterData != NULL) ? (aUnit)->pCharacterData->number : 0)\n#include "src/bmsave.c"\n', encoding="ascii")
+    common = [
+        cc, "-std=gnu11", "-fgnu89-inline", "-Wall", "-Wextra", "-Werror=implicit-function-declaration",
+        "-Wno-unused-parameter", "-Wno-unused-variable", "-Wno-unused-function", "-Wno-int-to-pointer-cast",
+        "-Wno-pointer-to-int-cast", "-Wno-address-of-packed-member", "-Wno-sign-compare",
+        "-Wno-missing-field-initializers", "-Wno-type-limits", "-Wno-override-init",
+        "-no-pie", "-funsigned-char", "-ffunction-sections", "-fdata-sections",
+        "-DMODERN=1", "-DNONMATCHING=1", "-DBUGFIX=1", "-DFE8_EXPANSION_DEBUGTOOLS_ENABLED=0",
+        "-DFE8_EXPANSION_SAVE_COMPAT_EPOCH=256",
+        "-I", str(gen_inc), "-include", str(gen_inc / "constants/msg.h"),
+        "-I", str(repo_root / "include"), "-I", str(repo_root), "-I", str(fb),
+    ]
+    sources = [
+        repo_root / "examples/restoration-of-grado/m5/test_m5_late_campaign.c",
+        repo_root / "examples/restoration-of-grado/src/ch00_events.c",
+        repo_root / "examples/restoration-of-grado/src/ch01_events.c",
+        repo_root / "examples/restoration-of-grado/src/ch02_events.c",
+        repo_root / "examples/restoration-of-grado/src/ch03_events.c",
+        repo_root / "examples/restoration-of-grado/src/ch04_events.c",
+        repo_root / "examples/restoration-of-grado/src/ch05_events.c",
+        repo_root / "examples/restoration-of-grado/src/ch05x_events.c",
+        repo_root / "examples/restoration-of-grado/src/ch06_events.c",
+        repo_root / "examples/restoration-of-grado/src/ch07_events.c",
+        repo_root / "examples/restoration-of-grado/src/ch08_events.c",
+        repo_root / "examples/restoration-of-grado/src/ch09_events.c",
+        repo_root / "examples/restoration-of-grado/src/ch10_events.c",
+        repo_root / "examples/restoration-of-grado/src/ch11_events.c",
+        repo_root / "examples/restoration-of-grado/src/ch12_events.c",
+        repo_root / "examples/restoration-of-grado/src/ch13_events.c",
+        repo_root / "examples/restoration-of-grado/src/ch14_events.c",
+        repo_root / "examples/restoration-of-grado/src/ch15_events.c",
+        repo_root / "examples/restoration-of-grado/src/ch16_events.c",
+        repo_root / "examples/restoration-of-grado/src/state.c",
+        repo_root / "examples/restoration-of-grado/src/values.c",
+        repo_root / "examples/restoration-of-grado/src/campaign_state.c",
+        repo_root / "examples/restoration-of-grado/src/lifecycle.c",
+        repo_root / "examples/restoration-of-grado/src/native_save_load.c",
+        bw,
+        repo_root / "src/bmsave-lib.c",
+        repo_root / "src/bmitem.c",
+        repo_root / "src/data_items.c",
+        repo_root / "src/data_itemuse.c",
+        repo_root / "src/data_itembonus.c",
+        repo_root / "examples/restoration-of-grado/src/native_flags.c",
+        repo_root / "examples/restoration-of-grado/src/grado_chest_dispatch.c",
+        repo_root / "examples/restoration-of-grado/providers/bmdifficulty.c",
+        repo_root / "examples/restoration-of-grado/providers/bmmenu.c",
+        repo_root / "examples/restoration-of-grado/providers/chapterdata.c",
+        repo_root / "examples/restoration-of-grado/providers/chapter_title.c",
+        repo_root / "examples/restoration-of-grado/providers/data_battlequotes.c",
+        repo_root / "examples/restoration-of-grado/providers/data_event_trigger.c",
+    ]
+    objs: list[str] = []
+    for idx, src in enumerate(sources):
+        obj = td / f"o{idx}.o"
+        cp_c = subprocess.run(common + ["-c", str(src), "-o", str(obj)], cwd=repo_root, capture_output=True, text=True, check=False)
+        if cp_c.returncode != 0:
+            raise M5VerificationError(f"M5 host compile failed for {src.name}:\n{cp_c.stderr}")
+        objs.append(str(obj))
+    bin_path = td / "test_m5_late_campaign"
+    cp_l = subprocess.run(
+        common + objs + [
+            "-Wl,--gc-sections",
+            "-Wl,--wrap=GetAvailableTileEventCommand",
+            "-Wl,--wrap=SramOffsetToAddr",
+            "-Wl,--wrap=SramAddrToOffset",
+            "-o", str(bin_path),
+        ],
+        cwd=repo_root, capture_output=True, text=True, check=False,
+    )
+    if cp_l.returncode != 0:
+        raise M5VerificationError(f"M5 host link failed:\n{cp_l.stderr}")
+    return bin_path
+
+
+def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="grado-m5-native-") as td_str:
-        td = Path(td_str)
-        gen_inc = td / "gen_text/include"
-        (gen_inc / "constants").mkdir(parents=True, exist_ok=True)
-        cp_txt = subprocess.run(
-            [sys.executable, str(repo_root / "scripts/texttools/textprocess.py"),
-             str(repo_root / "examples/restoration-of-grado/text/release_texts.txt"),
-             str(repo_root / "examples/restoration-of-grado/text/textdefs.txt"),
-             str(td / "gen_text/msg_data.c"), str(gen_inc / "constants/msg.h"),
-             "utf8", "--grammar", "native"],
-            cwd=repo_root, capture_output=True, text=True, check=False,
-        )
-        if cp_txt.returncode != 0:
-            raise M5VerificationError(f"textprocess failed: {cp_txt.stderr}")
-        fb = td / "fb"
-        (fb / "src/data").mkdir(parents=True, exist_ok=True)
-        (fb / "src/data/chapter_settings.h").write_text("struct ROMChapterData CONST_DATA gChapterDataTable[0x50] = {};\n", encoding="ascii")
-        bw = td / "bmsave_host.c"
-        bw.write_text('#include "global.h"\n#include "bmunit.h"\n#undef UNIT_CHAR_ID\n#define UNIT_CHAR_ID(aUnit) (((aUnit) != NULL && (aUnit)->pCharacterData != NULL) ? (aUnit)->pCharacterData->number : 0)\n#include "src/bmsave.c"\n', encoding="ascii")
-        common = [
-            cc, "-std=gnu11", "-fgnu89-inline", "-Wall", "-Wextra", "-Werror=implicit-function-declaration",
-            "-Wno-unused-parameter", "-Wno-unused-variable", "-Wno-unused-function", "-Wno-int-to-pointer-cast",
-            "-Wno-pointer-to-int-cast", "-Wno-address-of-packed-member", "-Wno-sign-compare",
-            "-Wno-missing-field-initializers", "-Wno-type-limits", "-Wno-override-init",
-            "-no-pie", "-funsigned-char", "-ffunction-sections", "-fdata-sections",
-            "-DMODERN=1", "-DNONMATCHING=1", "-DBUGFIX=1", "-DFE8_EXPANSION_DEBUGTOOLS_ENABLED=0",
-            "-DFE8_EXPANSION_SAVE_COMPAT_EPOCH=256",
-            "-I", str(gen_inc), "-include", str(gen_inc / "constants/msg.h"),
-            "-I", str(repo_root / "include"), "-I", str(repo_root), "-I", str(fb),
-        ]
-        sources = [
-            repo_root / "examples/restoration-of-grado/m5/test_m5_late_campaign.c",
-            repo_root / "examples/restoration-of-grado/src/ch00_events.c",
-            repo_root / "examples/restoration-of-grado/src/ch01_events.c",
-            repo_root / "examples/restoration-of-grado/src/ch02_events.c",
-            repo_root / "examples/restoration-of-grado/src/ch03_events.c",
-            repo_root / "examples/restoration-of-grado/src/ch04_events.c",
-            repo_root / "examples/restoration-of-grado/src/ch05_events.c",
-            repo_root / "examples/restoration-of-grado/src/ch05x_events.c",
-            repo_root / "examples/restoration-of-grado/src/ch06_events.c",
-            repo_root / "examples/restoration-of-grado/src/ch07_events.c",
-            repo_root / "examples/restoration-of-grado/src/ch08_events.c",
-            repo_root / "examples/restoration-of-grado/src/ch09_events.c",
-            repo_root / "examples/restoration-of-grado/src/ch10_events.c",
-            repo_root / "examples/restoration-of-grado/src/ch11_events.c",
-            repo_root / "examples/restoration-of-grado/src/ch12_events.c",
-            repo_root / "examples/restoration-of-grado/src/ch13_events.c",
-            repo_root / "examples/restoration-of-grado/src/ch14_events.c",
-            repo_root / "examples/restoration-of-grado/src/ch15_events.c",
-            repo_root / "examples/restoration-of-grado/src/ch16_events.c",
-            repo_root / "examples/restoration-of-grado/src/state.c",
-            repo_root / "examples/restoration-of-grado/src/values.c",
-            repo_root / "examples/restoration-of-grado/src/campaign_state.c",
-            repo_root / "examples/restoration-of-grado/src/lifecycle.c",
-            repo_root / "examples/restoration-of-grado/src/native_save_load.c",
-            bw,
-            repo_root / "src/bmsave-lib.c",
-            repo_root / "examples/restoration-of-grado/src/native_flags.c",
-            repo_root / "examples/restoration-of-grado/src/grado_chest_dispatch.c",
-            repo_root / "examples/restoration-of-grado/providers/bmdifficulty.c",
-            repo_root / "examples/restoration-of-grado/providers/bmmenu.c",
-            repo_root / "examples/restoration-of-grado/providers/chapterdata.c",
-            repo_root / "examples/restoration-of-grado/providers/chapter_title.c",
-            repo_root / "examples/restoration-of-grado/providers/data_battlequotes.c",
-            repo_root / "examples/restoration-of-grado/providers/data_event_trigger.c",
-        ]
-        objs: list[str] = []
-        for idx, src in enumerate(sources):
-            obj = td / f"o{idx}.o"
-            cp_c = subprocess.run(common + ["-c", str(src), "-o", str(obj)], cwd=repo_root, capture_output=True, text=True, check=False)
-            if cp_c.returncode != 0:
-                raise M5VerificationError(f"M5 host compile failed for {src.name}:\n{cp_c.stderr}")
-            objs.append(str(obj))
-        bin_path = td / "test_m5_late_campaign"
-        cp_l = subprocess.run(
-            common + objs + [
-                "-Wl,--gc-sections",
-                "-Wl,--wrap=GetAvailableTileEventCommand",
-                "-Wl,--wrap=SramOffsetToAddr",
-                "-Wl,--wrap=SramAddrToOffset",
-                "-o", str(bin_path),
-            ],
-            cwd=repo_root, capture_output=True, text=True, check=False,
-        )
-        if cp_l.returncode != 0:
-            raise M5VerificationError(f"M5 host link failed:\n{cp_l.stderr}")
+        bin_path = _build_native_m5_binary(repo_root, Path(td_str))
         cp_r = subprocess.run([str(bin_path)], cwd=repo_root, capture_output=True, text=True, check=False)
         if cp_r.returncode != 0:
             raise M5VerificationError(f"M5 native C suite failed (exit {cp_r.returncode}): {cp_r.stderr or cp_r.stdout}")
         return json.loads(cp_r.stdout.strip())
+
+
+def _run_m5_scenario(
+    gba_playtest: Any,
+    rom_path: Path,
+    resolver: Any,
+    m5_dir: Path,
+    name: str,
+    *,
+    sram_in: Path,
+) -> dict[str, dict[str, int]]:
+    sp = m5_dir / f"scenarios/{name}.json"
+    fp = m5_dir / f"fingerprints/{name}.json"
+    scen = gba_playtest.load_scenario(sp, symbol_resolver=resolver)
+    expected = json.loads(fp.read_text(encoding="utf-8"))
+    actual = gba_playtest.capture(rom_path, scen, sram_image=sram_in)
+    diffs = gba_playtest.compare_fingerprints(expected, actual, policy="behavior")
+    if diffs:
+        raise M5VerificationError(f"M5 target-ROM scenario {name} behavior mismatch: {'; '.join(diffs[:5])}")
+    return {
+        c["name"]: {pr["address"].lower(): int(pr["value"], 0) for pr in c["probes"]}
+        for c in actual["checkpoints"]
+    }
+
+
+def check_m5_emulator(
+    rom_path: Path,
+    elf_path: Path,
+    *,
+    repo_root: Path = REPO_ROOT,
+) -> dict[str, Any]:
+    """Run deterministic target-ROM libmGBA scenarios on the real built primary ARM7TDMI ROM:
+      1. grado-m5-ch13-baldric-equipable-live: native LoadUnits/UnitLoadStatsFromChracter +
+         GradoCh13_InitOpeningState raises CH-13 Baldric lance rank to B for Spear (0x1D) while
+         ROM gCharacterData retains C (0x47) for CH-03/CH-07; Tana has A for Silver Lance;
+         refugees receive STATE-RATION==FRONTIER 24 HP.
+      2. grado-m5-ch15-dual-choice-live: real src/event.c + Event10_ModifyEvBit + src/uimenu.c
+         Menu_Main input loop on Turn-2 EventScr_GradoCh15_MidNegotiation -> DualChoice:
+         START-skip exposition halted by EVBIT_MODIFY(0x1), continuous held-A never commits,
+         B blocked on main menu, select sets pending without mutating state/gold, B-cancel
+         returns to main menu with state/gold untouched, fresh A confirms MED=FULL (+1,500G)
+         and sequentially DATA=RETAIN independently.
+      3. grado-m5-ch15-med-refuse-live: REFUSE keeps SHOP_OPEN=1 while pending and after
+         B-cancel, then clears GRADO_FLAG_CH15_SHOP_OPEN=0 with zero gold bonus on fresh confirm.
+    """
+    repo_root = repo_root.resolve()
+    if not rom_path.is_file() or not elf_path.is_file():
+        raise M5VerificationError(f"missing ROM or ELF: {rom_path} / {elf_path}")
+    playtest_dir = repo_root / "tools/gba-playtest"
+    if str(playtest_dir) not in sys.path:
+        sys.path.insert(0, str(playtest_dir))
+    import gba_playtest  # type: ignore[import-not-found]
+    import probe_bindings  # type: ignore[import-not-found]
+
+    resolver = probe_bindings.ElfSymbolResolver(elf_path)
+    m5_dir = repo_root / "examples/restoration-of-grado/m5"
+    with tempfile.TemporaryDirectory(prefix="grado-m5-emu-") as td_str:
+        td = Path(td_str)
+        bin_path = _build_native_m5_binary(repo_root, td)
+        ch13_sav = td / "ch13.sav"
+        ch15_sav = td / "ch15.sav"
+        for tag, out_sav in (("ch13", ch13_sav), ("ch15", ch15_sav)):
+            cp = subprocess.run([str(bin_path), "--emit-sram", tag, str(out_sav)], cwd=repo_root, capture_output=True, text=True, check=False)
+            if cp.returncode != 0:
+                raise M5VerificationError(f"failed to emit {tag} native SRAM: {cp.stderr or cp.stdout}")
+
+        # 1. CH-13 live native loader equipability (Baldric Spear B-rank, ROM C-rank preserved, Tana A-rank)
+        c13 = _run_m5_scenario(gba_playtest, rom_path, resolver, m5_dir, "grado-m5-ch13-baldric-equipable-live", sram_in=ch13_sav)["ch13_opening_loaded"]
+        if (
+            c13["gplayst+0x0e"] != 14
+            or c13["gbmmapsize"] != 0x000D0012
+            or c13["gcharacterdata+0x0f85"] != 0x47
+            or (c13["gunitarrayred+0xf6"] & 0xFF) != 0x1D
+            or c13["gunitarrayred+0x101"] < 0x79
+            or (c13["gunitarrayblue+0x186"] & 0xFF) != 0x17
+            or c13["gunitarrayblue+0x191"] < 0xB5
+            or c13["gunitarraygreen+0x12"] != 24
+        ):
+            raise M5VerificationError(f"CH-13 live native-loader equipability assertion failed: {c13}")
+
+        # 2. CH-15 live dual-choice skip / held-A / B-block / cancel / fresh-confirm (MED=FULL, DATA=RETAIN)
+        c15 = _run_m5_scenario(gba_playtest, rom_path, resolver, m5_dir, "grado-m5-ch15-dual-choice-live", sram_in=ch15_sav)
+        def _med_oh(cp_map: dict[str, int]) -> int:
+            return ((cp_map["0x03005257"] | (cp_map["0x03005258"] << 8)) >> 3) & 7
+        def _data_oh(cp_map: dict[str, int]) -> int:
+            return ((cp_map["0x03005257"] | (cp_map["0x03005258"] << 8)) >> 6) & 7
+        def _shop(cp_map: dict[str, int]) -> int:
+            return (cp_map["0x03005270"] >> 7) & 1
+
+        t1 = c15["ch15_turn1_ready"]
+        m_ha = c15["ch15_med_held_a_no_commit"]
+        m_bb = c15["ch15_med_b_blocked"]
+        m_pb = c15["ch15_med_pending_before_cancel"]
+        m_cb = c15["ch15_med_after_cancel_back"]
+        m_ok = c15["ch15_med_confirmed_full"]
+        d_ha = c15["ch15_data_held_a_no_commit"]
+        d_pb = c15["ch15_data_pending_before_cancel"]
+        d_cb = c15["ch15_data_after_cancel_back"]
+        d_ok = c15["ch15_data_confirmed_retain"]
+        if (
+            t1["gplayst+0x0e"] != 16 or t1["gbmmapsize"] != 0x000C0012
+            or t1["gunitarrayblue+0x194"] < 0x47 or t1["gunitarrayblue+0x196"] < 0x47
+            or m_ha["sgradoch15pendingmed"] != 0 or _med_oh(m_ha) != 0 or m_ha["gplayst+0x08"] != 1000
+            or m_bb["sgradoch15pendingmed"] != 0 or _med_oh(m_bb) != 0 or m_bb["gplayst+0x08"] != 1000
+            or m_pb["sgradoch15pendingmed"] != 1 or _med_oh(m_pb) != 0 or m_pb["gplayst+0x08"] != 1000
+            or m_cb["sgradoch15pendingmed"] != 0 or _med_oh(m_cb) != 0 or m_cb["gplayst+0x08"] != 1000
+            or m_ok["sgradoch15pendingmed"] != 0 or _med_oh(m_ok) != 1 or _data_oh(m_ok) != 0 or m_ok["gplayst+0x08"] != 2500
+            or d_ha["sgradoch15pendingdata"] != 0 or _data_oh(d_ha) != 0 or _med_oh(d_ha) != 1 or d_ha["gplayst+0x08"] != 2500
+            or d_pb["sgradoch15pendingdata"] != 1 or _data_oh(d_pb) != 0 or _med_oh(d_pb) != 1 or d_pb["gplayst+0x08"] != 2500
+            or d_cb["sgradoch15pendingdata"] != 0 or _data_oh(d_cb) != 0 or _med_oh(d_cb) != 1 or d_cb["gplayst+0x08"] != 2500
+            or d_ok["sgradoch15pendingdata"] != 0 or _data_oh(d_ok) != 4 or _med_oh(d_ok) != 1 or d_ok["gplayst+0x08"] != 2500 or _shop(d_ok) != 1
+        ):
+            raise M5VerificationError("CH-15 live dual-choice skip/held-A/cancel/confirm assertion failed")
+
+        # 3. CH-15 live MED=REFUSE closes SHOP_OPEN only upon fresh confirmation (never while pending/cancelled)
+        c15r = _run_m5_scenario(gba_playtest, rom_path, resolver, m5_dir, "grado-m5-ch15-med-refuse-live", sram_in=ch15_sav)
+        r_pb = c15r["ch15_refuse_pending_shop_still_open"]
+        r_cb = c15r["ch15_refuse_after_cancel_shop_still_open"]
+        r_ok = c15r["ch15_refuse_confirmed_shop_closed"]
+        if (
+            r_pb["sgradoch15pendingmed"] != 3 or _med_oh(r_pb) != 0 or _shop(r_pb) != 1 or r_pb["gplayst+0x08"] != 1000
+            or r_cb["sgradoch15pendingmed"] != 0 or _med_oh(r_cb) != 0 or _shop(r_cb) != 1 or r_cb["gplayst+0x08"] != 1000
+            or r_ok["sgradoch15pendingmed"] != 0 or _med_oh(r_ok) != 4 or _data_oh(r_ok) != 1 or _shop(r_ok) != 0 or r_ok["gplayst+0x08"] != 1000
+        ):
+            raise M5VerificationError("CH-15 live REFUSE shop-close confirmation assertion failed")
+
+    return {
+        "status": "ok",
+        "ch13_baldric_rom_lance_rank": "0x47 (WPN_EXP_C)",
+        "ch13_baldric_live_lance_rank": f"0x{c13['gunitarrayred+0x101']:02X} (WPN_EXP_B)",
+        "ch13_baldric_live_weapon": f"0x{c13['gunitarrayred+0xf6'] & 0xFF:02X} (ITEM_LANCE_SPEAR)",
+        "ch15_dual_choice_full_retain": {"gold_before": 1000, "gold_after": 2500, "med_onehot": 1, "data_onehot": 4, "shop_open": 1},
+        "ch15_med_refuse_surrender": {"gold": 1000, "med_onehot": 4, "data_onehot": 1, "shop_open": 0},
+    }
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -279,12 +454,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
     for c in ("check-maps", "check-portraits", "check-roster", "check-native", "check-all"):
         sub.add_parser(c)
+    p_emu = sub.add_parser("check-m5-emulator", help="Run live target-ROM CH-13/CH-15 scenarios in headless libmGBA.")
+    p_emu.add_argument("--rom", type=Path, required=True)
+    p_emu.add_argument("--elf", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
         if args.cmd == "check-maps": res = check_maps()
         elif args.cmd == "check-portraits": res = check_portraits()
         elif args.cmd == "check-roster": res = check_roster()
         elif args.cmd == "check-native": res = check_native()
+        elif args.cmd == "check-m5-emulator": res = check_m5_emulator(args.rom, args.elf)
         else:
             res = {"maps": check_maps(), "portraits": check_portraits(), "roster": check_roster(), "native": check_native()}
     except M5VerificationError as exc:

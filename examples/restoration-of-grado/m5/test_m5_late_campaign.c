@@ -35,6 +35,7 @@
 #include "../include/grado_roster.h"
 #include "../include/grado_state_internal.h"
 #include "../include/grado_visuals.h"
+#include "grado_test_ranks.h"
 
 struct PlaySt gPlaySt;
 struct Unit gUnitArrayBlue[62];
@@ -140,6 +141,7 @@ extern void DisplayDefeatTalkForPid(u8 pid);
 extern bool CheckBattleDefeatTalk(u8 pid);
 extern void StartAvailableTileEvent(s8 x, s8 y);
 extern void StartAvailableChestTileEvent(s8 x, s8 y);
+extern u8 UnitActionMenu_CanSeize(const struct MenuItemDef * def, int number);
 extern u8 VendorCommandUsability(const struct MenuItemDef * def, int number);
 
 static void ResetEventTrace(void)
@@ -240,10 +242,13 @@ static void ResetTestWorld(u8 chapterIndex, u8 chapterStateBits, u8 controller)
     }
     for (i = 0; i < 0x100; i++)
     {
+        memset(&sTestCharData[i], 0, sizeof(sTestCharData[i]));
+        memset(&sTestClassData[i], 0, sizeof(sTestClassData[i]));
         sTestCharData[i].number = (u8)i;
         sTestClassData[i].number = (u8)i;
     }
-    sTestCharData[GRADO_CHAR_AMELIA].attributes = CA_FEMALE | CA_LORD;
+    GradoTest_InitRealRanksAndAttributes(sTestCharData, sTestClassData);
+    sTestCharData[GRADO_CHAR_AMELIA].attributes |= CA_FEMALE | CA_LORD;
     InitUnits();
 
     gPlaySt.chapterIndex = chapterIndex;
@@ -317,6 +322,9 @@ void UnitChangeFaction(struct Unit * unit, int faction)
     *dst = copy;
 }
 
+/* Mirrors real src/bmunit.c::LoadUnit + UnitLoadStatsFromChracter + UnitAutolevelWExp:
+ * copies class baseRanks overridden by non-zero character baseRanks, instantiates items via
+ * real MakeNewItem, and autolevels weapon ranks ONLY when uDef->autolevel is TRUE. */
 int LoadUnits(const struct UnitDefinition * defs)
 {
     int idx = 0;
@@ -335,12 +343,44 @@ int LoadUnits(const struct UnitDefinition * defs)
         u->maxHP = 28;
         u->curHP = 28;
         u->pow = 10;
+        u->skl = 10;
+        u->spd = 10;
+        u->def = 8;
+        u->res = 6;
+        u->lck = 5;
         u->xPos = d->xPosition;
         u->yPos = d->yPosition;
         u->ai1 = d->ai[0];
         u->ai2 = d->ai[1];
-        for (k = 0; k < 4; k++) u->items[k] = d->items[k];
-        u->items[4] = 0;
+        for (k = 0; k < 8; k++)
+        {
+            u->ranks[k] = u->pClassData->baseRanks[k];
+            if (u->pCharacterData->baseRanks[k] != 0)
+                u->ranks[k] = u->pCharacterData->baseRanks[k];
+        }
+        for (k = 0; k < UNIT_ITEM_COUNT; k++)
+            u->items[k] = 0;
+        for (k = 0; k < 4 && d->items[k] != 0; k++)
+            u->items[k] = (u16)MakeNewItem(d->items[k]);
+        if (d->autolevel)
+        {
+            for (k = 0; k < UNIT_ITEM_COUNT && u->items[k] != 0; k++)
+            {
+                int item = u->items[k];
+                int wType;
+                if (!(GetItemAttributes(item) & IA_REQUIRES_WEXP))
+                    continue;
+                if ((GetItemAttributes(item) & IA_WEAPON) && CanUnitUseWeapon(u, item))
+                    continue;
+                if ((GetItemAttributes(item) & IA_STAFF) && CanUnitUseStaff(u, item))
+                    continue;
+                if (GetItemAttributes(item) & IA_LOCK_ANY)
+                    continue;
+                wType = GetItemType(item);
+                if (u->ranks[wType] != 0)
+                    u->ranks[wType] = (u8)GetItemRequiredExp(item);
+            }
+        }
         u->state &= ~(US_DEAD | US_NOT_DEPLOYED | US_UNAVAILABLE);
         idx++;
     }
@@ -365,8 +405,6 @@ bool UnitAddItem(struct Unit * unit, int item)
     return FALSE;
 }
 
-int MakeNewItem(int item) { return item & 0xFF; }
-
 static int CountCharInFaction(int faction, int charId)
 {
     int s = faction + 1;
@@ -384,8 +422,9 @@ static int CountCharInFaction(int faction, int charId)
 bool8 HasConvoyAccess(void) { return TRUE; }
 u8 MenuAlwaysEnabled(const struct MenuItemDef * d, int n) { (void)d; (void)n; return MENU_ENABLED; }
 
-/* Real interactive MenuDef consumer: executes actual production usability, onSelected, and onBPress
- * callbacks, asserting EVBIT_MODIFY(0x1) skip/held-input protection is active on every choice menu. */
+/* Supplementary host MenuDef driver for full-matrix (3x3 + absence) contract sweeps.
+ * Authoritative skip/held-input & real src/event.c + src/uimenu.c Menu_Main runtime evidence
+ * is proven on the built ARM7TDMI primary ROM by verify_m5_slice.py check-m5-emulator. */
 struct MenuProc * StartMenu(const struct MenuDef * d, ProcPtr p)
 {
     (void)p;
@@ -794,7 +833,6 @@ u32 GetBattleMapKind(void) { return 0; }
 void ExpansionBgm_Start(int s, struct MusicPlayerInfo * p) { (void)s; (void)p; }
 void SetBlendConfig(u16 e, u8 a, u8 b, u8 y) { (void)e; (void)a; (void)b; (void)y; }
 bool IsUnitMagicSealed(struct Unit * u) { (void)u; return FALSE; }
-int GetUnitItemSlot(struct Unit * u, int i) { (void)u; (void)i; return -1; }
 s8 GetEventTriggerState(u16 eid) { return CheckFlag(eid) ? 1 : 0; }
 void SetCursorMapPosition(int x, int y) { gBmSt.playerCursor.x = (s16)x; gBmSt.playerCursor.y = (s16)y; }
 void CpuSet(const void * s, void * d, u32 m) { (void)s; (void)d; (void)m; }
@@ -810,7 +848,6 @@ void CopyToPaletteBuffer(const void * s, int b, int sz) { (void)s; (void)b; (voi
 struct ActiveEventRegistry gActiveEventRegistry;
 void RefreshAllies(void) {}
 int GetConvoyItemSlot(int item) { (void)item; return -1; }
-int GetItemIndex(int item) { return item & 0xFF; }
 int GetMapChangeIdAt(int x, int y) { (void)x; (void)y; return -1; }
 void CallTileChangeEvent(u16 id) { (void)id; }
 int NextRN_100(void) { return 50; }
@@ -916,6 +953,7 @@ static void RunTestCh13Wyverns(void)
         u32 goldBefore;
         struct Unit * ref;
         struct Unit * baldric;
+        struct Unit * tana;
 
         ResetTestWorld(GRADO_CHAPTER_CH13, PLAY_FLAG_HARD, 1);
         ResetTestSram();
@@ -923,7 +961,16 @@ static void RunTestCh13Wyverns(void)
         GradoState_WriteSymbol(GRADO_STATE_RATION, GRADO_CHAPTER_CH13, GRADO_RATION_FRONTIER);
         GradoCh13_InitOpeningState();
         EXPECT(sBonusLevelCalls > 0); /* Hard scaling applied */
-        EXPECT(GetUnitFromCharId(GRADO_CHAR_TANA) != NULL);
+        tana = GetUnitFromCharId(GRADO_CHAR_TANA);
+        EXPECT(tana != NULL);
+        EXPECT(CanUnitUseWeapon(tana, tana->items[0]) == TRUE); /* Silver Lance (A) */
+        EXPECT(CanUnitUseWeapon(tana, tana->items[1]) == TRUE); /* Javelin (E) */
+        baldric = GetUnitFromCharId(GRADO_CHAR_BALDRIC);
+        EXPECT(baldric != NULL);
+        EXPECT(GetItemIndex(baldric->items[0]) == ITEM_LANCE_SPEAR);
+        EXPECT(baldric->ranks[ITYPE_LANCE] >= WPN_EXP_B);
+        EXPECT(CanUnitUseWeapon(baldric, baldric->items[0]) == TRUE);
+        EXPECT(GetUnitEquippedWeapon(baldric) == baldric->items[0]);
         ref = GetUnitFromCharId(GRADO_CHAR_CH13_REFUGEE);
         EXPECT(ref != NULL && ref->maxHP == 24); /* STATE-RATION == FRONTIER callback */
 
@@ -1004,6 +1051,102 @@ static void RunTestCh13Wyverns(void)
     EXPECT(TraceHasText(GRADO_MSG_SCN_CH13_CHOICE_WYVERN_DISBAND));
     EXPECT(sMnc2Count == 1 && sLastMnc2Chapter == GRADO_CHAPTER_CH14);
     EXPECT(GradoState_ReadSymbol(GRADO_STATE_WYVERN, GRADO_CHAPTER_CH13, &val) == GRADO_STATE_VALUE_VALID && val == GRADO_WYVERN_DISBAND);
+
+    /* Finding 1 (4936952062): Negative control + earlier-appearance preservation for Baldric's lance rank:
+     *   - Raw native-style load of Baldric (WPN_EXP_C) with Spear (WPN_EXP_B, autolevel=FALSE) cannot equip!
+     *   - CH-13 loader raises ONLY CH-13 Baldric to WPN_EXP_B so CanUnitUseWeapon returns TRUE.
+     *   - Earlier CH-03 & CH-07 appearances keep WPN_EXP_C untouched and still equip Steel Lance / Javelin. */
+    {
+        static const struct UnitDefinition kRawCh13Baldric[] = {
+            { .charIndex = GRADO_CHAR_BALDRIC, .classIndex = CLASS_WYVERN_LORD, .allegiance = FACTION_ID_RED,
+              .level = 13, .xPosition = 14, .yPosition = 2, .items = { ITEM_LANCE_SPEAR, ITEM_ORIONSBOLT } },
+            { 0 },
+        };
+        struct Unit * baldric;
+
+        ResetTestWorld(GRADO_CHAPTER_CH13, 0, 1);
+        EXPECT(sTestCharData[GRADO_CHAR_BALDRIC].baseRanks[ITYPE_LANCE] == WPN_EXP_C);
+        LoadUnits(kRawCh13Baldric);
+        baldric = GetUnitFromCharId(GRADO_CHAR_BALDRIC);
+        EXPECT(baldric != NULL && baldric->ranks[ITYPE_LANCE] == WPN_EXP_C);
+        EXPECT(CanUnitUseWeapon(baldric, baldric->items[0]) == FALSE);
+        EXPECT(GetUnitEquippedWeapon(baldric) == 0);
+
+        ResetTestWorld(CHAPTER_L_3, 0, 1);
+        GradoCh03_InitOpeningState();
+        baldric = GetUnitFromCharId(GRADO_CHAR_BALDRIC);
+        EXPECT(baldric != NULL && baldric->ranks[ITYPE_LANCE] == WPN_EXP_C);
+        EXPECT(CanUnitUseWeapon(baldric, baldric->items[0]) == TRUE);
+
+        ResetTestWorld(GRADO_CHAPTER_CH07, 0, 1);
+        GradoCh07_InitOpeningState();
+        baldric = GetUnitFromCharId(GRADO_CHAR_BALDRIC);
+        EXPECT(baldric != NULL && baldric->ranks[ITYPE_LANCE] == WPN_EXP_C);
+        EXPECT(CanUnitUseWeapon(baldric, baldric->items[0]) == TRUE);
+        EXPECT(CanUnitUseWeapon(baldric, baldric->items[1]) == TRUE);
+    }
+
+    /* Finding 2 (4936952119): Occupancy-aware CH-13 surge placement preserving Hard difficulty scaling:
+     *   - Turn-4 gargoyle stays on (12,3), Amelia occupies (11,3), wall blocks (12,2).
+     *   - Turn-7 surge MUST NOT overlap (12,3), (11,3), or impassable (12,2), AND still receives Hard bonus levels!
+     *   - Also verify Turn-4 surge shifts cleanly when (12,3) is already occupied by a player unit. */
+    {
+        struct Unit * amelia;
+        struct Unit * monsters[4] = { NULL, NULL, NULL, NULL };
+        int mCount = 0, i, j, bonusBeforeT4, bonusAfterT4, bonusAfterT7;
+
+        ResetTestWorld(GRADO_CHAPTER_CH13, PLAY_FLAG_HARD, 1);
+        GradoCh13_InitOpeningState();
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        EXPECT(amelia != NULL);
+        amelia->xPos = 11; amelia->yPos = 3;
+        gBmMapTerrain[2][12] = 0x1A; /* TERRAIN_WALL_REGULAR */
+
+        bonusBeforeT4 = sBonusLevelCalls;
+        GradoCh13_SpawnFiniteSurge(4);
+        bonusAfterT4 = sBonusLevelCalls;
+        EXPECT(bonusAfterT4 == bonusBeforeT4 + 1);
+        EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH13_MONSTER) == 2);
+
+        /* Keep Turn-4 gargoyle sitting on (12,3) and trigger unsealed Turn-7 surge! */
+        GradoCh13_SpawnFiniteSurge(7);
+        bonusAfterT7 = sBonusLevelCalls;
+        EXPECT(bonusAfterT7 == bonusAfterT4 + 1); /* Hard scaling preserved on displaced Turn-7 surge */
+        EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH13_MONSTER) == 3);
+
+        for (i = FACTION_RED + 1; i < FACTION_PURPLE && mCount < 4; i++)
+        {
+            struct Unit * u = GetUnit(i);
+            if (UNIT_IS_VALID(u) && !(u->state & US_DEAD) && u->pCharacterData->number == GRADO_CHAR_CH13_MONSTER)
+                monsters[mCount++] = u;
+        }
+        EXPECT(mCount == 3);
+        for (i = 0; i < mCount; i++)
+        {
+            EXPECT(!(monsters[i]->xPos == 11 && monsters[i]->yPos == 3)); /* never overlaps Amelia */
+            EXPECT(!(monsters[i]->xPos == 12 && monsters[i]->yPos == 2)); /* never spawns on wall */
+            for (j = i + 1; j < mCount; j++)
+                EXPECT(!(monsters[i]->xPos == monsters[j]->xPos && monsters[i]->yPos == monsters[j]->yPos));
+        }
+        /* Turn-4 gargoyle took (12,3), Turn-7 gargoyle displaced to free walkable neighbor (e.g. (13,3)). */
+        EXPECT(monsters[1]->xPos == 12 && monsters[1]->yPos == 3);
+        EXPECT(!(monsters[2]->xPos == 12 && monsters[2]->yPos == 3));
+        EXPECT(abs(monsters[2]->xPos - 12) + abs(monsters[2]->yPos - 3) == 1);
+
+        /* Pre-occupied (12,3) by Amelia on Turn 4 also shifts Turn-4 gargoyle cleanly. */
+        ResetTestWorld(GRADO_CHAPTER_CH13, PLAY_FLAG_HARD, 1);
+        GradoCh13_InitOpeningState();
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        amelia->xPos = 12; amelia->yPos = 3;
+        GradoCh13_SpawnFiniteSurge(4);
+        EXPECT(CountCharInFaction(FACTION_RED, GRADO_CHAR_CH13_MONSTER) == 2);
+        for (i = FACTION_RED + 1; i < FACTION_PURPLE; i++)
+        {
+            struct Unit * u = GetUnit(i);
+            if (UNIT_IS_VALID(u) && !(u->state & US_DEAD) && u->pCharacterData->number == GRADO_CHAR_CH13_MONSTER)
+                EXPECT(!(u->xPos == 12 && u->yPos == 3));
+        }
+    }
 }
 
 /* TEST-CH14-MAIN: SALTROAD hostility callback, Lund forgery exposure, REAL Ocean Seal chest GIVEITEMTO,
@@ -1043,7 +1186,7 @@ static void RunTestCh14Village(void)
         EXPECT(sLastCalledEvent == (const u16 *)EventScr_GradoCh14_ChestOceanSeal);
         ResetEventTrace();
         RunEventScript(EventScr_GradoCh14_ChestOceanSeal);
-        EXPECT(sGivenItemCount == 1 && sGivenItems[0] == ITEM_OCEANSEAL);
+        EXPECT(sGivenItemCount == 1 && GetItemIndex(sGivenItems[0]) == ITEM_OCEANSEAL);
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH14_CHEST, GRADO_CHAPTER_CH14, &val) == GRADO_STATE_VALUE_VALID && val == 1);
 
         goldBefore = gPlaySt.partyGoldAmount;
@@ -1138,6 +1281,17 @@ static void RunTestCh15DualChoice(void)
             EXPECT(GetChapterEventDataPointer(GRADO_CHAPTER_CH15) == &gGradoCh15Events);
             GradoCh15_InitOpeningState();
             EXPECT(GetUnitFromCharId(GRADO_CHAR_LARACHEL) != NULL && GetUnitFromCharId(GRADO_CHAR_DOZLA) != NULL);
+            {
+                struct Unit * lar = GetUnitFromCharId(GRADO_CHAR_LARACHEL);
+                struct Unit * doz = GetUnitFromCharId(GRADO_CHAR_DOZLA);
+                struct Unit * holk = GetUnitFromCharId(GRADO_CHAR_BOSS_CH15_HOLK);
+                EXPECT(CanUnitUseStaff(lar, lar->items[0]) == TRUE);  /* Mend */
+                EXPECT(CanUnitUseStaff(lar, lar->items[1]) == TRUE);  /* Restore */
+                EXPECT(CanUnitUseWeapon(lar, lar->items[2]) == TRUE); /* Divine */
+                EXPECT(CanUnitUseWeapon(doz, doz->items[0]) == TRUE); /* Battle Axe */
+                EXPECT(CanUnitUseWeapon(holk, holk->items[0]) == TRUE);
+                EXPECT(CanUnitUseWeapon(holk, holk->items[1]) == TRUE);
+            }
             EXPECT(__wrap_GetAvailableTileEventCommand(15, 5) == TILE_COMMAND_SEIZE);
 
             /* Before negotiation, temple Vendor at (4,2) is open via real VendorCommandUsability! */
@@ -1151,9 +1305,10 @@ static void RunTestCh15DualChoice(void)
             EXPECT(sLastCalledEvent == (const u16 *)EventScr_GradoCh15_ChestPhysic);
             ResetEventTrace();
             RunEventScript(EventScr_GradoCh15_ChestPhysic);
-            EXPECT(sGivenItemCount == 1 && sGivenItems[0] == ITEM_STAFF_PHYSIC);
+            EXPECT(sGivenItemCount == 1 && GetItemIndex(sGivenItems[0]) == ITEM_STAFF_PHYSIC);
 
-            /* Dispatch REAL Turn 2 Blue Phase MidNegotiation EventScr bytecode (B-block + Cancel + Confirm on BOTH!) */
+            /* Dispatch REAL Turn 2 Blue Phase MidNegotiation EventScr bytecode while envoy is still at spawn (6,5)
+             * (alive-only check preserved for mid-chapter negotiation; ENVOY_SAFE remains 0 until temple arrival!). */
             goldBefore = gPlaySt.partyGoldAmount;
             ResetEventTrace();
             PushMenuBPress();                    /* MED main menu blocks B */
@@ -1167,6 +1322,7 @@ static void RunTestCh15DualChoice(void)
             PushMenuSelect((int)(data - 1));     /* re-select target DATA */
             PushMenuSelect(0);                   /* Confirm DATA Yes */
             EXPECT(DispatchTurnEvents(GRADO_CHAPTER_CH15, 2, FACTION_BLUE) == 1);
+            EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH15_ENVOY_SAFE, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == 0);
 
             EXPECT(sMenuQueueHead == sMenuQueueTail);
             EXPECT(sMenuCallCount == 8);
@@ -1198,7 +1354,17 @@ static void RunTestCh15DualChoice(void)
             GradoCh15_ApplyRaustenMedChoice(GRADO_RAUSTEN_MED_LIMITED);
             GradoCh15_ApplyRaustenDataChoice(GRADO_RAUSTEN_DATA_JOINT);
 
-            /* REAL EventScr_GradoCh15_Ending with envoy alive: skips already-committed menus, clears & MNC2(CH16)! */
+            /* Escort envoy to temple hall (15,5) before Turn-8 / Ending! */
+            {
+                struct Unit * envoy = GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY);
+                envoy->xPos = 15; envoy->yPos = 5;
+                gActiveUnit = envoy;
+                ResetEventTrace();
+                EXPECT(DispatchMiscWaitEvents(GRADO_CHAPTER_CH15) >= 1);
+                EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH15_ENVOY_SAFE, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+            }
+
+            /* REAL EventScr_GradoCh15_Ending with envoy arrived at temple: skips already-committed menus, clears & MNC2(CH16)! */
             ResetEventTrace();
             RunEventScript(gGradoCh15Events.endingSceneEvents);
             EXPECT(sMenuCallCount == 0);
@@ -1246,10 +1412,12 @@ static void RunTestCh15DualChoice(void)
         EXPECT(VendorCommandUsability(NULL, 0) == MENU_NOTSHOWN);
     }
 
-    /* 3. Independent at-event absence through REAL EventScr_GradoCh15_Ending:
+    /* 3. Independent at-event absence through REAL EventScr_GradoCh15_Ending (envoy arrived at temple):
      *    Natasha retired ONLY -> skips MED menu, commits LIMITED + NATASHA_ABSENT=1; Knoll still runs DATA menu -> RETAIN! */
     ResetTestWorld(GRADO_CHAPTER_CH15, 0, 1);
     GradoCh15_InitOpeningState();
+    GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY)->xPos = 15;
+    GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY)->yPos = 5;
     GradoState_WriteSymbol(GRADO_STATE_RETREAT_NATASHA, GRADO_CHAPTER_CH15, 1);
     ResetEventTrace();
     PushMenuSelect(2); PushMenuSelect(0); /* DATA = RETAIN */
@@ -1261,10 +1429,12 @@ static void RunTestCh15DualChoice(void)
     EXPECT(GradoState_ReadSymbol(GRADO_STATE_RAUSTEN_DATA, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == GRADO_RAUSTEN_DATA_RETAIN);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH15_DATA_KNOLL_ABSENT, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == 0);
 
-    /* 4. Independent at-event absence through REAL EventScr_GradoCh15_Ending:
+    /* 4. Independent at-event absence through REAL EventScr_GradoCh15_Ending (envoy arrived at temple):
      *    Knoll retired ONLY -> Natasha still runs MED menu -> FULL; skips DATA menu, commits JOINT + KNOLL_ABSENT=1! */
     ResetTestWorld(GRADO_CHAPTER_CH15, 0, 1);
     GradoCh15_InitOpeningState();
+    GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY)->xPos = 15;
+    GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY)->yPos = 5;
     GradoState_WriteSymbol(GRADO_STATE_RETREAT_KNOLL, GRADO_CHAPTER_CH15, 1);
     ResetEventTrace();
     PushMenuSelect(0); PushMenuSelect(0); /* MED = FULL */
@@ -1276,7 +1446,83 @@ static void RunTestCh15DualChoice(void)
     EXPECT(GradoState_ReadSymbol(GRADO_STATE_RAUSTEN_DATA, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == GRADO_RAUSTEN_DATA_JOINT);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH15_DATA_KNOLL_ABSENT, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == 1);
 
-    /* 5. NEGATIVE ESCORT FAILURE (4936252471): envoy dies -> EVFLAG_GAMEOVER, NO clear, NO advance to CH-16! */
+    /* 5. Finding 3 (4936952200): ALIVE-BUT-UNESCORTED envoy at spawn (6,5):
+     *    (a) Mid-chapter negotiation (Turn 2) still works (alive-only check preserved);
+     *    (b) Seize at (15,5) is hidden via UnitActionMenu_CanSeize until envoy arrives;
+     *    (c) DefeatAll (EVFLAG_DEFEAT_ALL) does NOT end early, record SAFE/CLEAR, or advance;
+     *        once envoy reaches temple hall (15,5), DefeatAll immediately completes & advances to CH-16!
+     *    (d) Turn-8 expiration without arrival triggers GameOver (NO SAFE, NO CLEAR, NO MNC2);
+     *    (e) Direct GradoCh15_RecordClear() without arrival refuses to record SAFE or CLEAR! */
+    {
+        struct Unit * amelia;
+        struct Unit * envoy;
+
+        /* (a)+(b)+(c): Alive unescorted envoy on DefeatAll path, then arrives at temple to win */
+        ResetTestWorld(GRADO_CHAPTER_CH15, 0, 1);
+        GradoCh15_InitOpeningState();
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        envoy = GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY);
+        EXPECT(envoy != NULL && envoy->xPos == 6 && envoy->yPos == 5 && GradoCh15_IsEnvoyAlive() == TRUE);
+        EXPECT(GradoCh15_HasEnvoyArrivedAtTemple() == FALSE);
+
+        /* Mid-chapter Turn-2 negotiation works while envoy is alive at spawn (6,5). */
+        ResetEventTrace();
+        PushMenuSelect(1); PushMenuSelect(0); /* MED = LIMITED */
+        PushMenuSelect(1); PushMenuSelect(0); /* DATA = JOINT */
+        EXPECT(DispatchTurnEvents(GRADO_CHAPTER_CH15, 2, FACTION_BLUE) == 1);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH15_ENVOY_SAFE, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == 0);
+
+        /* Seize is unavailable while envoy is still unescorted at (6,5). */
+        amelia->xPos = 15; amelia->yPos = 5; amelia->state &= ~US_HAS_MOVED;
+        gActiveUnit = amelia;
+        EXPECT(UnitActionMenu_CanSeize(NULL, 0) == MENU_NOTSHOWN);
+
+        /* DefeatAll with alive-but-unescorted envoy MUST NOT clear, set EVFLAG_WIN, GameOver, or advance! */
+        SetFlag(EVFLAG_DEFEAT_ALL);
+        ResetEventTrace();
+        DispatchMiscWaitEvents(GRADO_CHAPTER_CH15);
+        EXPECT(!CheckFlag(EVFLAG_WIN));
+        EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
+        EXPECT(sGameOverCalls == 0);
+        EXPECT(sMnc2Count == 0);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH15_ENVOY_SAFE, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == 0);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH15_CLEAR, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == 0);
+
+        /* Now escort the envoy into temple hall (15,5): Seize unlocks and DefeatAll completes & advances! */
+        envoy->xPos = 15; envoy->yPos = 5;
+        EXPECT(UnitActionMenu_CanSeize(NULL, 0) == MENU_ENABLED);
+        gActiveUnit = envoy;
+        ResetEventTrace();
+        DispatchMiscWaitEvents(GRADO_CHAPTER_CH15);
+        EXPECT(sGameOverCalls == 0 && !CheckFlag(EVFLAG_GAMEOVER));
+        EXPECT(sMnc2Count == 1 && sLastMnc2Chapter == GRADO_CHAPTER_CH16);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH15_ENVOY_SAFE, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH15_CLEAR, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+
+        /* (d): Turn-8 expiration with alive-but-unescorted envoy at (6,5) -> GameOver, NO SAFE/CLEAR/MNC2! */
+        ResetTestWorld(GRADO_CHAPTER_CH15, 0, 1);
+        GradoCh15_InitOpeningState();
+        envoy = GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY);
+        EXPECT(envoy != NULL && envoy->xPos == 6 && envoy->yPos == 5 && GradoCh15_IsEnvoyAlive() == TRUE);
+        ResetEventTrace();
+        EXPECT(DispatchTurnEvents(GRADO_CHAPTER_CH15, 8, FACTION_BLUE) == 1);
+        EXPECT(CheckFlag(EVFLAG_GAMEOVER));
+        EXPECT(!CheckFlag(EVFLAG_WIN));
+        EXPECT(sGameOverCalls == 1);
+        EXPECT(sMenuCallCount == 0);
+        EXPECT(sMnc2Count == 0);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH15_ENVOY_SAFE, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == 0);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH15_CLEAR, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == 0);
+
+        /* (e): Direct GradoCh15_RecordClear() with alive-but-unescorted envoy refuses SAFE/CLEAR! */
+        ClearFlag(EVFLAG_GAMEOVER);
+        GradoCh15_RecordClear();
+        EXPECT(CheckFlag(EVFLAG_GAMEOVER));
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH15_ENVOY_SAFE, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == 0);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH15_CLEAR, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == 0);
+    }
+
+    /* 6. NEGATIVE ESCORT FAILURE (4936252471): envoy dies -> EVFLAG_GAMEOVER, NO clear, NO advance to CH-16! */
     {
         struct Unit * envoy;
         ResetTestWorld(GRADO_CHAPTER_CH15, 0, 1);
@@ -1391,7 +1637,10 @@ static void RunTestCh16SouthernFissure(void)
     EXPECT(sLastCalledEvent == (const u16 *)EventScr_GradoCh16_ChestVault);
     ResetEventTrace();
     RunEventScript(EventScr_GradoCh16_ChestVault);
-    EXPECT(sGivenItemCount == 1 && sGivenItems[0] == ITEM_LANCE_SILVER);
+    EXPECT(sGivenItemCount == 1 && GetItemIndex(sGivenItems[0]) == ITEM_LANCE_BRIGHTLANCE);
+    EXPECT(GetItemType(sGivenItems[0]) == ITYPE_LANCE);
+    EXPECT(CanUnitUseWeapon(amelia, sGivenItems[0]) == TRUE);
+    EXPECT(IsItemEffectiveAgainst(sGivenItems[0], GetUnitFromCharId(GRADO_CHAR_CH16_FISSURE_FOE)) == TRUE);
 
     /* TRUE EVACUATION CASE (a): 3 surviving un-evacuated squads still on map MUST NOT be counted! */
     EXPECT(GradoCh16_CountEvacuated() == 0);
@@ -1545,8 +1794,108 @@ static void RunTestChapterTitles(void)
     EXPECT(GradoChapterTitle_RenderToBuffer(buf, 18) == FALSE);
 }
 
-int main(void)
+/* Emit a genuine native FE8 GameSave SRAM image (epoch 256, valid checksums & prior Grado
+ * campaign flags) so check-m5-emulator can boot the real built primary ARM7TDMI ROM directly
+ * into CH-13 or CH-15 in headless libmGBA without patching ROM or RAM. */
+static void EmitNativeGameSaveSram(const char * chapterTag, const char * outPath)
 {
+    static const struct UnitDefinition kPartyCh13[] = {
+        { .charIndex = GRADO_CHAR_AMELIA,  .classIndex = CLASS_CAVALIER_F,   .allegiance = FACTION_ID_BLUE, .level = 14, .xPosition = 3, .yPosition = 9,  .items = { ITEM_LANCE_STEEL, ITEM_VULNERARY } },
+        { .charIndex = GRADO_CHAR_CORMAG,  .classIndex = CLASS_WYVERN_RIDER, .allegiance = FACTION_ID_BLUE, .level = 14, .xPosition = 4, .yPosition = 9,  .items = { ITEM_LANCE_KILLER, ITEM_VULNERARY } },
+        { .charIndex = GRADO_CHAR_DUESSEL, .classIndex = CLASS_GREAT_KNIGHT, .allegiance = FACTION_ID_BLUE, .level = 13, .xPosition = 5, .yPosition = 9,  .items = { ITEM_LANCE_STEEL, ITEM_AXE_STEEL } },
+        { .charIndex = GRADO_CHAR_NATASHA, .classIndex = CLASS_CLERIC,       .allegiance = FACTION_ID_BLUE, .level = 12, .xPosition = 6, .yPosition = 9,  .items = { ITEM_STAFF_MEND, ITEM_VULNERARY } },
+        { .charIndex = GRADO_CHAR_KNOLL,   .classIndex = CLASS_SHAMAN,       .allegiance = FACTION_ID_BLUE, .level = 13, .xPosition = 3, .yPosition = 10, .items = { ITEM_DARK_FLUX, ITEM_VULNERARY } },
+        { 0 },
+    };
+    u8 ch = (strcmp(chapterTag, "ch13") == 0) ? GRADO_CHAPTER_CH13 : GRADO_CHAPTER_CH15;
+    struct GradoStateLoadDiagnostic diag;
+    FILE * fp;
+
+    ResetTestWorld(ch, PLAY_FLAG_PREPSCREEN, 1);
+    gPlaySt.chapterModeIndex = CHAPTER_MODE_EIRIKA;
+    gPlaySt.save_menu_type = 2;
+    gPlaySt.config.textSpeed = 3;
+    gPlaySt.config.gameSpeed = 1;
+    gPlaySt.config.animationType = 1;
+    gPlaySt.partyGoldAmount = 1000;
+    ResetTestSram();
+    memset(sTestSram, 0xFF, sizeof(sTestSram));
+    {
+        struct GlobalSaveInfo info;
+        struct ExpansionSaveMeta meta;
+        memset(&info, 0, sizeof(info));
+        memcpy(info.name, "AGB-FE9", 8);
+        info.magic32 = SAVEMAGIC32;
+        info.magic16 = SAVEMAGIC16;
+        info.last_game_save_id = SAVE_ID_GAME0;
+        WriteGlobalSaveInfo(&info);
+        BuildCurrentExpansionSaveMeta(&meta);
+        WriteAndVerifySramFast(&meta, &gSram->expansionSaveMeta, sizeof(meta));
+    }
+
+    GradoState_WriteSymbol(GRADO_FLAG_CH00_CLEAR, GRADO_STATE_NO_CHAPTER, 1);
+    GradoState_WriteSymbol(GRADO_FLAG_CH01_CLEAR, GRADO_STATE_NO_CHAPTER, 1);
+    GradoState_WriteSymbol(GRADO_FLAG_CH02_CLEAR, GRADO_STATE_NO_CHAPTER, 1);
+    GradoState_WriteSymbol(GRADO_STATE_LEGITIMACY, GRADO_STATE_NO_CHAPTER, GRADO_LEGITIMACY_CENTRAL);
+    GradoState_WriteSymbol(GRADO_FLAG_CH03_CLEAR, GRADO_STATE_NO_CHAPTER, 1);
+    GradoState_WriteSymbol(GRADO_FLAG_CH04_CLEAR, GRADO_STATE_NO_CHAPTER, 1);
+    GradoState_WriteSymbol(GRADO_FLAG_CH05_CLEAR, GRADO_STATE_NO_CHAPTER, 1);
+    GradoState_WriteSymbol(GRADO_FLAG_CH06_CLEAR, GRADO_STATE_NO_CHAPTER, 1);
+    GradoState_WriteSymbol(GRADO_STATE_RENAIS, GRADO_STATE_NO_CHAPTER, GRADO_RENAIS_FULL);
+    GradoState_WriteSymbol(GRADO_FLAG_CH07_CLEAR, GRADO_STATE_NO_CHAPTER, 1);
+    GradoState_WriteSymbol(GRADO_FLAG_CH07_GUARD_KEPT, GRADO_STATE_NO_CHAPTER, 1);
+    GradoState_WriteSymbol(GRADO_FLAG_CH08_CLEAR, GRADO_STATE_NO_CHAPTER, 1);
+    GradoState_WriteSymbol(GRADO_STATE_SALTROAD, GRADO_STATE_NO_CHAPTER, GRADO_SALTROAD_CONCEDE);
+    GradoState_WriteSymbol(GRADO_FLAG_CH09_CLEAR, GRADO_STATE_NO_CHAPTER, 1);
+    GradoState_WriteSymbol(GRADO_FLAG_CH09_MEDNET, GRADO_STATE_NO_CHAPTER, GRADO_MEDNET_STRONG);
+    GradoState_WriteSymbol(GRADO_FLAG_CH10_CLEAR, GRADO_STATE_NO_CHAPTER, 1);
+    GradoState_WriteSymbol(GRADO_STATE_TRUTH, GRADO_STATE_NO_CHAPTER, GRADO_TRUTH_FULL);
+    GradoState_WriteSymbol(GRADO_FLAG_CH11_CLEAR, GRADO_STATE_NO_CHAPTER, 1);
+    GradoState_WriteSymbol(GRADO_STATE_RATION, GRADO_STATE_NO_CHAPTER, GRADO_RATION_FRONTIER);
+    GradoState_WriteSymbol(GRADO_FLAG_CH12_CLEAR, GRADO_STATE_NO_CHAPTER, 1);
+    if (ch == GRADO_CHAPTER_CH15)
+    {
+        GradoState_WriteSymbol(GRADO_FLAG_CH13_CLEAR, GRADO_STATE_NO_CHAPTER, 1);
+        GradoState_WriteSymbol(GRADO_STATE_WYVERN, GRADO_STATE_NO_CHAPTER, GRADO_WYVERN_SHIELD);
+        GradoState_WriteSymbol(GRADO_FLAG_CH14_CLEAR, GRADO_STATE_NO_CHAPTER, 1);
+        GradoState_WriteSymbol(GRADO_STATE_VILLAGE, GRADO_STATE_NO_CHAPTER, GRADO_VILLAGE_SELF);
+    }
+
+    LoadUnits(kPartyCh13);
+    WriteGameSave(SAVE_ID_GAME0);
+    EXPECT(GradoState_LoadNativeSave(GRADO_LOAD_NORMAL, SAVE_ID_GAME0, &diag) == GRADO_STATE_LOAD_VALID);
+
+    /* Pack into exact ARM32 GBA SRAM layout (SuspendSaveBlock is 8056 bytes on ARM32 vs 8072 on x86-64;
+     * GlobalSaveInfo=100, SaveBlockInfo=16, GameSaveBlock=3528, ExpansionSaveMeta=92 are byte-identical). */
+    {
+        u8 gbaSram[CART_SRAM_SIZE];
+        struct SaveBlockInfo blk;
+
+        memset(gbaSram, 0xFF, sizeof(gbaSram));
+        memcpy(gbaSram + 0x0000, &gSram->globalSaveInfo, sizeof(struct GlobalSaveInfo));
+        memcpy(gbaSram + 0x3FC4, &gSram->gameSaveBlocks[0], sizeof(struct GameSaveBlock));
+        blk = gSram->saveBlockInfo[SAVE_ID_GAME0];
+        blk.offset = 0x3FC4u;
+        blk.size = (u16)sizeof(struct GameSaveBlock);
+        blk.checksum32 = ComputeChecksum32((const u32 *)(gbaSram + 0x3FC4), (int)blk.size);
+        memcpy(gbaSram + 0x0064, &blk, sizeof(blk));
+        memcpy(gbaSram + 0x73A4, &gSram->expansionSaveMeta, sizeof(struct ExpansionSaveMeta));
+
+        fp = fopen(outPath, "wb");
+        EXPECT(fp != NULL);
+        EXPECT(fwrite(gbaSram, 1, sizeof(gbaSram), fp) == sizeof(gbaSram));
+        fclose(fp);
+    }
+}
+
+int main(int argc, char ** argv)
+{
+    if (argc == 4 && strcmp(argv[1], "--emit-sram") == 0)
+    {
+        EmitNativeGameSaveSram(argv[2], argv[3]);
+        return 0;
+    }
+
     RunTestCh13Wyverns();
     RunTestCh14Village();
     RunTestCh15DualChoice();
