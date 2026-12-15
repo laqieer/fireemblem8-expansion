@@ -805,7 +805,17 @@ def _replacement_bounds(
         if not (0 <= tid < len(payloads)):
             continue
         payload = payloads[tid]
-        raw_len = len(payload)
+        raw_len = (
+            expanded_replacement_length(
+                payload,
+                source_name=f"{source_prefix} 0x{tid:04X}",
+                native_english=True,
+                expand_tact=False,
+            )
+            + 1
+            if native_english
+            else len(payload)
+        )
         exp_len = expanded_replacement_length(
             payload,
             source_name=f"{source_prefix} 0x{tid:04X}",

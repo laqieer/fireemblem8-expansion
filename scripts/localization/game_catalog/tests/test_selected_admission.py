@@ -4996,6 +4996,61 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                     item_article_kind=ITEM_ARTICLE_INDEFINITE,
                 )
 
+            # 47 (Round-52 — review 6350607275):
+            # (a) Address-taken scalar `&id` stays escaped even after later `id = 1;` overwrite (4929057361):
+            src.write_text(
+                '#include "global.h"\n'
+                "void EscapedAfterOverwriteBad(void) {\n"
+                "    int id = 0;\n"
+                "    int *p = &id;\n"
+                "    id = 1;\n"
+                "    *p = 99;\n"
+                "    GetStringFromIndex(id);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "mutated scalar|unsupported expression"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (b) Native replacement raw bound uses normalized post-SetMsgTerminator length (4929057456):
+            from scripts.localization.game_catalog.build import _replacement_bounds
+            item_255_term = (b"R" * 255) + b"\x1f\x00"
+            nat_raw, nat_exp = _replacement_bounds(
+                [b"\x00", item_255_term],
+                frozenset((1,)),
+                source_prefix="English target",
+                native_english=True,
+                expand_tact=True,
+            )
+            self.assertEqual(nat_raw, 256)
+            self.assertEqual(nat_exp, 255)
+            # Localized catalog retains raw encoded length (257) because it decodes directly into insertion buffer:
+            loc_raw, _ = _replacement_bounds(
+                [b"\x00", item_255_term],
+                frozenset((1,)),
+                source_prefix="Localized target",
+                native_english=False,
+                expand_tact=True,
+            )
+            self.assertEqual(loc_raw, 257)
+
+            # (c) Retained-field shop validation scopes to owning struct/object so unrelated UnrelatedRow{.msgId=2}
+            # does not pollute valid ShopRow{.msgId=0} (4929057540):
+            src.write_text(
+                '#include "global.h"\n'
+                "const u16 gShopDialogueOffsetLut[3] = { 0, 1, 2 };\n"
+                "struct ShopRow { u16 msgId; };\n"
+                "struct UnrelatedRow { u16 msgId; };\n"
+                "const struct UnrelatedRow gOtherRow = { .msgId = 2 };\n"
+                "void StartShopDialogue(int baseTextId, void *proc);\n"
+                "void ShopScopedClean(void *proc) {\n"
+                "    struct ShopRow row = { .msgId = 0 };\n"
+                "    StartShopDialogue(row.msgId, proc);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()
