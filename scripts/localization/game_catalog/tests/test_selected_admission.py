@@ -4777,6 +4777,111 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                     force_special_transform=(1 in summary_tb["special_transform_targets"]),
                 )
 
+            # 45 (Round-50 — review 6349850680):
+            # (a) Self-referential ternary arm preserves incoming provenance (4928492151):
+            src.write_text(
+                '#include "global.h"\n'
+                "void SelfRefTernaryDangling(int flag) {\n"
+                "    int id = 99;\n"
+                "    id = flag ? 1 : id;\n"
+                "    GetStringFromIndex(id);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # Control: unconditional overwrite after self-ref ternary DOES kill 99.
+            src.write_text(
+                '#include "global.h"\n'
+                "void SelfRefTernaryOverwritten(int flag) {\n"
+                "    int id = 99;\n"
+                "    id = flag ? 1 : id;\n"
+                "    id = 2;\n"
+                "    GetStringFromIndex(id);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
+            # (b) GetStringTextBox transforms the active GetStringFromIndex cache (4928492228):
+            # Split call: `GetStringFromIndex(1); GetStringTextBox(NULL, w, h);` -> 1 in special_transform_targets.
+            src.write_text(
+                '#include "global.h"\n'
+                "void GetStringTextBox(const char *str, int *w, int *h);\n"
+                "void SplitCacheTransform(int *w, int *h) {\n"
+                "    GetStringFromIndex(1);\n"
+                "    GetStringTextBox(NULL, w, h);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, summary_split = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, summary_split["special_transform_targets"])
+            with self.assertRaisesRegex(ControlStreamError, "0x356|854|exceeds|buffer"):
+                validate_final_payload_storage(
+                    overflow_payload,
+                    source_name="Split GetStringTextBox target 0x0001",
+                    max_storage_bytes=4000,
+                    english_native_buffers=True,
+                    native_english=True,
+                    strict_opcodes=True,
+                    force_special_transform=(1 in summary_split["special_transform_targets"]),
+                )
+
+            # Overwritten-cache control: dominating `GetStringFromIndex(2)` replaces `1` before GetStringTextBox.
+            src.write_text(
+                '#include "global.h"\n'
+                "void GetStringTextBox(const char *str, int *w, int *h);\n"
+                "void OverwrittenCacheTransform(int *w, int *h) {\n"
+                "    GetStringFromIndex(1);\n"
+                "    GetStringFromIndex(2);\n"
+                "    GetStringTextBox(NULL, w, h);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, summary_over = validate_compiled_references(ctx, target_count=3)
+            self.assertNotIn(1, summary_over["special_transform_targets"])
+            self.assertIn(2, summary_over["special_transform_targets"])
+
+            # (c) Arithmetic on retained message fields fails closed across direct, scalar, and shop calls (4928492302):
+            src.write_text(
+                '#include "global.h"\n'
+                "struct MsgRow { u16 msgId; };\n"
+                "void FieldArithDirect(void) {\n"
+                "    struct MsgRow row = { .msgId = 2 };\n"
+                "    GetStringFromIndex(row.msgId + 1);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "struct MsgRow { u16 msgId; };\n"
+                "void FieldArithViaScalar(void) {\n"
+                "    struct MsgRow row = { .msgId = 2 };\n"
+                "    int id = row.msgId;\n"
+                "    GetStringFromIndex(id + 1);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "struct MsgRow { u16 msgId; };\n"
+                "void StartShopDialogue(int baseTextId, void *proc);\n"
+                "void FieldArithShop(void *proc) {\n"
+                "    struct MsgRow row = { .msgId = 2 };\n"
+                "    StartShopDialogue(row.msgId + 1, proc);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()

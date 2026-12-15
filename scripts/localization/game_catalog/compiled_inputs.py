@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 29
+OBSERVATION_SCHEMA_VERSION = 30
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _UNKNOWN_QUEUE_TAG = "__unknown_queue__"
@@ -5137,17 +5137,23 @@ def _parse_tree_original(
             _ap_list = scalar_all_assign_positions.setdefault(_ak_all, [])
             if _ap_all not in _ap_list:
                 _ap_list.append(_ap_all)
+        # Assignments that contain an unmodified self-referencing arm (e.g. `id = flag ? 1 : id`)
+        # preserve incoming provenance rather than killing prior definitions (4928492151).
+        scalar_preserve_assign_positions: dict[tuple[tuple[int, int], str], set[int]] = {}
 
         def _scalar_def_reaches(
             def_pos: int,
             use_pos: int,
             vkey: tuple[tuple[int, int], str] | None = None,
         ) -> bool:
-            """Return True iff a write at def_pos reaches use_pos without being dominantly overwritten (4927398582, 4927675199)."""
+            """Return True iff a write at def_pos reaches use_pos without being dominantly overwritten (4927398582, 4927675199, 4928492151)."""
             kills = scalar_all_assign_positions.get(vkey, ()) if vkey is not None else ()
+            preserved = scalar_preserve_assign_positions.get(vkey, ()) if vkey is not None else ()
             if def_pos < use_pos and not _scalar_is_disjoint_if_else(def_pos, use_pos):
                 killed_forward = False
                 for k_pos in kills:
+                    if k_pos in preserved:
+                        continue
                     if def_pos < k_pos < use_pos and _scalar_event_dominates(k_pos, use_pos):
                         # Forward path is killed unless a loop carries def_pos around k_pos back to use_pos.
                         if all(
@@ -5164,7 +5170,9 @@ def _parse_tree_original(
                     # Back-edge carries def_pos to use_pos unless an unconditional overwrite executes
                     # between loop header and use_pos on every iteration.
                     killed_back = any(
-                        l_start <= k_pos < use_pos and _scalar_event_dominates(k_pos, use_pos)
+                        k_pos not in preserved
+                        and l_start <= k_pos < use_pos
+                        and _scalar_event_dominates(k_pos, use_pos)
                         for k_pos in kills
                     )
                     if not killed_back:
@@ -5177,6 +5185,7 @@ def _parse_tree_original(
             list[tuple[int, tuple[str, str | None, int, list[list[Any]], list[list[Any]], tuple[int, ...], str | None, tuple[int, bool] | None]]],
         ] = {}
         scalar_const_events: dict[tuple[tuple[int, int], str], list[tuple[int, int]]] = {}
+        scalar_msg_field_events: dict[tuple[tuple[int, int], str], list[tuple[int, str]]] = {}
         scalar_unresolved_positions: dict[tuple[tuple[int, int], str], list[int]] = {}
         scalar_tainted_const_positions: dict[tuple[tuple[int, int], str], list[int]] = {}
         scalar_copy_edges: list[
@@ -5292,6 +5301,8 @@ def _parse_tree_original(
                 if src_key == dest_key:
                     if s_delta != 0 or any_unres or s_base_unres or all_casts or s_base_casts:
                         _record_mutated_scalar(dest_key, assign_pos)
+                    else:
+                        scalar_preserve_assign_positions.setdefault(dest_key, set()).add(assign_pos)
                     return
                 eff_outer = list(all_casts)
                 if (
@@ -5328,9 +5339,28 @@ def _parse_tree_original(
                         scalar_unres_refs.append((dest_key, _resolve_ident_key(assign_pos, src_id), assign_pos))
             # Clean retained message-field reads (e.g. `goalTextId = GetROMChapterStruct(...)->goalWindowTextId`
             # in src/player_interface.c) draw from struct tables already exhaustively validated
-            # via retained_fields, so they do not make a scalar an unresolved mutation.
+            # via retained_fields; record them so downstream arithmetic (`goalTextId + 1`) still
+            # fails closed while clean uses remain admitted (4928492302).
             if not any_unres and _is_clean_message_field_access(op):
+                m_mf = re.search(r"(?:\.|->)\s*([A-Za-z_]\w*)\s*$", op.strip())
+                if m_mf is not None:
+                    mfb = scalar_msg_field_events.setdefault(dest_key, [])
+                    if (assign_pos, m_mf.group(1)) not in mfb:
+                        mfb.append((assign_pos, m_mf.group(1)))
                 return
+            # Arithmetic on retained message fields assigned to a scalar (`id = row.msgId + 1`)
+            # must taint the scalar so downstream calls fail closed (4928492302).
+            op_arith_check = re.sub(
+                r"^\s*(?:(?:\(\s*[A-Za-z_][\w\s\*]*\)\s*)|(?:[&*](?!=)\s*))+",
+                " ",
+                op.replace("->", "  "),
+            )
+            if any(ch in op_arith_check for ch in "+-*/%&|^<>~!="):
+                if any(
+                    fm.group(1) in MESSAGE_FIELD_NAMES
+                    for fm in re.finditer(r"(?:\.|->)\s*([A-Za-z_]\w*)", op)
+                ):
+                    _add_scalar_tainted(dest_key, assign_pos)
             # Any other non-literal, non-table assignment (`id = runtime_val;`, `id = foo();`)
             # invalidates treating a table-backed scalar as exclusively its prior table at downstream uses (4924688499, 4927398582).
             if not (own_shop_offset_tbl and any(ts == own_shop_offset_tbl for ts, _ in unres_tbls)):
@@ -5449,6 +5479,20 @@ def _parse_tree_original(
                                 else:
                                     cbucket.append((assign_pos, eff_cv))
                                     progressed = True
+                src_mfields = [
+                    mf for (sp, mf) in scalar_msg_field_events.get(src_key, ())
+                    if _scalar_def_reaches(sp, assign_pos, src_key)
+                ]
+                if src_mfields:
+                    if s_delta != 0 or s_unres:
+                        if _add_scalar_tainted(dest_key, assign_pos):
+                            progressed = True
+                    else:
+                        mfb = scalar_msg_field_events.setdefault(dest_key, [])
+                        for mf in src_mfields:
+                            if (assign_pos, mf) not in mfb:
+                                mfb.append((assign_pos, mf))
+                                progressed = True
                 if any(_scalar_def_reaches(mp, assign_pos, src_key) for mp in mutated_scalar_positions.get(src_key, ())):
                     if assign_pos not in mutated_scalar_positions.get(dest_key, ()):
                         _record_mutated_scalar(dest_key, assign_pos)
@@ -5954,13 +5998,58 @@ def _parse_tree_original(
             if gkey.startswith("<global>::"):
                 unresolved_local_arrays.add(gkey)
 
-        # Collect spans of string-taking special-transform consumers (e.g. GetStringTextBox, 4928256078).
-        string_transform_spans: list[tuple[int, int]] = []
+        # Collect spans of string-taking special-transform consumers (GetStringTextBox, 4928256078)
+        # AND every GetStringFromIndex(...) write to the active message cache (src/fontgrp.c:719-722, 4928492228).
+        string_transform_spans: list[tuple[int, int, int]] = []
         for st_m in _STRING_TRANSFORM_CONSUMERS_RE.finditer(masked_block):
             st_open = st_m.end() - 1
             st_close = _matching_paren(block, st_open)
             if st_close is not None:
-                string_transform_spans.append((st_open, st_close))
+                string_transform_spans.append((st_m.start(), st_open, st_close))
+
+        msg_cache_write_positions: list[int] = []
+        if string_transform_spans:
+            for cw_m in re.finditer(r"\bGetStringFromIndex\s*\(", masked_block):
+                cw_ls = masked_block.rfind("\n", 0, cw_m.start()) + 1
+                cw_pre = masked_block[cw_ls : cw_m.start()]
+                if cw_pre.lstrip().startswith(";;"):
+                    continue
+                cw_open = cw_m.end() - 1
+                cw_close = _matching_paren(block, cw_open)
+                if cw_close is None:
+                    continue
+                cw_after = masked_block[cw_close + 1 : masked_block.find("\n", cw_close + 1)]
+                if cw_ls == cw_m.start() or (
+                    not cw_pre.startswith(" ")
+                    and not cw_after.strip().startswith((";", ",", ")", "&&", "||"))
+                ):
+                    continue
+                msg_cache_write_positions.append(cw_m.start())
+
+        def _msg_cache_write_reaches(write_pos: int, consumer_pos: int) -> bool:
+            """Return True iff GetStringFromIndex at write_pos can supply the active cache at consumer_pos (4928492228)."""
+            if write_pos < consumer_pos and not _scalar_is_disjoint_if_else(write_pos, consumer_pos):
+                killed_fwd = False
+                for k_pos in msg_cache_write_positions:
+                    if write_pos < k_pos < consumer_pos and _scalar_event_dominates(k_pos, consumer_pos):
+                        if all(
+                            ls <= k_pos < consumer_pos
+                            for ls, le in scalar_loop_intervals
+                            if ls <= write_pos <= le and ls <= consumer_pos <= le
+                        ):
+                            killed_fwd = True
+                            break
+                if not killed_fwd:
+                    return True
+            for ls, le in scalar_loop_intervals:
+                if ls <= consumer_pos <= le and ls <= write_pos <= le:
+                    killed_back = any(
+                        ls <= k_pos < consumer_pos and _scalar_event_dominates(k_pos, consumer_pos)
+                        for k_pos in msg_cache_write_positions
+                    )
+                    if not killed_back:
+                        return True
+            return False
 
         # 2. Inspect direct text/shop calls within this function block (scanning masked_block
         #    so quoted string literals never match as calls), binding each array operand,
@@ -5993,15 +6082,21 @@ def _parse_tree_original(
             call_pos = match.start()
             call_enclosing = _enclosing_scopes(scopes, call_pos)
             call_reaches_string_transform = False
-            if func_name in (
-                "GetStringFromIndex",
+            if func_name == "GetStringFromIndex" and string_transform_spans:
+                # GetStringTextBox ignores its parameter and transforms the active sMsgString
+                # cache written by the reaching GetStringFromIndex call (src/fontgrp.c:719-722, 4928492228).
+                if any(
+                    (s_open < call_pos < s_close) or _msg_cache_write_reaches(call_pos, s_close)
+                    for _s_start, s_open, s_close in string_transform_spans
+                ):
+                    call_reaches_string_transform = True
+            elif func_name in (
                 "GetStringFromIndexInBuffer",
                 "GetStringFromIndexInBufferWithLimit",
             ) and string_transform_spans:
-                if any(s_open < call_pos < s_close for s_open, s_close in string_transform_spans):
+                if any(s_open < call_pos < s_close for _s_start, s_open, s_close in string_transform_spans):
                     call_reaches_string_transform = True
                 else:
-                    # Also propagate assigned return pointer or destination buffer into downstream GetStringTextBox.
                     tracked_str_vars: list[str] = []
                     st_sep = max(
                         masked_block.rfind(";", 0, call_pos),
@@ -6012,7 +6107,7 @@ def _parse_tree_original(
                     st_am = re.search(r"\b([A-Za-z_]\w*)\s*=\s*(?:\([^)]*\)\s*)*$", st_lhs)
                     if st_am is not None and st_am.group(1) not in ("return", "case"):
                         tracked_str_vars.append(st_am.group(1))
-                    if func_name != "GetStringFromIndex" and len(raw_args) >= 2:
+                    if len(raw_args) >= 2:
                         bc, _, _ = _strip_tree_casts_checked(
                             raw_args[1].strip(),
                             plain_char_signed=plain_char_signed,
@@ -6024,7 +6119,7 @@ def _parse_tree_original(
                             tracked_str_vars.append(bvar)
                     for tv in tracked_str_vars:
                         tv_re = re.compile(rf"(?<![.\w>])\b{re.escape(tv)}\b(?!\s*(?:\.|->|\())")
-                        for s_open, s_close in string_transform_spans:
+                        for _s_start, s_open, s_close in string_transform_spans:
                             if close_idx < s_open and not _scalar_is_disjoint_if_else(call_pos, s_open):
                                 if tv_re.search(masked_block[s_open + 1 : s_close]):
                                     call_reaches_string_transform = True
@@ -6283,6 +6378,22 @@ def _parse_tree_original(
                                     sc_entry["special_transform"] = True
                                 direct_calls.append(sc_entry)
                         return
+                    if s_vkey is not None and (use_delta != 0 or any_unresolved_cast or s_base_unres):
+                        reaching_mf = [
+                            mf for (sp, mf) in scalar_msg_field_events.get(s_vkey, ())
+                            if _scalar_def_reaches(sp, call_pos, s_vkey)
+                        ]
+                        if reaching_mf:
+                            array_call_refs.append({
+                                "caller": caller_fn,
+                                "function": func_name,
+                                "symbol": f"<field:{reaching_mf[0]}>",
+                                "local_key": None,
+                                "is_shop": is_shop,
+                                "offset_delta": 0,
+                                "unresolved_expr": raw_operand.strip(),
+                            })
+                            return
                     # Detect unsupported arithmetic/bitwise expressions over finite integer tables
                     # or pointer aliases / table- or literal-derived scalar temporaries (e.g. `ids[i] * 2`, `p[i] * 2`, `id * 2`, 4925051025).
                     seen_unres_pairs: set[tuple[str, str | None]] = set()
@@ -6303,19 +6414,18 @@ def _parse_tree_original(
                     # pointer expression, not on a message-ID scalar; their tables are validated via retained_fields.
                     if _is_clean_message_field_access(operand):
                         return
-                    # Strip `->`, bracketed subscripts (`arr[i]`), and function-call argument
-                    # lists (`fn(arg)`) before checking arithmetic/bitwise operators so
-                    # `*EkrLvupMsgsStr[i]` and `GetCharacterData(fn(slot))->nameTextId` do not
-                    # mistake index/argument scalars for arithmetic on a message ID.
-                    op_clean = operand.replace("->", "  ")
+                    # Strip bracketed subscripts (`arr[i]`) and function-call argument
+                    # lists (`fn(arg)`) while preserving `.` and `->` so arithmetic on
+                    # retained message fields (`row.msgId + 1`, `ptr->msgId + 1`) is caught
+                    # without mistaking index/argument scalars for arithmetic on a message ID (4928492302).
                     no_sub_chars: list[str] = []
                     bdepth = 0
                     p_call_depths: list[int] = []
                     pdepth = 0
                     idx_c = 0
-                    n_c = len(op_clean)
+                    n_c = len(operand)
                     while idx_c < n_c:
-                        ch = op_clean[idx_c]
+                        ch = operand[idx_c]
                         if ch == "[":
                             bdepth += 1
                             no_sub_chars.append(" ")
@@ -6343,7 +6453,28 @@ def _parse_tree_original(
                             no_sub_chars.append(ch)
                         idx_c += 1
                     op_no_sub = "".join(no_sub_chars)
-                    if any(ch in op_no_sub.replace("->", " ") for ch in "+-*/%&|^<>~!="):
+                    op_no_sub_arith = re.sub(
+                        r"^\s*(?:(?:\(\s*[A-Za-z_][\w\s\*]*\)\s*)|(?:[&*](?!=)\s*))+",
+                        " ",
+                        op_no_sub.replace("->", "  "),
+                    )
+                    if any(ch in op_no_sub_arith for ch in "+-*/%&|^<>~!="):
+                        for mf_m in re.finditer(r"(?:\.|->)\s*([A-Za-z_]\w*)", op_no_sub):
+                            mf_name = mf_m.group(1)
+                            if (
+                                mf_name in MESSAGE_FIELD_NAMES
+                                and (f"<field:{mf_name}>", None) not in seen_unres_pairs
+                            ):
+                                seen_unres_pairs.add((f"<field:{mf_name}>", None))
+                                array_call_refs.append({
+                                    "caller": caller_fn,
+                                    "function": func_name,
+                                    "symbol": f"<field:{mf_name}>",
+                                    "local_key": None,
+                                    "is_shop": is_shop,
+                                    "offset_delta": 0,
+                                    "unresolved_expr": operand,
+                                })
                         for id_m in re.finditer(r"\b([A-Za-z_]\w*)\b", op_no_sub):
                             sv = id_m.group(1)
                             before_sv = op_no_sub[: id_m.start()].rstrip()
@@ -6352,6 +6483,10 @@ def _parse_tree_original(
                                 continue
                             sv_key = _resolve_ident_key(call_pos, sv)
                             sv_tbls, sv_consts, _sv_m, _sv_u, sv_taint = _reaching_scalar_state(sv_key, call_pos)
+                            sv_mfields = [
+                                mf for (sp, mf) in scalar_msg_field_events.get(sv_key, ())
+                                if _scalar_def_reaches(sp, call_pos, sv_key)
+                            ]
                             if sv_tbls:
                                 for origin in sv_tbls:
                                     t_sym, t_lkey = origin[0], origin[1]
@@ -6367,7 +6502,7 @@ def _parse_tree_original(
                                             "unresolved_expr": operand,
                                         })
                             elif (
-                                (sv_consts or sv_taint)
+                                (sv_consts or sv_taint or sv_mfields)
                                 and sv not in _C_KEYWORDS
                                 and (f"<scalar:{sv}>", None) not in seen_unres_pairs
                             ):
