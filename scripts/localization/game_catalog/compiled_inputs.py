@@ -6621,12 +6621,23 @@ def extract_renderer_observations(
     }
 
 
+_SAFE_NON_QUEUE_RUNTIME_SYMBOLS: frozenset[str] = _SAFE_NON_SLOT_C_RUNTIME_SYMBOLS
+_SAFE_NON_SLOT_C_PURE_RUNTIME_SYMBOLS: frozenset[str] = (
+    _SAFE_NON_SLOT_C_RUNTIME_SYMBOLS - frozenset(("SetEventSlotC",))
+)
+
+
 def _build_asmc_safe_checker(
     observations: Sequence[Mapping[str, Any]],
     *,
     mutating_field: str,
 ):
     """Return (consumer_obs_idx, fn_name) -> True iff fn_name is proven free of `mutating_field`."""
+    safe_runtime_callees = (
+        _SAFE_NON_QUEUE_RUNTIME_SYMBOLS
+        if mutating_field == "queue_mutating_functions"
+        else _SAFE_NON_SLOT_C_PURE_RUNTIME_SYMBOLS
+    )
     unit_local_fns: dict[int, set[str]] = {}
     unit_global_fns: dict[int, set[str]] = {}
     global_fn_units: dict[str, list[int]] = {}
@@ -6666,6 +6677,10 @@ def _build_asmc_safe_checker(
                 cache[key] = False
                 return False
             for callee in observations[cur_oi].get("function_calls", {}).get(cur_fn, ()):
+                if callee in safe_runtime_callees:
+                    # Proven BIOS/assembly/libc primitive (e.g. CpuSet/memcpy); any
+                    # caller passing gEventSlotQueue/gEventSlots is already flagged in cur_fn.
+                    continue
                 if callee in unit_local_fns[cur_oi] or callee in unit_global_fns[cur_oi]:
                     if (cur_oi, callee) not in visited:
                         stack.append((cur_oi, callee))
