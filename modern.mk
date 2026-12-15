@@ -2573,7 +2573,10 @@ MODERN_TEXT_OBSERVATION_COMMON_PREREQS := \
 	scripts/localization/game_catalog/model.py \
 	scripts/localization/game_locales/coverage.py
 
-$(filter-out $(if $(strip $(MODERN_GAME_LOCALIZATION_CATALOG_LOCALES)),$(MODERN_OUTPUT_DIR)/src/data/localized_font_data.textobs.json),$(MODERN_TEXT_OBSERVATION_FILES)): $(MODERN_OUTPUT_DIR)/%.textobs.json: $$(call modern_text_unit_source,$$*.c) \
+MODERN_TEXT_DATA_OBSERVATION_FILES := $(MODERN_ALL_DATA_OBJECTS:.o=.textobs.json)
+MODERN_TEXT_C_OBSERVATION_FILES := $(filter-out $(MODERN_TEXT_DATA_OBSERVATION_FILES),$(MODERN_TEXT_OBSERVATION_FILES))
+
+$(MODERN_TEXT_C_OBSERVATION_FILES): $(MODERN_OUTPUT_DIR)/%.textobs.json: $$(call modern_text_unit_source,$$*.c) \
 		$(MODERN_TEXT_OBSERVATION_COMMON_PREREQS) \
 		$$(or $$(MODERN_PROJECT_MSG_HEADER),$$(TEXT_HEADER)) \
 		$$(AUTO_GEN_TARGETS) | expansion-modern-toolchain-check
@@ -2583,21 +2586,22 @@ $(filter-out $(if $(strip $(MODERN_GAME_LOCALIZATION_CATALOG_LOCALES)),$(MODERN_
 		--logical-source "$*.c" \
 		--output "$@" \
 		--depfile "$(@:.textobs.json=.textobs.d)"
-endif
 
-ifneq ($(strip $(MODERN_GAME_LOCALIZATION_CATALOG_LOCALES)),)
-$(MODERN_OUTPUT_DIR)/src/localized_game_text.o: $(MODERN_GAME_LOCALIZATION_DECLARATIONS_HEADER)
-$(MODERN_OUTPUT_DIR)/src/data/localized_font_data.textobs.json: $(MODERN_OUTPUT_DIR)/src/data/localized_font_data.pre.c \
+$(MODERN_TEXT_DATA_OBSERVATION_FILES): $(MODERN_OUTPUT_DIR)/%.textobs.json: $(MODERN_OUTPUT_DIR)/%.pre.c \
 		$(MODERN_TEXT_OBSERVATION_COMMON_PREREQS) \
 		$$(or $$(MODERN_PROJECT_MSG_HEADER),$$(TEXT_HEADER)) \
 		$$(AUTO_GEN_TARGETS) | expansion-modern-toolchain-check
 	@mkdir -p "$(@D)"
 	@$(PYTHON) -m scripts.localization.game_catalog observe-unit \
 		--compile-context "$(MODERN_TEXT_COMPILE_CONTEXT)" \
-		--logical-source "src/data/localized_font_data.c" \
+		--logical-source "$*.c" \
 		--use-preprocessed \
 		--output "$@" \
 		--depfile "$(@:.textobs.json=.textobs.d)"
+endif
+
+ifneq ($(strip $(MODERN_GAME_LOCALIZATION_CATALOG_LOCALES)),)
+$(MODERN_OUTPUT_DIR)/src/localized_game_text.o: $(MODERN_GAME_LOCALIZATION_DECLARATIONS_HEADER)
 .PHONY: FORCE_MODERN_GAME_LOCALIZATION
 FORCE_MODERN_GAME_LOCALIZATION:
 
