@@ -1,0 +1,305 @@
+#include "global.h"
+
+#include "bm.h"
+#include "bmitem.h"
+#include "bmmenu.h"
+#include "bmunit.h"
+#include "chapterdata.h"
+#include "cp_common.h"
+#include "event.h"
+#include "eventinfo.h"
+#include "eventscript.h"
+#include "uimenu.h"
+#include "worldmap.h"
+#include "constants/chapters.h"
+#include "constants/characters.h"
+#include "constants/classes.h"
+#include "constants/event-flags.h"
+#include "constants/items.h"
+#include "constants/msg.h"
+#include "constants/songs.h"
+#include "EAstdlib.h"
+
+#include "../include/grado_campaign_state.h"
+#include "../include/grado_roster.h"
+
+static EWRAM_DATA u16 sGradoCh11PendingRation = GRADO_RATION_UNSET;
+
+static const struct UnitDefinition sGradoCh11DeploySlots[] = {
+    { .charIndex = GRADO_CHAR_AMELIA,  .classIndex = CLASS_RECRUIT,      .allegiance = FACTION_ID_BLUE, .level = 12, .xPosition = 2, .yPosition = 6 },
+    { .charIndex = GRADO_CHAR_NATASHA, .classIndex = CLASS_CLERIC,       .allegiance = FACTION_ID_BLUE, .level = 10, .xPosition = 2, .yPosition = 7 },
+    { .charIndex = GRADO_CHAR_DUESSEL, .classIndex = CLASS_GREAT_KNIGHT, .allegiance = FACTION_ID_BLUE, .level = 12, .xPosition = 1, .yPosition = 5 },
+    { .charIndex = GRADO_CHAR_KNOLL,   .classIndex = CLASS_SHAMAN,       .allegiance = FACTION_ID_BLUE, .level = 11, .xPosition = 1, .yPosition = 6 },
+    { .charIndex = GRADO_CHAR_CORMAG,  .classIndex = CLASS_WYVERN_RIDER, .allegiance = FACTION_ID_BLUE, .level = 12, .xPosition = 1, .yPosition = 7 },
+    { .charIndex = GRADO_CHAR_ELNA,    .classIndex = CLASS_CLERIC,       .allegiance = FACTION_ID_BLUE, .level = 8,  .xPosition = 1, .yPosition = 8 },
+    { .charIndex = GRADO_CHAR_ARTUR,   .classIndex = CLASS_MONK,         .allegiance = FACTION_ID_BLUE, .level = 10, .xPosition = 2, .yPosition = 5 },
+    { .charIndex = GRADO_CHAR_FALK,    .classIndex = CLASS_WYVERN_RIDER, .allegiance = FACTION_ID_BLUE, .level = 10, .xPosition = 2, .yPosition = 8 },
+    { 0 },
+};
+
+static const struct UnitDefinition sGradoCh11FallbackPlayer[] = {
+    { .charIndex = GRADO_CHAR_AMELIA,  .classIndex = CLASS_RECRUIT, .allegiance = FACTION_ID_BLUE, .level = 12, .xPosition = 2, .yPosition = 6, .items = { ITEM_LANCE_STEEL, ITEM_VULNERARY } },
+    { .charIndex = GRADO_CHAR_NATASHA, .classIndex = CLASS_CLERIC,  .allegiance = FACTION_ID_BLUE, .level = 10, .xPosition = 2, .yPosition = 7, .items = { ITEM_STAFF_MEND, ITEM_STAFF_PHYSIC } },
+    { 0 },
+};
+
+static const struct UnitDefinition sGradoCh11GrainWagons[] = {
+    { .charIndex = GRADO_CHAR_CH11_GRAIN_WAGON, .classIndex = CLASS_CIVILIAN_M1, .allegiance = FACTION_ID_GREEN, .level = 1, .xPosition = 4, .yPosition = 6, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH11_GRAIN_WAGON, .classIndex = CLASS_CIVILIAN_M2, .allegiance = FACTION_ID_GREEN, .level = 1, .xPosition = 4, .yPosition = 7, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { 0 },
+};
+
+static const struct UnitDefinition sGradoCh11Enemies[] = {
+    { .charIndex = GRADO_CHAR_CH11_RAIDER, .classIndex = CLASS_BRIGAND,  .allegiance = FACTION_ID_RED, .level = 12, .autolevel = TRUE, .xPosition = 8,  .yPosition = 4,  .items = { ITEM_AXE_STEEL }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH11_RAIDER, .classIndex = CLASS_REVENANT, .allegiance = FACTION_ID_RED, .level = 12, .autolevel = TRUE, .xPosition = 12, .yPosition = 9,  .items = { ITEM_MONSTER_ROTTENCLW }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_KRAHL,       .classIndex = CLASS_WARRIOR,  .allegiance = FACTION_ID_RED, .level = 10, .xPosition = 11, .yPosition = 6, .itemDrop = TRUE, .items = { ITEM_AXE_STEEL, ITEM_BOW_LONGBOW, ITEM_KNIGHTCREST }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { 0 },
+};
+
+/* Per DOC-CH11 SCN-CH11-MEDNET-APPLY: STRONG/BASE/WEAK medical network sets wagon HP 25/20/15. */
+int GradoCh11_GetMedNetWagonHp(void)
+{
+    u16 med = GRADO_MEDNET_BASE;
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH09_MEDNET, GRADO_CHAPTER_CH11, &med) != GRADO_STATE_VALUE_VALID)
+        med = GRADO_MEDNET_BASE;
+    if (med == GRADO_MEDNET_STRONG)
+        return 25;
+    if (med == GRADO_MEDNET_WEAK)
+        return 15;
+    return 20;
+}
+
+void GradoCh11_InitOpeningState(void)
+{
+    int i, wagonHp;
+    u16 renais = 0;
+
+    if (GetUnitFromCharId(GRADO_CHAR_AMELIA) == NULL)
+        LoadUnits(sGradoCh11FallbackPlayer);
+    if (GetUnitFromCharId(GRADO_CHAR_CH11_GRAIN_WAGON) == NULL)
+    {
+        Grado_LoadUnitsSafe(sGradoCh11GrainWagons);
+        wagonHp = GradoCh11_GetMedNetWagonHp();
+        for (i = FACTION_GREEN + 1; i < FACTION_RED; i++)
+        {
+            struct Unit * u = GetUnit(i);
+            if (UNIT_IS_VALID(u) && u->pCharacterData->number == GRADO_CHAR_CH11_GRAIN_WAGON)
+            {
+                u->maxHP = (s8)wagonHp;
+                u->curHP = (s8)wagonHp;
+            }
+        }
+    }
+    if (GetUnitFromCharId(GRADO_CHAR_KRAHL) == NULL)
+        GradoM4_LoadEnemyUnits(sGradoCh11Enemies, GRADO_CHAPTER_CH11);
+
+    /* Per DOC-CH11: STATE-RENAIS == FULL grants +1,000G famine relief subsidy once! */
+    if (!CheckFlag(EVFLAG_TMP(18))
+        && GradoState_ReadSymbol(GRADO_STATE_RENAIS, GRADO_CHAPTER_CH11, &renais) == GRADO_STATE_VALUE_VALID
+        && renais == GRADO_RENAIS_FULL)
+    {
+        gPlaySt.partyGoldAmount += 1000;
+        SetFlag(EVFLAG_TMP(18));
+    }
+
+    gPlaySt.xCursor = 2;
+    gPlaySt.yCursor = 6;
+    SetCursorMapPosition(2, 6);
+}
+
+void GradoCh11_RelievePeninsula(void)
+{
+    GradoState_WriteSymbol(GRADO_FLAG_CH11_REGION_PENINSULA, GRADO_CHAPTER_CH11, 1);
+}
+
+void GradoCh11_RelieveSouth(void)
+{
+    GradoState_WriteSymbol(GRADO_FLAG_CH11_REGION_SOUTH, GRADO_CHAPTER_CH11, 1);
+}
+
+void GradoCh11_RecordKrahlDead(void)
+{
+    GradoState_WriteSymbol(GRADO_FLAG_CH11_KRAHL_DEAD, GRADO_CHAPTER_CH11, 1);
+    GradoState_WriteSymbol(GRADO_FLAG_CH11_KRAHL_RAID, GRADO_CHAPTER_CH11, 1);
+}
+
+void GradoCh11_ApplyRationChoice(u16 choice)
+{
+    u16 existing = GRADO_RATION_UNSET;
+    u16 natRet = 0;
+
+    if (GradoState_ReadSymbol(GRADO_STATE_RATION, GRADO_CHAPTER_CH11, &existing)
+        == GRADO_STATE_VALUE_VALID && existing != GRADO_RATION_UNSET)
+    {
+        gEventSlots[EVT_SLOT_C] = existing;
+        return;
+    }
+
+    GradoState_ReadSymbol(GRADO_STATE_RETREAT_NATASHA, GRADO_CHAPTER_CH11, &natRet);
+    if (choice < GRADO_RATION_CAPITAL || choice > GRADO_RATION_EVEN)
+        choice = (natRet != 0) ? GRADO_RATION_CAPITAL : GRADO_RATION_EVEN;
+
+    GradoState_WriteSymbol(GRADO_STATE_RATION, GRADO_CHAPTER_CH11, choice);
+    gEventSlots[EVT_SLOT_C] = choice;
+}
+
+void GradoCh11_RecordClear(void)
+{
+    u16 existing = GRADO_RATION_UNSET;
+    int i, wagonsAlive = 0;
+    struct Unit * krahl = GetUnitFromCharId(GRADO_CHAR_KRAHL);
+
+    if (krahl == NULL || (krahl->state & US_DEAD))
+        GradoCh11_RecordKrahlDead();
+
+    for (i = FACTION_GREEN + 1; i < FACTION_RED; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        if (UNIT_IS_VALID(u) && !(u->state & US_DEAD) && u->pCharacterData->number == GRADO_CHAR_CH11_GRAIN_WAGON)
+            wagonsAlive++;
+    }
+    if (wagonsAlive > 0)
+        GradoState_WriteSymbol(GRADO_FLAG_CH11_GRAIN_SAFE, GRADO_CHAPTER_CH11, 1);
+
+    GradoState_WriteSymbol(GRADO_FLAG_CH11_DEPOT, GRADO_CHAPTER_CH11, 1);
+    if (GradoState_ReadSymbol(GRADO_STATE_RATION, GRADO_CHAPTER_CH11, &existing)
+        != GRADO_STATE_VALUE_VALID || existing == GRADO_RATION_UNSET)
+        GradoCh11_ApplyRationChoice(GRADO_RATION_EVEN);
+    GradoState_WriteSymbol(GRADO_FLAG_CH11_CLEAR, GRADO_CHAPTER_CH11, 1);
+}
+
+void GradoCh11_SelectPendingRation(u16 choice)
+{
+    if (choice >= GRADO_RATION_CAPITAL && choice <= GRADO_RATION_EVEN)
+        sGradoCh11PendingRation = choice;
+    else
+        sGradoCh11PendingRation = GRADO_RATION_UNSET;
+    gEventSlots[EVT_SLOT_C] = sGradoCh11PendingRation;
+}
+
+int GradoCh11_ConfirmPendingRation(int confirmed)
+{
+    if (confirmed && sGradoCh11PendingRation >= GRADO_RATION_CAPITAL && sGradoCh11PendingRation <= GRADO_RATION_EVEN)
+    {
+        u16 chosen = sGradoCh11PendingRation;
+        sGradoCh11PendingRation = GRADO_RATION_UNSET;
+        GradoCh11_ApplyRationChoice(chosen);
+        gEventSlots[EVT_SLOT_C] = 1;
+        return TRUE;
+    }
+    sGradoCh11PendingRation = GRADO_RATION_UNSET;
+    gEventSlots[EVT_SLOT_C] = 0;
+    return FALSE;
+}
+
+static u8 GradoCh11_SelCap(struct MenuProc * m, struct MenuItemProc * it)   { (void)m; (void)it; GradoCh11_SelectPendingRation(GRADO_RATION_CAPITAL);  return MENU_ACT_SKIPCURSOR | MENU_ACT_CLEAR | MENU_ACT_SND6A | MENU_ACT_END; }
+static u8 GradoCh11_SelFront(struct MenuProc * m, struct MenuItemProc * it) { (void)m; (void)it; GradoCh11_SelectPendingRation(GRADO_RATION_FRONTIER); return MENU_ACT_SKIPCURSOR | MENU_ACT_CLEAR | MENU_ACT_SND6A | MENU_ACT_END; }
+static u8 GradoCh11_SelEven(struct MenuProc * m, struct MenuItemProc * it)  { (void)m; (void)it; GradoCh11_SelectPendingRation(GRADO_RATION_EVEN);     return MENU_ACT_SKIPCURSOR | MENU_ACT_CLEAR | MENU_ACT_SND6A | MENU_ACT_END; }
+static u8 GradoCh11_BlockB(struct MenuProc * m, struct MenuItemProc * it)   { (void)m; (void)it; return MENU_ACT_SND6B; }
+static u8 GradoCh11_ConfYes(struct MenuProc * m, struct MenuItemProc * it)  { (void)m; (void)it; GradoCh11_ConfirmPendingRation(TRUE);  return MENU_ACT_SKIPCURSOR | MENU_ACT_CLEAR | MENU_ACT_SND6A | MENU_ACT_END; }
+static u8 GradoCh11_ConfNo(struct MenuProc * m, struct MenuItemProc * it)   { (void)m; (void)it; GradoCh11_ConfirmPendingRation(FALSE); return MENU_ACT_SKIPCURSOR | MENU_ACT_CLEAR | MENU_ACT_SND6B | MENU_ACT_END; }
+
+static CONST_DATA struct MenuItemDef sGradoCh11RationItems[] = {
+    { "", GRADO_MSG_CHOICE_CH11_RATION_CAPITAL_LABEL,  0, TEXT_COLOR_SYSTEM_WHITE, 0, MenuAlwaysEnabled, NULL, GradoCh11_SelCap,   NULL, NULL, NULL },
+    { "", GRADO_MSG_CHOICE_CH11_RATION_FRONTIER_LABEL, 0, TEXT_COLOR_SYSTEM_WHITE, 0, MenuAlwaysEnabled, NULL, GradoCh11_SelFront, NULL, NULL, NULL },
+    { "", GRADO_MSG_CHOICE_CH11_RATION_EVEN_LABEL,     0, TEXT_COLOR_SYSTEM_WHITE, 0, MenuAlwaysEnabled, NULL, GradoCh11_SelEven,  NULL, NULL, NULL },
+    MenuItemsEnd
+};
+static CONST_DATA struct MenuDef sGradoCh11RationMenuDef = { .rect = { 6, 4, 18, 0 }, .style = 1, .menuItems = sGradoCh11RationItems, .onBPress = GradoCh11_BlockB };
+
+static CONST_DATA struct MenuItemDef sGradoCh11ConfirmItems[] = {
+    { "", GRADO_MSG_CHOICE_CONFIRM_YES, 0, TEXT_COLOR_SYSTEM_WHITE, 0, MenuAlwaysEnabled, NULL, GradoCh11_ConfYes, NULL, NULL, NULL },
+    { "", GRADO_MSG_CHOICE_CONFIRM_NO,  0, TEXT_COLOR_SYSTEM_WHITE, 0, MenuAlwaysEnabled, NULL, GradoCh11_ConfNo,  NULL, NULL, NULL },
+    MenuItemsEnd
+};
+static CONST_DATA struct MenuDef sGradoCh11ConfirmMenuDef = { .rect = { 10, 6, 10, 0 }, .style = 1, .menuItems = sGradoCh11ConfirmItems, .onBPress = GradoCh11_ConfNo };
+
+static void GradoCh11_EnsureDisplayVisible(void) { SetDispEnable(1, 1, 1, 1, 1); SetBlendConfig(0, 0, 0, 0); }
+static void GradoCh11_StartRationMenu(ProcPtr proc) { sGradoCh11PendingRation = GRADO_RATION_UNSET; StartMenu(&sGradoCh11RationMenuDef, proc); }
+static void GradoCh11_StartConfirmMenu(ProcPtr proc) { StartMenu(&sGradoCh11ConfirmMenuDef, proc); }
+static void GradoCh11_ReadCommittedRation(void)
+{
+    u16 cur = GRADO_RATION_EVEN;
+    GradoState_ReadSymbol(GRADO_STATE_RATION, GRADO_CHAPTER_CH11, &cur);
+    gEventSlots[EVT_SLOT_C] = cur;
+}
+
+static CONST_DATA EventScr EventScr_GradoCh11_Opening[] = {
+    MUSC(SONG_SHADOW_OF_THE_ENEMY)
+    ASMC(GradoCh11_InitOpeningState)
+    FADU(16)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH11_OPEN_01_NARRATION) TEXTEND REMA
+    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH11_OPEN_01_TALK) TEXTEND REMA
+    CALL(EventScr_CommonPrep)
+    ASMC(GradoCh11_InitOpeningState)
+    FADU(16)
+    EVBIT_T(7) ENDA
+};
+
+static CONST_DATA EventScr EventScr_GradoCh11_Peninsula[] = {
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH11_REGION_PENINSULA) TEXTEND REMA
+    ASMC(GradoCh11_RelievePeninsula) EVBIT_T(7) ENDA
+};
+
+static CONST_DATA EventScr EventScr_GradoCh11_South[] = {
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH11_REGION_SOUTH) TEXTEND REMA
+    ASMC(GradoCh11_RelieveSouth) EVBIT_T(7) ENDA
+};
+
+static CONST_DATA EventScr EventScr_GradoCh11_Ending[] = {
+    MUSC(SONG_VICTORY)
+    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH11_CHOICE_RATION_PROMPT) TEXTEND REMA
+    EVBIT_F(2)
+    ASMC(GradoCh11_EnsureDisplayVisible)
+    FADU(16)
+LABEL(0x10)
+    ASMC(GradoCh11_StartRationMenu)
+    ASMC(GradoCh11_StartConfirmMenu)
+    BEQ(0x10, EVT_SLOT_C, EVT_SLOT_0)
+    ASMC(GradoCh11_ReadCommittedRation)
+    SVAL(EVT_SLOT_1, GRADO_RATION_CAPITAL)
+    BNE(0x1, EVT_SLOT_C, EVT_SLOT_1)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH11_CHOICE_RATION_CAPITAL) TEXTEND REMA
+    GOTO(0x3)
+LABEL(0x1)
+    SVAL(EVT_SLOT_1, GRADO_RATION_FRONTIER)
+    BNE(0x2, EVT_SLOT_C, EVT_SLOT_1)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH11_CHOICE_RATION_FRONTIER) TEXTEND REMA
+    GOTO(0x3)
+LABEL(0x2)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH11_CHOICE_RATION_EVEN) TEXTEND REMA
+LABEL(0x3)
+    ASMC(GradoCh11_RecordClear)
+    MNC2(GRADO_CHAPTER_CH12)
+    ENDA
+};
+
+static CONST_DATA EventListScr sGradoCh11Empty[] = { END_MAIN };
+static CONST_DATA EventListScr sGradoCh11LocationEvents[] = {
+    Seize(18, 6)
+    House(EVFLAG_TMP(20), EventScr_GradoCh11_Peninsula, 2, 1)
+    House(EVFLAG_TMP(21), EventScr_GradoCh11_South, 17, 11)
+    END_MAIN
+};
+static CONST_DATA EventListScr sGradoCh11MiscEvents[] = {
+    CauseGameOverIfLordDies
+    END_MAIN
+};
+static CONST_DATA u8 sGradoCh11Traps[] = { 0 };
+
+CONST_DATA struct ChapterEventGroup gGradoCh11Events = {
+    .turnBasedEvents = sGradoCh11Empty,
+    .characterBasedEvents = sGradoCh11Empty,
+    .locationBasedEvents = sGradoCh11LocationEvents,
+    .miscBasedEvents = sGradoCh11MiscEvents,
+    .specialEventsWhenUnitSelected = sGradoCh11Empty,
+    .specialEventsWhenDestSelected = sGradoCh11Empty,
+    .specialEventsAfterUnitMoved = sGradoCh11Empty,
+    .tutorialEvents = NULL,
+    .traps = sGradoCh11Traps,
+    .extraTrapsInHard = sGradoCh11Traps,
+    .playerUnitsInNormal = sGradoCh11DeploySlots,
+    .playerUnitsInHard = sGradoCh11DeploySlots,
+    .beginningSceneEvents = EventScr_GradoCh11_Opening,
+    .endingSceneEvents = EventScr_GradoCh11_Ending,
+};

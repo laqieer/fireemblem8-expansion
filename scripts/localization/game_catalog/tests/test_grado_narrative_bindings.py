@@ -124,8 +124,8 @@ class GradoNarrativeHostTests(unittest.TestCase):
 
     def test_positive_bindings_deterministic_emission_textprocess_and_in_range_retirement(self):
         info = self.adapter.validate_grado_bindings(GRADO_TEXT_DIR, repo_root=ROOT)
-        self.assertEqual(info["target_count"], 327)
-        self.assertEqual(info["segment_count"], 326)
+        self.assertEqual(info["target_count"], 400)
+        self.assertEqual(info["segment_count"], 399)
 
         # Verify reserved support/ending namespaces & short UI graphic-carrier separation.
         namespaces = info["bindings"]["reserved_namespaces"]
@@ -219,12 +219,12 @@ class GradoNarrativeHostTests(unittest.TestCase):
             self.assertEqual(ret_tp.returncode, 0, ret_tp.stdout + ret_tp.stderr)
             from scripts.localization.game_catalog.english_source import load_english_source_entries
             orig_entries = load_english_source_entries(
-                files_a["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=327
+                files_a["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=400
             )
             ret_entries = load_english_source_entries(
-                ret_files["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=327
+                ret_files["texts"], GRADO_TEXT_DIR / "textdefs.txt", target_count=400
             )
-            self.assertEqual(len(ret_entries), 327)
+            self.assertEqual(len(ret_entries), 400)
             self.assertEqual(ret_entries[1].encoded_bytes, b"\x00")
             for seg in b_ret["segments"]:
                 tid = int(seg["msg_id"], 16)
@@ -236,7 +236,7 @@ class GradoNarrativeHostTests(unittest.TestCase):
             ret_hdr = (ret_out / "msg.h").read_text(encoding="utf-8")
             self.assertIn("#define GRADO_RETIRED_0001 0x0001", ret_hdr)
             self.assertIn("#define GRADO_MSG_UI_TITLE_CH_02 0x0002", ret_hdr)
-            self.assertIn("#define MSG_COUNT 0x0147", ret_hdr)
+            self.assertIn("#define MSG_COUNT 0x0190", ret_hdr)
 
     def test_negative_controls_reject_invalid_bindings_and_catalogs(self):
         GradoNarrativeError = self.adapter.GradoNarrativeError
@@ -484,7 +484,7 @@ class GradoNarrativeHostTests(unittest.TestCase):
             emitted_hash = self.adapter.emit_grado_build_inputs(d, root_tmp / "out_hash", repo_root=ROOT)
             from scripts.texttools.textprocess import parse_source_messages
             parsed_msgs = parse_source_messages(str(emitted_hash["texts"]))
-            self.assertEqual(len(parsed_msgs), 327)
+            self.assertEqual(len(parsed_msgs), 400)
             self.assertIn("[HASH]1 Funeral of an Empire[X]", emitted_hash["texts"].read_text(encoding="utf-8"))
 
             # HelpBox character description rejects unsupported dialogue controls ([A]) and >3 lines.
@@ -684,11 +684,11 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 event_root_path=out_a,
                 fixed_width_aliases_path=files_a["aliases_json"],
             )
-            self.assertEqual(en_report["target_count"], 327)
-            self.assertEqual(en_report["reference_admission"]["event_message_count"], 156)
-            self.assertEqual(en_report["reference_admission"]["event_continuation_target_count"], 156)
-            self.assertEqual(en_report["reference_admission"]["direct_call_count"], 118)
-            self.assertEqual(len(en_report["reference_admission"]["character_name_targets"]), 28)
+            self.assertEqual(en_report["target_count"], 400)
+            self.assertEqual(en_report["reference_admission"]["event_message_count"], 178)
+            self.assertEqual(en_report["reference_admission"]["event_continuation_target_count"], 178)
+            self.assertEqual(en_report["reference_admission"]["direct_call_count"], 161)
+            self.assertEqual(len(en_report["reference_admission"]["character_name_targets"]), 32)
             helpbox_targets = {
                 rec["target_id"]
                 for rec in en_report["width_validation"]["en"]["records"]
@@ -698,7 +698,8 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 helpbox_targets,
                 {f"0x{mid:04X}" for mid in range(0x007A, 0x0083)}
                 | {f"0x{mid:04X}" for mid in range(0x00D0, 0x00D6)}
-            | {f"0x{mid:04X}" for mid in range(0x00E9, 0x00F2)},
+                | {f"0x{mid:04X}" for mid in range(0x00E9, 0x00F2)}
+                | {f"0x{mid:04X}" for mid in range(0x0153, 0x0157)},
             )
 
             # Negative control for #326 font boundary: unmodified stock CJK runtime atlas
@@ -736,10 +737,10 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                 font_metrics=font_metrics,
                 enabled_locales=("ja", "zh-Hans"),
             )
-            self.assertEqual(build.target_count, 327)
+            self.assertEqual(build.target_count, 400)
             self.assertEqual([b.locale for b in build.locales], ["ja", "zh-Hans"])
             for bundle in build.locales:
-                self.assertEqual(len(bundle.entries), 327)
+                self.assertEqual(len(bundle.entries), 400)
                 self.assertTrue(all(e.present for e in bundle.entries))
                 self.assertTrue(all(e.fallback_kind == "none" for e in bundle.entries))
 
@@ -755,7 +756,7 @@ class GradoNarrativeNativeTests(unittest.TestCase):
                     f"non-deterministic write_build output {key}",
                 )
             rep_json = json.loads((gen_a / "game_localization_report.json").read_text(encoding="utf-8"))
-            self.assertEqual(rep_json["target_count"], 327)
+            self.assertEqual(rep_json["target_count"], 400)
 
             # Overwide English (>40px) AND localized JA (>40px) character names fail real #375 admission.
             d = _copy_text_dir(work / "overwide_name")

@@ -8,16 +8,19 @@
 #include "../include/grado_state_internal.h"
 
 void GradoNative_StartAvailableTileEvent(s8 x, s8 y);
+void GradoNative_StartAvailableChestTileEvent(s8 x, s8 y);
 
 #define ResetPermanentFlags GradoNative_ResetPermanentFlags
 #define IsCharacterForceDeployed_ GradoNative_IsCharacterForceDeployed_
 #define DisplayDefeatTalkForPid GradoNative_DisplayDefeatTalkForPid
 #define StartAvailableTileEvent GradoNative_StartAvailableTileEvent
+#define StartAvailableChestTileEvent GradoNative_StartAvailableChestTileEvent
 #include "../../../src/eventinfo.c"
 #undef ResetPermanentFlags
 #undef IsCharacterForceDeployed_
 #undef DisplayDefeatTalkForPid
 #undef StartAvailableTileEvent
+#undef StartAvailableChestTileEvent
 
 void ResetPermanentFlags(void)
 {
@@ -80,37 +83,25 @@ void DisplayDefeatTalkForPid(u8 pid)
         GradoState_WriteSymbol(GRADO_STATE_RETREAT_CORMAG, gPlaySt.chapterIndex, 1);
 }
 
-/* Dispatch project-owned scripted chest EventScrs instead of stock weighted-loot interpretation. */
+/* Weak default for stock-chapter reference profile; overridden by grado_chest_dispatch.c in gameplay builds. */
+__attribute__((weak)) bool Grado_TryDispatchScriptedChest(s8 x, s8 y)
+{
+    (void)x;
+    (void)y;
+    return false;
+}
+
+/* Dispatch project-owned scripted chest EventScrs through BOTH StartAvailableTileEvent and StartAvailableChestTileEvent. */
 void StartAvailableTileEvent(s8 x, s8 y)
 {
-    const EventScr * scripted = NULL;
-    u16 flag = 0;
-
-    if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH05)
-    {
-        if (x == 8 && y == 2)       { scripted = EventScr_GradoCh05_OpenLyonBox;     flag = EVFLAG_TMP(24); }
-        else if (x == 13 && y == 1) { scripted = EventScr_GradoCh05_OpenChestElfire; flag = EVFLAG_TMP(25); }
-        else if (x == 13 && y == 10){ scripted = EventScr_GradoCh05_OpenChestGold;   flag = EVFLAG_TMP(26); }
-    }
-    else if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH05X)
-    {
-        if (x == 3 && y == 2)       { scripted = EventScr_GradoCh05x_LetterA;        flag = EVFLAG_TMP(20); }
-        else if (x == 10 && y == 9) { scripted = EventScr_GradoCh05x_OpenChest;      flag = EVFLAG_TMP(23); }
-    }
-    else if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH08)
-    {
-        if (x == 16 && y == 3)      { scripted = EventScr_GradoCh08_OpenChest;       flag = EVFLAG_TMP(23); }
-    }
-
-    if (scripted != NULL)
-    {
-        if (!CheckFlag(flag))
-        {
-            SetFlag(flag);
-            CallEvent((const u16 *)scripted, EV_EXEC_CUTSCENE);
-        }
+    if (Grado_TryDispatchScriptedChest(x, y))
         return;
-    }
-
     GradoNative_StartAvailableTileEvent(x, y);
+}
+
+void StartAvailableChestTileEvent(s8 x, s8 y)
+{
+    if (Grado_TryDispatchScriptedChest(x, y))
+        return;
+    GradoNative_StartAvailableChestTileEvent(x, y);
 }

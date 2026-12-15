@@ -979,3 +979,222 @@ Local Autonomy granted: Salt Road[NL]towns govern their own trade.[A][X]
 
 ## GRADO_MSG_SCN_M3_DEATH_HALRIC
 [OpenLeft][LoadFace][FID_GradoHalric]Keep the road open... for the[NL]townsfolk...[A][X]
+
+## GRADO_MSG_UI_TITLE_CH_09
+Ch.9: The White Tents[X]
+
+## GRADO_MSG_UI_TITLE_CH_10
+Ch.10: Whose Guilt[X]
+
+## GRADO_MSG_UI_TITLE_CH_11
+Ch.11: Winter of Hunger[X]
+
+## GRADO_MSG_UI_TITLE_CH_12
+Ch.12: Prince's Shadow[X]
+
+## GRADO_MSG_UI_OBJ_CH_09
+Defend camp[X]
+
+## GRADO_MSG_UI_OBJ_CH_10
+Protect trial[X]
+
+## GRADO_MSG_UI_OBJ_CH_11
+Escort grain[X]
+
+## GRADO_MSG_UI_OBJ_CH_12
+Defeat shadow[X]
+
+## GRADO_MSG_UI_NAME_CHAR_ELNA
+Elna[X]
+
+## GRADO_MSG_UI_NAME_BOSS_CH09_AGITATOR
+Rioter[X]
+
+## GRADO_MSG_UI_NAME_CHAR_WEISS
+Weiss[X]
+
+## GRADO_MSG_UI_NAME_BOSS_NEWLYON
+Shadow[X]
+
+## GRADO_MSG_UI_DESC_CHAR_ELNA
+A devoted Grado field healer tending[NL]refugees beneath the white tents.[X]
+
+## GRADO_MSG_UI_DESC_BOSS_CH09_AGITATOR
+A violent ringleader stirring panic[NL]to raid the medical supply depot.[X]
+
+## GRADO_MSG_UI_DESC_CHAR_WEISS
+A calculating imperial scholar trying[NL]to silence the public war trial.[X]
+
+## GRADO_MSG_UI_DESC_BOSS_NEWLYON
+A false resonance phantom mimicking[NL]Prince Lyon and summoning shades.[X]
+
+## GRADO_MSG_CHOICE_CH10_TRUTH_FULL_LABEL
+Full Public[X]
+
+## GRADO_MSG_CHOICE_CH10_TRUTH_FULL_CONFIRM
+Release every wartime record[NL]and accept full responsibility?[X]
+
+## GRADO_MSG_CHOICE_CH10_TRUTH_LIMITED_LABEL
+Limited Truth[X]
+
+## GRADO_MSG_CHOICE_CH10_TRUTH_LIMITED_CONFIRM
+Publish core facts while keeping[NL]volatile military names sealed?[X]
+
+## GRADO_MSG_CHOICE_CH10_TRUTH_SEALED_LABEL
+Seal Records[X]
+
+## GRADO_MSG_CHOICE_CH10_TRUTH_SEALED_CONFIRM
+Seal the Dark Stone testimony[NL]to prevent immediate unrest?[X]
+
+## GRADO_MSG_CHOICE_CH11_RATION_CAPITAL_LABEL
+Feed Capital[X]
+
+## GRADO_MSG_CHOICE_CH11_RATION_CAPITAL_CONFIRM
+Direct winter grain to the capital[NL]at the expense of outer towns?[X]
+
+## GRADO_MSG_CHOICE_CH11_RATION_FRONTIER_LABEL
+Feed Frontier[X]
+
+## GRADO_MSG_CHOICE_CH11_RATION_FRONTIER_CONFIRM
+Send grain first to starving outer[NL]regions and tighten capital rations?[X]
+
+## GRADO_MSG_CHOICE_CH11_RATION_EVEN_LABEL
+Split Evenly[X]
+
+## GRADO_MSG_CHOICE_CH11_RATION_EVEN_CONFIRM
+Divide the surviving grain evenly[NL]across both capital and frontier?[X]
+
+## GRADO_MSG_SCN_CH09_OPEN_01_NARRATION
+Riots erupt outside the white[NL]medical tents as looters eye[A][NL2]the medicine depot.[A][X]
+
+## GRADO_MSG_SCN_CH09_OPEN_01_TALK
+[OpenMidLeft][LoadFace][FID_Natasha]The doctors cannot fight back.[NL]Please hold the tents and depot![A][OpenMidRight][LoadFace][FID_Amelia]We will guard every healer and[NL]retake the medicine storehouse![A][X]
+
+## GRADO_MSG_SCN_CH09_TALK_ELNA
+[OpenLeft][LoadFace][FID_GradoElna]Sister Natasha! My staff is ready[NL]for the wounded on the front line.[A][OpenMidRight][LoadFace][FID_Natasha]Thank you, Elna. Together we can[NL]keep the camp standing.[A][X]
+
+## GRADO_MSG_SCN_CH09_TALK_ARTUR
+[OpenRight][LoadFace][FID_Artur]Monsters are drawn to the panic![NL]Let my light magic shield the camp.[A][OpenMidLeft][LoadFace][FID_Amelia]Artur! Your light magic is exactly[NL]what we need tonight.[A][X]
+
+## GRADO_MSG_SCN_CH09_VILLAGE
+Refugee elders pooled 1,000 gold[NL]to purchase winter medicine.[A][X]
+
+## GRADO_MSG_SCN_CH09_RELIEF
+Relief station secured: received[NL]500 gold and reopened supplies.[A][X]
+
+## GRADO_MSG_SCN_CH09_DEPOT
+Medicine depot retaken! Recovered[NL]a Restore staff for the clinics.[A][X]
+
+## GRADO_MSG_SCN_CH09_OMEN
+Exhausted patients murmur a cold[NL]resonance prayer for endless sleep.[A][X]
+
+## GRADO_MSG_SCN_CH09_BATTLE_AGITATOR_AMELIA
+[OpenMidRight][LoadFace][FID_GradoAgitator]The army hoards medicine while we[NL]starve! Tear down the tents![A][OpenMidLeft][LoadFace][FID_Amelia]Burning the clinic kills the very[NL]people you claim to speak for![A][X]
+
+## GRADO_MSG_SCN_CH09_BATTLE_AGITATOR_OTHER
+[OpenMidRight][LoadFace][FID_GradoAgitator]Out of our way! That medicine[NL]belongs to us now![A][X]
+
+## GRADO_MSG_SCN_CH09_BATTLE_AGITATOR_DEFEAT
+[OpenMidRight][LoadFace][FID_GradoAgitator]Ugh... we just wanted... to[NL]survive the winter...[A][X]
+
+## GRADO_MSG_SCN_CH09_END_01
+Dawn broke over the white tents.[NL]The medical network's strength[A][NL2]will carry into winter.[A][X]
+
+## GRADO_MSG_SCN_CH10_OPEN_01_NARRATION
+In the capital court, witnesses[NL]step forward to testify on the[A][NL2]Dark Stone war.[A][X]
+
+## GRADO_MSG_SCN_CH10_OPEN_01_TALK
+[OpenMidLeft][LoadFace][FID_Knoll]Assassins are breaching the four[NL]doors. Protect the three witnesses![A][OpenMidRight][LoadFace][FID_Amelia]We will hold the court until every[NL]word of testimony is spoken![A][X]
+
+## GRADO_MSG_SCN_CH10_CHEST_RING
+Secured a Guiding Ring from the[NL]court evidence chest.[A][X]
+
+## GRADO_MSG_SCN_CH10_CHEST_GOLD
+Recovered 1,500 gold from the[NL]eastern archive chest.[A][X]
+
+## GRADO_MSG_SCN_CH10_PHANTOM_NAMED
+[OpenMidLeft][LoadFace][FID_Knoll]Look closely! That shadow on the[NL]stand is only a resonance echo![A][X]
+
+## GRADO_MSG_SCN_CH10_BATTLE_WEISS_KNOLL
+[OpenMidRight][LoadFace][FID_GradoWeiss]Foolish Knoll! Exposing our work[NL]will tear Grado apart![A][OpenMidLeft][LoadFace][FID_Knoll]Hiding it is what brought the[NL]ruin upon us, Weiss.[A][X]
+
+## GRADO_MSG_SCN_CH10_BATTLE_WEISS_OTHER
+[OpenMidRight][LoadFace][FID_GradoWeiss]Silence the stand before they[NL]speak another word![A][X]
+
+## GRADO_MSG_SCN_CH10_WEISS_WITHDRAW
+[OpenMidRight][LoadFace][FID_GradoWeiss]Tch... the court still stands.[NL]I withdraw for now, Knoll.[A][X]
+
+## GRADO_MSG_SCN_CH10_CHOICE_TRUTH_PROMPT
+[OpenMidLeft][LoadFace][FID_Knoll]The testimony is complete. How[NL]much of the truth shall we publish?[A][OpenMidRight][LoadFace][FID_Amelia]Every citizen in the hall is[NL]waiting for our verdict.[A][X]
+
+## GRADO_MSG_SCN_CH10_CHOICE_TRUTH_FULL
+Full Public verdict recorded:[NL]every Dark Stone ledger opens.[A][X]
+
+## GRADO_MSG_SCN_CH10_CHOICE_TRUTH_LIMITED
+Limited Truth recorded: core guilt[NL]is named while unrest is tempered.[A][X]
+
+## GRADO_MSG_SCN_CH10_CHOICE_TRUTH_SEALED
+Records sealed: the court closes[NL]under heavy silence.[A][X]
+
+## GRADO_MSG_SCN_CH11_OPEN_01_NARRATION
+Winter famine strikes Grado. Grain[NL]wagons must cross the river bridge[A][NL2]through raiders and monsters.[A][X]
+
+## GRADO_MSG_SCN_CH11_OPEN_01_TALK
+[OpenMidLeft][LoadFace][FID_Natasha]There is not enough grain for[NL]everyone... yet we must try.[A][OpenMidRight][LoadFace][FID_Amelia]Protect the wagons and reach the[NL]ration depot at the east road![A][X]
+
+## GRADO_MSG_SCN_CH11_REGION_PENINSULA
+Emergency sacks reached the[NL]northern peninsula shelter.[A][X]
+
+## GRADO_MSG_SCN_CH11_REGION_SOUTH
+Relief supplies reached the[NL]southern frontier outpost.[A][X]
+
+## GRADO_MSG_SCN_CH11_BATTLE_KRAHL_FINAL
+[OpenMidRight][LoadFace][FID_GradoKrahl]That winter grain is mine! No[NL]capital lapdog crosses my bridge![A][OpenMidLeft][LoadFace][FID_Amelia]Stealing famine rations ends now,[NL]Krahl![A][X]
+
+## GRADO_MSG_SCN_CH11_KRAHL_DEFEAT
+[OpenMidRight][LoadFace][FID_GradoKrahl]Ghh... even the salt... and the[NL]grain... slip away...[A][X]
+
+## GRADO_MSG_SCN_CH11_CHOICE_RATION_PROMPT
+[OpenMidLeft][LoadFace][FID_Natasha]The wagons reached the depot.[NL]Where must the winter grain go?[A][OpenMidRight][LoadFace][FID_Amelia]Forgive us... we have to choose.[A][X]
+
+## GRADO_MSG_SCN_CH11_CHOICE_RATION_CAPITAL
+Capital ration priority set;[NL]outer towns brace for harsh winter.[A][X]
+
+## GRADO_MSG_SCN_CH11_CHOICE_RATION_FRONTIER
+Frontier relief prioritized;[NL]capital breadlines tighten.[A][X]
+
+## GRADO_MSG_SCN_CH11_CHOICE_RATION_EVEN
+Equal rations ordered across all[NL]districts of Grado.[A][X]
+
+## GRADO_MSG_SCN_CH12_OPEN_01_NARRATION
+Inside the ruined Sacred Stone[NL]sanctum, a false shadow of Lyon[A][NL2]summons waves of phantoms.[A][X]
+
+## GRADO_MSG_SCN_CH12_OPEN_01_TALK
+[OpenMidLeft][LoadFace][FID_Knoll]Saleh and Ewan arrived from[NL]Caer Pelyn to trace the rift.[A][OpenRight][LoadFace][FID_Saleh]That phantom is not Prince Lyon.[NL]Strike it down and end its summons![A][X]
+
+## GRADO_MSG_SCN_CH12_SUMMON_WAVE
+The false prince raises his staff[NL]and summons fresh phantoms![A][X]
+
+## GRADO_MSG_SCN_CH12_CHEST_WHIP
+Recovered an Elysian Whip from[NL]the western ruin chest.[A][X]
+
+## GRADO_MSG_SCN_CH12_CHEST_SEAL
+Recovered a Master Seal from[NL]the northeastern ruin chest.[A][X]
+
+## GRADO_MSG_SCN_CH12_CHEST_GOLD
+Recovered 1,500 gold from the[NL]southeastern ruin vault.[A][X]
+
+## GRADO_MSG_SCN_CH12_BATTLE_NEWLYON_KNOLL
+[OpenMidRight][LoadFace][FID_GradoNewLyon]Come back to me, Knoll. Together[NL]we can erase every mistake.[A][OpenMidLeft][LoadFace][FID_Knoll]No! The real Lyon accepted his[NL]burden. I deny you, phantom![A][X]
+
+## GRADO_MSG_SCN_CH12_BATTLE_NEWLYON_OTHER
+[OpenMidRight][LoadFace][FID_GradoNewLyon]Why cling to a broken kingdom?[NL]Rest inside my illusion.[A][X]
+
+## GRADO_MSG_SCN_CH12_BATTLE_NEWLYON_DEFEAT
+[OpenMidRight][LoadFace][FID_GradoNewLyon]Denied... by all of you... then[NL]the true core waits beyond...[A][X]
+
+## GRADO_MSG_SCN_CH12_END_01
+[OpenMidLeft][LoadFace][FID_Amelia]The false shadow is gone. Every[NL]axis of Grado stood together.[A][OpenMidRight][LoadFace][FID_Knoll]Now we march toward the final[NL]rift in the imperial heartland.[A][X]
+
+## GRADO_MSG_SCN_M4_DEATH_ELNA
+[OpenLeft][LoadFace][FID_GradoElna]Sister Natasha... please tend the[NL]rest of the patients for me...[A][X]

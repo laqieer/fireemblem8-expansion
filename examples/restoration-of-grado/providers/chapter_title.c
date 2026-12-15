@@ -29,7 +29,7 @@ extern struct Font * gActiveFont;
 
 static int GradoChapterTitle_IsProjectTitle(u32 titleId)
 {
-    return (titleId <= 9u);
+    return (titleId <= 13u);
 }
 
 static u32 GradoChapterTitle_RemapRow(u32 srcRow)
@@ -100,6 +100,14 @@ int GradoChapterTitle_RenderToBuffer(u32 * dst64Tiles, u32 titleId)
         str = GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_07);
     else if (titleId == 9)
         str = GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_08);
+    else if (titleId == 10)
+        str = GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_09);
+    else if (titleId == 11)
+        str = GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_10);
+    else if (titleId == 12)
+        str = GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_11);
+    else if (titleId == 13)
+        str = GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_12);
     else
         return FALSE;
 

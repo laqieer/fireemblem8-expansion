@@ -66,7 +66,8 @@
       "grado-cjk-fonts",
       "grado-m1-vertical-slice",
       "grado-m2-early-campaign",
-      "grado-m3-mid-campaign"
+      "grado-m3-mid-campaign",
+      "grado-m4-crisis-arc"
     ],
     "deferred_issues": []
   },
@@ -170,6 +171,18 @@
       "status": "current",
       "required_cases": [
         "TC-GRADO-M3-001"
+      ]
+    },
+    {
+      "id": "grado-m4-crisis-arc",
+      "title": "Restoration of Grado M4 crisis arc (CH-09 / CH-10 / CH-11 / CH-12)",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/332"
+      ],
+      "reference": "examples/restoration-of-grado/m4/README.md",
+      "status": "current",
+      "required_cases": [
+        "TC-GRADO-M4-001"
       ]
     },
     {
@@ -6373,6 +6386,40 @@
         {
           "command": "python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m3_mid_campaign -v",
           "evidence": "scripts/localization/game_catalog/tests/test_grado_m3_mid_campaign.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-GRADO-M4-001",
+      "title": "Verify Restoration of Grado M4 crisis arc (CH-09, CH-10, CH-11, CH-12), medical network, public truth & rationing choices, and false Lyon summons",
+      "feature_id": "grado-m4-crisis-arc",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/332",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/311"
+      ],
+      "document": "examples/restoration-of-grado/m4/README.md",
+      "anchor": "tester-facing-case-tc-grado-m4-001",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; default en; 32M; epoch 256)",
+        "Backup profiles en-backup, ja-backup, zh-Hans-backup; negative controls FE8_PROJECT=default and FE8_PROJECT_PROFILE=reference"
+      ],
+      "purpose": "Prove Restoration of Grado M4 delivers playable CH-09, CH-10, CH-11, and CH-12 chapters with 4 validated maps, 4 authored original GBA portrait packages, gameplay-isolated scripted chest routing, 4-condition medical-network evaluation, 3-way Truth and Ration choices with visible confirm/cancel loops and witness-loss collapse safety, deferred post-combat Weiss withdrawal, Krahl final defeat, BOSS-NEWLYON finite phantom-summon waves, and 3,813 admitted trilingual targets in a 32 MiB release ROM.",
+      "prerequisites": "Clean checkout with modern arm-none-eabi toolchain, host tools, and headless libmGBA; start from blank 0xFF-filled 32 KiB SRAM.",
+      "actions": "Run python3 examples/restoration-of-grado/m4/verify_m4_slice.py check-all, run python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m4_medical_truth_ration -v, and build both primary and reference modern release ROMs.",
+      "expected_result": "All 4 M4 maps and all parsed UnitDefinition spawns/landmarks are walkable with zero tracked .bin files; all 4 M4 portrait packages pass 4-bit indexed PNG/tRNS/PLTE==.pal/manifest checks; Elna has descTextId >= 3414 and no inherited stock supportData; strict-linked native C suite passes TEST-CH09-MAIN, TEST-CH10-MAIN, TEST-CH11-MAIN, TEST-CH12-MAIN, and TEST-CH-TITLES-0..13; 32 MiB primary ROM links with 3,813 admitted trilingual targets and reference profile links cleanly.",
+      "negative_control": "Omitting depot recapture or retiring Natasha yields GRADO_MEDNET_WEAK; killing all 3 CH-10 witnesses overrides FULL to SEALED without EVFLAG_GAMEOVER; cancelling confirm menus leaves campaign state unchanged; STATE-RENAIS != FULL pays 0G; titleId 14 returns FALSE.",
+      "interactions": "Isolated behind FE8_PROJECT=restoration-of-grado in examples/restoration-of-grado/project.mk; gameplay-only chest dispatch keeps reference and default profiles unaffected.",
+      "save_compatibility": "Persists CH-09..CH-12 state symbols, medical network, truth choice, ration choice, and 4-axis denial count inside Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256.",
+      "cleanup": "Host and emulator test suites operate in temporary directories and leave the repository clean.",
+      "limitations": "CH-13 through CH-FINAL are delivered by M5 (#333) and M6 (#334); CH-09..CH-12 gameplay rules, scripted chests, confirm/cancel choice loops, and SRAM persistence are verified via strict-linked native C execution against production event sources and bmsave.c.",
+      "automation": [
+        {
+          "command": "python3 examples/restoration-of-grado/m4/verify_m4_slice.py check-all",
+          "evidence": "examples/restoration-of-grado/m4/verify_m4_slice.py"
+        },
+        {
+          "command": "python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m4_medical_truth_ration -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_m4_medical_truth_ration.py"
         }
       ]
     }
