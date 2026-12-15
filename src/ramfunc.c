@@ -21,6 +21,8 @@ extern const u8 MapFloodCore[];
 extern const u8 ARMCodeToCopy_End[];
 
 #if defined(MODERN) && !FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
+typedef u32 (*BoundedDecodeRamFn)(const u8 *, char *, u32, const u32 *, u32);
+static EWRAM_DATA BoundedDecodeRamFn DecodeStringBoundedRAMFunc = NULL;
 #define ARM_IRAM_BUFFER_BYTES 0x0A00u
 
 /* Position-independent ARM bounded Huffman decoder copied into the unused tail
@@ -112,6 +114,7 @@ void StoreRoutinesToIRAM(void)
     gUnk_65 = (void *)(gUnk_68 + (MapFloodCore    - ARMCodeToCopy_Start));
 
 #if defined(MODERN) && !FE8_LOCALIZED_GAME_TEXT_CJK_PROFILE_ENABLED
+    DecodeStringBoundedRAMFunc = NULL;
     {
         size_t offset = BoundedDecodeRamOffset();
         size_t coreSize = BoundedDecodeCoreSize();
@@ -121,6 +124,7 @@ void StoreRoutinesToIRAM(void)
                 (const void *)(uintptr_t)DecodeStringBoundedCore,
                 gUnk_68 + offset,
                 (coreSize + 1u) & ~1u);
+            DecodeStringBoundedRAMFunc = (BoundedDecodeRamFn)(uintptr_t)(gUnk_68 + offset);
         }
     }
 #endif
@@ -134,14 +138,8 @@ u32 CallARM_DecompTextBounded(
     const u32 *table,
     u32 rootNode)
 {
-    typedef u32 (*BoundedDecodeFn)(const u8 *, char *, u32, const u32 *, u32);
-    size_t offset = BoundedDecodeRamOffset();
-    size_t coreSize = BoundedDecodeCoreSize();
-    if (DecodeStringRAMFunc != NULL && coreSize != 0u && offset + coreSize <= ARM_IRAM_BUFFER_BYTES)
-    {
-        BoundedDecodeFn fn = (BoundedDecodeFn)(uintptr_t)(gUnk_68 + offset);
-        return fn(input, buffer, capacity, table, rootNode);
-    }
+    if (DecodeStringBoundedRAMFunc != NULL)
+        return DecodeStringBoundedRAMFunc(input, buffer, capacity, table, rootNode);
     return DecodeStringBoundedCore(input, buffer, capacity, table, rootNode);
 }
 #endif
