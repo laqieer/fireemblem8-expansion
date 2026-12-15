@@ -3700,6 +3700,78 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, "0x0063.*outside the active message set"):
                 validate_compiled_references(ctx, target_count=3)
 
+            # 18 (Round-32):
+            # (a) SDEQUEUE preserves known queued message IDs (4923049031)!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gDequeueBad[] = {\n"
+                "    SVAL(EVT_SLOT_D, 0)\n"
+                "    SVAL(EVT_SLOT_1, 99)\n"
+                "    SAVETOQUEUE\n"
+                "    SDEQUEUE(EVT_SLOT_2)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "0x0063.*outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gDequeueOk[] = {\n"
+                "    SVAL(EVT_SLOT_D, 0)\n"
+                "    SVAL(EVT_SLOT_1, 1)\n"
+                "    SAVETOQUEUE\n"
+                "    SDEQUEUE(EVT_SLOT_2)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            conts_dq, _ = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, conts_dq)
+
+            # (b) Caller-local `static const gShopDialogueOffsetLut[] = { 0 }` must NOT hide
+            #     the wrapper TU's real `{ 0, 1, 2 }` table for direct or table-derived shop calls (4923049071)!
+            src_ext.write_text(
+                '#include "global.h"\n'
+                "static const u16 gShopDialogueOffsetLut[] = { 0, 1, 2 };\n"
+                "void StartShopDialogue(int base, void *proc) {\n"
+                "    (void)proc;\n"
+                "    GetStringFromIndex(base + gShopDialogueOffsetLut[0]);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n'
+                "extern void StartShopDialogue(int base, void *proc);\n"
+                "static const u16 gShopDialogueOffsetLut[] = { 0 };\n"
+                "void CallShopDirect(void) {\n"
+                "    (void)gShopDialogueOffsetLut[0];\n"
+                "    StartShopDialogue(2, 0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "extern void StartShopDialogue(int base, void *proc);\n"
+                "static const u16 gShopDialogueOffsetLut[] = { 0 };\n"
+                "static const u16 gShopBases[] = { 2 };\n"
+                "void CallShopTable(int i) {\n"
+                "    (void)gShopDialogueOffsetLut[0];\n"
+                "    StartShopDialogue(gShopBases[i], 0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()

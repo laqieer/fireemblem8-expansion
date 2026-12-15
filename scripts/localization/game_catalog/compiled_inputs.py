@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 23
+OBSERVATION_SCHEMA_VERSION = 24
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -5166,6 +5166,10 @@ def observe_compile_unit(
                 else:
                     global_defined_functions.add(sname)
                 elf_func_by_loc[(sym["shndx"], sym["value"] & ~1)] = sym
+                if sym["bind"] == 0:
+                    local_defined_functions.add(sname)
+                else:
+                    global_defined_functions.add(sname)
                 continue
             if sym["type"] not in (0, 1):  # STT_NOTYPE / STT_OBJECT
                 continue
@@ -5179,6 +5183,10 @@ def observe_compile_unit(
                 elf_by_loc[loc] = sym
             if sname not in elf_by_exact_name or sym["bind"] == 1:
                 elf_by_exact_name[sname] = sym
+        defined_functions = local_defined_functions | global_defined_functions
+        for w_fn, (_, w_tbl) in WRAPPER_OFFSET_CALLS.items():
+            if w_fn in defined_functions:
+                referenced_arrays.add(w_tbl)
 
         # Follow ELF data-section relocations from dispatched menu/proc tables
         # (e.g. StartMenu(&MenuDef_RouteSplit) -> MenuItemDef_RouteSplit ->
@@ -6749,38 +6757,60 @@ def validate_compiled_references(
     event_portrait_count = 0
     cont_by_target: dict[int, list[EventContinuationModel]] = {}
 
+    global_fn_def_obs: dict[str, Mapping[str, Any]] = {}
+    for _obs in observations:
+        for _gfn in _obs.get("global_defined_functions", ()):
+            global_fn_def_obs[_gfn] = _obs
+
     def _resolve_shop_offsets(
         obs: Mapping[str, Any], offset_table_name: str, fn_name: str, src: str
     ) -> list[int]:
-        unit_arrays = obs["integer_arrays"]
-        local_arrays = obs.get("local_integer_arrays", {})
-        unresolved_locals = set(obs.get("unresolved_local_arrays", ()))
-        unit_incbin = set(obs.get("incbin_stubbed_arrays", ()))
+        # Resolve shop offset tables in the shop wrapper's defining TU (NOT the caller's TU)
+        # so an unrelated caller-local `static const gShopDialogueOffsetLut[]` cannot shadow
+        # the actual wrapper's offset table (4923049071).
+        if fn_name in obs.get("local_defined_functions", ()) or fn_name in obs.get(
+            "global_defined_functions", ()
+        ):
+            wrapper_obs: Mapping[str, Any] | None = obs
+        else:
+            wrapper_obs = global_fn_def_obs.get(fn_name)
         gkey = f"<global>::{offset_table_name}"
-        if offset_table_name in unit_incbin:
-            raise CompiledInputError(
-                f"{src}: INCBIN-backed offset table {offset_table_name} used by {fn_name} "
-                "cannot be validated through stubbed observation"
-            )
-        if offset_table_name in unit_arrays:
-            is_external = offset_table_name in obs.get("global_integer_arrays", {})
-            if gkey in unresolved_locals or (
-                is_external and offset_table_name in global_nonconst_writes
-            ):
+        if wrapper_obs is not None:
+            w_arrays = wrapper_obs["integer_arrays"]
+            w_local_arrays = wrapper_obs.get("local_integer_arrays", {})
+            w_unresolved_locals = set(wrapper_obs.get("unresolved_local_arrays", ()))
+            w_incbin = set(wrapper_obs.get("incbin_stubbed_arrays", ()))
+            if offset_table_name in w_incbin:
+                raise CompiledInputError(
+                    f"{src}: INCBIN-backed offset table {offset_table_name} used by {fn_name} "
+                    "cannot be validated through stubbed observation"
+                )
+            if offset_table_name in w_arrays:
+                is_external = offset_table_name in wrapper_obs.get("global_integer_arrays", {})
+                if gkey in w_unresolved_locals or (
+                    is_external and offset_table_name in global_nonconst_writes
+                ):
+                    raise CompiledInputError(
+                        f"{src}: mutable offset table {offset_table_name} used by {fn_name} "
+                        "has an unresolved non-constant write"
+                    )
+                vals = list(w_arrays[offset_table_name])
+                extra = (
+                    global_const_writes.get(offset_table_name, ())
+                    if is_external
+                    else w_local_arrays.get(gkey, ())
+                )
+                for wval in extra:
+                    if wval not in vals:
+                        vals.append(wval)
+                return vals
+            if gkey in w_unresolved_locals:
                 raise CompiledInputError(
                     f"{src}: mutable offset table {offset_table_name} used by {fn_name} "
                     "has an unresolved non-constant write"
                 )
-            vals = list(unit_arrays[offset_table_name])
-            extra = (
-                global_const_writes.get(offset_table_name, ())
-                if is_external
-                else local_arrays.get(gkey, ())
-            )
-            for wval in extra:
-                if wval not in vals:
-                    vals.append(wval)
-            return vals
+            if gkey in w_local_arrays:
+                return [0] + [v for v in w_local_arrays[gkey] if v != 0]
         if offset_table_name in global_incbin_arrays_map:
             raise CompiledInputError(
                 f"{src}: cross-unit INCBIN-backed offset table {offset_table_name} "
@@ -6798,13 +6828,13 @@ def validate_compiled_references(
                 if wval not in vals:
                     vals.append(wval)
             return vals
-        if gkey in unresolved_locals or offset_table_name in global_nonconst_writes:
+        if offset_table_name in global_nonconst_writes:
             raise CompiledInputError(
                 f"{src}: mutable offset table {offset_table_name} used by {fn_name} "
                 "has an unresolved non-constant write"
             )
-        if gkey in local_arrays:
-            return [0] + [v for v in local_arrays[gkey] if v != 0]
+        if offset_table_name in global_const_writes:
+            return [0] + [v for v in global_const_writes[offset_table_name] if v != 0]
         return [0, 1, 2]
 
     # Build unit-scoped EventScr IR maps and external-only global index so private
