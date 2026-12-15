@@ -63,7 +63,8 @@
       "localization-profile-validation",
       "codeql-alert-remediation",
       "debugtools-visual-status-diagnostics",
-      "grado-cjk-fonts"
+      "grado-cjk-fonts",
+      "grado-m1-vertical-slice"
     ],
     "deferred_issues": []
   },
@@ -131,6 +132,18 @@
       "status": "current",
       "required_cases": [
         "TC-GRADO-M0B-001"
+      ]
+    },
+    {
+      "id": "grado-m1-vertical-slice",
+      "title": "Restoration of Grado M1 playable vertical slice (CH-00 Prologue + CH-02 Opening Politics & Choice)",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/329"
+      ],
+      "reference": "examples/restoration-of-grado/m1/README.md",
+      "status": "current",
+      "required_cases": [
+        "TC-GRADO-M1-001"
       ]
     },
     {
@@ -6232,6 +6245,40 @@
         {
           "command": "python3 -m unittest scripts.fonttools.cjk.tests.test_grado_fonts -v",
           "evidence": "scripts/fonttools/cjk/tests/test_grado_fonts.py"
+        }
+      ]
+    },
+    {
+      "id": "TC-GRADO-M1-001",
+      "title": "Play and verify the Restoration of Grado M1 vertical slice (CH-00 Prologue and CH-02 Opening Politics & Choice) across en, ja, and zh-Hans",
+      "feature_id": "grado-m1-vertical-slice",
+      "issue_urls": [
+        "https://github.com/laqieer/fireemblem8-expansion/issues/329",
+        "https://github.com/laqieer/fireemblem8-expansion/issues/311"
+      ],
+      "document": "examples/restoration-of-grado/m1/README.md",
+      "anchor": "tc-grado-m1-001",
+      "profiles": [
+        "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; default en; 32M; epoch 256)",
+        "Backup profiles en-backup, ja-backup, zh-Hans-backup; negative control FE8_PROJECT=default"
+      ],
+      "purpose": "Prove Restoration of Grado M1 delivers playable CH-00 and CH-02 chapters with walkable map spawns, #325 original portrait roster bindings, strict-linked native C contract coverage across all 6 CH00/CH02 contracts, 3 legitimacy branches, and 3 difficulties, four-profile 32 MiB ROM compilation/boot, and live trilingual headless libmGBA CH-00 Turn-1 verification.",
+      "prerequisites": "Clean checkout with modern arm-none-eabi toolchain, host tools, and headless libmGBA from ./scripts/quickstart.sh; start from clean SRAM.",
+      "actions": "Run python3 examples/restoration-of-grado/m1/verify_m1_slice.py check-all, run python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m1_vertical_slice -v, build all four §2.3 release profiles, and verify examples/restoration-of-grado/m1/scenarios/grado-m1-ch00-turn1-{en,ja,zh-hans}.json via gba_playtest.py verify --policy behavior.",
+      "expected_result": "All 66 CH-00/CH-02 UnitDefinition spawns land on walkable TileConfiguration5 tiles with Throne landmarks at CH-00 (4,3) and CH-02 (14,1); all 4 #325 portraits match characters.json; the strict-linked native C harness passes all 6 contracts across 3 difficulties and 3 CH-02 legitimacy branches without softlock; all 4 32 MiB ROMs link and boot; and live headless libmGBA enters CH-00 Turn 1 (16x12, Amelia at (2,5), cursor moving (2,5)->(3,5)->(3,6)) with distinct rendered framebuffers across en, ja, and zh-Hans and zero crashes.",
+      "negative_control": "Moving a CH-00 UnitDefinition onto an impassable wall tile fails check_maps(); default FE8_PROJECT=default builds exclude all Grado M1 providers and event sources; retired Duessel or non-leader units fail CanUnitSeize() while Amelia continues to seize cleanly; a second CH-02 legitimacy commit preserves the first choice idempotently.",
+      "interactions": "Isolated behind FE8_PROJECT=restoration-of-grado in examples/restoration-of-grado/project.mk; builds on #328/#316/#325/#326/#327/#374/#375 with zero impact on default or archival builds.",
+      "save_compatibility": "Persists all CH-00 and CH-02 state symbols inside Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256; no stock save layout or epoch change.",
+      "cleanup": "Temporary build roots and host test temp directories are removed automatically; keep tracked behavior baselines free of ROM identity metadata (#29).",
+      "limitations": "Map walkability, roster/portrait parity, strict-linked native C contracts, four-profile ROM compilation/boot, and live trilingual CH-00 Turn-1 libmGBA scenarios are automated; full playthrough pacing/balance and physical GBA flashcart spot-checks are deferred to M12/M13 (#340/#341).",
+      "automation": [
+        {
+          "command": "python3 examples/restoration-of-grado/m1/verify_m1_slice.py check-all",
+          "evidence": "examples/restoration-of-grado/m1/verify_m1_slice.py"
+        },
+        {
+          "command": "python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m1_vertical_slice -v",
+          "evidence": "scripts/localization/game_catalog/tests/test_grado_m1_vertical_slice.py"
         }
       ]
     }

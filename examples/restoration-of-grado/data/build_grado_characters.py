@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""Generate Restoration of Grado characters.json from stock src/data/characters.json.
+
+Applies the exact §13.1/§13.2/§14 CH00/CH02 character roster deltas (names,
+portraits, base stats, weapon ranks, growths, and Amelia's CA_LORD leadership
+attribute) while preserving all 13 returning FE8 allies and every inherited row.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+
+def _load_grado_msg_ids(repo_root: Path) -> dict[str, int]:
+    bindings = json.loads(
+        (repo_root / "examples/restoration-of-grado/text/bindings.json").read_text(encoding="utf-8")
+    )
+    base_count = 3414
+    ids: dict[str, int] = {}
+    for seg in bindings["segments"]:
+        local_id = int(seg["msg_id"], 16)
+        ids[seg["segment_id"]] = base_count + (local_id - 1)
+    return ids
+
+
+def _load_class_bases(repo_root: Path) -> dict[str, dict[str, int]]:
+    doc = json.loads((repo_root / "src/data/classes.json").read_text(encoding="utf-8"))
+    out: dict[str, dict[str, int]] = {}
+    for row in doc["classes"]:
+        b = row.get("base", {})
+        out[row["class"]] = {
+            "hp": int(b.get("hp", 0)),
+            "pow": int(b.get("pow", 0)),
+            "skl": int(b.get("skl", 0)),
+            "spd": int(b.get("spd", 0)),
+            "def": int(b.get("def", 0)),
+            "res": int(b.get("res", 0)),
+            "con": int(b.get("con", 0)),
+        }
+    return out
+
+
+def _personal_base(target: dict[str, int], cls_base: dict[str, int]) -> dict[str, int]:
+    res: dict[str, int] = {}
+    for stat in ("hp", "pow", "skl", "spd", "def", "res", "con"):
+        if stat in target:
+            delta = target[stat] - cls_base[stat]
+            if delta != 0:
+                res[stat] = delta
+    if "lck" in target and target["lck"] != 0:
+        res["lck"] = target["lck"]
+    return res
+
+
+def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
+    stock = json.loads((repo_root / "src/data/characters.json").read_text(encoding="utf-8"))
+    msg_ids = _load_grado_msg_ids(repo_root)
+    cls_bases = _load_class_bases(repo_root)
+
+    by_id = {row["character"]: row for row in stock["characters"] if "character" in row}
+
+    # 1. Core 5 (CH00/CH02 active: Amelia, Duessel, Natasha, Knoll).
+    amelia = by_id["CHARACTER_AMELIA"]
+    amelia["nameTextId"] = msg_ids["UI-NAME-CHAR-AMELIA"]
+    amelia["defaultClass"] = "CLASS_RECRUIT"
+    amelia["portrait"] = 25
+    amelia["affinity"] = "UNIT_AFFIN_THUNDER"
+    amelia["baseLevel"] = 1
+    amelia["base"] = _personal_base(
+        {"hp": 16, "pow": 4, "skl": 3, "spd": 4, "lck": 6, "def": 2, "res": 3, "con": 6},
+        cls_bases["CLASS_RECRUIT"],
+    )
+    amelia["baseRanks"] = {"ITYPE_LANCE": "WPN_EXP_E"}
+    amelia["growth"] = {"hp": 60, "pow": 35, "skl": 40, "spd": 40, "def": 30, "res": 15, "lck": 50}
+    amelia["attributes"] = ["CA_FEMALE", "CA_LORD"]
+
+    duessel = by_id["CHARACTER_DUESSEL"]
+    duessel["nameTextId"] = msg_ids["UI-NAME-CHAR-DUESSEL"]
+    duessel["defaultClass"] = "CLASS_GREAT_KNIGHT"
+    duessel["portrait"] = 37
+    duessel["affinity"] = "UNIT_AFFIN_ANIMA"
+    duessel["baseLevel"] = 8
+    duessel["base"] = _personal_base(
+        {"hp": 41, "pow": 17, "skl": 12, "spd": 12, "lck": 8, "def": 17, "res": 9, "con": 15},
+        cls_bases["CLASS_GREAT_KNIGHT"],
+    )
+    duessel["baseRanks"] = {
+        "ITYPE_SWORD": "WPN_EXP_A",
+        "ITYPE_LANCE": "WPN_EXP_A",
+        "ITYPE_AXE": "WPN_EXP_A",
+    }
+
+    natasha = by_id["CHARACTER_NATASHA"]
+    natasha["nameTextId"] = msg_ids["UI-NAME-CHAR-NATASHA"]
+    natasha["defaultClass"] = "CLASS_CLERIC"
+    natasha["portrait"] = 17
+    natasha["affinity"] = "UNIT_AFFIN_ICE"
+    natasha["baseLevel"] = 1
+    natasha["base"] = _personal_base(
+        {"hp": 18, "pow": 2, "skl": 4, "spd": 8, "lck": 6, "def": 2, "res": 6, "con": 4},
+        cls_bases["CLASS_CLERIC"],
+    )
+    natasha["baseRanks"] = {"ITYPE_STAFF": "WPN_EXP_D"}
+
+    knoll = by_id["CHARACTER_KNOLL"]
+    knoll["nameTextId"] = msg_ids["UI-NAME-CHAR-KNOLL"]
+    knoll["defaultClass"] = "CLASS_SHAMAN"
+    knoll["portrait"] = 41
+    knoll["affinity"] = "UNIT_AFFIN_DARK"
+    knoll["baseLevel"] = 9
+    knoll["base"] = _personal_base(
+        {"hp": 21, "pow": 12, "skl": 9, "spd": 8, "lck": 0, "def": 2, "res": 10, "con": 7},
+        cls_bases["CLASS_SHAMAN"],
+    )
+    knoll["baseRanks"] = {"ITYPE_DARK": "WPN_EXP_C"}
+
+    # 2. Original Grado CH00/CH02 allies (Odo, Perrin, Reva).
+    odo = by_id["CHARACTER_GILLIAM"]
+    odo["nameTextId"] = msg_ids["UI-NAME-CHAR-ODO"]
+    odo["defaultClass"] = "CLASS_ARMOR_KNIGHT"
+    odo["portrait"] = 110
+    odo["affinity"] = "UNIT_AFFIN_ICE"
+    odo["baseLevel"] = 4
+    odo["base"] = _personal_base(
+        {"hp": 22, "pow": 8, "skl": 5, "spd": 3, "lck": 4, "def": 11, "res": 1, "con": 15},
+        cls_bases["CLASS_ARMOR_KNIGHT"],
+    )
+    odo["baseRanks"] = {"ITYPE_LANCE": "WPN_EXP_D"}
+    odo["growth"] = {"hp": 80, "pow": 45, "skl": 35, "spd": 25, "def": 35, "res": 15, "lck": 25}
+
+    perrin = by_id["CHARACTER_FORDE"]
+    perrin["nameTextId"] = msg_ids["UI-NAME-CHAR-PERRIN"]
+    perrin["defaultClass"] = "CLASS_CAVALIER"
+    perrin["portrait"] = 112
+    perrin["affinity"] = "UNIT_AFFIN_ANIMA"
+    perrin["baseLevel"] = 3
+    perrin["base"] = _personal_base(
+        {"hp": 22, "pow": 7, "skl": 4, "spd": 7, "lck": 3, "def": 7, "res": 1, "con": 10},
+        cls_bases["CLASS_CAVALIER"],
+    )
+    perrin["baseRanks"] = {"ITYPE_SWORD": "WPN_EXP_E", "ITYPE_LANCE": "WPN_EXP_D"}
+    perrin["growth"] = {"hp": 75, "pow": 45, "skl": 45, "spd": 45, "def": 30, "res": 20, "lck": 30}
+
+    reva = by_id["CHARACTER_ROSS"]
+    reva["nameTextId"] = msg_ids["UI-NAME-CHAR-REVA"]
+    reva["defaultClass"] = "CLASS_ARCHER_F"
+    reva["portrait"] = 8
+    reva["affinity"] = "UNIT_AFFIN_WIND"
+    reva["baseLevel"] = 2
+    reva["base"] = _personal_base(
+        {"hp": 20, "pow": 6, "skl": 6, "spd": 6, "lck": 4, "def": 3, "res": 1, "con": 7},
+        cls_bases["CLASS_ARCHER_F"],
+    )
+    reva["baseRanks"] = {"ITYPE_BOW": "WPN_EXP_D"}
+    reva["growth"] = {"hp": 70, "pow": 50, "skl": 55, "spd": 50, "def": 20, "res": 15, "lck": 30}
+    reva["attributes"] = ["CA_FEMALE"]
+
+    # 3. CH00/CH02 Bosses, Event Antagonist, and NPCs.
+    raider = by_id["CHARACTER_ONEILL"]
+    raider["nameTextId"] = msg_ids["UI-NAME-BOSS-CH00-RAIDER"]
+    raider["defaultClass"] = "CLASS_FIGHTER"
+    raider["portrait"] = 48
+    raider["baseLevel"] = 6
+    raider["base"] = _personal_base(
+        {"hp": 26, "pow": 8, "skl": 8, "spd": 7, "lck": 2, "def": 6, "res": 1, "con": 13},
+        cls_bases["CLASS_FIGHTER"],
+    )
+    raider["baseRanks"] = {"ITYPE_AXE": "WPN_EXP_D"}
+    raider["attributes"] = ["CA_BOSS"]
+
+    drus = by_id["CHARACTER_BREGUET"]
+    drus["nameTextId"] = msg_ids["UI-NAME-BOSS-CH02-DRUS"]
+    drus["defaultClass"] = "CLASS_ARMOR_KNIGHT"
+    drus["portrait"] = 49
+    drus["baseLevel"] = 8
+    drus["base"] = _personal_base(
+        {"hp": 34, "pow": 12, "skl": 8, "spd": 5, "lck": 3, "def": 14, "res": 3, "con": 16},
+        cls_bases["CLASS_ARMOR_KNIGHT"],
+    )
+    drus["baseRanks"] = {"ITYPE_LANCE": "WPN_EXP_C"}
+    drus["attributes"] = ["CA_BOSS"]
+
+    roderich = by_id["CHARACTER_VIGARDE"]
+    roderich["nameTextId"] = msg_ids["UI-NAME-CHAR-RODERICH"]
+    roderich["defaultClass"] = "CLASS_GENERAL"
+    roderich["portrait"] = 113
+    roderich["attributes"] = ["CA_BOSS"]
+
+    ingrid = by_id["CHARACTER_MANSEL"]
+    ingrid["nameTextId"] = msg_ids["UI-NAME-NPC-CH02-INGRID"]
+    ingrid["portrait"] = 108
+
+    cortege = by_id["CHARACTER_CITIZEN"]
+    cortege["nameTextId"] = msg_ids["UI-NAME-NPC-CH00-CORTEGE"]
+
+    return stock
+
+
+def main() -> int:
+    out_path = REPO_ROOT / "examples/restoration-of-grado/data/characters.json"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    doc = build_characters_document(REPO_ROOT)
+    out_path.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"OK: wrote {out_path} ({len(doc['characters'])} characters)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
