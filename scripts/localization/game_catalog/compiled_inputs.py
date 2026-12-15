@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 42
+OBSERVATION_SCHEMA_VERSION = 43
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -205,6 +205,7 @@ _ENCLOSING_GETSTRING_CONSUMERS: Mapping[str, str] = {
     "StartTalkExt": "talk",
     "Text_DrawString": "single_line_system",
     "PutDrawText": "single_line_system",
+    "PutDrawTextCentered": "single_line_system",
     "Text_InsertDrawString": "single_line_system",
     "Text_AppendString": "single_line_system",
 }
@@ -6392,6 +6393,7 @@ def _parse_tree_original(
             "Text_InsertDrawString",
             "Text_InsertDrawNumberOrBlank",
             "PutDrawText",
+            "PutDrawTextCentered",
         ))
         def _is_null_text_handle(expr_txt: str) -> bool:
             norm = _norm_text_handle(expr_txt)
@@ -6552,67 +6554,172 @@ def _parse_tree_original(
             return True
 
         def _resolve_text_handle_keys(expr_txt: str, at_pos: int) -> tuple[str, ...]:
-            """Resolve a Text* expression to canonical object identity key(s) via reaching aliases (4927241349)."""
+            """Resolve a Text* expression to canonical object identity key(s) at assignment time (4927241349, 4927564291)."""
             hkey = _norm_text_handle(expr_txt)
             if not hkey:
                 return ()
             out: list[str] = []
-            visited: set[str] = set()
-            queue: list[str] = [hkey]
+            visited: set[tuple[str, int]] = set()
+            queue: list[tuple[str, int]] = [(hkey, at_pos)]
+
+            def _alias_def_reaches(ap: int, cur_p: int) -> bool:
+                if ap < cur_p and not _is_disjoint_if_else_early(ap, cur_p):
+                    return True
+                for l_start, l_end in loop_intervals:
+                    if l_start <= cur_p <= l_end and l_start <= ap <= l_end:
+                        return True
+                return False
+
             while queue:
-                cur = queue.pop(0)
-                if cur in visited:
+                cur, cur_pos = queue.pop(0)
+                state = (cur, cur_pos)
+                if state in visited:
                     continue
-                visited.add(cur)
+                visited.add(state)
                 if re.fullmatch(r"[A-Za-z_]\w*", cur):
-                    reaching_tgts: list[str] = []
+                    reaching_tgts: list[tuple[int, str]] = []
                     for ap, av, atgts in text_ptr_alias_events:
-                        if ap >= at_pos or av != cur:
+                        if av != cur or not _alias_def_reaches(ap, cur_pos):
                             continue
-                        if _is_disjoint_if_else_early(ap, at_pos):
-                            continue
-                        if _event_dominates_early(ap, at_pos):
-                            reaching_tgts = list(atgts)
+                        in_shared_loop = any(
+                            ls <= cur_pos <= le and ls <= ap <= le for ls, le in loop_intervals
+                        )
+                        if ap < cur_pos and _event_dominates_early(ap, cur_pos) and not in_shared_loop:
+                            reaching_tgts = [(ap, t) for t in atgts]
                         else:
                             for t in atgts:
-                                if t not in reaching_tgts:
-                                    reaching_tgts.append(t)
+                                if (ap, t) not in reaching_tgts:
+                                    reaching_tgts.append((ap, t))
                     if reaching_tgts:
-                        for t in reaching_tgts:
-                            if t not in visited:
-                                queue.append(t)
+                        for ap_t, t in reaching_tgts:
+                            if (t, ap_t) not in visited:
+                                queue.append((t, ap_t))
                         continue
                 if cur not in out:
                     out.append(cur)
             return tuple(out) if out else (hkey,)
 
-        # Track local variables whose value is derived from GetStringTextLen/strlen so
-        # runtime auto-sized popups (e.g. src/banim-ekrpopup.c:DrawBattlePopup) are
-        # distinguished from arbitrary unresolved InitText widths (4926868191).
-        auto_sized_width_vars: set[str] = set()
+        # Track ONLY proven non-shrinking GetStringTextLen pixel sums and exact ceiling-tile
+        # widths `(px + C) >> 3` / `(px + C) / 8` (C >= 7) or `(px >> 3) + C` / `(px / 8) + C` (C >= 1)
+        # so runtime auto-sized popups (e.g. src/banim-ekrpopup.c:DrawBattlePopup) pass while
+        # unproven expressions like `n / 100 + 1` fail closed (4926868191, 4927564400).
+        proven_strlen_px_vars: set[str] = set()
+        proven_tile_width_vars: set[str] = set()
         _scalar_assign_pairs: list[tuple[str, str]] = []
         for _am in re.finditer(r"(?<![=!<>.\w>])([A-Za-z_]\w*)\s*=(?!=)([^;]+);", masked_block):
             _av = _am.group(1)
             if _av in _C_KEYWORDS:
                 continue
-            _arhs = masked_block[_am.start(2) : _am.end(2)]
+            _arhs = block[_am.start(2) : _am.end(2)].strip()
             _scalar_assign_pairs.append((_av, _arhs))
-            if re.search(r"\b(?:GetStringTextLen|strlen)\s*\(", _arhs):
-                auto_sized_width_vars.add(_av)
+
+        def _is_nonshrinking_px_sum(expr_txt: str) -> bool:
+            cleaned, _, _ = _strip_tree_casts_checked(
+                expr_txt.strip(),
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            if not cleaned:
+                return False
+            terms = _split_top_level(cleaned, "+")
+            has_proven = False
+            for term in terms:
+                t_clean, _, _ = _strip_tree_casts_checked(
+                    term.strip(),
+                    plain_char_signed=plain_char_signed,
+                    typedef_int_specs=typedef_int_specs,
+                )
+                if re.fullmatch(r"GetStringTextLen\s*\([^()]*\)", t_clean):
+                    has_proven = True
+                    continue
+                if t_clean in proven_strlen_px_vars:
+                    has_proven = True
+                    continue
+                lit_v = _parse_int_lit_simple(t_clean)
+                if lit_v is not None and lit_v >= 0:
+                    continue
+                return False
+            return has_proven
+
+        def _is_proven_tile_width_expr(expr_txt: str) -> bool:
+            cleaned, _, _ = _strip_tree_casts_checked(
+                expr_txt.strip(),
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            if not cleaned:
+                return False
+            if cleaned in proven_tile_width_vars:
+                return True
+            if re.fullmatch(r"strlen\s*\([^()]*\)", cleaned):
+                return True
+            # Form 1: `(px_sum + C) >> 3` or `(px_sum + C) / 8` with C >= 7
+            m_div = re.match(r"^(.*)\s*(>>|/)\s*(0x[0-9a-fA-F]+|\d+)[uUlL]*$", cleaned, re.DOTALL)
+            if m_div:
+                lhs_raw, op_div, rhs_lit = m_div.group(1).strip(), m_div.group(2), int(m_div.group(3), 0)
+                if (op_div == ">>" and rhs_lit == 3) or (op_div == "/" and rhs_lit == 8):
+                    lhs_clean, _, _ = _strip_tree_casts_checked(
+                        lhs_raw,
+                        plain_char_signed=plain_char_signed,
+                        typedef_int_specs=typedef_int_specs,
+                    )
+                    terms = _split_top_level(lhs_clean, "+")
+                    if len(terms) >= 2:
+                        const_sum = 0
+                        non_const: list[str] = []
+                        ok_terms = True
+                        for term in terms:
+                            lit_v = _parse_int_lit_simple(term)
+                            if lit_v is not None:
+                                if lit_v < 0:
+                                    ok_terms = False
+                                    break
+                                const_sum += lit_v
+                            else:
+                                non_const.append(term)
+                        if ok_terms and const_sum >= 7 and non_const and _is_nonshrinking_px_sum(" + ".join(non_const)):
+                            return True
+            # Form 2: `(px_sum >> 3) + C` or `(px_sum / 8) + C` with C >= 1
+            sum_parts = _split_top_level(cleaned, "+")
+            if len(sum_parts) >= 2:
+                const_sum = 0
+                div_parts: list[str] = []
+                ok_p = True
+                for p in sum_parts:
+                    lv = _parse_int_lit_simple(p)
+                    if lv is not None:
+                        if lv < 0:
+                            ok_p = False
+                            break
+                        const_sum += lv
+                    else:
+                        div_parts.append(p.strip())
+                if ok_p and const_sum >= 1 and len(div_parts) == 1:
+                    dp_clean, _, _ = _strip_tree_casts_checked(
+                        div_parts[0],
+                        plain_char_signed=plain_char_signed,
+                        typedef_int_specs=typedef_int_specs,
+                    )
+                    m_d2 = re.match(r"^(.*)\s*(>>|/)\s*(0x[0-9a-fA-F]+|\d+)[uUlL]*$", dp_clean, re.DOTALL)
+                    if m_d2:
+                        op2, rhs2 = m_d2.group(2), int(m_d2.group(3), 0)
+                        if ((op2 == ">>" and rhs2 == 3) or (op2 == "/" and rhs2 == 8)) and _is_nonshrinking_px_sum(m_d2.group(1)):
+                            return True
+            return False
+
         _auto_changed = True
         while _auto_changed:
             _auto_changed = False
             for _av, _arhs in _scalar_assign_pairs:
-                if _av not in auto_sized_width_vars and any(
-                    re.search(rf"\b{re.escape(_src_v)}\b", _arhs) for _src_v in auto_sized_width_vars
-                ):
-                    auto_sized_width_vars.add(_av)
+                if _av not in proven_strlen_px_vars and _is_nonshrinking_px_sum(_arhs):
+                    proven_strlen_px_vars.add(_av)
+                    _auto_changed = True
+                if _av not in proven_tile_width_vars and _is_proven_tile_width_expr(_arhs):
+                    proven_tile_width_vars.add(_av)
                     _auto_changed = True
 
         def _is_auto_sized_width_expr(expr_txt: str) -> bool:
-            if re.search(r"\b(?:GetStringTextLen|strlen)\s*\(", expr_txt):
-                return True
-            return any(re.search(rf"\b{re.escape(_src_v)}\b", expr_txt) for _src_v in auto_sized_width_vars)
+            return _is_proven_tile_width_expr(expr_txt)
 
         text_alloc_events: list[tuple[int, str, int | str]] = []
         text_cursor_events: list[tuple[int, str, str, int | None]] = []
@@ -6625,7 +6732,7 @@ def _parse_tree_original(
             r"Text_DrawString|Text_AppendString|Text_DrawNumber|Text_DrawNumberOrSpace|"
             r"Text_DrawNumberOrBlank|Text_DrawCharacter|Text_DrawStringASCII|"
             r"Text_DrawCharacterAscii|Text_InsertDrawString|Text_InsertDrawNumberOrBlank|"
-            r"PutDrawText"
+            r"PutDrawText|PutDrawTextCentered"
             r")\s*\("
         )
         for th_m in _TEXT_EVENT_RE.finditer(masked_block):
@@ -6933,6 +7040,27 @@ def _parse_tree_original(
                 return _resolve_handle_capacity(
                     hkeys, enc_pos, explicit_x_expr=x_expr, has_explicit_x=True
                 )
+            if enc_fn == "PutDrawTextCentered" and len(enc_args) >= 5:
+                # PutDrawTextCentered(text, x, y, str, tile_width) centers str in tile_width*8 px
+                # via `(width*8 - GetStringTextLen(str)) >> 1` (src/bmlib.c, 4927564117).
+                tw = _parse_int_lit_simple(enc_args[4])
+                if tw is None:
+                    return _UNKNOWN_TEXT_ALLOC_SENTINEL
+                if tw <= 0:
+                    return -1
+                centered_px = tw * 8
+                hkeys = _resolve_text_handle_keys(enc_args[0], enc_pos)
+                if hkeys:
+                    h_cap = _resolve_handle_capacity(
+                        hkeys, enc_pos, explicit_x_expr="0", has_explicit_x=True
+                    )
+                    if h_cap is not None:
+                        if h_cap <= _UNKNOWN_TEXT_CURSOR_SENTINEL or h_cap < 0:
+                            return h_cap
+                        if centered_px > h_cap:
+                            return -1
+                        return min(centered_px, h_cap)
+                return centered_px
             if enc_fn not in ("Text_DrawString", "Text_InsertDrawString", "Text_AppendString") or not enc_args:
                 return None
             hkeys = _resolve_text_handle_keys(enc_args[0], enc_pos)

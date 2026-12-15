@@ -5110,6 +5110,79 @@ class RendererQualificationTests(unittest.TestCase):
             self.assertIn(2, robs_r42d["direct_system"])
             self.assertEqual(robs_r42d["direct_system_widths"].get(2), 24)
 
+            # PR #531 Round-43 regressions (review 6348731711):
+            # (a) PutDrawTextCentered enforces tile_width*8 px and single-line System rules (4927564117)
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void PutDrawTextCentered(struct Text *text, int x, int y, const char *str, int width);\n"
+                "void DrawCentered(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 8);\n"
+                "    PutDrawTextCentered(&th, 1, 1, GetStringFromIndex(1), 7);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r43a = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertIn(1, robs_r43a["direct_system"])
+            self.assertEqual(robs_r43a["direct_system_widths"].get(1), 56)
+
+            # (b) Copied pointer alias resolves at assignment time, not later rebinding at draw time (4927564291)
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawReboundAlias(void) {\n"
+                "    struct Text a, b;\n"
+                "    struct Text *p;\n"
+                "    struct Text *q;\n"
+                "    InitText(&a, 2);\n"
+                "    InitText(&b, 10);\n"
+                "    q = &a;\n"
+                "    p = q;\n"
+                "    q = &b;\n"
+                "    Text_DrawString(p, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r43b = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r43b["direct_system_widths"].get(1), 16)
+
+            # (c) Unproven shrinking auto-sizing `n / 100 + 1` fails closed while ceiling `(n + 7) >> 3` passes (4927564400)
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawShrunkAutoBad(void) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    int n = GetStringTextLen(s);\n"
+                "    InitText(&th, n / 100 + 1);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved Text allocation width"):
+                validate_compiled_references(
+                    ctx, target_count=16, return_renderer_observations=True
+                )
+
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawCeilAutoOk(void) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    int n = GetStringTextLen(s);\n"
+                "    int tw = (n + 7) >> 3;\n"
+                "    InitText(&th, tw);\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r43c = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertIn(1, robs_r43c["direct_system"])
+
 
 if __name__ == "__main__":
     unittest.main()
