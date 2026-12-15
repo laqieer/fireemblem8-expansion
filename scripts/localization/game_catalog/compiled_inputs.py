@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 20
+OBSERVATION_SCHEMA_VERSION = 22
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -65,8 +65,23 @@ _DIRECT_SYSTEM_PIXEL_LIMITS: Mapping[str, int] = {
     "SetPrepScreenMenuItem": 56,
 }
 _INDIRECT_CALL_RE = re.compile(
-    r"(?:->|\.)[A-Za-z_]\w*\s*\(|\(\s*\*\s*[A-Za-z_]\w*[^)]*\)\s*\("
+    r"(?:->|\.)(?!drawGlyph\s*\()[A-Za-z_]\w*\s*\(|\(\s*\*\s*[A-Za-z_]\w*[^)]*\)\s*\("
 )
+# GBA BIOS/handwritten assembly/libc primitives proven never to touch gEventSlots.
+_SAFE_NON_SLOT_C_RUNTIME_SYMBOLS: frozenset[str] = frozenset((
+    "SetEventSlotC",
+    "CpuSet", "CpuFastSet", "LZ77UnCompWram", "LZ77UnCompVram", "HuffUnComp",
+    "RLUnCompWram", "RLUnCompVram", "SoftReset", "RegisterRamReset", "VBlankIntrWait",
+    "Div", "DivArm", "Sqrt", "ArcTan", "ArcTan2", "BgAffineSet", "ObjAffineSet",
+    "BitUnPack", "SoundBiasReset", "SoundBiasSet",
+    "CallARM_FillTileRect", "CallARM_PushToSecondaryOAM", "CallARM_PushToPrimaryOAM",
+    "CallARM_DecompText", "CallARM_Func5",
+    "m4aSongNumStart", "m4aSongNumStop", "m4aMPlayAllStop", "m4aMPlayFadeOut",
+    "memset", "memcpy", "memmove", "memcmp", "strlen", "strcpy", "strncpy", "strcmp", "strncmp",
+    "__aeabi_idiv", "__aeabi_uidiv", "__aeabi_idivmod", "__aeabi_uidivmod",
+    "__aeabi_memcpy", "__aeabi_memset", "__aeabi_memclr",
+    "__aeabi_memcpy4", "__aeabi_memset4", "__aeabi_memclr4",
+))
 _QUEUE_API_RE = re.compile(r"\b(?:gEventSlotQueue|SlotQueuePush|SlotQueuePop)\b")
 _EVENT_SLOTS_REF_RE = re.compile(
     r"\bgEventSlots\b(?:\s*\[\s*(0[xX][0-9A-Fa-f]+|\d+)\s*\])?"
@@ -78,10 +93,10 @@ _LVALUE_PREFIX_RE = re.compile(r"(?:&|\+\+|--)\s*$")
 _LVALUE_SUFFIX_RE = re.compile(r"^\s*(?:=(?!=)|[+\-*/%&|^]=|<<=|>>=|\+\+|--)")
 
 
-def _classify_event_slot_mutations(masked_block: str) -> tuple[bool, bool, bool, bool]:
+def _classify_event_slot_mutations(masked_block: str) -> tuple[bool, bool, bool, bool, bool]:
     """Classify a function body's queue/Slot-C mutation behavior conservatively.
 
-    Returns (mutates_queue, mutates_slot_c, mutates_raw_slot_c, unconditional_slot_c).
+    Returns (mutates_queue, mutates_slot_c, mutates_raw_slot_c, unconditional_slot_c, has_indirect).
     Pure rvalue reads (e.g. `unsigned x = gEventSlots[12];`) are NOT treated as writes;
     any store, increment/decrement, or address escape (`u32 *s = gEventSlots;`, `&gEventSlots[...]`)
     is classified conservatively.
@@ -138,9 +153,9 @@ def _classify_event_slot_mutations(masked_block: str) -> tuple[bool, bool, bool,
         set_m = re.search(r"\bSetEventSlotC\b", masked_block)
         if set_m is not None and not _BRANCH_OR_EXIT_RE.search(masked_block[: set_m.start()]):
             uncond_slot_c = True
-    return mut_queue, mut_slot_c, mut_raw_slot_c, uncond_slot_c
+    return mut_queue, mut_slot_c, mut_raw_slot_c, uncond_slot_c, has_indirect
 _CALLBACK_TABLE_DISPATCH_RE = re.compile(
-    r"\b(?:StartMenu|StartMenuExt|StartMenuAdjusted|StartOrphanMenu|StartOrphanMenuAdjusted|"
+    r"\b(StartMenu|StartMenuExt|StartMenuAdjusted|StartOrphanMenu|StartOrphanMenuAdjusted|"
     r"Proc_Start|Proc_StartBlocking)\s*\(\s*(?:\([^)]*\)\s*)*&?\s*([A-Za-z_]\w*)"
 )
 _C_CALL_KEYWORDS = frozenset((
@@ -2963,6 +2978,13 @@ def _split_top_level_ternary(expr: str) -> tuple[str, str] | None:
     return None
 
 
+_C_UNRESOLVED_DEREF_KEYWORDS: frozenset[str] = frozenset((
+    "const", "volatile", "restrict", "unsigned", "signed", "char", "short", "int",
+    "long", "float", "double", "void", "struct", "union", "enum", "sizeof", "sizetype",
+    "u8", "u16", "u32", "s8", "s16", "s32", "bool", "bool8",
+))
+
+
 def _split_top_level_additive_offset(expr: str) -> tuple[str, int] | None:
     """Split a trailing top-level '+/- INT_CONST' from expr, returning (lhs, delta)."""
     depth = 0
@@ -3018,6 +3040,29 @@ def _parse_full_array_operand(
     )
     ident = re.match(r"^([A-Za-z_]\w*)\s*\[", text)
     if not ident:
+        # Also match pointer-arithmetic indirect table reads dumped by GCC -fdump-tree-original,
+        # e.g. `*(gIds + (sizetype) ((unsigned int) i * 2))` or `*gIds`.
+        if text.startswith("*"):
+            ptr_expr = text[1:].strip()
+            while ptr_expr.startswith("(") and ptr_expr.endswith(")"):
+                depth = 0
+                wrapped = True
+                for pos_i, ch in enumerate(ptr_expr):
+                    if ch == "(":
+                        depth += 1
+                    elif ch == ")":
+                        depth -= 1
+                        if depth == 0 and pos_i < len(ptr_expr) - 1:
+                            wrapped = False
+                            break
+                if not wrapped or depth != 0:
+                    break
+                ptr_expr = ptr_expr[1:-1].strip()
+            # Reject pointer casts (which reinterpret element width) and member accesses.
+            if not ptr_expr.startswith("(") and "->" not in ptr_expr and "." not in ptr_expr:
+                m_deref = re.match(r"^([A-Za-z_]\w*)(?:\s*(?:[+-].*)?)?$", ptr_expr)
+                if m_deref and m_deref.group(1) not in _C_UNRESOLVED_DEREF_KEYWORDS:
+                    return m_deref.group(1), delta, "*", base_casts, base_unresolved
         return None
     sym = ident.group(1)
     pos = ident.end() - 1
@@ -3866,7 +3911,8 @@ def _parse_tree_original(
     slot_c_mutating_functions: set[str] = set()
     raw_slot_c_mutating_functions: set[str] = set()
     unconditional_slot_c_functions: set[str] = set()
-    callback_table_refs: dict[str, list[str]] = {}
+    indirect_call_functions: set[str] = set()
+    callback_table_refs: dict[str, list[tuple[str, str]]] = {}
     valid_map = valid_struct_fields or {}
     excluded_map = excluded_struct_fields or {}
     nested_types = member_struct_types or {}
@@ -3923,7 +3969,7 @@ def _parse_tree_original(
             })
             if callees:
                 function_calls[caller_fn] = callees
-            mut_q, mut_sc, mut_raw_sc, uncond_sc = _classify_event_slot_mutations(masked_block)
+            mut_q, mut_sc, mut_raw_sc, uncond_sc, has_ind = _classify_event_slot_mutations(masked_block)
             if mut_q:
                 queue_mutating_functions.add(caller_fn)
             if mut_sc:
@@ -3932,11 +3978,25 @@ def _parse_tree_original(
                 raw_slot_c_mutating_functions.add(caller_fn)
             if uncond_sc:
                 unconditional_slot_c_functions.add(caller_fn)
-            cb_tbls = sorted({
-                tm.group(1) for tm in _CALLBACK_TABLE_DISPATCH_RE.finditer(masked_block)
-            })
-            if cb_tbls:
-                callback_table_refs[caller_fn] = cb_tbls
+            if has_ind:
+                indirect_call_functions.add(caller_fn)
+            cb_pairs: list[tuple[str, str]] = []
+            disp_counts: dict[str, int] = {}
+            for tm in _CALLBACK_TABLE_DISPATCH_RE.finditer(masked_block):
+                d_fn, t_sym = tm.group(1), tm.group(2)
+                cb_pairs.append((d_fn, t_sym))
+                disp_counts[d_fn] = disp_counts.get(d_fn, 0) + 1
+            if cb_pairs:
+                # Only allow replacing a dispatcher in function_calls when every call site
+                # to that dispatcher in caller_fn resolved to a static table argument.
+                filtered_pairs = []
+                for d_fn, t_sym in sorted(set(cb_pairs)):
+                    total_d = len(re.findall(rf"(?<![.\w>])\b{re.escape(d_fn)}\s*\(", masked_block))
+                    if disp_counts.get(d_fn, 0) == total_d:
+                        filtered_pairs.append((d_fn, t_sym))
+                    else:
+                        filtered_pairs.append(("", t_sym))
+                callback_table_refs[caller_fn] = filtered_pairs
         scopes = _compute_lexical_scopes(block)
         default_scope = (0, len(block))
 
@@ -4625,6 +4685,69 @@ def _parse_tree_original(
                                 idx_pos = sub_pos
                                 continue
                         idx_pos += 1
+                    # Also detect indirect dereferences over finite integer tables that did not
+                    # parse as simple `*(sym + idx)` (e.g. `*(gIds + i) * 2` or `*(const u8 *)gIds`).
+                    if "*" in operand:
+                        seen_deref_syms: set[str] = set()
+                        for star_m in re.finditer(r"\*", operand):
+                            prev_star = operand[: star_m.start()].rstrip()
+                            if prev_star and prev_star[-1] not in "(,[+-*/%&|^?:=!<>~)":
+                                continue
+                            if prev_star.endswith(")"):
+                                # Distinguish unary `*` after a C cast `(int) *p` from binary `((a)) * b`.
+                                cp = len(prev_star) - 1
+                                pd = 0
+                                open_p = -1
+                                while cp >= 0:
+                                    if prev_star[cp] == ")":
+                                        pd += 1
+                                    elif prev_star[cp] == "(":
+                                        pd -= 1
+                                        if pd == 0:
+                                            open_p = cp
+                                            break
+                                    cp -= 1
+                                if open_p < 0 or not re.fullmatch(
+                                    r"\(\s*(?:(?:const|volatile|restrict|unsigned|signed|struct|union|enum)\s+)*"
+                                    r"[A-Za-z_]\w*(?:\s*\*)*\s*\)",
+                                    prev_star[open_p:],
+                                ):
+                                    continue
+                            tail = operand[star_m.end() :].lstrip()
+                            if tail.startswith("("):
+                                pd = 0
+                                end_p = len(tail)
+                                for k, ch in enumerate(tail):
+                                    if ch == "(":
+                                        pd += 1
+                                    elif ch == ")":
+                                        pd -= 1
+                                        if pd == 0:
+                                            end_p = k + 1
+                                            break
+                                deref_span = tail[:end_p]
+                            else:
+                                m_id = re.match(r"([A-Za-z_]\w*)", tail)
+                                deref_span = m_id.group(1) if m_id else ""
+                            for id_m in re.finditer(r"\b([A-Za-z_]\w*)\b", deref_span):
+                                sym = id_m.group(1)
+                                if sym in _C_UNRESOLVED_DEREF_KEYWORDS or sym in seen_deref_syms:
+                                    continue
+                                before_id = deref_span[: id_m.start()].rstrip()
+                                after_id = deref_span[id_m.end() :].lstrip()
+                                if before_id.endswith((".", "->")) or after_id.startswith((".", "->", "(")):
+                                    continue
+                                seen_deref_syms.add(sym)
+                                local_key, _ = _resolve_local_array(call_pos, sym)
+                                array_call_refs.append({
+                                    "caller": caller_fn,
+                                    "function": func_name,
+                                    "symbol": sym,
+                                    "local_key": local_key,
+                                    "is_shop": is_shop,
+                                    "offset_delta": 0,
+                                    "unresolved_expr": operand,
+                                })
 
             if func_name in DIRECT_MESSAGE_CALLS:
                 for arg_index in DIRECT_MESSAGE_CALLS[func_name]:
@@ -4771,6 +4894,7 @@ def _parse_tree_original(
         sorted(slot_c_mutating_functions),
         sorted(raw_slot_c_mutating_functions),
         sorted(unconditional_slot_c_functions),
+        sorted(indirect_call_functions),
         callback_table_refs,
     )
 
@@ -4917,6 +5041,7 @@ def observe_compile_unit(
             slot_c_mutating_functions,
             raw_slot_c_mutating_functions,
             unconditional_slot_c_functions,
+            indirect_call_functions,
             callback_table_refs,
         ) = _parse_tree_original(
             dump_text,
@@ -4981,14 +5106,21 @@ def observe_compile_unit(
         # Command_EirikaMode / Command_EphraimMode) into function_calls so callback
         # traversal reaches real dispatched handlers without guessing sibling functions.
         if callback_table_refs:
-            for caller_fn, tbl_names in callback_table_refs.items():
+            for caller_fn, disp_pairs in callback_table_refs.items():
                 dispatched_fns: set[str] = set()
                 seen_objs: set[tuple[int, int]] = set()
                 obj_queue: list[tuple[dict[str, Any], int]] = []
-                for tname in tbl_names:
+                resolved_dispatchers: set[str] = set()
+                unresolved_dispatchers: set[str] = set()
+                for d_fn, tname in disp_pairs:
                     tsym = elf_by_exact_name.get(tname)
                     if tsym is not None:
                         obj_queue.append((tsym, 0))
+                        if d_fn:
+                            resolved_dispatchers.add(d_fn)
+                    elif d_fn:
+                        unresolved_dispatchers.add(d_fn)
+                resolved_dispatchers -= unresolved_dispatchers
                 while obj_queue:
                     cur_obj, depth = obj_queue.pop()
                     okey = (cur_obj["shndx"], cur_obj["value"])
@@ -5021,10 +5153,13 @@ def observe_compile_unit(
                             dispatched_fns.add(target_func["name"])
                         elif target_data is not None:
                             obj_queue.append((target_data, depth + 1))
-                if dispatched_fns:
-                    merged = sorted(set(function_calls.get(caller_fn, ())) | (dispatched_fns - {caller_fn}))
+                if dispatched_fns or resolved_dispatchers:
+                    existing = set(function_calls.get(caller_fn, ())) - resolved_dispatchers
+                    merged = sorted(existing | (dispatched_fns - {caller_fn}))
                     if merged:
                         function_calls[caller_fn] = merged
+                    elif caller_fn in function_calls:
+                        del function_calls[caller_fn]
 
         debug_info_relocs = (
             relocs.get(debug_info_shndx, {}) if debug_info_shndx is not None else {}
@@ -5134,13 +5269,21 @@ def observe_compile_unit(
                 continue
 
             if event_typedef is not None:
-                ir = _parse_eventscr_ir(name, raw, ev_rmap, event_typedef=event_typedef)
+                # Key by resolved ELF symbol name (e.g. `script.0`, `script.1`) so
+                # function-scoped `static const EventScr script[]` arrays never overwrite
+                # one another and stay aligned with ELF relocation targets.
+                ev_key = (
+                    sym["name"]
+                    if (sym is not None and sym.get("name"))
+                    else f"{name}@{shndx}:{offset}"
+                )
+                ir = _parse_eventscr_ir(ev_key, raw, ev_rmap, event_typedef=event_typedef)
                 if ir is not None:
                     for rel_off in ir.pop("call_reloc_offsets", ()):
                         unit_call_target_relocs.add((shndx, offset + rel_off))
-                    unit_event_ir[name] = ir
+                    unit_event_ir[ev_key] = ir
                     if is_global:
-                        global_event_ir_names.add(name)
+                        global_event_ir_names.add(ev_key)
                 continue
 
             if name in referenced_arrays or (is_global and name not in _EXCLUDED_GLOBAL_ARRAYS):
@@ -5427,6 +5570,7 @@ def observe_compile_unit(
         "slot_c_mutating_functions": slot_c_mutating_functions,
         "raw_slot_c_mutating_functions": raw_slot_c_mutating_functions,
         "unconditional_slot_c_functions": unconditional_slot_c_functions,
+        "indirect_call_functions": indirect_call_functions,
         "defined_functions": sorted(defined_functions),
         "local_defined_functions": sorted(local_defined_functions),
         "global_defined_functions": sorted(global_defined_functions),
@@ -5844,6 +5988,10 @@ def _build_slot_c_callback_resolver(
         oi: set(obs.get("raw_slot_c_mutating_functions", ()))
         for oi, obs in enumerate(observations)
     }
+    unit_indirect_callers: dict[int, set[str]] = {
+        oi: set(obs.get("indirect_call_functions", ()))
+        for oi, obs in enumerate(observations)
+    }
 
     def _collect_reachable_recs(start_nodes: Sequence[tuple[int, str]]) -> list[tuple[int, Mapping[str, Any]]]:
         visited_fns: set[tuple[int, str]] = set()
@@ -5859,9 +6007,16 @@ def _build_slot_c_callback_resolver(
                     f"{observations[cur_oi]['selected_source']}: callback {cur_fn} writes "
                     "gEventSlots[0xC] directly without SetEventSlotC and cannot be statically admitted"
                 )
+            if cur_fn in unit_indirect_callers[cur_oi]:
+                raise CompiledInputError(
+                    f"{observations[cur_oi]['selected_source']}: callback {cur_fn} performs "
+                    "an indirect call that may overwrite EVT_SLOT_C and cannot be statically admitted"
+                )
             collected.extend(recs_by_unit_fn.get((cur_oi, cur_fn), ()))
             callees = observations[cur_oi].get("function_calls", {}).get(cur_fn, ())
             for callee in callees:
+                if callee in _SAFE_NON_SLOT_C_RUNTIME_SYMBOLS:
+                    continue
                 if callee in unit_local_fns[cur_oi] or callee in unit_global_fns[cur_oi]:
                     if (cur_oi, callee) not in visited_fns:
                         queue_fns.append((cur_oi, callee))
@@ -5869,6 +6024,11 @@ def _build_slot_c_callback_resolver(
                     for g_oi in global_fn_def_units[callee]:
                         if (g_oi, callee) not in visited_fns:
                             queue_fns.append((g_oi, callee))
+                else:
+                    raise CompiledInputError(
+                        f"{observations[cur_oi]['selected_source']}: callback {cur_fn} calls "
+                        f"unresolved external function {callee} that may overwrite EVT_SLOT_C"
+                    )
         return collected
 
     def _resolve(consumer_obs_idx: int, asmc: str | None) -> list[tuple[str, int]]:

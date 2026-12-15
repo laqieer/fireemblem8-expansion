@@ -1198,8 +1198,9 @@ def validate_payload_width(
             if (tokens and (tokens[-1].kind == "end" or (tokens[-1].kind == "control" and tokens[-1].control == 0x00)))
             else []
         )
-        while tokens and tokens[-1].kind == "control" and tokens[-1].control == 0x1F:
-            tokens.pop()
+        if end_toks:
+            while tokens and tokens[-1].kind == "control" and tokens[-1].control == 0x1F:
+                tokens.pop()
         effective_end = (tokens[-1].offset + tokens[-1].length) if tokens else 0
         tokens.extend(end_toks)
     else:
@@ -1259,10 +1260,11 @@ def validate_payload_width(
             )
 
     # For strict ASCII premeasurement (GetStringTextCenteredPos -> GetStringTextLenASCII
-    # in src/fontgrp.c:1230-1241), every raw byte > 1 before the terminating 0x00/0x01
+    # in src/fontgrp.c:1230-1241), every raw byte > 1 before effective_end (after
+    # SetMsgTerminator strips trailing [.] 0x1F runs before [X]) and before 0x00/0x01
     # dereferences gActiveFont->glyphs[*str] without NULL/'?' fallback.
     if strict_ascii_glyphs and _uses_bytewise_ascii_system_renderer(metrics, renderer):
-        for raw_byte in payload:
+        for raw_byte in payload[:effective_end]:
             if raw_byte <= 1:
                 break
             if raw_byte not in metrics.ascii_widths:
