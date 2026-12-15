@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 24
+OBSERVATION_SCHEMA_VERSION = 25
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -65,11 +65,12 @@ _DIRECT_SYSTEM_PIXEL_LIMITS: Mapping[str, int] = {
     "SetPrepScreenMenuItem": 56,
 }
 _INDIRECT_CALL_RE = re.compile(
-    r"(?:->|\.)(?!drawGlyph\s*\()[A-Za-z_]\w*\s*\(|\(\s*\*\s*[A-Za-z_]\w*[^)]*\)\s*\("
+    r"(?:->|\.)(?!(?:drawGlyph|get_draw_dest)\s*\()[A-Za-z_]\w*\s*\(|\(\s*\*\s*[A-Za-z_]\w*[^)]*\)\s*\("
 )
-# GBA BIOS/handwritten assembly/libc primitives proven never to touch gEventSlots.
+# GBA BIOS/handwritten assembly/VRAM blit/libc primitives proven never to touch gEventSlots.
 _SAFE_NON_SLOT_C_RUNTIME_SYMBOLS: frozenset[str] = frozenset((
     "SetEventSlotC",
+    "Decompress", "DrawGlyphRam",
     "CpuSet", "CpuFastSet", "LZ77UnCompWram", "LZ77UnCompVram", "HuffUnComp",
     "RLUnCompWram", "RLUnCompVram", "SoftReset", "RegisterRamReset", "VBlankIntrWait",
     "Div", "DivArm", "Sqrt", "ArcTan", "ArcTan2", "BgAffineSet", "ObjAffineSet",
@@ -178,6 +179,7 @@ _C_CALL_KEYWORDS = frozenset((
     "if", "else", "for", "while", "switch", "return", "sizeof", "do", "case",
     "goto", "typedef", "struct", "union", "enum", "_Static_assert", "typeof",
     "__typeof__", "__alignof__", "SetEventSlotC",
+    "void", "int", "char", "short", "long", "unsigned", "signed", "const", "volatile",
 ))
 
 # Enclosing calls around GetStringFromIndex(...) that determine its runtime renderer
