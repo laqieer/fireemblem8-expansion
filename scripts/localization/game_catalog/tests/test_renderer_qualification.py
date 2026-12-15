@@ -5004,6 +5004,112 @@ class RendererQualificationTests(unittest.TestCase):
             self.assertNotIn(3, robs_r41["direct_talk_single_line"])
             self.assertEqual(robs_r41["direct_system_widths"].get(3), 48)
 
+            # PR #531 Round-42 regressions (review 6348315121):
+            # (a) InitTalkTextFont / InitSystemTextFont / InitTextFont / SetTextFont(unknown) tracking (4927241259)
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawFontInits(struct Font *extFont) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 4);\n"
+                "    InitTalkTextFont();\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "    InitTextFont(extFont, 0, 0, 0);\n"
+                "    ClearText(&th);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(2));\n"
+                "}\n"
+                "void DrawUnknownFont(struct Font *unknownFont) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 5);\n"
+                "    SetTextFont(unknownFont);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(3));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r42a = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertIn(1, robs_r42a["direct_talk_single_line"])
+            self.assertNotIn(1, robs_r42a["direct_system"])
+            self.assertEqual(robs_r42a["direct_talk_single_line_widths"].get(1), 32)
+            self.assertIn(2, robs_r42a["direct_system"])
+            self.assertNotIn(2, robs_r42a["direct_talk_single_line"])
+            self.assertIn(3, robs_r42a["direct_system"])
+            self.assertIn(3, robs_r42a["direct_talk_single_line"])
+            self.assertEqual(robs_r42a["direct_system_widths"].get(3), 40)
+            self.assertEqual(robs_r42a["direct_talk_single_line_widths"].get(3), 40)
+
+            # (b) Pointer alias `struct Text *p = &th;` preserves known allocation & cursor updates (4927241349)
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawViaAlias(void) {\n"
+                "    struct Text th;\n"
+                "    struct Text *p = &th;\n"
+                "    InitText(&th, 1);\n"
+                "    Text_DrawString(p, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r42b = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r42b["direct_system_widths"].get(1), 8)
+
+            # (c) Cumulative Text_Skip inside a loop fails closed, while single-execution or per-iteration reset passes (4927241408)
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void SkipInLoopBad(void) {\n"
+                "    struct Text th;\n"
+                "    int i;\n"
+                "    InitText(&th, 4);\n"
+                "    for (i = 0; i < 4; i++)\n"
+                "        Text_Skip(&th, 8);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unproven Text cursor/remaining capacity"):
+                validate_compiled_references(
+                    ctx, target_count=16, return_renderer_observations=True
+                )
+
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void SkipSingleOk(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 4);\n"
+                "    Text_Skip(&th, 8);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r42c = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r42c["direct_system_widths"].get(1), 24)
+
+            # (d) Buffered decoders GetStringFromIndexInBuffer / WithLimit propagate renderer & width
+            #     both via direct return value and via destination buffer variable (4927241497)
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawBuffered(void) {\n"
+                "    struct Text th1, th2;\n"
+                "    char buf1[64], buf2[64];\n"
+                "    InitText(&th1, 2);\n"
+                "    Text_DrawString(&th1, GetStringFromIndexInBufferWithLimit(1, buf1, 64));\n"
+                "    InitText(&th2, 3);\n"
+                "    GetStringFromIndexInBuffer(2, buf2);\n"
+                "    Text_DrawString(&th2, buf2);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r42d = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertIn(1, robs_r42d["direct_system"])
+            self.assertEqual(robs_r42d["direct_system_widths"].get(1), 16)
+            self.assertIn(2, robs_r42d["direct_system"])
+            self.assertEqual(robs_r42d["direct_system_widths"].get(2), 24)
+
 
 if __name__ == "__main__":
     unittest.main()
