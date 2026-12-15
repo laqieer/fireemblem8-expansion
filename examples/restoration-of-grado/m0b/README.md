@@ -50,11 +50,17 @@ Full-corpus storage is validated strictly against the complete accepted manuscri
 Real-content System/Talk rendering is verified by the bounded native probe (`examples/restoration-of-grado/m0b/grado_render_probe_host.c`, invoked via `qualify_m0b.py check-render` and `check-all`), compiling and linking real engine `src/scene.c` (`GetStrTalkLen`), `src/helpbox.c` (`GetBoxDialogueSize`, `DialogBoxGetGlyphLen`), `src/cgtext.c` (`GetCgTextBoxDimensions`), `src/text_utf8.c` (`TextUtf8_Next`), `src/localized_font.c` (`LocalizedFont_Lookup`), and `examples/restoration-of-grado/providers/localized_font_data.c` (`graphics/fonts/grado/*`) across all **363** post-Huffman Grado segments (121 segments × `en`/`ja`/`zh-Hans`: 216 Talk, 75 Box, 72 System), decoding **303** `[LoadFace]` portrait payloads (all four `#325` authored-original portraits `108` Ingrid, `110` Odo, `112` Perrin, `113` Roderich verified, mask `0xF`), **2,177** dialogue controls, and **19,742** non-ASCII CJK glyphs with non-zero widths and visible 2bpp bitmaps (`max_measured_px = 221 <= 240`). Headless libmGBA scenarios separately verify ROM boot, 3-locale (`primary`) and 2-locale (`ja-backup`, `zh-Hans-backup`) language selector UI, and CJK soft-reset SRAM persistence.
 
 Non-locale ELF symbol parity and compiled ROM bindings verified identically across all four linked ELFs/ROMs:
-- `gUnitArrayBlue = 4464 B` (62 × 72 B), `gUnitArrayRed = 3600 B` (50 × 72 B),
-  `gUnitArrayGreen = 1440 B` (20 × 72 B)
-- `gPlaySt = 76 B`, `gBattleActor = 128 B`, `gBattleTarget = 128 B`, `gGMData = 164 B`
-- `gPermanentFlagBits = 32 B` (backing 25-byte / 200-bit saved permanent slice),
-  `gChapterFlagBits = 16 B` (backing 5-byte / 40-bit saved chapter slice)
+- Live vs saved unit capacities (`include/bmsave.h:13-15`, `GameSaveBlock`, `SuspendSaveBlock`, qualified by `qualify_m0b.py check-capacities` against `Restoration_of_Grado-Design@7dbecc6c`):
+  - Blue: `gUnitArrayBlue = 4464 B` (62 live) / `UNIT_SAVE_AMOUNT_BLUE = 51` saved vs **26** Grado playable characters (+25 saved headroom; `BWL_ARRAY_NUM = 70 >= 26`)
+  - Red: `gUnitArrayRed = 3600 B` (50 live) / `UNIT_SAVE_AMOUNT_RED = 50` saved vs **27** worst-case cumulative chapter enemy peak (`CH12.md`: 11 initial + 16 reinforcements; +23 saved headroom)
+  - Green: `gUnitArrayGreen = 1440 B` (20 live) / `UNIT_SAVE_AMOUNT_GREEN = 10` saved vs **6** worst-case simultaneous green NPC peak (`CH18X` 5; `CH02` 3 + up to 2 flipped X3/X4; +4 saved headroom)
+- Live vs saved world-map capacities (`include/worldmap.h`, `include/bmsave.h`, `src/bmsave-gmap.c`, `gGMData = 164 B`):
+  - World-map nodes: `29` live (`nodes[0x1D]`) / `29` saved (`GMapSaveInfo.nodes[8]` + `WriteWorldMapNodes`/`ReadWorldMapNodes` loop `0x1d`) vs **22** Grado chapters (+7 headroom; `WIN_ARRAY_NUM = 48 >= 22`)
+  - World-map paths: `32` live (`openPaths[0x20]`) / `32` saved (`GMapSaveInfo.paths[4]` + `ReadWorldMapPaths` loop `0x20`) vs **21** campaign path edges (+11 headroom)
+  - World-map units: `8` live (`units[8]`) / `7` saved (`GMapSaveInfo.units[7]` + `WriteWorldMapUnits`/`ReadWorldMapUnits` loop `7`) vs **1** active party (`FEAT-NO-GRIND`; +6 headroom)
+- `gPlaySt = 76 B`, `gBattleActor = 128 B`, `gBattleTarget = 128 B`
+- `gPermanentFlagBits = 32 B` (25-byte / 200-bit saved `GameSaveBlock`/`SuspendSaveBlock.permanentFlags[0x19]`),
+  `gChapterFlagBits = 16 B` (7-byte `SuspendSaveBlock.chapterFlags[7]` covering the 5-byte / 40-bit `#327` saved chapter slice)
 - `gGradoNarrativeCharacters = 624 B`, `gGradoCompiledSaveCompatEpoch = 2 B` (ROM u16 value `256`),
   `gMsgTable = 3,535` entries (`3,414` stock + `121` wired Grado narrative slots)
 - `GradoState_ValidateCampaign`, `GradoState_PreflightNativeSave`,
