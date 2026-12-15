@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 34
+OBSERVATION_SCHEMA_VERSION = 35
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _UNKNOWN_QUEUE_TAG = "__unknown_queue__"
@@ -5370,7 +5370,8 @@ def _parse_tree_original(
                         ls_keys = _resolve_local_struct(assign_pos, bv)
                         if ls_keys:
                             mf_struct_hint = disp_map.get(ls_keys[0], ls_keys[0])
-                        mf_owner_sym = f"<local:{bv}>" if bv in ident_decl_scopes else bv
+                        if "->" not in op:
+                            mf_owner_sym = f"<local:{bv}>" if bv in ident_decl_scopes else bv
                     mfb = scalar_msg_field_events.setdefault(dest_key, [])
                     mf_casts = tuple((int(c[0]), bool(c[1])) for c in all_casts)
                     mf_rec = (mf_fname, mf_owner_sym, mf_struct_hint, mf_casts)
@@ -5991,9 +5992,12 @@ def _parse_tree_original(
                 ):
                     continue
                 struct_label = disp_map.get(cur_struct, cur_struct) if cur_struct is not None else "<local>"
+                owner_sym_label = (
+                    f"<local:{vname}>" if vname in ident_decl_scopes else vname
+                )
                 if assign_op != "=":
                     local_fields.append({
-                        "symbol": f"<local:{vname}>",
+                        "symbol": owner_sym_label,
                         "struct": struct_label,
                         "field": fname,
                         "value": -1,
@@ -6001,7 +6005,7 @@ def _parse_tree_original(
                     })
                     continue
                 _record_field_value_expr(
-                    f"<local:{vname}>",
+                    owner_sym_label,
                     struct_label,
                     fname,
                     rhs,
@@ -6479,8 +6483,9 @@ def _parse_tree_original(
                                     "unresolved_expr": raw_operand.strip(),
                                 })
                                 return
-                            # Validate retained field values whenever shop offsets OR narrowing/signed-16
-                            # casts (`(s8)gRow.msgId`, `(s16)gRow.msgId`) can alter the ID (4928776779, 4929398075).
+                            # Preserve consumer provenance for ALL retained-field scalar reads so
+                            # shop offsets, narrowing casts, and transform-capacity requirements
+                            # all bind to the field's validated targets (4928776779, 4929398075, 4929968549).
                             for mf_fname, mf_owner, mf_struct, mf_casts in reaching_mf:
                                 eff_mf_casts = (
                                     [[int(c[0]), bool(c[1])] for c in all_casts]
@@ -6488,27 +6493,24 @@ def _parse_tree_original(
                                     + [[int(c[0]), bool(c[1])] for c in mf_casts]
                                 )
                                 has_narrow_cast = any(c[0] < 32 for c in eff_mf_casts)
-                                if is_shop or has_narrow_cast:
-                                    mf_ref: dict[str, Any] = {
-                                        "caller": caller_fn,
-                                        "function": func_name,
-                                        "arg_index": arg_index,
-                                        "symbol": f"<retained_field:{mf_fname}>",
-                                        "local_key": mf_struct,
-                                        "owner_symbol": mf_owner,
-                                        "is_shop": is_shop,
-                                        "offset_delta": 0,
-                                    }
-                                    if eff_mf_casts:
-                                        mf_ref["casts"] = eff_mf_casts
-                                    if call_reaches_string_transform:
-                                        mf_ref["special_transform"] = True
-                                    array_call_refs.append(mf_ref)
-                            if is_shop or any(
-                                any(c[0] < 32 for c in (list(all_casts) + list(s_base_casts) + list(mf[3])))
-                                for mf in reaching_mf
-                            ):
-                                return
+                                mf_ref: dict[str, Any] = {
+                                    "caller": caller_fn,
+                                    "function": func_name,
+                                    "arg_index": arg_index,
+                                    "symbol": f"<retained_field:{mf_fname}>",
+                                    "local_key": mf_struct,
+                                    "owner_symbol": mf_owner,
+                                    "is_shop": is_shop,
+                                    "offset_delta": 0,
+                                }
+                                if not (is_shop or has_narrow_cast):
+                                    mf_ref["provenance_only"] = True
+                                if eff_mf_casts:
+                                    mf_ref["casts"] = eff_mf_casts
+                                if call_reaches_string_transform:
+                                    mf_ref["special_transform"] = True
+                                array_call_refs.append(mf_ref)
+                            return
                     # Observe file-scope/extern scalar integer globals (e.g. `GetStringFromIndex(gMid_Lv)`
                     # in src/uiarena.c:330 / src/banim-ekrlvup.c:231, 4929398130).
                     if (
@@ -6553,37 +6555,39 @@ def _parse_tree_original(
                             })
                     # Clean retained struct-field reads (e.g. `(ptr + (sizetype)((unsigned int)i * 16))->menuTextId`
                     # lowered from `ptr[i].menuTextId` in src/sio_teamlist.c) use index arithmetic inside the base
-                    # pointer expression, not on a message-ID scalar; their tables are validated via retained_fields.
-                    # For shop wrappers or narrowing casts (`(s8)gRow.msgId`), validate the cast/offset IDs (4928776779, 4929398075).
+                    # pointer expression, not on a message-ID scalar; preserve consumer provenance for ALL consumers
+                    # so shop offsets, narrowing casts, and transform-capacity bounds apply (4928776779, 4929398075, 4929968549).
                     if _is_clean_message_field_access(operand):
                         has_narrow_direct = any(c[0] < 32 for c in all_casts)
-                        if is_shop or has_narrow_direct:
-                            m_shop_f = re.search(r"(?:\.|->)\s*([A-Za-z_]\w*)\s*$", operand.strip())
-                            if m_shop_f is not None:
-                                sf_base_m = re.match(r"^\s*(?:&\s*|\*\s*)*([A-Za-z_]\w*)\b", operand.strip())
-                                sf_owner: str | None = None
-                                sf_struct: str | None = None
-                                if sf_base_m is not None:
-                                    sbv = sf_base_m.group(1)
-                                    sls = _resolve_local_struct(call_pos, sbv)
-                                    if sls:
-                                        sf_struct = disp_map.get(sls[0], sls[0])
+                        m_shop_f = re.search(r"(?:\.|->)\s*([A-Za-z_]\w*)\s*$", operand.strip())
+                        if m_shop_f is not None:
+                            sf_base_m = re.match(r"^\s*(?:&\s*|\*\s*)*([A-Za-z_]\w*)\b", operand.strip())
+                            sf_owner: str | None = None
+                            sf_struct: str | None = None
+                            if sf_base_m is not None:
+                                sbv = sf_base_m.group(1)
+                                sls = _resolve_local_struct(call_pos, sbv)
+                                if sls:
+                                    sf_struct = disp_map.get(sls[0], sls[0])
+                                if "->" not in operand:
                                     sf_owner = f"<local:{sbv}>" if sbv in ident_decl_scopes else sbv
-                                shop_f_ref: dict[str, Any] = {
-                                    "caller": caller_fn,
-                                    "function": func_name,
-                                    "arg_index": arg_index,
-                                    "symbol": f"<retained_field:{m_shop_f.group(1)}>",
-                                    "local_key": sf_struct,
-                                    "owner_symbol": sf_owner,
-                                    "is_shop": is_shop,
-                                    "offset_delta": 0,
-                                }
-                                if all_casts:
-                                    shop_f_ref["casts"] = list(all_casts)
-                                if call_reaches_string_transform:
-                                    shop_f_ref["special_transform"] = True
-                                array_call_refs.append(shop_f_ref)
+                            shop_f_ref: dict[str, Any] = {
+                                "caller": caller_fn,
+                                "function": func_name,
+                                "arg_index": arg_index,
+                                "symbol": f"<retained_field:{m_shop_f.group(1)}>",
+                                "local_key": sf_struct,
+                                "owner_symbol": sf_owner,
+                                "is_shop": is_shop,
+                                "offset_delta": 0,
+                            }
+                            if not (is_shop or has_narrow_direct):
+                                shop_f_ref["provenance_only"] = True
+                            if all_casts:
+                                shop_f_ref["casts"] = list(all_casts)
+                            if call_reaches_string_transform:
+                                shop_f_ref["special_transform"] = True
+                            array_call_refs.append(shop_f_ref)
                         return
                     # Strip bracketed subscripts (`arr[i]`) and function-call argument
                     # lists (`fn(arg)`) while preserving `.` and `->` so arithmetic on
@@ -8064,16 +8068,18 @@ def validate_compiled_references(
                         if _rf_matches(rf):
                             if rf.get("unresolved_mutation"):
                                 raise CompiledInputError(
-                                    f"{src}: unresolved retained field {rf_name} passed to {ref['function']}"
+                                    f"{src}: unresolved mutation of retained message field {rf_name} passed to {ref['function']}"
                                 )
                             rv = int(rf["value"])
                             if rv not in rf_vals:
                                 rf_vals.append(rv)
                 if not rf_vals:
-                    raise CompiledInputError(
-                        f"{src}: retained message field {rf_name} passed to {ref['function']} "
-                        "has no statically validated values"
-                    )
+                    if not ref.get("provenance_only"):
+                        raise CompiledInputError(
+                            f"{src}: retained message field {rf_name} passed to {ref['function']} "
+                            "has no statically validated values"
+                        )
+                    continue
                 is_known_table = True
                 values = rf_vals
             elif f"<global>::{sym}" in local_arrays:
@@ -8415,6 +8421,76 @@ def validate_compiled_references(
             elif sym in global_arrays:
                 base_vals = global_arrays[sym][1]
                 values = list(base_vals) + [v for v in global_const_writes.get(sym, ()) if v not in base_vals]
+            elif sym.startswith("<retained_field:") and sym.endswith(">"):
+                rf_name = sym[len("<retained_field:") : -1]
+                rf_struct_hint = ref.get("local_key")
+                rf_owner_sym = ref.get("owner_symbol")
+                rf_vals_tr: list[int] = []
+                is_local_owner = bool(rf_owner_sym and str(rf_owner_sym).startswith("<local:"))
+                search_obs = (obs,) if is_local_owner else observations
+                for any_obs in search_obs:
+                    for rf in any_obs.get("retained_fields", ()):
+                        f_raw = str(rf.get("field", ""))
+                        if f_raw != rf_name and f_raw.split("[", 1)[0] != rf_name:
+                            continue
+                        if rf_struct_hint and rf.get("struct") and rf.get("struct") != rf_struct_hint:
+                            continue
+                        if rf_owner_sym:
+                            e_sym = rf.get("symbol")
+                            if e_sym and e_sym != rf_owner_sym:
+                                continue
+                        if rf.get("unresolved_mutation"):
+                            continue
+                        rv = int(rf["value"])
+                        if rv not in rf_vals_tr:
+                            rf_vals_tr.append(rv)
+                    for ft in any_obs.get("field_table_refs", ()):
+                        if ft.get("unresolved_expr"):
+                            continue
+                        ft_raw = str(ft.get("field", ""))
+                        if ft_raw != rf_name and ft_raw.split("[", 1)[0] != rf_name:
+                            continue
+                        if rf_struct_hint and ft.get("struct") and ft.get("struct") != rf_struct_hint:
+                            continue
+                        if rf_owner_sym:
+                            ft_sym = ft.get("field_symbol")
+                            if ft_sym and ft_sym != rf_owner_sym:
+                                continue
+                        ft_tsym = ft["symbol"]
+                        ft_lkey = ft.get("local_key")
+                        ft_larr = any_obs.get("local_integer_arrays", {})
+                        ft_uarr = any_obs.get("integer_arrays", {})
+                        if ft_lkey is not None and ft_lkey in ft_larr:
+                            ft_vals = ft_larr[ft_lkey]
+                        elif ft_tsym in ft_uarr:
+                            ft_vals = list(ft_uarr[ft_tsym]) + [
+                                v for v in (
+                                    global_const_writes.get(ft_tsym, ())
+                                    if ft_tsym in any_obs.get("global_integer_arrays", {})
+                                    else ft_larr.get(f"<global>::{ft_tsym}", ())
+                                )
+                                if v not in ft_uarr[ft_tsym]
+                            ]
+                        elif ft_tsym in global_arrays:
+                            ft_base = global_arrays[ft_tsym][1]
+                            ft_vals = list(ft_base) + [
+                                v for v in global_const_writes.get(ft_tsym, ()) if v not in ft_base
+                            ]
+                        elif f"<global>::{ft_tsym}" in ft_larr:
+                            ft_vals = [0] + [v for v in ft_larr[f"<global>::{ft_tsym}"] if v != 0]
+                        else:
+                            ft_vals = ()
+                        ft_guarded = set(ft.get("guarded_sentinels", ()))
+                        ft_delta = int(ft.get("offset_delta", 0))
+                        ft_bc = ft.get("base_casts", ())
+                        ft_oc = ft.get("casts", ())
+                        for fv in ft_vals:
+                            if fv in ft_guarded:
+                                continue
+                            fe = _apply_c_int_casts(_apply_c_int_casts(fv, ft_bc) + ft_delta, ft_oc)
+                            if fe not in rf_vals_tr:
+                                rf_vals_tr.append(fe)
+                values = rf_vals_tr if rf_vals_tr else None
             elif f"<global>::{sym}" in local_arrays:
                 values = [0] + [v for v in local_arrays[f"<global>::{sym}"] if v != 0]
             else:
