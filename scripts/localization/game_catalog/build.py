@@ -1695,16 +1695,18 @@ def admit_english_catalog(
     )
     validate_english_source_header(english_entries, target_header_path)
     try:
-        portrait_map = load_portrait_operand_map(
-            portrait_map_path, repo_root=portrait_root_path,
-        )
-    except ControlStreamError as error:
+        valid_portrait_ids = load_valid_portrait_ids(portrait_root_path)
+    except Exception as error:
         raise GameCatalogError(str(error)) from error
+    # Native English [LoadFace] operands encode `fid + 0x100` (src/scene.c) plus 0xFFFF (FID_Active);
+    # validate directly against the active portrait registry without pinning the FE8J remap table.
+    valid_face_operands = frozenset(
+        pid + 0x100 for pid in valid_portrait_ids if pid > 0
+    ) | frozenset((0xFFFF,))
 
     compiled_models = None
     reference_validation = None
     if compile_context_path is not None:
-        valid_portrait_ids = load_valid_portrait_ids(portrait_root_path)
         compiled_models, reference_validation = validate_compiled_references(
             compile_context_path,
             target_count=target_count,
@@ -1802,7 +1804,7 @@ def admit_english_catalog(
             stream = validate_english_control_stream(
                 payload,
                 target_id=entry.target_id,
-                portrait_map=portrait_map,
+                valid_face_operands=valid_face_operands,
                 native_english=True,
             )
             max_payload_bytes = max(max_payload_bytes, storage["payload_bytes"])

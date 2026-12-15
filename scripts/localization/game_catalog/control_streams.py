@@ -741,7 +741,8 @@ def validate_english_control_stream(
     payload: bytes,
     *,
     target_id: int,
-    portrait_map: PortraitOperandMap,
+    portrait_map: PortraitOperandMap | None = None,
+    valid_face_operands: Set[int] | None = None,
     native_english: bool = True,
 ) -> Dict[str, int]:
     """Validate control syntax, supported opcodes, and portrait operands for English payloads."""
@@ -753,10 +754,15 @@ def validate_english_control_stream(
         strict_opcodes=True,
     )
     faces = _face_operands(tokens)
+    allowed_faces = (
+        valid_face_operands
+        if valid_face_operands is not None
+        else (portrait_map.valid_target_operands if portrait_map is not None else frozenset())
+    )
     invalid_faces = [
         operand
         for operand in faces
-        if operand not in portrait_map.valid_target_operands
+        if operand not in allowed_faces
     ]
     if invalid_faces:
         raise ControlStreamError(
