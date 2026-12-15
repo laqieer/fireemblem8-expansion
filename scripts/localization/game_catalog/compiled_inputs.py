@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 15
+OBSERVATION_SCHEMA_VERSION = 16
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _UNKNOWN_QUEUE_TAG = "__unknown_queue__"
@@ -995,6 +995,9 @@ def _collect_struct_fields(
         if "DW_AT_bit_size" in child["attrs"]:
             if member_name not in MESSAGE_FIELD_NAMES:
                 continue
+            _, bf_typedefs = _unwrap_type(dies, member_type_off)
+            if any(td in _EXCLUDED_TYPEDEFS for td in bf_typedefs):
+                continue
             bit_size = _parse_dwarf_int(child["attrs"].get("DW_AT_bit_size"))
             spec = _scalar_int_spec(dies, member_type_off)
             if bit_size is None or bit_size <= 0 or spec is None:
@@ -1193,9 +1196,9 @@ _MAX_LOOP_SLOT_VALUES = 256
 _MAX_EVENT_CALL_DEPTH = 8
 
 
-def _eval_event_branch(sub: int, v1: int | None, v2: int | None) -> bool | None:
+def _eval_event_branch(sub: int, v1: Any, v2: Any) -> bool | None:
     """Evaluate Event0C_Branch (src/eventscr.c:381-435) when both operands are known constants."""
-    if v1 is None or v2 is None or v1 == _WIDENED_SLOT or v2 == _WIDENED_SLOT:
+    if not isinstance(v1, int) or not isinstance(v2, int) or v1 == _WIDENED_SLOT or v2 == _WIDENED_SLOT:
         return None
     a = v1 - 0x100000000 if (v1 & 0x80000000) else v1
     b = v2 - 0x100000000 if (v2 & 0x80000000) else v2
@@ -1224,17 +1227,20 @@ def _slot_get(slots: tuple[tuple[int, int], ...], idx: int) -> int | None:
 
 
 def _slot_set(
-    slots: tuple[tuple[int, int], ...],
+    slots: tuple[tuple[int, Any], ...],
     idx: int,
-    val: int | None,
+    val: Any,
     *,
     live_slots: frozenset[int] = _TRACKED_EVENT_SLOTS,
-) -> tuple[tuple[int, int], ...]:
+) -> tuple[tuple[int, Any], ...]:
     if idx not in live_slots:
         return slots
     filtered = [(k, v) for k, v in slots if k != idx]
     if val is not None:
-        stored = _WIDENED_SLOT if val == _WIDENED_SLOT else (val & 0xFFFFFFFF)
+        if isinstance(val, int):
+            stored: Any = _WIDENED_SLOT if val == _WIDENED_SLOT else (val & 0xFFFFFFFF)
+        else:
+            stored = val
         filtered.append((idx, stored))
         filtered.sort()
     return tuple(filtered)

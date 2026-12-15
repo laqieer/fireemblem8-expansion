@@ -3734,6 +3734,55 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
                 validate_compiled_references(ctx, target_count=3)
 
+            # 19 (Round-33):
+            # (a) Excluded typedef bitfield `ExpansionMsgId msgId : 16` is ignored without raising
+            #     a malformed bitfield-layout error (4923201390)!
+            src_ext.write_text('#include "global.h"\n', encoding="ascii")
+            src.write_text(
+                '#include "global.h"\n'
+                "typedef u16 ExpansionMsgId;\n"
+                "struct ExpBf { ExpansionMsgId msgId : 16; };\n"
+                "const struct ExpBf gExpBf = { .msgId = 99 };\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
+            # (b) ASMC + SDEQUEUE into a non-text slot preserves tagged unknown without TypeError (4923201444)!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern void SomeNonTextAsmc(struct EventEngineProc *proc);\n"
+                "const EventScr gDequeueUnused[] = {\n"
+                "    ASMC(SomeNonTextAsmc)\n"
+                "    SDEQUEUE(EVT_SLOT_1)\n"
+                "    BNE(1, EVT_SLOT_1, EVT_SLOT_0)\n"
+                "    LABEL(1)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
+            # (c) Exact 10-byte playerName limit: 245 ASCII + [Tact][X] == 256B passes, 246B fails (4923201474)!
+            from scripts.localization.game_catalog.control_streams import (
+                ControlStreamError,
+                validate_final_payload_storage,
+            )
+            validate_final_payload_storage(
+                b"A" * 245 + b"\x80\x20\x00",
+                source_name="tact-exact-256",
+                max_storage_bytes=0x1000,
+                english_native_buffers=True,
+                force_tact_transform=True,
+            )
+            with self.assertRaisesRegex(ControlStreamError, r"exceed the 0x100-byte transform buffer"):
+                validate_final_payload_storage(
+                    b"A" * 246 + b"\x80\x20\x00",
+                    source_name="tact-over-257",
+                    max_storage_bytes=0x1000,
+                    english_native_buffers=True,
+                    force_tact_transform=True,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
