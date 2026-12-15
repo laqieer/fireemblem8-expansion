@@ -38,13 +38,23 @@ class GradoM1VerticalSliceTests(unittest.TestCase):
     def test_map_walkability_negative_control_rejects_wall_spawn(self) -> None:
         mod = _load_m1()
         ch00_src = (ROOT / "examples/restoration-of-grado/src/ch00_events.c").read_text(encoding="utf-8")
-        # Move Amelia's opening spawn (2, 5) onto impassable (0, 0) wall corner to prove fail-closed validation.
-        bad_src, replaced = re.subn(r"(\.xPosition\s*=\s*)2(\s*,\s*\.yPosition\s*=\s*)5", r"\g<1>0\g<2>0", ch00_src, count=1)
+        # Also exercise reordered yPosition-before-xPosition with hex literals (4929068802)
+        # AND clean-checkout TileConfiguration5.S without any built .bin output (4929068671)!
+        bad_src, replaced = re.subn(
+            r"\.xPosition\s*=\s*2\s*,\s*\.yPosition\s*=\s*5",
+            ".yPosition = 0x0, .xPosition = 0x0",
+            ch00_src,
+            count=1,
+        )
         self.assertEqual(replaced, 1)
         with tempfile.TemporaryDirectory(prefix="grado-m1-badmap-") as tmp:
             tmp_root = Path(tmp)
             (tmp_root / "include").symlink_to(ROOT / "include")
-            (tmp_root / "graphics").symlink_to(ROOT / "graphics")
+            # Expose ONLY committed TileConfiguration5.S and CH00.bin (no generated TileConfiguration5.bin).
+            gmap = tmp_root / "graphics/map"
+            gmap.mkdir(parents=True)
+            (gmap / "TileConfiguration5.S").symlink_to(ROOT / "graphics/map/TileConfiguration5.S")
+            (gmap / "layout").symlink_to(ROOT / "graphics/map/layout")
             (tmp_root / "examples/restoration-of-grado/assets").mkdir(parents=True)
             (tmp_root / "examples/restoration-of-grado/assets/maps").symlink_to(
                 ROOT / "examples/restoration-of-grado/assets/maps"
@@ -55,6 +65,11 @@ class GradoM1VerticalSliceTests(unittest.TestCase):
             (src_dir / "ch02_events.c").symlink_to(ROOT / "examples/restoration-of-grado/src/ch02_events.c")
             with self.assertRaisesRegex(mod.M1VerificationError, "impassable terrain"):
                 mod.check_map_walkability(tmp_root)
+            # Positive clean-checkout control with unmodified ch00_events.c and ONLY TileConfiguration5.S:
+            (src_dir / "ch00_events.c").write_text(ch00_src, encoding="utf-8")
+            clean_rep = mod.check_map_walkability(tmp_root)
+            self.assertTrue(clean_rep["ch00_altar_throne"])
+            self.assertTrue(clean_rep["ch02_dais_throne"])
 
     def test_roster_matches_generator_and_binds_original_portraits(self) -> None:
         mod = _load_m1()

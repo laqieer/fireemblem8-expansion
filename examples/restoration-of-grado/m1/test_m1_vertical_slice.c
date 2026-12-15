@@ -8,6 +8,8 @@
 #include "bmdifficulty.h"
 #include "bmitem.h"
 #include "bmmind.h"
+#include "eventscript.h"
+#include "hardware.h"
 #include "uimenu.h"
 #include "bmmenu.h"
 #include "bmunit.h"
@@ -210,10 +212,30 @@ int LoadUnits(const struct UnitDefinition * defs)
         u->yPos = d->yPosition;
         u->ai1 = d->ai[0];
         u->ai2 = d->ai[1];
+        {
+            int k;
+            for (k = 0; k < 4; k++)
+                u->items[k] = d->items[k];
+            u->items[4] = 0;
+        }
+        if (d->itemDrop)
+            u->state |= US_DROP_ITEM;
         u->state &= ~(US_DEAD | US_NOT_DEPLOYED | US_UNAVAILABLE);
         idx++;
     }
     return idx;
+}
+
+static u16 TestUnitLastItem(const struct Unit * u)
+{
+    int i;
+    u16 last = 0;
+    for (i = 0; i < 5; i++)
+    {
+        if (u->items[i] != 0)
+            last = u->items[i];
+    }
+    return last;
 }
 
 /* Stubs required by linked providers (bmdifficulty.c, bmmenu.c, native_flags.c). */
@@ -299,6 +321,60 @@ void ExpansionBgm_Start(int songId, struct MusicPlayerInfo * player)
 CONST_DATA EventScr EventScr_GameOver[] = {
     0
 };
+
+CONST_DATA EventListScr EventScr_CommonPrep[] = {
+    0
+};
+
+struct LCDControlBuffer gLCDControlBuffer;
+
+void SetBlendConfig(u16 effect, u8 coeffA, u8 coeffB, u8 blendY)
+{
+    (void)effect;
+    (void)coeffA;
+    (void)coeffB;
+    (void)blendY;
+}
+
+bool IsUnitMagicSealed(struct Unit * unit)
+{
+    (void)unit;
+    return FALSE;
+}
+
+/* Decode real compiled 32-bit EventListScr words from locationBasedEvents safely on 64-bit hosts. */
+int __wrap_GetAvailableTileEventCommand(s8 x, s8 y)
+{
+    const struct ChapterEventGroup * grp = GetChapterEventDataPointer(gPlaySt.chapterIndex);
+    const EventListScr * scr;
+
+    if (grp == NULL || grp->locationBasedEvents == NULL)
+        return TILE_COMMAND_NONE;
+
+    scr = grp->locationBasedEvents;
+    while ((scr[0] & 0xFFFFu) != EVT_LIST_CMD_END)
+    {
+        u16 cmd = (u16)(scr[0] & 0xFFFFu);
+        u16 flag = (u16)((scr[0] >> 16) & 0xFFFFu);
+        if (cmd == EVT_LIST_CMD_LOCA || cmd == EVT_LIST_CMD_VILL || cmd == EVT_LIST_CMD_SHOP)
+        {
+            s8 ex = (s8)(scr[2] & 0xFFu);
+            s8 ey = (s8)((scr[2] >> 8) & 0xFFu);
+            u8 tcmd = (u8)((scr[2] >> 16) & 0xFFu);
+            if (ex == x && ey == y && (flag == 0 || !CheckFlag(flag)))
+                return tcmd;
+        }
+        scr += 3;
+    }
+    return TILE_COMMAND_NONE;
+}
+
+static u8 sTestBmMapTerrainRows[16][16];
+static u8 * sTestBmMapTerrainPtrs[16];
+u8 ** gBmMapTerrain = sTestBmMapTerrainPtrs;
+
+u8 VisitCommandUsability(const struct MenuItemDef * def, int number);
+u8 ArmoryCommandUsability(const struct MenuItemDef * def, int number);
 
 struct ExtraMapInfo * gExtraMapInfo = NULL;
 const void * gChapterDataAssetTable[0x100] = { 0 };
@@ -509,6 +585,12 @@ static void RunTestCh00RetreatAndLeadership(void)
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH00_CORTEGE_LOST, CHAPTER_L_PROLOGUE, &val) == GRADO_STATE_VALUE_VALID && val == 1);
     EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
 
+    /* Regression (4929068974): subsequent post-action checks must clear EVT_SLOT_C to 0
+     * even when a prior ASMC left EVT_SLOT_C == 1, so the loss scene never replays. */
+    gEventSlots[EVT_SLOT_C] = 1;
+    GradoCh00_CheckCortegeStatus();
+    EXPECT(gEventSlots[EVT_SLOT_C] == 0);
+
     /* Only Amelia defeat sets EVFLAG_GAMEOVER */
     DisplayDefeatTalkForPid(GRADO_CHAR_AMELIA);
     EXPECT(CheckFlag(EVFLAG_GAMEOVER));
@@ -516,31 +598,76 @@ static void RunTestCh00RetreatAndLeadership(void)
 
 /* -------------------------------------------------------------------------
  * TEST-CH02-MAIN & TEST-CH02-STATE: all three CHOICE-LEGITIMACY outcomes
- * (CENTRAL / COUNCIL / LOCAL), X3/X4 faction flips, shop timing, R1/R2 waves,
- * single-commit idempotency, Roderich withdrawal, Odo/Perrin recruitment,
- * +500G civic house, Seize authority, and Knoll end-join.
+ * (CENTRAL / COUNCIL / LOCAL) across Easy / Normal / Hard difficulties,
+ * 7 nonzero deployment slots, CH-00->CH-02 carryover + Reva spawn,
+ * Drus Steel Lance drop order, confirm/back cancel safety, Visit/Armory
+ * usability, Civic House trigger flag separation, R1/R2 waves, and Knoll.
  * ------------------------------------------------------------------------- */
-static void RunTestCh02ChoiceBranch(u16 choice, int expectGreenAfter, int expectShopTurn, int expectR1Delta, int expectR2T4Delta)
+static void RunTestCh02ChoiceBranch(u16 choice, int expectGreenAfter, int expectShopTurn, int diffBits)
 {
     u16 val = 0;
     int redBefore, redAfter;
     int goldBefore;
+    int deployCount = 0;
+    const struct UnitDefinition * d;
+    struct Unit * drus;
+    struct Unit * amelia;
+    int isEasy = ((diffBits & PLAY_FLAG_HARD) == 0 && (diffBits & PLAY_FLAG_TUTORIAL) != 0);
+    int isHard = ((diffBits & PLAY_FLAG_HARD) != 0);
+    int expectInitRed = isEasy ? 5 : 6; /* 2 wavering + (3 Easy or 4 Normal/Hard) */
+    int expectR1Delta = (choice == GRADO_LEGITIMACY_CENTRAL || isEasy) ? 1 : (isHard ? 3 : 2);
+    int expectR2T4Delta = (choice == GRADO_LEGITIMACY_LOCAL) ? (isHard ? 3 : 2) : 0;
+    int expectR2T5Delta = (choice == GRADO_LEGITIMACY_LOCAL && !isEasy) ? (isHard ? 3 : 2) : 0;
 
-    ResetTestWorld(CHAPTER_L_2, 0);
+    ResetTestWorld(CHAPTER_L_2, diffBits);
     EXPECT(GetROMChapterStruct(CHAPTER_L_2)->goalWindowDataType == GOAL_TYPE_SEIZE);
     EXPECT(GetChapterEventDataPointer(CHAPTER_L_2) == &gGradoCh02Events);
 
-    /* Carry over active CH00 blue trio */
+    /* Regression (4929069046): all 7 CH-02 deployment entries are nonzero before { 0 }. */
+    for (d = gGradoCh02Events.playerUnitsInNormal; d->charIndex != 0; d++)
+        deployCount++;
+    EXPECT(deployCount == 7);
+
+    /* Carry over active CH00 blue trio (with Amelia modified HP to prove no reinit!) */
     GradoCh00_InitOpeningState();
+    amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    EXPECT(amelia != NULL);
+    amelia->level = 4;
     GradoCh00_RecordClear();
-    ResetChapterOnly(CHAPTER_L_2, 0);
+    ResetChapterOnly(CHAPTER_L_2, diffBits);
 
     GradoCh02_InitOpeningState();
+    /* Regression (4929069155): Reva spawns on CH-00->CH-02 carryover without reinitializing Amelia! */
+    EXPECT(GetUnitFromCharId(GRADO_CHAR_REVA) != NULL);
+    EXPECT(GetUnitFromCharId(GRADO_CHAR_AMELIA)->level == 4);
     EXPECT(CountFactionUnits(FACTION_GREEN, 0) == 3); /* Ingrid, Odo, Perrin */
-    EXPECT(CountFactionUnits(FACTION_RED, 0) == 6);   /* X3, X4, X5, X6, X7, Drus */
+    EXPECT(CountFactionUnits(FACTION_RED, 0) == expectInitRed);
     EXPECT(GradoCh02_IsIngridAlive() == 1);
     EXPECT(GradoCh02_IsDuesselActive() == 1);
     EXPECT(GradoCh02_IsShopOpen() == 0);
+
+    /* Regression (4929069103): Drus carries ITEM_LANCE_STEEL in last item slot for US_DROP_ITEM! */
+    drus = GetUnitFromCharId(GRADO_CHAR_BOSS_CH02_DRUS);
+    EXPECT(drus != NULL);
+    EXPECT(drus->level == (isEasy ? 7 : 8));
+    EXPECT((drus->state & US_DROP_ITEM) != 0);
+    EXPECT(TestUnitLastItem(drus) == ITEM_LANCE_STEEL);
+
+    /* Regression (4929069485): Civic Hall (13,5) Visit works on interior floor; Armory (1,10) hidden while closed. */
+    {
+        int y;
+        for (y = 0; y < 16; y++)
+            sTestBmMapTerrainPtrs[y] = sTestBmMapTerrainRows[y];
+        sTestBmMapTerrainRows[5][13] = 0x17; /* TERRAIN_FLOOR_REGULAR */
+        sTestBmMapTerrainRows[10][1] = 0x02; /* TERRAIN_ROAD */
+    }
+    gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    gActiveUnit->xPos = 13;
+    gActiveUnit->yPos = 5;
+    EXPECT(VisitCommandUsability(NULL, 0) == MENU_ENABLED);
+    gActiveUnit->xPos = 1;
+    gActiveUnit->yPos = 10;
+    EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_NOTSHOWN);
 
     /* Seize authority: Amelia AND active Duessel allowed, Natasha rejected */
     EXPECT(CanUnitSeize(GetUnitFromCharId(GRADO_CHAR_AMELIA)));
@@ -550,11 +677,24 @@ static void RunTestCh02ChoiceBranch(u16 choice, int expectGreenAfter, int expect
     /* Turn 2: Roderich challenge spawns Roderich + 2 guards (3 red units) */
     GradoCh02_RecordRoderichSeenAndOmen();
     EXPECT(GetUnitFromCharId(GRADO_CHAR_RODERICH) != NULL);
-    EXPECT(CountFactionUnits(FACTION_RED, 0) == 9);
+    EXPECT(CountFactionUnits(FACTION_RED, 0) == expectInitRed + 3);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH02_RODERICH_SEEN, CHAPTER_L_2, &val) == GRADO_STATE_VALUE_VALID && val == 1);
 
-    /* Apply CHOICE-LEGITIMACY */
-    GradoCh02_ApplyLegitimacyChoice(choice);
+    /* Regression (4929069345): selecting a pending choice then canceling leaves state, garrison, and shop untouched! */
+    GradoCh02_SelectPendingLegitimacy(GRADO_LEGITIMACY_CENTRAL);
+    EXPECT(GradoCh02_GetPendingLegitimacy() == GRADO_LEGITIMACY_CENTRAL);
+    EXPECT(GradoCh02_IsShopOpen() == 0);
+    EXPECT(CountFactionUnits(FACTION_GREEN, 0) == 3);
+    EXPECT(GradoCh02_ConfirmPendingLegitimacy(FALSE) == 0);
+    EXPECT(GradoCh02_GetPendingLegitimacy() == GRADO_LEGITIMACY_UNSET);
+    EXPECT(GradoCh02_IsShopOpen() == 0);
+    EXPECT(CountFactionUnits(FACTION_GREEN, 0) == 3);
+    val = 99;
+    EXPECT(GradoState_ReadSymbol(GRADO_STATE_LEGITIMACY, CHAPTER_L_2, &val) == GRADO_STATE_VALUE_UNSET);
+
+    /* Now select & affirmatively confirm the actual target choice */
+    GradoCh02_SelectPendingLegitimacy(choice);
+    EXPECT(GradoCh02_ConfirmPendingLegitimacy(TRUE) == 1);
     EXPECT(GradoState_ReadSymbol(GRADO_STATE_LEGITIMACY, CHAPTER_L_2, &val) == GRADO_STATE_VALUE_VALID && val == choice);
     EXPECT(CountFactionUnits(FACTION_GREEN, 0) == expectGreenAfter);
 
@@ -567,7 +707,7 @@ static void RunTestCh02ChoiceBranch(u16 choice, int expectGreenAfter, int expect
     EXPECT(GetUnitFromCharId(GRADO_CHAR_RODERICH) == NULL);
     EXPECT(CountFactionUnits(FACTION_RED, GRADO_CHAR_CH02_RODERICH_GUARD) == 0);
 
-    /* Shop opening turn matches choice (CENTRAL: T2 immediate, COUNCIL: T4, LOCAL: T5) */
+    /* Shop opening turn matches choice (CENTRAL: T2 immediate, COUNCIL: T4, LOCAL: T5) + Armory usability flips ENABLED! */
     if (expectShopTurn == 2)
     {
         EXPECT(GradoCh02_IsShopOpen() == 1);
@@ -582,21 +722,32 @@ static void RunTestCh02ChoiceBranch(u16 choice, int expectGreenAfter, int expect
         GradoCh02_TryOpenShopForTurn(5);
         EXPECT(GradoCh02_IsShopOpen() == 1);
     }
+    gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    gActiveUnit->xPos = 1;
+    gActiveUnit->yPos = 10;
+    EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_ENABLED);
 
-    /* Turn 3 R1 reinforcements (CENTRAL: 1, COUNCIL/LOCAL: 2) */
+    /* Turn 3 R1 reinforcements (difficulty & choice scaled) */
     redBefore = CountFactionUnits(FACTION_RED, 0);
     GradoCh02_SpawnReinforceWave1();
     redAfter = CountFactionUnits(FACTION_RED, 0);
     EXPECT(redAfter - redBefore == expectR1Delta);
 
-    /* Turn 4 R2 reinforcements (LOCAL only: +2) */
+    /* Turn 4 & Turn 5 R2 reinforcements (LOCAL only, difficulty scaled) */
     redBefore = CountFactionUnits(FACTION_RED, 0);
     GradoCh02_SpawnReinforceWave2(4);
     redAfter = CountFactionUnits(FACTION_RED, 0);
     EXPECT(redAfter - redBefore == expectR2T4Delta);
 
-    /* Civic house +500G is granted once (idempotent) */
+    redBefore = CountFactionUnits(FACTION_RED, 0);
+    GradoCh02_SpawnReinforceWave2(5);
+    redAfter = CountFactionUnits(FACTION_RED, 0);
+    EXPECT(redAfter - redBefore == expectR2T5Delta);
+
+    /* Regression (4929069411): StartEventFromInfo pre-sets House trigger flag EVFLAG_TMP(20)
+     * BEFORE executing the script; GrantCivicFunds must still award +500G once! */
     goldBefore = gPlaySt.partyGoldAmount;
+    SetFlag(EVFLAG_TMP(20));
     GradoCh02_GrantCivicFunds();
     EXPECT(gPlaySt.partyGoldAmount == goldBefore + 500);
     GradoCh02_GrantCivicFunds();
@@ -664,11 +815,17 @@ static void RunTestCh02RetreatAndSoftlockSafety(void)
 
 int main(void)
 {
+    static const int kDiffs[3] = { PLAY_FLAG_TUTORIAL, 0, PLAY_FLAG_HARD };
+    int d;
+
     RunTestCh00MainAndDifficulty();
     RunTestCh00RetreatAndLeadership();
-    RunTestCh02ChoiceBranch(GRADO_LEGITIMACY_CENTRAL, 5, 2, 1, 0);
-    RunTestCh02ChoiceBranch(GRADO_LEGITIMACY_COUNCIL, 3, 4, 2, 0);
-    RunTestCh02ChoiceBranch(GRADO_LEGITIMACY_LOCAL,   3, 5, 2, 2);
+    for (d = 0; d < 3; d++)
+    {
+        RunTestCh02ChoiceBranch(GRADO_LEGITIMACY_CENTRAL, 5, 2, kDiffs[d]);
+        RunTestCh02ChoiceBranch(GRADO_LEGITIMACY_COUNCIL, 3, 4, kDiffs[d]);
+        RunTestCh02ChoiceBranch(GRADO_LEGITIMACY_LOCAL,   3, 5, kDiffs[d]);
+    }
     RunTestCh02RetreatAndSoftlockSafety();
 
     printf("{\"status\":\"ok\",\"contracts\":[\"TEST-CH00-MAIN\",\"TEST-CH00-RETREAT\",\"TEST-CH00-STATE\",\"TEST-CH02-MAIN\",\"TEST-CH02-RETREAT\",\"TEST-CH02-STATE\"],\"choice_branches\":3,\"difficulties\":3}\n");

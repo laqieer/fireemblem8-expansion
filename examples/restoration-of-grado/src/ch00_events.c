@@ -503,7 +503,10 @@ void GradoCh00_CheckCortegeStatus(void)
 
     if (GradoState_ReadSymbol(GRADO_FLAG_CH00_CORTEGE_LOST, CHAPTER_L_PROLOGUE, &alreadyLost)
         == GRADO_STATE_VALUE_VALID && alreadyLost != 0)
+    {
+        gEventSlots[EVT_SLOT_C] = 0;
         return;
+    }
 
     for (i = FACTION_GREEN + 1; i < FACTION_RED; i++)
     {

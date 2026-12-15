@@ -1,6 +1,8 @@
 #define GetPlayerLeaderPid GradoNative_GetPlayerLeaderPid
+#define InitPrepScreenCursorPosition GradoNative_InitPrepScreenCursorPosition
 #include "../../../src/prep_sallycursor.c"
 #undef GetPlayerLeaderPid
+#undef InitPrepScreenCursorPosition
 
 #include "../include/grado_roster.h"
 
@@ -26,4 +28,28 @@ int GetPlayerLeaderPid(void)
     }
 
     return GRADO_CHAR_AMELIA;
+}
+
+void InitPrepScreenCursorPosition(void)
+{
+    const struct UnitDefinition * uDef;
+    s8 x;
+    s8 y;
+
+    struct Unit * unit = GetUnitFromCharId(GetPlayerLeaderPid());
+
+    if (unit != NULL && PrepGetDeployedUnitAmt() != 0)
+    {
+        SetCursorMapPosition(unit->xPos, unit->yPos);
+    }
+    else
+    {
+        uDef = GetChapterAllyUnitDataPointer();
+        uDef = uDef + CalcForceDeployedUnitCounts();
+        GenUnitDefinitionFinalPosition(uDef, &x, &y, false);
+        SetCursorMapPosition(x, y);
+    }
+
+    gBmSt.camera.x = GetCameraCenteredX(gBmSt.playerCursor.x * 16);
+    gBmSt.camera.y = GetCameraCenteredY(gBmSt.playerCursor.y * 16);
 }

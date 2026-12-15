@@ -76,11 +76,30 @@ def _decompress_lz77(data: bytes) -> bytes:
 
 
 def _load_tileconfig5_terrains(repo_root: Path) -> bytes:
+    """Load the 1024-entry TileConfiguration5 terrain table from committed TileConfiguration5.S (clean-checkout safe)."""
+    src_s = repo_root / "graphics/map/TileConfiguration5.S"
+    if src_s.is_file():
+        terrains = _load_terrain_constants(repo_root)
+        values: list[int] = []
+        for raw_line in src_s.read_text(encoding="utf-8").splitlines():
+            line = raw_line.split("@", 1)[0].strip()
+            if not line.startswith(".byte"):
+                continue
+            for tok in line[len(".byte") :].split(","):
+                name = tok.strip()
+                if not name:
+                    continue
+                values.append(terrains[name] if name in terrains else int(name, 0))
+        if len(values) != 1024:
+            raise M1VerificationError(
+                f"{src_s} yielded {len(values)} terrain entries (expected 1024)"
+            )
+        return bytes(values)
     tc_path = repo_root / "graphics/map/TileConfiguration5.bin"
     if not tc_path.is_file():
         tc_lz = repo_root / "graphics/map/TileConfiguration5.bin.lz"
         if not tc_lz.is_file():
-            raise M1VerificationError(f"missing TileConfiguration5 asset: {tc_path}")
+            raise M1VerificationError(f"missing TileConfiguration5 source/asset under {repo_root / 'graphics/map'}")
         raw = _decompress_lz77(tc_lz.read_bytes())
     else:
         raw = tc_path.read_bytes()
@@ -135,21 +154,42 @@ def _decode_ch02_tmx(repo_root: Path) -> tuple[int, int, list[list[int]]]:
 
 
 def _extract_unit_coords(c_source: str) -> list[tuple[str, int, int]]:
+    """Extract all (array_name, xPosition, yPosition) from struct UnitDefinition initializers.
+
+    Parses each brace-delimited entry independently of field order and integer literal radix
+    (decimal, 0x hex, etc.) so reordered or hex spawns can never bypass walkability checks.
+    """
+    stripped = re.sub(r"/\*.*?\*/", " ", c_source, flags=re.DOTALL)
+    stripped = re.sub(r"//[^\n]*", " ", stripped)
     out: list[tuple[str, int, int]] = []
-    cur_arr = "<unknown>"
-    for m_arr in re.finditer(
-        r"static\s+const\s+struct\s+UnitDefinition\s+(\w+)\s*\[\]\s*=\s*\{(.*?)\};",
-        c_source,
-        re.S,
-    ):
+    arr_re = re.compile(r"struct\s+UnitDefinition\s+(\w+)\s*\[\s*\]\s*=\s*\{")
+    x_re = re.compile(r"\.xPosition\s*=\s*(-?(?:0[xX][0-9a-fA-F]+|\d+))")
+    y_re = re.compile(r"\.yPosition\s*=\s*(-?(?:0[xX][0-9a-fA-F]+|\d+))")
+    for m_arr in arr_re.finditer(stripped):
         cur_arr = m_arr.group(1)
-        body = m_arr.group(2)
-        for m_u in re.finditer(
-            r"\.xPosition\s*=\s*(\d+)\s*,\s*\.yPosition\s*=\s*(\d+)",
-            body,
-            re.S,
-        ):
-            out.append((cur_arr, int(m_u.group(1)), int(m_u.group(2))))
+        idx = m_arr.end()
+        depth = 1
+        entry_start: int | None = None
+        while idx < len(stripped) and depth > 0:
+            ch = stripped[idx]
+            if ch == "{":
+                if depth == 1:
+                    entry_start = idx + 1
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 1 and entry_start is not None:
+                    entry_body = stripped[entry_start:idx]
+                    xm = x_re.search(entry_body)
+                    ym = y_re.search(entry_body)
+                    if xm is not None or ym is not None:
+                        if xm is None or ym is None:
+                            raise M1VerificationError(
+                                f"{cur_arr}: UnitDefinition entry missing xPosition or yPosition"
+                            )
+                        out.append((cur_arr, int(xm.group(1), 0), int(ym.group(1), 0)))
+                    entry_start = None
+            idx += 1
     return out
 
 
@@ -345,7 +385,12 @@ def check_native_c_suite(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
 
         bin_path = td / "test_m1_vertical_slice"
         cp_l = subprocess.run(
-            common + [str(o) for o in objs] + ["-Wl,--gc-sections", "-o", str(bin_path)],
+            common + [str(o) for o in objs] + [
+                "-Wl,--gc-sections",
+                "-Wl,--wrap=GetAvailableTileEventCommand",
+                "-o",
+                str(bin_path),
+            ],
             cwd=repo_root,
             capture_output=True,
             text=True,

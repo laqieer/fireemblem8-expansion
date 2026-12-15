@@ -15,6 +15,7 @@
 #include "eventcall.h"
 #include "eventinfo.h"
 #include "eventscript.h"
+#include "hardware.h"
 #include "uimenu.h"
 #include "constants/chapters.h"
 #include "constants/characters.h"
@@ -25,6 +26,8 @@
 #include "constants/songs.h"
 #include "../include/grado_campaign_state.h"
 #include "../include/grado_roster.h"
+
+extern CONST_DATA EventListScr EventScr_CommonPrep[];
 
 /*
  * CH-02: An Empire Without an Emperor (DOC-CH02)
@@ -85,8 +88,10 @@ int GradoCh02_IsShopOpen(void)
     return FALSE;
 }
 
-/* 7 player deployment slots along walkable South Plaza road (row 10, cols 3..9). */
-static const struct UnitDefinition sGradoCh02PlayerUnits[] = {
+/* 7 nonzero player deployment slots along walkable South Plaza road (row 10, cols 3..9).
+ * FE8 Prep_ShowDeployableTiles/GetChapterAllyUnitCount terminate on charIndex == 0, so
+ * every deployment position must carry a nonzero charIndex before the final { 0 }. */
+static const struct UnitDefinition sGradoCh02PlayerDeploySlots[] = {
     {
         .charIndex = GRADO_CHAR_AMELIA,
         .classIndex = CLASS_RECRUIT,
@@ -124,28 +129,74 @@ static const struct UnitDefinition sGradoCh02PlayerUnits[] = {
         .items = { ITEM_BOW_IRON, ITEM_VULNERARY },
     },
     {
-        .charIndex = CHARACTER_NONE,
-        .classIndex = CLASS_CAVALIER,
+        .charIndex = GRADO_CHAR_ODO,
+        .classIndex = CLASS_ARMOR_KNIGHT,
         .allegiance = FACTION_ID_BLUE,
-        .level = 1,
+        .level = 4,
         .xPosition = 3,
         .yPosition = 10,
     },
     {
-        .charIndex = CHARACTER_NONE,
+        .charIndex = GRADO_CHAR_PERRIN,
         .classIndex = CLASS_CAVALIER,
         .allegiance = FACTION_ID_BLUE,
-        .level = 1,
+        .level = 3,
         .xPosition = 8,
         .yPosition = 10,
     },
     {
-        .charIndex = CHARACTER_NONE,
-        .classIndex = CLASS_CAVALIER,
+        .charIndex = GRADO_CHAR_KNOLL,
+        .classIndex = CLASS_SHAMAN,
         .allegiance = FACTION_ID_BLUE,
-        .level = 1,
+        .level = 9,
         .xPosition = 9,
         .yPosition = 10,
+    },
+    { 0 },
+};
+
+/* Standalone CH-02 fallback party when CH-00 carryover units do not yet exist. */
+static const struct UnitDefinition sGradoCh02InitialPlayerUnits[] = {
+    {
+        .charIndex = GRADO_CHAR_AMELIA,
+        .classIndex = CLASS_RECRUIT,
+        .allegiance = FACTION_ID_BLUE,
+        .level = 1,
+        .xPosition = 5,
+        .yPosition = 10,
+        .items = { ITEM_LANCE_IRON, ITEM_VULNERARY },
+    },
+    {
+        .charIndex = GRADO_CHAR_DUESSEL,
+        .classIndex = CLASS_GREAT_KNIGHT,
+        .allegiance = FACTION_ID_BLUE,
+        .level = 8,
+        .xPosition = 4,
+        .yPosition = 10,
+        .items = { ITEM_LANCE_STEEL, ITEM_AXE_STEEL, ITEM_VULNERARY },
+    },
+    {
+        .charIndex = GRADO_CHAR_NATASHA,
+        .classIndex = CLASS_CLERIC,
+        .allegiance = FACTION_ID_BLUE,
+        .level = 1,
+        .xPosition = 6,
+        .yPosition = 10,
+        .items = { ITEM_STAFF_HEAL },
+    },
+    { 0 },
+};
+
+/* Reva joins at CH-02 opening on both CH-00 carryover and standalone CH-02 starts. */
+static const struct UnitDefinition sGradoCh02RevaJoin[] = {
+    {
+        .charIndex = GRADO_CHAR_REVA,
+        .classIndex = CLASS_ARCHER_F,
+        .allegiance = FACTION_ID_BLUE,
+        .level = 2,
+        .xPosition = 7,
+        .yPosition = 10,
+        .items = { ITEM_BOW_IRON, ITEM_VULNERARY },
     },
     { 0 },
 };
@@ -286,7 +337,7 @@ static const struct UnitDefinition sGradoCh02EnemyUnitsNormal[] = {
         .items = { ITEM_SWORD_IRON },
         .ai = { AI_A_00, AI_B_00, 0, 0 },
     },
-    /* B: BOSS-CH02-DRUS on Throne (14,1), drops Steel Lance */
+    /* B: BOSS-CH02-DRUS on Throne (14,1), drops Steel Lance (GetUnitLastItem -> last slot) */
     {
         .charIndex = GRADO_CHAR_BOSS_CH02_DRUS,
         .classIndex = CLASS_ARMOR_KNIGHT,
@@ -295,13 +346,13 @@ static const struct UnitDefinition sGradoCh02EnemyUnitsNormal[] = {
         .xPosition = 14,
         .yPosition = 1,
         .itemDrop = TRUE,
-        .items = { ITEM_LANCE_STEEL, ITEM_VULNERARY },
+        .items = { ITEM_VULNERARY, ITEM_LANCE_STEEL },
         .ai = { AI_A_03, AI_B_03, 0, 0 },
     },
     { 0 },
 };
 
-/* Easy mode drops X5 and lowers Drus to Lv 7 (retains Steel Lance drop). */
+/* Easy mode drops X5 and lowers Drus to Lv 7 (retains Steel Lance drop as last item). */
 static const struct UnitDefinition sGradoCh02EnemyUnitsEasy[] = {
     {
         .charIndex = GRADO_CHAR_CH02_OATHSWORN,
@@ -331,7 +382,7 @@ static const struct UnitDefinition sGradoCh02EnemyUnitsEasy[] = {
         .xPosition = 14,
         .yPosition = 1,
         .itemDrop = TRUE,
-        .items = { ITEM_LANCE_STEEL, ITEM_VULNERARY },
+        .items = { ITEM_VULNERARY, ITEM_LANCE_STEEL },
         .ai = { AI_A_03, AI_B_03, 0, 0 },
     },
     { 0 },
@@ -534,7 +585,12 @@ void GradoCh02_InitOpeningState(void)
     }
 
     if (GetUnitFromCharId(GRADO_CHAR_AMELIA) == NULL)
-        LoadUnits(sGradoCh02PlayerUnits);
+        LoadUnits(sGradoCh02InitialPlayerUnits);
+
+    /* Always instantiate Reva at CH-02 opening (including on CH-00 -> CH-02 carryover
+     * where Amelia already exists), without reinitializing returning CH-00 units. */
+    if (GetUnitFromCharId(GRADO_CHAR_REVA) == NULL)
+        LoadUnits(sGradoCh02RevaJoin);
 
     GradoCh02_EnforcePreRetreat();
 
@@ -769,12 +825,48 @@ void GradoCh02_RecordClear(void)
     GradoState_WriteSymbol(GRADO_FLAG_CH02_CLEAR, CHAPTER_L_2, 1);
 }
 
-/* Native 3-option CHOICE-LEGITIMACY menu (CENTRAL / COUNCIL / LOCAL). */
+/* Pending (uncommitted) legitimacy selection held until explicit affirmative confirmation. */
+static EWRAM_DATA u16 sGradoCh02PendingLegitimacy = GRADO_LEGITIMACY_UNSET;
+
+void GradoCh02_SelectPendingLegitimacy(u16 choice)
+{
+    if (choice >= GRADO_LEGITIMACY_CENTRAL && choice <= GRADO_LEGITIMACY_LOCAL)
+        sGradoCh02PendingLegitimacy = choice;
+    else
+        sGradoCh02PendingLegitimacy = GRADO_LEGITIMACY_UNSET;
+    gEventSlots[EVT_SLOT_C] = sGradoCh02PendingLegitimacy;
+}
+
+u16 GradoCh02_GetPendingLegitimacy(void)
+{
+    return sGradoCh02PendingLegitimacy;
+}
+
+int GradoCh02_ConfirmPendingLegitimacy(int confirmed)
+{
+    if (confirmed
+        && sGradoCh02PendingLegitimacy >= GRADO_LEGITIMACY_CENTRAL
+        && sGradoCh02PendingLegitimacy <= GRADO_LEGITIMACY_LOCAL)
+    {
+        u16 chosen = sGradoCh02PendingLegitimacy;
+        sGradoCh02PendingLegitimacy = GRADO_LEGITIMACY_UNSET;
+        GradoCh02_ApplyLegitimacyChoice(chosen);
+        gEventSlots[EVT_SLOT_C] = 1;
+        return TRUE;
+    }
+
+    /* Cancellation leaves campaign state untouched and returns to the 3-way choice. */
+    sGradoCh02PendingLegitimacy = GRADO_LEGITIMACY_UNSET;
+    gEventSlots[EVT_SLOT_C] = 0;
+    return FALSE;
+}
+
+/* Native 3-option CHOICE-LEGITIMACY menu (sets pending choice only; B stays on menu). */
 static u8 GradoCh02_ChoiceSelectCentral(struct MenuProc * menu, struct MenuItemProc * item)
 {
     (void)menu;
     (void)item;
-    GradoCh02_ApplyLegitimacyChoice(GRADO_LEGITIMACY_CENTRAL);
+    GradoCh02_SelectPendingLegitimacy(GRADO_LEGITIMACY_CENTRAL);
     return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A | MENU_ACT_CLEAR;
 }
 
@@ -782,7 +874,7 @@ static u8 GradoCh02_ChoiceSelectCouncil(struct MenuProc * menu, struct MenuItemP
 {
     (void)menu;
     (void)item;
-    GradoCh02_ApplyLegitimacyChoice(GRADO_LEGITIMACY_COUNCIL);
+    GradoCh02_SelectPendingLegitimacy(GRADO_LEGITIMACY_COUNCIL);
     return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A | MENU_ACT_CLEAR;
 }
 
@@ -790,16 +882,31 @@ static u8 GradoCh02_ChoiceSelectLocal(struct MenuProc * menu, struct MenuItemPro
 {
     (void)menu;
     (void)item;
-    GradoCh02_ApplyLegitimacyChoice(GRADO_LEGITIMACY_LOCAL);
+    GradoCh02_SelectPendingLegitimacy(GRADO_LEGITIMACY_LOCAL);
     return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A | MENU_ACT_CLEAR;
 }
 
-static u8 GradoCh02_ChoiceCancelDefault(struct MenuProc * menu, struct MenuItemProc * item)
+static u8 GradoCh02_ChoiceBlockBPress(struct MenuProc * menu, struct MenuItemProc * item)
 {
     (void)menu;
     (void)item;
-    GradoCh02_ApplyLegitimacyChoice(GRADO_LEGITIMACY_COUNCIL);
+    return MENU_ACT_SND6B;
+}
+
+static u8 GradoCh02_ConfirmYes(struct MenuProc * menu, struct MenuItemProc * item)
+{
+    (void)menu;
+    (void)item;
+    GradoCh02_ConfirmPendingLegitimacy(TRUE);
     return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6A | MENU_ACT_CLEAR;
+}
+
+static u8 GradoCh02_ConfirmNo(struct MenuProc * menu, struct MenuItemProc * item)
+{
+    (void)menu;
+    (void)item;
+    GradoCh02_ConfirmPendingLegitimacy(FALSE);
+    return MENU_ACT_SKIPCURSOR | MENU_ACT_END | MENU_ACT_SND6B | MENU_ACT_CLEAR;
 }
 
 static CONST_DATA struct MenuItemDef sGradoCh02LegitimacyMenuItems[] = {
@@ -834,12 +941,56 @@ static CONST_DATA struct MenuDef sGradoCh02LegitimacyMenuDef = {
     .rect = { 6, 4, 18, 0 },
     .style = 1,
     .menuItems = sGradoCh02LegitimacyMenuItems,
-    .onBPress = GradoCh02_ChoiceCancelDefault,
+    .onBPress = GradoCh02_ChoiceBlockBPress,
 };
+
+static CONST_DATA struct MenuItemDef sGradoCh02ConfirmMenuItems[] = {
+    {
+        .name = "",
+        .nameMsgId = GRADO_MSG_CHOICE_CONFIRM_YES,
+        .helpMsgId = 0,
+        .color = TEXT_COLOR_SYSTEM_WHITE,
+        .isAvailable = MenuAlwaysEnabled,
+        .onSelected = GradoCh02_ConfirmYes,
+    },
+    {
+        .name = "",
+        .nameMsgId = GRADO_MSG_CHOICE_CONFIRM_NO,
+        .helpMsgId = 0,
+        .color = TEXT_COLOR_SYSTEM_WHITE,
+        .isAvailable = MenuAlwaysEnabled,
+        .onSelected = GradoCh02_ConfirmNo,
+    },
+    MenuItemsEnd
+};
+
+static CONST_DATA struct MenuDef sGradoCh02ConfirmMenuDef = {
+    .rect = { 10, 6, 10, 0 },
+    .style = 1,
+    .menuItems = sGradoCh02ConfirmMenuItems,
+    .onBPress = GradoCh02_ConfirmNo,
+};
+
+static void GradoCh02_EnsureDisplayVisible(void)
+{
+    SetDispEnable(1, 1, 1, 1, 1);
+    SetBlendConfig(0, 0, 0, 0);
+}
 
 static void GradoCh02_StartLegitimacyChoiceMenu(ProcPtr proc)
 {
+    sGradoCh02PendingLegitimacy = GRADO_LEGITIMACY_UNSET;
     StartMenu(&sGradoCh02LegitimacyMenuDef, proc);
+}
+
+static void GradoCh02_StartLegitimacyConfirmMenu(ProcPtr proc)
+{
+    StartMenu(&sGradoCh02ConfirmMenuDef, proc);
+}
+
+static void GradoCh02_SlotCPendingLegitimacy(void)
+{
+    gEventSlots[EVT_SLOT_C] = sGradoCh02PendingLegitimacy;
 }
 
 static void GradoCh02_EnsureLegitimacyResolved(void)
@@ -889,12 +1040,6 @@ static void GradoCh02_SlotCTurn5ShopAndR2(void)
     GradoCh02_SpawnReinforceWave2(5);
 }
 
-static void GradoCh02_TryEnterArmory(ProcPtr proc)
-{
-    if (GradoCh02_IsShopOpen())
-        StartArmoryScreen(gActiveUnit, sGradoCh02ArmoryItems, proc);
-}
-
 static CONST_DATA EventScr EventScr_GradoCh02_Opening[] = {
     MUSC(SONG_TRUTH_DESPAIR_AND_HOPE)
     ASMC(GradoCh02_InitOpeningState)
@@ -920,6 +1065,11 @@ LABEL(0x2)
     TEXTSHOW(GRADO_MSG_SCN_CH02_OPEN_01_PART4)
     TEXTEND
     REMA
+    /* Invoke native FE8 preparation screen with 7 nonzero deployment slots, then
+     * ensure enemies/NPCs and fade state are ready for Turn 1. */
+    CALL(EventScr_CommonPrep)
+    ASMC(GradoCh02_InitOpeningState)
+    FADU(16)
     EVBIT_T(7)
     ENDA
 };
@@ -951,17 +1101,43 @@ LABEL(0x2)
     TEXTSHOW(GRADO_MSG_SCN_CH02_CHOICE_LEGITIMACY_PART1)
     TEXTEND
     REMA
-    /* Place CHOICE-LEGITIMACY after skip boundary so skipping stops on the choice;
-     * if still unresolved, EnsureLegitimacyResolved applies safe COUNCIL default. */
+    /* Place CHOICE-LEGITIMACY after skip boundary; restore display if START skipped
+     * exposition so the blocking menu never opens on a black screen. */
     EVBIT_F(2)
+    CHECK_EVBIT(8)
+    BEQ(0x21, EVT_SLOT_C, EVT_SLOT_0)
+    FADU(16)
+LABEL(0x21)
+    ASMC(GradoCh02_EnsureDisplayVisible)
+LABEL(0x20)
     ASMC(GradoCh02_StartLegitimacyChoiceMenu)
-    ASMC(GradoCh02_EnsureLegitimacyResolved)
+    ASMC(GradoCh02_SlotCPendingLegitimacy)
     SVAL(EVT_SLOT_1, GRADO_LEGITIMACY_CENTRAL)
-    BNE(0x10, EVT_SLOT_C, EVT_SLOT_1)
+    BNE(0x22, EVT_SLOT_C, EVT_SLOT_1)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_CHOICE_CH02_LEGITIMACY_CENTRAL_CONFIRM)
     TEXTEND
     REMA
+    GOTO(0x24)
+LABEL(0x22)
+    SVAL(EVT_SLOT_1, GRADO_LEGITIMACY_LOCAL)
+    BNE(0x23, EVT_SLOT_C, EVT_SLOT_1)
+    TUTORIALTEXTBOXSTART
+    TEXTSHOW(GRADO_MSG_CHOICE_CH02_LEGITIMACY_LOCAL_CONFIRM)
+    TEXTEND
+    REMA
+    GOTO(0x24)
+LABEL(0x23)
+    TUTORIALTEXTBOXSTART
+    TEXTSHOW(GRADO_MSG_CHOICE_CH02_LEGITIMACY_COUNCIL_CONFIRM)
+    TEXTEND
+    REMA
+LABEL(0x24)
+    ASMC(GradoCh02_StartLegitimacyConfirmMenu)
+    BEQ(0x20, EVT_SLOT_C, EVT_SLOT_0)
+    ASMC(GradoCh02_EnsureLegitimacyResolved)
+    SVAL(EVT_SLOT_1, GRADO_LEGITIMACY_CENTRAL)
+    BNE(0x10, EVT_SLOT_C, EVT_SLOT_1)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH02_CHOICE_LEGITIMACY_OUTCOME_CENTRAL)
     TEXTEND
@@ -974,20 +1150,12 @@ LABEL(0x2)
 LABEL(0x10)
     SVAL(EVT_SLOT_1, GRADO_LEGITIMACY_LOCAL)
     BNE(0x11, EVT_SLOT_C, EVT_SLOT_1)
-    TUTORIALTEXTBOXSTART
-    TEXTSHOW(GRADO_MSG_CHOICE_CH02_LEGITIMACY_LOCAL_CONFIRM)
-    TEXTEND
-    REMA
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH02_CHOICE_LEGITIMACY_OUTCOME_LOCAL)
     TEXTEND
     REMA
     GOTO(0x12)
 LABEL(0x11)
-    TUTORIALTEXTBOXSTART
-    TEXTSHOW(GRADO_MSG_CHOICE_CH02_LEGITIMACY_COUNCIL_CONFIRM)
-    TEXTEND
-    REMA
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH02_CHOICE_LEGITIMACY_OUTCOME_COUNCIL)
     TEXTEND
@@ -1098,12 +1266,6 @@ static CONST_DATA EventScr EventScr_GradoCh02_VisitCivic[] = {
     ENDA
 };
 
-static CONST_DATA EventScr EventScr_GradoCh02_VisitArmory[] = {
-    ASMC(GradoCh02_TryEnterArmory)
-    EVBIT_T(7)
-    ENDA
-};
-
 static CONST_DATA EventScr EventScr_GradoCh02_Ending[] = {
     MUSC(SONG_VICTORY)
     ASMC(GradoCh02_RecordClear)
@@ -1190,8 +1352,10 @@ static CONST_DATA EventListScr sGradoCh02CharEvents[] = {
 
 static CONST_DATA EventListScr sGradoCh02LocationEvents[] = {
     Seize(14, 1)
-    House(EVFLAG_TMP(8), EventScr_GradoCh02_VisitCivic, 13, 5)
-    House(0, EventScr_GradoCh02_VisitArmory, 1, 10)
+    /* Use trigger flag EVFLAG_TMP(20) distinct from GRADO_FLAG_CH02_CIVIC (flag 8) so
+     * StartEventFromInfo's pre-set trigger flag does not short-circuit GrantCivicFunds(). */
+    House(EVFLAG_TMP(20), EventScr_GradoCh02_VisitCivic, 13, 5)
+    Armory(sGradoCh02ArmoryItems, 1, 10)
     END_MAIN
 };
 
@@ -1226,8 +1390,8 @@ CONST_DATA struct ChapterEventGroup gGradoCh02Events = {
     .tutorialEvents = NULL,
     .traps = sGradoCh02EmptyTraps,
     .extraTrapsInHard = sGradoCh02EmptyTraps,
-    .playerUnitsInNormal = sGradoCh02PlayerUnits,
-    .playerUnitsInHard = sGradoCh02PlayerUnits,
+    .playerUnitsInNormal = sGradoCh02PlayerDeploySlots,
+    .playerUnitsInHard = sGradoCh02PlayerDeploySlots,
     .beginningSceneEvents = EventScr_GradoCh02_Opening,
     .endingSceneEvents = EventScr_GradoCh02_Ending,
 };
