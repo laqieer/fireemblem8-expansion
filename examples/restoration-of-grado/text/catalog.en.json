@@ -3,7 +3,7 @@
   "kind": "grado-narrative-locale-catalog",
   "locale": "en",
   "lqa_status": "ai-lqa-accepted",
-  "segment_count": 563,
+  "segment_count": 572,
   "strings": {
     "UI-TITLE-CH-00": "Funeral of an Empire[X]",
     "UI-TITLE-CH-02": "An Empire Without an Emperor[X]",
@@ -567,6 +567,15 @@
     "UI-DESC-PHANTOM-SELENA": "A distorted phantom of the Fluorspar,[NL]one of Grado's fallen generals.[X]",
     "UI-DESC-PHANTOM-CAELLACH": "A distorted phantom of the Tiger Eye,[NL]one of Grado's fallen generals.[X]",
     "UI-DESC-PHANTOM-RIEV": "A distorted phantom of the Blood Beryl,[NL]one of Grado's fallen generals.[X]",
-    "UI-DESC-PHANTOM-GLEN": "A distorted phantom of the Sunstone,[NL]Cormag's fallen elder brother.[X]"
+    "UI-DESC-PHANTOM-GLEN": "A distorted phantom of the Sunstone,[NL]Cormag's fallen elder brother.[X]",
+    "SCN-CH18-RODERICH-CAPTURE-PROMPT": "Subdue Roderich alive?[NL]Choose Yes to capture, No to fight.[A][X]",
+    "SCN-CH18-RODERICH-CAPTURED": "Roderich is disarmed and held alive[NL]to answer before the Assembly.[A][X]",
+    "SCN-CH18-RODERICH-CONTINUE": "Roderich raises his spear again.[NL]The clash in the hall continues![A][X]",
+    "SCN-CH18-LUND-ABANDONED": "Exits are sealed after Elwin's plea![NL]Lund is abandoned by his backers![A][X]",
+    "SCN-CH18-LUND-ESCAPED": "With the side gate unsealed, Lund[NL]slips away beyond the Assembly![A][X]",
+    "SCN-CH18X-RESP-DUESSEL-ABSENT": "Duessel's old oath answers in his[NL]stead: Never burden the young.[A][X]",
+    "SCN-CH18X-RESP-KNOLL-ABSENT": "Knoll's sealed notes answer in his[NL]stead: Keep the record of truth.[A][X]",
+    "SCN-CH18X-RESP-CORMAG-ABSENT": "Cormag's carved crest answers in[NL]his stead: Wings exist to shield.[A][X]",
+    "SCN-CH18X-RESP-NATASHA-ABSENT": "Natasha's written prayer answers[NL]in her stead: Name wounds to heal.[A][X]"
   }
 }

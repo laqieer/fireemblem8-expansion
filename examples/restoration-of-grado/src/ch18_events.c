@@ -24,6 +24,9 @@
 #include "../include/grado_roster.h"
 #include "../include/grado_state_internal.h"
 
+#define GRADO_FLAG_CH18_RODERICH_CAPTURED  EVFLAG_TMP(21)
+#define GRADO_FLAG_CH18_LUND_FAILED_ESCAPE EVFLAG_TMP(22)
+
 static EWRAM_DATA u16 sGradoCh18PendingDir = GRADO_DIR_UNSET;
 
 static const struct UnitDefinition sGradoCh18DeploySlots[] = {
@@ -116,6 +119,88 @@ void GradoCh18_ResolveLund(u16 outcome)
     GradoState_RecordResolution(GRADO_STATE_LUND, GRADO_CHAPTER_CH18);
 }
 
+/* Non-lethal Roderich capture decision (CHAR talk by Amelia or Duessel adjacent to Roderich). */
+int GradoCh18_CaptureRoderich(void)
+{
+    struct Unit * rod = GetUnitFromCharId(GRADO_CHAR_RODERICH);
+    if (rod == NULL || (rod->state & US_DEAD))
+    {
+        gEventSlots[EVT_SLOT_C] = 0;
+        return 0;
+    }
+    GradoCh18_ResolveRoderich(GRADO_RODERICH_CAPTURED);
+    SetFlag(GRADO_FLAG_CH18_RODERICH_CAPTURED);
+    ClearUnit(rod);
+    gEventSlots[EVT_SLOT_C] = 1;
+    return 1;
+}
+
+/* Decline capture: clear one-shot CHAR flag so player may continue attacking or parley later. */
+void GradoCh18_DeclineCaptureRoderich(void)
+{
+    ClearFlag(GRADO_FLAG_CH18_RODERICH_CAPTURED);
+    gEventSlots[EVT_SLOT_C] = 0;
+}
+
+/* Turn 5+ Red Phase interception: once Elwin's testimony seals the Assembly exits, Lund's
+ * escape attempt fails and his backers abandon him (GRADO_LUND_ABANDONED). */
+int GradoCh18_TryLundFailedEscape(void)
+{
+    u16 cur = GRADO_LUND_UNSET, elwin = 0;
+    struct Unit * lund;
+
+    gEventSlots[EVT_SLOT_C] = 0;
+    if (CheckFlag(GRADO_FLAG_CH18_LUND_FAILED_ESCAPE))
+        return 0;
+    if (GradoState_ReadSymbol(GRADO_STATE_LUND, GRADO_CHAPTER_CH18, &cur) == GRADO_STATE_VALUE_VALID
+        && cur != GRADO_LUND_UNSET)
+        return 0;
+    lund = GetUnitFromCharId(GRADO_CHAR_LUND);
+    if (lund == NULL || (lund->state & US_DEAD))
+        return 0;
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH18_ELWIN_FREED, GRADO_CHAPTER_CH18, &elwin) != GRADO_STATE_VALUE_VALID
+        || elwin == 0)
+        return 0;
+
+    SetFlag(GRADO_FLAG_CH18_LUND_FAILED_ESCAPE);
+    GradoCh18_ResolveLund(GRADO_LUND_ABANDONED);
+    ClearUnit(lund);
+    gEventSlots[EVT_SLOT_C] = 1;
+    return 1;
+}
+
+/* Eastern escape-corridor AREA check (17..18, 10..12): triggers ONLY for living Lund.
+ * Returns 1 when exits are sealed (Elwin freed -> GRADO_LUND_ABANDONED),
+ * 2 when unsealed (GRADO_LUND_ESCAPED), or 0 for non-Lund / already resolved. */
+int GradoCh18_CheckLundEscapeArea(void)
+{
+    u16 cur = GRADO_LUND_UNSET, elwin = 0;
+
+    gEventSlots[EVT_SLOT_C] = 0;
+    if (gActiveUnit == NULL || gActiveUnit->pCharacterData == NULL
+        || gActiveUnit->pCharacterData->number != GRADO_CHAR_LUND
+        || (gActiveUnit->state & US_DEAD))
+        return 0;
+    if (GradoState_ReadSymbol(GRADO_STATE_LUND, GRADO_CHAPTER_CH18, &cur) == GRADO_STATE_VALUE_VALID
+        && cur != GRADO_LUND_UNSET)
+        return 0;
+
+    GradoState_ReadSymbol(GRADO_FLAG_CH18_ELWIN_FREED, GRADO_CHAPTER_CH18, &elwin);
+    if (elwin != 0)
+    {
+        SetFlag(GRADO_FLAG_CH18_LUND_FAILED_ESCAPE);
+        GradoCh18_ResolveLund(GRADO_LUND_ABANDONED);
+        ClearUnit(gActiveUnit);
+        gEventSlots[EVT_SLOT_C] = 1;
+        return 1;
+    }
+
+    GradoCh18_ResolveLund(GRADO_LUND_ESCAPED);
+    ClearUnit(gActiveUnit);
+    gEventSlots[EVT_SLOT_C] = 2;
+    return 2;
+}
+
 /* TEST-CHOICE-FOURWAY: Four legally available parallel national directions (NO "true ending"). */
 void GradoCh18_ApplyDirectionChoice(u16 choice)
 {
@@ -172,13 +257,17 @@ void GradoCh18_RecordClear(void)
     struct Unit * rod = GetUnitFromCharId(GRADO_CHAR_RODERICH);
     struct Unit * lund = GetUnitFromCharId(GRADO_CHAR_LUND);
 
-    /* Finalize human antagonist outcomes before CH-FINAL */
-    if (rod == NULL || (rod->state & US_DEAD))
+    /* Finalize human antagonist outcomes before CH-FINAL (pre-resolved CAPTURED/ABANDONED/ESCAPED preserved). */
+    if (CheckFlag(GRADO_FLAG_CH18_RODERICH_CAPTURED))
+        GradoCh18_ResolveRoderich(GRADO_RODERICH_CAPTURED);
+    else if (rod == NULL || (rod->state & US_DEAD))
         GradoCh18_ResolveRoderich(GRADO_RODERICH_KILLED);
     else
         GradoCh18_ResolveRoderich(GRADO_RODERICH_EXILED);
 
-    if (lund == NULL || (lund->state & US_DEAD))
+    if (CheckFlag(GRADO_FLAG_CH18_LUND_FAILED_ESCAPE))
+        GradoCh18_ResolveLund(GRADO_LUND_ABANDONED);
+    else if (lund == NULL || (lund->state & US_DEAD))
         GradoCh18_ResolveLund(GRADO_LUND_CAPTURED);
     else
         GradoCh18_ResolveLund(GRADO_LUND_ESCAPED);
@@ -219,6 +308,8 @@ static u8 GradoCh18_SelReck(struct MenuProc * m, struct MenuItemProc * it) { (vo
 static u8 GradoCh18_BlockB(struct MenuProc * m, struct MenuItemProc * it)  { (void)m; (void)it; return MENU_ACT_SND6B; }
 static u8 GradoCh18_ConfYes(struct MenuProc * m, struct MenuItemProc * it) { (void)m; (void)it; GradoCh18_ConfirmPendingDir(TRUE);  return MENU_ACT_SKIPCURSOR | MENU_ACT_CLEAR | MENU_ACT_SND6A | MENU_ACT_END; }
 static u8 GradoCh18_ConfNo(struct MenuProc * m, struct MenuItemProc * it)  { (void)m; (void)it; GradoCh18_ConfirmPendingDir(FALSE); return MENU_ACT_SKIPCURSOR | MENU_ACT_CLEAR | MENU_ACT_SND6B | MENU_ACT_END; }
+static u8 GradoCh18_CapYes(struct MenuProc * m, struct MenuItemProc * it)  { (void)m; (void)it; GradoCh18_CaptureRoderich();        return MENU_ACT_SKIPCURSOR | MENU_ACT_CLEAR | MENU_ACT_SND6A | MENU_ACT_END; }
+static u8 GradoCh18_CapNo(struct MenuProc * m, struct MenuItemProc * it)   { (void)m; (void)it; GradoCh18_DeclineCaptureRoderich(); return MENU_ACT_SKIPCURSOR | MENU_ACT_CLEAR | MENU_ACT_SND6B | MENU_ACT_END; }
 
 static CONST_DATA struct MenuItemDef sGradoCh18DirItems[] = {
     { "", GRADO_MSG_CHOICE_CH18_DIR_CENTRAL_LABEL,   0, TEXT_COLOR_SYSTEM_WHITE, 0, MenuAlwaysEnabled, NULL, GradoCh18_SelCent, NULL, NULL, NULL },
@@ -236,11 +327,21 @@ static CONST_DATA struct MenuItemDef sGradoCh18ConfirmItems[] = {
 };
 static CONST_DATA struct MenuDef sGradoCh18ConfirmMenuDef = { .rect = { 10, 6, 10, 0 }, .style = 1, .menuItems = sGradoCh18ConfirmItems, .onBPress = GradoCh18_ConfNo };
 
+static CONST_DATA struct MenuItemDef sGradoCh18CaptureItems[] = {
+    { "", GRADO_MSG_CHOICE_CONFIRM_YES, 0, TEXT_COLOR_SYSTEM_WHITE, 0, MenuAlwaysEnabled, NULL, GradoCh18_CapYes, NULL, NULL, NULL },
+    { "", GRADO_MSG_CHOICE_CONFIRM_NO,  0, TEXT_COLOR_SYSTEM_WHITE, 0, MenuAlwaysEnabled, NULL, GradoCh18_CapNo,  NULL, NULL, NULL },
+    MenuItemsEnd
+};
+static CONST_DATA struct MenuDef sGradoCh18CaptureMenuDef = { .rect = { 10, 6, 10, 0 }, .style = 1, .menuItems = sGradoCh18CaptureItems, .onBPress = GradoCh18_CapNo };
+
 static void GradoCh18_EnsureVisible(void) { SetDispEnable(1, 1, 1, 1, 1); SetBlendConfig(0, 0, 0, 0); }
 static void GradoCh18_StartDirMenu(ProcPtr p) { sGradoCh18PendingDir = GRADO_DIR_UNSET; StartMenu(&sGradoCh18DirMenuDef, p); }
 static void GradoCh18_StartConfirmMenu(ProcPtr p) { StartMenu(&sGradoCh18ConfirmMenuDef, p); }
+static void GradoCh18_StartCaptureMenu(ProcPtr p) { StartMenu(&sGradoCh18CaptureMenuDef, p); }
 static void GradoCh18_ReadPending(void) { gEventSlots[EVT_SLOT_C] = sGradoCh18PendingDir; }
 static void GradoCh18_ReadCommitted(void) { u16 v = GRADO_DIR_AUTONOMY; GradoState_ReadSymbol(GRADO_STATE_DIRECTION, GRADO_CHAPTER_CH18, &v); gEventSlots[EVT_SLOT_C] = v; }
+static void GradoCh18_LundTurnHook(void) { GradoCh18_TryLundFailedEscape(); }
+static void GradoCh18_LundAreaHook(void) { GradoCh18_CheckLundEscapeArea(); }
 
 static CONST_DATA EventScr EventScr_GradoCh18_Opening[] = {
     MUSC(SONG_SHADOW_OF_THE_ENEMY)
@@ -257,6 +358,43 @@ static CONST_DATA EventScr EventScr_GradoCh18_Opening[] = {
 static CONST_DATA EventScr EventScr_GradoCh18_FreeElwin[] = {
     ASMC(GradoCh18_FreeElwin)
     TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18_ELWIN_FREED) TEXTEND REMA
+    EVBIT_T(7) ENDA
+};
+
+CONST_DATA EventScr EventScr_GradoCh18_CaptureRoderich[] = {
+    EVBIT_MODIFY(0x1)
+    EVBIT_F(2)
+    ASMC(GradoCh18_EnsureVisible)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18_RODERICH_CAPTURE_PROMPT) TEXTEND REMA
+    ASMC(GradoCh18_StartCaptureMenu)
+    EVBIT_MODIFY(0x0)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18_RODERICH_CAPTURED) TEXTEND REMA
+    GOTO(0x2)
+LABEL(0x1)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18_RODERICH_CONTINUE) TEXTEND REMA
+LABEL(0x2)
+    EVBIT_T(7) ENDA
+};
+
+CONST_DATA EventScr EventScr_GradoCh18_LundTurnEscape[] = {
+    ASMC(GradoCh18_LundTurnHook)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18_LUND_ABANDONED) TEXTEND REMA
+LABEL(0x1)
+    EVBIT_T(7) ENDA
+};
+
+CONST_DATA EventScr EventScr_GradoCh18_LundEscapeArea[] = {
+    ASMC(GradoCh18_LundAreaHook)
+    BEQ(0x9, EVT_SLOT_C, EVT_SLOT_0)
+    SVAL(EVT_SLOT_1, 1)
+    BNE(0x2, EVT_SLOT_C, EVT_SLOT_1)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18_LUND_ABANDONED) TEXTEND REMA
+    GOTO(0x9)
+LABEL(0x2)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18_LUND_ESCAPED) TEXTEND REMA
+LABEL(0x9)
     EVBIT_T(7) ENDA
 };
 
@@ -327,7 +465,13 @@ LABEL(0x31)
 };
 
 static CONST_DATA EventListScr sGradoCh18TurnEvents[] = {
+    TURN(0, EventScr_GradoCh18_LundTurnEscape, 5, 10, FACTION_RED)
     TURN(0, EventScr_GradoCh18_Ending, 10, 0, FACTION_BLUE)
+    END_MAIN
+};
+static CONST_DATA EventListScr sGradoCh18CharEvents[] = {
+    CHAR(GRADO_FLAG_CH18_RODERICH_CAPTURED, EventScr_GradoCh18_CaptureRoderich, GRADO_CHAR_AMELIA,  GRADO_CHAR_RODERICH)
+    CHAR(GRADO_FLAG_CH18_RODERICH_CAPTURED, EventScr_GradoCh18_CaptureRoderich, GRADO_CHAR_DUESSEL, GRADO_CHAR_RODERICH)
     END_MAIN
 };
 static CONST_DATA EventListScr sGradoCh18Empty[] = { END_MAIN };
@@ -336,6 +480,7 @@ static CONST_DATA EventListScr sGradoCh18LocationEvents[] = {
     END_MAIN
 };
 static CONST_DATA EventListScr sGradoCh18MiscEvents[] = {
+    AREA(0, EventScr_GradoCh18_LundEscapeArea, 17, 10, 18, 12)
     DefeatAll(EventScr_GradoCh18_Ending)
     CauseGameOverIfLordDies
     END_MAIN
@@ -344,7 +489,7 @@ static CONST_DATA u8 sGradoCh18Traps[] = { 0 };
 
 CONST_DATA struct ChapterEventGroup gGradoCh18Events = {
     .turnBasedEvents = sGradoCh18TurnEvents,
-    .characterBasedEvents = sGradoCh18Empty,
+    .characterBasedEvents = sGradoCh18CharEvents,
     .locationBasedEvents = sGradoCh18LocationEvents,
     .miscBasedEvents = sGradoCh18MiscEvents,
     .specialEventsWhenUnitSelected = sGradoCh18Empty,

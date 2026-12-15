@@ -566,6 +566,15 @@
     "UI-DESC-PHANTOM-SELENA": "帝国六将『蛍石』の歪んだ幻影。[NL]皇陵を守るかつての残響。[X]",
     "UI-DESC-PHANTOM-CAELLACH": "帝国六将『虎目石』の歪んだ幻影。[NL]皇陵を守るかつての残響。[X]",
     "UI-DESC-PHANTOM-RIEV": "帝国六将『血碧石』の歪んだ幻影。[NL]皇陵を守るかつての残響。[X]",
-    "UI-DESC-PHANTOM-GLEN": "帝国六将『日長石』の歪んだ幻影。[NL]クーガーの亡き兄の残響。[X]"
+    "UI-DESC-PHANTOM-GLEN": "帝国六将『日長石』の歪んだ幻影。[NL]クーガーの亡き兄の残響。[X]",
+    "SCN-CH18-RODERICH-CAPTURE-PROMPT": "ローデリヒを生け捕るか？[NL]はいで捕縛、いいえで戦闘続行。[A][X]",
+    "SCN-CH18-RODERICH-CAPTURED": "ローデリヒは武装を解かれ、[NL]議場での裁きへ送られた。[A][X]",
+    "SCN-CH18-RODERICH-CONTINUE": "ローデリヒは再び槍を構えた。[NL]議場での戦いは続く！[A][X]",
+    "SCN-CH18-LUND-ABANDONED": "退路は塞がれ、ルンドの逃亡は[NL]失敗！後ろ盾にも見捨てられた。[A][X]",
+    "SCN-CH18-LUND-ESCAPED": "側門が塞がれぬまま、ルンドは[NL]議場の外へと逃げ延びた！[A][X]",
+    "SCN-CH18X-RESP-DUESSEL-ABSENT": "デュッセルの遺した誓いが応える。[NL]次の世代に旧帝国の重荷は残さぬ。[A][X]",
+    "SCN-CH18X-RESP-KNOLL-ABSENT": "ノールの残した記録が応える。[NL]魔道が消えても真実は残す。[A][X]",
+    "SCN-CH18X-RESP-CORMAG-ABSENT": "クーガーの遺した紋章が応える。[NL]翼は民を守るためにある。[A][X]",
+    "SCN-CH18X-RESP-NATASHA-ABSENT": "ナターシャの残した祈りが応える。[NL]傷を直視してこそ癒やしは始まる。[A][X]"
   }
 }

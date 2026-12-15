@@ -5,6 +5,7 @@
 #include "event.h"
 #include "eventinfo.h"
 #include "constants/characters.h"
+#include "grado_campaign_state.h"
 
 /*
  * Canonical collision-free FE8 CHARACTER_* slot allocation for Restoration of Grado.
@@ -289,6 +290,9 @@ extern CONST_DATA EventScr EventScr_GradoCh17_ChestGarm[];
 extern CONST_DATA EventScr EventScr_GradoCh17_ChestGleipnir[];
 extern CONST_DATA EventScr EventScr_GradoCh17_ChestRelic[];
 extern CONST_DATA EventScr EventScr_GradoCh17_RoderichWithdraw[];
+extern CONST_DATA EventScr EventScr_GradoCh18_CaptureRoderich[];
+extern CONST_DATA EventScr EventScr_GradoCh18_LundTurnEscape[];
+extern CONST_DATA EventScr EventScr_GradoCh18_LundEscapeArea[];
 extern CONST_DATA EventScr EventScr_GradoCh18_FourWayPrompt[];
 extern CONST_DATA EventScr EventScr_GradoCh18x_Chest[];
 extern CONST_DATA EventScr EventScr_GradoCh00_GameOverAmelia[];
@@ -538,6 +542,10 @@ void GradoCh18_FreeElwin(void);
 int GradoCh18_CountAliveDelegates(void);
 void GradoCh18_ResolveRoderich(u16 outcome);
 void GradoCh18_ResolveLund(u16 outcome);
+int GradoCh18_CaptureRoderich(void);
+void GradoCh18_DeclineCaptureRoderich(void);
+int GradoCh18_TryLundFailedEscape(void);
+int GradoCh18_CheckLundEscapeArea(void);
 void GradoCh18_ApplyDirectionChoice(u16 choice);
 void GradoCh18_SelectPendingDir(u16 choice);
 int GradoCh18_ConfirmPendingDir(int confirmed);
@@ -546,6 +554,10 @@ void GradoCh18_QueryShrineUnlock(void);
 void GradoCh18_RecordClear(void);
 
 void GradoCh18x_InitOpeningState(void);
+void GradoCh18x_EnforcePreRetreat(void);
+int GradoCh18x_IsCompanionPresent(u8 charId, enum GradoStateSymbol retreatSym);
+int GradoCh18x_PrepareResponse(int idx);
+void GradoCh18x_CommitResponse(int idx);
 void GradoCh18x_RecordResponse(int idx);
 void GradoCh18x_OpenChest(void);
 void GradoCh18x_RecordCollapseWarn(void);

@@ -1821,4 +1821,13 @@ void GradoNarrative_ReferenceConsumers(void)
     StartBoxDialogue(0, 0, GRADO_MSG_SCN_CHFINAL_END_AUTONOMY, 0);
     StartBoxDialogue(0, 0, GRADO_MSG_SCN_CHFINAL_END_FOREIGN, 0);
     StartBoxDialogue(0, 0, GRADO_MSG_SCN_CHFINAL_END_RECKONING, 0);
+    StartBoxDialogue(0, 0, GRADO_MSG_SCN_CH18_RODERICH_CAPTURE_PROMPT, 0);
+    StartBoxDialogue(0, 0, GRADO_MSG_SCN_CH18_RODERICH_CAPTURED, 0);
+    StartBoxDialogue(0, 0, GRADO_MSG_SCN_CH18_RODERICH_CONTINUE, 0);
+    StartBoxDialogue(0, 0, GRADO_MSG_SCN_CH18_LUND_ABANDONED, 0);
+    StartBoxDialogue(0, 0, GRADO_MSG_SCN_CH18_LUND_ESCAPED, 0);
+    StartBoxDialogue(0, 0, GRADO_MSG_SCN_CH18X_RESP_DUESSEL_ABSENT, 0);
+    StartBoxDialogue(0, 0, GRADO_MSG_SCN_CH18X_RESP_KNOLL_ABSENT, 0);
+    StartBoxDialogue(0, 0, GRADO_MSG_SCN_CH18X_RESP_CORMAG_ABSENT, 0);
+    StartBoxDialogue(0, 0, GRADO_MSG_SCN_CH18X_RESP_NATASHA_ABSENT, 0);
 }

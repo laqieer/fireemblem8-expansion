@@ -21,17 +21,21 @@ def _load_verifier():
     return module
 
 
-def _eval_project_c_sources(project: str, profile: str = "") -> list[str]:
+def _eval_project_make_var(var_name: str, project: str, profile: str = "") -> list[str]:
     cmd = [
         "make", "--no-print-directory", "-s", "NODEP=1",
         f"FE8_PROJECT={project}",
-        "--eval", "print-grado-m6-sources:; @echo $(FE8_PROJECT_C_SOURCES)",
-        "print-grado-m6-sources",
+        "--eval", f"print-grado-m6-var:; @echo $({var_name})",
+        "print-grado-m6-var",
     ]
     if profile:
         cmd.append(f"FE8_PROJECT_PROFILE={profile}")
     cp = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, check=True)
     return cp.stdout.strip().split()
+
+
+def _eval_project_c_sources(project: str, profile: str = "") -> list[str]:
+    return _eval_project_make_var("FE8_PROJECT_C_SOURCES", project, profile)
 
 
 class TestGradoM6Endgame(unittest.TestCase):
@@ -67,6 +71,17 @@ class TestGradoM6Endgame(unittest.TestCase):
         self.assertTrue(m6_files.isdisjoint(ref_srcs))
         self.assertTrue(m6_files.issubset(primary_srcs))
 
+        m6_repls = {
+            "src/gamecontrol.c=examples/restoration-of-grado/providers/gamecontrol.c",
+            "src/worldmap_path.c=examples/restoration-of-grado/providers/worldmap_path.c",
+        }
+        default_repls = set(_eval_project_make_var("FE8_PROJECT_CODE_REPLACEMENTS", "default"))
+        ref_repls = set(_eval_project_make_var("FE8_PROJECT_CODE_REPLACEMENTS", "restoration-of-grado", "reference"))
+        primary_repls = set(_eval_project_make_var("FE8_PROJECT_CODE_REPLACEMENTS", "restoration-of-grado", "primary"))
+        self.assertTrue(m6_repls.isdisjoint(default_repls))
+        self.assertTrue(m6_repls.isdisjoint(ref_repls))
+        self.assertTrue(m6_repls.issubset(primary_repls))
+
     def test_m6_native_c_bytecode_suite_and_four_endings(self) -> None:
         res = self.verifier.check_native(REPO_ROOT)
         self.assertEqual(res["status"], "ok")
@@ -75,6 +90,26 @@ class TestGradoM6Endgame(unittest.TestCase):
             "TEST-CHFINAL-MAIN", "TEST-CHOICE-FOURWAY", "TEST-CH-TITLES-0..21",
         ):
             self.assertIn(expected, res["tests"])
+
+    def test_m6_target_rom_emulator_endgame_and_credits(self) -> None:
+        rom_path = REPO_ROOT / self.verifier.DEFAULT_PRIMARY_ROM
+        elf_path = REPO_ROOT / self.verifier.DEFAULT_PRIMARY_ELF
+        if not rom_path.is_file() or not elf_path.is_file():
+            self.skipTest(f"primary release ROM not built at {rom_path}")
+        res = self.verifier.check_m6_emulator(rom_path, elf_path, repo_root=REPO_ROOT)
+        self.assertEqual(res["status"], "ok")
+        self.assertEqual(res["ch17"]["map_size"], [20, 14])
+        self.assertEqual(res["ch17"]["enemies_loaded"], 6)
+        self.assertTrue(res["ch18"]["target_suspend_resume_preserved"])
+        self.assertTrue(res["ch18"]["start_skip_and_held_a_blocked"])
+        self.assertTrue(res["ch18"]["b_cancel_cleared_pending"])
+        self.assertEqual(res["ch18"]["committed_direction"], "RECKONING")
+        self.assertEqual(res["ch18"]["mnc2_next_chapter"], 20)
+        self.assertEqual(res["ch18"]["ch18x_map_size"], [18, 13])
+        self.assertEqual(res["chfinal"]["boss_dream_stats"]["hp"], 72)
+        self.assertTrue(res["chfinal"]["med_npc_absent_on_refuse"])
+        self.assertTrue(res["chfinal"]["mnc4_play_flag_complete"])
+        self.assertTrue(res["chfinal"]["ending_credits_proc_active"])
 
 
 if __name__ == "__main__":

@@ -6497,10 +6497,10 @@
         "FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary (en, ja, zh-Hans; default en; 32M; epoch 256)",
         "Backup profiles en-backup, ja-backup, zh-Hans-backup; negative controls FE8_PROJECT=default and FE8_PROJECT_PROFILE=reference"
       ],
-      "purpose": "Prove Restoration of Grado M6 completes all 22 playable chapters (CH-00..CH-FINAL) with 4 endgame maps, original BOSS-DREAM portrait (45 manifest assets), five fallen-general phantoms, deferred CH-17 Roderich retreat, Prayer Stele CH-18X unlock, human antagonist resolutions (STATE-RODERICH, STATE-LUND), 4-way parallel CHOICE-CONSTITUTION (CENTRAL/AUTONOMY/FOREIGN/RECKONING) via compiled EventScr bytecode, five-axis CH-18X memory convergence, authorized BOSS-DREAM baseline stats, all 5 individual FEAT-DREAM-READ named flags, REQ-STATE-SAFE missing-direction prompt, and 3,977 admitted trilingual targets in a 32 MiB release ROM.",
+      "purpose": "Prove Restoration of Grado M6 completes all 22 playable chapters (CH-00..CH-FINAL) with 4 endgame maps, original BOSS-DREAM portrait (45 manifest assets), five fallen-general phantoms, deferred CH-17 Roderich retreat, Prayer Stele CH-18X unlock, complete playable human antagonist resolutions (STATE-RODERICH KILLED/CAPTURED/EXILED, STATE-LUND CAPTURED/ESCAPED/ABANDONED), 4-way parallel CHOICE-CONSTITUTION (CENTRAL/AUTONOMY/FOREIGN/RECKONING) via compiled EventScr bytecode and live ARM7TDMI libmGBA target-ROM execution, five-axis CH-18X memory convergence with companion presence/absence substitutes, authorized BOSS-DREAM baseline stats, all 5 individual FEAT-DREAM-READ named flags verified independently, REQ-STATE-SAFE missing-direction prompt, real MNC4 credits transition, and 3,986 admitted trilingual targets in a 32 MiB release ROM.",
       "prerequisites": "Clean checkout with modern arm-none-eabi toolchain, host tools, and headless libmGBA; start from blank 0xFF-filled 32 KiB SRAM.",
-      "actions": "Run python3 examples/restoration-of-grado/m6/verify_m6_slice.py check-all, run python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m6_endgame -v, and build both primary and reference modern release ROMs.",
-      "expected_result": "All 4 endgame maps and spawns validate; 45/45 manifest assets validate; strict-linked native C bytecode suite passes TEST-CH17-MAIN, TEST-CH18-MAIN, TEST-CH18X-MAIN, TEST-CHFINAL-MAIN, TEST-CHOICE-FOURWAY, and TEST-CH-TITLES-0..21 across SRAM; 1,689/1,689 native C render probes pass with zero locale leakage; both primary (32 MiB) and reference (16 MiB) ROMs link cleanly.",
+      "actions": "Run python3 examples/restoration-of-grado/m6/verify_m6_slice.py check-all, build both primary and reference modern release ROMs, run python3 examples/restoration-of-grado/m6/verify_m6_slice.py check-m6-emulator, and run python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m6_endgame -v.",
+      "expected_result": "All 4 endgame maps and spawns validate; 45/45 manifest assets validate; strict-linked native C bytecode suite passes TEST-CH17-MAIN, TEST-CH18-MAIN, TEST-CH18X-MAIN, TEST-CHFINAL-MAIN, TEST-CHOICE-FOURWAY, and TEST-CH-TITLES-0..21 across SRAM; 1,716/1,716 native C render probes pass with zero locale leakage; headless libmGBA target-ROM verification proves CH-17..CH-FINAL ARM event engine execution, CHOICE-CONSTITUTION START-skip/held-A/B-cancel/fresh-A protection, target Suspend/Resume preservation, and real MNC4 credits scrolling; both primary (32 MiB) and reference (16 MiB) ROMs link cleanly.",
       "negative_control": "Clean earlier flags spawn zero consequence waves and keep allied medical NPCs; CH-18X locked routes straight to CH-FINAL; cancelling confirm menus leaves STATE-DIRECTION unset; titleId 22 returns FALSE; evaluated default and reference Make profiles exclude all M6 sources.",
       "interactions": "Isolated behind FE8_PROJECT=restoration-of-grado in examples/restoration-of-grado/project.mk; gameplay-only chest dispatch keeps reference and default profiles unaffected.",
       "save_compatibility": "Persists CH-17..CH-FINAL state symbols, STATE-RODERICH, STATE-LUND, STATE-DIRECTION, CH-18X responses, and GRADO_FLAG_FINAL_ENDING inside Grado schema v1 at EXPANSION_SAVE_COMPAT_EPOCH=256.",
@@ -6509,6 +6509,10 @@
       "automation": [
         {
           "command": "python3 examples/restoration-of-grado/m6/verify_m6_slice.py check-all",
+          "evidence": "examples/restoration-of-grado/m6/verify_m6_slice.py"
+        },
+        {
+          "command": "python3 examples/restoration-of-grado/m6/verify_m6_slice.py check-m6-emulator",
           "evidence": "examples/restoration-of-grado/m6/verify_m6_slice.py"
         },
         {

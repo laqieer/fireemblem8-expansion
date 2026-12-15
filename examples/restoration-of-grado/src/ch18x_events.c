@@ -48,10 +48,37 @@ static const struct UnitDefinition sGradoCh18xEnemies[] = {
     { 0 },
 };
 
+void GradoCh18x_EnforcePreRetreat(void)
+{
+    static const struct {
+        u8 charId;
+        enum GradoStateSymbol sym;
+    } kAxes[4] = {
+        { GRADO_CHAR_DUESSEL, GRADO_STATE_RETREAT_DUESSEL },
+        { GRADO_CHAR_KNOLL,   GRADO_STATE_RETREAT_KNOLL },
+        { GRADO_CHAR_CORMAG,  GRADO_STATE_RETREAT_CORMAG },
+        { GRADO_CHAR_NATASHA, GRADO_STATE_RETREAT_NATASHA },
+    };
+    int i;
+
+    for (i = 0; i < 4; i++)
+    {
+        u16 retired = 0;
+        if (GradoState_ReadSymbol(kAxes[i].sym, GRADO_CHAPTER_CH18X, &retired) == GRADO_STATE_VALUE_VALID
+            && retired != 0)
+        {
+            struct Unit * u = GetUnitFromCharId(kAxes[i].charId);
+            if (u != NULL)
+                u->state |= (US_DEAD | US_HIDDEN | US_NOT_DEPLOYED);
+        }
+    }
+}
+
 void GradoCh18x_InitOpeningState(void)
 {
     if (GetUnitFromCharId(GRADO_CHAR_AMELIA) == NULL)
         LoadUnits(sGradoCh18xFallbackPlayer);
+    GradoCh18x_EnforcePreRetreat();
     if (GetUnitFromCharId(GRADO_CHAR_CH18X_ECHO) == NULL)
         GradoM4_LoadEnemyUnits(sGradoCh18xEnemies, GRADO_CHAPTER_CH18X);
 
@@ -79,7 +106,65 @@ static void GradoCh18x_SyncMemoryCounter(void)
     GradoState_WriteSymbol(GRADO_FLAG_CH18X_MEMORY, GRADO_CHAPTER_CH18X, (u16)total);
 }
 
-void GradoCh18x_RecordResponse(int idx)
+int GradoCh18x_IsCompanionPresent(u8 charId, enum GradoStateSymbol retreatSym)
+{
+    u16 retired = 0;
+    struct Unit * u;
+
+    if (GradoState_ReadSymbol(retreatSym, GRADO_CHAPTER_CH18X, &retired) == GRADO_STATE_VALUE_VALID
+        && retired != 0)
+        return 0;
+    u = GetUnitFromCharId(charId);
+    if (u == NULL || UNIT_FACTION(u) != FACTION_BLUE)
+        return 0;
+    if ((u->state & (US_DEAD | US_NOT_DEPLOYED | US_UNAVAILABLE | US_HIDDEN)) != 0)
+        return 0;
+    return 1;
+}
+
+/* Pre-dialogue check: returns 0 to skip (non-blue or already collected),
+ * 1 for active-character response, or 2 for authored absence-substitute dialogue. */
+int GradoCh18x_PrepareResponse(int idx)
+{
+    static const enum GradoStateSymbol kResp[5] = {
+        GRADO_FLAG_CH18X_RESPONSE_AMELIA,
+        GRADO_FLAG_CH18X_RESPONSE_DUESSEL,
+        GRADO_FLAG_CH18X_RESPONSE_KNOLL,
+        GRADO_FLAG_CH18X_RESPONSE_CORMAG,
+        GRADO_FLAG_CH18X_RESPONSE_NATASHA,
+    };
+    static const struct {
+        u8 charId;
+        enum GradoStateSymbol retreatSym;
+    } kComp[5] = {
+        { GRADO_CHAR_AMELIA,  GRADO_STATE_SYMBOL_COUNT },
+        { GRADO_CHAR_DUESSEL, GRADO_STATE_RETREAT_DUESSEL },
+        { GRADO_CHAR_KNOLL,   GRADO_STATE_RETREAT_KNOLL },
+        { GRADO_CHAR_CORMAG,  GRADO_STATE_RETREAT_CORMAG },
+        { GRADO_CHAR_NATASHA, GRADO_STATE_RETREAT_NATASHA },
+    };
+    u16 already = 0;
+    int branch;
+
+    gEventSlots[EVT_SLOT_C] = 0;
+    if (idx < 0 || idx >= 5)
+        return 0;
+    if (gActiveUnit == NULL || UNIT_FACTION(gActiveUnit) != FACTION_BLUE)
+        return 0;
+    if (GradoState_ReadSymbol(kResp[idx], GRADO_CHAPTER_CH18X, &already) == GRADO_STATE_VALUE_VALID && already != 0)
+        return 0;
+
+    if (idx == 0)
+        branch = 1;
+    else
+        branch = GradoCh18x_IsCompanionPresent(kComp[idx].charId, kComp[idx].retreatSym) ? 1 : 2;
+
+    gEventSlots[EVT_SLOT_C] = (u32)branch;
+    return branch;
+}
+
+/* Post-dialogue commit: marks response + phantom + memory counter AFTER branch text displays. */
+void GradoCh18x_CommitResponse(int idx)
 {
     static const enum GradoStateSymbol kResp[5] = {
         GRADO_FLAG_CH18X_RESPONSE_AMELIA,
@@ -97,7 +182,6 @@ void GradoCh18x_RecordResponse(int idx)
     };
     u16 already = 0;
 
-    gEventSlots[EVT_SLOT_C] = 0;
     if (idx < 0 || idx >= 5)
         return;
     if (gActiveUnit == NULL || UNIT_FACTION(gActiveUnit) != FACTION_BLUE)
@@ -107,7 +191,12 @@ void GradoCh18x_RecordResponse(int idx)
     GradoState_WriteSymbol(kResp[idx], GRADO_CHAPTER_CH18X, 1);
     GradoState_WriteSymbol(kPh[idx], GRADO_CHAPTER_CH18X, 1);
     GradoCh18x_SyncMemoryCounter();
-    gEventSlots[EVT_SLOT_C] = 1;
+}
+
+void GradoCh18x_RecordResponse(int idx)
+{
+    if (GradoCh18x_PrepareResponse(idx) != 0)
+        GradoCh18x_CommitResponse(idx);
 }
 
 static void GradoCh18x_CheckAllMemoriesCollected(void)
@@ -140,11 +229,16 @@ void GradoCh18x_RecordClear(void)
         GradoState_WriteSymbol(GRADO_FLAG_CH18X_CLEAR, GRADO_CHAPTER_CH18X, 1);
 }
 
-static void GradoCh18x_Resp0(void) { GradoCh18x_RecordResponse(0); }
-static void GradoCh18x_Resp1(void) { GradoCh18x_RecordResponse(1); }
-static void GradoCh18x_Resp2(void) { GradoCh18x_RecordResponse(2); }
-static void GradoCh18x_Resp3(void) { GradoCh18x_RecordResponse(3); }
-static void GradoCh18x_Resp4(void) { GradoCh18x_RecordResponse(4); }
+static void GradoCh18x_Prep0(void)   { GradoCh18x_PrepareResponse(0); }
+static void GradoCh18x_Prep1(void)   { GradoCh18x_PrepareResponse(1); }
+static void GradoCh18x_Prep2(void)   { GradoCh18x_PrepareResponse(2); }
+static void GradoCh18x_Prep3(void)   { GradoCh18x_PrepareResponse(3); }
+static void GradoCh18x_Prep4(void)   { GradoCh18x_PrepareResponse(4); }
+static void GradoCh18x_Commit0(void) { GradoCh18x_CommitResponse(0); }
+static void GradoCh18x_Commit1(void) { GradoCh18x_CommitResponse(1); }
+static void GradoCh18x_Commit2(void) { GradoCh18x_CommitResponse(2); }
+static void GradoCh18x_Commit3(void) { GradoCh18x_CommitResponse(3); }
+static void GradoCh18x_Commit4(void) { GradoCh18x_CommitResponse(4); }
 
 static CONST_DATA EventScr EventScr_GradoCh18x_Opening[] = {
     MUSC(SONG_SOLVE_THE_RIDDLE)
@@ -167,39 +261,64 @@ static CONST_DATA EventScr EventScr_GradoCh18x_Ending[] = {
 };
 
 static CONST_DATA EventScr EventScr_GradoCh18x_Mem0[] = {
-    ASMC(GradoCh18x_Resp0) BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    ASMC(GradoCh18x_Prep0) BEQ(0x9, EVT_SLOT_C, EVT_SLOT_0)
     TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18X_RESP_AMELIA) TEXTEND REMA
-    ASMC(GradoCh18x_CheckAllMemoriesCollected) BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    ASMC(GradoCh18x_Commit0)
+    ASMC(GradoCh18x_CheckAllMemoriesCollected) BEQ(0x9, EVT_SLOT_C, EVT_SLOT_0)
     CALL(EventScr_GradoCh18x_Ending)
-LABEL(0x1) EVBIT_T(7) ENDA
+LABEL(0x9) EVBIT_T(7) ENDA
 };
 static CONST_DATA EventScr EventScr_GradoCh18x_Mem1[] = {
-    ASMC(GradoCh18x_Resp1) BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    ASMC(GradoCh18x_Prep1) BEQ(0x9, EVT_SLOT_C, EVT_SLOT_0)
+    SVAL(EVT_SLOT_1, 1) BNE(0x2, EVT_SLOT_C, EVT_SLOT_1)
     TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18X_RESP_DUESSEL) TEXTEND REMA
-    ASMC(GradoCh18x_CheckAllMemoriesCollected) BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    GOTO(0x3)
+LABEL(0x2)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18X_RESP_DUESSEL_ABSENT) TEXTEND REMA
+LABEL(0x3)
+    ASMC(GradoCh18x_Commit1)
+    ASMC(GradoCh18x_CheckAllMemoriesCollected) BEQ(0x9, EVT_SLOT_C, EVT_SLOT_0)
     CALL(EventScr_GradoCh18x_Ending)
-LABEL(0x1) EVBIT_T(7) ENDA
+LABEL(0x9) EVBIT_T(7) ENDA
 };
 static CONST_DATA EventScr EventScr_GradoCh18x_Mem2[] = {
-    ASMC(GradoCh18x_Resp2) BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    ASMC(GradoCh18x_Prep2) BEQ(0x9, EVT_SLOT_C, EVT_SLOT_0)
+    SVAL(EVT_SLOT_1, 1) BNE(0x2, EVT_SLOT_C, EVT_SLOT_1)
     TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18X_RESP_KNOLL) TEXTEND REMA
-    ASMC(GradoCh18x_CheckAllMemoriesCollected) BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    GOTO(0x3)
+LABEL(0x2)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18X_RESP_KNOLL_ABSENT) TEXTEND REMA
+LABEL(0x3)
+    ASMC(GradoCh18x_Commit2)
+    ASMC(GradoCh18x_CheckAllMemoriesCollected) BEQ(0x9, EVT_SLOT_C, EVT_SLOT_0)
     CALL(EventScr_GradoCh18x_Ending)
-LABEL(0x1) EVBIT_T(7) ENDA
+LABEL(0x9) EVBIT_T(7) ENDA
 };
 static CONST_DATA EventScr EventScr_GradoCh18x_Mem3[] = {
-    ASMC(GradoCh18x_Resp3) BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    ASMC(GradoCh18x_Prep3) BEQ(0x9, EVT_SLOT_C, EVT_SLOT_0)
+    SVAL(EVT_SLOT_1, 1) BNE(0x2, EVT_SLOT_C, EVT_SLOT_1)
     TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18X_RESP_CORMAG) TEXTEND REMA
-    ASMC(GradoCh18x_CheckAllMemoriesCollected) BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    GOTO(0x3)
+LABEL(0x2)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18X_RESP_CORMAG_ABSENT) TEXTEND REMA
+LABEL(0x3)
+    ASMC(GradoCh18x_Commit3)
+    ASMC(GradoCh18x_CheckAllMemoriesCollected) BEQ(0x9, EVT_SLOT_C, EVT_SLOT_0)
     CALL(EventScr_GradoCh18x_Ending)
-LABEL(0x1) EVBIT_T(7) ENDA
+LABEL(0x9) EVBIT_T(7) ENDA
 };
 static CONST_DATA EventScr EventScr_GradoCh18x_Mem4[] = {
-    ASMC(GradoCh18x_Resp4) BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    ASMC(GradoCh18x_Prep4) BEQ(0x9, EVT_SLOT_C, EVT_SLOT_0)
+    SVAL(EVT_SLOT_1, 1) BNE(0x2, EVT_SLOT_C, EVT_SLOT_1)
     TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18X_RESP_NATASHA) TEXTEND REMA
-    ASMC(GradoCh18x_CheckAllMemoriesCollected) BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    GOTO(0x3)
+LABEL(0x2)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18X_RESP_NATASHA_ABSENT) TEXTEND REMA
+LABEL(0x3)
+    ASMC(GradoCh18x_Commit4)
+    ASMC(GradoCh18x_CheckAllMemoriesCollected) BEQ(0x9, EVT_SLOT_C, EVT_SLOT_0)
     CALL(EventScr_GradoCh18x_Ending)
-LABEL(0x1) EVBIT_T(7) ENDA
+LABEL(0x9) EVBIT_T(7) ENDA
 };
 
 CONST_DATA EventScr EventScr_GradoCh18x_Chest[] = {

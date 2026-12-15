@@ -1690,3 +1690,30 @@ A distorted phantom of the Blood Beryl,[NL]one of Grado's fallen generals.[X]
 
 ## GRADO_MSG_UI_DESC_PHANTOM_GLEN
 A distorted phantom of the Sunstone,[NL]Cormag's fallen elder brother.[X]
+
+## GRADO_MSG_SCN_CH18_RODERICH_CAPTURE_PROMPT
+Subdue Roderich alive?[NL]Choose Yes to capture, No to fight.[A][X]
+
+## GRADO_MSG_SCN_CH18_RODERICH_CAPTURED
+Roderich is disarmed and held alive[NL]to answer before the Assembly.[A][X]
+
+## GRADO_MSG_SCN_CH18_RODERICH_CONTINUE
+Roderich raises his spear again.[NL]The clash in the hall continues![A][X]
+
+## GRADO_MSG_SCN_CH18_LUND_ABANDONED
+Exits are sealed after Elwin's plea![NL]Lund is abandoned by his backers![A][X]
+
+## GRADO_MSG_SCN_CH18_LUND_ESCAPED
+With the side gate unsealed, Lund[NL]slips away beyond the Assembly![A][X]
+
+## GRADO_MSG_SCN_CH18X_RESP_DUESSEL_ABSENT
+Duessel's old oath answers in his[NL]stead: Never burden the young.[A][X]
+
+## GRADO_MSG_SCN_CH18X_RESP_KNOLL_ABSENT
+Knoll's sealed notes answer in his[NL]stead: Keep the record of truth.[A][X]
+
+## GRADO_MSG_SCN_CH18X_RESP_CORMAG_ABSENT
+Cormag's carved crest answers in[NL]his stead: Wings exist to shield.[A][X]
+
+## GRADO_MSG_SCN_CH18X_RESP_NATASHA_ABSENT
+Natasha's written prayer answers[NL]in her stead: Name wounds to heal.[A][X]

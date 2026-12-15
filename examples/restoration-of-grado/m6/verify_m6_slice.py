@@ -42,7 +42,7 @@ M6_PORTRAIT_SPECS: dict[str, tuple[int, str]] = {
 
 M6_MAP_SPECS: list[tuple[str, str, int, int, list[tuple[int, int]]]] = [
     ("CH17",    "ch17_events.c",    20, 14, [(10, 2), (3, 2), (16, 2), (16, 11), (10, 3)]),
-    ("CH18",    "ch18_events.c",    20, 14, [(10, 2), (5, 5), (14, 5), (16, 10), (10, 11)]),
+    ("CH18",    "ch18_events.c",    20, 14, [(10, 2), (5, 5), (14, 5), (16, 10), (10, 11), (17, 10), (18, 11), (18, 12)]),
     ("CH18X",   "ch18x_events.c",   18, 13, [(9, 2), (4, 3), (13, 3), (4, 9), (13, 9), (9, 10)]),
     ("CHFINAL", "chfinal_events.c", 20, 15, [(10, 2), (5, 5), (14, 5), (10, 4), (14, 9)]),
 ]
@@ -323,17 +323,494 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         return json.loads(cp_r.stdout.strip())
 
 
+DEFAULT_PRIMARY_ROM = Path("build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.gba")
+DEFAULT_PRIMARY_ELF = Path("build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.elf")
+_M6_EMU_CONFIG_FAST = (3 << 5) | (1 << 7) | (1 << 17) | (1 << 21)
+
+
+def _set_perm_flag(buf: bytearray, off: int, flag: int) -> None:
+    idx = flag - 101
+    buf[off + (idx // 8)] |= 1 << (idx % 8)
+
+
+def _pack_game_unit(
+    pid: int, jid: int, level: int, x: int, y: int,
+    hp: int, pow_: int, skl: int, spd: int, def_: int, res: int, lck: int,
+    item1: int, item2: int = 0, ranks: tuple[int, ...] = (181,) * 8,
+) -> bytes:
+    bits = 0
+    pos = 0
+    for val, width in (
+        (jid, 7), (level, 5), (0, 7), (x, 6), (y, 6), (0, 13),
+        (hp, 6), (pow_, 5), (skl, 5), (spd, 5), (def_, 5), (res, 5), (lck, 5),
+        (0, 5), (0, 5), (item1, 14), (item2, 14), (0, 14), (0, 14), (0, 14),
+    ):
+        bits |= (val & ((1 << width) - 1)) << pos
+        pos += width
+    return bytes(bits.to_bytes(20, "little")) + bytes([pid]) + bytes(ranks) + (b"\x00" * 7)
+
+
+def _pack_suspend_unit(
+    pid: int, jid: int, level: int, x: int, y: int,
+    max_hp: int, cur_hp: int, pow_: int, skl: int, spd: int, def_: int, res: int, lck: int,
+    item1: int, item2: int = 0, ai1: int = 0, ai2: int = 0, ranks: tuple[int, ...] = (181,) * 8,
+) -> bytes:
+    buf = bytearray(0x34)
+    buf[0x00] = pid
+    buf[0x01] = jid
+    buf[0x02] = ai1
+    struct.pack_into("<HH", buf, 0x08, item1, item2)
+    buf[0x0E] = max_hp
+    buf[0x0F] = cur_hp
+    buf[0x12:0x1A] = bytes(ranks)
+    buf[0x22] = ai2
+    w24 = (
+        (level & 0x1F)
+        | ((x & 0x3F) << 5)
+        | ((y & 0x3F) << 11)
+        | ((pow_ & 0x1F) << 17)
+        | ((skl & 0x1F) << 22)
+        | ((spd & 0x1F) << 27)
+    )
+    w28 = (def_ & 0x1F) | ((res & 0x1F) << 5) | ((lck & 0x1F) << 10)
+    struct.pack_into("<II", buf, 0x24, w24, w28)
+    return bytes(buf)
+
+
+def _build_grado_m6_sram(
+    repo_root: Path,
+    chapter_idx: int,
+    *,
+    perm_flags: Sequence[int] = (),
+    suspend_spec: dict[str, Any] | None = None,
+) -> bytes:
+    """Build a byte-exact SAVE_COMPAT_CURRENT (epoch 256, explicit EN prefs) 32 KiB SRAM image."""
+    for rel in ("tools/gba-playtest/tests", "scripts/modernize", "scripts/modernize/tests"):
+        p = str(repo_root / rel)
+        if p not in sys.path:
+            sys.path.insert(0, p)
+    import save_format_tool as sft  # type: ignore[import-not-found]
+    import sram_fixture  # type: ignore[import-not-found]
+    from test_save_format_tool import make_header, make_image  # type: ignore[import-not-found]
+
+    meta = sft.build_current_expansion_save_meta(repo_root)
+    meta.compat_epoch = 256
+    meta.build_commit_short = sram_fixture.DETERMINISTIC_BUILD_COMMIT_SHORT
+    prefs = sft.build_default_user_prefs(0, explicit_selection=True).pack()
+    meta.reserved = prefs + (b"\x00" * (sft.EXPANSION_SAVE_META_RESERVED_SIZE - len(prefs)))
+    meta.checksum = 0
+    meta.checksum = meta.computed_checksum()
+    image = bytearray(make_image(make_header(valid=True), bytearray(meta.pack())))
+    if sft.classify_image(bytes(image), 256) != sft.SAVE_COMPAT_CURRENT:
+        raise M6VerificationError("M6 SRAM fixture failed SAVE_COMPAT_CURRENT epoch-256 check")
+
+    slance = (20 << 8) | 0x16
+    elixir = (3 << 8) | 0x6C
+    game = bytearray(0x0DC8)
+    struct.pack_into("<I", game, 0x08, 5000)
+    game[0x0C] = 0
+    game[0x0E] = chapter_idx
+    game[0x10] = 1
+    game[0x18] = 1
+    game[0x1B] = 1  # CHAPTER_MODE_COMMON
+    game[0x20:0x2B] = b"AMELIA\x00\x00\x00\x00\x00"
+    struct.pack_into("<I", game, 0x40, _M6_EMU_CONFIG_FAST)
+    game[0x4A] = 2 << 1  # save_menu_type = 2 (direct story chapter entry)
+    for i, ud in enumerate((
+        _pack_game_unit(0x12, 0x08, 20, 9, 4, 60, 28, 28, 28, 28, 28, 25, slance, elixir),
+        _pack_game_unit(0x1D, 0x35, 18, 10, 4, 55, 24, 20, 18, 26, 18, 15, slance, elixir),
+    )):
+        game[0x4C + i * 0x24 : 0x4C + (i + 1) * 0x24] = ud
+    _set_perm_flag(game, 0x0D6C, 181)  # GRADO_INTERNAL_GUIDE_TRUTH
+    for flg in perm_flags:
+        _set_perm_flag(game, 0x0D6C, flg)
+    image[0x3FC4 : 0x3FC4 + 0x0DC8] = game
+    sram_fixture._write_debug_save_block_info(image, 0, kind=0, offset=0x3FC4, size=0x0DC8)
+
+    if suspend_spec is not None:
+        sus = bytearray(0x1F78)
+        struct.pack_into("<I", sus, 0x08, 5000)
+        sus[0x0C] = 0
+        sus[0x0E] = chapter_idx
+        sus[0x0F] = 0
+        struct.pack_into("<H", sus, 0x10, int(suspend_spec["turn"]))
+        sus[0x12] = int(suspend_spec["cx"])
+        sus[0x13] = int(suspend_spec["cy"])
+        sus[0x18] = 1
+        sus[0x1B] = 1
+        sus[0x20:0x2B] = b"AMELIA\x00\x00\x00\x00\x00"
+        struct.pack_into("<I", sus, 0x40, _M6_EMU_CONFIG_FAST)
+        sus[0x4A] = 2 << 1
+        for i, ud in enumerate(suspend_spec["blue"]):
+            sus[0x0084 + i * 0x34 : 0x0084 + (i + 1) * 0x34] = ud
+        for i, ud in enumerate(suspend_spec["red"]):
+            sus[0x0B14 + i * 0x34 : 0x0B14 + (i + 1) * 0x34] = ud
+        for i, ud in enumerate(suspend_spec.get("green", ())):
+            sus[0x153C + i * 0x34 : 0x153C + (i + 1) * 0x34] = ud
+        _set_perm_flag(sus, 0x1F24, 181)
+        for flg in perm_flags:
+            _set_perm_flag(sus, 0x1F24, flg)
+        image[0x00D4 : 0x00D4 + 0x1F78] = sus
+        sram_fixture._write_debug_save_block_info(image, 3, kind=1, offset=0x00D4, size=0x1F78)
+
+    return bytes(image)
+
+
+def _emu_boot_frames(*, prep_to_turn1: bool = False) -> list[dict[str, Any]]:
+    frames = [
+        {"start": 90, "end": 95, "keys": ["A"]},
+        {"start": 155, "end": 160, "keys": ["START"]},
+        {"start": 220, "end": 225, "keys": ["A"]},
+        {"start": 285, "end": 290, "keys": ["START"]},
+        {"start": 700, "end": 705, "keys": ["A"]},
+        {"start": 950, "end": 955, "keys": ["START"]},
+        {"start": 1080, "end": 1085, "keys": ["A"]},
+        {"start": 1180, "end": 1185, "keys": ["A"]},
+    ]
+    if prep_to_turn1:
+        frames.extend([
+            {"start": 1520, "end": 1525, "keys": ["A"]},
+            {"start": 1620, "end": 1625, "keys": ["START"]},
+            {"start": 1700, "end": 1705, "keys": ["START"]},
+            {"start": 1820, "end": 1825, "keys": ["START"]},
+            {"start": 2120, "end": 2125, "keys": ["START"]},
+        ])
+    return frames
+
+
+def check_m6_emulator(
+    rom_path: Path | None = None,
+    elf_path: Path | None = None,
+    *,
+    repo_root: Path = REPO_ROOT,
+) -> dict[str, Any]:
+    """Execute deterministic target-ROM libmGBA scenarios on the REAL ARM7TDMI primary ROM:
+      1. CH-17 live boot, localized title VRAM, 20x14 map & EventScr_GradoCh17_Opening (6 enemies);
+      2. CH-18 live boot -> REAL Target Suspend -> Cold-Boot Resume preserving state -> organic Turn 10
+         EventScr_GradoCh18_Ending -> REAL CHOICE-CONSTITUTION menu (START-skip / held-A / B-cancel /
+         fresh-A confirm RECKONING) -> real MNC2 transition into CH-18X (18x13);
+      3. CH-FINAL live boot, localized title VRAM, 20x15 map, authorized BOSS-DREAM baseline stats
+         (HP72/Pow24/Skl20/Spd18/Lck0/Def22/Res22), and FEAT-DREAM-READ Witness Gorgon@(5,5) + Med NPC absent;
+      4. CH-FINAL live boss defeat (EVFLAG_DEFEAT_BOSS) -> EventScr_GradoChFinal_Ending -> REAL MNC4 ->
+         PLAY_FLAG_COMPLETE -> Epilogue Save -> CallGameEndingEvent -> ProcScr_EndingCredits active & scrolling!
+    """
+    repo_root = repo_root.resolve()
+    rom_p = (rom_path if rom_path is not None else repo_root / DEFAULT_PRIMARY_ROM).resolve()
+    elf_p = (elf_path if elf_path is not None else repo_root / DEFAULT_PRIMARY_ELF).resolve()
+    if not rom_p.is_file() or not elf_p.is_file():
+        raise M6VerificationError(f"missing built primary ROM or ELF: {rom_p} / {elf_p}")
+
+    playtest_dir = repo_root / "tools/gba-playtest"
+    if str(playtest_dir) not in sys.path:
+        sys.path.insert(0, str(playtest_dir))
+    import gba_playtest  # type: ignore[import-not-found]
+    import probe_bindings  # type: ignore[import-not-found]
+
+    resolver = probe_bindings.ElfSymbolResolver(elf_p)
+    credits_script_addr = resolver("ProcScr_EndingCredits")[0]
+    menu_item_addr = resolver("sProc_MenuItem")[0]
+
+    def _run_scen(td: Path, name: str, frames: list[dict[str, Any]], checkpoints: list[dict[str, Any]],
+                  sram_in: Path, sram_out: Path | None = None) -> dict[str, dict[str, int]]:
+        sp = td / f"{name}.json"
+        sp.write_text(json.dumps({"schema_version": 1, "name": name, "frames": frames, "checkpoints": checkpoints}), encoding="utf-8")
+        cap = gba_playtest.capture(rom_p, gba_playtest.load_scenario(sp, symbol_resolver=resolver), sram_image=sram_in, sram_output=sram_out)
+        return {
+            c["name"]: {pr["address"].lower(): int(pr["value"], 0) for pr in c["probes"]}
+            for c in cap["checkpoints"]
+        }
+
+    with tempfile.TemporaryDirectory(prefix="grado-m6-emu-") as td_str:
+        td = Path(td_str)
+
+        # 1. CH-17 live boot, localized title VRAM, 20x14 map & 6 spawned foes (5 phantoms + Roderich)
+        s17 = td / "ch17.sav"
+        s17.write_bytes(_build_grado_m6_sram(repo_root, 18))
+        cp17 = _run_scen(td, "m6-ch17-live", _emu_boot_frames(prep_to_turn1=True), [
+            {"name": "ch17_intro", "frame": 1420, "framebuffer": False, "probes": [
+                {"address": "gPlaySt+0x0E", "size": 1},
+                {"address": "gBmMapSize", "size": 4},
+                {"address": "0x06005000", "size": 4},
+                {"address": "0x06005110", "size": 4},
+            ]},
+            {"name": "ch17_turn1", "frame": 2380, "framebuffer": False, "probes": [
+                {"address": "gPlaySt+0x0E", "size": 1},
+                {"address": "gPlaySt+0x10", "size": 2},
+                {"address": "gBmMapSize", "size": 4},
+                {"address": "gUnitArrayRed+0x08", "size": 1},
+                {"address": "gUnitArrayRed+0x170", "size": 1},
+            ]},
+        ], s17)
+        c17_i, c17_t = cp17["ch17_intro"], cp17["ch17_turn1"]
+        if (
+            c17_i["gplayst+0x0e"] != 18
+            or c17_i["0x06005000"] != 0 or c17_i["0x06005110"] == 0
+            or c17_t["gplayst+0x10"] != 1
+            or (c17_t["gbmmapsize"] & 0xFFFF, c17_t["gbmmapsize"] >> 16) != (20, 14)
+            or c17_t["gunitarrayred+0x08"] != 13
+            or c17_t["gunitarrayred+0x170"] != 12
+        ):
+            raise M6VerificationError(f"CH-17 live target-ROM verification failed: intro={c17_i} turn1={c17_t}")
+
+        # 2A. CH-18 live boot -> Turn 1 -> REAL Target Suspend (writes real ARM7TDMI SuspendSaveBlock!)
+        s18 = td / "ch18.sav"
+        s18.write_bytes(_build_grado_m6_sram(repo_root, 19, perm_flags=(247,)))  # GRADO_FLAG_CH18X_OPEN=1
+        s18_sus = td / "ch18_target_suspended.sav"
+        f2a = _emu_boot_frames(prep_to_turn1=True) + [
+            {"start": 2400, "end": 2405, "keys": ["UP"]},
+            {"start": 2430, "end": 2435, "keys": ["A"]},
+            {"start": 2465, "end": 2470, "keys": ["UP"]},
+            {"start": 2490, "end": 2495, "keys": ["UP"]},
+            {"start": 2520, "end": 2525, "keys": ["A"]},
+            {"start": 2565, "end": 2570, "keys": ["LEFT"]},
+            {"start": 2595, "end": 2600, "keys": ["A"]},
+            {"start": 2660, "end": 2665, "keys": ["A"]},
+        ]
+        cp2a = _run_scen(td, "m6-ch18-suspend", f2a, [
+            {"name": "ch18_turn1", "frame": 2380, "framebuffer": False, "probes": [
+                {"address": "gPlaySt+0x0E", "size": 1},
+                {"address": "gPlaySt+0x10", "size": 2},
+                {"address": "gBmMapSize", "size": 4},
+                {"address": "gUnitArrayGreen+0x08", "size": 1},
+                {"address": "gUnitArrayRed+0x08", "size": 1},
+                {"address": "0x03005262", "size": 1},
+            ]},
+            {"name": "ch18_after_suspend", "frame": 2950, "framebuffer": False, "probes": [
+                {"address": "gPlaySt+0x0E", "size": 1},
+            ]},
+        ], s18, sram_out=s18_sus)
+        c18_t1 = cp2a["ch18_turn1"]
+        sus_magic, sus_m16, sus_kind = struct.unpack_from("<IHB", s18_sus.read_bytes(), 0x64 + 3 * 0x10)
+        if (
+            c18_t1["gplayst+0x0e"] != 19 or c18_t1["gplayst+0x10"] != 1
+            or (c18_t1["gbmmapsize"] & 0xFFFF, c18_t1["gbmmapsize"] >> 16) != (20, 14)
+            or c18_t1["gunitarraygreen+0x08"] != 1 or c18_t1["gunitarrayred+0x08"] != 11
+            or (c18_t1["0x03005262"] & 0x04) != 0x04
+            or (sus_magic, sus_m16, sus_kind) != (0x00040624, 0x200A, 1)
+        ):
+            raise M6VerificationError(f"CH-18 target Suspend verification failed: t1={c18_t1} sus={(hex(sus_magic), hex(sus_m16), sus_kind)}")
+
+        # 2B. Cold-Boot Resume from real target-written Suspend SRAM -> organic Turn 1..10 ->
+        #     REAL CHOICE-CONSTITUTION (START-skip, held-A, CENTRAL->B-cancel, RECKONING->Yes) -> MNC2 -> CH-18X!
+        f2b = _emu_boot_frames(prep_to_turn1=False)
+        t = 1400
+        for i in range(10):
+            f2b.extend([
+                {"start": t, "end": t + 5, "keys": ["UP"]},
+                {"start": t + 30, "end": t + 35, "keys": ["A"]},
+                {"start": t + 65, "end": t + 70, "keys": ["UP"]},
+                {"start": t + 95, "end": t + 100, "keys": ["A"]},
+            ])
+            if i < 5:
+                for dt in (400, 600, 800, 1000, 1200):
+                    f2b.append({"start": t + dt, "end": t + dt + 5, "keys": ["B"]})
+                t += 1500
+            else:
+                t += 650
+        f2b.extend([
+            {"start": 12080, "end": 12119, "keys": ["A"]},
+            {"start": 12120, "end": 12126, "keys": ["A", "START"]},
+            {"start": 12127, "end": 12179, "keys": ["A"]},
+            {"start": 12180, "end": 12186, "keys": ["A", "START"]},
+            {"start": 12187, "end": 12260, "keys": ["A"]},
+            {"start": 12310, "end": 12315, "keys": ["A"]},
+            {"start": 12410, "end": 12415, "keys": ["A"]},
+            {"start": 12470, "end": 12475, "keys": ["B"]},
+            {"start": 12550, "end": 12555, "keys": ["DOWN"]},
+            {"start": 12575, "end": 12580, "keys": ["DOWN"]},
+            {"start": 12600, "end": 12605, "keys": ["DOWN"]},
+            {"start": 12630, "end": 12635, "keys": ["A"]},
+            {"start": 12730, "end": 12735, "keys": ["A"]},
+            {"start": 12790, "end": 12795, "keys": ["A"]},
+            {"start": 12910, "end": 12915, "keys": ["A"]},
+            {"start": 13030, "end": 13035, "keys": ["A"]},
+            {"start": 13180, "end": 13185, "keys": ["A"]},
+            {"start": 13320, "end": 13325, "keys": ["A"]},
+            {"start": 13460, "end": 13465, "keys": ["A"]},
+            {"start": 13600, "end": 13605, "keys": ["A"]},
+        ])
+        ch18_probes = [
+            {"address": "gPlaySt+0x0E", "size": 1},
+            {"address": "gPlaySt+0x10", "size": 2},
+            {"address": "gBmMapSize", "size": 4},
+            {"address": "gBmSt+0x14", "size": 2},
+            {"address": "gBmSt+0x16", "size": 2},
+            {"address": "sGradoCh18PendingDir", "size": 2},
+            {"address": "0x03005258", "size": 1},
+            {"address": "0x03005259", "size": 1},
+            {"address": "0x0300525E", "size": 1},
+            {"address": "0x03005262", "size": 1},
+        ] + [{"address": f"sProcArray+0x{i * 0x6C:X}", "size": 4} for i in range(8)]
+        cp2b = _run_scen(td, "m6-ch18-choice-ch18x", f2b, [
+            {"name": n, "frame": fr, "framebuffer": False, "probes": ch18_probes}
+            for n, fr in (
+                ("resumed", 1380),
+                ("skip_held_a_block", 12250),
+                ("pending_central", 12360),
+                ("after_b_cancel", 12520),
+                ("pending_reckoning", 12680),
+                ("committed_reckoning", 12860),
+                ("ch18_recorded", 13080),
+                ("ch18x_entered", 13750),
+            )
+        ], s18_sus)
+        r_res = cp2b["resumed"]
+        r_blk = cp2b["skip_held_a_block"]
+        r_pc  = cp2b["pending_central"]
+        r_can = cp2b["after_b_cancel"]
+        r_pr  = cp2b["pending_reckoning"]
+        r_com = cp2b["committed_reckoning"]
+        r_rec = cp2b["ch18_recorded"]
+        r_18x = cp2b["ch18x_entered"]
+        blk_procs = {r_blk[f"sprocarray+0x{i * 0x6c:x}"] for i in range(8)}
+        if (
+            r_res["gplayst+0x0e"] != 19 or r_res["gplayst+0x10"] != 1
+            or (r_res["gbmst+0x14"], r_res["gbmst+0x16"]) != (9, 3)
+            or (r_res["0x03005262"] & 0x04) != 0x04
+            or r_blk["sgradoch18pendingdir"] != 0 or (r_blk["0x03005258"] & 0x1E) != 0
+            or menu_item_addr not in blk_procs
+            or r_pc["sgradoch18pendingdir"] != 1 or (r_pc["0x03005258"] & 0x1E) != 0
+            or r_can["sgradoch18pendingdir"] != 0 or (r_can["0x03005258"] & 0x1E) != 0
+            or r_pr["sgradoch18pendingdir"] != 4 or (r_pr["0x03005258"] & 0x1E) != 0
+            or (r_com["0x03005258"] & 0x1E) != 0x10
+            or (r_rec["0x03005258"] & 0xFE) != 0x90  # RECKONING(0x10) | RODERICH_EXILED(0x80)
+            or (r_rec["0x03005259"] & 0x07) != 0x02  # LUND_ESCAPED(0x02)
+            or (r_rec["0x0300525e"] & 0x80) != 0x80  # GRADO_FLAG_CH18_CLEAR
+            or r_18x["gplayst+0x0e"] != 20
+            or (r_18x["gbmmapsize"] & 0xFFFF, r_18x["gbmmapsize"] >> 16) != (18, 13)
+        ):
+            raise M6VerificationError(f"CH-18 Suspend/Resume + CHOICE-CONSTITUTION -> CH-18X failed: {cp2b}")
+
+        # 3. CH-FINAL live boot: title VRAM, 20x15 map, authorized BOSS-DREAM stats, FEAT-DREAM-READ Witness wave & Med NPC absent
+        sfin_open = td / "chfinal_open.sav"
+        sfin_open.write_bytes(_build_grado_m6_sram(repo_root, 21, perm_flags=(150, 162, 169)))
+        cp_fo = _run_scen(td, "m6-chfinal-open", _emu_boot_frames(prep_to_turn1=True), [
+            {"name": "chfinal_intro", "frame": 1420, "framebuffer": False, "probes": [
+                {"address": "gPlaySt+0x0E", "size": 1},
+                {"address": "gBmMapSize", "size": 4},
+                {"address": "0x06005000", "size": 4},
+                {"address": "0x06005150", "size": 4},
+            ]},
+            {"name": "chfinal_active", "frame": 2380, "framebuffer": False, "probes": [
+                {"address": "gPlaySt+0x0E", "size": 1},
+                {"address": "gPlaySt+0x10", "size": 2},
+                {"address": "0x03005270", "size": 2},
+                {"address": "gUnitArrayRed+0x98", "size": 1},
+                {"address": "gUnitArrayRed+0xA2", "size": 1},
+                {"address": "gUnitArrayRed+0xA4", "size": 4},
+                {"address": "gUnitArrayRed+0xA8", "size": 2},
+                {"address": "gUnitArrayRed+0xE0", "size": 1},
+                {"address": "gUnitArrayRed+0xE8", "size": 2},
+                {"address": "gUnitArrayGreen+0x08", "size": 1},
+            ]},
+        ], sfin_open)
+        cfo_i, cfo_a = cp_fo["chfinal_intro"], cp_fo["chfinal_active"]
+        if (
+            cfo_i["gplayst+0x0e"] != 21
+            or (cfo_i["gbmmapsize"] & 0xFFFF, cfo_i["gbmmapsize"] >> 16) != (20, 15)
+            or cfo_i["0x06005000"] != 0 or cfo_i["0x06005150"] == 0
+            or cfo_a["gplayst+0x10"] != 1
+            or cfo_a["gunitarrayred+0x98"] != 20
+            or cfo_a["gunitarrayred+0xa2"] != 72
+            or cfo_a["gunitarrayred+0xa4"] != 0x16121418  # pow=24, skl=20, spd=18, def=22
+            or cfo_a["gunitarrayred+0xa8"] != 0x0016      # res=22, lck=0
+            or cfo_a["gunitarrayred+0xe0"] != 13          # Witness Gorgon Lv 13
+            or cfo_a["gunitarrayred+0xe8"] != 0x0505      # Witness Gorgon at (5,5)
+            or (cfo_a["0x03005270"] & 0x03C0) != 0x0040   # WITNESS=1, ABANDON/DATA/MARTYR=0
+            or cfo_a["gunitarraygreen+0x08"] != 0         # MED_REFUSE cancels med NPC
+        ):
+            raise M6VerificationError(f"CH-FINAL opening/BOSS-DREAM/FEAT-DREAM-READ failed: intro={cfo_i} active={cfo_a}")
+
+        # 4. CH-FINAL Resume -> Real Boss Defeat (EVFLAG_DEFEAT_BOSS) -> EventScr_GradoChFinal_Ending ->
+        #    REAL MNC4 -> PLAY_FLAG_COMPLETE -> Epilogue Save -> ProcScr_EndingCredits active & scrolling!
+        slance = (20 << 8) | 0x16
+        naglfar = (20 << 8) | 0x48
+        sfin_boss = td / "chfinal_boss.sav"
+        sfin_boss.write_bytes(_build_grado_m6_sram(
+            repo_root, 21, perm_flags=(169,),
+            suspend_spec={
+                "turn": 1, "cx": 10, "cy": 3,
+                "blue": [_pack_suspend_unit(0x12, 0x08, 20, 10, 3, 60, 60, 30, 30, 30, 30, 30, 30, slance)],
+                "red":  [_pack_suspend_unit(0x6C, 0x62, 20, 10, 2, 72, 1, 24, 20, 18, 22, 22, 0, naglfar, ai1=3, ai2=3)],
+            },
+        ))
+        f_fin = _emu_boot_frames(prep_to_turn1=False) + [
+            {"start": 1400, "end": 1405, "keys": ["A"]},
+            {"start": 1440, "end": 1445, "keys": ["A"]},
+            {"start": 1480, "end": 1485, "keys": ["A"]},
+            {"start": 1520, "end": 1525, "keys": ["A"]},
+            {"start": 1560, "end": 1565, "keys": ["A"]},
+        ] + [{"start": t_a, "end": t_a + 5, "keys": ["A"]} for t_a in range(1800, 3200, 80)]
+        fin_probes = [
+            {"address": "gPlaySt+0x0E", "size": 1},
+            {"address": "gPlaySt+0x14", "size": 1},
+            {"address": "0x03005258", "size": 1},
+            {"address": "0x0300525F", "size": 1},
+            {"address": "0x03005263", "size": 1},
+        ]
+        for i in range(12):
+            fin_probes.append({"address": f"sProcArray+0x{i * 0x6C:X}", "size": 4})
+            fin_probes.append({"address": f"sProcArray+0x{i * 0x6C + 0x30:X}", "size": 4})
+        cp_fb = _run_scen(td, "m6-chfinal-mnc4-credits", f_fin, [
+            {"name": "credits_early", "frame": 3300, "framebuffer": False, "probes": fin_probes},
+            {"name": "credits_scroll", "frame": 3700, "framebuffer": False, "probes": fin_probes},
+        ], sfin_boss)
+
+        def _find_credits_scroll(cp_map: dict[str, int]) -> int | None:
+            for i in range(12):
+                if cp_map[f"sprocarray+0x{i * 0x6c:x}"] == credits_script_addr:
+                    return cp_map[f"sprocarray+0x{i * 0x6c + 0x30:x}"]
+            return None
+
+        ce, cs = cp_fb["credits_early"], cp_fb["credits_scroll"]
+        scroll_early = _find_credits_scroll(ce)
+        scroll_later = _find_credits_scroll(cs)
+        if (
+            (ce["gplayst+0x14"] & 0x20) != 0x20       # PLAY_FLAG_COMPLETE
+            or (ce["0x03005258"] & 0x1E) != 0x10      # GRADO_FLAG_FINAL_ENDING == RECKONING
+            or (ce["0x0300525f"] & 0x02) != 0x02      # GRADO_FLAG_FINAL_CLEAR
+            or (ce["0x03005263"] & 0x03) != 0x03      # GRADO_FLAG_FINAL_NAME | GRADO_FLAG_FINAL_SEALED
+            or scroll_early is None or scroll_later is None or scroll_later <= scroll_early
+        ):
+            raise M6VerificationError(
+                f"CH-FINAL MNC4 credits verification failed: early_scroll={scroll_early} later_scroll={scroll_later} "
+                f"bits=0x{ce['gplayst+0x14']:02X} p8=0x{ce['0x03005258']:02X} clr=0x{ce['0x0300525f']:02X} seal=0x{ce['0x03005263']:02X}"
+            )
+
+        return {
+            "status": "ok",
+            "rom": str(rom_p.relative_to(repo_root)) if rom_p.is_relative_to(repo_root) else str(rom_p),
+            "ch17": {"chapter": 18, "map_size": [20, 14], "title_vram": f"0x{c17_i['0x06005110']:08X}", "enemies_loaded": 6},
+            "ch18": {
+                "chapter": 19, "map_size": [20, 14], "target_suspend_resume_preserved": True,
+                "start_skip_and_held_a_blocked": True, "b_cancel_cleared_pending": True,
+                "committed_direction": "RECKONING", "mnc2_next_chapter": 20, "ch18x_map_size": [18, 13],
+            },
+            "chfinal": {
+                "chapter": 21, "map_size": [20, 15], "title_vram": f"0x{cfo_i['0x06005150']:08X}",
+                "boss_dream_stats": {"hp": 72, "pow": 24, "skl": 20, "spd": 18, "lck": 0, "def": 22, "res": 22},
+                "witness_gorgon_pos": [5, 5], "med_npc_absent_on_refuse": True,
+                "mnc4_play_flag_complete": True, "ending_credits_proc_active": True,
+                "credits_scroll_progress": [f"0x{scroll_early:X}", f"0x{scroll_later:X}"],
+            },
+        }
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Restoration of Grado M6 (#334) final-campaign verifier")
     sub = parser.add_subparsers(dest="cmd", required=True)
     for c in ("check-maps", "check-portraits", "check-roster", "check-native", "check-all"):
         sub.add_parser(c)
+    p_emu = sub.add_parser("check-m6-emulator")
+    p_emu.add_argument("--rom", type=Path, default=None)
+    p_emu.add_argument("--elf", type=Path, default=None)
     args = parser.parse_args(argv)
     try:
         if args.cmd == "check-maps": res = check_maps()
         elif args.cmd == "check-portraits": res = check_portraits()
         elif args.cmd == "check-roster": res = check_roster()
         elif args.cmd == "check-native": res = check_native()
+        elif args.cmd == "check-m6-emulator": res = check_m6_emulator(args.rom, args.elf)
         else:
             res = {"maps": check_maps(), "portraits": check_portraits(), "roster": check_roster(), "native": check_native()}
     except M6VerificationError as exc:

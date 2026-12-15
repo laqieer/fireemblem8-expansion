@@ -3,7 +3,7 @@
   "kind": "grado-narrative-locale-catalog",
   "locale": "zh-Hans",
   "lqa_status": "ai-lqa-accepted",
-  "segment_count": 563,
+  "segment_count": 572,
   "strings": {
     "UI-TITLE-CH-00": "帝国的葬礼[X]",
     "UI-TITLE-CH-02": "没有皇帝的帝国[X]",
@@ -567,6 +567,15 @@
     "UI-DESC-PHANTOM-SELENA": "帝国六将『萤石』的扭曲幻影。[NL]守卫皇陵的旧日残响。[X]",
     "UI-DESC-PHANTOM-CAELLACH": "帝国六将『虎眼石』的扭曲幻影。[NL]守卫皇陵的旧日残响。[X]",
     "UI-DESC-PHANTOM-RIEV": "帝国六将『血碧石』的扭曲幻影。[NL]守卫皇陵的旧日残响。[X]",
-    "UI-DESC-PHANTOM-GLEN": "帝国六将『日长石』的扭曲幻影。[NL]科玛古已故兄长的残响。[X]"
+    "UI-DESC-PHANTOM-GLEN": "帝国六将『日长石』的扭曲幻影。[NL]科玛古已故兄长的残响。[X]",
+    "SCN-CH18-RODERICH-CAPTURE-PROMPT": "是否生擒罗德里希？[NL]选是予以生擒，选否继续作战。[A][X]",
+    "SCN-CH18-RODERICH-CAPTURED": "罗德里希放下兵器被生擒，[NL]交由议会公开审理。[A][X]",
+    "SCN-CH18-RODERICH-CONTINUE": "罗德里希再次举枪迎战，[NL]会场中的激战仍在继续！[A][X]",
+    "SCN-CH18-LUND-ABANDONED": "退路被封，伦德逃亡失败！[NL]幕后金主也彻底抛弃了他。[A][X]",
+    "SCN-CH18-LUND-ESCAPED": "侧门未被封锁，伦德趁乱[NL]逃离了制宪会场！[A][X]",
+    "SCN-CH18X-RESP-DUESSEL-ABSENT": "杜塞尔留下的旧誓代他回应：[NL]绝不让后代背负旧帝国的旧债。[A][X]",
+    "SCN-CH18X-RESP-KNOLL-ABSENT": "克诺鲁留下的手记代他回应：[NL]纵然暗魔消散，真相永存。[A][X]",
+    "SCN-CH18X-RESP-CORMAG-ABSENT": "科玛古留下的信件代他回应：[NL]双翼只为守护，永不再征服。[A][X]",
+    "SCN-CH18X-RESP-NATASHA-ABSENT": "娜塔莎留下的祷词代她回应：[NL]唯有正视伤痛，治愈方能开始。[A][X]"
   }
 }
