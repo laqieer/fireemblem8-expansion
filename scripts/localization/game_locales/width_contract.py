@@ -66,6 +66,10 @@ class TextRenderer(str, Enum):
     SUBTITLE = "subtitle"
 
 
+# Native struct Text.x is u8 (include/fontgrp.h); drawing past x=255 wraps modulo 256.
+_TEXT_CURSOR_MAX = 255
+
+
 @dataclass(frozen=True)
 class RendererRequirement:
     context: str
@@ -80,7 +84,9 @@ class RendererRequirement:
     cg_box_height: int | None = None
     strlen_sized: bool = False
     bytewise_ascii: bool = False
-    dynamic_allocs: Tuple[Tuple[str, Tuple[str, ...], int, int, int], ...] = ()
+    dynamic_allocs: Tuple[
+        Tuple[str, Tuple[str, ...], int, int, int, Tuple[str, ...], int], ...
+    ] = ()
 
 
 def _tokenize_payload(
@@ -2045,7 +2051,10 @@ def classify_targets(
                 int | None,
                 bool,
                 bool,
-                Tuple[Tuple[str, Tuple[str, ...], int, int, int], ...],
+                Tuple[
+                    Tuple[str, Tuple[str, ...], int, int, int, Tuple[str, ...], int],
+                    ...,
+                ],
             ],
             set[str],
         ],
@@ -2053,8 +2062,10 @@ def classify_targets(
 
     def _norm_dynamic_allocs(
         raw_allocs: Sequence[Any],
-    ) -> Tuple[Tuple[str, Tuple[str, ...], int, int, int], ...]:
-        norm: list[Tuple[str, Tuple[str, ...], int, int, int]] = []
+    ) -> Tuple[Tuple[str, Tuple[str, ...], int, int, int, Tuple[str, ...], int], ...]:
+        norm: list[
+            Tuple[str, Tuple[str, ...], int, int, int, Tuple[str, ...], int]
+        ] = []
         for entry in raw_allocs:
             if isinstance(entry, Mapping):
                 norm.append((
@@ -2063,6 +2074,18 @@ def classify_targets(
                     int(entry.get("const_px", 0)),
                     int(entry.get("cursor_px", 0)),
                     int(entry.get("extra_tiles", 0)),
+                    tuple(str(t) for t in entry.get("prior_terms", ())),
+                    int(entry.get("center_slack_px", 0)),
+                ))
+            elif isinstance(entry, tuple) and len(entry) == 7:
+                norm.append((
+                    str(entry[0]),
+                    tuple(str(t) for t in entry[1]),
+                    int(entry[2]),
+                    int(entry[3]),
+                    int(entry[4]),
+                    tuple(str(t) for t in entry[5]),
+                    int(entry[6]),
                 ))
             elif isinstance(entry, tuple) and len(entry) == 5:
                 norm.append((
@@ -2071,6 +2094,8 @@ def classify_targets(
                     int(entry[2]),
                     int(entry[3]),
                     int(entry[4]),
+                    (),
+                    0,
                 ))
             else:
                 norm.append((
@@ -2079,6 +2104,8 @@ def classify_targets(
                     int(entry.const_px),
                     int(entry.cursor_px),
                     int(entry.extra_tiles),
+                    tuple(str(t) for t in getattr(entry, "prior_terms", ())),
+                    int(getattr(entry, "center_slack_px", 0)),
                 ))
         return tuple(sorted(set(norm)))
 
@@ -2828,7 +2855,7 @@ def apply_width_contract(
             eff_max_pixels = max_pixels
             item_dyn_allocs = list(item.dynamic_allocs)
             if item.strlen_sized and not any(a[0] == "strlen" for a in item_dyn_allocs):
-                item_dyn_allocs.append(("strlen", (), 0, 0, 0))
+                item_dyn_allocs.append(("strlen", (), 0, 0, 0, (), 0))
             if item_dyn_allocs:
                 dyn_source = (
                     f"{locale} target 0x{target_id:04X} "
@@ -2868,7 +2895,42 @@ def apply_width_contract(
                         min_px_v = max_px_v
                     return min_px_v, max_px_v
 
-                for d_kind, d_terms, d_const_px, d_cursor_px, d_extra_tiles in item_dyn_allocs:
+                def _measure_dyn_term(term: str) -> Tuple[int, int]:
+                    if term == "self":
+                        return _measure_first_line_bounds(eval_payload, dyn_source)
+                    if term.startswith("msg:"):
+                        ref_tid = int(term[4:])
+                        if not (0 <= ref_tid < len(effective)):
+                            raise TextWidthContractError(
+                                f"{dyn_source}: dynamic Text allocation references "
+                                f"out-of-range message 0x{ref_tid:04X}"
+                            )
+                        return _measure_first_line_bounds(
+                            effective[ref_tid],
+                            f"{dyn_source} term 0x{ref_tid:04X}",
+                        )
+                    if term == "helper:GetItemNameWithArticle":
+                        art_max = max(
+                            (
+                                sum(dyn_metrics.ascii_widths.get(ord(ch), 0) for ch in art)
+                                for art in ("", "a ", "an ", "some ")
+                            ),
+                            default=0,
+                        )
+                        return 0, dyn_sub.item_px + art_max
+                    raise TextWidthContractError(
+                        f"{dyn_source}: unsupported dynamic Text allocation term {term!r}"
+                    )
+
+                for (
+                    d_kind,
+                    d_terms,
+                    d_const_px,
+                    d_cursor_px,
+                    d_extra_tiles,
+                    d_prior_terms,
+                    d_center_slack_px,
+                ) in item_dyn_allocs:
                     if d_kind == "strlen":
                         # InitText(th, strlen(str)) allocates (normalized byte length) tiles in u8 Text.tile_width (4928851693, 4932778315).
                         toks_sl = _tokenize_payload(
@@ -2893,12 +2955,18 @@ def apply_width_contract(
                                 f"{dyn_source}: strlen-sized Text allocation produces {sl_tiles} "
                                 "tiles, outside valid u8 Text.tile_width range 1..255"
                             )
-                        avail_px = sl_tiles * 8 - d_cursor_px
-                        if avail_px < 0:
+                        if d_cursor_px < 0 or d_cursor_px > _TEXT_CURSOR_MAX:
+                            raise TextWidthContractError(
+                                f"{dyn_source}: strlen-sized Text cursor {d_cursor_px}px is outside "
+                                f"valid u8 Text.x range 0..{_TEXT_CURSOR_MAX}"
+                            )
+                        alloc_rem = sl_tiles * 8 - d_cursor_px
+                        if alloc_rem < 0:
                             raise TextWidthContractError(
                                 f"{dyn_source}: strlen-sized Text cursor {d_cursor_px}px exceeds "
                                 f"allocated {sl_tiles * 8}px"
                             )
+                        avail_px = min(alloc_rem, _TEXT_CURSOR_MAX - d_cursor_px)
                         eff_max_pixels = (
                             avail_px if eff_max_pixels is None else min(eff_max_pixels, avail_px)
                         )
@@ -2906,32 +2974,7 @@ def apply_width_contract(
                         total_min_px = 0
                         total_max_px = 0
                         for term in d_terms:
-                            if term == "self":
-                                t_min, t_max = _measure_first_line_bounds(eval_payload, dyn_source)
-                            elif term.startswith("msg:"):
-                                ref_tid = int(term[4:])
-                                if not (0 <= ref_tid < len(effective)):
-                                    raise TextWidthContractError(
-                                        f"{dyn_source}: dynamic Text allocation references "
-                                        f"out-of-range message 0x{ref_tid:04X}"
-                                    )
-                                t_min, t_max = _measure_first_line_bounds(
-                                    effective[ref_tid],
-                                    f"{dyn_source} term 0x{ref_tid:04X}",
-                                )
-                            elif term == "helper:GetItemNameWithArticle":
-                                art_max = max(
-                                    (
-                                        sum(dyn_metrics.ascii_widths.get(ord(ch), 0) for ch in art)
-                                        for art in ("", "a ", "an ", "some ")
-                                    ),
-                                    default=0,
-                                )
-                                t_min, t_max = 0, dyn_sub.item_px + art_max
-                            else:
-                                raise TextWidthContractError(
-                                    f"{dyn_source}: unsupported dynamic Text allocation term {term!r}"
-                                )
+                            t_min, t_max = _measure_dyn_term(term)
                             total_min_px += t_min
                             total_max_px += t_max
                         min_tiles = (total_min_px + d_const_px) // 8
@@ -2941,12 +2984,33 @@ def apply_width_contract(
                                 f"{dyn_source}: dynamic Text allocation produces tile count in "
                                 f"{min_tiles}..{max_tiles}, outside valid u8 Text.tile_width range 1..255"
                             )
-                        avail_px = max_tiles * 8 - d_cursor_px
-                        if avail_px < 0:
+                        if d_cursor_px < 0 or d_cursor_px > _TEXT_CURSOR_MAX:
                             raise TextWidthContractError(
-                                f"{dyn_source}: dynamic Text cursor {d_cursor_px}px exceeds "
+                                f"{dyn_source}: dynamic Text cursor {d_cursor_px}px is outside "
+                                f"valid u8 Text.x range 0..{_TEXT_CURSOR_MAX}"
+                            )
+                        prior_max_px = 0
+                        for p_term in d_prior_terms:
+                            if "|" in p_term:
+                                prior_max_px += max(
+                                    _measure_dyn_term(alt_t)[1] for alt_t in p_term.split("|")
+                                )
+                            else:
+                                prior_max_px += _measure_dyn_term(p_term)[1]
+                        eff_cursor_px = d_cursor_px + prior_max_px
+                        alloc_rem = max_tiles * 8 - eff_cursor_px
+                        if alloc_rem < 0:
+                            raise TextWidthContractError(
+                                f"{dyn_source}: dynamic Text cursor {eff_cursor_px}px exceeds "
                                 f"allocated {max_tiles * 8}px"
                             )
+                        u8_cursor_px = eff_cursor_px + d_center_slack_px
+                        if u8_cursor_px > _TEXT_CURSOR_MAX:
+                            raise TextWidthContractError(
+                                f"{dyn_source}: dynamic Text cursor {u8_cursor_px}px exceeds "
+                                f"native u8 Text.x range 0..{_TEXT_CURSOR_MAX}"
+                            )
+                        avail_px = min(alloc_rem, _TEXT_CURSOR_MAX - u8_cursor_px)
                         eff_max_pixels = (
                             avail_px if eff_max_pixels is None else min(eff_max_pixels, avail_px)
                         )

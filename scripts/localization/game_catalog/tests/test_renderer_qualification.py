@@ -5305,7 +5305,8 @@ class RendererQualificationTests(unittest.TestCase):
             _, _, robs_r45c = validate_compiled_references(
                 ctx, target_count=16, return_renderer_observations=True
             )
-            self.assertEqual(robs_r45c["direct_system_widths"].get(1), 8)
+            # InitSpriteText allocates 32*8=256px, and native u8 Text.x caps at 255 -> 255 - 248 = 7px (4934111963).
+            self.assertEqual(robs_r45c["direct_system_widths"].get(1), 7)
 
             # PR #531 Round-46 regressions (review 6350303451):
             # (a) Alternative sizing path replacing width with another string fails closed (4928851626):
@@ -6454,6 +6455,526 @@ class RendererQualificationTests(unittest.TestCase):
             self.assertNotIn(1, robs_r51_mix_bad["direct_system_strlen_ids"])
             with self.assertRaisesRegex(TextWidthContractError, r"9px.*8px"):
                 _apply_dyn(robs_r51_mix_bad, (b"\x00", b"A\x00"), mixed_metrics)
+
+    def test_round53_u8_text_cursor_wrap_elf_renderer_joins_and_helper_decoder_cache_overwrite(
+        self,
+    ) -> None:
+        """PR #531 Review 6356988041 regressions (4934111963, 4934112071, 4934112147)."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            CompiledInputError,
+            DynamicTileAlloc,
+            RendererConstraint,
+            extract_renderer_observations,
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if compiler is None:
+            self.skipTest("arm-none-eabi-gcc is required for compiled renderer observations")
+        registry = load_width_registry(REGISTRY_PATH)
+
+        tmp_parent = ROOT / "build" / "test-tmp"
+        tmp_parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="pr531-r53-", dir=tmp_parent) as tmp:
+            work = Path(tmp)
+            src_a = work / "r53_a.c"
+            src_b = work / "r53_b.c"
+            src_c = work / "r53_c.c"
+            u_a = _unit_dict(
+                compiler,
+                logical_source="src/r53_a.c",
+                source_path=src_a,
+                object_path=work / "r53_a.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            u_b = _unit_dict(
+                compiler,
+                logical_source="src/r53_b.c",
+                source_path=src_b,
+                object_path=work / "r53_b.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            u_c = _unit_dict(
+                compiler,
+                logical_source="src/r53_c.c",
+                source_path=src_c,
+                object_path=work / "r53_c.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            ctx_1 = _write_context(work / "ctx1.json", [u_a])
+            ctx_ab = _write_context(work / "ctx_ab.json", [u_a, u_b])
+            ctx_ba = _write_context(work / "ctx_ba.json", [u_b, u_a])
+            ctx_abc = _write_context(work / "ctx_abc.json", [u_a, u_b, u_c])
+            ctx_bac = _write_context(work / "ctx_bac.json", [u_b, u_a, u_c])
+
+            def _apply_robs(
+                robs_cur: dict, payloads: Sequence[bytes], fmetrics: dict
+            ) -> None:
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=payloads,
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system=robs_cur["direct_system"],
+                    compiled_direct_system_widths=robs_cur["direct_system_widths"],
+                    compiled_direct_system_strlen_ids=robs_cur["direct_system_strlen_ids"],
+                    compiled_direct_ascii_constraints=robs_cur["direct_ascii_constraints"],
+                    compiled_direct_text_constraints=robs_cur["direct_text_constraints"],
+                    compiled_direct_system_max_lines=robs_cur["direct_system_max_lines"],
+                    compiled_direct_single_line_system=robs_cur["direct_single_line_system"],
+                    compiled_direct_talk=robs_cur["direct_talk"],
+                    compiled_direct_talk_single_line=robs_cur["direct_talk_single_line"],
+                    compiled_direct_talk_single_line_widths=robs_cur["direct_talk_single_line_widths"],
+                    compiled_choice_pairs=(),
+                    compiled_direct_box=robs_cur["direct_box"],
+                    compiled_direct_helpbox=robs_cur["direct_helpbox"],
+                    compiled_direct_cg=robs_cur["direct_cg"],
+                    compiled_direct_cg_widths=robs_cur["direct_cg_widths"],
+                    compiled_direct_subtitle=robs_cur["direct_subtitle"],
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=fmetrics,
+                    rewrite=False,
+                    native_english=False,
+                )
+
+            m_5px = _synthetic_font_metrics(
+                ascii_system={c: 5 for c in range(0x20, 0x80)},
+                ascii_talk={c: 5 for c in range(0x20, 0x80)},
+            )
+            m_6px = _synthetic_font_metrics(
+                ascii_system={c: 6 for c in range(0x20, 0x80)},
+                ascii_talk={c: 6 for c in range(0x20, 0x80)},
+            )
+            m_8px = _synthetic_font_metrics(
+                ascii_system={c: 8 for c in range(0x20, 0x80)},
+                ascii_talk={c: 8 for c in range(0x20, 0x80)},
+            )
+
+            # === 1. Finding 4934111963: Native u8 Text.x cursor range (0..255) ===
+            # (1a) Static/explicit cursor paths on InitText(&th, 40) (320px alloc) with cursor=240
+            #      must bound by min(320 - 240, 255 - 240) = 15px, NOT 80px!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void PutDrawTextCentered(struct Text *text, int x, int y, const char *str, int width);\n"
+                "void DrawCursorWrapPaths(u16 *tm) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 40);\n"
+                "    Text_SetCursor(&th, 240);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "    Text_InsertDrawString(&th, 240, 0, GetStringFromIndex(2));\n"
+                "    PutDrawText((struct Text *)0, tm, 0, 240, 40, GetStringFromIndex(3));\n"
+                "    PutDrawText(&th, tm, 0, 240, 10, GetStringFromIndex(4));\n"
+                "    PutDrawTextCentered(&th, 0, 0, GetStringFromIndex(5), 40);\n"
+                "    {\n"
+                "        const char *s6 = GetStringFromIndex(6);\n"
+                "        Text_InsertDrawString(&th, 240 + GetStringTextCenteredPos(20, s6), 0, s6);\n"
+                "    }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_cur = validate_compiled_references(
+                ctx_1, target_count=8, return_renderer_observations=True
+            )
+            for tid in (1, 2, 3, 4):
+                self.assertEqual(robs_cur["direct_system_widths"].get(tid), 15)
+            # PutDrawTextCentered(..., 40): end_x = (320 + len) // 2 <= 255 => len <= 191
+            self.assertEqual(robs_cur["direct_system_widths"].get(5), 191)
+            # 240 + GetStringTextCenteredPos(20, s6): end_x = 240 + (20 + len) // 2 <= 255 => len <= 11
+            self.assertEqual(robs_cur["direct_system_widths"].get(6), 11)
+
+            # Adversarial: four 6px glyphs (24px) at cursor=240 wraps u8 Text.x after 3rd glyph -> FAIL!
+            for tid in (1, 2, 3, 4):
+                payloads_bad = [b"\x00"] * 8
+                payloads_bad[tid] = b"AAAA\x00"
+                with self.assertRaisesRegex(TextWidthContractError, r"24px.*15px"):
+                    _apply_robs(robs_cur, payloads_bad, m_6px)
+            # Exact wrap boundary: two 8px glyphs (16px) at cursor=240 wraps u8 Text.x to 0 -> FAIL!
+            payloads_16 = [b"\x00", b"AA\x00"] + [b"\x00"] * 6
+            with self.assertRaisesRegex(TextWidthContractError, r"16px.*15px"):
+                _apply_robs(robs_cur, payloads_16, m_8px)
+            # Positive control: three 5px glyphs (15px -> x=255) on 1..4, 190px on 5, 10px on 6 -> PASS!
+            payloads_ok = [
+                b"\x00",
+                b"AAA\x00",
+                b"AAA\x00",
+                b"AAA\x00",
+                b"AAA\x00",
+                b"A" * 38 + b"\x00",
+                b"AA\x00",
+                b"\x00",
+            ]
+            _apply_robs(robs_cur, payloads_ok, m_5px)
+
+            # Out-of-range u8 cursors (>255) fail closed across implicit/explicit/centered paths!
+            for bad_cursor_src in (
+                "void BadSet256(void) { struct Text th; InitText(&th, 40); Text_SetCursor(&th, 256); Text_DrawString(&th, GetStringFromIndex(1)); }\n",
+                "void BadIns256(void) { struct Text th; InitText(&th, 40); Text_InsertDrawString(&th, 256, 0, GetStringFromIndex(1)); }\n",
+                "void BadPut256(u16 *tm) { PutDrawText((struct Text *)0, tm, 0, 256, 40, GetStringFromIndex(1)); }\n",
+                "void PutDrawTextCentered(struct Text *text, int x, int y, const char *str, int width);\n"
+                "void BadCen64(void) { struct Text th; InitText(&th, 64); PutDrawTextCentered(&th, 0, 0, GetStringFromIndex(1), 64); }\n",
+            ):
+                src_a.write_text(
+                    '#include "global.h"\n#include "fontgrp.h"\n' + bad_cursor_src,
+                    encoding="ascii",
+                )
+                with self.assertRaisesRegex(CompiledInputError, "out-of-range Text allocation/cursor"):
+                    validate_compiled_references(
+                        ctx_1, target_count=4, return_renderer_observations=True
+                    )
+
+            # (1b) Dynamic auto_div8 allocation at high cursor (240):
+            #      InitText(&th, (n + 240 + 7) >> 3) allocates 33 tiles (264px >= 240 + 24),
+            #      yet four 6px glyphs (24px) wrap u8 Text.x and MUST fail in width_contract.py!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawAutoHighCursor(void) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    int n = GetStringTextLen(s);\n"
+                "    InitText(&th, (n + 240 + 7) >> 3);\n"
+                "    Text_SetCursor(&th, 240);\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_auto_hi = validate_compiled_references(
+                ctx_1, target_count=4, return_renderer_observations=True
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"24px.*15px"):
+                _apply_robs(robs_auto_hi, (b"\x00", b"AAAA\x00"), m_6px)
+            # Positive control: two 6px glyphs (12px <= 15px) PASS!
+            _apply_robs(robs_auto_hi, (b"\x00", b"AA\x00"), m_6px)
+
+            # (1c) Dynamic auto_div8 allocation with prior draw pushing cursor to 240px:
+            #      s1 (240px) + s2 (24px) fits 33 tiles (264px) but wraps u8 Text.x on s2 -> FAIL!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawAutoPriorDrawWrap(void) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    int n = GetStringTextLen(s);\n"
+                "    s = GetStringFromIndex(2);\n"
+                "    n = n + GetStringTextLen(s);\n"
+                "    InitText(&th, (n + 7) >> 3);\n"
+                "    s = GetStringFromIndex(1);\n"
+                "    Text_DrawString(&th, s);\n"
+                "    s = GetStringFromIndex(2);\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_auto_prior = validate_compiled_references(
+                ctx_1, target_count=4, return_renderer_observations=True
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"24px.*15px"):
+                _apply_robs(robs_auto_prior, (b"\x00", b"A" * 40 + b"\x00", b"AAAA\x00"), m_6px)
+            _apply_robs(robs_auto_prior, (b"\x00", b"A" * 40 + b"\x00", b"AA\x00"), m_6px)
+
+            # (1d) Dynamic strlen allocation with high cursor_px=240 (extra_tiles=40 -> 320+px allocated):
+            #      four 6px glyphs (24px) MUST fail against 255 - 240 = 15px, and cursor_px=256 fails!
+            robs_strlen_hi = {
+                "direct_system": {1: ("strlen high cursor",)},
+                "direct_system_widths": {},
+                "direct_system_strlen_ids": (1,),
+                "direct_ascii_constraints": {},
+                "direct_text_constraints": {
+                    1: (
+                        RendererConstraint(
+                            style="system",
+                            max_pixels=None,
+                            max_lines=1,
+                            strlen_sized=True,
+                            bytewise_ascii=False,
+                            dynamic_allocs=(
+                                DynamicTileAlloc(kind="strlen", cursor_px=240, extra_tiles=40),
+                            ),
+                            sources=("strlen high cursor",),
+                        ),
+                    ),
+                },
+                "direct_system_max_lines": {},
+                "direct_single_line_system": {1: ("strlen high cursor",)},
+                "direct_talk": {},
+                "direct_talk_single_line": {},
+                "direct_talk_single_line_widths": {},
+                "direct_box": {},
+                "direct_helpbox": {},
+                "direct_cg": {},
+                "direct_cg_widths": {},
+                "direct_subtitle": {},
+            }
+            with self.assertRaisesRegex(TextWidthContractError, r"24px.*15px"):
+                _apply_robs(robs_strlen_hi, (b"\x00", b"AAAA\x00"), m_6px)
+            _apply_robs(robs_strlen_hi, (b"\x00", b"AA\x00"), m_6px)
+            robs_strlen_256 = dict(robs_strlen_hi)
+            robs_strlen_256["direct_text_constraints"] = {
+                1: (
+                    RendererConstraint(
+                        style="system",
+                        max_pixels=None,
+                        max_lines=1,
+                        strlen_sized=True,
+                        bytewise_ascii=False,
+                        dynamic_allocs=(
+                            DynamicTileAlloc(kind="strlen", cursor_px=256, extra_tiles=40),
+                        ),
+                        sources=("strlen cursor 256",),
+                    ),
+                ),
+            }
+            with self.assertRaisesRegex(TextWidthContractError, r"256px.*0\.\.255"):
+                _apply_robs(robs_strlen_256, (b"\x00", b"A\x00"), m_6px)
+
+            # === 2. Finding 4934112071: ELF strong > weak ownership in renderer observations ===
+            # (2a) Strong gIds={1}, weak gIds={2}, separate caller passing gIds[i] to StartCgText(..., 12, ...):
+            #      BOTH observation orders MUST apply 96px CG requirement to message 1 (never 2)!
+            src_a.write_text('#include "global.h"\nconst u16 gIds[1] = { 1 };\n', encoding="ascii")
+            src_b.write_text(
+                '#include "global.h"\n__attribute__((weak)) const u16 gIds[1] = { 2 };\n',
+                encoding="ascii",
+            )
+            src_c.write_text(
+                '#include "global.h"\n'
+                "void StartCgText(int x, int y, int w, int h, int mid, void *vram, int pal, void *parent);\n"
+                "extern const u16 gIds[1];\n"
+                "void DrawCgFromCaller(int i) {\n"
+                "    StartCgText(0, 0, 12, 4, gIds[i], (void *)0, -1, (void *)0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            for label, ctx_cur in (("strong-then-weak", ctx_abc), ("weak-then-strong", ctx_bac)):
+                with self.subTest(case="cg-strong1-weak2-caller", order=label):
+                    _, _, robs_cg = validate_compiled_references(
+                        ctx_cur, target_count=4, return_renderer_observations=True
+                    )
+                    self.assertIn(1, robs_cg["direct_cg"])
+                    self.assertEqual(robs_cg["direct_cg_widths"].get(1), 96)
+                    self.assertNotIn(2, robs_cg["direct_cg"])
+                    # 120px fits default 240px context, but MUST fail 96px CG width on message 1!
+                    with self.assertRaisesRegex(TextWidthContractError, r"120px.*96px"):
+                        _apply_robs(robs_cg, (b"\x00", b"A" * 20 + b"\x00", b"A" * 20 + b"\x00"), m_6px)
+                    _apply_robs(robs_cg, (b"\x00", b"A" * 16 + b"\x00", b"A" * 20 + b"\x00"), m_6px)
+
+            # (2b) Array read INSIDE the weak definition's OWN source file MUST also resolve to strong gIds={1}!
+            src_b.write_text(
+                '#include "global.h"\n'
+                "void StartCgText(int x, int y, int w, int h, int mid, void *vram, int pal, void *parent);\n"
+                "__attribute__((weak)) const u16 gIds[1] = { 2 };\n"
+                "void DrawCgInsideWeakTu(int i) {\n"
+                "    StartCgText(0, 0, 12, 4, gIds[i], (void *)0, -1, (void *)0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            for label, ctx_cur in (("strong-then-weak", ctx_ab), ("weak-then-strong", ctx_ba)):
+                with self.subTest(case="cg-strong1-weak2-in-weak-tu", order=label):
+                    _, _, robs_wself = validate_compiled_references(
+                        ctx_cur, target_count=4, return_renderer_observations=True
+                    )
+                    self.assertIn(1, robs_wself["direct_cg"])
+                    self.assertEqual(robs_wself["direct_cg_widths"].get(1), 96)
+                    self.assertNotIn(2, robs_wself["direct_cg"])
+                    with self.assertRaisesRegex(TextWidthContractError, r"120px.*96px"):
+                        _apply_robs(robs_wself, (b"\x00", b"A" * 20 + b"\x00", b"A" * 20 + b"\x00"), m_6px)
+
+            # (2c) External strong > weak getter (including call inside weak TU) resolves to strong in both orders!
+            src_a.write_text('#include "global.h"\nint PickCgId(void) { return 1; }\n', encoding="ascii")
+            src_b.write_text(
+                '#include "global.h"\n'
+                "void StartCgText(int x, int y, int w, int h, int mid, void *vram, int pal, void *parent);\n"
+                "__attribute__((weak)) int PickCgId(void) { return 2; }\n"
+                "void CallGetterInWeakTu(void) {\n"
+                "    StartCgText(0, 0, 12, 4, PickCgId(), (void *)0, -1, (void *)0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            src_c.write_text(
+                '#include "global.h"\n'
+                "void StartCgText(int x, int y, int w, int h, int mid, void *vram, int pal, void *parent);\n"
+                "extern int PickCgId(void);\n"
+                "void CallGetterExternal(void) {\n"
+                "    StartCgText(0, 0, 12, 4, PickCgId(), (void *)0, -1, (void *)0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            for label, ctx_cur in (("strong-then-weak", ctx_abc), ("weak-then-strong", ctx_bac)):
+                with self.subTest(case="cg-getter-strong1-weak2", order=label):
+                    _, _, robs_gsw = validate_compiled_references(
+                        ctx_cur, target_count=4, return_renderer_observations=True
+                    )
+                    self.assertIn(1, robs_gsw["direct_cg"])
+                    self.assertEqual(robs_gsw["direct_cg_widths"].get(1), 96)
+                    self.assertNotIn(2, robs_gsw["direct_cg"])
+
+            # Direct extract_renderer_observations also fails closed on ambiguous two-weak array!
+            with self.assertRaisesRegex(CompiledInputError, r"ambiguous.*gIds"):
+                extract_renderer_observations(
+                    [
+                        {
+                            "selected_source": "src/w1.c",
+                            "integer_arrays": {"gIds": [1]},
+                            "global_integer_arrays": {"gIds": [1]},
+                            "global_symbol_bindings": {"gIds": "weak"},
+                            "local_integer_arrays": {},
+                            "retained_fields": [],
+                            "direct_calls": [],
+                            "array_call_refs": [
+                                {
+                                    "caller": "F",
+                                    "function": "StartCgText",
+                                    "arg_index": 4,
+                                    "symbol": "gIds",
+                                    "local_key": None,
+                                    "is_shop": False,
+                                    "offset_delta": 0,
+                                    "viewport_px": 96,
+                                }
+                            ],
+                            "shop_calls": [],
+                            "subtitle_help_targets": [],
+                            "event_messages": [],
+                            "event_slot_c_targets": [],
+                        },
+                        {
+                            "selected_source": "src/w2.c",
+                            "integer_arrays": {"gIds": [2]},
+                            "global_integer_arrays": {"gIds": [2]},
+                            "global_symbol_bindings": {"gIds": "weak"},
+                            "local_integer_arrays": {},
+                            "retained_fields": [],
+                            "direct_calls": [],
+                            "array_call_refs": [],
+                            "shop_calls": [],
+                            "subtitle_help_targets": [],
+                            "event_messages": [],
+                            "event_slot_c_targets": [],
+                        },
+                    ],
+                    target_count=4,
+                )
+
+            # === 3. Finding 4934112147: Cache-overwrite index includes ALL resolved decoder targets ===
+            # (3a) Helper calling GetStringFromIndex(ids[i]) for {2, 3} before a previously returned
+            #      string pointer is drawn into a 1-tile (8px) Text -> messages 2 & 3 MUST inherit 8px!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "static const u16 sHelperIds[2] = { 2, 3 };\n"
+                "static void OverwriteViaArray(int i) { (void)GetStringFromIndex(sHelperIds[i]); }\n"
+                "void DrawAfterArrayOverwrite(int i) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    InitText(&th, 1);\n"
+                "    OverwriteViaArray(i);\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_ov_arr = validate_compiled_references(
+                ctx_1, target_count=5, return_renderer_observations=True
+            )
+            self.assertEqual(robs_ov_arr["direct_system_widths"].get(1), 8)
+            self.assertEqual(robs_ov_arr["direct_system_widths"].get(2), 8)
+            self.assertEqual(robs_ov_arr["direct_system_widths"].get(3), 8)
+            with self.assertRaisesRegex(TextWidthContractError, r"12px.*8px"):
+                _apply_robs(robs_ov_arr, (b"\x00", b"A\x00", b"AA\x00", b"A\x00"), m_6px)
+            with self.assertRaisesRegex(TextWidthContractError, r"12px.*8px"):
+                _apply_robs(robs_ov_arr, (b"\x00", b"A\x00", b"A\x00", b"AA\x00"), m_6px)
+            _apply_robs(robs_ov_arr, (b"\x00", b"A\x00", b"A\x00", b"A\x00"), m_6px)
+
+            # (3b) Helper calling GetStringFromIndex(GetMsgId()) (getter -> {2, 3}) AND
+            #      scalar global GetStringFromIndex(gScalarMid) ({4}) -> ALL inherit 8px!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "static const u16 sGetterIds[2] = { 2, 3 };\n"
+                "static int GetMsgId(int i) { return sGetterIds[i]; }\n"
+                "static const u16 sScalarMid = 4;\n"
+                "static void OverwriteViaGetter(int i) { (void)GetStringFromIndex(GetMsgId(i)); }\n"
+                "static void OverwriteViaScalar(void) { (void)GetStringFromIndex(sScalarMid); }\n"
+                "void DrawAfterGetterAndScalarOverwrite(int i, int flag) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    InitText(&th, 1);\n"
+                "    if (flag)\n"
+                "        OverwriteViaGetter(i);\n"
+                "    else\n"
+                "        OverwriteViaScalar();\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_ov_gs = validate_compiled_references(
+                ctx_1, target_count=6, return_renderer_observations=True
+            )
+            for tid in (1, 2, 3, 4):
+                self.assertEqual(robs_ov_gs["direct_system_widths"].get(tid), 8)
+            for bad_tid in (2, 3, 4):
+                payloads_gs = [b"\x00", b"A\x00", b"A\x00", b"A\x00", b"A\x00"]
+                payloads_gs[bad_tid] = b"AA\x00"
+                with self.assertRaisesRegex(TextWidthContractError, r"12px.*8px"):
+                    _apply_robs(robs_ov_gs, payloads_gs, m_6px)
+            _apply_robs(robs_ov_gs, (b"\x00", b"A\x00", b"A\x00", b"A\x00", b"A\x00"), m_6px)
+
+            # (3c) Cross-TU transitive helper reading strong>weak global array gOvIds ({2, 3} strong vs {4} weak):
+            #      BOTH observation orders propagate 8px to {2, 3} and NOT weak {4}!
+            src_a.write_text('#include "global.h"\nconst u16 gOvIds[2] = { 2, 3 };\n', encoding="ascii")
+            src_b.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "__attribute__((weak)) const u16 gOvIds[1] = { 4 };\n"
+                "static void InnerDecode(int i) { (void)GetStringFromIndex(gOvIds[i]); }\n"
+                "void OuterOverwrite(int i) { InnerDecode(i); }\n",
+                encoding="ascii",
+            )
+            src_c.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "extern void OuterOverwrite(int i);\n"
+                "void DrawCrossTuOverwrite(int i) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    InitText(&th, 1);\n"
+                "    OuterOverwrite(i);\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            for label, ctx_cur in (("strong-then-weak", ctx_abc), ("weak-then-strong", ctx_bac)):
+                with self.subTest(case="cache-overwrite-cross-tu-strong-weak", order=label):
+                    _, _, robs_xt = validate_compiled_references(
+                        ctx_cur, target_count=6, return_renderer_observations=True
+                    )
+                    self.assertEqual(robs_xt["direct_system_widths"].get(1), 8)
+                    self.assertEqual(robs_xt["direct_system_widths"].get(2), 8)
+                    self.assertEqual(robs_xt["direct_system_widths"].get(3), 8)
+                    self.assertNotIn(4, robs_xt["direct_system_widths"])
+
+            # (3d) Fail-closed when cache-overwriting helper calls GetStringFromIndex with unresolved expr!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "static const u16 sBadIds[2] = { 2, 3 };\n"
+                "static void OverwriteBad(int i) { (void)GetStringFromIndex(sBadIds[i] * 2); }\n"
+                "void DrawAfterBadOverwrite(int i) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    InitText(&th, 1);\n"
+                "    OverwriteBad(i);\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"unsupported expression"):
+                validate_compiled_references(
+                    ctx_1, target_count=6, return_renderer_observations=True
+                )
 
 
 if __name__ == "__main__":
