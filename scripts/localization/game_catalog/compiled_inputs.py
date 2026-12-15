@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 25
+OBSERVATION_SCHEMA_VERSION = 26
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -1262,6 +1262,9 @@ def _collect_struct_fields(
         if "DW_AT_bit_size" in child["attrs"]:
             if member_name not in MESSAGE_FIELD_NAMES:
                 continue
+            _, bf_typedefs = _unwrap_type(dies, member_type_off)
+            if any(td in _EXCLUDED_TYPEDEFS for td in bf_typedefs):
+                continue
             bit_size = _parse_dwarf_int(child["attrs"].get("DW_AT_bit_size"))
             spec = _scalar_int_spec(dies, member_type_off)
             if bit_size is None or bit_size <= 0 or spec is None:
@@ -1513,10 +1516,10 @@ def _slot_set(
         return slots
     filtered = [(k, v) for k, v in slots if k != idx]
     if val is not None:
-        if isinstance(val, tuple):
-            stored: Any = val
+        if isinstance(val, int):
+            stored: Any = _WIDENED_SLOT if val == _WIDENED_SLOT else (val & 0xFFFFFFFF)
         else:
-            stored = _WIDENED_SLOT if val == _WIDENED_SLOT else (val & 0xFFFFFFFF)
+            stored = val
         filtered.append((idx, stored))
         filtered.sort()
     return tuple(filtered)
@@ -6621,12 +6624,23 @@ def extract_renderer_observations(
     }
 
 
+_SAFE_NON_QUEUE_RUNTIME_SYMBOLS: frozenset[str] = _SAFE_NON_SLOT_C_RUNTIME_SYMBOLS
+_SAFE_NON_SLOT_C_PURE_RUNTIME_SYMBOLS: frozenset[str] = (
+    _SAFE_NON_SLOT_C_RUNTIME_SYMBOLS - frozenset(("SetEventSlotC",))
+)
+
+
 def _build_asmc_safe_checker(
     observations: Sequence[Mapping[str, Any]],
     *,
     mutating_field: str,
 ):
     """Return (consumer_obs_idx, fn_name) -> True iff fn_name is proven free of `mutating_field`."""
+    safe_runtime_callees = (
+        _SAFE_NON_QUEUE_RUNTIME_SYMBOLS
+        if mutating_field == "queue_mutating_functions"
+        else _SAFE_NON_SLOT_C_PURE_RUNTIME_SYMBOLS
+    )
     unit_local_fns: dict[int, set[str]] = {}
     unit_global_fns: dict[int, set[str]] = {}
     global_fn_units: dict[str, list[int]] = {}
@@ -6666,6 +6680,10 @@ def _build_asmc_safe_checker(
                 cache[key] = False
                 return False
             for callee in observations[cur_oi].get("function_calls", {}).get(cur_fn, ()):
+                if callee in safe_runtime_callees:
+                    # Proven BIOS/assembly/libc primitive (e.g. CpuSet/memcpy); any
+                    # caller passing gEventSlotQueue/gEventSlots is already flagged in cur_fn.
+                    continue
                 if callee in unit_local_fns[cur_oi] or callee in unit_global_fns[cur_oi]:
                     if (cur_oi, callee) not in visited:
                         stack.append((cur_oi, callee))

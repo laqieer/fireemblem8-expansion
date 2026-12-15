@@ -3915,6 +3915,138 @@ class RendererQualificationTests(unittest.TestCase):
             self.assertEqual({m.continuation_count for m in conts_z[1]}, {1})
             self.assertNotIn(0, conts_z)
 
+            # 25 (Round-28):
+            # (a) SubtitleHelpProc bounds: >399px (>13 sprites in PutSubtitleHelpText) and
+            #     >416px (3rd text entry in InitSubtitleHelpText) fail closed (4923224443),
+            #     while <=399px passes without inserting generated newlines!
+            sub_ok_payload = b"W" * 66 + b"\x00"   # 66 * 6 = 396px -> textCount = 13, line = 1 -> OK
+            sub_lut_over = b"W" * 67 + b"\x00"     # 67 * 6 = 402px -> textCount = 14 (>13) -> FAIL
+            sub_slot_over = b"W" * 70 + b"\x00"    # 70 * 6 = 420px -> line = 2 (>=2) -> FAIL
+            en_sub_metrics = WidthMetrics(
+                locale="en",
+                style="talk",
+                ascii_widths={c: 6 for c in range(0x20, 0x7F)},
+                cjk_widths={},
+                native_english=True,
+            )
+            validate_payload_width(
+                sub_ok_payload,
+                metrics=en_sub_metrics,
+                max_pixels=None,
+                source_name="subtitle-ok-396px",
+                renderer=TextRenderer.SUBTITLE,
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"13-entry PutSubtitleHelpText lut"):
+                validate_payload_width(
+                    sub_lut_over,
+                    metrics=en_sub_metrics,
+                    max_pixels=None,
+                    source_name="subtitle-lut-over",
+                    renderer=TextRenderer.SUBTITLE,
+                )
+            with self.assertRaisesRegex(TextWidthContractError, r"2-entry SubtitleHelpProc\.text capacity"):
+                validate_payload_width(
+                    sub_slot_over,
+                    metrics=en_sub_metrics,
+                    max_pixels=None,
+                    source_name="subtitle-slot-over",
+                    renderer=TextRenderer.SUBTITLE,
+                )
+
+            # (b) ASMC calling CpuSet on unrelated buffers preserves event queue across SDEQUEUE (4923224493),
+            #     while CpuSet touching gEventSlotQueue still fails closed!
+            src_b.write_text(
+                '#include "global.h"\n#include "event.h"\n'
+                "extern void CpuSet(const void *src, void *dst, u32 mode);\n"
+                "static u16 gScratchA[4], gScratchB[4];\n"
+                "void CopyUnrelatedViaCpuSet(struct EventEngineProc *proc) {\n"
+                "    (void)proc;\n"
+                "    CpuSet(gScratchA, gScratchB, 4);\n"
+                "}\n"
+                "void CopyQueueViaCpuSet(struct EventEngineProc *proc) {\n"
+                "    (void)proc;\n"
+                "    CpuSet(gScratchA, gEventSlotQueue, 4);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern void CopyUnrelatedViaCpuSet(struct EventEngineProc *proc);\n"
+                "const EventScr gCpuSetQueueOk[] = {\n"
+                "    SVAL(EVT_SLOT_1, 1)\n"
+                "    SAVETOQUEUE\n"
+                "    ASMC(CopyUnrelatedViaCpuSet)\n"
+                "    SDEQUEUE(EVT_SLOT_2)\n"
+                "    TUTORIALTEXTBOXSTART\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            conts_cpu, _ = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, conts_cpu)
+            self.assertEqual({m.text_mode for m in conts_cpu[1]}, {EventTextMode.TUTORIAL_BOX})
+
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern void CopyQueueViaCpuSet(struct EventEngineProc *proc);\n"
+                "const EventScr gCpuSetQueueBad[] = {\n"
+                "    SVAL(EVT_SLOT_1, 1)\n"
+                "    SAVETOQUEUE\n"
+                "    ASMC(CopyQueueViaCpuSet)\n"
+                "    SDEQUEUE(EVT_SLOT_2)\n"
+                "    TUTORIALTEXTBOXSTART\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unreconstructable queue mutation"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (c) Cross-locale [Tact] replacement requires enabled Japanese grid glyphs (e.g. U+3042 'あ')
+            #     in Chinese Talk atlas when both ja and zh-Hans are enabled (4923224530)!
+            from scripts.localization.game_locales.width_contract import (
+                _tactician_grid_scalars,
+                compute_substitution_bounds,
+            )
+            zh_only_grid = _tactician_grid_scalars(ROOT, "zh-Hans", enabled_locales=("zh-Hans",))
+            zh_both_grid = _tactician_grid_scalars(ROOT, "zh-Hans", enabled_locales=("ja", "zh-Hans"))
+            self.assertNotIn(0x3042, zh_only_grid)
+            self.assertIn(0x3042, zh_both_grid)
+            zh_no_kana_metrics = WidthMetrics(
+                locale="zh-Hans",
+                style="talk",
+                ascii_widths={c: 6 for c in range(0x20, 0x7F)},
+                cjk_widths={cp: 12 for cp in zh_both_grid if cp != 0x3042},
+                native_english=False,
+            )
+            bounds_zh_only = compute_substitution_bounds(
+                ROOT, metrics=zh_no_kana_metrics, enabled_locales=("zh-Hans",)
+            )
+            validate_payload_width(
+                b"\x80\x20\x00",
+                metrics=zh_no_kana_metrics,
+                max_pixels=240,
+                source_name="tact-zh-only",
+                renderer=TextRenderer.TALK,
+                substitution_bounds=bounds_zh_only,
+            )
+            bounds_zh_ja = compute_substitution_bounds(
+                ROOT, metrics=zh_no_kana_metrics, enabled_locales=("ja", "zh-Hans")
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"\[Tact\] replacement.*U\+3042"):
+                validate_payload_width(
+                    b"\x80\x20\x00",
+                    metrics=zh_no_kana_metrics,
+                    max_pixels=240,
+                    source_name="tact-zh-ja-switch",
+                    renderer=TextRenderer.TALK,
+                    substitution_bounds=bounds_zh_ja,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

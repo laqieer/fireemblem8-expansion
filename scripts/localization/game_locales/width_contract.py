@@ -507,17 +507,32 @@ def _split_cg_name_prefix(
     )
 
 
-def _tactician_grid_scalars(repo_root: Path, locale: str) -> Tuple[int, ...]:
+def _tactician_grid_scalars(
+    repo_root: Path,
+    locale: str,
+    *,
+    enabled_locales: Iterable[str] | None = None,
+) -> Tuple[int, ...]:
     if locale not in ("ja", "zh-Hans"):
         return tuple(range(0x20, 0x7F))
     tact_path = repo_root / "src/sio_tactician.c"
     if not tact_path.is_file():
         return ()
     source = tact_path.read_text(encoding="utf-8")
-    prefix = "sTacticianGridJa" if locale == "ja" else "sTacticianGridZhHans"
+    # In multi-locale CJK builds, gPlaySt.playerName persists across runtime locale
+    # switches, so any enabled CJK locale's name-entry grid is a reachable [Tact] input.
+    cjk_sources = (
+        tuple(sorted({loc for loc in enabled_locales if loc in ("ja", "zh-Hans")} | {locale}))
+        if enabled_locales is not None
+        else (locale,)
+    )
+    prefixes = tuple(
+        "sTacticianGridJa" if loc == "ja" else "sTacticianGridZhHans"
+        for loc in cjk_sources
+    )
     scalars: set[int] = set()
     for name, literals in _TACTICIAN_GRID_RE.findall(source):
-        if not name.startswith(prefix):
+        if not any(name.startswith(pref) for pref in prefixes):
             continue
         for chunk in re.findall(r'"([^"]*)"', literals):
             for ch in chunk:
@@ -560,6 +575,7 @@ def compute_substitution_bounds(
     target_payloads: Sequence[bytes] | None = None,
     character_name_ids: Iterable[int] = (),
     item_name_ids: Iterable[int] = (),
+    enabled_locales: Iterable[str] | None = None,
 ) -> SubstitutionBounds:
     """Compute bounded worst-case pixel widths and required glyphs for [Tact]/[Item]/[Char*]/[G]."""
     digit_scalars = tuple(ord(ch) for ch in "0123456789")
@@ -573,7 +589,9 @@ def compute_substitution_bounds(
         (metrics.ascii_widths[s] for s in permitted_ascii_tact if s in metrics.ascii_widths),
         default=0,
     )
-    tact_grid = _tactician_grid_scalars(repo_root, metrics.locale)
+    tact_grid = _tactician_grid_scalars(
+        repo_root, metrics.locale, enabled_locales=enabled_locales
+    )
     max_grid_by_utf8_len: dict[int, int] = {}
     for s in tact_grid:
         try:
@@ -1033,13 +1051,19 @@ def validate_token_widths(
     max_physical_row_used = 0
     max_width = 0
     saw_visible = False
+    # Exact src/bb.c:InitSubtitleHelpText + PutSubtitleHelpText capacity tracking:
+    # SubtitleHelpProc.text[2] splits when cursor > 0xE0 (224px) by subtracting 0xC0 (192px)
+    # and incrementing line (must stay < 2), and PutSubtitleHelpText's lut[] has 13 entries
+    # (proc->textCount = ((total_width + 16) >> 5) + 1 <= 13 -> total_width <= 399px).
+    sub_line = 0
+    sub_cursor = 0
     en_bytewise_sys = _uses_bytewise_ascii_system_renderer(metrics, renderer)
     for token in tokens:
         if _visible_scalar(token):
             assert token.scalar is not None
             try:
                 if en_bytewise_sys:
-                    width += _bytewise_ascii_token_width(
+                    glyph_w = _bytewise_ascii_token_width(
                         token,
                         metrics=metrics,
                         raw_payload=raw_payload,
@@ -1047,9 +1071,25 @@ def validate_token_widths(
                         strict_ascii_glyphs=strict_ascii_glyphs,
                     )
                 else:
-                    width += _scalar_width(token.scalar, metrics, renderer=renderer)
+                    glyph_w = _scalar_width(token.scalar, metrics, renderer=renderer)
             except TextWidthContractError as error:
                 raise TextWidthContractError(f"{source_name}: {error}") from error
+            width += glyph_w
+            if renderer == TextRenderer.SUBTITLE:
+                sub_cursor += glyph_w
+                if sub_cursor > 0xE0:
+                    sub_line += 1
+                    if sub_line >= 2:
+                        raise TextWidthContractError(
+                            f"{source_name}: subtitle advances to text slot {sub_line}, "
+                            "exceeding 2-entry SubtitleHelpProc.text capacity"
+                        )
+                    sub_cursor = (sub_cursor - glyph_w) - 0xC0 + glyph_w
+                    if sub_cursor > 0xE0:
+                        raise TextWidthContractError(
+                            f"{source_name}: subtitle cursor {sub_cursor}px exceeds "
+                            "SubtitleHelpProc.text[1] split threshold (224px)"
+                        )
             saw_visible = True
             max_physical_row_used = max(max_physical_row_used, physical_row + 1)
             continue
@@ -1063,6 +1103,16 @@ def validate_token_widths(
                 source_name=source_name,
             )
             width += sub_px
+            if renderer == TextRenderer.SUBTITLE and sub_px > 0:
+                sub_cursor += sub_px
+                while sub_cursor > 0xE0:
+                    sub_line += 1
+                    if sub_line >= 2:
+                        raise TextWidthContractError(
+                            f"{source_name}: subtitle substitution advances to text slot {sub_line}, "
+                            "exceeding 2-entry SubtitleHelpProc.text capacity"
+                        )
+                    sub_cursor -= 0xC0
             saw_visible = True
             max_physical_row_used = max(max_physical_row_used, physical_row + 1)
             continue
@@ -1145,6 +1195,13 @@ def validate_token_widths(
         measured_width = width + padding
         if saw_visible:
             max_width = max(max_width, measured_width)
+            if renderer == TextRenderer.SUBTITLE:
+                sprite_count = ((measured_width + 16) >> 5) + 1
+                if sprite_count > 13:
+                    raise TextWidthContractError(
+                        f"{source_name}: subtitle width {measured_width}px requires "
+                        f"{sprite_count} sprite segments, exceeding 13-entry PutSubtitleHelpText lut"
+                    )
             if max_pixels is not None and measured_width > max_pixels:
                 raise TextWidthContractError(
                     f"{source_name}: rendered line is {measured_width}px, exceeding "
@@ -2124,6 +2181,7 @@ def apply_width_contract(
     font_metrics: SelectedFontMetrics | None = None,
     rewrite: bool = True,
     native_english: bool | None = None,
+    enabled_locales: Iterable[str] | None = None,
 ) -> Tuple[Tuple[bytes | None, ...], Dict[str, Any]]:
     """Wrap then validate a complete locale payload table against all contexts."""
 
@@ -2199,6 +2257,7 @@ def apply_width_contract(
             target_payloads=effective,
             character_name_ids=char_ids,
             item_name_ids=item_ids,
+            enabled_locales=enabled_locales,
         )
         for style in ("system", "talk")
     }
