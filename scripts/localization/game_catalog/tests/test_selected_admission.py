@@ -5249,6 +5249,62 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
                 validate_compiled_references(ctx, target_count=3)
 
+            # (i) Round-57 (4931424390): extern scalar global assigned to global retained message field fails on dangling ID:
+            src_ext.write_text('#include "global.h"\nconst int gSelectedId = 99;\n', encoding="ascii")
+            src.write_text(
+                '#include "global.h"\n'
+                "extern const int gSelectedId;\n"
+                "struct CustomMsgRow { int msgId; };\n"
+                "struct CustomMsgRow gRow = { 0 };\n"
+                "void SetRowFromGlobal(void) { gRow.msgId = gSelectedId; }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (j) Round-57 (4931424494): non-additive arithmetic (`* 2`, `<< 1`) on cross-unit scalar global fails closed:
+            src_ext.write_text('#include "global.h"\nconst int gSelectedId = 2;\n', encoding="ascii")
+            for bad_expr in ("gSelectedId * 2", "gSelectedId << 1"):
+                src.write_text(
+                    '#include "global.h"\n'
+                    "extern const int gSelectedId;\n"
+                    "char *GetStringFromIndex(int index);\n"
+                    f"char *UseScaled(void) {{ return GetStringFromIndex({bad_expr}); }}\n",
+                    encoding="ascii",
+                )
+                with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                    validate_compiled_references(ctx, target_count=3)
+            # Also via local temporary:
+            src.write_text(
+                '#include "global.h"\n'
+                "extern const int gSelectedId;\n"
+                "char *GetStringFromIndex(int index);\n"
+                "char *UseScaledLocal(void) { int id = gSelectedId * 2; return GetStringFromIndex(id); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (k) Round-57 (4931424575): pointer escape through struct field (passing gRef.ptr OR copying q = gRef.ptr) fails closed:
+            src_ext.write_text('#include "global.h"\nvoid SetId(int *p) { *p = 99; }\n', encoding="ascii")
+            for esc_body in (
+                "void EscPass(void) { SetId(gRef.ptr); }\n",
+                "void EscCopy(void) { int *q; q = gRef.ptr; *q = 99; }\n",
+            ):
+                src.write_text(
+                    '#include "global.h"\n'
+                    "struct ScalarRef { int *ptr; };\n"
+                    "int gEscStructId = 1;\n"
+                    "struct ScalarRef gRef = { &gEscStructId };\n"
+                    "void SetId(int *p);\n"
+                    "char *GetStringFromIndex(int index);\n"
+                    + esc_body
+                    + "char *UseEscStructId(void) { return GetStringFromIndex(gEscStructId); }\n",
+                    encoding="ascii",
+                )
+                with self.assertRaisesRegex(CompiledInputError, "unresolved non-constant write"):
+                    validate_compiled_references(ctx, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()
