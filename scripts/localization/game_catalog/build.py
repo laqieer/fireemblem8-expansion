@@ -1907,6 +1907,11 @@ def build_game_catalog(
             if renderer_observations is not None
             else None
         )
+        compiled_direct_talk_single_line_widths = (
+            renderer_observations.get("direct_talk_single_line_widths")
+            if renderer_observations is not None
+            else None
+        )
         compiled_direct_box = (
             renderer_observations["direct_box"]
             if renderer_observations is not None
@@ -2030,6 +2035,7 @@ def build_game_catalog(
             compiled_direct_single_line_system=compiled_direct_single_line_system,
             compiled_direct_talk=compiled_direct_talk,
             compiled_direct_talk_single_line=compiled_direct_talk_single_line,
+            compiled_direct_talk_single_line_widths=compiled_direct_talk_single_line_widths,
             compiled_choice_pairs=compiled_choice_pairs,
             compiled_direct_box=compiled_direct_box,
             compiled_direct_helpbox=compiled_direct_helpbox,
@@ -2068,6 +2074,7 @@ def build_game_catalog(
                 compiled_direct_single_line_system=compiled_direct_single_line_system,
                 compiled_direct_talk=compiled_direct_talk,
                 compiled_direct_talk_single_line=compiled_direct_talk_single_line,
+                compiled_direct_talk_single_line_widths=compiled_direct_talk_single_line_widths,
                 compiled_choice_pairs=compiled_choice_pairs,
                 compiled_direct_box=compiled_direct_box,
                 compiled_direct_helpbox=compiled_direct_helpbox,
@@ -2520,6 +2527,11 @@ def admit_english_catalog(
             ),
             compiled_direct_talk_single_line=(
                 renderer_observations.get("direct_talk_single_line")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_talk_single_line_widths=(
+                renderer_observations.get("direct_talk_single_line_widths")
                 if renderer_observations is not None
                 else None
             ),

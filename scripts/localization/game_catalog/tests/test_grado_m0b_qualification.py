@@ -98,7 +98,7 @@ def _baseline_symbols(
         "gUnitArrayGreen": (0x0202DDCC, 1440),
         "gBattleActor": (0x0203A4EC, 128),
         "gBattleTarget": (0x0203A56C, 128),
-        "gGMData": (0x03005280, 164),
+        "gGMData": (0x03005280, 208),
         "gPermanentFlagBits": (0x03005250, 32),
         "gChapterFlagBits": (0x03005270, 16),
         "gGradoNarrativeCharacters": (0x08001800, 624),
@@ -148,6 +148,25 @@ def _make_complete_design_stub(mod, root: Path, *, extra_zh_lines: int = 0) -> P
                 body += "".join(f"第{i}条补充结局文本内容。\n" for i in range(extra_zh_lines))
             p.write_text(body, encoding="utf-8")
     ui = scripts / mod.REQUIRED_UI_SCRIPT_REL
+    roster = root / "docs/02_game_design/CHARACTER_ROSTER_CLASS_AND_STATS.md"
+    roster.parent.mkdir(parents=True, exist_ok=True)
+    roster.write_text("可玩角色 = **26**\n", encoding="utf-8")
+    ch_dir = root / "docs/04_chapters"
+    ch_dir.mkdir(parents=True, exist_ok=True)
+    for ch_name in mod.REQUIRED_CHAPTER_SPECS:
+        (ch_dir / ch_name).write_text(
+            "## C. 地图\n"
+            "- 我军 / 友军 / 敌军 / 关键 NPC 初始位置：我军 `P`＝`(2,4)`；友军 NPC `A`＝`(1,4)(1,5)`\n"
+            "## D. 出击与单位\n"
+            "| 标签 | 名称 | 职业 | 等级 |\n"
+            "|---|---|---|---|\n"
+            "| X1 | 士兵 | 士兵 | 3 |\n"
+            "| 编号 | 出现回合 | 出现点 | 编成 | AI | 停止条件 |\n"
+            "|---|---|---|---|---|---|\n"
+            "| R1 | 第 3 回合 | `(1,1)` | 山贼 ×2 | 进攻 | 出 1 波即停 |\n"
+            "## E. 目标与流程\n",
+            encoding="utf-8",
+        )
     ui.parent.mkdir(parents=True, exist_ok=True)
     ui.write_text(
         "| Owner | Surface | zh-Hans | en | ja |\n"
@@ -427,6 +446,12 @@ class GradoM0bQualificationTests(unittest.TestCase):
                     "SECTIONS {\n"
                     "  .text 0x08000000 : { *(.text) }\n"
                     "  .data : { *(.data) __floating_end = .; }\n"
+                    "  .iwram 0x03005280 (NOLOAD) : {\n"
+                    "    gGMData = .;\n"
+                    "    . = . + 0xA4;\n"
+                    "    gUnk_78 = .;\n"
+                    "    . = . + 0x2C;\n"
+                    "  }\n"
                     "}\n",
                     encoding="ascii",
                 )
@@ -439,6 +464,11 @@ class GradoM0bQualificationTests(unittest.TestCase):
                 self.assertGreaterEqual(real_syms["__floating_end"][0], 0x08000000)
                 self.assertIn("gVal", real_syms)
                 self.assertGreater(real_syms["gVal"][1], 0)
+                # Interior alias gUnk_78 at gGMData + 0xA4 (164 B) must NOT truncate gGMData's
+                # compiler-derived sizeof(struct GMapData) == 208 B (4928256005).
+                self.assertIn("gGMData", real_syms)
+                self.assertIn("gUnk_78", real_syms)
+                self.assertEqual(real_syms["gGMData"][1], 208)
 
             # 2. Negative control: ROM free headroom below M1-M8 reserve must fail loudly.
             with (
@@ -785,6 +815,75 @@ class GradoM0bQualificationTests(unittest.TestCase):
                     "payload": b"A" * 35 + b"\x00",
                 }],
             )
+
+    def test_saved_unit_and_worldmap_capacities(self):
+        M0bQualificationError = self.mod.M0bQualificationError
+
+        # Positive control: real engine sources satisfy all Grado campaign saved-unit and world-map peaks.
+        rep = self.mod.check_saved_unit_and_worldmap_capacities(
+            ROOT,
+            live_parity_sizes={
+                "gUnitArrayBlue": 4464,
+                "gUnitArrayRed": 3600,
+                "gUnitArrayGreen": 1440,
+            },
+        )
+        self.assertEqual(rep["units"]["blue"]["live_slots"], 62)
+        self.assertEqual(rep["units"]["blue"]["saved_slots"], 51)
+        self.assertEqual(rep["units"]["blue"]["effective_saved_slots"], 51)
+        self.assertEqual(rep["units"]["red"]["saved_slots"], 50)
+        self.assertEqual(rep["units"]["green"]["live_slots"], 20)
+        self.assertEqual(rep["units"]["green"]["saved_slots"], 10)
+        self.assertEqual(rep["worldmap"]["nodes"]["effective_saved_slots"], 29)
+        self.assertEqual(rep["worldmap"]["paths"]["effective_saved_slots"], 32)
+        self.assertEqual(rep["worldmap"]["units"]["live_slots"], 8)
+        self.assertEqual(rep["worldmap"]["units"]["effective_saved_slots"], 7)
+
+        # Negative controls on isolated copies of include/bmsave.h, include/worldmap.h, src/bmsave-gmap.c:
+        with tempfile.TemporaryDirectory(prefix="grado-m0b-cap-neg-") as tmp:
+            td = Path(tmp)
+            (td / "include").mkdir()
+            (td / "src").mkdir()
+            for rel in ("include/bmsave.h", "include/worldmap.h", "src/bmsave-gmap.c"):
+                shutil.copy2(ROOT / rel, td / rel)
+
+            # 1. Shrinking UNIT_SAVE_AMOUNT_GREEN below Grado simultaneous NPC peak fails closed.
+            bmsave_orig = (td / "include/bmsave.h").read_text(encoding="utf-8")
+            (td / "include/bmsave.h").write_text(
+                bmsave_orig.replace("UNIT_SAVE_AMOUNT_GREEN = 10", "UNIT_SAVE_AMOUNT_GREEN = 4"),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(M0bQualificationError, "saved green units"):
+                self.mod.check_saved_unit_and_worldmap_capacities(td)
+            (td / "include/bmsave.h").write_text(bmsave_orig, encoding="utf-8")
+
+            # 2. Shrinking WriteWorldMapUnits loop bound to 0 fails closed even though GMapSaveInfo.units[7] fits.
+            gmap_orig = (td / "src/bmsave-gmap.c").read_text(encoding="utf-8")
+            (td / "src/bmsave-gmap.c").write_text(
+                gmap_orig.replace("for (i = 0; i < 7; i++)", "for (i = 0; i < 0; i++)", 1),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(M0bQualificationError, "saved world-map units"):
+                self.mod.check_saved_unit_and_worldmap_capacities(td)
+
+            # 3. Shrinking WriteWorldMapNodes loop bound below 22 chapters fails closed.
+            (td / "src/bmsave-gmap.c").write_text(
+                gmap_orig.replace("for (i = 0; i < 0x1d; i++)", "for (i = 0; i < 18; i++)", 1),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(M0bQualificationError, "saved world-map nodes"):
+                self.mod.check_saved_unit_and_worldmap_capacities(td)
+            (td / "src/bmsave-gmap.c").write_text(gmap_orig, encoding="utf-8")
+
+            # 4. A Design campaign requiring >51 playable blue units fails closed against UNIT_SAVE_AMOUNT_BLUE=51.
+            design_over = _make_complete_design_stub(self.mod, td / "design-over")
+            (design_over / "docs/02_game_design/CHARACTER_ROSTER_CLASS_AND_STATS.md").write_text(
+                "可玩角色 = **55**\n", encoding="utf-8"
+            )
+            with self.assertRaisesRegex(M0bQualificationError, "saved blue units.*51 < required Grado campaign peak 55"):
+                self.mod.check_saved_unit_and_worldmap_capacities(
+                    td, design_repo=design_over, verify_git_revision=False
+                )
 
 
 if __name__ == "__main__":

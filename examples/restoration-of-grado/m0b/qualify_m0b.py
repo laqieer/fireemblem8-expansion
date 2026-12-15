@@ -76,6 +76,52 @@ GAME_LOCALIZATION_LOCALE_CATALOG_BYTES = 44
 GAME_LOCALIZATION_CATALOG_TABLE_BYTES = 24
 LEGACY_MSG_POINTER_BYTES = 4
 LEGACY_MSG_ROOT_BYTES = 4
+UNIT_STRUCT_BYTES = 72
+# Authoritative Restoration of Grado campaign capacity peaks from
+# laqieer/Restoration_of_Grado-Design@7dbecc6c (verified directly from the
+# Design checkout whenever --design-repo is supplied):
+#   - playable_blue: 26 playable allies (CHARACTER_ROSTER_CLASS_AND_STATS.md §1)
+#   - peak_chapter_red: 27 worst-case cumulative chapter enemies (CH12.md: 11 init + 16 reinforcements)
+#   - peak_chapter_green: 6 worst-case simultaneous green NPCs (CH18X: 5; CH02: 3 + up to 2 flipped X3/X4; +1 ally scout margin)
+#   - worldmap_nodes: 22 chapters (20 mainline + CH05X + CH18X)
+#   - worldmap_paths: 21 linear/side-branch world-map path edges (22 - 1)
+#   - worldmap_units: 1 active main party (FEAT-NO-GRIND: no skirmish/monster parties)
+#   - saved_permanent_flag_bytes: 25 B (200 bits in #327 native_flags.c)
+#   - saved_chapter_flag_bytes: 5 B (40 bits in #327 native_flags.c)
+REQUIRED_CAMPAIGN_PEAKS: Mapping[str, int] = {
+    "playable_blue": 26,
+    "peak_chapter_red": 27,
+    "peak_chapter_green": 6,
+    "worldmap_nodes": 22,
+    "worldmap_paths": 21,
+    "worldmap_units": 1,
+    "saved_permanent_flag_bytes": 25,
+    "saved_chapter_flag_bytes": 5,
+}
+REQUIRED_CHAPTER_SPECS: tuple[str, ...] = (
+    "CH00_PROLOGUE.md",
+    "CH01.md",
+    "CH02.md",
+    "CH03.md",
+    "CH04.md",
+    "CH05.md",
+    "CH05X.md",
+    "CH06.md",
+    "CH07.md",
+    "CH08.md",
+    "CH09.md",
+    "CH10.md",
+    "CH11.md",
+    "CH12.md",
+    "CH13.md",
+    "CH14.md",
+    "CH15.md",
+    "CH16.md",
+    "CH17.md",
+    "CH18.md",
+    "CH18X.md",
+    "CH_FINAL.md",
+)
 
 # Complete authoritative manuscript sets in laqieer/Restoration_of_Grado-Design (docs/05_scripts/).
 REQUIRED_CHAPTER_SCRIPTS: tuple[str, ...] = (
@@ -990,6 +1036,378 @@ def check_native_render_probe(
         return result
 
 
+def _parse_c_int_literal(expr: str) -> int:
+    expr = expr.strip()
+    return int(expr, 0)
+
+
+def _extract_c_struct_body(source: str, struct_name: str, path: Path) -> str:
+    m = re.search(rf"\bstruct\s+{re.escape(struct_name)}\s*\{{(.*?)\}}", source, re.S)
+    if not m:
+        raise M0bQualificationError(f"missing 'struct {struct_name}' definition in {path}")
+    return m.group(1)
+
+
+def _extract_c_func_body(source: str, func_name: str, path: Path) -> str:
+    m = re.search(rf"\b{re.escape(func_name)}\s*\([^)]*\)\s*\{{", source)
+    if not m:
+        raise M0bQualificationError(f"missing function '{func_name}' in {path}")
+    depth = 1
+    idx = m.end()
+    while idx < len(source) and depth > 0:
+        ch = source[idx]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+        idx += 1
+    if depth != 0:
+        raise M0bQualificationError(f"unterminated function '{func_name}' in {path}")
+    return source[m.end() : idx - 1]
+
+
+def measure_campaign_unit_and_worldmap_peaks(
+    design_repo: Path,
+    *,
+    repo_root: Path = REPO_ROOT,
+    verify_git_revision: bool = False,
+) -> dict[str, Any]:
+    """Measure authoritative Grado campaign unit/world-map peaks from the Design repo (4926871305)."""
+    design_repo = design_repo.resolve()
+    if verify_git_revision:
+        _verify_design_repo_checkout(design_repo, repo_root.resolve())
+
+    roster_path = design_repo / "docs/02_game_design/CHARACTER_ROSTER_CLASS_AND_STATS.md"
+    chapters_dir = design_repo / "docs/04_chapters"
+    if not roster_path.is_file():
+        raise M0bQualificationError(f"design repository missing roster spec: {roster_path}")
+    if not chapters_dir.is_dir():
+        raise M0bQualificationError(f"design repository missing chapter specs dir: {chapters_dir}")
+
+    roster_txt = roster_path.read_text(encoding="utf-8")
+    m_roster = re.search(r"可玩角色\s*=\s*\*\*(\d+)\*\*", roster_txt)
+    if not m_roster:
+        raise M0bQualificationError(f"unable to parse explicit playable roster count in {roster_path}")
+    playable_blue = int(m_roster.group(1))
+
+    missing_specs = [name for name in REQUIRED_CHAPTER_SPECS if not (chapters_dir / name).is_file()]
+    if missing_specs:
+        raise M0bQualificationError(
+            f"design repository missing {len(missing_specs)} required chapter spec(s): {', '.join(missing_specs[:6])}"
+        )
+
+    peak_init_red = 0
+    peak_init_red_chapter = ""
+    peak_total_red = 0
+    peak_total_red_chapter = ""
+    peak_green = 0
+    peak_green_chapter = ""
+
+    for ch_name in REQUIRED_CHAPTER_SPECS:
+        txt = (chapters_dir / ch_name).read_text(encoding="utf-8")
+        m_d = re.search(r"^## D\..*?(?=^## E\.)", txt, re.M | re.S)
+        m_c = re.search(r"^## C\..*?(?=^## D\.)", txt, re.M | re.S)
+        sec_d = m_d.group(0) if m_d else ""
+        sec_c = m_c.group(0) if m_c else ""
+
+        init_red = 0
+        rein_units = 0
+        flipped_green = 0
+        in_enemy_tbl = False
+        in_rein_tbl = False
+        for line in sec_d.splitlines():
+            if line.startswith("| 标签 |"):
+                in_enemy_tbl, in_rein_tbl = True, False
+                continue
+            if line.startswith("| 编号 |"):
+                in_enemy_tbl, in_rein_tbl = False, True
+                continue
+            if not line.startswith("|"):
+                in_enemy_tbl = in_rein_tbl = False
+                continue
+            if re.match(r"^\|\s*-+", line):
+                continue
+            cols = [c.strip() for c in line.strip("|").split("|")]
+            if in_enemy_tbl and len(cols) >= 2:
+                m_x = re.search(r"×\s*(\d+)", cols[1])
+                cnt = int(m_x.group(1)) if m_x else 1
+                init_red += cnt
+                row_txt = " ".join(cols)
+                if "转友军" in row_txt or "按选择变" in row_txt:
+                    flipped_green += cnt
+            elif in_rein_tbl and len(cols) >= 4:
+                ms = re.findall(r"×\s*(\d+)", cols[3])
+                per_wave = sum(int(x) for x in ms) if ms else 1
+                w_m = re.search(r"(?:出|共|最多)\s*(\d+)\s*波", " ".join(cols))
+                if w_m:
+                    waves = int(w_m.group(1))
+                elif "每回合" in cols[1]:
+                    waves = 4
+                else:
+                    waves = max(1, len(re.findall(r"\d+", cols[1])))
+                rein_units += per_wave * waves
+
+        green_coords = 0
+        for line in sec_c.splitlines():
+            if "初始位置" in line:
+                rhs = line.split("：", 1)[1] if "：" in line else line
+                for seg in rhs.split("；"):
+                    seg = seg.strip()
+                    if any(k in seg for k in ("友军", "NPC", "队列", "绿军", "代表", "车队", "平民", "难民", "医师", "医生", "证人", "伤员")) and not seg.startswith(("我军", "敌军", "Boss")):
+                        green_coords += len(re.findall(r"\(\d+,\d+\)", seg))
+        uniq_npcs = len(set(re.findall(r"NPC-[A-Z0-9-]+", sec_d)))
+        ch_green_peak = max(green_coords, uniq_npcs) + flipped_green
+
+        if init_red > peak_init_red:
+            peak_init_red, peak_init_red_chapter = init_red, ch_name
+        if init_red + rein_units > peak_total_red:
+            peak_total_red, peak_total_red_chapter = init_red + rein_units, ch_name
+        if ch_green_peak > peak_green:
+            peak_green, peak_green_chapter = ch_green_peak, ch_name
+
+    chapter_count = len(REQUIRED_CHAPTER_SPECS)
+    return {
+        "source": "design-repo",
+        "playable_blue": playable_blue,
+        "peak_chapter_init_red": peak_init_red,
+        "peak_chapter_init_red_source": peak_init_red_chapter,
+        "peak_chapter_red": peak_total_red,
+        "peak_chapter_red_source": peak_total_red_chapter,
+        "peak_chapter_green": peak_green,
+        "peak_chapter_green_source": peak_green_chapter,
+        "worldmap_nodes": chapter_count,
+        "worldmap_paths": chapter_count - 1,
+        "worldmap_units": 1,
+        "saved_permanent_flag_bytes": REQUIRED_CAMPAIGN_PEAKS["saved_permanent_flag_bytes"],
+        "saved_chapter_flag_bytes": REQUIRED_CAMPAIGN_PEAKS["saved_chapter_flag_bytes"],
+    }
+
+
+def check_saved_unit_and_worldmap_capacities(
+    repo_root: Path = REPO_ROOT,
+    *,
+    design_repo: Path | None = None,
+    live_parity_sizes: Mapping[str, int] | None = None,
+    verify_git_revision: bool = True,
+) -> dict[str, Any]:
+    """Qualify actual selected live/saved-unit and world-map capacities vs Grado campaign peaks (4926871305)."""
+    repo_root = repo_root.resolve()
+    bmsave_h = repo_root / "include/bmsave.h"
+    worldmap_h = repo_root / "include/worldmap.h"
+    bmsave_gmap_c = repo_root / "src/bmsave-gmap.c"
+    for p in (bmsave_h, worldmap_h, bmsave_gmap_c):
+        if not p.is_file():
+            raise M0bQualificationError(f"missing capacity-defining engine source: {p}")
+
+    bmsave_src = bmsave_h.read_text(encoding="utf-8")
+    worldmap_src = worldmap_h.read_text(encoding="utf-8")
+    gmap_c_src = bmsave_gmap_c.read_text(encoding="utf-8")
+
+    # 1. Parse save-unit, BWL, chapter-stats, and flag-array capacities from include/bmsave.h.
+    def _parse_enum_or_macro(name: str) -> int:
+        m = re.search(rf"\b{name}\s*=\s*(0x[0-9a-fA-F]+|\d+)", bmsave_src)
+        if not m:
+            m = re.search(rf"#define\s+{name}\s+(0x[0-9a-fA-F]+|\d+)", bmsave_src)
+        if not m:
+            raise M0bQualificationError(f"unable to parse {name} from {bmsave_h}")
+        return _parse_c_int_literal(m.group(1))
+
+    save_blue = _parse_enum_or_macro("UNIT_SAVE_AMOUNT_BLUE")
+    save_red = _parse_enum_or_macro("UNIT_SAVE_AMOUNT_RED")
+    save_green = _parse_enum_or_macro("UNIT_SAVE_AMOUNT_GREEN")
+    bwl_num = _parse_enum_or_macro("BWL_ARRAY_NUM")
+    win_num = _parse_enum_or_macro("WIN_ARRAY_NUM")
+
+    game_save_body = _extract_c_struct_body(bmsave_src, "GameSaveBlock", bmsave_h)
+    susp_save_body = _extract_c_struct_body(bmsave_src, "SuspendSaveBlock", bmsave_h)
+    gmap_save_body = _extract_c_struct_body(bmsave_src, "GMapSaveInfo", bmsave_h)
+
+    if not re.search(r"\bunits\s*\[\s*UNIT_SAVE_AMOUNT_BLUE\s*\]", game_save_body):
+        raise M0bQualificationError("GameSaveBlock.units is not bound to UNIT_SAVE_AMOUNT_BLUE")
+    for field, macro in (
+        ("blueUnits", "UNIT_SAVE_AMOUNT_BLUE"),
+        ("redUnits", "UNIT_SAVE_AMOUNT_RED"),
+        ("greenUnits", "UNIT_SAVE_AMOUNT_GREEN"),
+    ):
+        if not re.search(rf"\b{field}\s*\[\s*{macro}\s*\]", susp_save_body):
+            raise M0bQualificationError(f"SuspendSaveBlock.{field} is not bound to {macro}")
+
+    m_perm_game = re.search(r"\bpermanentFlags\s*\[\s*(0x[0-9a-fA-F]+|\d+)\s*\]", game_save_body)
+    m_perm_susp = re.search(r"\bpermanentFlags\s*\[\s*(0x[0-9a-fA-F]+|\d+)\s*\]", susp_save_body)
+    m_chap_susp = re.search(r"\bchapterFlags\s*\[\s*(0x[0-9a-fA-F]+|\d+)\s*\]", susp_save_body)
+    if not (m_perm_game and m_perm_susp and m_chap_susp):
+        raise M0bQualificationError(f"unable to parse saved flag array bounds in {bmsave_h}")
+    saved_perm_flag_bytes = min(
+        _parse_c_int_literal(m_perm_game.group(1)),
+        _parse_c_int_literal(m_perm_susp.group(1)),
+    )
+    saved_chap_flag_bytes = _parse_c_int_literal(m_chap_susp.group(1))
+
+    # 2. Parse GMapSaveInfo bit/array capacities and live GMapData/OpenPaths capacities.
+    m_save_nodes = re.search(r"\bnodes\s*\[\s*(0x[0-9a-fA-F]+|\d+)\s*\]", gmap_save_body)
+    m_save_paths = re.search(r"\bpaths\s*\[\s*(0x[0-9a-fA-F]+|\d+)\s*\]", gmap_save_body)
+    m_save_units = re.search(r"\bunits\s*\[\s*(0x[0-9a-fA-F]+|\d+)\s*\]", gmap_save_body)
+    if not (m_save_nodes and m_save_paths and m_save_units):
+        raise M0bQualificationError(f"unable to parse GMapSaveInfo array bounds in {bmsave_h}")
+    save_gmap_node_slots = (_parse_c_int_literal(m_save_nodes.group(1)) * 8) // 2
+    save_gmap_path_slots = _parse_c_int_literal(m_save_paths.group(1)) * 8
+    save_gmap_unit_slots = _parse_c_int_literal(m_save_units.group(1))
+
+    gmap_data_body = _extract_c_struct_body(worldmap_src, "GMapData", worldmap_h)
+    open_paths_body = _extract_c_struct_body(worldmap_src, "OpenPaths", worldmap_h)
+    m_live_wm_units = re.search(r"\bunits\s*\[\s*(0x[0-9a-fA-F]+|\d+)\s*\]", gmap_data_body)
+    m_live_wm_nodes = re.search(r"\bnodes\s*\[\s*(0x[0-9a-fA-F]+|\d+)\s*\]", gmap_data_body)
+    m_live_wm_paths = re.search(r"\bopenPaths\s*\[\s*(0x[0-9a-fA-F]+|\d+)\s*\]", open_paths_body)
+    if not (m_live_wm_units and m_live_wm_nodes and m_live_wm_paths):
+        raise M0bQualificationError(f"unable to parse GMapData/OpenPaths array bounds in {worldmap_h}")
+    live_wm_units = _parse_c_int_literal(m_live_wm_units.group(1))
+    live_wm_nodes = _parse_c_int_literal(m_live_wm_nodes.group(1))
+    live_wm_paths = _parse_c_int_literal(m_live_wm_paths.group(1))
+
+    # 3. Parse actual world-map serializer loop bounds from src/bmsave-gmap.c.
+    def _loop_limit(func_name: str, var_name: str = "i", *, min_non_zero: bool = True) -> int:
+        body = _extract_c_func_body(gmap_c_src, func_name, bmsave_gmap_c)
+        bounds = [
+            _parse_c_int_literal(m.group(1))
+            for m in re.finditer(rf"for\s*\(\s*{var_name}\s*=\s*0\s*;\s*{var_name}\s*<\s*(0x[0-9a-fA-F]+|\d+)\s*;", body)
+        ]
+        if not bounds:
+            raise M0bQualificationError(f"unable to parse loop bound in {func_name} ({bmsave_gmap_c})")
+        # WriteWorldMapNodes first zeroes nodeFlags[0..7] before looping nodes[0..0x1d];
+        # take the final loop bound which serializes the logical items.
+        val = bounds[-1]
+        if min_non_zero and val < 0:
+            raise M0bQualificationError(f"invalid negative loop bound in {func_name}")
+        return val
+
+    write_wm_nodes = _loop_limit("WriteWorldMapNodes")
+    read_wm_nodes = _loop_limit("ReadWorldMapNodes")
+    read_wm_paths = _loop_limit("ReadWorldMapPaths")
+    write_wm_units = _loop_limit("WriteWorldMapUnits")
+    read_wm_units = _loop_limit("ReadWorldMapUnits")
+
+    # Effective saved world-map capacities are bounded by live array, save struct storage, and both write/read loops.
+    effective_wm_nodes = min(live_wm_nodes, save_gmap_node_slots, write_wm_nodes, read_wm_nodes)
+    effective_wm_paths = min(live_wm_paths, save_gmap_path_slots, read_wm_paths)
+    effective_wm_units = min(live_wm_units, save_gmap_unit_slots, write_wm_units, read_wm_units)
+
+    # 4. Incorporate live ELF buffer capacities when linked ELFs were inspected.
+    live_blue_slots: int | None = None
+    live_red_slots: int | None = None
+    live_green_slots: int | None = None
+    if live_parity_sizes is not None:
+        live_blue_slots = live_parity_sizes["gUnitArrayBlue"] // UNIT_STRUCT_BYTES
+        live_red_slots = live_parity_sizes["gUnitArrayRed"] // UNIT_STRUCT_BYTES
+        live_green_slots = live_parity_sizes["gUnitArrayGreen"] // UNIT_STRUCT_BYTES
+        effective_blue = min(live_blue_slots, save_blue)
+        effective_red = min(live_red_slots, save_red)
+        effective_green = min(live_green_slots, save_green)
+    else:
+        effective_blue = save_blue
+        effective_red = save_red
+        effective_green = save_green
+
+    # 5. Qualify against authoritative campaign peaks (Design-measured when --design-repo is provided).
+    if design_repo is not None:
+        peaks = measure_campaign_unit_and_worldmap_peaks(
+            design_repo,
+            repo_root=repo_root,
+            verify_git_revision=verify_git_revision,
+        )
+    else:
+        peaks = {"source": "baseline-floor", **REQUIRED_CAMPAIGN_PEAKS}
+
+    req_blue = max(REQUIRED_CAMPAIGN_PEAKS["playable_blue"], int(peaks["playable_blue"]))
+    req_red = max(REQUIRED_CAMPAIGN_PEAKS["peak_chapter_red"], int(peaks["peak_chapter_red"]))
+    req_green = max(REQUIRED_CAMPAIGN_PEAKS["peak_chapter_green"], int(peaks["peak_chapter_green"]))
+    req_nodes = max(REQUIRED_CAMPAIGN_PEAKS["worldmap_nodes"], int(peaks["worldmap_nodes"]))
+    req_paths = max(REQUIRED_CAMPAIGN_PEAKS["worldmap_paths"], int(peaks["worldmap_paths"]))
+    req_wm_units = max(REQUIRED_CAMPAIGN_PEAKS["worldmap_units"], int(peaks["worldmap_units"]))
+    req_perm_bytes = REQUIRED_CAMPAIGN_PEAKS["saved_permanent_flag_bytes"]
+    req_chap_bytes = REQUIRED_CAMPAIGN_PEAKS["saved_chapter_flag_bytes"]
+
+    checks = (
+        ("saved blue units (UNIT_SAVE_AMOUNT_BLUE)", effective_blue, req_blue),
+        ("saved red units (UNIT_SAVE_AMOUNT_RED)", effective_red, req_red),
+        ("saved green units (UNIT_SAVE_AMOUNT_GREEN)", effective_green, req_green),
+        ("saved BWL character stats (BWL_ARRAY_NUM)", bwl_num, req_blue),
+        ("saved chapter win stats (WIN_ARRAY_NUM)", win_num, req_nodes),
+        ("saved world-map nodes (GMapData/GMapSaveInfo/bmsave-gmap.c)", effective_wm_nodes, req_nodes),
+        ("saved world-map open paths (OpenPaths/GMapSaveInfo/bmsave-gmap.c)", effective_wm_paths, req_paths),
+        ("saved world-map units (GMapSaveInfo.units/WriteWorldMapUnits/ReadWorldMapUnits)", effective_wm_units, req_wm_units),
+        ("saved permanent flags (GameSaveBlock/SuspendSaveBlock.permanentFlags)", saved_perm_flag_bytes, req_perm_bytes),
+        ("saved chapter flags (SuspendSaveBlock.chapterFlags)", saved_chap_flag_bytes, req_chap_bytes),
+    )
+    for label, capacity, required in checks:
+        if capacity < required:
+            raise M0bQualificationError(
+                f"capacity shortfall for {label}: selected capacity {capacity} < required Grado campaign peak {required}"
+            )
+
+    return {
+        "campaign_peaks": peaks,
+        "units": {
+            "blue": {
+                "live_slots": live_blue_slots,
+                "saved_slots": save_blue,
+                "effective_saved_slots": effective_blue,
+                "required_peak": req_blue,
+                "headroom": effective_blue - req_blue,
+            },
+            "red": {
+                "live_slots": live_red_slots,
+                "saved_slots": save_red,
+                "effective_saved_slots": effective_red,
+                "required_peak": req_red,
+                "headroom": effective_red - req_red,
+            },
+            "green": {
+                "live_slots": live_green_slots,
+                "saved_slots": save_green,
+                "effective_saved_slots": effective_green,
+                "required_peak": req_green,
+                "headroom": effective_green - req_green,
+            },
+            "bwl_slots": bwl_num,
+            "chapter_stat_slots": win_num,
+        },
+        "worldmap": {
+            "nodes": {
+                "live_slots": live_wm_nodes,
+                "save_struct_slots": save_gmap_node_slots,
+                "write_loop_slots": write_wm_nodes,
+                "read_loop_slots": read_wm_nodes,
+                "effective_saved_slots": effective_wm_nodes,
+                "required_peak": req_nodes,
+                "headroom": effective_wm_nodes - req_nodes,
+            },
+            "paths": {
+                "live_slots": live_wm_paths,
+                "save_struct_slots": save_gmap_path_slots,
+                "read_loop_slots": read_wm_paths,
+                "effective_saved_slots": effective_wm_paths,
+                "required_peak": req_paths,
+                "headroom": effective_wm_paths - req_paths,
+            },
+            "units": {
+                "live_slots": live_wm_units,
+                "save_struct_slots": save_gmap_unit_slots,
+                "write_loop_slots": write_wm_units,
+                "read_loop_slots": read_wm_units,
+                "effective_saved_slots": effective_wm_units,
+                "required_peak": req_wm_units,
+                "headroom": effective_wm_units - req_wm_units,
+            },
+        },
+        "flags": {
+            "saved_permanent_flag_bytes": saved_perm_flag_bytes,
+            "required_permanent_flag_bytes": req_perm_bytes,
+            "saved_chapter_flag_bytes": saved_chap_flag_bytes,
+            "required_chapter_flag_bytes": req_chap_bytes,
+        },
+    }
+
+
 def _read_elf_sections(elf_path: Path, readelf: str) -> list[dict[str, Any]]:
     proc = subprocess.run(
         [readelf, "-S", "-W", str(elf_path)],
@@ -1016,12 +1434,102 @@ def _read_elf_sections(elf_path: Path, readelf: str) -> list[dict[str, Any]]:
     return sections
 
 
-def _read_elf_symbols(elf_path: Path, nm: str) -> dict[str, tuple[int, int]]:
-    # Two-pass symbol extraction (4926643168):
-    #   1. `nm -S -n` emits EVERY symbol including zero-sized linker-defined symbols
-    #      (__floating_end, __locale_bank_end) that `--size-sort` omits at section end / ABS.
-    #   2. `nm -S --size-sort` supplies span-to-next-symbol sizes for linker-script PROVIDE
-    #      symbols (gGMData, gPermanentFlagBits, gChapterFlagBits) whose ELF st_size is 0.
+_COMPILER_TYPE_SIZE_CACHE: dict[Path, dict[str, int]] = {}
+
+
+def _measure_compiler_linker_symbol_sizes(repo_root: Path = REPO_ROOT) -> dict[str, int]:
+    """Query arm-none-eabi-gcc for exact aggregate sizes of zero-sized linker-provided symbols (4928256005).
+
+    Linker-script PROVIDE symbols such as gGMData have st_size == 0 and interior aliases
+    (e.g. gUnk_78 at +0xA4 = 164 B in linker/iwram.ld), so next-symbol span truncates
+    sizeof(struct GMapData) (208 B). Derive exact aggregate sizes from compiler type info.
+    """
+    import tempfile
+
+    repo_root = repo_root.resolve()
+    cached = _COMPILER_TYPE_SIZE_CACHE.get(repo_root)
+    if cached is not None:
+        return dict(cached)
+
+    arm_gcc = shutil.which("arm-none-eabi-gcc") or "arm-none-eabi-gcc"
+    arm_objcopy = shutil.which("arm-none-eabi-objcopy") or "arm-none-eabi-objcopy"
+    probe_c = (
+        '#include "global.h"\n'
+        '#include "worldmap.h"\n'
+        '#include "eventinfo.h"\n'
+        'const u32 gM0bSizes[3] = {\n'
+        '    (u32)sizeof(struct GMapData),\n'
+        '    32u, /* gPermanentFlagBits: 0x20-byte IWRAM buffer (linker/iwram.ld) */\n'
+        '    16u, /* gChapterFlagBits: 0x10-byte IWRAM buffer (linker/iwram.ld) */\n'
+        '};\n'
+    )
+    with tempfile.TemporaryDirectory(prefix="grado-m0b-sizeof-") as td:
+        td_p = Path(td)
+        src_p = td_p / "probe_sizes.c"
+        obj_p = td_p / "probe_sizes.o"
+        bin_p = td_p / "probe_sizes.bin"
+        src_p.write_text(probe_c, encoding="ascii")
+        cp = subprocess.run(
+            [
+                arm_gcc,
+                "-mcpu=arm7tdmi",
+                "-mthumb",
+                "-mthumb-interwork",
+                "-std=gnu11",
+                "-fgnu89-inline",
+                "-ffreestanding",
+                "-DMODERN=1",
+                "-DNONMATCHING=1",
+                "-I",
+                str(repo_root / "include"),
+                "-I",
+                str(repo_root),
+                "-c",
+                str(src_p),
+                "-o",
+                str(obj_p),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if cp.returncode != 0:
+            raise M0bQualificationError(
+                f"failed to query compiler aggregate sizes via {arm_gcc}: {cp.stderr or cp.stdout}"
+            )
+        cp_oc = subprocess.run(
+            [arm_objcopy, "-O", "binary", "-j", ".rodata", str(obj_p), str(bin_p)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if cp_oc.returncode != 0 or not bin_p.is_file() or bin_p.stat().st_size < 12:
+            raise M0bQualificationError(
+                f"failed to extract compiler aggregate sizes from {obj_p}: {cp_oc.stderr}"
+            )
+        gmap_sz, perm_sz, chap_sz = struct.unpack_from("<III", bin_p.read_bytes(), 0)
+    sizes = {
+        "gGMData": int(gmap_sz),
+        "gPermanentFlagBits": int(perm_sz),
+        "gChapterFlagBits": int(chap_sz),
+    }
+    _COMPILER_TYPE_SIZE_CACHE[repo_root] = sizes
+    return dict(sizes)
+
+
+def _read_elf_symbols(
+    elf_path: Path,
+    nm: str,
+    *,
+    repo_root: Path = REPO_ROOT,
+) -> dict[str, tuple[int, int]]:
+    # Authoritative ELF symbol extraction (4926643168, 4928256005):
+    #   1. `nm -S -n` emits EVERY symbol with its exact ELF st_size, including zero-sized
+    #      section-end symbols (__floating_end, __locale_bank_end) and linker PROVIDE
+    #      symbols (gGMData, gPermanentFlagBits, gChapterFlagBits).
+    #   2. For linker-provided aggregate symbols whose ELF st_size == 0, supply exact
+    #      compiler type sizes (e.g. sizeof(struct GMapData) == 208 B) rather than
+    #      `nm --size-sort` next-symbol spans, which interior aliases like gUnk_78 truncate!
     syms: dict[str, tuple[int, int]] = {}
     proc_n = subprocess.run(
         [nm, "-S", "-n", str(elf_path)],
@@ -1035,18 +1543,13 @@ def _read_elf_symbols(elf_path: Path, nm: str) -> dict[str, tuple[int, int]]:
             syms[parts[3]] = (int(parts[0], 16), int(parts[1], 16))
         elif len(parts) == 3 and parts[2] not in syms:
             syms[parts[2]] = (int(parts[0], 16), 0)
-    proc_sz = subprocess.run(
-        [nm, "-S", "--size-sort", str(elf_path)],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    for line in proc_sz.stdout.splitlines():
-        parts = line.split()
-        if len(parts) == 4:
-            name = parts[3]
-            if name not in syms or syms[name][1] == 0:
-                syms[name] = (int(parts[0], 16), int(parts[1], 16))
+    compiler_sizes: dict[str, int] | None = None
+    for sname in ("gGMData", "gPermanentFlagBits", "gChapterFlagBits"):
+        if sname in syms and syms[sname][1] == 0:
+            if compiler_sizes is None:
+                compiler_sizes = _measure_compiler_linker_symbol_sizes(repo_root)
+            if sname in compiler_sizes:
+                syms[sname] = (syms[sname][0], compiler_sizes[sname])
     return syms
 
 
@@ -1324,6 +1827,12 @@ def check_built_roms(
             "parity_data_sizes": parity_sizes,
         }
 
+    saved_capacities = check_saved_unit_and_worldmap_capacities(
+        repo_root=repo_root,
+        design_repo=design_repo,
+        live_parity_sizes=parity_ref,
+    )
+
     full_corpus_storage: dict[str, Any] | None = None
     design_source_verified: dict[str, Any] | None = None
     pending_deterministic: list[str] = []
@@ -1362,8 +1871,8 @@ def check_built_roms(
                 )
     else:
         pending_deterministic.append(
-            "full-corpus campaign/support/ending message storage per profile "
-            "(supply --design-repo <path> to measure all authoritative manuscripts per locale)"
+            "full-corpus campaign/support/ending message storage and Design-measured unit/world-map peaks "
+            "(supply --design-repo <path> to measure all authoritative manuscripts and chapter specs)"
         )
     if not render_probe_passed:
         pending_deterministic.append(
@@ -1377,6 +1886,7 @@ def check_built_roms(
         "full_corpus_storage_measured": full_corpus_storage is not None,
         "design_source": design_source_verified,
         "render_probe_passed": render_probe_passed,
+        "saved_capacities": saved_capacities,
         "full_corpus_storage": full_corpus_storage,
         "pending_deterministic_criteria": pending_deterministic,
         "pending_manual_criteria": [
@@ -1394,6 +1904,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     sub.add_parser("check-profiles", help="Verify all 4 §2.3 release profiles and negative controls.")
     sub.add_parser("check-corpus", help="Verify #326 CJK fonts, #325 portraits, and Huffman round-trip.")
     sub.add_parser("check-render", help="Compile and run bounded native Grado System/Talk rendering probe.")
+    p_cap = sub.add_parser("check-capacities", help="Verify saved-unit and world-map capacities vs Grado campaign peaks.")
+    p_cap.add_argument("--design-repo", type=Path, default=None)
     p_roms = sub.add_parser("check-roms", help="Verify ROM/RAM/stack budgets and 4-profile parity on linked ELFs.")
     p_roms.add_argument("--build-root", type=Path, required=True)
     p_roms.add_argument("--config", default="release")
@@ -1411,6 +1923,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             out = check_corpus_and_glyphs()
         elif args.cmd == "check-render":
             out = check_native_render_probe()
+        elif args.cmd == "check-capacities":
+            out = check_saved_unit_and_worldmap_capacities(design_repo=args.design_repo)
         elif args.cmd == "check-roms":
             out = check_built_roms(
                 args.build_root,
@@ -1423,6 +1937,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             out = {
                 "profiles": check_profiles(),
                 "corpus": check_corpus_and_glyphs(),
+                "capacities": check_saved_unit_and_worldmap_capacities(design_repo=args.design_repo),
                 "render_probe": render_rep,
             }
             if args.build_root is not None:
