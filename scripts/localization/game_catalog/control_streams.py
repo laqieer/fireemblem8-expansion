@@ -545,6 +545,7 @@ def validate_substitution_bounds(
     strict_opcodes: bool = True,
     force_tact_transform: bool = False,
     force_special_transform: bool = False,
+    unconditional_special_transform: bool = False,
     conditional_special_transform: bool = False,
     item_article_kind: str | None = None,
     char_substitution_max_bytes: int | None = None,
@@ -670,11 +671,12 @@ def validate_substitution_bounds(
     # Modern HelpBox/BoxDialogue/EventBox/GetStringTextBox consumers route through
     # StringInsertSpecialPrefixIfNeeded() (src/msg.c), which returns MSG_BUFFER1 /
     # MSG_LOCALIZED_STORAGE directly whenever a payload has zero substitution tokens
-    # and exceeds buffer3/transform output capacity; StringInsertSpecialPrefixByCtrl
-    # is only entered (and bounded by 0x356 / 0x400) when at least one substitution
-    # token (0x80 0x12..0x15, 0x20, 0x22) is present.
+    # and exceeds buffer3/transform output capacity; direct StringInsertSpecialPrefixByCtrl()
+    # callers have no bypass (`unconditional_special_transform=True`) and always copy/expand
+    # into the 0x356 / 0x400 transform output buffer even without substitutions.
     has_special = (
         any(scalar in _SPECIAL_SUBSTITUTION_EXTENDED_CONTROLS for scalar in substitutions)
+        or unconditional_special_transform
         or (force_special_transform and bool(substitutions))
         or (conditional_special_transform and (0x20 in substitutions))
     )
@@ -769,6 +771,7 @@ def validate_final_payload_storage(
     strict_opcodes: bool = True,
     force_tact_transform: bool = False,
     force_special_transform: bool = False,
+    unconditional_special_transform: bool = False,
     conditional_special_transform: bool = False,
     item_article_kind: str | None = None,
     char_substitution_max_bytes: int | None = None,
@@ -806,6 +809,7 @@ def validate_final_payload_storage(
         strict_opcodes=strict_opcodes,
         force_tact_transform=force_tact_transform,
         force_special_transform=force_special_transform,
+        unconditional_special_transform=unconditional_special_transform,
         conditional_special_transform=conditional_special_transform,
         item_article_kind=item_article_kind,
         char_substitution_max_bytes=char_substitution_max_bytes,

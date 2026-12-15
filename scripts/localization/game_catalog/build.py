@@ -866,7 +866,9 @@ def _validate_final_catalog_payloads(
     item_name_targets: frozenset[int] | None = None,
     item_article_kinds: Mapping[int, str] | None = None,
     special_transform_targets: frozenset[int] | None = None,
+    unconditional_special_transform_targets: frozenset[int] | None = None,
     conditional_special_transform_targets: frozenset[int] | None = None,
+    tact_transform_targets: frozenset[int] | None = None,
 ) -> Dict[str, int]:
     totals = Counter()
     max_talk_line_width = 0
@@ -909,12 +911,22 @@ def _validate_final_catalog_payloads(
                 native_english=False,
                 strict_opcodes=True,
                 force_tact_transform=(
-                    item_name_targets is not None
-                    and entry.target_id in item_name_targets
+                    (
+                        item_name_targets is not None
+                        and entry.target_id in item_name_targets
+                    )
+                    or (
+                        tact_transform_targets is not None
+                        and entry.target_id in tact_transform_targets
+                    )
                 ),
                 force_special_transform=(
                     special_transform_targets is not None
                     and entry.target_id in special_transform_targets
+                ),
+                unconditional_special_transform=(
+                    unconditional_special_transform_targets is not None
+                    and entry.target_id in unconditional_special_transform_targets
                 ),
                 conditional_special_transform=(
                     conditional_special_transform_targets is not None
@@ -979,12 +991,22 @@ def _validate_final_catalog_payloads(
                     native_english=False,
                     strict_opcodes=True,
                     force_tact_transform=(
-                        item_name_targets is not None
-                        and entry.target_id in item_name_targets
+                        (
+                            item_name_targets is not None
+                            and entry.target_id in item_name_targets
+                        )
+                        or (
+                            tact_transform_targets is not None
+                            and entry.target_id in tact_transform_targets
+                        )
                     ),
                     force_special_transform=(
                         special_transform_targets is not None
                         and entry.target_id in special_transform_targets
+                    ),
+                    unconditional_special_transform=(
+                        unconditional_special_transform_targets is not None
+                        and entry.target_id in unconditional_special_transform_targets
                     ),
                     conditional_special_transform=(
                         conditional_special_transform_targets is not None
@@ -1565,8 +1587,18 @@ def build_game_catalog(
         if reference_validation is not None
         else None
     )
+    observed_unconditional_special_targets = (
+        frozenset(reference_validation.get("unconditional_special_transform_targets", ()))
+        if reference_validation is not None
+        else None
+    )
     observed_conditional_special_targets = (
         frozenset(reference_validation.get("conditional_special_transform_targets", ()))
+        if reference_validation is not None
+        else None
+    )
+    observed_tact_targets = (
+        frozenset(reference_validation.get("tact_transform_targets", ()))
         if reference_validation is not None
         else None
     )
@@ -1581,7 +1613,9 @@ def build_game_catalog(
         item_name_targets=observed_item_names,
         item_article_kinds=observed_item_articles,
         special_transform_targets=observed_special_targets,
+        unconditional_special_transform_targets=observed_unconditional_special_targets,
         conditional_special_transform_targets=observed_conditional_special_targets,
+        tact_transform_targets=observed_tact_targets,
     )
     try:
         control_validation = validate_event_continuations(
@@ -1701,7 +1735,9 @@ def admit_english_catalog(
     item_article_kinds: Mapping[Any, str] | None = None,
     character_name_targets: Sequence[int] | None = None,
     special_transform_targets: Sequence[int] | None = None,
+    unconditional_special_transform_targets: Sequence[int] | None = None,
     conditional_special_transform_targets: Sequence[int] | None = None,
+    tact_transform_targets: Sequence[int] | None = None,
 ) -> Dict[str, Any]:
     """Run EN/qps-only source, allocation, control, storage, and reference admission."""
     target_count = len(load_fe8u_target_ids(target_header_path))
@@ -1767,11 +1803,29 @@ def admit_english_catalog(
             else ()
         )
     )
+    effective_unconditional_special_targets = frozenset(
+        unconditional_special_transform_targets
+        if unconditional_special_transform_targets is not None
+        else (
+            reference_validation.get("unconditional_special_transform_targets", ())
+            if reference_validation is not None
+            else ()
+        )
+    )
     effective_conditional_special_targets = frozenset(
         conditional_special_transform_targets
         if conditional_special_transform_targets is not None
         else (
             reference_validation.get("conditional_special_transform_targets", ())
+            if reference_validation is not None
+            else ()
+        )
+    )
+    effective_tact_targets = frozenset(
+        tact_transform_targets
+        if tact_transform_targets is not None
+        else (
+            reference_validation.get("tact_transform_targets", ())
             if reference_validation is not None
             else ()
         )
@@ -1805,8 +1859,14 @@ def admit_english_catalog(
                 english_native_buffers=True,
                 native_english=True,
                 strict_opcodes=True,
-                force_tact_transform=(entry.target_id in effective_item_names),
+                force_tact_transform=(
+                    (entry.target_id in effective_item_names)
+                    or (entry.target_id in effective_tact_targets)
+                ),
                 force_special_transform=(entry.target_id in effective_special_targets),
+                unconditional_special_transform=(
+                    entry.target_id in effective_unconditional_special_targets
+                ),
                 conditional_special_transform=(
                     entry.target_id in effective_conditional_special_targets
                 ),

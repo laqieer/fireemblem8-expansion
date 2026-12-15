@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor
 import hashlib
 import json
 import os
@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 39
+OBSERVATION_SCHEMA_VERSION = 40
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _UNKNOWN_QUEUE_TAG = "__unknown_queue__"
@@ -162,9 +162,21 @@ _SPECIAL_TRANSFORM_CALLS = frozenset((
 _SPECIAL_TRANSFORM_CALL_ARGS: frozenset[tuple[str, int]] = frozenset((
     ("SetPrepScreenMenuItem", 4),
 ))
-# String-taking native consumers that run StringInsertSpecialPrefixIfNeeded/ByCtrl on
-# the decoded string returned by GetStringFromIndex* (src/fontgrp.c:717, 4928256078).
+# String-taking and direct active-cache native transform consumers (src/fontgrp.c:717, src/msg.c:1322,1540,1561):
+# - GetStringTextBox / StringInsertSpecialPrefixIfNeeded: transform into buffer3 (0x356) / 0x400 when
+#   substitution controls are present (bypassing for substitution-free overflow text).
+# - StringInsertSpecialPrefixByCtrl: ALWAYS copies/transforms into buffer2 (0x555) / buffer3 (0x356) / 0x400
+#   even without substitution controls.
+# - StrInsertTact: ALWAYS copies/transforms into buffer4/buffer5 (0x100) / 0x400 even without [Tact].
 _STRING_TRANSFORM_CONSUMERS_RE = re.compile(r"(?<!\.)(?<!->)\b(GetStringTextBox)\s*\(")
+_CACHE_TRANSFORM_CONSUMERS_RE = re.compile(
+    r"(?<!\.)(?<!->)\b("
+    r"GetStringTextBox"
+    r"|StringInsertSpecialPrefixIfNeeded"
+    r"|StringInsertSpecialPrefixByCtrl"
+    r"|StrInsertTact"
+    r")\s*\("
+)
 _MSG_CACHE_WRITE_RE = re.compile(r"(?<!\.)(?<!->)\b(GetStringFromIndex)\s*\(")
 # StartCgText / EventText_StartCgTextMsg call StringInsertSpecialPrefixByCtrl only when DoesStringContainTact() succeeds (src/cgtext.c:608,671).
 _CONDITIONAL_SPECIAL_TRANSFORM_CALLS = frozenset(("StartCgText", "EventText_StartCgTextMsg"))
@@ -271,16 +283,158 @@ def _is_member_qualified_callee(text: str, pos: int) -> bool:
     return text[idx] == ">" and idx >= 1 and text[idx - 1] == "-"
 
 
+_CONTROL_OR_NONVAR_PREFIX_RE = re.compile(
+    r"^\s*(?:typedef|return|if|else|while|for|switch|case|default|goto|do)\b"
+)
+_EXTERN_FUNC_DECL_RE = re.compile(
+    r"^\s*extern\s+(?:(?!\(\s*\*).)*?\b([A-Za-z_]\w*)\s*\([^;]*\)\s*;\s*$"
+)
+_DECL_NONCALL_PREFIX_RE = re.compile(r"^\s*(?:extern|typedef)\b")
+_TRAILING_QUAL_STAR_RE = re.compile(
+    r"(?:\s*(?:\*|\b(?:const|volatile|restrict)\b))+\s*$"
+)
+_LEADING_QUAL_STAR_RE = re.compile(
+    r"^(?:\*|\b(?:const|volatile|restrict)\b|\s)+"
+)
+_FNPTR_PAREN_STAR_RE = re.compile(r"\(\s*\*")
+_TRAILING_IDENT_RE = re.compile(r"\b([A-Za-z_]\w*)\s*$")
+_PLAIN_IDENT_RE = re.compile(r"[A-Za-z_]\w*")
+_ADDR_TAKEN_IDENT_RE = re.compile(r"&\s*(?:\(\s*)*([A-Za-z_]\w*)\b")
+_LABEL_OR_CASE_RE = re.compile(
+    r"(?:^|[;{}])\s*(?:[A-Za-z_]\w*|case\b[^:]*|default)\s*:"
+)
+_LOCAL_SCALAR_DECL_RE = re.compile(
+    r"^\s*(?:const\s+|volatile\s+|register\s+|static\s+|unsigned\s+|signed\s+)*"
+    r"(?:int|short|long|char|s8|u8|s16|u16|s32|u32|int8_t|uint8_t|int16_t|uint16_t|int32_t|uint32_t|size_t|ssize_t)\s+"
+    r"([A-Za-z_]\w*)\b"
+)
+_LOCAL_STRUCT_INIT_RE = re.compile(
+    r"\b(?:struct|union)\s+([A-Za-z_]\w*)\s+(?:(?:const|volatile|restrict)\s+)*([A-Za-z_][\w.]*)\s*(?:\[[^\]]*\]\s*)*=\s*\{"
+)
+_SIZEOF_SIMPLE_RE = re.compile(r"\bsizeof\s*\([^()]*\)")
+_IDENT_TOKEN_RE = re.compile(r"(?<![.>\w])([A-Za-z_]\w*)\b")
+_BARE_NONCALL_IDENT_RE = re.compile(r"(?<![.\w>])\b([A-Za-z_]\w*)\b(?!\s*\()")
+_SCALAR_LABEL_DEF_RE = re.compile(
+    r"(?:^|[;{}]\s*)(<[^>]+>|[A-Za-z_]\w*)\s*:(?!:)",
+    re.MULTILINE,
+)
+_GOTO_LABEL_RE = re.compile(r"\bgoto\s+(<[^>]+>|[A-Za-z_]\w*)\s*;")
+
+
+def _extract_local_fnptr_decl_name(line: str) -> str | None:
+    """Extract the variable name from a local function-pointer declaration line.
+
+    Supports both GCC `-fdump-tree-original` syntax (`char * (*<T2d0>) (int) name = cb;`,
+    `char * (*MsgFn) (int) * name[2] = ...;`) and raw C declarator syntax
+    (`char *(*name)(int) = cb;`, `char *(*(*name)(int))(int) = 0;`).
+    """
+    stripped = line.strip()
+    if (
+        not stripped
+        or stripped.startswith((";;", "#", "{", "}", "("))
+        or _CONTROL_OR_NONVAR_PREFIX_RE.match(stripped)
+        or not _FNPTR_PAREN_STAR_RE.search(stripped)
+    ):
+        return None
+    lhs = stripped
+    depth = 0
+    bdepth = 0
+    for idx, ch in enumerate(stripped):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth = max(0, depth - 1)
+        elif ch == "[":
+            bdepth += 1
+        elif ch == "]":
+            bdepth = max(0, bdepth - 1)
+        elif ch == "=" and depth == 0 and bdepth == 0:
+            if idx + 1 < len(stripped) and stripped[idx + 1] == "=":
+                return None
+            if idx > 0 and stripped[idx - 1] in "!<>+-*/%&|^":
+                return None
+            lhs = stripped[:idx].rstrip()
+            break
+    else:
+        if not lhs.endswith(";"):
+            return None
+        lhs = lhs[:-1].rstrip()
+    if not lhs:
+        return None
+
+    # Form 1 (GCC -fdump-tree-original): `<type> (*<Txxx>|*Typedef) (<params>) [*|qual]* <name>[dims]*`
+    if not lhs.endswith(")"):
+        tail = lhs
+        while tail.endswith("]"):
+            lb = tail.rfind("[")
+            if lb < 0:
+                break
+            tail = tail[:lb].rstrip()
+        m_name = _TRAILING_IDENT_RE.search(tail)
+        if m_name is not None:
+            vname = m_name.group(1)
+            before_name = tail[: m_name.start()].rstrip()
+            before_q = _TRAILING_QUAL_STAR_RE.sub("", before_name)
+            if (
+                before_q.endswith(")")
+                and vname not in _C_KEYWORDS
+                and _FNPTR_PAREN_STAR_RE.search(before_q)
+            ):
+                return vname
+
+    # Form 2 (raw C declarator syntax): `<ret-type> (*[qual]* <name>[dims]*) (<params>)`
+    if lhs.endswith(")"):
+        first_lp = lhs.find("(")
+        if first_lp <= 0:
+            return None
+        prefix = lhs[:first_lp].strip()
+        if not prefix or not (prefix[0].isalpha() or prefix[0] == "_"):
+            return None
+        cur = lhs[first_lp:]
+        while cur.startswith("("):
+            close_p = _matching_paren(cur, 0)
+            if close_p is None:
+                return None
+            inner = cur[1:close_p].strip()
+            after = cur[close_p + 1 :].strip()
+            while after.startswith("["):
+                rb = after.find("]")
+                if rb < 0:
+                    return None
+                after = after[rb + 1 :].strip()
+            if not after.startswith("(") or not inner.startswith("*"):
+                return None
+            inner = _LEADING_QUAL_STAR_RE.sub("", inner)
+            while inner.endswith("]"):
+                lb = inner.rfind("[")
+                if lb < 0:
+                    break
+                inner = inner[:lb].rstrip()
+            if _PLAIN_IDENT_RE.fullmatch(inner) and inner not in _C_KEYWORDS:
+                return inner
+            if "(" in inner:
+                cur = inner[inner.find("(") :]
+            else:
+                return None
+    return None
+
+
 def _iter_engine_call_matches(
-    pattern: re.Pattern[str], block: str, masked_block: str
+    pattern: re.Pattern[str],
+    block: str,
+    masked_block: str,
+    *,
+    is_shadowed: Any = None,
 ):
-    """Yield `(match, open_idx, close_idx)` for unqualified engine calls in a tree-original block."""
+    """Yield `(match, open_idx, close_idx)` for unqualified, unshadowed engine calls in a tree-original block."""
     for match in pattern.finditer(masked_block):
         if _is_member_qualified_callee(masked_block, match.start()):
             continue
         line_start = masked_block.rfind("\n", 0, match.start()) + 1
         prefix = masked_block[line_start : match.start()]
-        if prefix.lstrip().startswith(";;"):
+        if prefix.lstrip().startswith(";;") or _DECL_NONCALL_PREFIX_RE.match(prefix):
+            continue
+        if is_shadowed is not None and is_shadowed(match.start(), match.group(1)):
             continue
         open_idx = match.end() - 1
         close_idx = _matching_paren(block, open_idx)
@@ -2305,7 +2459,7 @@ def _decode_eventscr_ir(
             if target_id is not None:
                 cont += 1
         elif cmd == 0x1E:  # EV_CMD_DISPLAYFACE
-            fid = arg0
+            fid: int | None = arg0
             if fid == 0xFFFF:
                 if slot2 == _WIDENED_SLOT:
                     raise CompiledInputError(
@@ -2319,11 +2473,18 @@ def _decode_eventscr_ir(
                             f"unreconstructable queue mutation ({slot2[1] or '<unknown>'})"
                         )
                 if isinstance(slot2, int):
+                    # Event1E_ resolves gEventSlots[2] into `s16 evArgument` only once (src/eventscr.c:1270-1271).
                     fid = slot2 & 0xFFFF
-            if fid in (0xFFFF, 0xFFFE, 0xFFFD):
+                else:
+                    # Unknown / uninitialized slot 2 stays dynamic; distinct from a resolved 0xFFFF.
+                    fid = None
+            if fid is None or fid in (0xFFFE, 0xFFFD):
+                # Unknown dynamic slot, or post-resolution ClearFace (-2) / EndTalk (-3) sentinel.
                 portraits.add(("DISPLAYFACE", sub, -1))
             else:
-                portraits.add(("DISPLAYFACE", sub, fid))
+                # Event1E_ stores `gUnk_36.str[2] = evArgument; gUnk_36.str[3] = 1;`, so
+                # TalkLoadFace consumes `(u8)evArgument` (src/eventscr.c:1282, src/scene.c:1237-1244).
+                portraits.add(("DISPLAYFACE", sub, fid & 0xFF))
         elif cmd == 0x3A:  # EV_CMD_DISPLAYPOPUP
             if sub in (0, 1):
                 kind = "NOTIFY" if sub == 0 else "BROWNBOXTEXT"
@@ -4005,7 +4166,7 @@ def _is_unary_amp_at(text: str, amp_pos: int) -> bool:
 def _iter_unary_addr_of_idents(text: str, *, allow_member_or_sub: bool = False) -> list[tuple[int, str]]:
     """Yield `(amp_pos, ident)` for every unary address-of `&ident` (or `&(ident)`) in `text`."""
     found: list[tuple[int, str]] = []
-    for m in re.finditer(r"&\s*(?:\(\s*)*([A-Za-z_]\w*)\b", text):
+    for m in _ADDR_TAKEN_IDENT_RE.finditer(text):
         if not _is_unary_amp_at(text, m.start()):
             continue
         ident = m.group(1)
@@ -4050,11 +4211,6 @@ def _dominating_excluded_sentinels(
     tracked_idents = {sym} | set(re.findall(r"\b[A-Za-z_]\w*\b", norm_index))
     # If the address of the table or any index variable is taken anywhere in the function
     # (e.g. `int *p = &i; ... *p = 1;`), alias writes can mutate it between guard and call.
-    escaped_ident_re = re.compile(
-        r"&\s*(?:\(\s*)*\b(?:"
-        + "|".join(re.escape(ident) for ident in sorted(tracked_idents))
-        + r")\b"
-    )
     if _has_unary_addr_of(block, tracked_idents):
         return []
     write_re = re.compile(
@@ -4103,9 +4259,7 @@ def _dominating_excluded_sentinels(
         stmts = [s.strip() for s in body.split(";") if s.strip()]
         return bool(stmts) and bool(re.match(r"^return\b", stmts[-1]))
 
-    label_re = re.compile(
-        r"(?:^|[;{}])\s*(?:[A-Za-z_]\w*|case\b[^:]*|default)\s*:"
-    )
+    label_re = _LABEL_OR_CASE_RE
     # Any intervening direct or indirect call between a guard and the consumer can mutate
     # file-scope/aliased tables or indices (e.g. `Mutate();`, `callbacks[j]();`, `(*fp)();`, 4925498712).
     call_re = _INTERVENING_CALL_RE
@@ -4197,7 +4351,7 @@ def _dominating_scalar_excluded_sentinels(
         rf"(?:(?<![.>\w])\b{re.escape(var_name)}\b\s*(?:=(?!=)|[+\-*/%&|^]=|\+\+|--))"
         rf"|(?:(?:\+\+|--)\s*\b{re.escape(var_name)}\b)"
     )
-    label_re = re.compile(r"(?:^|[;{}])\s*(?:[A-Za-z_]\w*|case\b[^:]*|default)\s*:")
+    label_re = _LABEL_OR_CASE_RE
     call_re = _INTERVENING_CALL_RE
     decl_scopes_map = ident_decl_scopes or {}
     call_scope_set = set(enclosing_call_scopes)
@@ -4423,6 +4577,8 @@ def _parse_tree_original(
     dwarf_ptr_elem_specs: Mapping[tuple[str | None, str], tuple[int, bool] | None] | None = None,
     dwarf_arr_elem_specs: Mapping[tuple[str | None, str], tuple[int, bool] | None] | None = None,
     func_param_names: Mapping[str, set[str]] | None = None,
+    file_scope_var_names: frozenset[str] | set[str] | None = None,
+    func_return_struct_types: Mapping[str, str] | None = None,
 ) -> tuple[
     list[dict[str, Any]],
     list[dict[str, Any]],
@@ -4475,11 +4631,9 @@ def _parse_tree_original(
 
     # Split into function blocks so calls and local automatic arrays/structs keep
     # exact function-local and lexical-scope identity.
-    _local_scalar_decl_re = re.compile(
-        r"^\s*(?:const\s+|volatile\s+|register\s+|static\s+|unsigned\s+|signed\s+)*"
-        r"(?:int|short|long|char|s8|u8|s16|u16|s32|u32|int8_t|uint8_t|int16_t|uint16_t|int32_t|uint32_t|size_t|ssize_t)\s+"
-        r"([A-Za-z_]\w*)\b"
-    )
+    _local_scalar_decl_re = _LOCAL_SCALAR_DECL_RE
+    file_scope_vars = frozenset(file_scope_var_names or ())
+    func_ret_structs = func_return_struct_types or {}
     all_typedef_specs = typedef_int_specs or {}
     is_scoped_typedefs = any(isinstance(k, tuple) for k in all_typedef_specs)
 
@@ -4521,8 +4675,17 @@ def _parse_tree_original(
         scope_struct_types: dict[tuple[tuple[int, int], str], list[str]] = {}
         scope_array_keys: dict[tuple[tuple[int, int], str], str] = {}
         ident_decl_scopes: dict[str, list[tuple[int, int]]] = {}
+        scope_var_decl_pos: dict[tuple[tuple[int, int], str], int] = {}
+        scope_extern_func_decls: dict[tuple[tuple[int, int], str], int] = {}
+
+        def _record_local_var_binding(s_span: tuple[int, int], name: str, decl_pos: int) -> None:
+            prev = scope_var_decl_pos.get((s_span, name))
+            if prev is None or decl_pos > prev:
+                scope_var_decl_pos[(s_span, name)] = decl_pos
+
         for _fp_name in (func_param_names or {}).get(caller_fn, ()):
             ident_decl_scopes.setdefault(_fp_name, []).append(default_scope)
+            scope_var_decl_pos[(default_scope, _fp_name)] = 0
         declared_local_array_keys: set[str] = set()
         declared_local_array_names: set[str] = set()
         mutable_local_array_keys: set[str] = set()
@@ -4534,12 +4697,7 @@ def _parse_tree_original(
         # to their exact DWARF DIEs instead of merging across sibling scopes.
         struct_decl_scopes_by_var: dict[tuple[str, str], list[tuple[int, int]]] = {}
         struct_decl_matches = list(_LOCAL_DECL_STRUCT_RE.finditer(masked_block))
-        struct_init_matches = list(
-            re.finditer(
-                r"\b(?:struct|union)\s+([A-Za-z_]\w*)\s+(?:(?:const|volatile|restrict)\s+)*([A-Za-z_][\w.]*)\s*(?:\[[^\]]*\]\s*)*=\s*\{",
-                masked_block,
-            )
-        )
+        struct_init_matches = list(_LOCAL_STRUCT_INIT_RE.finditer(masked_block))
         for decl in struct_decl_matches:
             s_span = _innermost_scope(decl.start())
             sname, vname = decl.group(1), decl.group(3)
@@ -4567,6 +4725,7 @@ def _parse_tree_original(
             sname, vname = decl.group(1), decl.group(3)
             scope_struct_types[(s_span, vname)] = _scoped_dwarf_type_keys(s_span, vname, sname)
             ident_decl_scopes.setdefault(vname, []).append(s_span)
+            _record_local_var_binding(s_span, vname, decl.start())
 
         # Register local struct initializer variable types and spans up front; walk
         # their field expressions after Pass 1a-1c so local arrays, pointer aliases,
@@ -4579,6 +4738,7 @@ def _parse_tree_original(
             tkeys = _scoped_dwarf_type_keys(s_span, vname, sname)
             scope_struct_types[(s_span, vname)] = tkeys
             ident_decl_scopes.setdefault(vname, []).append(s_span)
+            _record_local_var_binding(s_span, vname, init_decl.start())
             brace_start = init_decl.end() - 1
             brace_end = _matching_brace(block, brace_start)
             if brace_end is None:
@@ -4661,6 +4821,7 @@ def _parse_tree_original(
                 local_arr_elem_specs[key] = elem_spec
                 ident_decl_scopes.setdefault(vname, []).append(s_span)
                 scope_decl_spans.setdefault(vname, set()).add(s_span)
+                _record_local_var_binding(s_span, vname, offset)
                 declared_local_array_keys.add(key)
                 declared_local_array_names.add(vname)
                 if not is_const_decl:
@@ -4684,36 +4845,73 @@ def _parse_tree_original(
                         vals = list(vals) + [0]
                     local_integer_arrays[key] = vals
             elif not masked_text.lstrip().startswith(";;"):
-                pm_decl = _PTR_DECL_ANY_RE.match(masked_text)
-                if pm_decl and pm_decl.group("name") not in _C_KEYWORDS:
-                    pvar = pm_decl.group("name")
-                    ident_decl_scopes.setdefault(pvar, []).append(s_span)
-                    scope_decl_spans.setdefault(pvar, set()).add(s_span)
-                    pspec = _parse_c_pointer_elem_spec(
-                        pm_decl.group("ptype"),
-                        plain_char_signed=plain_char_signed,
-                        typedef_int_specs=typedef_int_specs,
-                    )
-                    scope_ptr_elem_specs[(s_span, pvar)] = pspec
+                ext_fn_decl = _EXTERN_FUNC_DECL_RE.match(masked_text)
+                if ext_fn_decl and ext_fn_decl.group(1) not in _C_KEYWORDS:
+                    ext_fn_name = ext_fn_decl.group(1)
+                    prev_ext = scope_extern_func_decls.get((s_span, ext_fn_name))
+                    if prev_ext is None or offset < prev_ext:
+                        scope_extern_func_decls[(s_span, ext_fn_name)] = offset
                 else:
-                    scalar_decl = _local_scalar_decl_re.match(masked_text)
-                    if scalar_decl:
-                        vname = scalar_decl.group(1)
-                        ident_decl_scopes.setdefault(vname, []).append(s_span)
-                        scope_decl_spans.setdefault(vname, set()).add(s_span)
+                    fnptr_var = _extract_local_fnptr_decl_name(masked_text)
+                    if fnptr_var is not None:
+                        ident_decl_scopes.setdefault(fnptr_var, []).append(s_span)
+                        scope_decl_spans.setdefault(fnptr_var, set()).add(s_span)
+                        _record_local_var_binding(s_span, fnptr_var, offset)
                     else:
-                        sm_decl = _SCALAR_DECL_ANY_RE.match(masked_text)
-                        if (
-                            sm_decl
-                            and "*" not in masked_text.split("=", 1)[0]
-                            and "[" not in masked_text.split("=", 1)[0]
-                            and sm_decl.group("name") not in _C_KEYWORDS
-                            and not masked_text.lstrip().startswith(("return ", "goto ", "case "))
-                        ):
-                            vname = sm_decl.group("name")
-                            ident_decl_scopes.setdefault(vname, []).append(s_span)
-                            scope_decl_spans.setdefault(vname, set()).add(s_span)
+                        pm_decl = _PTR_DECL_ANY_RE.match(masked_text)
+                        if pm_decl and pm_decl.group("name") not in _C_KEYWORDS:
+                            pvar = pm_decl.group("name")
+                            ident_decl_scopes.setdefault(pvar, []).append(s_span)
+                            scope_decl_spans.setdefault(pvar, set()).add(s_span)
+                            _record_local_var_binding(s_span, pvar, offset)
+                            pspec = _parse_c_pointer_elem_spec(
+                                pm_decl.group("ptype"),
+                                plain_char_signed=plain_char_signed,
+                                typedef_int_specs=typedef_int_specs,
+                            )
+                            scope_ptr_elem_specs[(s_span, pvar)] = pspec
+                        else:
+                            scalar_decl = _local_scalar_decl_re.match(masked_text)
+                            if scalar_decl:
+                                vname = scalar_decl.group(1)
+                                ident_decl_scopes.setdefault(vname, []).append(s_span)
+                                scope_decl_spans.setdefault(vname, set()).add(s_span)
+                                _record_local_var_binding(s_span, vname, offset)
+                            else:
+                                sm_decl = _SCALAR_DECL_ANY_RE.match(masked_text)
+                                if (
+                                    sm_decl
+                                    and "*" not in masked_text.split("=", 1)[0]
+                                    and "[" not in masked_text.split("=", 1)[0]
+                                    and sm_decl.group("name") not in _C_KEYWORDS
+                                    and not masked_text.lstrip().startswith(
+                                        ("return ", "goto ", "case ", "extern ", "typedef ")
+                                    )
+                                ):
+                                    vname = sm_decl.group("name")
+                                    ident_decl_scopes.setdefault(vname, []).append(s_span)
+                                    scope_decl_spans.setdefault(vname, set()).add(s_span)
+                                    _record_local_var_binding(s_span, vname, offset)
             offset += len(raw_line)
+
+        def _is_callee_shadowed(pos: int, name: str) -> bool:
+            """Return True iff `name` at `pos` lexically binds to a parameter, local, or file-scope variable."""
+            for enc in _enclosing_scopes(scopes, pos):
+                ext_pos = scope_extern_func_decls.get((enc, name))
+                var_pos = scope_var_decl_pos.get((enc, name))
+                ext_active = ext_pos is not None and pos >= ext_pos
+                var_active = var_pos is not None and pos >= var_pos
+                if ext_active and not var_active:
+                    return False
+                if var_active and not ext_active:
+                    return True
+                if ext_active and var_active:
+                    return var_pos > ext_pos
+            if (default_scope, name) in scope_var_decl_pos:
+                return True
+            if name in file_scope_vars:
+                return True
+            return False
 
         def _resolve_ident_key(pos: int, name: str) -> tuple[tuple[int, int], str]:
             """Resolve variable `name` at `pos` to its innermost enclosing lexical declaration scope (4924688618)."""
@@ -4879,8 +5077,8 @@ def _parse_tree_original(
             # Detect pointer-alias / address escapes of mutable arrays (e.g. `u16 *p = gIds;`,
             # `foo(gIds);`, `gIds + 1`, `&gIds`), ignoring `sizeof(...)`, member accesses, and calls.
             if not masked_text.lstrip().startswith(";;"):
-                scan_text = re.sub(r"\bsizeof\s*\([^()]*\)", " ", masked_text)
-                for im in re.finditer(r"(?<![.>\w])([A-Za-z_]\w*)\b", scan_text):
+                scan_text = _SIZEOF_SIMPLE_RE.sub(" ", masked_text)
+                for im in _IDENT_TOKEN_RE.finditer(scan_text):
                     ident = im.group(1)
                     if ident in _C_KEYWORDS:
                         continue
@@ -5122,15 +5320,11 @@ def _parse_tree_original(
         # a lookup only reach that lookup if a loop back-edge can carry them around.
         scalar_loop_intervals: list[tuple[int, int]] = []
         _sc_label_pos: dict[str, int] = {}
-        for _lm in re.finditer(
-            r"(?:^|[;{}]\s*)(<[^>]+>|[A-Za-z_]\w*)\s*:(?!:)",
-            masked_block,
-            re.MULTILINE,
-        ):
+        for _lm in _SCALAR_LABEL_DEF_RE.finditer(masked_block):
             _ln = _lm.group(1)
             if _ln != "default" and _ln not in _sc_label_pos:
                 _sc_label_pos[_ln] = _lm.start(1)
-        for _gm in re.finditer(r"\bgoto\s+(<[^>]+>|[A-Za-z_]\w*)\s*;", masked_block):
+        for _gm in _GOTO_LABEL_RE.finditer(masked_block):
             _lp = _sc_label_pos.get(_gm.group(1))
             if _lp is not None and _lp < _gm.start():
                 scalar_loop_intervals.append((_lp, _gm.end()))
@@ -6156,7 +6350,7 @@ def _parse_tree_original(
             rhs_no_arrow = raw_expr.replace("->", " ")
             has_arith = bool(re.search(r"[+\-*/%&|^~<>!=]", rhs_no_arrow))
             if has_arith and not _is_clean_message_field_access(operand):
-                for _gid_m in re.finditer(r"(?<![.\w>])\b([A-Za-z_]\w*)\b(?!\s*\()", operand):
+                for _gid_m in _BARE_NONCALL_IDENT_RE.finditer(operand):
                     _gs = _gid_m.group(1)
                     if _gs not in _C_KEYWORDS and _gs not in ident_decl_scopes:
                         field_table_refs.append({
@@ -6320,24 +6514,36 @@ def _parse_tree_original(
             if _m_vn not in ident_decl_scopes and _m_vn not in _C_KEYWORDS:
                 unresolved_local_arrays.add(f"<scalar_global>::{_m_vn}")
 
-        # Collect spans of string-taking special-transform consumers (GetStringTextBox, 4928256078)
-        # AND every GetStringFromIndex(...) write to the active message cache (src/fontgrp.c:719-722, 4928492228),
-        # excluding member-qualified callbacks (`.fn` / `->fn`, 4932541732) consistently across all scans.
-        string_transform_spans: list[tuple[int, int, int]] = [
-            (st_m.start(), st_open, st_close)
+        # Collect spans of direct active-cache / string-taking transform consumers
+        # (GetStringTextBox, StringInsertSpecialPrefixIfNeeded, StringInsertSpecialPrefixByCtrl,
+        # StrInsertTact) AND every unshadowed GetStringFromIndex(...) cache write, consistently
+        # resolving lexical shadowing and member qualification across all three scans.
+        cache_transform_spans: list[tuple[str, int, int, int]] = [
+            (st_m.group(1), st_m.start(), st_open, st_close)
             for st_m, st_open, st_close in _iter_engine_call_matches(
-                _STRING_TRANSFORM_CONSUMERS_RE, block, masked_block
+                _CACHE_TRANSFORM_CONSUMERS_RE,
+                block,
+                masked_block,
+                is_shadowed=_is_callee_shadowed,
             )
+        ]
+        string_transform_spans: list[tuple[int, int, int]] = [
+            (c_start, c_open, c_close)
+            for c_name, c_start, c_open, c_close in cache_transform_spans
+            if c_name == "GetStringTextBox"
         ]
 
         msg_cache_write_positions: list[int] = (
             [
                 cw_m.start()
                 for cw_m, _cw_open, _cw_close in _iter_engine_call_matches(
-                    _MSG_CACHE_WRITE_RE, block, masked_block
+                    _MSG_CACHE_WRITE_RE,
+                    block,
+                    masked_block,
+                    is_shadowed=_is_callee_shadowed,
                 )
             ]
-            if string_transform_spans
+            if cache_transform_spans
             else []
         )
 
@@ -6367,11 +6573,14 @@ def _parse_tree_original(
             return False
 
         # 2. Inspect direct text/shop calls within this function block (scanning masked_block
-        #    so quoted string literals never match as calls and excluding member-qualified
-        #    callbacks), binding each array operand, integer cast conversion, and sentinel
-        #    guard to its exact lexical declaration.
+        #    so quoted string literals never match as calls and excluding member-qualified or
+        #    lexically shadowed callbacks), binding each array operand, integer cast conversion,
+        #    and sentinel guard to its exact lexical declaration.
         for match, open_idx, close_idx in _iter_engine_call_matches(
-            _CALL_NAME_RE, block, masked_block
+            _CALL_NAME_RE,
+            block,
+            masked_block,
+            is_shadowed=_is_callee_shadowed,
         ):
             func_name = match.group(1)
             arg_body = block[open_idx + 1 : close_idx]
@@ -6386,14 +6595,21 @@ def _parse_tree_original(
             call_pos = match.start()
             call_enclosing = _enclosing_scopes(scopes, call_pos)
             call_reaches_string_transform = False
-            if func_name == "GetStringFromIndex" and string_transform_spans:
-                # GetStringTextBox ignores its parameter and transforms the active sMsgString
-                # cache written by the reaching GetStringFromIndex call (src/fontgrp.c:719-722, 4928492228).
-                if any(
-                    (s_open < call_pos < s_close) or _msg_cache_write_reaches(call_pos, s_close)
-                    for _s_start, s_open, s_close in string_transform_spans
-                ):
-                    call_reaches_string_transform = True
+            call_reaches_unconditional_special = False
+            call_reaches_tact_transform = False
+            if func_name == "GetStringFromIndex" and cache_transform_spans:
+                # GetStringTextBox, StringInsertSpecialPrefixIfNeeded, StringInsertSpecialPrefixByCtrl,
+                # and StrInsertTact transform the active sMsgString cache written by the reaching
+                # GetStringFromIndex call (src/fontgrp.c:719-722, src/msg.c:1322,1540,1561).
+                for c_name, _c_start, c_open, c_close in cache_transform_spans:
+                    if (c_open < call_pos < c_close) or _msg_cache_write_reaches(call_pos, c_close):
+                        if c_name in ("GetStringTextBox", "StringInsertSpecialPrefixIfNeeded"):
+                            call_reaches_string_transform = True
+                        elif c_name == "StringInsertSpecialPrefixByCtrl":
+                            call_reaches_string_transform = True
+                            call_reaches_unconditional_special = True
+                        elif c_name == "StrInsertTact":
+                            call_reaches_tact_transform = True
             elif func_name in (
                 "GetStringFromIndexInBuffer",
                 "GetStringFromIndexInBufferWithLimit",
@@ -6418,7 +6634,7 @@ def _parse_tree_original(
                             typedef_int_specs=typedef_int_specs,
                         )
                         mb = re.fullmatch(r"&\s*([A-Za-z_]\w*)\s*(?:\[\s*0\s*\])?", bc)
-                        bvar = mb.group(1) if mb else (bc if re.fullmatch(r"[A-Za-z_]\w*", bc) else None)
+                        bvar = mb.group(1) if mb else (bc if _PLAIN_IDENT_RE.fullmatch(bc) else None)
                         if bvar and bvar not in _C_KEYWORDS and bvar not in tracked_str_vars:
                             tracked_str_vars.append(bvar)
                     for tv in tracked_str_vars:
@@ -6430,6 +6646,14 @@ def _parse_tree_original(
                                     break
                         if call_reaches_string_transform:
                             break
+
+            def _apply_call_transform_flags(entry: dict[str, Any]) -> None:
+                if call_reaches_string_transform:
+                    entry["special_transform"] = True
+                if call_reaches_unconditional_special:
+                    entry["unconditional_special_transform"] = True
+                if call_reaches_tact_transform:
+                    entry["tact_transform"] = True
 
             def _inspect_operand(
                 arg_index: int,
@@ -6497,8 +6721,7 @@ def _parse_tree_original(
                         dc_entry: dict[str, Any] = {
                             "function": func_name, "arg_index": arg_index, "value": val,
                         }
-                        if call_reaches_string_transform:
-                            dc_entry["special_transform"] = True
+                        _apply_call_transform_flags(dc_entry)
                         direct_calls.append(dc_entry)
                     return
                 arr_parsed = _parse_full_array_operand(
@@ -6565,8 +6788,7 @@ def _parse_tree_original(
                             ref_entry["casts"] = eff_outer_casts
                         if sentinels:
                             ref_entry["guarded_sentinels"] = sentinels
-                        if call_reaches_string_transform:
-                            ref_entry["special_transform"] = True
+                        _apply_call_transform_flags(ref_entry)
                         array_call_refs.append(ref_entry)
                 else:
                     # Preserve finite-table provenance through scalar temporaries (`id = sIds[i]; fn(id)`),
@@ -6639,8 +6861,7 @@ def _parse_tree_original(
                                     ref_entry["casts"] = c_outer
                                 if c_guards:
                                     ref_entry["guarded_sentinels"] = c_guards
-                            if call_reaches_string_transform:
-                                ref_entry["special_transform"] = True
+                            _apply_call_transform_flags(ref_entry)
                             array_call_refs.append(ref_entry)
                         # Validate literal-backed scalars both standalone and alongside table provenance (4924688499, 4924891033, 4925050908, 4927398582).
                         if not r_tbls and (r_mut or r_unres or r_taint):
@@ -6678,8 +6899,7 @@ def _parse_tree_original(
                                 sc_entry: dict[str, Any] = {
                                     "function": func_name, "arg_index": arg_index, "value": eff_cv,
                                 }
-                                if call_reaches_string_transform:
-                                    sc_entry["special_transform"] = True
+                                _apply_call_transform_flags(sc_entry)
                                 direct_calls.append(sc_entry)
                         # Also emit any reaching cross-unit scalar global origins on the same local (4930248293).
                         for sg_sym, sg_delta, sg_bc, sg_oc, sg_unres, sg_raw in [
@@ -6707,8 +6927,7 @@ def _parse_tree_original(
                                     sg_c_ref["casts"] = eff_oc
                                 if sc_guards:
                                     sg_c_ref["guarded_sentinels"] = sc_guards
-                            if call_reaches_string_transform:
-                                sg_c_ref["special_transform"] = True
+                            _apply_call_transform_flags(sg_c_ref)
                             array_call_refs.append(sg_c_ref)
                         return
                     if s_vkey is not None:
@@ -6747,8 +6966,7 @@ def _parse_tree_original(
                                         sg_c_ref2["casts"] = eff_oc2
                                     if sc_guards_sg:
                                         sg_c_ref2["guarded_sentinels"] = sc_guards_sg
-                                if call_reaches_string_transform:
-                                    sg_c_ref2["special_transform"] = True
+                                _apply_call_transform_flags(sg_c_ref2)
                                 array_call_refs.append(sg_c_ref2)
                             reaching_mf_chk = [
                                 mf for (sp, mf) in scalar_msg_field_events.get(s_vkey, ())
@@ -6796,8 +7014,7 @@ def _parse_tree_original(
                                     mf_ref["provenance_only"] = True
                                 if eff_mf_casts:
                                     mf_ref["casts"] = eff_mf_casts
-                                if call_reaches_string_transform:
-                                    mf_ref["special_transform"] = True
+                                _apply_call_transform_flags(mf_ref)
                                 array_call_refs.append(mf_ref)
                             return
                     # Observe file-scope/extern scalar integer globals (e.g. `GetStringFromIndex(gMid_Lv)`
@@ -6823,8 +7040,7 @@ def _parse_tree_original(
                             sg_ref["casts"] = list(all_casts)
                         if any_unresolved_cast or s_base_unres:
                             sg_ref["unresolved_expr"] = raw_operand.strip()
-                        if call_reaches_string_transform:
-                            sg_ref["special_transform"] = True
+                        _apply_call_transform_flags(sg_ref)
                         array_call_refs.append(sg_ref)
                         return
                     # Detect unsupported arithmetic/bitwise expressions over finite integer tables
@@ -6847,7 +7063,7 @@ def _parse_tree_original(
                         r"[+\-*/%&|^~<>]", operand.replace("->", " ")
                     ):
                         seen_unres_sg: set[str] = set()
-                        for _sg_m in re.finditer(r"(?<![.\w>])\b([A-Za-z_]\w*)\b(?!\s*\()", operand):
+                        for _sg_m in _BARE_NONCALL_IDENT_RE.finditer(operand):
                             _sgs = _sg_m.group(1)
                             if (
                                 _sgs not in _C_KEYWORDS
@@ -6874,7 +7090,13 @@ def _parse_tree_original(
                         has_narrow_direct = any(c[0] < 32 for c in all_casts)
                         m_shop_f = re.search(r"(?:\.|->)\s*([A-Za-z_]\w*)\s*$", operand.strip())
                         if m_shop_f is not None:
-                            sf_base_m = re.match(r"^\s*(?:&\s*|\*\s*)*([A-Za-z_]\w*)\b", operand.strip())
+                            op_stripped = operand.strip()
+                            while True:
+                                cm_sf = _LEADING_CAST_RE.match(op_stripped)
+                                if cm_sf is None:
+                                    break
+                                op_stripped = op_stripped[cm_sf.end() :].lstrip()
+                            sf_base_m = re.match(r"^\s*(?:\(\s*|&\s*|\*\s*)*([A-Za-z_]\w*)\b", op_stripped)
                             sf_owner: str | None = None
                             sf_struct: str | None = None
                             if sf_base_m is not None:
@@ -6882,6 +7104,11 @@ def _parse_tree_original(
                                 sls = _resolve_local_struct(call_pos, sbv)
                                 if sls:
                                     sf_struct = disp_map.get(sls[0], sls[0])
+                                elif (
+                                    op_stripped[sf_base_m.end() :].lstrip().startswith("(")
+                                    and sbv in func_ret_structs
+                                ):
+                                    sf_struct = func_ret_structs[sbv]
                                 if "->" not in operand:
                                     sf_owner = _local_owner_sym(sbv, call_pos)
                             shop_f_ref: dict[str, Any] = {
@@ -6898,8 +7125,7 @@ def _parse_tree_original(
                                 shop_f_ref["provenance_only"] = True
                             if all_casts:
                                 shop_f_ref["casts"] = list(all_casts)
-                            if call_reaches_string_transform:
-                                shop_f_ref["special_transform"] = True
+                            _apply_call_transform_flags(shop_f_ref)
                             array_call_refs.append(shop_f_ref)
                         return
                     # Strip bracketed subscripts (`arr[i]`) and function-call argument
@@ -7188,10 +7414,34 @@ def observe_compile_unit(
         typedef_int_specs = _collect_dwarf_int_typedefs(dies)
         dwarf_ptr_elem_specs, dwarf_arr_elem_specs = _collect_dwarf_elem_specs(dies)
         func_param_names: dict[str, set[str]] = {}
+        file_scope_var_names: set[str] = set()
+        func_return_struct_types: dict[str, str] = {}
         for die in dies.values():
             if die["tag"] == "DW_TAG_subprogram":
                 fn_nm = _die_name(dies, die)
                 if not fn_nm:
+                    continue
+                ret_ref = _die_type_ref(dies, die)
+                seen_rt: set[int] = set()
+                while ret_ref is not None and ret_ref not in seen_rt and ret_ref in dies:
+                    seen_rt.add(ret_ref)
+                    rd = dies[ret_ref]
+                    if rd["tag"] in ("DW_TAG_structure_type", "DW_TAG_union_type"):
+                        rname = _die_name(dies, rd)
+                        if rname:
+                            func_return_struct_types[fn_nm] = rname
+                        break
+                    if rd["tag"] in (
+                        "DW_TAG_pointer_type",
+                        "DW_TAG_const_type",
+                        "DW_TAG_volatile_type",
+                        "DW_TAG_restrict_type",
+                        "DW_TAG_typedef",
+                    ):
+                        ret_ref = _die_type_ref(dies, rd)
+                    else:
+                        break
+                if "DW_AT_declaration" in die["attrs"]:
                     continue
                 for c_off in die.get("children", ()):
                     cd = dies.get(c_off)
@@ -7199,6 +7449,10 @@ def observe_compile_unit(
                         p_nm = _die_name(dies, cd)
                         if p_nm:
                             func_param_names.setdefault(fn_nm, set()).add(p_nm)
+            elif die["tag"] == "DW_TAG_variable" and die["depth"] == 1:
+                v_nm = _die_name(dies, die)
+                if v_nm:
+                    file_scope_var_names.add(v_nm)
         dump_text = dump_path.read_text(encoding="utf-8", errors="replace") if dump_path.is_file() else ""
         (
             direct_calls,
@@ -7225,6 +7479,8 @@ def observe_compile_unit(
             dwarf_ptr_elem_specs=dwarf_ptr_elem_specs,
             dwarf_arr_elem_specs=dwarf_arr_elem_specs,
             func_param_names=func_param_names,
+            file_scope_var_names=file_scope_var_names,
+            func_return_struct_types=func_return_struct_types,
         )
         referenced_arrays = (
             {ref["symbol"] for ref in array_call_refs}
@@ -8114,6 +8370,24 @@ def _load_unit_observation(
     return data
 
 
+def _observe_compile_unit_task(
+    task: tuple[int, CompileUnit, str, str | None, str | None, bool],
+) -> tuple[int, dict[str, Any]]:
+    index, unit, source_root_str, linker, generated_catalog_dir_str, use_preprocessed = task
+    observation = observe_compile_unit(
+        unit,
+        source_root=Path(source_root_str),
+        linker=linker,
+        generated_catalog_dir=(
+            Path(generated_catalog_dir_str)
+            if generated_catalog_dir_str is not None
+            else None
+        ),
+        use_preprocessed=use_preprocessed,
+    )
+    return index, observation
+
+
 def collect_compiled_observations(
     context_path: Path,
     *,
@@ -8158,8 +8432,12 @@ def collect_compiled_observations(
             pending.append((index, unit, refresh_use_pre))
 
     if pending:
-        workers = max_workers or min(8, os.cpu_count() or 1, len(pending))
-        if workers <= 1:
+        compile_unit_workers = (
+            max(1, min(max_workers, len(pending)))
+            if max_workers is not None
+            else min(len(pending), max(1, os.cpu_count() or 1))
+        )
+        if compile_unit_workers <= 1:
             for index, unit, refresh_use_pre in pending:
                 results[index] = observe_compile_unit(
                     unit,
@@ -8169,23 +8447,31 @@ def collect_compiled_observations(
                     use_preprocessed=refresh_use_pre,
                 )
         else:
-            with ThreadPoolExecutor(max_workers=workers) as executor:
-                futures = [
-                    (
-                        index,
-                        executor.submit(
-                            observe_compile_unit,
+            tasks = [
+                (
+                    index,
+                    unit,
+                    str(root),
+                    context["linker"],
+                    str(generated_catalog_dir) if generated_catalog_dir is not None else None,
+                    refresh_use_pre,
+                )
+                for index, unit, refresh_use_pre in pending
+            ]
+            try:
+                with ProcessPoolExecutor(max_workers=compile_unit_workers) as executor:
+                    for index, observation in executor.map(_observe_compile_unit_task, tasks):
+                        results[index] = observation
+            except (OSError, PermissionError):
+                for index, unit, refresh_use_pre in pending:
+                    if results[index] is None:
+                        results[index] = observe_compile_unit(
                             unit,
                             source_root=root,
                             linker=context["linker"],
                             generated_catalog_dir=generated_catalog_dir,
                             use_preprocessed=refresh_use_pre,
-                        ),
-                    )
-                    for index, unit, refresh_use_pre in pending
-                ]
-                for index, future in futures:
-                    results[index] = future.result()
+                        )
 
     return context, [obs for obs in results if obs is not None]
 
@@ -9258,7 +9544,9 @@ def validate_compiled_references(
     item_article_kinds: dict[int, str] = {}
     character_name_targets: set[int] = set()
     special_transform_targets: set[int] = set()
+    unconditional_special_transform_targets: set[int] = set()
     conditional_special_transform_targets: set[int] = set()
+    tact_transform_targets: set[int] = set()
     for obs_idx, obs in enumerate(observations):
         unit_arrays = obs["integer_arrays"]
         local_arrays = obs.get("local_integer_arrays", {})
@@ -9267,21 +9555,34 @@ def validate_compiled_references(
                 continue
             fn = call["function"]
             arg_idx = call.get("arg_index")
-            if call.get("special_transform") or fn in _SPECIAL_TRANSFORM_CALLS or (fn, arg_idx) in _SPECIAL_TRANSFORM_CALL_ARGS:
+            if call.get("unconditional_special_transform"):
+                unconditional_special_transform_targets.add(call["value"])
+                special_transform_targets.add(call["value"])
+            elif (
+                call.get("special_transform")
+                or fn in _SPECIAL_TRANSFORM_CALLS
+                or (fn, arg_idx) in _SPECIAL_TRANSFORM_CALL_ARGS
+            ):
                 special_transform_targets.add(call["value"])
             elif fn in _CONDITIONAL_SPECIAL_TRANSFORM_CALLS:
                 conditional_special_transform_targets.add(call["value"])
+            if call.get("tact_transform"):
+                tact_transform_targets.add(call["value"])
         for ref in obs["array_call_refs"]:
             if ref.get("unresolved_expr"):
                 continue
             fn = ref["function"]
             arg_idx = ref.get("arg_index")
-            is_uncond = (
-                bool(ref.get("special_transform"))
+            is_uncond_special = bool(ref.get("unconditional_special_transform"))
+            is_special = (
+                is_uncond_special
+                or bool(ref.get("special_transform"))
                 or fn in _SPECIAL_TRANSFORM_CALLS
                 or (fn, arg_idx) in _SPECIAL_TRANSFORM_CALL_ARGS
             )
-            if not is_uncond and fn not in _CONDITIONAL_SPECIAL_TRANSFORM_CALLS:
+            is_cond_special = (not is_special) and (fn in _CONDITIONAL_SPECIAL_TRANSFORM_CALLS)
+            is_tact = bool(ref.get("tact_transform"))
+            if not (is_special or is_cond_special or is_tact):
                 continue
             sym = ref["symbol"]
             caller = ref.get("caller")
@@ -9313,11 +9614,6 @@ def validate_compiled_references(
                 values = [0] + [v for v in local_arrays[f"<global>::{sym}"] if v != 0]
             else:
                 values = None
-            dest = (
-                special_transform_targets
-                if is_uncond
-                else conditional_special_transform_targets
-            )
             if values is not None:
                 for raw_val in values:
                     if raw_val in guarded:
@@ -9326,7 +9622,14 @@ def validate_compiled_references(
                         _apply_c_int_casts(raw_val, base_casts) + delta, outer_casts
                     )
                     if 0 <= eff < target_count:
-                        dest.add(eff)
+                        if is_special:
+                            special_transform_targets.add(eff)
+                        if is_uncond_special:
+                            unconditional_special_transform_targets.add(eff)
+                        if is_cond_special:
+                            conditional_special_transform_targets.add(eff)
+                        if is_tact:
+                            tact_transform_targets.add(eff)
         for item in obs["retained_fields"]:
             if _is_overridden_weak_retained_field(obs_idx, item):
                 continue
@@ -9451,5 +9754,7 @@ def validate_compiled_references(
         },
         "character_name_targets": sorted(character_name_targets),
         "special_transform_targets": sorted(special_transform_targets),
+        "unconditional_special_transform_targets": sorted(unconditional_special_transform_targets),
         "conditional_special_transform_targets": sorted(conditional_special_transform_targets),
+        "tact_transform_targets": sorted(tact_transform_targets),
     }
