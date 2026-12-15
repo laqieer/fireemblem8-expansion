@@ -5484,6 +5484,76 @@ class RendererQualificationTests(unittest.TestCase):
                     renderer=TextRenderer.SUBTITLE,
                 )
 
+            # (f) Round-48 (4929607651): GetStringTextLen measured in talk font then drawn in system font fails closed:
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawFontSwapBad(void) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    int n = GetStringTextLen(s);\n"
+                "    SetTextFontGlyphs(0);\n"
+                "    InitText(&th, (n + 7) >> 3);\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved Text allocation width"):
+                validate_compiled_references(
+                    ctx, target_count=16, return_renderer_observations=True
+                )
+
+            # (g) Round-48 (4929607766): InitText / PutDrawText / PutDrawTextCentered reject u8 tile_width > 255:
+            for bad_tw_src in (
+                'void DrawTwWrapInit(void) { struct Text th; InitText(&th, 256); Text_DrawString(&th, GetStringFromIndex(1)); }\n',
+                'void DrawTwWrapPut(u16 *tm) { PutDrawText(NULL, tm, 0, 0, 256, GetStringFromIndex(1)); }\n',
+                'void DrawTwWrapCen(u16 *tm) { PutDrawTextCentered(NULL, tm, 0, 0, 256, GetStringFromIndex(1)); }\n',
+            ):
+                src_a.write_text('#include "global.h"\n#include "fontgrp.h"\n' + bad_tw_src, encoding="ascii")
+                with self.assertRaisesRegex(CompiledInputError, "zero or negative remaining pixel capacity"):
+                    validate_compiled_references(
+                        ctx, target_count=16, return_renderer_observations=True
+                    )
+
+            # (h) Round-48 (4929607825): ternary assignment propagates renderer/width cap to BOTH arms:
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawTernaryBothArms(int flag) {\n"
+                "    struct Text th;\n"
+                "    const char *s = flag ? GetStringFromIndex(1) : GetStringFromIndex(2);\n"
+                "    InitText(&th, 2);\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r48h = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r48h["direct_system_width_caps"].get(1), 16)
+            self.assertEqual(robs_r48h["direct_system_width_caps"].get(2), 16)
+            self.assertIn(1, robs_r48h["direct_single_line_system"])
+            self.assertIn(2, robs_r48h["direct_single_line_system"])
+
+            # (i) Round-48 (4929607896): standalone GetStringFromIndex(2) overwriting shared sMsgString
+            #     inherits downstream Text_DrawString(&th, s) / alias q constraints:
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawOverwriteCache(void) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    const char *q = s;\n"
+                "    InitText(&th, 1);\n"
+                "    GetStringFromIndex(2);\n"
+                "    Text_DrawString(&th, q);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r48i = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r48i["direct_system_width_caps"].get(2), 8)
+            self.assertIn(2, robs_r48i["direct_single_line_system"])
+
 
 if __name__ == "__main__":
     unittest.main()

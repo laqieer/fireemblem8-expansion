@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 47
+OBSERVATION_SCHEMA_VERSION = 48
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -7231,16 +7231,17 @@ def _parse_tree_original(
                 merged.update(alt)
             return frozenset(merged)
 
-        # Each sizing path is (measured_counts: dict[str, int], extra_pad_px: int, pos: int, branch_guards).
+        # Each sizing path is (measured_counts, extra_pad_px, pos, branch_guards, meas_positions).
         _MAX_AUTO_PATHS = 32
 
         def _eval_proven_px_paths(
             expr_txt: str, at_pos: int, depth: int = 0
-        ) -> list[tuple[dict[str, int], int, int, tuple[tuple[str, str], ...]]] | None:
-            """Return exact per-path (key_counts, extra_pad_px, def_pos, guards) or None if any path is unproven.
+        ) -> list[tuple[dict[str, int], int, int, tuple[tuple[str, str], ...], tuple[int, ...]]] | None:
+            """Return exact per-path (key_counts, extra_pad_px, def_pos, guards, meas_positions) or None.
 
-            Never unions alternative reaching definitions (4928851626) and preserves exact
-            measurement multiplicities so repeated draws fail closed (4928851793).
+            Never unions alternative reaching definitions (4928851626), preserves exact
+            measurement multiplicities so repeated draws fail closed (4928851793), and binds
+            every GetStringTextLen measurement site so font changes before drawing fail closed (4929607651).
             """
             if depth > 8:
                 return None
@@ -7254,8 +7255,8 @@ def _parse_tree_original(
             terms = _split_top_level(cleaned, "+")
             base_guards = _enclosing_branch_guards(at_pos)
             # Start with one empty path and take Cartesian sum across additive terms.
-            cur_paths: list[tuple[dict[str, int], int, int, tuple[tuple[str, str], ...]]] = [
-                ({}, 0, at_pos, base_guards)
+            cur_paths: list[tuple[dict[str, int], int, int, tuple[tuple[str, str], ...], tuple[int, ...]]] = [
+                ({}, 0, at_pos, base_guards, ())
             ]
             for term in terms:
                 t_clean, _, _ = _strip_tree_casts_checked(
@@ -7269,12 +7270,13 @@ def _parse_tree_original(
                     if not arg_alts:
                         return None
                     next_paths = []
-                    for kc, pad, ppos, pg in cur_paths:
+                    for kc, pad, ppos, pg, mp in cur_paths:
+                        new_mp = tuple(dict.fromkeys((*mp, at_pos)))
                         for alt in arg_alts:
                             new_kc = dict(kc)
                             for k in alt:
                                 new_kc[k] = new_kc.get(k, 0) + 1
-                            next_paths.append((new_kc, pad, ppos, pg))
+                            next_paths.append((new_kc, pad, ppos, pg, new_mp))
                             if len(next_paths) > _MAX_AUTO_PATHS:
                                 return None
                     cur_paths = next_paths
@@ -7284,15 +7286,16 @@ def _parse_tree_original(
                     if sub_paths is None:
                         return None
                     next_paths = []
-                    for kc, pad, ppos, pg in cur_paths:
-                        for skc, spad, _spos, sg in sub_paths:
+                    for kc, pad, ppos, pg, mp in cur_paths:
+                        for skc, spad, _spos, sg, smp in sub_paths:
                             if not _branch_guards_compatible(pg, sg, ppos, _spos):
                                 continue
                             new_kc = dict(kc)
                             for k, cnt in skc.items():
                                 new_kc[k] = new_kc.get(k, 0) + cnt
                             merged_g = tuple(dict.fromkeys((*pg, *sg)))
-                            next_paths.append((new_kc, pad + spad, min(ppos, _spos), merged_g))
+                            merged_mp = tuple(dict.fromkeys((*mp, *smp)))
+                            next_paths.append((new_kc, pad + spad, min(ppos, _spos), merged_g, merged_mp))
                             if len(next_paths) > _MAX_AUTO_PATHS:
                                 return None
                     if not next_paths:
@@ -7301,13 +7304,13 @@ def _parse_tree_original(
                     continue
                 lit_v = _parse_int_lit_simple(t_clean)
                 if lit_v is not None and lit_v >= 0:
-                    cur_paths = [(kc, pad + lit_v, ppos, pg) for kc, pad, ppos, pg in cur_paths]
+                    cur_paths = [(kc, pad + lit_v, ppos, pg, mp) for kc, pad, ppos, pg, mp in cur_paths]
                     continue
                 if re.fullmatch(r"[A-Za-z_]\w*", t_clean) and t_clean not in _C_KEYWORDS:
                     rdefs = _auto_reaching_defs(t_clean, at_pos)
                     if not rdefs:
                         return None
-                    var_paths: list[tuple[dict[str, int], int, int, tuple[tuple[str, str], ...]]] = []
+                    var_paths: list[tuple[dict[str, int], int, int, tuple[tuple[str, str], ...], tuple[int, ...]]] = []
                     for dp, rhs in rdefs:
                         d_paths = _eval_proven_px_paths(rhs, dp, depth + 1)
                         if d_paths is None:
@@ -7316,15 +7319,16 @@ def _parse_tree_original(
                         if len(var_paths) > _MAX_AUTO_PATHS:
                             return None
                     next_paths = []
-                    for kc, pad, ppos, pg in cur_paths:
-                        for vkc, vpad, vpos, vg in var_paths:
+                    for kc, pad, ppos, pg, mp in cur_paths:
+                        for vkc, vpad, vpos, vg, vmp in var_paths:
                             if not _branch_guards_compatible(pg, vg, ppos, vpos):
                                 continue
                             new_kc = dict(kc)
                             for k, cnt in vkc.items():
                                 new_kc[k] = new_kc.get(k, 0) + cnt
                             merged_g = tuple(dict.fromkeys((*pg, *vg)))
-                            next_paths.append((new_kc, pad + vpad, min(ppos, vpos), merged_g))
+                            merged_mp = tuple(dict.fromkeys((*mp, *vmp)))
+                            next_paths.append((new_kc, pad + vpad, min(ppos, vpos), merged_g, merged_mp))
                             if len(next_paths) > _MAX_AUTO_PATHS:
                                 return None
                     if not next_paths:
@@ -7358,7 +7362,7 @@ def _parse_tree_original(
                 rdefs = _auto_reaching_defs(cleaned, at_pos)
                 if not rdefs:
                     return None
-                all_paths: list[tuple[dict[str, int], int, int, tuple[tuple[str, str], ...]]] = []
+                all_paths: list[tuple[dict[str, int], int, int, tuple[tuple[str, str], ...], tuple[int, ...]]] = []
                 px_var: str | None = None
                 for dp, rhs in rdefs:
                     rk = _eval_proven_tile_width(rhs, dp, depth + 1)
@@ -7400,7 +7404,7 @@ def _parse_tree_original(
                             if paths and all(bool(p[0]) for p in paths):
                                 single_px = non_const[0] if (len(non_const) == 1 and re.fullmatch(r"[A-Za-z_]\w*", non_const[0])) else None
                                 bonus = const_sum - 7
-                                adj = [(kc, pad + bonus, ppos, pg) for kc, pad, ppos, pg in paths]
+                                adj = [(kc, pad + bonus, ppos, pg, mp) for kc, pad, ppos, pg, mp in paths]
                                 return ("auto_sized", adj, None, single_px)
             # Form 2: `(px_sum >> 3) + C` or `(px_sum / 8) + C` with C >= 1
             sum_parts = _split_top_level(cleaned, "+")
@@ -7432,7 +7436,7 @@ def _parse_tree_original(
                             if paths and all(bool(p[0]) for p in paths):
                                 single_px = px_raw if re.fullmatch(r"[A-Za-z_]\w*", px_raw) else None
                                 bonus = (const_sum - 1) * 8
-                                adj = [(kc, pad + bonus, ppos, pg) for kc, pad, ppos, pg in paths]
+                                adj = [(kc, pad + bonus, ppos, pg, mp) for kc, pad, ppos, pg, mp in paths]
                                 return ("auto_sized", adj, None, single_px)
             return None
 
@@ -7504,7 +7508,8 @@ def _parse_tree_original(
                 if th_fn in ("InitText", "InitTextDb") and len(th_args) >= 2:
                     tw = _parse_int_lit_simple(th_args[1])
                     if tw is not None:
-                        alloc_val: int | str | tuple[Any, ...] = tw * 8
+                        # Text.tile_width is u8 (include/fontgrp.h); reject widths outside 1..255 (4929607766).
+                        alloc_val: int | str | tuple[Any, ...] = (tw * 8) if (1 <= tw <= 255) else -1
                     else:
                         auto_info = _eval_proven_tile_width(th_args[1], th_m.start())
                         if auto_info is not None:
@@ -7765,7 +7770,14 @@ def _parse_tree_original(
                         ]
                         if not compat_paths:
                             return _UNKNOWN_TEXT_ALLOC_SENTINEL
-                        for p_counts, p_pad, _p_pos, _p_guards in compat_paths:
+                        # Require every GetStringTextLen measurement site to use the exact same
+                        # single reaching glyph style as the draw site (4929607651).
+                        draw_styles = _reaching_glyph_styles(enc_pos)
+                        for p_counts, p_pad, _p_pos, _p_guards, p_meas_positions in compat_paths:
+                            if len(draw_styles) != 1 or not p_meas_positions:
+                                return _UNKNOWN_TEXT_ALLOC_SENTINEL
+                            if any(_reaching_glyph_styles(mp) != draw_styles for mp in p_meas_positions):
+                                return _UNKNOWN_TEXT_ALLOC_SENTINEL
                             # Every compatible sizing path MUST cover every drawn payload alternative (4928851626).
                             if not all(
                                 any(p_counts.get(k, 0) >= 1 for k in alt) for alt in drawn_alts
@@ -7940,7 +7952,7 @@ def _parse_tree_original(
                     tw = _parse_int_lit_simple(enc_args[4])
                     if tw is None:
                         return None
-                    if tw <= 0:
+                    if tw <= 0 or tw > 255:
                         return -1
                     alloc_px = tw * 8
                     if x_val is not None:
@@ -7968,7 +7980,7 @@ def _parse_tree_original(
                 tw = _parse_int_lit_simple(enc_args[4])
                 if tw is None:
                     return _UNKNOWN_TEXT_ALLOC_SENTINEL
-                if tw <= 0:
+                if tw <= 0 or tw > 255:
                     return -1
                 centered_px = tw * 8
                 hkeys = _resolve_text_handle_keys(enc_args[0], enc_pos)
@@ -8083,6 +8095,32 @@ def _parse_tree_original(
                     if not killed_back:
                         return True
             return False
+
+        # Pre-collect local pointers assigned from GetStringFromIndex(...) so a subsequent
+        # standalone GetStringFromIndex(...) overwrite propagates downstream renderer constraints
+        # from any still-live pointer aliasing the shared decode cache (4929607896).
+        _prior_cache_str_vars: list[tuple[int, str]] = []
+        for _pcm in re.finditer(r"\bGetStringFromIndex\s*\(", masked_block):
+            _pc_ls = masked_block.rfind("\n", 0, _pcm.start()) + 1
+            if masked_block[_pc_ls : _pcm.start()].lstrip().startswith(";;"):
+                continue
+            _pc_sep = max(
+                masked_block.rfind(";", 0, _pcm.start()),
+                masked_block.rfind("{", 0, _pcm.start()),
+                masked_block.rfind("}", 0, _pcm.start()),
+            )
+            _pc_lhs = masked_block[_pc_sep + 1 : _pcm.start()]
+            _pc_am = re.search(r"\b([A-Za-z_]\w*)\s*=\s*(?:\([^)]*\)\s*)*$", _pc_lhs)
+            if _pc_am is None:
+                _pc_tm = re.match(
+                    r"^\s*(?:const\s+)?(?:char\s*\*\s*)?([A-Za-z_]\w*)\s*=(?!=)(.*)$",
+                    _pc_lhs,
+                    re.DOTALL,
+                )
+                if _pc_tm is not None and re.search(r"[?:]\s*(?:\([^)]*\)\s*)*$", _pc_tm.group(2)):
+                    _pc_am = _pc_tm
+            if _pc_am is not None and _pc_am.group(1) not in ("return", "case"):
+                _prior_cache_str_vars.append((_pcm.start(), _pc_am.group(1)))
 
         # 2. Inspect direct text/shop calls within this function block (scanning masked_block
         #    so quoted string literals never match as calls), binding each array operand,
@@ -8224,8 +8262,11 @@ def _parse_tree_original(
                         enclosing_renderers.append(entry_enc)
 
                 # Collect pointer/buffer variables populated by this decoder call:
-                #   1. Assigned return pointer (`str = GetStringFromIndex*(...)`)
+                #   1. Assigned return pointer (`str = GetStringFromIndex*(...)` or ternary
+                #      `str = flag ? GetStringFromIndex(1) : GetStringFromIndex(2)`, 4929607825)
                 #   2. Destination buffer argument (`GetStringFromIndexInBuffer*(id, buf[, lim])`, 4927241497)
+                #   3. Any live pointer previously assigned from GetStringFromIndex whose shared
+                #      decode buffer this GetStringFromIndex overwrites (4929607896).
                 propagated_str_vars: list[str] = []
                 stmt_sep = max(
                     masked_block.rfind(";", 0, call_pos),
@@ -8237,10 +8278,58 @@ def _parse_tree_original(
                     r"\b([A-Za-z_]\w*)\s*=\s*(?:\([^)]*\)\s*)*$",
                     lhs_text,
                 )
+                if assign_m is None:
+                    # Also handle ternary assignment arms: `s = flag ? GetStringFromIndex(1) : GetStringFromIndex(2);`
+                    tern_lhs_m = re.match(
+                        r"^\s*(?:const\s+)?(?:char\s*\*\s*)?([A-Za-z_]\w*)\s*=(?!=)(.*)$",
+                        lhs_text,
+                        re.DOTALL,
+                    )
+                    if tern_lhs_m is not None and re.search(r"[?:]\s*(?:\([^)]*\)\s*)*$", tern_lhs_m.group(2)):
+                        assign_m = tern_lhs_m
                 if assign_m is not None:
                     assigned_var = assign_m.group(1)
                     if assigned_var not in ("return", "case"):
                         propagated_str_vars.append(assigned_var)
+                if func_name == "GetStringFromIndex":
+                    # Any live local pointer previously assigned from GetStringFromIndex (or
+                    # copied from one before this call) shares the same decode buffer; overwriting
+                    # the cache means subsequent draws of that pointer display THIS call's message (4929607896).
+                    _cache_alias_re = re.compile(r"(?<![=!<>.\w>])([A-Za-z_]\w*)\s*=(?!=)([^;]+);")
+                    _live_cache_vars: list[tuple[int, str]] = []
+                    for _pc_pos, _pc_var in _prior_cache_str_vars:
+                        if _pc_pos >= call_pos:
+                            continue
+                        if _is_disjoint_if_else(_pc_pos, call_pos):
+                            continue
+                        _pc_re = re.compile(rf"(?<![.\w>])\b{re.escape(_pc_var)}\b\s*=(?!=)")
+                        _pc_killed = any(
+                            _event_dominates(_pc_rm.start(), call_pos)
+                            for _pc_rm in _pc_re.finditer(masked_block, _pc_pos + 1, call_pos)
+                        )
+                        if not _pc_killed:
+                            _live_cache_vars.append((_pc_pos, _pc_var))
+                            if _pc_var not in propagated_str_vars:
+                                propagated_str_vars.append(_pc_var)
+                    _idx_lcv = 0
+                    while _idx_lcv < len(_live_cache_vars):
+                        _lv_pos, _lv_var = _live_cache_vars[_idx_lcv]
+                        _idx_lcv += 1
+                        _lv_use_re = re.compile(rf"(?<![.\w>])\b{re.escape(_lv_var)}\b(?!\s*(?:\.|->|\())")
+                        for _am_c in _cache_alias_re.finditer(masked_block, _lv_pos + 1, call_pos):
+                            _al_lhs = _am_c.group(1)
+                            if _al_lhs in _C_KEYWORDS or _al_lhs in propagated_str_vars:
+                                continue
+                            if _is_disjoint_if_else(_lv_pos, _am_c.start()) or _is_disjoint_if_else(_am_c.start(), call_pos):
+                                continue
+                            if _lv_use_re.search(_am_c.group(2)):
+                                _al_re = re.compile(rf"(?<![.\w>])\b{re.escape(_al_lhs)}\b\s*=(?!=)")
+                                if not any(
+                                    _event_dominates(_arm.start(), call_pos)
+                                    for _arm in _al_re.finditer(masked_block, _am_c.end(), call_pos)
+                                ):
+                                    propagated_str_vars.append(_al_lhs)
+                                    _live_cache_vars.append((_am_c.start(), _al_lhs))
                 if func_name in ("GetStringFromIndexInBuffer", "GetStringFromIndexInBufferWithLimit") and len(raw_args) >= 2:
                     buf_clean, _, _ = _strip_tree_casts_checked(
                         raw_args[1].strip(),
