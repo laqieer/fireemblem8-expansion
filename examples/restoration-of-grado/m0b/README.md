@@ -35,14 +35,19 @@ state/save/guide/choice providers, and `#316` wired release text providers
 `FE8_PROJECT_ENGLISH_DEFINITIONS`, and `FE8_PROJECT_AUTHORED_LOCALES`;
 `reference` is preserved for existing `#327` tests):
 
-| Profile | Locales | Default | ROM Used / 32 MiB | ROM Free | Full-Corpus Text (`en`/`ja`/`zh-Hans`) | Free After Full-Corpus Text | EWRAM Used / 256 KiB | IWRAM Stack Headroom (`__sp_usr=0x03007E00`) | `gMsgTable` Slots | Compiled Epoch | Config Fingerprint |
+| Profile | Locales | Default | ROM Used / 32 MiB | ROM Free | Full-Corpus Production Text Storage | Free After Full-Corpus Text | EWRAM Used / 256 KiB | IWRAM Stack Headroom (`__sp_usr=0x03007E00`) | `gMsgTable` Slots | Compiled Epoch | Config Fingerprint |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| `primary` | `en,ja,zh-Hans` | `en` | 19,109,136 B (56.95%) | 14,445,296 B (13.78 MiB) | 1,476,855 B | 12,968,441 B (12.37 MiB) | 260,712 B (1,432 B free) | 4,368 B | 3,535 | 256 | `d970d17368ff5385` |
-| `en-backup` | `en` | `en` | 16,776,960 B (50.00%) | 16,777,472 B (16.00 MiB) | 276,062 B | 16,501,410 B (15.74 MiB) | 259,088 B (3,056 B free) | 5,648 B | 3,535 | 256 | `b4760e1431bbc8de` |
-| `ja-backup` | `en,ja` | `ja` | 18,198,688 B (54.24%) | 15,355,744 B (14.64 MiB) | 586,973 B | 14,768,771 B (14.08 MiB) | 260,676 B (1,468 B free) | 4,368 B | 3,535 | 256 | `5e9607f78504b689` |
-| `zh-Hans-backup` | `en,zh-Hans` | `zh-Hans` | 18,242,904 B (54.37%) | 15,311,528 B (14.60 MiB) | 1,165,944 B | 14,145,584 B (13.49 MiB) | 260,676 B (1,468 B free) | 4,368 B | 3,535 | 256 | `3c7551a73a6fc67f` |
+| `primary` | `en,ja,zh-Hans` | `en` | 19,109,140 B (56.95%) | 14,445,292 B (13.78 MiB) | 2,519,774 B (`localized-catalog`) | 11,925,518 B (11.37 MiB) | 260,712 B (1,432 B free) | 4,368 B | 3,535 | 256 | `d970d17368ff5385` |
+| `en-backup` | `en` | `en` | 16,776,960 B (50.00%) | 16,777,472 B (16.00 MiB) | 276,759 B (`english-only`) | 16,500,713 B (15.74 MiB) | 259,088 B (3,056 B free) | 5,648 B | 3,535 | 256 | `b4760e1431bbc8de` |
+| `ja-backup` | `en,ja` | `ja` | 18,198,688 B (54.24%) | 15,355,744 B (14.64 MiB) | 1,017,070 B (`localized-catalog`) | 14,338,674 B (13.67 MiB) | 260,676 B (1,468 B free) | 4,368 B | 3,535 | 256 | `5e9607f78504b689` |
+| `zh-Hans-backup` | `en,zh-Hans` | `zh-Hans` | 18,242,908 B (54.37%) | 15,311,524 B (14.60 MiB) | 1,945,618 B (`localized-catalog`) | 13,365,906 B (12.75 MiB) | 260,676 B (1,468 B free) | 4,368 B | 3,535 | 256 | `3c7551a73a6fc67f` |
 
-Full-corpus Huffman storage measured across all authoritative `laqieer/Restoration_of_Grado-Design@7dbecc6c` manuscripts (69 files per locale via `qualify_m0b.py --design-repo`): `en` = 276,062 B (238,234 B compressed + 19,052 B tree + 18,776 B pointers), `ja` = 310,911 B (267,663 B + 24,508 B + 18,740 B), `zh-Hans` = 889,882 B (794,518 B + 38,372 B + 56,992 B upper bound). When `--design-repo` is omitted offline, `qualify_m0b.py` explicitly reports full-corpus message storage in `pending_deterministic_criteria` (`deterministic_checks_passed = false`).
+Full-corpus storage is validated strictly against the complete accepted manuscript set in `laqieer/Restoration_of_Grado-Design@7dbecc6c` (all 22 chapters + 44 supports + locale endings + trilingual `EARLY_UI_TEXT.md`: 70 files / 4,737 entries for `en`, 70 files / 4,728 entries for `ja`, 68 files / 14,060 entries for `zh-Hans`; missing roots or any missing individual manuscript fail closed) and uses the exact production emitter layout (`c_emitter.py`):
+- `en-backup` (`english-only`): legacy `gMsgTable` (4 B/entry + 4 B root + Huffman tree + compressed blob) = 276,759 B.
+- Localized profiles (`primary`, `ja-backup`, `zh-Hans-backup`, `localized-catalog`): legacy English `gMsgTable` + `gGameLocalizationEnglishCatalog` (44 B `GameLocalizationLocaleCatalog` + 20 B `GameLocalizationCatalogEntry` × shared slot count + tree + blob) + each enabled non-English `gGameLocalizationCatalog<Loc>` (44 B + 20 B × shared slot count + tree + blob) + 24 B `gGameLocalizationCatalogs`.
+- When `--design-repo` is omitted or `check-render` has not passed, `qualify_m0b.py` explicitly lists those deterministic criteria in `pending_deterministic_criteria` (`deterministic_checks_passed = false`).
+
+Real-content System/Talk rendering is verified by the bounded native probe (`examples/restoration-of-grado/m0b/grado_render_probe_host.c`, invoked via `qualify_m0b.py check-render` and `check-all`), compiling and linking real engine `src/scene.c` (`GetStrTalkLen`), `src/helpbox.c` (`GetBoxDialogueSize`, `DialogBoxGetGlyphLen`), `src/cgtext.c` (`GetCgTextBoxDimensions`), `src/text_utf8.c` (`TextUtf8_Next`), `src/localized_font.c` (`LocalizedFont_Lookup`), and `examples/restoration-of-grado/providers/localized_font_data.c` (`graphics/fonts/grado/*`) across all **363** post-Huffman Grado segments (121 segments × `en`/`ja`/`zh-Hans`: 216 Talk, 75 Box, 72 System), decoding **303** `[LoadFace]` portrait payloads (all four `#325` authored-original portraits `108` Ingrid, `110` Odo, `112` Perrin, `113` Roderich verified, mask `0xF`), **2,177** dialogue controls, and **19,742** non-ASCII CJK glyphs with non-zero widths and visible 2bpp bitmaps (`max_measured_px = 221 <= 240`). Headless libmGBA scenarios separately verify ROM boot, 3-locale (`primary`) and 2-locale (`ja-backup`, `zh-Hans-backup`) language selector UI, and CJK soft-reset SRAM persistence.
 
 Non-locale ELF symbol parity and compiled ROM bindings verified identically across all four linked ELFs/ROMs:
 - `gUnitArrayBlue = 4464 B` (62 × 72 B), `gUnitArrayRed = 3600 B` (50 × 72 B),
@@ -82,6 +87,14 @@ Non-locale ELF symbol parity and compiled ROM bindings verified identically acro
    authored-locale overlays in `scripts/localization/game_catalog/build.py`,
    and translating `CH-03` to `第3章` resolved all 101 findings across all four
    real 32 MiB release ROMs.
+3. **Unwrapped Japanese and Simplified Chinese choice-confirmation boxes:**
+   Running the bounded native `src/helpbox.c` `GetBoxDialogueSize` probe against
+   all 363 real Grado segments caught six unwrapped `box_dialogue_192` strings
+   (`CHOICE-CH02-LEGITIMACY.{CENTRAL,COUNCIL,LOCAL}.CONFIRM` in `ja` and
+   `zh-Hans`, up to 410 px raw width without explicit `[NL]`/`[A][NL2]` page
+   breaks). Adding natural clause-boundary `[NL]`/`[A][NL2]` breaks matching
+   `en` and regenerating `release_authored_{ja,zh_hans}.json` brought all 363
+   records within their exact engine box bounds.
 
 ## Provenance and Acceptance Boundaries
 
@@ -100,9 +113,10 @@ Non-locale ELF symbol parity and compiled ROM bindings verified identically acro
 ## Reproducible Commands
 
 ```bash
-# Offline profile, negative-override, full-corpus glyph, portrait, and Huffman checks
+# Offline profile, negative-override, full-corpus glyph, portrait, Huffman, and native System/Talk render checks
 python3 examples/restoration-of-grado/m0b/qualify_m0b.py check-profiles
 python3 examples/restoration-of-grado/m0b/qualify_m0b.py check-corpus
+python3 examples/restoration-of-grado/m0b/qualify_m0b.py check-render
 
 # Unit suite covering all five M0B contracts and negative controls
 python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m0b_qualification -v
@@ -171,8 +185,8 @@ python3 tools/gba-playtest/gba_playtest.py capture \
   `arm-none-eabi` toolchain, host tools, and headless `libmGBA` from
   `./scripts/quickstart.sh`. No external ROM or prior SRAM is required.
 - **Actions:**
-  1. Run `python3 examples/restoration-of-grado/m0b/qualify_m0b.py check-profiles`
-     and `check-corpus`.
+  1. Run `python3 examples/restoration-of-grado/m0b/qualify_m0b.py check-profiles`,
+     `check-corpus`, and `check-render`.
   2. Run `python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m0b_qualification scripts.localization.game_catalog.tests.test_grado_narrative_bindings scripts.fonttools.cjk.tests.test_grado_fonts -v`.
   3. Build and boot-verify all four §2.3 profiles (`primary`, `en-backup`,
      `ja-backup`, `zh-Hans-backup`) under a fresh `MODERN_BUILD_ROOT` and run

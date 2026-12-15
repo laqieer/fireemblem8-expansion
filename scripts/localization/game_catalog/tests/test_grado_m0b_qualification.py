@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -115,6 +116,45 @@ def _baseline_symbols(prof: str, *, msg_count: int = 3535) -> dict[str, tuple[in
     return syms
 
 
+def _make_complete_design_stub(mod, root: Path, *, extra_zh_lines: int = 0) -> Path:
+    scripts = root / "docs/05_scripts"
+    for name in mod.REQUIRED_CHAPTER_SCRIPTS:
+        for rel, body in (
+            (f"chapters/{name}", "阿米莉娅：古拉德的葬礼开始了。\n"),
+            (f"locales/en/chapters/{name}", "Amelia: The funeral of Grado begins.\n"),
+            (f"locales/ja/chapters/{name}", "アメリア：グラドの葬儀が始まる。\n"),
+        ):
+            p = scripts / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(body, encoding="utf-8")
+    for name in mod.REQUIRED_SUPPORT_SCRIPTS:
+        for rel, body in (
+            (f"supports/{name}", "杜塞尔：保持阵型。\n"),
+            (f"locales/en/supports/{name}", "Duessel: Hold formation.\n"),
+            (f"locales/ja/supports/{name}", "デュッセル：隊列を保て。\n"),
+        ):
+            p = scripts / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(body, encoding="utf-8")
+    for loc, rels in mod.REQUIRED_ENDING_SCRIPTS.items():
+        for rel in rels:
+            p = scripts / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            body = "Ending text line.\n" if loc == "en" else ("結末の文章。\n" if loc == "ja" else "结局文本。\n")
+            if loc == "zh-Hans" and extra_zh_lines > 0:
+                body += "".join(f"第{i}条补充结局文本内容。\n" for i in range(extra_zh_lines))
+            p.write_text(body, encoding="utf-8")
+    ui = scripts / mod.REQUIRED_UI_SCRIPT_REL
+    ui.parent.mkdir(parents=True, exist_ok=True)
+    ui.write_text(
+        "| Owner | Surface | zh-Hans | en | ja |\n"
+        "|---|---|---|---|---|\n"
+        "| `CH-00` | Title | 帝国的葬礼 | Funeral of an Empire | 帝国の葬儀 |\n",
+        encoding="utf-8",
+    )
+    return root
+
+
 class GradoM0bQualificationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -179,35 +219,113 @@ class GradoM0bQualificationTests(unittest.TestCase):
             self.assertEqual(rep["profiles"]["primary"]["msg_table_entries"], 3535)
             self.assertTrue(rep["profiles"]["primary"]["elf_rom_bound"])
 
-            # 1b. Positive control with --design-repo measures full-corpus message storage per profile
-            #     and clears pending_deterministic_criteria (4925653417).
-            design_stub = base / "design-stub"
-            for rel, body in (
-                ("docs/05_scripts/locales/en/ch00.md", "Amelia: The empire has fallen.\n"),
-                ("docs/05_scripts/locales/ja/ch00.md", "アメリア：帝国は終わった。\n"),
-                ("docs/05_scripts/chapters/CH00.md", "阿米莉娅：帝国结束了。\n"),
-                ("docs/05_scripts/supports/S01.md", "对话测试。\n"),
-                ("docs/05_scripts/ENDING_SCRIPTS.md", "结局文本。\n"),
-                ("docs/05_scripts/locales/EARLY_UI_TEXT.md", "UI 文本。\n"),
-            ):
-                p = design_stub / rel
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_text(body, encoding="utf-8")
+            # 1b. Positive control with complete --design-repo + render_probe_passed=False
+            #     still keeps native render probe pending (4925817236); only with BOTH
+            #     complete manuscripts AND render_probe_passed=True is deterministic_checks_passed True.
+            design_stub = _make_complete_design_stub(self.mod, base / "design-stub")
             with (
                 mock.patch.object(self.mod, "verify_rom_header", side_effect=_fake_verify_rom_header),
                 mock.patch.object(self.mod.subprocess, "run", side_effect=_fake_objcopy_runner(elf_bins)),
                 mock.patch.object(self.mod, "_read_elf_sections", side_effect=lambda elf, _r: _baseline_sections()),
                 mock.patch.object(self.mod, "_read_elf_symbols", side_effect=lambda elf, _n: _baseline_symbols(_prof_of(elf))),
             ):
-                rep_full = self.mod.check_built_roms(base, repo_root=ROOT, design_repo=design_stub)
+                rep_no_render = self.mod.check_built_roms(
+                    base, repo_root=ROOT, design_repo=design_stub, render_probe_passed=False
+                )
+            self.assertFalse(rep_no_render["deterministic_checks_passed"])
+            self.assertTrue(rep_no_render["full_corpus_storage_measured"])
+            self.assertFalse(rep_no_render["render_probe_passed"])
+            self.assertEqual(len(rep_no_render["pending_deterministic_criteria"]), 1)
+            self.assertIn("native rendering probe", rep_no_render["pending_deterministic_criteria"][0])
+
+            with (
+                mock.patch.object(self.mod, "verify_rom_header", side_effect=_fake_verify_rom_header),
+                mock.patch.object(self.mod.subprocess, "run", side_effect=_fake_objcopy_runner(elf_bins)),
+                mock.patch.object(self.mod, "_read_elf_sections", side_effect=lambda elf, _r: _baseline_sections()),
+                mock.patch.object(self.mod, "_read_elf_symbols", side_effect=lambda elf, _n: _baseline_symbols(_prof_of(elf))),
+            ):
+                rep_full = self.mod.check_built_roms(
+                    base, repo_root=ROOT, design_repo=design_stub, render_probe_passed=True
+                )
             self.assertTrue(rep_full["deterministic_checks_passed"])
             self.assertTrue(rep_full["full_corpus_storage_measured"])
+            self.assertTrue(rep_full["render_probe_passed"])
             self.assertEqual(rep_full["pending_deterministic_criteria"], [])
-            self.assertGreater(rep_full["profiles"]["primary"]["full_corpus_message_storage_bytes"], 0)
-            self.assertLess(
-                rep_full["profiles"]["en-backup"]["full_corpus_message_storage_bytes"],
-                rep_full["profiles"]["primary"]["full_corpus_message_storage_bytes"],
+            # Verify exact production layout distinction (4925817362):
+            en_bk = rep_full["profiles"]["en-backup"]["full_corpus_storage_breakdown"]
+            pr_bk = rep_full["profiles"]["primary"]["full_corpus_storage_breakdown"]
+            self.assertEqual(en_bk["mode"], "english-only")
+            self.assertEqual(en_bk["english_catalog_bytes"], 0)
+            self.assertEqual(en_bk["translated_catalog_bytes"], 0)
+            self.assertEqual(pr_bk["mode"], "localized-catalog")
+            self.assertGreater(pr_bk["english_catalog_bytes"], 0)
+            self.assertGreater(pr_bk["translated_catalog_bytes"], 0)
+            self.assertEqual(pr_bk["catalog_table_bytes"], 24)
+            # Production 20-byte catalog overhead strictly exceeds naive 4-byte pointer estimate.
+            naive_primary = sum(
+                rep_full["full_corpus_storage"][loc]["compressed_bytes"]
+                + rep_full["full_corpus_storage"][loc]["huffman_table_bytes"]
+                + rep_full["full_corpus_storage"][loc]["legacy_pointer_table_bytes"]
+                for loc in ("en", "ja", "zh-Hans")
             )
+            self.assertGreater(pr_bk["total_storage_bytes"], naive_primary)
+
+            # 1c. Negative control (4925817362): production catalog overhead fails ROM reserve
+            #     even when a naive 4-byte pointer estimate would falsely pass.
+            big_stub = _make_complete_design_stub(self.mod, base / "design-big", extra_zh_lines=5000)
+            big_storage = self.mod.measure_full_corpus_message_storage(big_stub)
+            big_prod = self.mod.compute_profile_full_corpus_storage("primary", big_storage)["total_storage_bytes"]
+            big_naive = sum(
+                big_storage[loc]["compressed_bytes"]
+                + big_storage[loc]["huffman_table_bytes"]
+                + big_storage[loc]["legacy_pointer_table_bytes"]
+                for loc in ("en", "ja", "zh-Hans")
+            )
+            self.assertGreater(big_prod, big_naive + 100_000)
+            # Pick rom_used so naive leaves > 6 MiB free, while production leaves < 6 MiB free.
+            tight_rom_used = (
+                self.mod.ROM_32M_BYTES
+                - self.mod.M1_TO_M8_REMAINING_ROM_RESERVE_BYTES
+                - (big_naive + (big_prod - big_naive) // 2)
+            )
+            with (
+                mock.patch.object(self.mod, "verify_rom_header", side_effect=_fake_verify_rom_header),
+                mock.patch.object(self.mod.subprocess, "run", side_effect=_fake_objcopy_runner(elf_bins)),
+                mock.patch.object(
+                    self.mod,
+                    "_read_elf_sections",
+                    side_effect=lambda elf, _r: _baseline_sections(rom_used=tight_rom_used),
+                ),
+                mock.patch.object(self.mod, "_read_elf_symbols", side_effect=lambda elf, _n: _baseline_symbols(_prof_of(elf))),
+            ):
+                with self.assertRaisesRegex(M0bQualificationError, "ROM headroom after full-corpus message storage"):
+                    self.mod.check_built_roms(base, repo_root=ROOT, design_repo=big_stub, render_probe_passed=True)
+
+            # 1d. Negative controls (4925817317): missing manuscript roots and missing individual files fail closed.
+            miss_root = _make_complete_design_stub(self.mod, base / "design-miss-root")
+            shutil.rmtree(miss_root / "docs/05_scripts/locales/ja/supports")
+            with self.assertRaisesRegex(M0bQualificationError, "missing required manuscript root"):
+                self.mod.measure_full_corpus_message_storage(miss_root)
+
+            miss_chap = _make_complete_design_stub(self.mod, base / "design-miss-chap")
+            (miss_chap / "docs/05_scripts/locales/en/chapters/CH02_SCRIPT.md").unlink()
+            with self.assertRaisesRegex(M0bQualificationError, "incomplete en manuscript set"):
+                self.mod.measure_full_corpus_message_storage(miss_chap)
+
+            miss_supp = _make_complete_design_stub(self.mod, base / "design-miss-supp")
+            (miss_supp / "docs/05_scripts/supports/SUPPORT_AMELIA_DUESSEL.md").unlink()
+            with self.assertRaisesRegex(M0bQualificationError, "incomplete zh-Hans manuscript set"):
+                self.mod.measure_full_corpus_message_storage(miss_supp)
+
+            miss_end = _make_complete_design_stub(self.mod, base / "design-miss-end")
+            (miss_end / "docs/05_scripts/locales/ja/ENDING_PAIRS.md").unlink()
+            with self.assertRaisesRegex(M0bQualificationError, "incomplete ja manuscript set"):
+                self.mod.measure_full_corpus_message_storage(miss_end)
+
+            miss_ui = _make_complete_design_stub(self.mod, base / "design-miss-ui")
+            (miss_ui / "docs/05_scripts/locales/EARLY_UI_TEXT.md").unlink()
+            with self.assertRaisesRegex(M0bQualificationError, "missing required UI manuscript"):
+                self.mod.measure_full_corpus_message_storage(miss_ui)
 
             # 2. Negative control: ROM free headroom below M1-M8 reserve must fail loudly.
             with (
@@ -470,6 +588,76 @@ class GradoM0bQualificationTests(unittest.TestCase):
             ),
             (),
         )
+
+    def test_native_grado_system_and_talk_render_probe(self):
+        M0bQualificationError = self.mod.M0bQualificationError
+        if shutil.which("cc") is None:
+            self.skipTest("no host C compiler available")
+
+        # Positive control: compiled real engine src/scene.c + src/helpbox.c + src/cgtext.c +
+        # src/text_utf8.c + src/localized_font.c + Grado font data across all 363 real Grado segments.
+        rep = self.mod.check_native_render_probe(ROOT)
+        self.assertEqual(rep["probed_records"], 363)
+        self.assertEqual(rep["talk_records"], 216)
+        self.assertEqual(rep["box_records"], 75)
+        self.assertEqual(rep["system_records"], 72)
+        self.assertEqual(rep["authored_original_face_mask"], 0xF)
+        self.assertGreater(rep["faces_decoded"], 200)
+        self.assertGreater(rep["controls_verified"], 1000)
+        self.assertGreater(rep["cjk_glyphs_rendered"], 10000)
+        self.assertLessEqual(rep["max_measured_px"], 240)
+
+        # Negative control 1: unmapped CJK glyph fails native LocalizedFont_Lookup.
+        with self.assertRaisesRegex(M0bQualificationError, "native Grado System/Talk render probe failed"):
+            self.mod.check_native_render_probe(
+                ROOT,
+                custom_records=[{
+                    "locale": "ja",
+                    "surface": 0,
+                    "max_px": 240,
+                    "segment_id": "NEG:MISSING_GLYPH",
+                    "payload": "\u9fff\x00".encode("utf-8"),
+                }],
+            )
+
+        # Negative control 2: invalid UTF-8 byte fails native TextUtf8_Next.
+        with self.assertRaisesRegex(M0bQualificationError, "invalid UTF-8"):
+            self.mod.check_native_render_probe(
+                ROOT,
+                custom_records=[{
+                    "locale": "zh-Hans",
+                    "surface": 1,
+                    "max_px": 192,
+                    "segment_id": "NEG:BAD_UTF8",
+                    "payload": b"\xff\x00",
+                }],
+            )
+
+        # Negative control 3: invalid [LoadFace] portrait ID fails native portrait validation.
+        with self.assertRaisesRegex(M0bQualificationError, "invalid LoadFace portrait id"):
+            self.mod.check_native_render_probe(
+                ROOT,
+                custom_records=[{
+                    "locale": "en",
+                    "surface": 0,
+                    "max_px": 240,
+                    "segment_id": "NEG:BAD_FACE",
+                    "payload": b"\x09\x10\x99\x99Hello\x00",
+                }],
+            )
+
+        # Negative control 4: overwide System name fails native GetStringTextLen bound check.
+        with self.assertRaisesRegex(M0bQualificationError, "System width .* exceeds bound 40"):
+            self.mod.check_native_render_probe(
+                ROOT,
+                custom_records=[{
+                    "locale": "en",
+                    "surface": 2,
+                    "max_px": 40,
+                    "segment_id": "NEG:OVERWIDE_NAME",
+                    "payload": b"WWWWWWWWWWWWWWWW\x00",
+                }],
+            )
 
 
 if __name__ == "__main__":
