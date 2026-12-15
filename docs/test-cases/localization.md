@@ -261,7 +261,9 @@ savestate is used.
 
 - **Feature / originating issue:** `expansion-locale-selection` /
   [#18](https://github.com/laqieer/fireemblem8-expansion/issues/18) and
-  [#56](https://github.com/laqieer/fireemblem8-expansion/issues/56).
+  [#56](https://github.com/laqieer/fireemblem8-expansion/issues/56);
+  Configuration ABI layout evidence:
+  [#448](https://github.com/laqieer/fireemblem8-expansion/issues/448).
 - **Supported configuration or artifact:** `en,qps-ploc` modern debug/release
   16 MiB profile, CJK `en,ja,zh-Hans` 32 MiB profile, and European
   `en,fr,de,es,it` 32 MiB profile.
@@ -305,6 +307,13 @@ feature conflicts and no save migration.
 
 - `python3 -m unittest tools.gba-playtest.tests.test_expansion_language_menu.ExpansionLanguageMenuDecisionHostTests tools.gba-playtest.tests.test_locale_tester_cases -v`
   — `tools/gba-playtest/tests/test_expansion_language_menu.py`.
+- `python3 -m unittest tools.gba-playtest.tests.test_expansion_language_menu.GameOptionAbiUnchangedTests -v`
+  — compiled host and ARM7TDMI AAPCS `Selector`/`GameOption` sizes,
+  `offsetof` checks, exact field count/order/types, 4-element `selectors`
+  bound, and `MODERN`-guarded `GAME_OPTION_LANGUAGE` enum mapping (the host
+  probe distinguishes host function-pointer layout from the exact 8-byte
+  `Selector` / 40-byte `GameOption` ARM AAPCS check, which skips cleanly when
+  `arm-none-eabi-gcc` is absent).
 - `make expansion-modern-localization-runtime-multi-check MODERN_CONFIG=debug MODERN_ABI=aapcs`
   — `tools/gba-playtest/scenarios/locale-selector-multi-switch-qps-modern-debug.json`.
 - `make expansion-modern-localization-runtime-multi-check MODERN_CONFIG=debug MODERN_ABI=aapcs`

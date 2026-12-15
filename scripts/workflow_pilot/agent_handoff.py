@@ -491,6 +491,9 @@ def validate_state(value):
         if "intake_control" in candidate:
             require(candidate["intake_control"]["repository"] == value["repository"],
                     "candidate intake control repository mismatch")
+        for prior in candidate.get("prior_full_attempts", ()):
+            require(prior["repository"] == value["repository"],
+                    "candidate prior full attempt repository mismatch")
     validate_availability(value["availability"])
     validate_clock(value["clock"])
     at = now()

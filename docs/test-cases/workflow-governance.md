@@ -732,6 +732,8 @@ audio or human-approval criterion is added.
 - **Feature / issue:** `workflow-governance` /
   [#181](https://github.com/laqieer/fireemblem8-expansion/issues/181);
   Git-fixture portability [#404](https://github.com/laqieer/fireemblem8-expansion/issues/404);
+  same-run Build rerun reconciliation [#443](https://github.com/laqieer/fireemblem8-expansion/issues/443);
+  duplicate automatic concurrent full-Build admission [#467](https://github.com/laqieer/fireemblem8-expansion/issues/467);
   missing root-PR decision intake [#492](https://github.com/laqieer/fireemblem8-expansion/issues/492).
 - **Profile / prerequisites:** source checkout with the existing locked host
   Python, Git and local process controls. Local cases own Git repositories,
@@ -902,6 +904,57 @@ audio or human-approval criterion is added.
    the provider's same-second run creation: retain both actual values and
    accept the legitimate correlation, while earlier seconds, old watermarks,
    changed attempts and duplicate identities still reject.
+   For [#443](https://github.com/laqieer/fireemblem8-expansion/issues/443),
+   exercise host-only disposable coordinator state with a recorded cancelled
+   or failed attempt 1 (`build-failed`) followed by a same-run rerun attempt 2
+   for both concurrent `pull_request` and review-first reserved
+   `workflow_dispatch` (acknowledged and lost-ack) candidates, plus unpatched
+   provider run/attempt JSON parsing. Require `assess_candidate` to refuse
+   silent attempt promotion (`unbound-run-attempt`), then explicitly call
+   `reconcile_full_rerun(client, state_path, pr)` to verify prior attempt(s)
+   via `actions/runs/<run_id>/attempts/<attempt>`, retain them in
+   `prior_full_attempts` alongside attempt-specific watcher history (at most
+   one active watcher per `(run_id, attempt)`), and bind the newer attempt.
+   Progress attempt 1 failed -> active attempt 2 (`building`, ineligible) ->
+   failed attempt 2 (`build-failed`, ineligible) -> successful attempt 3
+   (eligible only when review, security, local and objective/manual gates are
+   all satisfied), plus skipped intermediate attempt reconciliation (`1 -> 3`).
+   Negative controls must reject different run IDs even with higher attempts
+   (`wrong-full-run`), older or equal attempts, wrong head/base/base-ref/
+   branch/workflow/event, unknown/unclassified/stale/duplicate/newer-historical
+   runs, incomplete/mismatched/unavailable prior attempts, watcher/provider
+   conclusion contradictions (including a newer recorded attempt in
+   `state["watchers"]` or a completed watcher contradicting stored
+   `prior_full_attempts`), unacknowledged review-first dispatch, abandoned
+   candidates (`accepted-review-or-security-finding` and
+   `superseded-head-or-base`), live PR drift (marking abandonment without
+   promoting), sibling-candidate run hijacking, and invalid
+   `prior_full_attempts` schema/runtime mutations while keeping legacy v3
+   state without `prior_full_attempts` valid. Only full **"Re-run all jobs"**
+   attempts are accepted; partial **"Re-run failed jobs"** attempts remain
+   intentionally fail-closed in `pr_metadata.list_candidate_runs`.
+   For [#467](https://github.com/laqieer/fireemblem8-expansion/issues/467),
+   exercise `assess_candidate` in **concurrent** mode with 2 (in both orders)
+   and 3 distinct, terminal, complete successful automatic `pull_request` full
+   Build runs sharing the exact PR/head/branch/frozen-base/base-ref binding and
+   single `workflow_id`, including unpatched `pr_metadata.list_candidate_runs`
+   provider parsing, provisional intake finalization, and preservation of an
+   already-bound older `(full_run_id, full_attempt)` (including a reconciled
+   rerun with `prior_full_attempts`) without silent rebinding. Verify
+   `merge_eligible=True` only when review, security, local, pre-review (when
+   required) and objective/manual gates all pass. Negative controls must emit
+   `duplicate-full-run` (or the applicable hold) and refuse admission for two
+   active runs, active+success in either order, success+failed,
+   success+cancelled/timed-out (reproducing #466's real timeout pair both
+   unbound and with the passing run already bound), two failed runs,
+   incomplete/unbacked job graphs, duplicate `run_id` (same or conflicting
+   attempt), mismatched `workflow_id`, `workflow_dispatch` or unbound/ref-less/
+   mismatched binding, absent bound `full_run_id` or `full_attempt` mismatch,
+   contradictory watcher history (wrong head, conflicting conclusion, newer
+   attempt, wrong workflow, or `prior_full_attempts` conflict), newer/
+   interleaved `historical-full`, stale/unclassified runs, abandoned
+   candidates, sibling run ownership, `reconcile_full_rerun`/`cancel_abandoned`
+   ambiguity, and **review-first** mode with 2 successful runs.
 8. Compile actual Git ancestry for an unrelated master advance. The frozen
    merge base remains valid and no candidate is cancelled. A changed head,
    base ref or unique merge base supersedes the old binding.
@@ -7781,3 +7834,212 @@ independent work or permits a duplicate root. Tests clean only their owned
 temporary repositories and processes. Live preflight does not create
 assignments, close PRs, or otherwise mutate GitHub. No manual-only acceptance
 criterion applies.
+
+## TC-CI-ISSUE-FORMS-001: Validate issue forms and chooser structurally
+
+- **Feature / originating issues:** `workflow-governance` /
+  [#463](https://github.com/laqieer/fireemblem8-expansion/issues/463) and
+  [#53](https://github.com/laqieer/fireemblem8-expansion/issues/53)
+  (preserves `TC-WORKFLOW-001` intake contract).
+- **Supported configuration or artifact:** clean Linux source checkout with
+  standalone Python 3 stdlib (no third-party YAML wheel or host-bootstrap
+  change required) and the repository's documented host test environment.
+- **Prerequisites and clean starting state:** run from the repository root
+  with committed `.github/ISSUE_TEMPLATE/feature_request.yml`,
+  `.github/ISSUE_TEMPLATE/bug_report.yml`, and `.github/ISSUE_TEMPLATE/config.yml`.
+  No GitHub credentials, network access, ROM, or live issue creation is needed;
+  all mutations operate on disposable in-memory copies.
+
+### Actions
+
+From the repository root, run the focused stdlib issue-form contract suite:
+
+```bash
+python3 -m unittest tests.workflows.test_issue_templates -v
+```
+
+Confirm standalone execution without third-party `yaml` by running with
+isolated site-disabled Python (`python3 -I -S` is exercised inside the suite).
+
+### Expected result
+
+The committed feature request form, bug report form, and template chooser pass
+structural YAML validation:
+
+- Both forms parse cleanly under the strict stdlib YAML 1.2 subset parser and
+  have valid top-level `name`, `description`, `labels` (`enhancement` / `bug`),
+  and unique snake-case `body` field IDs.
+- All required fields enforce boolean `validations.required: true` on the
+  parsed field mapping (`feature_description`, `request_reason`, `use_cases`,
+  `dependencies_conflicts`, `configuration`, `acceptance_criteria`, and
+  `tester_cases` on the feature form; `commit`, `build_config`, `environment`,
+  `reproduction`, `expected`, `actual`, `regression_case`, and `type: upload`
+  `screenshots` on the bug form), and every `submission_checks` checkbox option
+  sets boolean `required: true`.
+- `tester_cases` and `regression_case` retain the #53 case-procedure guidance
+  (stable case ID, supported configuration/profile, prerequisites and starting
+  state, exact actions and inputs, observable result, negative control and
+  pre-fix bug control, dependencies/conflicts/interactions and save
+  expectations, deterministic automation mapping, manual-only visual/audio/UX
+  boundary, reset/cleanup, limitations/unsupported configurations, canonical
+  catalog reference `#54`, and bug regression-case complement-not-replace
+  reproduction).
+- `config.yml` sets boolean `blank_issues_enabled: false` and routes
+  unstructured requests to the repository Discussions URL.
+- Equivalent YAML formatting (`labels: [enhancement]`, block sequences, flow
+  `validations: { required: true }`, quoted keys/IDs, inline comments) and
+  equivalent user-facing rewording pass.
+
+### Negative control
+
+In disposable in-memory copies, the suite fails explicitly when:
+
+- `tester_cases.validations.required` is `false` (or string `"true"`) while
+  literal `required: true` remains in `placeholder`;
+- a second optional field repeats an existing ID in quoted form (`'non_goals'`
+  or `"logs"`);
+- `blank_issues_enabled` is `true` (or string `"false"`) while `false` remains
+  in a YAML comment, or the Discussions contact link is removed;
+- YAML is syntactically malformed (unclosed flow sequence, unterminated quote,
+  tab indentation, invalid dedent, unescaped `: ` in plain scalar) or repeats a
+  block/flow mapping key;
+- a required field is omitted (`acceptance_criteria` or `screenshots`),
+  `regression_case.validations.required` is `false`, a `submission_checks`
+  checkbox option is `required: false`, `screenshots` is not `type: upload`,
+  form labels drop `enhancement`/`bug`, or meaningful case-procedure guidance
+  is removed even if the words remain in YAML comments.
+
+### Interactions and save compatibility
+
+Depends on `.github/ISSUE_TEMPLATE/{feature_request,bug_report,config}.yml` and
+the existing `tests/workflows` host-test runner. Dependent:
+[#399](https://github.com/laqieer/fireemblem8-expansion/issues/399). Conflicts
+only with concurrent edits to the issue forms or `test_issue_templates.py`. No
+gameplay, build profile, save/config, locale, generated game data, ROM/RAM,
+modern debug/release, or archival-lane behavior changes.
+
+### Automation
+
+`python3 -m unittest tests.workflows.test_issue_templates -v` executes the real
+forms and chooser plus all structural mutation, equivalent-formatting,
+equivalent-wording, and `python3 -I -S` stdlib-isolation controls. It runs as
+part of the `host-tests` workflow contract test step in Build CI.
+
+### Cleanup and limitations
+
+All negative and refactor controls mutate in-memory strings; no repository
+file, temporary directory, or live GitHub issue form is modified. The stdlib
+parser covers the YAML 1.2 subset used by GitHub issue forms and fails closed
+on unsupported YAML directives, anchors/aliases, or multi-document streams. No
+manual-only criterion applies; live GitHub UI rendering of issue forms remains
+outside local host tests.
+
+## TC-CI-CHECKOUT-EVIDENCE-001: Verify Build checkout contract and shell verification behavior
+
+- **Feature / originating issue:** `workflow-governance` /
+  [#461](https://github.com/laqieer/fireemblem8-expansion/issues/461)
+  (part of [#399](https://github.com/laqieer/fireemblem8-expansion/issues/399),
+  [#391](https://github.com/laqieer/fireemblem8-expansion/issues/391), and
+  [#386](https://github.com/laqieer/fireemblem8-expansion/issues/386)).
+- **Supported configuration or artifact:** Linux source checkout with Python 3,
+  Bash, and Git. No ROM, emulator, ARM toolchain, network checkout, or GitHub
+  credentials are required.
+- **Prerequisites and clean starting state:** start at the repository root on a
+  clean checkout with `.github/workflows/build.yml` unchanged. The suite owns
+  disposable temporary Git checkouts under ignored `build/test-artifacts/`.
+
+### Actions
+
+1. Run the focused checkout contract suite on the current seven-worker Build
+   job graph (`host-tests`, `workflow-pilot-tests`, `build`,
+   `extended-host-tests`, `ownership-probe-tests`, `game-localization-tests`,
+   and `legacy`):
+
+   ```bash
+   python3 -m unittest tests.workflows.test_build_ci_checkout -v
+   ```
+
+2. Run the related workflow topology and upstream-verifier suites:
+
+   ```bash
+   python3 -m unittest tests.workflows.test_build_ci_topology tests.upstream_port.test_verify -v
+   ```
+
+3. Exercise the disposable refactor and negative controls against
+   `.github/workflows/build.yml` (then restore any modified copy):
+   - Change `printf 'checkout.sha=%s\n' "$ACTUAL_SHA"` to equivalent double
+     quoting (`printf "checkout.sha=%s\n" "$ACTUAL_SHA"`) or equivalent
+     formatting (`printf '%s=%s\n' checkout.sha "$ACTUAL_SHA"`).
+   - Mutate shell verification semantics to single-quoted variables
+     (`test '$ACTUAL_SHA' = '$EXPECTED_BUILD_SHA'`), single-quoted command
+     substitution (`ACTUAL_SHA='$(git rev-parse HEAD)'`), unquoted variables
+     (`test $ACTUAL_SHA = $EXPECTED_BUILD_SHA`), no-op self-comparison
+     (`test "$ACTUAL_SHA" = "$ACTUAL_SHA"`), or bypass (`|| true`, `run: true`,
+     hardcoded SHA, empty-expected bypass).
+   - Mutate checkout structure to hide the pinned `actions/checkout` SHA in an
+     inline or preceding comment while using `actions/checkout@main`, change
+     action/ref/job/fetch-depth/submodules/persist-credentials, omit or
+     disable verification with `if: false` or `continue-on-error: true`, drop
+     or misplace full-mode conditions, misorder checkout and verification, or
+     substitute raw event/merge-ref fallbacks.
+
+### Expected result
+
+The clean workflow passes parsed structural checks for every required worker
+(exact event-derived `EXPECTED_BUILD_SHA`, pinned `actions/checkout` SHA, ref,
+`fetch-depth: 0`, `submodules: recursive`, `persist-credentials: false`,
+applicable full/metadata step conditions on `host-tests` and `build`, and
+immediately following `Verify checked-out revision`) plus behavioral execution
+of each worker's actual extracted shell script against a two-commit detached
+temporary Git checkout. Matching actual and expected Git heads exit `0` with
+exact `checkout.sha=<HEAD>\n` stdout, empty stderr, and no `GITHUB_ENV`,
+`GITHUB_PATH`, or worktree side effects. Semantically equivalent `printf`
+quote and formatting refactors pass the checkout contract and workflow parser
+(and pass topology checks on workers outside `host-tests`'s independent
+pre-pilot mask-prevention lock).
+
+### Negative control
+
+Mismatched actual versus expected Git heads, empty `EXPECTED_BUILD_SHA`,
+word-splitting mismatch inputs, and non-Git directories each exit non-zero.
+Every shell-semantics mutation (including single-quoted `'$ACTUAL_SHA'`,
+single-quoted command substitution, unquoted `test`, no-op self-comparison,
+hardcoded SHA, `|| true`, `run: true`, spoofed stdout, and `GITHUB_ENV`
+writes) fails when executing the extracted script even when `shlex`-normalized
+command tokens remain identical. A checkout pin hidden in a comment, wrong
+action/ref/job/parameter, absent/disabled (`if: false`)/skipped/misordered
+verification step, missing or misplaced full-mode condition, and wrong SHA or
+raw event/merge-ref fallback each fail the maintained suite.
+
+### Interactions and save compatibility
+
+Depends on `scripts/upstream_port/verify.py`'s existing parsed workflow
+structure and literal run-script extractor, plus `tests/workflows/test_build_ci_topology.py`'s
+independent `host-tests` pre-pilot mask-prevention boundary and summary/remote
+completion gates. Introduces no new CI gate, service, feature flag, or network
+checkout. This is a host/workflow test-evidence case with no target-ROM,
+RAM, save/migration, generated-data, localization, modern debug/release,
+gameplay, or archival behavior change.
+
+### Automation
+
+- `python3 -m unittest tests.workflows.test_build_ci_checkout -v`
+  -- `tests/workflows/test_build_ci_checkout.py`: validates parsed workflow
+  structure for all seven workers plus `event-router` and executes every
+  worker's extracted verification shell script against isolated real temporary
+  Git checkouts, including equivalent `printf` refactors and shell/structural
+  negative controls.
+- `python3 -m unittest tests.workflows.test_build_ci_topology tests.upstream_port.test_verify -v`
+  -- `tests/workflows/test_build_ci_topology.py` and
+  `tests/upstream_port/test_verify.py`: preserve full workflow topology,
+  pre-pilot mask isolation, and closed source/target verifier equivalence.
+
+### Cleanup and limitations
+
+The test class removes its own temporary Git checkout directory under
+`build/test-artifacts/` during `tearDownClass`; reset any disposable workflow
+mutation copies afterward. Host execution proves extracted verification script
+semantics against real local Git checkouts and parsed workflow contracts, not
+live GitHub Actions runner availability or target-ROM behavior. No subjective
+manual criterion applies.
+

@@ -650,3 +650,13 @@ must never be read as a substitute runtime gate for the modern path.
 [`TC-CORE-007`](../../docs/test-cases/core-framework.md#tc-core-007-runtime-harness-detects-mismatch)
 records the clean behavior-policy capture/verify procedure, host-only switch,
 deliberate mismatch control, and no-auto-refresh boundary.
+[`TC-PLAYTEST-STUB-AUDIT-001`](../../docs/test-cases/core-framework.md#tc-playtest-stub-audit-001-dedicated-former-stub-scenario-checks-and-retained-stub-guards)
+records the focused host-only former-stub deduplication checks, mutation
+controls, and retained stub/semantic-checkpoint guards.
+[`TC-PLAYTEST-STARTER-HOST-001`](../../docs/test-cases/core-framework.md#tc-playtest-starter-host-001-honor-host-only-mode-in-starter-elf-binding-tests)
+records the starter ELF probe-binding host-only pre-access skip and normal-mode
+binding controls.
+[`TC-PLAYTEST-SRAM-EXCLUSION-001`](../../docs/test-cases/core-framework.md#tc-playtest-sram-exclusion-001-reject-null-sram-hash-exclusion-ranges)
+records the host-only schema-validation regression rejecting `null`, empty,
+and non-array `sram_hash_exclude_ranges` declarations across v1, v2, and both
+v3 profiles while preserving field omission and valid non-empty arrays.

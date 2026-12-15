@@ -1,0 +1,56 @@
+{
+  "febuilder": {
+    "cli_command": "FEBuilderGBA.CLI --build-font-library",
+    "commit": "c359295e49c855f10a7b83da1bfa2e6b5d224129",
+    "dotnet_sdk": "10.0.405",
+    "repository": "https://github.com/laqieer/FEBuilderGBA"
+  },
+  "files": {
+    "generation_report_sha256": "23922ba7242088aa2d1c4dff2b658262494f5b9beae3a92a05e0935f5fbd3132",
+    "manifest_sha256": "0dc76822a637353733441f8ca8abc001762049da63cf66f5eb8598e094c4849e"
+  },
+  "gates": {
+    "dry_run": {
+      "full_tree_sha256": "",
+      "job_count": 3,
+      "manifest_sha256": "0dc76822a637353733441f8ca8abc001762049da63cf66f5eb8598e094c4849e",
+      "mode": "dry-run",
+      "oracle": "plan-and-provenance-only",
+      "outcomes": [],
+      "payload_tree_sha256": "",
+      "row_count": 15
+    },
+    "generate": {
+      "full_tree_sha256": "aa9554c2a7a680f58c5fc5d66417c62de39e1eb997958ec83993d0df04e8ce94",
+      "job_count": 3,
+      "manifest_sha256": "0dc76822a637353733441f8ca8abc001762049da63cf66f5eb8598e094c4849e",
+      "mode": "generate",
+      "oracle": "generation",
+      "outcomes": [],
+      "payload_tree_sha256": "d3c0ccc8b0f95214d9e8da93d97ef0f7427c600e9b427648a7ae40b8f2721e05",
+      "row_count": 15
+    },
+    "roundtrip": {
+      "full_tree_sha256": "aa9554c2a7a680f58c5fc5d66417c62de39e1eb997958ec83993d0df04e8ce94",
+      "job_count": 3,
+      "manifest_sha256": "0dc76822a637353733441f8ca8abc001762049da63cf66f5eb8598e094c4849e",
+      "mode": "roundtrip",
+      "oracle": "immutable-external-report",
+      "outcomes": [],
+      "payload_tree_sha256": "d3c0ccc8b0f95214d9e8da93d97ef0f7427c600e9b427648a7ae40b8f2721e05",
+      "row_count": 15
+    },
+    "validate": {
+      "full_tree_sha256": "aa9554c2a7a680f58c5fc5d66417c62de39e1eb997958ec83993d0df04e8ce94",
+      "job_count": 3,
+      "manifest_sha256": "0dc76822a637353733441f8ca8abc001762049da63cf66f5eb8598e094c4849e",
+      "mode": "validate",
+      "oracle": "immutable-external-report",
+      "outcomes": [],
+      "payload_tree_sha256": "d3c0ccc8b0f95214d9e8da93d97ef0f7427c600e9b427648a7ae40b8f2721e05",
+      "row_count": 15
+    }
+  },
+  "result": "all FEBuilder schema-v1 gates exited 0",
+  "schema_version": 1
+}

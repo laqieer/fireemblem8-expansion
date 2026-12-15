@@ -688,10 +688,6 @@ class CompileTimeDependencyTests(unittest.TestCase):
             self.assertEqual(generate_content_text(generated, 1).returncode, 0)
             return _arm_compile(tmp, CONTENT_SRC, "probe.o", defines, [generated])[:2]
 
-    def _assert_actionable_cap_diagnostic(self, output):
-        self.assertIn("expanded item cap", output)
-        self.assertIn("FE8_ITEM_ID_CAP=0xCE", output)
-
     def test_content_without_hooks_fails(self):
         code, output = self._compile(
             ["FE8_EXPANSION_STARTER_CONTENT=1", "FE8_ITEM_ID_CAP=0xCE"])
@@ -702,11 +698,8 @@ class CompileTimeDependencyTests(unittest.TestCase):
         code, output = self._compile(
             ["FE8_EXPANSION_STARTER_CONTENT=1", "FE8_EXPANSION_MECHANICS_HOOKS=1"])
         self.assertNotEqual(code, 0)
-        self._assert_actionable_cap_diagnostic(output)
-
-    def test_generic_only_cap_diagnostic_fixture_is_rejected(self):
-        with self.assertRaises(AssertionError):
-            self._assert_actionable_cap_diagnostic("error: expanded item cap")
+        self.assertIn("expanded item cap", output)
+        self.assertIn("FE8_ITEM_ID_CAP=0xCE", output)
 
     def test_full_content_profile_compiles(self):
         code, output = self._compile([
