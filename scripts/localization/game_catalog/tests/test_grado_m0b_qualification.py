@@ -280,6 +280,7 @@ class GradoM0bQualificationTests(unittest.TestCase):
         from scripts.localization.game_catalog.build import (
             GameCatalogError,
             _load_authored_catalog_file,
+            _load_mapping_document_dict,
         )
         from scripts.localization.game_catalog.leakage import (
             _latin_spans,
@@ -307,6 +308,78 @@ class GradoM0bQualificationTests(unittest.TestCase):
             (td / "escape.json").write_text(json.dumps(escape_doc), encoding="utf-8")
             with self.assertRaisesRegex(GameCatalogError, "escapes repository root"):
                 _load_authored_catalog_file("ja", td / "escape.json", repo_root=td)
+
+            # Mapping extends: child overriding base succeeds, while duplicate target_id
+            # within either base or child fails closed before merging (4925127026).
+            map_hdr = {
+                "schema_version": 2,
+                "kind": "fe8u-locale-mapping",
+                "authority": "verified",
+                "authoritative": True,
+                "locale_ids": ["ja", "zh-Hans"],
+            }
+            base_map = {**map_hdr, "rows": [{"target_id": "0x0000", "v": 1}, {"target_id": "0x0001", "v": 2}]}
+            child_ok = {**map_hdr, "extends": "base_map.json", "rows": [{"target_id": "0x0001", "v": 20}, {"target_id": "0x0002", "v": 3}]}
+            (td / "base_map.json").write_text(json.dumps(base_map), encoding="utf-8")
+            (td / "child_ok.json").write_text(json.dumps(child_ok), encoding="utf-8")
+            merged_map = _load_mapping_document_dict(td / "child_ok.json", repo_root=td)
+            self.assertEqual([r["v"] for r in merged_map["rows"]], [1, 20, 3])
+
+            child_dup = {
+                **map_hdr,
+                "extends": "base_map.json",
+                "rows": [{"target_id": "0x0002", "v": 3}, {"target_id": "0x0002", "v": 4}],
+            }
+            (td / "child_dup.json").write_text(json.dumps(child_dup), encoding="utf-8")
+            with self.assertRaisesRegex(GameCatalogError, "duplicate target_id.*child mapping"):
+                _load_mapping_document_dict(td / "child_dup.json", repo_root=td)
+
+            base_dup = {
+                **map_hdr,
+                "rows": [{"target_id": "0x0001", "v": 1}, {"target_id": "0x0001", "v": 2}],
+            }
+            (td / "base_dup.json").write_text(json.dumps(base_dup), encoding="utf-8")
+            child_of_dup = {**map_hdr, "extends": "base_dup.json", "rows": []}
+            (td / "child_of_dup.json").write_text(json.dumps(child_of_dup), encoding="utf-8")
+            with self.assertRaisesRegex(GameCatalogError, "duplicate target_id.*base mapping"):
+                _load_mapping_document_dict(td / "child_of_dup.json", repo_root=td)
+
+        # Release emitter: retiring the final segment (0x0079) while retaining target_count=122
+        # must still emit 121 release rows including GRADO_RETIRED_0079 tombstone (4925126945).
+        import shutil
+        adapter_spec = importlib.util.spec_from_file_location(
+            "grado_text_adapter", ROOT / "examples/restoration-of-grado/text/adapter.py"
+        )
+        assert adapter_spec is not None and adapter_spec.loader is not None
+        adapter_mod = importlib.util.module_from_spec(adapter_spec)
+        adapter_spec.loader.exec_module(adapter_mod)
+        with tempfile.TemporaryDirectory(prefix="grado-retire-tail-") as tmp:
+            proj_copy = Path(tmp) / "proj"
+            text_copy = proj_copy / "text"
+            shutil.copytree(ROOT / "examples/restoration-of-grado/text", text_copy)
+            bpath = text_copy / "bindings.json"
+            bdoc = json.loads(bpath.read_text(encoding="utf-8"))
+            final_seg = max(bdoc["segments"], key=lambda s: int(s["msg_id"], 16))
+            self.assertEqual(final_seg["msg_id"], "0x0079")
+            bdoc["segments"] = [s for s in bdoc["segments"] if s["msg_id"] != "0x0079"]
+            bdoc.setdefault("retired_identities", []).append({
+                "segment_id": final_seg["segment_id"],
+                "msg_id": "0x0079",
+                "reason": "test final-segment retirement tombstone",
+            })
+            bpath.write_text(json.dumps(bdoc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            for loc in ("en", "ja", "zh-Hans"):
+                cpath = text_copy / f"catalog.{loc}.json"
+                cdoc = json.loads(cpath.read_text(encoding="utf-8"))
+                cdoc["strings"].pop(final_seg["segment_id"], None)
+                cdoc["segment_count"] = len(cdoc["strings"])
+                cpath.write_text(json.dumps(cdoc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            rendered = adapter_mod.render_grado_release_providers(text_copy, repo_root=ROOT)
+            rel_txt = rendered[text_copy / "release_texts.txt"]
+            rel_map = json.loads(rendered[text_copy / "release_mapping.json"])
+            self.assertIn("## GRADO_RETIRED_0079\n[X]", rel_txt)
+            self.assertEqual(len(rel_map["rows"]), 121)
+            self.assertEqual(rel_map["rows"][-1]["source"]["translation_key"], "GRADO-RETIRED-0079")
 
         # Project-defined control token [FID_GradoIngrid] is flagged as an
         # English Latin span under stock definitions and stripped cleanly when

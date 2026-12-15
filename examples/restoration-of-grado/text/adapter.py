@@ -1197,10 +1197,10 @@ def render_grado_release_providers(
     validated = validate_grado_bindings(text_dir, repo_root=repo_root)
     bindings = validated["bindings"]
     catalogs = validated["catalogs"]
+    target_count = int(validated["target_count"])
     segments = sorted(bindings["segments"], key=lambda s: int(s["msg_id"], 16))
     retired_by_mid = {int(r["msg_id"], 16): r["segment_id"] for r in bindings.get("retired_identities", ())}
 
-    max_rel_id = max(int(s["msg_id"], 16) for s in segments)
     seg_by_rel = {int(s["msg_id"], 16): s for s in segments}
 
     txt_lines: list[str] = [
@@ -1212,7 +1212,10 @@ def render_grado_release_providers(
     map_rows: list[dict[str, Any]] = []
     authored_strings: dict[str, dict[str, str]] = {"ja": {}, "zh-Hans": {}}
 
-    for rel_id in range(1, max_rel_id + 1):
+    # Derive the upper bound from the validated allocation size (not max active
+    # segment) so retiring the final segment still emits its GRADO_RETIRED_*
+    # tombstone and preserves the published message allocation (4925126945).
+    for rel_id in range(1, target_count):
         abs_id = RELEASE_BASE_MSG_COUNT + (rel_id - 1)
         hex_id = f"0x{abs_id:04X}"
         if rel_id in seg_by_rel:

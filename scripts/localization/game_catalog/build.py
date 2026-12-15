@@ -364,14 +364,38 @@ def _load_mapping_document_dict(
     if not isinstance(base_rows, list) or not isinstance(child_rows, list):
         raise GameCatalogError(f"{path}: mapping rows must be an array")
     merged_by_id: Dict[int, Dict[str, Any]] = {}
+    seen_base_ids: set[int] = set()
     for row in base_rows:
         if not isinstance(row, dict) or not isinstance(row.get("target_id"), str):
             raise GameCatalogError(f"{base_path}: malformed base mapping row")
-        merged_by_id[int(row["target_id"], 16)] = row
+        try:
+            tid = int(row["target_id"], 16)
+        except ValueError as error:
+            raise GameCatalogError(
+                f"{base_path}: invalid target_id {row['target_id']!r} in base mapping row"
+            ) from error
+        if tid in seen_base_ids:
+            raise GameCatalogError(
+                f"{base_path}: duplicate target_id {row['target_id']!r} in base mapping document"
+            )
+        seen_base_ids.add(tid)
+        merged_by_id[tid] = row
+    seen_child_ids: set[int] = set()
     for row in child_rows:
         if not isinstance(row, dict) or not isinstance(row.get("target_id"), str):
             raise GameCatalogError(f"{path}: malformed child mapping row")
-        merged_by_id[int(row["target_id"], 16)] = row
+        try:
+            tid = int(row["target_id"], 16)
+        except ValueError as error:
+            raise GameCatalogError(
+                f"{path}: invalid target_id {row['target_id']!r} in child mapping row"
+            ) from error
+        if tid in seen_child_ids:
+            raise GameCatalogError(
+                f"{path}: duplicate target_id {row['target_id']!r} in child mapping document"
+            )
+        seen_child_ids.add(tid)
+        merged_by_id[tid] = row
     merged = {k: v for k, v in data.items() if k != "extends"}
     merged["rows"] = [merged_by_id[tid] for tid in sorted(merged_by_id)]
     return merged
