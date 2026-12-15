@@ -155,6 +155,10 @@ src/data_banimconf.o $(MODERN_OUTPUT_DIR)/src/data_banimconf.o: $(ASSET_BANIM_DE
 $(MODERN_OUTPUT_DIR)/src/banim_package_runtime_test.o: $(ASSET_BANIM_DEFS_HEADER) \
 $(ASSET_BANIM_RUNTIME_TEST_DEFS)
 
+ifeq ($(MODERN_DRY_RUN),)
+$(MODERN_OUTPUT_DIR)/src/data/const_data_chapter_maps.pre.c: $(ASSET_OUTPUT_DIR)/tmx/CH2_MAIN_MAP.bin.lz
+endif
+
 # A normal build can request the derived TMX `.mar`/metadata pair after a
 # clean or an interrupted asset generation. Regenerate both together before
 # Make reaches the ordinary `.mar -> .bin -> .bin.lz` conversion chain.

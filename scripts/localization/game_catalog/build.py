@@ -1351,7 +1351,7 @@ def _resolve_description_target_ids(
                         (True, record.desc_text_id),
                         (False, getattr(record, "use_desc_text_id", 0)),
                     ):
-                        if value or (table == "items" and is_desc and value == 0):
+                        if value or (table in ("items", "classes") and is_desc and value == 0):
                             if value >= target_count:
                                 raise GameCatalogError(
                                     f"{table}: selected description ID 0x{value:04X} "
