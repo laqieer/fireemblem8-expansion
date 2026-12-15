@@ -591,9 +591,13 @@ def compute_substitution_bounds(
     )
     enabled_set = set(enabled_locales) if enabled_locales is not None else {metrics.locale}
     cjk_enabled = bool(enabled_set & {"ja", "zh-Hans"})
+    own_tact_grid = _tactician_grid_scalars(
+        repo_root, metrics.locale, enabled_locales=(metrics.locale,)
+    )
     tact_grid = _tactician_grid_scalars(
         repo_root, metrics.locale, enabled_locales=enabled_locales
     )
+    own_tact_set = set(own_tact_grid)
     max_grid_by_utf8_len: dict[int, int] = {}
     extra_fallback_scalars: set[int] = set()
     if metrics.locale not in ("ja", "zh-Hans") and cjk_enabled:
@@ -609,11 +613,19 @@ def compute_substitution_bounds(
             else:
                 max_grid_by_utf8_len[3] = max(max_grid_by_utf8_len.get(3, 0), q_w)
     for s in tact_grid:
+        blen = len(chr(s).encode("utf-8"))
         try:
             w = _scalar_width(s, metrics)
         except TextWidthContractError:
+            if s not in own_tact_set:
+                # Cross-locale CJK [Tact] glyphs absent from this locale's font face fall back
+                # to '?' at runtime (src/fontgrp.c:Text_GetLocalizedScalarWidth / Text_DrawLocalizedScalar).
+                extra_fallback_scalars.add(0x3F)
+                if 0x3F in metrics.ascii_widths:
+                    q_w = metrics.ascii_widths[0x3F]
+                    if q_w > max_grid_by_utf8_len.get(blen, 0):
+                        max_grid_by_utf8_len[blen] = q_w
             continue
-        blen = len(chr(s).encode("utf-8"))
         if w > max_grid_by_utf8_len.get(blen, 0):
             max_grid_by_utf8_len[blen] = w
     if max_ascii_tact > max_grid_by_utf8_len.get(1, 0):
@@ -628,7 +640,7 @@ def compute_substitution_bounds(
                 best = dp[b - blen] + w
         dp[b] = best
     tact_px = dp[_TACTICIAN_NAME_MAX_BYTES]
-    tact_scalars = tuple(sorted(set(permitted_ascii_tact) | set(tact_grid) | extra_fallback_scalars))
+    tact_scalars = tuple(sorted(set(permitted_ascii_tact) | own_tact_set | extra_fallback_scalars))
 
     def _measure_name_set(ids: Iterable[int]) -> Tuple[int, Tuple[int, ...]]:
         if target_payloads is None:

@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 30
+OBSERVATION_SCHEMA_VERSION = 31
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -2216,7 +2216,11 @@ def _decode_eventscr_ir(
                 active_mode = int(EventTextMode.TALK)
                 next_slot_c_asmc = None
             else:
-                next_slots, next_queue, next_slot_c_asmc = (), (), None
+                next_slots, next_slot_c_asmc = (), None
+                if tracks_queue:
+                    next_queue = ((_UNKNOWN_QUEUE_TAG, call_target, True),)
+                else:
+                    next_queue = ()
         elif cmd == 0x0B:  # EV_CMD_ENQUEUE_CALL (Event0B_EnqueueCall preserves slots into queued event)
             if call_target:
                 q_callee = _resolve_call_target(cur_unit, call_target)
@@ -2721,6 +2725,10 @@ _C_INT_CAST_SPECS: Mapping[str, tuple[int, bool]] = {
     "uint16_t": (16, False),
     "unsigned short": (16, False),
     "unsigned short int": (16, False),
+    "short unsigned": (16, False),
+    "short unsigned int": (16, False),
+    "short signed": (16, True),
+    "short signed int": (16, True),
     "s32": (32, True),
     "int32_t": (32, True),
     "int": (32, True),
@@ -2730,22 +2738,30 @@ _C_INT_CAST_SPECS: Mapping[str, tuple[int, bool]] = {
     "long int": (32, True),
     "signed long": (32, True),
     "signed long int": (32, True),
+    "long signed": (32, True),
+    "long signed int": (32, True),
     "u32": (32, False),
     "uint32_t": (32, False),
     "unsigned": (32, False),
     "unsigned int": (32, False),
     "unsigned long": (32, False),
     "unsigned long int": (32, False),
+    "long unsigned": (32, False),
+    "long unsigned int": (32, False),
     "s64": (64, True),
     "int64_t": (64, True),
     "long long": (64, True),
     "long long int": (64, True),
     "signed long long": (64, True),
     "signed long long int": (64, True),
+    "long long signed": (64, True),
+    "long long signed int": (64, True),
     "u64": (64, False),
     "uint64_t": (64, False),
     "unsigned long long": (64, False),
     "unsigned long long int": (64, False),
+    "long long unsigned": (64, False),
+    "long long unsigned int": (64, False),
 }
 
 
@@ -2770,16 +2786,45 @@ def _parse_c_int_cast(
 
 def _collect_dwarf_int_typedefs(
     dies: Mapping[int, dict[str, Any]],
-) -> dict[str, tuple[int, bool]]:
-    """Map integer/enum typedef and enum tag names in DWARF to (bit_width, is_signed)."""
-    specs: dict[str, tuple[int, bool]] = {}
-    for die in dies.values():
+) -> dict[tuple[str | None, str], tuple[int, bool] | None]:
+    """Map (enclosing_func_or_None, typedef_or_enum_name) in DWARF to (bit_width, is_signed).
+
+    Conflicting definitions within the same (scope, name) resolve to None (ambiguous -> fail closed)
+    so function-local typedefs never overwrite or conflate across scopes (4924131100).
+    """
+    parent_of: dict[int, int] = {}
+    for parent_off, p_die in dies.items():
+        for child_off in p_die.get("children", ()):
+            parent_of[child_off] = parent_off
+
+    def _enclosing_sub(off: int) -> str | None:
+        cur_o = parent_of.get(off)
+        seen_o: set[int] = set()
+        while cur_o is not None and cur_o in dies and cur_o not in seen_o:
+            seen_o.add(cur_o)
+            d = dies[cur_o]
+            if d["tag"] == "DW_TAG_subprogram":
+                return _die_name(dies, d)
+            cur_o = parent_of.get(cur_o)
+        return None
+
+    specs: dict[tuple[str | None, str], tuple[int, bool] | None] = {}
+
+    def _record_spec(scope: str | None, key: str, spec: tuple[int, bool]) -> None:
+        full_key = (scope, key)
+        if full_key not in specs:
+            specs[full_key] = spec
+        elif specs[full_key] != spec:
+            specs[full_key] = None
+
+    for die_off, die in dies.items():
         tag = die["tag"]
         if tag not in ("DW_TAG_typedef", "DW_TAG_enumeration_type"):
             continue
         name = _die_name(dies, die)
         if not name:
             continue
+        scope = _enclosing_sub(die_off)
         if tag == "DW_TAG_enumeration_type":
             bsize = _parse_dwarf_int(die["attrs"].get("DW_AT_byte_size", ""))
             if not bsize or bsize <= 0:
@@ -2790,7 +2835,7 @@ def _collect_dwarf_int_typedefs(
                 enc = dies[utype]["attrs"].get("DW_AT_encoding", "")
                 if "unsigned" in enc or _parse_dwarf_int(enc) in (7, 8):
                     is_signed = False
-            specs[f"enum {name}"] = (bsize * 8, is_signed)
+            _record_spec(scope, f"enum {name}", (bsize * 8, is_signed))
             continue
         cur: dict[str, Any] | None = die
         seen: set[int] = set()
@@ -2821,7 +2866,7 @@ def _collect_dwarf_int_typedefs(
                         if ("unsigned" in enc or "boolean" in enc or code in (2, 7, 8))
                         else True
                     )
-                    specs[name] = (bsize * 8, is_signed)
+                    _record_spec(scope, name, (bsize * 8, is_signed))
             elif ctag == "DW_TAG_enumeration_type":
                 bsize = _parse_dwarf_int(cur["attrs"].get("DW_AT_byte_size", ""))
                 if bsize and bsize > 0:
@@ -2831,7 +2876,7 @@ def _collect_dwarf_int_typedefs(
                         enc = dies[utype]["attrs"].get("DW_AT_encoding", "")
                         if "unsigned" in enc or _parse_dwarf_int(enc) in (7, 8):
                             is_signed = False
-                    specs[name] = (bsize * 8, is_signed)
+                    _record_spec(scope, name, (bsize * 8, is_signed))
             break
     return specs
 
@@ -3255,6 +3300,7 @@ def _build_dwarf_struct_field_map(
     for p_off, p_die in dies.items():
         for c_off in p_die["children"]:
             parent_of[c_off] = p_off
+    member_byte_signed: dict[tuple[str, str], bool] = {}
 
     def _enclosing_subprogram(off: int) -> str | None:
         cur = parent_of.get(off)
@@ -3386,6 +3432,8 @@ def _build_dwarf_struct_field_map(
                             break
                     espec = _scalar_int_spec(dies, eoff)
                     is_valid = espec is not None and espec[0] >= 1
+                    if is_valid and espec is not None:
+                        member_byte_signed[(tkey, mname)] = bool(espec[1])
             if is_valid:
                 valid.setdefault(tkey, set()).add(mname)
             else:
@@ -3402,6 +3450,7 @@ def _build_dwarf_struct_field_map(
         local_var_types,
         local_int_array_vars,
         display_names,
+        member_byte_signed,
     )
 
 
@@ -3466,6 +3515,8 @@ def _walk_struct_initializer(
     out_fields: list[dict[str, Any]],
     is_array_of_struct: bool = False,
     display_names: Mapping[str, str] | None = None,
+    member_byte_signed: Mapping[tuple[str, str], bool] | None = None,
+    plain_char_signed: bool = False,
 ) -> None:
     """Recursively walk a C brace initializer resolving each nested field's declaring type."""
     inner = body.strip()
@@ -3536,6 +3587,8 @@ def _walk_struct_initializer(
                     out_fields=out_fields,
                     is_array_of_struct=False,
                     display_names=display_names,
+                    member_byte_signed=member_byte_signed,
+                    plain_char_signed=plain_char_signed,
                 )
             continue
 
@@ -3568,6 +3621,8 @@ def _walk_struct_initializer(
                         out_fields=out_fields,
                         is_array_of_struct=child_is_arr,
                         display_names=display_names,
+                        member_byte_signed=member_byte_signed,
+                        plain_char_signed=plain_char_signed,
                     )
                 elif fname in MESSAGE_FIELD_NAMES and _struct_type_accepts_field(
                     struct_name, fname, valid_map, excluded_map, ordered_members
@@ -3591,7 +3646,12 @@ def _walk_struct_initializer(
                     struct_name, fname, valid_map, excluded_map, ordered_members
                 )
             ):
-                for idx, val in enumerate(_decode_c_byte_string(rhs, signed=False)):
+                elem_signed = (
+                    member_byte_signed.get((struct_name, fname), plain_char_signed)
+                    if (member_byte_signed is not None and struct_name is not None)
+                    else plain_char_signed
+                )
+                for idx, val in enumerate(_decode_c_byte_string(rhs, signed=elem_signed)):
                     out_fields.append({
                         "symbol": f"<local:{vname}>",
                         "struct": struct_label,
@@ -3628,6 +3688,8 @@ def _walk_struct_initializer(
                 out_fields=out_fields,
                 is_array_of_struct=False,
                 display_names=display_names,
+                member_byte_signed=member_byte_signed,
+                plain_char_signed=plain_char_signed,
             )
             continue
 
@@ -3648,6 +3710,8 @@ def _walk_struct_initializer(
                         out_fields=out_fields,
                         is_array_of_struct=child_is_arr,
                         display_names=display_names,
+                        member_byte_signed=member_byte_signed,
+                        plain_char_signed=plain_char_signed,
                     )
                 elif fname in MESSAGE_FIELD_NAMES and _struct_type_accepts_field(
                     struct_name, fname, valid_map, excluded_map, ordered_members
@@ -3661,6 +3725,28 @@ def _walk_struct_initializer(
                                 "field": f"{fname}[{idx}]",
                                 "value": val,
                             })
+                continue
+            if (
+                item.startswith('"')
+                and item.endswith('"')
+                and len(item) >= 2
+                and fname in MESSAGE_FIELD_NAMES
+                and _struct_type_accepts_field(
+                    struct_name, fname, valid_map, excluded_map, ordered_members
+                )
+            ):
+                elem_signed = (
+                    member_byte_signed.get((struct_name, fname), plain_char_signed)
+                    if (member_byte_signed is not None and struct_name is not None)
+                    else plain_char_signed
+                )
+                for idx, val in enumerate(_decode_c_byte_string(item, signed=elem_signed)):
+                    out_fields.append({
+                        "symbol": f"<local:{vname}>",
+                        "struct": struct_label,
+                        "field": f"{fname}[{idx}]",
+                        "value": val,
+                    })
                 continue
             cleaned, item_casts = _strip_tree_casts_with_info(item)
             if (
@@ -3967,7 +4053,13 @@ def _dominating_excluded_sentinels(
     return sorted(excluded)
 _LOCAL_CHAIN_ASSIGN_RE = re.compile(
     r"(?:\(\s*([A-Za-z_]\w*)\s*[+-][^)]*\)|\b([A-Za-z_]\w*))"
-    r"((?:(?:\[[^\]]*\])|(?:\.|->)[A-Za-z_]\w*)+)\s*=\s*([^;]+);"
+    r"((?:(?:\[[^\]]*\])|(?:\.|->)[A-Za-z_]\w*)+)\s*([+\-*/%&|^]?=|<<=|>>=)\s*([^;]+);"
+)
+_LOCAL_CHAIN_INCDEC_RE = re.compile(
+    r"(?:\+\+|--)\s*(?:\(\s*([A-Za-z_]\w*)\s*[+-][^)]*\)|\b([A-Za-z_]\w*))"
+    r"((?:(?:\[[^\]]*\])|(?:\.|->)[A-Za-z_]\w*)+)"
+    r"|(?:\(\s*([A-Za-z_]\w*)\s*[+-][^)]*\)|\b([A-Za-z_]\w*))"
+    r"((?:(?:\[[^\]]*\])|(?:\.|->)[A-Za-z_]\w*)+)\s*(?:\+\+|--)"
 )
 
 
@@ -3983,7 +4075,8 @@ def _parse_tree_original(
     local_int_array_vars: Mapping[tuple[str, str], tuple[int, bool]] | None = None,
     display_names: Mapping[str, str] | None = None,
     plain_char_signed: bool = False,
-    typedef_int_specs: Mapping[str, tuple[int, bool]] | None = None,
+    typedef_int_specs: Mapping[Any, tuple[int, bool] | None] | None = None,
+    member_byte_signed: Mapping[tuple[str, str], bool] | None = None,
 ) -> tuple[
     list[dict[str, Any]],
     list[dict[str, Any]],
@@ -4060,6 +4153,24 @@ def _parse_tree_original(
         r"(?:int|short|long|char|s8|u8|s16|u16|s32|u32|int8_t|uint8_t|int16_t|uint16_t|int32_t|uint32_t|size_t|ssize_t)\s+"
         r"([A-Za-z_]\w*)\b"
     )
+    all_typedef_specs = typedef_int_specs or {}
+    is_scoped_typedefs = any(isinstance(k, tuple) for k in all_typedef_specs)
+
+    def _typedef_specs_for_fn(fn_name: str) -> dict[str, tuple[int, bool]]:
+        if not is_scoped_typedefs:
+            return {k: v for k, v in all_typedef_specs.items() if v is not None}
+        resolved: dict[str, tuple[int, bool]] = {}
+        for (sfn, tname), tspec in all_typedef_specs.items():
+            if sfn is None and tspec is not None:
+                resolved[tname] = tspec
+        for (sfn, tname), tspec in all_typedef_specs.items():
+            if sfn == fn_name:
+                if tspec is None:
+                    resolved.pop(tname, None)
+                else:
+                    resolved[tname] = tspec
+        return resolved
+
     func_blocks = re.split(r"(?m)^;; Function ", dump_text)
     for block in func_blocks[1:]:
         first_line = block.split("\n", 1)[0]
@@ -4067,6 +4178,7 @@ def _parse_tree_original(
         caller_fn = fn_match.group(1) if fn_match else "<anon>"
         if caller_fn != "<anon>":
             defined_functions.append(caller_fn)
+        typedef_int_specs = _typedef_specs_for_fn(caller_fn)
 
         # Mask C string/char literal contents with same-length spaces so regex scans
         # ignore call-looking text inside quoted strings while preserving exact offsets.
@@ -4194,6 +4306,8 @@ def _parse_tree_original(
                     out_fields=local_fields,
                     is_array_of_struct=is_arr,
                     display_names=disp_map,
+                    member_byte_signed=member_byte_signed,
+                    plain_char_signed=plain_char_signed,
                 )
 
         def _match_local_int_array_decl(
@@ -4351,13 +4465,10 @@ def _parse_tree_original(
                     elif ident not in ident_decl_scopes:
                         escaped_global_idents.add(ident)
 
-            for cm in _LOCAL_CHAIN_ASSIGN_RE.finditer(masked_text):
-                vname = cm.group(1) or cm.group(2)
-                chain_str, rhs = cm.group(3), cm.group(4)
-                if "." not in chain_str and "->" not in chain_str:
-                    continue
-                cleaned, rhs_casts = _strip_tree_casts_with_info(rhs)
-                if not _INT_LITERAL_RE.fullmatch(cleaned):
+            for im_inc in _LOCAL_CHAIN_INCDEC_RE.finditer(masked_text):
+                vname = im_inc.group(1) or im_inc.group(2) or im_inc.group(4) or im_inc.group(5)
+                chain_str = im_inc.group(3) or im_inc.group(6) or ""
+                if not vname or ("." not in chain_str and "->" not in chain_str):
                     continue
                 parts = [p for p in re.split(r"\.|->|\[[^\]]*\]", chain_str) if p]
                 if not parts:
@@ -4365,8 +4476,7 @@ def _parse_tree_original(
                 fname = parts[-1]
                 if fname not in MESSAGE_FIELD_NAMES:
                     continue
-                candidate_keys = _resolve_local_struct(line_off + cm.start(), vname) or [None]
-                val_cast = _apply_c_int_casts(int(cleaned, 0), rhs_casts)
+                candidate_keys = _resolve_local_struct(line_off + im_inc.start(), vname) or [None]
                 for init_key in candidate_keys:
                     cur_struct: str | None = init_key
                     for mid_field in parts[:-1]:
@@ -4384,8 +4494,79 @@ def _parse_tree_original(
                         "symbol": f"<local:{vname}>",
                         "struct": disp_map.get(cur_struct, cur_struct) if cur_struct is not None else "<local>",
                         "field": fname,
-                        "value": val_cast,
+                        "value": -1,
+                        "unresolved_mutation": im_inc.group(0).strip(),
                     })
+
+            for cm in _LOCAL_CHAIN_ASSIGN_RE.finditer(masked_text):
+                vname = cm.group(1) or cm.group(2)
+                chain_str, assign_op, rhs = cm.group(3), cm.group(4), cm.group(5)
+                if "." not in chain_str and "->" not in chain_str:
+                    continue
+                parts = [p for p in re.split(r"\.|->|\[[^\]]*\]", chain_str) if p]
+                if not parts:
+                    continue
+                fname = parts[-1]
+                if fname not in MESSAGE_FIELD_NAMES:
+                    continue
+                cleaned, rhs_casts, rhs_unresolved = _strip_tree_casts_checked(
+                    rhs,
+                    plain_char_signed=plain_char_signed,
+                    typedef_int_specs=typedef_int_specs,
+                )
+                candidate_keys = _resolve_local_struct(line_off + cm.start(), vname) or [None]
+                is_local_struct_var = any(
+                    k_v == vname for (_sc, k_v) in scope_struct_types
+                ) and not chain_str.lstrip().startswith("->")
+                if assign_op == "=" and not rhs_unresolved and _INT_LITERAL_RE.fullmatch(cleaned):
+                    val_cast = _apply_c_int_casts(int(cleaned, 0), rhs_casts)
+                    for init_key in candidate_keys:
+                        cur_struct = init_key
+                        for mid_field in parts[:-1]:
+                            info = (
+                                nested_types.get((cur_struct, mid_field))
+                                if cur_struct is not None
+                                else None
+                            )
+                            cur_struct = info[0] if info is not None else None
+                        if not _struct_type_accepts_field(
+                            cur_struct, fname, valid_map, excluded_map, ordered_map
+                        ):
+                            continue
+                        local_fields.append({
+                            "symbol": f"<local:{vname}>",
+                            "struct": disp_map.get(cur_struct, cur_struct) if cur_struct is not None else "<local>",
+                            "field": fname,
+                            "value": val_cast,
+                        })
+                else:
+                    # Reject compound assignments (`+=`/`-=`/etc., including GCC-lowered
+                    # `row.msgId = row.msgId + 1`), unresolved casts, and nonliteral mutations
+                    # of locally-declared struct variables (4924131197), while allowing normal
+                    # pointer-parameter forwarding like `proc->mid = info->mid;` in src/helpbox.c.
+                    rhs_no_arrow = rhs.replace("->", " ")
+                    has_arith = bool(re.search(r"[+\-*/%&|^]|<<|>>", rhs_no_arrow))
+                    if assign_op != "=" or rhs_unresolved or has_arith or is_local_struct_var:
+                        for init_key in candidate_keys:
+                            cur_struct = init_key
+                            for mid_field in parts[:-1]:
+                                info = (
+                                    nested_types.get((cur_struct, mid_field))
+                                    if cur_struct is not None
+                                    else None
+                                )
+                                cur_struct = info[0] if info is not None else None
+                            if not _struct_type_accepts_field(
+                                cur_struct, fname, valid_map, excluded_map, ordered_map
+                            ):
+                                continue
+                            local_fields.append({
+                                "symbol": f"<local:{vname}>",
+                                "struct": disp_map.get(cur_struct, cur_struct) if cur_struct is not None else "<local>",
+                                "field": fname,
+                                "value": -1,
+                                "unresolved_mutation": cm.group(0).strip(),
+                            })
 
         # Finalize local finite arrays and file-scope/global table element writes:
         # always include reachable writes into initialized arrays and fail closed on
@@ -5094,9 +5275,15 @@ def _parse_tree_original(
 
     # Deduplicate local_fields preserving order (GCC prints declarations twice in -tree-original).
     dedup_local: list[dict[str, Any]] = []
-    seen_local: set[tuple[str, str, str, int]] = set()
+    seen_local: set[tuple[str, str, str, int, str | None]] = set()
     for item in local_fields:
-        sig = (item["symbol"], item["struct"], item["field"], item["value"])
+        sig = (
+            item["symbol"],
+            item["struct"],
+            item["field"],
+            item["value"],
+            item.get("unresolved_mutation"),
+        )
         if sig not in seen_local:
             seen_local.add(sig)
             dedup_local.append(item)
@@ -5253,6 +5440,7 @@ def observe_compile_unit(
             local_var_types,
             local_int_array_vars,
             display_names,
+            member_byte_signed,
         ) = _build_dwarf_struct_field_map(dies)
 
         plain_char_signed = _detect_plain_char_signed(dies, unit.get("argv", ()))
@@ -5291,6 +5479,7 @@ def observe_compile_unit(
             display_names=display_names,
             plain_char_signed=plain_char_signed,
             typedef_int_specs=typedef_int_specs,
+            member_byte_signed=member_byte_signed,
         )
         referenced_arrays = (
             {ref["symbol"] for ref in array_call_refs}
@@ -7476,6 +7665,12 @@ def validate_compiled_references(
                     direct_count += 1
 
         for item in obs["retained_fields"]:
+            if item.get("unresolved_mutation"):
+                raise CompiledInputError(
+                    f"{src}: unresolved mutation of retained message field "
+                    f"{item['symbol']}.{item['field']} ({item['struct']}): "
+                    f"{item['unresolved_mutation']}"
+                )
             _require_active(
                 item["value"],
                 src,

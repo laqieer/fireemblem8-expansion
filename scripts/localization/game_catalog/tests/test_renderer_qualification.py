@@ -4054,36 +4054,62 @@ class RendererQualificationTests(unittest.TestCase):
             zh_both_grid = _tactician_grid_scalars(ROOT, "zh-Hans", enabled_locales=("ja", "zh-Hans"))
             self.assertNotIn(0x3042, zh_only_grid)
             self.assertIn(0x3042, zh_both_grid)
-            zh_no_kana_metrics = WidthMetrics(
+            # Own-locale tactician glyph absence must fail loudly.
+            zh_missing_own_metrics = WidthMetrics(
                 locale="zh-Hans",
                 style="talk",
                 ascii_widths={c: 6 for c in range(0x20, 0x7F)},
-                cjk_widths={cp: 12 for cp in zh_both_grid if cp != 0x3042},
+                cjk_widths={cp: 12 for cp in zh_both_grid if cp != 0x4E2A},
+                native_english=False,
+            )
+            bounds_missing_own = compute_substitution_bounds(
+                ROOT, metrics=zh_missing_own_metrics, enabled_locales=("zh-Hans",)
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"\[Tact\] replacement.*U\+4E2A"):
+                validate_payload_width(
+                    b"\x80\x20\x00",
+                    metrics=zh_missing_own_metrics,
+                    max_pixels=240,
+                    source_name="tact-zh-missing-own",
+                    renderer=TextRenderer.TALK,
+                    substitution_bounds=bounds_missing_own,
+                )
+            # Cross-locale CJK glyph present in font widens tact_px; absent cross-locale
+            # glyph falls back to '?' width (matching src/fontgrp.c:Text_DrawLocalizedScalar).
+            zh_wide_kana_metrics = WidthMetrics(
+                locale="zh-Hans",
+                style="talk",
+                ascii_widths={c: 4 for c in range(0x20, 0x7F)},
+                cjk_widths={cp: (16 if cp == 0x3042 else 8) for cp in zh_both_grid},
                 native_english=False,
             )
             bounds_zh_only = compute_substitution_bounds(
-                ROOT, metrics=zh_no_kana_metrics, enabled_locales=("zh-Hans",)
-            )
-            validate_payload_width(
-                b"\x80\x20\x00",
-                metrics=zh_no_kana_metrics,
-                max_pixels=240,
-                source_name="tact-zh-only",
-                renderer=TextRenderer.TALK,
-                substitution_bounds=bounds_zh_only,
+                ROOT, metrics=zh_wide_kana_metrics, enabled_locales=("zh-Hans",)
             )
             bounds_zh_ja = compute_substitution_bounds(
-                ROOT, metrics=zh_no_kana_metrics, enabled_locales=("ja", "zh-Hans")
+                ROOT, metrics=zh_wide_kana_metrics, enabled_locales=("ja", "zh-Hans")
             )
-            with self.assertRaisesRegex(TextWidthContractError, r"\[Tact\] replacement.*U\+3042"):
-                validate_payload_width(
-                    b"\x80\x20\x00",
-                    metrics=zh_no_kana_metrics,
-                    max_pixels=240,
-                    source_name="tact-zh-ja-switch",
-                    renderer=TextRenderer.TALK,
-                    substitution_bounds=bounds_zh_ja,
-                )
+            self.assertGreater(bounds_zh_ja.tact_px, bounds_zh_only.tact_px)
+            zh_absent_kana_wide_q = WidthMetrics(
+                locale="zh-Hans",
+                style="talk",
+                ascii_widths={c: (15 if c == 0x3F else 4) for c in range(0x20, 0x7F)},
+                cjk_widths={cp: 8 for cp in zh_only_grid},
+                native_english=False,
+            )
+            bounds_zh_ja_fallback = compute_substitution_bounds(
+                ROOT, metrics=zh_absent_kana_wide_q, enabled_locales=("ja", "zh-Hans")
+            )
+            # 3-byte absent kana falls back to '?' (15px) vs own 8px -> 3*15 + 1*4 = 49px.
+            self.assertGreaterEqual(bounds_zh_ja_fallback.tact_px, 45)
+            validate_payload_width(
+                b"\x80\x20\x00",
+                metrics=zh_absent_kana_wide_q,
+                max_pixels=240,
+                source_name="tact-zh-ja-fallback",
+                renderer=TextRenderer.TALK,
+                substitution_bounds=bounds_zh_ja_fallback,
+            )
 
             # 26 (Round-30):
             # (a) ParsePrepMenuDescTexts & StartPrepMenuDesc enforce 112px x 5-row limits (4923457932)!

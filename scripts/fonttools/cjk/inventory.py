@@ -434,15 +434,12 @@ def _runtime_catalog_usage(
         )
     )
     tact_grids = _tactician_grid_strings(root, locale)
-    all_cjk_tact_grids = tuple(
-        item for grid_loc in LOCALES for item in _tactician_grid_strings(root, grid_loc)
-    )
     for style in STYLES:
         subs = style_substitutions[style]
         if 0x20 in subs:
-            # Cross-locale [Tact] switching: gPlaySt.playerName entered in another enabled
-            # CJK locale can be rendered in this locale's System and Talk fonts.
-            for _name, text in all_cjk_tact_grids:
+            # Own-locale [Tact] glyphs must exist in this locale's font; cross-locale CJK
+            # glyphs absent from this locale's verified font face fall back to '?' at runtime.
+            for _name, text in tact_grids:
                 strings[style].append(text)
         if 0x22 in subs:
             for tid in sorted(item_ids):
