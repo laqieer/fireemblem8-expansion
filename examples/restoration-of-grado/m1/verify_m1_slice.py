@@ -345,9 +345,24 @@ def check_roster_contract(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             )
         verified_descs[label] = actual_desc_id
 
+    # Verify all inherited vanilla FE8 supportData links are stripped until authored
+    # Grado supports (#322/#323) arrive so neither remapped slots (Reva/Odo/Perrin)
+    # nor returning allies (Amelia/Duessel/Natasha/Knoll) can trigger vanilla supports
+    # (such as Ross-Amelia 0x0CBF) or cause asymmetric supports[-1] writes in bmreliance.c.
+    remaining_supports = [
+        row.get("character", row.get("characterId"))
+        for row in committed["characters"]
+        if row.get("supportData") is not None
+    ]
+    if remaining_supports:
+        raise M1VerificationError(
+            f"Grado characters.json still inherits stock supportData on: {remaining_supports[:8]}"
+        )
+
     return {
         "characters": len(committed["characters"]),
         "amelia_ca_lord": True,
+        "inherited_supports_cleared": True,
         "original_portraits_verified": expected_portraits,
         "remapped_descriptions_verified": verified_descs,
     }
@@ -384,6 +399,76 @@ def check_native_c_suite(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         )
         if cp_txt.returncode != 0:
             raise M1VerificationError(f"textprocess failed: {cp_txt.stdout}\n{cp_txt.stderr}")
+
+        # Generate real data_characters.c from Grado characters.json so the host C suite links
+        # the exact production gCharacterData[] (bases, growths, CA_LORD, NULL pSupportData).
+        gen_data = td / "gen_data"
+        gen_data.mkdir(parents=True, exist_ok=True)
+        cp_chars = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "scripts.generated_data",
+                "--message-header",
+                str(gen_inc / "constants/msg.h"),
+                "generate",
+                "--table",
+                "characters",
+                "--source",
+                str(repo_root / "examples/restoration-of-grado/data/characters.json"),
+                "--out-dir",
+                str(gen_data),
+                "--inventory",
+                str(gen_data / "characters_inventory.md"),
+                "--no-roundtrip",
+            ],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if cp_chars.returncode != 0:
+            raise M1VerificationError(
+                f"generated_data characters failed: {cp_chars.stdout}\n{cp_chars.stderr}"
+            )
+
+        # Generate a lightweight real gClassData[] table directly from src/data/classes.json
+        # (bases, caps, growths, attributes, promotion, number) without pulling in anim/terrain blobs.
+        classes_doc = json.loads((repo_root / "src/data/classes.json").read_text(encoding="utf-8"))
+        cls_lines = [
+            '#include "global.h"',
+            '#include "bmunit.h"',
+            '#include "constants/classes.h"',
+            "",
+            "CONST_DATA struct ClassData gClassData[0x100] = {",
+        ]
+        for row in classes_doc["classes"]:
+            cname = row["class"]
+            promo = row.get("promotion") or "CLASS_NONE"
+            b = row.get("base", {})
+            mx = row.get("max", {})
+            gr = row.get("growth", {})
+            attrs = " | ".join(row.get("attributes", [])) or "CA_NONE"
+            cls_lines.append(
+                f"    [{cname} - 1] = {{ "
+                f".number = {cname}, .promotion = {promo}, "
+                f".baseHP = {int(b.get('hp', 0))}, .basePow = {int(b.get('pow', 0))}, "
+                f".baseSkl = {int(b.get('skl', 0))}, .baseSpd = {int(b.get('spd', 0))}, "
+                f".baseDef = {int(b.get('def', 0))}, .baseRes = {int(b.get('res', 0))}, "
+                f".baseCon = {int(b.get('con', 0))}, .baseMov = {int(b.get('mov', 0))}, "
+                f".maxHP = {int(mx.get('hp', 60))}, .maxPow = {int(mx.get('pow', 20))}, "
+                f".maxSkl = {int(mx.get('skl', 20))}, .maxSpd = {int(mx.get('spd', 20))}, "
+                f".maxDef = {int(mx.get('def', 20))}, .maxRes = {int(mx.get('res', 20))}, "
+                f".maxCon = {int(mx.get('con', 20))}, "
+                f".growthHP = {int(gr.get('hp', 0))}, .growthPow = {int(gr.get('pow', 0))}, "
+                f".growthSkl = {int(gr.get('skl', 0))}, .growthSpd = {int(gr.get('spd', 0))}, "
+                f".growthDef = {int(gr.get('def', 0))}, .growthRes = {int(gr.get('res', 0))}, "
+                f".growthLck = {int(gr.get('lck', 0))}, "
+                f".attributes = {attrs} }},"
+            )
+        cls_lines.append("};")
+        gen_classes_c = gen_data / "test_classes.c"
+        gen_classes_c.write_text("\n".join(cls_lines) + "\n", encoding="ascii")
 
         fallback_inc = td / "fallback_inc"
         (fallback_inc / "src/data").mkdir(parents=True, exist_ok=True)
@@ -445,6 +530,9 @@ def check_native_c_suite(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
 
         sources = [
             ("harness", repo_root / "examples/restoration-of-grado/m1/test_m1_vertical_slice.c"),
+            ("data_characters", gen_data / "data_characters.c"),
+            ("test_classes", gen_classes_c),
+            ("bmreliance", repo_root / "src/bmreliance.c"),
             ("ch00", repo_root / "examples/restoration-of-grado/src/ch00_events.c"),
             ("ch02", repo_root / "examples/restoration-of-grado/src/ch02_events.c"),
             ("state", repo_root / "examples/restoration-of-grado/src/state.c"),

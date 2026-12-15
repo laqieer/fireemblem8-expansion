@@ -76,6 +76,7 @@ class GradoM1VerticalSliceTests(unittest.TestCase):
         report = mod.check_roster_contract(ROOT)
         self.assertEqual(report["characters"], 256)
         self.assertTrue(report["amelia_ca_lord"])
+        self.assertTrue(report["inherited_supports_cleared"])
         self.assertEqual(
             report["original_portraits_verified"],
             {

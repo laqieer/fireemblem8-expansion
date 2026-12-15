@@ -66,6 +66,14 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     by_id = {row["character"]: row for row in stock["characters"] if "character" in row}
     by_cid = {row["characterId"]: row for row in stock["characters"] if "characterId" in row}
 
+    # Disable all inherited vanilla FE8 supports until Restoration of Grado's own
+    # authored support conversations (#322/#323) are wired: stock gSupportTalkList
+    # remains linked, so leaving supportData on either side (e.g. Reva=CHARACTER_ROSS
+    # or Amelia=CHARACTER_AMELIA) would either trigger vanilla Ross-Amelia (0x0CBF)
+    # or cause asymmetric supports[-1] writes in src/bmreliance.c.
+    for row in stock["characters"]:
+        row.pop("supportData", None)
+
     # 1. Core 5 (CH00/CH02 active: Amelia, Duessel, Natasha, Knoll).
     amelia = by_id["CHARACTER_AMELIA"]
     amelia["nameTextId"] = msg_ids["UI-NAME-CHAR-AMELIA"]

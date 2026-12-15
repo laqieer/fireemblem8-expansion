@@ -164,6 +164,55 @@
       ]
     },
     {
+      "start": 6800,
+      "end": 6805,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 6824,
+      "end": 6829,
+      "keys": [
+        "UP"
+      ]
+    },
+    {
+      "start": 6836,
+      "end": 6841,
+      "keys": [
+        "UP"
+      ]
+    },
+    {
+      "start": 6848,
+      "end": 6853,
+      "keys": [
+        "UP"
+      ]
+    },
+    {
+      "start": 6860,
+      "end": 6865,
+      "keys": [
+        "A"
+      ]
+    },
+    {
+      "start": 7000,
+      "end": 7005,
+      "keys": [
+        "UP"
+      ]
+    },
+    {
+      "start": 7024,
+      "end": 7029,
+      "keys": [
+        "A"
+      ]
+    },
+    {
       "start": 7210,
       "end": 7215,
       "keys": [
@@ -1130,736 +1179,771 @@
       ]
     },
     {
-      "start": 31782,
-      "end": 31787,
+      "start": 33200,
+      "end": 33205,
       "keys": [
-        "LEFT"
+        "START"
       ]
     },
     {
-      "start": 31806,
-      "end": 31811,
+      "start": 33260,
+      "end": 33265,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 33320,
+      "end": 33325,
+      "keys": [
+        "START"
+      ]
+    },
+    {
+      "start": 33380,
+      "end": 33385,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 33440,
+      "end": 33445,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 33500,
+      "end": 33505,
+      "keys": [
+        "B"
+      ]
+    },
+    {
+      "start": 33600,
+      "end": 33605,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 31841,
-      "end": 31846,
+      "start": 33635,
+      "end": 33640,
       "keys": [
         "UP"
       ]
     },
     {
-      "start": 31865,
-      "end": 31870,
+      "start": 33660,
+      "end": 33665,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 34900,
-      "end": 34905,
+      "start": 37100,
+      "end": 37105,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 34945,
-      "end": 34950,
+      "start": 37145,
+      "end": 37150,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 34990,
-      "end": 34995,
+      "start": 37190,
+      "end": 37195,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 35035,
-      "end": 35040,
+      "start": 37235,
+      "end": 37240,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 35080,
-      "end": 35085,
+      "start": 37280,
+      "end": 37285,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 35125,
-      "end": 35130,
+      "start": 37325,
+      "end": 37330,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 35170,
-      "end": 35175,
+      "start": 37370,
+      "end": 37375,
       "keys": [
         "L"
       ]
     },
     {
-      "start": 35210,
-      "end": 35215,
+      "start": 37410,
+      "end": 37415,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 35234,
-      "end": 35239,
+      "start": 37434,
+      "end": 37439,
       "keys": [
         "UP"
       ]
     },
     {
-      "start": 35252,
-      "end": 35257,
+      "start": 37452,
+      "end": 37457,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 35352,
-      "end": 35357,
+      "start": 37552,
+      "end": 37557,
       "keys": [
         "A"
       ]
     },
     {
-      "start": 35472,
-      "end": 35477,
+      "start": 37672,
+      "end": 37677,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 35542,
-      "end": 35547,
+      "start": 37742,
+      "end": 37747,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 35587,
-      "end": 35592,
+      "start": 37787,
+      "end": 37792,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 35657,
-      "end": 35662,
+      "start": 37857,
+      "end": 37862,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 35702,
-      "end": 35707,
+      "start": 37902,
+      "end": 37907,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 35772,
-      "end": 35777,
+      "start": 37972,
+      "end": 37977,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 35817,
-      "end": 35822,
+      "start": 38017,
+      "end": 38022,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 35887,
-      "end": 35892,
+      "start": 38087,
+      "end": 38092,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 35932,
-      "end": 35937,
+      "start": 38132,
+      "end": 38137,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 36002,
-      "end": 36007,
+      "start": 38202,
+      "end": 38207,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 36047,
-      "end": 36052,
+      "start": 38247,
+      "end": 38252,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 36117,
-      "end": 36122,
+      "start": 38317,
+      "end": 38322,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 36162,
-      "end": 36167,
+      "start": 38362,
+      "end": 38367,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 36232,
-      "end": 36237,
+      "start": 38432,
+      "end": 38437,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 36277,
-      "end": 36282,
+      "start": 38477,
+      "end": 38482,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 36347,
-      "end": 36352,
+      "start": 38547,
+      "end": 38552,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 36392,
-      "end": 36397,
+      "start": 38592,
+      "end": 38597,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 36462,
-      "end": 36467,
+      "start": 38662,
+      "end": 38667,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 36507,
-      "end": 36512,
+      "start": 38707,
+      "end": 38712,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 36577,
-      "end": 36582,
+      "start": 38777,
+      "end": 38782,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 36622,
-      "end": 36627,
+      "start": 38822,
+      "end": 38827,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 36692,
-      "end": 36697,
+      "start": 38892,
+      "end": 38897,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 36737,
-      "end": 36742,
+      "start": 38937,
+      "end": 38942,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 36807,
-      "end": 36812,
+      "start": 39007,
+      "end": 39012,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 36852,
-      "end": 36857,
+      "start": 39052,
+      "end": 39057,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 36922,
-      "end": 36927,
+      "start": 39122,
+      "end": 39127,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 36967,
-      "end": 36972,
+      "start": 39167,
+      "end": 39172,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 37037,
-      "end": 37042,
+      "start": 39237,
+      "end": 39242,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 37082,
-      "end": 37087,
+      "start": 39282,
+      "end": 39287,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 37152,
-      "end": 37157,
+      "start": 39352,
+      "end": 39357,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 37197,
-      "end": 37202,
+      "start": 39397,
+      "end": 39402,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 37267,
-      "end": 37272,
+      "start": 39467,
+      "end": 39472,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 37312,
-      "end": 37317,
+      "start": 39512,
+      "end": 39517,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 37382,
-      "end": 37387,
+      "start": 39582,
+      "end": 39587,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 37427,
-      "end": 37432,
+      "start": 39627,
+      "end": 39632,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 37497,
-      "end": 37502,
+      "start": 39697,
+      "end": 39702,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 37542,
-      "end": 37547,
+      "start": 39742,
+      "end": 39747,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 37612,
-      "end": 37617,
+      "start": 39812,
+      "end": 39817,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 37657,
-      "end": 37662,
+      "start": 39857,
+      "end": 39862,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 37727,
-      "end": 37732,
+      "start": 39927,
+      "end": 39932,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 37772,
-      "end": 37777,
+      "start": 39972,
+      "end": 39977,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 37842,
-      "end": 37847,
+      "start": 40042,
+      "end": 40047,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 37887,
-      "end": 37892,
+      "start": 40087,
+      "end": 40092,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 37957,
-      "end": 37962,
+      "start": 40157,
+      "end": 40162,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 38002,
-      "end": 38007,
+      "start": 40202,
+      "end": 40207,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 38072,
-      "end": 38077,
+      "start": 40272,
+      "end": 40277,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 38117,
-      "end": 38122,
+      "start": 40317,
+      "end": 40322,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 38187,
-      "end": 38192,
+      "start": 40387,
+      "end": 40392,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 38232,
-      "end": 38237,
+      "start": 40432,
+      "end": 40437,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 38302,
-      "end": 38307,
+      "start": 40502,
+      "end": 40507,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 38347,
-      "end": 38352,
+      "start": 40547,
+      "end": 40552,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 38417,
-      "end": 38422,
+      "start": 40617,
+      "end": 40622,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 38462,
-      "end": 38467,
+      "start": 40662,
+      "end": 40667,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 38532,
-      "end": 38537,
+      "start": 40732,
+      "end": 40737,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 38577,
-      "end": 38582,
+      "start": 40777,
+      "end": 40782,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 38647,
-      "end": 38652,
+      "start": 40847,
+      "end": 40852,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 38692,
-      "end": 38697,
+      "start": 40892,
+      "end": 40897,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 38762,
-      "end": 38767,
+      "start": 40962,
+      "end": 40967,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 38807,
-      "end": 38812,
+      "start": 41007,
+      "end": 41012,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 38877,
-      "end": 38882,
+      "start": 41077,
+      "end": 41082,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 38922,
-      "end": 38927,
+      "start": 41122,
+      "end": 41127,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 38992,
-      "end": 38997,
+      "start": 41192,
+      "end": 41197,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 39037,
-      "end": 39042,
+      "start": 41237,
+      "end": 41242,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 39107,
-      "end": 39112,
+      "start": 41307,
+      "end": 41312,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 39152,
-      "end": 39157,
+      "start": 41352,
+      "end": 41357,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 39222,
-      "end": 39227,
+      "start": 41422,
+      "end": 41427,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 39267,
-      "end": 39272,
+      "start": 41467,
+      "end": 41472,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 39337,
-      "end": 39342,
+      "start": 41537,
+      "end": 41542,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 39382,
-      "end": 39387,
+      "start": 41582,
+      "end": 41587,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 39452,
-      "end": 39457,
+      "start": 41652,
+      "end": 41657,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 39497,
-      "end": 39502,
+      "start": 41697,
+      "end": 41702,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 39567,
-      "end": 39572,
+      "start": 41767,
+      "end": 41772,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 39612,
-      "end": 39617,
+      "start": 41812,
+      "end": 41817,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 39682,
-      "end": 39687,
+      "start": 41882,
+      "end": 41887,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 39727,
-      "end": 39732,
+      "start": 41927,
+      "end": 41932,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 39797,
-      "end": 39802,
+      "start": 41997,
+      "end": 42002,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 39842,
-      "end": 39847,
+      "start": 42042,
+      "end": 42047,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 39912,
-      "end": 39917,
+      "start": 42112,
+      "end": 42117,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 39957,
-      "end": 39962,
+      "start": 42157,
+      "end": 42162,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 40027,
-      "end": 40032,
+      "start": 42227,
+      "end": 42232,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 40072,
-      "end": 40077,
+      "start": 42272,
+      "end": 42277,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 40142,
-      "end": 40147,
+      "start": 42342,
+      "end": 42347,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 40187,
-      "end": 40192,
+      "start": 42387,
+      "end": 42392,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 40257,
-      "end": 40262,
+      "start": 42457,
+      "end": 42462,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 40302,
-      "end": 40307,
+      "start": 42502,
+      "end": 42507,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 40372,
-      "end": 40377,
+      "start": 42572,
+      "end": 42577,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 40417,
-      "end": 40422,
+      "start": 42617,
+      "end": 42622,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 40487,
-      "end": 40492,
+      "start": 42687,
+      "end": 42692,
       "keys": [
         "B"
       ]
     },
     {
-      "start": 40532,
-      "end": 40537,
+      "start": 42732,
+      "end": 42737,
       "keys": [
         "START"
       ]
     },
     {
-      "start": 40602,
-      "end": 40607,
+      "start": 42802,
+      "end": 42807,
       "keys": [
         "B"
       ]
@@ -1915,7 +1999,7 @@
     },
     {
       "name": "t8_duessel_on_dais_before_seize",
-      "frame": 35342,
+      "frame": 37542,
       "framebuffer": false,
       "probes": [
         {
@@ -1962,7 +2046,7 @@
     },
     {
       "name": "ch02_ending_cleared_to_ch03",
-      "frame": 40647,
+      "frame": 42847,
       "framebuffer": false,
       "probes": [
         {

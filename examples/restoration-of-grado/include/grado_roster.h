@@ -64,6 +64,10 @@ extern CONST_DATA EventScr EventScr_GradoCh00_GameOverAmelia[];
 extern CONST_DATA EventScr EventScr_GradoCh02_GameOverAmelia[];
 
 /* Typed C hooks shared by event scripts and native M1 tests. */
+int Grado_IsEasyMode(void);
+int Grado_IsHardMode(void);
+struct Unit * Grado_LoadUnitWithDifficulty(const struct UnitDefinition * def);
+int Grado_LoadEnemyUnits(const struct UnitDefinition * defs);
 void Grado_LoadUnitsSafe(const struct UnitDefinition * defs);
 void GradoCh00_InitOpeningState(void);
 void GradoCh00_RecordOmenFlag(void);
