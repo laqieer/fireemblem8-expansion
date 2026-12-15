@@ -674,6 +674,7 @@ void GradoCh00_SpawnReinforceWave2(void)
 void GradoCh00_RecordClear(void)
 {
     GradoState_WriteSymbol(GRADO_FLAG_CH00_CLEAR, CHAPTER_L_PROLOGUE, 1);
+    GradoCh00_RecordOmenFlag();
     /* Mark NODE_IDE (CHAPTER_L_2) as the active uncleared story node so
      * MNC2(CHAPTER_L_2) enters EventScr_GradoCh02_Opening as BATTLEMAP_KIND_STORY
      * rather than misclassifying Chapter 2 as a skirmish. */
@@ -687,6 +688,23 @@ static void GradoCh00_SlotCDuesselActive(void)
 {
     gEventSlots[EVT_SLOT_C] = GradoCh00_IsDuesselActive() ? 1 : 0;
 }
+
+CONST_DATA EventScr EventScr_GradoCh00_GameOverAmelia[] = {
+    EVBIT_MODIFY(0x3)
+    TEXTSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH00_GAMEOVER_AMELIA_PART1)
+    TEXTEND
+    REMA
+    ASMC(GradoCh00_SlotCDuesselActive)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    TEXTSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH00_GAMEOVER_AMELIA_DUESSEL_PRESENT)
+    TEXTEND
+    REMA
+LABEL(0x1)
+    ENUT(EVFLAG_GAMEOVER)
+    ENDA
+};
 
 static void GradoCh00_SlotCCortegeLost(void)
 {

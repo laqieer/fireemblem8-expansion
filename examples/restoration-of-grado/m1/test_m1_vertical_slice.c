@@ -58,6 +58,8 @@ static int sSupplyEnabled = 1;
 static int sAdjacentSupplyPid = 0;
 static int sDefeatTalkCount = 0;
 static u16 sLastDefeatMsg = 0;
+static const u16 * sLastBattleEvent = NULL;
+static u16 sTestAutoMenuChoice = GRADO_LEGITIMACY_UNSET;
 
 static void FailTest(const char * msg, int line)
 {
@@ -89,6 +91,8 @@ static void ResetTestWorld(u8 chapterIndex, u8 chapterStateBits)
     sAdjacentSupplyPid = 0;
     sDefeatTalkCount = 0;
     sLastDefeatMsg = 0;
+    sLastBattleEvent = NULL;
+    sTestAutoMenuChoice = GRADO_LEGITIMACY_UNSET;
 
     for (i = 0; i < 0x100; i++)
     {
@@ -284,8 +288,22 @@ u8 MenuAlwaysEnabled(const struct MenuItemDef * def, int number)
 
 struct MenuProc * StartMenu(const struct MenuDef * def, ProcPtr parent)
 {
-    (void)def;
     (void)parent;
+    if (def != NULL && def->menuItems != NULL && sTestAutoMenuChoice != GRADO_LEGITIMACY_UNSET)
+    {
+        u16 firstMsg = def->menuItems[0].nameMsgId;
+        if (firstMsg == GRADO_MSG_CHOICE_CH02_LEGITIMACY_CENTRAL_LABEL)
+        {
+            int idx = (sTestAutoMenuChoice == GRADO_LEGITIMACY_CENTRAL) ? 0
+                    : (sTestAutoMenuChoice == GRADO_LEGITIMACY_COUNCIL) ? 1
+                    : 2;
+            def->menuItems[idx].onSelected(NULL, NULL);
+        }
+        else if (firstMsg == GRADO_MSG_CHOICE_CONFIRM_YES)
+        {
+            def->menuItems[0].onSelected(NULL, NULL);
+        }
+    }
     return NULL;
 }
 
@@ -602,7 +620,8 @@ void CallBattleQuoteEventInBattle(u16 msg)
 
 void EventEngine_CreateBattle(const u16 * events)
 {
-    (void)events;
+    sDefeatTalkCount++;
+    sLastBattleEvent = events;
 }
 
 int GetUnitItemSlot(struct Unit * unit, int itemIndex)
@@ -1332,19 +1351,23 @@ void Text_InsertDrawString(struct Text * th, int x, int colorId, const char * st
     }
 }
 
-static int FindEventTextShow(const EventScr * scr, u16 targetMsg, int startIdx)
+static int FindEventWord(const EventScr * scr, EventScr targetWord, int startIdx)
 {
     int i;
-    EventScr want = _EvtArg0(EV_CMD_DISPLAYTEXT, 2, EVSUBCMD_TEXTSHOW, targetMsg);
     EventScr endWord = _EvtArg0(EV_CMD_END, 2, 0, 0);
-    for (i = startIdx; i < 200; i++)
+    for (i = startIdx; i < 512; i++)
     {
         if (scr[i] == endWord)
             break;
-        if (scr[i] == want)
+        if (scr[i] == targetWord)
             return i;
     }
     return -1;
+}
+
+static int FindEventTextShow(const EventScr * scr, u16 targetMsg, int startIdx)
+{
+    return FindEventWord(scr, _EvtArg0(EV_CMD_DISPLAYTEXT, 2, EVSUBCMD_TEXTSHOW, targetMsg), startIdx);
 }
 
 static int FindEventAsmc(const EventScr * scr, const void * fnPtr, int startIdx)
@@ -1352,7 +1375,7 @@ static int FindEventAsmc(const EventScr * scr, const void * fnPtr, int startIdx)
     int i;
     EventScr asmcWord = _EvtAutoCmdLen4(EV_CMD_ASMC);
     EventScr endWord = _EvtArg0(EV_CMD_END, 2, 0, 0);
-    for (i = startIdx; i < 200; i++)
+    for (i = startIdx; i < 512; i++)
     {
         if (scr[i] == endWord)
             break;
@@ -1360,6 +1383,113 @@ static int FindEventAsmc(const EventScr * scr, const void * fnPtr, int startIdx)
             return i;
     }
     return -1;
+}
+
+static int FindEventLabel(const EventScr * scr, u16 labelId)
+{
+    return FindEventWord(scr, _EvtArg0(EV_CMD_LABEL, 2, 0, labelId), 0);
+}
+
+/* Deterministic bytecode interpreter for compiled EventScr scripts on host. */
+static int ExecuteTestEventScript(const EventScr * scr, u16 * msgsOut, int maxMsgs)
+{
+    int pc = 0;
+    int steps = 0;
+    int msgCount = 0;
+
+    while (steps < 1024)
+    {
+        EventScr word = scr[pc];
+        u8 cmd = (u8)((word >> 8) & 0xFFu);
+        u8 lenHalf = (u8)((word >> 4) & 0xFu);
+        u8 sub = (u8)(word & 0xFu);
+        u16 arg0 = (u16)((word >> 16) & 0xFFFFu);
+        int stride = (lenHalf >= 2) ? (lenHalf / 2) : 1;
+
+        steps++;
+        gEventSlots[0] = 0;
+
+        if (cmd == EV_CMD_END)
+            break;
+
+        if (cmd == EV_CMD_DISPLAYTEXT && sub == EVSUBCMD_TEXTSHOW)
+        {
+            EXPECT(msgCount < maxMsgs);
+            msgsOut[msgCount++] = arg0;
+            pc += stride;
+            continue;
+        }
+
+        if (cmd == EV_CMD_ASMC)
+        {
+            void (*fn)(void) = (void (*)(void))(uintptr_t)scr[pc + 1];
+            EXPECT(fn != NULL);
+            fn();
+            pc += stride;
+            continue;
+        }
+
+        if (cmd == EV_CMD_SVAL)
+        {
+            EXPECT(arg0 < EVENT_SLOT_COUNT);
+            gEventSlots[arg0] = scr[pc + 1];
+            pc += stride;
+            continue;
+        }
+
+        if (cmd == EV_CMD_EVSET)
+        {
+            if (sub == EVSUBCMD_ENUT)
+                SetFlag(arg0);
+            else if (sub == EVSUBCMD_ENUF)
+                ClearFlag(arg0);
+            pc += stride;
+            continue;
+        }
+
+        if (cmd == EV_CMD_EVCHECK && sub == EVSUBCMD_CHECK_EVBIT)
+        {
+            gEventSlots[EVT_SLOT_C] = 0;
+            pc += stride;
+            continue;
+        }
+
+        if (cmd == EV_CMD_GOTO)
+        {
+            int target = FindEventLabel(scr, arg0);
+            EXPECT(target >= 0);
+            pc = target + 1;
+            continue;
+        }
+
+        if (cmd == EV_CMD_BRANCH)
+        {
+            u16 s1 = (u16)(scr[pc + 1] & 0xFFFFu);
+            u16 s2 = (u16)((scr[pc + 1] >> 16) & 0xFFFFu);
+            int take = 0;
+            EXPECT(s1 < EVENT_SLOT_COUNT && s2 < EVENT_SLOT_COUNT);
+            if (sub == EVSUBCMD_BEQ)
+                take = (gEventSlots[s1] == gEventSlots[s2]);
+            else if (sub == EVSUBCMD_BNE)
+                take = (gEventSlots[s1] != gEventSlots[s2]);
+            if (take)
+            {
+                int target = FindEventLabel(scr, arg0);
+                EXPECT(target >= 0);
+                pc = target + 1;
+            }
+            else
+            {
+                pc += stride;
+            }
+            continue;
+        }
+
+        pc += stride;
+    }
+
+    EXPECT(steps < 1024);
+    return msgCount;
 }
 
 static void RunTestRound5Regressions(void)
@@ -1479,6 +1609,233 @@ static void RunTestRound5Regressions(void)
     }
 }
 
+static void RunTestRound6Regressions(void)
+{
+    /* 1. Regression (4933158490): CH-00 and CH-02 Amelia defeat entries bind conditional
+     *    .event scripts that play PART1 + DUESSEL_PRESENT iff Duessel is active, and
+     *    preserve EVFLAG_GAMEOVER in both Duessel-active and Duessel-retired cases! */
+    {
+        static const struct {
+            u8 chapter;
+            const EventScr * expectEvent;
+            u16 part1Msg;
+            u16 duesselMsg;
+        } kCases[2] = {
+            {
+                CHAPTER_L_PROLOGUE,
+                EventScr_GradoCh00_GameOverAmelia,
+                GRADO_MSG_SCN_CH00_GAMEOVER_AMELIA_PART1,
+                GRADO_MSG_SCN_CH00_GAMEOVER_AMELIA_DUESSEL_PRESENT,
+            },
+            {
+                CHAPTER_L_2,
+                EventScr_GradoCh02_GameOverAmelia,
+                GRADO_MSG_SCN_CH02_GAMEOVER_AMELIA_PART1,
+                GRADO_MSG_SCN_CH02_GAMEOVER_AMELIA_DUESSEL_PRESENT,
+            },
+        };
+        int ci;
+
+        for (ci = 0; ci < 2; ci++)
+        {
+            u16 msgs[8];
+            int n;
+            struct DefeatTalkEnt * ent;
+
+            /* Case A: Duessel active -> PART1 then DUESSEL_PRESENT, plus EVFLAG_GAMEOVER. */
+            ResetTestWorld(kCases[ci].chapter, 0);
+            if (kCases[ci].chapter == CHAPTER_L_PROLOGUE)
+                GradoCh00_InitOpeningState();
+            else
+                GradoCh02_InitOpeningState();
+
+            ent = GetDefeatTalkEntry(GRADO_CHAR_AMELIA);
+            EXPECT(ent != NULL);
+            EXPECT(ent->flag == EVFLAG_GAMEOVER);
+            EXPECT(ent->msg == 0);
+            EXPECT(ent->event == kCases[ci].expectEvent);
+            EXPECT(CheckBattleDefeatTalk(GRADO_CHAR_AMELIA) == 1);
+
+            DisplayDefeatTalkForPid(GRADO_CHAR_AMELIA);
+            EXPECT(CheckFlag(EVFLAG_GAMEOVER));
+            EXPECT(sLastBattleEvent == (const u16 *)kCases[ci].expectEvent);
+
+            ClearFlag(EVFLAG_GAMEOVER);
+            n = ExecuteTestEventScript((const EventScr *)sLastBattleEvent, msgs, 8);
+            EXPECT(n == 2);
+            EXPECT(msgs[0] == kCases[ci].part1Msg);
+            EXPECT(msgs[1] == kCases[ci].duesselMsg);
+            EXPECT(CheckFlag(EVFLAG_GAMEOVER));
+
+            /* Case B: Duessel retired -> PART1 only (no DUESSEL_PRESENT), still EVFLAG_GAMEOVER. */
+            ResetTestWorld(kCases[ci].chapter, 0);
+            if (kCases[ci].chapter == CHAPTER_L_PROLOGUE)
+                GradoCh00_InitOpeningState();
+            else
+                GradoCh02_InitOpeningState();
+            DisplayDefeatTalkForPid(GRADO_CHAR_DUESSEL);
+            EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
+
+            sLastBattleEvent = NULL;
+            DisplayDefeatTalkForPid(GRADO_CHAR_AMELIA);
+            EXPECT(CheckFlag(EVFLAG_GAMEOVER));
+            EXPECT(sLastBattleEvent == (const u16 *)kCases[ci].expectEvent);
+
+            ClearFlag(EVFLAG_GAMEOVER);
+            n = ExecuteTestEventScript((const EventScr *)sLastBattleEvent, msgs, 8);
+            EXPECT(n == 1);
+            EXPECT(msgs[0] == kCases[ci].part1Msg);
+            EXPECT(CheckFlag(EVFLAG_GAMEOVER));
+        }
+    }
+
+    /* 2. Regression (4933158595): CH-00 clear writes persistent GRADO_FLAG_CH00_CLEAR and
+     *    GRADO_FLAG_CH00_OMEN (even without optional altar trigger) surviving real Normal
+     *    WriteGameSave -> wipe RAM -> GradoState_LoadNativeSave, while GRADO_FLAG_CH00_CORTEGE_LOST
+     *    remains CH-00 chapter-scoped (flag 8) and does not persist across Normal save/reload. */
+    {
+        struct GradoStateLoadDiagnostic diag;
+        enum GradoStateLoadResult loadRes;
+        struct Unit * u;
+        u16 val = 0;
+        int ui;
+
+        ResetTestWorld(CHAPTER_L_PROLOGUE, 0);
+        GradoCh00_InitOpeningState();
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH00_CLEAR, CHAPTER_L_PROLOGUE, &val) == GRADO_STATE_VALUE_VALID && val == 0);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH00_OMEN, CHAPTER_L_PROLOGUE, &val) == GRADO_STATE_VALUE_VALID && val == 0);
+
+        for (u = gUnitArrayGreen; u < gUnitArrayGreen + 20; u++)
+        {
+            if (u->pCharacterData != NULL && u->pCharacterData->number == GRADO_CHAR_CORTEGE)
+                u->state |= US_DEAD;
+        }
+        GradoCh00_CheckCortegeStatus();
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH00_CORTEGE_LOST, CHAPTER_L_PROLOGUE, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+
+        GradoCh00_RecordClear();
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH00_CLEAR, CHAPTER_L_PROLOGUE, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH00_OMEN, CHAPTER_L_PROLOGUE, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+
+        for (ui = 0; ui < 62; ui++)
+        {
+            gUnitArrayBlue[ui].index = (u8)(ui + 1);
+            if (gUnitArrayBlue[ui].pClassData == NULL)
+                gUnitArrayBlue[ui].pClassData = &sTestClassData[0];
+        }
+        ResetTestSram();
+        WriteGameSave(SAVE_ID_GAME0);
+
+        memset(&gPlaySt, 0, sizeof(gPlaySt));
+        memset(gUnitArrayBlue, 0, sizeof(gUnitArrayBlue));
+        memset(gPermanentFlagBits, 0, sizeof(gPermanentFlagBits));
+        memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+
+        loadRes = GradoState_LoadNativeSave(GRADO_LOAD_NORMAL, SAVE_ID_GAME0, &diag);
+        EXPECT(loadRes == GRADO_STATE_LOAD_VALID);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH00_CLEAR, CHAPTER_L_PROLOGUE, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH00_OMEN, CHAPTER_L_PROLOGUE, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH00_CORTEGE_LOST, CHAPTER_L_PROLOGUE, &val) == GRADO_STATE_VALUE_VALID && val == 0);
+    }
+
+    /* 3. Regressions (4933158704 & 4933158787): verify all 4 challenge/prelude segments and
+     *    all 4 Local/Council Duessel outcome continuations are wired in exact order in
+     *    EventScr_GradoCh02_Turn2RoderichAndChoice AND execute the exact matching active/retired
+     *    sequence at runtime! */
+    {
+        const EventListScr * turnList = (const EventListScr *)gGradoCh02Events.turnBasedEvents;
+        const EventScr * turn2Scr = (const EventScr *)(uintptr_t)turnList[1];
+        int idxPart3, idxChAct2, idxChRet2, idxOmen;
+        int idxPre1, idxPreAct, idxPreRet, idxSkipLock;
+        int idxLoc, idxLocAct, idxLocRet, idxCou, idxCouAct, idxCouRet, idxWithdraw;
+        int duesselRetired, branchIdx;
+
+        idxPart3 = FindEventTextShow(turn2Scr, GRADO_MSG_SCN_CH02_RODERICH_CHALLENGE_PART3, 0);
+        idxChAct2 = FindEventTextShow(turn2Scr, GRADO_MSG_SCN_CH02_RODERICH_CHALLENGE_DUESSEL_ACTIVE_2, 0);
+        idxChRet2 = FindEventTextShow(turn2Scr, GRADO_MSG_SCN_CH02_RODERICH_CHALLENGE_DUESSEL_RETIRED_2, 0);
+        idxOmen = FindEventTextShow(turn2Scr, GRADO_MSG_SCN_CH02_OMEN_OATH, 0);
+        idxPre1 = FindEventTextShow(turn2Scr, GRADO_MSG_SCN_CH02_CHOICE_LEGITIMACY_PART1, 0);
+        idxPreAct = FindEventTextShow(turn2Scr, GRADO_MSG_SCN_CH02_CHOICE_LEGITIMACY_DUESSEL_ACTIVE, 0);
+        idxPreRet = FindEventTextShow(turn2Scr, GRADO_MSG_SCN_CH02_CHOICE_LEGITIMACY_DUESSEL_RETIRED, 0);
+        idxSkipLock = FindEventWord(turn2Scr, _EvtArg0(EV_CMD_EVBITMODIFY, 2, 0, 0x1), 0);
+
+        EXPECT(idxPart3 > 0);
+        EXPECT(idxChAct2 > idxPart3);
+        EXPECT(idxChRet2 > idxChAct2);
+        EXPECT(idxOmen > idxChRet2);
+        EXPECT(idxPre1 > idxOmen);
+        EXPECT(idxPreAct > idxPre1);
+        EXPECT(idxPreRet > idxPreAct);
+        EXPECT(idxSkipLock > idxPreRet);
+
+        idxLoc = FindEventTextShow(turn2Scr, GRADO_MSG_SCN_CH02_CHOICE_LEGITIMACY_OUTCOME_LOCAL, 0);
+        idxLocAct = FindEventTextShow(turn2Scr, GRADO_MSG_SCN_CH02_CHOICE_LEGITIMACY_OUTCOME_LOCAL_DUESSEL_ACTIVE, 0);
+        idxLocRet = FindEventTextShow(turn2Scr, GRADO_MSG_SCN_CH02_CHOICE_LEGITIMACY_OUTCOME_LOCAL_DUESSEL_RETIRED, 0);
+        idxCou = FindEventTextShow(turn2Scr, GRADO_MSG_SCN_CH02_CHOICE_LEGITIMACY_OUTCOME_COUNCIL, 0);
+        idxCouAct = FindEventTextShow(turn2Scr, GRADO_MSG_SCN_CH02_CHOICE_LEGITIMACY_OUTCOME_COUNCIL_DUESSEL_ACTIVE, 0);
+        idxCouRet = FindEventTextShow(turn2Scr, GRADO_MSG_SCN_CH02_CHOICE_LEGITIMACY_OUTCOME_COUNCIL_DUESSEL_RETIRED, 0);
+        idxWithdraw = FindEventTextShow(turn2Scr, GRADO_MSG_SCN_CH02_RODERICH_WITHDRAW, 0);
+
+        EXPECT(idxLoc > idxSkipLock);
+        EXPECT(idxLocAct > idxLoc);
+        EXPECT(idxLocRet > idxLocAct);
+        EXPECT(idxCou > idxLocRet);
+        EXPECT(idxCouAct > idxCou);
+        EXPECT(idxCouRet > idxCouAct);
+        EXPECT(idxWithdraw > idxCouRet);
+
+        for (duesselRetired = 0; duesselRetired <= 1; duesselRetired++)
+        {
+            static const u16 kChoices[2] = { GRADO_LEGITIMACY_LOCAL, GRADO_LEGITIMACY_COUNCIL };
+            for (branchIdx = 0; branchIdx < 2; branchIdx++)
+            {
+                u16 msgs[16];
+                u16 ch = kChoices[branchIdx];
+                int n;
+
+                ResetTestWorld(CHAPTER_L_2, 0);
+                GradoCh02_InitOpeningState();
+                if (duesselRetired)
+                    DisplayDefeatTalkForPid(GRADO_CHAR_DUESSEL);
+
+                sTestAutoMenuChoice = ch;
+                n = ExecuteTestEventScript(turn2Scr, msgs, 16);
+                sTestAutoMenuChoice = GRADO_LEGITIMACY_UNSET;
+
+                EXPECT(n == 10);
+                EXPECT(msgs[0] == (duesselRetired
+                    ? GRADO_MSG_SCN_CH02_RODERICH_CHALLENGE_DUESSEL_RETIRED
+                    : GRADO_MSG_SCN_CH02_RODERICH_CHALLENGE_DUESSEL_ACTIVE));
+                EXPECT(msgs[1] == GRADO_MSG_SCN_CH02_RODERICH_CHALLENGE_PART3);
+                EXPECT(msgs[2] == (duesselRetired
+                    ? GRADO_MSG_SCN_CH02_RODERICH_CHALLENGE_DUESSEL_RETIRED_2
+                    : GRADO_MSG_SCN_CH02_RODERICH_CHALLENGE_DUESSEL_ACTIVE_2));
+                EXPECT(msgs[3] == GRADO_MSG_SCN_CH02_OMEN_OATH);
+                EXPECT(msgs[4] == GRADO_MSG_SCN_CH02_CHOICE_LEGITIMACY_PART1);
+                EXPECT(msgs[5] == (duesselRetired
+                    ? GRADO_MSG_SCN_CH02_CHOICE_LEGITIMACY_DUESSEL_RETIRED
+                    : GRADO_MSG_SCN_CH02_CHOICE_LEGITIMACY_DUESSEL_ACTIVE));
+                EXPECT(msgs[6] == (ch == GRADO_LEGITIMACY_LOCAL
+                    ? GRADO_MSG_CHOICE_CH02_LEGITIMACY_LOCAL_CONFIRM
+                    : GRADO_MSG_CHOICE_CH02_LEGITIMACY_COUNCIL_CONFIRM));
+                EXPECT(msgs[7] == (ch == GRADO_LEGITIMACY_LOCAL
+                    ? GRADO_MSG_SCN_CH02_CHOICE_LEGITIMACY_OUTCOME_LOCAL
+                    : GRADO_MSG_SCN_CH02_CHOICE_LEGITIMACY_OUTCOME_COUNCIL));
+                EXPECT(msgs[8] == (ch == GRADO_LEGITIMACY_LOCAL
+                    ? (duesselRetired
+                        ? GRADO_MSG_SCN_CH02_CHOICE_LEGITIMACY_OUTCOME_LOCAL_DUESSEL_RETIRED
+                        : GRADO_MSG_SCN_CH02_CHOICE_LEGITIMACY_OUTCOME_LOCAL_DUESSEL_ACTIVE)
+                    : (duesselRetired
+                        ? GRADO_MSG_SCN_CH02_CHOICE_LEGITIMACY_OUTCOME_COUNCIL_DUESSEL_RETIRED
+                        : GRADO_MSG_SCN_CH02_CHOICE_LEGITIMACY_OUTCOME_COUNCIL_DUESSEL_ACTIVE)));
+                EXPECT(msgs[9] == (duesselRetired
+                    ? GRADO_MSG_SCN_CH02_RODERICH_WITHDRAW_NARRATION
+                    : GRADO_MSG_SCN_CH02_RODERICH_WITHDRAW));
+            }
+        }
+    }
+}
+
 int main(void)
 {
     static const int kDiffs[3] = { PLAY_FLAG_TUTORIAL, 0, PLAY_FLAG_HARD };
@@ -1494,6 +1851,7 @@ int main(void)
     }
     RunTestCh02RetreatAndSoftlockSafety();
     RunTestRound5Regressions();
+    RunTestRound6Regressions();
 
     printf("{\"status\":\"ok\",\"contracts\":[\"TEST-CH00-MAIN\",\"TEST-CH00-RETREAT\",\"TEST-CH00-STATE\",\"TEST-CH02-MAIN\",\"TEST-CH02-RETREAT\",\"TEST-CH02-STATE\"],\"choice_branches\":3,\"difficulties\":3}\n");
     return 0;

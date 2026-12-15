@@ -20,11 +20,14 @@ and **CH-02 ("The Three Houses of Grado" / 古拉德的三重权柄 / グラド�
     + garrison.
   - Opening ceremony, Turn 1 & Turn 2/3 reinforcement waves across
     Easy/Normal/Hard, boss damaged/Turn-4 aggro switch, Cortege protection &
-    retreat handling, Duessel defeat -> non-fatal retreat (`RETREAT_DUESSEL=1`,
-    `ACTIVE_DUESSEL=0`), Natasha defeat -> retreat (`RETREAT_NATASHA=1`),
-    Amelia defeat -> Game Over (`FLAG_GAME_OVER`), and boss-defeat clear
-    writing `EV_CH00_CLEARED=1`, `OMEN_CH00_FUNERAL_TREMOR=1`, and
-    `EV_CH00_CORTEGE_INTACT`.
+    retreat handling, Duessel defeat -> non-fatal retreat
+    (`GRADO_STATE_RETREAT_DUESSEL=1`), Natasha defeat -> retreat
+    (`GRADO_STATE_RETREAT_NATASHA=1`), Amelia defeat -> Game Over
+    (`EVFLAG_GAMEOVER`), and boss-defeat clear writing persistent
+    `GRADO_FLAG_CH00_CLEAR=1` and `GRADO_FLAG_CH00_OMEN=1` (surviving Normal
+    save/reload), while Cortege loss is recorded in CH-00 chapter-scoped
+    `GRADO_FLAG_CH00_CORTEGE_LOST` (consumed by `SCN-CH00-END-01` before
+    leaving CH-00).
 - **CH-02 Opening Politics & Choice (`examples/restoration-of-grado/src/ch02_events.c`):**
   - 16×12 `examples/restoration-of-grado/assets/maps/CH02.tmx` (`TileConfiguration5`
     with Assembly Hall dais `TERRAIN_THRONE` at `(14, 1)`), Prep screen
@@ -32,7 +35,7 @@ and **CH-02 ("The Three Houses of Grado" / 古拉德的三重权柄 / グラド�
     Duessel/Natasha already withdrew in CH-00.
   - Interactive 3-way legitimacy choice (`CHOICE-CH02-LEGITIMACY`: Central /
     Council / Local) backed by `TUTORIALTEXTBOXSTART` confirmation dialogues,
-    single-commit idempotency, immediate `GRADO_STATE_CHOICE_LEGITIMACY` +
+    single-commit idempotency, immediate `GRADO_STATE_LEGITIMACY` +
     faction/meter updates, and Roderich + Honor Guard withdrawal.
   - Dynamic Turn-3 shop activation, civic funds grant, Odo & Perrin
     recruitments, Ingrid alive vs. fallen ending branches (across all 3

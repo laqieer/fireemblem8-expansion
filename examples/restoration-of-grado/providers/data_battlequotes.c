@@ -62,27 +62,31 @@ CONST_DATA struct BattleTalkExtEnt gBattleTalkList[] = {
 };
 
 CONST_DATA struct DefeatTalkEnt gDefeatTalkList[] = {
-    /* Only Amelia's defeat sets EVFLAG_GAMEOVER (0x65). */
+    /* Only Amelia's defeat sets EVFLAG_GAMEOVER (0x65); conditional defeat events
+     * append Duessel's response only when Duessel is active while preserving Game Over. */
     {
         .pid = GRADO_CHAR_AMELIA,
         .route = CHAPTER_MODE_ANY,
         .chapter = CHAPTER_L_PROLOGUE,
         .flag = EVFLAG_GAMEOVER,
-        .msg = GRADO_MSG_SCN_CH00_GAMEOVER_AMELIA_PART1,
+        .msg = 0,
+        .event = EventScr_GradoCh00_GameOverAmelia,
     },
     {
         .pid = GRADO_CHAR_AMELIA,
         .route = CHAPTER_MODE_ANY,
         .chapter = CHAPTER_L_2,
         .flag = EVFLAG_GAMEOVER,
-        .msg = GRADO_MSG_SCN_CH02_GAMEOVER_AMELIA_PART1,
+        .msg = 0,
+        .event = EventScr_GradoCh02_GameOverAmelia,
     },
     {
         .pid = GRADO_CHAR_AMELIA,
         .route = CHAPTER_MODE_ANY,
         .chapter = 0xFF,
         .flag = EVFLAG_GAMEOVER,
-        .msg = GRADO_MSG_SCN_CH00_GAMEOVER_AMELIA_PART1,
+        .msg = 0,
+        .event = EventScr_GradoCh00_GameOverAmelia,
     },
     /* Core retirement: Duessel & Natasha retire without Game Over. */
     {

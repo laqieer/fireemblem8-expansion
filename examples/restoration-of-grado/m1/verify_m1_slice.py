@@ -536,12 +536,18 @@ def check_ch02_emulator(
         if (
             intro["gplayst+0x0e"] != 2
             or (intro["0x0300525c"] & 0x10) != 0x10
+            or (intro["0x0300525f"] & 0x04) != 0x04
             or intro["0x06005000"] != 0
             or intro["0x060050d0"] == 0
             or prep_ent["gplayst+0x08"] != 1500
             or (prep_ent["gplayst+0x14"] & 0x10) != 0x10
+            or (prep_ent["0x0300525c"] & 0x10) != 0x10
+            or (prep_ent["0x0300525f"] & 0x04) != 0x04
             or (prep_ent["0x03005270"] & 0x2000) != 0x2000
-            or prep_ent["gunitarrayblue+0xd8"] == 0
+            or prep_ent["gunitarrayblue+0x08"] == 0
+            or prep_ent["gunitarrayblue+0x50"] == 0
+            or prep_ent["gunitarrayblue+0x98"] == 0
+            or prep_ent["gunitarrayblue+0xe0"] == 0
         ):
             raise M1VerificationError("CH-00 -> CH-02 Prep transition or Grado title VRAM check failed")
 
@@ -558,6 +564,8 @@ def check_ch02_emulator(
             or pr_ok["gplayst+0x0e"] != 2
             or pr_ok["gplayst+0x08"] != 1500
             or (pr_ok["gplayst+0x14"] & 0x10) != 0x10
+            or (pr_ok["0x0300525c"] & 0x10) != 0x10
+            or (pr_ok["0x0300525f"] & 0x04) != 0x04
             or (pr_ok["0x03005270"] & 0x2000) != 0x2000
             or pr_ok["gbmst+0x14"] != 5
             or pr_ok["gbmst+0x16"] != 10

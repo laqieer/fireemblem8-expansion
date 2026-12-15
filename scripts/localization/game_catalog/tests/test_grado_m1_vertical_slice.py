@@ -204,24 +204,43 @@ class GradoM1VerticalSliceTests(unittest.TestCase):
                 for cp in data["checkpoints"]
             }
 
-        # 1. CH-00 clear -> CH-02 Intro Grado title VRAM + CH-02 Prep (1500G + Reva)
+        # 1. CH-00 clear -> CH-02 Intro Grado title VRAM + CH-02 Prep (1500G + Reva + Omen)
         intro = loaded["grado-m1-ch00-clear-to-ch02-prep"]["ch02_intro_grado_title"]
         prep_ent = loaded["grado-m1-ch00-clear-to-ch02-prep"]["ch02_prep_entered"]
         self.assertEqual(intro["gplayst+0x0e"], 2)
         self.assertEqual(intro["0x0300525c"] & 0x10, 0x10)
+        self.assertEqual(intro["0x0300525f"] & 0x04, 0x04)
         self.assertEqual(intro["0x06005000"], 0)
         self.assertNotEqual(intro["0x060050d0"], 0)
         self.assertEqual(prep_ent["gplayst+0x08"], 1500)
         self.assertEqual(prep_ent["gplayst+0x14"] & 0x10, 0x10)
-        self.assertNotEqual(prep_ent["gunitarrayblue+0xd8"], 0)
+        self.assertEqual(prep_ent["0x0300525c"] & 0x10, 0x10)
+        self.assertEqual(prep_ent["0x0300525f"] & 0x04, 0x04)
+        self.assertGreaterEqual(prep_ent["gunitarrayblue+0x08"], 1)
+        self.assertGreaterEqual(prep_ent["gunitarrayblue+0x50"], 8)
+        self.assertGreaterEqual(prep_ent["gunitarrayblue+0x98"], 1)
+        self.assertEqual(prep_ent["gunitarrayblue+0xe0"], 2)
 
-        # 2. Cold-boot Prep reload keeps 1500G (no double grant!) & matches SaveMenu Grado title VRAM
+        # 2. Cold-boot Prep reload keeps 1500G (no double grant!) & preserves CH00 clear/omen flags + title VRAM
         sm_vram = loaded["grado-m1-ch02-prep-reload-idempotent"]["savemenu_grado_title_vram"]
         pr_ok = loaded["grado-m1-ch02-prep-reload-idempotent"]["after_prep_reload_no_double_gold"]
         self.assertEqual(sm_vram["0x06016800"], 0)
         self.assertEqual(sm_vram["0x060168d0"], intro["0x060050d0"])
         self.assertEqual(pr_ok["gplayst+0x08"], 1500)
+        self.assertEqual(pr_ok["0x0300525c"] & 0x10, 0x10)
+        self.assertEqual(pr_ok["0x0300525f"] & 0x04, 0x04)
         self.assertEqual(pr_ok["0x03005270"] & 0x2000, 0x2000)
+
+        # Regression (4933158357): no M1 behavior baseline may pin absolute GBA ROM pointers (0x08000000..0x09FFFFFF).
+        for fp in sorted(fp_dir.glob("*.json")):
+            fp_data = json.loads(fp.read_text(encoding="utf-8"))
+            for cp in fp_data.get("checkpoints", []):
+                for pr in cp.get("probes", []):
+                    val = int(pr["value"], 0)
+                    self.assertFalse(
+                        0x08000000 <= val < 0x0A000000,
+                        f"{fp.name} checkpoint {cp['name']} probe {pr['address']} pins ROM pointer {pr['value']}",
+                    )
 
         # 3. Live Natasha retirement + choice persists across Target Suspend -> Cold-boot Resume
         rr = loaded["grado-m1-ch02-retire-resume"]["resumed_after_retire_and_choice"]
