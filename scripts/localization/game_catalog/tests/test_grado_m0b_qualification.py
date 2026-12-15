@@ -98,7 +98,7 @@ def _baseline_symbols(
         "gUnitArrayGreen": (0x0202DDCC, 1440),
         "gBattleActor": (0x0203A4EC, 128),
         "gBattleTarget": (0x0203A56C, 128),
-        "gGMData": (0x03005280, 164),
+        "gGMData": (0x03005280, 208),
         "gPermanentFlagBits": (0x03005250, 32),
         "gChapterFlagBits": (0x03005270, 16),
         "gGradoNarrativeCharacters": (0x08001800, 624),
@@ -446,6 +446,12 @@ class GradoM0bQualificationTests(unittest.TestCase):
                     "SECTIONS {\n"
                     "  .text 0x08000000 : { *(.text) }\n"
                     "  .data : { *(.data) __floating_end = .; }\n"
+                    "  .iwram 0x03005280 (NOLOAD) : {\n"
+                    "    gGMData = .;\n"
+                    "    . = . + 0xA4;\n"
+                    "    gUnk_78 = .;\n"
+                    "    . = . + 0x2C;\n"
+                    "  }\n"
                     "}\n",
                     encoding="ascii",
                 )
@@ -458,6 +464,11 @@ class GradoM0bQualificationTests(unittest.TestCase):
                 self.assertGreaterEqual(real_syms["__floating_end"][0], 0x08000000)
                 self.assertIn("gVal", real_syms)
                 self.assertGreater(real_syms["gVal"][1], 0)
+                # Interior alias gUnk_78 at gGMData + 0xA4 (164 B) must NOT truncate gGMData's
+                # compiler-derived sizeof(struct GMapData) == 208 B (4928256005).
+                self.assertIn("gGMData", real_syms)
+                self.assertIn("gUnk_78", real_syms)
+                self.assertEqual(real_syms["gGMData"][1], 208)
 
             # 2. Negative control: ROM free headroom below M1-M8 reserve must fail loudly.
             with (

@@ -1434,12 +1434,102 @@ def _read_elf_sections(elf_path: Path, readelf: str) -> list[dict[str, Any]]:
     return sections
 
 
-def _read_elf_symbols(elf_path: Path, nm: str) -> dict[str, tuple[int, int]]:
-    # Two-pass symbol extraction (4926643168):
-    #   1. `nm -S -n` emits EVERY symbol including zero-sized linker-defined symbols
-    #      (__floating_end, __locale_bank_end) that `--size-sort` omits at section end / ABS.
-    #   2. `nm -S --size-sort` supplies span-to-next-symbol sizes for linker-script PROVIDE
-    #      symbols (gGMData, gPermanentFlagBits, gChapterFlagBits) whose ELF st_size is 0.
+_COMPILER_TYPE_SIZE_CACHE: dict[Path, dict[str, int]] = {}
+
+
+def _measure_compiler_linker_symbol_sizes(repo_root: Path = REPO_ROOT) -> dict[str, int]:
+    """Query arm-none-eabi-gcc for exact aggregate sizes of zero-sized linker-provided symbols (4928256005).
+
+    Linker-script PROVIDE symbols such as gGMData have st_size == 0 and interior aliases
+    (e.g. gUnk_78 at +0xA4 = 164 B in linker/iwram.ld), so next-symbol span truncates
+    sizeof(struct GMapData) (208 B). Derive exact aggregate sizes from compiler type info.
+    """
+    import tempfile
+
+    repo_root = repo_root.resolve()
+    cached = _COMPILER_TYPE_SIZE_CACHE.get(repo_root)
+    if cached is not None:
+        return dict(cached)
+
+    arm_gcc = shutil.which("arm-none-eabi-gcc") or "arm-none-eabi-gcc"
+    arm_objcopy = shutil.which("arm-none-eabi-objcopy") or "arm-none-eabi-objcopy"
+    probe_c = (
+        '#include "global.h"\n'
+        '#include "worldmap.h"\n'
+        '#include "eventinfo.h"\n'
+        'const u32 gM0bSizes[3] = {\n'
+        '    (u32)sizeof(struct GMapData),\n'
+        '    32u, /* gPermanentFlagBits: 0x20-byte IWRAM buffer (linker/iwram.ld) */\n'
+        '    16u, /* gChapterFlagBits: 0x10-byte IWRAM buffer (linker/iwram.ld) */\n'
+        '};\n'
+    )
+    with tempfile.TemporaryDirectory(prefix="grado-m0b-sizeof-") as td:
+        td_p = Path(td)
+        src_p = td_p / "probe_sizes.c"
+        obj_p = td_p / "probe_sizes.o"
+        bin_p = td_p / "probe_sizes.bin"
+        src_p.write_text(probe_c, encoding="ascii")
+        cp = subprocess.run(
+            [
+                arm_gcc,
+                "-mcpu=arm7tdmi",
+                "-mthumb",
+                "-mthumb-interwork",
+                "-std=gnu11",
+                "-fgnu89-inline",
+                "-ffreestanding",
+                "-DMODERN=1",
+                "-DNONMATCHING=1",
+                "-I",
+                str(repo_root / "include"),
+                "-I",
+                str(repo_root),
+                "-c",
+                str(src_p),
+                "-o",
+                str(obj_p),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if cp.returncode != 0:
+            raise M0bQualificationError(
+                f"failed to query compiler aggregate sizes via {arm_gcc}: {cp.stderr or cp.stdout}"
+            )
+        cp_oc = subprocess.run(
+            [arm_objcopy, "-O", "binary", "-j", ".rodata", str(obj_p), str(bin_p)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if cp_oc.returncode != 0 or not bin_p.is_file() or bin_p.stat().st_size < 12:
+            raise M0bQualificationError(
+                f"failed to extract compiler aggregate sizes from {obj_p}: {cp_oc.stderr}"
+            )
+        gmap_sz, perm_sz, chap_sz = struct.unpack_from("<III", bin_p.read_bytes(), 0)
+    sizes = {
+        "gGMData": int(gmap_sz),
+        "gPermanentFlagBits": int(perm_sz),
+        "gChapterFlagBits": int(chap_sz),
+    }
+    _COMPILER_TYPE_SIZE_CACHE[repo_root] = sizes
+    return dict(sizes)
+
+
+def _read_elf_symbols(
+    elf_path: Path,
+    nm: str,
+    *,
+    repo_root: Path = REPO_ROOT,
+) -> dict[str, tuple[int, int]]:
+    # Authoritative ELF symbol extraction (4926643168, 4928256005):
+    #   1. `nm -S -n` emits EVERY symbol with its exact ELF st_size, including zero-sized
+    #      section-end symbols (__floating_end, __locale_bank_end) and linker PROVIDE
+    #      symbols (gGMData, gPermanentFlagBits, gChapterFlagBits).
+    #   2. For linker-provided aggregate symbols whose ELF st_size == 0, supply exact
+    #      compiler type sizes (e.g. sizeof(struct GMapData) == 208 B) rather than
+    #      `nm --size-sort` next-symbol spans, which interior aliases like gUnk_78 truncate!
     syms: dict[str, tuple[int, int]] = {}
     proc_n = subprocess.run(
         [nm, "-S", "-n", str(elf_path)],
@@ -1453,18 +1543,13 @@ def _read_elf_symbols(elf_path: Path, nm: str) -> dict[str, tuple[int, int]]:
             syms[parts[3]] = (int(parts[0], 16), int(parts[1], 16))
         elif len(parts) == 3 and parts[2] not in syms:
             syms[parts[2]] = (int(parts[0], 16), 0)
-    proc_sz = subprocess.run(
-        [nm, "-S", "--size-sort", str(elf_path)],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    for line in proc_sz.stdout.splitlines():
-        parts = line.split()
-        if len(parts) == 4:
-            name = parts[3]
-            if name not in syms or syms[name][1] == 0:
-                syms[name] = (int(parts[0], 16), int(parts[1], 16))
+    compiler_sizes: dict[str, int] | None = None
+    for sname in ("gGMData", "gPermanentFlagBits", "gChapterFlagBits"):
+        if sname in syms and syms[sname][1] == 0:
+            if compiler_sizes is None:
+                compiler_sizes = _measure_compiler_linker_symbol_sizes(repo_root)
+            if sname in compiler_sizes:
+                syms[sname] = (syms[sname][0], compiler_sizes[sname])
     return syms
 
 

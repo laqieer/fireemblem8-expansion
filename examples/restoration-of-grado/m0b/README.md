@@ -54,7 +54,7 @@ Non-locale ELF symbol parity and compiled ROM bindings verified identically acro
   - Blue: `gUnitArrayBlue = 4464 B` (62 live) / `UNIT_SAVE_AMOUNT_BLUE = 51` saved vs **26** Grado playable characters (+25 saved headroom; `BWL_ARRAY_NUM = 70 >= 26`)
   - Red: `gUnitArrayRed = 3600 B` (50 live) / `UNIT_SAVE_AMOUNT_RED = 50` saved vs **27** worst-case cumulative chapter enemy peak (`CH12.md`: 11 initial + 16 reinforcements; +23 saved headroom)
   - Green: `gUnitArrayGreen = 1440 B` (20 live) / `UNIT_SAVE_AMOUNT_GREEN = 10` saved vs **6** worst-case simultaneous green NPC peak (`CH18X` 5; `CH02` 3 + up to 2 flipped X3/X4; +4 saved headroom)
-- Live vs saved world-map capacities (`include/worldmap.h`, `include/bmsave.h`, `src/bmsave-gmap.c`, `gGMData = 164 B`):
+- Live vs saved world-map capacities (`include/worldmap.h`, `include/bmsave.h`, `src/bmsave-gmap.c`, `gGMData = 208 B` / `sizeof(struct GMapData)`):
   - World-map nodes: `29` live (`nodes[0x1D]`) / `29` saved (`GMapSaveInfo.nodes[8]` + `WriteWorldMapNodes`/`ReadWorldMapNodes` loop `0x1d`) vs **22** Grado chapters (+7 headroom; `WIN_ARRAY_NUM = 48 >= 22`)
   - World-map paths: `32` live (`openPaths[0x20]`) / `32` saved (`GMapSaveInfo.paths[4]` + `ReadWorldMapPaths` loop `0x20`) vs **21** campaign path edges (+11 headroom)
   - World-map units: `8` live (`units[8]`) / `7` saved (`GMapSaveInfo.units[7]` + `WriteWorldMapUnits`/`ReadWorldMapUnits` loop `7`) vs **1** active party (`FEAT-NO-GRIND`; +6 headroom)
