@@ -5196,6 +5196,59 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             self.assertIn(1, summary_rf_tr["special_transform_targets"])
             self.assertIn(2, summary_rf_tr["special_transform_targets"])
 
+            # (e) Round-56 (4930248293): cross-unit scalar global copied into a local variable preserves provenance:
+            src_ext.write_text('#include "global.h"\nconst int gSelectedId = 99;\n', encoding="ascii")
+            src.write_text(
+                '#include "global.h"\n'
+                "extern const int gSelectedId;\n"
+                "char *GetStringFromIndex(int index);\n"
+                "char *CopyGlobalBad(void) { int id = gSelectedId; int id2 = id; return GetStringFromIndex(id2); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (f) Round-56 (4930248396): local structs named `row` in different functions do NOT collide:
+            src_ext.write_text('#include "global.h"\nconst int gDummyExt = 0;\n', encoding="ascii")
+            src.write_text(
+                '#include "global.h"\n'
+                "struct ShopRow { int msgId; };\n"
+                "const u16 gShopDialogueOffsetLut[3] = { 0, 1, 2 };\n"
+                "void StartShopDialogue(int baseTextId, void *proc);\n"
+                "void FnOther(void) { struct ShopRow row = { 2 }; (void)row; }\n"
+                "void FnShopOk(void *proc) { struct ShopRow row = { 0 }; StartShopDialogue(row.msgId, proc); }\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
+            # (g) Round-56 (4930248483): data-relocation address escape of mutable scalar global fails closed:
+            src.write_text(
+                '#include "global.h"\n'
+                "int gEscId = 1;\n"
+                "int *gEscPtr = &gEscId;\n"
+                "char *GetStringFromIndex(int index);\n"
+                "void MutViaPtr(void) { *gEscPtr = 99; }\n"
+                "char *UseEscId(void) { return GetStringFromIndex(gEscId); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved non-constant write"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (h) Round-56 (4930248546): table-derived assignment to retained field enters shop validation:
+            src.write_text(
+                '#include "global.h"\n'
+                "struct ShopRow { int msgId; };\n"
+                "struct ShopRow gShopRow = { 0 };\n"
+                "const u16 gShopDialogueOffsetLut[3] = { 0, 1, 2 };\n"
+                "const int gBadBaseIds[1] = { 2 };\n"
+                "void StartShopDialogue(int baseTextId, void *proc);\n"
+                "void SetRowFromTable(int i) { gShopRow.msgId = gBadBaseIds[i]; }\n"
+                "void RunShopBad(void *proc) { StartShopDialogue(gShopRow.msgId, proc); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 35
+OBSERVATION_SCHEMA_VERSION = 36
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _UNKNOWN_QUEUE_TAG = "__unknown_queue__"
@@ -4874,7 +4874,11 @@ def _parse_tree_original(
                     ):
                         continue
                     local_fields.append({
-                        "symbol": f"<local:{vname}>",
+                        "symbol": (
+                            f"<local:{caller_fn}@{_resolve_ident_key(line_off + im_inc.start(), vname)[0][0]}:{vname}>"
+                            if vname in ident_decl_scopes
+                            else vname
+                        ),
                         "struct": disp_map.get(cur_struct, cur_struct) if cur_struct is not None else "<local>",
                         "field": fname,
                         "value": -1,
@@ -5194,6 +5198,16 @@ def _parse_tree_original(
             return False
 
         # Origin tuple: (sym, local_key, offset_delta, base_casts, outer_casts, guards_tuple, unresolved_expr, ptr_elem_spec)
+        def _local_owner_id(vname: str, at_pos: int) -> str:
+            """Return function- and declaration-scope-qualified owner key for local struct variables (4930248396)."""
+            d_sc = _resolve_ident_key(at_pos, vname)[0]
+            return f"{caller_fn}@{d_sc[0]}:{vname}"
+
+        def _local_owner_sym(vname: str, at_pos: int) -> str:
+            if vname in ident_decl_scopes:
+                return f"<local:{_local_owner_id(vname, at_pos)}>"
+            return vname
+
         scalar_table_events: dict[
             tuple[tuple[int, int], str],
             list[tuple[int, tuple[str, str | None, int, list[list[Any]], list[list[Any]], tuple[int, ...], str | None, tuple[int, bool] | None]]],
@@ -5202,6 +5216,10 @@ def _parse_tree_original(
         scalar_msg_field_events: dict[
             tuple[tuple[int, int], str],
             list[tuple[int, tuple[str, str | None, str | None, tuple[tuple[int, bool], ...]]]],
+        ] = {}
+        scalar_global_events: dict[
+            tuple[tuple[int, int], str],
+            list[tuple[int, tuple[str, int, list[list[Any]], list[list[Any]], bool, str]]],
         ] = {}
         scalar_unresolved_positions: dict[tuple[tuple[int, int], str], list[int]] = {}
         scalar_tainted_const_positions: dict[tuple[tuple[int, int], str], list[int]] = {}
@@ -5330,6 +5348,20 @@ def _parse_tree_original(
                     and s_base_casts[0][1] is False
                 ):
                     eff_outer.append(s_base_casts[0])
+                if s_ident not in ident_decl_scopes:
+                    # Preserve cross-unit/file-scope scalar global provenance through local copies (4930248293)
+                    # while keeping the copy edge so runtime parameter reassignments (`id = dyn;`) still fail closed.
+                    sg_rec = (
+                        s_ident,
+                        s_delta,
+                        list(s_base_casts),
+                        eff_outer,
+                        bool(any_unres or s_base_unres),
+                        raw_rhs.strip(),
+                    )
+                    sgb = scalar_global_events.setdefault(dest_key, [])
+                    if (assign_pos, sg_rec) not in sgb:
+                        sgb.append((assign_pos, sg_rec))
                 scalar_copy_edges.append(
                     (dest_key, src_key, s_delta, list(s_base_casts), eff_outer, any_unres or s_base_unres, raw_rhs.strip(), assign_pos)
                 )
@@ -5371,7 +5403,7 @@ def _parse_tree_original(
                         if ls_keys:
                             mf_struct_hint = disp_map.get(ls_keys[0], ls_keys[0])
                         if "->" not in op:
-                            mf_owner_sym = f"<local:{bv}>" if bv in ident_decl_scopes else bv
+                            mf_owner_sym = _local_owner_sym(bv, assign_pos)
                     mfb = scalar_msg_field_events.setdefault(dest_key, [])
                     mf_casts = tuple((int(c[0]), bool(c[1])) for c in all_casts)
                     mf_rec = (mf_fname, mf_owner_sym, mf_struct_hint, mf_casts)
@@ -5528,6 +5560,38 @@ def _parse_tree_original(
                             if (assign_pos, composed) not in mfb:
                                 mfb.append((assign_pos, composed))
                                 progressed = True
+                src_sglobals = [
+                    sg for (sp, sg) in scalar_global_events.get(src_key, ())
+                    if _scalar_def_reaches(sp, assign_pos, src_key)
+                ]
+                if src_sglobals:
+                    sgb = scalar_global_events.setdefault(dest_key, [])
+                    for sg_sym, sg_delta, sg_bc, sg_oc, sg_unres, sg_raw in src_sglobals:
+                        if sg_unres or s_unres:
+                            c_sg = (sg_sym, 0, [], [], True, raw_s)
+                        elif s_delta == 0:
+                            c_sg = (
+                                sg_sym,
+                                sg_delta,
+                                list(sg_bc),
+                                list(s_outer_casts) + list(s_base_casts) + list(sg_oc),
+                                False,
+                                sg_raw,
+                            )
+                        elif not sg_oc and not s_base_casts:
+                            c_sg = (
+                                sg_sym,
+                                sg_delta + s_delta,
+                                list(sg_bc),
+                                list(s_outer_casts),
+                                False,
+                                sg_raw,
+                            )
+                        else:
+                            c_sg = (sg_sym, 0, [], [], True, raw_s)
+                        if (assign_pos, c_sg) not in sgb:
+                            sgb.append((assign_pos, c_sg))
+                            progressed = True
                 if any(_scalar_def_reaches(mp, assign_pos, src_key) for mp in mutated_scalar_positions.get(src_key, ())) or any(
                     _scalar_def_reaches(ep, assign_pos, None)
                     for ep in addr_escaped_scalar_positions.get(src_key, ())
@@ -5947,11 +6011,12 @@ def _parse_tree_original(
         # Walk local struct brace initializers now that local arrays, ptr_aliases, and
         # scalar_table_origins are populated (4924412739).
         for init_pos, vname, tkeys, brace_body, is_arr in pending_struct_inits:
+            owner_key = _local_owner_id(vname, init_pos)
             for tkey in tkeys:
                 _walk_struct_initializer(
                     brace_body,
                     struct_name=tkey,
-                    vname=vname,
+                    vname=owner_key,
                     valid_map=valid_map,
                     excluded_map=excluded_map,
                     member_struct_types=nested_types,
@@ -5961,8 +6026,8 @@ def _parse_tree_original(
                     display_names=disp_map,
                     member_byte_signed=member_byte_signed,
                     plain_char_signed=plain_char_signed,
-                    on_field_expr=lambda lbl, fn, expr, _vn=vname, _ip=init_pos: _record_field_value_expr(
-                        f"<local:{_vn}>", lbl, fn, expr, _ip, strict_unresolved=True
+                    on_field_expr=lambda lbl, fn, expr, _ok=owner_key, _ip=init_pos: _record_field_value_expr(
+                        f"<local:{_ok}>", lbl, fn, expr, _ip, strict_unresolved=True
                     ),
                 )
 
@@ -5992,9 +6057,7 @@ def _parse_tree_original(
                 ):
                     continue
                 struct_label = disp_map.get(cur_struct, cur_struct) if cur_struct is not None else "<local>"
-                owner_sym_label = (
-                    f"<local:{vname}>" if vname in ident_decl_scopes else vname
-                )
+                owner_sym_label = _local_owner_sym(vname, assign_pos)
                 if assign_op != "=":
                     local_fields.append({
                         "symbol": owner_sym_label,
@@ -6465,8 +6528,81 @@ def _parse_tree_original(
                                 if call_reaches_string_transform:
                                     sc_entry["special_transform"] = True
                                 direct_calls.append(sc_entry)
+                        # Also emit any reaching cross-unit scalar global origins on the same local (4930248293).
+                        for sg_sym, sg_delta, sg_bc, sg_oc, sg_unres, sg_raw in [
+                            sg for (sp, sg) in scalar_global_events.get(s_vkey, ())
+                            if _scalar_def_reaches(sp, call_pos, s_vkey)
+                        ]:
+                            sg_c_ref: dict[str, Any] = {
+                                "caller": caller_fn,
+                                "function": func_name,
+                                "arg_index": arg_index,
+                                "symbol": sg_sym,
+                                "local_key": None,
+                                "is_shop": is_shop,
+                                "is_scalar_global": True,
+                                "offset_delta": sg_delta + use_delta,
+                            }
+                            if sg_unres or any_unresolved_cast or s_base_unres or (use_delta != 0 and (sg_oc or s_base_casts)):
+                                sg_c_ref["unresolved_expr"] = raw_operand.strip()
+                            else:
+                                eff_bc = list(sg_bc)
+                                eff_oc = list(eff_outer_casts) + list(s_base_casts) + list(sg_oc)
+                                if eff_bc:
+                                    sg_c_ref["base_casts"] = eff_bc
+                                if eff_oc:
+                                    sg_c_ref["casts"] = eff_oc
+                                if sc_guards:
+                                    sg_c_ref["guarded_sentinels"] = sc_guards
+                            if call_reaches_string_transform:
+                                sg_c_ref["special_transform"] = True
+                            array_call_refs.append(sg_c_ref)
                         return
                     if s_vkey is not None:
+                        reaching_sg = [
+                            sg for (sp, sg) in scalar_global_events.get(s_vkey, ())
+                            if _scalar_def_reaches(sp, call_pos, s_vkey)
+                        ]
+                        if reaching_sg:
+                            sc_guards_sg = _dominating_scalar_excluded_sentinels(
+                                masked_block,
+                                call_pos,
+                                s_ident,
+                                min_guard_pos=s_vkey[0][0],
+                                enclosing_call_scopes=call_enclosing,
+                                ident_decl_scopes=ident_decl_scopes,
+                            )
+                            eff_outer_sg = list(all_casts)
+                            for sg_sym, sg_delta, sg_bc, sg_oc, sg_unres, sg_raw in reaching_sg:
+                                sg_c_ref2: dict[str, Any] = {
+                                    "caller": caller_fn,
+                                    "function": func_name,
+                                    "arg_index": arg_index,
+                                    "symbol": sg_sym,
+                                    "local_key": None,
+                                    "is_shop": is_shop,
+                                    "is_scalar_global": True,
+                                    "offset_delta": sg_delta + use_delta,
+                                }
+                                if sg_unres or any_unresolved_cast or s_base_unres or (use_delta != 0 and (sg_oc or s_base_casts)):
+                                    sg_c_ref2["unresolved_expr"] = raw_operand.strip()
+                                else:
+                                    if sg_bc:
+                                        sg_c_ref2["base_casts"] = list(sg_bc)
+                                    eff_oc2 = eff_outer_sg + list(s_base_casts) + list(sg_oc)
+                                    if eff_oc2:
+                                        sg_c_ref2["casts"] = eff_oc2
+                                    if sc_guards_sg:
+                                        sg_c_ref2["guarded_sentinels"] = sc_guards_sg
+                                if call_reaches_string_transform:
+                                    sg_c_ref2["special_transform"] = True
+                                array_call_refs.append(sg_c_ref2)
+                            reaching_mf_chk = [
+                                mf for (sp, mf) in scalar_msg_field_events.get(s_vkey, ())
+                                if _scalar_def_reaches(sp, call_pos, s_vkey)
+                            ]
+                            if not reaching_mf_chk:
+                                return
                         reaching_mf = [
                             mf for (sp, mf) in scalar_msg_field_events.get(s_vkey, ())
                             if _scalar_def_reaches(sp, call_pos, s_vkey)
@@ -6570,7 +6706,7 @@ def _parse_tree_original(
                                 if sls:
                                     sf_struct = disp_map.get(sls[0], sls[0])
                                 if "->" not in operand:
-                                    sf_owner = f"<local:{sbv}>" if sbv in ident_decl_scopes else sbv
+                                    sf_owner = _local_owner_sym(sbv, call_pos)
                             shop_f_ref: dict[str, Any] = {
                                 "caller": caller_fn,
                                 "function": func_name,
@@ -6956,6 +7092,8 @@ def observe_compile_unit(
         global_integer_arrays: dict[str, list[int]] = {}
         integer_scalars: dict[str, int] = {}
         global_integer_scalars: dict[str, int] = {}
+        unit_mutable_scalars: set[str] = set()
+        global_mutable_scalars: set[str] = set()
         unit_mutable_arrays: set[str] = set()
         global_mutable_arrays: set[str] = set()
         unit_incbin_arrays: set[str] = set()
@@ -7103,10 +7241,13 @@ def observe_compile_unit(
                                 global_relocated_arrays.add(name)
                     else:
                         # Extract scalar integer globals (e.g. `CONST_DATA int gMid_Lv = 0x4E7` in
-                        # src/statscreen.c:2910 and mutable globals, 4929398130, 4929698889).
+                        # src/statscreen.c:2910 and mutable globals, 4929398130, 4929698889, 4930248483).
                         sc_spec = _scalar_int_spec(dies, type_off)
                         if sc_spec is not None and sc_spec[0] in (1, 2, 4):
                             sc_sz, sc_signed = sc_spec
+                            is_mutable_sc = bool(sec["flags"] & 0x1) and not _is_dwarf_const_type(
+                                dies, type_off
+                            )
                             if not _has_reloc(rset, 0, sc_sz):
                                 sc_val = (
                                     0
@@ -7115,8 +7256,12 @@ def observe_compile_unit(
                                 )
                                 if name in referenced_arrays:
                                     integer_scalars[name] = sc_val
+                                    if is_mutable_sc:
+                                        unit_mutable_scalars.add(name)
                                 if is_global:
                                     global_integer_scalars[name] = sc_val
+                                    if is_mutable_sc:
+                                        global_mutable_scalars.add(name)
                 # Extract finite integer-array members of struct/union/array-of-struct symbols (4927398506).
                 need_member_arrays = is_global or any(
                     r.startswith(f"{name}.") or r.startswith(f"{name}[].")
@@ -7299,6 +7444,41 @@ def observe_compile_unit(
         # in mutable-table escape analysis while preserving local/global symbol binding.
         data_escaped_local: set[str] = set()
         data_escaped_global: set[str] = set()
+        # Collect ELF data-relocation escapes (`int *p = &gId;`, `static int *p = &sId;`),
+        # recording holder symbol so read-only struct label tables like vanilla
+        # `gManimLevelUpLabelInfoList` (`.msg = { &gMid_Lv, &gMid_Lv }`, only ever
+        # dereferenced for reading) do not false-positive while ANY top-level pointer
+        # variable or mutated/copied/passed struct table fails closed (4930248483).
+        struct_holder_names: set[str] = set()
+        for die in dies.values():
+            if die["tag"] != "DW_TAG_variable":
+                continue
+            dname = _die_name(dies, die)
+            dtype = _die_type_ref(dies, die)
+            if not dname or dtype is None:
+                continue
+            # Unwrap typedef/const/array to check if the data object is a struct/union table.
+            cur_t: int | None = dtype
+            seen_t: set[int] = set()
+            while cur_t is not None and cur_t in dies and cur_t not in seen_t:
+                seen_t.add(cur_t)
+                td = dies[cur_t]
+                if td["tag"] in (
+                    "DW_TAG_typedef",
+                    "DW_TAG_const_type",
+                    "DW_TAG_volatile_type",
+                    "DW_TAG_array_type",
+                ):
+                    cur_t = _die_type_ref(dies, td)
+                    continue
+                break
+            if cur_t is not None and cur_t in dies and dies[cur_t]["tag"] in ("DW_TAG_structure_type", "DW_TAG_union_type"):
+                struct_holder_names.add(dname)
+
+        data_scalar_escaped_local: set[str] = set()
+        data_scalar_escaped_global: set[str] = set()
+        data_scalar_struct_edges_local: list[tuple[str, str]] = []
+        data_scalar_struct_edges_global: list[tuple[str, str]] = []
         for sec_idx, sec_rmap in relocs.items():
             if not (0 < sec_idx < len(sections)):
                 continue
@@ -7308,6 +7488,13 @@ def observe_compile_unit(
                 continue
             rsec_data = rsec["data"]
             for r_off, (r_sym_idx, r_sym_name, r_sym_type, r_sym_shndx, _r_sym_val) in sec_rmap.items():
+                holder_name: str | None = None
+                for (h_shndx, h_off), h_cand in elf_by_loc.items():
+                    if h_shndx == sec_idx and h_off <= r_off < h_off + h_cand["size"]:
+                        holder_name = h_cand["name"]
+                        break
+                t_name: str | None = None
+                t_is_local = False
                 if r_sym_type == 3 and 0 < r_sym_shndx < len(sections):  # STT_SECTION
                     if r_off + 4 <= len(rsec_data):
                         (addend,) = struct.unpack_from("<I", rsec_data, r_off)
@@ -7319,23 +7506,61 @@ def observe_compile_unit(
                                     target_sym = cand
                                     break
                         if target_sym is not None:
-                            if target_sym["bind"] == 0:
-                                data_escaped_local.add(target_sym["name"])
-                            else:
-                                data_escaped_global.add(target_sym["name"])
+                            t_name = target_sym["name"]
+                            t_is_local = target_sym["bind"] == 0
                 elif r_sym_name and not r_sym_name.startswith("$"):
                     sym_rec = symbols[r_sym_idx] if r_sym_idx < len(symbols) else None
                     if sym_rec is not None and sym_rec["type"] in (0, 1):
-                        if sym_rec["bind"] == 0:
-                            data_escaped_local.add(r_sym_name)
+                        t_name = r_sym_name
+                        t_is_local = sym_rec["bind"] == 0
+                if t_name is not None:
+                    if t_is_local:
+                        data_escaped_local.add(t_name)
+                        if holder_name in struct_holder_names:
+                            data_scalar_struct_edges_local.append((holder_name, t_name))
                         else:
-                            data_escaped_global.add(r_sym_name)
+                            data_scalar_escaped_local.add(t_name)
+                    else:
+                        data_escaped_global.add(t_name)
+                        if holder_name in struct_holder_names:
+                            data_scalar_struct_edges_global.append((holder_name, t_name))
+                        else:
+                            data_scalar_escaped_global.add(t_name)
+
+        # Any struct table holder whose pointer field is ever written through, copied, or passed
+        # to a function (i.e. appears in a pointer-write/copy/call escape) escapes its target scalar too!
+        mutated_struct_holders: set[str] = set()
+        if dump_text:
+            for sh_name in struct_holder_names:
+                if sh_name not in dump_text:
+                    continue
+                sh_esc = re.escape(sh_name)
+                if re.search(rf"\*\s*\(?[^;=\n]*\b{sh_esc}\b[^;=\n]*\)\s*=(?!=)", dump_text) or re.search(
+                    rf"\b{sh_esc}\b\s*(?:\[[^\]]*\]|\.\w+|->\w+)+\s*(?:\+\+|--|[+\-*/%&|^]?=(?!=))",
+                    dump_text,
+                ) or re.search(
+                    rf"\*\s*[A-Za-z_]\w*\s*=\s*[^;]*\b{sh_esc}\b[^;]*;",
+                    dump_text,
+                ):
+                    mutated_struct_holders.add(sh_name)
+        for h_nm, t_nm in data_scalar_struct_edges_local:
+            if h_nm in mutated_struct_holders:
+                data_scalar_escaped_local.add(t_nm)
+        for h_nm, t_nm in data_scalar_struct_edges_global:
+            if h_nm in mutated_struct_holders:
+                data_scalar_escaped_global.add(t_nm)
 
         unresolved_set = set(unresolved_local_arrays)
         escaped_set = set(escaped_global_idents)
         for esc_name in escaped_set | data_escaped_local | data_escaped_global:
             if esc_name in unit_mutable_arrays:
                 unresolved_set.add(f"<global>::{esc_name}")
+        # Scalar globals do NOT decay to pointers when passed by value (e.g. GetStringFromIndex(gSelectedId));
+        # only explicit `&sym` (already tracked in _parse_tree_original) and non-readonly ELF data relocations
+        # (`int *p = &gId;`, or a mutated/copied struct pointer table, 4930248483) escape a mutable scalar's address.
+        for esc_name in data_scalar_escaped_local | data_scalar_escaped_global:
+            if esc_name in unit_mutable_scalars:
+                unresolved_set.add(f"<scalar_global>::{esc_name}")
         unresolved_local_arrays = sorted(unresolved_set)
         written_global_names = (
             {
@@ -7348,6 +7573,16 @@ def observe_compile_unit(
                 for k in unresolved_set
                 if k.startswith("<global>::")
             }
+            | {
+                k[len("<scalar_global>::"):]
+                for k in local_integer_arrays
+                if k.startswith("<scalar_global>::")
+            }
+            | {
+                k[len("<scalar_global>::"):]
+                for k in unresolved_set
+                if k.startswith("<scalar_global>::")
+            }
             | escaped_set
             | data_escaped_local
         )
@@ -7356,6 +7591,7 @@ def observe_compile_unit(
             ((escaped_set & elf_external_names) | data_escaped_global)
             - unit_static_defined_names
         )
+        data_escaped_globals = sorted(data_scalar_escaped_global - unit_static_defined_names)
 
     effective_use_preprocessed = bool(use_preprocessed and unit["preprocessor_argv"])
     selected_source_file = (
@@ -7410,7 +7646,9 @@ def observe_compile_unit(
             if (spec := dwarf_arr_elem_specs.get((None, sym))) is not None
         },
         "mutable_global_arrays": sorted(global_mutable_arrays),
+        "mutable_global_scalars": sorted(global_mutable_scalars),
         "escaped_globals": escaped_globals,
+        "data_escaped_globals": data_escaped_globals,
         "static_written_symbols": static_written_symbols,
         "incbin_stubbed_arrays": sorted(unit_incbin_arrays),
         "global_incbin_stubbed_arrays": sorted(global_incbin_arrays),
@@ -7672,7 +7910,9 @@ def validate_compiled_references(
     global_scalars: dict[str, tuple[str, int]] = {}
     global_array_elem_specs: dict[str, tuple[int, bool]] = {}
     global_mutable_arrays: set[str] = set()
+    global_mutable_scalars: set[str] = set()
     global_escaped_symbols: dict[str, str] = {}
+    global_data_escaped_symbols: dict[str, str] = {}
     global_incbin_arrays_map: dict[str, str] = {}
     global_relocated_arrays_map: dict[str, str] = {}
     global_const_writes: dict[str, list[int]] = {}
@@ -7694,12 +7934,22 @@ def validate_compiled_references(
                 global_array_elem_specs[sym] = (int(espec[0]), bool(espec[1]))
         for sym in obs.get("mutable_global_arrays", ()):
             global_mutable_arrays.add(sym)
+        for sym in obs.get("mutable_global_scalars", ()):
+            global_mutable_scalars.add(sym)
         for sym in obs.get("escaped_globals", ()):
             if sym in obs_static_syms or (
                 sym in obs_unit_arrays and sym not in obs_global_arrays
+            ) or (
+                sym in obs_unit_scalars and sym not in obs_global_scalars
             ):
                 continue
             global_escaped_symbols.setdefault(sym, obs["selected_source"])
+        for sym in obs.get("data_escaped_globals", ()):
+            if sym in obs_static_syms or (
+                sym in obs_unit_scalars and sym not in obs_global_scalars
+            ):
+                continue
+            global_data_escaped_symbols.setdefault(sym, obs["selected_source"])
         for sym in obs.get("global_incbin_stubbed_arrays", ()):
             global_incbin_arrays_map[sym] = obs["selected_source"]
         for sym in obs.get("global_relocated_integer_arrays", ()):
@@ -7742,6 +7992,8 @@ def validate_compiled_references(
                 global_scalar_nonconst_writes.setdefault(ssym, obs["selected_source"])
     for sym in global_mutable_arrays & global_escaped_symbols.keys():
         global_nonconst_writes.setdefault(sym, global_escaped_symbols[sym])
+    for sym in global_mutable_scalars & global_data_escaped_symbols.keys():
+        global_scalar_nonconst_writes.setdefault(sym, global_data_escaped_symbols[sym])
 
     def _require_active(value: int, source: str, desc: str) -> None:
         if not (0 <= value < target_count):
@@ -8073,6 +8325,54 @@ def validate_compiled_references(
                             rv = int(rf["value"])
                             if rv not in rf_vals:
                                 rf_vals.append(rv)
+                    # Also include matching table-derived assignments (`field_table_refs`) with
+                    # their own casts and sentinel guards before applying wrapper offsets (4930248546).
+                    for ft in any_obs.get("field_table_refs", ()):
+                        if ft.get("unresolved_expr"):
+                            continue
+                        ft_raw = str(ft.get("field", ""))
+                        if ft_raw != rf_name and ft_raw.split("[", 1)[0] != rf_name:
+                            continue
+                        if rf_struct_hint and ft.get("struct") and ft.get("struct") != rf_struct_hint:
+                            continue
+                        if rf_owner_sym:
+                            ft_sym = ft.get("field_symbol")
+                            if ft_sym and ft_sym != rf_owner_sym:
+                                continue
+                        ft_tsym = ft["symbol"]
+                        ft_lkey = ft.get("local_key")
+                        ft_larr = any_obs.get("local_integer_arrays", {})
+                        ft_uarr = any_obs.get("integer_arrays", {})
+                        if ft_lkey is not None and ft_lkey in ft_larr:
+                            ft_vals = ft_larr[ft_lkey]
+                        elif ft_tsym in ft_uarr:
+                            ft_vals = list(ft_uarr[ft_tsym]) + [
+                                v for v in (
+                                    global_const_writes.get(ft_tsym, ())
+                                    if ft_tsym in any_obs.get("global_integer_arrays", {})
+                                    else ft_larr.get(f"<global>::{ft_tsym}", ())
+                                )
+                                if v not in ft_uarr[ft_tsym]
+                            ]
+                        elif ft_tsym in global_arrays:
+                            ft_base = global_arrays[ft_tsym][1]
+                            ft_vals = list(ft_base) + [
+                                v for v in global_const_writes.get(ft_tsym, ()) if v not in ft_base
+                            ]
+                        elif f"<global>::{ft_tsym}" in ft_larr:
+                            ft_vals = [0] + [v for v in ft_larr[f"<global>::{ft_tsym}"] if v != 0]
+                        else:
+                            ft_vals = ()
+                        ft_guarded = set(ft.get("guarded_sentinels", ()))
+                        ft_delta = int(ft.get("offset_delta", 0))
+                        ft_bc = ft.get("base_casts", ())
+                        ft_oc = ft.get("casts", ())
+                        for fv in ft_vals:
+                            if fv in ft_guarded:
+                                continue
+                            fe = _apply_c_int_casts(_apply_c_int_casts(fv, ft_bc) + ft_delta, ft_oc)
+                            if fe not in rf_vals:
+                                rf_vals.append(fe)
                 if not rf_vals:
                     if not ref.get("provenance_only"):
                         raise CompiledInputError(
