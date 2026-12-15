@@ -728,12 +728,33 @@ def _encode_inserted_newline(payload: bytes, offset: int) -> bytes:
 
 _NATIVE_BOX_HANDLED_CONTROLS = frozenset((
     0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
-    0x12, 0x13, 0x14, 0x18, 0x19, 0x1F,
+    0x12, 0x13, 0x14, 0x18, 0x19,
 ))
 _NATIVE_CG_HANDLED_CONTROLS = frozenset((
     0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
-    0x16, 0x17, 0x18, 0x19, 0x1F,
+    0x16, 0x17, 0x18, 0x19,
 ))
+
+
+def _uses_bytewise_ascii_system_renderer(
+    metrics: WidthMetrics, renderer: TextRenderer
+) -> bool:
+    """Return True when System Text_DrawString routes to byte-wise Text_DrawStringASCII.
+
+    In src/fontgrp.c:407-410 & 814-850, Text_UsesLocalizedFont() is FALSE for English
+    even in multi-locale EU/CJK builds, so English TextRenderer.TEXT always draws bytes.
+    """
+    return renderer == TextRenderer.TEXT and (
+        metrics.is_native_english or metrics.locale == "en"
+    )
+
+
+def _strip_trailing_msg_terminators(payload: bytes) -> bytes:
+    """Strip trailing 0x1F ([.]) runs before NUL, mirroring src/msg.c:SetMsgTerminator."""
+    has_nul = payload.endswith(b"\x00")
+    body = payload[:-1] if has_nul else payload
+    trimmed = body.rstrip(b"\x1f")
+    return trimmed + (b"\x00" if has_nul else b"")
 
 
 def _native_raw_control_width(
@@ -745,7 +766,8 @@ def _native_raw_control_width(
     source_name: str,
 ) -> int:
     """Return raw glyph advance drawn for unhandled native-English controls in TEXT/BOX/CG."""
-    if not metrics.is_native_english:
+    is_en_sys = _uses_bytewise_ascii_system_renderer(metrics, renderer)
+    if not is_en_sys and not metrics.is_native_english:
         return 0
     if renderer not in (
         TextRenderer.TEXT,
@@ -774,7 +796,7 @@ def _native_raw_control_width(
     else:
         return 0
 
-    if renderer == TextRenderer.TEXT:
+    if is_en_sys:
         if (token.kind == "control" and token.control != 0x01) or (
             token.kind == "extended" and token.scalar is not None
         ):
@@ -782,8 +804,9 @@ def _native_raw_control_width(
         return 0
 
     # Native English BoxDialogue (src/helpbox.c) and CgText (src/cgtext.c):
-    # unhandled single-byte controls fall through to Text_DrawCharacter / GetCharTextLen
-    # as raw glyphs, and 3-byte 0x80 controls (str += 2) draw their trailing 3rd byte.
+    # unhandled single-byte controls (including interior 0x1F) fall through to
+    # Text_DrawCharacter / GetCharTextLen as raw glyphs, and 3-byte 0x80 controls
+    # (str += 2) draw their trailing 3rd byte.
     handled = (
         _NATIVE_CG_HANDLED_CONTROLS
         if renderer in (TextRenderer.CG, TextRenderer.CG_MEASURE)
@@ -983,8 +1006,8 @@ def validate_token_widths(
             saw_visible = True
             max_physical_row_used = max(max_physical_row_used, physical_row + 1)
             continue
-        if _is_substitution_token(token) and not (
-            renderer == TextRenderer.TEXT and metrics.is_native_english
+        if _is_substitution_token(token) and not _uses_bytewise_ascii_system_renderer(
+            metrics, renderer
         ):
             sub_px = _substitution_advance(
                 token,
@@ -1000,11 +1023,26 @@ def validate_token_widths(
             # Non-UTF-8 StartHelpBoxExtInternal / ApplyHelpBoxContentSize_bug premeasure
             # via GetStringTextBox / HelpBoxDescriptionHasVisibleContent -> GetStringTextLenASCII
             # (src/fontgrp.c:1230-1241), which indexes gActiveFont->glyphs[b] without a NULL
-            # guard for every byte except 0x00 and 0x01. Only 0x1F ([.]) has a real 0px spacer
-            # glyph; 0x04 ([....]) is NULL and crashes premeasurement before scrolling skips it.
-            # Supported substitutions (0x80 0x12..0x15/0x20/0x22) are expanded first by
-            # StringInsertSpecialPrefixIfNeeded and handled above; reject all other controls.
-            if token.kind == "control" and token.control not in (0x01, 0x1F):
+            # guard for every byte except 0x00 and 0x01. Trailing 0x1F runs are stripped by
+            # SetMsgTerminator before premeasurement; any remaining interior 0x1F MUST have
+            # a valid glyph in the selected font and contributes its real advance width.
+            if token.kind == "control" and token.control == 0x1F:
+                if 0x1F not in metrics.ascii_widths:
+                    raise TextWidthContractError(
+                        f"{source_name}: interior 0x1F glyph is missing in non-UTF-8 HelpBox"
+                    )
+                adv_1f = metrics.ascii_widths[0x1F]
+                if adv_1f:
+                    width += adv_1f
+                    saw_visible = True
+                    max_physical_row_used = max(max_physical_row_used, physical_row + 1)
+                    max_width = max(max_width, width)
+                    if max_pixels is not None and width > max_pixels:
+                        raise TextWidthContractError(
+                            f"{source_name}: rendered line is {width}px, exceeding {max_pixels}px"
+                        )
+                continue
+            if token.kind == "control" and token.control != 0x01:
                 raise TextWidthContractError(
                     f"{source_name}: control opcode 0x{token.control:02X} is unsupported "
                     "in non-UTF-8 HelpBox"
@@ -1014,13 +1052,16 @@ def validate_token_widths(
                     f"{source_name}: extended control 0x80 0x{token.scalar:02X} is unsupported "
                     "in non-UTF-8 HelpBox"
                 )
-        elif renderer in (
-            TextRenderer.TEXT,
-            TextRenderer.BOX,
-            TextRenderer.BOX_MEASURE,
-            TextRenderer.CG,
-            TextRenderer.CG_MEASURE,
-        ) and metrics.is_native_english:
+        elif _uses_bytewise_ascii_system_renderer(metrics, renderer) or (
+            renderer
+            in (
+                TextRenderer.BOX,
+                TextRenderer.BOX_MEASURE,
+                TextRenderer.CG,
+                TextRenderer.CG_MEASURE,
+            )
+            and metrics.is_native_english
+        ):
             adv = _native_raw_control_width(
                 token,
                 metrics=metrics,
@@ -1038,7 +1079,7 @@ def validate_token_widths(
                         f"{source_name}: rendered line is {width}px, exceeding {max_pixels}px"
                     )
                 continue
-            if renderer == TextRenderer.TEXT and (
+            if _uses_bytewise_ascii_system_renderer(metrics, renderer) and (
                 (token.kind == "control" and token.control != 0x01)
                 or (token.kind == "extended" and token.scalar is not None)
             ):
@@ -1096,13 +1137,26 @@ def validate_payload_width(
 ) -> Dict[str, int]:
     """Reject any control-delimited rendered line exceeding its VWF or row limit."""
 
+    tokens = list(
+        _tokenize_payload(
+            payload, source_name=source_name, native_english=metrics.is_native_english
+        )
+    )
+    if metrics.is_native_english or metrics.locale == "en":
+        # Mirror src/msg.c:SetMsgTerminator on token boundaries so trailing standalone
+        # 0x1F ([.]) control runs are stripped without corrupting extended 0x80 0x1F!
+        while tokens and tokens[-1].kind == "control" and tokens[-1].control == 0x1F:
+            tokens.pop()
     if renderer == TextRenderer.HELPBOX and metrics.is_native_english:
-        # Validate the raw non-UTF-8 byte stream before tokenization: allow supported
+        # Validate the raw non-UTF-8 byte stream on tokenized bounds: allow supported
         # special-transform substitutions (0x80 0x12..0x15, 0x20 [Tact], 0x22 [Item],
         # expanded by StringInsertSpecialPrefixIfNeeded before measurement/drawing),
         # while rejecting all other extended controls (e.g. 0x80 0x01) and unsupported
         # single-byte controls that trigger NULL glyph dereference in GetStringTextLenASCII.
-        body = payload[:-1] if payload.endswith(b"\x00") else payload
+        # Interior 0x1F bytes remaining after SetMsgTerminator trailing-run stripping require
+        # an actual glyph entry in metrics.ascii_widths.
+        effective_end = (tokens[-1].offset + tokens[-1].length) if tokens else 0
+        body = payload[:effective_end]
         pos = 0
         while pos < len(body):
             b = body[pos]
@@ -1113,15 +1167,15 @@ def validate_payload_width(
                 raise TextWidthContractError(
                     f"{source_name}: extended control 0x80 is unsupported in non-UTF-8 HelpBox"
                 )
+            if b == 0x1F and 0x1F not in metrics.ascii_widths:
+                raise TextWidthContractError(
+                    f"{source_name}: interior 0x1F glyph is missing in non-UTF-8 HelpBox"
+                )
             if b < 0x20 and b not in (0x01, 0x1F):
                 raise TextWidthContractError(
                     f"{source_name}: control opcode 0x{b:02X} is unsupported in non-UTF-8 HelpBox"
                 )
             pos += 1
-
-    tokens = _tokenize_payload(
-        payload, source_name=source_name, native_english=metrics.is_native_english
-    )
     if cg_auto_size:
         # Mirror src/cgtext.c:GetCgTextBoxDimensions (lines 863-975) and
         # CgText_Init (line 356: `for (i = 0; i <= proc->boxHeight / 2; i++)`
@@ -1172,6 +1226,31 @@ def _fixed_label_target_ids(repo_root: Path) -> frozenset[int]:
         for specification in SURFACES.values()
         for target in _message_ids(repo_root / specification["data_path"])
     )
+
+
+def _direct_talk_choice_target_ids(repo_root: Path, target_count: int) -> Mapping[int, str]:
+    """Fallback source scan for ChoiceEntryInfo.msgid labels drawn with Talk font by StartTalkChoice."""
+    found: Dict[int, str] = {}
+    macros = _msg_macro_values(repo_root)
+    scene_path = repo_root / "src/scene.c"
+    if not scene_path.is_file():
+        return found
+    cleaned = re.sub(r"/\*.*?\*/", "", scene_path.read_text(encoding="utf-8"), flags=re.DOTALL)
+    cleaned = re.sub(r"//[^\n]*", "", cleaned)
+    for arr_m in re.finditer(
+        r"\bstruct\s+ChoiceEntryInfo\b[^=]*=\s*\{(.*?)\}\s*;",
+        cleaned,
+        re.DOTALL,
+    ):
+        for entry_m in re.finditer(
+            r"\{\s*(0[xX][0-9A-Fa-f]+|\d+|MSG_[A-Za-z0-9_]+)\s*,",
+            arr_m.group(1),
+        ):
+            tok = entry_m.group(1)
+            val = macros.get(tok) if tok.startswith("MSG_") else int(tok, 0)
+            if val is not None and 0 < val < target_count:
+                found[val] = "ChoiceEntryInfo Talk-font label in scene.c"
+    return found
 
 
 def _direct_talk_target_ids(repo_root: Path, target_count: int) -> Mapping[int, str]:
@@ -1494,6 +1573,7 @@ def classify_targets(
     compiled_direct_system_widths: Mapping[int, int] | None = None,
     compiled_direct_single_line_system: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_talk: Mapping[int, Tuple[str, ...]] | None = None,
+    compiled_direct_talk_single_line: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_box: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_helpbox: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg: Mapping[int, Tuple[str, ...]] | None = None,
@@ -1757,6 +1837,29 @@ def classify_targets(
         for target_id, reason in _direct_talk_target_ids(repo_root, target_count).items():
             add(target_id, registry.talk_context, TextRenderer.TALK, reason)
 
+    if compiled_direct_talk_single_line is not None:
+        for target_id, reasons in compiled_direct_talk_single_line.items():
+            if target_id in uses:
+                for reason in reasons:
+                    add(
+                        target_id,
+                        registry.talk_context,
+                        TextRenderer.TEXT,
+                        reason,
+                        style="talk",
+                        max_lines=1,
+                    )
+    elif compiled_direct_talk is None:
+        for target_id, reason in _direct_talk_choice_target_ids(repo_root, target_count).items():
+            add(
+                target_id,
+                registry.talk_context,
+                TextRenderer.TEXT,
+                reason,
+                style="talk",
+                max_lines=1,
+            )
+
     if compiled_direct_box is not None:
         box_items = [
             (tid, reason)
@@ -1912,6 +2015,7 @@ def apply_width_contract(
     compiled_direct_system_widths: Mapping[int, int] | None = None,
     compiled_direct_single_line_system: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_talk: Mapping[int, Tuple[str, ...]] | None = None,
+    compiled_direct_talk_single_line: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_box: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_helpbox: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg: Mapping[int, Tuple[str, ...]] | None = None,
@@ -1953,6 +2057,7 @@ def apply_width_contract(
         compiled_direct_system_widths=compiled_direct_system_widths,
         compiled_direct_single_line_system=compiled_direct_single_line_system,
         compiled_direct_talk=compiled_direct_talk,
+        compiled_direct_talk_single_line=compiled_direct_talk_single_line,
         compiled_direct_box=compiled_direct_box,
         compiled_direct_helpbox=compiled_direct_helpbox,
         compiled_direct_cg=compiled_direct_cg,

@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 15
+OBSERVATION_SCHEMA_VERSION = 16
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -64,6 +64,11 @@ _DIRECT_SYSTEM_PIXEL_LIMITS: Mapping[str, int] = {
 _QUEUE_MUTATION_RE = re.compile(
     r"\b(?:gEventSlotQueue|SlotQueuePush|SlotQueuePop)\b"
     r"|\bgEventSlots\s*\[\s*(?:0x[dD]|13|EVT_SLOT_D)\s*\]"
+    r"|(?:->|\.)[A-Za-z_]\w*\s*\(|\(\s*\*\s*[A-Za-z_]\w*[^)]*\)\s*\("
+)
+_SLOT_C_MUTATION_RE = re.compile(
+    r"\bSetEventSlotC\b"
+    r"|\bgEventSlots\s*\[\s*(?:0x[cC]|12|EVT_SLOT_C)\s*\]"
     r"|(?:->|\.)[A-Za-z_]\w*\s*\(|\(\s*\*\s*[A-Za-z_]\w*[^)]*\)\s*\("
 )
 _C_CALL_KEYWORDS = frozenset((
@@ -238,6 +243,10 @@ SYSTEM_STRUCT_FIELDS: frozenset[tuple[str, str]] = frozenset((
     ("UnitListScreenField", "labelString"),
     ("LATeamListConfig", "menuTextId"),
     ("PopupInstruction", "data"),
+))
+# ChoiceEntryInfo.msgid is measured and drawn in Talk font by StartTalkChoice (src/scene.c:1573-1588).
+TALK_SINGLE_LINE_STRUCT_FIELDS: frozenset[tuple[str, str]] = frozenset((
+    ("ChoiceEntryInfo", "msgid"),
 ))
 ENDING_TITLE_STRUCT_FIELDS: frozenset[tuple[str, str]] = frozenset((
     ("EndingTitleEnt", "titleTextId"),
@@ -1523,6 +1532,7 @@ def _decode_eventscr_ir(
     global_event_ir: Mapping[str, tuple[int, Mapping[str, Any]]] | None = None,
     called_targets_out: set[tuple[int, str]] | None = None,
     asmc_queue_safe: Any = None,
+    asmc_slot_c_safe: Any = None,
     strict_unknown_queue: bool = False,
 ) -> tuple[
     list[dict[str, Any]],
@@ -1990,7 +2000,15 @@ def _decode_eventscr_ir(
             else:
                 next_slots, next_queue, next_slot_c_asmc = (), (), None
         elif cmd == 0x0D:  # ASMC (0x0B ENQUEUE_CALL queues an event without altering slots)
-            next_slots = ()
+            if asmc_slot_c_safe is not None and asmc_slot_c_safe(cur_unit, call_target):
+                # Proven non-Slot-C-writing ASMC preserves both concrete slot C values
+                # and the reaching Slot-C producer callback.
+                sc_val = _slot_get(slots, 0xC)
+                next_slots = _slot_set((), 0xC, sc_val, live_slots=live_slots) if sc_val is not None else ()
+                next_slot_c_asmc = slot_c_asmc
+            else:
+                next_slots = ()
+                next_slot_c_asmc = call_target
             if tracks_queue:
                 if asmc_queue_safe is not None and asmc_queue_safe(cur_unit, call_target):
                     next_queue = queue
@@ -1998,7 +2016,6 @@ def _decode_eventscr_ir(
                     next_queue = ((_UNKNOWN_QUEUE_TAG, call_target),)
             else:
                 next_queue = ()
-            next_slot_c_asmc = call_target
         elif cmd == 0x1A:  # EV_CMD_SETTEXTTYPE
             next_mode = sub if sub <= 5 else int(EventTextMode.TALK)
             if (
@@ -3615,6 +3632,7 @@ def _parse_tree_original(
     list[str],
     dict[str, list[str]],
     list[str],
+    list[str],
 ]:
     direct_calls: list[dict[str, Any]] = []
     shop_calls: list[dict[str, Any]] = []
@@ -3629,6 +3647,7 @@ def _parse_tree_original(
     defined_functions: list[str] = []
     function_calls: dict[str, list[str]] = {}
     queue_mutating_functions: set[str] = set()
+    slot_c_mutating_functions: set[str] = set()
     valid_map = valid_struct_fields or {}
     excluded_map = excluded_struct_fields or {}
     nested_types = member_struct_types or {}
@@ -3687,6 +3706,8 @@ def _parse_tree_original(
                 function_calls[caller_fn] = callees
             if _QUEUE_MUTATION_RE.search(masked_block):
                 queue_mutating_functions.add(caller_fn)
+            if _SLOT_C_MUTATION_RE.search(masked_block):
+                slot_c_mutating_functions.add(caller_fn)
         scopes = _compute_lexical_scopes(block)
         default_scope = (0, len(block))
 
@@ -4513,6 +4534,7 @@ def _parse_tree_original(
         sorted(set(defined_functions)),
         function_calls,
         sorted(queue_mutating_functions),
+        sorted(slot_c_mutating_functions),
     )
 
 
@@ -4655,6 +4677,7 @@ def observe_compile_unit(
             tree_defined_functions,
             function_calls,
             queue_mutating_functions,
+            slot_c_mutating_functions,
         ) = _parse_tree_original(
             dump_text,
             valid_struct_fields=valid_struct_fields,
@@ -4905,12 +4928,18 @@ def observe_compile_unit(
         direct_ext_callers: set[str] = set()
         ev_direct_asmc: set[str] = set()
         ev_direct_queue: set[str] = set()
+        ev_direct_slotc_read: set[str] = set()
         for ev_name, ev_ir in unit_event_ir.items():
             for inst in ev_ir["insts"]:
                 if inst[0] == 0x0D:
                     ev_direct_asmc.add(ev_name)
                 elif inst[0] == 0x07:
                     ev_direct_queue.add(ev_name)
+                    if inst[1] == 0 and inst[2] == 0xC:
+                        ev_direct_slotc_read.add(ev_name)
+                elif inst[0] == 0x06:
+                    if ((inst[2] >> 4) & 0xF) == 0xC or ((inst[2] >> 8) & 0xF) == 0xC:
+                        ev_direct_slotc_read.add(ev_name)
                 elif inst[0] == 0x0A and inst[5] and inst[5] not in _BUILTIN_EVENT_CALLS:
                     callee = inst[5]
                     if callee in ("EventScr_Tutorial_Exec0", "EventScr_Tutorial_Exec1"):
@@ -4921,13 +4950,13 @@ def observe_compile_unit(
                     else:
                         direct_ext_callers.add(ev_name)
         # Compute replay eligibility across reachable local CALLs so parents that
-        # split queue pushes, ASMC, and dequeues into local helpers are always replayed
-        # with the full cross-unit queue-mutation oracle.
+        # split queue pushes/ASMC/dequeues or ASMC/Slot-C reads into local helpers
+        # are always replayed with the full cross-unit ASMC mutation oracles.
         for ev_name in unit_event_ir:
             seen_loc: set[str] = set()
             lstack = [ev_name]
             reaches_asmc = False
-            reaches_queue = False
+            reaches_queue_or_slotc = False
             while lstack:
                 cur_loc = lstack.pop()
                 if cur_loc in seen_loc:
@@ -4935,9 +4964,9 @@ def observe_compile_unit(
                 seen_loc.add(cur_loc)
                 if cur_loc in ev_direct_asmc:
                     reaches_asmc = True
-                if cur_loc in ev_direct_queue:
-                    reaches_queue = True
-                if reaches_asmc and reaches_queue:
+                if cur_loc in ev_direct_queue or cur_loc in ev_direct_slotc_read:
+                    reaches_queue_or_slotc = True
+                if reaches_asmc and reaches_queue_or_slotc:
                     direct_ext_callers.add(ev_name)
                     break
                 for c_loc in local_callees.get(cur_loc, ()):
@@ -5105,6 +5134,7 @@ def observe_compile_unit(
         "event_slot_c_calls": event_slot_c_calls,
         "function_calls": function_calls,
         "queue_mutating_functions": queue_mutating_functions,
+        "slot_c_mutating_functions": slot_c_mutating_functions,
         "defined_functions": sorted(defined_functions),
         "local_defined_functions": sorted(local_defined_functions),
         "global_defined_functions": sorted(global_defined_functions),
@@ -5557,6 +5587,9 @@ def _build_slot_c_callback_resolver(
                 tu_recs = [r for oi in legacy_fn_def_units[asmc] for r in recs_by_obs.get(oi, ())]
                 if tu_recs:
                     selected = tu_recs
+            else:
+                # Unknown/uncompiled named ASMC callback has no resolvable producer.
+                selected = []
         if selected is None:
             selected = all_recs
         expanded: list[tuple[str, int]] = []
@@ -5597,10 +5630,16 @@ def _resolve_slot_c_text_bindings(
         for ev in eff_msgs:
             if not ev.get("slot_c_consumer"):
                 continue
-            candidates = resolve_cb(obs_idx, ev.get("slot_c_asmc"))
+            sc_asmc = ev.get("slot_c_asmc")
+            candidates = resolve_cb(obs_idx, sc_asmc)
             ev_sym = str(ev.get("symbol", ""))
             ev_kind = str(ev.get("kind", "TEXTSHOW"))
             tmode = int(ev.get("text_mode", int(EventTextMode.TUTORIAL_BOX)))
+            if sc_asmc and not candidates:
+                raise CompiledInputError(
+                    f"{obs['selected_source']}: event {ev_sym} {ev_kind} consumes EVT_SLOT_C "
+                    f"from {sc_asmc} with no resolvable SetEventSlotC producer"
+                )
             sc_ops = ev.get("slot_c_ops")
             for call_src, val in candidates:
                 eff_val = _apply_slot_c_ops(val, sc_ops, kind=ev_kind, symbol=ev_sym)
@@ -5682,6 +5721,7 @@ def extract_renderer_observations(
     direct_system_widths: dict[int, int] = {}
     direct_single_line_system: dict[int, set[str]] = {}
     direct_talk: dict[int, set[str]] = {}
+    direct_talk_single_line: dict[int, set[str]] = {}
     direct_box: dict[int, set[str]] = {}
     direct_helpbox: dict[int, set[str]] = {}
     direct_cg: dict[int, set[str]] = {}
@@ -5850,6 +5890,10 @@ def extract_renderer_observations(
                 direct_single_line_system.setdefault(val, set()).add(
                     f"{sname}.{fname} single-line system consumer in {src}"
                 )
+            elif (sname, fname) in TALK_SINGLE_LINE_STRUCT_FIELDS and val != 0:
+                direct_talk_single_line.setdefault(val, set()).add(
+                    f"{sname}.{fname} Talk-font label consumer in {src}"
+                )
 
         for call in obs.get("direct_calls", ()):
             _record_renderer_call(
@@ -6013,6 +6057,9 @@ def extract_renderer_observations(
             k: tuple(sorted(v)) for k, v in sorted(direct_single_line_system.items())
         },
         "direct_talk": {k: tuple(sorted(v)) for k, v in sorted(direct_talk.items())},
+        "direct_talk_single_line": {
+            k: tuple(sorted(v)) for k, v in sorted(direct_talk_single_line.items())
+        },
         "direct_box": {k: tuple(sorted(v)) for k, v in sorted(direct_box.items())},
         "direct_helpbox": {k: tuple(sorted(v)) for k, v in sorted(direct_helpbox.items())},
         "direct_cg": {k: tuple(sorted(v)) for k, v in sorted(direct_cg.items())},
@@ -6022,10 +6069,12 @@ def extract_renderer_observations(
     }
 
 
-def _build_asmc_queue_safe_checker(
+def _build_asmc_safe_checker(
     observations: Sequence[Mapping[str, Any]],
+    *,
+    mutating_field: str,
 ):
-    """Return (consumer_obs_idx, fn_name) -> True iff fn_name is proven not to mutate gEventSlotQueue."""
+    """Return (consumer_obs_idx, fn_name) -> True iff fn_name is proven free of `mutating_field`."""
     unit_local_fns: dict[int, set[str]] = {}
     unit_global_fns: dict[int, set[str]] = {}
     global_fn_units: dict[str, list[int]] = {}
@@ -6037,7 +6086,7 @@ def _build_asmc_queue_safe_checker(
         unit_global_fns[oi] = g_fns
         for fn in g_fns:
             global_fn_units.setdefault(fn, []).append(oi)
-        unit_mutators[oi] = set(obs.get("queue_mutating_functions", ()))
+        unit_mutators[oi] = set(obs.get(mutating_field, ()))
     cache: dict[tuple[int, str], bool] = {}
 
     def _is_safe(consumer_oi: int, fn_name: str | None) -> bool:
@@ -6073,7 +6122,7 @@ def _build_asmc_queue_safe_checker(
                         if (g_oi, callee) not in visited:
                             stack.append((g_oi, callee))
                 else:
-                    # Unknown/uncompiled callee cannot be proven non-queue-mutating.
+                    # Unknown/uncompiled callee cannot be proven non-mutating.
                     cache[key] = False
                     return False
         cache[key] = True
@@ -6239,7 +6288,8 @@ def validate_compiled_references(
             if ev_sym in ev_ir_map:
                 global_event_ir[ev_sym] = (obs_idx, ev_ir_map[ev_sym])
 
-    asmc_queue_safe = _build_asmc_queue_safe_checker(observations)
+    asmc_queue_safe = _build_asmc_safe_checker(observations, mutating_field="queue_mutating_functions")
+    asmc_slot_c_safe = _build_asmc_safe_checker(observations, mutating_field="slot_c_mutating_functions")
     cross_unit_called_targets: set[tuple[int, str]] = set()
     cross_unit_event_results: dict[tuple[int, str], tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]] = {}
     for obs_idx, obs in enumerate(observations):
@@ -6257,6 +6307,7 @@ def validate_compiled_references(
                     global_event_ir=global_event_ir,
                     called_targets_out=cross_unit_called_targets,
                     asmc_queue_safe=asmc_queue_safe,
+                    asmc_slot_c_safe=asmc_slot_c_safe,
                     strict_unknown_queue=True,
                 )
     suppressed_cross_unit_helpers: set[tuple[int, str]] = {

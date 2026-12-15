@@ -1782,6 +1782,11 @@ def build_game_catalog(
             if renderer_observations is not None
             else None
         )
+        compiled_direct_talk_single_line = (
+            renderer_observations.get("direct_talk_single_line")
+            if renderer_observations is not None
+            else None
+        )
         compiled_direct_box = (
             renderer_observations["direct_box"]
             if renderer_observations is not None
@@ -1850,6 +1855,7 @@ def build_game_catalog(
             compiled_direct_system_widths=compiled_direct_system_widths,
             compiled_direct_single_line_system=compiled_direct_single_line_system,
             compiled_direct_talk=compiled_direct_talk,
+            compiled_direct_talk_single_line=compiled_direct_talk_single_line,
             compiled_direct_box=compiled_direct_box,
             compiled_direct_helpbox=compiled_direct_helpbox,
             compiled_direct_cg=compiled_direct_cg,
@@ -1883,6 +1889,7 @@ def build_game_catalog(
                 compiled_direct_system_widths=compiled_direct_system_widths,
                 compiled_direct_single_line_system=compiled_direct_single_line_system,
                 compiled_direct_talk=compiled_direct_talk,
+                compiled_direct_talk_single_line=compiled_direct_talk_single_line,
                 compiled_direct_box=compiled_direct_box,
                 compiled_direct_helpbox=compiled_direct_helpbox,
                 compiled_direct_cg=compiled_direct_cg,
@@ -2320,6 +2327,11 @@ def admit_english_catalog(
             ),
             compiled_direct_talk=(
                 renderer_observations["direct_talk"]
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_talk_single_line=(
+                renderer_observations.get("direct_talk_single_line")
                 if renderer_observations is not None
                 else None
             ),

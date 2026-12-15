@@ -319,6 +319,11 @@ def _runtime_catalog_usage(
             if renderer_observations is not None
             else None
         ),
+        compiled_direct_talk_single_line=(
+            renderer_observations.get("direct_talk_single_line")
+            if renderer_observations is not None
+            else None
+        ),
         compiled_direct_box=(
             renderer_observations["direct_box"]
             if renderer_observations is not None

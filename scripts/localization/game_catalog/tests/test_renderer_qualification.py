@@ -3223,6 +3223,144 @@ class RendererQualificationTests(unittest.TestCase):
                         renderer=cg_rend,
                     )
 
+            # 12 (Round-21).
+            # (a) Proven non-Slot-C-writing ASMC preserves reaching Slot-C producer (`ASMC(Pick99); ASMC(Noop)`),
+            #     and an unresolved Slot-C producer with empty bindings fails closed!
+            # (b) ChoiceEntryInfo.msgid emits a single-line Talk-font TEXT requirement (src/scene.c:1573-1588).
+            # (c) Shared-catalog English (locale="en", native_english=False) STILL validates System TEXT
+            #     byte-wise (src/fontgrp.c:814-850), rejecting 40*'A' + 0x03 (246px > 240px)!
+            # (d) Interior 0x1F validates glyph presence in native HelpBox and counts nonzero advance,
+            #     while trailing 0x1F runs remain stripped matching SetMsgTerminator!
+            src_b.write_text(
+                '#include "global.h"\n#include "event.h"\n'
+                "void NoopNoSlotC(struct EventEngineProc *proc) { (void)proc; }\n"
+                "void DirectRawSlotC(struct EventEngineProc *proc) { (void)proc; gEventSlots[0xC] = 99; }\n",
+                encoding="ascii",
+            )
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern void NoopNoSlotC(struct EventEngineProc *proc);\n"
+                "static void Pick99(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(99); }\n"
+                "const EventScr gPreserveSlotC[] = {\n"
+                "    ASMC(Pick99)\n"
+                "    ASMC(NoopNoSlotC)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "0x0063.*outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern void DirectRawSlotC(struct EventEngineProc *proc);\n"
+                "const EventScr gUnresDirectSlotC[] = {\n"
+                "    ASMC(DirectRawSlotC)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "no resolvable SetEventSlotC producer"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (b) ChoiceEntryInfo.msgid -> Talk-font single-line TEXT requirement!
+            src_b.write_text('#include "global.h"\n', encoding="ascii")
+            src_a.write_text(
+                '#include "global.h"\n#include "scene.h"\n'
+                "const struct ChoiceEntryInfo gTestChoice[2] = { { 1, 0 }, { 2, 0 } };\n",
+                encoding="ascii",
+            )
+            _, _, robs_ch = validate_compiled_references(
+                ctx, target_count=3, return_renderer_observations=True
+            )
+            self.assertIn(1, robs_ch["direct_talk_single_line"])
+            self.assertIn(2, robs_ch["direct_talk_single_line"])
+            ch_reqs, _ = classify_targets(
+                ROOT,
+                target_count=3,
+                registry=registry,
+                compiled_models={},
+                compiled_direct_system={},
+                compiled_direct_talk={},
+                compiled_direct_talk_single_line=robs_ch["direct_talk_single_line"],
+                compiled_direct_box={},
+                compiled_direct_helpbox={},
+                compiled_direct_cg={},
+                compiled_direct_cg_widths={},
+                compiled_direct_subtitle={},
+                compiled_ending_targets=(),
+                compiled_helpbox_max_lines={},
+                fixed_label_ids=(),
+                description_target_ids=(),
+            )
+            self.assertTrue(
+                any(r.renderer == TextRenderer.TEXT and r.style == "talk" and r.max_lines == 1 for r in ch_reqs[1])
+            )
+
+            # (c) Shared-catalog English (native_english=False) STILL validates System TEXT byte-wise!
+            shared_en_sys = WidthMetrics(
+                locale="en",
+                style="system",
+                ascii_widths={c: 6 for c in range(0x20, 0x7F)},
+                cjk_widths={},
+                native_english=False,
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"exceeding 240px"):
+                validate_payload_width(
+                    b"A" * 40 + b"\x03\x00",
+                    metrics=shared_en_sys,
+                    max_pixels=240,
+                    source_name="shared-en-sys-ctrl",
+                    renderer=TextRenderer.TEXT,
+                )
+
+            # (d) Interior 0x1F checks glyph presence & counts nonzero advance in native HelpBox,
+            #     while trailing 0x1F runs are stripped cleanly!
+            hb_no_1f = WidthMetrics(
+                locale="en",
+                style="talk",
+                ascii_widths={c: 6 for c in range(0x20, 0x7F)},
+                cjk_widths={},
+                native_english=True,
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"interior 0x1F glyph is missing"):
+                validate_payload_width(
+                    b"A\x1fB\x00",
+                    metrics=hb_no_1f,
+                    max_pixels=192,
+                    source_name="hb-interior-1f-missing",
+                    renderer=TextRenderer.HELPBOX,
+                )
+            # Trailing 0x1F is stripped by SetMsgTerminator even when glyph 0x1F is absent!
+            validate_payload_width(
+                b"AB\x1f\x1f\x00",
+                metrics=hb_no_1f,
+                max_pixels=192,
+                source_name="hb-trailing-1f-ok",
+                renderer=TextRenderer.HELPBOX,
+            )
+            hb_wide_1f = WidthMetrics(
+                locale="en",
+                style="talk",
+                ascii_widths={**{c: 6 for c in range(0x20, 0x7F)}, 0x1F: 8},
+                cjk_widths={},
+                native_english=True,
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"exceeding 192px"):
+                validate_payload_width(
+                    b"A" * 31 + b"\x1fB\x00",  # 31*6=186 + 8 + 6 = 200 > 192px!
+                    metrics=hb_wide_1f,
+                    max_pixels=192,
+                    source_name="hb-interior-1f-width",
+                    renderer=TextRenderer.HELPBOX,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
