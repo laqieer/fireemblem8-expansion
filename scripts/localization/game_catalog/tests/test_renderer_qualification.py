@@ -4958,6 +4958,284 @@ class RendererQualificationTests(unittest.TestCase):
                     ctx, target_count=16, return_renderer_observations=True
                 )
 
+            # PR #531 Round-41 regressions:
+            # (a) Unresolved reaching InitText allocation fails closed instead of falling back to an older wider bound (4926868191)
+            # (b) InitSpriteText remains supported without failing unresolved-width check (4926868191)
+            # (c) SetTextFontGlyphs(1) (TEXT_GLYPHS_TALK) routes enclosing Text draws to direct_talk_single_line + width bound (4926868268)
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawUnresolvedAlloc(int flag, int width) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    if (flag)\n"
+                "        InitText(&th, width);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved Text allocation width"):
+                validate_compiled_references(
+                    ctx, target_count=16, return_renderer_observations=True
+                )
+
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawTalkAndSprite(struct Text *sp) {\n"
+                "    struct Text th;\n"
+                "    InitSpriteText(sp);\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    Text_DrawString(sp, GetStringFromIndex(1));\n"
+                "    InitText(&th, 6);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(2));\n"
+                "    SetTextFontGlyphs(0);\n"
+                "    ClearText(&th);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(3));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r41 = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertIn(1, robs_r41["direct_talk_single_line"])
+            self.assertNotIn(1, robs_r41["direct_system"])
+            self.assertIn(2, robs_r41["direct_talk_single_line"])
+            self.assertEqual(robs_r41["direct_talk_single_line_widths"].get(2), 48)
+            self.assertIn(3, robs_r41["direct_system"])
+            self.assertNotIn(3, robs_r41["direct_talk_single_line"])
+            self.assertEqual(robs_r41["direct_system_widths"].get(3), 48)
+
+            # PR #531 Round-42 regressions (review 6348315121):
+            # (a) InitTalkTextFont / InitSystemTextFont / InitTextFont / SetTextFont(unknown) tracking (4927241259)
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawFontInits(struct Font *extFont) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 4);\n"
+                "    InitTalkTextFont();\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "    InitTextFont(extFont, 0, 0, 0);\n"
+                "    ClearText(&th);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(2));\n"
+                "}\n"
+                "void DrawUnknownFont(struct Font *unknownFont) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 5);\n"
+                "    SetTextFont(unknownFont);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(3));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r42a = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertIn(1, robs_r42a["direct_talk_single_line"])
+            self.assertNotIn(1, robs_r42a["direct_system"])
+            self.assertEqual(robs_r42a["direct_talk_single_line_widths"].get(1), 32)
+            self.assertIn(2, robs_r42a["direct_system"])
+            self.assertNotIn(2, robs_r42a["direct_talk_single_line"])
+            self.assertIn(3, robs_r42a["direct_system"])
+            self.assertIn(3, robs_r42a["direct_talk_single_line"])
+            self.assertEqual(robs_r42a["direct_system_widths"].get(3), 40)
+            self.assertEqual(robs_r42a["direct_talk_single_line_widths"].get(3), 40)
+
+            # (b) Pointer alias `struct Text *p = &th;` preserves known allocation & cursor updates (4927241349)
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawViaAlias(void) {\n"
+                "    struct Text th;\n"
+                "    struct Text *p = &th;\n"
+                "    InitText(&th, 1);\n"
+                "    Text_DrawString(p, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r42b = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r42b["direct_system_widths"].get(1), 8)
+
+            # (c) Cumulative Text_Skip inside a loop fails closed, while single-execution or per-iteration reset passes (4927241408)
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void SkipInLoopBad(void) {\n"
+                "    struct Text th;\n"
+                "    int i;\n"
+                "    InitText(&th, 4);\n"
+                "    for (i = 0; i < 4; i++)\n"
+                "        Text_Skip(&th, 8);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unproven Text cursor/remaining capacity"):
+                validate_compiled_references(
+                    ctx, target_count=16, return_renderer_observations=True
+                )
+
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void SkipSingleOk(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 4);\n"
+                "    Text_Skip(&th, 8);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r42c = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r42c["direct_system_widths"].get(1), 24)
+
+            # (d) Buffered decoders GetStringFromIndexInBuffer / WithLimit propagate renderer & width
+            #     both via direct return value and via destination buffer variable (4927241497)
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawBuffered(void) {\n"
+                "    struct Text th1, th2;\n"
+                "    char buf1[64], buf2[64];\n"
+                "    InitText(&th1, 2);\n"
+                "    Text_DrawString(&th1, GetStringFromIndexInBufferWithLimit(1, buf1, 64));\n"
+                "    InitText(&th2, 3);\n"
+                "    GetStringFromIndexInBuffer(2, buf2);\n"
+                "    Text_DrawString(&th2, buf2);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r42d = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertIn(1, robs_r42d["direct_system"])
+            self.assertEqual(robs_r42d["direct_system_widths"].get(1), 16)
+            self.assertIn(2, robs_r42d["direct_system"])
+            self.assertEqual(robs_r42d["direct_system_widths"].get(2), 24)
+
+            # PR #531 Round-43 regressions (review 6348731711):
+            # (a) PutDrawTextCentered enforces tile_width*8 px and single-line System rules (4927564117)
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void PutDrawTextCentered(struct Text *text, int x, int y, const char *str, int width);\n"
+                "void DrawCentered(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 8);\n"
+                "    PutDrawTextCentered(&th, 1, 1, GetStringFromIndex(1), 7);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r43a = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertIn(1, robs_r43a["direct_system"])
+            self.assertEqual(robs_r43a["direct_system_widths"].get(1), 56)
+
+            # (b) Copied pointer alias resolves at assignment time, not later rebinding at draw time (4927564291)
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawReboundAlias(void) {\n"
+                "    struct Text a, b;\n"
+                "    struct Text *p;\n"
+                "    struct Text *q;\n"
+                "    InitText(&a, 2);\n"
+                "    InitText(&b, 10);\n"
+                "    q = &a;\n"
+                "    p = q;\n"
+                "    q = &b;\n"
+                "    Text_DrawString(p, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r43b = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r43b["direct_system_widths"].get(1), 16)
+
+            # (c) Unproven shrinking auto-sizing `n / 100 + 1` fails closed while ceiling `(n + 7) >> 3` passes (4927564400)
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawShrunkAutoBad(void) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    int n = GetStringTextLen(s);\n"
+                "    InitText(&th, n / 100 + 1);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved Text allocation width"):
+                validate_compiled_references(
+                    ctx, target_count=16, return_renderer_observations=True
+                )
+
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawCeilAutoOk(void) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    int n = GetStringTextLen(s);\n"
+                "    int tw = (n + 7) >> 3;\n"
+                "    InitText(&th, tw);\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r43c = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertIn(1, robs_r43c["direct_system"])
+
+            # PR #531 Round-44 regressions (review 6348995148):
+            # (a) Unknown ItemData attributes (e.g. dynamic ItemData.descTextId assignment)
+            #     conservatively enforce 1 helpbox description row (4927785355).
+            src_a.write_text(
+                '#include "global.h"\n#include "bmitem.h"\n'
+                "static const u16 sDescIds[2] = { 1, 2 };\n"
+                "void SetItemDesc(struct ItemData *it, int i) {\n"
+                "    it->descTextId = sDescIds[i];\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r44a = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r44a["helpbox_max_lines"].get(1), 1)
+            self.assertEqual(robs_r44a["helpbox_max_lines"].get(2), 1)
+
+            # (b) Reassigned sizing variable `n = GetStringTextLen(s); n = 1;` and
+            #     measuring an unrelated string both fail closed (4927785420).
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawReassignedLenBad(void) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    int n = GetStringTextLen(s);\n"
+                "    n = 1;\n"
+                "    InitText(&th, (n + 7) >> 3);\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved Text allocation width"):
+                validate_compiled_references(
+                    ctx, target_count=16, return_renderer_observations=True
+                )
+
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawUnrelatedMeasuredBad(void) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    const char *t = GetStringFromIndex(2);\n"
+                "    int n = GetStringTextLen(s);\n"
+                "    InitText(&th, (n + 7) >> 3);\n"
+                "    Text_DrawString(&th, t);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved Text allocation width"):
+                validate_compiled_references(
+                    ctx, target_count=16, return_renderer_observations=True
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

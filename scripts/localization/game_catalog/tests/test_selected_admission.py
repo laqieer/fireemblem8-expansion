@@ -4521,6 +4521,223 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
                 validate_compiled_references(ctx, target_count=3)
 
+            # 40 (Round-45 — review 6348079076 / 4927077050):
+            # Equality (`==`, `!=`), relational (`<`, `>`), and logical-negation (`!`)
+            # expressions over known scalars fail closed in direct calls, temporaries,
+            # and retained-field pointer assignments.
+            src.write_text(
+                '#include "global.h"\n'
+                "void EqDirectBad(void) { int id = 0; GetStringFromIndex(id == 0); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=1)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "void NotDirectBad(void) { int id = 0; GetStringFromIndex(!id); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=1)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "void EqTempBad(void) { int id = 0; int copy = (id == 0); GetStringFromIndex(copy); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=1)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "void NotTempBad(void) { int id = 0; int copy = !id; GetStringFromIndex(copy); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=1)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "struct CmpRow { u16 msgId; };\n"
+                "void EqPtrFieldBad(struct CmpRow *row) { int id = 0; row->msgId = (id == 0); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved mutation"):
+                validate_compiled_references(ctx, target_count=1)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "struct CmpRow { u16 msgId; };\n"
+                "void NotPtrFieldBad(struct CmpRow *row) { int id = 0; row->msgId = !id; }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved mutation"):
+                validate_compiled_references(ctx, target_count=1)
+
+            # 41 (Round-46 — review 6348531005):
+            # (a) StartSaveMenuPopupHelpBox arg 2 validated as direct + special-transform consumer (4927398408):
+            src.write_text(
+                '#include "global.h"\n'
+                "void StartSaveMenuPopupHelpBox(int x, int y, int msgId, ProcPtr parent);\n"
+                "void BadSavePopup(ProcPtr p) { StartSaveMenuPopupHelpBox(0, 0, 99, p); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "void StartSaveMenuPopupHelpBox(int x, int y, int msgId, ProcPtr parent);\n"
+                "void GoodSavePopup(ProcPtr p) { StartSaveMenuPopupHelpBox(0, 0, 2, p); }\n",
+                encoding="ascii",
+            )
+            _, summary_sp = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(2, summary_sp["special_transform_targets"])
+
+            # (b) Member-owned finite ID arrays (gBundle.ids[i], gRows[i].ids[j]) validated across
+            #     direct calls, shop calls, and retained-field assignments (4927398506):
+            src.write_text(
+                '#include "global.h"\n'
+                "const struct { u16 ids[2]; } gBundle = { { 1, 99 } };\n"
+                "void BadMemberDirect(int i) { GetStringFromIndex(gBundle.ids[i]); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "const struct { u16 ids[2]; } gBundle = { { 1, 99 } };\n"
+                "struct MemberRow { u16 msgId; };\n"
+                "void BadMemberField(struct MemberRow *row, int i) { row->msgId = gBundle.ids[i]; }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "const struct { u16 ids[2]; } gRows[1] = { { { 1, 99 } } };\n"
+                "void BadArrOfStructMember(int i, int j) { GetStringFromIndex(gRows[i].ids[j]); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (c) Flow-sensitive scalar reaching definitions: reassignment AFTER lookup does not
+            #     falsely reject the earlier lookup, while reassignment BEFORE lookup or inside
+            #     a shared loop still fails closed (4927398582):
+            src.write_text(
+                '#include "global.h"\n'
+                "extern int RuntimeId(void);\n"
+                "int ReassignAfterOk(void) {\n"
+                "    int id = 1;\n"
+                "    GetStringFromIndex(id);\n"
+                "    id = RuntimeId();\n"
+                "    return id;\n"
+                "}\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "extern int RuntimeId(void);\n"
+                "int ReassignInLoopBad(int n) {\n"
+                "    int id = 1;\n"
+                "    int i;\n"
+                "    for (i = 0; i < n; i++) {\n"
+                "        GetStringFromIndex(id);\n"
+                "        id = RuntimeId();\n"
+                "    }\n"
+                "    return id;\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "reassigned scalar id"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 42 (Round-47 — review 6348864121):
+            # (a) Cross-unit exported byte-sized member array `struct { u8 ids[2]; } gByteBundle` validated (4927674996):
+            src_ext.write_text(
+                '#include "global.h"\n'
+                "const struct { u8 ids[2]; } gByteBundle = { { 1, 99 } };\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n'
+                "extern const struct { u8 ids[2]; } gByteBundle;\n"
+                "void UseCrossUnitByteMember(int i) { GetStringFromIndex(gByteBundle.ids[i]); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (b) Full member path preserved on writes `gMutBundle.ids[0] = 99` and `gMutRows[0].ids[1] = 99` (4927675119):
+            src_ext.write_text(
+                '#include "global.h"\n'
+                "struct { u16 ids[2]; } gMutBundle = { { 1, 2 } };\n"
+                "void WriteMember(void) { gMutBundle.ids[0] = 99; }\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n'
+                "extern struct { u16 ids[2]; } gMutBundle;\n"
+                "void ReadMember(int i) { GetStringFromIndex(gMutBundle.ids[i]); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src_ext.write_text(
+                '#include "global.h"\n'
+                "struct { u16 ids[2]; } gMutRows[1] = { { { 1, 2 } } };\n"
+                "void WriteRowMember(void) { gMutRows[0].ids[1] = 99; }\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n'
+                "extern struct { u16 ids[2]; } gMutRows[1];\n"
+                "void ReadRowMember(int i, int j) { GetStringFromIndex(gMutRows[i].ids[j]); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (c) Unconditional overwrite kills earlier value (`int id = 99; id = 1; GetStringFromIndex(id);` passes)
+            #     while conditional overwrite (`if (flag) id = 1;`) still rejects 99 (4927675199):
+            src_ext.write_text(
+                '#include "global.h"\n'
+                "int gDummyR47 = 0;\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n'
+                "void OverwriteKilledOk(void) {\n"
+                "    int id = 99;\n"
+                "    id = 1;\n"
+                "    int copy = id;\n"
+                "    GetStringFromIndex(id);\n"
+                "    GetStringFromIndex(copy);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "void ConditionalOverwriteBad(int flag) {\n"
+                "    int id = 99;\n"
+                "    if (flag)\n"
+                "        id = 1;\n"
+                "    GetStringFromIndex(id);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()
