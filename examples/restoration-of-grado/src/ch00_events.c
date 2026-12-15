@@ -13,6 +13,7 @@
 #include "eventcall.h"
 #include "eventinfo.h"
 #include "eventscript.h"
+#include "worldmap.h"
 #include "constants/chapters.h"
 #include "constants/characters.h"
 #include "constants/classes.h"
@@ -20,6 +21,7 @@
 #include "constants/items.h"
 #include "constants/msg.h"
 #include "constants/songs.h"
+#include "constants/worldmap.h"
 #include "../include/grado_campaign_state.h"
 #include "../include/grado_roster.h"
 
@@ -672,6 +674,13 @@ void GradoCh00_SpawnReinforceWave2(void)
 void GradoCh00_RecordClear(void)
 {
     GradoState_WriteSymbol(GRADO_FLAG_CH00_CLEAR, CHAPTER_L_PROLOGUE, 1);
+    /* Mark NODE_IDE (CHAPTER_L_2) as the active uncleared story node so
+     * MNC2(CHAPTER_L_2) enters EventScr_GradoCh02_Opening as BATTLEMAP_KIND_STORY
+     * rather than misclassifying Chapter 2 as a skirmish. */
+    gGMData.nodes[NODE_BORDER_MULAN].state = GM_NODE_STATE_VALID;
+    gGMData.nodes[NODE_CASTLE_FRELIA].state = GM_NODE_STATE_VALID;
+    gGMData.nodes[NODE_IDE].state = GM_NODE_STATE_VALID | GM_NODE_STATE_CLEARED;
+    gGMData.units[0].location = NODE_IDE;
 }
 
 static void GradoCh00_SlotCDuesselActive(void)

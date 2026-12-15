@@ -1,0 +1,119 @@
+{
+  "checkpoints": [
+    {
+      "frame": 26100,
+      "name": "ch02_intro_grado_title",
+      "probes": [
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1,
+          "value": "0x02"
+        },
+        {
+          "address": "0x0300525c",
+          "size": 1,
+          "value": "0x10"
+        },
+        {
+          "address": "0x06005000",
+          "size": 4,
+          "value": "0x00000000"
+        },
+        {
+          "address": "0x060050d0",
+          "size": 4,
+          "value": "0x16000000"
+        },
+        {
+          "address": "0x060050f0",
+          "size": 4,
+          "value": "0x00006111"
+        },
+        {
+          "address": "0x06005110",
+          "size": 4,
+          "value": "0x16000000"
+        },
+        {
+          "address": "0x06005150",
+          "size": 4,
+          "value": "0x66160000"
+        }
+      ]
+    },
+    {
+      "frame": 26680,
+      "name": "ch02_prep_entered",
+      "probes": [
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x000005dc"
+        },
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1,
+          "value": "0x02"
+        },
+        {
+          "address": "gPlaySt+0x14",
+          "size": 1,
+          "value": "0x10"
+        },
+        {
+          "address": "gUnitArrayBlue+0x00",
+          "size": 4,
+          "value": "0x0895d5d4"
+        },
+        {
+          "address": "gUnitArrayBlue+0x48",
+          "size": 4,
+          "value": "0x0895d810"
+        },
+        {
+          "address": "gUnitArrayBlue+0x90",
+          "size": 4,
+          "value": "0x0895d4d0"
+        },
+        {
+          "address": "gUnitArrayBlue+0xD8",
+          "size": 4,
+          "value": "0x0895d398"
+        },
+        {
+          "address": "0x0300525c",
+          "size": 1,
+          "value": "0x10"
+        },
+        {
+          "address": "0x03005270",
+          "size": 4,
+          "value": "0x00002000"
+        }
+      ]
+    },
+    {
+      "frame": 27058,
+      "name": "ch02_prep_saved",
+      "probes": [
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x000005dc"
+        },
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1,
+          "value": "0x02"
+        },
+        {
+          "address": "gPlaySt+0x14",
+          "size": 1,
+          "value": "0x10"
+        }
+      ]
+    }
+  ],
+  "format_version": 2,
+  "scenario": "grado-m1-ch00-clear-to-ch02-prep"
+}

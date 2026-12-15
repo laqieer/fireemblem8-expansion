@@ -10,8 +10,10 @@
 #include "bmitem.h"
 #include "bmmind.h"
 #include "bmsave.h"
+#include "chap_title.h"
 #include "eventscript.h"
 #include "expansion_config.h"
+#include "fontgrp.h"
 #include "hardware.h"
 #include "worldmap.h"
 #include "uimenu.h"
@@ -1244,6 +1246,239 @@ static void RunTestCh02RetreatAndSoftlockSafety(void)
     EXPECT(CountValidUnitsInAllFactions() > 0);
 }
 
+/* -------------------------------------------------------------------------
+ * Minimal host stubs for providers/chapter_title.c + regressions for
+ * 4930959908 (Prep-save/reload stipend), 4930959833 (Grado chapter titles),
+ * 4930959962 (Duessel-retired Roderich withdrawal), and 4930960036 (CH-02 ending).
+ * ------------------------------------------------------------------------- */
+struct Font * gActiveFont = NULL;
+u16 Pal_ChapterTitleMain[16] = { 0 };
+u16 Pal_ChapterTitleAlt[16] = { 0 };
+u8 Img_ChapterTitleBg[32] = { 0 };
+u8 Img_ChapterTitleBgAlt[32] = { 0 };
+u8 Tsa_ChapterTitleBg[32] = { 0 };
+ChapTitle chap_title_data[0x60] = { { 0 } };
+static int sLastTitleMsgId = -1;
+static struct Font sTestSavedFont;
+
+int GradoChapterTitle_RenderToBuffer(u32 * dst64Tiles, u32 titleId);
+
+extern CONST_DATA struct ChapterEventGroup gGradoCh02Events;
+
+void CopyToPaletteBuffer(const void * src, int b, int size) { (void)src; (void)b; (void)size; }
+void Decompress(const void * src, void * dst) { (void)src; (void)dst; }
+void CallARM_FillTileRect(u16 * tilemap, const void * tsa, int tileref)
+{
+    (void)tilemap; (void)tsa; (void)tileref;
+}
+int GetPlayChapterId(u32 chIndex) { return (int)chIndex; }
+int GetNextUnclearedNode(struct GMapData * data) { (void)data; return -1; }
+const u8 gWMMonsterSpawnLocations[1] = { 0 };
+const u8 gWMMonsterSpawnsSize = 0;
+
+char * GetStringFromIndex(int index)
+{
+    sLastTitleMsgId = index;
+    if (index == GRADO_MSG_UI_TITLE_CH_00)
+        return "Funeral of an Empire";
+    if (index == GRADO_MSG_UI_TITLE_CH_02)
+        return "An Empire Without an Emperor";
+    return "Other";
+}
+
+void InitTextFont(struct Font * font, void * vramDest, int chr, int palid)
+{
+    font->vramDest = vramDest;
+    font->palid = palid;
+    font->tileref = (u16)chr;
+    font->chr_counter = 0;
+    gActiveFont = font;
+}
+
+void SetTextFont(struct Font * font)
+{
+    gActiveFont = font;
+}
+
+void InitText(struct Text * th, int tileWidth)
+{
+    memset(th, 0, sizeof(*th));
+    th->tile_width = (u8)tileWidth;
+    if (gActiveFont != NULL && gActiveFont->vramDest != NULL)
+        memset(gActiveFont->vramDest, 0, (size_t)tileWidth * 64u);
+}
+
+int GetStringTextCenteredPos(int x, const char * str)
+{
+    int len = (int)strlen(str) * 6;
+    return (x - len) / 2;
+}
+
+void Text_InsertDrawString(struct Text * th, int x, int colorId, const char * str)
+{
+    u32 * scratch = (u32 *)gActiveFont->vramDest;
+    int col;
+
+    (void)colorId;
+    EXPECT(th->tile_width == 24);
+    EXPECT(x >= 0 && x < th->tile_width * 8);
+    /* Synthesize distinct 2bpp-expanded system-font nibbles (1=midtone, 2=white, 3=outline)
+     * across columns determined by x and string length so remapping & tile layout are proven. */
+    col = x / 8;
+    if (col < th->tile_width)
+    {
+        scratch[col * 16 + 2] = 0x32103210u ^ (u32)(str[0] & 0x3u);
+        scratch[col * 16 + 10] = 0x01230123u;
+    }
+}
+
+static int FindEventTextShow(const EventScr * scr, u16 targetMsg, int startIdx)
+{
+    int i;
+    EventScr want = _EvtArg0(EV_CMD_DISPLAYTEXT, 2, EVSUBCMD_TEXTSHOW, targetMsg);
+    EventScr endWord = _EvtArg0(EV_CMD_END, 2, 0, 0);
+    for (i = startIdx; i < 200; i++)
+    {
+        if (scr[i] == endWord)
+            break;
+        if (scr[i] == want)
+            return i;
+    }
+    return -1;
+}
+
+static int FindEventAsmc(const EventScr * scr, const void * fnPtr, int startIdx)
+{
+    int i;
+    EventScr asmcWord = _EvtAutoCmdLen4(EV_CMD_ASMC);
+    EventScr endWord = _EvtArg0(EV_CMD_END, 2, 0, 0);
+    for (i = startIdx; i < 200; i++)
+    {
+        if (scr[i] == endWord)
+            break;
+        if (scr[i] == asmcWord && scr[i + 1] == (EventScr)(uintptr_t)fnPtr)
+            return i;
+    }
+    return -1;
+}
+
+static void RunTestRound5Regressions(void)
+{
+    /* 1. Regression (4930959908): Prep-screen save & reload must NOT double-grant 1,500G! */
+    {
+        struct GradoStateLoadDiagnostic diag;
+        enum GradoStateLoadResult loadRes;
+        int ui;
+
+        ResetTestWorld(CHAPTER_L_2, 0);
+        gPlaySt.partyGoldAmount = 0;
+        GradoCh02_InitOpeningState();
+        EXPECT(gPlaySt.partyGoldAmount == 1500);
+        EXPECT(CheckFlag(EVFLAG_TMP(14)));
+
+        /* Enter Prep screen -> FE8 sets PLAY_FLAG_PREPSCREEN and saves via WriteGameSave. */
+        gPlaySt.chapterStateBits |= PLAY_FLAG_PREPSCREEN;
+        for (ui = 0; ui < 62; ui++)
+        {
+            gUnitArrayBlue[ui].index = (u8)(ui + 1);
+            if (gUnitArrayBlue[ui].pClassData == NULL)
+                gUnitArrayBlue[ui].pClassData = &sTestClassData[0];
+        }
+        ResetTestSram();
+        WriteGameSave(SAVE_ID_GAME0);
+
+        /* Reload Prep save: FE8 clears chapter flags and replays EventScr_GradoCh02_Opening. */
+        memset(&gPlaySt, 0, sizeof(gPlaySt));
+        memset(gUnitArrayBlue, 0, sizeof(gUnitArrayBlue));
+        memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+        loadRes = GradoState_LoadNativeSave(GRADO_LOAD_NORMAL, SAVE_ID_GAME0, &diag);
+        EXPECT(loadRes == GRADO_STATE_LOAD_VALID);
+        EXPECT((gPlaySt.chapterStateBits & PLAY_FLAG_PREPSCREEN) != 0);
+        EXPECT(!CheckFlag(EVFLAG_TMP(14)));
+        EXPECT(gPlaySt.partyGoldAmount == 1500);
+
+        GradoCh02_InitOpeningState();
+        EXPECT(gPlaySt.partyGoldAmount == 1500);
+        EXPECT(CheckFlag(EVFLAG_TMP(14)));
+    }
+
+    /* 2. Regression (4930959833): Grado chapter titles render localized Grado text instead of stock bitmaps. */
+    {
+        u32 bufCh00[64 * 8];
+        u32 bufCh02[64 * 8];
+        int i, nz00 = 0, nz02 = 0;
+
+        gActiveFont = &sTestSavedFont;
+        sLastTitleMsgId = -1;
+        EXPECT(GradoChapterTitle_RenderToBuffer(bufCh00, 0) == TRUE);
+        EXPECT(sLastTitleMsgId == GRADO_MSG_UI_TITLE_CH_00);
+        EXPECT(gActiveFont == &sTestSavedFont);
+
+        sLastTitleMsgId = -1;
+        EXPECT(GradoChapterTitle_RenderToBuffer(bufCh02, 2) == TRUE);
+        EXPECT(sLastTitleMsgId == GRADO_MSG_UI_TITLE_CH_02);
+        EXPECT(gActiveFont == &sTestSavedFont);
+
+        /* Non-Grado chapter title ID falls back to native stock path. */
+        EXPECT(GradoChapterTitle_RenderToBuffer(bufCh00, 1) == FALSE);
+
+        /* Tile 0 (col 0 top) and Tile 32 (col 0 bottom) must remain strictly blank for BG_Fill. */
+        for (i = 0; i < 8; i++)
+        {
+            EXPECT(bufCh00[i] == 0 && bufCh00[32 * 8 + i] == 0);
+            EXPECT(bufCh02[i] == 0 && bufCh02[32 * 8 + i] == 0);
+        }
+        for (i = 0; i < 64 * 8; i++)
+        {
+            int px;
+            if (bufCh00[i] != 0)
+                nz00++;
+            if (bufCh02[i] != 0)
+                nz02++;
+            /* Every non-zero pixel must be mapped onto Pal_ChapterTitleMain {1, 3, 6}. */
+            for (px = 0; px < 8; px++)
+            {
+                u32 nib = (bufCh00[i] >> (px * 4)) & 0xFu;
+                EXPECT(nib == 0 || nib == 1 || nib == 3 || nib == 6);
+            }
+        }
+        EXPECT(nz00 > 0 && nz02 > 0);
+        EXPECT(memcmp(bufCh00, bufCh02, sizeof(bufCh00)) != 0);
+    }
+
+    /* 3. Regressions (4930959962 & 4930960036): verify CH-02 withdrawal Duessel-absent branch
+     *    and complete CH-02 ending segment order in the compiled event tables! */
+    {
+        const EventListScr * turnList = (const EventListScr *)gGradoCh02Events.turnBasedEvents;
+        const EventScr * turn2Scr = (const EventScr *)(uintptr_t)turnList[1];
+        const EventScr * endScr = (const EventScr *)gGradoCh02Events.endingSceneEvents;
+        int idxActiveW, idxNarW, idxWithdraw;
+        int idxKnoll3, idxKnollNotice, idxDecree1, idxDuAct, idxDuRet, idxIngrid, idxAmeliaEnd;
+
+        /* 4930959962: both Duessel-active dialogue and narration-only withdrawal precede WithdrawRoderichAndGuards. */
+        idxActiveW = FindEventTextShow(turn2Scr, GRADO_MSG_SCN_CH02_RODERICH_WITHDRAW, 0);
+        idxNarW = FindEventTextShow(turn2Scr, GRADO_MSG_SCN_CH02_RODERICH_WITHDRAW_NARRATION, 0);
+        idxWithdraw = FindEventAsmc(turn2Scr, (const void *)GradoCh02_WithdrawRoderichAndGuards, 0);
+        EXPECT(idxActiveW >= 0 && idxNarW > idxActiveW && idxWithdraw > idxNarW);
+
+        /* 4930960036: all previously omitted CH-02 ending segments are wired in exact narrative order. */
+        idxKnoll3 = FindEventTextShow(endScr, GRADO_MSG_SCN_CH02_END_KNOLL_PART3, 0);
+        idxKnollNotice = FindEventTextShow(endScr, GRADO_MSG_SCN_CH02_END_KNOLL_RECRUIT_NOTICE, 0);
+        idxDecree1 = FindEventTextShow(endScr, GRADO_MSG_SCN_CH02_END_01_PART1, 0);
+        idxDuAct = FindEventTextShow(endScr, GRADO_MSG_SCN_CH02_END_01_DUESSEL_ACTIVE, 0);
+        idxDuRet = FindEventTextShow(endScr, GRADO_MSG_SCN_CH02_END_01_DUESSEL_RETIRED, 0);
+        idxIngrid = FindEventTextShow(endScr, GRADO_MSG_SCN_CH02_END_01_INGRID_ALIVE_CENTRAL, 0);
+        idxAmeliaEnd = FindEventTextShow(endScr, GRADO_MSG_SCN_CH02_END_01_PART10, 0);
+        EXPECT(idxKnoll3 > 0);
+        EXPECT(idxKnollNotice > idxKnoll3);
+        EXPECT(idxDecree1 > idxKnollNotice);
+        EXPECT(idxDuAct > idxDecree1);
+        EXPECT(idxDuRet > idxDuAct);
+        EXPECT(idxIngrid > idxDuRet);
+        EXPECT(idxAmeliaEnd > idxIngrid);
+    }
+}
+
 int main(void)
 {
     static const int kDiffs[3] = { PLAY_FLAG_TUTORIAL, 0, PLAY_FLAG_HARD };
@@ -1258,6 +1493,7 @@ int main(void)
         RunTestCh02ChoiceBranch(GRADO_LEGITIMACY_LOCAL,   3, 5, kDiffs[d]);
     }
     RunTestCh02RetreatAndSoftlockSafety();
+    RunTestRound5Regressions();
 
     printf("{\"status\":\"ok\",\"contracts\":[\"TEST-CH00-MAIN\",\"TEST-CH00-RETREAT\",\"TEST-CH00-STATE\",\"TEST-CH02-MAIN\",\"TEST-CH02-RETREAT\",\"TEST-CH02-STATE\"],\"choice_branches\":3,\"difficulties\":3}\n");
     return 0;

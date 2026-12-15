@@ -17,6 +17,7 @@
 #include "eventscript.h"
 #include "hardware.h"
 #include "uimenu.h"
+#include "worldmap.h"
 #include "constants/chapters.h"
 #include "constants/characters.h"
 #include "constants/classes.h"
@@ -24,6 +25,7 @@
 #include "constants/items.h"
 #include "constants/msg.h"
 #include "constants/songs.h"
+#include "constants/worldmap.h"
 #include "../include/grado_campaign_state.h"
 #include "../include/grado_roster.h"
 
@@ -577,10 +579,14 @@ void GradoCh02_EnforcePreRetreat(void)
 
 void GradoCh02_InitOpeningState(void)
 {
-    /* Skip-safe imperial stipend: 1,500g base (+ 500g Civic House = 2,000g total). */
+    /* Skip-safe imperial stipend: 1,500g base (+ 500g Civic House = 2,000g total).
+     * When reloading a Prep-screen save, FE8 clears chapter flags and replays
+     * the opening event with PLAY_FLAG_PREPSCREEN already set in gPlaySt; do
+     * not pay the stipend again while still marking EVFLAG_TMP(14) for this session. */
     if (!CheckFlag(EVFLAG_TMP(14)))
     {
-        gPlaySt.partyGoldAmount += 1500;
+        if ((gPlaySt.chapterStateBits & PLAY_FLAG_PREPSCREEN) == 0)
+            gPlaySt.partyGoldAmount += 1500;
         SetFlag(EVFLAG_TMP(14));
     }
 
@@ -823,6 +829,10 @@ void GradoCh02_RecordClear(void)
     }
     GradoCh02_RecruitKnollAtEnd();
     GradoState_WriteSymbol(GRADO_FLAG_CH02_CLEAR, CHAPTER_L_2, 1);
+    /* Advance world-map active story node from NODE_IDE to NODE_BORGO_RIDGE (CHAPTER_L_3). */
+    gGMData.nodes[NODE_IDE].state = GM_NODE_STATE_VALID;
+    gGMData.nodes[NODE_BORGO_RIDGE].state = GM_NODE_STATE_VALID | GM_NODE_STATE_CLEARED;
+    gGMData.units[0].location = NODE_BORGO_RIDGE;
 }
 
 /* Pending (uncommitted) legitimacy selection held until explicit affirmative confirmation. */
@@ -1164,10 +1174,19 @@ LABEL(0x11)
     TEXTEND
     REMA
 LABEL(0x12)
+    ASMC(GradoCh02_SlotCDuesselActive)
+    BEQ(0x13, EVT_SLOT_C, EVT_SLOT_0)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH02_RODERICH_WITHDRAW)
     TEXTEND
     REMA
+    GOTO(0x14)
+LABEL(0x13)
+    TUTORIALTEXTBOXSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH02_RODERICH_WITHDRAW_NARRATION)
+    TEXTEND
+    REMA
+LABEL(0x14)
     ASMC(GradoCh02_WithdrawRoderichAndGuards)
     EVBIT_T(7)
     ENDA
@@ -1285,6 +1304,31 @@ LABEL(0x1)
     TEXTEND
     REMA
 LABEL(0x2)
+    TEXTSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH02_END_KNOLL_PART3)
+    TEXTEND
+    REMA
+    TUTORIALTEXTBOXSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH02_END_KNOLL_RECRUIT_NOTICE)
+    TEXTEND
+    REMA
+    TUTORIALTEXTBOXSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH02_END_01_PART1)
+    TEXTEND
+    REMA
+    ASMC(GradoCh02_SlotCDuesselActive)
+    BEQ(0x9, EVT_SLOT_C, EVT_SLOT_0)
+    TEXTSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH02_END_01_DUESSEL_ACTIVE)
+    TEXTEND
+    REMA
+    GOTO(0xA)
+LABEL(0x9)
+    TUTORIALTEXTBOXSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH02_END_01_DUESSEL_RETIRED)
+    TEXTEND
+    REMA
+LABEL(0xA)
     ASMC(GradoCh02_SlotCIngridAlive)
     BEQ(0x6, EVT_SLOT_C, EVT_SLOT_0)
     ASMC(GradoCh02_SlotCLegitimacy)
@@ -1332,6 +1376,10 @@ LABEL(0x8)
     TEXTEND
     REMA
 LABEL(0x5)
+    TEXTSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH02_END_01_PART10)
+    TEXTEND
+    REMA
     MNC2(CHAPTER_L_3)
     ENDA
 };

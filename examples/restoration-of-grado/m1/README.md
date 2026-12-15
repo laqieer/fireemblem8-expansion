@@ -14,7 +14,7 @@ and **CH-02 ("The Three Houses of Grado" / 古拉德的三重权柄 / グラド�
   `Roderich = 113` bound to `#325` authored-original portraits; `Cortege`,
   `CH00 Raider Captain`, `Drus`), and dedicated generic enemy squad PIDs.
 - **CH-00 Prologue (`examples/restoration-of-grado/src/ch00_events.c`):**
-  - 16×12 `graphics/map/layout/grado/CH00.bin` (`TileConfiguration5` with altar
+  - 16×12 `graphics/map/layout/grado/CH00.mar` (`TileConfiguration5` with altar
     `TERRAIN_THRONE` at `(4, 3)`), Amelia (`(2, 5)`), Duessel (`(2, 4)`),
     Natasha (`(2, 6)`), neutral Funeral Cortege (`(1, 5)`), and Raider Captain
     + garrison.
@@ -42,6 +42,8 @@ and **CH-02 ("The Three Houses of Grado" / 古拉德的三重权柄 / グラド�
 - **Project-isolated runtime providers (`examples/restoration-of-grado/project.mk`):**
   - `providers/chapterdata.c`: CH-00 & CH-02 `ROMChapterData`, maps, BGMs,
     localized titles/objectives, and event groups.
+  - `providers/chapter_title.c`: localized Grado chapter-title renderer for
+    save, status, and chapter-intro VRAM strips across `en`/`ja`/`zh-Hans`.
   - `providers/bmdifficulty.c`: `CanUnitSeize()` permitting Amelia or active
     Duessel on CH-02 (eliminating softlock after Duessel retreats).
   - `providers/bmmenu.c`: `SupplyUsability()` binding convoy access to Amelia.

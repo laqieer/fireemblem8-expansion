@@ -50,7 +50,7 @@ class GradoM1VerticalSliceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="grado-m1-badmap-") as tmp:
             tmp_root = Path(tmp)
             (tmp_root / "include").symlink_to(ROOT / "include")
-            # Expose ONLY committed TileConfiguration5.S and CH00.bin (no generated TileConfiguration5.bin).
+            # Expose ONLY committed TileConfiguration5.S and CH00.mar/json (no generated .bin outputs).
             gmap = tmp_root / "graphics/map"
             gmap.mkdir(parents=True)
             (gmap / "TileConfiguration5.S").symlink_to(ROOT / "graphics/map/TileConfiguration5.S")
@@ -180,6 +180,62 @@ class GradoM1VerticalSliceTests(unittest.TestCase):
             elif branch_name == "local":
                 self.assertEqual(cp_ok["gUnitArrayRed+0x42"], 0)
                 self.assertEqual(cp_ok["gUnitArrayRed+0x8A"], 0)
+
+    def test_m1_end_to_end_progression_title_prep_reload_retire_suspend_and_seize_baselines(self) -> None:
+        fp_dir = ROOT / "examples/restoration-of-grado/m1/fingerprints"
+        scen_dir = ROOT / "examples/restoration-of-grado/m1/scenarios"
+        required = (
+            "grado-m1-ch00-clear-to-ch02-prep",
+            "grado-m1-ch02-prep-reload-idempotent",
+            "grado-m1-ch02-retire-suspend",
+            "grado-m1-ch02-retire-resume",
+            "grado-m1-ch02-seize-ending-suspend",
+            "grado-m1-ch02-seize-ending-resume",
+        )
+        loaded: dict[str, dict[str, dict[str, int]]] = {}
+        for name in required:
+            self.assertTrue((scen_dir / f"{name}.json").is_file(), f"missing scenario: {name}")
+            fp = fp_dir / f"{name}.json"
+            self.assertTrue(fp.is_file(), f"missing baseline: {name}")
+            data = json.loads(fp.read_text(encoding="utf-8"))
+            self.assertNotIn("rom", data, "behavior baselines must omit ROM identity metadata (#29)")
+            loaded[name] = {
+                cp["name"]: {p["address"].lower(): int(p["value"], 0) for p in cp["probes"]}
+                for cp in data["checkpoints"]
+            }
+
+        # 1. CH-00 clear -> CH-02 Intro Grado title VRAM + CH-02 Prep (1500G + Reva)
+        intro = loaded["grado-m1-ch00-clear-to-ch02-prep"]["ch02_intro_grado_title"]
+        prep_ent = loaded["grado-m1-ch00-clear-to-ch02-prep"]["ch02_prep_entered"]
+        self.assertEqual(intro["gplayst+0x0e"], 2)
+        self.assertEqual(intro["0x0300525c"] & 0x10, 0x10)
+        self.assertEqual(intro["0x06005000"], 0)
+        self.assertNotEqual(intro["0x060050d0"], 0)
+        self.assertEqual(prep_ent["gplayst+0x08"], 1500)
+        self.assertEqual(prep_ent["gplayst+0x14"] & 0x10, 0x10)
+        self.assertNotEqual(prep_ent["gunitarrayblue+0xd8"], 0)
+
+        # 2. Cold-boot Prep reload keeps 1500G (no double grant!) & matches SaveMenu Grado title VRAM
+        sm_vram = loaded["grado-m1-ch02-prep-reload-idempotent"]["savemenu_grado_title_vram"]
+        pr_ok = loaded["grado-m1-ch02-prep-reload-idempotent"]["after_prep_reload_no_double_gold"]
+        self.assertEqual(sm_vram["0x06016800"], 0)
+        self.assertEqual(sm_vram["0x060168d0"], intro["0x060050d0"])
+        self.assertEqual(pr_ok["gplayst+0x08"], 1500)
+        self.assertEqual(pr_ok["0x03005270"] & 0x2000, 0x2000)
+
+        # 3. Live Natasha retirement + choice persists across Target Suspend -> Cold-boot Resume
+        rr = loaded["grado-m1-ch02-retire-resume"]["resumed_after_retire_and_choice"]
+        self.assertEqual(rr["gplayst+0x0e"], 2)
+        self.assertEqual(rr["gplayst+0x10"], 4)
+        self.assertEqual((rr["0x03005254"] >> 6) & 3, 1)
+        self.assertEqual((rr["0x03005259"] >> 7) & 1, 1)
+        self.assertEqual(rr["gunitarrayblue+0x9c"] & 0x4, 0x4)
+
+        # 4. Target Suspend -> Resume -> Drus defeat -> Seize (14,1) -> EventScr_GradoCh02_Ending -> CH-03
+        sz = loaded["grado-m1-ch02-seize-ending-resume"]
+        self.assertEqual((sz["t8_duessel_on_dais_before_seize"]["gunitarrayred+0x178"] >> 24) & 0xFF, 0)
+        self.assertEqual(sz["ch02_ending_cleared_to_ch03"]["gplayst+0x0e"], 3)
+        self.assertEqual(sz["ch02_ending_cleared_to_ch03"]["0x0300525c"] & 0x50, 0x50)
 
     def test_prep_sallycursor_proc_binds_overridden_cursor_initializer(self) -> None:
         import shutil

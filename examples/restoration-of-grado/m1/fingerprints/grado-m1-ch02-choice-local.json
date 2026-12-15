@@ -1,7 +1,7 @@
 {
   "checkpoints": [
     {
-      "frame": 3820,
+      "frame": 2060,
       "name": "ch02_turn1_prep_cursor",
       "probes": [
         {
@@ -13,6 +13,11 @@
           "address": "gBmSt+0x16",
           "size": 2,
           "value": "0x000a"
+        },
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x000005dc"
         },
         {
           "address": "gPlaySt+0x0E",
@@ -80,19 +85,9 @@
           "value": "0x06"
         },
         {
-          "address": "gUnitArrayRed+0xD2",
-          "size": 1,
-          "value": "0x00"
-        },
-        {
           "address": "gUnitArrayRed+0xE0",
           "size": 1,
           "value": "0x05"
-        },
-        {
-          "address": "gUnitArrayRed+0x11A",
-          "size": 1,
-          "value": "0x03"
         },
         {
           "address": "gUnitArrayRed+0x128",
@@ -126,8 +121,8 @@
         },
         {
           "address": "sGradoCh02PendingLegitimacy+0x00",
-          "size": 1,
-          "value": "0x00"
+          "size": 2,
+          "value": "0x0000"
         },
         {
           "address": "0x03005252",
@@ -137,18 +132,17 @@
         {
           "address": "0x03005254",
           "size": 2,
-          "value": "0x0000"
+          "value": "0x0010"
         },
         {
           "address": "0x03005268",
           "size": 1,
           "value": "0x00"
         }
-      ],
-      "framebuffer_hash": "fnv1a64-rgb24:bb05e34067ad6b9f"
+      ]
     },
     {
-      "frame": 5560,
+      "frame": 3688,
       "name": "ch02_held_a_no_commit",
       "probes": [
         {
@@ -162,6 +156,11 @@
           "value": "0x0007"
         },
         {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x000005dc"
+        },
+        {
           "address": "gPlaySt+0x0E",
           "size": 1,
           "value": "0x02"
@@ -227,19 +226,9 @@
           "value": "0x06"
         },
         {
-          "address": "gUnitArrayRed+0xD2",
-          "size": 1,
-          "value": "0x00"
-        },
-        {
           "address": "gUnitArrayRed+0xE0",
           "size": 1,
           "value": "0x05"
-        },
-        {
-          "address": "gUnitArrayRed+0x11A",
-          "size": 1,
-          "value": "0x03"
         },
         {
           "address": "gUnitArrayRed+0x128",
@@ -273,8 +262,8 @@
         },
         {
           "address": "sGradoCh02PendingLegitimacy+0x00",
-          "size": 1,
-          "value": "0x00"
+          "size": 2,
+          "value": "0x0000"
         },
         {
           "address": "0x03005252",
@@ -284,18 +273,17 @@
         {
           "address": "0x03005254",
           "size": 2,
-          "value": "0x0000"
+          "value": "0x0010"
         },
         {
           "address": "0x03005268",
           "size": 1,
           "value": "0x80"
         }
-      ],
-      "framebuffer_hash": "fnv1a64-rgb24:74061835a349a62f"
+      ]
     },
     {
-      "frame": 6280,
+      "frame": 3878,
       "name": "ch02_pending_before_cancel",
       "probes": [
         {
@@ -309,6 +297,11 @@
           "value": "0x0007"
         },
         {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x000005dc"
+        },
+        {
           "address": "gPlaySt+0x0E",
           "size": 1,
           "value": "0x02"
@@ -374,19 +367,9 @@
           "value": "0x06"
         },
         {
-          "address": "gUnitArrayRed+0xD2",
-          "size": 1,
-          "value": "0x00"
-        },
-        {
           "address": "gUnitArrayRed+0xE0",
           "size": 1,
           "value": "0x05"
-        },
-        {
-          "address": "gUnitArrayRed+0x11A",
-          "size": 1,
-          "value": "0x03"
         },
         {
           "address": "gUnitArrayRed+0x128",
@@ -420,8 +403,8 @@
         },
         {
           "address": "sGradoCh02PendingLegitimacy+0x00",
-          "size": 1,
-          "value": "0x01"
+          "size": 2,
+          "value": "0x0001"
         },
         {
           "address": "0x03005252",
@@ -431,18 +414,17 @@
         {
           "address": "0x03005254",
           "size": 2,
-          "value": "0x0000"
+          "value": "0x0010"
         },
         {
           "address": "0x03005268",
           "size": 1,
           "value": "0x80"
         }
-      ],
-      "framebuffer_hash": "fnv1a64-rgb24:3e1487a70b16d38f"
+      ]
     },
     {
-      "frame": 6460,
+      "frame": 4578,
       "name": "ch02_after_cancel_back",
       "probes": [
         {
@@ -456,6 +438,11 @@
           "value": "0x0007"
         },
         {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x000005dc"
+        },
+        {
           "address": "gPlaySt+0x0E",
           "size": 1,
           "value": "0x02"
@@ -521,19 +508,9 @@
           "value": "0x06"
         },
         {
-          "address": "gUnitArrayRed+0xD2",
-          "size": 1,
-          "value": "0x00"
-        },
-        {
           "address": "gUnitArrayRed+0xE0",
           "size": 1,
           "value": "0x05"
-        },
-        {
-          "address": "gUnitArrayRed+0x11A",
-          "size": 1,
-          "value": "0x03"
         },
         {
           "address": "gUnitArrayRed+0x128",
@@ -567,8 +544,8 @@
         },
         {
           "address": "sGradoCh02PendingLegitimacy+0x00",
-          "size": 1,
-          "value": "0x00"
+          "size": 2,
+          "value": "0x0000"
         },
         {
           "address": "0x03005252",
@@ -578,18 +555,17 @@
         {
           "address": "0x03005254",
           "size": 2,
-          "value": "0x0000"
+          "value": "0x0010"
         },
         {
           "address": "0x03005268",
           "size": 1,
           "value": "0x80"
         }
-      ],
-      "framebuffer_hash": "fnv1a64-rgb24:2627f0a333ee852d"
+      ]
     },
     {
-      "frame": 8140,
+      "frame": 7848,
       "name": "ch02_confirmed_local",
       "probes": [
         {
@@ -601,6 +577,11 @@
           "address": "gBmSt+0x16",
           "size": 2,
           "value": "0x000a"
+        },
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x000005dc"
         },
         {
           "address": "gPlaySt+0x0E",
@@ -668,19 +649,9 @@
           "value": "0x06"
         },
         {
-          "address": "gUnitArrayRed+0xD2",
-          "size": 1,
-          "value": "0x00"
-        },
-        {
           "address": "gUnitArrayRed+0xE0",
           "size": 1,
           "value": "0x05"
-        },
-        {
-          "address": "gUnitArrayRed+0x11A",
-          "size": 1,
-          "value": "0x03"
         },
         {
           "address": "gUnitArrayRed+0x128",
@@ -714,8 +685,8 @@
         },
         {
           "address": "sGradoCh02PendingLegitimacy+0x00",
-          "size": 1,
-          "value": "0x00"
+          "size": 2,
+          "value": "0x0000"
         },
         {
           "address": "0x03005252",
@@ -725,15 +696,14 @@
         {
           "address": "0x03005254",
           "size": 2,
-          "value": "0x0100"
+          "value": "0x0110"
         },
         {
           "address": "0x03005268",
           "size": 1,
           "value": "0x80"
         }
-      ],
-      "framebuffer_hash": "fnv1a64-rgb24:49ceddda9d35be95"
+      ]
     }
   ],
   "format_version": 2,

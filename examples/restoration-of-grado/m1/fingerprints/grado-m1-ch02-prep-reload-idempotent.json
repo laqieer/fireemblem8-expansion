@@ -1,0 +1,78 @@
+{
+  "checkpoints": [
+    {
+      "frame": 1140,
+      "name": "savemenu_grado_title_vram",
+      "probes": [
+        {
+          "address": "0x06016800",
+          "size": 4,
+          "value": "0x00000000"
+        },
+        {
+          "address": "0x060168d0",
+          "size": 4,
+          "value": "0x16000000"
+        },
+        {
+          "address": "0x060168f0",
+          "size": 4,
+          "value": "0x00006111"
+        },
+        {
+          "address": "0x06016910",
+          "size": 4,
+          "value": "0x16000000"
+        },
+        {
+          "address": "0x06016950",
+          "size": 4,
+          "value": "0x66160000"
+        }
+      ]
+    },
+    {
+      "frame": 2260,
+      "name": "after_prep_reload_no_double_gold",
+      "probes": [
+        {
+          "address": "gBmSt+0x14",
+          "size": 2,
+          "value": "0x0005"
+        },
+        {
+          "address": "gBmSt+0x16",
+          "size": 2,
+          "value": "0x000a"
+        },
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x000005dc"
+        },
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1,
+          "value": "0x02"
+        },
+        {
+          "address": "gPlaySt+0x14",
+          "size": 1,
+          "value": "0x10"
+        },
+        {
+          "address": "0x0300525c",
+          "size": 1,
+          "value": "0x10"
+        },
+        {
+          "address": "0x03005270",
+          "size": 4,
+          "value": "0x00002000"
+        }
+      ]
+    }
+  ],
+  "format_version": 2,
+  "scenario": "grado-m1-ch02-prep-reload-idempotent"
+}

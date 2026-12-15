@@ -110,18 +110,21 @@ def _load_tileconfig5_terrains(repo_root: Path) -> bytes:
 
 
 def _decode_ch00_mar(repo_root: Path) -> tuple[int, int, list[list[int]]]:
-    bin_path = repo_root / "graphics/map/layout/grado/CH00.bin"
-    raw = bin_path.read_bytes()
-    if len(raw) < 2:
-        raise M1VerificationError(f"truncated CH00.bin ({len(raw)} B)")
-    w, h = raw[0], raw[1]
-    if len(raw) != 2 + w * h * 2:
-        raise M1VerificationError(f"unexpected CH00.bin byte size {len(raw)} != {2 + w * h * 2}")
+    mar_path = repo_root / "graphics/map/layout/grado/CH00.mar"
+    meta_path = repo_root / "graphics/map/layout/grado/CH00.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    w = int(meta["width"])
+    h = int(meta["height"])
+    raw = mar_path.read_bytes()
+    if len(raw) != w * h * 2:
+        raise M1VerificationError(f"unexpected CH00.mar byte size {len(raw)} != {w * h * 2}")
     grid: list[list[int]] = []
     for y in range(h):
         row = []
         for x in range(w):
-            v = struct.unpack_from("<H", raw, 2 + (y * w + x) * 2)[0]
+            # scripts/mar_to_map.py shifts each little-endian MAR u16 right by 3;
+            # FE8 map tiles store metatile index in bits [11:2] of the resulting u16.
+            v = struct.unpack_from("<H", raw, (y * w + x) * 2)[0] >> 3
             row.append((v >> 2) & 0x3FF)
         grid.append(row)
     return w, h, grid
@@ -353,6 +356,16 @@ def check_native_c_suite(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         if cp_txt.returncode != 0:
             raise M1VerificationError(f"textprocess failed: {cp_txt.stdout}\n{cp_txt.stderr}")
 
+        fallback_inc = td / "fallback_inc"
+        (fallback_inc / "src/data").mkdir(parents=True, exist_ok=True)
+        (fallback_inc / "src/data/chapter_settings.h").write_text(
+            'const struct ROMChapterData gChapterDataTable[0x50] = {\n'
+            '    [0] = { .chapTitleId = 0 },\n'
+            '    [2] = { .chapTitleId = 2 },\n'
+            '};\n',
+            encoding="ascii",
+        )
+
         common = [
             cc,
             "-std=gnu11",
@@ -387,6 +400,8 @@ def check_native_c_suite(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             str(repo_root / "include"),
             "-I",
             str(repo_root),
+            "-I",
+            str(fallback_inc),
         ]
 
         bmsave_wrapper = td / "bmsave_host.c"
@@ -414,6 +429,7 @@ def check_native_c_suite(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             ("bmdifficulty", repo_root / "examples/restoration-of-grado/providers/bmdifficulty.c"),
             ("bmmenu", repo_root / "examples/restoration-of-grado/providers/bmmenu.c"),
             ("chapterdata", repo_root / "examples/restoration-of-grado/providers/chapterdata.c"),
+            ("chapter_title", repo_root / "examples/restoration-of-grado/providers/chapter_title.c"),
             ("battlequotes", repo_root / "examples/restoration-of-grado/providers/data_battlequotes.c"),
             ("event_trigger", repo_root / "examples/restoration-of-grado/providers/data_event_trigger.c"),
         ]
@@ -457,14 +473,28 @@ def check_native_c_suite(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         return json.loads(cp_r.stdout.strip())
 
 
-def _checksum32(buf: bytes) -> int:
-    add_acc = 0
-    xor_acc = 0
-    for i in range(0, len(buf) - 1, 2):
-        v = buf[i] | (buf[i + 1] << 8)
-        add_acc = (add_acc + v) & 0xFFFF
-        xor_acc = (xor_acc ^ v) & 0xFFFF
-    return add_acc | (xor_acc << 16)
+def _run_and_compare_scenario(
+    gba_playtest: Any,
+    rom_path: Path,
+    resolver: Any,
+    m1_dir: Path,
+    name: str,
+    *,
+    sram_in: Path,
+    sram_out: Path | None = None,
+) -> dict[str, dict[str, int]]:
+    sp = m1_dir / f"scenarios/{name}.json"
+    fp = m1_dir / f"fingerprints/{name}.json"
+    scen = gba_playtest.load_scenario(sp, symbol_resolver=resolver)
+    expected = json.loads(fp.read_text(encoding="utf-8"))
+    actual = gba_playtest.capture(rom_path, scen, sram_image=sram_in, sram_output=sram_out)
+    diffs = gba_playtest.compare_fingerprints(expected, actual, policy="behavior")
+    if diffs:
+        raise M1VerificationError(f"M1 target-ROM scenario {name} behavior mismatch: {'; '.join(diffs[:5])}")
+    return {
+        c["name"]: {pr["address"].lower(): int(pr["value"], 0) for pr in c["probes"]}
+        for c in actual["checkpoints"]
+    }
 
 
 def check_ch02_emulator(
@@ -473,7 +503,14 @@ def check_ch02_emulator(
     *,
     repo_root: Path = REPO_ROOT,
 ) -> dict[str, Any]:
-    """Run live target-ROM CH-02 scenarios (Prep cursor, START-skip, held-A, cancel/back, 3-way choices)."""
+    """Run zero-SRAM-patch end-to-end M1 target-ROM scenarios in headless libmGBA:
+      1. Blank SRAM -> CH-00 clear -> EventScr_GradoCh00_Ending -> CH-02 Intro Grado title VRAM
+         -> EventScr_GradoCh02_Opening (1,500G + Reva) -> CH-02 Prep Save;
+      2. Cold-boot reload of CH-02 Prep Save -> SaveMenu Grado title VRAM + 1,500G idempotency;
+      3. Organic CH-02 Prep cursor + START-skip / held-A / cancel-back / 3-way choices;
+      4. Live Natasha retirement (no Game Over) + choice -> Target Suspend -> Cold-boot Resume;
+      5. Target Suspend -> Cold-boot Resume -> Drus defeat -> Seize (14,1) -> EventScr_GradoCh02_Ending -> CH-03.
+    """
     repo_root = repo_root.resolve()
     playtest_dir = repo_root / "tools/gba-playtest"
     if str(playtest_dir) not in sys.path:
@@ -487,68 +524,71 @@ def check_ch02_emulator(
         td = Path(td_str)
         blank = td / "blank.sav"
         blank.write_bytes(b"\xFF" * 0x8000)
-        ch00_sav = td / "ch00_boot.sav"
-        ch00_scen = gba_playtest.load_scenario(
-            m1_dir / "scenarios/grado-m1-ch00-turn1-en.json",
-            symbol_resolver=resolver,
+
+        # 1. Real CH-00 clear from blank SRAM -> EventScr_GradoCh00_Ending -> CH-02 Prep Save!
+        prep_sav = td / "ch02_prep_real.sav"
+        cp_c0 = _run_and_compare_scenario(
+            gba_playtest, rom_path, resolver, m1_dir,
+            "grado-m1-ch00-clear-to-ch02-prep", sram_in=blank, sram_out=prep_sav,
         )
-        gba_playtest.capture(rom_path, ch00_scen, sram_image=blank, sram_output=ch00_sav)
+        intro = cp_c0["ch02_intro_grado_title"]
+        prep_ent = cp_c0["ch02_prep_entered"]
+        if (
+            intro["gplayst+0x0e"] != 2
+            or (intro["0x0300525c"] & 0x10) != 0x10
+            or intro["0x06005000"] != 0
+            or intro["0x060050d0"] == 0
+            or prep_ent["gplayst+0x08"] != 1500
+            or (prep_ent["gplayst+0x14"] & 0x10) != 0x10
+            or (prep_ent["0x03005270"] & 0x2000) != 0x2000
+            or prep_ent["gunitarrayblue+0xd8"] == 0
+        ):
+            raise M1VerificationError("CH-00 -> CH-02 Prep transition or Grado title VRAM check failed")
 
-        # Build a clean native CH-02 start SRAM from the real ARM7TDMI CH-00 save (preserving
-        # exact GlobalSaveInfo + ExpansionSaveMeta + packed Amelia/Duessel/Natasha).
-        sram = bytearray(ch00_sav.read_bytes())
-        off_gsb0, sz_gsb, off_wm = 0x3FC4, 0xDC8, 0xD8C
-        for soff in (0x94, 0xA4):
-            sram[soff : soff + 16] = b"\xFF" * 16
-        struct.pack_into("<I", sram, off_gsb0 + 0x08, 5000)
-        sram[off_gsb0 + 0x0E] = 2  # CHAPTER_L_2
-        sram[off_gsb0 + 0x14] &= ~0x20  # Normal mode (clear PLAY_FLAG_TUTORIAL)
-        sram[off_gsb0 + 0x4A] &= ~0x0E  # save_menu_type = 0 (story chapter)
-        for flag_id in (200, 201, 278, 279):  # CH00_CLEAR/OPENED/OMEN/WARN
-            bit = flag_id - 101
-            sram[off_gsb0 + 0xD6C + (bit // 8)] |= 1 << (bit % 8)
-        sram[off_gsb0 + off_wm : off_gsb0 + off_wm + 0x20] = b"\x00" * 0x20
-        sram[off_gsb0 + off_wm + 0] = 0x03  # nodes 0..1 open
-        sram[off_gsb0 + off_wm + 4] = 0x01  # path 0 open
-        struct.pack_into("<H", sram, off_gsb0 + off_wm + 0x0C, 0x0103)  # party at NODE_CASTLE_FRELIA (1)
-        struct.pack_into("<I", sram, 0x64 + 12, _checksum32(bytes(sram[off_gsb0 : off_gsb0 + sz_gsb])))
-        ch02_sav = td / "ch02_start.sav"
-        ch02_sav.write_bytes(sram)
+        # 2. Cold-boot reload of CH-02 Prep Save -> SaveMenu Grado title VRAM + no 1,500G double-grant!
+        cp_pr = _run_and_compare_scenario(
+            gba_playtest, rom_path, resolver, m1_dir,
+            "grado-m1-ch02-prep-reload-idempotent", sram_in=prep_sav,
+        )
+        sm_vram = cp_pr["savemenu_grado_title_vram"]
+        pr_ok = cp_pr["after_prep_reload_no_double_gold"]
+        if (
+            sm_vram["0x06016800"] != 0
+            or sm_vram["0x060168d0"] != intro["0x060050d0"]
+            or pr_ok["gplayst+0x0e"] != 2
+            or pr_ok["gplayst+0x08"] != 1500
+            or (pr_ok["gplayst+0x14"] & 0x10) != 0x10
+            or (pr_ok["0x03005270"] & 0x2000) != 0x2000
+            or pr_ok["gbmst+0x14"] != 5
+            or pr_ok["gbmst+0x16"] != 10
+        ):
+            raise M1VerificationError("CH-02 Prep save/reload idempotency or SaveMenu title VRAM check failed")
 
+        # 3. Organic 3-way legitimacy choices from the REAL CH-00-cleared prep_sav (zero SRAM edits!)
         results: dict[str, Any] = {}
         for branch_name, exp_onehot, exp_shop, exp_green, exp_red in (
             ("central", 1, 1, 5, 4),
             ("council", 2, 0, 3, 6),
             ("local", 4, 0, 3, 6),
         ):
-            sp = m1_dir / f"scenarios/grado-m1-ch02-choice-{branch_name}.json"
-            fp = m1_dir / f"fingerprints/grado-m1-ch02-choice-{branch_name}.json"
-            scen = gba_playtest.load_scenario(sp, symbol_resolver=resolver)
-            expected = json.loads(fp.read_text(encoding="utf-8"))
-            actual = gba_playtest.capture(rom_path, scen, sram_image=ch02_sav)
-            diffs = gba_playtest.compare_fingerprints(expected, actual, policy="behavior")
-            if diffs:
-                raise M1VerificationError(
-                    f"CH-02 target-ROM scenario {branch_name} behavior mismatch: {'; '.join(diffs[:5])}"
-                )
-            by_cp = {
-                c["name"]: {pr["address"]: int(pr["value"], 0) for pr in c["probes"]}
-                for c in actual["checkpoints"]
-            }
+            by_cp = _run_and_compare_scenario(
+                gba_playtest, rom_path, resolver, m1_dir,
+                f"grado-m1-ch02-choice-{branch_name}", sram_in=prep_sav,
+            )
             cp_t1 = by_cp["ch02_turn1_prep_cursor"]
             cp_ha = by_cp["ch02_held_a_no_commit"]
             cp_pb = by_cp["ch02_pending_before_cancel"]
             cp_cb = by_cp["ch02_after_cancel_back"]
             cp_ok = by_cp[f"ch02_confirmed_{branch_name}"]
-            g_cnt = sum(1 for i in range(6) if cp_ok[f"gUnitArrayGreen+0x{i * 0x48 + 0x08:02X}"] != 0)
-            r_cnt = sum(1 for i in range(10) if cp_ok[f"gUnitArrayRed+0x{i * 0x48 + 0x08:02X}"] != 0)
+            g_cnt = sum(1 for i in range(6) if cp_ok[f"gunitarraygreen+0x{i * 0x48 + 0x08:02x}"] != 0)
+            r_cnt = sum(1 for i in range(10) if cp_ok[f"gunitarrayred+0x{i * 0x48 + 0x08:02x}"] != 0)
             if (
-                cp_t1["gBmSt+0x14"] != 5
-                or cp_t1["gBmSt+0x16"] != 10
-                or cp_ha["sGradoCh02PendingLegitimacy+0x00"] != 0
+                cp_t1["gbmst+0x14"] != 5
+                or cp_t1["gbmst+0x16"] != 10
+                or cp_ha["sgradoch02pendinglegitimacy+0x00"] != 0
                 or ((cp_ha["0x03005254"] >> 6) & 7) != 0
-                or cp_pb["sGradoCh02PendingLegitimacy+0x00"] != 1
-                or cp_cb["sGradoCh02PendingLegitimacy+0x00"] != 0
+                or cp_pb["sgradoch02pendinglegitimacy+0x00"] != 1
+                or cp_cb["sgradoch02pendinglegitimacy+0x00"] != 0
                 or ((cp_cb["0x03005254"] >> 6) & 7) != 0
                 or ((cp_ok["0x03005254"] >> 6) & 7) != exp_onehot
                 or ((cp_ok["0x03005252"] >> 3) & 1) != exp_shop
@@ -558,13 +598,61 @@ def check_ch02_emulator(
             ):
                 raise M1VerificationError(f"CH-02 semantic assertion failed for branch {branch_name}")
             results[branch_name] = {
-                "prep_cursor": [cp_t1["gBmSt+0x14"], cp_t1["gBmSt+0x16"]],
+                "prep_cursor": [cp_t1["gbmst+0x14"], cp_t1["gbmst+0x16"]],
                 "onehot": exp_onehot,
                 "shop_open": exp_shop,
                 "green_units": g_cnt,
                 "red_units": r_cnt,
             }
-    return {"status": "ok", "branches": results}
+
+        # 4. Live Natasha retirement (no Game Over) + choice -> Target Suspend -> Cold-boot Resume!
+        ret_sus = td / "retire_sus.sav"
+        _run_and_compare_scenario(
+            gba_playtest, rom_path, resolver, m1_dir,
+            "grado-m1-ch02-retire-suspend", sram_in=prep_sav, sram_out=ret_sus,
+        )
+        cp_rr = _run_and_compare_scenario(
+            gba_playtest, rom_path, resolver, m1_dir,
+            "grado-m1-ch02-retire-resume", sram_in=ret_sus,
+        )["resumed_after_retire_and_choice"]
+        if (
+            cp_rr["gplayst+0x0e"] != 2
+            or cp_rr["gplayst+0x10"] != 4
+            or cp_rr["gplayst+0x08"] != 1500
+            or ((cp_rr["0x03005254"] >> 6) & 3) != 1
+            or ((cp_rr["0x03005259"] >> 7) & 1) != 1
+            or (cp_rr["gunitarrayblue+0x9c"] & 0x4) != 0x4
+        ):
+            raise M1VerificationError("CH-02 live retirement + Target Suspend/Resume check failed")
+
+        # 5. Target Suspend -> Cold-boot Resume -> Drus defeat -> Seize (14,1) -> EventScr_GradoCh02_Ending -> CH-03!
+        seize_sus = td / "seize_sus.sav"
+        _run_and_compare_scenario(
+            gba_playtest, rom_path, resolver, m1_dir,
+            "grado-m1-ch02-seize-ending-suspend", sram_in=prep_sav, sram_out=seize_sus,
+        )
+        cp_sz = _run_and_compare_scenario(
+            gba_playtest, rom_path, resolver, m1_dir,
+            "grado-m1-ch02-seize-ending-resume", sram_in=seize_sus,
+        )
+        sz_dais = cp_sz["t8_duessel_on_dais_before_seize"]
+        sz_end = cp_sz["ch02_ending_cleared_to_ch03"]
+        if (
+            ((sz_dais["gunitarrayred+0x178"] >> 24) & 0xFF) != 0
+            or sz_end["gplayst+0x0e"] != 3
+            or (sz_end["0x0300525c"] & 0x50) != 0x50
+        ):
+            raise M1VerificationError("CH-02 Seize victory / EventScr_GradoCh02_Ending check failed")
+
+    return {
+        "status": "ok",
+        "ch00_clear_to_ch02_prep_gold": 1500,
+        "prep_reload_gold": 1500,
+        "title_vram_matches_intro_and_savemenu": True,
+        "retire_suspend_resume": {"turn": 4, "legitimacy": 1, "natasha_retired": 1},
+        "seize_ending_next_chapter": 3,
+        "branches": results,
+    }
 
 
 def main(argv: Sequence[str] | None = None) -> int:
