@@ -189,7 +189,8 @@ CONST_DATA struct DefeatTalkEnt gDefeatTalkList[] = {
         .route = CHAPTER_MODE_ANY,
         .chapter = CHAPTER_L_2,
         .flag = 0,
-        .msg = GRADO_MSG_SCN_CH02_RETREAT_DUESSEL,
+        .msg = 0,
+        .event = EventScr_GradoCh02_RetreatDuessel,
     },
     {
         .pid = GRADO_CHAR_DUESSEL,

@@ -29,7 +29,6 @@
       "attributes": [
         "CA_FEMALE"
       ],
-      "supportData": "SupportData_Eirika",
       "visitGroup": 7
     },
     {
@@ -63,7 +62,6 @@
         "res": 30,
         "lck": 25
       },
-      "supportData": "SupportData_Seth",
       "visitGroup": 3
     },
     {
@@ -97,7 +95,6 @@
         "res": 15,
         "lck": 25
       },
-      "supportData": "SupportData_Gilliam",
       "visitGroup": 4
     },
     {
@@ -129,7 +126,6 @@
         "res": 20,
         "lck": 40
       },
-      "supportData": "SupportData_Franz",
       "visitGroup": 3
     },
     {
@@ -162,7 +158,6 @@
         "res": 25,
         "lck": 20
       },
-      "supportData": "SupportData_Moulder",
       "visitGroup": 4
     },
     {
@@ -199,7 +194,6 @@
         "CA_FEMALE",
         "CA_TRIANGLEATTACK_PEGASI"
       ],
-      "supportData": "SupportData_Vanessa",
       "visitGroup": 10
     },
     {
@@ -232,7 +226,6 @@
         "res": 15,
         "lck": 30
       },
-      "supportData": "SupportData_Ross",
       "visitGroup": 5,
       "attributes": [
         "CA_FEMALE"
@@ -269,7 +262,6 @@
       "attributes": [
         "CA_FEMALE"
       ],
-      "supportData": "SupportData_Neimi",
       "visitGroup": 7
     },
     {
@@ -301,8 +293,7 @@
         "def": 25,
         "res": 20,
         "lck": 45
-      },
-      "supportData": "SupportData_Colm"
+      }
     },
     {
       "character": "CHARACTER_GARCIA",
@@ -335,13 +326,12 @@
         "res": 15,
         "lck": 40
       },
-      "supportData": "SupportData_Garcia",
       "visitGroup": 1
     },
     {
       "character": "CHARACTER_INNES",
-      "nameTextId": 3548,
-      "descTextId": 3621,
+      "nameTextId": 3549,
+      "descTextId": 3622,
       "defaultClass": "CLASS_THIEF",
       "portrait": 15,
       "affinity": "UNIT_AFFIN_WIND",
@@ -369,7 +359,6 @@
         "res": 15,
         "lck": 45
       },
-      "supportData": "SupportData_Innes",
       "attributes": [
         "CA_STEAL",
         "CA_THIEF"
@@ -408,7 +397,6 @@
       "attributes": [
         "CA_FEMALE"
       ],
-      "supportData": "SupportData_Lute",
       "visitGroup": 7
     },
     {
@@ -443,12 +431,11 @@
       "attributes": [
         "CA_FEMALE"
       ],
-      "supportData": "SupportData_Natasha",
       "visitGroup": 10
     },
     {
       "character": "CHARACTER_CORMAG",
-      "nameTextId": 3547,
+      "nameTextId": 3548,
       "descTextId": 635,
       "defaultClass": "CLASS_WYVERN_RIDER",
       "portrait": 19,
@@ -476,8 +463,7 @@
         "def": 25,
         "res": 15,
         "lck": 35
-      },
-      "supportData": "SupportData_Cormag"
+      }
     },
     {
       "character": "CHARACTER_EPHRAIM",
@@ -509,7 +495,6 @@
         "res": 25,
         "lck": 50
       },
-      "supportData": "SupportData_Ephraim",
       "visitGroup": 3
     },
     {
@@ -544,7 +529,6 @@
         "res": 20,
         "lck": 30
       },
-      "supportData": "SupportData_Forde",
       "visitGroup": 3
     },
     {
@@ -579,7 +563,6 @@
         "res": 20,
         "lck": 20
       },
-      "supportData": "SupportData_Kyle",
       "visitGroup": 3
     },
     {
@@ -616,7 +599,6 @@
         "CA_FEMALE",
         "CA_LORD"
       ],
-      "supportData": "SupportData_Amelia",
       "visitGroup": 7
     },
     {
@@ -648,8 +630,7 @@
         "def": 15,
         "res": 55,
         "lck": 25
-      },
-      "supportData": "SupportData_Artur"
+      }
     },
     {
       "character": "CHARACTER_GERIK",
@@ -682,7 +663,6 @@
         "res": 25,
         "lck": 30
       },
-      "supportData": "SupportData_Gerik",
       "visitGroup": 4
     },
     {
@@ -714,7 +694,6 @@
       "attributes": [
         "CA_FEMALE"
       ],
-      "supportData": "SupportData_Tethys",
       "visitGroup": 7
     },
     {
@@ -750,7 +729,6 @@
       "attributes": [
         "CA_FEMALE"
       ],
-      "supportData": "SupportData_Marisa",
       "visitGroup": 12
     },
     {
@@ -786,7 +764,6 @@
         "res": 35,
         "lck": 40
       },
-      "supportData": "SupportData_Saleh",
       "visitGroup": 6
     },
     {
@@ -817,7 +794,6 @@
         "res": 40,
         "lck": 50
       },
-      "supportData": "SupportData_Ewan",
       "visitGroup": 5
     },
     {
@@ -853,7 +829,6 @@
       "attributes": [
         "CA_FEMALE"
       ],
-      "supportData": "SupportData_LArachel",
       "visitGroup": 11
     },
     {
@@ -887,7 +862,6 @@
         "res": 25,
         "lck": 30
       },
-      "supportData": "SupportData_Dozla",
       "visitGroup": 4
     },
     {
@@ -933,8 +907,7 @@
         "def": 25,
         "res": 30,
         "lck": 25
-      },
-      "supportData": "SupportData_Rennac"
+      }
     },
     {
       "character": "CHARACTER_DUESSEL",
@@ -969,7 +942,6 @@
         "res": 30,
         "lck": 20
       },
-      "supportData": "SupportData_Duessel",
       "visitGroup": 4
     },
     {
@@ -1001,7 +973,6 @@
       "attributes": [
         "CA_FEMALE"
       ],
-      "supportData": "SupportData_Myrrh",
       "visitGroup": 12
     },
     {
@@ -1032,7 +1003,6 @@
         "res": 45,
         "lck": 20
       },
-      "supportData": "SupportData_Knoll",
       "visitGroup": 3
     },
     {
@@ -1065,7 +1035,6 @@
         "res": 20,
         "lck": 30
       },
-      "supportData": "SupportData_Joshua",
       "visitGroup": 3
     },
     {
@@ -1104,7 +1073,6 @@
         "CA_FEMALE",
         "CA_TRIANGLEATTACK_PEGASI"
       ],
-      "supportData": "SupportData_Syrene",
       "visitGroup": 10
     },
     {
@@ -1141,7 +1109,6 @@
         "CA_FEMALE",
         "CA_TRIANGLEATTACK_PEGASI"
       ],
-      "supportData": "SupportData_Tana",
       "visitGroup": 10
     },
     {
@@ -2032,8 +1999,8 @@
     },
     {
       "character": "CHARACTER_BONE",
-      "nameTextId": 3550,
-      "descTextId": 3622,
+      "nameTextId": 3551,
+      "descTextId": 3623,
       "defaultClass": "CLASS_BRIGAND",
       "portrait": 50,
       "affinity": "UNIT_AFFIN_ICE",
@@ -2065,24 +2032,24 @@
     },
     {
       "character": "CHARACTER_BAZBA",
-      "nameTextId": 3552,
-      "descTextId": 3623,
-      "defaultClass": "CLASS_MERCENARY",
+      "nameTextId": 3553,
+      "descTextId": 3624,
+      "defaultClass": "CLASS_FIGHTER",
       "portrait": 51,
       "affinity": "UNIT_AFFIN_FIRE",
-      "baseLevel": 8,
+      "baseLevel": 9,
       "base": {
-        "hp": 13,
+        "hp": 16,
         "pow": 7,
-        "skl": 3,
+        "skl": 5,
         "spd": 3,
-        "def": 5,
-        "res": 3,
-        "con": 2,
-        "lck": 4
+        "def": 3,
+        "res": 1,
+        "con": 4,
+        "lck": 3
       },
       "baseRanks": {
-        "ITYPE_SWORD": "WPN_EXP_C"
+        "ITYPE_AXE": "WPN_EXP_C"
       },
       "growth": {
         "hp": 85,
@@ -2120,8 +2087,8 @@
     },
     {
       "character": "CHARACTER_SAAR",
-      "nameTextId": 3551,
-      "descTextId": 3624,
+      "nameTextId": 3552,
+      "descTextId": 3625,
       "defaultClass": "CLASS_WYVERN_RIDER",
       "portrait": 52,
       "affinity": "UNIT_AFFIN_ANIMA",
@@ -2221,8 +2188,8 @@
     },
     {
       "character": "CHARACTER_TIRADO",
-      "nameTextId": 3549,
-      "descTextId": 3625,
+      "nameTextId": 3550,
+      "descTextId": 3626,
       "defaultClass": "CLASS_WYVERN_RIDER",
       "portrait": 56,
       "affinity": "UNIT_AFFIN_ANIMA",
@@ -4626,18 +4593,19 @@
     },
     {
       "character": "CHARACTER_HAYDEN",
-      "nameTextId": 3553,
-      "descTextId": 3626,
-      "defaultClass": "CLASS_CIVILIAN_F2",
+      "nameTextId": 3554,
+      "descTextId": 3627,
+      "defaultClass": "CLASS_CIVILIAN_M2",
       "portrait": 82,
       "affinity": "UNIT_AFFIN_ANIMA",
       "baseLevel": 1,
       "base": {
-        "hp": 7,
+        "hp": 6,
         "skl": -1,
         "spd": 4,
         "def": 1,
-        "con": 1,
+        "res": -1,
+        "con": -1,
         "lck": 5
       },
       "growth": {
@@ -4679,8 +4647,8 @@
     },
     {
       "character": "CHARACTER_KLIMT",
-      "nameTextId": 3553,
-      "descTextId": 3626,
+      "nameTextId": 3554,
+      "descTextId": 3627,
       "defaultClass": "CLASS_CIVILIAN_F2",
       "portrait": 84,
       "affinity": "UNIT_AFFIN_ANIMA",
@@ -4705,9 +4673,9 @@
     },
     {
       "character": "CHARACTER_DARA",
-      "nameTextId": 3553,
-      "descTextId": 3626,
-      "defaultClass": "CLASS_CIVILIAN_F2",
+      "nameTextId": 3554,
+      "descTextId": 3627,
+      "defaultClass": "CLASS_CIVILIAN_M2",
       "portrait": 85,
       "affinity": "UNIT_AFFIN_DARK",
       "baseLevel": 1,
@@ -4721,18 +4689,19 @@
         "lck": 20
       },
       "base": {
-        "hp": 7,
+        "hp": 6,
         "skl": -1,
         "spd": 4,
         "def": 1,
-        "con": 1,
+        "res": -1,
+        "con": -1,
         "lck": 5
       }
     },
     {
       "character": "CHARACTER_ISMAIRE",
-      "nameTextId": 3553,
-      "descTextId": 3626,
+      "nameTextId": 3554,
+      "descTextId": 3627,
       "defaultClass": "CLASS_CIVILIAN_F2",
       "portrait": 86,
       "affinity": "UNIT_AFFIN_WIND",

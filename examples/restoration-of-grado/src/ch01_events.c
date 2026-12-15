@@ -38,17 +38,6 @@ extern CONST_DATA EventListScr EventScr_CommonPrep[];
  *   - Easy/Normal/Hard R1 (Fort (16,3)) & R2 (East Hills (13,10)), Boss Garr aggro on damage or Turn 5
  */
 
-static int GradoCh01_IsEasyMode(void)
-{
-    return ((gPlaySt.chapterStateBits & PLAY_FLAG_HARD) == 0
-        && (gPlaySt.chapterStateBits & PLAY_FLAG_TUTORIAL) != 0);
-}
-
-static int GradoCh01_IsHardMode(void)
-{
-    return (gPlaySt.chapterStateBits & PLAY_FLAG_HARD) != 0;
-}
-
 int GradoCh01_IsDuesselActive(void)
 {
     u16 retired = 0;
@@ -297,6 +286,7 @@ static const struct UnitDefinition sGradoCh01EnemiesEasy[] = {
         .classIndex = CLASS_BRIGAND,
         .allegiance = FACTION_ID_RED,
         .level = 3,
+        .autolevel = TRUE,
         .xPosition = 7,
         .yPosition = 4,
         .items = { ITEM_AXE_IRON },
@@ -307,6 +297,7 @@ static const struct UnitDefinition sGradoCh01EnemiesEasy[] = {
         .classIndex = CLASS_BRIGAND,
         .allegiance = FACTION_ID_RED,
         .level = 2,
+        .autolevel = TRUE,
         .xPosition = 10,
         .yPosition = 7,
         .items = { ITEM_AXE_IRON },
@@ -317,6 +308,7 @@ static const struct UnitDefinition sGradoCh01EnemiesEasy[] = {
         .classIndex = CLASS_MERCENARY,
         .allegiance = FACTION_ID_RED,
         .level = 3,
+        .autolevel = TRUE,
         .xPosition = 14,
         .yPosition = 3,
         .itemDrop = TRUE,
@@ -328,6 +320,7 @@ static const struct UnitDefinition sGradoCh01EnemiesEasy[] = {
         .classIndex = CLASS_BRIGAND,
         .allegiance = FACTION_ID_RED,
         .level = 2,
+        .autolevel = TRUE,
         .xPosition = 14,
         .yPosition = 5,
         .items = { ITEM_AXE_IRON },
@@ -338,6 +331,7 @@ static const struct UnitDefinition sGradoCh01EnemiesEasy[] = {
         .classIndex = CLASS_FIGHTER,
         .allegiance = FACTION_ID_RED,
         .level = 1,
+        .autolevel = TRUE,
         .xPosition = 13,
         .yPosition = 5,
         .items = { ITEM_AXE_IRON },
@@ -348,6 +342,7 @@ static const struct UnitDefinition sGradoCh01EnemiesEasy[] = {
         .classIndex = CLASS_REVENANT,
         .allegiance = FACTION_ID_RED,
         .level = 1,
+        .autolevel = TRUE,
         .xPosition = 13,
         .yPosition = 9,
         .items = { ITEM_MONSTER_ROTTENCLW },
@@ -358,6 +353,7 @@ static const struct UnitDefinition sGradoCh01EnemiesEasy[] = {
         .classIndex = CLASS_REVENANT,
         .allegiance = FACTION_ID_RED,
         .level = 2,
+        .autolevel = TRUE,
         .xPosition = 3,
         .yPosition = 9,
         .items = { ITEM_MONSTER_ROTTENCLW },
@@ -399,6 +395,7 @@ static const struct UnitDefinition sGradoCh01R1Easy[] = {
         .classIndex = CLASS_BRIGAND,
         .allegiance = FACTION_ID_RED,
         .level = 3,
+        .autolevel = TRUE,
         .xPosition = 16,
         .yPosition = 3,
         .items = { ITEM_AXE_IRON },
@@ -565,8 +562,8 @@ void GradoCh01_InitOpeningState(void)
 
     if (GetUnitFromCharId(GRADO_CHAR_BOSS_CH01_GARR) == NULL)
     {
-        LoadUnits(GradoCh01_IsEasyMode() ? sGradoCh01EnemiesEasy : sGradoCh01EnemiesNormal);
-        if (GradoCh01_IsHardMode())
+        Grado_LoadEnemyUnits(Grado_IsEasyMode() ? sGradoCh01EnemiesEasy : sGradoCh01EnemiesNormal);
+        if (Grado_IsHardMode())
             Grado_LoadUnitsSafe(sGradoCh01HardExtraBrigand);
     }
 
@@ -679,13 +676,13 @@ void GradoCh01_SpawnReinforceWave1(void)
     if (CheckFlag(EVFLAG_TMP(17)))
         return;
 
-    if (GradoCh01_IsEasyMode())
+    if (Grado_IsEasyMode())
     {
         if (gPlaySt.chapterTurnNumber < 4)
             return;
         Grado_LoadUnitsSafe(sGradoCh01R1Easy);
     }
-    else if (GradoCh01_IsHardMode())
+    else if (Grado_IsHardMode())
     {
         Grado_LoadUnitsSafe(sGradoCh01R1Hard);
     }
@@ -698,10 +695,10 @@ void GradoCh01_SpawnReinforceWave1(void)
 
 void GradoCh01_SpawnReinforceWave2(void)
 {
-    if (CheckFlag(EVFLAG_TMP(18)) || GradoCh01_IsEasyMode())
+    if (CheckFlag(EVFLAG_TMP(18)) || Grado_IsEasyMode())
         return;
 
-    Grado_LoadUnitsSafe(GradoCh01_IsHardMode() ? sGradoCh01R2Hard : sGradoCh01R2Normal);
+    Grado_LoadUnitsSafe(Grado_IsHardMode() ? sGradoCh01R2Hard : sGradoCh01R2Normal);
     SetFlag(EVFLAG_TMP(18));
 }
 

@@ -35,15 +35,66 @@
  *   - Finite, difficulty-scaled reinforcements R1/R2 with Turn-2 fair warning
  */
 
-static int GradoCh00_IsEasyMode(void)
-{
-    return ((gPlaySt.chapterStateBits & PLAY_FLAG_HARD) == 0
-        && (gPlaySt.chapterStateBits & PLAY_FLAG_TUTORIAL) != 0);
-}
-
-static int GradoCh00_IsHardMode(void)
+int Grado_IsHardMode(void)
 {
     return (gPlaySt.chapterStateBits & PLAY_FLAG_HARD) != 0;
+}
+
+int Grado_IsEasyMode(void)
+{
+    return ((gPlaySt.chapterStateBits & PLAY_FLAG_HARD) == 0
+        && gPlaySt.config.controller == 0);
+}
+
+static void Grado_ApplyChapterDifficultyBonus(struct Unit * unit, const struct UnitDefinition * def)
+{
+    const struct ROMChapterData * chapterData;
+
+    if (unit == NULL || def == NULL || unit->pCharacterData == NULL)
+        return;
+
+    if (def->allegiance != FACTION_ID_RED || unit->pCharacterData->number < 0x3C)
+        return;
+
+    chapterData = GetROMChapterStruct(gPlaySt.chapterIndex);
+    if (chapterData == NULL)
+        return;
+
+    if (Grado_IsHardMode())
+        UnitApplyBonusLevels(unit, chapterData->difficultModeLevelBonus);
+    else if (Grado_IsEasyMode())
+        UnitApplyBonusLevels(unit, -chapterData->easyModeLevelMalus);
+    else
+        UnitApplyBonusLevels(unit, -chapterData->normalModeLevelMalus);
+}
+
+struct Unit * Grado_LoadUnitWithDifficulty(const struct UnitDefinition * def)
+{
+    struct Unit * unit;
+
+    if (def == NULL || def->charIndex == 0)
+        return NULL;
+
+    unit = LoadUnit(def);
+    if (unit != NULL)
+        Grado_ApplyChapterDifficultyBonus(unit, def);
+    return unit;
+}
+
+int Grado_LoadEnemyUnits(const struct UnitDefinition * defs)
+{
+    int count = 0;
+
+    if (defs == NULL)
+        return 0;
+
+    while (defs->charIndex != 0)
+    {
+        if (Grado_LoadUnitWithDifficulty(defs) != NULL)
+            count++;
+        defs++;
+    }
+    return count;
 }
 
 int GradoCh00_IsDuesselActive(void)
@@ -234,6 +285,7 @@ static const struct UnitDefinition sGradoCh00EnemyUnitsEasy[] = {
         .classIndex = CLASS_FIGHTER,
         .allegiance = FACTION_ID_RED,
         .level = 1,
+        .autolevel = TRUE,
         .xPosition = 12,
         .yPosition = 4,
         .items = { ITEM_AXE_IRON },
@@ -244,6 +296,7 @@ static const struct UnitDefinition sGradoCh00EnemyUnitsEasy[] = {
         .classIndex = CLASS_FIGHTER,
         .allegiance = FACTION_ID_RED,
         .level = 1,
+        .autolevel = TRUE,
         .xPosition = 10,
         .yPosition = 3,
         .items = { ITEM_AXE_IRON },
@@ -254,6 +307,7 @@ static const struct UnitDefinition sGradoCh00EnemyUnitsEasy[] = {
         .classIndex = CLASS_FIGHTER,
         .allegiance = FACTION_ID_RED,
         .level = 1,
+        .autolevel = TRUE,
         .xPosition = 13,
         .yPosition = 5,
         .items = { ITEM_AXE_IRON },
@@ -264,6 +318,7 @@ static const struct UnitDefinition sGradoCh00EnemyUnitsEasy[] = {
         .classIndex = CLASS_FIGHTER,
         .allegiance = FACTION_ID_RED,
         .level = 2,
+        .autolevel = TRUE,
         .xPosition = 12,
         .yPosition = 6,
         .items = { ITEM_AXE_IRON },
@@ -274,6 +329,7 @@ static const struct UnitDefinition sGradoCh00EnemyUnitsEasy[] = {
         .classIndex = CLASS_MYRMIDON,
         .allegiance = FACTION_ID_RED,
         .level = 1,
+        .autolevel = TRUE,
         .xPosition = 13,
         .yPosition = 6,
         .items = { ITEM_SWORD_IRON },
@@ -284,6 +340,7 @@ static const struct UnitDefinition sGradoCh00EnemyUnitsEasy[] = {
         .classIndex = CLASS_ARCHER,
         .allegiance = FACTION_ID_RED,
         .level = 1,
+        .autolevel = TRUE,
         .xPosition = 13,
         .yPosition = 7,
         .items = { ITEM_BOW_IRON },
@@ -310,6 +367,7 @@ static const struct UnitDefinition sGradoCh00Reinforce1Easy[] = {
         .classIndex = CLASS_FIGHTER,
         .allegiance = FACTION_ID_RED,
         .level = 2,
+        .autolevel = TRUE,
         .xPosition = 12,
         .yPosition = 1,
         .items = { ITEM_AXE_IRON },
@@ -324,6 +382,7 @@ static const struct UnitDefinition sGradoCh00Reinforce1Normal[] = {
         .classIndex = CLASS_FIGHTER,
         .allegiance = FACTION_ID_RED,
         .level = 2,
+        .autolevel = TRUE,
         .xPosition = 12,
         .yPosition = 1,
         .items = { ITEM_AXE_IRON },
@@ -334,6 +393,7 @@ static const struct UnitDefinition sGradoCh00Reinforce1Normal[] = {
         .classIndex = CLASS_FIGHTER,
         .allegiance = FACTION_ID_RED,
         .level = 2,
+        .autolevel = TRUE,
         .xPosition = 13,
         .yPosition = 1,
         .items = { ITEM_AXE_IRON },
@@ -386,6 +446,7 @@ static const struct UnitDefinition sGradoCh00Reinforce2Normal[] = {
         .classIndex = CLASS_FIGHTER,
         .allegiance = FACTION_ID_RED,
         .level = 2,
+        .autolevel = TRUE,
         .xPosition = 13,
         .yPosition = 9,
         .items = { ITEM_AXE_IRON },
@@ -396,6 +457,7 @@ static const struct UnitDefinition sGradoCh00Reinforce2Normal[] = {
         .classIndex = CLASS_ARCHER,
         .allegiance = FACTION_ID_RED,
         .level = 3,
+        .autolevel = TRUE,
         .xPosition = 12,
         .yPosition = 9,
         .items = { ITEM_BOW_IRON },
@@ -453,7 +515,7 @@ void GradoCh00_InitOpeningState(void)
         LoadUnits(sGradoCh00CortegeUnits);
     if (GetUnitFromCharId(GRADO_CHAR_BOSS_CH00_RAIDER) == NULL)
     {
-        LoadUnits(GradoCh00_IsEasyMode()
+        Grado_LoadEnemyUnits(Grado_IsEasyMode()
             ? sGradoCh00EnemyUnitsEasy
             : sGradoCh00EnemyUnitsNormal);
     }
@@ -537,6 +599,14 @@ static int Grado_IsTileOccupied(int x, int y)
 {
     int i;
 
+    /* Reserve the active visiting/acting unit's tile even while US_HIDDEN
+     * (e.g., during ActionVisitAndSeize while the movement sprite hides the
+     * visitor) so recruits never overlap the active unit on its village tile. */
+    if (UNIT_IS_VALID(gActiveUnit)
+        && (gActiveUnit->state & (US_DEAD | US_NOT_DEPLOYED | US_RESCUED | US_BIT16)) == 0
+        && gActiveUnit->xPos == x && gActiveUnit->yPos == y)
+        return TRUE;
+
     for (i = 1; i < FACTION_PURPLE; i++)
     {
         struct Unit * unit = GetUnit(i);
@@ -589,7 +659,7 @@ void Grado_LoadUnitsSafe(const struct UnitDefinition * defs)
 
     for (d = defs; d->charIndex != 0; d++)
     {
-        struct UnitDefinition single[2];
+        struct UnitDefinition single;
         int tx = d->xPosition;
         int ty = d->yPosition;
         int found = FALSE;
@@ -629,11 +699,10 @@ void Grado_LoadUnitsSafe(const struct UnitDefinition * defs)
         if (!found)
             continue;
 
-        single[0] = *d;
-        single[0].xPosition = tx;
-        single[0].yPosition = ty;
-        single[1] = (struct UnitDefinition){ 0 };
-        LoadUnits(single);
+        single = *d;
+        single.xPosition = tx;
+        single.yPosition = ty;
+        Grado_LoadUnitWithDifficulty(&single);
     }
 }
 
@@ -642,13 +711,13 @@ void GradoCh00_SpawnReinforceWave1(void)
     if (CheckFlag(EVFLAG_TMP(11)))
         return;
 
-    if (GradoCh00_IsEasyMode())
+    if (Grado_IsEasyMode())
     {
         if (gPlaySt.chapterTurnNumber < 4)
             return;
         Grado_LoadUnitsSafe(sGradoCh00Reinforce1Easy);
     }
-    else if (GradoCh00_IsHardMode())
+    else if (Grado_IsHardMode())
     {
         Grado_LoadUnitsSafe(sGradoCh00Reinforce1Hard);
     }
@@ -661,10 +730,10 @@ void GradoCh00_SpawnReinforceWave1(void)
 
 void GradoCh00_SpawnReinforceWave2(void)
 {
-    if (CheckFlag(EVFLAG_TMP(12)) || GradoCh00_IsEasyMode())
+    if (CheckFlag(EVFLAG_TMP(12)) || Grado_IsEasyMode())
         return;
 
-    if (GradoCh00_IsHardMode())
+    if (Grado_IsHardMode())
         Grado_LoadUnitsSafe(sGradoCh00Reinforce2Hard);
     else
         Grado_LoadUnitsSafe(sGradoCh00Reinforce2Normal);

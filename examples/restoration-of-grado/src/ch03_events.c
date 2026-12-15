@@ -41,17 +41,6 @@ extern CONST_DATA EventListScr EventScr_CommonPrep[];
  *   - 1,500G reorganization grant on chapter clear
  */
 
-static int GradoCh03_IsEasyMode(void)
-{
-    return ((gPlaySt.chapterStateBits & PLAY_FLAG_HARD) == 0
-        && (gPlaySt.chapterStateBits & PLAY_FLAG_TUTORIAL) != 0);
-}
-
-static int GradoCh03_IsHardMode(void)
-{
-    return (gPlaySt.chapterStateBits & PLAY_FLAG_HARD) != 0;
-}
-
 static int GradoCh03_IsCoreActive(u8 charId, enum GradoStateSymbol retreatSym)
 {
     u16 retired = 0;
@@ -326,6 +315,7 @@ static const struct UnitDefinition sGradoCh03HoldoutsEasy[] = {
         .classIndex = CLASS_WYVERN_RIDER,
         .allegiance = FACTION_ID_RED,
         .level = 4,
+        .autolevel = TRUE,
         .xPosition = 6,
         .yPosition = 3,
         .items = { ITEM_LANCE_IRON },
@@ -336,6 +326,7 @@ static const struct UnitDefinition sGradoCh03HoldoutsEasy[] = {
         .classIndex = CLASS_WYVERN_RIDER,
         .allegiance = FACTION_ID_RED,
         .level = 4,
+        .autolevel = TRUE,
         .xPosition = 10,
         .yPosition = 3,
         .items = { ITEM_LANCE_IRON },
@@ -346,6 +337,7 @@ static const struct UnitDefinition sGradoCh03HoldoutsEasy[] = {
         .classIndex = CLASS_ARCHER,
         .allegiance = FACTION_ID_RED,
         .level = 5,
+        .autolevel = TRUE,
         .xPosition = 11,
         .yPosition = 4,
         .itemDrop = TRUE,
@@ -437,9 +429,9 @@ void GradoCh03_InitOpeningState(void)
     if (GetUnitFromCharId(GRADO_CHAR_BALDRIC) == NULL
         && !CheckFlag(EVFLAG_TMP(19)))
     {
-        LoadUnits(sGradoCh03WaveringGroup);
-        LoadUnits(GradoCh03_IsEasyMode() ? sGradoCh03HoldoutsEasy : sGradoCh03HoldoutsNormal);
-        if (GradoCh03_IsHardMode())
+        Grado_LoadEnemyUnits(sGradoCh03WaveringGroup);
+        Grado_LoadEnemyUnits(Grado_IsEasyMode() ? sGradoCh03HoldoutsEasy : sGradoCh03HoldoutsNormal);
+        if (Grado_IsHardMode())
             Grado_LoadUnitsSafe(sGradoCh03HardExtraHoldout);
         if (GradoState_ReadSymbol(GRADO_STATE_LEGITIMACY, CHAPTER_L_3, &leg)
             == GRADO_STATE_VALUE_VALID && leg == GRADO_LEGITIMACY_LOCAL)
@@ -565,7 +557,7 @@ LABEL(0x0)
 void GradoCh03_CheckBaldricWithdraw(void)
 {
     struct Unit * baldric;
-    int threshold = GradoCh03_IsEasyMode() ? 14 : 10;
+    int threshold = Grado_IsEasyMode() ? 14 : 10;
 
     gEventSlots[EVT_SLOT_C] = 0;
     if (CheckFlag(EVFLAG_TMP(19)))
@@ -597,12 +589,12 @@ void GradoCh03_SpawnReinforceWave(int turnNumber)
     else if (turnNumber == 7) { waveIdx = 2; waveFlag = EVFLAG_TMP(24); }
     else return;
 
-    if (GradoCh03_IsEasyMode() && waveIdx > 0)
+    if (Grado_IsEasyMode() && waveIdx > 0)
         return;
     if (CheckFlag(waveFlag))
         return;
 
-    lvl = 5 + (GradoCh03_IsHardMode() ? (waveIdx * 2) : (GradoCh03_IsEasyMode() ? 0 : waveIdx));
+    lvl = 5 + (Grado_IsHardMode() ? (waveIdx * 2) : (Grado_IsEasyMode() ? 0 : waveIdx));
 
     CpuFill16(0, wave, sizeof(wave));
     wave[n].charIndex = GRADO_CHAR_CH03_HOLDOUT_WYVERN;
@@ -625,7 +617,7 @@ void GradoCh03_SpawnReinforceWave(int turnNumber)
     wave[n].items[0] = ITEM_LANCE_IRON;
     n++;
 
-    if (GradoCh03_IsHardMode())
+    if (Grado_IsHardMode())
     {
         wave[n].charIndex = GRADO_CHAR_CH03_CAMP_ARCHER;
         wave[n].classIndex = CLASS_ARCHER;

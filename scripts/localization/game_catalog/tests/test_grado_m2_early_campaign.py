@@ -149,7 +149,22 @@ class GradoM2EarlyCampaignTests(unittest.TestCase):
         mod = _load_verify_m2()
         report = mod.check_roster(ROOT)
         self.assertEqual(report["character_count"], 256)
+        self.assertTrue(report["inherited_supports_cleared"])
         self.assertEqual(report["rein_attributes"], ["CA_STEAL", "CA_THIEF"])
+        self.assertEqual(report["rein_aid"], 6)
+        self.assertEqual(
+            report["civilian_effective_con"],
+            {
+                "CHARACTER_KLIMT": 5,
+                "CHARACTER_DARA": 5,
+                "CHARACTER_ISMAIRE": 5,
+                "CHARACTER_HAYDEN": 5,
+            },
+        )
+        self.assertEqual(
+            report["hagen_effective_stats"],
+            {"hp": 36, "pow": 12, "skl": 7, "spd": 7, "lck": 3, "def": 5, "res": 1, "con": 15},
+        )
         self.assertEqual(report["m2_desc_ids_verified"], 9)
 
     def test_m2_native_c_suite_covers_all_five_contracts(self) -> None:
@@ -172,6 +187,7 @@ class GradoM2EarlyCampaignTests(unittest.TestCase):
                 "CH04-EVAC-DEFEAT-ORDER",
                 "VILLAGE-MAPCHANGES-PILLAGE",
                 "CH04-REINFORCE-ALL-DIFFICULTIES",
+                "ROUND3-ROSTER-VISIT-ESCAPE",
             ],
         )
 

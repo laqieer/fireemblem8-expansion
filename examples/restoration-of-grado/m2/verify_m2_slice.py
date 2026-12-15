@@ -342,8 +342,49 @@ def check_portraits(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     return {"m2_portraits_verified": verified, "manifest_asset_count": len(manifest_ids)}
 
 
+def _extract_unit_specs(c_source: str) -> list[tuple[str, str, str, list[str]]]:
+    """Extract (array_name, charIndex, classIndex, items[]) from struct UnitDefinition initializers."""
+    stripped = re.sub(r"/\*.*?\*/", " ", c_source, flags=re.DOTALL)
+    stripped = re.sub(r"//[^\n]*", " ", stripped)
+    out: list[tuple[str, str, str, list[str]]] = []
+    arr_re = re.compile(r"struct\s+UnitDefinition\s+(\w+)\s*\[\s*\]\s*=\s*\{")
+    char_re = re.compile(r"\.charIndex\s*=\s*([A-Z0-9_]+|0[xX][0-9a-fA-F]+|\d+)")
+    cls_re = re.compile(r"\.classIndex\s*=\s*([A-Z0-9_]+)")
+    items_re = re.compile(r"\.items\s*=\s*\{([^}]*)\}")
+    for m_arr in arr_re.finditer(stripped):
+        cur_arr = m_arr.group(1)
+        idx = m_arr.end()
+        depth = 1
+        entry_start: int | None = None
+        while idx < len(stripped) and depth > 0:
+            ch = stripped[idx]
+            if ch == "{":
+                if depth == 1:
+                    entry_start = idx + 1
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 1 and entry_start is not None:
+                    entry_body = stripped[entry_start:idx]
+                    cm = char_re.search(entry_body)
+                    clm = cls_re.search(entry_body)
+                    if cm is not None and clm is not None:
+                        im = items_re.search(entry_body)
+                        items = (
+                            [tok.strip() for tok in im.group(1).split(",") if tok.strip() and tok.strip() != "0"]
+                            if im is not None
+                            else []
+                        )
+                        out.append((cur_arr, cm.group(1), clm.group(1), items))
+                    entry_start = None
+            idx += 1
+    return out
+
+
 def check_roster(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
-    """Verify characters.json matches build_grado_characters.py with all M2 portraits & Rein attributes."""
+    """Verify characters.json matches build_grado_characters.py, has zero inherited supports,
+    aligns defaultClass/baseRanks/loadout with CH-01/03/04 UnitDefinitions, and computes exact
+    effective stats (class_base + personal_base) including Hagen and all 4 CH-04 civilians."""
     spec = importlib.util.spec_from_file_location(
         "build_grado_characters",
         repo_root / "examples/restoration-of-grado/data/build_grado_characters.py",
@@ -359,6 +400,16 @@ def check_roster(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     if committed != expected:
         raise M2VerificationError(
             "examples/restoration-of-grado/data/characters.json drifted from build_grado_characters.py"
+        )
+
+    remaining_supports = [
+        row.get("character", row.get("characterId"))
+        for row in committed["characters"]
+        if row.get("supportData") is not None
+    ]
+    if remaining_supports:
+        raise M2VerificationError(
+            f"Grado characters.json still inherits stock supportData on: {remaining_supports[:8]}"
         )
 
     by_id = {row["character"]: row for row in committed["characters"] if "character" in row}
@@ -385,9 +436,150 @@ def check_roster(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         if desc_id < 3414:
             raise M2VerificationError(f"{cid} retained stock descTextId {desc_id} (< 3414)")
 
+    # Verify effective stats (actual spawned class_base + personal_base) and weapon/class alignment
+    # directly against src/data/classes.json, src/data/items.json, and ch01/03/04_events.c (4936799965, 4936800044).
+    classes_doc = json.loads((repo_root / "src/data/classes.json").read_text(encoding="utf-8"))
+    cls_by_name = {row["class"]: row for row in classes_doc["classes"]}
+    items_doc = json.loads((repo_root / "src/data/items.json").read_text(encoding="utf-8"))
+    item_by_name = {row["item"]: row for row in items_doc["items"] if "item" in row}
+
+    def _effective_stats(char_key: str, deployed_class: str) -> dict[str, int]:
+        crow = by_id[char_key]
+        pbase = crow.get("base", {})
+        cbase = cls_by_name[deployed_class].get("base", {})
+        eff = {
+            st: int(cbase.get(st, 0)) + int(pbase.get(st, 0))
+            for st in ("hp", "pow", "skl", "spd", "def", "res", "con")
+        }
+        eff["lck"] = int(pbase.get("lck", 0))
+        return eff
+
+    grado_to_char = {
+        "GRADO_CHAR_REVA": "CHARACTER_ROSS",
+        "GRADO_CHAR_CORMAG": "CHARACTER_CORMAG",
+        "GRADO_CHAR_REIN": "CHARACTER_INNES",
+        "GRADO_CHAR_BOSS_CH01_GARR": "CHARACTER_BONE",
+        "GRADO_CHAR_BALDRIC": "CHARACTER_TIRADO",
+        "GRADO_CHAR_NPC_CH03_KAHN": "CHARACTER_SAAR",
+        "GRADO_CHAR_BOSS_CH04_HAGEN": "CHARACTER_BAZBA",
+        "GRADO_CHAR_CH04_CIV_01": "CHARACTER_KLIMT",
+        "GRADO_CHAR_CH04_CIV_02": "CHARACTER_DARA",
+        "GRADO_CHAR_CH04_CIV_03": "CHARACTER_ISMAIRE",
+        "GRADO_CHAR_CH04_CIV_04": "CHARACTER_HAYDEN",
+    }
+    expected_effective: dict[str, tuple[str, dict[str, int]]] = {
+        "CHARACTER_ROSS": (
+            "CLASS_ARCHER_F",
+            {"hp": 20, "pow": 6, "skl": 6, "spd": 6, "lck": 4, "def": 3, "res": 1, "con": 7},
+        ),
+        "CHARACTER_CORMAG": (
+            "CLASS_WYVERN_RIDER",
+            {"hp": 30, "pow": 14, "skl": 9, "spd": 10, "lck": 4, "def": 12, "res": 2, "con": 11},
+        ),
+        "CHARACTER_INNES": (
+            "CLASS_THIEF",
+            {"hp": 19, "pow": 5, "skl": 3, "spd": 10, "lck": 3, "def": 3, "res": 1, "con": 7},
+        ),
+        "CHARACTER_BONE": (
+            "CLASS_BRIGAND",
+            {"hp": 32, "pow": 11, "skl": 6, "spd": 6, "lck": 2, "def": 5, "res": 0, "con": 14},
+        ),
+        "CHARACTER_TIRADO": (
+            "CLASS_WYVERN_RIDER",
+            {"hp": 35, "pow": 14, "skl": 10, "spd": 9, "lck": 4, "def": 13, "res": 3, "con": 12},
+        ),
+        "CHARACTER_SAAR": (
+            "CLASS_WYVERN_RIDER",
+            {"hp": 28, "pow": 11, "skl": 8, "spd": 8, "lck": 3, "def": 10, "res": 2, "con": 11},
+        ),
+        "CHARACTER_BAZBA": (
+            "CLASS_FIGHTER",
+            {"hp": 36, "pow": 12, "skl": 7, "spd": 7, "lck": 3, "def": 5, "res": 1, "con": 15},
+        ),
+        "CHARACTER_KLIMT": (
+            "CLASS_CIVILIAN_F2",
+            {"hp": 16, "pow": 0, "skl": 0, "spd": 4, "lck": 5, "def": 1, "res": 1, "con": 5},
+        ),
+        "CHARACTER_DARA": (
+            "CLASS_CIVILIAN_M2",
+            {"hp": 16, "pow": 0, "skl": 0, "spd": 4, "lck": 5, "def": 1, "res": 1, "con": 5},
+        ),
+        "CHARACTER_ISMAIRE": (
+            "CLASS_CIVILIAN_F2",
+            {"hp": 16, "pow": 0, "skl": 0, "spd": 4, "lck": 5, "def": 1, "res": 1, "con": 5},
+        ),
+        "CHARACTER_HAYDEN": (
+            "CLASS_CIVILIAN_M2",
+            {"hp": 16, "pow": 0, "skl": 0, "spd": 4, "lck": 5, "def": 1, "res": 1, "con": 5},
+        ),
+    }
+
+    src_dir = repo_root / "examples/restoration-of-grado/src"
+    seen_spawned: set[str] = set()
+    for fname in ("ch01_events.c", "ch03_events.c", "ch04_events.c"):
+        for arr_name, grado_sym, spawned_cls, items in _extract_unit_specs(
+            (src_dir / fname).read_text(encoding="utf-8")
+        ):
+            char_key = grado_to_char.get(grado_sym)
+            if char_key is None:
+                continue
+            seen_spawned.add(char_key)
+            exp_cls, exp_stats = expected_effective[char_key]
+            crow = by_id[char_key]
+            if crow.get("defaultClass") != exp_cls or spawned_cls != exp_cls:
+                raise M2VerificationError(
+                    f"{fname}:{arr_name} {char_key} class mismatch: "
+                    f"defaultClass={crow.get('defaultClass')!r}, spawned={spawned_cls!r}, expected={exp_cls!r}"
+                )
+            actual_eff = _effective_stats(char_key, spawned_cls)
+            if actual_eff != exp_stats:
+                raise M2VerificationError(
+                    f"{fname}:{arr_name} {char_key} ({spawned_cls}) effective stats {actual_eff} != {exp_stats}"
+                )
+            # Every weapon item equipped by the character must match an authorized rank on character or class.
+            allowed_wtypes = set(crow.get("baseRanks", {}).keys()) | set(
+                cls_by_name[spawned_cls].get("baseRanks", {}).keys()
+            )
+            for item_name in items:
+                irow = item_by_name.get(item_name)
+                if irow and "IA_WEAPON" in irow.get("attributes", []):
+                    wtype = irow.get("weaponType")
+                    if wtype not in allowed_wtypes:
+                        raise M2VerificationError(
+                            f"{fname}:{arr_name} {char_key} ({spawned_cls}) carries {item_name} "
+                            f"({wtype}) without weapon rank in {sorted(allowed_wtypes)}"
+                        )
+
+    missing_spawned = sorted(set(expected_effective) - seen_spawned)
+    if missing_spawned:
+        raise M2VerificationError(f"M2 chapter sources missing UnitDefinitions for: {missing_spawned}")
+
+    # Verify CH-04 rescue eligibility: Rein (unmounted male Thief, Con=7 -> Aid=6) can rescue ALL 4 civilians (Con=5).
+    rein_con = _effective_stats("CHARACTER_INNES", "CLASS_THIEF")["con"]
+    rein_aid = rein_con - 1
+    if rein_aid != 6:
+        raise M2VerificationError(f"Rein Aid {rein_aid} != expected 6 (Con={rein_con})")
+    civ_cons: dict[str, int] = {}
+    for civ_key, exp_cls in (
+        ("CHARACTER_KLIMT", "CLASS_CIVILIAN_F2"),
+        ("CHARACTER_DARA", "CLASS_CIVILIAN_M2"),
+        ("CHARACTER_ISMAIRE", "CLASS_CIVILIAN_F2"),
+        ("CHARACTER_HAYDEN", "CLASS_CIVILIAN_M2"),
+    ):
+        civ_con = _effective_stats(civ_key, exp_cls)["con"]
+        if civ_con != 5 or civ_con > rein_aid:
+            raise M2VerificationError(
+                f"{civ_key} ({exp_cls}) effective Con={civ_con} violates Con==5 <= Rein Aid ({rein_aid})"
+            )
+        civ_cons[civ_key] = civ_con
+
     return {
         "character_count": len(committed["characters"]),
+        "inherited_supports_cleared": True,
         "rein_attributes": sorted(rein_attrs),
+        "rein_aid": rein_aid,
+        "civilian_effective_con": civ_cons,
+        "hagen_effective_stats": _effective_stats("CHARACTER_BAZBA", "CLASS_FIGHTER"),
         "m2_desc_ids_verified": len(remapped_m2_descs),
     }
 
@@ -421,6 +613,79 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         )
         if cp_txt.returncode != 0:
             raise M2VerificationError(f"textprocess failed: {cp_txt.stdout}\n{cp_txt.stderr}")
+
+        # Generate real data_characters.c from Grado characters.json and real gClassData[]
+        # from src/data/classes.json so test_m2_early_campaign.c exercises exact production
+        # class_base + personal_base stats, Con, Aid, Rescue eligibility, and weapon ranks.
+        gen_data = td / "gen_data"
+        gen_data.mkdir(parents=True, exist_ok=True)
+        cp_chars = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "scripts.generated_data",
+                "--message-header",
+                str(gen_inc / "constants/msg.h"),
+                "generate",
+                "--table",
+                "characters",
+                "--source",
+                str(repo_root / "examples/restoration-of-grado/data/characters.json"),
+                "--out-dir",
+                str(gen_data),
+                "--inventory",
+                str(gen_data / "characters_inventory.md"),
+                "--no-roundtrip",
+            ],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if cp_chars.returncode != 0:
+            raise M2VerificationError(
+                f"generated_data characters failed: {cp_chars.stdout}\n{cp_chars.stderr}"
+            )
+
+        classes_doc = json.loads((repo_root / "src/data/classes.json").read_text(encoding="utf-8"))
+        cls_lines = [
+            '#include "global.h"',
+            '#include "bmitem.h"',
+            '#include "bmunit.h"',
+            '#include "constants/classes.h"',
+            "",
+            "CONST_DATA struct ClassData gClassData[0x100] = {",
+        ]
+        for row in classes_doc["classes"]:
+            cname = row["class"]
+            promo = row.get("promotion") or "CLASS_NONE"
+            b = row.get("base", {})
+            mx = row.get("max", {})
+            gr = row.get("growth", {})
+            attrs = " | ".join(row.get("attributes", [])) or "CA_NONE"
+            ranks = row.get("baseRanks") or {}
+            rank_init = ", ".join(f"[{k}] = {v}" for k, v in ranks.items())
+            rank_part = f".baseRanks = {{ {rank_init} }}, " if rank_init else ""
+            cls_lines.append(
+                f"    [{cname} - 1] = {{ "
+                f".number = {cname}, .promotion = {promo}, "
+                f".baseHP = {int(b.get('hp', 0))}, .basePow = {int(b.get('pow', 0))}, "
+                f".baseSkl = {int(b.get('skl', 0))}, .baseSpd = {int(b.get('spd', 0))}, "
+                f".baseDef = {int(b.get('def', 0))}, .baseRes = {int(b.get('res', 0))}, "
+                f".baseCon = {int(b.get('con', 0))}, .baseMov = {int(b.get('mov', 0))}, "
+                f".maxHP = {int(mx.get('hp', 60))}, .maxPow = {int(mx.get('pow', 20))}, "
+                f".maxSkl = {int(mx.get('skl', 20))}, .maxSpd = {int(mx.get('spd', 20))}, "
+                f".maxDef = {int(mx.get('def', 20))}, .maxRes = {int(mx.get('res', 20))}, "
+                f".maxCon = {int(mx.get('con', 20))}, "
+                f".growthHP = {int(gr.get('hp', 0))}, .growthPow = {int(gr.get('pow', 0))}, "
+                f".growthSkl = {int(gr.get('skl', 0))}, .growthSpd = {int(gr.get('spd', 0))}, "
+                f".growthDef = {int(gr.get('def', 0))}, .growthRes = {int(gr.get('res', 0))}, "
+                f".growthLck = {int(gr.get('lck', 0))}, "
+                f"{rank_part}.attributes = {attrs} }},"
+            )
+        cls_lines.append("};")
+        gen_classes_c = gen_data / "test_classes.c"
+        gen_classes_c.write_text("\n".join(cls_lines) + "\n", encoding="ascii")
 
         fallback_inc = td / "fallback_inc"
         (fallback_inc / "src/data").mkdir(parents=True, exist_ok=True)
@@ -537,6 +802,8 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
 
         sources = [
             ("harness", repo_root / "examples/restoration-of-grado/m2/test_m2_early_campaign.c"),
+            ("data_characters", gen_data / "data_characters.c"),
+            ("test_classes", gen_classes_c),
             ("ch00", repo_root / "examples/restoration-of-grado/src/ch00_events.c"),
             ("ch01", repo_root / "examples/restoration-of-grado/src/ch01_events.c"),
             ("ch02", repo_root / "examples/restoration-of-grado/src/ch02_events.c"),

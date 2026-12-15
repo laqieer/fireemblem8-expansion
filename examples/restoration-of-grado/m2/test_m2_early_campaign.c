@@ -54,9 +54,9 @@ struct BmSt gBmSt;
 struct BattleUnit gBattleActor;
 struct BattleUnit gBattleTarget;
 CONST_DATA struct Unit * gUnitLookup[0x100] = { 0 };
-CONST_DATA struct CharacterData gCharacterData[0x100] = { { 0 } };
-CONST_DATA struct ClassData gClassData[0x100] = { { 0 } };
 struct LCDControlBuffer gLCDControlBuffer;
+u16 gPaletteBuffer[0x200] = { 0 };
+s8 sModifiedPalette = 0;
 u8 gGenericBuffer[0x2000];
 struct GMapData gGMData;
 struct Struct030017A0 gDungeonState;
@@ -65,8 +65,9 @@ const void * gChapterDataAssetTable[0x100] = { 0 };
 struct Font * gActiveFont = NULL;
 struct Font gDefaultFont;
 
-static struct CharacterData sTestCharData[0x100];
-static struct ClassData sTestClassData[0x100];
+static CONST_DATA struct ClassData sEmptyClassData = { .number = 0 };
+static int sBonusApplyCount[0x100];
+static int sLastBonusLevelCount[0x100];
 static int sDefeatTalkCount = 0;
 static u16 sLastDefeatMsg = 0;
 static int sEndingEventCalled = 0;
@@ -296,17 +297,14 @@ static void ResetTestWorld(u8 chapterIndex, u8 chapterStateBits)
         memset(sTestBmMapTerrainRows[y], 1, sizeof(sTestBmMapTerrainRows[y]));
     }
 
-    for (i = 0; i < 0x100; i++)
-    {
-        sTestCharData[i].number = (u8)i;
-        sTestClassData[i].number = (u8)i;
-    }
-    sTestCharData[GRADO_CHAR_AMELIA].attributes = CA_FEMALE | CA_LORD;
+    memset(sBonusApplyCount, 0, sizeof(sBonusApplyCount));
+    memset(sLastBonusLevelCount, 0, sizeof(sLastBonusLevelCount));
     InitUnits();
     ClearTraps();
 
     gPlaySt.chapterIndex = chapterIndex;
     gPlaySt.chapterStateBits = chapterStateBits;
+    gPlaySt.config.controller = 1; /* Default Normal difficulty (Easy uses controller=0). */
     gPlaySt.partyGoldAmount = 1000;
     TestSetupChapterMapTiles(chapterIndex);
     ResetPermanentFlags();
@@ -321,12 +319,12 @@ static void ResetChapterOnly(u8 chapterIndex, u8 chapterStateBits)
     for (i = 0; i < 50; i++)
     {
         gUnitArrayRed[i].index = (u8)(FACTION_RED + i + 1);
-        gUnitArrayRed[i].pClassData = &sTestClassData[0];
+        gUnitArrayRed[i].pClassData = &sEmptyClassData;
     }
     for (i = 0; i < 20; i++)
     {
         gUnitArrayGreen[i].index = (u8)(FACTION_GREEN + i + 1);
-        gUnitArrayGreen[i].pClassData = &sTestClassData[0];
+        gUnitArrayGreen[i].pClassData = &sEmptyClassData;
     }
     memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
     memset(gEventSlots, 0, sizeof(gEventSlots));
@@ -345,6 +343,7 @@ static void ResetChapterOnly(u8 chapterIndex, u8 chapterStateBits)
     ClearTraps();
     gPlaySt.chapterIndex = chapterIndex;
     gPlaySt.chapterStateBits = chapterStateBits;
+    gPlaySt.config.controller = 1;
     TestSetupChapterMapTiles(chapterIndex);
 }
 
@@ -409,7 +408,7 @@ void ClearUnit(struct Unit * unit)
         u8 idx = unit->index;
         memset(unit, 0, sizeof(*unit));
         unit->index = idx;
-        unit->pClassData = &sTestClassData[0];
+        unit->pClassData = &sEmptyClassData;
     }
 }
 
@@ -430,6 +429,93 @@ void UnitChangeFaction(struct Unit * unit, int faction)
     *dst = copy;
 }
 
+void UnitApplyBonusLevels(struct Unit * unit, int levelCount)
+{
+    if (unit == NULL || unit->pCharacterData == NULL)
+        return;
+    sBonusApplyCount[unit->index]++;
+    sLastBonusLevelCount[unit->index] = levelCount;
+}
+
+int GetUnitAid(struct Unit * unit)
+{
+    if (unit == NULL || unit->pCharacterData == NULL || unit->pClassData == NULL)
+        return 0;
+    if (!(UNIT_CATTRIBUTES(unit) & (CA_MOUNTED | CA_PEGASUS | CA_WYVERN)))
+        return UNIT_CON(unit) - 1;
+    if (UNIT_CATTRIBUTES(unit) & CA_FEMALE)
+        return 20 - UNIT_CON(unit);
+    return 25 - UNIT_CON(unit);
+}
+
+bool CanUnitRescue(struct Unit * actor, struct Unit * target)
+{
+    int actorAid = GetUnitAid(actor);
+    int targetCon = UNIT_CON(target);
+    return (actorAid >= targetCon) ? TRUE : FALSE;
+}
+
+struct Unit * LoadUnit(const struct UnitDefinition * d)
+{
+    int faction;
+    struct Unit * u = NULL;
+    const struct CharacterData * cdata;
+    const struct ClassData * cls;
+    int k;
+
+    if (d == NULL || d->charIndex == 0)
+        return NULL;
+
+    faction = (d->allegiance == FACTION_ID_BLUE) ? FACTION_BLUE
+            : (d->allegiance == FACTION_ID_GREEN) ? FACTION_GREEN
+            : FACTION_RED;
+
+    if (faction == FACTION_BLUE)
+        u = GetUnitFromCharId(d->charIndex);
+    if (u == NULL)
+        u = AllocUnitForFaction(faction);
+    EXPECT(u != NULL);
+
+    cdata = GetCharacterData(d->charIndex);
+    EXPECT(cdata != NULL);
+    cls = GetClassData(d->classIndex != 0 ? d->classIndex : cdata->defaultClass);
+    EXPECT(cls != NULL);
+
+    u->pCharacterData = cdata;
+    u->pClassData = cls;
+    u->level = d->level;
+    /* Mirror real src/bmunit.c:UnitLoadStatsFromChracter (class_base + personal_base). */
+    u->maxHP = (s8)(cdata->baseHP + cls->baseHP);
+    if (u->maxHP <= 0)
+        u->maxHP = 20;
+    u->curHP = u->maxHP;
+    u->pow = (s8)(cdata->basePow + cls->basePow);
+    u->skl = (s8)(cdata->baseSkl + cls->baseSkl);
+    u->spd = (s8)(cdata->baseSpd + cls->baseSpd);
+    u->def = (s8)(cdata->baseDef + cls->baseDef);
+    u->res = (s8)(cdata->baseRes + cls->baseRes);
+    u->lck = cdata->baseLck;
+    u->conBonus = 0;
+    for (k = 0; k < 8; k++)
+    {
+        u8 r = cdata->baseRanks[k];
+        if (cls->baseRanks[k] > r)
+            r = cls->baseRanks[k];
+        u->ranks[k] = r;
+    }
+    u->xPos = d->xPosition;
+    u->yPos = d->yPosition;
+    u->ai1 = d->ai[0];
+    u->ai2 = d->ai[1];
+    for (k = 0; k < 4; k++)
+        u->items[k] = d->items[k];
+    u->items[4] = 0;
+    if (d->itemDrop)
+        u->state |= US_DROP_ITEM;
+    u->state &= ~(US_DEAD | US_NOT_DEPLOYED | US_UNAVAILABLE);
+    return u;
+}
+
 int LoadUnits(const struct UnitDefinition * defs)
 {
     int idx = 0;
@@ -438,35 +524,7 @@ int LoadUnits(const struct UnitDefinition * defs)
         return 0;
     while (defs[idx].charIndex != 0)
     {
-        const struct UnitDefinition * d = &defs[idx];
-        int faction = (d->allegiance == FACTION_ID_BLUE) ? FACTION_BLUE
-                    : (d->allegiance == FACTION_ID_GREEN) ? FACTION_GREEN
-                    : FACTION_RED;
-        struct Unit * u = NULL;
-
-        if (faction == FACTION_BLUE)
-            u = GetUnitFromCharId(d->charIndex);
-        if (u == NULL)
-            u = AllocUnitForFaction(faction);
-        EXPECT(u != NULL);
-        u->pCharacterData = &sTestCharData[d->charIndex];
-        u->pClassData = &sTestClassData[d->classIndex];
-        u->level = d->level;
-        u->maxHP = 24;
-        u->curHP = 24;
-        u->xPos = d->xPosition;
-        u->yPos = d->yPosition;
-        u->ai1 = d->ai[0];
-        u->ai2 = d->ai[1];
-        {
-            int k;
-            for (k = 0; k < 4; k++)
-                u->items[k] = d->items[k];
-            u->items[4] = 0;
-        }
-        if (d->itemDrop)
-            u->state |= US_DROP_ITEM;
-        u->state &= ~(US_DEAD | US_NOT_DEPLOYED | US_UNAVAILABLE);
+        LoadUnit(&defs[idx]);
         idx++;
     }
     return idx;
@@ -993,11 +1051,11 @@ int __wrap_GetAvailableTileEventCommand(s8 x, s8 y)
 
 const struct CharacterData * GetCharacterData(int charId)
 {
-    return (charId > 0 && charId < 0x100) ? &sTestCharData[charId] : NULL;
+    return (charId >= 1 && charId <= 0x100) ? &gCharacterData[charId - 1] : NULL;
 }
 const struct ClassData * GetClassData(int classId)
 {
-    return (classId >= 0 && classId < 0x100) ? &sTestClassData[classId] : &sTestClassData[0];
+    return (classId >= 1 && classId <= 0x100) ? &gClassData[classId - 1] : &sEmptyClassData;
 }
 void InitUnits(void)
 {
@@ -1006,10 +1064,10 @@ void InitUnits(void)
     memset(gUnitArrayRed, 0, sizeof(gUnitArrayRed));
     memset(gUnitArrayGreen, 0, sizeof(gUnitArrayGreen));
     memset(gUnitArrayPurple, 0, sizeof(gUnitArrayPurple));
-    for (i = 0; i < 62; i++) { gUnitArrayBlue[i].index = (u8)(FACTION_BLUE + i + 1); gUnitArrayBlue[i].pClassData = &sTestClassData[0]; }
-    for (i = 0; i < 50; i++) { gUnitArrayRed[i].index = (u8)(FACTION_RED + i + 1); gUnitArrayRed[i].pClassData = &sTestClassData[0]; }
-    for (i = 0; i < 20; i++) { gUnitArrayGreen[i].index = (u8)(FACTION_GREEN + i + 1); gUnitArrayGreen[i].pClassData = &sTestClassData[0]; }
-    for (i = 0; i < 5; i++) { gUnitArrayPurple[i].index = (u8)(FACTION_PURPLE + i + 1); gUnitArrayPurple[i].pClassData = &sTestClassData[0]; }
+    for (i = 0; i < 62; i++) { gUnitArrayBlue[i].index = (u8)(FACTION_BLUE + i + 1); gUnitArrayBlue[i].pClassData = &sEmptyClassData; }
+    for (i = 0; i < 50; i++) { gUnitArrayRed[i].index = (u8)(FACTION_RED + i + 1); gUnitArrayRed[i].pClassData = &sEmptyClassData; }
+    for (i = 0; i < 20; i++) { gUnitArrayGreen[i].index = (u8)(FACTION_GREEN + i + 1); gUnitArrayGreen[i].pClassData = &sEmptyClassData; }
+    for (i = 0; i < 5; i++) { gUnitArrayPurple[i].index = (u8)(FACTION_PURPLE + i + 1); gUnitArrayPurple[i].pClassData = &sEmptyClassData; }
 }
 int GetUnitMaxHp(struct Unit * unit) { return (unit != NULL && unit->maxHP > 0) ? unit->maxHP : 20; }
 void SetUnitHp(struct Unit * unit, int value) { if (unit != NULL) unit->curHP = (s8)value; }
@@ -1182,9 +1240,12 @@ static void RunTestCh01Main(void)
         EXPECT(CountFactionUnits(FACTION_RED, 0) > afterW1);
     }
 
-    /* Easy mode omits Wave 2 (fair beginner pacing). */
-    ResetTestWorld(CHAPTER_L_1, PLAY_FLAG_TUTORIAL);
+    /* Easy mode (New Game Easy: !PLAY_FLAG_HARD && config.controller == 0) omits Wave 2. */
+    ResetTestWorld(CHAPTER_L_1, 0);
+    gPlaySt.config.controller = 0;
+    EXPECT(Grado_IsEasyMode() == 1);
     GradoCh01_InitOpeningState();
+    gPlaySt.chapterTurnNumber = 4;
     GradoCh01_SpawnReinforceWave1();
     {
         int afterEasyW1 = CountFactionUnits(FACTION_RED, 0);
@@ -1635,8 +1696,8 @@ static void RunTestRetreatAllFourAxes(void)
             ResetTestWorld(kM2Chapters[i], 0);
             am = AllocUnitForFaction(FACTION_BLUE);
             EXPECT(am != NULL);
-            am->pCharacterData = &sTestCharData[GRADO_CHAR_AMELIA];
-            am->pClassData = &sTestClassData[CLASS_RECRUIT];
+            am->pCharacterData = GetCharacterData(GRADO_CHAR_AMELIA);
+            am->pClassData = GetClassData(CLASS_RECRUIT);
             DisplayDefeatTalkForPid(GRADO_CHAR_AMELIA);
             EXPECT(CheckFlag(EVFLAG_GAMEOVER));
         }
@@ -1648,12 +1709,12 @@ static void RunTestRetreatAllFourAxes(void)
         struct Unit * rv = AllocUnitForFaction(FACTION_BLUE);
         struct Unit * rn;
         EXPECT(rv != NULL);
-        rv->pCharacterData = &sTestCharData[GRADO_CHAR_REVA];
-        rv->pClassData = &sTestClassData[CLASS_ARCHER_F];
+        rv->pCharacterData = GetCharacterData(GRADO_CHAR_REVA);
+        rv->pClassData = GetClassData(CLASS_ARCHER_F);
         rn = AllocUnitForFaction(FACTION_BLUE);
         EXPECT(rn != NULL);
-        rn->pCharacterData = &sTestCharData[GRADO_CHAR_REIN];
-        rn->pClassData = &sTestClassData[CLASS_THIEF];
+        rn->pCharacterData = GetCharacterData(GRADO_CHAR_REIN);
+        rn->pClassData = GetClassData(CLASS_THIEF);
         DisplayDefeatTalkForPid(GRADO_CHAR_REVA);
         EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
         DisplayDefeatTalkForPid(GRADO_CHAR_REIN);
@@ -2331,6 +2392,7 @@ static int HasRedUnitAt(s8 x, s8 y, u8 pid, u8 classId, u8 level)
 static void RunTestCh04ReinforcementsAllDifficulties(void)
 {
     static const struct {
+        u8 controller;
         u8 stateBits;
         int isEasy;
         int isHard;
@@ -2345,10 +2407,12 @@ static void RunTestCh04ReinforcementsAllDifficulties(void)
         int totalGargoyles;
         int totalMercenaries;
     } kCases[] = {
-        { PLAY_FLAG_TUTORIAL,                  1, 0, 8, 0, 8, 0, 2, 0, 0, 5, 0, 0 },
-        { 0,                                   0, 0, 9, 1, 9, 2, 2, 2, 2, 5, 0, 0 },
-        { PLAY_FLAG_HARD,                      0, 1, 9, 1, 9, 3, 3, 3, 3, 6, 3, 1 },
-        { PLAY_FLAG_HARD | PLAY_FLAG_TUTORIAL, 0, 1, 9, 1, 9, 3, 3, 3, 3, 6, 3, 1 },
+        { 0, 0,                                   1, 0, 8, 0, 8, 0, 2, 0, 0, 5, 0, 0 },
+        { 0, PLAY_FLAG_TUTORIAL,                  1, 0, 8, 0, 8, 0, 2, 0, 0, 5, 0, 0 },
+        { 1, 0,                                   0, 0, 9, 1, 9, 2, 2, 2, 2, 5, 0, 0 },
+        { 1, PLAY_FLAG_TUTORIAL,                  0, 0, 9, 1, 9, 2, 2, 2, 2, 5, 0, 0 },
+        { 1, PLAY_FLAG_HARD,                      0, 1, 9, 1, 9, 3, 3, 3, 3, 6, 3, 1 },
+        { 0, PLAY_FLAG_HARD,                      0, 1, 9, 1, 9, 3, 3, 3, 3, 6, 3, 1 },
     };
     int ci;
 
@@ -2359,6 +2423,9 @@ static void RunTestCh04ReinforcementsAllDifficulties(void)
         u16 val = 0;
 
         ResetTestWorld(CHAPTER_L_4, kCases[ci].stateBits);
+        gPlaySt.config.controller = kCases[ci].controller;
+        EXPECT(Grado_IsEasyMode() == kCases[ci].isEasy);
+        EXPECT(Grado_IsHardMode() == kCases[ci].isHard);
         GradoCh04_InitOpeningState();
 
         EXPECT(CountFactionUnits(FACTION_RED, 0) == kCases[ci].initRedCount);
@@ -2494,6 +2561,251 @@ static void RunTestCh04ReinforcementsAllDifficulties(void)
     }
 }
 
+/* -------------------------------------------------------------------------
+ * Round-3 review regressions (6360199357):
+ *   1. 4936799965: Hagen spawns as CLASS_FIGHTER with aligned Fighter personal
+ *      bases & ITYPE_AXE rank yielding exact authored 36/12/7/7/3/5/1/Con 15.
+ *   2. 4936800044: All 4 CH-04 civilians (F2 + M2) calculate personal bases
+ *      against their actual deployed class, yielding effective 16/0/0/4/5/1/1
+ *      and Con == 5 <= Rein Aid (6) so Rein can Rescue both female AND male
+ *      civilians (CIV-01..04).
+ *   3. 4936800127: During CH-01 Village 2 Visit while Amelia still carries
+ *      US_HIDDEN, Grado_LoadUnitsSafe reserves gActiveUnit's tile (11,7) so
+ *      Reva never overlaps Amelia once Amelia becomes visible again.
+ *   4. 4936800228: CH-04 unladen (or blue-carrying-blue) non-final blue escape
+ *      sets slot C == 0 and suppresses GRADO_MSG_SCN_CH04_EVAC_SAFE; notice
+ *      appears ONLY when civilian evacuation count increases (slot C == 1),
+ *      while final player exit preserves slot C == 2 -> EventScr_GradoCh04_Ending.
+ * ------------------------------------------------------------------------- */
+static void RunTestRound3ReviewRegressions(void)
+{
+    /* 1 & 2. Hagen effective stats & CH-04 civilian Con == 5 <= Rein Aid (6). */
+    {
+        struct Unit * hagen;
+        struct Unit * rein;
+        static const struct {
+            u8 pid;
+            u8 expectedClass;
+        } kCivs[4] = {
+            { GRADO_CHAR_CH04_CIV_01, CLASS_CIVILIAN_F2 },
+            { GRADO_CHAR_CH04_CIV_02, CLASS_CIVILIAN_M2 },
+            { GRADO_CHAR_CH04_CIV_03, CLASS_CIVILIAN_F2 },
+            { GRADO_CHAR_CH04_CIV_04, CLASS_CIVILIAN_M2 },
+        };
+        int i;
+
+        ResetTestWorld(CHAPTER_L_4, 0);
+        GradoCh04_InitOpeningState();
+
+        hagen = GetUnitFromCharId(GRADO_CHAR_BOSS_CH04_HAGEN);
+        EXPECT(hagen != NULL);
+        EXPECT(hagen->pCharacterData->defaultClass == CLASS_FIGHTER);
+        EXPECT(hagen->pClassData->number == CLASS_FIGHTER);
+        EXPECT(hagen->level == 9);
+        EXPECT(hagen->maxHP == 36);
+        EXPECT(hagen->pow == 12);
+        EXPECT(hagen->skl == 7);
+        EXPECT(hagen->spd == 7);
+        EXPECT(hagen->lck == 3);
+        EXPECT(hagen->def == 5);
+        EXPECT(hagen->res == 1);
+        EXPECT(UNIT_CON(hagen) == 15);
+        EXPECT(hagen->pCharacterData->baseRanks[ITYPE_AXE] == WPN_EXP_C);
+        EXPECT(hagen->ranks[ITYPE_AXE] == WPN_EXP_C);
+        EXPECT(hagen->items[0] == ITEM_AXE_STEEL);
+        EXPECT(hagen->items[1] == ITEM_AXE_HANDAXE);
+
+        GradoCh04_RecruitRein();
+        rein = GetUnitFromCharId(GRADO_CHAR_REIN);
+        EXPECT(rein != NULL && rein->pClassData->number == CLASS_THIEF);
+        EXPECT(UNIT_CON(rein) == 7);
+        EXPECT(GetUnitAid(rein) == 6);
+
+        for (i = 0; i < 4; i++)
+        {
+            struct Unit * civ = GetUnitFromCharId(kCivs[i].pid);
+            EXPECT(civ != NULL);
+            EXPECT(civ->pCharacterData->defaultClass == kCivs[i].expectedClass);
+            EXPECT(civ->pClassData->number == kCivs[i].expectedClass);
+            EXPECT(civ->maxHP == 16);
+            EXPECT(civ->pow == 0);
+            EXPECT(civ->skl == 0);
+            EXPECT(civ->spd == 4);
+            EXPECT(civ->lck == 5);
+            EXPECT(civ->def == 1);
+            EXPECT(civ->res == 1);
+            EXPECT(UNIT_CON(civ) == 5);
+            EXPECT(UNIT_CON(civ) <= GetUnitAid(rein));
+            EXPECT(CanUnitRescue(rein, civ) == TRUE);
+        }
+    }
+
+    /* 3. CH-01 Village 2 Visit with active visitor Amelia carrying US_HIDDEN:
+     *    Reva MUST spawn on an adjacent free walkable tile, NEVER at (11,7)! */
+    {
+        struct Unit * amelia;
+        struct Unit * duessel;
+        struct Unit * reva;
+        int dist;
+
+        ResetTestWorld(CHAPTER_L_1, 0);
+        GradoCh01_InitOpeningState();
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        EXPECT(amelia != NULL);
+        amelia->xPos = 11;
+        amelia->yPos = 7;
+        amelia->state |= US_HIDDEN; /* Exact FE8 state during ActionVisitAndSeize! */
+        gActiveUnit = amelia;
+
+        sAutoRunCalledEvents = 1;
+        StartAvailableTileEvent(11, 7);
+        sAutoRunCalledEvents = 0;
+
+        reva = GetUnitFromCharId(GRADO_CHAR_REVA);
+        EXPECT(reva != NULL && UNIT_FACTION(reva) == FACTION_BLUE);
+        EXPECT(!(reva->xPos == 11 && reva->yPos == 7));
+        dist = (reva->xPos > 11 ? reva->xPos - 11 : 11 - reva->xPos)
+             + (reva->yPos > 7 ? reva->yPos - 7 : 7 - reva->yPos);
+        EXPECT(dist == 1);
+        EXPECT(gBmMapTerrain[reva->yPos][reva->xPos] != TERRAIN_NONE);
+        amelia->state &= ~US_HIDDEN;
+        EXPECT(!(amelia->xPos == reva->xPos && amelia->yPos == reva->yPos));
+
+        /* Also verify when first neighbor (10,7) is occupied while Amelia is US_HIDDEN on (11,7). */
+        ResetTestWorld(CHAPTER_L_1, 0);
+        GradoCh01_InitOpeningState();
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        duessel = GetUnitFromCharId(GRADO_CHAR_DUESSEL);
+        EXPECT(amelia != NULL && duessel != NULL);
+        duessel->xPos = 10;
+        duessel->yPos = 7;
+        amelia->xPos = 11;
+        amelia->yPos = 7;
+        amelia->state |= US_HIDDEN;
+        gActiveUnit = amelia;
+
+        sAutoRunCalledEvents = 1;
+        StartAvailableTileEvent(11, 7);
+        sAutoRunCalledEvents = 0;
+
+        reva = GetUnitFromCharId(GRADO_CHAR_REVA);
+        EXPECT(reva != NULL);
+        EXPECT(!(reva->xPos == 11 && reva->yPos == 7));
+        EXPECT(!(reva->xPos == 10 && reva->yPos == 7));
+        dist = (reva->xPos > 11 ? reva->xPos - 11 : 11 - reva->xPos)
+             + (reva->yPos > 7 ? reva->yPos - 7 : 7 - reva->yPos);
+        EXPECT(dist == 1);
+    }
+
+    /* 4. CH-04 Escape tile notice gating (4936800228):
+     *    - Unladen blue escape (allies remain) -> slot C == 0, NO EVAC_SAFE notice!
+     *    - Blue carrying another BLUE ally (allies remain) -> slot C == 0, NO EVAC_SAFE notice!
+     *    - Blue carrying rescued civilian (allies remain) -> slot C == 1, SHOWS EVAC_SAFE notice!
+     *    - Green civilian escaping (allies remain) -> slot C == 1, SHOWS EVAC_SAFE notice!
+     *    - Final player exit -> triggers EventScr_GradoCh04_Ending (MNC2 CHAPTER_L_5) without bogus notice! */
+    {
+        struct Unit * amelia;
+        struct Unit * duessel;
+        struct Unit * cormag;
+        struct Unit * knoll;
+        struct Unit * natasha;
+        struct Unit * rein;
+        struct Unit * civ1;
+        struct Unit * civ2;
+        u16 evacCount = 0;
+        u16 cleared = 0;
+
+        ResetTestWorld(CHAPTER_L_4, 0);
+        GradoCh04_InitOpeningState();
+        GradoCh04_RecruitRein();
+
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        duessel = GetUnitFromCharId(GRADO_CHAR_DUESSEL);
+        cormag = GetUnitFromCharId(GRADO_CHAR_CORMAG);
+        knoll = GetUnitFromCharId(GRADO_CHAR_KNOLL);
+        natasha = GetUnitFromCharId(GRADO_CHAR_NATASHA);
+        rein = GetUnitFromCharId(GRADO_CHAR_REIN);
+        civ1 = GetUnitFromCharId(GRADO_CHAR_CH04_CIV_01);
+        civ2 = GetUnitFromCharId(GRADO_CHAR_CH04_CIV_02);
+        EXPECT(amelia && duessel && cormag && knoll && natasha && rein && civ1 && civ2);
+
+        /* 4a. Unladen blue unit (Duessel) escapes while allies remain -> NO notice, NO ending! */
+        sDisplayedMsgCount = 0;
+        duessel->xPos = 0;
+        duessel->yPos = 3;
+        gActiveUnit = duessel;
+        RunChapterWaitEvents();
+        EXPECT(sDisplayedMsgCount == 0);
+        EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH04_EVAC_SAFE));
+        EXPECT((duessel->state & US_BIT16) != 0 && (duessel->state & US_DEAD) == 0);
+        EXPECT(sLastMnc2Chapter == -1);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH04_EVAC_COUNT, CHAPTER_L_4, &evacCount) != GRADO_STATE_VALUE_VALID || evacCount == 0);
+
+        /* 4b. Blue carrying another BLUE ally (Cormag carrying Knoll) -> NO notice, NO ending! */
+        sDisplayedMsgCount = 0;
+        cormag->state |= US_RESCUING;
+        cormag->rescue = knoll->index;
+        knoll->state |= US_RESCUED;
+        cormag->xPos = 0;
+        cormag->yPos = 4;
+        gActiveUnit = cormag;
+        RunChapterWaitEvents();
+        EXPECT(sDisplayedMsgCount == 0);
+        EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH04_EVAC_SAFE));
+        EXPECT((cormag->state & US_BIT16) != 0 && (knoll->state & US_BIT16) != 0);
+        EXPECT(sLastMnc2Chapter == -1);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH04_EVAC_COUNT, CHAPTER_L_4, &evacCount) != GRADO_STATE_VALUE_VALID || evacCount == 0);
+
+        /* 4c. Blue carrying rescued civilian CIV-02 (Rein carrying CIV-02) -> SHOWS EVAC_SAFE notice! */
+        sDisplayedMsgCount = 0;
+        rein->state |= US_RESCUING;
+        rein->rescue = civ2->index;
+        civ2->state |= US_RESCUED;
+        rein->xPos = 0;
+        rein->yPos = 5;
+        gActiveUnit = rein;
+        RunChapterWaitEvents();
+        EXPECT(sDisplayedMsgCount == 1);
+        EXPECT(TestMsgWasDisplayed(GRADO_MSG_SCN_CH04_EVAC_SAFE));
+        EXPECT(civ2->pCharacterData == NULL);
+        EXPECT(sLastMnc2Chapter == -1);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH04_EVAC_COUNT, CHAPTER_L_4, &evacCount) == GRADO_STATE_VALUE_VALID && evacCount == 1);
+
+        /* 4d. Green civilian CIV-01 escapes on (0,3) while allies remain -> SHOWS EVAC_SAFE notice! */
+        sDisplayedMsgCount = 0;
+        civ1->xPos = 0;
+        civ1->yPos = 3;
+        gActiveUnit = civ1;
+        RunChapterWaitEvents();
+        EXPECT(sDisplayedMsgCount == 1);
+        EXPECT(TestMsgWasDisplayed(GRADO_MSG_SCN_CH04_EVAC_SAFE));
+        EXPECT(civ1->pCharacterData == NULL);
+        EXPECT(sLastMnc2Chapter == -1);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH04_EVAC_COUNT, CHAPTER_L_4, &evacCount) == GRADO_STATE_VALUE_VALID && evacCount == 2);
+
+        /* 4e. Unladen Natasha escapes (Amelia still on map) -> NO notice; final Amelia exit -> triggers ending! */
+        sDisplayedMsgCount = 0;
+        natasha->xPos = 0;
+        natasha->yPos = 4;
+        gActiveUnit = natasha;
+        RunChapterWaitEvents();
+        EXPECT(sDisplayedMsgCount == 0);
+        EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH04_EVAC_SAFE));
+        EXPECT(sLastMnc2Chapter == -1);
+        EXPECT(GradoCh04_CountRemainingBlueUnits() == 1);
+
+        sDisplayedMsgCount = 0;
+        amelia->xPos = 0;
+        amelia->yPos = 4;
+        gActiveUnit = amelia;
+        RunChapterWaitEvents();
+        EXPECT(!TestMsgWasDisplayed(GRADO_MSG_SCN_CH04_EVAC_SAFE));
+        EXPECT(TestMsgWasDisplayed(GRADO_MSG_SCN_CH04_END_01_MID));
+        EXPECT(sLastMnc2Chapter == CHAPTER_L_5);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH04_CLEAR, CHAPTER_L_4, &cleared) == GRADO_STATE_VALUE_VALID && cleared == 1);
+    }
+}
+
 int main(void)
 {
     RunTestCh01Main();
@@ -2504,13 +2816,14 @@ int main(void)
     RunTestCh04AmeliaEscapedThenLastAllyDefeated();
     RunTestVillageMapChangesAndPillage();
     RunTestCh04ReinforcementsAllDifficulties();
+    RunTestRound3ReviewRegressions();
 
     printf(
         "{\"status\":\"ok\","
         "\"tests\":[\"TEST-CH01-MAIN\",\"TEST-CH03-MAIN\",\"TEST-CH04-MAIN\","
         "\"TEST-RETREAT-ALL\",\"TEST-SOFTLOCK\"],"
         "\"regressions\":[\"CH04-EVAC-DEFEAT-ORDER\",\"VILLAGE-MAPCHANGES-PILLAGE\","
-        "\"CH04-REINFORCE-ALL-DIFFICULTIES\"]}\n"
+        "\"CH04-REINFORCE-ALL-DIFFICULTIES\",\"ROUND3-ROSTER-VISIT-ESCAPE\"]}\n"
     );
     return 0;
 }

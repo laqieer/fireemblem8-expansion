@@ -88,11 +88,16 @@ extern CONST_DATA EventScr EventScr_GradoCh00_GameOverAmelia[];
 extern CONST_DATA EventScr EventScr_GradoCh01_VisitV1[];
 extern CONST_DATA EventScr EventScr_GradoCh01_VisitV2[];
 extern CONST_DATA EventScr EventScr_GradoCh02_GameOverAmelia[];
+extern CONST_DATA EventScr EventScr_GradoCh02_RetreatDuessel[];
 extern CONST_DATA EventScr EventScr_GradoCh03_BaldricWithdraw[];
 extern CONST_DATA EventScr EventScr_GradoCh04_VisitVillage[];
 extern CONST_DATA EventScr EventScr_GradoCh04_OpenChest[];
 
 /* Typed C hooks shared by event scripts and native M1 tests. */
+int Grado_IsEasyMode(void);
+int Grado_IsHardMode(void);
+struct Unit * Grado_LoadUnitWithDifficulty(const struct UnitDefinition * def);
+int Grado_LoadEnemyUnits(const struct UnitDefinition * defs);
 void Grado_LoadUnitsSafe(const struct UnitDefinition * defs);
 void GradoCh00_InitOpeningState(void);
 void GradoCh00_RecordOmenFlag(void);
