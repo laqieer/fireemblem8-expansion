@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 48
+OBSERVATION_SCHEMA_VERSION = 49
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -204,6 +204,7 @@ _ENCLOSING_GETSTRING_CONSUMERS: Mapping[str, str] = {
     "StartSubtitleHelp": "subtitle",
     "StartTalkExt": "talk",
     "Text_DrawString": "single_line_system",
+    "Text_DrawStringASCII": "single_line_ascii",
     "PutDrawText": "single_line_system",
     "PutDrawTextCentered": "single_line_system",
     "Text_InsertDrawString": "single_line_system",
@@ -5096,6 +5097,8 @@ def _parse_tree_original(
     callback_table_refs: dict[str, list[tuple[str, str]]] = {}
     message_getters: dict[str, dict[str, Any]] = {}
     getter_call_refs: list[dict[str, Any]] = []
+    func_font_summaries: dict[str, dict[str, Any]] = {}
+    cache_overwrite_helper_calls: list[dict[str, Any]] = []
     valid_map = valid_struct_fields or {}
     excluded_map = excluded_struct_fields or {}
     nested_types = member_struct_types or {}
@@ -7208,14 +7211,46 @@ def _parse_tree_original(
                     return False
             return True
 
-        # Collect every GetStringFromIndex(...) shared-cache write position so auto-sizing
-        # proofs invalidate when another GetStringFromIndex overwrites the shared buffer
-        # between assignment and measurement/draw (src/msg.c:1237-1303, 4929330306).
+        # Proven non-decoding / non-font-changing calls allowed inside auto-sized Text proofs
+        # (src/banim-ekrpopup.c:DrawBattlePopup). Any other call (direct GetStringFromIndex OR
+        # an arbitrary helper that may transitively decode a message or change active font)
+        # invalidates auto-sizing proofs cleanly (4929330306, 4930225521, 4930225571).
+        _NON_MSG_DECODING_CALLS = frozenset((
+            "InitText", "InitTextDb", "InitSpriteText", "ClearText", "SpriteText_Clear",
+            "Text_SetCursor", "Text_Skip", "Text_SetColor", "Text_SetParams",
+            "Text_DrawString", "Text_DrawStringASCII", "Text_InsertDrawString", "Text_AppendString",
+            "Text_DrawNumber", "Text_DrawNumberOrSpace", "Text_DrawNumberOrBlank",
+            "Text_DrawCharacter", "Text_DrawCharacterAscii", "Text_InsertDrawNumberOrBlank",
+            "GetStringTextLen", "GetStringTextCenteredPos", "GetStringTextBox", "strlen",
+            "SetTextFontGlyphs", "InitTalkTextFont", "InitSystemTextFont",
+            "InitTextFont", "ResetText", "SetTextFont",
+            "MakeBattlePopupTileMapFromTSA", "LZ77UnCompVram", "BG_SetPosition",
+            "BG_EnableSyncByMask", "ResetIconGraphics_", "LoadIconPalette",
+        ))
+        _NON_FONT_CHANGING_CALLS = _NON_MSG_DECODING_CALLS - frozenset((
+            "SetTextFontGlyphs", "InitTalkTextFont", "InitSystemTextFont",
+            "InitTextFont", "ResetText", "SetTextFont",
+        ))
+        _NON_FONT_CHANGING_CALLS = _NON_FONT_CHANGING_CALLS | frozenset((
+            "GetStringFromIndex", "GetStringFromIndexInBuffer", "GetStringFromIndexInBufferWithLimit",
+            "GetItemNameWithArticle", "PutDrawText", "PutDrawTextCentered",
+        ))
         auto_cache_write_positions: list[int] = []
-        for _cw in re.finditer(r"\bGetStringFromIndex\s*\(", masked_block):
+        potential_font_helper_calls: list[tuple[int, str]] = []
+        for _cw in re.finditer(r"\b([A-Za-z_]\w*)\s*\(", masked_block):
+            _cw_name = _cw.group(1)
+            if _cw_name in _C_KEYWORDS:
+                continue
             _cw_ls = masked_block.rfind("\n", 0, _cw.start()) + 1
-            if not masked_block[_cw_ls : _cw.start()].lstrip().startswith(";;"):
+            if masked_block[_cw_ls : _cw.start()].lstrip().startswith(";;"):
+                continue
+            if _cw_name not in _NON_MSG_DECODING_CALLS:
                 auto_cache_write_positions.append(_cw.start())
+            if _cw_name not in _NON_FONT_CHANGING_CALLS and _cw_name not in (
+                "SetTextFontGlyphs", "InitTalkTextFont", "InitSystemTextFont",
+                "InitTextFont", "ResetText", "SetTextFont",
+            ):
+                potential_font_helper_calls.append((_cw.start(), _cw_name))
 
         def _cache_overwritten_between(def_pos: int, use_pos: int) -> bool:
             stmt_end = masked_block.find(";", def_pos)
@@ -7584,7 +7619,7 @@ def _parse_tree_original(
                     text_cursor_events.append((th_m.start(), hkey, "add" if dx is not None else "unknown", dx, th_args[1].strip()))
                 elif th_fn in _TEXT_DRAW_ADVANCE_FNS:
                     draw_s_arg = None
-                    if th_fn in ("Text_DrawString", "Text_AppendString") and len(th_args) >= 2:
+                    if th_fn in ("Text_DrawString", "Text_DrawStringASCII", "Text_AppendString") and len(th_args) >= 2:
                         draw_s_arg = th_args[1].strip()
                     elif th_fn == "Text_InsertDrawString" and len(th_args) >= 4:
                         draw_s_arg = th_args[3].strip()
@@ -7825,12 +7860,19 @@ def _parse_tree_original(
                         if not compat_paths:
                             return _UNKNOWN_TEXT_ALLOC_SENTINEL
                         # Require every GetStringTextLen measurement site to use the exact same
-                        # single reaching glyph style as the draw site (4929607651).
+                        # single reaching glyph style as the draw site, with no intervening helper
+                        # call that could switch fonts (4929607651, 4930225571).
                         draw_styles = _reaching_glyph_styles(enc_pos)
                         for p_counts, p_pad, _p_pos, _p_guards, p_meas_positions in compat_paths:
                             if len(draw_styles) != 1 or not p_meas_positions:
                                 return _UNKNOWN_TEXT_ALLOC_SENTINEL
                             if any(_reaching_glyph_styles(mp) != draw_styles for mp in p_meas_positions):
+                                return _UNKNOWN_TEXT_ALLOC_SENTINEL
+                            if any(
+                                mp < fpos < enc_pos and not _is_disjoint_if_else(fpos, enc_pos)
+                                for mp in p_meas_positions
+                                for fpos, _fnm in potential_font_helper_calls
+                            ):
                                 return _UNKNOWN_TEXT_ALLOC_SENTINEL
                             # Every compatible sizing path MUST cover every drawn payload alternative (4928851626).
                             if not all(
@@ -8055,7 +8097,7 @@ def _parse_tree_original(
                             return -1
                         return min(centered_px, h_cap)
                 return centered_px
-            if enc_fn not in ("Text_DrawString", "Text_InsertDrawString", "Text_AppendString") or not enc_args:
+            if enc_fn not in ("Text_DrawString", "Text_DrawStringASCII", "Text_InsertDrawString", "Text_AppendString") or not enc_args:
                 return None
             hkeys = _resolve_text_handle_keys(enc_args[0], enc_pos)
             if not hkeys:
@@ -8076,7 +8118,41 @@ def _parse_tree_original(
                 draw_str_expr=enc_args[1] if len(enc_args) >= 2 else None,
             )
 
-        enclosing_getstring_spans: list[tuple[int, int, str, str, int | None]] = []
+        def _font_context_at(at_pos: int) -> tuple[bool, list[str]]:
+            """Return (inherits_entry_font, pre_font_callees) at `at_pos` for interprocedural propagation (4930225571)."""
+            last_dom_font = -1
+            for gpos, _gkind in text_glyph_style_events:
+                if gpos < at_pos and _event_dominates(gpos, at_pos):
+                    last_dom_font = max(last_dom_font, gpos)
+            inherits_entry = last_dom_font == -1
+            pre_callees: list[str] = []
+            for fpos, fnm in potential_font_helper_calls:
+                if last_dom_font < fpos < at_pos and not _is_disjoint_if_else(fpos, at_pos):
+                    if fnm not in pre_callees:
+                        pre_callees.append(fnm)
+            return inherits_entry, pre_callees
+
+        # Record per-function font-effect summary and call edges for cross-unit propagation (4930225571).
+        _exit_styles = _reaching_glyph_styles(len(masked_block))
+        _exit_inherits, _exit_pre_callees = _font_context_at(len(masked_block))
+        _fn_call_edges: list[dict[str, Any]] = []
+        for _fpos, _fnm in potential_font_helper_calls:
+            _c_styles = _reaching_glyph_styles(_fpos)
+            _c_inh, _c_pre = _font_context_at(_fpos)
+            _fn_call_edges.append({
+                "callee": _fnm,
+                "local_talk": "talk" in _c_styles,
+                "inherits_entry": _c_inh,
+                "pre_callees": _c_pre,
+            })
+        func_font_summaries[caller_fn] = {
+            "sets_talk": "talk" in _exit_styles,
+            "inherits_entry_at_exit": _exit_inherits,
+            "exit_pre_callees": _exit_pre_callees,
+            "call_edges": _fn_call_edges,
+        }
+
+        enclosing_getstring_spans: list[tuple[int, int, str, str, int | None, dict[str, Any] | None]] = []
         for enc_call in _ENCLOSING_GETSTRING_RE.finditer(masked_block):
             enc_fn = enc_call.group(1)
             s_open = enc_call.end() - 1
@@ -8085,15 +8161,24 @@ def _parse_tree_original(
                 enc_args = _split_top_level(block[s_open + 1 : s_close], ",")
                 enc_px = _enclosing_call_pixel_cap(enc_fn, enc_call.start(), enc_args)
                 base_role = _ENCLOSING_GETSTRING_CONSUMERS[enc_fn]
-                if base_role == "single_line_system":
+                if base_role in ("single_line_system", "single_line_ascii"):
+                    _inh_e, _pre_c = _font_context_at(enc_call.start())
+                    _fmeta: dict[str, Any] | None = (
+                        {"inherits_entry": _inh_e, "pre_callees": _pre_c}
+                        if (_inh_e or _pre_c)
+                        else None
+                    )
                     for st_kind in _reaching_glyph_styles(enc_call.start()):
-                        eff_role = "single_line_talk" if st_kind == "talk" else "single_line_system"
+                        if base_role == "single_line_ascii":
+                            eff_role = "single_line_ascii_talk" if st_kind == "talk" else "single_line_ascii_system"
+                        else:
+                            eff_role = "single_line_talk" if st_kind == "talk" else "single_line_system"
                         enclosing_getstring_spans.append((
-                            s_open, s_close, enc_fn, eff_role, enc_px,
+                            s_open, s_close, enc_fn, eff_role, enc_px, _fmeta,
                         ))
                 else:
                     enclosing_getstring_spans.append((
-                        s_open, s_close, enc_fn, base_role, enc_px,
+                        s_open, s_close, enc_fn, base_role, enc_px, None,
                     ))
 
 
@@ -8299,19 +8384,21 @@ def _parse_tree_original(
                 "GetStringFromIndexInBufferWithLimit",
             ):
                 best_span: int | None = None
-                direct_encs: list[tuple[str, str, int | None]] = []
-                for s_open, s_close, e_fn, e_role, e_px in enclosing_getstring_spans:
+                direct_encs: list[tuple[str, str, int | None, dict[str, Any] | None]] = []
+                for s_open, s_close, e_fn, e_role, e_px, e_fmeta in enclosing_getstring_spans:
                     if s_open < call_pos < s_close:
                         span_len = s_close - s_open
                         if best_span is None or span_len < best_span:
                             best_span = span_len
-                            direct_encs = [(e_fn, e_role, e_px)]
+                            direct_encs = [(e_fn, e_role, e_px, e_fmeta)]
                         elif span_len == best_span:
-                            direct_encs.append((e_fn, e_role, e_px))
-                for de_fn, de_role, de_px in direct_encs:
+                            direct_encs.append((e_fn, e_role, e_px, e_fmeta))
+                for de_fn, de_role, de_px, de_fmeta in direct_encs:
                     entry_enc: list[Any] = [de_fn, de_role]
-                    if de_px is not None:
+                    if de_px is not None or de_fmeta is not None:
                         entry_enc.append(de_px)
+                    if de_fmeta is not None:
+                        entry_enc.append(de_fmeta)
                     if entry_enc not in enclosing_renderers:
                         enclosing_renderers.append(entry_enc)
 
@@ -8437,7 +8524,7 @@ def _parse_tree_original(
                     var_use_re = re.compile(
                         rf"(?<![.\w>])\b{re.escape(tracked_var)}\b(?!\s*(?:\.|->|\())"
                     )
-                    for s_open, s_close, e_fn, e_role, e_px in enclosing_getstring_spans:
+                    for s_open, s_close, e_fn, e_role, e_px, e_fmeta in enclosing_getstring_spans:
                         if start_pos - 1 < s_open < use_limit:
                             use_scope = _innermost_scope(s_open)
                             # Reachable if in the same/inner block OR in an enclosing scope
@@ -8447,10 +8534,23 @@ def _parse_tree_original(
                                 or (cur_inner[0] <= s_open <= cur_inner[1])
                             ) and var_use_re.search(masked_block[s_open + 1 : s_close]):
                                 pair: list[Any] = [e_fn, e_role]
-                                if e_px is not None:
+                                if e_px is not None or e_fmeta is not None:
                                     pair.append(e_px)
+                                if e_fmeta is not None:
+                                    pair.append(e_fmeta)
                                 if pair not in enclosing_renderers:
                                     enclosing_renderers.append(pair)
+                                # If any helper call runs between this GetStringFromIndex and this draw
+                                # of its shared-buffer pointer, record it so transitive decoders inside
+                                # that helper receive this draw's renderer/width constraints (4930225521).
+                                if func_name == "GetStringFromIndex":
+                                    for h_pos, h_name in potential_font_helper_calls:
+                                        if call_pos < h_pos < s_open and not _is_disjoint_if_else(h_pos, s_open):
+                                            cache_overwrite_helper_calls.append({
+                                                "caller": caller_fn,
+                                                "callee": h_name,
+                                                "enclosing_renderers": [pair],
+                                            })
                     # Enqueue downstream local copies `alias_var = ...tracked_var...;` within (start_pos, use_limit).
                     copy_re = re.compile(r"(?<![=!<>.\w>])([A-Za-z_]\w*)\s*=(?!=)([^;]+);")
                     for cm in copy_re.finditer(masked_block, start_pos, use_limit):
@@ -9452,6 +9552,8 @@ def _parse_tree_original(
         message_getters,
         getter_call_refs,
         dedup_field_table_refs,
+        func_font_summaries,
+        cache_overwrite_helper_calls,
     )
 
 
@@ -9604,6 +9706,8 @@ def observe_compile_unit(
             message_getters,
             getter_call_refs,
             field_table_refs,
+            func_font_summaries,
+            cache_overwrite_helper_calls,
         ) = _parse_tree_original(
             dump_text,
             valid_struct_fields=valid_struct_fields,
@@ -10230,6 +10334,8 @@ def observe_compile_unit(
         "event_slot_c_targets": event_slot_c_targets,
         "event_slot_c_calls": event_slot_c_calls,
         "function_calls": function_calls,
+        "func_font_summaries": func_font_summaries,
+        "cache_overwrite_helper_calls": cache_overwrite_helper_calls,
         "queue_mutating_functions": queue_mutating_functions,
         "slot_c_mutating_functions": slot_c_mutating_functions,
         "raw_slot_c_mutating_functions": raw_slot_c_mutating_functions,
@@ -11157,7 +11263,64 @@ def extract_renderer_observations(
     direct_system: dict[int, set[str]] = {}
     direct_system_widths: dict[int, int] = {}
     direct_system_strlen_ids: set[int] = set()
+    direct_ascii_ids: set[int] = set()
     direct_system_max_lines: dict[int, int] = {}
+
+    # Interprocedural active-font propagation (4930225571):
+    #   1. Bottom-up: compute which functions can exit with Talk font active (`callee_can_set_talk`),
+    #      starting from direct SetTextFontGlyphs(1)/InitTalkTextFont() setters and closing over calls.
+    #   2. Top-down: compute which functions can be entered with Talk font active (`func_can_enter_in_talk`),
+    #      starting from any call site where Talk is active (locally or after a Talk-setting callee).
+    # Note: unit-local `static` functions are keyed by `(obs_idx, fn)` while external/global functions
+    # share `(None, fn)` so static helpers in unrelated TUs never collide.
+    _local_only_fns: dict[int, set[str]] = {
+        oi: set(obs.get("local_defined_functions", ()))
+        for oi, obs in enumerate(observations)
+    }
+
+    def _fn_key(oi: int, fn_name: str) -> tuple[int | None, str]:
+        return (oi, fn_name) if fn_name in _local_only_fns.get(oi, ()) else (None, fn_name)
+
+    _font_summaries: dict[tuple[int | None, str], list[tuple[int, Mapping[str, Any]]]] = {}
+    for oi, obs in enumerate(observations):
+        for fn_nm, fsum in obs.get("func_font_summaries", {}).items():
+            _font_summaries.setdefault(_fn_key(oi, fn_nm), []).append((oi, fsum))
+
+    callee_can_set_talk: set[tuple[int | None, str]] = set()
+    for fk, entries in _font_summaries.items():
+        if any(fsum.get("sets_talk") for _, fsum in entries):
+            callee_can_set_talk.add(fk)
+    _fp_changed = True
+    while _fp_changed:
+        _fp_changed = False
+        for fk, entries in _font_summaries.items():
+            if fk in callee_can_set_talk:
+                continue
+            for oi, fsum in entries:
+                if any(_fn_key(oi, c) in callee_can_set_talk for c in fsum.get("exit_pre_callees", ())):
+                    callee_can_set_talk.add(fk)
+                    _fp_changed = True
+                    break
+
+    func_can_enter_in_talk: set[tuple[int | None, str]] = set()
+    _fp_changed = True
+    while _fp_changed:
+        _fp_changed = False
+        for fk, entries in _font_summaries.items():
+            caller_enters_talk = fk in func_can_enter_in_talk
+            for oi, fsum in entries:
+                for edge in fsum.get("call_edges", ()):
+                    ck = _fn_key(oi, edge["callee"])
+                    if ck in func_can_enter_in_talk:
+                        continue
+                    edge_talk = (
+                        bool(edge.get("local_talk"))
+                        or (caller_enters_talk and bool(edge.get("inherits_entry")))
+                        or any(_fn_key(oi, pc) in callee_can_set_talk for pc in edge.get("pre_callees", ()))
+                    )
+                    if edge_talk:
+                        func_can_enter_in_talk.add(ck)
+                        _fp_changed = True
     direct_single_line_system: dict[int, set[str]] = {}
     direct_talk: dict[int, set[str]] = {}
     direct_talk_single_line: dict[int, set[str]] = {}
@@ -11182,6 +11345,7 @@ def extract_renderer_observations(
         tid: int,
         src: str,
         *,
+        obs_idx: int | None = None,
         arg_index: int | None = None,
         caller: str | None = None,
         viewport_px: int | None = None,
@@ -11198,18 +11362,41 @@ def extract_renderer_observations(
     ) -> None:
         if not (0 <= tid < target_count):
             return
-        enc_items: list[tuple[str | None, str, int | None]] = []
+        enc_items: list[tuple[str | None, str, int | None, Mapping[str, Any] | None]] = []
         if enclosing_renderers:
             for item_pair in enclosing_renderers:
                 if len(item_pair) >= 2:
                     epx = int(item_pair[2]) if len(item_pair) >= 3 and isinstance(item_pair[2], int) else None
-                    enc_items.append((item_pair[0], item_pair[1], epx))
+                    emeta = item_pair[3] if len(item_pair) >= 4 and isinstance(item_pair[3], Mapping) else None
+                    enc_items.append((item_pair[0], item_pair[1], epx, emeta))
         else:
             eff_enc = enclosing_renderer or ("subtitle" if is_subtitle else None)
             if eff_enc is not None:
-                enc_items.append((enclosing_function, eff_enc, None))
+                enc_items.append((enclosing_function, eff_enc, None, None))
+        # Expand any single_line_system/single_line_ascii_system entry whose caller can enter in
+        # Talk font or invokes a Talk-setting callee before drawing (4930225571).
+        if enc_items and caller:
+            extra_talk_items: list[tuple[str | None, str, int | None, Mapping[str, Any] | None]] = []
+            c_fk = _fn_key(obs_idx, caller) if obs_idx is not None else (None, caller)
+            caller_in_talk = c_fk in func_can_enter_in_talk
+            for enc_fn_i, enc_role_i, enc_px_i, emeta in enc_items:
+                if enc_role_i in ("single_line_system", "single_line_ascii_system") and emeta:
+                    inh = bool(emeta.get("inherits_entry"))
+                    pre_cs = emeta.get("pre_callees", ())
+                    pre_sets_talk = any(
+                        (_fn_key(obs_idx, pc) if obs_idx is not None else (None, pc)) in callee_can_set_talk
+                        for pc in pre_cs
+                    )
+                    if (inh and caller_in_talk) or pre_sets_talk:
+                        tk_role = (
+                            "single_line_ascii_talk"
+                            if enc_role_i == "single_line_ascii_system"
+                            else "single_line_talk"
+                        )
+                        extra_talk_items.append((enc_fn_i, tk_role, enc_px_i, None))
+            enc_items.extend(extra_talk_items)
         if enc_items:
-            for enc_fn_i, enc_role_i, enc_px_i in enc_items:
+            for enc_fn_i, enc_role_i, enc_px_i, _emeta in enc_items:
                 if enc_role_i == "subtitle":
                     direct_subtitle.setdefault(tid, set()).add(
                         f"{enc_fn_i or 'StartSubtitleHelp'}({fn}) consumer in {src}"
@@ -11218,8 +11405,15 @@ def extract_renderer_observations(
                     direct_talk.setdefault(tid, set()).add(
                         f"{enc_fn_i or 'StartTalkExt'}({fn}) consumer in {src}"
                     )
-                elif enc_role_i in ("single_line_system", "single_line_talk"):
+                elif enc_role_i in (
+                    "single_line_system",
+                    "single_line_talk",
+                    "single_line_ascii_system",
+                    "single_line_ascii_talk",
+                ):
                     enc_label = enc_fn_i or "Text_DrawString"
+                    if enc_role_i in ("single_line_ascii_system", "single_line_ascii_talk"):
+                        direct_ascii_ids.add(tid)
                     if isinstance(enc_px_i, int):
                         if enc_px_i == -4000000:
                             direct_system_strlen_ids.add(tid)
@@ -11239,7 +11433,7 @@ def extract_renderer_observations(
                                 f"{src}: {caller} -> {enc_label}({fn}) has out-of-range Text allocation/cursor "
                                 f"(remaining_px={enc_px_i}) for message ID 0x{tid:04X}"
                             )
-                    if enc_role_i == "single_line_talk":
+                    if enc_role_i in ("single_line_talk", "single_line_ascii_talk"):
                         direct_talk_single_line.setdefault(tid, set()).add(
                             f"{enc_label}({fn}) single-line Talk-font consumer in {src}"
                         )
@@ -11510,6 +11704,7 @@ def extract_renderer_observations(
                 call["function"],
                 call["value"],
                 src,
+                obs_idx=obs_idx,
                 arg_index=call.get("arg_index"),
                 caller=call.get("caller"),
                 viewport_px=call.get("viewport_px"),
@@ -11583,6 +11778,7 @@ def extract_renderer_observations(
                         fn,
                         eff_val,
                         src,
+                        obs_idx=obs_idx,
                         arg_index=ref.get("arg_index"),
                         caller=caller,
                         viewport_px=ref.get("viewport_px"),
@@ -11637,6 +11833,7 @@ def extract_renderer_observations(
                         fn,
                         eff_v,
                         f"{src} via {callee} ({g_src})",
+                        obs_idx=obs_idx,
                         arg_index=gref.get("arg_index"),
                         caller=caller,
                         viewport_px=gref.get("viewport_px"),
@@ -11714,6 +11911,46 @@ def extract_renderer_observations(
         else:
             direct_talk.setdefault(tid, set()).add(reason)
 
+    # Propagate fixed-size/enclosing renderer constraints across transitive helper calls that
+    # overwrite the shared GetStringFromIndex decode cache before drawing (4930225521).
+    _fn_direct_gsi_targets: dict[tuple[int | None, str], set[tuple[int, str]]] = {}
+    _fn_callees_graph: dict[tuple[int | None, str], set[tuple[int | None, str]]] = {}
+    for oi, obs in enumerate(observations):
+        osrc = obs["selected_source"]
+        for c_fn, c_list in obs.get("function_calls", {}).items():
+            cfk = _fn_key(oi, c_fn)
+            b = _fn_callees_graph.setdefault(cfk, set())
+            for callee_nm in c_list:
+                b.add(_fn_key(oi, callee_nm))
+        for call in obs.get("direct_calls", ()):
+            if call.get("function") == "GetStringFromIndex" and call.get("caller"):
+                val = int(call["value"])
+                if 0 <= val < target_count:
+                    _fn_direct_gsi_targets.setdefault(_fn_key(oi, call["caller"]), set()).add((val, osrc))
+    for oi, obs in enumerate(observations):
+        osrc = obs["selected_source"]
+        for ov in obs.get("cache_overwrite_helper_calls", ()):
+            start_k = _fn_key(oi, ov["callee"])
+            seen_ov: set[tuple[int | None, str]] = set()
+            stack_ov = [start_k]
+            while stack_ov:
+                cur_k = stack_ov.pop()
+                if cur_k in seen_ov:
+                    continue
+                seen_ov.add(cur_k)
+                for tid_ov, dsrc_ov in _fn_direct_gsi_targets.get(cur_k, ()):
+                    _record_renderer_call(
+                        "GetStringFromIndex",
+                        tid_ov,
+                        f"{osrc} via {ov['callee']} ({dsrc_ov})",
+                        obs_idx=oi,
+                        caller=ov.get("caller"),
+                        enclosing_renderers=ov.get("enclosing_renderers"),
+                    )
+                for nxt_k in _fn_callees_graph.get(cur_k, ()):
+                    if nxt_k not in seen_ov:
+                        stack_ov.append(nxt_k)
+
     return {
         "surface_targets": {k: frozenset(v) for k, v in surface_targets.items()},
         "description_targets": frozenset(description_targets),
@@ -11724,6 +11961,7 @@ def extract_renderer_observations(
         "direct_system": {k: tuple(sorted(v)) for k, v in sorted(direct_system.items())},
         "direct_system_widths": dict(sorted(direct_system_widths.items())),
         "direct_system_strlen_ids": tuple(sorted(direct_system_strlen_ids)),
+        "direct_ascii_ids": tuple(sorted(direct_ascii_ids)),
         "direct_system_max_lines": dict(sorted(direct_system_max_lines.items())),
         "direct_single_line_system": {
             k: tuple(sorted(v)) for k, v in sorted(direct_single_line_system.items())

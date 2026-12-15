@@ -79,6 +79,7 @@ class RendererRequirement:
     strict_ascii_glyphs: bool = False
     cg_box_height: int | None = None
     strlen_sized: bool = False
+    bytewise_ascii: bool = False
 
 
 def _tokenize_payload(
@@ -1083,6 +1084,7 @@ def validate_token_widths(
     max_lines: int | None = None,
     raw_payload: bytes | None = None,
     strict_ascii_glyphs: bool = False,
+    bytewise_ascii: bool = False,
 ) -> Dict[str, int]:
     boundaries = _renderer_line_boundaries(tokens, renderer)
     width = 0
@@ -1098,7 +1100,7 @@ def validate_token_widths(
     sub_line = 0
     sub_cursor = 0
     saw_subtitle_nl = False
-    en_bytewise_sys = _uses_bytewise_ascii_system_renderer(metrics, renderer)
+    en_bytewise_sys = bytewise_ascii or _uses_bytewise_ascii_system_renderer(metrics, renderer)
     for token in tokens:
         if _visible_scalar(token):
             assert token.scalar is not None
@@ -1299,6 +1301,7 @@ def validate_payload_width(
     cg_auto_size: bool = False,
     strict_ascii_glyphs: bool = False,
     cg_box_height: int | None = None,
+    bytewise_ascii: bool = False,
 ) -> Dict[str, int]:
     """Reject any control-delimited rendered line exceeding its VWF or row limit."""
 
@@ -1444,6 +1447,7 @@ def validate_payload_width(
         max_lines=max_lines,
         raw_payload=payload,
         strict_ascii_glyphs=strict_ascii_glyphs,
+        bytewise_ascii=bytewise_ascii,
     )
 
 
@@ -1841,6 +1845,7 @@ def classify_targets(
     compiled_direct_system: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_system_widths: Mapping[int, int] | None = None,
     compiled_direct_system_strlen_ids: Iterable[int] | None = None,
+    compiled_direct_ascii_ids: Iterable[int] | None = None,
     compiled_direct_system_max_lines: Mapping[int, int] | None = None,
     compiled_direct_single_line_system: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_talk: Mapping[int, Tuple[str, ...]] | None = None,
@@ -1887,6 +1892,7 @@ def classify_targets(
         strict_ascii_glyphs: bool = False,
         cg_box_height: int | None = None,
         strlen_sized: bool = False,
+        bytewise_ascii: bool = False,
     ) -> None:
         if target not in uses:
             raise TextWidthContractError(
@@ -1903,6 +1909,7 @@ def classify_targets(
             strict_ascii_glyphs,
             cg_box_height,
             strlen_sized,
+            bytewise_ascii,
         )
         uses[target].setdefault(key, set()).add(source)
 
@@ -2077,12 +2084,14 @@ def classify_targets(
         single_line_map = compiled_direct_single_line_system or {}
         sys_widths = compiled_direct_system_widths or {}
         sys_strlen_ids = frozenset(compiled_direct_system_strlen_ids or ())
+        ascii_ids = frozenset(compiled_direct_ascii_ids or ())
         sys_max_lines = compiled_direct_system_max_lines or {}
         for target_id, reasons in compiled_direct_system.items():
             if target_id in uses:
                 is_single = target_id in single_line_map
                 sys_limit = sys_widths.get(target_id)
                 is_strlen = target_id in sys_strlen_ids
+                is_ascii = target_id in ascii_ids
                 row_limit = 1 if is_single else sys_max_lines.get(target_id)
                 for reason in reasons:
                     add(
@@ -2093,11 +2102,13 @@ def classify_targets(
                         max_pixels=sys_limit,
                         max_lines=row_limit,
                         strlen_sized=is_strlen,
+                        bytewise_ascii=is_ascii,
                     )
         for target_id, reasons in single_line_map.items():
             if target_id in uses and target_id not in compiled_direct_system:
                 sys_limit = sys_widths.get(target_id)
                 is_strlen = target_id in sys_strlen_ids
+                is_ascii = target_id in ascii_ids
                 for reason in reasons:
                     add(
                         target_id,
@@ -2107,6 +2118,7 @@ def classify_targets(
                         max_pixels=sys_limit,
                         max_lines=1,
                         strlen_sized=is_strlen,
+                        bytewise_ascii=is_ascii,
                     )
     else:
         for target_id, reason in _direct_system_target_ids(repo_root, target_count).items():
@@ -2130,10 +2142,12 @@ def classify_targets(
     if compiled_direct_talk_single_line is not None:
         talk_single_widths = compiled_direct_talk_single_line_widths or {}
         sys_strlen_ids_tk = frozenset(compiled_direct_system_strlen_ids or ())
+        ascii_ids_tk = frozenset(compiled_direct_ascii_ids or ())
         for target_id, reasons in compiled_direct_talk_single_line.items():
             if target_id in uses:
                 tk_limit = talk_single_widths.get(target_id)
                 is_strlen_tk = target_id in sys_strlen_ids_tk
+                is_ascii_tk = target_id in ascii_ids_tk
                 for reason in reasons:
                     add(
                         target_id,
@@ -2144,6 +2158,7 @@ def classify_targets(
                         max_pixels=tk_limit,
                         max_lines=1,
                         strlen_sized=is_strlen_tk,
+                        bytewise_ascii=is_ascii_tk,
                     )
     elif compiled_direct_talk is None:
         for target_id, reason in _direct_talk_choice_target_ids(repo_root, target_count).items():
@@ -2287,6 +2302,7 @@ def classify_targets(
                 strict_ascii_glyphs,
                 cg_box_height,
                 strlen_sized,
+                bytewise_ascii,
             )
             for (
                 context,
@@ -2299,6 +2315,7 @@ def classify_targets(
                 strict_ascii_glyphs,
                 cg_box_height,
                 strlen_sized,
+                bytewise_ascii,
             ), sources in sorted(
                 requirements.items(),
                 key=lambda kv: (
@@ -2312,6 +2329,7 @@ def classify_targets(
                     kv[0][7],
                     -1 if kv[0][8] is None else kv[0][8],
                     kv[0][9],
+                    kv[0][10],
                 ),
             )
         )
@@ -2336,6 +2354,7 @@ def apply_width_contract(
     compiled_direct_system: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_system_widths: Mapping[int, int] | None = None,
     compiled_direct_system_strlen_ids: Iterable[int] | None = None,
+    compiled_direct_ascii_ids: Iterable[int] | None = None,
     compiled_direct_system_max_lines: Mapping[int, int] | None = None,
     compiled_direct_single_line_system: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_talk: Mapping[int, Tuple[str, ...]] | None = None,
@@ -2384,6 +2403,7 @@ def apply_width_contract(
         compiled_direct_system=compiled_direct_system,
         compiled_direct_system_widths=compiled_direct_system_widths,
         compiled_direct_system_strlen_ids=compiled_direct_system_strlen_ids,
+        compiled_direct_ascii_ids=compiled_direct_ascii_ids,
         compiled_direct_system_max_lines=compiled_direct_system_max_lines,
         compiled_direct_single_line_system=compiled_direct_single_line_system,
         compiled_direct_talk=compiled_direct_talk,
@@ -2570,6 +2590,7 @@ def apply_width_contract(
                 cg_auto_size=item.cg_auto_size,
                 strict_ascii_glyphs=item.strict_ascii_glyphs,
                 cg_box_height=item.cg_box_height,
+                bytewise_ascii=item.bytewise_ascii,
             )
             observations.append({
                 "context": item.context,

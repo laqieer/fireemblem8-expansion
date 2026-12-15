@@ -5554,6 +5554,108 @@ class RendererQualificationTests(unittest.TestCase):
             self.assertEqual(robs_r48i["direct_system_widths"].get(2), 8)
             self.assertIn(2, robs_r48i["direct_single_line_system"])
 
+            # (j) Round-49 (4930225460): Text_DrawStringASCII records 16px + single-line + direct_ascii_ids
+            #     and preserves bytewise rendering semantics on localized UTF-8 profiles (3-byte CJK = 3x'?'):
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawAsciiCap(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    Text_DrawStringASCII(&th, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r49j = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r49j["direct_system_widths"].get(1), 16)
+            self.assertIn(1, robs_r49j["direct_single_line_system"])
+            self.assertIn(1, robs_r49j["direct_ascii_ids"])
+            # In a UTF-8 localized profile where CJK '古' is 12px but '?' is 6px, Text_DrawStringASCII
+            # draws 3 bytes as '???' = 18px > 16px allocation!
+            zh_ascii_m = WidthMetrics(
+                locale="zh-Hans",
+                style="system",
+                ascii_widths={c: 6 for c in range(0x20, 0x80)},
+                cjk_widths={ord("古"): 12},
+                native_english=False,
+            )
+            with self.assertRaisesRegex(TextWidthContractError, "18px.*16px"):
+                validate_payload_width(
+                    "古".encode("utf-8") + b"\x00",
+                    metrics=zh_ascii_m,
+                    max_pixels=16,
+                    source_name="ascii_utf8_bytewise",
+                    renderer=TextRenderer.TEXT,
+                    bytewise_ascii=True,
+                )
+
+            # (k) Round-49 (4930225521): helper call that transitively decodes GetStringFromIndex(2)
+            #     invalidates auto-sizing proof AND receives fixed-size allocation constraints:
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "static void DecodeOther(void) { (void)GetStringFromIndex(2); }\n"
+                "void DrawAutoHelperOverwriteBad(void) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    int n = GetStringTextLen(s);\n"
+                "    InitText(&th, (n + 7) >> 3);\n"
+                "    DecodeOther();\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved Text allocation width"):
+                validate_compiled_references(
+                    ctx, target_count=16, return_renderer_observations=True
+                )
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "static void DecodeOtherFixed(void) { (void)GetStringFromIndex(2); }\n"
+                "void DrawFixedHelperOverwrite(void) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    InitText(&th, 1);\n"
+                "    DecodeOtherFixed();\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r49k = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r49k["direct_system_widths"].get(2), 8)
+            self.assertIn(2, robs_r49k["direct_single_line_system"])
+
+            # (l) Round-49 (4930225571): active Talk font propagates across helper calls (caller->callee AND callee->caller):
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "static void HelperDrawEntry(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "}\n"
+                "static void HelperSwitchTalk(void) { SetTextFontGlyphs(1); }\n"
+                "void CallerSetsTalkThenDraws(void) {\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    HelperDrawEntry();\n"
+                "}\n"
+                "void CallerUsesTalkHelper(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 3);\n"
+                "    HelperSwitchTalk();\n"
+                "    Text_DrawString(&th, GetStringFromIndex(2));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r49l = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r49l["direct_talk_single_line_widths"].get(1), 16)
+            self.assertIn(1, robs_r49l["direct_talk_single_line"])
+            self.assertEqual(robs_r49l["direct_talk_single_line_widths"].get(2), 24)
+            self.assertIn(2, robs_r49l["direct_talk_single_line"])
+
 
 if __name__ == "__main__":
     unittest.main()
