@@ -3,7 +3,7 @@
   "kind": "grado-narrative-locale-catalog",
   "locale": "ja",
   "lqa_status": "ai-lqa-accepted",
-  "segment_count": 491,
+  "segment_count": 497,
   "strings": {
     "UI-TITLE-CH-00": "帝国の葬儀[X]",
     "UI-TITLE-CH-02": "皇帝のいない帝国[X]",
@@ -495,6 +495,12 @@
     "SCN-CH15-CHOICE-MED-REFUSE-CONFIRM": "監督を拒否しますか？[NL]ロストン神殿の補給所は閉鎖されます。[A][X]",
     "SCN-CH15-CHOICE-DATA-SURRENDER-CONFIRM": "研究資料を譲渡しますか？[NL]魔石資料はロストン封印庫へ移されます。[A][X]",
     "SCN-CH15-CHOICE-DATA-JOINT-CONFIRM": "共同管理にしますか？[NL]両国で封印資料の鍵を共有します。[A][X]",
-    "SCN-CH15-CHOICE-DATA-RETAIN-CONFIRM": "グラドで保持しますか？[NL]主権を保つ代わり全ての危険を負います。[A][X]"
+    "SCN-CH15-CHOICE-DATA-RETAIN-CONFIRM": "グラドで保持しますか？[NL]主権を保つ代わり全ての危険を負います。[A][X]",
+    "UI-NAME-NPC-ELWIN": "エルウィン[X]",
+    "UI-NAME-NPC-VILLAGE-REP": "村代表[X]",
+    "UI-NAME-NPC-ENVOY": "使節[X]",
+    "UI-DESC-NPC-ELWIN": "アメリアの故郷に住む青年。[NL]復古派の襲撃から村を守ろうとする。[X]",
+    "UI-DESC-NPC-VILLAGE-REP": "アメリアの故郷を代表する村の長老。[NL]住民たちの声を取りまとめる。[X]",
+    "UI-DESC-NPC-ENVOY": "医療支援と条約案を携えて訪れた[NL]ロストン聖教国の使節。[X]"
   }
 }

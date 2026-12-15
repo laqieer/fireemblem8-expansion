@@ -1474,3 +1474,21 @@ Confirm Joint Custody?[NL]Both nations share sealed archive keys.[A][X]
 
 ## GRADO_MSG_SCN_CH15_CHOICE_DATA_RETAIN_CONFIRM
 Confirm Retain in Grado?[NL]Grado keeps full control and all risk.[A][X]
+
+## GRADO_MSG_UI_NAME_NPC_ELWIN
+Elwin[X]
+
+## GRADO_MSG_UI_NAME_NPC_VILLAGE_REP
+Elder[X]
+
+## GRADO_MSG_UI_NAME_NPC_ENVOY
+Envoy[X]
+
+## GRADO_MSG_UI_DESC_NPC_ELWIN
+A youth from Amelia's home village[NL]caught in the restorationist raid.[X]
+
+## GRADO_MSG_UI_DESC_NPC_VILLAGE_REP
+A respected village elder speaking[NL]for Amelia's hometown council.[X]
+
+## GRADO_MSG_UI_DESC_NPC_ENVOY
+A Rausten clerical envoy carrying[NL]medical aid and treaty terms.[X]

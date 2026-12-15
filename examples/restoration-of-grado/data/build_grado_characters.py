@@ -522,6 +522,40 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     holk["baseRanks"] = {"ITYPE_AXE": "WPN_EXP_A", "ITYPE_BOW": "WPN_EXP_C"}
     holk["attributes"] = ["CA_BOSS"]
 
+    # M5 project-owned NPC identities (0xA0 Refugee, 0xA3 Elwin, 0xA4 Village Rep,
+    # 0xA5 Rausten Envoy, 0xA7 Evacuee) — replaces untouched stock "Enemy" (615) rows.
+    ch13_refugee = by_cid[0xA0]
+    ch13_refugee["nameTextId"] = msg_ids["UI-NAME-NPC-CH04-CIVILIAN"]
+    ch13_refugee["descTextId"] = msg_ids["UI-DESC-NPC-CH04-CIV"]
+    ch13_refugee["defaultClass"] = "CLASS_CIVILIAN_M1"
+    ch13_refugee["baseLevel"] = 1
+
+    elwin = by_cid[0xA3]
+    elwin["nameTextId"] = msg_ids["UI-NAME-NPC-ELWIN"]
+    elwin["descTextId"] = msg_ids["UI-DESC-NPC-ELWIN"]
+    elwin["defaultClass"] = "CLASS_CIVILIAN_M1"
+    elwin["baseLevel"] = 1
+
+    village_rep = by_cid[0xA4]
+    village_rep["nameTextId"] = msg_ids["UI-NAME-NPC-VILLAGE-REP"]
+    village_rep["descTextId"] = msg_ids["UI-DESC-NPC-VILLAGE-REP"]
+    village_rep["defaultClass"] = "CLASS_CIVILIAN_F1"
+    village_rep["baseLevel"] = 1
+    village_rep["attributes"] = ["CA_FEMALE"]
+
+    envoy = by_cid[0xA5]
+    envoy["nameTextId"] = msg_ids["UI-NAME-NPC-ENVOY"]
+    envoy["descTextId"] = msg_ids["UI-DESC-NPC-ENVOY"]
+    envoy["defaultClass"] = "CLASS_BISHOP"
+    envoy["baseLevel"] = 6
+    envoy["baseRanks"] = {"ITYPE_STAFF": "WPN_EXP_B", "ITYPE_LIGHT": "WPN_EXP_C"}
+
+    ch16_evacuee = by_cid[0xA7]
+    ch16_evacuee["nameTextId"] = msg_ids["UI-NAME-NPC-CH04-CIVILIAN"]
+    ch16_evacuee["descTextId"] = msg_ids["UI-DESC-NPC-CH04-CIV"]
+    ch16_evacuee["defaultClass"] = "CLASS_CIVILIAN_M1"
+    ch16_evacuee["baseLevel"] = 1
+
     return stock
 
 

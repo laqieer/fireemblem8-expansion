@@ -20,6 +20,7 @@
 
 #include "../include/grado_campaign_state.h"
 #include "../include/grado_roster.h"
+#include "../include/grado_visuals.h"
 
 static const struct UnitDefinition sGradoCh16DeploySlots[] = {
     { .charIndex = GRADO_CHAR_AMELIA,   .classIndex = CLASS_RECRUIT,       .allegiance = FACTION_ID_BLUE, .level = 17, .xPosition = 12, .yPosition = 6 },
@@ -148,7 +149,10 @@ void GradoCh16_ClaimArmory(void)
     if (GradoState_ReadSymbol(GRADO_FLAG_CH16_ARMORY, GRADO_CHAPTER_CH16, &done) == GRADO_STATE_VALUE_VALID && done != 0)
         return;
     if (gActiveUnit == NULL || UNIT_FACTION(gActiveUnit) != FACTION_BLUE)
+    {
+        ClearFlag(EVFLAG_TMP(22));
         return;
+    }
     GradoState_WriteSymbol(GRADO_FLAG_CH16_ARMORY, GRADO_CHAPTER_CH16, 1);
     gEventSlots[EVT_SLOT_C] = 1;
 }
@@ -169,28 +173,36 @@ void GradoCh16_OpenChestVault(void)
     GradoState_WriteSymbol(GRADO_FLAG_CH16_CHEST, GRADO_CHAPTER_CH16, 1);
 }
 
-/* Count safely evacuated squads (cleared via western exits (1,4)/(1,6)/(1,8) or surviving at escape). */
+/* Count ONLY squads actually evacuated through western exits (1,4..8).
+ * Surviving un-evacuated squads still on the map are NEVER counted. */
 int GradoCh16_CountEvacuated(void)
 {
     u16 recorded = 0;
-    int i, alive = 0;
-    GradoState_ReadSymbol(GRADO_FLAG_CH16_EVAC, GRADO_CHAPTER_CH16, &recorded);
-    for (i = FACTION_GREEN + 1; i < FACTION_RED; i++)
-    {
-        struct Unit * u = GetUnit(i);
-        if (UNIT_IS_VALID(u) && !(u->state & US_DEAD) && u->pCharacterData->number == GRADO_CHAR_CH16_EVACUEE)
-            alive++;
-    }
-    if ((int)recorded + alive > 3)
+
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH16_EVAC, GRADO_CHAPTER_CH16, &recorded)
+        != GRADO_STATE_VALUE_VALID)
+        return 0;
+    if (recorded > 3)
         return 3;
-    return (int)recorded + alive;
+    return (int)recorded;
 }
 
 void GradoCh16_EvacuateOneSquad(struct Unit * evac)
 {
     u16 cur = 0;
-    if (evac == NULL || !UNIT_IS_VALID(evac) || evac->pCharacterData->number != GRADO_CHAR_CH16_EVACUEE)
+
+    if (evac == NULL || !UNIT_IS_VALID(evac) || (evac->state & US_DEAD) != 0
+        || evac->pCharacterData->number != GRADO_CHAR_CH16_EVACUEE)
         return;
+    if ((evac->state & US_RESCUED) != 0 && evac->rescue != 0)
+    {
+        struct Unit * carrier = GetUnit(evac->rescue);
+        if (UNIT_IS_VALID(carrier) && carrier->rescue == evac->index)
+        {
+            carrier->state &= ~US_RESCUING;
+            carrier->rescue = 0;
+        }
+    }
     ClearUnit(evac);
     GradoState_ReadSymbol(GRADO_FLAG_CH16_EVAC, GRADO_CHAPTER_CH16, &cur);
     if (cur < 3)
@@ -198,28 +210,62 @@ void GradoCh16_EvacuateOneSquad(struct Unit * evac)
     GradoState_WriteSymbol(GRADO_FLAG_CH16_EVAC, GRADO_CHAPTER_CH16, cur);
 }
 
+/* Process a unit reaching western escape exits (1, 4..8):
+ *   - Evacuee squad walking directly onto (1, 4..8) -> evacuated (EVT_SLOT_C = 1).
+ *   - BLUE carrier rescuing/carrying an evacuee squad -> unlinks BOTH rescue links,
+ *     clears the rescued squad, increments GRADO_FLAG_CH16_EVAC (EVT_SLOT_C = 1).
+ *   - Amelia reaching (1, 4..8) -> unloads any carried evacuee first, then escapes
+ *     to trigger chapter completion (EVT_SLOT_C = 2).
+ *   - Non-carrying ordinary blue/enemy units -> no-op (EVT_SLOT_C = 0). */
 void GradoCh16_CheckWestEscape(void)
 {
     gEventSlots[EVT_SLOT_C] = 0;
-    if (gActiveUnit == NULL || gActiveUnit->pCharacterData == NULL)
+    if (!UNIT_IS_VALID(gActiveUnit) || (gActiveUnit->state & US_DEAD) != 0)
         return;
+    if (gActiveUnit->xPos != 1 || gActiveUnit->yPos < 4 || gActiveUnit->yPos > 8)
+        return;
+
     if (gActiveUnit->pCharacterData->number == GRADO_CHAR_CH16_EVACUEE)
     {
         GradoCh16_EvacuateOneSquad(gActiveUnit);
         gEventSlots[EVT_SLOT_C] = 1;
         return;
     }
-    if (gActiveUnit->pCharacterData->number == GRADO_CHAR_AMELIA)
+
+    if (UNIT_FACTION(gActiveUnit) == FACTION_BLUE)
     {
-        gEventSlots[EVT_SLOT_C] = 2; /* Lord escape triggers chapter clear */
+        int evacuated = 0;
+
+        if ((gActiveUnit->state & US_RESCUING) != 0 && gActiveUnit->rescue != 0)
+        {
+            struct Unit * rescued = GetUnit(gActiveUnit->rescue);
+            if (UNIT_IS_VALID(rescued) && (rescued->state & US_DEAD) == 0
+                && rescued->pCharacterData->number == GRADO_CHAR_CH16_EVACUEE)
+            {
+                rescued->state &= ~US_RESCUED;
+                rescued->rescue = 0;
+                gActiveUnit->state &= ~US_RESCUING;
+                gActiveUnit->rescue = 0;
+                GradoCh16_EvacuateOneSquad(rescued);
+                evacuated = 1;
+            }
+        }
+
+        if (gActiveUnit->pCharacterData->number == GRADO_CHAR_AMELIA)
+        {
+            gEventSlots[EVT_SLOT_C] = 2; /* Lord escape triggers chapter clear */
+            return;
+        }
+
+        if (evacuated)
+            gEventSlots[EVT_SLOT_C] = 1;
     }
 }
 
 void GradoCh16_ResetEscapeFlag(void)
 {
-    u16 cleared = 0;
-    if (GradoState_ReadSymbol(GRADO_FLAG_CH16_CLEAR, GRADO_CHAPTER_CH16, &cleared) != GRADO_STATE_VALUE_VALID || cleared == 0)
-        ClearFlag(EVFLAG_TMP(23));
+    /* West escape AREA uses repeatable flag 0; keep symbol as a safe no-op. */
+    ClearFlag(EVFLAG_TMP(23));
 }
 
 void GradoCh16_RecordClear(void)
@@ -229,6 +275,7 @@ void GradoCh16_RecordClear(void)
 
     if (weiss == NULL || (weiss->state & US_DEAD))
         GradoState_WriteSymbol(GRADO_FLAG_CH16_WEISS_DOWN, GRADO_CHAPTER_CH16, 1);
+    /* Preserve exact recorded western exit crossings; never add un-evacuated survivors. */
     GradoState_WriteSymbol(GRADO_FLAG_CH16_EVAC, GRADO_CHAPTER_CH16, (u16)GradoCh16_CountEvacuated());
     if (!CheckFlag(EVFLAG_TMP(19)))
         GradoCh16_TriggerAftershock();
@@ -254,9 +301,30 @@ static CONST_DATA EventScr EventScr_GradoCh16_Turn3Warn[] = {
     EVBIT_T(7) ENDA
 };
 
-static CONST_DATA EventScr EventScr_GradoCh16_Turn4Quake[] = {
+/* Real FE8 strong-aftershock presentation:
+ *   - Camera centers on central fault (9,6)
+ *   - EARTHQUAKE_START(0, 1) plays native quake SE (SONG_26A) + camera shake
+ *   - TILECHANGE(0x0) & TILECHANGE(0x1) tear open fissure cliff tiles at (8..9,5) & (8..9,7)
+ *   - Non-lethal rockfall damage + GRADO_FLAG_CH16_CITY_REVEALED / GRADO_FLAG_CH16_OMEN
+ *   - White flash -> GRADO_BG_IMPERIAL_TOMB Phantom City silhouette reveal -> CLEAN map restore */
+CONST_DATA EventScr EventScr_GradoCh16_Turn4Quake[] = {
+    CAMERA2(9, 6)
+    EARTHQUAKE_START(0, 1)
+    STAL(30)
+    TILECHANGE(0x0)
+    TILECHANGE(0x1)
     ASMC(GradoCh16_TriggerAftershock)
+    STAL(30)
+    EARTHQUAKE_END
+    FAWI(16)
+    REMOVEPORTRAITS
+    BACG(GRADO_BG_IMPERIAL_TOMB)
+    FAWU(16)
+    STAL(20)
     TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH16_CITY_REVEALED) TEXTEND REMA
+    FADI(16)
+    CLEAN
+    FADU(16)
     EVBIT_T(7) ENDA
 };
 
@@ -270,7 +338,6 @@ LABEL(0x1)
 
 static CONST_DATA EventScr EventScr_GradoCh16_ResetFlags[] = {
     ASMC(GradoCh16_ResetArmoryFlagIfUnclaimed)
-    ASMC(GradoCh16_ResetEscapeFlag)
     EVBIT_T(7) ENDA
 };
 
@@ -283,6 +350,10 @@ CONST_DATA EventScr EventScr_GradoCh16_ChestVault[] = {
 };
 
 static CONST_DATA EventScr EventScr_GradoCh16_Ending[] = {
+    CHECK_EVENTID(EVFLAG_TMP(19))
+    BNE(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    CALL(EventScr_GradoCh16_Turn4Quake)
+LABEL(0x1)
     MUSC(SONG_VICTORY)
     ASMC(GradoCh16_RecordClear)
     TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH16_END_01) TEXTEND REMA
@@ -290,7 +361,7 @@ static CONST_DATA EventScr EventScr_GradoCh16_Ending[] = {
     ENDA
 };
 
-static CONST_DATA EventScr EventScr_GradoCh16_WestEscape[] = {
+CONST_DATA EventScr EventScr_GradoCh16_WestEscape[] = {
     ASMC(GradoCh16_CheckWestEscape)
     SVAL(EVT_SLOT_1, 1)
     BNE(0x1, EVT_SLOT_C, EVT_SLOT_1)
@@ -318,7 +389,7 @@ static CONST_DATA EventListScr sGradoCh16LocationEvents[] = {
 };
 static CONST_DATA EventListScr sGradoCh16MiscEvents[] = {
     AREA(EVFLAG_TMP(22), EventScr_GradoCh16_Armory, 16, 3, 16, 3)
-    AREA(EVFLAG_TMP(23), EventScr_GradoCh16_WestEscape, 1, 4, 1, 8)
+    AREA(0, EventScr_GradoCh16_WestEscape, 1, 4, 1, 8)
     DefeatAll(EventScr_GradoCh16_Ending)
     CauseGameOverIfLordDies
     END_MAIN

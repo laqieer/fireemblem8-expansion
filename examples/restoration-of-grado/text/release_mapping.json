@@ -9338,6 +9338,120 @@
         "rationale": "Typed Restoration of Grado narrative segment SCN-CH15-CHOICE-DATA-RETAIN-CONFIRM.",
         "confidence": "explicit"
       }
+    },
+    {
+      "target_id": "0x0F41",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NAME-NPC-ELWIN"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH14.md#UI-NAME-NPC-ELWIN",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NAME_NPC_ELWIN",
+        "source_key": "UI-NAME-NPC-ELWIN",
+        "subsystem": "ui_name",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NAME-NPC-ELWIN.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0F42",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NAME-NPC-VILLAGE-REP"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH14.md#UI-NAME-NPC-VILLAGE-REP",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NAME_NPC_VILLAGE_REP",
+        "source_key": "UI-NAME-NPC-VILLAGE-REP",
+        "subsystem": "ui_name",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NAME-NPC-VILLAGE-REP.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0F43",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NAME-NPC-ENVOY"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH15.md#UI-NAME-NPC-ENVOY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NAME_NPC_ENVOY",
+        "source_key": "UI-NAME-NPC-ENVOY",
+        "subsystem": "ui_name",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NAME-NPC-ENVOY.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0F44",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-DESC-NPC-ELWIN"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH14.md#UI-DESC-NPC-ELWIN",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_DESC_NPC_ELWIN",
+        "source_key": "UI-DESC-NPC-ELWIN",
+        "subsystem": "ui_desc",
+        "rationale": "Typed Restoration of Grado narrative segment UI-DESC-NPC-ELWIN.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0F45",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-DESC-NPC-VILLAGE-REP"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH14.md#UI-DESC-NPC-VILLAGE-REP",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_DESC_NPC_VILLAGE_REP",
+        "source_key": "UI-DESC-NPC-VILLAGE-REP",
+        "subsystem": "ui_desc",
+        "rationale": "Typed Restoration of Grado narrative segment UI-DESC-NPC-VILLAGE-REP.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0F46",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-DESC-NPC-ENVOY"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH15.md#UI-DESC-NPC-ENVOY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_DESC_NPC_ENVOY",
+        "source_key": "UI-DESC-NPC-ENVOY",
+        "subsystem": "ui_desc",
+        "rationale": "Typed Restoration of Grado narrative segment UI-DESC-NPC-ENVOY.",
+        "confidence": "explicit"
+      }
     }
   ]
 }

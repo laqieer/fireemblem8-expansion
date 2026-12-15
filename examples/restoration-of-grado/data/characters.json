@@ -3949,8 +3949,8 @@
     },
     {
       "characterId": 160,
-      "nameTextId": 615,
-      "defaultClass": "CLASS_BRIGAND",
+      "nameTextId": 3553,
+      "defaultClass": "CLASS_CIVILIAN_M1",
       "miniPortrait": 3,
       "growth": {
         "hp": 0,
@@ -3960,7 +3960,9 @@
         "def": 0,
         "res": 0,
         "lck": 0
-      }
+      },
+      "descTextId": 3626,
+      "baseLevel": 1
     },
     {
       "characterId": 161,
@@ -3994,8 +3996,8 @@
     },
     {
       "characterId": 163,
-      "nameTextId": 615,
-      "defaultClass": "CLASS_BRIGAND",
+      "nameTextId": 3905,
+      "defaultClass": "CLASS_CIVILIAN_M1",
       "miniPortrait": 3,
       "growth": {
         "hp": 0,
@@ -4005,12 +4007,14 @@
         "def": 0,
         "res": 0,
         "lck": 0
-      }
+      },
+      "descTextId": 3908,
+      "baseLevel": 1
     },
     {
       "characterId": 164,
-      "nameTextId": 615,
-      "defaultClass": "CLASS_BRIGAND",
+      "nameTextId": 3906,
+      "defaultClass": "CLASS_CIVILIAN_F1",
       "miniPortrait": 3,
       "growth": {
         "hp": 0,
@@ -4020,12 +4024,17 @@
         "def": 0,
         "res": 0,
         "lck": 0
-      }
+      },
+      "descTextId": 3909,
+      "baseLevel": 1,
+      "attributes": [
+        "CA_FEMALE"
+      ]
     },
     {
       "characterId": 165,
-      "nameTextId": 615,
-      "defaultClass": "CLASS_BRIGAND",
+      "nameTextId": 3907,
+      "defaultClass": "CLASS_BISHOP",
       "miniPortrait": 3,
       "growth": {
         "hp": 0,
@@ -4035,6 +4044,12 @@
         "def": 0,
         "res": 0,
         "lck": 0
+      },
+      "descTextId": 3910,
+      "baseLevel": 6,
+      "baseRanks": {
+        "ITYPE_STAFF": "WPN_EXP_B",
+        "ITYPE_LIGHT": "WPN_EXP_C"
       }
     },
     {
@@ -4054,9 +4069,9 @@
     },
     {
       "characterId": 167,
-      "nameTextId": 595,
-      "descTextId": 683,
-      "defaultClass": "CLASS_MERCENARY",
+      "nameTextId": 3553,
+      "descTextId": 3626,
+      "defaultClass": "CLASS_CIVILIAN_M1",
       "miniPortrait": 6,
       "baseLevel": 1,
       "growth": {

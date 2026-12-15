@@ -7,7 +7,7 @@
 #include "helpbox.h"
 #include "constants/msg.h"
 
-const struct CharacterData gGradoNarrativeCharacters[37] = {
+const struct CharacterData gGradoNarrativeCharacters[40] = {
     [0] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_AMELIA },
     [1] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_DUESSEL },
     [2] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_NATASHA },
@@ -43,8 +43,11 @@ const struct CharacterData gGradoNarrativeCharacters[37] = {
     [32] = { .nameTextId = GRADO_MSG_UI_NAME_BOSS_CH14_VOSK, .descTextId = GRADO_MSG_UI_DESC_BOSS_CH14_VOSK },
     [33] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_LUND, .descTextId = GRADO_MSG_UI_DESC_CHAR_LUND },
     [34] = { .nameTextId = GRADO_MSG_UI_NAME_BOSS_CH15_HOLK, .descTextId = GRADO_MSG_UI_DESC_BOSS_CH15_HOLK },
-    [35] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_AMELIA, .descTextId = GRADO_MSG_UI_DESC_ENEMY_CH00_RAIDER },
-    [36] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_AMELIA, .descTextId = GRADO_MSG_UI_DESC_NPC_CH04_CIV },
+    [35] = { .nameTextId = GRADO_MSG_UI_NAME_NPC_ELWIN, .descTextId = GRADO_MSG_UI_DESC_NPC_ELWIN },
+    [36] = { .nameTextId = GRADO_MSG_UI_NAME_NPC_VILLAGE_REP, .descTextId = GRADO_MSG_UI_DESC_NPC_VILLAGE_REP },
+    [37] = { .nameTextId = GRADO_MSG_UI_NAME_NPC_ENVOY, .descTextId = GRADO_MSG_UI_DESC_NPC_ENVOY },
+    [38] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_AMELIA, .descTextId = GRADO_MSG_UI_DESC_ENEMY_CH00_RAIDER },
+    [39] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_AMELIA, .descTextId = GRADO_MSG_UI_DESC_NPC_CH04_CIV },
 };
 
 CONST_DATA EventScr EventScr_GRADO_MSG_SCN_CH00_OPEN_01[] = {

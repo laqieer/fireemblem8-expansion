@@ -400,6 +400,7 @@ CONST_DATA struct DefeatTalkEnt gDefeatTalkList[] = {
     { .pid = GRADO_CHAR_BALDRIC,          .route = CHAPTER_MODE_ANY, .chapter = GRADO_CHAPTER_CH13, .flag = EVFLAG_DEFEAT_BOSS, .msg = GRADO_MSG_SCN_CH13_BATTLE_BALDRIC_DEFEAT },
     { .pid = GRADO_CHAR_BOSS_CH14_VOSK,   .route = CHAPTER_MODE_ANY, .chapter = GRADO_CHAPTER_CH14, .flag = EVFLAG_DEFEAT_BOSS, .msg = GRADO_MSG_SCN_CH14_BATTLE_VOSK_DEFEAT },
     { .pid = GRADO_CHAR_BOSS_CH15_HOLK,   .route = CHAPTER_MODE_ANY, .chapter = GRADO_CHAPTER_CH15, .flag = EVFLAG_DEFEAT_BOSS, .msg = GRADO_MSG_SCN_CH15_BATTLE_HOLK_DEFEAT },
+    { .pid = GRADO_CHAR_CH15_ENVOY,       .route = CHAPTER_MODE_ANY, .chapter = GRADO_CHAPTER_CH15, .flag = EVFLAG_GAMEOVER,    .msg = 0, .event = EventScr_GradoCh15_GameOverEnvoy },
     { .pid = GRADO_CHAR_WEISS,            .route = CHAPTER_MODE_ANY, .chapter = GRADO_CHAPTER_CH16, .flag = EVFLAG_DEFEAT_BOSS, .msg = GRADO_MSG_SCN_CH16_BATTLE_WEISS_DEFEAT },
     { .pid = GRADO_CHAR_DUESSEL,          .route = CHAPTER_MODE_ANY, .chapter = 0xFF,               .flag = 0,                  .msg = GRADO_MSG_SCN_CH04_RETREAT_DUESSEL },
     { .pid = GRADO_CHAR_NATASHA,          .route = CHAPTER_MODE_ANY, .chapter = 0xFF,               .flag = 0,                  .msg = GRADO_MSG_SCN_CH04_RETREAT_NATASHA },

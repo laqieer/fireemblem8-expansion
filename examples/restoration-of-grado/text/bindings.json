@@ -1118,9 +1118,57 @@
       "graphic_carrier": false,
       "note": "M4 CH-12 short UI resource.",
       "msg_id": "0x019D"
+    },
+    {
+      "segment_id": "UI-NAME-NPC-ELWIN",
+      "owner": "CH-14",
+      "surface": "character_name_40",
+      "graphic_carrier": false,
+      "note": "M5 CH-14 NPC name (Elwin, 0xA3).",
+      "msg_id": "0x01EC"
+    },
+    {
+      "segment_id": "UI-NAME-NPC-VILLAGE-REP",
+      "owner": "CH-14",
+      "surface": "character_name_40",
+      "graphic_carrier": false,
+      "note": "M5 CH-14 NPC name (Village Representative, 0xA4).",
+      "msg_id": "0x01ED"
+    },
+    {
+      "segment_id": "UI-NAME-NPC-ENVOY",
+      "owner": "CH-15",
+      "surface": "character_name_40",
+      "graphic_carrier": false,
+      "note": "M5 CH-15 NPC name (Rausten Envoy, 0xA5).",
+      "msg_id": "0x01EE"
+    },
+    {
+      "segment_id": "UI-DESC-NPC-ELWIN",
+      "owner": "CH-14",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "M5 CH-14 NPC description (Elwin, 0xA3).",
+      "msg_id": "0x01EF"
+    },
+    {
+      "segment_id": "UI-DESC-NPC-VILLAGE-REP",
+      "owner": "CH-14",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "M5 CH-14 NPC description (Village Representative, 0xA4).",
+      "msg_id": "0x01F0"
+    },
+    {
+      "segment_id": "UI-DESC-NPC-ENVOY",
+      "owner": "CH-15",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "M5 CH-15 NPC description (Rausten Envoy, 0xA5).",
+      "msg_id": "0x01F1"
     }
   ],
-  "target_count": 492,
+  "target_count": 498,
   "segments": [
     {
       "segment_id": "UI-TITLE-CH-00",
@@ -9101,6 +9149,102 @@
       ],
       "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH15.md#SCN-CH15-CHOICE-DATA-RETAIN-CONFIRM",
       "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "UI-NAME-NPC-ELWIN",
+      "kind": "ui_name",
+      "chapter": "CH-14",
+      "msg_id": "0x01EC",
+      "macro": "GRADO_MSG_UI_NAME_NPC_ELWIN",
+      "renderer": "character_name_40",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH14.md#UI-NAME-NPC-ELWIN",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_name_40"
+    },
+    {
+      "segment_id": "UI-NAME-NPC-VILLAGE-REP",
+      "kind": "ui_name",
+      "chapter": "CH-14",
+      "msg_id": "0x01ED",
+      "macro": "GRADO_MSG_UI_NAME_NPC_VILLAGE_REP",
+      "renderer": "character_name_40",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH14.md#UI-NAME-NPC-VILLAGE-REP",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_name_40"
+    },
+    {
+      "segment_id": "UI-NAME-NPC-ENVOY",
+      "kind": "ui_name",
+      "chapter": "CH-15",
+      "msg_id": "0x01EE",
+      "macro": "GRADO_MSG_UI_NAME_NPC_ENVOY",
+      "renderer": "character_name_40",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH15.md#UI-NAME-NPC-ENVOY",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_name_40"
+    },
+    {
+      "segment_id": "UI-DESC-NPC-ELWIN",
+      "kind": "ui_desc",
+      "chapter": "CH-14",
+      "msg_id": "0x01EF",
+      "macro": "GRADO_MSG_UI_DESC_NPC_ELWIN",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH14.md#UI-DESC-NPC-ELWIN",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "UI-DESC-NPC-VILLAGE-REP",
+      "kind": "ui_desc",
+      "chapter": "CH-14",
+      "msg_id": "0x01F0",
+      "macro": "GRADO_MSG_UI_DESC_NPC_VILLAGE_REP",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH14.md#UI-DESC-NPC-VILLAGE-REP",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "UI-DESC-NPC-ENVOY",
+      "kind": "ui_desc",
+      "chapter": "CH-15",
+      "msg_id": "0x01F1",
+      "macro": "GRADO_MSG_UI_DESC_NPC_ENVOY",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH15.md#UI-DESC-NPC-ENVOY",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
     }
   ]
 }

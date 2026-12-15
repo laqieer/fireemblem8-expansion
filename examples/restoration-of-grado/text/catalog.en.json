@@ -3,7 +3,7 @@
   "kind": "grado-narrative-locale-catalog",
   "locale": "en",
   "lqa_status": "ai-lqa-accepted",
-  "segment_count": 491,
+  "segment_count": 497,
   "strings": {
     "UI-TITLE-CH-00": "Funeral of an Empire[X]",
     "UI-TITLE-CH-02": "An Empire Without an Emperor[X]",
@@ -495,6 +495,12 @@
     "SCN-CH15-CHOICE-MED-REFUSE-CONFIRM": "Confirm Refuse Oversight?[NL]Temple aid ends and its depot closes.[A][X]",
     "SCN-CH15-CHOICE-DATA-SURRENDER-CONFIRM": "Confirm Surrender Research?[NL]All dark-stone files move to Rausten.[A][X]",
     "SCN-CH15-CHOICE-DATA-JOINT-CONFIRM": "Confirm Joint Custody?[NL]Both nations share sealed archive keys.[A][X]",
-    "SCN-CH15-CHOICE-DATA-RETAIN-CONFIRM": "Confirm Retain in Grado?[NL]Grado keeps full control and all risk.[A][X]"
+    "SCN-CH15-CHOICE-DATA-RETAIN-CONFIRM": "Confirm Retain in Grado?[NL]Grado keeps full control and all risk.[A][X]",
+    "UI-NAME-NPC-ELWIN": "Elwin[X]",
+    "UI-NAME-NPC-VILLAGE-REP": "Elder[X]",
+    "UI-NAME-NPC-ENVOY": "Envoy[X]",
+    "UI-DESC-NPC-ELWIN": "A youth from Amelia's home village[NL]caught in the restorationist raid.[X]",
+    "UI-DESC-NPC-VILLAGE-REP": "A respected village elder speaking[NL]for Amelia's hometown council.[X]",
+    "UI-DESC-NPC-ENVOY": "A Rausten clerical envoy carrying[NL]medical aid and treaty terms.[X]"
   }
 }

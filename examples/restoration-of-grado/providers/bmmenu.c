@@ -1,10 +1,12 @@
 #define SupplyUsability GradoNative_SupplyUsability
 #define VisitCommandUsability GradoNative_VisitCommandUsability
 #define ArmoryCommandUsability GradoNative_ArmoryCommandUsability
+#define VendorCommandUsability GradoNative_VendorCommandUsability
 #include "../../../src/bmmenu.c"
 #undef SupplyUsability
 #undef VisitCommandUsability
 #undef ArmoryCommandUsability
+#undef VendorCommandUsability
 
 #include "constants/chapters.h"
 #include "../include/grado_roster.h"
@@ -56,4 +58,13 @@ u8 ArmoryCommandUsability(const struct MenuItemDef * def, int number)
         return MENU_NOTSHOWN;
 
     return GradoNative_ArmoryCommandUsability(def, number);
+}
+
+u8 VendorCommandUsability(const struct MenuItemDef * def, int number)
+{
+    /* CH-15 Rausten Temple Vendor (4,2) closes when CHOICE-RAUSTEN MED == REFUSE clears GRADO_FLAG_CH15_SHOP_OPEN. */
+    if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH15 && !GradoCh15_IsShopOpen())
+        return MENU_NOTSHOWN;
+
+    return GradoNative_VendorCommandUsability(def, number);
 }

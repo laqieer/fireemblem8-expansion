@@ -154,12 +154,28 @@ def check_roster(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     if committed != expected:
         raise M5VerificationError("characters.json drifted from build_grado_characters.py")
     by_id = {r["character"]: r for r in committed["characters"] if "character" in r}
+    by_cid = {r["characterId"]: r for r in committed["characters"] if "characterId" in r}
     for slug, (pid, cid) in M5_PORTRAIT_SPECS.items():
         if by_id[cid]["portrait"] != pid:
             raise M5VerificationError(f"{cid} ({slug}): portrait {by_id[cid]['portrait']} != {pid}")
         if int(by_id[cid].get("descTextId", 0)) < 3414:
             raise M5VerificationError(f"{cid}: retained stock descTextId")
-    return {"character_count": len(committed["characters"]), "m5_desc_and_portraits_verified": len(M5_PORTRAIT_SPECS)}
+    m5_npc_cids = (0xA0, 0xA3, 0xA4, 0xA5, 0xA7)
+    for npc_cid in m5_npc_cids:
+        row = by_cid.get(npc_cid)
+        if row is None:
+            raise M5VerificationError(f"M5 NPC 0x{npc_cid:02X} missing from characters.json")
+        name_id = int(row.get("nameTextId", 0))
+        desc_id = int(row.get("descTextId", 0))
+        if name_id == 615 or name_id < 3414:
+            raise M5VerificationError(f"M5 NPC 0x{npc_cid:02X} retained stock nameTextId={name_id}")
+        if desc_id < 3414:
+            raise M5VerificationError(f"M5 NPC 0x{npc_cid:02X} retained stock descTextId={desc_id}")
+    return {
+        "character_count": len(committed["characters"]),
+        "m5_desc_and_portraits_verified": len(M5_PORTRAIT_SPECS),
+        "m5_npc_identities_verified": len(m5_npc_cids),
+    }
 
 
 def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
@@ -241,7 +257,13 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             objs.append(str(obj))
         bin_path = td / "test_m5_late_campaign"
         cp_l = subprocess.run(
-            common + objs + ["-Wl,--gc-sections", "-Wl,--wrap=SramOffsetToAddr", "-Wl,--wrap=SramAddrToOffset", "-o", str(bin_path)],
+            common + objs + [
+                "-Wl,--gc-sections",
+                "-Wl,--wrap=GetAvailableTileEventCommand",
+                "-Wl,--wrap=SramOffsetToAddr",
+                "-Wl,--wrap=SramAddrToOffset",
+                "-o", str(bin_path),
+            ],
             cwd=repo_root, capture_output=True, text=True, check=False,
         )
         if cp_l.returncode != 0:

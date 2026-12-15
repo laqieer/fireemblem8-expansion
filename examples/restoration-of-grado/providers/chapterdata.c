@@ -15,6 +15,38 @@
 
 static const u8 sGradoEmptyMapChanges[] = { 0xFF, 0x00, 0x00, 0x00 };
 
+/* CH-16 Southern Fissure aftershock map changes (TileConfiguration1 tileIdx 20 << 2 = 0x0050, TERRAIN_CLIFF):
+ * Twin fissures tearing open flanking the central (y=6) road at (8..9, 5) and (8..9, 7) on Turn 4 quake. */
+static const u16 sGradoCh16NorthFissureTiles[] = { 0x0050, 0x0050 };
+static const u16 sGradoCh16SouthFissureTiles[] = { 0x0050, 0x0050 };
+
+static const struct MapChange sGradoCh16MapChanges[] = {
+    {
+        .id = 0,
+        .xOrigin = 8,
+        .yOrigin = 5,
+        .xSize = 2,
+        .ySize = 1,
+        .data = sGradoCh16NorthFissureTiles,
+    },
+    {
+        .id = 1,
+        .xOrigin = 8,
+        .yOrigin = 7,
+        .xSize = 2,
+        .ySize = 1,
+        .data = sGradoCh16SouthFissureTiles,
+    },
+    {
+        .id = -1,
+        .xOrigin = 0,
+        .yOrigin = 0,
+        .xSize = 0,
+        .ySize = 0,
+        .data = NULL,
+    },
+};
+
 static const struct ROMChapterData sGradoCh00ChapterData = {
     .internalName = "GRADO_CH00",
     .map = {
@@ -459,6 +491,8 @@ const struct ROMChapterData * GetROMChapterStruct(unsigned chIndex)
 
 const void * GetChapterMapChangesPointer(unsigned chIndex)
 {
+    if (chIndex == GRADO_CHAPTER_CH16)
+        return sGradoCh16MapChanges;
     if (chIndex <= GRADO_CHAPTER_CH16)
         return sGradoEmptyMapChanges;
     return GradoNative_GetChapterMapChangesPointer(chIndex);

@@ -54,6 +54,7 @@ class TestGradoM5LateCampaign(unittest.TestCase):
         res = self.verifier.check_roster(REPO_ROOT)
         self.assertEqual(res["character_count"], 256)
         self.assertEqual(res["m5_desc_and_portraits_verified"], 3)
+        self.assertEqual(res["m5_npc_identities_verified"], 5)
 
     def test_m5_evaluated_make_profile_isolation(self) -> None:
         m5_files = {

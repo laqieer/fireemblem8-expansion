@@ -3,7 +3,7 @@
   "kind": "grado-narrative-locale-catalog",
   "locale": "zh-Hans",
   "lqa_status": "ai-lqa-accepted",
-  "segment_count": 491,
+  "segment_count": 497,
   "strings": {
     "UI-TITLE-CH-00": "帝国的葬礼[X]",
     "UI-TITLE-CH-02": "没有皇帝的帝国[X]",
@@ -495,6 +495,12 @@
     "SCN-CH15-CHOICE-MED-REFUSE-CONFIRM": "确定拒绝神殿监督？[NL]外援终止且商店关闭。[A][X]",
     "SCN-CH15-CHOICE-DATA-SURRENDER-CONFIRM": "确定移交研究资料？[NL]档案将由罗斯顿封存。[A][X]",
     "SCN-CH15-CHOICE-DATA-JOINT-CONFIRM": "确定建立共同监管？[NL]两国共掌档案封印。[A][X]",
-    "SCN-CH15-CHOICE-DATA-RETAIN-CONFIRM": "确定自留研究资料？[NL]保留主权并自担风险。[A][X]"
+    "SCN-CH15-CHOICE-DATA-RETAIN-CONFIRM": "确定自留研究资料？[NL]保留主权并自担风险。[A][X]",
+    "UI-NAME-NPC-ELWIN": "埃尔文[X]",
+    "UI-NAME-NPC-VILLAGE-REP": "村代表[X]",
+    "UI-NAME-NPC-ENVOY": "使节[X]",
+    "UI-DESC-NPC-ELWIN": "阿米莉亚故乡的村中青年，[NL]在复辟派的袭击中守护乡里。[X]",
+    "UI-DESC-NPC-VILLAGE-REP": "阿米莉亚故乡的村中长老，[NL]代表村民守护家园与重建。[X]",
+    "UI-DESC-NPC-ENVOY": "携医疗援助与协约条款前来的[NL]罗斯顿圣教国使节。[X]"
   }
 }
