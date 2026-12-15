@@ -8638,6 +8638,439 @@ class RendererQualificationTests(unittest.TestCase):
                     locale="fr",
                 )
 
+    def test_pr531_review_6361052005_talk_to_system_helpers_auto_choices_and_subtitle_controls(self) -> None:
+        """PR #531 Review 6361052005: Talk->System helper propagation (4937538235), automatic ChoiceEntryInfo[2] pairing (4937538344), and English bytewise subtitle controls (4937538425)."""
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if compiler is None:
+            self.skipTest("arm-none-eabi-gcc not installed")
+        from unittest.mock import patch
+        from scripts.localization.game_catalog.compiled_inputs import (
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            validate_payload_width,
+        )
+
+        registry = load_width_registry(ROOT / "texts/locales/mapping/text_width_contexts.json")
+        # Asymmetric System vs Talk metrics:
+        # - 'W' is 8px in System, 4px in Talk -> 3*'W' = 24px System (>16px) vs 12px Talk (<=16px)
+        # - 'é' (U+00E9) exists ONLY in localized French Talk font, NOT in French System font!
+        sys_widths = {c: 6 for c in range(0x20, 0x80)}
+        sys_widths[ord("W")] = 8
+        talk_widths = {c: 6 for c in range(0x20, 0x80)}
+        talk_widths[ord("W")] = 4
+        talk_widths[ord("A")] = 7  # 20 * 7 = 140px (2*140 + 8 = 288px > 240px!)
+        talk_widths[ord("B")] = 5  # 20 * 5 = 100px (2*100 + 8 = 208px <= 240px!)
+        en_metrics_by_style = {
+            "system": WidthMetrics(
+                locale="en",
+                style="system",
+                ascii_widths=dict(sys_widths),
+                cjk_widths={},
+                native_english=True,
+            ),
+            "talk": WidthMetrics(
+                locale="en",
+                style="talk",
+                ascii_widths=dict(talk_widths),
+                cjk_widths={},
+                native_english=True,
+            ),
+        }
+        en_utf8_metrics_by_style = {
+            "system": WidthMetrics(
+                locale="en",
+                style="system",
+                ascii_widths=dict(sys_widths),
+                cjk_widths={},
+                native_english=False,
+            ),
+            "talk": WidthMetrics(
+                locale="en",
+                style="talk",
+                ascii_widths=dict(talk_widths),
+                cjk_widths={},
+                native_english=False,
+            ),
+        }
+        fr_sys_only_missing_e = {
+            "system": WidthMetrics(
+                locale="fr",
+                style="system",
+                ascii_widths=dict(sys_widths),
+                cjk_widths={c: w for c, w in sys_widths.items()},
+                native_english=False,
+            ),
+            "talk": WidthMetrics(
+                locale="fr",
+                style="talk",
+                ascii_widths=dict(talk_widths),
+                cjk_widths={**talk_widths, ord("é"): 6},
+                native_english=False,
+            ),
+        }
+
+        def _apply_robs(
+            robs: dict[str, Any],
+            payloads: Sequence[bytes],
+            *,
+            locale: str = "en",
+            metrics_override: dict[str, WidthMetrics] | None = None,
+            native_english: bool | None = None,
+        ):
+            eff_native = (locale == "en") if native_english is None else native_english
+            if metrics_override is not None:
+                m_map = metrics_override
+            elif locale == "fr":
+                m_map = fr_sys_only_missing_e
+            elif eff_native:
+                m_map = en_metrics_by_style
+            else:
+                m_map = en_utf8_metrics_by_style
+
+            def _fake_load_metrics(*_args: Any, style: str = "system", **_kw: Any) -> WidthMetrics:
+                return m_map[style]
+
+            with patch(
+                "scripts.localization.game_locales.width_contract.load_width_metrics",
+                side_effect=_fake_load_metrics,
+            ):
+                return apply_width_contract(
+                    repo_root=ROOT,
+                    locale=locale,
+                    target_payloads=tuple(payloads),
+                    registry=registry,
+                    event_root=None,
+                    compiled_models=(),
+                    compiled_direct_system=robs["direct_system"],
+                    compiled_direct_system_widths=robs["direct_system_widths"],
+                    compiled_direct_system_strlen_ids=robs["direct_system_strlen_ids"],
+                    compiled_direct_ascii_constraints=robs["direct_ascii_constraints"],
+                    compiled_direct_text_constraints=robs["direct_text_constraints"],
+                    compiled_direct_system_max_lines=robs["direct_system_max_lines"],
+                    compiled_direct_single_line_system=robs["direct_single_line_system"],
+                    compiled_direct_talk=robs["direct_talk"],
+                    compiled_direct_talk_single_line=robs["direct_talk_single_line"],
+                    compiled_direct_talk_single_line_widths=robs["direct_talk_single_line_widths"],
+                    compiled_choice_pairs=robs["choice_entry_pairs"],
+                    compiled_direct_box=robs["direct_box"],
+                    compiled_direct_helpbox=robs["direct_helpbox"],
+                    compiled_direct_cg=robs["direct_cg"],
+                    compiled_direct_cg_widths=robs["direct_cg_widths"],
+                    compiled_direct_cg_auto_size=robs["direct_cg_auto_size"],
+                    compiled_direct_cg_heights=robs["direct_cg_heights"],
+                    compiled_direct_subtitle=robs["direct_subtitle"],
+                    compiled_ending_targets=robs["ending_targets"],
+                    compiled_ending_title_targets=robs["ending_title_targets"],
+                    compiled_ending_body_targets=robs["ending_body_targets"],
+                    compiled_helpbox_max_lines=robs["helpbox_max_lines"],
+                    fixed_label_ids=frozenset(),
+                    description_target_ids=frozenset(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    rewrite=False,
+                    native_english=eff_native,
+                )
+
+        tmp_root = ROOT / "build"
+        tmp_root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="fe8-r6361052005-", dir=tmp_root) as tmp:
+            work = Path(tmp)
+            src_a = work / "r55_a.c"
+            src_b = work / "r55_b.c"
+            u_a = _unit_dict(
+                compiler,
+                logical_source="src/r55_a.c",
+                source_path=src_a,
+                object_path=work / "r55_a.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            u_b = _unit_dict(
+                compiler,
+                logical_source="src/r55_b.c",
+                source_path=src_b,
+                object_path=work / "r55_b.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            ctx_1 = _write_context(work / "ctx_1.json", [u_a])
+            ctx_2 = _write_context(work / "ctx_2.json", [u_a, u_b])
+
+            # === 1. Finding 4937538235: Talk -> System helper propagation ===
+            # (1a) Same-TU static helper, cross-TU helper, transitive wrapper helper,
+            #      conditional restore helper, and early-return conditional helper:
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "extern void CrossTuRestoreSys(void);\n"
+                "static void StaticRestoreSys(void) { SetTextFontGlyphs(0); }\n"
+                "static void WrapRestoreSys(void) { StaticRestoreSys(); }\n"
+                "static void MaybeRestoreSys(int c) { if (c) InitSystemTextFont(); }\n"
+                "static void EarlyReturnRestoreSys(int c) {\n"
+                "    if (c) return;\n"
+                "    ResetText();\n"
+                "}\n"
+                "static void DownstreamDraw(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(6));\n"
+                "}\n"
+                "void DrawAfterUncondRestore(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    WrapRestoreSys();\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "}\n"
+                "void DrawAfterCrossTuRestore(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    InitTalkTextFont();\n"
+                "    CrossTuRestoreSys();\n"
+                "    Text_DrawString(&th, GetStringFromIndex(2));\n"
+                "}\n"
+                "void DrawAfterCondRestore(int c) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    if (c) StaticRestoreSys();\n"
+                "    Text_DrawString(&th, GetStringFromIndex(3));\n"
+                "}\n"
+                "void DrawAfterHelperMaybeRestore(int c) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    MaybeRestoreSys(c);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(4));\n"
+                "}\n"
+                "void DrawAfterEarlyReturnRestore(int c) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    EarlyReturnRestoreSys(c);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(5));\n"
+                "}\n"
+                "void CallDownstreamAfterRestore(void) {\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    CrossTuRestoreSys();\n"
+                "    DownstreamDraw();\n"
+                "}\n",
+                encoding="ascii",
+            )
+            src_b.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void CrossTuRestoreSys(void) { SetTextFontGlyphs(0); }\n",
+                encoding="ascii",
+            )
+            _, _, robs_f1 = validate_compiled_references(
+                ctx_2, target_count=8, return_renderer_observations=True
+            )
+            # Msg 1 & 2: unconditionally restored to System (16px System, NOT Talk).
+            self.assertEqual(robs_f1["direct_system_widths"].get(1), 16)
+            self.assertIn(1, robs_f1["direct_single_line_system"])
+            self.assertNotIn(1, robs_f1["direct_talk_single_line"])
+            self.assertEqual(robs_f1["direct_system_widths"].get(2), 16)
+            self.assertIn(2, robs_f1["direct_single_line_system"])
+            self.assertNotIn(2, robs_f1["direct_talk_single_line"])
+            # Msg 3, 4, 5: conditionally restored -> BOTH System AND Talk qualified at 16px!
+            for mid in (3, 4, 5):
+                self.assertEqual(robs_f1["direct_system_widths"].get(mid), 16)
+                self.assertIn(mid, robs_f1["direct_single_line_system"])
+                self.assertEqual(robs_f1["direct_talk_single_line_widths"].get(mid), 16)
+                self.assertIn(mid, robs_f1["direct_talk_single_line"])
+            # Msg 6: DownstreamDraw called only after unconditional System restore -> System only!
+            self.assertEqual(robs_f1["direct_system_widths"].get(6), 16)
+            self.assertNotIn(6, robs_f1["direct_talk_single_line"])
+
+            # End-to-end width + glyph enforcement on msg 1 (unconditional Talk->System restore):
+            # "WWW" = 24px in System (>16px!) vs 12px in Talk (<=16px) -> MUST FAIL!
+            base_ok = [b"\x00", b"WW\x00", b"WW\x00", b"WW\x00", b"WW\x00", b"WW\x00", b"WW\x00", b"\x00"]
+            _apply_robs(robs_f1, base_ok, locale="en")
+            bad_sys_width = list(base_ok)
+            bad_sys_width[1] = b"WWW\x00"
+            with self.assertRaisesRegex(TextWidthContractError, r"24px, exceeding 16px"):
+                _apply_robs(robs_f1, bad_sys_width, locale="en")
+            # Missing System glyph 'é' (present in Talk font only) -> MUST FAIL under French!
+            bad_sys_glyph = list(base_ok)
+            bad_sys_glyph[2] = "é".encode("utf-8") + b"\x00"
+            with self.assertRaisesRegex(TextWidthContractError, r"missing glyph|U\+00E9"):
+                _apply_robs(robs_f1, bad_sys_glyph, locale="fr")
+
+            # === 2. Finding 4937538344: Automatic ChoiceEntryInfo[2] initializers & assignments ===
+            # (2a) Automatic brace initializer (two 140px labels: each fits 240px alone, combined 288px > 240px!)
+            src_a.write_text(
+                '#include "global.h"\n#include "scene.h"\n'
+                "extern void StartTalkChoice(const struct ChoiceEntryInfo *, struct Text *, u16 *, int, int, ProcPtr);\n"
+                "void AutoChoiceInit(struct Text *th, u16 *tm) {\n"
+                "    struct ChoiceEntryInfo choices[2] = { { 1, 0 }, { 2, 0 } };\n"
+                "    StartTalkChoice(choices, th, tm, 0, 0, 0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_ci = validate_compiled_references(
+                ctx_1, target_count=8, return_renderer_observations=True
+            )
+            self.assertIn((1, 2), robs_ci["choice_entry_pairs"])
+            # 20 * 'A' = 140px each -> 140 + 8 + 140 = 288px > 240px -> MUST FAIL!
+            payloads_140 = (b"\x00", b"A" * 20 + b"\x00", b"A" * 20 + b"\x00", b"\x00", b"\x00", b"\x00", b"\x00", b"\x00")
+            with self.assertRaisesRegex(TextWidthContractError, r"combined Talk choice layout right edge"):
+                _apply_robs(robs_ci, payloads_140, locale="en")
+            # Positive control: 20 * 'B' = 100px each -> 100 + 8 + 100 = 208px <= 240px -> PASSES!
+            payloads_100 = (b"\x00", b"B" * 20 + b"\x00", b"B" * 20 + b"\x00", b"\x00", b"\x00", b"\x00", b"\x00", b"\x00")
+            _apply_robs(robs_ci, payloads_100, locale="en")
+
+            # (2b) Automatic field assignments, identical labels ({1,0},{1,0}), nested struct members,
+            #      pointer arithmetic (p->msgid / p[1].msgid), hybrid init + table RHS, and dynamic index:
+            src_a.write_text(
+                '#include "global.h"\n#include "scene.h"\n'
+                "struct LocalTwoChoices { struct ChoiceEntryInfo a[2]; struct ChoiceEntryInfo b[2]; };\n"
+                "static const u16 sAltRight[2] = { 5, 6 };\n"
+                "void AutoChoiceAssign(void) {\n"
+                "    struct ChoiceEntryInfo choices[2];\n"
+                "    choices[0].msgid = 1;\n"
+                "    choices[1].msgid = 2;\n"
+                "}\n"
+                "void AutoChoiceIdentical(void) {\n"
+                "    struct ChoiceEntryInfo same[2] = { { 1, 0 }, { 1, 0 } };\n"
+                "    (void)same;\n"
+                "}\n"
+                "void AutoChoiceNestedAndHybrid(int idx) {\n"
+                "    struct LocalTwoChoices tc = {\n"
+                "        .a = { { 3, 0 }, { 4, 0 } },\n"
+                "        .b = { { 1, 0 } },\n"
+                "    };\n"
+                "    tc.b[1].msgid = sAltRight[idx];\n"
+                "}\n"
+                "void PtrChoiceAssign(struct ChoiceEntryInfo *p) {\n"
+                "    p->msgid = 2;\n"
+                "    p[1].msgid = 7;\n"
+                "}\n"
+                "void DynIdxChoiceAssign(int idx) {\n"
+                "    struct ChoiceEntryInfo dyn[2] = { { 1, 0 }, { 2, 0 } };\n"
+                "    dyn[idx].msgid = 4;\n"
+                "}\n"
+                "void AliasedPtrChoiceAssign(void) {\n"
+                "    struct ChoiceEntryInfo loc[2] = { { 5, 0 }, { 2, 0 } };\n"
+                "    struct ChoiceEntryInfo *ap = loc;\n"
+                "    ap[1].msgid = 7;\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_ca = validate_compiled_references(
+                ctx_1, target_count=8, return_renderer_observations=True
+            )
+            self.assertIn((1, 2), robs_ca["choice_entry_pairs"])
+            self.assertIn((1, 1), robs_ca["choice_entry_pairs"])
+            self.assertIn((3, 4), robs_ca["choice_entry_pairs"])
+            # Partial init of tc.b gives implied-zero (1, 0), and tc.b[1].msgid = sAltRight[idx] adds (1, 5), (1, 6).
+            self.assertIn((1, 0), robs_ca["choice_entry_pairs"])
+            self.assertIn((1, 5), robs_ca["choice_entry_pairs"])
+            self.assertIn((1, 6), robs_ca["choice_entry_pairs"])
+            # Pointer p->msgid = 2; p[1].msgid = 7 pairs (2, 7)!
+            self.assertIn((2, 7), robs_ca["choice_entry_pairs"])
+            # Dynamic index dyn[idx].msgid = 4 can hit either slot 0 or slot 1 -> (4, 2), (1, 4), (4, 4)!
+            self.assertIn((4, 2), robs_ca["choice_entry_pairs"])
+            self.assertIn((1, 4), robs_ca["choice_entry_pairs"])
+            self.assertIn((4, 4), robs_ca["choice_entry_pairs"])
+            # Local pointer alias ap = loc; ap[1].msgid = 7 pairs (5, 7)!
+            self.assertIn((5, 7), robs_ca["choice_entry_pairs"])
+            # Distinct nested arrays tc.a and tc.b MUST NOT cross-pair!
+            self.assertNotIn((3, 5), robs_ca["choice_entry_pairs"])
+            self.assertNotIn((3, 0), robs_ca["choice_entry_pairs"])
+            # Field-assignment pair (1, 2) rejects two 140px labels end-to-end!
+            with self.assertRaisesRegex(TextWidthContractError, r"combined Talk choice layout right edge"):
+                _apply_robs(robs_ca, payloads_140, locale="en")
+
+            # === 3. Finding 4937538425: English bytewise subtitle controls (0x02 [2NL], etc.) ===
+            for is_native in (True, False):
+                en_sub_m = WidthMetrics(
+                    locale="en",
+                    style="talk",
+                    ascii_widths={c: 6 for c in range(0x20, 0x7F)},
+                    cjk_widths={},
+                    native_english=is_native,
+                )
+                # 66 * [2NL] (0x02) -> 66 fallback '?' glyphs = 396px (13 sprites, fits!)
+                st_ok = validate_payload_width(
+                    b"\x02" * 66 + b"\x00",
+                    metrics=en_sub_m,
+                    max_pixels=None,
+                    source_name=f"sub-2nl-66-native={is_native}",
+                    renderer=TextRenderer.SUBTITLE,
+                )
+                self.assertEqual(st_ok["max_line_width"], 396)
+                # 67 * [2NL] -> 402px -> 14 sprites > 13-entry PutSubtitleHelpText lut -> FAILS!
+                with self.assertRaisesRegex(TextWidthContractError, r"13-entry PutSubtitleHelpText lut"):
+                    validate_payload_width(
+                        b"\x02" * 67 + b"\x00",
+                        metrics=en_sub_m,
+                        max_pixels=None,
+                        source_name=f"sub-2nl-67-native={is_native}",
+                        renderer=TextRenderer.SUBTITLE,
+                    )
+                # 70 * [2NL] -> 420px -> overflows 2-entry SubtitleHelpProc.text capacity -> FAILS!
+                with self.assertRaisesRegex(TextWidthContractError, r"2-entry SubtitleHelpProc\.text capacity"):
+                    validate_payload_width(
+                        b"\x02" * 70 + b"\x00",
+                        metrics=en_sub_m,
+                        max_pixels=None,
+                        source_name=f"sub-2nl-70-native={is_native}",
+                        renderer=TextRenderer.SUBTITLE,
+                    )
+                # 35 * 2-byte extended control (0x80 0x04) = 70 raw bytes -> 420px -> FAILS!
+                with self.assertRaisesRegex(TextWidthContractError, r"2-entry SubtitleHelpProc\.text capacity"):
+                    validate_payload_width(
+                        b"\x80\x04" * 35 + b"\x00",
+                        metrics=en_sub_m,
+                        max_pixels=None,
+                        source_name=f"sub-ext-70-native={is_native}",
+                        renderer=TextRenderer.SUBTITLE,
+                    )
+                # Control byte after [NL] (0x01) is truncated by `while (*iter > 1)` -> FAILS!
+                with self.assertRaisesRegex(TextWidthContractError, r"visible content after \[NL\]"):
+                    validate_payload_width(
+                        b"A\x01\x02\x00",
+                        metrics=en_sub_m,
+                        max_pixels=None,
+                        source_name=f"sub-nl-2nl-native={is_native}",
+                        renderer=TextRenderer.SUBTITLE,
+                    )
+            # End-to-end compiled StartSubtitleHelp admission rejects repeated [2NL] controls!
+            src_a.write_text(
+                '#include "global.h"\n#include "bb.h"\n'
+                "void ShowSub(void *proc) {\n"
+                "    StartSubtitleHelp(proc, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_sub = validate_compiled_references(
+                ctx_1, target_count=4, return_renderer_observations=True
+            )
+            self.assertIn(1, robs_sub["direct_subtitle"])
+            with self.assertRaisesRegex(TextWidthContractError, r"2-entry SubtitleHelpProc\.text capacity"):
+                _apply_robs(
+                    robs_sub,
+                    (b"\x00", b"\x02" * 70 + b"\x00", b"\x00", b"\x00"),
+                    locale="en",
+                )
+            # Multi-locale English (native_english=False, locale="en") ALSO draws bytewise via Text_DrawCharacterAscii!
+            with self.assertRaisesRegex(TextWidthContractError, r"13-entry PutSubtitleHelpText lut"):
+                _apply_robs(
+                    robs_sub,
+                    (b"\x00", b"\x02" * 67 + b"\x00", b"\x00", b"\x00"),
+                    locale="en",
+                    native_english=False,
+                )
+            # Localized non-English (e.g. French, Text_UsesLocalizedFont() == TRUE) skips controls via TextUtf8_Next!
+            _apply_robs(
+                robs_sub,
+                (b"\x00", b"\x02" * 70 + b"Bonjour\x00", b"\x00", b"\x00"),
+                locale="fr",
+                native_english=False,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

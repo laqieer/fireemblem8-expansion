@@ -7438,6 +7438,565 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             )
             self.assertEqual(r_inc, {"unit_count": 2, "reused_count": 1, "refreshed_count": 1})
 
+    def test_pr530_review_6359502758_indexed_dest_capacity_and_fallback_substitution_bounds(self):
+        """PR #530 review 6359502758: dynamic indexed/offset destination fail-closed (4936228670) and English-fallback localized substitution bounds (4936228737)."""
+        from scripts.localization.game_catalog.build import _validate_final_catalog_payloads
+        from scripts.localization.game_catalog.constants import (
+            FALLBACK_KIND_EXPLICIT_ENGLISH,
+            FALLBACK_KIND_NONE,
+        )
+        from scripts.localization.game_catalog.control_streams import (
+            CONTROL_DOMAIN_FE8U,
+            ITEM_ARTICLE_JUNA_FRUIT,
+            load_portrait_operand_map,
+        )
+        from scripts.localization.game_catalog.model import (
+            EnglishSourceEntry,
+            EntryPayloadMeta,
+            LocaleCatalogBundle,
+        )
+
+        (ROOT / "build").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="fe8-r6359502758-", dir=ROOT / "build") as td:
+            work = Path(td)
+            cat_dir = work / "cat"
+            cat_dir.mkdir()
+            files = _write_minimal_english_set(cat_dir, count=3)
+            ev_dir = work / "events"
+            ev_dir.mkdir()
+            src = work / "unit.c"
+            src2 = work / "unit2.c"
+            src2.write_text(
+                '#include "global.h"\n'
+                "char gBuf[20];\n"
+                "char gBufComplete[20];\n"
+                "char gRows[4][20];\n",
+                encoding="ascii",
+            )
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/unit.c",
+                        source_path=src,
+                        object_path=work / "unit.o",
+                    ),
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/unit2.c",
+                        source_path=src2,
+                        object_path=work / "unit2.o",
+                    ),
+                ],
+            )
+
+            def _write_texts(m0: str = "Zero[X]", m1: str = "One[X]", m2: str = "Two[X]") -> None:
+                files["texts"].write_text(
+                    f"#0x0\n{m0}\n## MSG_ONE\n{m1}\n## MSG_002\n{m2}\n",
+                    encoding="utf-8",
+                )
+
+            def _admit() -> dict:
+                return admit_english_catalog(
+                    english_texts_path=files["texts"],
+                    english_definitions_path=files["defs"],
+                    target_header_path=files["header"],
+                    compile_context_path=ctx,
+                    event_root_path=ev_dir,
+                )
+
+            # === (1) Finding 4936228670: Indexed/offset destination buffer capacity ===
+            # (1a) Intra-unit constant indices & row subarray: exact remaining capacities!
+            for label, decls, call_stmt, expected_cap in (
+                ("local-idx0", "char buf[20];", "GetStringFromIndexInBuffer(1, &buf[0]);", 20),
+                ("local-idx5", "char buf[20];", "GetStringFromIndexInBuffer(1, &buf[5]);", 15),
+                ("local-add5", "char buf[20];", "GetStringFromIndexInBuffer(1, buf + 5);", 15),
+                ("local-ptr-idx5", "char buf[20]; char *p = &buf[5];", "GetStringFromIndexInBuffer(1, p);", 15),
+                ("local-ptr-add5", "char buf[20]; char *p = buf;", "GetStringFromIndexInBuffer(1, &p[5]);", 15),
+                ("local-rows-subarray", "char rows[4][20];", "GetStringFromIndexInBuffer(1, rows[i]);", 20),
+                ("local-rows-idx0", "char rows[4][20];", "GetStringFromIndexInBuffer(1, &rows[i][0]);", 20),
+                ("local-rows-idx5", "char rows[4][20];", "GetStringFromIndexInBuffer(1, &rows[i][5]);", 15),
+                ("local-rows-add5", "char rows[4][20];", "GetStringFromIndexInBuffer(1, rows[i] + 5);", 15),
+                ("member-idx5", "", "GetStringFromIndexInBuffer(1, &s->name[5]);", 15),
+                ("member-rows-subarray", "", "GetStringFromIndexInBuffer(1, s->rows[i]);", 20),
+                ("extern-complete-idx0", "", "GetStringFromIndexInBuffer(1, &gBufComplete[0]);", 20),
+                ("extern-complete-idx5", "", "GetStringFromIndexInBuffer(1, &gBufComplete[5]);", 15),
+                ("extern-incomplete-idx0", "", "GetStringFromIndexInBuffer(1, &gBuf[0]);", 20),
+                ("extern-incomplete-idx5", "", "GetStringFromIndexInBuffer(1, &gBuf[5]);", 15),
+                ("extern-incomplete-add5", "", "GetStringFromIndexInBuffer(1, gBuf + 5);", 15),
+                ("extern-rows-subarray", "", "GetStringFromIndexInBuffer(1, gRows[i]);", 20),
+                ("extern-rows-idx5", "", "GetStringFromIndexInBuffer(1, &gRows[i][5]);", 15),
+            ):
+                with self.subTest(case=label):
+                    src.write_text(
+                        '#include "global.h"\n'
+                        "extern char gBuf[];\n"
+                        "extern char gBufComplete[20];\n"
+                        "extern char gRows[][20];\n"
+                        "struct S { char name[20]; char rows[4][20]; };\n"
+                        "void F(int i, struct S *s) {\n"
+                        f"    {decls}\n"
+                        f"    {call_stmt}\n"
+                        "}\n",
+                        encoding="ascii",
+                    )
+                    _, summary = validate_compiled_references(ctx, target_count=3)
+                    self.assertEqual(summary["dest_buffer_limits"]["0x0001"][0], expected_cap)
+                    # Exact capacity - 1 chars + NUL passes; capacity chars + NUL fails!
+                    _write_texts(m1=("A" * (expected_cap - 1)) + "[X]")
+                    _admit()
+                    _write_texts(m1=("A" * expected_cap) + "[X]")
+                    with self.assertRaisesRegex(
+                        GameCatalogError,
+                        rf"0x0001.*{expected_cap + 1} bytes including NUL.*capacity {expected_cap} bytes",
+                    ):
+                        _admit()
+
+            # (1b) Adversarial: unknown/non-constant final element index or offset MUST FAIL CLOSED
+            #      for intra-unit, struct member, pointer alias, complete extern, and incomplete cross-TU join!
+            _write_texts(m1="A[X]")
+            for label, decls, call_stmt in (
+                ("local-dynamic-idx", "char buf[20];", "GetStringFromIndexInBuffer(1, &buf[i]);"),
+                ("local-dynamic-idx-with-limit", "char buf[20];", "GetStringFromIndexInBufferWithLimit(1, &buf[i], 10);"),
+                ("local-dynamic-add", "char buf[20];", "GetStringFromIndexInBuffer(1, buf + i);"),
+                ("local-neg-idx", "char buf[20];", "GetStringFromIndexInBuffer(1, &buf[-1]);"),
+                ("local-neg-add", "char buf[20];", "GetStringFromIndexInBuffer(1, buf - 1);"),
+                ("local-ternary-dynamic", "char buf[20];", "GetStringFromIndexInBuffer(1, i ? buf : &buf[i]);"),
+                ("local-ptr-dynamic-idx", "char buf[20]; char *p = &buf[i];", "GetStringFromIndexInBuffer(1, p);"),
+                ("local-ptr-dynamic-add", "char buf[20]; char *p = buf;", "GetStringFromIndexInBuffer(1, &p[i]);"),
+                ("local-ptr-mutated", "char buf[20]; char *p = buf; p++;", "GetStringFromIndexInBuffer(1, p);"),
+                ("local-ptr-self-shift", "char buf[20]; char *p = buf; p = p + 1;", "GetStringFromIndexInBuffer(1, p);"),
+                ("local-rows-dynamic-col", "char rows[4][20];", "GetStringFromIndexInBuffer(1, &rows[i][j]);"),
+                ("local-rows-dynamic-add", "char rows[4][20];", "GetStringFromIndexInBuffer(1, rows[i] + j);"),
+                ("member-dynamic-idx", "", "GetStringFromIndexInBuffer(1, &s->name[i]);"),
+                ("member-dynamic-add", "", "GetStringFromIndexInBuffer(1, s->name + i);"),
+                ("member-rows-dynamic-col", "", "GetStringFromIndexInBuffer(1, &s->rows[i][j]);"),
+                ("extern-complete-dynamic-idx", "", "GetStringFromIndexInBuffer(1, &gBufComplete[i]);"),
+                ("extern-complete-dynamic-add", "", "GetStringFromIndexInBuffer(1, gBufComplete + i);"),
+                ("extern-incomplete-dynamic-idx", "", "GetStringFromIndexInBuffer(1, &gBuf[i]);"),
+                ("extern-incomplete-dynamic-add", "", "GetStringFromIndexInBuffer(1, gBuf + i);"),
+                ("extern-incomplete-neg-idx", "", "GetStringFromIndexInBuffer(1, &gBuf[-1]);"),
+                ("extern-rows-dynamic-col", "", "GetStringFromIndexInBuffer(1, &gRows[i][j]);"),
+                ("extern-rows-dynamic-add", "", "GetStringFromIndexInBuffer(1, gRows[i] + j);"),
+                ("param-msgid-local-dynamic-idx", "char buf[20];", "GetStringFromIndexInBuffer(msgId, &buf[i]);"),
+                ("param-msgid-extern-dynamic-idx", "", "GetStringFromIndexInBuffer(msgId, &gBuf[i]);"),
+            ):
+                with self.subTest(adversarial=label):
+                    src.write_text(
+                        '#include "global.h"\n'
+                        "extern char gBuf[];\n"
+                        "extern char gBufComplete[20];\n"
+                        "extern char gRows[][20];\n"
+                        "struct S { char name[20]; char rows[4][20]; };\n"
+                        "void F(int msgId, int i, int j, struct S *s) {\n"
+                        f"    {decls}\n"
+                        f"    {call_stmt}\n"
+                        "}\n",
+                        encoding="ascii",
+                    )
+                    with self.assertRaisesRegex(
+                        CompiledInputError,
+                        r"cannot establish remaining capacity|negative|out-of-range",
+                    ):
+                        validate_compiled_references(ctx, target_count=3)
+                    with self.assertRaises(GameCatalogError):
+                        _admit()
+
+            # (1c) Array of buffer pointers (`char *ptrs[4]`) is NOT a byte-array destination buffer!
+            src.write_text(
+                '#include "global.h"\n'
+                "void PtrArray(char *ptrs[4], int i) {\n"
+                "    char *localPtrs[4];\n"
+                "    localPtrs[0] = ptrs[0];\n"
+                "    GetStringFromIndexInBuffer(1, localPtrs[i]);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_ptrs = validate_compiled_references(ctx, target_count=3)
+            self.assertNotIn("0x0001", sum_ptrs["dest_buffer_limits"])
+
+            # === (2) Finding 4936228737: English-fallback entries enforce current locale substitution bounds ===
+            pmap = load_portrait_operand_map()
+            # Target 0: character name ("Eirika" = 6B EN, vs longer JA translation)
+            # Target 1: item name ("Rapier" = 6B EN, vs longer JA translation)
+            # Target 2: fallback parent with [CHAR] (\x80\x12) + 1005 'A's + NUL (1008B raw)
+            #   -> EN expanded: 1008 + (6 - 2) = 1012 <= 1024 (0x400) -> FITS EN!
+            # Target 3: fallback parent with [Item] (\x80\x22) + 1005 'B's + NUL (1008B raw)
+            #   -> EN expanded: 1008 + (6 - 2) = 1012 <= 1024 (0x400) -> FITS EN!
+            # Target 4: fallback item-name target (Juna Fruit article = 5B "Some ")
+            #   -> 1019 'C's + NUL = 1020B; +5B article = 1025 > 1024 (0x400) when item_article_kind applies!
+            en_entries = (
+                EnglishSourceEntry(
+                    target_id=0, definition=None, source_text="Eirika",
+                    message_text="Eirika", encoded_bytes=b"Eirika\x00",
+                ),
+                EnglishSourceEntry(
+                    target_id=1, definition=None, source_text="Rapier",
+                    message_text="Rapier", encoded_bytes=b"Rapier\x00",
+                ),
+                EnglishSourceEntry(
+                    target_id=2, definition=None, source_text="[CHAR]" + ("A" * 1005),
+                    message_text="[CHAR]" + ("A" * 1005),
+                    encoded_bytes=b"\x80\x12" + (b"A" * 1005) + b"\x00",
+                ),
+                EnglishSourceEntry(
+                    target_id=3, definition=None, source_text="[Item]" + ("B" * 1005),
+                    message_text="[Item]" + ("B" * 1005),
+                    encoded_bytes=b"\x80\x22" + (b"B" * 1005) + b"\x00",
+                ),
+                EnglishSourceEntry(
+                    target_id=4, definition=None, source_text="C" * 1018,
+                    message_text="C" * 1018,
+                    encoded_bytes=(b"C" * 1018) + b"\x00",
+                ),
+            )
+
+            def _ja_translated(tid: int, txt: str) -> EntryPayloadMeta:
+                return EntryPayloadMeta(
+                    target_id=tid,
+                    mapping_source_kind="authored",
+                    mapping_source={},
+                    locale_provider_kind="authored",
+                    control_domain=CONTROL_DOMAIN_FE8U,
+                    source_text=txt,
+                    encoded_bytes=txt.encode("utf-8") + b"\x00",
+                    fallback_kind=FALLBACK_KIND_NONE,
+                    fallback_reason=None,
+                    note=None,
+                )
+
+            def _ja_fallback(tid: int) -> EntryPayloadMeta:
+                return EntryPayloadMeta(
+                    target_id=tid,
+                    mapping_source_kind="english_fallback",
+                    mapping_source={"reason": "test fallback"},
+                    locale_provider_kind=None,
+                    control_domain=None,
+                    source_text=None,
+                    encoded_bytes=None,
+                    fallback_kind=FALLBACK_KIND_EXPLICIT_ENGLISH,
+                    fallback_reason="test fallback",
+                    note=None,
+                )
+
+            # Positive boundary: 6 CJK chars = 18 UTF-8 bytes -> 1008 + (18 - 2) = 1024 == 0x400 -> PASSES!
+            ja_fit_bundle = LocaleCatalogBundle(
+                locale="ja",
+                entries=(
+                    _ja_translated(0, "あ" * 6),
+                    _ja_translated(1, "い" * 6),
+                    _ja_fallback(2),
+                    _ja_fallback(3),
+                    _ja_fallback(4),
+                ),
+                catalog=None,
+            )
+            _validate_final_catalog_payloads(
+                locale_bundles=(ja_fit_bundle,),
+                english_entries=en_entries,
+                portrait_map=pmap,
+                font_root_path=ROOT,
+                max_storage_bytes=4096,
+                character_name_targets=frozenset((0,)),
+                item_name_targets=frozenset((1,)),
+            )
+
+            # Adversarial (2a): longer localized character name (7 CJK chars = 21 UTF-8 bytes)
+            # overflows fallback target 0x0002 containing [CHAR]: 1008 + (21 - 2) = 1027 > 0x400!
+            ja_char_ovf_bundle = LocaleCatalogBundle(
+                locale="ja",
+                entries=(
+                    _ja_translated(0, "あ" * 7),
+                    _ja_translated(1, "い" * 6),
+                    _ja_fallback(2),
+                    _ja_fallback(3),
+                    _ja_fallback(4),
+                ),
+                catalog=None,
+            )
+            with self.assertRaisesRegex(
+                GameCatalogError,
+                r"ja fallback target 0x0002:.*expanded substitutions \(1027 bytes\).*0x400",
+            ):
+                _validate_final_catalog_payloads(
+                    locale_bundles=(ja_char_ovf_bundle,),
+                    english_entries=en_entries,
+                    portrait_map=pmap,
+                    font_root_path=ROOT,
+                    max_storage_bytes=4096,
+                    character_name_targets=frozenset((0,)),
+                    item_name_targets=frozenset((1,)),
+                )
+
+            # Adversarial (2b): longer localized item name (7 CJK chars = 21 UTF-8 bytes)
+            # overflows fallback target 0x0003 containing [Item]: 1008 + (21 - 2) = 1027 > 0x400!
+            ja_item_ovf_bundle = LocaleCatalogBundle(
+                locale="ja",
+                entries=(
+                    _ja_translated(0, "あ" * 6),
+                    _ja_translated(1, "い" * 7),
+                    _ja_fallback(2),
+                    _ja_fallback(3),
+                    _ja_fallback(4),
+                ),
+                catalog=None,
+            )
+            with self.assertRaisesRegex(
+                GameCatalogError,
+                r"ja fallback target 0x0003:.*expanded substitutions \(1027 bytes\).*0x400",
+            ):
+                _validate_final_catalog_payloads(
+                    locale_bundles=(ja_item_ovf_bundle,),
+                    english_entries=en_entries,
+                    portrait_map=pmap,
+                    font_root_path=ROOT,
+                    max_storage_bytes=4096,
+                    character_name_targets=frozenset((0,)),
+                    item_name_targets=frozenset((1,)),
+                )
+
+            # Adversarial (2c): fallback entry enforces locale-specific dest_buffer_limit!
+            with self.assertRaisesRegex(
+                GameCatalogError,
+                r"ja fallback target 0x0004:.*1019 bytes including NUL.*capacity 512 bytes",
+            ):
+                _validate_final_catalog_payloads(
+                    locale_bundles=(ja_fit_bundle,),
+                    english_entries=en_entries,
+                    portrait_map=pmap,
+                    font_root_path=ROOT,
+                    max_storage_bytes=4096,
+                    character_name_targets=frozenset((0,)),
+                    item_name_targets=frozenset((1,)),
+                    dest_buffer_limit_entries={
+                        4: ((512, "src/unit.c:F (GetStringFromIndexInBuffer)", frozenset(("en",))),)
+                    },
+                )
+
+            # Also verify fallback target 0x0004 as an English-grammar item name with Juna Fruit
+            # 5-byte article prefix ("Some "): 1018+'\\0'=1019+5=1024 passes on EN & JA fallback;
+            # 1019+'\\0'=1020+5=1025 > 0x400 fails on EN and when locale-specific dest/transform applies!
+            en_art_ok = (
+                EnglishSourceEntry(
+                    target_id=0, definition=None, source_text="C" * 1018,
+                    message_text="C" * 1018, encoded_bytes=(b"C" * 1018) + b"\x00",
+                ),
+            )
+            ja_art_bundle = LocaleCatalogBundle(
+                locale="ja",
+                entries=(_ja_fallback(0),),
+                catalog=None,
+            )
+            _validate_final_catalog_payloads(
+                locale_bundles=(ja_art_bundle,),
+                english_entries=en_art_ok,
+                portrait_map=pmap,
+                font_root_path=ROOT,
+                max_storage_bytes=4096,
+                item_name_targets=frozenset((0,)),
+                item_article_kinds={0: ITEM_ARTICLE_JUNA_FRUIT},
+            )
+
+    def test_pr530_round63_compiler_generated_labels_block_sentinel_exclusion(self):
+        """PR #530 Round-63 (4936809601): compiler-generated labels (<D.N>:, <bb N>:) must block sentinel exclusion in both indexed and scalar helpers."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            _dominating_excluded_sentinels,
+            _dominating_scalar_excluded_sentinels,
+        )
+
+        (ROOT / "build").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="fe8-r63-4936809601-", dir=ROOT / "build") as td:
+            work = Path(td)
+            cat_dir = work / "cat"
+            cat_dir.mkdir()
+            files = _write_minimal_english_set(cat_dir, count=3)
+            ev_dir = work / "events"
+            ev_dir.mkdir()
+            src = work / "unit.c"
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/unit.c",
+                        source_path=src,
+                        object_path=work / "unit.o",
+                    ),
+                ],
+            )
+
+            # Adversarial (1): exact Round-63 finding cases where a loop guard can be skipped
+            # when flag == 0 (or exited early via break), leaving compiler-generated <D.N>: labels
+            # between the guard and GetStringFromIndex. Both indexed and scalar helpers must fail closed.
+            for label, body in (
+                (
+                    "indexed-while-loop",
+                    "while (flag)\n"
+                    "    if (sIds[i] == 99)\n"
+                    "        return;\n"
+                    "GetStringFromIndex(sIds[i]);",
+                ),
+                (
+                    "scalar-table-while-loop",
+                    "int ids[2] = { 1, 99 };\n"
+                    "int id = ids[i];\n"
+                    "while (flag)\n"
+                    "    if (id == 99)\n"
+                    "        return;\n"
+                    "GetStringFromIndex(id);",
+                ),
+                (
+                    "scalar-const-while-loop",
+                    "int id = i ? 1 : 99;\n"
+                    "while (flag)\n"
+                    "    if (id == 99)\n"
+                    "        return;\n"
+                    "GetStringFromIndex(id);",
+                ),
+                (
+                    "indexed-for-loop",
+                    "for (; flag; )\n"
+                    "    if (sIds[i] == 99)\n"
+                    "        return;\n"
+                    "GetStringFromIndex(sIds[i]);",
+                ),
+                (
+                    "indexed-do-break",
+                    "do {\n"
+                    "    if (flag) break;\n"
+                    "    if (sIds[i] == 99) return;\n"
+                    "} while (0);\n"
+                    "GetStringFromIndex(sIds[i]);",
+                ),
+                (
+                    "scalar-do-break",
+                    "int ids[2] = { 1, 99 };\n"
+                    "int id = ids[i];\n"
+                    "do {\n"
+                    "    if (flag) break;\n"
+                    "    if (id == 99) return;\n"
+                    "} while (0);\n"
+                    "GetStringFromIndex(id);",
+                ),
+            ):
+                with self.subTest(adversarial=label):
+                    src.write_text(
+                        '#include "global.h"\n'
+                        "static const u16 sIds[2] = { 1, 99 };\n"
+                        "void F(int flag, int i) {\n"
+                        f"{body}\n"
+                        "}\n",
+                        encoding="ascii",
+                    )
+                    with self.assertRaisesRegex(CompiledInputError, r"99.*outside the active message set"):
+                        validate_compiled_references(ctx, target_count=3)
+                    with self.assertRaisesRegex(GameCatalogError, r"99.*outside the active message set"):
+                        admit_english_catalog(
+                            english_texts_path=files["texts"],
+                            english_definitions_path=files["defs"],
+                            target_header_path=files["header"],
+                            compile_context_path=ctx,
+                            event_root_path=ev_dir,
+                        )
+
+            # Positive controls (2): genuine dominating guards without any intervening
+            # compiler-generated label still exclude sentinel 99 cleanly in both helpers.
+            for label, body in (
+                (
+                    "indexed-dominating-early-return",
+                    "if (sIds[i] == 99) return;\n"
+                    "GetStringFromIndex(sIds[i]);",
+                ),
+                (
+                    "indexed-dominating-ne",
+                    "if (sIds[i] != 99) {\n"
+                    "    GetStringFromIndex(sIds[i]);\n"
+                    "}",
+                ),
+                (
+                    "indexed-dominating-else",
+                    "if (sIds[i] == 99) {\n"
+                    "    return;\n"
+                    "} else {\n"
+                    "    GetStringFromIndex(sIds[i]);\n"
+                    "}",
+                ),
+                (
+                    "scalar-table-dominating-early-return",
+                    "int ids[2] = { 1, 99 };\n"
+                    "int id = ids[i];\n"
+                    "if (id == 99) return;\n"
+                    "GetStringFromIndex(id);",
+                ),
+                (
+                    "scalar-table-dominating-ne",
+                    "int ids[2] = { 1, 99 };\n"
+                    "int id = ids[i];\n"
+                    "if (id != 99) {\n"
+                    "    GetStringFromIndex(id);\n"
+                    "}",
+                ),
+                (
+                    "scalar-const-dominating-early-return",
+                    "int id = i ? 1 : 99;\n"
+                    "if (id == 99) return;\n"
+                    "GetStringFromIndex(id);",
+                ),
+            ):
+                with self.subTest(positive=label):
+                    src.write_text(
+                        '#include "global.h"\n'
+                        "static const u16 sIds[2] = { 1, 99 };\n"
+                        "void F(int flag, int i) {\n"
+                        "    (void)flag;\n"
+                        f"{body}\n"
+                        "}\n",
+                        encoding="ascii",
+                    )
+                    validate_compiled_references(ctx, target_count=3)
+                    admit_english_catalog(
+                        english_texts_path=files["texts"],
+                        english_definitions_path=files["defs"],
+                        target_header_path=files["header"],
+                        compile_context_path=ctx,
+                        event_root_path=ev_dir,
+                    )
+
+        # Direct helper checks for both <D.100>: and <bb 2>: generated label formats across
+        # early-return, !=, and else branches in both indexed and scalar sentinel helpers.
+        for gen_label in ("<D.100>:", "<bb 2>:"):
+            for branch_name, idx_block, sc_block in (
+                (
+                    "early-return",
+                    f"{{\n  if (sIds[i] == 99)\n    {{\n      return;\n    }}\n  {gen_label};\n  GetStringFromIndex(sIds[i]);\n}}",
+                    f"{{\n  if (id == 99)\n    {{\n      return;\n    }}\n  {gen_label};\n  GetStringFromIndex(id);\n}}",
+                ),
+                (
+                    "ne-branch",
+                    f"{{\n  if (sIds[i] != 99)\n    {{\n      {gen_label};\n      GetStringFromIndex(sIds[i]);\n    }}\n}}",
+                    f"{{\n  if (id != 99)\n    {{\n      {gen_label};\n      GetStringFromIndex(id);\n    }}\n}}",
+                ),
+                (
+                    "else-branch",
+                    f"{{\n  if (sIds[i] == 99)\n    {{\n      return;\n    }}\n  else\n    {{\n      {gen_label};\n      GetStringFromIndex(sIds[i]);\n    }}\n}}",
+                    f"{{\n  if (id == 99)\n    {{\n      return;\n    }}\n  else\n    {{\n      {gen_label};\n      GetStringFromIndex(id);\n    }}\n}}",
+                ),
+            ):
+                with self.subTest(gen_label=gen_label, branch=branch_name):
+                    self.assertEqual(
+                        _dominating_excluded_sentinels(
+                            idx_block, idx_block.index("GetStringFromIndex"), "sIds", "i"
+                        ),
+                        [],
+                    )
+                    self.assertEqual(
+                        _dominating_scalar_excluded_sentinels(
+                            sc_block, sc_block.index("GetStringFromIndex"), "id"
+                        ),
+                        [],
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()

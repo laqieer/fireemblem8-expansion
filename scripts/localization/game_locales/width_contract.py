@@ -1582,6 +1582,134 @@ def _validate_bytewise_ascii_bytes(
     }
 
 
+def _validate_english_subtitle_bytes(
+    raw_body: bytes,
+    *,
+    metrics: WidthMetrics,
+    max_pixels: int | None,
+    max_lines: int | None,
+    source_name: str,
+    strict_ascii_glyphs: bool = False,
+) -> Dict[str, int]:
+    """Validate English subtitles with exact src/bb.c:InitSubtitleHelpText + PutSubtitleHelpText semantics.
+
+    In src/fontgrp.c, English always routes Text_DrawCharacter -> Text_DrawCharacterAscii,
+    GetCharTextLen -> GetCharTextLenASCII, and GetStringTextLen -> GetStringTextLenASCII
+    (Text_UsesLocalizedFont() is FALSE for English even in multi-locale builds). Every byte
+    > 0x01 (including controls such as 0x02 [2NL], 0x03 [A], 0x10, 0x80 ...) draws its glyph
+    or fallback '?' glyph, splitting across SubtitleHelpProc.text[0..1] when cursor > 0xE0
+    (224px) and bounding total GetStringTextLenASCII width by PutSubtitleHelpText's 13-entry
+    lut[] (4937538425).
+    """
+
+    end = len(raw_body)
+    nul_pos = raw_body.find(0)
+    if nul_pos != -1:
+        end = nul_pos
+
+    def _ascii_step(pos: int) -> tuple[int, int]:
+        if (
+            not metrics.is_native_english
+            and pos + 3 <= end
+            and raw_body[pos : pos + 3] == b"\xE3\x80\x80"
+        ):
+            return 16, pos + 3
+        raw_byte = raw_body[pos]
+        if raw_byte in metrics.ascii_widths:
+            return metrics.ascii_widths[raw_byte], pos + 1
+        if strict_ascii_glyphs:
+            raise TextWidthContractError(
+                f"{source_name}: byte 0x{raw_byte:02X} has no glyph in runtime font "
+                "for GetStringTextCenteredPos / GetStringTextLenASCII"
+            )
+        if 0x3F in metrics.ascii_widths:
+            return metrics.ascii_widths[0x3F], pos + 1
+        raise TextWidthContractError(
+            f"{source_name}: fallback glyph '?' (U+003F) is absent from runtime font"
+        )
+
+    # Simulate src/bb.c:54-77 `while (*iter > 1)` loop verbatim.
+    cursors = [0, 0]
+    sub_line = 0
+    idx = 0
+    saw_visible = False
+    while idx < end and raw_body[idx] > 1:
+        char_start = idx
+        glyph_w, next_idx = _ascii_step(idx)
+        cursors[sub_line] += glyph_w
+        saw_visible = True
+        idx = next_idx
+        if cursors[sub_line] > 255:
+            raise TextWidthContractError(
+                f"{source_name}: subtitle cursor {cursors[sub_line]}px overflows u8 Text.x"
+            )
+        if cursors[sub_line] > 0xE0:
+            sub_line += 1
+            if sub_line >= 2:
+                raise TextWidthContractError(
+                    f"{source_name}: subtitle advances to text slot {sub_line}, "
+                    "exceeding 2-entry SubtitleHelpProc.text capacity"
+                )
+            if metrics.is_native_english:
+                # Native !FE8_TEXT_UTF8_ENABLED path (src/bb.c:66): `iter -= 2`.
+                idx = next_idx - 2
+                if idx < 0:
+                    raise TextWidthContractError(
+                        f"{source_name}: subtitle split rewinds before buffer start (src/bb.c:66)"
+                    )
+            else:
+                # Shared UTF-8 path (src/bb.c:64): `iter = charStart`.
+                idx = char_start
+            rewind_w, _ = _ascii_step(idx)
+            new_cursor = (cursors[0] - rewind_w) - 0xC0
+            if new_cursor < 0 or new_cursor > 0xE0:
+                raise TextWidthContractError(
+                    f"{source_name}: subtitle cursor {new_cursor}px exceeds "
+                    "SubtitleHelpProc.text[1] split threshold (224px)"
+                )
+            cursors[sub_line] = new_cursor
+
+    # Reject any non-NUL/non-[NL] byte after [NL] (0x01) which InitSubtitleHelpText truncates.
+    if idx < end and raw_body[idx] == 0x01:
+        if any(b > 1 for b in raw_body[idx + 1 : end]):
+            raise TextWidthContractError(
+                f"{source_name}: subtitle contains visible content after [NL], "
+                "which InitSubtitleHelpText truncates (src/bb.c:54)"
+            )
+
+    # Simulate src/bb.c:79 `proc->textCount = ((GetStringTextLen(proc->string) + 16) >> 5) + 1`.
+    total_width = 0
+    pos = 0
+    while pos < end and raw_body[pos] > 1:
+        step_w, pos = _ascii_step(pos)
+        total_width += step_w
+
+    if saw_visible:
+        sprite_count = ((total_width + 16) >> 5) + 1
+        if sprite_count > 13:
+            raise TextWidthContractError(
+                f"{source_name}: subtitle width {total_width}px requires "
+                f"{sprite_count} sprite segments, exceeding 13-entry PutSubtitleHelpText lut"
+            )
+        if max_pixels is not None and total_width > max_pixels:
+            raise TextWidthContractError(
+                f"{source_name}: rendered line is {total_width}px, exceeding "
+                f"{max_pixels}px"
+            )
+    if max_pixels is not None and max_pixels <= 0 and saw_visible:
+        raise TextWidthContractError(
+            f"{source_name}: visible content cannot fit in {max_pixels}px allocation"
+        )
+    if max_lines is not None and saw_visible and max_lines < 1:
+        raise TextWidthContractError(
+            f"{source_name}: rendered row 1, exceeding {max_lines}-row capacity"
+        )
+    return {
+        "line_count": 1 if saw_visible else 0,
+        "max_line_width": total_width,
+    }
+
+
 def validate_token_widths(
     tokens: Sequence[StreamToken],
     *,
@@ -1595,7 +1723,10 @@ def validate_token_widths(
     strict_ascii_glyphs: bool = False,
     bytewise_ascii: bool = False,
 ) -> Dict[str, int]:
-    if bytewise_ascii:
+    if bytewise_ascii or (
+        renderer == TextRenderer.SUBTITLE
+        and (metrics.is_native_english or metrics.locale == "en")
+    ):
         if raw_payload is not None:
             last_body_end = 0
             for tok in tokens:
@@ -1607,7 +1738,16 @@ def validate_token_widths(
             raw_body = _tokens_to_raw_bytes(
                 tokens, native_english=metrics.is_native_english
             )
-        return _validate_bytewise_ascii_bytes(
+        if bytewise_ascii:
+            return _validate_bytewise_ascii_bytes(
+                raw_body,
+                metrics=metrics,
+                max_pixels=max_pixels,
+                max_lines=max_lines,
+                source_name=source_name,
+                strict_ascii_glyphs=strict_ascii_glyphs,
+            )
+        return _validate_english_subtitle_bytes(
             raw_body,
             metrics=metrics,
             max_pixels=max_pixels,
