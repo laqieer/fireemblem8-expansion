@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 24
+OBSERVATION_SCHEMA_VERSION = 25
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _UNKNOWN_QUEUE_TAG = "__unknown_queue__"
@@ -2827,7 +2827,7 @@ def _is_clean_message_field_access(expr: str) -> bool:
             depth += 1
         elif ch in ")]":
             depth = max(0, depth - 1)
-        elif depth == 0 and ch in "+-*/%&|^~":
+        elif depth == 0 and ch in "+-*/%&|^~<>!=":
             return False
     return True
 
@@ -5021,7 +5021,7 @@ def _parse_tree_original(
                 bucket = scalar_table_origins.setdefault(dest_key, [])
                 if entry not in bucket:
                     bucket.append(entry)
-            if any(ch in op for ch in "+-*/%&|^<>~"):
+            if any(ch in op.replace("->", " ") for ch in "+-*/%&|^<>~!="):
                 for id_m in re.finditer(r"\b([A-Za-z_]\w*)\b", op):
                     src_id = id_m.group(1)
                     if src_id not in _C_KEYWORDS:
@@ -5519,7 +5519,7 @@ def _parse_tree_original(
                     })
                 return
             rhs_no_arrow = raw_expr.replace("->", " ")
-            has_arith = bool(re.search(r"[+\-*/%&|^~]|<<|>>", rhs_no_arrow))
+            has_arith = bool(re.search(r"[+\-*/%&|^~<>!=]", rhs_no_arrow))
             if strict_unresolved or any_unres or has_arith:
                 local_fields.append({
                     "symbol": field_symbol,
@@ -5689,7 +5689,7 @@ def _parse_tree_original(
                         re.fullmatch(r"[A-Za-z_]\w*", lhs_ident) is not None
                         and re.search(rf"\b{re.escape(lhs_ident)}\b", a_rhs) is not None
                     )
-                    if a_op != "=" or (lhs_self_ref and any(ch in a_rhs for ch in "+-*/%&|^<>~")):
+                    if a_op != "=" or (lhs_self_ref and any(ch in a_rhs.replace("->", " ") for ch in "+-*/%&|^<>~!=")):
                         array_call_refs.append({
                             "caller": caller_fn,
                             "function": func_name,
@@ -5954,7 +5954,7 @@ def _parse_tree_original(
                             no_sub_chars.append(ch)
                         idx_c += 1
                     op_no_sub = "".join(no_sub_chars)
-                    if any(ch in op_no_sub for ch in "+-*/%&|^<>~"):
+                    if any(ch in op_no_sub.replace("->", " ") for ch in "+-*/%&|^<>~!="):
                         for id_m in re.finditer(r"\b([A-Za-z_]\w*)\b", op_no_sub):
                             sv = id_m.group(1)
                             before_sv = op_no_sub[: id_m.start()].rstrip()
