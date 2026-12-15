@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 37
+OBSERVATION_SCHEMA_VERSION = 38
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -6377,8 +6377,9 @@ def _parse_tree_original(
                 return _apply_c_int_casts(int(cleaned_v, 0), l_c)
             return None
 
-        # Track (pos, handle_key, tile_width) from InitText/InitTextDb and (pos, handle_key, cursor_x) from Text_SetCursor/ClearText.
-        text_alloc_events: list[tuple[int, str, int]] = []
+        # Track (pos, handle_key, alloc_px_or_none) from InitText/InitTextDb and
+        # (pos, handle_key, kind, val) from Text_SetCursor/Text_Skip/ClearText.
+        text_alloc_events: list[tuple[int, str, int | None]] = []
         text_cursor_events: list[tuple[int, str, str, int]] = []
         for th_m in re.finditer(r"\b(InitText|InitTextDb|Text_SetCursor|Text_Skip|ClearText)\s*\(", masked_block):
             th_fn = th_m.group(1)
@@ -6394,56 +6395,154 @@ def _parse_tree_original(
                 continue
             if th_fn in ("InitText", "InitTextDb") and len(th_args) >= 2:
                 tw = _parse_int_lit_simple(th_args[1])
-                if tw is not None and tw > 0:
-                    text_alloc_events.append((th_m.start(), hkey, tw * 8))
+                text_alloc_events.append((th_m.start(), hkey, tw * 8 if tw is not None else None))
             elif th_fn == "ClearText":
                 text_cursor_events.append((th_m.start(), hkey, "set", 0))
             elif th_fn == "Text_SetCursor" and len(th_args) >= 2:
                 cx = _parse_int_lit_simple(th_args[1])
-                if cx is not None and cx >= 0:
+                if cx is not None:
                     text_cursor_events.append((th_m.start(), hkey, "set", cx))
             elif th_fn == "Text_Skip" and len(th_args) >= 2:
                 dx = _parse_int_lit_simple(th_args[1])
-                if dx is not None and dx >= 0:
+                if dx is not None:
                     text_cursor_events.append((th_m.start(), hkey, "add", dx))
+
+        def _is_null_text_handle(expr_txt: str) -> bool:
+            norm = _norm_text_handle(expr_txt)
+            if norm in ("NULL", "nullptr", "0", "0B", "0b", "0u", "0U", "0l", "0L", "0ul", "0UL"):
+                return True
+            parsed = _parse_int_lit_simple(expr_txt)
+            return parsed == 0
+
+        def _is_disjoint_if_else(ev_pos: int, target_pos: int) -> bool:
+            """Return True when ev_pos is inside a closed `if (...) { ... }` block whose `else` encloses target_pos."""
+            ev_sc = _enclosing_scopes(scopes, ev_pos)
+            tgt_sc = _enclosing_scopes(scopes, target_pos)
+            for sc in ev_sc:
+                if sc not in tgt_sc and sc[1] < target_pos:
+                    # Check if `}` of `sc` is followed by `else` whose body encloses target_pos.
+                    after = masked_block[sc[1] + 1 : target_pos]
+                    if re.match(r"^\s*else\b", after):
+                        # Only disjoint if target_pos is inside the immediately following else block/statement.
+                        else_m = re.match(r"^\s*else\b", after)
+                        assert else_m is not None
+                        else_end = sc[1] + 1 + else_m.end()
+                        rest_after_else = masked_block[else_end:]
+                        lbrace_m = re.match(r"^\s*\{", rest_after_else)
+                        if lbrace_m:
+                            else_open = else_end + lbrace_m.end() - 1
+                            for tsc in tgt_sc:
+                                if tsc[0] == else_open:
+                                    return True
+                        else:
+                            semi = masked_block.find(";", else_end)
+                            if semi != -1 and target_pos < semi:
+                                return True
+            return False
+
+        def _event_dominates(ev_pos: int, target_pos: int) -> bool:
+            """Return True only when ev_pos unconditionally executes on every path to target_pos."""
+            if ev_pos >= target_pos:
+                return False
+            ev_sc = _enclosing_scopes(scopes, ev_pos)
+            tgt_sc = _enclosing_scopes(scopes, target_pos)
+            if len(ev_sc) > len(tgt_sc) or ev_sc != tgt_sc[: len(ev_sc)]:
+                return False
+            stmt_sep = max(
+                masked_block.rfind(";", 0, ev_pos),
+                masked_block.rfind("{", 0, ev_pos),
+                masked_block.rfind("}", 0, ev_pos),
+            )
+            prefix = masked_block[stmt_sep + 1 : ev_pos]
+            if re.search(r"\b(?:if|else|for|while|do|switch)\b|\?", prefix):
+                return False
+            if re.search(r"\b(?:case|default)\b", prefix):
+                between = masked_block[ev_pos:target_pos]
+                if re.search(r"\b(?:case|default|break|return|goto)\b", between):
+                    return False
+            return True
+
+        def _resolve_handle_capacity(
+            hkey: str,
+            enc_pos: int,
+            *,
+            explicit_x: int | None,
+            has_explicit_x: bool,
+        ) -> int | None:
+            if has_explicit_x and explicit_x is not None and explicit_x < 0:
+                return -1
+            reaching_allocs: list[tuple[int, int | None]] = []
+            for apos, ahkey, apx in text_alloc_events:
+                if apos >= enc_pos or ahkey != hkey:
+                    continue
+                if _is_disjoint_if_else(apos, enc_pos):
+                    continue
+                if _event_dominates(apos, enc_pos):
+                    reaching_allocs = [(apos, apx)]
+                else:
+                    reaching_allocs.append((apos, apx))
+            known_allocs = [(apos, apx) for apos, apx in reaching_allocs if apx is not None]
+            if not known_allocs:
+                return None
+            worst_rem: int | None = None
+            for apos, apx in known_allocs:
+                if apx <= 0:
+                    return -1
+                if has_explicit_x:
+                    cursor_x = explicit_x if explicit_x is not None else 0
+                else:
+                    cursor_x = 0
+                    for cpos, chkey, ckind, cval in text_cursor_events:
+                        if not (apos <= cpos < enc_pos) or chkey != hkey:
+                            continue
+                        if _is_disjoint_if_else(cpos, enc_pos):
+                            continue
+                        if cval < 0:
+                            return -1
+                        if ckind == "set":
+                            if _event_dominates(cpos, enc_pos):
+                                cursor_x = cval
+                            else:
+                                cursor_x = max(cursor_x, cval)
+                        else:
+                            cursor_x += cval
+                rem = apx - cursor_x
+                if worst_rem is None or rem < worst_rem:
+                    worst_rem = rem
+            return worst_rem
 
         def _enclosing_call_pixel_cap(enc_fn: str, enc_pos: int, enc_args: Sequence[str]) -> int | None:
             if enc_fn == "PutDrawText" and len(enc_args) >= 5:
-                tw = _parse_int_lit_simple(enc_args[4])
-                if tw is not None and tw > 0:
-                    x_val = _parse_int_lit_simple(enc_args[3])
-                    x_off = x_val if (x_val is not None and x_val > 0) else 0
-                    rem = tw * 8 - x_off
-                    return rem if rem > 0 else tw * 8
-                return None
+                x_val = _parse_int_lit_simple(enc_args[3])
+                if x_val is not None and x_val < 0:
+                    return -1
+                if _is_null_text_handle(enc_args[0]):
+                    tw = _parse_int_lit_simple(enc_args[4])
+                    if tw is None:
+                        return None
+                    if tw <= 0:
+                        return -1
+                    x_off = x_val if x_val is not None else 0
+                    return tw * 8 - x_off
+                hkey = _norm_text_handle(enc_args[0])
+                if not hkey:
+                    return None
+                return _resolve_handle_capacity(
+                    hkey, enc_pos, explicit_x=x_val, has_explicit_x=True
+                )
             if enc_fn not in ("Text_DrawString", "Text_InsertDrawString", "Text_AppendString") or not enc_args:
                 return None
             hkey = _norm_text_handle(enc_args[0])
             if not hkey:
                 return None
-            # Find latest InitText/InitTextDb for the exact same Text handle before this draw call.
-            alloc_px: int | None = None
-            alloc_pos = -1
-            for apos, ahkey, apx in text_alloc_events:
-                if apos < enc_pos and ahkey == hkey:
-                    alloc_px = apx
-                    alloc_pos = apos
-            if alloc_px is None:
-                return None
-            cursor_x = 0
             if enc_fn == "Text_InsertDrawString" and len(enc_args) >= 2:
                 x_val = _parse_int_lit_simple(enc_args[1])
-                if x_val is not None and x_val > 0:
-                    cursor_x = x_val
-            else:
-                for cpos, chkey, ckind, cval in text_cursor_events:
-                    if alloc_pos <= cpos < enc_pos and chkey == hkey:
-                        if ckind == "set":
-                            cursor_x = cval
-                        else:
-                            cursor_x += cval
-            rem = alloc_px - cursor_x
-            return rem if rem > 0 else alloc_px
+                return _resolve_handle_capacity(
+                    hkey, enc_pos, explicit_x=x_val, has_explicit_x=True
+                )
+            return _resolve_handle_capacity(
+                hkey, enc_pos, explicit_x=None, has_explicit_x=False
+            )
 
         enclosing_getstring_spans: list[tuple[int, int, str, str, int | None]] = []
         for enc_call in _ENCLOSING_GETSTRING_RE.finditer(masked_block):
@@ -9150,7 +9249,12 @@ def extract_renderer_observations(
                     direct_single_line_system.setdefault(tid, set()).add(
                         f"{enc_label}({fn}) single-line system consumer in {src}"
                     )
-                    if isinstance(enc_px_i, int) and enc_px_i > 0:
+                    if isinstance(enc_px_i, int):
+                        if enc_px_i < 0:
+                            raise CompiledInputError(
+                                f"{src}: {caller} -> {enc_label}({fn}) has out-of-range Text allocation/cursor "
+                                f"(remaining_px={enc_px_i}) for message ID 0x{tid:04X}"
+                            )
                         prev_sys = direct_system_widths.get(tid)
                         direct_system_widths[tid] = (
                             enc_px_i if prev_sys is None else min(prev_sys, enc_px_i)
@@ -10566,7 +10670,7 @@ def validate_compiled_references(
                     val == 0
                     and (
                         (base_field == "mid" and item.get("struct") in ("HelpBoxInfo", "HelpBoxProc"))
-                        or (base_field == "descTextId" and item.get("struct") == "ItemData")
+                        or (base_field == "descTextId" and item.get("struct") in ("ItemData", "ClassData"))
                     )
                 )
             ) and base_field in _SPECIAL_TRANSFORM_FIELDS:
@@ -10619,8 +10723,10 @@ def validate_compiled_references(
                     val > 0
                     or (
                         val == 0
-                        and base_field == "mid"
-                        and f_struct in ("HelpBoxInfo", "HelpBoxProc")
+                        and (
+                            (base_field == "mid" and f_struct in ("HelpBoxInfo", "HelpBoxProc"))
+                            or (base_field == "descTextId" and f_struct in ("ItemData", "ClassData"))
+                        )
                     )
                 ) and base_field in _SPECIAL_TRANSFORM_FIELDS:
                     special_transform_targets.add(val)

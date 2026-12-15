@@ -1268,6 +1268,10 @@ def validate_token_widths(
             if renderer == TextRenderer.SUBTITLE and token.kind == "control" and token.control == 0x01:
                 continue
             break
+    if max_pixels is not None and max_pixels <= 0 and saw_visible:
+        raise TextWidthContractError(
+            f"{source_name}: visible content cannot fit in {max_pixels}px allocation"
+        )
     if max_lines is not None and max_physical_row_used > max_lines:
         raise TextWidthContractError(
             f"{source_name}: rendered row {max_physical_row_used}, exceeding "

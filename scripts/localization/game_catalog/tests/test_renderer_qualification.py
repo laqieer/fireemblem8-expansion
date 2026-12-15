@@ -4779,6 +4779,103 @@ class RendererQualificationTests(unittest.TestCase):
                     native_english=True,
                 )
 
+            # PR #531 Round-38 regressions:
+            # (a) PutDrawText non-NULL handle uses handle allocation + explicit cursor; NULL uses tile_width (4925957192)
+            # (b) Conditional InitText allocations are order-independent min across reaching paths (4925957240)
+            # (c) Exhausted capacity preserves 0px and rejects visible content; out-of-range cursor fails closed (4925957277)
+            # (d) Zero-valued ClassData.descTextId preserved in collect_selected_transform_targets (4925751527)
+            src_b.write_text('#include "global.h"\n', encoding="ascii")
+            src_a.write_text(
+                '#include "global.h"\n#include "bmunit.h"\n#include "fontgrp.h"\n'
+                "const struct ClassData gR38Cls[1] = { { .nameTextId = 1, .descTextId = 0, .number = 1 } };\n"
+                "static const u16 sClsDescIds[2] = { 0, 2 };\n"
+                "void SetDynClsDesc(struct ClassData *c, int i) { c->descTextId = sClsDescIds[i]; }\n"
+                "void DrawPutDrawTextNonNull(u16 *tm) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    PutDrawText(&th, tm, 0, 0, 10, GetStringFromIndex(1));\n"
+                "    PutDrawText(&th, tm, 0, 8, 10, GetStringFromIndex(2));\n"
+                "    PutDrawText((struct Text *)0, tm, 0, 8, 10, GetStringFromIndex(3));\n"
+                "}\n"
+                "void DrawConditionalOrderA(struct Text *th, int flag) {\n"
+                "    if (flag)\n"
+                "        InitText(th, 2);\n"
+                "    else\n"
+                "        InitText(th, 10);\n"
+                "    Text_DrawString(th, GetStringFromIndex(4));\n"
+                "}\n"
+                "void DrawConditionalOrderB(struct Text *th, int flag) {\n"
+                "    if (flag)\n"
+                "        InitText(th, 10);\n"
+                "    else\n"
+                "        InitText(th, 2);\n"
+                "    Text_DrawString(th, GetStringFromIndex(5));\n"
+                "}\n"
+                "void DrawExhaustedZero(u16 *tm) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 7);\n"
+                "    Text_SetCursor(&th, 56);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(6));\n"
+                "    PutDrawText((struct Text *)0, tm, 0, 56, 7, GetStringFromIndex(7));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, t_r38, robs_r38 = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r38["direct_system_widths"].get(1), 16)
+            self.assertEqual(robs_r38["direct_system_widths"].get(2), 8)
+            self.assertEqual(robs_r38["direct_system_widths"].get(3), 72)
+            self.assertEqual(robs_r38["direct_system_widths"].get(4), 16)
+            self.assertEqual(robs_r38["direct_system_widths"].get(5), 16)
+            self.assertEqual(robs_r38["direct_system_widths"].get(6), 0)
+            self.assertEqual(robs_r38["direct_system_widths"].get(7), 0)
+            self.assertIn(0, robs_r38["description_targets"])
+            self.assertIn(0, t_r38["special_transform_targets"])
+
+            # Exhausted 0px bound rejects visible content and accepts empty [X].
+            with self.assertRaisesRegex(TextWidthContractError, r"exceeding 0px|cannot fit in 0px"):
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=(b"\x00",) * 6 + (b"A\x00", b"\x00"),
+                    registry=reg_r37,
+                    compiled_models={},
+                    compiled_direct_system={6: ("Text_DrawString zero cap",)},
+                    compiled_direct_single_line_system={6: ("Text_DrawString zero cap",)},
+                    compiled_direct_system_widths={6: 0},
+                    rewrite=False,
+                    native_english=True,
+                )
+            ok_zero = apply_width_contract(
+                repo_root=ROOT,
+                locale="en",
+                target_payloads=(b"\x00",) * 6 + (b"\x00", b"\x00"),
+                registry=reg_r37,
+                compiled_models={},
+                compiled_direct_system={6: ("Text_DrawString zero cap",)},
+                compiled_direct_single_line_system={6: ("Text_DrawString zero cap",)},
+                compiled_direct_system_widths={6: 0},
+                rewrite=False,
+                native_english=True,
+            )
+            self.assertEqual(ok_zero[0][6], b"\x00")
+
+            # Out-of-range cursors fail closed with CompiledInputError for both Text_DrawString and PutDrawText.
+            for bad_body in (
+                "void BadCursor(void) { struct Text th; InitText(&th, 7); Text_SetCursor(&th, 64); Text_DrawString(&th, GetStringFromIndex(1)); }\n",
+                "void BadPut(u16 *tm) { PutDrawText((struct Text *)0, tm, 0, 64, 7, GetStringFromIndex(1)); }\n",
+                "void BadNeg(u16 *tm) { PutDrawText((struct Text *)0, tm, 0, -4, 7, GetStringFromIndex(1)); }\n",
+            ):
+                src_a.write_text(
+                    '#include "global.h"\n#include "fontgrp.h"\n' + bad_body,
+                    encoding="ascii",
+                )
+                with self.assertRaisesRegex(CompiledInputError, "out-of-range Text allocation/cursor"):
+                    validate_compiled_references(
+                        ctx, target_count=16, return_renderer_observations=True
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()
