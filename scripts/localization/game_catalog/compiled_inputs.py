@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 33
+OBSERVATION_SCHEMA_VERSION = 34
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _UNKNOWN_QUEUE_TAG = "__unknown_queue__"
@@ -6039,6 +6039,48 @@ def _parse_tree_original(
         for gkey in elem_nonconst_arrays:
             if gkey.startswith("<global>::"):
                 unresolved_local_arrays.add(gkey)
+        # Track writes/mutations/address-escapes to file-scope/global scalar variables
+        # under `<scalar_global>::` (isolated from `<global>::` array writes, 4929698889).
+        for _sap, (_ssc, _svname), _srhs in scalar_assign_stmts:
+            if _svname in ident_decl_scopes or _svname in _C_KEYWORDS:
+                continue
+            sgkey = f"<scalar_global>::{_svname}"
+            _s_stack = [_srhs]
+            _s_vals: list[int] = []
+            _s_all_const = True
+            while _s_stack:
+                _s_cur = _s_stack.pop()
+                _s_cl, _s_cs, _s_unr = _strip_tree_casts_checked(
+                    _s_cur,
+                    plain_char_signed=plain_char_signed,
+                    typedef_int_specs=typedef_int_specs,
+                )
+                if _s_unr:
+                    _s_all_const = False
+                    break
+                _s_tern = _split_top_level_ternary(_s_cl)
+                if _s_tern is not None:
+                    _s_stack.append(_s_tern[0])
+                    _s_stack.append(_s_tern[1])
+                elif _INT_LITERAL_RE.fullmatch(_s_cl):
+                    _s_vals.append(_apply_c_int_casts(int(_s_cl, 0), _s_cs))
+                else:
+                    _s_all_const = False
+                    break
+            if not _s_all_const or not _s_vals:
+                unresolved_local_arrays.add(sgkey)
+            else:
+                existing = list(local_integer_arrays.get(sgkey, ()))
+                for _sv in _s_vals:
+                    if _sv not in existing:
+                        existing.append(_sv)
+                local_integer_arrays[sgkey] = existing
+        for _m_sc, _m_vn in (
+            *mutated_scalar_positions.keys(),
+            *addr_escaped_scalar_positions.keys(),
+        ):
+            if _m_vn not in ident_decl_scopes and _m_vn not in _C_KEYWORDS:
+                unresolved_local_arrays.add(f"<scalar_global>::{_m_vn}")
 
         # Collect spans of string-taking special-transform consumers (GetStringTextBox, 4928256078)
         # AND every GetStringFromIndex(...) write to the active message cache (src/fontgrp.c:719-722, 4928492228).
@@ -7057,16 +7099,16 @@ def observe_compile_unit(
                                 global_relocated_arrays.add(name)
                     else:
                         # Extract scalar integer globals (e.g. `CONST_DATA int gMid_Lv = 0x4E7` in
-                        # src/statscreen.c:2910, consumed by src/uiarena.c:330 / banim-ekrlvup.c:231, 4929398130).
+                        # src/statscreen.c:2910 and mutable globals, 4929398130, 4929698889).
                         sc_spec = _scalar_int_spec(dies, type_off)
-                        if sc_spec is not None and sc_spec[0] in (1, 2, 4) and len(raw) >= sc_spec[0]:
+                        if sc_spec is not None and sc_spec[0] in (1, 2, 4):
                             sc_sz, sc_signed = sc_spec
-                            is_const_sc = (not bool(sec["flags"] & 0x1)) or _is_dwarf_const_type(dies, type_off)
-                            if (
-                                not _has_reloc(rset, 0, sc_sz)
-                                and (is_const_sc or sec.get("type") != "SHT_NOBITS")
-                            ):
-                                sc_val = _read_int(raw, 0, sc_sz, sc_signed)
+                            if not _has_reloc(rset, 0, sc_sz):
+                                sc_val = (
+                                    0
+                                    if sec.get("type") == "SHT_NOBITS" or len(raw) < sc_sz
+                                    else _read_int(raw, 0, sc_sz, sc_signed)
+                                )
                                 if name in referenced_arrays:
                                     integer_scalars[name] = sc_val
                                 if is_global:
@@ -7631,13 +7673,17 @@ def validate_compiled_references(
     global_relocated_arrays_map: dict[str, str] = {}
     global_const_writes: dict[str, list[int]] = {}
     global_nonconst_writes: dict[str, str] = {}
+    global_scalar_const_writes: dict[str, list[int]] = {}
+    global_scalar_nonconst_writes: dict[str, str] = {}
     for obs in observations:
         obs_unit_arrays = obs.get("integer_arrays", {})
         obs_global_arrays = obs.get("global_integer_arrays", {})
+        obs_unit_scalars = obs.get("integer_scalars", {})
+        obs_global_scalars = obs.get("global_integer_scalars", {})
         obs_static_syms = set(obs.get("static_written_symbols", ()))
         for sym, values in obs_global_arrays.items():
             global_arrays[sym] = (obs["selected_source"], list(values))
-        for sym, sval in obs.get("global_integer_scalars", {}).items():
+        for sym, sval in obs_global_scalars.items():
             global_scalars[sym] = (obs["selected_source"], int(sval))
         for sym, espec in obs.get("global_array_elem_specs", {}).items():
             if isinstance(espec, (list, tuple)) and len(espec) == 2:
@@ -7657,7 +7703,6 @@ def validate_compiled_references(
         for gkey, gvals in obs.get("local_integer_arrays", {}).items():
             if gkey.startswith("<global>::"):
                 gsym = gkey[len("<global>::"):]
-                # A unit-local static table's writes must never pollute an unrelated external global.
                 if gsym in obs_static_syms or (
                     gsym in obs_unit_arrays and gsym not in obs_global_arrays
                 ):
@@ -7666,6 +7711,16 @@ def validate_compiled_references(
                 for val in gvals:
                     if val not in bucket:
                         bucket.append(val)
+            elif gkey.startswith("<scalar_global>::"):
+                ssym = gkey[len("<scalar_global>::"):]
+                if ssym in obs_static_syms or (
+                    ssym in obs_unit_scalars and ssym not in obs_global_scalars
+                ):
+                    continue
+                sbucket = global_scalar_const_writes.setdefault(ssym, [])
+                for val in gvals:
+                    if val not in sbucket:
+                        sbucket.append(val)
         for gkey in obs.get("unresolved_local_arrays", ()):
             if gkey.startswith("<global>::"):
                 gsym = gkey[len("<global>::"):]
@@ -7674,6 +7729,13 @@ def validate_compiled_references(
                 ):
                     continue
                 global_nonconst_writes.setdefault(gsym, obs["selected_source"])
+            elif gkey.startswith("<scalar_global>::"):
+                ssym = gkey[len("<scalar_global>::"):]
+                if ssym in obs_static_syms or (
+                    ssym in obs_unit_scalars and ssym not in obs_global_scalars
+                ):
+                    continue
+                global_scalar_nonconst_writes.setdefault(ssym, obs["selected_source"])
     for sym in global_mutable_arrays & global_escaped_symbols.keys():
         global_nonconst_writes.setdefault(sym, global_escaped_symbols[sym])
 
@@ -7876,13 +7938,38 @@ def validate_compiled_references(
             is_known_table = False
             if ref.get("is_scalar_global"):
                 unit_scalars = obs.get("integer_scalars", {})
+                sgkey = f"<scalar_global>::{sym}"
                 if sym in unit_scalars:
                     is_known_table = True
+                    is_external_sc = sym in obs.get("global_integer_scalars", {})
+                    if (not is_external_sc and sgkey in unresolved_locals) or (
+                        is_external_sc and sym in global_scalar_nonconst_writes
+                    ):
+                        raise CompiledInputError(
+                            f"{src}: mutable scalar global {sym} passed to "
+                            f"{ref['function']} has an unresolved non-constant write"
+                        )
                     values = [int(unit_scalars[sym])]
+                    extra_sc = (
+                        global_scalar_const_writes.get(sym, ())
+                        if is_external_sc
+                        else local_arrays.get(sgkey, ())
+                    )
+                    for wv in extra_sc:
+                        if wv not in values:
+                            values.append(wv)
                 elif sym in global_scalars:
                     is_known_table = True
+                    if sym in global_scalar_nonconst_writes:
+                        raise CompiledInputError(
+                            f"{src}: mutable scalar global {sym} passed to "
+                            f"{ref['function']} has an unresolved non-constant write"
+                        )
                     owner_src, gs_val = global_scalars[sym]
                     values = [int(gs_val)]
+                    for wv in global_scalar_const_writes.get(sym, ()):
+                        if wv not in values:
+                            values.append(wv)
                 else:
                     continue
                 if ref.get("unresolved_expr"):
@@ -8294,7 +8381,27 @@ def validate_compiled_references(
                 local_key = ref["local_key"]
             else:
                 local_key = f"{caller}::{sym}" if caller else None
-            if local_key is not None and local_key in local_arrays:
+            if ref.get("is_scalar_global"):
+                unit_scalars = obs.get("integer_scalars", {})
+                sgkey = f"<scalar_global>::{sym}"
+                if sym in unit_scalars:
+                    is_ext_sc = sym in obs.get("global_integer_scalars", {})
+                    extra_sc = (
+                        global_scalar_const_writes.get(sym, ())
+                        if is_ext_sc
+                        else local_arrays.get(sgkey, ())
+                    )
+                    values = [int(unit_scalars[sym])] + [
+                        v for v in extra_sc if v != int(unit_scalars[sym])
+                    ]
+                elif sym in global_scalars:
+                    gs_init = int(global_scalars[sym][1])
+                    values = [gs_init] + [
+                        v for v in global_scalar_const_writes.get(sym, ()) if v != gs_init
+                    ]
+                else:
+                    values = None
+            elif local_key is not None and local_key in local_arrays:
                 values = local_arrays[local_key]
             elif sym in unit_arrays:
                 gkey = f"<global>::{sym}"
@@ -8392,6 +8499,12 @@ def validate_compiled_references(
                 if base_field == "nameTextId":
                     if f_struct == "ItemData":
                         item_name_targets.add(val)
+                        # Table-derived item-name assignments have unknown destination item_index:
+                        # apply worst-case 5-byte Juna Fruit article prefix (4929699047).
+                        f_kind = _article_kind_for_item_index(None)
+                        f_prev = item_article_kinds.get(val)
+                        if f_prev is None or _ARTICLE_KIND_RANK[f_kind] > _ARTICLE_KIND_RANK[f_prev]:
+                            item_article_kinds[val] = f_kind
                     elif f_struct == "CharacterData":
                         character_name_targets.add(val)
                 elif (

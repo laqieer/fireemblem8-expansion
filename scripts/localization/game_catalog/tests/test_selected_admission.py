@@ -5121,6 +5121,61 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             )
             validate_compiled_references(ctx, target_count=3)
 
+            # 49 (Round-54 — review 6351430173):
+            # (a) Mutable scalar global written by a selected setter catches dangling ID 99 and non-const writes (4929698889):
+            src_ext.write_text(
+                '#include "global.h"\n'
+                "int gSelectedId = 1;\n"
+                "void SetSelectedIdBad(void) { gSelectedId = 99; }\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n'
+                "extern int gSelectedId;\n"
+                "void UseSelectedId(void) { GetStringFromIndex(gSelectedId); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src_ext.write_text(
+                '#include "global.h"\n'
+                "int gSelectedId = 1;\n"
+                "void SetSelectedIdRuntime(int v) { gSelectedId = v; }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved non-constant write"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (b) Scalar global passed to StartHelpBox enters special_transform_targets (4929698968):
+            src_ext.write_text(
+                '#include "global.h"\n'
+                "const int gHelpMidGlobal = 1;\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n'
+                "extern const int gHelpMidGlobal;\n"
+                "void StartHelpBox(int x, int y, int mid, void *proc);\n"
+                "void OpenHelpFromScalarGlobal(void *proc) { StartHelpBox(0, 0, gHelpMidGlobal, proc); }\n",
+                encoding="ascii",
+            )
+            _, summary_hb_sg = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, summary_hb_sg["special_transform_targets"])
+
+            # (c) Table-derived ItemData.nameTextId assignment applies worst-case Juna Fruit article prefix (4929699047):
+            src_ext.write_text('#include "global.h"\nconst int gDummyExt = 0;\n', encoding="ascii")
+            src.write_text(
+                '#include "global.h"\n#include "bmitem.h"\n#include "constants/items.h"\n'
+                "extern struct ItemData gItemData[];\n"
+                "const u16 gNameIds[2] = { 1, 2 };\n"
+                "void SetJunaNameFromTable(int i) { gItemData[ITEM_JUNAFRUIT].nameTextId = gNameIds[i]; }\n",
+                encoding="ascii",
+            )
+            _, summary_juna_tbl = validate_compiled_references(ctx, target_count=3)
+            self.assertEqual(summary_juna_tbl["item_article_kinds"].get("0x0001"), ITEM_ARTICLE_JUNA_FRUIT)
+            self.assertEqual(summary_juna_tbl["item_article_kinds"].get("0x0002"), ITEM_ARTICLE_JUNA_FRUIT)
+
 
 if __name__ == "__main__":
     unittest.main()
