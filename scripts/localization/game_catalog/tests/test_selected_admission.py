@@ -4700,6 +4700,48 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
                 validate_compiled_references(ctx, target_count=3)
 
+            # 43 (Round-48 — review 6349265192):
+            # (a) Short-circuit && and || assignments do NOT kill earlier reaching IDs (4928009155):
+            src.write_text(
+                '#include "global.h"\n'
+                "void ShortCircuitAndBad(int flag) {\n"
+                "    int id = 99;\n"
+                "    flag && (id = 1);\n"
+                "    GetStringFromIndex(id);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "void ShortCircuitOrBad(int flag) {\n"
+                "    int id = 99;\n"
+                "    flag || (id = 1);\n"
+                "    GetStringFromIndex(id);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (b) Direct switch case entry after preceding statement preserves earlier ID 99 (4928009243):
+            src.write_text(
+                '#include "global.h"\n'
+                "extern void Touch(void);\n"
+                "void SwitchCaseDirectEntryBad(int flag) {\n"
+                "    int id = 99;\n"
+                "    switch (flag) {\n"
+                "        case 0: Touch(); id = 1;\n"
+                "        case 1: GetStringFromIndex(id); break;\n"
+                "    }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()

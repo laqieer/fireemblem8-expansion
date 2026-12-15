@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 27
+OBSERVATION_SCHEMA_VERSION = 28
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _UNKNOWN_QUEUE_TAG = "__unknown_queue__"
@@ -5117,13 +5117,15 @@ def _parse_tree_original(
                 masked_block.rfind("}", 0, ev_pos),
             )
             prefix = masked_block[stmt_sep + 1 : ev_pos]
-            if re.search(r"\b(?:if|else|for|while|do|switch)\b|\?", prefix):
+            if re.search(r"\b(?:if|else|for|while|do|switch)\b|\?|&&|\|\|", prefix):
                 return False
             between = masked_block[ev_pos:target_pos]
             if re.search(r"(?:^|[;{}]\s*)(?:<[^>]+>|[A-Za-z_]\w*)\s*:(?!:)", between, re.MULTILINE):
                 return False
+            if re.search(r"\b(?:case|default)\b", between):
+                return False
             if re.search(r"\b(?:case|default)\b", prefix):
-                if re.search(r"\b(?:case|default|break|return|goto)\b", between):
+                if re.search(r"\b(?:break|return|goto)\b", between):
                     return False
             return True
 
