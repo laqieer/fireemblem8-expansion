@@ -5507,10 +5507,10 @@ class RendererQualificationTests(unittest.TestCase):
             for bad_tw_src in (
                 'void DrawTwWrapInit(void) { struct Text th; InitText(&th, 256); Text_DrawString(&th, GetStringFromIndex(1)); }\n',
                 'void DrawTwWrapPut(u16 *tm) { PutDrawText(NULL, tm, 0, 0, 256, GetStringFromIndex(1)); }\n',
-                'void DrawTwWrapCen(u16 *tm) { PutDrawTextCentered(NULL, tm, 0, 0, 256, GetStringFromIndex(1)); }\n',
+                'void DrawTwWrapCen(void) { struct Text th; PutDrawTextCentered(&th, 0, 0, GetStringFromIndex(1), 256); }\n',
             ):
-                src_a.write_text('#include "global.h"\n#include "fontgrp.h"\n' + bad_tw_src, encoding="ascii")
-                with self.assertRaisesRegex(CompiledInputError, "zero or negative remaining pixel capacity"):
+                src_a.write_text('#include "global.h"\n#include "fontgrp.h"\n#include "bmlib.h"\n' + bad_tw_src, encoding="ascii")
+                with self.assertRaisesRegex(CompiledInputError, "out-of-range Text allocation/cursor"):
                     validate_compiled_references(
                         ctx, target_count=16, return_renderer_observations=True
                     )
@@ -5529,8 +5529,8 @@ class RendererQualificationTests(unittest.TestCase):
             _, _, robs_r48h = validate_compiled_references(
                 ctx, target_count=16, return_renderer_observations=True
             )
-            self.assertEqual(robs_r48h["direct_system_width_caps"].get(1), 16)
-            self.assertEqual(robs_r48h["direct_system_width_caps"].get(2), 16)
+            self.assertEqual(robs_r48h["direct_system_widths"].get(1), 16)
+            self.assertEqual(robs_r48h["direct_system_widths"].get(2), 16)
             self.assertIn(1, robs_r48h["direct_single_line_system"])
             self.assertIn(2, robs_r48h["direct_single_line_system"])
 
@@ -5551,7 +5551,7 @@ class RendererQualificationTests(unittest.TestCase):
             _, _, robs_r48i = validate_compiled_references(
                 ctx, target_count=16, return_renderer_observations=True
             )
-            self.assertEqual(robs_r48i["direct_system_width_caps"].get(2), 8)
+            self.assertEqual(robs_r48i["direct_system_widths"].get(2), 8)
             self.assertIn(2, robs_r48i["direct_single_line_system"])
 
 

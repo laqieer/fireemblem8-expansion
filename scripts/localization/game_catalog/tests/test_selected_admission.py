@@ -5089,6 +5089,131 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             )
             validate_compiled_references(ctx, target_count=3)
 
+            # 48 (Round-53 — review 6351062491):
+            # (a) Unknown item_index (e.g. runtime field write) uses worst-case 5-byte Juna Fruit prefix (4929397996):
+            from scripts.localization.game_catalog.control_streams import ITEM_ARTICLE_JUNA_FRUIT
+            src.write_text(
+                '#include "global.h"\n#include "bmitem.h"\n#include "constants/items.h"\n'
+                "extern struct ItemData gItemData[];\n"
+                "void SetJunaName(void) { gItemData[ITEM_JUNAFRUIT].nameTextId = 1; }\n",
+                encoding="ascii",
+            )
+            _, summary_juna = validate_compiled_references(ctx, target_count=3)
+            self.assertEqual(summary_juna["item_article_kinds"].get("0x0001"), ITEM_ARTICLE_JUNA_FRUIT)
+            # 251 consonant bytes + NUL = 252B; with 5-byte "Some " -> 257 > 256 (0x100) -> REJECTED!
+            with self.assertRaisesRegex(ControlStreamError, "0x100|256|exceed"):
+                validate_final_payload_storage(
+                    (b"B" * 251) + b"\x00",
+                    source_name="unknown_item_index_juna",
+                    max_storage_bytes=4000,
+                    english_native_buffers=True,
+                    native_english=True,
+                    strict_opcodes=True,
+                    item_article_kind=summary_juna["item_article_kinds"].get("0x0001"),
+                )
+
+            # (b) Narrowing casts on retained-field reads `(s8)gRow.msgId` (direct & via scalar) fail closed (4929398075):
+            src.write_text(
+                '#include "global.h"\n'
+                "struct CastRow { u16 msgId; };\n"
+                "const struct CastRow gCastRow = { .msgId = 255 };\n"
+                "void CastFieldDirectBad(void) { GetStringFromIndex((s8)gCastRow.msgId); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=256)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "struct CastRow { u16 msgId; };\n"
+                "const struct CastRow gCastRow = { .msgId = 255 };\n"
+                "void CastFieldScalarBad(void) {\n"
+                "    int id = (s8)gCastRow.msgId;\n"
+                "    int id2 = id;\n"
+                "    GetStringFromIndex(id2);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=256)
+
+            # (c) Cross-unit scalar global message IDs (e.g. gMid_Lv) are observed and validated (4929398130):
+            src_ext.write_text(
+                '#include "global.h"\n'
+                "const int gMid_TestGlobal = 3;\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n'
+                "extern const int gMid_TestGlobal;\n"
+                "void ReadGlobalScalarBad(void) { GetStringFromIndex(gMid_TestGlobal); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+            # Valid control: within active set passes!
+            src_ext.write_text(
+                '#include "global.h"\n'
+                "const int gMid_TestGlobal = 2;\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
+            # 49 (Round-54 — review 6351430173):
+            # (a) Mutable scalar global written by a selected setter catches dangling ID 99 and non-const writes (4929698889):
+            src_ext.write_text(
+                '#include "global.h"\n'
+                "int gSelectedId = 1;\n"
+                "void SetSelectedIdBad(void) { gSelectedId = 99; }\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n'
+                "extern int gSelectedId;\n"
+                "void UseSelectedId(void) { GetStringFromIndex(gSelectedId); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src_ext.write_text(
+                '#include "global.h"\n'
+                "int gSelectedId = 1;\n"
+                "void SetSelectedIdRuntime(int v) { gSelectedId = v; }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved non-constant write"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (b) Scalar global passed to StartHelpBox enters special_transform_targets (4929698968):
+            src_ext.write_text(
+                '#include "global.h"\n'
+                "const int gHelpMidGlobal = 1;\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n'
+                "extern const int gHelpMidGlobal;\n"
+                "void StartHelpBox(int x, int y, int mid, void *proc);\n"
+                "void OpenHelpFromScalarGlobal(void *proc) { StartHelpBox(0, 0, gHelpMidGlobal, proc); }\n",
+                encoding="ascii",
+            )
+            _, summary_hb_sg = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, summary_hb_sg["special_transform_targets"])
+
+            # (c) Table-derived ItemData.nameTextId assignment applies worst-case Juna Fruit article prefix (4929699047):
+            src_ext.write_text('#include "global.h"\nconst int gDummyExt = 0;\n', encoding="ascii")
+            src.write_text(
+                '#include "global.h"\n#include "bmitem.h"\n#include "constants/items.h"\n'
+                "extern struct ItemData gItemData[];\n"
+                "const u16 gNameIds[2] = { 1, 2 };\n"
+                "void SetJunaNameFromTable(int i) { gItemData[ITEM_JUNAFRUIT].nameTextId = gNameIds[i]; }\n",
+                encoding="ascii",
+            )
+            _, summary_juna_tbl = validate_compiled_references(ctx, target_count=3)
+            self.assertEqual(summary_juna_tbl["item_article_kinds"].get("0x0001"), ITEM_ARTICLE_JUNA_FRUIT)
+            self.assertEqual(summary_juna_tbl["item_article_kinds"].get("0x0002"), ITEM_ARTICLE_JUNA_FRUIT)
+
 
 if __name__ == "__main__":
     unittest.main()
