@@ -4353,6 +4353,68 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
                 validate_compiled_references(ctx, target_count=3)
 
+            # 37 (Round-42 — review 6345839757):
+            # (a) Relocated integer message fields fail closed rather than being silently omitted (4925308170):
+            src.write_text(
+                '#include "global.h"\n'
+                "extern int gExternalSym;\n"
+                "struct RelocMsgRow { u32 msgId; };\n"
+                "const struct RelocMsgRow gRelocRow = { .msgId = (u32)&gExternalSym };\n"
+                "void UseRelocRow(void) { GetStringFromIndex(gRelocRow.msgId); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved mutation"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (b) Relocated elements in message-ID / field / shop-offset tables fail closed while
+            #     unrelated integer tables with relocated addresses remain unaffected (4925308220):
+            src.write_text(
+                '#include "global.h"\n'
+                "extern int gExternalSym;\n"
+                "const u32 gRelocMsgIds[2] = { 1, (u32)&gExternalSym };\n"
+                "void UseRelocIds(int i) { GetStringFromIndex(gRelocMsgIds[i]); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "relocated address-valued"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "extern int gExternalSym;\n"
+                "const u32 gUnrelatedAddrTable[2] = { 1, (u32)&gExternalSym };\n"
+                "void UseGoodOnly(void) { GetStringFromIndex(1); }\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
+            # (c) Nested assignment expressions inside calls/conditions update scalar provenance (4925308243):
+            src.write_text(
+                '#include "global.h"\n'
+                "extern void ConsumeInt(int x);\n"
+                "void NestedAssignBad(void) {\n"
+                "    int id = 1;\n"
+                "    ConsumeInt(id = 99);\n"
+                "    GetStringFromIndex(id);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "extern void ConsumeInt(int x);\n"
+                "extern int RuntimeId(void);\n"
+                "void NestedAssignUnresolved(void) {\n"
+                "    int id = 1;\n"
+                "    ConsumeInt(id = RuntimeId());\n"
+                "    GetStringFromIndex(id);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()

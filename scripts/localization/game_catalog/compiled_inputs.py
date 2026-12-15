@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 22
+OBSERVATION_SCHEMA_VERSION = 23
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _UNKNOWN_QUEUE_TAG = "__unknown_queue__"
@@ -957,6 +957,7 @@ def _collect_struct_fields(
         # include/popup.h: PopupInstruction.data holds a message ID iff opcode == POPUP_OP_MSG (6).
         op_val: int | None = None
         data_val: int | None = None
+        data_relocated = False
         for child_off in die["children"]:
             child = dies[child_off]
             if child["tag"] != "DW_TAG_member" or "DW_AT_bit_size" in child["attrs"]:
@@ -970,19 +971,32 @@ def _collect_struct_fields(
             if m_off is None or spec is None:
                 continue
             abs_m = base_offset + m_off
-            if abs_m + spec[0] <= max_bytes and not _has_reloc(rel_offsets, abs_m, spec[0]):
-                val = _read_int(raw, abs_m, spec[0], spec[1])
-                if cname == "opcode":
-                    op_val = val
+            if abs_m + spec[0] <= max_bytes:
+                if _has_reloc(rel_offsets, abs_m, spec[0]):
+                    if cname == "data":
+                        data_relocated = True
                 else:
-                    data_val = val
-        if op_val == _POPUP_OP_MSG and data_val is not None:
-            out_fields.append({
-                "symbol": symbol,
-                "struct": "PopupInstruction",
-                "field": "data",
-                "value": data_val,
-            })
+                    val = _read_int(raw, abs_m, spec[0], spec[1])
+                    if cname == "opcode":
+                        op_val = val
+                    else:
+                        data_val = val
+        if op_val == _POPUP_OP_MSG:
+            if data_relocated:
+                out_fields.append({
+                    "symbol": symbol,
+                    "struct": "PopupInstruction",
+                    "field": "data",
+                    "value": -1,
+                    "unresolved_mutation": f"relocation in {symbol}.data",
+                })
+            elif data_val is not None:
+                out_fields.append({
+                    "symbol": symbol,
+                    "struct": "PopupInstruction",
+                    "field": "data",
+                    "value": data_val,
+                })
         return
     item_number_value: int | None = None
     if struct_name == "ItemData":
@@ -1041,7 +1055,15 @@ def _collect_struct_fields(
                 raise CompiledInputError(
                     f"{symbol}: message-ID bitfield {struct_name}.{member_name} exceeds object bounds"
                 )
-            if not _has_reloc(rel_offsets, byte_start, byte_end - byte_start):
+            if _has_reloc(rel_offsets, byte_start, byte_end - byte_start):
+                out_fields.append({
+                    "symbol": symbol,
+                    "struct": struct_name,
+                    "field": member_name,
+                    "value": -1,
+                    "unresolved_mutation": f"relocation in {symbol}.{member_name}",
+                })
+            else:
                 raw_int = int.from_bytes(raw[byte_start:byte_end], "little")
                 bf_val = (raw_int >> (abs_bit_off % 8)) & ((1 << bit_size) - 1)
                 if signed_bf and (bf_val & (1 << (bit_size - 1))):
@@ -1062,19 +1084,29 @@ def _collect_struct_fields(
             spec = _scalar_int_spec(dies, member_type_off)
             if spec is not None:
                 size, signed = spec
-                if abs_off + size <= max_bytes and not _has_reloc(rel_offsets, abs_off, size):
-                    value = _read_int(raw, abs_off, size, signed)
-                    entry: dict[str, Any] = {
-                        "symbol": symbol,
-                        "struct": struct_name,
-                        "field": member_name,
-                        "value": value,
-                    }
-                    if struct_name == "ItemData" and member_name == "nameTextId":
-                        eff_idx = array_index if array_index is not None else item_number_value
-                        if eff_idx is not None:
-                            entry["item_index"] = eff_idx
-                    out_fields.append(entry)
+                if abs_off + size <= max_bytes:
+                    if _has_reloc(rel_offsets, abs_off, size):
+                        # Reject address-valued relocations in integer message fields (4925308170).
+                        out_fields.append({
+                            "symbol": symbol,
+                            "struct": struct_name,
+                            "field": member_name,
+                            "value": -1,
+                            "unresolved_mutation": f"relocation in {symbol}.{member_name}",
+                        })
+                    else:
+                        value = _read_int(raw, abs_off, size, signed)
+                        entry: dict[str, Any] = {
+                            "symbol": symbol,
+                            "struct": struct_name,
+                            "field": member_name,
+                            "value": value,
+                        }
+                        if struct_name == "ItemData" and member_name == "nameTextId":
+                            eff_idx = array_index if array_index is not None else item_number_value
+                            if eff_idx is not None:
+                                entry["item_index"] = eff_idx
+                        out_fields.append(entry)
                 continue
             member_size = _type_byte_size(dies, member_type_off)
             if member_size is not None and abs_off + member_size <= max_bytes:
@@ -1083,14 +1115,24 @@ def _collect_struct_fields(
                     for off in rel_offsets
                     if abs_off <= off < abs_off + member_size
                 }
+                field_arr_reloc: list[bool] = []
                 arr_vals = _extract_integer_array(
                     dies,
                     member_type_off,
                     raw[abs_off : abs_off + member_size],
                     shifted_rel,
                     allow_byte_elements=True,
+                    has_reloc_out=field_arr_reloc,
                 )
                 if arr_vals is not None:
+                    if field_arr_reloc:
+                        out_fields.append({
+                            "symbol": symbol,
+                            "struct": struct_name,
+                            "field": member_name,
+                            "value": -1,
+                            "unresolved_mutation": f"relocation in {symbol}.{member_name}",
+                        })
                     for idx, value in enumerate(arr_vals):
                         out_fields.append({
                             "symbol": symbol,
@@ -1161,6 +1203,7 @@ def _extract_integer_array(
     rel_offsets: set[int],
     *,
     allow_byte_elements: bool = False,
+    has_reloc_out: list[bool] | None = None,
 ) -> list[int] | None:
     die, _ = _unwrap_type(dies, type_offset)
     if die is None or die["tag"] != "DW_TAG_array_type":
@@ -1187,12 +1230,16 @@ def _extract_integer_array(
         seen_bytes: set[int] = set()
         for off in range(0, len(raw)):
             if off in rel_offsets:
+                if has_reloc_out is not None:
+                    has_reloc_out.append(True)
                 continue
             seen_bytes.add(_read_int(raw, off, 1, signed))
         return sorted(seen_bytes)
     values: list[int] = []
     for off in range(0, len(raw) - (len(raw) % size), size):
         if _has_reloc(rel_offsets, off, size):
+            if has_reloc_out is not None:
+                has_reloc_out.append(True)
             continue
         values.append(_read_int(raw, off, size, signed))
     return values
@@ -2783,6 +2830,51 @@ def _is_clean_message_field_access(expr: str) -> bool:
         elif depth == 0 and ch in "+-*/%&|^~":
             return False
     return True
+
+
+def _iter_nested_scalar_assigns(masked_text: str) -> list[tuple[int, str, str]]:
+    """Find scalar assignments nested inside larger expressions (e.g. `Consume(id = 99)`, `if ((id = f()) != 0)`)."""
+    found: list[tuple[int, str, str]] = []
+    n = len(masked_text)
+    for m in re.finditer(r"(?<![=!<>.\w>])([A-Za-z_]\w*)\s*=(?!=)", masked_text):
+        ident = m.group(1)
+        if ident in _C_KEYWORDS:
+            continue
+        start = m.start(1)
+        before = masked_text[:start].rstrip()
+        # Skip line-start plain assignments/declarations (already collected by Pass 1b),
+        # member assignments (`a.id =`, `a->id =`), and compound ops (`+=`, `==`, etc.).
+        if not before:
+            continue
+        if before.endswith((".", "->")):
+            continue
+        # Only capture assignments nested after an opening delimiter, comma, operator, or keyword
+        # (so `int id = 1;` declarations where `before` ends with a type identifier are skipped).
+        last_ch = before[-1]
+        if last_ch.isalnum() or last_ch == "_" or last_ch == "*":
+            continue
+        rhs_start = m.end()
+        # Extract RHS up to matching top-level `,`, `)`, `]`, `;`, `&&`, `||`, `?`, `:`.
+        depth = 0
+        pos = rhs_start
+        while pos < n:
+            ch = masked_text[pos]
+            if ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                if depth == 0:
+                    break
+                depth -= 1
+            elif depth == 0:
+                if ch in ",;?:":
+                    break
+                if masked_text.startswith("&&", pos) or masked_text.startswith("||", pos):
+                    break
+            pos += 1
+        rhs_txt = masked_text[rhs_start:pos].strip()
+        if rhs_txt:
+            found.append((start, ident, rhs_txt))
+    return found
 
 
 def _split_top_level_assignment(expr: str) -> tuple[str, str, str] | None:
@@ -4454,6 +4546,11 @@ def _parse_tree_original(
                     mv = sm_mut.group(1) or sm_mut.group(2)
                     if mv and mv not in _C_KEYWORDS:
                         mutated_scalars.add(_resolve_ident_key(line_off + sm_mut.start(), mv))
+                # Collect scalar assignments nested inside larger expressions (e.g.
+                # `Consume(id = 99);`, `if ((id = get_id()) != 0)`, 4925308243).
+                for n_off, n_ident, n_rhs in _iter_nested_scalar_assigns(masked_text):
+                    n_pos = line_off + n_off
+                    scalar_assign_stmts.append((n_pos, _resolve_ident_key(n_pos, n_ident), n_rhs))
 
             for em in _LOCAL_ARRAY_ELEM_ASSIGN_RE.finditer(masked_text):
                 vname, _idx_expr, rhs = em.group(1), em.group(2), em.group(3)
@@ -6089,6 +6186,8 @@ def observe_compile_unit(
         global_mutable_arrays: set[str] = set()
         unit_incbin_arrays: set[str] = set()
         global_incbin_arrays: set[str] = set()
+        unit_relocated_arrays: set[str] = set()
+        global_relocated_arrays: set[str] = set()
         incbin_typed_consumers: list[dict[str, str]] = []
         event_messages: list[dict[str, Any]] = []
         event_portraits: list[dict[str, Any]] = []
@@ -6205,9 +6304,11 @@ def observe_compile_unit(
                 continue
 
             if name not in _EXCLUDED_GLOBAL_ARRAYS and (name in referenced_arrays or is_global):
+                arr_has_reloc: list[bool] = []
                 arr_vals = _extract_integer_array(
                     dies, type_off, raw, rset,
                     allow_byte_elements=True,
+                    has_reloc_out=arr_has_reloc,
                 )
                 if arr_vals is not None:
                     is_mutable_arr = bool(sec["flags"] & 0x1) and not _is_dwarf_const_type(
@@ -6217,10 +6318,14 @@ def observe_compile_unit(
                         integer_arrays[name] = arr_vals
                         if is_mutable_arr:
                             unit_mutable_arrays.add(name)
+                        if arr_has_reloc:
+                            unit_relocated_arrays.add(name)
                     if is_global and name not in _EXCLUDED_GLOBAL_ARRAYS:
                         global_integer_arrays[name] = arr_vals
                         if is_mutable_arr:
                             global_mutable_arrays.add(name)
+                        if arr_has_reloc:
+                            global_relocated_arrays.add(name)
 
             _collect_struct_fields(
                 dies,
@@ -6475,6 +6580,8 @@ def observe_compile_unit(
         "static_written_symbols": static_written_symbols,
         "incbin_stubbed_arrays": sorted(unit_incbin_arrays),
         "global_incbin_stubbed_arrays": sorted(global_incbin_arrays),
+        "relocated_integer_arrays": sorted(unit_relocated_arrays),
+        "global_relocated_integer_arrays": sorted(global_relocated_arrays),
         "incbin_typed_consumers": incbin_typed_consumers,
         "retained_fields": retained_fields,
         "event_messages": event_messages,
@@ -6732,6 +6839,7 @@ def validate_compiled_references(
     global_mutable_arrays: set[str] = set()
     global_escaped_symbols: dict[str, str] = {}
     global_incbin_arrays_map: dict[str, str] = {}
+    global_relocated_arrays_map: dict[str, str] = {}
     global_const_writes: dict[str, list[int]] = {}
     global_nonconst_writes: dict[str, str] = {}
     for obs in observations:
@@ -6753,6 +6861,8 @@ def validate_compiled_references(
             global_escaped_symbols.setdefault(sym, obs["selected_source"])
         for sym in obs.get("global_incbin_stubbed_arrays", ()):
             global_incbin_arrays_map[sym] = obs["selected_source"]
+        for sym in obs.get("global_relocated_integer_arrays", ()):
+            global_relocated_arrays_map[sym] = obs["selected_source"]
         for gkey, gvals in obs.get("local_integer_arrays", {}).items():
             if gkey.startswith("<global>::"):
                 gsym = gkey[len("<global>::"):]
@@ -6814,10 +6924,16 @@ def validate_compiled_references(
             w_local_arrays = wrapper_obs.get("local_integer_arrays", {})
             w_unresolved_locals = set(wrapper_obs.get("unresolved_local_arrays", ()))
             w_incbin = set(wrapper_obs.get("incbin_stubbed_arrays", ()))
+            w_reloc = set(wrapper_obs.get("relocated_integer_arrays", ()))
             if offset_table_name in w_incbin:
                 raise CompiledInputError(
                     f"{src}: INCBIN-backed offset table {offset_table_name} used by {fn_name} "
                     "cannot be validated through stubbed observation"
+                )
+            if offset_table_name in w_reloc:
+                raise CompiledInputError(
+                    f"{src}: offset table {offset_table_name} used by {fn_name} contains "
+                    "relocated address-valued element(s)"
                 )
             if offset_table_name in w_arrays:
                 is_external = offset_table_name in wrapper_obs.get("global_integer_arrays", {})
@@ -6850,6 +6966,12 @@ def validate_compiled_references(
                 f"{src}: cross-unit INCBIN-backed offset table {offset_table_name} "
                 f"(from {global_incbin_arrays_map[offset_table_name]}) used by {fn_name} "
                 "cannot be validated through stubbed observation"
+            )
+        if offset_table_name in global_relocated_arrays_map:
+            raise CompiledInputError(
+                f"{src}: cross-unit offset table {offset_table_name} "
+                f"(from {global_relocated_arrays_map[offset_table_name]}) used by {fn_name} "
+                "contains relocated address-valued element(s)"
             )
         if offset_table_name in global_arrays:
             if offset_table_name in global_nonconst_writes:
@@ -6957,6 +7079,7 @@ def validate_compiled_references(
             local_arrays = obs.get("local_integer_arrays", {})
             unresolved_locals = set(obs.get("unresolved_local_arrays", ()))
             unit_incbin = set(obs.get("incbin_stubbed_arrays", ()))
+            unit_reloc = set(obs.get("relocated_integer_arrays", ()))
             values = None
             owner_src = src
             is_known_table = False
@@ -6972,6 +7095,11 @@ def validate_compiled_references(
                 raise CompiledInputError(
                     f"{src}: INCBIN-backed message table {sym} passed to {ref['function']} "
                     "cannot be validated through stubbed observation"
+                )
+            elif sym in unit_reloc:
+                raise CompiledInputError(
+                    f"{src}: finite integer table {sym} passed to {ref['function']} "
+                    "contains relocated address-valued element(s)"
                 )
             elif sym in unit_arrays:
                 is_known_table = True
@@ -6996,6 +7124,12 @@ def validate_compiled_references(
                     f"{src}: cross-unit INCBIN-backed message table {sym} (from "
                     f"{global_incbin_arrays_map[sym]}) passed to {ref['function']} "
                     "cannot be validated through stubbed observation"
+                )
+            elif sym in global_relocated_arrays_map:
+                raise CompiledInputError(
+                    f"{src}: cross-unit finite integer table {sym} (from "
+                    f"{global_relocated_arrays_map[sym]}) passed to {ref['function']} "
+                    "contains relocated address-valued element(s)"
                 )
             elif sym in global_arrays:
                 is_known_table = True
@@ -7072,6 +7206,7 @@ def validate_compiled_references(
             local_arrays = obs.get("local_integer_arrays", {})
             unresolved_locals = set(obs.get("unresolved_local_arrays", ()))
             unit_incbin = set(obs.get("incbin_stubbed_arrays", ()))
+            unit_reloc = set(obs.get("relocated_integer_arrays", ()))
             field_desc = f"{fref['field_symbol']}.{fref['field']} ({fref['struct']})"
             values = None
             owner_src = src
@@ -7088,6 +7223,11 @@ def validate_compiled_references(
                 raise CompiledInputError(
                     f"{src}: INCBIN-backed message table {sym} assigned to {field_desc} "
                     "cannot be validated through stubbed observation"
+                )
+            elif sym in unit_reloc:
+                raise CompiledInputError(
+                    f"{src}: finite integer table {sym} assigned to {field_desc} "
+                    "contains relocated address-valued element(s)"
                 )
             elif sym in unit_arrays:
                 is_known_table = True
@@ -7112,6 +7252,12 @@ def validate_compiled_references(
                     f"{src}: cross-unit INCBIN-backed message table {sym} (from "
                     f"{global_incbin_arrays_map[sym]}) assigned to {field_desc} "
                     "cannot be validated through stubbed observation"
+                )
+            elif sym in global_relocated_arrays_map:
+                raise CompiledInputError(
+                    f"{src}: cross-unit finite integer table {sym} (from "
+                    f"{global_relocated_arrays_map[sym]}) assigned to {field_desc} "
+                    "contains relocated address-valued element(s)"
                 )
             elif sym in global_arrays:
                 is_known_table = True
