@@ -69,6 +69,56 @@ enum GradoCharacterId
     GRADO_CHAR_CH03_CAMP_ARCHER = 0x8E,
     GRADO_CHAR_CH04_GUARD_TROOP = 0x8F,
     GRADO_CHAR_CH04_CHASM_MONSTER = 0x90,
+
+    /* M3 (CH05 / CH05X / CH06 / CH07 / CH08) bosses, NPCs, & recurring Krahl
+     * (Vera=CHARACTER_SYRENE, Falk=CHARACTER_KYLE, Halric=CHARACTER_GARCIA declared above) */
+    GRADO_CHAR_BOSS_CH05_CORBIN = CHARACTER_NOVALA,
+    GRADO_CHAR_BOSS_CH05X_ECHO = CHARACTER_MURRAY,
+    GRADO_CHAR_BOSS_CH06_SELAS = CHARACTER_BINKS,
+    GRADO_CHAR_NPC_CH07_ORAN = CHARACTER_AIAS,
+    GRADO_CHAR_BOSS_CH07_DELVIN = CHARACTER_CARLYLE,
+    GRADO_CHAR_KRAHL = CHARACTER_GHEB,
+    GRADO_CHAR_VANESSA = CHARACTER_VANESSA,
+    GRADO_CHAR_FRANZ = CHARACTER_FRANZ,
+    GRADO_CHAR_NEIMI = CHARACTER_NEIMI,
+    GRADO_CHAR_COLM = CHARACTER_COLM,
+
+    /* Dedicated M3 enemy squad PIDs */
+    GRADO_CHAR_CH05_ARSONIST = 0x91,
+    GRADO_CHAR_CH05X_PHANTOM = 0x92,
+    GRADO_CHAR_CH06_AMBUSHER = 0x93,
+    GRADO_CHAR_CH07_WAVERING_GUARD = 0x94,
+    GRADO_CHAR_CH07_HARDLINE_WYVERN = 0x95,
+    GRADO_CHAR_CH08_SALT_REBEL = 0x96,
+    GRADO_CHAR_CH08_CONVOY_WAGON = 0x97,
+};
+
+/* Logical Grado chapter indices aligned 1:1 with grado_campaign_state.def.
+ * Stock FE8 numbers CHAPTER_L_5X=5 and CHAPTER_L_5=6; Grado orders CH-05 at 5
+ * and optional gaiden CH-05X at 6 so gPlaySt.chapterIndex matches #327 exactly. */
+enum GradoChapterId
+{
+    GRADO_CHAPTER_CH05  = 5,
+    GRADO_CHAPTER_CH05X = 6,
+    GRADO_CHAPTER_CH06  = 7,
+    GRADO_CHAPTER_CH07  = 8,
+    GRADO_CHAPTER_CH08  = 9,
+};
+
+enum GradoRenaisChoice
+{
+    GRADO_RENAIS_UNSET   = 0,
+    GRADO_RENAIS_FULL    = 1,
+    GRADO_RENAIS_LIMITED = 2,
+    GRADO_RENAIS_DECLINE = 3,
+};
+
+enum GradoSaltroadChoice
+{
+    GRADO_SALTROAD_UNSET    = 0,
+    GRADO_SALTROAD_SUPPRESS = 1,
+    GRADO_SALTROAD_CONCEDE  = 2,
+    GRADO_SALTROAD_AUTONOMY = 3,
 };
 
 enum GradoLegitimacyChoice
@@ -84,8 +134,21 @@ extern CONST_DATA struct ChapterEventGroup gGradoCh01Events;
 extern CONST_DATA struct ChapterEventGroup gGradoCh02Events;
 extern CONST_DATA struct ChapterEventGroup gGradoCh03Events;
 extern CONST_DATA struct ChapterEventGroup gGradoCh04Events;
+extern CONST_DATA struct ChapterEventGroup gGradoCh05Events;
+extern CONST_DATA struct ChapterEventGroup gGradoCh05xEvents;
+extern CONST_DATA struct ChapterEventGroup gGradoCh06Events;
+extern CONST_DATA struct ChapterEventGroup gGradoCh07Events;
+extern CONST_DATA struct ChapterEventGroup gGradoCh08Events;
 extern CONST_DATA EventScr EventScr_GradoCh00_GameOverAmelia[];
 extern CONST_DATA EventScr EventScr_GradoCh02_GameOverAmelia[];
+extern CONST_DATA EventScr EventScr_GradoCh05_OpenLyonBox[];
+extern CONST_DATA EventScr EventScr_GradoCh05_OpenChestElfire[];
+extern CONST_DATA EventScr EventScr_GradoCh05_OpenChestGold[];
+extern CONST_DATA EventScr EventScr_GradoCh05x_LetterA[];
+extern CONST_DATA EventScr EventScr_GradoCh05x_OpenChest[];
+extern CONST_DATA EventScr EventScr_GradoCh07_BaldricWithdraw[];
+extern CONST_DATA EventScr EventScr_GradoCh08_OpenChest[];
+extern CONST_DATA EventScr EventScr_GradoCh08_KrahlWithdraw[];
 
 /* Typed C hooks shared by event scripts and native M1 tests. */
 void Grado_LoadUnitsSafe(const struct UnitDefinition * defs);
@@ -166,5 +229,52 @@ int GradoCh04_CountRemainingBlueUnits(void);
 void GradoCh04_SpawnReinforceWave1(int turnNumber);
 void GradoCh04_SpawnReinforceWave2(void);
 void GradoCh04_RecordClear(void);
+
+/* M3 (CH05 / CH05X / CH06 / CH07 / CH08) typed C hooks. */
+void GradoCh05_InitOpeningState(void);
+void GradoCh05_RecruitVera(void);
+void GradoCh05_VisitSteward(void);
+void GradoCh05_SalvageLyonBox(void);
+void GradoCh05_OpenChestElfire(void);
+void GradoCh05_OpenChestGold(void);
+void GradoCh05_RecordOmenFlag(void);
+void GradoCh05_SpawnReinforceWave(int turnNumber);
+int GradoCh05_IsCh05xUnlocked(void);
+void GradoCh05_RecordClear(void);
+
+void GradoCh05x_InitOpeningState(void);
+void GradoCh05x_ReadLetterA(void);
+void GradoCh05x_ReadLetterB(void);
+void GradoCh05x_ReadFinalLetter(void);
+void GradoCh05x_OpenChest(void);
+void GradoCh05x_RecordPersuadeOmen(void);
+void GradoCh05x_RecordClear(void);
+
+void GradoCh06_InitOpeningState(void);
+void GradoCh06_VisitNorthVillage(void);
+void GradoCh06_VisitSouthVillage(void);
+void GradoCh06_RecordOmenFlag(void);
+void GradoCh06_SpawnReinforceWave(int turnNumber);
+void GradoCh06_ApplyRenaisChoice(u16 choice);
+void GradoCh06_RecordClear(void);
+
+void GradoCh07_InitOpeningState(void);
+int GradoCh07_TalkOranByCormag(void);
+int GradoCh07_TryRecruitFalk(void);
+void GradoCh07_RecordOmenFlag(void);
+void GradoCh07_WithdrawBaldric(void);
+void GradoCh07_SpawnReinforceWave(int turnNumber);
+void GradoCh07_RecordClear(void);
+
+void GradoCh08_InitOpeningState(void);
+void GradoCh08_RecruitHalric(void);
+void GradoCh08_VisitVillage(void);
+void GradoCh08_OpenChest(void);
+void GradoCh08_SeizeTaxPost(void);
+void GradoCh08_RecordOmenFlag(void);
+void GradoCh08_WithdrawKrahl(void);
+void GradoCh08_SpawnReinforceWave(int turnNumber);
+void GradoCh08_ApplySaltroadChoice(u16 choice);
+void GradoCh08_RecordClear(void);
 
 #endif /* GUARD_GRADO_ROSTER_H */

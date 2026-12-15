@@ -449,6 +449,7 @@ void Text_InsertDrawString(struct Text * th, int x, int color, const char * str)
 }
 void InitDefaultFont(void) { gActiveFont = &gDefaultFont; }
 ChapTitle chap_title_data[0x50];
+void UnitApplyBonusLevels(struct Unit * u, int n) { (void)u; (void)n; }
 void Decompress(void const * src, void * dst) { (void)src; (void)dst; }
 void InitTextFont(struct Font * font, void * draw_dest, int chr, int tileref)
 {
@@ -987,7 +988,7 @@ static void RunTestRetreatAllFourAxes(void)
             /* Column 0 (tiles 0 & 32) MUST remain blank for BG0 fill! */
             EXPECT(titleBuf[0] == 0 && titleBuf[32 * 8] == 0);
         }
-        EXPECT(GradoChapterTitle_RenderToBuffer(titleBuf, 5) == FALSE);
+        EXPECT(GradoChapterTitle_RenderToBuffer(titleBuf, 10) == FALSE);
     }
 }
 

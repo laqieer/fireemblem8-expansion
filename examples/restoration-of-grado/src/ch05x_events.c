@@ -1,0 +1,271 @@
+#include "global.h"
+
+#include "bm.h"
+#include "bmitem.h"
+#include "bmunit.h"
+#include "chapterdata.h"
+#include "cp_common.h"
+#include "event.h"
+#include "eventinfo.h"
+#include "eventscript.h"
+#include "worldmap.h"
+#include "constants/chapters.h"
+#include "constants/characters.h"
+#include "constants/classes.h"
+#include "constants/event-flags.h"
+#include "constants/items.h"
+#include "constants/msg.h"
+#include "constants/songs.h"
+#include "EAstdlib.h"
+
+#include "../include/grado_campaign_state.h"
+#include "../include/grado_roster.h"
+
+static const struct UnitDefinition sGradoCh05xFallbackPlayer[] = {
+    {
+        .charIndex = GRADO_CHAR_AMELIA,
+        .classIndex = CLASS_RECRUIT,
+        .allegiance = FACTION_ID_BLUE,
+        .level = 6,
+        .xPosition = 2,
+        .yPosition = 5,
+        .items = { ITEM_LANCE_IRON, ITEM_VULNERARY },
+    },
+    {
+        .charIndex = GRADO_CHAR_KNOLL,
+        .classIndex = CLASS_SHAMAN,
+        .allegiance = FACTION_ID_BLUE,
+        .level = 9,
+        .xPosition = 2,
+        .yPosition = 6,
+        .items = { ITEM_DARK_FLUX, ITEM_VULNERARY },
+    },
+    { 0 },
+};
+
+static const struct UnitDefinition sGradoCh05xEnemies[] = {
+    {
+        .charIndex = GRADO_CHAR_CH05X_PHANTOM,
+        .classIndex = CLASS_SHAMAN,
+        .allegiance = FACTION_ID_RED,
+        .level = 7,
+        .autolevel = TRUE,
+        .xPosition = 5,
+        .yPosition = 4,
+        .items = { ITEM_DARK_FLUX },
+        .ai = { AI_A_00, AI_B_00, 0, 0 },
+    },
+    {
+        .charIndex = GRADO_CHAR_CH05X_PHANTOM,
+        .classIndex = CLASS_BONEWALKER,
+        .allegiance = FACTION_ID_RED,
+        .level = 7,
+        .autolevel = TRUE,
+        .xPosition = 8,
+        .yPosition = 5,
+        .items = { ITEM_SWORD_IRON },
+        .ai = { AI_A_00, AI_B_00, 0, 0 },
+    },
+    {
+        .charIndex = GRADO_CHAR_CH05X_PHANTOM,
+        .classIndex = CLASS_MOGALL,
+        .allegiance = FACTION_ID_RED,
+        .level = 8,
+        .autolevel = TRUE,
+        .xPosition = 9,
+        .yPosition = 7,
+        .items = { ITEM_MONSTER_EVILEYE },
+        .ai = { AI_A_00, AI_B_00, 0, 0 },
+    },
+    {
+        .charIndex = GRADO_CHAR_BOSS_CH05X_ECHO,
+        .classIndex = CLASS_SHAMAN,
+        .allegiance = FACTION_ID_RED,
+        .level = 9,
+        .xPosition = 10,
+        .yPosition = 2,
+        .items = { ITEM_DARK_FLUX, ITEM_LIGHT_SHINE },
+        .ai = { AI_A_03, AI_B_03, 0, 0 },
+    },
+    { 0 },
+};
+
+void GradoCh05x_InitOpeningState(void)
+{
+    if (GetUnitFromCharId(GRADO_CHAR_AMELIA) == NULL)
+        LoadUnits(sGradoCh05xFallbackPlayer);
+
+    if (GetUnitFromCharId(GRADO_CHAR_BOSS_CH05X_ECHO) == NULL)
+        LoadUnits(sGradoCh05xEnemies);
+
+    gPlaySt.xCursor = 2;
+    gPlaySt.yCursor = 5;
+    SetCursorMapPosition(2, 5);
+}
+
+void GradoCh05x_ReadLetterA(void)
+{
+    GradoState_WriteSymbol(GRADO_FLAG_CH05X_LETTER_A, GRADO_CHAPTER_CH05X, 1);
+}
+
+void GradoCh05x_ReadLetterB(void)
+{
+    GradoState_WriteSymbol(GRADO_FLAG_CH05X_LETTER_B, GRADO_CHAPTER_CH05X, 1);
+    GradoState_WriteSymbol(GRADO_FLAG_CH05X_PERSUADE, GRADO_CHAPTER_CH05X, 1);
+}
+
+void GradoCh05x_ReadFinalLetter(void)
+{
+    GradoState_WriteSymbol(GRADO_FLAG_CH05X_LETTERS_ALL, GRADO_CHAPTER_CH05X, 1);
+    GradoState_WriteSymbol(GRADO_FLAG_CH05X_WISH, GRADO_CHAPTER_CH05X, 1);
+}
+
+void GradoCh05x_OpenChest(void)
+{
+    u16 done = 0;
+
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH05X_CHEST, GRADO_CHAPTER_CH05X, &done)
+        == GRADO_STATE_VALUE_VALID && done != 0)
+        return;
+
+    gPlaySt.partyGoldAmount += 1000;
+    GradoState_WriteSymbol(GRADO_FLAG_CH05X_CHEST, GRADO_CHAPTER_CH05X, 1);
+}
+
+void GradoCh05x_RecordPersuadeOmen(void)
+{
+    GradoState_WriteSymbol(GRADO_FLAG_CH05X_PERSUADE, GRADO_CHAPTER_CH05X, 1);
+}
+
+void GradoCh05x_RecordClear(void)
+{
+    GradoState_WriteSymbol(GRADO_FLAG_CH05X_CLEAR, GRADO_CHAPTER_CH05X, 1);
+    GradoState_WriteSymbol(GRADO_FLAG_CH05X_WISH, GRADO_CHAPTER_CH05X, 1);
+}
+
+static CONST_DATA EventScr EventScr_GradoCh05x_Opening[] = {
+    MUSC(SONG_SHADOW_OF_THE_ENEMY)
+    ASMC(GradoCh05x_InitOpeningState)
+    FADU(16)
+    TUTORIALTEXTBOXSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH05X_OPEN_01_NARRATION)
+    TEXTEND
+    REMA
+    TEXTSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH05X_OPEN_01_TALK)
+    TEXTEND
+    REMA
+    CALL(EventScr_CommonPrep)
+    ASMC(GradoCh05x_InitOpeningState)
+    FADU(16)
+    EVBIT_T(7)
+    ENDA
+};
+
+CONST_DATA EventScr EventScr_GradoCh05x_LetterA[] = {
+    TUTORIALTEXTBOXSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH05X_LETTER_A)
+    TEXTEND
+    REMA
+    ASMC(GradoCh05x_ReadLetterA)
+    EVBIT_T(7)
+    ENDA
+};
+
+static CONST_DATA EventScr EventScr_GradoCh05x_LetterB[] = {
+    TUTORIALTEXTBOXSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH05X_LETTER_B)
+    TEXTEND
+    REMA
+    TUTORIALTEXTBOXSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH05X_OMEN_PERSUADE)
+    TEXTEND
+    REMA
+    ASMC(GradoCh05x_ReadLetterB)
+    EVBIT_T(7)
+    ENDA
+};
+
+static void GradoCh05x_CanActiveBlueReadDesk(void)
+{
+    if (gActiveUnit != NULL && UNIT_FACTION(gActiveUnit) == FACTION_BLUE && !CheckFlag(EVFLAG_TMP(22)))
+    {
+        SetFlag(EVFLAG_TMP(22));
+        gEventSlots[EVT_SLOT_C] = 1;
+    }
+    else
+    {
+        gEventSlots[EVT_SLOT_C] = 0;
+    }
+}
+
+static CONST_DATA EventScr EventScr_GradoCh05x_FinalDesk[] = {
+    ASMC(GradoCh05x_CanActiveBlueReadDesk)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    TUTORIALTEXTBOXSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH05X_LETTERS_ALL)
+    TEXTEND
+    REMA
+    ASMC(GradoCh05x_ReadFinalLetter)
+    SVAL(EVT_SLOT_3, ITEM_BOOSTER_POW)
+    GIVEITEMTO(CHAR_EVT_ACTIVE_UNIT)
+LABEL(0x1)
+    EVBIT_T(7)
+    ENDA
+};
+
+CONST_DATA EventScr EventScr_GradoCh05x_OpenChest[] = {
+    TUTORIALTEXTBOXSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH05X_CHEST)
+    TEXTEND
+    REMA
+    ASMC(GradoCh05x_OpenChest)
+    EVBIT_T(7)
+    ENDA
+};
+
+static CONST_DATA EventScr EventScr_GradoCh05x_Ending[] = {
+    MUSC(SONG_VICTORY)
+    ASMC(GradoCh05x_RecordClear)
+    TEXTSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH05X_END_01)
+    TEXTEND
+    REMA
+    MNC2(GRADO_CHAPTER_CH06)
+    ENDA
+};
+
+static CONST_DATA EventListScr sGradoCh05xEmpty[] = { END_MAIN };
+
+static CONST_DATA EventListScr sGradoCh05xLocationEvents[] = {
+    LOCA(EVFLAG_TMP(20), EventScr_GradoCh05x_LetterA, 3, 2, TILE_COMMAND_CHEST)
+    House(EVFLAG_TMP(21), EventScr_GradoCh05x_LetterB, 7, 8)
+    LOCA(EVFLAG_TMP(23), EventScr_GradoCh05x_OpenChest, 10, 9, TILE_COMMAND_CHEST)
+    END_MAIN
+};
+
+static CONST_DATA EventListScr sGradoCh05xMiscEvents[] = {
+    AREA(0, EventScr_GradoCh05x_FinalDesk, 11, 2, 11, 2)
+    DefeatAll(EventScr_GradoCh05x_Ending)
+    CauseGameOverIfLordDies
+    END_MAIN
+};
+
+static CONST_DATA u8 sGradoCh05xTraps[] = { 0 };
+
+CONST_DATA struct ChapterEventGroup gGradoCh05xEvents = {
+    .turnBasedEvents = sGradoCh05xEmpty,
+    .characterBasedEvents = sGradoCh05xEmpty,
+    .locationBasedEvents = sGradoCh05xLocationEvents,
+    .miscBasedEvents = sGradoCh05xMiscEvents,
+    .specialEventsWhenUnitSelected = sGradoCh05xEmpty,
+    .specialEventsWhenDestSelected = sGradoCh05xEmpty,
+    .specialEventsAfterUnitMoved = sGradoCh05xEmpty,
+    .tutorialEvents = NULL,
+    .traps = sGradoCh05xTraps,
+    .extraTrapsInHard = sGradoCh05xTraps,
+    .playerUnitsInNormal = sGradoCh05xFallbackPlayer,
+    .playerUnitsInHard = sGradoCh05xFallbackPlayer,
+    .beginningSceneEvents = EventScr_GradoCh05x_Opening,
+    .endingSceneEvents = EventScr_GradoCh05x_Ending,
+};

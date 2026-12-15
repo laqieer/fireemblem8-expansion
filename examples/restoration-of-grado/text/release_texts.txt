@@ -640,3 +640,342 @@ A proud wyvern commander clinging[NL]fiercely to Grado's old imperial glory.[X]
 
 ## GRADO_MSG_UI_DESC_NPC_CH04_CIV
 A displaced Grado villager fleeing[NL]monster attacks along the eastern road.[X]
+
+## GRADO_MSG_UI_TITLE_CH_05
+Ch.5: Lyon's Library[X]
+
+## GRADO_MSG_UI_TITLE_CH_05X
+Ch.5x: Unsent Letters[X]
+
+## GRADO_MSG_UI_TITLE_CH_06
+Ch.6: Renais Envoys[X]
+
+## GRADO_MSG_UI_TITLE_CH_07
+Ch.7: Glen's Old Guard[X]
+
+## GRADO_MSG_UI_TITLE_CH_08
+Ch.8: Salt Road Revolt[X]
+
+## GRADO_MSG_UI_OBJ_CH_05
+Seize archive[X]
+
+## GRADO_MSG_UI_OBJ_CH_05X
+Rout phantoms[X]
+
+## GRADO_MSG_UI_OBJ_CH_06
+Reach station[X]
+
+## GRADO_MSG_UI_OBJ_CH_07
+Defeat Delvin[X]
+
+## GRADO_MSG_UI_OBJ_CH_08
+Seize customs[X]
+
+## GRADO_MSG_UI_NAME_CHAR_VERA
+Vera[X]
+
+## GRADO_MSG_UI_NAME_BOSS_CH05_CORBIN
+Corbin[X]
+
+## GRADO_MSG_UI_NAME_BOSS_CH05X_ECHO
+Echo[X]
+
+## GRADO_MSG_UI_NAME_BOSS_CH06_SELAS
+Selas[X]
+
+## GRADO_MSG_UI_NAME_CHAR_FALK
+Falk[X]
+
+## GRADO_MSG_UI_NAME_NPC_CH07_ORAN
+Oran[X]
+
+## GRADO_MSG_UI_NAME_BOSS_CH07_DELVIN
+Delvin[X]
+
+## GRADO_MSG_UI_NAME_CHAR_HALRIC
+Halric[X]
+
+## GRADO_MSG_UI_NAME_CHAR_KRAHL
+Krahl[X]
+
+## GRADO_MSG_UI_DESC_CHAR_VERA
+A young Grado court mage salvaging[NL]records from the burning library.[X]
+
+## GRADO_MSG_UI_DESC_BOSS_CH05_CORBIN
+A mercenary captain hired to burn[NL]imperial research archives.[X]
+
+## GRADO_MSG_UI_DESC_BOSS_CH05X_ECHO
+A lingering resonance phantom shaped[NL]by memories of the royal study.[X]
+
+## GRADO_MSG_UI_DESC_BOSS_CH06_SELAS
+An ambush marksman seeking to derail[NL]the Grado-Renais envoy talks.[X]
+
+## GRADO_MSG_UI_DESC_CHAR_FALK
+A wyvern rider of Glen's old guard[NL]who answers only to Cormag.[X]
+
+## GRADO_MSG_UI_DESC_NPC_CH07_ORAN
+A veteran officer representing Glen's[NL]hesitant wyvern squadron.[X]
+
+## GRADO_MSG_UI_DESC_BOSS_CH07_DELVIN
+A hardline wyvern commander refusing[NL]to lay down his lance.[X]
+
+## GRADO_MSG_UI_DESC_CHAR_HALRIC
+A salt-road laborer who took up an[NL]axe to shield local convoys.[X]
+
+## GRADO_MSG_UI_DESC_CHAR_KRAHL
+A former imperial quartermaster now[NL]ruling the Salt Road customs post.[X]
+
+## GRADO_MSG_CHOICE_CH06_RENAIS_FULL_LABEL
+Full Accord[X]
+
+## GRADO_MSG_CHOICE_CH06_RENAIS_FULL_CONFIRM
+Accept full Renais aid and[NL]shared frontier oversight?[X]
+
+## GRADO_MSG_CHOICE_CH06_RENAIS_LIMITED_LABEL
+Limited Pact[X]
+
+## GRADO_MSG_CHOICE_CH06_RENAIS_LIMITED_CONFIRM
+Sign a limited pact preserving[NL]Grado's command autonomy?[X]
+
+## GRADO_MSG_CHOICE_CH06_RENAIS_DECLINE_LABEL
+Stand Alone[X]
+
+## GRADO_MSG_CHOICE_CH06_RENAIS_DECLINE_CONFIRM
+Decline foreign oversight and[NL]rebuild strictly on Grado's own?[X]
+
+## GRADO_MSG_CHOICE_CH08_SALTROAD_SUPPRESS_LABEL
+Direct Rule[X]
+
+## GRADO_MSG_CHOICE_CH08_SALTROAD_SUPPRESS_CONFIRM
+Bring the Salt Road customs[NL]strictly under central rule?[X]
+
+## GRADO_MSG_CHOICE_CH08_SALTROAD_CONCEDE_LABEL
+Shared Charter[X]
+
+## GRADO_MSG_CHOICE_CH08_SALTROAD_CONCEDE_CONFIRM
+Cut salt tariffs and draft a[NL]shared guild-crown charter?[X]
+
+## GRADO_MSG_CHOICE_CH08_SALTROAD_AUTONOMY_LABEL
+Local Guilds[X]
+
+## GRADO_MSG_CHOICE_CH08_SALTROAD_AUTONOMY_CONFIRM
+Grant the Salt Road towns[NL]autonomous trade governance?[X]
+
+## GRADO_MSG_UI_NOTICE_CH05X_UNLOCKED
+Lyon's private lockbox secured![NL]Gaiden Ch.5x unlocked.[X]
+
+## GRADO_MSG_SCN_CH05_OPEN_01_NARRATION
+Smoke curls from the basement[NL]of Lyon's imperial library.[A][NL2]Arsonists are burning the last[NL]records of the Dark Stone.[A][X]
+
+## GRADO_MSG_SCN_CH05_OPEN_01_TALK
+[OpenMidLeft][LoadFace][FID_Knoll]If those ledgers burn, we lose[NL]the only key to the resonance.[A][OpenMidRight][LoadFace][FID_Amelia]Then we take the archive hall[NL]and save every chest we can![A][X]
+
+## GRADO_MSG_SCN_CH05_TALK_VERA
+[OpenLeft][LoadFace][FID_GradoVera]Hold on! I carried out the index[NL]scrolls before the shelves fell.[A][OpenMidRight][LoadFace][FID_Amelia]You're Vera, from the court? Stay[NL]behind our line and lend your magic![A][OpenLeft]Gladly. Let's save Prince Lyon's[NL]notes together.[A][X]
+
+## GRADO_MSG_SCN_CH05_VISIT_STEWARD
+Recovered 1,000 gold and the[NL]treasury ledger from the office.[A][X]
+
+## GRADO_MSG_SCN_CH05_LYONBOX_OPEN
+[OpenMidLeft][LoadFace][FID_Knoll]This is Lyon's private lockbox...[NL]The seal is still unbroken.[A][OpenMidRight][LoadFace][FID_Amelia]Once the fire is out, we can[NL]read what he left behind.[A][X]
+
+## GRADO_MSG_SCN_CH05_CHEST_ELFIRE
+Salvaged an Elfire tome from the[NL]north archive chest.[A][X]
+
+## GRADO_MSG_SCN_CH05_CHEST_GOLD
+Salvaged 1,500 gold from the[NL]south archive vault.[A][X]
+
+## GRADO_MSG_SCN_CH05_OMEN_RECORD
+A charred experiment log whispers[NL]with cold resonance energy.[A][X]
+
+## GRADO_MSG_SCN_CH05_REINFORCE_WARN
+More arsonists are rushing through[NL]the east archive stairs![A][X]
+
+## GRADO_MSG_SCN_CH05_BATTLE_CORBIN_AMELIA
+[OpenMidRight][LoadFace][FID_GradoCorbin]Coin buys my blade, girl.[NL]Those books burn tonight![A][OpenMidLeft][LoadFace][FID_Amelia]You won't erase Grado's truth[NL]for blood money![A][X]
+
+## GRADO_MSG_SCN_CH05_BATTLE_CORBIN_OTHER
+[OpenMidRight][LoadFace][FID_GradoCorbin]Step aside! Nobody leaves this[NL]vault with those papers![A][X]
+
+## GRADO_MSG_SCN_CH05_BATTLE_CORBIN_DEFEAT
+[OpenMidRight][LoadFace][FID_GradoCorbin]Tch... not worth dying over[NL]old paper...[A][X]
+
+## GRADO_MSG_SCN_CH05_END_01_UNLOCKED
+[OpenMidLeft][LoadFace][FID_Knoll]The hall is ours, and Lyon's[NL]private lockbox survived intact.[A][OpenMidRight][LoadFace][FID_Amelia]Let us open his study tonight[NL]before marching to Renais.[A][X]
+
+## GRADO_MSG_SCN_CH05_END_01_LOCKED
+[OpenMidLeft][LoadFace][FID_Knoll]The fire claimed his private box,[NL]but the main archives are safe.[A][OpenMidRight][LoadFace][FID_Amelia]We carry what we saved and ride[NL]for the Renais border.[A][X]
+
+## GRADO_MSG_SCN_CH05X_OPEN_01_NARRATION
+Opening Lyon's lockbox awakens a[NL]fading memory echo of his study.[A][X]
+
+## GRADO_MSG_SCN_CH05X_OPEN_01_TALK
+[OpenMidLeft][LoadFace][FID_Knoll]These are not living foes - only[NL]phantoms clinging to his regret.[A][OpenMidRight][LoadFace][FID_Amelia]Let us clear the hall and read[NL]every letter he never sent.[A][X]
+
+## GRADO_MSG_SCN_CH05X_LETTER_A
+Letter I: Lyon wrote of saving[NL]Grado before the quake struck.[A][X]
+
+## GRADO_MSG_SCN_CH05X_LETTER_B
+Letter II: An unsent apology to[NL]those who would rebuild after him.[A][X]
+
+## GRADO_MSG_SCN_CH05X_LETTERS_ALL
+Final letter read. Found an Energy[NL]Ring resting on Lyon's desk.[A][X]
+
+## GRADO_MSG_SCN_CH05X_OMEN_PERSUADE
+The echo borrows Lyon's gentle[NL]voice, begging them to stop.[A][X]
+
+## GRADO_MSG_SCN_CH05X_CHEST
+Recovered 1,000 gold sealed in[NL]the phantom study chest.[A][X]
+
+## GRADO_MSG_SCN_CH05X_BATTLE_ECHO_KNOLL
+[OpenMidRight][LoadFace][FID_GradoEcho]Knoll... why walk into sorrow[NL]again when I can shoulder it?[A][OpenMidLeft][LoadFace][FID_Knoll]You are only his shadow. The true[NL]prince asked us to live on.[A][X]
+
+## GRADO_MSG_SCN_CH05X_BATTLE_ECHO_OTHER
+[OpenMidRight][LoadFace][FID_GradoEcho]Stay within the quiet study...[NL]Nothing outside can hurt you.[A][X]
+
+## GRADO_MSG_SCN_CH05X_BATTLE_ECHO_DEFEAT
+[OpenMidRight][LoadFace][FID_GradoEcho]Then... carry my wish forward[NL]into the morning...[A][X]
+
+## GRADO_MSG_SCN_CH05X_END_01
+[OpenMidLeft][LoadFace][FID_Knoll]The echo has faded. His final[NL]wish belongs to the living now.[A][OpenMidRight][LoadFace][FID_Amelia]We won't forget it. Onward to[NL]the Renais border envoy![A][X]
+
+## GRADO_MSG_SCN_CH06_OPEN_01_NARRATION
+At the western border road, an[NL]envoy party from Renais awaits.[A][X]
+
+## GRADO_MSG_SCN_CH06_OPEN_01_TALK
+[OpenRight][LoadFace][FID_Franz]Amelia! Vanessa, Neimi, and Colm[NL]are here to escort the envoys.[A][OpenMidLeft][LoadFace][FID_Amelia]Thank you, Franz! Let's clear the[NL]ambush and reach the waystation.[A][X]
+
+## GRADO_MSG_SCN_CH06_VILLAGE_NORTH
+Border farmers offered 1,000 gold[NL]to keep the trade road safe.[A][X]
+
+## GRADO_MSG_SCN_CH06_VILLAGE_SOUTH
+The southern shrine gifted a Mend[NL]staff for the escort troop.[A][X]
+
+## GRADO_MSG_SCN_CH06_OMEN_ECHO
+A hostile resonance whispers old[NL]wartime hatred along the road.[A][X]
+
+## GRADO_MSG_SCN_CH06_REINFORCE_WARN
+Ambushers are closing in from[NL]the eastern hills![A][X]
+
+## GRADO_MSG_SCN_CH06_CHOICE_RENAIS_PROMPT
+[OpenRight][LoadFace][FID_Franz]The waystation is secure. What[NL]terms shall Grado offer Renais?[A][OpenMidLeft][LoadFace][FID_Amelia]Our answer will shape how the[NL]border views Grado's future.[A][X]
+
+## GRADO_MSG_SCN_CH06_CHOICE_RENAIS_FULL
+Full Accord signed: Renais sends[NL]2,000 gold and joint patrols.[A][X]
+
+## GRADO_MSG_SCN_CH06_CHOICE_RENAIS_LIMITED
+Limited Pact signed: Grado keeps[NL]command and receives 1,000 gold.[A][X]
+
+## GRADO_MSG_SCN_CH06_CHOICE_RENAIS_DECLINE
+Foreign oversight declined. Grado[NL]walks its own hard road forward.[A][X]
+
+## GRADO_MSG_SCN_CH06_BATTLE_SELAS_AMELIA
+[OpenMidRight][LoadFace][FID_GradoSelas]Traitor! Selling Grado to Renais[NL]before the graves are cold![A][OpenMidLeft][LoadFace][FID_Amelia]Peace is not surrender - we are[NL]trying to keep our people alive![A][X]
+
+## GRADO_MSG_SCN_CH06_BATTLE_SELAS_OTHER
+[OpenMidRight][LoadFace][FID_GradoSelas]No Renais envoy leaves this road[NL]alive![A][X]
+
+## GRADO_MSG_SCN_CH06_BATTLE_SELAS_DEFEAT
+[OpenMidRight][LoadFace][FID_GradoSelas]Grado's pride... undone...[A][X]
+
+## GRADO_MSG_SCN_CH06_END_01
+[OpenMidLeft][LoadFace][FID_Amelia]The envoy talks are done. Next,[NL]word arrived from the highlands.[A][OpenMidRight][LoadFace][FID_Cormag]Glen's old squadron is dug in[NL]there. Let me speak to them.[A][X]
+
+## GRADO_MSG_SCN_CH07_OPEN_01_NARRATION
+Ballistae overlook the highland[NL]camp of Glen's former wyvern guard.[A][X]
+
+## GRADO_MSG_SCN_CH07_OPEN_01_TALK
+[OpenMidLeft][LoadFace][FID_Cormag]Oran and Falk are down there.[NL]Bring me close so I can call out.[A][OpenMidRight][LoadFace][FID_Amelia]We will watch the ballistae and[NL]break Delvin's command line![A][X]
+
+## GRADO_MSG_SCN_CH07_TALK_ORAN_CORMAG
+[OpenMidLeft][LoadFace][FID_Cormag]Oran! Lower your lances - Glen[NL]never asked you to die for pride![A][OpenMidRight][LoadFace][FID_GradoOran]Cormag... you speak with his[NL]voice. Squadron, stand down![A][X]
+
+## GRADO_MSG_SCN_CH07_TALK_FALK_CORMAG
+[OpenMidLeft][LoadFace][FID_Cormag]Falk, fly under our banner again.[NL]Grado still needs your wings.[A][OpenRight][LoadFace][FID_GradoFalk]If Glen's brother leads the wing,[NL]my lance is yours.[A][X]
+
+## GRADO_MSG_SCN_CH07_TALK_FALK_FAIL
+[OpenRight][LoadFace][FID_GradoFalk]Where is Cormag? Without Glen's[NL]blood, I take no orders here.[A][OpenMidLeft][LoadFace][FID_Amelia]He couldn't take the field...[NL]I'm sorry we couldn't reach you.[A][X]
+
+## GRADO_MSG_SCN_CH07_OMEN_GLORY
+At the command tent, a resonance[NL]hums with hollow martial glory.[A][X]
+
+## GRADO_MSG_SCN_CH07_REINFORCE_WARN
+Reserve wyvern riders are diving[NL]from the northern peaks![A][X]
+
+## GRADO_MSG_SCN_CH07_BALDRIC_WITHDRAW
+[OpenFarRight][LoadFace][FID_GradoBaldric]The camp is breaking... Delvin,[NL]hold them! I will rally the south![A][X]
+
+## GRADO_MSG_SCN_CH07_BATTLE_DELVIN_CORMAG
+[OpenMidRight][LoadFace][FID_GradoDelvin]You dare call yourself Glen's[NL]brother while bowing to rebels?![A][OpenMidLeft][LoadFace][FID_Cormag]I bow to the people of Grado - [NL]never to your blind pride![A][X]
+
+## GRADO_MSG_SCN_CH07_BATTLE_DELVIN_OTHER
+[OpenMidRight][LoadFace][FID_GradoDelvin]Our wyverns will never yield the[NL]highlands![A][X]
+
+## GRADO_MSG_SCN_CH07_BATTLE_DELVIN_DEFEAT
+[OpenMidRight][LoadFace][FID_GradoDelvin]Ghh... even the sky... turns[NL]against the old banner...[A][X]
+
+## GRADO_MSG_SCN_CH07_END_01_KEPT
+Glen's old guard lowered their[NL]lances and joined the rebuild.[A][X]
+
+## GRADO_MSG_SCN_CH07_END_01_LOW
+The camp fell after bitter battle;[NL]only a handful returned to rank.[A][X]
+
+## GRADO_MSG_SCN_CH08_OPEN_01_NARRATION
+Rebels led by quartermaster Krahl[NL]have seized the Salt Road customs.[A][X]
+
+## GRADO_MSG_SCN_CH08_OPEN_01_TALK
+[OpenMidLeft][LoadFace][FID_Amelia]Three strongholds across the river[NL]and Krahl holds the customs gate.[A][OpenMidRight][LoadFace][FID_Duessel]Split carefully across the bridges[NL]and protect the supply convoy![A][X]
+
+## GRADO_MSG_SCN_CH08_TALK_HALRIC
+[OpenLeft][LoadFace][FID_GradoHalric]You're here to clear Krahl's toll[NL]gang? Count my axe in![A][OpenMidRight][LoadFace][FID_Amelia]Welcome aboard, Halric! Help us[NL]reopen the road for the towns.[A][X]
+
+## GRADO_MSG_SCN_CH08_VILLAGE
+Salt-road merchants donated 800[NL]gold to the liberation column.[A][X]
+
+## GRADO_MSG_SCN_CH08_CHEST
+Opened the customs side chest:[NL]obtained 1,000 gold.[A][X]
+
+## GRADO_MSG_SCN_CH08_TAXPOST
+Customs treasury seized: recovered[NL]2,000 gold and a Master Seal![A][X]
+
+## GRADO_MSG_SCN_CH08_OMEN_LEDGER
+Forged toll seals pulse with dark[NL]resonance along the bridge.[A][X]
+
+## GRADO_MSG_SCN_CH08_REINFORCE_WARN
+Raiders are crossing from the[NL]northern customs road![A][X]
+
+## GRADO_MSG_SCN_CH08_CHOICE_SALTROAD_PROMPT
+[OpenMidLeft][LoadFace][FID_Amelia]The customs post is ours. How[NL]shall we govern the Salt Road?[A][OpenLeft][LoadFace][FID_GradoHalric]Every merchant and worker is[NL]waiting for your decree.[A][X]
+
+## GRADO_MSG_SCN_CH08_CHOICE_SALTROAD_SUPPRESS
+Direct Rule decreed: central tax[NL]officers assume Salt Road control.[A][X]
+
+## GRADO_MSG_SCN_CH08_CHOICE_SALTROAD_CONCEDE
+Shared Charter signed: tariffs cut[NL]and guild patrols share the road.[A][X]
+
+## GRADO_MSG_SCN_CH08_CHOICE_SALTROAD_AUTONOMY
+Local Autonomy granted: Salt Road[NL]towns govern their own trade.[A][X]
+
+## GRADO_MSG_SCN_CH08_BATTLE_KRAHL_AMELIA
+[OpenMidRight][LoadFace][FID_GradoKrahl]Who feeds the army when the capital[NL]collapses? Salt and steel - mine![A][OpenMidLeft][LoadFace][FID_Amelia]Starving towns to build your own[NL]fief ends right here, Krahl![A][X]
+
+## GRADO_MSG_SCN_CH08_BATTLE_KRAHL_OTHER
+[OpenMidRight][LoadFace][FID_GradoKrahl]Try taking my customs gate and[NL]taste steel![A][X]
+
+## GRADO_MSG_SCN_CH08_KRAHL_WITHDRAW
+[OpenMidRight][LoadFace][FID_GradoKrahl]Grr... too many of 'em! Pull back[NL]north - this road isn't settled yet![A][X]
+
+## GRADO_MSG_SCN_CH08_END_01
+[OpenMidLeft][LoadFace][FID_Amelia]The Salt Road is open again.[NL]Grado's heartland can breathe.[A][OpenMidRight][LoadFace][FID_Knoll]Yet the resonance grows deeper to[NL]the south. Our true test awaits.[A][X]
+
+## GRADO_MSG_SCN_M3_GAMEOVER_AMELIA
+[OpenMidLeft][LoadFace][FID_Amelia]No... not here... Grado still[NL]needs us...[A][X]
+
+## GRADO_MSG_SCN_M3_DEATH_VERA
+[OpenLeft][LoadFace][FID_GradoVera]The scrolls... please keep the[NL]records safe...[A][X]
+
+## GRADO_MSG_SCN_M3_DEATH_FALK
+[OpenRight][LoadFace][FID_GradoFalk]General Glen... I flew as far[NL]as these wings could carry me...[A][X]
+
+## GRADO_MSG_SCN_M3_DEATH_HALRIC
+[OpenLeft][LoadFace][FID_GradoHalric]Keep the road open... for the[NL]townsfolk...[A][X]

@@ -761,6 +761,564 @@
           "scripts.assets"
         ]
       }
+    },
+    {
+      "id": "GRADO_CH05_MAP",
+      "kind": "chapter-map-layout",
+      "sources": [
+        "graphics/map/layout/grado/CH05.mar",
+        "graphics/map/layout/grado/CH05.json"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "mar",
+        "compression": "lz77"
+      },
+      "ownership": {
+        "seam": "chapter-data-asset-table",
+        "tableSource": "src/data/data_8B363C.c",
+        "chapterSettings": "src/data/chapter_settings.json",
+        "chapterSettingsIndex": 5,
+        "mainLayerId": 27,
+        "symbol": "Ch5XMap",
+        "consumer": "GetChapterMapPointer"
+      },
+      "resources": {
+        "mapWidth": 17,
+        "mapHeight": 12,
+        "mapBufferBytes": 2048
+      },
+      "provenance": {
+        "origin": "original Grado M3 map CH05 (#331)",
+        "license": "No legal-review decision is encoded by this technical record.",
+        "modifications": "Authored directly for TileConfiguration1 metatiles.",
+        "tools": [
+          "scripts.assets",
+          "scripts/mar_to_map.py"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_CH05X_MAP",
+      "kind": "chapter-map-layout",
+      "sources": [
+        "graphics/map/layout/grado/CH05X.mar",
+        "graphics/map/layout/grado/CH05X.json"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "mar",
+        "compression": "lz77"
+      },
+      "ownership": {
+        "seam": "chapter-data-asset-table",
+        "tableSource": "src/data/data_8B363C.c",
+        "chapterSettings": "src/data/chapter_settings.json",
+        "chapterSettingsIndex": 6,
+        "mainLayerId": 31,
+        "symbol": "Ch5Map",
+        "consumer": "GetChapterMapPointer"
+      },
+      "resources": {
+        "mapWidth": 15,
+        "mapHeight": 11,
+        "mapBufferBytes": 2048
+      },
+      "provenance": {
+        "origin": "original Grado M3 map CH05X (#331)",
+        "license": "No legal-review decision is encoded by this technical record.",
+        "modifications": "Authored directly for TileConfiguration1 metatiles.",
+        "tools": [
+          "scripts.assets",
+          "scripts/mar_to_map.py"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_CH06_MAP",
+      "kind": "chapter-map-layout",
+      "sources": [
+        "graphics/map/layout/grado/CH06.mar",
+        "graphics/map/layout/grado/CH06.json"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "mar",
+        "compression": "lz77"
+      },
+      "ownership": {
+        "seam": "chapter-data-asset-table",
+        "tableSource": "src/data/data_8B363C.c",
+        "chapterSettings": "src/data/chapter_settings.json",
+        "chapterSettingsIndex": 7,
+        "mainLayerId": 34,
+        "symbol": "Ch6Map",
+        "consumer": "GetChapterMapPointer"
+      },
+      "resources": {
+        "mapWidth": 19,
+        "mapHeight": 12,
+        "mapBufferBytes": 2048
+      },
+      "provenance": {
+        "origin": "original Grado M3 map CH06 (#331)",
+        "license": "No legal-review decision is encoded by this technical record.",
+        "modifications": "Authored directly for TileConfiguration1 metatiles.",
+        "tools": [
+          "scripts.assets",
+          "scripts/mar_to_map.py"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_CH07_MAP",
+      "kind": "chapter-map-layout",
+      "sources": [
+        "graphics/map/layout/grado/CH07.mar",
+        "graphics/map/layout/grado/CH07.json"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "mar",
+        "compression": "lz77"
+      },
+      "ownership": {
+        "seam": "chapter-data-asset-table",
+        "tableSource": "src/data/data_8B363C.c",
+        "chapterSettings": "src/data/chapter_settings.json",
+        "chapterSettingsIndex": 8,
+        "mainLayerId": 37,
+        "symbol": "Ch7Map",
+        "consumer": "GetChapterMapPointer"
+      },
+      "resources": {
+        "mapWidth": 17,
+        "mapHeight": 13,
+        "mapBufferBytes": 2048
+      },
+      "provenance": {
+        "origin": "original Grado M3 map CH07 (#331)",
+        "license": "No legal-review decision is encoded by this technical record.",
+        "modifications": "Authored directly for TileConfiguration1 metatiles.",
+        "tools": [
+          "scripts.assets",
+          "scripts/mar_to_map.py"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_CH08_MAP",
+      "kind": "chapter-map-layout",
+      "sources": [
+        "graphics/map/layout/grado/CH08.mar",
+        "graphics/map/layout/grado/CH08.json"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "mar",
+        "compression": "lz77"
+      },
+      "ownership": {
+        "seam": "chapter-data-asset-table",
+        "tableSource": "src/data/data_8B363C.c",
+        "chapterSettings": "src/data/chapter_settings.json",
+        "chapterSettingsIndex": 9,
+        "mainLayerId": 40,
+        "symbol": "Ch8Map",
+        "consumer": "GetChapterMapPointer"
+      },
+      "resources": {
+        "mapWidth": 19,
+        "mapHeight": 14,
+        "mapBufferBytes": 2048
+      },
+      "provenance": {
+        "origin": "original Grado M3 map CH08 (#331)",
+        "license": "No legal-review decision is encoded by this technical record.",
+        "modifications": "Authored directly for TileConfiguration1 metatiles.",
+        "tools": [
+          "scripts.assets",
+          "scripts/mar_to_map.py"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_VERA_PORTRAIT",
+      "kind": "formatted-portrait-package",
+      "sources": [
+        "graphics/portraits/grado/vera/vera.png",
+        "graphics/portraits/grado/vera/metadata.json",
+        "graphics/portraits/grado/vera/vera.pal"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "fe7-fe8-formatted-png",
+        "adapterVersion": 1,
+        "jascSidecar": true
+      },
+      "ownership": {
+        "seam": "portrait-data-table",
+        "tableSource": "src/portrait_data.c",
+        "registrySource": "assets/portrait_registry.json",
+        "portraitId": 53,
+        "symbol": "GradoVera",
+        "consumer": "GetPortraitData"
+      },
+      "resources": {
+        "sheetWidth": 128,
+        "sheetHeight": 112,
+        "paletteColors": 16,
+        "mainBytes": 2880,
+        "minimugBytes": 512,
+        "eyeFrameBytes": 256,
+        "mouthFrameBytes": 256
+      },
+      "provenance": {
+        "origin": "original AI-assisted GBA portrait for vera (#534 / #331)",
+        "license": "Repository provenance is recorded separately; this is not legal clearance.",
+        "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
+        "tools": [
+          "image_generation",
+          "Pillow",
+          "scripts.assets"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_CORBIN_PORTRAIT",
+      "kind": "formatted-portrait-package",
+      "sources": [
+        "graphics/portraits/grado/corbin/corbin.png",
+        "graphics/portraits/grado/corbin/metadata.json",
+        "graphics/portraits/grado/corbin/corbin.pal"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "fe7-fe8-formatted-png",
+        "adapterVersion": 1,
+        "jascSidecar": true
+      },
+      "ownership": {
+        "seam": "portrait-data-table",
+        "tableSource": "src/portrait_data.c",
+        "registrySource": "assets/portrait_registry.json",
+        "portraitId": 54,
+        "symbol": "GradoCorbin",
+        "consumer": "GetPortraitData"
+      },
+      "resources": {
+        "sheetWidth": 128,
+        "sheetHeight": 112,
+        "paletteColors": 16,
+        "mainBytes": 2880,
+        "minimugBytes": 512,
+        "eyeFrameBytes": 256,
+        "mouthFrameBytes": 256
+      },
+      "provenance": {
+        "origin": "original AI-assisted GBA portrait for corbin (#534 / #331)",
+        "license": "Repository provenance is recorded separately; this is not legal clearance.",
+        "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
+        "tools": [
+          "image_generation",
+          "Pillow",
+          "scripts.assets"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_ECHO_PORTRAIT",
+      "kind": "formatted-portrait-package",
+      "sources": [
+        "graphics/portraits/grado/echo/echo.png",
+        "graphics/portraits/grado/echo/metadata.json",
+        "graphics/portraits/grado/echo/echo.pal"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "fe7-fe8-formatted-png",
+        "adapterVersion": 1,
+        "jascSidecar": true
+      },
+      "ownership": {
+        "seam": "portrait-data-table",
+        "tableSource": "src/portrait_data.c",
+        "registrySource": "assets/portrait_registry.json",
+        "portraitId": 55,
+        "symbol": "GradoEcho",
+        "consumer": "GetPortraitData"
+      },
+      "resources": {
+        "sheetWidth": 128,
+        "sheetHeight": 112,
+        "paletteColors": 16,
+        "mainBytes": 2880,
+        "minimugBytes": 512,
+        "eyeFrameBytes": 256,
+        "mouthFrameBytes": 256
+      },
+      "provenance": {
+        "origin": "original AI-assisted GBA portrait for echo (#534 / #331)",
+        "license": "Repository provenance is recorded separately; this is not legal clearance.",
+        "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
+        "tools": [
+          "image_generation",
+          "Pillow",
+          "scripts.assets"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_SELAS_PORTRAIT",
+      "kind": "formatted-portrait-package",
+      "sources": [
+        "graphics/portraits/grado/selas/selas.png",
+        "graphics/portraits/grado/selas/metadata.json",
+        "graphics/portraits/grado/selas/selas.pal"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "fe7-fe8-formatted-png",
+        "adapterVersion": 1,
+        "jascSidecar": true
+      },
+      "ownership": {
+        "seam": "portrait-data-table",
+        "tableSource": "src/portrait_data.c",
+        "registrySource": "assets/portrait_registry.json",
+        "portraitId": 57,
+        "symbol": "GradoSelas",
+        "consumer": "GetPortraitData"
+      },
+      "resources": {
+        "sheetWidth": 128,
+        "sheetHeight": 112,
+        "paletteColors": 16,
+        "mainBytes": 2880,
+        "minimugBytes": 512,
+        "eyeFrameBytes": 256,
+        "mouthFrameBytes": 256
+      },
+      "provenance": {
+        "origin": "original AI-assisted GBA portrait for selas (#534 / #331)",
+        "license": "Repository provenance is recorded separately; this is not legal clearance.",
+        "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
+        "tools": [
+          "image_generation",
+          "Pillow",
+          "scripts.assets"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_FALK_PORTRAIT",
+      "kind": "formatted-portrait-package",
+      "sources": [
+        "graphics/portraits/grado/falk/falk.png",
+        "graphics/portraits/grado/falk/metadata.json",
+        "graphics/portraits/grado/falk/falk.pal"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "fe7-fe8-formatted-png",
+        "adapterVersion": 1,
+        "jascSidecar": true
+      },
+      "ownership": {
+        "seam": "portrait-data-table",
+        "tableSource": "src/portrait_data.c",
+        "registrySource": "assets/portrait_registry.json",
+        "portraitId": 58,
+        "symbol": "GradoFalk",
+        "consumer": "GetPortraitData"
+      },
+      "resources": {
+        "sheetWidth": 128,
+        "sheetHeight": 112,
+        "paletteColors": 16,
+        "mainBytes": 2880,
+        "minimugBytes": 512,
+        "eyeFrameBytes": 256,
+        "mouthFrameBytes": 256
+      },
+      "provenance": {
+        "origin": "original AI-assisted GBA portrait for falk (#534 / #331)",
+        "license": "Repository provenance is recorded separately; this is not legal clearance.",
+        "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
+        "tools": [
+          "image_generation",
+          "Pillow",
+          "scripts.assets"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_ORAN_PORTRAIT",
+      "kind": "formatted-portrait-package",
+      "sources": [
+        "graphics/portraits/grado/oran/oran.png",
+        "graphics/portraits/grado/oran/metadata.json",
+        "graphics/portraits/grado/oran/oran.pal"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "fe7-fe8-formatted-png",
+        "adapterVersion": 1,
+        "jascSidecar": true
+      },
+      "ownership": {
+        "seam": "portrait-data-table",
+        "tableSource": "src/portrait_data.c",
+        "registrySource": "assets/portrait_registry.json",
+        "portraitId": 59,
+        "symbol": "GradoOran",
+        "consumer": "GetPortraitData"
+      },
+      "resources": {
+        "sheetWidth": 128,
+        "sheetHeight": 112,
+        "paletteColors": 16,
+        "mainBytes": 2880,
+        "minimugBytes": 512,
+        "eyeFrameBytes": 256,
+        "mouthFrameBytes": 256
+      },
+      "provenance": {
+        "origin": "original AI-assisted GBA portrait for oran (#534 / #331)",
+        "license": "Repository provenance is recorded separately; this is not legal clearance.",
+        "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
+        "tools": [
+          "image_generation",
+          "Pillow",
+          "scripts.assets"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_DELVIN_PORTRAIT",
+      "kind": "formatted-portrait-package",
+      "sources": [
+        "graphics/portraits/grado/delvin/delvin.png",
+        "graphics/portraits/grado/delvin/metadata.json",
+        "graphics/portraits/grado/delvin/delvin.pal"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "fe7-fe8-formatted-png",
+        "adapterVersion": 1,
+        "jascSidecar": true
+      },
+      "ownership": {
+        "seam": "portrait-data-table",
+        "tableSource": "src/portrait_data.c",
+        "registrySource": "assets/portrait_registry.json",
+        "portraitId": 60,
+        "symbol": "GradoDelvin",
+        "consumer": "GetPortraitData"
+      },
+      "resources": {
+        "sheetWidth": 128,
+        "sheetHeight": 112,
+        "paletteColors": 16,
+        "mainBytes": 2880,
+        "minimugBytes": 512,
+        "eyeFrameBytes": 256,
+        "mouthFrameBytes": 256
+      },
+      "provenance": {
+        "origin": "original AI-assisted GBA portrait for delvin (#534 / #331)",
+        "license": "Repository provenance is recorded separately; this is not legal clearance.",
+        "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
+        "tools": [
+          "image_generation",
+          "Pillow",
+          "scripts.assets"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_HALRIC_PORTRAIT",
+      "kind": "formatted-portrait-package",
+      "sources": [
+        "graphics/portraits/grado/halric/halric.png",
+        "graphics/portraits/grado/halric/metadata.json",
+        "graphics/portraits/grado/halric/halric.pal"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "fe7-fe8-formatted-png",
+        "adapterVersion": 1,
+        "jascSidecar": true
+      },
+      "ownership": {
+        "seam": "portrait-data-table",
+        "tableSource": "src/portrait_data.c",
+        "registrySource": "assets/portrait_registry.json",
+        "portraitId": 61,
+        "symbol": "GradoHalric",
+        "consumer": "GetPortraitData"
+      },
+      "resources": {
+        "sheetWidth": 128,
+        "sheetHeight": 112,
+        "paletteColors": 16,
+        "mainBytes": 2880,
+        "minimugBytes": 512,
+        "eyeFrameBytes": 256,
+        "mouthFrameBytes": 256
+      },
+      "provenance": {
+        "origin": "original AI-assisted GBA portrait for halric (#534 / #331)",
+        "license": "Repository provenance is recorded separately; this is not legal clearance.",
+        "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
+        "tools": [
+          "image_generation",
+          "Pillow",
+          "scripts.assets"
+        ]
+      }
+    },
+    {
+      "id": "GRADO_KRAHL_PORTRAIT",
+      "kind": "formatted-portrait-package",
+      "sources": [
+        "graphics/portraits/grado/krahl/krahl.png",
+        "graphics/portraits/grado/krahl/metadata.json",
+        "graphics/portraits/grado/krahl/krahl.pal"
+      ],
+      "dependsOn": [],
+      "options": {
+        "format": "fe7-fe8-formatted-png",
+        "adapterVersion": 1,
+        "jascSidecar": true
+      },
+      "ownership": {
+        "seam": "portrait-data-table",
+        "tableSource": "src/portrait_data.c",
+        "registrySource": "assets/portrait_registry.json",
+        "portraitId": 62,
+        "symbol": "GradoKrahl",
+        "consumer": "GetPortraitData"
+      },
+      "resources": {
+        "sheetWidth": 128,
+        "sheetHeight": 112,
+        "paletteColors": 16,
+        "mainBytes": 2880,
+        "minimugBytes": 512,
+        "eyeFrameBytes": 256,
+        "mouthFrameBytes": 256
+      },
+      "provenance": {
+        "origin": "original AI-assisted GBA portrait for krahl (#534 / #331)",
+        "license": "Repository provenance is recorded separately; this is not legal clearance.",
+        "modifications": "Quantized to 16-color GBA RGB555 indexed 128x112 sheet with verified talk, half-blink, full-blink, and 32x32 minimug frames.",
+        "tools": [
+          "image_generation",
+          "Pillow",
+          "scripts.assets"
+        ]
+      }
     }
   ]
 }

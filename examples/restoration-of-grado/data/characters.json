@@ -306,36 +306,34 @@
     },
     {
       "character": "CHARACTER_GARCIA",
-      "nameTextId": 539,
-      "descTextId": 631,
+      "nameTextId": 3644,
+      "descTextId": 3653,
       "defaultClass": "CLASS_FIGHTER",
-      "portrait": 14,
-      "affinity": "UNIT_AFFIN_FIRE",
+      "portrait": 61,
+      "affinity": "UNIT_AFFIN_ANIMA",
       "sortOrder": 13,
-      "baseLevel": 4,
+      "baseLevel": 5,
       "base": {
-        "hp": 8,
-        "pow": 3,
-        "skl": 5,
-        "spd": 3,
-        "def": 3,
-        "res": 1,
-        "lck": 3,
-        "con": 3
+        "hp": 6,
+        "pow": 4,
+        "skl": 2,
+        "spd": 2,
+        "def": 1,
+        "con": 3,
+        "lck": 2
       },
       "baseRanks": {
-        "ITYPE_AXE": "WPN_EXP_C"
+        "ITYPE_AXE": "WPN_EXP_D"
       },
       "growth": {
-        "hp": 80,
-        "pow": 65,
-        "skl": 40,
-        "spd": 20,
+        "hp": 85,
+        "pow": 55,
+        "skl": 35,
+        "spd": 35,
         "def": 25,
         "res": 15,
-        "lck": 40
+        "lck": 25
       },
-      "supportData": "SupportData_Garcia",
       "visitGroup": 1
     },
     {
@@ -549,37 +547,35 @@
     },
     {
       "character": "CHARACTER_KYLE",
-      "nameTextId": 546,
-      "descTextId": 638,
-      "defaultClass": "CLASS_CAVALIER",
-      "portrait": 24,
-      "affinity": "UNIT_AFFIN_ICE",
+      "nameTextId": 3641,
+      "descTextId": 3650,
+      "defaultClass": "CLASS_WYVERN_RIDER",
+      "portrait": 58,
+      "affinity": "UNIT_AFFIN_WIND",
       "sortOrder": 4,
-      "baseLevel": 6,
+      "baseLevel": 7,
       "base": {
-        "hp": 5,
-        "pow": 4,
+        "hp": 8,
+        "pow": 6,
         "skl": 4,
-        "spd": 2,
-        "def": 3,
+        "spd": 3,
+        "def": 5,
         "res": 1,
-        "lck": 6,
-        "con": 1
+        "con": 2,
+        "lck": 3
       },
       "baseRanks": {
-        "ITYPE_SWORD": "WPN_EXP_D",
         "ITYPE_LANCE": "WPN_EXP_C"
       },
       "growth": {
-        "hp": 90,
+        "hp": 80,
         "pow": 50,
         "skl": 40,
         "spd": 40,
-        "def": 25,
-        "res": 20,
-        "lck": 20
+        "def": 40,
+        "res": 15,
+        "lck": 25
       },
-      "supportData": "SupportData_Kyle",
       "visitGroup": 3
     },
     {
@@ -1070,41 +1066,38 @@
     },
     {
       "character": "CHARACTER_SYRENE",
-      "nameTextId": 562,
-      "descTextId": 653,
-      "defaultClass": "CLASS_FALCON_KNIGHT",
-      "portrait": 43,
-      "affinity": "UNIT_AFFIN_THUNDER",
+      "nameTextId": 3637,
+      "descTextId": 3646,
+      "defaultClass": "CLASS_MAGE_F",
+      "portrait": 53,
+      "affinity": "UNIT_AFFIN_LIGHT",
       "sortOrder": 35,
-      "baseLevel": 1,
+      "baseLevel": 3,
       "base": {
-        "hp": 7,
-        "pow": 6,
-        "skl": 6,
-        "spd": 8,
-        "def": 5,
-        "res": 8,
-        "lck": 12,
-        "con": 1
+        "hp": 2,
+        "pow": 2,
+        "skl": 1,
+        "spd": 3,
+        "def": 1,
+        "res": 1,
+        "con": 3,
+        "lck": 3
       },
       "baseRanks": {
-        "ITYPE_SWORD": "WPN_EXP_C",
-        "ITYPE_LANCE": "WPN_EXP_A"
+        "ITYPE_ANIMA": "WPN_EXP_D"
       },
       "growth": {
-        "hp": 70,
-        "pow": 40,
-        "skl": 50,
-        "spd": 60,
+        "hp": 55,
+        "pow": 50,
+        "skl": 45,
+        "spd": 45,
         "def": 20,
-        "res": 50,
-        "lck": 30
+        "res": 45,
+        "lck": 35
       },
       "attributes": [
-        "CA_FEMALE",
-        "CA_TRIANGLEATTACK_PEGASI"
+        "CA_FEMALE"
       ],
-      "supportData": "SupportData_Syrene",
       "visitGroup": 10
     },
     {
@@ -2154,23 +2147,24 @@
     },
     {
       "character": "CHARACTER_NOVALA",
-      "nameTextId": 573,
-      "descTextId": 664,
-      "defaultClass": "CLASS_SHAMAN",
+      "nameTextId": 3638,
+      "descTextId": 3647,
+      "defaultClass": "CLASS_MERCENARY",
       "portrait": 54,
       "affinity": "UNIT_AFFIN_FIRE",
       "baseLevel": 10,
       "base": {
-        "hp": 12,
-        "pow": 8,
-        "skl": 7,
-        "spd": 4,
-        "def": 3,
-        "res": 5,
-        "lck": 7
+        "hp": 18,
+        "pow": 9,
+        "skl": 6,
+        "spd": 5,
+        "def": 5,
+        "res": 4,
+        "con": 4,
+        "lck": 5
       },
       "baseRanks": {
-        "ITYPE_DARK": "WPN_EXP_C"
+        "ITYPE_SWORD": "WPN_EXP_C"
       },
       "growth": {
         "hp": 85,
@@ -2187,24 +2181,24 @@
     },
     {
       "character": "CHARACTER_MURRAY",
-      "nameTextId": 574,
-      "descTextId": 665,
-      "defaultClass": "CLASS_CAVALIER",
+      "nameTextId": 3639,
+      "descTextId": 3648,
+      "defaultClass": "CLASS_SHAMAN",
       "portrait": 55,
       "affinity": "UNIT_AFFIN_LIGHT",
-      "baseLevel": 12,
+      "baseLevel": 9,
       "base": {
-        "hp": 12,
-        "pow": 3,
-        "skl": 7,
-        "spd": 5,
-        "def": 1,
+        "hp": 18,
+        "pow": 10,
+        "skl": 8,
+        "spd": 6,
+        "def": 4,
         "res": 6,
-        "lck": 7
+        "con": 1
       },
       "baseRanks": {
-        "ITYPE_SWORD": "WPN_EXP_C",
-        "ITYPE_LANCE": "WPN_EXP_B"
+        "ITYPE_DARK": "WPN_EXP_C",
+        "ITYPE_LIGHT": "WPN_EXP_D"
       },
       "growth": {
         "hp": 85,
@@ -2255,23 +2249,23 @@
     },
     {
       "character": "CHARACTER_BINKS",
-      "nameTextId": 576,
-      "descTextId": 667,
-      "defaultClass": "CLASS_WARRIOR",
+      "nameTextId": 3640,
+      "descTextId": 3649,
+      "defaultClass": "CLASS_ARCHER",
       "portrait": 57,
       "affinity": "UNIT_AFFIN_DARK",
-      "baseLevel": 5,
+      "baseLevel": 11,
       "base": {
-        "hp": 14,
-        "pow": 8,
-        "skl": 5,
-        "spd": 2,
-        "def": 7,
-        "res": 8,
-        "lck": 3
+        "hp": 16,
+        "pow": 9,
+        "skl": 10,
+        "spd": 8,
+        "def": 4,
+        "res": 3,
+        "con": 3,
+        "lck": 4
       },
       "baseRanks": {
-        "ITYPE_AXE": "WPN_EXP_B",
         "ITYPE_BOW": "WPN_EXP_C"
       },
       "growth": {
@@ -2353,26 +2347,24 @@
     },
     {
       "character": "CHARACTER_AIAS",
-      "nameTextId": 578,
-      "descTextId": 669,
-      "defaultClass": "CLASS_GREAT_KNIGHT",
+      "nameTextId": 3642,
+      "descTextId": 3651,
+      "defaultClass": "CLASS_WYVERN_RIDER",
       "portrait": 59,
       "affinity": "UNIT_AFFIN_ANIMA",
-      "baseLevel": 10,
+      "baseLevel": 8,
       "base": {
-        "hp": 25,
-        "pow": 10,
-        "skl": 7,
-        "spd": 4,
-        "def": 8,
-        "res": 9,
-        "lck": 11,
-        "con": 1
+        "hp": 10,
+        "pow": 6,
+        "skl": 6,
+        "spd": 5,
+        "def": 4,
+        "res": 1,
+        "con": 1,
+        "lck": 3
       },
       "baseRanks": {
-        "ITYPE_SWORD": "WPN_EXP_A",
-        "ITYPE_LANCE": "WPN_EXP_B",
-        "ITYPE_AXE": "WPN_EXP_B"
+        "ITYPE_LANCE": "WPN_EXP_C"
       },
       "growth": {
         "hp": 85,
@@ -2389,23 +2381,24 @@
     },
     {
       "character": "CHARACTER_CARLYLE",
-      "nameTextId": 579,
-      "descTextId": 670,
-      "defaultClass": "CLASS_SWORDMASTER",
+      "nameTextId": 3643,
+      "descTextId": 3652,
+      "defaultClass": "CLASS_WYVERN_RIDER",
       "portrait": 60,
       "affinity": "UNIT_AFFIN_FIRE",
       "baseLevel": 11,
       "base": {
-        "hp": 20,
-        "pow": 6,
-        "skl": 6,
-        "spd": 8,
-        "def": 4,
-        "res": 8,
-        "lck": 8
+        "hp": 18,
+        "pow": 9,
+        "skl": 9,
+        "spd": 7,
+        "def": 7,
+        "res": 3,
+        "con": 3,
+        "lck": 4
       },
       "baseRanks": {
-        "ITYPE_SWORD": "WPN_EXP_A"
+        "ITYPE_LANCE": "WPN_EXP_B"
       },
       "growth": {
         "hp": 85,
@@ -2613,23 +2606,24 @@
     },
     {
       "character": "CHARACTER_GHEB",
-      "nameTextId": 583,
-      "descTextId": 673,
+      "nameTextId": 3645,
+      "descTextId": 3654,
       "defaultClass": "CLASS_WARRIOR",
-      "portrait": 61,
+      "portrait": 62,
       "affinity": "UNIT_AFFIN_THUNDER",
-      "baseLevel": 5,
+      "baseLevel": 8,
       "base": {
-        "hp": 17,
+        "hp": 16,
         "pow": 10,
-        "skl": 3,
-        "def": 8,
-        "res": 5,
-        "lck": 1,
-        "con": 3
+        "skl": 7,
+        "spd": 4,
+        "def": 6,
+        "res": 4,
+        "con": 2,
+        "lck": 5
       },
       "baseRanks": {
-        "ITYPE_AXE": "WPN_EXP_A",
+        "ITYPE_AXE": "WPN_EXP_B",
         "ITYPE_BOW": "WPN_EXP_D"
       },
       "growth": {

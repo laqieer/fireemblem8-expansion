@@ -1286,6 +1286,7 @@ int GradoChapterTitle_RenderToBuffer(u32 * dst64Tiles, u32 titleId);
 extern CONST_DATA struct ChapterEventGroup gGradoCh02Events;
 
 void CopyToPaletteBuffer(const void * src, int b, int size) { (void)src; (void)b; (void)size; }
+void UnitApplyBonusLevels(struct Unit * u, int n) { (void)u; (void)n; }
 void Decompress(const void * src, void * dst) { (void)src; (void)dst; }
 void CpuSet(const void * src, void * dst, u32 mode) { (void)src; (void)dst; (void)mode; }
 int MakeNewItem(int item) { return item & 0xFF; }
@@ -1554,7 +1555,7 @@ static void RunTestRound5Regressions(void)
         EXPECT(gActiveFont == &sTestSavedFont);
 
         /* Non-Grado chapter title ID falls back to native stock path. */
-        EXPECT(GradoChapterTitle_RenderToBuffer(bufCh00, 5) == FALSE);
+        EXPECT(GradoChapterTitle_RenderToBuffer(bufCh00, 10) == FALSE);
 
         /* Tile 0 (col 0 top) and Tile 32 (col 0 bottom) must remain strictly blank for BG_Fill. */
         for (i = 0; i < 8; i++)
