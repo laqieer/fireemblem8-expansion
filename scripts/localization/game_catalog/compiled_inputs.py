@@ -1339,14 +1339,16 @@ def _decode_eventscr_ir(
     root_ir = _get_ir(root_unit, root_symbol)
     labels_cache: dict[tuple[int, str], dict[int, int]] = {}
 
-    def _labels_for(unit_id: int, sym: str) -> dict[int, int]:
-        key = (unit_id, sym)
+    def _labels_for(unit_id: int, sym: str, entry_pc: int = 0) -> dict[int, int]:
+        key = (unit_id, sym, entry_pc)
         cached = labels_cache.get(key)
         if cached is not None:
             return cached
         tbl: dict[int, int] = {}
-        for pos, inst in enumerate(_get_ir(unit_id, sym)["insts"]):
-            if inst[0] == 0x08:  # EV_CMD_LABEL (Event09_Goto selects the first match)
+        insts_list = _get_ir(unit_id, sym)["insts"]
+        for pos in range(entry_pc, len(insts_list)):
+            inst = insts_list[pos]
+            if inst[0] == 0x08:  # EV_CMD_LABEL (Event09_Goto searches from pEventStart = entry_pc)
                 tbl.setdefault(inst[2], pos)
         labels_cache[key] = tbl
         return tbl
@@ -1389,9 +1391,9 @@ def _decode_eventscr_ir(
                                 changed = True
     live_slots = frozenset(live_set)
 
-    # State: (cur_unit, cur_sym, pc, call_stack, target_id, start_kind, cont, skipped, active_mode, text_mode, slots)
+    # State: (cur_unit, cur_sym, pc, cur_entry_pc, call_stack, target_id, start_kind, cont, skipped, active_mode, text_mode, slots)
     initial = (
-        root_unit, root_symbol, 0, (), None, None, 0, False,
+        root_unit, root_symbol, 0, 0, (), None, None, 0, False,
         int(EventTextMode.TALK), int(EventTextMode.TALK), (),
     )
     stack = [initial]
@@ -1443,7 +1445,7 @@ def _decode_eventscr_ir(
             continue
         visited.add(state)
         (
-            cur_unit, cur_sym, pc, call_stack, target_id, start_kind, cont, skipped,
+            cur_unit, cur_sym, pc, cur_entry_pc, call_stack, target_id, start_kind, cont, skipped,
             active_mode, text_mode, slots,
         ) = state
         steps += 1
@@ -1461,10 +1463,10 @@ def _decode_eventscr_ir(
                     f"(0x{cur_ir['undecodable_val']:08X})"
                 )
             if call_stack:
-                ret_unit, ret_sym, ret_pc = call_stack[-1]
+                ret_unit, ret_sym, ret_pc, ret_entry_pc = call_stack[-1]
                 stack.append((
-                    ret_unit, ret_sym, ret_pc, call_stack[:-1], target_id, start_kind, cont, skipped,
-                    active_mode, text_mode, slots,
+                    ret_unit, ret_sym, ret_pc, ret_entry_pc, call_stack[:-1], target_id, start_kind,
+                    cont, skipped, active_mode, text_mode, slots,
                 ))
             else:
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
@@ -1530,8 +1532,8 @@ def _decode_eventscr_ir(
                 if called_targets_out is not None:
                     called_targets_out.add(resolved_callee)
                 stack.append((
-                    callee_unit, callee_sym, entry_pc,
-                    (*call_stack, (cur_unit, cur_sym, pc + 1)),
+                    callee_unit, callee_sym, entry_pc, entry_pc,
+                    (*call_stack, (cur_unit, cur_sym, pc + 1, cur_entry_pc)),
                     target_id, start_kind, cont, skipped,
                     active_mode, text_mode, next_slots,
                 ))
@@ -1669,16 +1671,16 @@ def _decode_eventscr_ir(
             portraits.add(("WM_CLEARPORTRAIT", arg0, -1))
         elif cmd == 0x01:  # EV_CMD_END (ENDA=sub 0 returns from CALL; ENDB=sub 1 exits all)
             if sub == 0 and call_stack:
-                ret_unit, ret_sym, ret_pc = call_stack[-1]
+                ret_unit, ret_sym, ret_pc, ret_entry_pc = call_stack[-1]
                 stack.append((
-                    ret_unit, ret_sym, ret_pc, call_stack[:-1], target_id, start_kind, cont, skipped,
-                    active_mode, text_mode, next_slots,
+                    ret_unit, ret_sym, ret_pc, ret_entry_pc, call_stack[:-1], target_id, start_kind,
+                    cont, skipped, active_mode, text_mode, next_slots,
                 ))
             else:
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
             continue
         elif cmd == 0x09:  # EV_CMD_GOTO
-            dest = _labels_for(cur_unit, cur_sym).get(arg0)
+            dest = _labels_for(cur_unit, cur_sym, cur_entry_pc).get(arg0)
             if dest is not None:
                 dest_pc = dest + 1
                 edge_slots = (
@@ -1687,8 +1689,8 @@ def _decode_eventscr_ir(
                     else next_slots
                 )
                 stack.append((
-                    cur_unit, cur_sym, dest_pc, call_stack, target_id, start_kind, cont, skipped,
-                    active_mode, text_mode, edge_slots,
+                    cur_unit, cur_sym, dest_pc, cur_entry_pc, call_stack, target_id, start_kind,
+                    cont, skipped, active_mode, text_mode, edge_slots,
                 ))
             else:
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
@@ -1714,7 +1716,7 @@ def _decode_eventscr_ir(
                             taken_skip = True
                         elif sub == 0:
                             taken_skip = False
-            dest = _labels_for(cur_unit, cur_sym).get(arg0)
+            dest = _labels_for(cur_unit, cur_sym, cur_entry_pc).get(arg0)
             if known_branch is not False and dest is not None:
                 dest_pc = dest + 1
                 edge_slots = (
@@ -1723,21 +1725,21 @@ def _decode_eventscr_ir(
                     else next_slots
                 )
                 stack.append((
-                    cur_unit, cur_sym, dest_pc, call_stack, target_id, start_kind, cont,
-                    skipped or (taken_skip is True),
+                    cur_unit, cur_sym, dest_pc, cur_entry_pc, call_stack, target_id, start_kind,
+                    cont, skipped or (taken_skip is True),
                     active_mode, text_mode, edge_slots,
                 ))
             if known_branch is not True:
                 stack.append((
-                    cur_unit, cur_sym, pc + 1, call_stack, target_id, start_kind, cont,
-                    skipped or (taken_skip is False),
+                    cur_unit, cur_sym, pc + 1, cur_entry_pc, call_stack, target_id, start_kind,
+                    cont, skipped or (taken_skip is False),
                     active_mode, text_mode, next_slots,
                 ))
             continue
 
         stack.append((
-            cur_unit, cur_sym, pc + 1, call_stack, target_id, start_kind, cont, skipped,
-            active_mode, text_mode, next_slots,
+            cur_unit, cur_sym, pc + 1, cur_entry_pc, call_stack, target_id, start_kind, cont,
+            skipped, active_mode, text_mode, next_slots,
         ))
 
     return (
