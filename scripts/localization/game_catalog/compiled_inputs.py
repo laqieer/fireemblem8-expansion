@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 import hashlib
 import json
 import os
@@ -43,6 +44,18 @@ class CompileContext(TypedDict):
     source_root: str
     linker: str
     units: list[CompileUnit]
+
+
+@dataclass(frozen=True)
+class RendererConstraint:
+    """Compiled Text consumer constraint preserving rendering mode and allocation together."""
+
+    style: str
+    max_pixels: int | None
+    max_lines: int | None = 1
+    strlen_sized: bool = False
+    bytewise_ascii: bool = False
+    sources: tuple[str, ...] = ()
 
 
 OBSERVATION_SCHEMA_VERSION = 50
@@ -11726,7 +11739,12 @@ def extract_renderer_observations(
     direct_system: dict[int, set[str]] = {}
     direct_system_widths: dict[int, int] = {}
     direct_system_strlen_ids: set[int] = set()
-    direct_ascii_ids: set[int] = set()
+    # Preserve per-consumer bytewise-ASCII rendering mode paired with each consumer's
+    # style and allocation so shared message IDs used by both Text_DrawStringASCII and
+    # localized Text_DrawString never merge width caps across modes (4932018013).
+    direct_ascii_constraints: dict[
+        int, dict[tuple[str, int | None, bool], set[str]]
+    ] = {}
     direct_system_max_lines: dict[int, int] = {}
 
     # Interprocedural active-font propagation (4930225571):
@@ -11875,11 +11893,18 @@ def extract_renderer_observations(
                     "single_line_ascii_talk",
                 ):
                     enc_label = enc_fn_i or "Text_DrawString"
-                    if enc_role_i in ("single_line_ascii_system", "single_line_ascii_talk"):
-                        direct_ascii_ids.add(tid)
+                    is_ascii_role = enc_role_i in (
+                        "single_line_ascii_system",
+                        "single_line_ascii_talk",
+                    )
+                    is_talk_role = enc_role_i in (
+                        "single_line_talk",
+                        "single_line_ascii_talk",
+                    )
+                    is_strlen_role = False
                     if isinstance(enc_px_i, int):
                         if enc_px_i == -4000000:
-                            direct_system_strlen_ids.add(tid)
+                            is_strlen_role = True
                             enc_px_i = None
                         elif enc_px_i <= -3000000:
                             raise CompiledInputError(
@@ -11896,38 +11921,43 @@ def extract_renderer_observations(
                                 f"{src}: {caller} -> {enc_label}({fn}) has out-of-range Text allocation/cursor "
                                 f"(remaining_px={enc_px_i}) for message ID 0x{tid:04X}"
                             )
-                    if enc_role_i in ("single_line_talk", "single_line_ascii_talk"):
+                    eff_px: int | None = enc_px_i if isinstance(enc_px_i, int) else None
+                    if caller in _CALLER_ENCLOSING_SYSTEM_PIXEL_LIMITS:
+                        c_cap = _CALLER_ENCLOSING_SYSTEM_PIXEL_LIMITS[caller]
+                        eff_px = c_cap if eff_px is None else min(eff_px, c_cap)
+                    if is_ascii_role:
+                        ascii_style = "talk" if is_talk_role else "system"
+                        reason_ascii = (
+                            f"{enc_label}({fn}) single-line bytewise-ASCII "
+                            f"{'Talk-font' if is_talk_role else 'system'} consumer in {src}"
+                        )
+                        direct_ascii_constraints.setdefault(tid, {}).setdefault(
+                            (ascii_style, eff_px, is_strlen_role), set()
+                        ).add(reason_ascii)
+                    elif is_talk_role:
+                        if is_strlen_role:
+                            direct_system_strlen_ids.add(tid)
                         direct_talk_single_line.setdefault(tid, set()).add(
                             f"{enc_label}({fn}) single-line Talk-font consumer in {src}"
                         )
-                        if isinstance(enc_px_i, int):
+                        if eff_px is not None:
                             prev_tk = direct_talk_single_line_widths.get(tid)
                             direct_talk_single_line_widths[tid] = (
-                                enc_px_i if prev_tk is None else min(prev_tk, enc_px_i)
-                            )
-                        if caller in _CALLER_ENCLOSING_SYSTEM_PIXEL_LIMITS:
-                            c_cap = _CALLER_ENCLOSING_SYSTEM_PIXEL_LIMITS[caller]
-                            prev_tk = direct_talk_single_line_widths.get(tid)
-                            direct_talk_single_line_widths[tid] = (
-                                c_cap if prev_tk is None else min(prev_tk, c_cap)
+                                eff_px if prev_tk is None else min(prev_tk, eff_px)
                             )
                     else:
+                        if is_strlen_role:
+                            direct_system_strlen_ids.add(tid)
                         direct_system.setdefault(tid, set()).add(
                             f"{enc_label}({fn}) system consumer in {src}"
                         )
                         direct_single_line_system.setdefault(tid, set()).add(
                             f"{enc_label}({fn}) single-line system consumer in {src}"
                         )
-                        if isinstance(enc_px_i, int):
+                        if eff_px is not None:
                             prev_sys = direct_system_widths.get(tid)
                             direct_system_widths[tid] = (
-                                enc_px_i if prev_sys is None else min(prev_sys, enc_px_i)
-                            )
-                        if caller in _CALLER_ENCLOSING_SYSTEM_PIXEL_LIMITS:
-                            c_cap = _CALLER_ENCLOSING_SYSTEM_PIXEL_LIMITS[caller]
-                            prev_sys = direct_system_widths.get(tid)
-                            direct_system_widths[tid] = (
-                                c_cap if prev_sys is None else min(prev_sys, c_cap)
+                                eff_px if prev_sys is None else min(prev_sys, eff_px)
                             )
             return
         if arg_index is None:
@@ -12424,7 +12454,27 @@ def extract_renderer_observations(
         "direct_system": {k: tuple(sorted(v)) for k, v in sorted(direct_system.items())},
         "direct_system_widths": dict(sorted(direct_system_widths.items())),
         "direct_system_strlen_ids": tuple(sorted(direct_system_strlen_ids)),
-        "direct_ascii_ids": tuple(sorted(direct_ascii_ids)),
+        "direct_ascii_constraints": {
+            tid: tuple(
+                RendererConstraint(
+                    style=style,
+                    max_pixels=max_px,
+                    max_lines=1,
+                    strlen_sized=is_strlen,
+                    bytewise_ascii=True,
+                    sources=tuple(sorted(reasons)),
+                )
+                for (style, max_px, is_strlen), reasons in sorted(
+                    cmap.items(),
+                    key=lambda kv: (
+                        kv[0][0],
+                        -1 if kv[0][1] is None else kv[0][1],
+                        kv[0][2],
+                    ),
+                )
+            )
+            for tid, cmap in sorted(direct_ascii_constraints.items())
+        },
         "direct_system_max_lines": dict(sorted(direct_system_max_lines.items())),
         "direct_single_line_system": {
             k: tuple(sorted(v)) for k, v in sorted(direct_single_line_system.items())

@@ -793,15 +793,20 @@ _NATIVE_CG_HANDLED_CONTROLS = frozenset((
 
 
 def _uses_bytewise_ascii_system_renderer(
-    metrics: WidthMetrics, renderer: TextRenderer
+    metrics: WidthMetrics,
+    renderer: TextRenderer,
+    *,
+    bytewise_ascii: bool = False,
 ) -> bool:
-    """Return True when System Text_DrawString routes to byte-wise Text_DrawStringASCII.
+    """Return True when Text rendering routes to byte-wise Text_DrawStringASCII.
 
     In src/fontgrp.c:407-410 & 814-850, Text_UsesLocalizedFont() is FALSE for English
-    even in multi-locale EU/CJK builds, so English TextRenderer.TEXT always draws bytes.
+    even in multi-locale EU/CJK builds, so English TextRenderer.TEXT always draws bytes;
+    direct Text_DrawStringASCII callers set bytewise_ascii=True for every locale.
     """
-    return renderer == TextRenderer.TEXT and (
-        metrics.is_native_english or metrics.locale == "en"
+    return bytewise_ascii or (
+        renderer == TextRenderer.TEXT
+        and (metrics.is_native_english or metrics.locale == "en")
     )
 
 
@@ -1073,6 +1078,125 @@ def insert_safe_line_breaks(
     return b"".join(chunks), len(insert_offsets)
 
 
+def _tokens_to_raw_bytes(
+    tokens: Sequence[StreamToken],
+    *,
+    native_english: bool,
+) -> bytes:
+    """Reconstruct raw pre-NUL bytes from tokens when validate_token_widths has no raw_payload."""
+    parts: list[bytes] = []
+    for tok in tokens:
+        if tok.kind == "end":
+            break
+        if tok.kind == "scalar" and tok.scalar is not None:
+            if tok.scalar == LEGACY_SJIS_SPACE_SCALAR and native_english:
+                parts.append(b"\x81\x40")
+            else:
+                parts.append(chr(tok.scalar).encode("utf-8"))
+        elif tok.kind == "control" and tok.control is not None:
+            if tok.control == 0x10 and tok.argument is not None:
+                parts.append(
+                    bytes((0x10, tok.argument & 0xFF, (tok.argument >> 8) & 0xFF))
+                )
+            else:
+                parts.append(bytes((tok.control,)))
+        elif tok.kind == "extended" and tok.scalar is not None:
+            if tok.argument is not None:
+                parts.append(bytes((0x80, tok.scalar, tok.argument)))
+            else:
+                parts.append(bytes((0x80, tok.scalar)))
+    return b"".join(parts)
+
+
+def _validate_bytewise_ascii_bytes(
+    raw_body: bytes,
+    *,
+    metrics: WidthMetrics,
+    max_pixels: int | None,
+    max_lines: int | None,
+    source_name: str,
+    strict_ascii_glyphs: bool = False,
+) -> Dict[str, int]:
+    """Validate raw bytes with exact src/fontgrp.c:Text_DrawStringASCII semantics.
+
+    Applies bytewise measurement consistently across scalars, controls, and
+    substitution opcodes (no dialogue-control or substitution dispatch), terminates
+    on NUL (0x00) and line-breaks on LF/CHAR_NEWLINE (0x01) even inside multi-byte
+    control sequences, and retains the atomic 16px U+3000 (E3 80 80) special case
+    when FE8_TEXT_UTF8_ENABLED is active (not native_english).
+    """
+    width = 0
+    line_count = 0
+    physical_row = 0
+    max_physical_row_used = 0
+    max_width = 0
+    saw_visible = False
+    idx = 0
+    end = len(raw_body)
+    while idx < end:
+        raw_byte = raw_body[idx]
+        if raw_byte == 0x00:
+            break
+        if raw_byte == 0x01:
+            if saw_visible:
+                max_width = max(max_width, width)
+                if max_pixels is not None and width > max_pixels:
+                    raise TextWidthContractError(
+                        f"{source_name}: rendered line is {width}px, exceeding {max_pixels}px"
+                    )
+                line_count += 1
+            physical_row += 1
+            width = 0
+            saw_visible = False
+            idx += 1
+            continue
+        if (
+            not metrics.is_native_english
+            and idx + 3 <= end
+            and raw_body[idx : idx + 3] == b"\xE3\x80\x80"
+        ):
+            glyph_w = 16
+            idx += 3
+        else:
+            if raw_byte in metrics.ascii_widths:
+                glyph_w = metrics.ascii_widths[raw_byte]
+            elif strict_ascii_glyphs:
+                raise TextWidthContractError(
+                    f"{source_name}: byte 0x{raw_byte:02X} has no glyph in runtime font "
+                    "for GetStringTextCenteredPos / GetStringTextLenASCII"
+                )
+            elif 0x3F in metrics.ascii_widths:
+                glyph_w = metrics.ascii_widths[0x3F]
+            else:
+                raise TextWidthContractError(
+                    f"{source_name}: fallback glyph '?' (U+003F) is absent from runtime font"
+                )
+            idx += 1
+        width += glyph_w
+        saw_visible = True
+        max_physical_row_used = max(max_physical_row_used, physical_row + 1)
+    if saw_visible:
+        max_width = max(max_width, width)
+        if max_pixels is not None and width > max_pixels:
+            raise TextWidthContractError(
+                f"{source_name}: rendered line is {width}px, exceeding {max_pixels}px"
+            )
+        line_count += 1
+    if max_pixels is not None and max_pixels <= 0 and max_physical_row_used > 0:
+        raise TextWidthContractError(
+            f"{source_name}: visible content cannot fit in {max_pixels}px allocation"
+        )
+    if max_lines is not None and max_physical_row_used > max_lines:
+        raise TextWidthContractError(
+            f"{source_name}: rendered row {max_physical_row_used}, exceeding "
+            f"{max_lines}-row capacity"
+        )
+    return {
+        "line_count": line_count,
+        "max_line_width": max_width,
+    }
+
+
 def validate_token_widths(
     tokens: Sequence[StreamToken],
     *,
@@ -1086,6 +1210,26 @@ def validate_token_widths(
     strict_ascii_glyphs: bool = False,
     bytewise_ascii: bool = False,
 ) -> Dict[str, int]:
+    if bytewise_ascii:
+        if raw_payload is not None:
+            last_body_end = 0
+            for tok in tokens:
+                if tok.kind == "end":
+                    break
+                last_body_end = max(last_body_end, tok.offset + tok.length)
+            raw_body = raw_payload[:last_body_end]
+        else:
+            raw_body = _tokens_to_raw_bytes(
+                tokens, native_english=metrics.is_native_english
+            )
+        return _validate_bytewise_ascii_bytes(
+            raw_body,
+            metrics=metrics,
+            max_pixels=max_pixels,
+            max_lines=max_lines,
+            source_name=source_name,
+            strict_ascii_glyphs=strict_ascii_glyphs,
+        )
     boundaries = _renderer_line_boundaries(tokens, renderer)
     width = 0
     line_count = 0
@@ -1100,7 +1244,7 @@ def validate_token_widths(
     sub_line = 0
     sub_cursor = 0
     saw_subtitle_nl = False
-    en_bytewise_sys = bytewise_ascii or _uses_bytewise_ascii_system_renderer(metrics, renderer)
+    en_bytewise_sys = _uses_bytewise_ascii_system_renderer(metrics, renderer)
     for token in tokens:
         if _visible_scalar(token):
             assert token.scalar is not None
@@ -1310,9 +1454,10 @@ def validate_payload_width(
             payload, source_name=source_name, native_english=metrics.is_native_english
         )
     )
-    if metrics.is_native_english or metrics.locale == "en":
-        # Mirror src/msg.c:SetMsgTerminator on token boundaries so trailing standalone
-        # 0x1F ([.]) control runs before [X] (0x00) are stripped without touching 0x80 0x1F.
+    if metrics.is_native_english or metrics.locale == "en" or bytewise_ascii:
+        # Mirror src/msg.c:SetMsgTerminator / SetLocalizedMsgTerminator on token boundaries
+        # so trailing standalone 0x1F ([.]) control runs before [X] (0x00) are stripped
+        # without touching 0x80 0x1F or interior 0x1F.
         end_toks = (
             [tokens.pop()]
             if (tokens and (tokens[-1].kind == "end" or (tokens[-1].kind == "control" and tokens[-1].control == 0x00)))
@@ -1325,7 +1470,7 @@ def validate_payload_width(
         tokens.extend(end_toks)
     else:
         effective_end = (tokens[-1].offset + tokens[-1].length) if tokens else 0
-    if renderer == TextRenderer.HELPBOX and metrics.is_native_english:
+    if not bytewise_ascii and renderer == TextRenderer.HELPBOX and metrics.is_native_english:
         # Validate the raw non-UTF-8 byte stream on tokenized bounds: allow supported
         # special-transform substitutions (0x80 0x12..0x15, 0x20 [Tact], 0x22 [Item],
         # expanded by StringInsertSpecialPrefixIfNeeded before measurement/drawing),
@@ -1417,7 +1562,9 @@ def validate_payload_width(
     # in src/fontgrp.c:1230-1241), every raw byte > 1 before effective_end (after
     # SetMsgTerminator strips trailing [.] 0x1F runs before [X]) and before 0x00/0x01
     # dereferences gActiveFont->glyphs[*str] (with atomic 3-byte U+3000 skip under FE8_TEXT_UTF8_ENABLED).
-    if strict_ascii_glyphs and _uses_bytewise_ascii_system_renderer(metrics, renderer):
+    if strict_ascii_glyphs and _uses_bytewise_ascii_system_renderer(
+        metrics, renderer, bytewise_ascii=bytewise_ascii
+    ):
         idx = 0
         while idx < effective_end:
             raw_byte = payload[idx]
@@ -1845,7 +1992,7 @@ def classify_targets(
     compiled_direct_system: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_system_widths: Mapping[int, int] | None = None,
     compiled_direct_system_strlen_ids: Iterable[int] | None = None,
-    compiled_direct_ascii_ids: Iterable[int] | None = None,
+    compiled_direct_ascii_constraints: Mapping[int, Sequence[Any]] | None = None,
     compiled_direct_system_max_lines: Mapping[int, int] | None = None,
     compiled_direct_single_line_system: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_talk: Mapping[int, Tuple[str, ...]] | None = None,
@@ -1875,7 +2022,7 @@ def classify_targets(
         raise TextWidthContractError("renderer payloads differ from the active target set")
     uses: Dict[
         int,
-        Dict[Tuple[str, TextRenderer, str, bool, int | None, int | None, bool, bool, int | None], set[str]],
+        Dict[Tuple[str, TextRenderer, str, bool, int | None, int | None, bool, bool, int | None, bool, bool], set[str]],
     ] = {target: {} for target in range(target_count)}
 
     def add(
@@ -2084,14 +2231,12 @@ def classify_targets(
         single_line_map = compiled_direct_single_line_system or {}
         sys_widths = compiled_direct_system_widths or {}
         sys_strlen_ids = frozenset(compiled_direct_system_strlen_ids or ())
-        ascii_ids = frozenset(compiled_direct_ascii_ids or ())
         sys_max_lines = compiled_direct_system_max_lines or {}
         for target_id, reasons in compiled_direct_system.items():
             if target_id in uses:
                 is_single = target_id in single_line_map
                 sys_limit = sys_widths.get(target_id)
                 is_strlen = target_id in sys_strlen_ids
-                is_ascii = target_id in ascii_ids
                 row_limit = 1 if is_single else sys_max_lines.get(target_id)
                 for reason in reasons:
                     add(
@@ -2102,13 +2247,11 @@ def classify_targets(
                         max_pixels=sys_limit,
                         max_lines=row_limit,
                         strlen_sized=is_strlen,
-                        bytewise_ascii=is_ascii,
                     )
         for target_id, reasons in single_line_map.items():
             if target_id in uses and target_id not in compiled_direct_system:
                 sys_limit = sys_widths.get(target_id)
                 is_strlen = target_id in sys_strlen_ids
-                is_ascii = target_id in ascii_ids
                 for reason in reasons:
                     add(
                         target_id,
@@ -2118,7 +2261,6 @@ def classify_targets(
                         max_pixels=sys_limit,
                         max_lines=1,
                         strlen_sized=is_strlen,
-                        bytewise_ascii=is_ascii,
                     )
     else:
         for target_id, reason in _direct_system_target_ids(repo_root, target_count).items():
@@ -2142,12 +2284,10 @@ def classify_targets(
     if compiled_direct_talk_single_line is not None:
         talk_single_widths = compiled_direct_talk_single_line_widths or {}
         sys_strlen_ids_tk = frozenset(compiled_direct_system_strlen_ids or ())
-        ascii_ids_tk = frozenset(compiled_direct_ascii_ids or ())
         for target_id, reasons in compiled_direct_talk_single_line.items():
             if target_id in uses:
                 tk_limit = talk_single_widths.get(target_id)
                 is_strlen_tk = target_id in sys_strlen_ids_tk
-                is_ascii_tk = target_id in ascii_ids_tk
                 for reason in reasons:
                     add(
                         target_id,
@@ -2158,7 +2298,6 @@ def classify_targets(
                         max_pixels=tk_limit,
                         max_lines=1,
                         strlen_sized=is_strlen_tk,
-                        bytewise_ascii=is_ascii_tk,
                     )
     elif compiled_direct_talk is None:
         for target_id, reason in _direct_talk_choice_target_ids(repo_root, target_count).items():
@@ -2170,6 +2309,41 @@ def classify_targets(
                 style="talk",
                 max_lines=1,
             )
+
+    if compiled_direct_ascii_constraints is not None:
+        for target_id, constraints in compiled_direct_ascii_constraints.items():
+            if target_id not in uses:
+                continue
+            for constraint in constraints:
+                if isinstance(constraint, Mapping):
+                    c_style = constraint["style"]
+                    c_max_px = constraint.get("max_pixels")
+                    c_max_lines = constraint.get("max_lines", 1)
+                    c_strlen = bool(constraint.get("strlen_sized", False))
+                    c_bytewise = bool(constraint.get("bytewise_ascii", True))
+                    c_sources = constraint.get("sources", ())
+                else:
+                    c_style = constraint.style
+                    c_max_px = constraint.max_pixels
+                    c_max_lines = constraint.max_lines
+                    c_strlen = bool(constraint.strlen_sized)
+                    c_bytewise = bool(constraint.bytewise_ascii)
+                    c_sources = constraint.sources
+                c_context = (
+                    registry.talk_context if c_style == "talk" else registry.default_context
+                )
+                for reason in (c_sources or ("compiled bytewise-ASCII Text consumer",)):
+                    add(
+                        target_id,
+                        c_context,
+                        TextRenderer.TEXT,
+                        reason,
+                        style=c_style,
+                        max_pixels=c_max_px,
+                        max_lines=c_max_lines,
+                        strlen_sized=c_strlen,
+                        bytewise_ascii=c_bytewise,
+                    )
 
     if compiled_direct_box is not None:
         box_items = [
@@ -2354,7 +2528,7 @@ def apply_width_contract(
     compiled_direct_system: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_system_widths: Mapping[int, int] | None = None,
     compiled_direct_system_strlen_ids: Iterable[int] | None = None,
-    compiled_direct_ascii_ids: Iterable[int] | None = None,
+    compiled_direct_ascii_constraints: Mapping[int, Sequence[Any]] | None = None,
     compiled_direct_system_max_lines: Mapping[int, int] | None = None,
     compiled_direct_single_line_system: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_talk: Mapping[int, Tuple[str, ...]] | None = None,
@@ -2403,7 +2577,7 @@ def apply_width_contract(
         compiled_direct_system=compiled_direct_system,
         compiled_direct_system_widths=compiled_direct_system_widths,
         compiled_direct_system_strlen_ids=compiled_direct_system_strlen_ids,
-        compiled_direct_ascii_ids=compiled_direct_ascii_ids,
+        compiled_direct_ascii_constraints=compiled_direct_ascii_constraints,
         compiled_direct_system_max_lines=compiled_direct_system_max_lines,
         compiled_direct_single_line_system=compiled_direct_single_line_system,
         compiled_direct_talk=compiled_direct_talk,
@@ -2477,6 +2651,7 @@ def apply_width_contract(
         may_wrap = rewrite and not fallback and all(
             registry.contexts[item.context].allow_generated_wrap
             and item.max_lines != 1
+            and not item.bytewise_ascii
             for item in requirements
             if not item.measure_only
         )
@@ -2575,6 +2750,9 @@ def apply_width_contract(
                         cut_sl = tok_sl.offset
                     else:
                         break
+                nul_idx = eval_payload.find(b"\x00")
+                if nul_idx != -1 and nul_idx < cut_sl:
+                    cut_sl = nul_idx
                 eff_max_pixels = min(eff_max_pixels, cut_sl * 8)
             stats = validate_payload_width(
                 eval_payload,

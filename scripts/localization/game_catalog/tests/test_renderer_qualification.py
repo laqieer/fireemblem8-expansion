@@ -5554,8 +5554,9 @@ class RendererQualificationTests(unittest.TestCase):
             self.assertEqual(robs_r48i["direct_system_widths"].get(2), 8)
             self.assertIn(2, robs_r48i["direct_single_line_system"])
 
-            # (j) Round-49 (4930225460): Text_DrawStringASCII records 16px + single-line + direct_ascii_ids
-            #     and preserves bytewise rendering semantics on localized UTF-8 profiles (3-byte CJK = 3x'?'):
+            # (j) Round-49 (4930225460) + Round-50 (4932018013): Text_DrawStringASCII records per-consumer
+            #     bytewise-ASCII constraints (style + allocation paired together) and preserves bytewise
+            #     rendering semantics on localized UTF-8 profiles (3-byte CJK = 3x'?'):
             src_a.write_text(
                 '#include "global.h"\n#include "fontgrp.h"\n'
                 "void DrawAsciiCap(void) {\n"
@@ -5568,9 +5569,14 @@ class RendererQualificationTests(unittest.TestCase):
             _, _, robs_r49j = validate_compiled_references(
                 ctx, target_count=16, return_renderer_observations=True
             )
-            self.assertEqual(robs_r49j["direct_system_widths"].get(1), 16)
-            self.assertIn(1, robs_r49j["direct_single_line_system"])
-            self.assertIn(1, robs_r49j["direct_ascii_ids"])
+            self.assertNotIn(1, robs_r49j["direct_system_widths"])
+            self.assertNotIn(1, robs_r49j["direct_single_line_system"])
+            ascii_r49j = robs_r49j["direct_ascii_constraints"].get(1, ())
+            self.assertEqual(len(ascii_r49j), 1)
+            self.assertEqual(ascii_r49j[0].style, "system")
+            self.assertEqual(ascii_r49j[0].max_pixels, 16)
+            self.assertEqual(ascii_r49j[0].max_lines, 1)
+            self.assertTrue(ascii_r49j[0].bytewise_ascii)
             # In a UTF-8 localized profile where CJK '古' is 12px but '?' is 6px, Text_DrawStringASCII
             # draws 3 bytes as '???' = 18px > 16px allocation!
             zh_ascii_m = WidthMetrics(
@@ -5655,6 +5661,327 @@ class RendererQualificationTests(unittest.TestCase):
             self.assertIn(1, robs_r49l["direct_talk_single_line"])
             self.assertEqual(robs_r49l["direct_talk_single_line_widths"].get(2), 24)
             self.assertIn(2, robs_r49l["direct_talk_single_line"])
+
+            # PR #531 Round-50 regressions (4932018013, 4932018109):
+            # (m) Shared message ID used by BOTH Text_DrawStringASCII (32px) AND Text_DrawString (16px)
+            #     preserves each consumer's (mode, style, allocation) independently: a Japanese glyph
+            #     measuring 18px bytewise and 12px localized PASSES when both fit, and FAILS if either
+            #     allocation is narrowed (ASCII -> 16px or localized -> 8px), for both System and Talk fonts!
+            ja_shared_font_metrics = _synthetic_font_metrics(
+                ascii_system={c: 6 for c in range(0x20, 0x80)},
+                ascii_talk={c: 6 for c in range(0x20, 0x80)},
+                ja_system={ord("古"): 12},
+                ja_talk={ord("古"): 12},
+            )
+            ja_shared_payloads = (
+                b"\x00",
+                "古".encode("utf-8") + b"\x00",
+                "古".encode("utf-8") + b"\x00",
+            )
+
+            def _apply_from_robs(robs_cur: dict) -> None:
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="ja",
+                    target_payloads=ja_shared_payloads,
+                    registry=registry,
+                    fallback_payloads=(b"\x00", b"ok\x00", b"ok\x00"),
+                    compiled_models={},
+                    compiled_direct_system=robs_cur["direct_system"],
+                    compiled_direct_system_widths=robs_cur["direct_system_widths"],
+                    compiled_direct_system_strlen_ids=robs_cur["direct_system_strlen_ids"],
+                    compiled_direct_ascii_constraints=robs_cur["direct_ascii_constraints"],
+                    compiled_direct_system_max_lines=robs_cur["direct_system_max_lines"],
+                    compiled_direct_single_line_system=robs_cur["direct_single_line_system"],
+                    compiled_direct_talk=robs_cur["direct_talk"],
+                    compiled_direct_talk_single_line=robs_cur["direct_talk_single_line"],
+                    compiled_direct_talk_single_line_widths=robs_cur["direct_talk_single_line_widths"],
+                    compiled_choice_pairs=(),
+                    compiled_direct_box={},
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg={},
+                    compiled_direct_cg_widths={},
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=ja_shared_font_metrics,
+                    rewrite=False,
+                    native_english=False,
+                )
+
+            # Both System (ID 1) and Talk (ID 2) shared IDs: ASCII=32px (>=18px) + localized=16px (>=12px) -> PASS!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawSharedOk(void) {\n"
+                "    struct Text th_ascii, th_loc, th_tk_ascii, th_tk_loc;\n"
+                "    InitText(&th_ascii, 4);\n"
+                "    Text_DrawStringASCII(&th_ascii, GetStringFromIndex(1));\n"
+                "    InitText(&th_loc, 2);\n"
+                "    Text_DrawString(&th_loc, GetStringFromIndex(1));\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    InitText(&th_tk_ascii, 4);\n"
+                "    Text_DrawStringASCII(&th_tk_ascii, GetStringFromIndex(2));\n"
+                "    InitText(&th_tk_loc, 2);\n"
+                "    Text_DrawString(&th_tk_loc, GetStringFromIndex(2));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r50_ok = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r50_ok["direct_system_widths"].get(1), 16)
+            self.assertEqual(robs_r50_ok["direct_talk_single_line_widths"].get(2), 16)
+            self.assertEqual(robs_r50_ok["direct_ascii_constraints"][1][0].style, "system")
+            self.assertEqual(robs_r50_ok["direct_ascii_constraints"][1][0].max_pixels, 32)
+            self.assertEqual(robs_r50_ok["direct_ascii_constraints"][2][0].style, "talk")
+            self.assertEqual(robs_r50_ok["direct_ascii_constraints"][2][0].max_pixels, 32)
+            _apply_from_robs(robs_r50_ok)
+            # Also exercise full build_game_catalog -> compiled_inputs -> build -> width_contract wiring!
+            shared_fix = _write_minimal_fixture(
+                work / "r50_shared_fix",
+                en_texts=[
+                    ("MSG_000", "[X]"),
+                    ("MSG_001", "Ok[X]"),
+                    ("MSG_002", "Ok[X]"),
+                ],
+                ja_texts=["あ", "古", "古"],
+            )
+            r50_build = build_game_catalog(
+                english_texts_path=shared_fix["texts"],
+                english_definitions_path=shared_fix["defs"],
+                ja_indexed_path=shared_fix["ja_indexed"],
+                ja_raw_path=shared_fix["ja_raw"],
+                zh_indexed_path=shared_fix["zh_indexed"],
+                zh_raw_path=shared_fix["zh_raw"],
+                mapping_path=shared_fix["mapping"],
+                target_header_path=shared_fix["header"],
+                fixed_width_aliases_path=shared_fix["aliases"],
+                event_root_path=shared_fix["events"],
+                font_metrics=ja_shared_font_metrics,
+                compile_context_path=ctx,
+                enabled_locales=("ja",),
+                ja_raw_expected_repository=None,
+                ja_raw_expected_revision=None,
+            )
+            self.assertEqual(r50_build.report["width_validation"]["ja"]["target_count"], 3)
+
+            # Narrow ASCII allocation to 16px (< 18px bytewise) while localized stays 16px -> FAIL!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawSharedNarrowAscii(void) {\n"
+                "    struct Text th_ascii, th_loc;\n"
+                "    InitText(&th_ascii, 2);\n"
+                "    Text_DrawStringASCII(&th_ascii, GetStringFromIndex(1));\n"
+                "    InitText(&th_loc, 2);\n"
+                "    Text_DrawString(&th_loc, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r50_bad_ascii = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"18px.*16px"):
+                _apply_from_robs(robs_r50_bad_ascii)
+            with self.assertRaisesRegex(GameCatalogError, r"18px.*16px"):
+                build_game_catalog(
+                    english_texts_path=shared_fix["texts"],
+                    english_definitions_path=shared_fix["defs"],
+                    ja_indexed_path=shared_fix["ja_indexed"],
+                    ja_raw_path=shared_fix["ja_raw"],
+                    zh_indexed_path=shared_fix["zh_indexed"],
+                    zh_raw_path=shared_fix["zh_raw"],
+                    mapping_path=shared_fix["mapping"],
+                    target_header_path=shared_fix["header"],
+                    fixed_width_aliases_path=shared_fix["aliases"],
+                    event_root_path=shared_fix["events"],
+                    font_metrics=ja_shared_font_metrics,
+                    compile_context_path=ctx,
+                    enabled_locales=("ja",),
+                    ja_raw_expected_repository=None,
+                    ja_raw_expected_revision=None,
+                )
+
+            # Narrow localized allocation to 8px (< 12px localized) while ASCII stays 32px -> FAIL!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawSharedNarrowLocalized(void) {\n"
+                "    struct Text th_ascii, th_loc;\n"
+                "    InitText(&th_ascii, 4);\n"
+                "    Text_DrawStringASCII(&th_ascii, GetStringFromIndex(1));\n"
+                "    InitText(&th_loc, 1);\n"
+                "    Text_DrawString(&th_loc, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r50_bad_loc = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"12px.*8px"):
+                _apply_from_robs(robs_r50_bad_loc)
+
+            # Narrow Talk-font ASCII allocation to 16px while Talk localized stays 16px -> FAIL!
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawSharedNarrowTalkAscii(void) {\n"
+                "    struct Text th_tk_ascii, th_tk_loc;\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    InitText(&th_tk_ascii, 2);\n"
+                "    Text_DrawStringASCII(&th_tk_ascii, GetStringFromIndex(2));\n"
+                "    InitText(&th_tk_loc, 2);\n"
+                "    Text_DrawString(&th_tk_loc, GetStringFromIndex(2));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r50_bad_tk_ascii = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"18px.*16px"):
+                _apply_from_robs(robs_r50_bad_tk_ascii)
+
+            # (n) Round-50 (4932018109): bytewise_ascii applies consistently to controls,
+            #     substitutions, NUL/LF termination, and U+3000 spacing!
+            from scripts.localization.game_locales.width_contract import SubstitutionBounds
+
+            zh_r50_ascii = {c: 6 for c in range(0x20, 0x80)}
+            zh_r50_ascii[0x20] = 4
+            zh_r50_m = WidthMetrics(
+                locale="zh-Hans",
+                style="system",
+                ascii_widths=zh_r50_ascii,
+                cjk_widths={ord("古"): 12},
+                native_english=False,
+            )
+            # 20 'A's + interior [.] (0x1F) + 20 'A's = 246px > 240px under bytewise_ascii=True!
+            with self.assertRaisesRegex(TextWidthContractError, r"246px.*240px"):
+                validate_payload_width(
+                    b"A" * 20 + b"\x1f" + b"A" * 20 + b"\x00",
+                    metrics=zh_r50_m,
+                    max_pixels=240,
+                    source_name="ascii_interior_dot",
+                    renderer=TextRenderer.TEXT,
+                    bytewise_ascii=True,
+                )
+            self.assertEqual(
+                validate_payload_width(
+                    b"A" * 20 + b"\x1f" + b"A" * 20 + b"\x00",
+                    metrics=zh_r50_m,
+                    max_pixels=246,
+                    source_name="ascii_interior_dot_exact",
+                    renderer=TextRenderer.TEXT,
+                    bytewise_ascii=True,
+                ),
+                {"line_count": 1, "max_line_width": 246},
+            )
+            # Trailing [.] (0x1F) before [X] is stripped by SetLocalizedMsgTerminator -> 240px fits!
+            self.assertEqual(
+                validate_payload_width(
+                    b"A" * 40 + b"\x1f\x00",
+                    metrics=zh_r50_m,
+                    max_pixels=240,
+                    source_name="ascii_trailing_dot",
+                    renderer=TextRenderer.TEXT,
+                    bytewise_ascii=True,
+                ),
+                {"line_count": 1, "max_line_width": 240},
+            )
+            # Substitutions ([Tact] 0x80 0x20, userString 0x80 0x06) draw raw bytes, NOT expanded!
+            sub_bounds = SubstitutionBounds(tact_px=100, tact_scalars=(ord("A"),))
+            self.assertEqual(
+                validate_payload_width(
+                    b"A" * 20 + b"\x80\x20" + b"A" * 20 + b"\x00",
+                    metrics=zh_r50_m,
+                    max_pixels=250,
+                    source_name="ascii_raw_tact",
+                    renderer=TextRenderer.TEXT,
+                    substitution_bounds=sub_bounds,
+                    bytewise_ascii=True,
+                ),
+                {"line_count": 1, "max_line_width": 250},
+            )
+            self.assertEqual(
+                validate_payload_width(
+                    b"A\x80\x06B\x00",
+                    metrics=zh_r50_m,
+                    max_pixels=24,
+                    source_name="ascii_raw_userstring",
+                    renderer=TextRenderer.TEXT,
+                    substitution_bounds=sub_bounds,
+                    bytewise_ascii=True,
+                ),
+                {"line_count": 1, "max_line_width": 24},
+            )
+            # LF (0x01) and NUL (0x00) termination (standalone and embedded inside 0x80 0x00/0x01):
+            self.assertEqual(
+                validate_payload_width(
+                    b"A" * 20 + b"\x01" + b"A" * 20 + b"\x00",
+                    metrics=zh_r50_m,
+                    max_pixels=120,
+                    source_name="ascii_lf_split",
+                    renderer=TextRenderer.TEXT,
+                    bytewise_ascii=True,
+                ),
+                {"line_count": 2, "max_line_width": 120},
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"exceeding 1-row capacity"):
+                validate_payload_width(
+                    b"A" * 20 + b"\x01" + b"A" * 20 + b"\x00",
+                    metrics=zh_r50_m,
+                    max_pixels=240,
+                    max_lines=1,
+                    source_name="ascii_lf_single_line",
+                    renderer=TextRenderer.TEXT,
+                    bytewise_ascii=True,
+                )
+            self.assertEqual(
+                validate_payload_width(
+                    b"A" * 39 + b"\x80\x00\x41" + b"B" * 30 + b"\x00",
+                    metrics=zh_r50_m,
+                    max_pixels=240,
+                    max_lines=1,
+                    source_name="ascii_embedded_nul",
+                    renderer=TextRenderer.TEXT,
+                    bytewise_ascii=True,
+                ),
+                {"line_count": 1, "max_line_width": 240},
+            )
+            self.assertEqual(
+                validate_payload_width(
+                    b"A" * 39 + b"\x80\x01\x41\x00",
+                    metrics=zh_r50_m,
+                    max_pixels=240,
+                    source_name="ascii_embedded_lf",
+                    renderer=TextRenderer.TEXT,
+                    bytewise_ascii=True,
+                ),
+                {"line_count": 2, "max_line_width": 240},
+            )
+            # U+3000 spacing special case (16px atomic under FE8_TEXT_UTF8_ENABLED):
+            self.assertEqual(
+                validate_payload_width(
+                    ("A" * 20 + "\u3000" + "A" * 17).encode("utf-8") + b"\x00",
+                    metrics=zh_r50_m,
+                    max_pixels=240,
+                    source_name="ascii_u3000_fit",
+                    renderer=TextRenderer.TEXT,
+                    bytewise_ascii=True,
+                ),
+                {"line_count": 1, "max_line_width": 238},
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"244px.*240px"):
+                validate_payload_width(
+                    ("A" * 20 + "\u3000" + "A" * 18).encode("utf-8") + b"\x00",
+                    metrics=zh_r50_m,
+                    max_pixels=240,
+                    source_name="ascii_u3000_over",
+                    renderer=TextRenderer.TEXT,
+                    bytewise_ascii=True,
+                )
 
 
 if __name__ == "__main__":
