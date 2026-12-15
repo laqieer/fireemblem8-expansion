@@ -3835,6 +3835,383 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                     force_tact_transform=True,
                 )
 
+            # 39 (Round-35). Cross-TU CALL to helper ending in ENDB (like EventScr_Ch14A_1 ->
+            # EventScr_9EEB00 -> EventScr_EndAndResetTriggEvent) must defer external-CALL queue
+            # unknown to cross-unit replay rather than failing single-unit observation on the
+            # dead fallthrough LABEL, while an unresolved external CALL still fails cross-unit!
+            src_ext.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gExtTerminate[] = { ENDB };\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern const EventScr gExtTerminate[];\n"
+                "const EventScr gCrossEndbDequeue[] = {\n"
+                "    SVAL(EVT_SLOT_D, 0)\n"
+                "    SVAL(EVT_SLOT_1, 1)\n"
+                "    SENQUEUE1\n"
+                "    SVAL(EVT_SLOT_1, 2)\n"
+                "    SENQUEUE1\n"
+                "    BNE(1, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    SDEQUEUE(EVT_SLOT_2)\n"
+                "    EvtTextShow2(0xFFFF)\n"
+                "    REMA\n"
+                "    CALL(gExtTerminate)\n"
+                "LABEL(1)\n"
+                "    SDEQUEUE(EVT_SLOT_2)\n"
+                "    EvtTextShow2(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            conts_endb, _ = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, conts_endb)
+            # Negative control: genuinely missing external CALL still fails cross-unit!
+            src_ext.write_text('#include "global.h"\n', encoding="ascii")
+            with self.assertRaisesRegex(CompiledInputError, "unreconstructable queue mutation"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 40 (Round-36).
+            # (a) Scoped DWARF cast typedefs: distinct function-local `typedef u16 MessageId` vs
+            #     `typedef u8 MessageId` do NOT overwrite each other (4924131100)!
+            src.write_text(
+                '#include "global.h"\n'
+                "static const int gScopedIds[1] = { 257 };\n"
+                "void FnWideTypedef(int i) {\n"
+                "    typedef u16 MessageId;\n"
+                "    GetStringFromIndex((MessageId)gScopedIds[i]);\n"
+                "}\n"
+                "void FnNarrowTypedef(int i) {\n"
+                "    typedef u8 MessageId;\n"
+                "    GetStringFromIndex((MessageId)gScopedIds[i]);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+            _, _, scoped_refs, *_ = _ci._parse_tree_original(
+                ";; Function FnA\n{\n  GetStringFromIndex ((MessageId) gIds[i]);\n}\n"
+                ";; Function FnB\n{\n  GetStringFromIndex ((MessageId) gIds[i]);\n}\n"
+                ";; Function FnAmbig\n{\n  GetStringFromIndex ((MessageId) gIds[i]);\n}\n",
+                typedef_int_specs={
+                    ("FnA", "MessageId"): (16, False),
+                    ("FnB", "MessageId"): (8, False),
+                    ("FnAmbig", "MessageId"): None,
+                },
+            )
+            by_caller = {r["caller"]: r for r in scoped_refs}
+            self.assertEqual(by_caller["FnA"].get("casts"), [[16, False]])
+            self.assertEqual(by_caller["FnB"].get("casts"), [[8, False]])
+            self.assertIn("unresolved_expr", by_caller["FnAmbig"])
+
+            # (b) Local string-initialized `signed char msgId[1] = "\377"` emits -1 (REJECTED),
+            #     while `unsigned char msgId[1] = "\377"` emits 255 (ACCEPTED for target_count=256) (4924131152)!
+            src.write_text(
+                '#include "global.h"\n'
+                "struct SignedByteMsg { signed char msgId[1]; };\n"
+                'void UseSignedStrInit(int i) { struct SignedByteMsg r = { .msgId = "\\377" }; GetStringFromIndex(r.msgId[i]); }\n',
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=256)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "struct UnsignedByteMsg { unsigned char msgId[1]; };\n"
+                'void UseUnsignedStrInit(int i) { struct UnsignedByteMsg r = { .msgId = "\\377" }; GetStringFromIndex(r.msgId[i]); }\n',
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=256)
+
+            # (c) Retained-field mutations (`++`, compound `+=`, nonliteral local-struct write)
+            #     are rejected rather than validating only the initial value (4924131197)!
+            for mut_stmt in ("row.msgId++;", "++row.msgId;", "row.msgId += 1;", "row.msgId = dyn;"):
+                src.write_text(
+                    '#include "global.h"\n'
+                    "struct MutRow { u16 msgId; };\n"
+                    "void MutateField(int dyn) {\n"
+                    "    struct MutRow row = { .msgId = 2 };\n"
+                    f"    {mut_stmt}\n"
+                    "    GetStringFromIndex(row.msgId);\n"
+                    "}\n",
+                    encoding="ascii",
+                )
+                with self.assertRaisesRegex(CompiledInputError, "unresolved mutation of retained message field"):
+                    validate_compiled_references(ctx, target_count=3)
+
+            # 33 (Round-38 — review 6344613962):
+            # (a) Relocated SVAL targets in indirect CALL(-1) & ENQUEUE_CALL(-1) (4924330570):
+            #     `SVAL(2, gSetter); CALL(-1); TEXTSHOW(-1)` rejects out-of-range 99 and accepts valid 2,
+            #     both same-TU and cross-TU!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gBadSetter[] = { SVAL(2, 99) ENDA };\n"
+                "const EventScr gIndirectBad[] = { SVAL(2, gBadSetter) CALL(-1) TEXTSHOW(-1) TEXTEND REMA ENDA };\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gGoodSetter[] = { SVAL(2, 2) ENDA };\n"
+                "const EventScr gIndirectGood[] = { SVAL(2, gGoodSetter) CALL(-1) TEXTSHOW(-1) TEXTEND REMA ENDA };\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
+            # Cross-TU indirect CALL(-1) + higher-order trampoline re-entrancy!
+            src_ext.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gExtBadSetter[] = { SVAL(2, 99) ENDA };\n"
+                "const EventScr gTrampoline[] = { CALL(-1) ENDA };\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern const EventScr gExtBadSetter[];\n"
+                "extern const EventScr gTrampoline[];\n"
+                "const EventScr gCallerBad[] = { SVAL(2, gExtBadSetter) CALL(gTrampoline) TEXTSHOW(-1) TEXTEND REMA ENDA };\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+            src_ext.write_text('#include "global.h"\n', encoding="ascii")
+
+            # (b) Finite-table provenance through scalar temporaries (`id = sIds[i]`) and pointer
+            #     aliases (`p = sIds; fn(p[i])`), including shop-offset wrappers (4924330616):
+            for bad_body in (
+                "int id = sIds[i]; GetStringFromIndex(id);",
+                "int id = sIds[i]; int id2 = id; GetStringFromIndex(id2);",
+                "const u16 *p = sIds; GetStringFromIndex(p[i]);",
+                "const u16 *p = &sIds[0]; GetStringFromIndex(p[i]);",
+                "const u16 *p = i ? sIds : sGood; GetStringFromIndex(p[i]);",
+            ):
+                src.write_text(
+                    '#include "global.h"\n'
+                    "static const u16 sIds[2] = { 1, 99 };\n"
+                    "static const u16 sGood[2] = { 1, 2 };\n"
+                    f"void UseAliasBad(int i) {{ {bad_body} }}\n",
+                    encoding="ascii",
+                )
+                with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                    validate_compiled_references(ctx, target_count=3)
+
+            # Valid controls for scalar temporary & pointer alias!
+            src.write_text(
+                '#include "global.h"\n'
+                "static const u16 sGood[2] = { 1, 2 };\n"
+                "void UseAliasGood(int i) {\n"
+                "    int id = sGood[i];\n"
+                "    const u16 *p = sGood;\n"
+                "    GetStringFromIndex(id);\n"
+                "    GetStringFromIndex(p[i]);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
+            # Shop-offset validation through pointer alias & scalar temporary!
+            for bad_shop in (
+                "const u16 *p = sShopBases; StartShopDialogue(p[i], proc);",
+                "int base = sShopBases[i]; StartShopDialogue(base, proc);",
+            ):
+                src.write_text(
+                    '#include "global.h"\n#include "bmshop.h"\n'
+                    "int CONST_DATA gShopDialogueOffsetLut[3] = { 0, 1, 2 };\n"
+                    "static const u16 sShopBases[2] = { 0, 2 };\n"
+                    f"void UseShopBad(int i, struct ProcShop *proc) {{ {bad_shop} }}\n",
+                    encoding="ascii",
+                )
+                with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                    validate_compiled_references(ctx, target_count=4)  # 2 + 2 = 4 >= 4!
+
+            src.write_text(
+                '#include "global.h"\n#include "bmshop.h"\n'
+                "int CONST_DATA gShopDialogueOffsetLut[3] = { 0, 1, 2 };\n"
+                "static const u16 sShopBases[2] = { 0, 1 };\n"
+                "void UseShopGood(int i, struct ProcShop *proc) {\n"
+                "    const u16 *p = sShopBases;\n"
+                "    int base = sShopBases[i];\n"
+                "    StartShopDialogue(p[i], proc);\n"
+                "    StartShopDialogue(base, proc);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=4)  # max 1 + 2 = 3 < 4
+
+            # (c) Conditional & positional automatic struct initializers (4924412739):
+            for bad_init in (
+                "struct InitRow r = { .msgId = flag ? 1 : 99 };",
+                "struct InitRow r = { flag ? 1 : 99 };",
+            ):
+                src.write_text(
+                    '#include "global.h"\n'
+                    "struct InitRow { u16 msgId; };\n"
+                    f"void BadInit(int flag) {{ {bad_init} GetStringFromIndex(r.msgId); }}\n",
+                    encoding="ascii",
+                )
+                with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                    validate_compiled_references(ctx, target_count=3)
+
+            for unres_init in (
+                "struct InitRow r = { .msgId = dyn };",
+                "struct InitRow r = { dyn };",
+            ):
+                src.write_text(
+                    '#include "global.h"\n'
+                    "struct InitRow { u16 msgId; };\n"
+                    f"void UnresInit(int dyn) {{ {unres_init} GetStringFromIndex(r.msgId); }}\n",
+                    encoding="ascii",
+                )
+                with self.assertRaisesRegex(CompiledInputError, "unresolved mutation of retained message field"):
+                    validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "struct InitRow { u16 msgId; };\n"
+                "void GoodInit(int flag) {\n"
+                "    struct InitRow r1 = { .msgId = flag ? 1 : 2 };\n"
+                "    struct InitRow r2 = { flag ? 1 : 2 };\n"
+                "    GetStringFromIndex(r1.msgId + r2.msgId - r2.msgId);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
+            # (d) Finite-table field assignments `proc->mid = ids[i]` preserve both validation
+            #     and special_transform_targets classification (4924412768):
+            for bad_field_assign in (
+                "u16 ids[2] = { 1, 99 }; proc->mid = ids[i];",
+                "static const u16 sIds[2] = { 1, 99 }; const u16 *p = sIds; proc->mid = p[i];",
+                "static const u16 sIds[2] = { 1, 99 }; int id = sIds[i]; proc->mid = id;",
+            ):
+                src.write_text(
+                    '#include "global.h"\n#include "helpbox.h"\n'
+                    f"void BadFieldTable(struct HelpBoxProc *proc, int i) {{ {bad_field_assign} }}\n",
+                    encoding="ascii",
+                )
+                with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                    validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n#include "helpbox.h"\n'
+                "void GoodFieldTable(struct HelpBoxProc *proc, int i) {\n"
+                "    u16 ids[2] = { 1, 2 };\n"
+                "    proc->mid = ids[i];\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, model = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, model["special_transform_targets"])
+            self.assertIn(2, model["special_transform_targets"])
+
+            # 34 (Round-39 — review 6344983010):
+            # (a) Stubbed INCBIN sizeof(blob) fails closed instead of admitting fabricated extent 1 (4924688417):
+            unit_inc_sz = _unit_dict(
+                self.compiler,
+                logical_source="src/probe_r15.c",
+                source_path=src,
+                object_path=work / "probe_r15.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            unit_inc_sz["preprocessor_argv"] = ["dummy-preproc"]
+            ctx_inc_sz = _write_context(work / "ctx_inc_sz.json", [unit_inc_sz])
+            src.write_text(
+                '#include "global.h"\n'
+                'const u8 gBlob99[] = INCBIN_U8("99-byte.bin");\n'
+                "void UseSizeofBlob(void) { GetStringFromIndex(sizeof(gBlob99)); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "sizeof/alignof over stubbed INCBIN"):
+                validate_compiled_references(ctx_inc_sz, target_count=3)
+
+            # (b) Pointer-alias reinterpretation (const u16[] -> const signed char *) fails closed (4924688470):
+            src.write_text(
+                '#include "global.h"\n'
+                "static const u16 sWide[1] = { 255 };\n"
+                "void ReinterpPtr(void) {\n"
+                "    const signed char *p = (const signed char *)sWide;\n"
+                "    GetStringFromIndex(p[0]);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "reinterpreted pointer alias"):
+                validate_compiled_references(ctx, target_count=256)
+
+            # (c) Plain scalar reassignment validates literal 99 AND fails closed on runtime overwrite (4924688499):
+            src.write_text(
+                '#include "global.h"\n'
+                "static const u16 sOne[1] = { 1 };\n"
+                "void ReassignLit(int i) {\n"
+                "    int id = sOne[i];\n"
+                "    id = 99;\n"
+                "    GetStringFromIndex(id);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "static const u16 sOne[1] = { 1 };\n"
+                "void ReassignDyn(int i, int dyn) {\n"
+                "    int id = sOne[i];\n"
+                "    id = dyn;\n"
+                "    GetStringFromIndex(id);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "reassigned scalar"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (d) Successive scalar casts compose outermost-first (unsigned char -> signed char yields -1) (4924688538):
+            src.write_text(
+                '#include "global.h"\n'
+                "static const u16 sCast255[1] = { 255 };\n"
+                "void ChainCast(int i) {\n"
+                "    unsigned char a = sCast255[i];\n"
+                "    signed char b = a;\n"
+                "    GetStringFromIndex(b);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=256)
+
+            # (e) Sentinel guard on transformed scalar (`id = ids[i] + 1; if (id == 99) return;`)
+            #     does NOT exempt raw 99 (which becomes 100) (4924688569):
+            src.write_text(
+                '#include "global.h"\n'
+                "static const u16 sOffIds[2] = { 98, 99 };\n"
+                "void GuardTransformed(int i) {\n"
+                "    int id = sOffIds[i] + 1;\n"
+                "    if (id == 99) return;\n"
+                "    GetStringFromIndex(id);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=100)
+
+            # (f) Sibling lexical scopes do NOT leak scalar or pointer provenance (4924688618):
+            src.write_text(
+                '#include "global.h"\n'
+                "static const u16 sBad99[1] = { 99 };\n"
+                "static const u16 sGood1[1] = { 1 };\n"
+                "void SiblingScopes(int i) {\n"
+                "    { int id = sBad99[i]; (void)id; }\n"
+                "    { int id = sGood1[i]; GetStringFromIndex(id); }\n"
+                "    { const u16 *p = sBad99; (void)p; }\n"
+                "    { const u16 *p = sGood1; GetStringFromIndex(p[i]); }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()

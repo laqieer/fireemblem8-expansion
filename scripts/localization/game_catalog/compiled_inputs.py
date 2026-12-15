@@ -45,12 +45,13 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 29
+OBSERVATION_SCHEMA_VERSION = 34
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
 _SLOT_C_BAD_OP_TAG = "__slot_c_unsupported__"
 _UNKNOWN_QUEUE_TAG = "__unknown_queue__"
+_SYM_SLOT_TAG = "__sym_slot__"
 # CgText auto-size (src/cgtext.c:297-309): PutTalkBubbleTm renders (boxWidth + 2) tiles
 # on the 30-tile GBA screen, capping auto-sized inner width at 28 tiles (224px).
 # Fixed widths (CG_TEXT_FLAG_0 no-bubble) cannot exceed the 30-tile (240px) GBA viewport
@@ -526,6 +527,8 @@ _OPT_FLAG_RE = re.compile(r"^-O(?:[0-3sgz]|fast)?$")
 _EXCLUDED_GLOBAL_ARRAYS: frozenset[str] = frozenset((
     "gMsgHuffmanTable",
     "gMsgHuffmanTableRoot",
+    "gEventSlots",
+    "gEventSlotQueue",
 ))
 
 
@@ -704,6 +707,17 @@ def _extract_and_strip_incbin_stubs(pre_path: Path) -> set[str]:
         raise CompiledInputError(
             f"{pre_path}: unexpected unstripped INCBIN stub marker"
         )
+    # Fabricated `{0}` INCBIN stubs shrink unsized arrays to 1 element and would distort
+    # `sizeof(blob)` / `ARRAY_COUNT(blob)` before GCC folds constants (4924688417).
+    for sym in sorted(stubbed):
+        if re.search(
+            rf"\b(?:sizeof|_Alignof|__alignof__|__alignof)\s*(?:\(\s*[^;{{}}()]*\b{re.escape(sym)}\b[^;{{}}()]*\)|\b{re.escape(sym)}\b)",
+            cleaned_code,
+        ):
+            raise CompiledInputError(
+                f"{pre_path}: sizeof/alignof over stubbed INCBIN symbol {sym} requires "
+                "preprocessed compiler input (cannot admit fabricated array extents)"
+            )
     pre_path.write_text(cleaned, encoding="utf-8")
     return stubbed
 
@@ -1774,7 +1788,7 @@ def _decode_eventscr_ir(
             continue
         reachable_scripts.add((runit, rsym))
         for rinst in _get_ir(runit, rsym)["insts"]:
-            if rinst[0] in (0x0A, 0x0B) and rinst[5] and rinst[5] not in _BUILTIN_EVENT_CALLS:
+            if rinst[0] in (0x05, 0x0A, 0x0B) and rinst[5] and rinst[5] not in _BUILTIN_EVENT_CALLS:
                 rcallee = _resolve_call_target(runit, rinst[5])
                 if rcallee is not None and rcallee not in reachable_scripts:
                     rstack.append(rcallee)
@@ -1813,6 +1827,19 @@ def _decode_eventscr_ir(
                             if src_s in _TRACKED_EVENT_SLOTS and src_s not in live_set:
                                 live_set.add(src_s)
                                 changed = True
+    consumer_live_slots = frozenset(live_set)
+    changed = True
+    while changed:
+        changed = False
+        for runit, rsym in reachable_scripts:
+            for rinst in _get_ir(runit, rsym)["insts"]:
+                if rinst[0] == 0x06:  # EV_CMD_SLOT_OP
+                    d_s = rinst[2] & 0xF
+                    if d_s in live_set:
+                        for src_s in ((rinst[2] >> 4) & 0xF, (rinst[2] >> 8) & 0xF):
+                            if src_s in _TRACKED_EVENT_SLOTS and src_s not in live_set:
+                                live_set.add(src_s)
+                                changed = True
                 elif rinst[0] == 0x0C and rinst[3] is not None and not rinst[4]:  # EV_CMD_BRANCH
                     bs1 = rinst[3] & 0xFFFF
                     bs2 = (rinst[3] >> 16) & 0xFFFF
@@ -1822,8 +1849,197 @@ def _decode_eventscr_ir(
                             changed = True
     live_slots = frozenset(live_set)
 
+    # Exact interprocedural backward slot & queue liveness over reachable_scripts:
+    # drops dead scratch slots (e.g. loop counters in EventScr_9EE84C) and dead queues
+    # once no reachable continuation can read them, preventing exponential state blowup
+    # with zero loss of soundness.
+    script_list = sorted(reachable_scripts)
+    indirect_call_sites: list[tuple[int, str, int]] = []
+    call_return_sites: dict[tuple[int, str], list[tuple[int, str, int]]] = {}
+    enqueued_entries: list[tuple[int, str, int]] = []
+    for runit, rsym in script_list:
+        rinsts = _get_ir(runit, rsym)["insts"]
+        for rpc, rinst in enumerate(rinsts):
+            rcmd, rsub, rarg0, rextra0, rhas_rel, rtarget = rinst[:6]
+            if rcmd == 0x0A:
+                if rtarget:
+                    rcallee = _resolve_call_target(runit, rtarget)
+                    if rcallee is not None and rcallee in reachable_scripts:
+                        call_return_sites.setdefault(rcallee, []).append((runit, rsym, rpc + 1))
+                elif not rhas_rel and rextra0 is not None and (rextra0 & 0x80000000):
+                    indirect_call_sites.append((runit, rsym, rpc + 1))
+            elif rcmd == 0x0B:
+                if rtarget:
+                    rcallee = _resolve_call_target(runit, rtarget)
+                    if rcallee is not None and rcallee in reachable_scripts:
+                        rentry_off = rinst[6] if len(rinst) > 6 else 0
+                        rentry_pc = 0
+                        if rentry_off:
+                            roffs = _get_ir(rcallee[0], rcallee[1]).get("inst_offsets", ())
+                            if rentry_off in roffs:
+                                rentry_pc = roffs.index(rentry_off)
+                        enqueued_entries.append((rcallee[0], rcallee[1], rentry_pc))
+                elif not rhas_rel and rextra0 is not None and (rextra0 & 0x80000000):
+                    for qu, qs in script_list:
+                        enqueued_entries.append((qu, qs, 0))
+
+    live_in_slots: dict[tuple[int, str, int], set[int]] = {}
+    live_in_queue: dict[tuple[int, str, int], bool] = {}
+    for runit, rsym in script_list:
+        n_inst = len(_get_ir(runit, rsym)["insts"])
+        for rpc in range(n_inst + 1):
+            live_in_slots[(runit, rsym, rpc)] = set()
+            live_in_queue[(runit, rsym, rpc)] = False
+
+    def _inst_label_targets(runit: int, rsym: str, label_id: int) -> list[int]:
+        out_pcs: list[int] = []
+        for lpc, linst in enumerate(_get_ir(runit, rsym)["insts"]):
+            if linst[0] == 0x08 and linst[2] == label_id:
+                out_pcs.append(lpc)
+        return out_pcs
+
+    liveness_changed = True
+    while liveness_changed:
+        liveness_changed = False
+        enq_slots: set[int] = set()
+        enq_q = False
+        for qu, qs, qpc in enqueued_entries:
+            enq_slots |= live_in_slots[(qu, qs, qpc)]
+            enq_q = enq_q or live_in_queue[(qu, qs, qpc)]
+        ind_ret_slots: set[int] = set()
+        ind_ret_q = False
+        for iu, isym, ipc in indirect_call_sites:
+            ind_ret_slots |= live_in_slots[(iu, isym, ipc)]
+            ind_ret_q = ind_ret_q or live_in_queue[(iu, isym, ipc)]
+        all_entry_slots: set[int] = set()
+        all_entry_q = False
+        for qu, qs in script_list:
+            all_entry_slots |= live_in_slots[(qu, qs, 0)]
+            all_entry_q = all_entry_q or live_in_queue[(qu, qs, 0)]
+
+        for runit, rsym in script_list:
+            rinsts = _get_ir(runit, rsym)["insts"]
+            n_inst = len(rinsts)
+            # Exit state after last instruction: returns to callers (or enqueued events).
+            exit_slots = set(enq_slots) | ind_ret_slots
+            exit_q = enq_q or ind_ret_q
+            for cu, csym, cpc in call_return_sites.get((runit, rsym), ()):
+                exit_slots |= live_in_slots[(cu, csym, cpc)]
+                exit_q = exit_q or live_in_queue[(cu, csym, cpc)]
+            if exit_slots - live_in_slots[(runit, rsym, n_inst)]:
+                live_in_slots[(runit, rsym, n_inst)] |= exit_slots
+                liveness_changed = True
+            if exit_q and not live_in_queue[(runit, rsym, n_inst)]:
+                live_in_queue[(runit, rsym, n_inst)] = True
+                liveness_changed = True
+
+            for rpc in range(n_inst - 1, -1, -1):
+                rinst = rinsts[rpc]
+                rcmd, rsub, rarg0, rextra0, rhas_rel, rtarget = rinst[:6]
+                out_s: set[int] = set()
+                out_q = False
+                if rcmd == 0x01:  # ENDA / ENDB
+                    if rsub == 0:
+                        out_s = set(exit_slots)
+                        out_q = exit_q
+                    else:
+                        out_s = set(enq_slots)
+                        out_q = enq_q
+                elif rcmd == 0x09:  # GOTO
+                    tgts = _inst_label_targets(runit, rsym, rarg0)
+                    if tgts:
+                        for tpc in tgts:
+                            out_s |= live_in_slots[(runit, rsym, tpc)]
+                            out_q = out_q or live_in_queue[(runit, rsym, tpc)]
+                    else:
+                        out_s = set(live_in_slots[(runit, rsym, rpc + 1)])
+                        out_q = live_in_queue[(runit, rsym, rpc + 1)]
+                elif rcmd == 0x0C:  # BRANCH
+                    out_s = set(live_in_slots[(runit, rsym, rpc + 1)])
+                    out_q = live_in_queue[(runit, rsym, rpc + 1)]
+                    for tpc in _inst_label_targets(runit, rsym, rarg0):
+                        out_s |= live_in_slots[(runit, rsym, tpc)]
+                        out_q = out_q or live_in_queue[(runit, rsym, tpc)]
+                    if rextra0 is not None and not rhas_rel:
+                        for bs in (rextra0 & 0xFFFF, (rextra0 >> 16) & 0xFFFF):
+                            if bs in live_slots:
+                                out_s.add(bs)
+                else:
+                    out_s = set(live_in_slots[(runit, rsym, rpc + 1)])
+                    out_q = live_in_queue[(runit, rsym, rpc + 1)]
+                    if rcmd == 0x05:  # SVAL
+                        out_s.discard(rarg0)
+                        if rarg0 == 0xD and not rhas_rel and rextra0 == 0:
+                            out_q = False
+                    elif rcmd == 0x06:  # SLOT_OP
+                        out_s.discard(rarg0 & 0xF)
+                        for src_s in ((rarg0 >> 4) & 0xF, (rarg0 >> 8) & 0xF):
+                            if src_s in live_slots:
+                                out_s.add(src_s)
+                    elif rcmd == 0x07:  # Queue ops
+                        out_s.discard(0xD)
+                        if rsub == 0 and out_q and rarg0 in live_slots:
+                            out_s.add(rarg0)
+                        elif rsub == 1 and out_q and 1 in live_slots:
+                            out_s.add(1)
+                        elif rsub == 2:
+                            out_s.discard(rarg0)
+                            out_q = True
+                    elif rcmd == 0x0A:  # CALL
+                        if rtarget:
+                            rcallee = _resolve_call_target(runit, rtarget)
+                            if rcallee is not None and rcallee in reachable_scripts:
+                                rentry_off = rinst[6] if len(rinst) > 6 else 0
+                                rentry_pc = 0
+                                if rentry_off:
+                                    roffs = _get_ir(rcallee[0], rcallee[1]).get("inst_offsets", ())
+                                    if rentry_off in roffs:
+                                        rentry_pc = roffs.index(rentry_off)
+                                out_s |= live_in_slots[(rcallee[0], rcallee[1], rentry_pc)]
+                                out_q = out_q or live_in_queue[(rcallee[0], rcallee[1], rentry_pc)]
+                            elif rtarget == "Event_TextWithBG":
+                                out_s.discard(2)
+                                out_s.add(3)
+                            elif rtarget in ("EventScr_Tutorial_Exec0", "EventScr_Tutorial_Exec1"):
+                                out_q = True
+                        elif not rhas_rel and rextra0 is not None and (rextra0 & 0x80000000):
+                            out_s.add(2)
+                            out_s |= all_entry_slots
+                            out_q = out_q or all_entry_q
+                    elif rcmd == 0x0B:  # ENQUEUE_CALL
+                        if not rhas_rel and rextra0 is not None and (rextra0 & 0x80000000):
+                            out_s.add(2)
+                    elif rcmd in (0x1B, 0x1E, 0x3A):
+                        if rarg0 >= 0x8000:
+                            out_s.add(2)
+                if out_s - live_in_slots[(runit, rsym, rpc)]:
+                    live_in_slots[(runit, rsym, rpc)] |= out_s
+                    liveness_changed = True
+                if out_q and not live_in_queue[(runit, rsym, rpc)]:
+                    live_in_queue[(runit, rsym, rpc)] = True
+                    liveness_changed = True
+
+    def _prune_state_live(
+        u: int,
+        s: str,
+        pos_pc: int,
+        sl: tuple[tuple[int, Any], ...],
+        q_vals: tuple[Any, ...],
+    ) -> tuple[tuple[tuple[int, Any], ...], tuple[Any, ...]]:
+        l_slots = live_in_slots.get((u, s, pos_pc))
+        l_queue = live_in_queue.get((u, s, pos_pc), True)
+        if l_slots is not None and sl:
+            sl = tuple((k, v) for k, v in sl if k in l_slots)
+        if not l_queue and q_vals:
+            q_vals = ()
+        return sl, q_vals
+
     # State: (cur_unit, cur_sym, pc, cur_entry_pc, call_stack, target_id, start_kind,
     #         cont, skipped, active_mode, text_mode, slots, queue, slot_c_asmc, queued_calls)
+    # Each call_stack frame records (ret_unit, ret_sym, ret_pc, ret_entry_pc, active_callee_key)
+    # where active_callee_key = (callee_unit, callee_sym, slot2_sym_or_None) so higher-order
+    # trampolines like EventScr_CallOnTutorialMode(A) -> A -> EventScr_CallOnTutorialMode(B)
+    # are permitted while true direct or indirect recursion fails closed.
     initial = (
         root_unit, root_symbol, 0, 0, (), None, None, 0, False,
         int(EventTextMode.TALK), int(EventTextMode.TALK), (), (), None, (),
@@ -1837,7 +2053,10 @@ def _decode_eventscr_ir(
         tuple[str | None, tuple[Any, ...], str, int, bool, int]
     ] = set()
     loop_slot_seen: dict[tuple[int, str, int, tuple[Any, ...], int], set[int]] = {}
-    max_steps = max(16384, len(root_ir["insts"]) * 256)
+    total_reachable_insts = sum(
+        len(_get_ir(runit, rsym)["insts"]) for runit, rsym in reachable_scripts
+    )
+    max_steps = max(16384, total_reachable_insts * 256)
     steps = 0
 
     def _widen_backedge_slots(
@@ -1851,17 +2070,20 @@ def _decode_eventscr_ir(
                 out.append((k, v))
                 continue
             key = (u, s, dest_pc, cs, k)
+            limit = _MAX_LOOP_SLOT_VALUES if k in consumer_live_slots else 8
             bucket = loop_slot_seen.get(key)
             if bucket is None:
                 loop_slot_seen[key] = {v}
                 out.append((k, v))
             elif v in bucket:
                 out.append((k, v))
-            elif len(bucket) < _MAX_LOOP_SLOT_VALUES:
+            elif len(bucket) < limit:
                 bucket.add(v)
                 out.append((k, v))
-            else:
+            elif k in consumer_live_slots:
                 out.append((k, _WIDENED_SLOT))
+            # Branch-only counter slot exceeding its small concrete bound widens to unknown
+            # (omitted -> None), exploring both branch outcomes soundly without blowup.
         return tuple(out)
 
     def _emit_continuation(
@@ -1898,7 +2120,11 @@ def _decode_eventscr_ir(
             ))
 
     while stack:
-        state = stack.pop()
+        raw_state = stack.pop()
+        p_slots, p_queue = _prune_state_live(
+            raw_state[0], raw_state[1], raw_state[2], raw_state[11], raw_state[12]
+        )
+        state = (*raw_state[:11], p_slots, p_queue, raw_state[13], raw_state[14])
         if state in visited:
             continue
         visited.add(state)
@@ -1921,7 +2147,7 @@ def _decode_eventscr_ir(
                     f"(0x{cur_ir['undecodable_val']:08X})"
                 )
             if call_stack:
-                ret_unit, ret_sym, ret_pc, ret_entry_pc = call_stack[-1]
+                ret_unit, ret_sym, ret_pc, ret_entry_pc = call_stack[-1][:4]
                 stack.append((
                     ret_unit, ret_sym, ret_pc, ret_entry_pc, call_stack[:-1], target_id, start_kind,
                     cont, skipped, active_mode, text_mode, slots, queue, slot_c_asmc, queued_calls,
@@ -1963,7 +2189,12 @@ def _decode_eventscr_ir(
             return ((_UNKNOWN_QUEUE_TAG, "EVT_SLOT_D"),)
 
         if cmd == 0x05:  # EV_CMD_SVAL
-            val = None if (has_rel or extra0 is None) else extra0
+            if has_rel and call_target:
+                val: Any = (_SYM_SLOT_TAG, call_target, call_entry_off)
+            elif has_rel or extra0 is None:
+                val = None
+            else:
+                val = extra0
             next_slots = _slot_set(next_slots, arg0, val, live_slots=live_slots)
             if arg0 == 0xC:
                 next_slot_c_asmc = None
@@ -2038,11 +2269,29 @@ def _decode_eventscr_ir(
             if arg0 == 0xC:
                 next_slot_c_asmc = None
         elif cmd == 0x0A:  # EV_CMD_CALL
+            eff_call_target = call_target
+            eff_call_entry_off = call_entry_off
+            if not has_rel and extra0 is not None and (extra0 & 0x80000000):
+                # Event0A_Call: if (dst < 0) dst = gEventSlots[2] (src/eventscr.c:309).
+                if isinstance(slot2, tuple) and slot2[0] == _SYM_SLOT_TAG:
+                    eff_call_target = slot2[1]
+                    eff_call_entry_off = slot2[2]
+                elif slot2 == _WIDENED_SLOT:
+                    raise CompiledInputError(
+                        f"event {root_symbol}: indirect CALL slot 2 operand widened across loop bound "
+                        "and cannot be statically admitted"
+                    )
+                elif isinstance(slot2, tuple) and slot2[0] == _UNKNOWN_QUEUE_TAG:
+                    if strict_unknown_queue or not (len(slot2) >= 3 and slot2[2]):
+                        raise CompiledInputError(
+                            f"event {root_symbol}: indirect CALL consumes event queue after "
+                            f"unreconstructable queue mutation ({slot2[1] or '<unknown>'})"
+                        )
             # Always execute the actual selected compiled callee body when present;
             # only fall back to stock summaries when no compiled definition exists.
             resolved_callee = (
-                _resolve_call_target(cur_unit, call_target)
-                if call_target
+                _resolve_call_target(cur_unit, eff_call_target)
+                if eff_call_target
                 else None
             )
             if resolved_callee is not None:
@@ -2051,8 +2300,14 @@ def _decode_eventscr_ir(
                         f"event {cur_sym}: CALL to {resolved_callee[1]} exceeded maximum "
                         f"call depth ({_MAX_EVENT_CALL_DEPTH}) and cannot be statically admitted"
                     )
+                slot2_sym_key = (
+                    slot2
+                    if isinstance(slot2, tuple) and slot2[0] == _SYM_SLOT_TAG
+                    else None
+                )
+                callee_key = (resolved_callee[0], resolved_callee[1], slot2_sym_key)
                 if resolved_callee == (cur_unit, cur_sym) or any(
-                    (frame[0], frame[1]) == resolved_callee for frame in call_stack
+                    frame[4] == callee_key for frame in call_stack
                 ):
                     raise CompiledInputError(
                         f"event {cur_sym}: recursive CALL to {resolved_callee[1]} "
@@ -2060,30 +2315,30 @@ def _decode_eventscr_ir(
                     )
                 callee_unit, callee_sym = resolved_callee
                 entry_pc = 0
-                if call_entry_off:
+                if eff_call_entry_off:
                     callee_offsets = _get_ir(callee_unit, callee_sym).get("inst_offsets", ())
                     try:
-                        entry_pc = callee_offsets.index(call_entry_off)
+                        entry_pc = callee_offsets.index(eff_call_entry_off)
                     except ValueError as err:
                         raise CompiledInputError(
-                            f"event {cur_sym}: CALL target {callee_sym}+{call_entry_off} "
+                            f"event {cur_sym}: CALL target {callee_sym}+{eff_call_entry_off} "
                             "does not land on an EventScr instruction boundary"
                         ) from err
                 if called_targets_out is not None:
                     called_targets_out.add(resolved_callee)
                 stack.append((
                     callee_unit, callee_sym, entry_pc, entry_pc,
-                    (*call_stack, (cur_unit, cur_sym, pc + 1, cur_entry_pc)),
+                    (*call_stack, (cur_unit, cur_sym, pc + 1, cur_entry_pc, callee_key)),
                     target_id, start_kind, cont, skipped,
                     active_mode, text_mode, next_slots, next_queue, next_slot_c_asmc, next_queued,
                 ))
                 continue
-            if call_entry_off and call_target:
+            if eff_call_entry_off and eff_call_target:
                 raise CompiledInputError(
-                    f"event {cur_sym}: CALL target {call_target}+{call_entry_off} "
+                    f"event {cur_sym}: CALL target {eff_call_target}+{eff_call_entry_off} "
                     "has an unresolvable nonzero entry offset"
                 )
-            if call_target == "EventScr_Tutorial_Exec0":
+            if eff_call_target == "EventScr_Tutorial_Exec0":
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
                 target_id, start_kind, cont, skipped = None, None, 0, False
                 active_mode = int(EventTextMode.TUTORIAL_BOX)
@@ -2127,7 +2382,7 @@ def _decode_eventscr_ir(
                                 int(EventTextMode.TUTORIAL_BOX),
                             )
                 next_slots, next_queue, next_slot_c_asmc = (), (), None
-            elif call_target == "EventScr_Tutorial_Exec1":
+            elif eff_call_target == "EventScr_Tutorial_Exec1":
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
                 target_id, start_kind, cont, skipped = None, None, 0, False
                 active_mode = int(EventTextMode.TUTORIAL_BOX)
@@ -2170,12 +2425,12 @@ def _decode_eventscr_ir(
                             int(EventTextMode.TUTORIAL_BOX),
                         )
                 next_slots, next_queue, next_slot_c_asmc = (), (), None
-            elif call_target == "EventScr_FloorClearInTower":
+            elif eff_call_target == "EventScr_FloorClearInTower":
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
                 target_id, start_kind, cont, skipped = None, None, 0, False
                 active_mode = int(EventTextMode.TUTORIAL_BOX)
                 next_slots, next_queue, next_slot_c_asmc = (), (), None
-            elif call_target == "Event_TextWithBG":
+            elif eff_call_target == "Event_TextWithBG":
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
                 target_id, start_kind, cont, skipped = None, None, 0, False
                 active_mode = int(EventTextMode.TALK)
@@ -2205,31 +2460,42 @@ def _decode_eventscr_ir(
                     _emit_continuation(slot3, "Text_BG", 0, False, int(EventTextMode.TALK))
                 next_slots = _slot_set(next_slots, 2, slot3, live_slots=live_slots)
                 next_slot_c_asmc = None
-            elif call_target == "EventScr_SetBackground":
+            elif eff_call_target == "EventScr_SetBackground":
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
                 target_id, start_kind, cont, skipped = None, None, 0, False
                 active_mode = int(EventTextMode.TALK_WITHOUT_PORTRAITS)
                 next_slot_c_asmc = None
-            elif call_target == "EventScr_TextShowWithFadeIn":
+            elif eff_call_target == "EventScr_TextShowWithFadeIn":
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
                 target_id, start_kind, cont, skipped = None, None, 0, False
                 active_mode = int(EventTextMode.TALK)
                 next_slot_c_asmc = None
             else:
-                next_slots, next_queue, next_slot_c_asmc = (), (), None
+                next_slots, next_slot_c_asmc = (), None
+                if tracks_queue:
+                    next_queue = ((_UNKNOWN_QUEUE_TAG, eff_call_target, True),)
+                else:
+                    next_queue = ()
         elif cmd == 0x0B:  # EV_CMD_ENQUEUE_CALL (Event0B_EnqueueCall preserves slots into queued event)
-            if call_target:
-                q_callee = _resolve_call_target(cur_unit, call_target)
+            eff_q_target = call_target
+            eff_q_entry_off = call_entry_off
+            if not has_rel and extra0 is not None and (extra0 & 0x80000000):
+                # Event0B_EnqueueCall: if ((int)ptr < 0) ptr = gEventSlots[0x02] (src/eventscr.c:340).
+                if isinstance(slot2, tuple) and slot2[0] == _SYM_SLOT_TAG:
+                    eff_q_target = slot2[1]
+                    eff_q_entry_off = slot2[2]
+            if eff_q_target:
+                q_callee = _resolve_call_target(cur_unit, eff_q_target)
                 if q_callee is not None:
                     q_unit, q_sym = q_callee
                     q_entry_pc = 0
-                    if call_entry_off:
+                    if eff_q_entry_off:
                         q_offsets = _get_ir(q_unit, q_sym).get("inst_offsets", ())
                         try:
-                            q_entry_pc = q_offsets.index(call_entry_off)
+                            q_entry_pc = q_offsets.index(eff_q_entry_off)
                         except ValueError as err:
                             raise CompiledInputError(
-                                f"event {cur_sym}: ENQUEUE_CALL target {q_sym}+{call_entry_off} "
+                                f"event {cur_sym}: ENQUEUE_CALL target {q_sym}+{eff_q_entry_off} "
                                 "does not land on an EventScr instruction boundary"
                             ) from err
                     q_item = (q_unit, q_sym, q_entry_pc)
@@ -2238,9 +2504,9 @@ def _decode_eventscr_ir(
                         if called_targets_out is not None:
                             called_targets_out.add(q_callee)
                         next_queued = (*next_queued, q_item)
-                elif call_entry_off:
+                elif eff_q_entry_off:
                     raise CompiledInputError(
-                        f"event {cur_sym}: ENQUEUE_CALL target {call_target}+{call_entry_off} "
+                        f"event {cur_sym}: ENQUEUE_CALL target {eff_q_target}+{eff_q_entry_off} "
                         "has an unresolvable nonzero entry offset"
                     )
         elif cmd == 0x0D:  # ASMC (0x0B ENQUEUE_CALL queues an event without altering slots)
@@ -2479,7 +2745,7 @@ def _decode_eventscr_ir(
             portraits.add(("WM_CLEARPORTRAIT", arg0, -1))
         elif cmd == 0x01:  # EV_CMD_END (ENDA=sub 0 returns from CALL; ENDB=sub 1 exits all)
             if sub == 0 and call_stack:
-                ret_unit, ret_sym, ret_pc, ret_entry_pc = call_stack[-1]
+                ret_unit, ret_sym, ret_pc, ret_entry_pc = call_stack[-1][:4]
                 stack.append((
                     ret_unit, ret_sym, ret_pc, ret_entry_pc, call_stack[:-1], target_id, start_kind,
                     cont, skipped, active_mode, text_mode, next_slots, next_queue, next_slot_c_asmc,
@@ -2721,6 +2987,10 @@ _C_INT_CAST_SPECS: Mapping[str, tuple[int, bool]] = {
     "uint16_t": (16, False),
     "unsigned short": (16, False),
     "unsigned short int": (16, False),
+    "short unsigned": (16, False),
+    "short unsigned int": (16, False),
+    "short signed": (16, True),
+    "short signed int": (16, True),
     "s32": (32, True),
     "int32_t": (32, True),
     "int": (32, True),
@@ -2730,22 +3000,30 @@ _C_INT_CAST_SPECS: Mapping[str, tuple[int, bool]] = {
     "long int": (32, True),
     "signed long": (32, True),
     "signed long int": (32, True),
+    "long signed": (32, True),
+    "long signed int": (32, True),
     "u32": (32, False),
     "uint32_t": (32, False),
     "unsigned": (32, False),
     "unsigned int": (32, False),
     "unsigned long": (32, False),
     "unsigned long int": (32, False),
+    "long unsigned": (32, False),
+    "long unsigned int": (32, False),
     "s64": (64, True),
     "int64_t": (64, True),
     "long long": (64, True),
     "long long int": (64, True),
     "signed long long": (64, True),
     "signed long long int": (64, True),
+    "long long signed": (64, True),
+    "long long signed int": (64, True),
     "u64": (64, False),
     "uint64_t": (64, False),
     "unsigned long long": (64, False),
     "unsigned long long int": (64, False),
+    "long long unsigned": (64, False),
+    "long long unsigned int": (64, False),
 }
 
 
@@ -2770,16 +3048,45 @@ def _parse_c_int_cast(
 
 def _collect_dwarf_int_typedefs(
     dies: Mapping[int, dict[str, Any]],
-) -> dict[str, tuple[int, bool]]:
-    """Map integer/enum typedef and enum tag names in DWARF to (bit_width, is_signed)."""
-    specs: dict[str, tuple[int, bool]] = {}
-    for die in dies.values():
+) -> dict[tuple[str | None, str], tuple[int, bool] | None]:
+    """Map (enclosing_func_or_None, typedef_or_enum_name) in DWARF to (bit_width, is_signed).
+
+    Conflicting definitions within the same (scope, name) resolve to None (ambiguous -> fail closed)
+    so function-local typedefs never overwrite or conflate across scopes (4924131100).
+    """
+    parent_of: dict[int, int] = {}
+    for parent_off, p_die in dies.items():
+        for child_off in p_die.get("children", ()):
+            parent_of[child_off] = parent_off
+
+    def _enclosing_sub(off: int) -> str | None:
+        cur_o = parent_of.get(off)
+        seen_o: set[int] = set()
+        while cur_o is not None and cur_o in dies and cur_o not in seen_o:
+            seen_o.add(cur_o)
+            d = dies[cur_o]
+            if d["tag"] == "DW_TAG_subprogram":
+                return _die_name(dies, d)
+            cur_o = parent_of.get(cur_o)
+        return None
+
+    specs: dict[tuple[str | None, str], tuple[int, bool] | None] = {}
+
+    def _record_spec(scope: str | None, key: str, spec: tuple[int, bool]) -> None:
+        full_key = (scope, key)
+        if full_key not in specs:
+            specs[full_key] = spec
+        elif specs[full_key] != spec:
+            specs[full_key] = None
+
+    for die_off, die in dies.items():
         tag = die["tag"]
         if tag not in ("DW_TAG_typedef", "DW_TAG_enumeration_type"):
             continue
         name = _die_name(dies, die)
         if not name:
             continue
+        scope = _enclosing_sub(die_off)
         if tag == "DW_TAG_enumeration_type":
             bsize = _parse_dwarf_int(die["attrs"].get("DW_AT_byte_size", ""))
             if not bsize or bsize <= 0:
@@ -2790,7 +3097,7 @@ def _collect_dwarf_int_typedefs(
                 enc = dies[utype]["attrs"].get("DW_AT_encoding", "")
                 if "unsigned" in enc or _parse_dwarf_int(enc) in (7, 8):
                     is_signed = False
-            specs[f"enum {name}"] = (bsize * 8, is_signed)
+            _record_spec(scope, f"enum {name}", (bsize * 8, is_signed))
             continue
         cur: dict[str, Any] | None = die
         seen: set[int] = set()
@@ -2821,7 +3128,7 @@ def _collect_dwarf_int_typedefs(
                         if ("unsigned" in enc or "boolean" in enc or code in (2, 7, 8))
                         else True
                     )
-                    specs[name] = (bsize * 8, is_signed)
+                    _record_spec(scope, name, (bsize * 8, is_signed))
             elif ctag == "DW_TAG_enumeration_type":
                 bsize = _parse_dwarf_int(cur["attrs"].get("DW_AT_byte_size", ""))
                 if bsize and bsize > 0:
@@ -2831,9 +3138,77 @@ def _collect_dwarf_int_typedefs(
                         enc = dies[utype]["attrs"].get("DW_AT_encoding", "")
                         if "unsigned" in enc or _parse_dwarf_int(enc) in (7, 8):
                             is_signed = False
-                    specs[name] = (bsize * 8, is_signed)
+                    _record_spec(scope, name, (bsize * 8, is_signed))
             break
     return specs
+
+
+def _collect_dwarf_elem_specs(
+    dies: Mapping[int, dict[str, Any]],
+) -> tuple[
+    dict[tuple[str | None, str], tuple[int, bool] | None],
+    dict[tuple[str | None, str], tuple[int, bool] | None],
+]:
+    """Map (enclosing_func_or_None, var_name) to scalar element (bits, signed) for pointers and arrays."""
+    parent_of: dict[int, int] = {}
+    for parent_off, p_die in dies.items():
+        for child_off in p_die.get("children", ()):
+            parent_of[child_off] = parent_off
+
+    def _enclosing_sub(off: int) -> str | None:
+        cur_o = parent_of.get(off)
+        seen_o: set[int] = set()
+        while cur_o is not None and cur_o in dies and cur_o not in seen_o:
+            seen_o.add(cur_o)
+            d = dies[cur_o]
+            if d["tag"] == "DW_TAG_subprogram":
+                return _die_name(dies, d)
+            cur_o = parent_of.get(cur_o)
+        return None
+
+    ptr_specs: dict[tuple[str | None, str], tuple[int, bool] | None] = {}
+    arr_specs: dict[tuple[str | None, str], tuple[int, bool] | None] = {}
+
+    def _record(
+        table: dict[tuple[str | None, str], tuple[int, bool] | None],
+        scope: str | None,
+        name: str,
+        spec: tuple[int, bool] | None,
+    ) -> None:
+        k = (scope, name)
+        if k not in table:
+            table[k] = spec
+        elif table[k] != spec:
+            table[k] = None
+
+    for die_off, die in dies.items():
+        if die["tag"] not in ("DW_TAG_variable", "DW_TAG_formal_parameter"):
+            continue
+        name = _die_name(dies, die)
+        if not name:
+            continue
+        toff = _die_type_ref(dies, die)
+        if toff is None:
+            continue
+        udie, _ = _unwrap_type(dies, toff)
+        if udie is None:
+            continue
+        scope = _enclosing_sub(die_off)
+        if udie["tag"] == "DW_TAG_pointer_type":
+            ptoff = _die_ref(udie, "DW_AT_type")
+            es = _scalar_int_spec(dies, ptoff) if ptoff is not None else None
+            _record(ptr_specs, scope, name, (es[0] * 8, bool(es[1])) if es is not None else None)
+        elif udie["tag"] == "DW_TAG_array_type":
+            eoff = _die_ref(udie, "DW_AT_type")
+            while eoff is not None:
+                edie, _ = _unwrap_type(dies, eoff)
+                if edie is not None and edie["tag"] == "DW_TAG_array_type":
+                    eoff = _die_ref(edie, "DW_AT_type")
+                else:
+                    break
+            es = _scalar_int_spec(dies, eoff) if eoff is not None else None
+            _record(arr_specs, scope, name, (es[0] * 8, bool(es[1])) if es is not None else None)
+    return ptr_specs, arr_specs
 
 
 def _is_dwarf_const_type(
@@ -3255,6 +3630,7 @@ def _build_dwarf_struct_field_map(
     for p_off, p_die in dies.items():
         for c_off in p_die["children"]:
             parent_of[c_off] = p_off
+    member_byte_signed: dict[tuple[str, str], bool] = {}
 
     def _enclosing_subprogram(off: int) -> str | None:
         cur = parent_of.get(off)
@@ -3386,6 +3762,8 @@ def _build_dwarf_struct_field_map(
                             break
                     espec = _scalar_int_spec(dies, eoff)
                     is_valid = espec is not None and espec[0] >= 1
+                    if is_valid and espec is not None:
+                        member_byte_signed[(tkey, mname)] = bool(espec[1])
             if is_valid:
                 valid.setdefault(tkey, set()).add(mname)
             else:
@@ -3402,6 +3780,7 @@ def _build_dwarf_struct_field_map(
         local_var_types,
         local_int_array_vars,
         display_names,
+        member_byte_signed,
     )
 
 
@@ -3466,6 +3845,9 @@ def _walk_struct_initializer(
     out_fields: list[dict[str, Any]],
     is_array_of_struct: bool = False,
     display_names: Mapping[str, str] | None = None,
+    member_byte_signed: Mapping[tuple[str, str], bool] | None = None,
+    plain_char_signed: bool = False,
+    on_field_expr: Any = None,
 ) -> None:
     """Recursively walk a C brace initializer resolving each nested field's declaring type."""
     inner = body.strip()
@@ -3478,10 +3860,39 @@ def _walk_struct_initializer(
         if struct_name is not None
         else "<local>"
     )
+
+    def _emit_scalar_field_expr(label: str, field_name: str, expr_text: str) -> None:
+        if on_field_expr is not None:
+            on_field_expr(label, field_name, expr_text)
+            return
+        cleaned, rhs_casts, rhs_unres = _strip_tree_casts_checked(
+            expr_text, plain_char_signed=plain_char_signed
+        )
+        ternary = _split_top_level_ternary(cleaned)
+        if ternary is not None:
+            _emit_scalar_field_expr(label, field_name, ternary[0])
+            _emit_scalar_field_expr(label, field_name, ternary[1])
+            return
+        if not rhs_unres and _INT_LITERAL_RE.fullmatch(cleaned):
+            out_fields.append({
+                "symbol": f"<local:{vname}>",
+                "struct": label,
+                "field": field_name,
+                "value": _apply_c_int_casts(int(cleaned, 0), rhs_casts),
+            })
+        else:
+            out_fields.append({
+                "symbol": f"<local:{vname}>",
+                "struct": label,
+                "field": field_name,
+                "value": -1,
+                "unresolved_mutation": expr_text.strip(),
+            })
+
     if struct_label == "PopupInstruction" and not is_array_of_struct:
         # Decode local struct PopupInstruction { .opcode = POPUP_OP_MSG (6), .data = msgId }.
         pop_op: int | None = None
-        pop_data: int | None = None
+        pop_data_expr: str | None = None
         pos_i = 0
         for raw_item in _split_top_level(inner, ","):
             it = raw_item.strip()
@@ -3490,29 +3901,22 @@ def _walk_struct_initializer(
             fm = re.match(r"^\.([A-Za-z_]\w*)\s*=\s*(.*)$", it, re.DOTALL)
             if fm:
                 fn, val_s = fm.group(1), fm.group(2).strip()
-                cl, cl_c = _strip_tree_casts_with_info(val_s)
-                if _INT_LITERAL_RE.fullmatch(cl):
-                    iv = _apply_c_int_casts(int(cl, 0), cl_c)
-                    if fn == "opcode":
-                        pop_op = iv
-                    elif fn == "data":
-                        pop_data = iv
+                if fn == "opcode":
+                    cl, cl_c = _strip_tree_casts_with_info(val_s)
+                    if _INT_LITERAL_RE.fullmatch(cl):
+                        pop_op = _apply_c_int_casts(int(cl, 0), cl_c)
+                elif fn == "data":
+                    pop_data_expr = val_s
             else:
-                cl, cl_c = _strip_tree_casts_with_info(it)
-                if _INT_LITERAL_RE.fullmatch(cl):
-                    iv = _apply_c_int_casts(int(cl, 0), cl_c)
-                    if pos_i == 0:
-                        pop_op = iv
-                    elif pos_i == 1:
-                        pop_data = iv
+                if pos_i == 0:
+                    cl, cl_c = _strip_tree_casts_with_info(it)
+                    if _INT_LITERAL_RE.fullmatch(cl):
+                        pop_op = _apply_c_int_casts(int(cl, 0), cl_c)
+                elif pos_i == 1:
+                    pop_data_expr = it
                 pos_i += 1
-        if pop_op == _POPUP_OP_MSG and pop_data is not None:
-            out_fields.append({
-                "symbol": f"<local:{vname}>",
-                "struct": "PopupInstruction",
-                "field": "data",
-                "value": pop_data,
-            })
+        if pop_op == _POPUP_OP_MSG and pop_data_expr is not None:
+            _emit_scalar_field_expr("PopupInstruction", "data", pop_data_expr)
         return
     members = ordered_members.get(struct_name, []) if struct_name is not None else []
     pos_idx = 0
@@ -3536,6 +3940,9 @@ def _walk_struct_initializer(
                     out_fields=out_fields,
                     is_array_of_struct=False,
                     display_names=display_names,
+                    member_byte_signed=member_byte_signed,
+                    plain_char_signed=plain_char_signed,
+                    on_field_expr=on_field_expr,
                 )
             continue
 
@@ -3568,6 +3975,9 @@ def _walk_struct_initializer(
                         out_fields=out_fields,
                         is_array_of_struct=child_is_arr,
                         display_names=display_names,
+                        member_byte_signed=member_byte_signed,
+                        plain_char_signed=plain_char_signed,
+                        on_field_expr=on_field_expr,
                     )
                 elif fname in MESSAGE_FIELD_NAMES and _struct_type_accepts_field(
                     struct_name, fname, valid_map, excluded_map, ordered_members
@@ -3581,6 +3991,16 @@ def _walk_struct_initializer(
                                 "field": f"{fname}[{idx}]",
                                 "value": val,
                             })
+                    else:
+                        elem_inner = rhs[1:-1].strip()
+                        for idx, raw_el in enumerate(_split_top_level(elem_inner, ",")):
+                            el = raw_el.strip()
+                            if not el:
+                                continue
+                            el_d = re.match(r"^\[[^\]]+\]\s*=\s*(.*)$", el, re.DOTALL)
+                            if el_d:
+                                el = el_d.group(1).strip()
+                            _emit_scalar_field_expr(struct_label, f"{fname}[{idx}]", el)
                 continue
             if (
                 rhs.startswith('"')
@@ -3591,7 +4011,12 @@ def _walk_struct_initializer(
                     struct_name, fname, valid_map, excluded_map, ordered_members
                 )
             ):
-                for idx, val in enumerate(_decode_c_byte_string(rhs, signed=False)):
+                elem_signed = (
+                    member_byte_signed.get((struct_name, fname), plain_char_signed)
+                    if (member_byte_signed is not None and struct_name is not None)
+                    else plain_char_signed
+                )
+                for idx, val in enumerate(_decode_c_byte_string(rhs, signed=elem_signed)):
                     out_fields.append({
                         "symbol": f"<local:{vname}>",
                         "struct": struct_label,
@@ -3599,20 +4024,10 @@ def _walk_struct_initializer(
                         "value": val,
                     })
                 continue
-            cleaned, rhs_casts = _strip_tree_casts_with_info(rhs)
-            if (
-                fname in MESSAGE_FIELD_NAMES
-                and _INT_LITERAL_RE.fullmatch(cleaned)
-                and _struct_type_accepts_field(
-                    struct_name, fname, valid_map, excluded_map, ordered_members
-                )
+            if fname in MESSAGE_FIELD_NAMES and _struct_type_accepts_field(
+                struct_name, fname, valid_map, excluded_map, ordered_members
             ):
-                out_fields.append({
-                    "symbol": f"<local:{vname}>",
-                    "struct": struct_label,
-                    "field": fname,
-                    "value": _apply_c_int_casts(int(cleaned, 0), rhs_casts),
-                })
+                _emit_scalar_field_expr(struct_label, fname, rhs)
             continue
 
         # Positional element
@@ -3628,6 +4043,9 @@ def _walk_struct_initializer(
                 out_fields=out_fields,
                 is_array_of_struct=False,
                 display_names=display_names,
+                member_byte_signed=member_byte_signed,
+                plain_char_signed=plain_char_signed,
+                on_field_expr=on_field_expr,
             )
             continue
 
@@ -3648,6 +4066,9 @@ def _walk_struct_initializer(
                         out_fields=out_fields,
                         is_array_of_struct=child_is_arr,
                         display_names=display_names,
+                        member_byte_signed=member_byte_signed,
+                        plain_char_signed=plain_char_signed,
+                        on_field_expr=on_field_expr,
                     )
                 elif fname in MESSAGE_FIELD_NAMES and _struct_type_accepts_field(
                     struct_name, fname, valid_map, excluded_map, ordered_members
@@ -3661,21 +4082,43 @@ def _walk_struct_initializer(
                                 "field": f"{fname}[{idx}]",
                                 "value": val,
                             })
+                    else:
+                        elem_inner = item[1:-1].strip()
+                        for idx, raw_el in enumerate(_split_top_level(elem_inner, ",")):
+                            el = raw_el.strip()
+                            if not el:
+                                continue
+                            el_d = re.match(r"^\[[^\]]+\]\s*=\s*(.*)$", el, re.DOTALL)
+                            if el_d:
+                                el = el_d.group(1).strip()
+                            _emit_scalar_field_expr(struct_label, f"{fname}[{idx}]", el)
                 continue
-            cleaned, item_casts = _strip_tree_casts_with_info(item)
             if (
-                fname in MESSAGE_FIELD_NAMES
-                and _INT_LITERAL_RE.fullmatch(cleaned)
+                item.startswith('"')
+                and item.endswith('"')
+                and len(item) >= 2
+                and fname in MESSAGE_FIELD_NAMES
                 and _struct_type_accepts_field(
                     struct_name, fname, valid_map, excluded_map, ordered_members
                 )
             ):
-                out_fields.append({
-                    "symbol": f"<local:{vname}>",
-                    "struct": struct_label,
-                    "field": fname,
-                    "value": _apply_c_int_casts(int(cleaned, 0), item_casts),
-                })
+                elem_signed = (
+                    member_byte_signed.get((struct_name, fname), plain_char_signed)
+                    if (member_byte_signed is not None and struct_name is not None)
+                    else plain_char_signed
+                )
+                for idx, val in enumerate(_decode_c_byte_string(item, signed=elem_signed)):
+                    out_fields.append({
+                        "symbol": f"<local:{vname}>",
+                        "struct": struct_label,
+                        "field": f"{fname}[{idx}]",
+                        "value": val,
+                    })
+                continue
+            if fname in MESSAGE_FIELD_NAMES and _struct_type_accepts_field(
+                struct_name, fname, valid_map, excluded_map, ordered_members
+            ):
+                _emit_scalar_field_expr(struct_label, fname, item)
 
 
 _LOCAL_INT_ARRAY_DECL_RE = re.compile(
@@ -3965,9 +4408,232 @@ def _dominating_excluded_sentinels(
                 ):
                     excluded.add(val)
     return sorted(excluded)
+
+
+def _dominating_scalar_excluded_sentinels(
+    block: str,
+    call_pos: int,
+    var_name: str,
+    *,
+    min_guard_pos: int = 0,
+    enclosing_call_scopes: Sequence[tuple[int, int]] = (),
+    ident_decl_scopes: Mapping[str, Sequence[tuple[int, int]]] | None = None,
+) -> list[int]:
+    """Return sentinel values provably excluded for scalar variable `var_name` reaching `call_pos`."""
+    excluded: set[int] = set()
+    if re.search(rf"&\s*(?:\(\s*)*\b{re.escape(var_name)}\b", block):
+        return []
+    cond_re = re.compile(
+        rf"\bif\s*\(\s*(?:\([^)]*\)\s*)*\b{re.escape(var_name)}\b\s*"
+        rf"(==|!=)\s*(?:\([^)]*\)\s*)*(-?(?:0[xX][0-9A-Fa-f]+|\d+))\s*\)"
+    )
+    write_re = re.compile(
+        rf"(?:(?<![.>\w])\b{re.escape(var_name)}\b\s*(?:=(?!=)|[+\-*/%&|^]=|\+\+|--))"
+        rf"|(?:(?:\+\+|--|&)\s*\b{re.escape(var_name)}\b)"
+    )
+    label_re = re.compile(r"(?:^|[;{}])\s*(?:[A-Za-z_]\w*|case\b[^:]*|default)\s*:")
+    call_re = re.compile(r"\b(?!(?:if|else|for|while|switch|return|sizeof)\b)[A-Za-z_]\w*\s*\(")
+    decl_scopes_map = ident_decl_scopes or {}
+    call_scope_set = set(enclosing_call_scopes)
+
+    def _is_shadowed_between(guard_pos: int) -> bool:
+        if guard_pos < min_guard_pos:
+            return True
+        if not decl_scopes_map or not call_scope_set:
+            return False
+        for span in decl_scopes_map.get(var_name, ()):
+            if span in call_scope_set and span[0] > guard_pos:
+                return True
+        return False
+
+    def _stmt_span(start: int) -> tuple[int, int] | None:
+        pos = start
+        while pos < len(block) and block[pos].isspace():
+            pos += 1
+        if pos >= len(block):
+            return None
+        if block[pos] == "{":
+            end = _matching_brace(block, pos)
+            return (pos, end) if end is not None else None
+        semi = block.find(";", pos)
+        return (pos, semi) if semi >= 0 else None
+
+    def _is_unconditional_exit(stmt_text: str) -> bool:
+        body = stmt_text.strip()
+        if body.startswith("{") and body.endswith("}"):
+            body = body[1:-1].strip()
+        if re.search(r"\b(?:if|switch|for|while|do)\b|\?", body):
+            return False
+        stmts = [s.strip() for s in body.split(";") if s.strip()]
+        return bool(stmts) and bool(re.match(r"^return\b", stmts[-1]))
+
+    for cm in cond_re.finditer(block, 0, call_pos):
+        if _is_shadowed_between(cm.start()):
+            continue
+        op = cm.group(1)
+        val = int(cm.group(2), 0)
+        then_span = _stmt_span(cm.end())
+        if then_span is None:
+            continue
+        then_start, then_end = then_span
+        if op == "!=":
+            if then_start <= call_pos <= then_end:
+                region = block[then_start:call_pos]
+                if not write_re.search(region) and not label_re.search(region) and not call_re.search(region):
+                    excluded.add(val)
+            continue
+        after = then_end + 1
+        while after < len(block) and block[after].isspace():
+            after += 1
+        if block.startswith("else", after) and (
+            after + 4 == len(block) or not (block[after + 4].isalnum() or block[after + 4] == "_")
+        ):
+            else_span = _stmt_span(after + 4)
+            if else_span is not None and else_span[0] <= call_pos <= else_span[1]:
+                region = block[else_span[0]:call_pos]
+                if not write_re.search(region) and not label_re.search(region) and not call_re.search(region):
+                    excluded.add(val)
+        else:
+            then_body = block[then_start : then_end + 1]
+            if _is_unconditional_exit(then_body):
+                between = block[then_end + 1 : call_pos]
+                depth = 0
+                fell_out = False
+                for ch in between:
+                    if ch == "{":
+                        depth += 1
+                    elif ch == "}":
+                        depth -= 1
+                        if depth < 0:
+                            fell_out = True
+                            break
+                if (
+                    not fell_out
+                    and depth == 0
+                    and not write_re.search(between)
+                    and not label_re.search(between)
+                    and not call_re.search(between)
+                ):
+                    excluded.add(val)
+    return sorted(excluded)
+
+
+def _parse_c_pointer_elem_spec(
+    type_text: str,
+    *,
+    plain_char_signed: bool = False,
+    typedef_int_specs: Mapping[str, tuple[int, bool]] | None = None,
+) -> tuple[int, bool] | None:
+    """Parse the pointee scalar integer (bits, signed) from a C pointer type like 'const signed char *'."""
+    t = type_text.strip()
+    if "*" not in t:
+        return None
+    # Reject pointer-to-pointer (`int **`).
+    if t.count("*") != 1:
+        return None
+    base = t.split("*", 1)[0].strip()
+    return _parse_c_int_cast(
+        base,
+        plain_char_signed=plain_char_signed,
+        typedef_int_specs=typedef_int_specs,
+    )
+
+
+def _extract_ptr_target_entries(
+    expr: str,
+    *,
+    plain_char_signed: bool = False,
+    typedef_int_specs: Mapping[str, tuple[int, bool]] | None = None,
+) -> list[tuple[str, tuple[int, bool] | None, bool]]:
+    """Extract (target_sym, explicit_pointee_spec, had_unrecognized_ptr_cast) from a C pointer expression."""
+    text = expr.strip()
+    if not text:
+        return []
+    while text.startswith("(") and text.endswith(")") and _matching_paren(text, 0) == len(text) - 1:
+        text = text[1:-1].strip()
+    ternary = _split_top_level_ternary(text)
+    if ternary is not None:
+        return _extract_ptr_target_entries(
+            ternary[0], plain_char_signed=plain_char_signed, typedef_int_specs=typedef_int_specs
+        ) + _extract_ptr_target_entries(
+            ternary[1], plain_char_signed=plain_char_signed, typedef_int_specs=typedef_int_specs
+        )
+    cast_spec: tuple[int, bool] | None = None
+    bad_cast = False
+    while True:
+        cm = _LEADING_CAST_RE.match(text)
+        if not cm:
+            break
+        rest = text[cm.end() :].strip()
+        if not rest:
+            break
+        inner_t = cm.group(0).strip()[1:-1].strip()
+        if "*" in inner_t:
+            pspec = _parse_c_pointer_elem_spec(
+                inner_t,
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            if pspec is None:
+                bad_cast = True
+            elif cast_spec is None:
+                cast_spec = pspec
+            elif cast_spec != pspec:
+                bad_cast = True
+        text = rest
+        while text.startswith("(") and text.endswith(")") and _matching_paren(text, 0) == len(text) - 1:
+            text = text[1:-1].strip()
+    # Split top-level pointer arithmetic `base + offset` / `base - offset`.
+    depth = 0
+    for idx in range(len(text)):
+        ch = text[idx]
+        if ch in "([":
+            depth += 1
+        elif ch in ")]":
+            depth = max(0, depth - 1)
+        elif depth == 0 and ch in "+-" and idx > 0:
+            prev = text[:idx].rstrip()
+            if prev and prev[-1] not in "(,[+-*/%&|^?:=!<>~":
+                text = prev
+                break
+    while text.startswith("(") and text.endswith(")") and _matching_paren(text, 0) == len(text) - 1:
+        text = text[1:-1].strip()
+    if text.startswith("&"):
+        text = text[1:].strip()
+        while text.startswith("(") and text.endswith(")") and _matching_paren(text, 0) == len(text) - 1:
+            text = text[1:-1].strip()
+    if "->" in text or "." in text:
+        return []
+    m = re.match(r"^([A-Za-z_]\w*)(?:\s*\[[^\]]*\])*\s*$", text)
+    if m and m.group(1) not in _C_KEYWORDS:
+        return [(m.group(1), cast_spec, bad_cast)]
+    return []
+
+
+_PTR_DECL_ANY_RE = re.compile(
+    r"^\s*(?P<ptype>(?:(?:const|volatile|register|static|restrict|unsigned|signed|short|long|struct\s+[A-Za-z_]\w*|union\s+[A-Za-z_]\w*|enum\s+[A-Za-z_]\w*)\s+)*"
+    r"[A-Za-z_]\w*(?:\s*\*+)+)\s*(?:(?:const|volatile|restrict)\s+)*(?P<name>[A-Za-z_]\w*)\s*(?:=(?!=)\s*(?P<rhs>[^;]+))?;"
+)
+_SCALAR_DECL_ANY_RE = re.compile(
+    r"^\s*(?:(?:const|volatile|register|static|unsigned|signed|short|long)\s+)*"
+    r"[A-Za-z_]\w*\s+(?:(?:const|volatile)\s+)*(?P<name>[A-Za-z_]\w*)\s*(?:=(?!=)\s*(?P<rhs>[^;]+))?;"
+)
+_PLAIN_IDENT_ASSIGN_RE = re.compile(
+    r"^\s*([A-Za-z_]\w*)\s*=(?!=)\s*([^;]+);"
+)
+_SCALAR_MUTATE_RE = re.compile(
+    r"(?:(?<![.>\w])\b([A-Za-z_]\w*)\b\s*(?:\+\+|--|[+\-*/%&|^]=|<<=|>>=))"
+    r"|(?:(?:\+\+|--|&)\s*\b([A-Za-z_]\w*)\b(?![.\[\->]))"
+)
 _LOCAL_CHAIN_ASSIGN_RE = re.compile(
     r"(?:\(\s*([A-Za-z_]\w*)\s*[+-][^)]*\)|\b([A-Za-z_]\w*))"
-    r"((?:(?:\[[^\]]*\])|(?:\.|->)[A-Za-z_]\w*)+)\s*=\s*([^;]+);"
+    r"((?:(?:\[[^\]]*\])|(?:\.|->)[A-Za-z_]\w*)+)\s*([+\-*/%&|^]?=|<<=|>>=)\s*([^;]+);"
+)
+_LOCAL_CHAIN_INCDEC_RE = re.compile(
+    r"(?:\+\+|--)\s*(?:\(\s*([A-Za-z_]\w*)\s*[+-][^)]*\)|\b([A-Za-z_]\w*))"
+    r"((?:(?:\[[^\]]*\])|(?:\.|->)[A-Za-z_]\w*)+)"
+    r"|(?:\(\s*([A-Za-z_]\w*)\s*[+-][^)]*\)|\b([A-Za-z_]\w*))"
+    r"((?:(?:\[[^\]]*\])|(?:\.|->)[A-Za-z_]\w*)+)\s*(?:\+\+|--)"
 )
 
 
@@ -3983,7 +4649,10 @@ def _parse_tree_original(
     local_int_array_vars: Mapping[tuple[str, str], tuple[int, bool]] | None = None,
     display_names: Mapping[str, str] | None = None,
     plain_char_signed: bool = False,
-    typedef_int_specs: Mapping[str, tuple[int, bool]] | None = None,
+    typedef_int_specs: Mapping[Any, tuple[int, bool] | None] | None = None,
+    member_byte_signed: Mapping[tuple[str, str], bool] | None = None,
+    dwarf_ptr_elem_specs: Mapping[tuple[str | None, str], tuple[int, bool] | None] | None = None,
+    dwarf_arr_elem_specs: Mapping[tuple[str | None, str], tuple[int, bool] | None] | None = None,
 ) -> tuple[
     list[dict[str, Any]],
     list[dict[str, Any]],
@@ -4002,10 +4671,14 @@ def _parse_tree_original(
     list[str],
     list[str],
     dict[str, list[str]],
+    dict[str, Any],
+    list[dict[str, Any]],
+    list[dict[str, Any]],
 ]:
     direct_calls: list[dict[str, Any]] = []
     shop_calls: list[dict[str, Any]] = []
     array_call_refs: list[dict[str, Any]] = []
+    field_table_refs: list[dict[str, Any]] = []
     local_fields: list[dict[str, Any]] = []
     local_integer_arrays: dict[str, list[int]] = {}
     unresolved_local_arrays: set[str] = set()
@@ -4031,6 +4704,8 @@ def _parse_tree_original(
     var_types_map = local_var_types or {}
     int_arr_vars_map = local_int_array_vars or {}
     disp_map = display_names or {}
+    dwarf_ptr_specs_map = dwarf_ptr_elem_specs or {}
+    dwarf_arr_specs_map = dwarf_arr_elem_specs or {}
 
     def _resolve_dwarf_type_keys(caller_fn: str, vname: str | None, tag_name: str | None) -> list[str]:
         if vname is not None:
@@ -4060,6 +4735,24 @@ def _parse_tree_original(
         r"(?:int|short|long|char|s8|u8|s16|u16|s32|u32|int8_t|uint8_t|int16_t|uint16_t|int32_t|uint32_t|size_t|ssize_t)\s+"
         r"([A-Za-z_]\w*)\b"
     )
+    all_typedef_specs = typedef_int_specs or {}
+    is_scoped_typedefs = any(isinstance(k, tuple) for k in all_typedef_specs)
+
+    def _typedef_specs_for_fn(fn_name: str) -> dict[str, tuple[int, bool]]:
+        if not is_scoped_typedefs:
+            return {k: v for k, v in all_typedef_specs.items() if v is not None}
+        resolved: dict[str, tuple[int, bool]] = {}
+        for (sfn, tname), tspec in all_typedef_specs.items():
+            if sfn is None and tspec is not None:
+                resolved[tname] = tspec
+        for (sfn, tname), tspec in all_typedef_specs.items():
+            if sfn == fn_name:
+                if tspec is None:
+                    resolved.pop(tname, None)
+                else:
+                    resolved[tname] = tspec
+        return resolved
+
     func_blocks = re.split(r"(?m)^;; Function ", dump_text)
     for block in func_blocks[1:]:
         first_line = block.split("\n", 1)[0]
@@ -4067,6 +4760,7 @@ def _parse_tree_original(
         caller_fn = fn_match.group(1) if fn_match else "<anon>"
         if caller_fn != "<anon>":
             defined_functions.append(caller_fn)
+        typedef_int_specs = _typedef_specs_for_fn(caller_fn)
 
         # Mask C string/char literal contents with same-length spaces so regex scans
         # ignore call-looking text inside quoted strings while preserving exact offsets.
@@ -4165,8 +4859,11 @@ def _parse_tree_original(
             scope_struct_types[(s_span, vname)] = _scoped_dwarf_type_keys(s_span, vname, sname)
             ident_decl_scopes.setdefault(vname, []).append(s_span)
 
-        # Capture local struct/union brace initializers with exact nested DWARF DIE types.
+        # Register local struct initializer variable types and spans up front; walk
+        # their field expressions after Pass 1a-1c so local arrays, pointer aliases,
+        # and scalar table temporaries are already bound.
         seen_init_spans: set[tuple[int, int]] = set()
+        pending_struct_inits: list[tuple[int, str, list[str], str, bool]] = []
         for init_decl in struct_init_matches:
             sname, vname = init_decl.group(1), init_decl.group(2)
             s_span = _innermost_scope(init_decl.start())
@@ -4182,23 +4879,13 @@ def _parse_tree_original(
                 continue
             seen_init_spans.add(span)
             is_arr = "[" in init_decl.group(0)
-            for tkey in (tkeys or [sname]):
-                _walk_struct_initializer(
-                    block[brace_start : brace_end + 1],
-                    struct_name=tkey,
-                    vname=vname,
-                    valid_map=valid_map,
-                    excluded_map=excluded_map,
-                    member_struct_types=nested_types,
-                    ordered_members=ordered_map,
-                    out_fields=local_fields,
-                    is_array_of_struct=is_arr,
-                    display_names=disp_map,
-                )
+            pending_struct_inits.append(
+                (init_decl.start(), vname, tkeys or [sname], block[brace_start : brace_end + 1], is_arr)
+            )
 
         def _match_local_int_array_decl(
             text_line: str,
-        ) -> tuple[str, str, str | None, str | None, bool, bool] | None:
+        ) -> tuple[str, str, str | None, str | None, bool, bool, tuple[int, bool] | None] | None:
             m = _LOCAL_INT_ARRAY_DECL_RE.match(text_line)
             if m:
                 qual_text = f"{m.group('qual')}{m.group('type')} {m.group('post_qual')}"
@@ -4212,6 +4899,11 @@ def _parse_tree_original(
                 else:
                     is_signed_byte = decl_type in ("s8", "int8_t")
                 is_const_decl = bool(re.search(r"\bconst\b", qual_text))
+                elem_spec = _parse_c_int_cast(
+                    qual_text,
+                    plain_char_signed=plain_char_signed,
+                    typedef_int_specs=typedef_int_specs,
+                )
                 return (
                     m.group("name"),
                     m.group("dims"),
@@ -4219,18 +4911,30 @@ def _parse_tree_original(
                     m.group("str"),
                     is_signed_byte,
                     is_const_decl,
+                    elem_spec,
                 )
             tm = _LOCAL_TYPEDEF_ARRAY_DECL_RE.match(text_line)
-            if tm:
+            if tm and tm.group("type") not in _C_KEYWORDS:
                 vname = tm.group("name")
                 aspec = int_arr_vars_map.get((caller_fn, vname))
                 if aspec is not None:
                     qual_text = f"{tm.group('qual')}{tm.group('post_qual')}"
                     is_const_decl = bool(re.search(r"\bconst\b", qual_text))
-                    return vname, tm.group("dims"), tm.group("brace"), tm.group("str"), aspec[1], is_const_decl
+                    return (
+                        vname,
+                        tm.group("dims"),
+                        tm.group("brace"),
+                        tm.group("str"),
+                        aspec[1],
+                        is_const_decl,
+                        (aspec[0] * 8, bool(aspec[1])),
+                    )
             return None
 
-        # Pass 1a: collect every local finite integer array & scalar declaration with its exact scope.
+        # Pass 1a: collect every local finite integer array, pointer, & scalar declaration with its exact scope.
+        local_arr_elem_specs: dict[str, tuple[int, bool] | None] = {}
+        scope_ptr_elem_specs: dict[tuple[tuple[int, int], str], tuple[int, bool] | None] = {}
+        scope_decl_spans: dict[str, set[tuple[int, int]]] = {}
         line_spans: list[tuple[int, str, str]] = []
         offset = 0
         raw_lines = block.splitlines(keepends=True)
@@ -4239,13 +4943,15 @@ def _parse_tree_original(
             line_text = raw_line.rstrip("\r\n")
             masked_text = m_line.rstrip("\r\n")
             line_spans.append((offset, line_text, masked_text))
+            s_span = _innermost_scope(offset)
             arr_info = _match_local_int_array_decl(line_text)
             if arr_info is not None:
-                vname, dims_text, init_brace, init_str, is_signed_byte, is_const_decl = arr_info
-                s_span = _innermost_scope(offset)
+                vname, dims_text, init_brace, init_str, is_signed_byte, is_const_decl, elem_spec = arr_info
                 key = f"{caller_fn}::@{s_span[0]}:{s_span[1]}::{vname}"
                 scope_array_keys[(s_span, vname)] = key
+                local_arr_elem_specs[key] = elem_spec
                 ident_decl_scopes.setdefault(vname, []).append(s_span)
+                scope_decl_spans.setdefault(vname, set()).add(s_span)
                 declared_local_array_keys.add(key)
                 declared_local_array_names.add(vname)
                 if not is_const_decl:
@@ -4268,12 +4974,61 @@ def _parse_tree_original(
                     if (declared_count is None or len(vals) < declared_count) and 0 not in vals:
                         vals = list(vals) + [0]
                     local_integer_arrays[key] = vals
-            else:
-                scalar_decl = _local_scalar_decl_re.match(masked_text)
-                if scalar_decl:
-                    vname = scalar_decl.group(1)
-                    ident_decl_scopes.setdefault(vname, []).append(_innermost_scope(offset))
+            elif not masked_text.lstrip().startswith(";;"):
+                pm_decl = _PTR_DECL_ANY_RE.match(masked_text)
+                if pm_decl and pm_decl.group("name") not in _C_KEYWORDS:
+                    pvar = pm_decl.group("name")
+                    ident_decl_scopes.setdefault(pvar, []).append(s_span)
+                    scope_decl_spans.setdefault(pvar, set()).add(s_span)
+                    pspec = _parse_c_pointer_elem_spec(
+                        pm_decl.group("ptype"),
+                        plain_char_signed=plain_char_signed,
+                        typedef_int_specs=typedef_int_specs,
+                    )
+                    scope_ptr_elem_specs[(s_span, pvar)] = pspec
+                else:
+                    scalar_decl = _local_scalar_decl_re.match(masked_text)
+                    if scalar_decl:
+                        vname = scalar_decl.group(1)
+                        ident_decl_scopes.setdefault(vname, []).append(s_span)
+                        scope_decl_spans.setdefault(vname, set()).add(s_span)
+                    else:
+                        sm_decl = _SCALAR_DECL_ANY_RE.match(masked_text)
+                        if (
+                            sm_decl
+                            and "*" not in masked_text.split("=", 1)[0]
+                            and "[" not in masked_text.split("=", 1)[0]
+                            and sm_decl.group("name") not in _C_KEYWORDS
+                            and not masked_text.lstrip().startswith(("return ", "goto ", "case "))
+                        ):
+                            vname = sm_decl.group("name")
+                            ident_decl_scopes.setdefault(vname, []).append(s_span)
+                            scope_decl_spans.setdefault(vname, set()).add(s_span)
             offset += len(raw_line)
+
+        def _resolve_ident_key(pos: int, name: str) -> tuple[tuple[int, int], str]:
+            """Resolve variable `name` at `pos` to its innermost enclosing lexical declaration scope (4924688618)."""
+            spans = scope_decl_spans.get(name)
+            if spans:
+                for enc in _enclosing_scopes(scopes, pos):
+                    if enc in spans:
+                        return (enc, name)
+            return (default_scope, name)
+
+        def _resolve_array_elem_spec(sym: str, local_key: str | None) -> tuple[int, bool] | None:
+            if local_key is not None:
+                return local_arr_elem_specs.get(local_key)
+            if (caller_fn, sym) in dwarf_arr_specs_map:
+                return dwarf_arr_specs_map[(caller_fn, sym)]
+            return dwarf_arr_specs_map.get((None, sym))
+
+        def _resolve_ptr_elem_spec(pkey: tuple[tuple[int, int], str]) -> tuple[int, bool] | None:
+            if pkey in scope_ptr_elem_specs:
+                return scope_ptr_elem_specs[pkey]
+            pname = pkey[1]
+            if (caller_fn, pname) in dwarf_ptr_specs_map:
+                return dwarf_ptr_specs_map[(caller_fn, pname)]
+            return dwarf_ptr_specs_map.get((None, pname))
 
         def _resolve_local_array(pos: int, name: str) -> tuple[str | None, int]:
             for s_span in _enclosing_scopes(scopes, pos):
@@ -4301,10 +5056,61 @@ def _parse_tree_original(
                 return tkeys
             return _resolve_dwarf_type_keys(caller_fn, name, None)
 
-        # Pass 1b: track element writes (plain, compound, ++/--, &arr[idx]), address escapes, & member assignments.
+        # Defer member-chain assignments until Pass 1c finishes building ptr_aliases
+        # and scalar_table_origins so `proc->mid = ids[i]`, `proc->mid = p[i]`, and
+        # `proc->mid = id` all resolve finite-table provenance cleanly.
+        pending_chain_assigns: list[tuple[int, str, str, str, str, str]] = []
+        # Keyed by lexical declaration `(decl_scope, var_name)` so sibling scopes never leak (4924688618).
+        raw_ptr_edges: dict[tuple[tuple[int, int], str], list[tuple[str, int, tuple[int, bool] | None, bool]]] = {}
+        scalar_assign_stmts: list[tuple[int, tuple[tuple[int, int], str], str]] = []
+        mutated_scalars: set[tuple[tuple[int, int], str]] = set()
+
+        # Pass 1b: track element writes (plain, compound, ++/--, &arr[idx]), address escapes, & pointer/scalar provenance.
         for line_off, line_text, masked_text in line_spans:
             if _match_local_int_array_decl(line_text) is not None:
                 continue
+            stripped_m = masked_text.lstrip()
+            if not stripped_m.startswith(";;"):
+                pm = _PTR_DECL_ANY_RE.match(masked_text)
+                if pm and pm.group("rhs") is not None and pm.group("name") not in _C_KEYWORDS:
+                    pvar, prhs = pm.group("name"), pm.group("rhs")
+                    ppos = line_off + pm.start()
+                    pkey = _resolve_ident_key(ppos, pvar)
+                    for tsym, cspec, bad_c in _extract_ptr_target_entries(
+                        prhs,
+                        plain_char_signed=plain_char_signed,
+                        typedef_int_specs=typedef_int_specs,
+                    ):
+                        raw_ptr_edges.setdefault(pkey, []).append((tsym, ppos, cspec, bad_c))
+                else:
+                    am = _PLAIN_IDENT_ASSIGN_RE.match(masked_text)
+                    if am and am.group(1) not in _C_KEYWORDS:
+                        lhs_id, rhs_txt = am.group(1), am.group(2)
+                        apos = line_off + am.start()
+                        lkey = _resolve_ident_key(apos, lhs_id)
+                        for tsym, cspec, bad_c in _extract_ptr_target_entries(
+                            rhs_txt,
+                            plain_char_signed=plain_char_signed,
+                            typedef_int_specs=typedef_int_specs,
+                        ):
+                            raw_ptr_edges.setdefault(lkey, []).append((tsym, apos, cspec, bad_c))
+                        scalar_assign_stmts.append((apos, lkey, rhs_txt))
+                    else:
+                        sm = _SCALAR_DECL_ANY_RE.match(masked_text)
+                        if (
+                            sm
+                            and sm.group("rhs") is not None
+                            and "*" not in masked_text.split("=", 1)[0]
+                            and "[" not in masked_text.split("=", 1)[0]
+                        ):
+                            svar, srhs = sm.group("name"), sm.group("rhs")
+                            if svar not in _C_KEYWORDS:
+                                spos = line_off + sm.start()
+                                scalar_assign_stmts.append((spos, _resolve_ident_key(spos, svar), srhs))
+                for sm_mut in _SCALAR_MUTATE_RE.finditer(masked_text):
+                    mv = sm_mut.group(1) or sm_mut.group(2)
+                    if mv and mv not in _C_KEYWORDS:
+                        mutated_scalars.add(_resolve_ident_key(line_off + sm_mut.start(), mv))
 
             for em in _LOCAL_ARRAY_ELEM_ASSIGN_RE.finditer(masked_text):
                 vname, _idx_expr, rhs = em.group(1), em.group(2), em.group(3)
@@ -4326,9 +5132,17 @@ def _parse_tree_original(
                 vname = mm.group(1) or mm.group(2)
                 if not vname:
                     continue
+                is_addr_take = mm.group(0).lstrip().startswith("&")
                 key, _ = _resolve_local_array(line_off + mm.start(), vname)
-                target_key = key if key is not None else f"<global>::{vname}"
-                elem_nonconst_arrays.add(target_key)
+                if is_addr_take:
+                    if key is not None:
+                        if key in mutable_local_array_keys:
+                            elem_nonconst_arrays.add(key)
+                    elif vname not in ident_decl_scopes:
+                        escaped_global_idents.add(vname)
+                else:
+                    target_key = key if key is not None else f"<global>::{vname}"
+                    elem_nonconst_arrays.add(target_key)
 
             # Detect pointer-alias / address escapes of mutable arrays (e.g. `u16 *p = gIds;`,
             # `foo(gIds);`, `gIds + 1`, `&gIds`), ignoring `sizeof(...)`, member accesses, and calls.
@@ -4351,13 +5165,10 @@ def _parse_tree_original(
                     elif ident not in ident_decl_scopes:
                         escaped_global_idents.add(ident)
 
-            for cm in _LOCAL_CHAIN_ASSIGN_RE.finditer(masked_text):
-                vname = cm.group(1) or cm.group(2)
-                chain_str, rhs = cm.group(3), cm.group(4)
-                if "." not in chain_str and "->" not in chain_str:
-                    continue
-                cleaned, rhs_casts = _strip_tree_casts_with_info(rhs)
-                if not _INT_LITERAL_RE.fullmatch(cleaned):
+            for im_inc in _LOCAL_CHAIN_INCDEC_RE.finditer(masked_text):
+                vname = im_inc.group(1) or im_inc.group(2) or im_inc.group(4) or im_inc.group(5)
+                chain_str = im_inc.group(3) or im_inc.group(6) or ""
+                if not vname or ("." not in chain_str and "->" not in chain_str):
                     continue
                 parts = [p for p in re.split(r"\.|->|\[[^\]]*\]", chain_str) if p]
                 if not parts:
@@ -4365,8 +5176,7 @@ def _parse_tree_original(
                 fname = parts[-1]
                 if fname not in MESSAGE_FIELD_NAMES:
                     continue
-                candidate_keys = _resolve_local_struct(line_off + cm.start(), vname) or [None]
-                val_cast = _apply_c_int_casts(int(cleaned, 0), rhs_casts)
+                candidate_keys = _resolve_local_struct(line_off + im_inc.start(), vname) or [None]
                 for init_key in candidate_keys:
                     cur_struct: str | None = init_key
                     for mid_field in parts[:-1]:
@@ -4384,8 +5194,791 @@ def _parse_tree_original(
                         "symbol": f"<local:{vname}>",
                         "struct": disp_map.get(cur_struct, cur_struct) if cur_struct is not None else "<local>",
                         "field": fname,
-                        "value": val_cast,
+                        "value": -1,
+                        "unresolved_mutation": im_inc.group(0).strip(),
                     })
+
+            for cm in _LOCAL_CHAIN_ASSIGN_RE.finditer(masked_text):
+                vname = cm.group(1) or cm.group(2)
+                chain_str, assign_op, rhs = cm.group(3), cm.group(4), cm.group(5)
+                if "." not in chain_str and "->" not in chain_str:
+                    continue
+                pending_chain_assigns.append(
+                    (line_off + cm.start(), vname, chain_str, assign_op, rhs, cm.group(0).strip())
+                )
+
+        # Pass 1c: close scope-keyed pointer-to-table aliases (`p = sIds`, `p = &sIds[0]`,
+        # `q = p`, ternary) while preserving element width/signedness (4924688470, 4924688618).
+        # Entry: (target_sym, local_key, min_guard_pos, reinterpreted, ptr_elem_spec)
+        ptr_aliases: dict[
+            tuple[tuple[int, int], str],
+            list[tuple[str, str | None, int, bool, tuple[int, bool] | None]],
+        ] = {}
+        for pkey in raw_ptr_edges:
+            p_spec = _resolve_ptr_elem_spec(pkey)
+            resolved_targets: list[tuple[str, str | None, int, bool, tuple[int, bool] | None]] = []
+            seen_nodes: set[tuple[tuple[int, int], str]] = {pkey}
+            work: list[tuple[str, int, tuple[int, bool] | None, bool]] = list(raw_ptr_edges[pkey])
+            while work:
+                cand_sym, cand_pos, edge_cast, edge_bad = work.pop()
+                cand_lkey, cand_min_pos = _resolve_local_array(cand_pos, cand_sym)
+                cand_ikey = _resolve_ident_key(cand_pos, cand_sym)
+                if cand_lkey is None and cand_ikey in raw_ptr_edges:
+                    if cand_ikey in seen_nodes:
+                        continue
+                    seen_nodes.add(cand_ikey)
+                    cand_pspec = _resolve_ptr_elem_spec(cand_ikey)
+                    step_bad = edge_bad or (
+                        p_spec is not None and cand_pspec is not None and p_spec != cand_pspec
+                    ) or (
+                        edge_cast is not None and cand_pspec is not None and edge_cast != cand_pspec
+                    )
+                    for nxt_sym, nxt_pos, nxt_cast, nxt_bad in raw_ptr_edges[cand_ikey]:
+                        work.append((nxt_sym, nxt_pos, nxt_cast or edge_cast, step_bad or nxt_bad))
+                    continue
+                t_spec = _resolve_array_elem_spec(cand_sym, cand_lkey)
+                eff_p_spec = p_spec if p_spec is not None else edge_cast
+                reinterpreted = bool(edge_bad)
+                if t_spec is not None:
+                    if eff_p_spec is None or eff_p_spec != t_spec:
+                        reinterpreted = True
+                    elif edge_cast is not None and edge_cast != t_spec:
+                        reinterpreted = True
+                elif edge_cast is not None and p_spec is not None and edge_cast != p_spec:
+                    reinterpreted = True
+                tup = (cand_sym, cand_lkey, cand_min_pos, reinterpreted, eff_p_spec)
+                if tup not in resolved_targets:
+                    resolved_targets.append(tup)
+            if resolved_targets:
+                ptr_aliases[pkey] = resolved_targets
+
+        def _expand_table_sym(
+            sym: str, pos: int
+        ) -> list[tuple[str, str | None, int, bool, bool, tuple[int, bool] | None]]:
+            """Return [(target_sym, local_key, min_guard_pos, is_direct, reinterpreted, ptr_elem_spec)]."""
+            lkey, min_pos = _resolve_local_array(pos, sym)
+            if lkey is not None:
+                return [(sym, lkey, min_pos, True, False, None)]
+            pkey = _resolve_ident_key(pos, sym)
+            if pkey in ptr_aliases:
+                out = [(ts, lk, mp, False, reint, psp) for (ts, lk, mp, reint, psp) in ptr_aliases[pkey]]
+                out.append((sym, None, 0, True, False, None))
+                return out
+            return [(sym, None, 0, True, False, None)]
+
+        def _find_unresolved_table_syms(operand_text: str, pos: int) -> list[tuple[str, str | None]]:
+            found: list[tuple[str, str | None]] = []
+            seen_f: set[tuple[str, str | None]] = set()
+
+            def _add_sym(s: str) -> None:
+                for ts, lk, _mp, _is_d, _reint, _psp in _expand_table_sym(s, pos):
+                    if (ts, lk) not in seen_f:
+                        seen_f.add((ts, lk))
+                        found.append((ts, lk))
+
+            bracket_depth = 0
+            idx_pos = 0
+            n_op = len(operand_text)
+            while idx_pos < n_op:
+                ch = operand_text[idx_pos]
+                if ch == "[":
+                    bracket_depth += 1
+                    idx_pos += 1
+                    continue
+                if ch == "]":
+                    bracket_depth = max(0, bracket_depth - 1)
+                    idx_pos += 1
+                    continue
+                if bracket_depth == 0 and (ch.isalpha() or ch == "_"):
+                    m_sym = re.match(r"([A-Za-z_]\w*)\s*\[", operand_text[idx_pos:])
+                    if m_sym:
+                        sym = m_sym.group(1)
+                        sub_pos = idx_pos + m_sym.end() - 1
+                        while sub_pos < n_op and operand_text[sub_pos] == "[":
+                            bd = 0
+                            end_b = None
+                            for k in range(sub_pos, n_op):
+                                if operand_text[k] == "[":
+                                    bd += 1
+                                elif operand_text[k] == "]":
+                                    bd -= 1
+                                    if bd == 0:
+                                        end_b = k
+                                        break
+                            if end_b is None:
+                                break
+                            sub_pos = end_b + 1
+                            while sub_pos < n_op and operand_text[sub_pos].isspace():
+                                sub_pos += 1
+                        after_sub = operand_text[sub_pos:].lstrip()
+                        prev_nonws = operand_text[:idx_pos].rstrip()
+                        is_member = prev_nonws.endswith((".", "->")) or after_sub.startswith((".", "->"))
+                        if not is_member:
+                            _add_sym(sym)
+                        idx_pos = sub_pos
+                        continue
+                idx_pos += 1
+            if "*" in operand_text:
+                seen_deref: set[str] = set()
+                for star_m in re.finditer(r"\*", operand_text):
+                    prev_star = operand_text[: star_m.start()].rstrip()
+                    if prev_star and prev_star[-1] not in "(,[+-*/%&|^?:=!<>~)":
+                        continue
+                    if prev_star.endswith(")"):
+                        cp = len(prev_star) - 1
+                        pd = 0
+                        open_p = -1
+                        while cp >= 0:
+                            if prev_star[cp] == ")":
+                                pd += 1
+                            elif prev_star[cp] == "(":
+                                pd -= 1
+                                if pd == 0:
+                                    open_p = cp
+                                    break
+                            cp -= 1
+                        if open_p < 0 or not re.fullmatch(
+                            r"\(\s*(?:(?:const|volatile|restrict|unsigned|signed|struct|union|enum)\s+)*"
+                            r"[A-Za-z_]\w*(?:\s*\*)*\s*\)",
+                            prev_star[open_p:],
+                        ):
+                            continue
+                    tail = operand_text[star_m.end() :].lstrip()
+                    if tail.startswith("("):
+                        pd = 0
+                        end_p = len(tail)
+                        for k, ch in enumerate(tail):
+                            if ch == "(":
+                                pd += 1
+                            elif ch == ")":
+                                pd -= 1
+                                if pd == 0:
+                                    end_p = k + 1
+                                    break
+                        deref_span = tail[:end_p]
+                    else:
+                        m_id = re.match(r"([A-Za-z_]\w*)", tail)
+                        deref_span = m_id.group(1) if m_id else ""
+                    for id_m in re.finditer(r"\b([A-Za-z_]\w*)\b", deref_span):
+                        sym = id_m.group(1)
+                        if sym in _C_UNRESOLVED_DEREF_KEYWORDS or sym in seen_deref:
+                            continue
+                        before_id = deref_span[: id_m.start()].rstrip()
+                        after_id = deref_span[id_m.end() :].lstrip()
+                        if before_id.endswith((".", "->")) or after_id.startswith((".", "->", "(")):
+                            continue
+                        seen_deref.add(sym)
+                        _add_sym(sym)
+            return found
+
+        # Pass 1d: collect scope-keyed finite-table provenance AND literal/unresolved reassignments
+        # through scalar temporaries (`id = sIds[i]`, `id = p[i]`, `id = 99`, `id2 = (s8)id`, ternary).
+        # Origin tuple: (sym, local_key, offset_delta, base_casts, outer_casts, guards_tuple, unresolved_expr, ptr_elem_spec)
+        scalar_table_origins: dict[
+            tuple[tuple[int, int], str],
+            list[tuple[str, str | None, int, list[list[Any]], list[list[Any]], tuple[int, ...], str | None, tuple[int, bool] | None]],
+        ] = {}
+        scalar_const_origins: dict[tuple[tuple[int, int], str], list[int]] = {}
+        scalar_unresolved_assigns: set[tuple[tuple[int, int], str]] = set()
+        scalar_copy_edges: list[
+            tuple[
+                tuple[tuple[int, int], str],
+                tuple[tuple[int, int], str],
+                int,
+                list[list[Any]],
+                list[list[Any]],
+                bool,
+                str,
+                int,
+            ]
+        ] = []
+        scalar_unres_refs: list[tuple[tuple[tuple[int, int], str], tuple[tuple[int, int], str], int]] = []
+
+        def _collect_scalar_rhs(
+            dest_key: tuple[tuple[int, int], str],
+            raw_rhs: str,
+            assign_pos: int,
+            outer_casts: Sequence[Sequence[Any]] = (),
+            outer_unres: bool = False,
+        ) -> None:
+            op, local_casts, local_unres = _strip_tree_casts_checked(
+                raw_rhs,
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            all_casts = list(outer_casts) + local_casts
+            any_unres = outer_unres or local_unres
+            ternary = _split_top_level_ternary(op)
+            if ternary is not None:
+                _collect_scalar_rhs(dest_key, ternary[0], assign_pos, all_casts, any_unres)
+                _collect_scalar_rhs(dest_key, ternary[1], assign_pos, all_casts, any_unres)
+                return
+            if _INT_LITERAL_RE.fullmatch(op):
+                if any_unres:
+                    scalar_unresolved_assigns.add(dest_key)
+                    return
+                cval = _apply_c_int_casts(int(op, 0), all_casts)
+                cbucket = scalar_const_origins.setdefault(dest_key, [])
+                if cval not in cbucket:
+                    cbucket.append(cval)
+                return
+            arr_parsed = _parse_full_array_operand(
+                op,
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            if arr_parsed is not None:
+                sym, offset_delta, norm_index, base_casts, base_unres = arr_parsed
+                eff_outer = list(all_casts)
+                if (
+                    eff_outer
+                    and base_casts
+                    and offset_delta != 0
+                    and base_casts[0][0] < 32
+                    and base_casts[0][1] is False
+                ):
+                    eff_outer.append(base_casts[0])
+                assign_enc = _enclosing_scopes(scopes, assign_pos)
+                for t_sym, t_lkey, t_min_pos, is_direct, reint, p_spec in _expand_table_sym(sym, assign_pos):
+                    guards = (
+                        tuple(
+                            _dominating_excluded_sentinels(
+                                masked_block,
+                                assign_pos,
+                                t_sym,
+                                norm_index,
+                                min_guard_pos=t_min_pos,
+                                enclosing_call_scopes=assign_enc,
+                                ident_decl_scopes=ident_decl_scopes,
+                            )
+                        )
+                        if is_direct and norm_index != "*"
+                        else ()
+                    )
+                    if reint:
+                        unres_str: str | None = f"reinterpreted pointer alias {sym} -> {t_sym}"
+                    elif any_unres or base_unres:
+                        unres_str = raw_rhs.strip()
+                    else:
+                        unres_str = None
+                    entry = (t_sym, t_lkey, offset_delta, list(base_casts), list(eff_outer), guards, unres_str, p_spec)
+                    bucket = scalar_table_origins.setdefault(dest_key, [])
+                    if entry not in bucket:
+                        bucket.append(entry)
+                return
+            # Check for scalar-to-scalar copy (`id2 = (u16)id1 + 1`).
+            split = _split_top_level_additive_offset(op)
+            base_expr, s_delta = split if split is not None else (op, 0)
+            s_ident, s_base_casts, s_base_unres = _strip_tree_casts_checked(
+                base_expr,
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            if re.fullmatch(r"[A-Za-z_]\w*", s_ident) and s_ident not in _C_KEYWORDS:
+                src_key = _resolve_ident_key(assign_pos, s_ident)
+                if src_key == dest_key:
+                    if s_delta != 0 or any_unres or s_base_unres or all_casts or s_base_casts:
+                        mutated_scalars.add(dest_key)
+                    return
+                eff_outer = list(all_casts)
+                if (
+                    eff_outer
+                    and s_base_casts
+                    and s_delta != 0
+                    and s_base_casts[0][0] < 32
+                    and s_base_casts[0][1] is False
+                ):
+                    eff_outer.append(s_base_casts[0])
+                scalar_copy_edges.append(
+                    (dest_key, src_key, s_delta, list(s_base_casts), eff_outer, any_unres or s_base_unres, raw_rhs.strip(), assign_pos)
+                )
+                return
+            # Unresolved expression over a table/pointer-alias assigned to scalar (`id = sIds[i] * 2`),
+            # skipping a shop wrapper's own offset table (validated at every caller via WRAPPER_OFFSET_CALLS).
+            own_shop_offset_tbl = (
+                WRAPPER_OFFSET_CALLS[caller_fn][1]
+                if caller_fn in WRAPPER_OFFSET_CALLS
+                else None
+            )
+            unres_tbls = _find_unresolved_table_syms(op, assign_pos)
+            for t_sym, t_lkey in unres_tbls:
+                if t_sym == own_shop_offset_tbl:
+                    continue
+                entry = (t_sym, t_lkey, 0, [], [], (), op, None)
+                bucket = scalar_table_origins.setdefault(dest_key, [])
+                if entry not in bucket:
+                    bucket.append(entry)
+            if any(ch in op for ch in "+-*/%&|^<>"):
+                for id_m in re.finditer(r"\b([A-Za-z_]\w*)\b", op):
+                    src_id = id_m.group(1)
+                    if src_id not in _C_KEYWORDS:
+                        scalar_unres_refs.append((dest_key, _resolve_ident_key(assign_pos, src_id), assign_pos))
+            # Any other non-literal, non-table assignment (`id = runtime_val;`, `id = foo();`)
+            # invalidates treating a table-backed scalar as exclusively its prior table (4924688499).
+            if not (own_shop_offset_tbl and any(ts == own_shop_offset_tbl for ts, _ in unres_tbls)):
+                scalar_unresolved_assigns.add(dest_key)
+
+        for assign_pos, lhs_key, rhs_txt in scalar_assign_stmts:
+            _collect_scalar_rhs(lhs_key, rhs_txt, assign_pos)
+
+        # Fixed-point propagate scalar-to-scalar table & literal provenance with outermost-first casts (4924688538).
+        for _ in range(8):
+            progressed = False
+            for dest_key, src_key, s_delta, s_base_casts, s_outer_casts, s_unres, raw_s, assign_pos in scalar_copy_edges:
+                src_origins = scalar_table_origins.get(src_key)
+                if src_origins:
+                    assign_enc = _enclosing_scopes(scopes, assign_pos)
+                    src_guards = tuple(
+                        _dominating_scalar_excluded_sentinels(
+                            masked_block,
+                            assign_pos,
+                            src_key[1],
+                            min_guard_pos=src_key[0][0],
+                            enclosing_call_scopes=assign_enc,
+                            ident_decl_scopes=ident_decl_scopes,
+                        )
+                    )
+                    bucket = scalar_table_origins.setdefault(dest_key, [])
+                    for t_sym, t_lkey, o_delta, o_base, o_outer, o_guards, o_unres, o_psp in src_origins:
+                        # Only exempt a scalar sentinel guard against raw table values when no offset
+                        # or cast transformed the scalar away from raw element values (4924688569).
+                        can_guard_raw = (o_delta == 0 and not o_base and not o_outer)
+                        merged_guards = (
+                            tuple(sorted(set(o_guards) | set(src_guards)))
+                            if can_guard_raw
+                            else o_guards
+                        )
+                        if o_unres or s_unres:
+                            new_entry = (t_sym, t_lkey, 0, [], [], merged_guards, o_unres or raw_s, o_psp)
+                        elif o_delta == 0:
+                            # Outermost-first cast order: newer casts wrap outside older casts (4924688538).
+                            new_entry = (
+                                t_sym,
+                                t_lkey,
+                                s_delta,
+                                list(s_base_casts) + list(o_outer) + list(o_base),
+                                list(s_outer_casts),
+                                merged_guards,
+                                None,
+                                o_psp,
+                            )
+                        elif s_delta == 0:
+                            new_entry = (
+                                t_sym,
+                                t_lkey,
+                                o_delta,
+                                list(o_base),
+                                list(s_outer_casts) + list(s_base_casts) + list(o_outer),
+                                merged_guards,
+                                None,
+                                o_psp,
+                            )
+                        elif not o_outer and not s_base_casts:
+                            new_entry = (
+                                t_sym,
+                                t_lkey,
+                                o_delta + s_delta,
+                                list(o_base),
+                                list(s_outer_casts),
+                                merged_guards,
+                                None,
+                                o_psp,
+                            )
+                        else:
+                            new_entry = (t_sym, t_lkey, 0, [], [], merged_guards, raw_s, o_psp)
+                        if new_entry not in bucket:
+                            bucket.append(new_entry)
+                            progressed = True
+                if src_key in scalar_const_origins:
+                    cbucket = scalar_const_origins.setdefault(dest_key, [])
+                    for cv in scalar_const_origins[src_key]:
+                        if s_unres:
+                            if dest_key not in scalar_unresolved_assigns:
+                                scalar_unresolved_assigns.add(dest_key)
+                                progressed = True
+                        else:
+                            eff_cv = _apply_c_int_casts(
+                                _apply_c_int_casts(cv, s_base_casts) + s_delta, s_outer_casts
+                            )
+                            if eff_cv not in cbucket:
+                                cbucket.append(eff_cv)
+                                progressed = True
+                if src_key in scalar_unresolved_assigns and dest_key not in scalar_unresolved_assigns:
+                    scalar_unresolved_assigns.add(dest_key)
+                    progressed = True
+            for dest_key, src_key, _apos in scalar_unres_refs:
+                src_origins = scalar_table_origins.get(src_key)
+                if not src_origins:
+                    continue
+                bucket = scalar_table_origins.setdefault(dest_key, [])
+                for t_sym, t_lkey, *_ in src_origins:
+                    new_entry = (t_sym, t_lkey, 0, [], [], (), f"arithmetic over {src_key[1]}", None)
+                    if new_entry not in bucket:
+                        bucket.append(new_entry)
+                        progressed = True
+            if not progressed:
+                break
+
+        # If a table-backed scalar is reassigned from an untracked scalar/parameter
+        # (`int id = sIds[i]; id = dyn;`), its value set is no longer finite (4924688499).
+        for dest_key, src_key, *_ in scalar_copy_edges:
+            if (
+                dest_key in scalar_table_origins
+                and src_key not in scalar_table_origins
+                and src_key not in scalar_const_origins
+            ):
+                scalar_unresolved_assigns.add(dest_key)
+
+        for mkey in list(scalar_table_origins):
+            if mkey in mutated_scalars:
+                bucket = scalar_table_origins[mkey]
+                extras = [
+                    (t_sym, t_lkey, 0, [], [], (), f"mutated scalar {mkey[1]}", None)
+                    for (t_sym, t_lkey, *_) in bucket
+                ]
+                for ex in extras:
+                    if ex not in bucket:
+                        bucket.append(ex)
+            if mkey in scalar_unresolved_assigns:
+                bucket = scalar_table_origins[mkey]
+                extras = [
+                    (t_sym, t_lkey, 0, [], [], (), f"reassigned scalar {mkey[1]}", None)
+                    for (t_sym, t_lkey, *_) in bucket
+                ]
+                for ex in extras:
+                    if ex not in bucket:
+                        bucket.append(ex)
+
+        def _combine_scalar_origin_with_use(
+            origin: tuple[str, str | None, int, list[list[Any]], list[list[Any]], tuple[int, ...], str | None, tuple[int, bool] | None],
+            use_delta: int,
+            use_base_casts: Sequence[Sequence[Any]],
+            use_outer_casts: Sequence[Sequence[Any]],
+            use_unres: bool,
+            raw_use: str,
+            extra_guards: Sequence[int],
+        ) -> tuple[str, str | None, int, list[list[Any]], list[list[Any]], list[int], str | None, tuple[int, bool] | None]:
+            t_sym, t_lkey, o_delta, o_base, o_outer, o_guards, o_unres, o_psp = origin
+            can_guard_raw = (o_delta == 0 and not o_base and not o_outer)
+            guards = sorted(set(o_guards) | set(extra_guards)) if can_guard_raw else sorted(o_guards)
+            if o_unres or use_unres:
+                return t_sym, t_lkey, 0, [], [], guards, o_unres or raw_use, o_psp
+            if o_delta == 0:
+                return (
+                    t_sym,
+                    t_lkey,
+                    use_delta,
+                    [list(c) for c in use_base_casts] + list(o_outer) + list(o_base),
+                    [list(c) for c in use_outer_casts],
+                    guards,
+                    None,
+                    o_psp,
+                )
+            if use_delta == 0:
+                return (
+                    t_sym,
+                    t_lkey,
+                    o_delta,
+                    list(o_base),
+                    [list(c) for c in use_outer_casts] + [list(c) for c in use_base_casts] + list(o_outer),
+                    guards,
+                    None,
+                    o_psp,
+                )
+            if not o_outer and not use_base_casts:
+                return (
+                    t_sym,
+                    t_lkey,
+                    o_delta + use_delta,
+                    list(o_base),
+                    [list(c) for c in use_outer_casts],
+                    guards,
+                    None,
+                    o_psp,
+                )
+            return t_sym, t_lkey, 0, [], [], guards, raw_use, o_psp
+
+        def _record_field_value_expr(
+            field_symbol: str,
+            struct_label: str,
+            fname: str,
+            raw_expr: str,
+            pos: int,
+            *,
+            strict_unresolved: bool,
+            unresolved_label: str | None = None,
+            outer_casts: Sequence[Sequence[Any]] = (),
+            outer_unres: bool = False,
+        ) -> None:
+            operand, local_casts, local_unres = _strip_tree_casts_checked(
+                raw_expr,
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            all_casts = list(outer_casts) + local_casts
+            any_unres = outer_unres or local_unres
+            ternary = _split_top_level_ternary(operand)
+            if ternary is not None:
+                _record_field_value_expr(
+                    field_symbol, struct_label, fname, ternary[0], pos,
+                    strict_unresolved=strict_unresolved, unresolved_label=unresolved_label,
+                    outer_casts=all_casts, outer_unres=any_unres,
+                )
+                _record_field_value_expr(
+                    field_symbol, struct_label, fname, ternary[1], pos,
+                    strict_unresolved=strict_unresolved, unresolved_label=unresolved_label,
+                    outer_casts=all_casts, outer_unres=any_unres,
+                )
+                return
+            if _INT_LITERAL_RE.fullmatch(operand):
+                if any_unres:
+                    local_fields.append({
+                        "symbol": field_symbol,
+                        "struct": struct_label,
+                        "field": fname,
+                        "value": -1,
+                        "unresolved_mutation": unresolved_label or raw_expr.strip(),
+                    })
+                    return
+                local_fields.append({
+                    "symbol": field_symbol,
+                    "struct": struct_label,
+                    "field": fname,
+                    "value": _apply_c_int_casts(int(operand, 0), all_casts),
+                })
+                return
+            pos_enc = _enclosing_scopes(scopes, pos)
+            arr_parsed = _parse_full_array_operand(
+                operand,
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            if arr_parsed is not None:
+                sym, offset_delta, norm_index, base_casts, base_unres = arr_parsed
+                eff_outer = list(all_casts)
+                if (
+                    eff_outer
+                    and base_casts
+                    and offset_delta != 0
+                    and base_casts[0][0] < 32
+                    and base_casts[0][1] is False
+                ):
+                    eff_outer.append(base_casts[0])
+                for t_sym, t_lkey, t_min_pos, is_direct, reint, p_spec in _expand_table_sym(sym, pos):
+                    if reint or any_unres or base_unres:
+                        field_table_refs.append({
+                            "caller": caller_fn,
+                            "field_symbol": field_symbol,
+                            "struct": struct_label,
+                            "field": fname,
+                            "symbol": t_sym,
+                            "local_key": t_lkey,
+                            "offset_delta": offset_delta,
+                            "unresolved_expr": (
+                                f"reinterpreted pointer alias {sym} -> {t_sym}"
+                                if reint
+                                else raw_expr.strip()
+                            ),
+                        })
+                        continue
+                    sentinels = (
+                        _dominating_excluded_sentinels(
+                            masked_block,
+                            pos,
+                            t_sym,
+                            norm_index,
+                            min_guard_pos=t_min_pos,
+                            enclosing_call_scopes=pos_enc,
+                            ident_decl_scopes=ident_decl_scopes,
+                        )
+                        if is_direct and norm_index != "*"
+                        else []
+                    )
+                    fref: dict[str, Any] = {
+                        "caller": caller_fn,
+                        "field_symbol": field_symbol,
+                        "struct": struct_label,
+                        "field": fname,
+                        "symbol": t_sym,
+                        "local_key": t_lkey,
+                        "offset_delta": offset_delta,
+                    }
+                    if p_spec is not None and not is_direct:
+                        fref["ptr_elem_spec"] = [p_spec[0], p_spec[1]]
+                    if base_casts:
+                        fref["base_casts"] = base_casts
+                    if eff_outer:
+                        fref["casts"] = eff_outer
+                    if sentinels:
+                        fref["guarded_sentinels"] = sentinels
+                    field_table_refs.append(fref)
+                return
+            # Scalar temporary with finite-table provenance (`proc->mid = id`).
+            split = _split_top_level_additive_offset(operand)
+            base_expr, use_delta = split if split is not None else (operand, 0)
+            s_ident, s_base_casts, s_base_unres = _strip_tree_casts_checked(
+                base_expr,
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            s_vkey = _resolve_ident_key(pos, s_ident) if re.fullmatch(r"[A-Za-z_]\w*", s_ident) else None
+            if s_vkey is not None and s_vkey in scalar_table_origins:
+                eff_outer = list(all_casts)
+                if (
+                    eff_outer
+                    and s_base_casts
+                    and use_delta != 0
+                    and s_base_casts[0][0] < 32
+                    and s_base_casts[0][1] is False
+                ):
+                    eff_outer.append(s_base_casts[0])
+                sc_guards = _dominating_scalar_excluded_sentinels(
+                    masked_block,
+                    pos,
+                    s_ident,
+                    min_guard_pos=s_vkey[0][0],
+                    enclosing_call_scopes=pos_enc,
+                    ident_decl_scopes=ident_decl_scopes,
+                )
+                for origin in scalar_table_origins[s_vkey]:
+                    t_sym, t_lkey, c_delta, c_base, c_outer, c_guards, c_unres, c_psp = _combine_scalar_origin_with_use(
+                        origin, use_delta, s_base_casts, eff_outer, any_unres or s_base_unres, raw_expr.strip(), sc_guards
+                    )
+                    fref = {
+                        "caller": caller_fn,
+                        "field_symbol": field_symbol,
+                        "struct": struct_label,
+                        "field": fname,
+                        "symbol": t_sym,
+                        "local_key": t_lkey,
+                        "offset_delta": c_delta,
+                    }
+                    if c_psp is not None:
+                        fref["ptr_elem_spec"] = [c_psp[0], c_psp[1]]
+                    if c_unres:
+                        fref["unresolved_expr"] = c_unres
+                    else:
+                        if c_base:
+                            fref["base_casts"] = c_base
+                        if c_outer:
+                            fref["casts"] = c_outer
+                        if c_guards:
+                            fref["guarded_sentinels"] = c_guards
+                    field_table_refs.append(fref)
+                # Also validate literal reassignments reaching this table-backed scalar (4924688499).
+                for cv in scalar_const_origins.get(s_vkey, ()):
+                    if cv in sc_guards:
+                        continue
+                    if any_unres or s_base_unres:
+                        local_fields.append({
+                            "symbol": field_symbol,
+                            "struct": struct_label,
+                            "field": fname,
+                            "value": -1,
+                            "unresolved_mutation": unresolved_label or raw_expr.strip(),
+                        })
+                    else:
+                        eff_cv = _apply_c_int_casts(
+                            _apply_c_int_casts(cv, s_base_casts) + use_delta, eff_outer
+                        )
+                        local_fields.append({
+                            "symbol": field_symbol,
+                            "struct": struct_label,
+                            "field": fname,
+                            "value": eff_cv,
+                        })
+                return
+            unres_tbls = _find_unresolved_table_syms(operand, pos)
+            if unres_tbls:
+                for t_sym, t_lkey in unres_tbls:
+                    field_table_refs.append({
+                        "caller": caller_fn,
+                        "field_symbol": field_symbol,
+                        "struct": struct_label,
+                        "field": fname,
+                        "symbol": t_sym,
+                        "local_key": t_lkey,
+                        "offset_delta": 0,
+                        "unresolved_expr": operand,
+                    })
+                return
+            rhs_no_arrow = raw_expr.replace("->", " ")
+            has_arith = bool(re.search(r"[+\-*/%&|^]|<<|>>", rhs_no_arrow))
+            if strict_unresolved or any_unres or has_arith:
+                local_fields.append({
+                    "symbol": field_symbol,
+                    "struct": struct_label,
+                    "field": fname,
+                    "value": -1,
+                    "unresolved_mutation": unresolved_label or raw_expr.strip(),
+                })
+
+        # Walk local struct brace initializers now that local arrays, ptr_aliases, and
+        # scalar_table_origins are populated (4924412739).
+        for init_pos, vname, tkeys, brace_body, is_arr in pending_struct_inits:
+            for tkey in tkeys:
+                _walk_struct_initializer(
+                    brace_body,
+                    struct_name=tkey,
+                    vname=vname,
+                    valid_map=valid_map,
+                    excluded_map=excluded_map,
+                    member_struct_types=nested_types,
+                    ordered_members=ordered_map,
+                    out_fields=local_fields,
+                    is_array_of_struct=is_arr,
+                    display_names=disp_map,
+                    member_byte_signed=member_byte_signed,
+                    plain_char_signed=plain_char_signed,
+                    on_field_expr=lambda lbl, fn, expr, _vn=vname, _ip=init_pos: _record_field_value_expr(
+                        f"<local:{_vn}>", lbl, fn, expr, _ip, strict_unresolved=True
+                    ),
+                )
+
+        # Process member-chain assignments (`proc->mid = ids[i]`, `row.msgId = ...`, 4924412768).
+        for assign_pos, vname, chain_str, assign_op, rhs, full_stmt in pending_chain_assigns:
+            parts = [p for p in re.split(r"\.|->|\[[^\]]*\]", chain_str) if p]
+            if not parts:
+                continue
+            fname = parts[-1]
+            if fname not in MESSAGE_FIELD_NAMES:
+                continue
+            candidate_keys = _resolve_local_struct(assign_pos, vname) or [None]
+            is_local_struct_var = any(
+                k_v == vname for (_sc, k_v) in scope_struct_types
+            ) and not chain_str.lstrip().startswith("->")
+            for init_key in candidate_keys:
+                cur_struct = init_key
+                for mid_field in parts[:-1]:
+                    info = (
+                        nested_types.get((cur_struct, mid_field))
+                        if cur_struct is not None
+                        else None
+                    )
+                    cur_struct = info[0] if info is not None else None
+                if not _struct_type_accepts_field(
+                    cur_struct, fname, valid_map, excluded_map, ordered_map
+                ):
+                    continue
+                struct_label = disp_map.get(cur_struct, cur_struct) if cur_struct is not None else "<local>"
+                if assign_op != "=":
+                    local_fields.append({
+                        "symbol": f"<local:{vname}>",
+                        "struct": struct_label,
+                        "field": fname,
+                        "value": -1,
+                        "unresolved_mutation": full_stmt,
+                    })
+                    continue
+                _record_field_value_expr(
+                    f"<local:{vname}>",
+                    struct_label,
+                    fname,
+                    rhs,
+                    assign_pos,
+                    strict_unresolved=is_local_struct_var,
+                    unresolved_label=full_stmt,
+                )
 
         # Finalize local finite arrays and file-scope/global table element writes:
         # always include reachable writes into initialized arrays and fail closed on
@@ -4688,60 +6281,70 @@ def _parse_tree_original(
                         # GCC shorten_binary_op prints `(u8)(x + 1)` as `(int) ((u8) x + 1)`,
                         # where the parenthesized PLUS_EXPR itself wraps at `base_casts[0]` width.
                         eff_outer_casts.append(base_casts[0])
-                    local_key, min_guard_pos = _resolve_local_array(call_pos, sym)
-                    if any_unresolved_cast or base_unresolved_cast:
-                        array_call_refs.append({
+                    for t_sym, local_key, min_guard_pos, is_direct, reint, p_spec in _expand_table_sym(sym, call_pos):
+                        if reint or any_unresolved_cast or base_unresolved_cast:
+                            array_call_refs.append({
+                                "caller": caller_fn,
+                                "function": func_name,
+                                "symbol": t_sym,
+                                "local_key": local_key,
+                                "is_shop": is_shop,
+                                "offset_delta": offset_delta,
+                                "unresolved_expr": (
+                                    f"reinterpreted pointer alias {sym} -> {t_sym}"
+                                    if reint
+                                    else raw_operand.strip()
+                                ),
+                            })
+                            continue
+                        sentinels = (
+                            _dominating_excluded_sentinels(
+                                masked_block,
+                                call_pos,
+                                t_sym,
+                                norm_index,
+                                min_guard_pos=min_guard_pos,
+                                enclosing_call_scopes=call_enclosing,
+                                ident_decl_scopes=ident_decl_scopes,
+                            )
+                            if is_direct and norm_index != "*"
+                            else []
+                        )
+                        ref_entry: dict[str, Any] = {
                             "caller": caller_fn,
                             "function": func_name,
-                            "symbol": sym,
+                            "arg_index": arg_index,
+                            "symbol": t_sym,
                             "local_key": local_key,
                             "is_shop": is_shop,
                             "offset_delta": offset_delta,
-                            "unresolved_expr": raw_operand.strip(),
-                        })
-                        return
-                    sentinels = _dominating_excluded_sentinels(
-                        masked_block,
-                        call_pos,
-                        sym,
-                        norm_index,
-                        min_guard_pos=min_guard_pos,
-                        enclosing_call_scopes=call_enclosing,
-                        ident_decl_scopes=ident_decl_scopes,
-                    )
-                    ref_entry: dict[str, Any] = {
-                        "caller": caller_fn,
-                        "function": func_name,
-                        "arg_index": arg_index,
-                        "symbol": sym,
-                        "local_key": local_key,
-                        "is_shop": is_shop,
-                        "offset_delta": offset_delta,
-                    }
-                    if in_subtitle_help:
-                        ref_entry["is_subtitle"] = True
-                    if enclosing_renderers:
-                        ref_entry["enclosing_renderers"] = enclosing_renderers
-                        ref_entry["enclosing_renderer"] = enclosing_renderer
-                        ref_entry["enclosing_function"] = enclosing_fn
-                    if base_casts:
-                        ref_entry["base_casts"] = base_casts
-                    if eff_outer_casts:
-                        ref_entry["casts"] = eff_outer_casts
-                    if sentinels:
-                        ref_entry["guarded_sentinels"] = sentinels
-                    if cg_viewport_px is not None:
-                        ref_entry["viewport_px"] = cg_viewport_px
-                    if cg_viewport_unresolved is not None:
-                        ref_entry["viewport_unresolved"] = cg_viewport_unresolved
-                    if cg_auto_size:
-                        ref_entry["cg_auto_size"] = True
-                    if helpbox_items is not None:
-                        ref_entry["helpbox_items"] = helpbox_items
-                        ref_entry["helpbox_item"] = helpbox_items[0]
-                    if helpbox_item_unresolved is not None:
-                        ref_entry["helpbox_item_unresolved"] = helpbox_item_unresolved
-                    array_call_refs.append(ref_entry)
+                        }
+                        if in_subtitle_help:
+                            ref_entry["is_subtitle"] = True
+                        if enclosing_renderers:
+                            ref_entry["enclosing_renderers"] = enclosing_renderers
+                            ref_entry["enclosing_renderer"] = enclosing_renderer
+                            ref_entry["enclosing_function"] = enclosing_fn
+                        if p_spec is not None and not is_direct:
+                            ref_entry["ptr_elem_spec"] = [p_spec[0], p_spec[1]]
+                        if base_casts:
+                            ref_entry["base_casts"] = base_casts
+                        if eff_outer_casts:
+                            ref_entry["casts"] = eff_outer_casts
+                        if sentinels:
+                            ref_entry["guarded_sentinels"] = sentinels
+                        if cg_viewport_px is not None:
+                            ref_entry["viewport_px"] = cg_viewport_px
+                        if cg_viewport_unresolved is not None:
+                            ref_entry["viewport_unresolved"] = cg_viewport_unresolved
+                        if cg_auto_size:
+                            ref_entry["cg_auto_size"] = True
+                        if helpbox_items is not None:
+                            ref_entry["helpbox_items"] = helpbox_items
+                            ref_entry["helpbox_item"] = helpbox_items[0]
+                        if helpbox_item_unresolved is not None:
+                            ref_entry["helpbox_item_unresolved"] = helpbox_item_unresolved
+                        array_call_refs.append(ref_entry)
                 else:
                     # Capture direct getter-function calls passed to message consumers
                     # (e.g. ParsePrepMenuDescTexts(Prep_GetActiveMenuItemTextId()),
@@ -4785,123 +6388,140 @@ def _parse_tree_original(
                                 gref["helpbox_item_unresolved"] = helpbox_item_unresolved
                             getter_call_refs.append(gref)
                             return
-                    # Detect unsupported arithmetic/bitwise expressions over finite integer tables
-                    # (e.g. `ids[i] * 2`) so validation fails closed instead of silently skipping.
-                    bracket_depth = 0
-                    idx_pos = 0
-                    n_op = len(operand)
-                    while idx_pos < n_op:
-                        ch = operand[idx_pos]
-                        if ch == "[":
-                            bracket_depth += 1
-                            idx_pos += 1
-                            continue
-                        if ch == "]":
-                            bracket_depth = max(0, bracket_depth - 1)
-                            idx_pos += 1
-                            continue
-                        if bracket_depth == 0 and (ch.isalpha() or ch == "_"):
-                            m_sym = re.match(r"([A-Za-z_]\w*)\s*\[", operand[idx_pos:])
-                            if m_sym:
-                                sym = m_sym.group(1)
-                                # Find end of subscript chain and skip struct-member accesses (`arr[i].field`).
-                                sub_pos = idx_pos + m_sym.end() - 1
-                                while sub_pos < n_op and operand[sub_pos] == "[":
-                                    bd = 0
-                                    end_b = None
-                                    for k in range(sub_pos, n_op):
-                                        if operand[k] == "[":
-                                            bd += 1
-                                        elif operand[k] == "]":
-                                            bd -= 1
-                                            if bd == 0:
-                                                end_b = k
-                                                break
-                                    if end_b is None:
-                                        break
-                                    sub_pos = end_b + 1
-                                    while sub_pos < n_op and operand[sub_pos].isspace():
-                                        sub_pos += 1
-                                after_sub = operand[sub_pos:].lstrip()
-                                prev_nonws = operand[:idx_pos].rstrip()
-                                is_member = prev_nonws.endswith((".", "->")) or after_sub.startswith((".", "->"))
-                                if not is_member:
-                                    local_key, _ = _resolve_local_array(call_pos, sym)
-                                    array_call_refs.append({
-                                        "caller": caller_fn,
-                                        "function": func_name,
-                                        "symbol": sym,
-                                        "local_key": local_key,
-                                        "is_shop": is_shop,
-                                        "offset_delta": 0,
-                                        "unresolved_expr": operand,
-                                    })
-                                idx_pos = sub_pos
-                                continue
-                        idx_pos += 1
-                    # Also detect indirect dereferences over finite integer tables that did not
-                    # parse as simple `*(sym + idx)` (e.g. `*(gIds + i) * 2` or `*(const u8 *)gIds`).
-                    if "*" in operand:
-                        seen_deref_syms: set[str] = set()
-                        for star_m in re.finditer(r"\*", operand):
-                            prev_star = operand[: star_m.start()].rstrip()
-                            if prev_star and prev_star[-1] not in "(,[+-*/%&|^?:=!<>~)":
-                                continue
-                            if prev_star.endswith(")"):
-                                # Distinguish unary `*` after a C cast `(int) *p` from binary `((a)) * b`.
-                                cp = len(prev_star) - 1
-                                pd = 0
-                                open_p = -1
-                                while cp >= 0:
-                                    if prev_star[cp] == ")":
-                                        pd += 1
-                                    elif prev_star[cp] == "(":
-                                        pd -= 1
-                                        if pd == 0:
-                                            open_p = cp
-                                            break
-                                    cp -= 1
-                                if open_p < 0 or not re.fullmatch(
-                                    r"\(\s*(?:(?:const|volatile|restrict|unsigned|signed|struct|union|enum)\s+)*"
-                                    r"[A-Za-z_]\w*(?:\s*\*)*\s*\)",
-                                    prev_star[open_p:],
-                                ):
-                                    continue
-                            tail = operand[star_m.end() :].lstrip()
-                            if tail.startswith("("):
-                                pd = 0
-                                end_p = len(tail)
-                                for k, ch in enumerate(tail):
-                                    if ch == "(":
-                                        pd += 1
-                                    elif ch == ")":
-                                        pd -= 1
-                                        if pd == 0:
-                                            end_p = k + 1
-                                            break
-                                deref_span = tail[:end_p]
+                    # Preserve finite-table provenance through scalar temporaries (`id = sIds[i]; fn(id)`),
+                    # including shop-offset wrappers and optional casts / `+/- CONST` offsets (4924330616).
+                    split = _split_top_level_additive_offset(operand)
+                    base_expr, use_delta = split if split is not None else (operand, 0)
+                    s_ident, s_base_casts, s_base_unres = _strip_tree_casts_checked(
+                        base_expr,
+                        plain_char_signed=plain_char_signed,
+                        typedef_int_specs=typedef_int_specs,
+                    )
+                    s_vkey = _resolve_ident_key(call_pos, s_ident) if re.fullmatch(r"[A-Za-z_]\w*", s_ident) else None
+                    if s_vkey is not None and s_vkey in scalar_table_origins:
+                        eff_outer_casts = list(all_casts)
+                        if (
+                            eff_outer_casts
+                            and s_base_casts
+                            and use_delta != 0
+                            and s_base_casts[0][0] < 32
+                            and s_base_casts[0][1] is False
+                        ):
+                            eff_outer_casts.append(s_base_casts[0])
+                        sc_guards = _dominating_scalar_excluded_sentinels(
+                            masked_block,
+                            call_pos,
+                            s_ident,
+                            min_guard_pos=s_vkey[0][0],
+                            enclosing_call_scopes=call_enclosing,
+                            ident_decl_scopes=ident_decl_scopes,
+                        )
+                        for origin in scalar_table_origins[s_vkey]:
+                            t_sym, t_lkey, c_delta, c_base, c_outer, c_guards, c_unres, c_psp = _combine_scalar_origin_with_use(
+                                origin,
+                                use_delta,
+                                s_base_casts,
+                                eff_outer_casts,
+                                any_unresolved_cast or s_base_unres,
+                                raw_operand.strip(),
+                                sc_guards,
+                            )
+                            ref_entry = {
+                                "caller": caller_fn,
+                                "function": func_name,
+                                "arg_index": arg_index,
+                                "symbol": t_sym,
+                                "local_key": t_lkey,
+                                "is_shop": is_shop,
+                                "offset_delta": c_delta,
+                            }
+                            if in_subtitle_help:
+                                ref_entry["is_subtitle"] = True
+                            if enclosing_renderers:
+                                ref_entry["enclosing_renderers"] = enclosing_renderers
+                                ref_entry["enclosing_renderer"] = enclosing_renderer
+                                ref_entry["enclosing_function"] = enclosing_fn
+                            if cg_viewport_px is not None:
+                                ref_entry["viewport_px"] = cg_viewport_px
+                            if cg_viewport_unresolved is not None:
+                                ref_entry["viewport_unresolved"] = cg_viewport_unresolved
+                            if cg_auto_size:
+                                ref_entry["cg_auto_size"] = True
+                            if helpbox_items is not None:
+                                ref_entry["helpbox_items"] = helpbox_items
+                                ref_entry["helpbox_item"] = helpbox_items[0]
+                            if helpbox_item_unresolved is not None:
+                                ref_entry["helpbox_item_unresolved"] = helpbox_item_unresolved
+                            if c_psp is not None:
+                                ref_entry["ptr_elem_spec"] = [c_psp[0], c_psp[1]]
+                            if c_unres:
+                                ref_entry["unresolved_expr"] = c_unres
                             else:
-                                m_id = re.match(r"([A-Za-z_]\w*)", tail)
-                                deref_span = m_id.group(1) if m_id else ""
-                            for id_m in re.finditer(r"\b([A-Za-z_]\w*)\b", deref_span):
-                                sym = id_m.group(1)
-                                if sym in _C_UNRESOLVED_DEREF_KEYWORDS or sym in seen_deref_syms:
-                                    continue
-                                before_id = deref_span[: id_m.start()].rstrip()
-                                after_id = deref_span[id_m.end() :].lstrip()
-                                if before_id.endswith((".", "->")) or after_id.startswith((".", "->", "(")):
-                                    continue
-                                seen_deref_syms.add(sym)
-                                local_key, _ = _resolve_local_array(call_pos, sym)
+                                if c_base:
+                                    ref_entry["base_casts"] = c_base
+                                if c_outer:
+                                    ref_entry["casts"] = c_outer
+                                if c_guards:
+                                    ref_entry["guarded_sentinels"] = c_guards
+                            array_call_refs.append(ref_entry)
+                        # Also validate literal reassignments reaching this table-backed scalar (4924688499).
+                        for cv in scalar_const_origins.get(s_vkey, ()):
+                            if cv in sc_guards:
+                                continue
+                            if any_unresolved_cast or s_base_unres:
                                 array_call_refs.append({
                                     "caller": caller_fn,
                                     "function": func_name,
-                                    "symbol": sym,
-                                    "local_key": local_key,
+                                    "symbol": "<cast>",
+                                    "local_key": None,
                                     "is_shop": is_shop,
                                     "offset_delta": 0,
-                                    "unresolved_expr": operand,
+                                    "unresolved_expr": raw_operand.strip(),
                                 })
+                                continue
+                            eff_cv = _apply_c_int_casts(
+                                _apply_c_int_casts(cv, s_base_casts) + use_delta, eff_outer_casts
+                            )
+                            if is_shop:
+                                shop_calls.append({"function": func_name, "base_value": eff_cv})
+                            else:
+                                direct_calls.append({
+                                    "function": func_name, "arg_index": arg_index, "value": eff_cv,
+                                })
+                        return
+                    # Detect unsupported arithmetic/bitwise expressions over finite integer tables
+                    # or pointer aliases / table-derived scalar temporaries (e.g. `ids[i] * 2`, `p[i] * 2`, `id * 2`).
+                    seen_unres_pairs: set[tuple[str, str | None]] = set()
+                    for t_sym, t_lkey in _find_unresolved_table_syms(operand, call_pos):
+                        if (t_sym, t_lkey) not in seen_unres_pairs:
+                            seen_unres_pairs.add((t_sym, t_lkey))
+                            array_call_refs.append({
+                                "caller": caller_fn,
+                                "function": func_name,
+                                "symbol": t_sym,
+                                "local_key": t_lkey,
+                                "is_shop": is_shop,
+                                "offset_delta": 0,
+                                "unresolved_expr": operand,
+                            })
+                    if any(ch in operand for ch in "+-*/%&|^<>"):
+                        for id_m in re.finditer(r"\b([A-Za-z_]\w*)\b", operand):
+                            sv = id_m.group(1)
+                            sv_key = _resolve_ident_key(call_pos, sv)
+                            if sv_key in scalar_table_origins:
+                                for origin in scalar_table_origins[sv_key]:
+                                    t_sym, t_lkey = origin[0], origin[1]
+                                    if (t_sym, t_lkey) not in seen_unres_pairs:
+                                        seen_unres_pairs.add((t_sym, t_lkey))
+                                        array_call_refs.append({
+                                            "caller": caller_fn,
+                                            "function": func_name,
+                                            "symbol": t_sym,
+                                            "local_key": t_lkey,
+                                            "is_shop": is_shop,
+                                            "offset_delta": 0,
+                                            "unresolved_expr": operand,
+                                        })
 
             if func_name in DIRECT_MESSAGE_CALLS:
                 for arg_index in DIRECT_MESSAGE_CALLS[func_name]:
@@ -5019,6 +6639,7 @@ def _parse_tree_original(
         fn_ret_literals: set[int] = set()
         fn_ret_arrays: list[dict[str, Any]] = []
         seen_ret_arrays: set[str] = set()
+        fn_has_unresolved_return = False
 
         def _collect_getter_return(
             expr: str,
@@ -5026,6 +6647,7 @@ def _parse_tree_original(
             outer_casts: Sequence[Sequence[Any]] = (),
             outer_unres: bool = False,
         ) -> None:
+            nonlocal fn_has_unresolved_return
             cleaned_ret = re.sub(r"^<retval>\s*=\s*", "", expr.strip())
             op, l_casts, unres = _strip_tree_casts_checked(
                 cleaned_ret,
@@ -5040,11 +6662,11 @@ def _parse_tree_original(
                 _collect_getter_return(tern[1], ret_pos, all_c, any_unres)
                 return
             if any_unres:
+                fn_has_unresolved_return = True
                 return
             if _INT_LITERAL_RE.fullmatch(op):
                 val = _apply_c_int_casts(int(op, 0), all_c)
-                if val >= 0:
-                    fn_ret_literals.add(val)
+                fn_ret_literals.add(val)
                 return
             arr_p = _parse_full_array_operand(
                 op,
@@ -5054,8 +6676,8 @@ def _parse_tree_original(
             if arr_p is not None:
                 sym, delta, _norm_idx, b_casts, b_unres = arr_p
                 if b_unres:
+                    fn_has_unresolved_return = True
                     return
-                local_key, _ = _resolve_local_array(ret_pos, sym)
                 eff_c = list(all_c)
                 if (
                     eff_c
@@ -5065,19 +6687,44 @@ def _parse_tree_original(
                     and b_casts[0][1] is False
                 ):
                     eff_c.append(b_casts[0])
-                arec: dict[str, Any] = {
-                    "symbol": sym,
-                    "local_key": local_key,
-                    "offset_delta": delta,
-                }
-                if b_casts:
-                    arec["base_casts"] = b_casts
-                if eff_c:
-                    arec["casts"] = eff_c
-                sig = json.dumps(arec, sort_keys=True)
-                if sig not in seen_ret_arrays:
-                    seen_ret_arrays.add(sig)
-                    fn_ret_arrays.append(arec)
+                for t_sym, local_key, _mp, _is_d, reint, _p_spec in _expand_table_sym(sym, ret_pos):
+                    if reint:
+                        fn_has_unresolved_return = True
+                        continue
+                    arec: dict[str, Any] = {
+                        "symbol": t_sym,
+                        "local_key": local_key,
+                        "offset_delta": delta,
+                    }
+                    if b_casts:
+                        arec["base_casts"] = b_casts
+                    if eff_c:
+                        arec["casts"] = eff_c
+                    sig = json.dumps(arec, sort_keys=True)
+                    if sig not in seen_ret_arrays:
+                        seen_ret_arrays.add(sig)
+                        fn_ret_arrays.append(arec)
+                return
+            # Recognize validated retained struct-field returns (e.g. `return ent->titleTextId;`
+            # in GetPidTitleTextId or `return (ptr + (sizetype)...)->helpTextId;` in GetLATeamListHelpTextId):
+            # their underlying struct tables are already exhaustively validated via retained_fields.
+            fm_ret = re.search(r"(?:\.|->)\s*([A-Za-z_]\w*)\s*$", op)
+            if fm_ret and fm_ret.group(1) in MESSAGE_FIELD_NAMES and _split_top_level_additive_offset(op) is None:
+                # Ensure no top-level binary operator wraps the member access itself (e.g. `p->mid * 2`).
+                before_member = op[: fm_ret.start()]
+                depth = 0
+                has_outer_op = False
+                for ch in before_member:
+                    if ch in "([":
+                        depth += 1
+                    elif ch in ")]":
+                        depth = max(0, depth - 1)
+                    elif depth == 0 and ch in "+-*/%&|^":
+                        has_outer_op = True
+                        break
+                if not has_outer_op:
+                    return
+            fn_has_unresolved_return = True
 
         for ret_m in re.finditer(r"\breturn\b\s*([^;{}]+);", masked_block):
             ret_pos = ret_m.start()
@@ -5088,16 +6735,25 @@ def _parse_tree_original(
             if ret_expr:
                 _collect_getter_return(ret_expr, ret_pos)
         if fn_ret_literals or fn_ret_arrays:
-            message_getters[caller_fn] = {
+            g_entry: dict[str, Any] = {
                 "literals": sorted(fn_ret_literals),
                 "arrays": fn_ret_arrays,
             }
+            if fn_has_unresolved_return:
+                g_entry["has_unresolved_return"] = True
+            message_getters[caller_fn] = g_entry
 
     # Deduplicate local_fields preserving order (GCC prints declarations twice in -tree-original).
     dedup_local: list[dict[str, Any]] = []
-    seen_local: set[tuple[str, str, str, int]] = set()
+    seen_local: set[tuple[str, str, str, int, str | None]] = set()
     for item in local_fields:
-        sig = (item["symbol"], item["struct"], item["field"], item["value"])
+        sig = (
+            item["symbol"],
+            item["struct"],
+            item["field"],
+            item["value"],
+            item.get("unresolved_mutation"),
+        )
         if sig not in seen_local:
             seen_local.add(sig)
             dedup_local.append(item)
@@ -5109,6 +6765,26 @@ def _parse_tree_original(
         if sig_sc not in seen_slotc:
             seen_slotc.add(sig_sc)
             dedup_slotc.append(item)
+
+    dedup_field_table_refs: list[dict[str, Any]] = []
+    seen_ftrefs: set[tuple[Any, ...]] = set()
+    for fref in field_table_refs:
+        fsig = (
+            fref["caller"],
+            fref["field_symbol"],
+            fref["struct"],
+            fref["field"],
+            fref["symbol"],
+            fref.get("local_key"),
+            fref.get("offset_delta", 0),
+            tuple(tuple(c) for c in fref.get("base_casts", ())),
+            tuple(tuple(c) for c in fref.get("casts", ())),
+            tuple(fref.get("guarded_sentinels", ())),
+            fref.get("unresolved_expr"),
+        )
+        if fsig not in seen_ftrefs:
+            seen_ftrefs.add(fsig)
+            dedup_field_table_refs.append(fref)
 
     return (
         direct_calls,
@@ -5131,6 +6807,7 @@ def _parse_tree_original(
         callback_table_refs,
         message_getters,
         getter_call_refs,
+        dedup_field_table_refs,
     )
 
 
@@ -5254,10 +6931,12 @@ def observe_compile_unit(
             local_var_types,
             local_int_array_vars,
             display_names,
+            member_byte_signed,
         ) = _build_dwarf_struct_field_map(dies)
 
         plain_char_signed = _detect_plain_char_signed(dies, unit.get("argv", ()))
         typedef_int_specs = _collect_dwarf_int_typedefs(dies)
+        dwarf_ptr_elem_specs, dwarf_arr_elem_specs = _collect_dwarf_elem_specs(dies)
         dump_text = dump_path.read_text(encoding="utf-8", errors="replace") if dump_path.is_file() else ""
         (
             direct_calls,
@@ -5280,6 +6959,7 @@ def observe_compile_unit(
             callback_table_refs,
             message_getters,
             getter_call_refs,
+            field_table_refs,
         ) = _parse_tree_original(
             dump_text,
             valid_struct_fields=valid_struct_fields,
@@ -5292,9 +6972,13 @@ def observe_compile_unit(
             display_names=display_names,
             plain_char_signed=plain_char_signed,
             typedef_int_specs=typedef_int_specs,
+            member_byte_signed=member_byte_signed,
+            dwarf_ptr_elem_specs=dwarf_ptr_elem_specs,
+            dwarf_arr_elem_specs=dwarf_arr_elem_specs,
         )
         referenced_arrays = (
             {ref["symbol"] for ref in array_call_refs}
+            | {fref["symbol"] for fref in field_table_refs}
             | {rec["symbol"] for rec in event_slot_c_calls if rec.get("symbol")}
             | {
                 a["symbol"]
@@ -5537,7 +7221,7 @@ def observe_compile_unit(
                         global_event_ir_names.add(ev_key)
                 continue
 
-            if name in referenced_arrays or (is_global and name not in _EXCLUDED_GLOBAL_ARRAYS):
+            if name not in _EXCLUDED_GLOBAL_ARRAYS and (name in referenced_arrays or is_global):
                 arr_vals = _extract_integer_array(
                     dies, type_off, raw, rset,
                     allow_byte_elements=True,
@@ -5624,15 +7308,24 @@ def observe_compile_unit(
                 elif inst[0] == 0x06:
                     if ((inst[2] >> 4) & 0xF) == 0xC or ((inst[2] >> 8) & 0xF) == 0xC:
                         ev_direct_slotc_read.add(ev_name)
-                elif inst[0] in (0x0A, 0x0B) and inst[5] and inst[5] not in _BUILTIN_EVENT_CALLS:
-                    callee = inst[5]
-                    if callee in ("EventScr_Tutorial_Exec0", "EventScr_Tutorial_Exec1"):
-                        ev_direct_queue.add(ev_name)
-                    if callee in unit_event_ir:
-                        local_callees.setdefault(ev_name, set()).add(callee)
-                        local_callers.setdefault(callee, set()).add(ev_name)
-                    else:
+                elif inst[0] in (0x0A, 0x0B):
+                    if inst[5] and inst[5] not in _BUILTIN_EVENT_CALLS:
+                        callee = inst[5]
+                        if callee in ("EventScr_Tutorial_Exec0", "EventScr_Tutorial_Exec1"):
+                            ev_direct_queue.add(ev_name)
+                        if callee in unit_event_ir:
+                            local_callees.setdefault(ev_name, set()).add(callee)
+                            local_callers.setdefault(callee, set()).add(ev_name)
+                        else:
+                            direct_ext_callers.add(ev_name)
+                    elif not inst[4] and inst[3] is not None and (inst[3] & 0x80000000):
+                        # Indirect CALL(-1) / ENQUEUE_CALL(-1) via gEventSlots[2]: replay cross-unit.
                         direct_ext_callers.add(ev_name)
+                elif inst[0] == 0x05 and inst[5] and inst[5] in unit_event_ir:
+                    # Relocated SVAL script target: retain local script in exported closure.
+                    callee = inst[5]
+                    local_callees.setdefault(ev_name, set()).add(callee)
+                    local_callers.setdefault(callee, set()).add(ev_name)
         # Compute replay eligibility across reachable local CALLs so parents that
         # split queue pushes/ASMC/dequeues or ASMC/Slot-C reads into local helpers
         # are always replayed with the full cross-unit ASMC mutation oracles.
@@ -5692,7 +7385,10 @@ def observe_compile_unit(
         visited_via_call: set[tuple[int, str]] = set()
         for ev_name in unit_entry_roots:
             ev_msgs, ev_ports, ev_conts = _decode_eventscr_ir(
-                ev_name, unit_event_ir, called_targets_out=visited_via_call
+                ev_name,
+                unit_event_ir,
+                called_targets_out=visited_via_call,
+                strict_unknown_queue=False,
             )
             event_messages.extend(ev_msgs)
             event_portraits.extend(ev_ports)
@@ -5700,7 +7396,9 @@ def observe_compile_unit(
         for ev_name in unit_event_ir:
             if ev_name in unit_entry_roots_set or (0, ev_name) in visited_via_call:
                 continue
-            ev_msgs, ev_ports, ev_conts = _decode_eventscr_ir(ev_name, unit_event_ir)
+            ev_msgs, ev_ports, ev_conts = _decode_eventscr_ir(
+                ev_name, unit_event_ir, strict_unknown_queue=False
+            )
             event_messages.extend(ev_msgs)
             event_portraits.extend(ev_ports)
             event_continuations.extend(ev_conts)
@@ -5810,6 +7508,7 @@ def observe_compile_unit(
         "direct_calls": direct_calls,
         "shop_calls": shop_calls,
         "array_call_refs": array_call_refs,
+        "field_table_refs": field_table_refs,
         "message_getters": message_getters,
         "getter_call_refs": getter_call_refs,
         "integer_arrays": integer_arrays,
@@ -5828,6 +7527,11 @@ def observe_compile_unit(
         "local_defined_functions": sorted(local_defined_functions),
         "global_defined_functions": sorted(global_defined_functions),
         "global_integer_arrays": global_integer_arrays,
+        "global_array_elem_specs": {
+            sym: [spec[0], spec[1]]
+            for sym in global_integer_arrays
+            if (spec := dwarf_arr_elem_specs.get((None, sym))) is not None
+        },
         "mutable_global_arrays": sorted(global_mutable_arrays),
         "escaped_globals": escaped_globals,
         "static_written_symbols": static_written_symbols,
@@ -6366,6 +8070,128 @@ def _resolve_slot_c_text_bindings(
     return bound
 
 
+def _resolve_getter_call_values(
+    obs_idx: int,
+    gref: Mapping[str, Any],
+    *,
+    unit_getters_by_idx: Sequence[Mapping[str, tuple[Mapping[str, Any], Mapping[str, Any]]]],
+    global_getters: Mapping[str, tuple[Mapping[str, Any], Mapping[str, Any]]],
+    global_arrays: Mapping[str, Any],
+    global_const_writes: Mapping[str, Sequence[int]],
+    global_nonconst_writes: frozenset[str] | set[str] = frozenset(),
+    global_incbin_arrays_map: Mapping[str, str] = (),
+) -> tuple[str, list[int]] | None:
+    callee = gref["callee"]
+    fn = gref["function"]
+    outer_casts = gref.get("casts", ())
+    g_entry = unit_getters_by_idx[obs_idx].get(callee) or global_getters.get(callee)
+    if g_entry is None:
+        return None
+    g_obs, g_spec = g_entry
+    g_src = g_obs["selected_source"]
+    if g_spec.get("has_unresolved_return"):
+        raise CompiledInputError(
+            f"{g_src}: getter {callee} passed to {fn} has an unresolved non-constant return "
+            "and cannot be admitted as a complete finite set"
+        )
+    g_unit_arrays = g_obs.get("integer_arrays", {})
+    g_local_arrays = g_obs.get("local_integer_arrays", {})
+    g_unresolved_locals = set(g_obs.get("unresolved_local_arrays", ()))
+    g_unit_incbin = set(g_obs.get("incbin_stubbed_arrays", ()))
+    incbin_map = dict(global_incbin_arrays_map) if global_incbin_arrays_map else {}
+    resolved_vals: list[int] = [
+        _apply_c_int_casts(int(v), outer_casts)
+        for v in g_spec.get("literals", ())
+    ]
+    for aref in g_spec.get("arrays", ()):
+        asym = aref["symbol"]
+        alocal = aref.get("local_key")
+        adelta = int(aref.get("offset_delta", 0))
+        ab_casts = aref.get("base_casts", ())
+        # Cast lists are outermost-first (_apply_c_int_casts applies reversed(casts)),
+        # so caller casts wrap outside the getter's return casts (4924237487).
+        ao_casts = list(outer_casts) + list(aref.get("casts", ()))
+        if alocal is not None and alocal in g_local_arrays:
+            avals = g_local_arrays[alocal]
+        elif alocal is not None and alocal in g_unresolved_locals:
+            raise CompiledInputError(
+                f"{g_src}: finite automatic array {asym} returned by getter {callee} "
+                f"passed to {fn} has an unresolved non-constant initializer or write"
+            )
+        elif asym in g_unit_incbin:
+            raise CompiledInputError(
+                f"{g_src}: INCBIN-backed message table {asym} returned by getter {callee} "
+                f"passed to {fn} cannot be validated through stubbed observation"
+            )
+        elif asym in g_unit_arrays:
+            agkey = f"<global>::{asym}"
+            is_ext = asym in g_obs.get("global_integer_arrays", {})
+            if agkey in g_unresolved_locals or (is_ext and asym in global_nonconst_writes):
+                raise CompiledInputError(
+                    f"{g_src}: mutable integer table {asym} returned by getter {callee} "
+                    f"passed to {fn} has an unresolved non-constant write or escape"
+                )
+            extra = (
+                global_const_writes.get(asym, ())
+                if is_ext
+                else g_local_arrays.get(agkey, ())
+            )
+            avals = list(g_unit_arrays[asym]) + [v for v in extra if v not in g_unit_arrays[asym]]
+        elif asym in incbin_map:
+            raise CompiledInputError(
+                f"{g_src}: cross-unit INCBIN-backed message table {asym} (from "
+                f"{incbin_map[asym]}) returned by getter {callee} passed to {fn} "
+                "cannot be validated through stubbed observation"
+            )
+        elif asym in global_arrays:
+            if asym in global_nonconst_writes:
+                raise CompiledInputError(
+                    f"{g_src}: mutable integer table {asym} returned by getter {callee} "
+                    f"passed to {fn} has an unresolved non-constant write or escape"
+                )
+            raw_g = global_arrays[asym]
+            base_vals = raw_g[1] if isinstance(raw_g, tuple) else raw_g
+            avals = list(base_vals) + [v for v in global_const_writes.get(asym, ()) if v not in base_vals]
+        elif f"<global>::{asym}" in g_unresolved_locals:
+            raise CompiledInputError(
+                f"{g_src}: mutable integer table {asym} returned by getter {callee} "
+                f"passed to {fn} has an unresolved non-constant write or escape"
+            )
+        elif f"<global>::{asym}" in g_local_arrays:
+            avals = [0] + [v for v in g_local_arrays[f"<global>::{asym}"] if v != 0]
+        else:
+            avals = None
+        if avals is None:
+            continue
+        for raw_v in avals:
+            eff_v = _apply_c_int_casts(
+                _apply_c_int_casts(raw_v, ab_casts) + adelta, ao_casts
+            )
+            resolved_vals.append(eff_v)
+    return g_src, resolved_vals
+
+
+def _index_message_getters(
+    observations: Sequence[Mapping[str, Any]],
+) -> tuple[
+    list[dict[str, tuple[Mapping[str, Any], Mapping[str, Any]]]],
+    dict[str, tuple[Mapping[str, Any], Mapping[str, Any]]],
+]:
+    unit_getters_by_idx: list[dict[str, tuple[Mapping[str, Any], Mapping[str, Any]]]] = []
+    global_getters: dict[str, tuple[Mapping[str, Any], Mapping[str, Any]]] = {}
+    for obs in observations:
+        local_defined = set(obs.get("local_defined_functions", ()))
+        global_defined = set(obs.get("global_defined_functions", ()))
+        has_linkage = bool(local_defined or global_defined)
+        u_map: dict[str, tuple[Mapping[str, Any], Mapping[str, Any]]] = {}
+        for gname, gspec in obs.get("message_getters", {}).items():
+            u_map[gname] = (obs, gspec)
+            if (not has_linkage) or (gname in global_defined) or (gname not in local_defined):
+                global_getters[gname] = (obs, gspec)
+        unit_getters_by_idx.append(u_map)
+    return unit_getters_by_idx, global_getters
+
+
 def extract_renderer_observations(
     observations: Sequence[Mapping[str, Any]],
     *,
@@ -6379,12 +8205,19 @@ def extract_renderer_observations(
     """Derive renderer surface, description, and direct talk/box/cg/subtitle sets from compiled observations."""
     global_arrays: dict[str, list[int]] = {}
     global_const_writes: dict[str, list[int]] = {}
+    global_nonconst_writes: set[str] = set()
+    global_mutable_syms: set[str] = set()
+    global_incbin_arrays_map: dict[str, str] = {}
     for obs in observations:
         obs_unit_arrays = obs.get("integer_arrays", {})
         obs_global_arrays = obs.get("global_integer_arrays", {})
         obs_static_syms = set(obs.get("static_written_symbols", ()))
         for sym, vals in obs_global_arrays.items():
             global_arrays[sym] = list(vals)
+        for sym in obs.get("mutable_global_arrays", ()):
+            global_mutable_syms.add(sym)
+        for sym in obs.get("global_incbin_arrays", ()):
+            global_incbin_arrays_map[sym] = obs["selected_source"]
         for gkey, gvals in obs.get("local_integer_arrays", {}).items():
             if gkey.startswith("<global>::"):
                 gsym = gkey[len("<global>::"):]
@@ -6397,30 +8230,67 @@ def extract_renderer_observations(
                 for val in gvals:
                     if val not in bucket:
                         bucket.append(val)
+        for ukey in obs.get("unresolved_local_arrays", ()):
+            if ukey.startswith("<global>::"):
+                gsym = ukey[len("<global>::"):]
+                if gsym in obs_static_syms or (
+                    gsym in obs_unit_arrays and gsym not in obs_global_arrays
+                ):
+                    continue
+                global_nonconst_writes.add(gsym)
+    for obs in observations:
+        for esym in obs.get("escaped_globals", ()):
+            if esym in global_mutable_syms:
+                global_nonconst_writes.add(esym)
+
+    global_fn_def_obs: dict[str, Mapping[str, Any]] = {}
+    for _obs in observations:
+        for _gfn in _obs.get("global_defined_functions", ()):
+            global_fn_def_obs[_gfn] = _obs
 
     def _resolve_renderer_shop_offsets(
-        obs: Mapping[str, Any], offset_table_name: str
+        obs: Mapping[str, Any], offset_table_name: str, fn_name: str
     ) -> list[int]:
-        u_arrays = obs.get("integer_arrays", {})
-        l_arrays = obs.get("local_integer_arrays", {})
+        # Match validate_compiled_references._resolve_shop_offsets: resolve shop offset tables
+        # in the wrapper's defining TU (NOT the caller's TU) so an unrelated caller-local
+        # static gShopDialogueOffsetLut[] never shadows the real wrapper table (4924056162).
+        local_fns = obs.get("local_defined_functions", ())
+        global_fns = obs.get("global_defined_functions", ())
+        has_linkage = bool(local_fns or global_fns)
+        if fn_name in local_fns or fn_name in global_fns:
+            wrapper_obs: Mapping[str, Any] | None = obs
+        elif has_linkage or fn_name in global_fn_def_obs:
+            wrapper_obs = global_fn_def_obs.get(fn_name)
+        else:
+            # Synthetic unit tests without linkage metadata fall back to obs/global_arrays.
+            wrapper_obs = obs
         gkey = f"<global>::{offset_table_name}"
-        if offset_table_name in u_arrays:
-            is_ext = offset_table_name in obs.get("global_integer_arrays", {})
-            extra = (
-                global_const_writes.get(offset_table_name, ())
-                if is_ext
-                else l_arrays.get(gkey, ())
-            )
-            return list(u_arrays[offset_table_name]) + [
-                v for v in extra if v not in u_arrays[offset_table_name]
-            ]
+        if wrapper_obs is not None:
+            w_arrays = wrapper_obs.get("integer_arrays", {})
+            w_local_arrays = wrapper_obs.get("local_integer_arrays", {})
+            if offset_table_name in w_arrays:
+                is_ext = offset_table_name in wrapper_obs.get("global_integer_arrays", {})
+                extra = (
+                    global_const_writes.get(offset_table_name, ())
+                    if is_ext
+                    else w_local_arrays.get(gkey, ())
+                )
+                return list(w_arrays[offset_table_name]) + [
+                    v for v in extra if v not in w_arrays[offset_table_name]
+                ]
+            if offset_table_name in global_arrays:
+                base_off = global_arrays[offset_table_name]
+                return list(base_off) + [
+                    v for v in global_const_writes.get(offset_table_name, ()) if v not in base_off
+                ]
+            if gkey in w_local_arrays:
+                return [0] + [v for v in w_local_arrays[gkey] if v != 0]
+            return [0, 1, 2]
         if offset_table_name in global_arrays:
             base_off = global_arrays[offset_table_name]
             return list(base_off) + [
                 v for v in global_const_writes.get(offset_table_name, ()) if v not in base_off
             ]
-        if gkey in l_arrays:
-            return [0] + [v for v in l_arrays[gkey] if v != 0]
         return [0, 1, 2]
 
     surface_targets: dict[str, set[int]] = {
@@ -6607,7 +8477,9 @@ def extract_renderer_observations(
             fname = item.get("field", "").split("[", 1)[0]
             if fname == "nameTextId" and sname in struct_to_surface:
                 surface_targets[struct_to_surface[sname]].add(val)
-            elif fname in ("descTextId", "useDescTextId") and sname in struct_to_surface and val != 0:
+            elif fname in ("descTextId", "useDescTextId") and sname in struct_to_surface and (
+                val != 0 or (sname == "ItemData" and fname == "descTextId")
+            ):
                 description_targets.add(val)
                 if sname == "ItemData" and fname == "descTextId":
                     rows = _helpbox_rows_for_item_attributes(item.get("item_attributes"))
@@ -6707,7 +8579,7 @@ def extract_renderer_observations(
                 continue
             if ref.get("is_shop"):
                 _, offset_table_name = WRAPPER_OFFSET_CALLS[fn]
-                offsets = _resolve_renderer_shop_offsets(obs, offset_table_name)
+                offsets = _resolve_renderer_shop_offsets(obs, offset_table_name, fn)
                 for raw_base in values:
                     if raw_base in guarded:
                         continue
@@ -6747,54 +8619,22 @@ def extract_renderer_observations(
             callee = gref["callee"]
             fn = gref["function"]
             caller = gref.get("caller")
-            outer_casts = gref.get("casts", ())
-            g_entry = unit_getters_by_idx[obs_idx].get(callee) or global_getters.get(callee)
-            if g_entry is None:
+            resolved = _resolve_getter_call_values(
+                obs_idx,
+                gref,
+                unit_getters_by_idx=unit_getters_by_idx,
+                global_getters=global_getters,
+                global_arrays=global_arrays,
+                global_const_writes=global_const_writes,
+                global_nonconst_writes=global_nonconst_writes,
+                global_incbin_arrays_map=global_incbin_arrays_map,
+            )
+            if resolved is None:
                 continue
-            g_obs, g_spec = g_entry
-            g_src = g_obs["selected_source"]
-            g_unit_arrays = g_obs.get("integer_arrays", {})
-            g_local_arrays = g_obs.get("local_integer_arrays", {})
-            resolved_vals: list[int] = [
-                _apply_c_int_casts(int(v), outer_casts)
-                for v in g_spec.get("literals", ())
-            ]
-            for aref in g_spec.get("arrays", ()):
-                asym = aref["symbol"]
-                alocal = aref.get("local_key")
-                adelta = int(aref.get("offset_delta", 0))
-                ab_casts = aref.get("base_casts", ())
-                ao_casts = list(aref.get("casts", ())) + list(outer_casts)
-                if alocal is not None and alocal in g_local_arrays:
-                    avals = g_local_arrays[alocal]
-                elif asym in g_unit_arrays:
-                    agkey = f"<global>::{asym}"
-                    is_ext = asym in g_obs.get("global_integer_arrays", {})
-                    extra = (
-                        global_const_writes.get(asym, ())
-                        if is_ext
-                        else g_local_arrays.get(agkey, ())
-                    )
-                    avals = list(g_unit_arrays[asym]) + [v for v in extra if v not in g_unit_arrays[asym]]
-                elif asym in global_arrays:
-                    base_vals = global_arrays[asym]
-                    avals = list(base_vals) + [v for v in global_const_writes.get(asym, ()) if v not in base_vals]
-                elif f"<global>::{asym}" in g_local_arrays:
-                    avals = [0] + [v for v in g_local_arrays[f"<global>::{asym}"] if v != 0]
-                else:
-                    avals = None
-                if avals is None:
-                    continue
-                for raw_v in avals:
-                    if raw_v < 0:
-                        continue
-                    eff_v = _apply_c_int_casts(
-                        _apply_c_int_casts(raw_v, ab_casts) + adelta, ao_casts
-                    )
-                    resolved_vals.append(eff_v)
+            g_src, resolved_vals = resolved
             if gref.get("is_shop"):
                 _, offset_table_name = WRAPPER_OFFSET_CALLS[fn]
-                offsets = _resolve_renderer_shop_offsets(obs, offset_table_name)
+                offsets = _resolve_renderer_shop_offsets(obs, offset_table_name, fn)
                 for base_v in resolved_vals:
                     for offset in offsets:
                         tid = base_v + offset
@@ -6804,7 +8644,7 @@ def extract_renderer_observations(
                             )
             else:
                 for eff_v in resolved_vals:
-                    if eff_v <= 0:
+                    if eff_v < 0:
                         continue
                     _record_renderer_call(
                         fn,
@@ -6827,7 +8667,7 @@ def extract_renderer_observations(
         for call in obs.get("shop_calls", ()):
             base = call["base_value"]
             _, offset_table_name = WRAPPER_OFFSET_CALLS[call["function"]]
-            offsets = _resolve_renderer_shop_offsets(obs, offset_table_name)
+            offsets = _resolve_renderer_shop_offsets(obs, offset_table_name, call["function"])
             for offset in offsets:
                 tid = base + offset
                 if 0 <= tid < target_count:
@@ -7005,6 +8845,7 @@ def validate_compiled_references(
     )
 
     global_arrays: dict[str, tuple[str, list[int]]] = {}
+    global_array_elem_specs: dict[str, tuple[int, bool]] = {}
     global_mutable_arrays: set[str] = set()
     global_escaped_symbols: dict[str, str] = {}
     global_incbin_arrays_map: dict[str, str] = {}
@@ -7016,6 +8857,9 @@ def validate_compiled_references(
         obs_static_syms = set(obs.get("static_written_symbols", ()))
         for sym, values in obs_global_arrays.items():
             global_arrays[sym] = (obs["selected_source"], list(values))
+        for sym, espec in obs.get("global_array_elem_specs", {}).items():
+            if isinstance(espec, (list, tuple)) and len(espec) == 2:
+                global_array_elem_specs[sym] = (int(espec[0]), bool(espec[1]))
         for sym in obs.get("mutable_global_arrays", ()):
             global_mutable_arrays.add(sym)
         for sym in obs.get("escaped_globals", ()):
@@ -7226,6 +9070,8 @@ def validate_compiled_references(
         and not (sym in unit_global_event_names[oi] and sym in program_external_non_call_refs)
     }
 
+    unit_getters_by_idx, global_getters = _index_message_getters(observations)
+
     for obs_idx, obs in enumerate(observations):
         src = obs["selected_source"]
         unit_arrays = obs["integer_arrays"]
@@ -7254,6 +9100,8 @@ def validate_compiled_references(
 
         for ref in obs["array_call_refs"]:
             sym = ref["symbol"]
+            if sym in _EXCLUDED_GLOBAL_ARRAYS:
+                continue
             caller = ref.get("caller")
             delta = int(ref.get("offset_delta", 0))
             if "local_key" in ref:
@@ -7328,6 +9176,13 @@ def validate_compiled_references(
                 continue
             if values is None:
                 continue
+            ptr_espec = ref.get("ptr_elem_spec")
+            if ptr_espec is not None and sym in global_array_elem_specs:
+                if (int(ptr_espec[0]), bool(ptr_espec[1])) != global_array_elem_specs[sym]:
+                    raise CompiledInputError(
+                        f"{src}: reinterpreted pointer alias over finite integer table {sym} "
+                        f"passed to {ref['function']}"
+                    )
             guarded = set(ref.get("guarded_sentinels", ()))
             base_casts = ref.get("base_casts", ())
             outer_casts = ref.get("casts", ())
@@ -7361,7 +9216,150 @@ def validate_compiled_references(
                     )
                     table_count += 1
 
+        for gref in obs.get("getter_call_refs", ()):
+            fn = gref["function"]
+            callee = gref["callee"]
+            resolved = _resolve_getter_call_values(
+                obs_idx,
+                gref,
+                unit_getters_by_idx=unit_getters_by_idx,
+                global_getters=global_getters,
+                global_arrays=global_arrays,
+                global_const_writes=global_const_writes,
+                global_nonconst_writes=global_nonconst_writes,
+                global_incbin_arrays_map=global_incbin_arrays_map,
+            )
+            if resolved is None:
+                continue
+            g_src, resolved_vals = resolved
+            if gref.get("is_shop"):
+                _, offset_table_name = WRAPPER_OFFSET_CALLS[fn]
+                offsets = _resolve_shop_offsets(obs, offset_table_name, fn, src)
+                for base_v in resolved_vals:
+                    for offset in offsets:
+                        _require_active(
+                            base_v + offset,
+                            f"{src} via {callee} ({g_src})",
+                            f"{fn}({callee}() + offset {offset})",
+                        )
+                        shop_count += 1
+            else:
+                for eff_v in resolved_vals:
+                    # src/sio_main2.c:PutSioText explicitly treats negative msg as blank clear.
+                    if fn == "PutSioText" and eff_v < 0:
+                        continue
+                    _require_active(
+                        eff_v,
+                        f"{src} via {callee} ({g_src})",
+                        f"{fn}({callee}())",
+                    )
+                    direct_count += 1
+
+        for fref in obs.get("field_table_refs", ()):
+            sym = fref["symbol"]
+            if sym in _EXCLUDED_GLOBAL_ARRAYS:
+                continue
+            caller = fref.get("caller")
+            delta = int(fref.get("offset_delta", 0))
+            local_key = fref.get("local_key")
+            local_arrays = obs.get("local_integer_arrays", {})
+            unresolved_locals = set(obs.get("unresolved_local_arrays", ()))
+            unit_incbin = set(obs.get("incbin_stubbed_arrays", ()))
+            field_desc = f"{fref['field_symbol']}.{fref['field']} ({fref['struct']})"
+            values = None
+            owner_src = src
+            is_known_table = False
+            if local_key is not None and local_key in local_arrays:
+                values = local_arrays[local_key]
+                is_known_table = True
+            elif local_key is not None and local_key in unresolved_locals:
+                raise CompiledInputError(
+                    f"{src}: finite automatic array {sym} in {caller} assigned to "
+                    f"{field_desc} has an unresolved non-constant initializer"
+                )
+            elif sym in unit_incbin:
+                raise CompiledInputError(
+                    f"{src}: INCBIN-backed message table {sym} assigned to {field_desc} "
+                    "cannot be validated through stubbed observation"
+                )
+            elif sym in unit_arrays:
+                is_known_table = True
+                gkey = f"<global>::{sym}"
+                is_external = sym in obs.get("global_integer_arrays", {})
+                if gkey in unresolved_locals or (is_external and sym in global_nonconst_writes):
+                    raise CompiledInputError(
+                        f"{src}: mutable integer table {sym} assigned to "
+                        f"{field_desc} has an unresolved non-constant write"
+                    )
+                values = list(unit_arrays[sym])
+                extra_writes = (
+                    global_const_writes.get(sym, ())
+                    if is_external
+                    else local_arrays.get(gkey, ())
+                )
+                for wval in extra_writes:
+                    if wval not in values:
+                        values.append(wval)
+            elif sym in global_incbin_arrays_map:
+                raise CompiledInputError(
+                    f"{src}: cross-unit INCBIN-backed message table {sym} (from "
+                    f"{global_incbin_arrays_map[sym]}) assigned to {field_desc} "
+                    "cannot be validated through stubbed observation"
+                )
+            elif sym in global_arrays:
+                is_known_table = True
+                if sym in global_nonconst_writes:
+                    raise CompiledInputError(
+                        f"{src}: mutable integer table {sym} assigned to "
+                        f"{field_desc} has an unresolved non-constant write"
+                    )
+                owner_src, base_values = global_arrays[sym]
+                values = list(base_values)
+                for wval in global_const_writes.get(sym, ()):
+                    if wval not in values:
+                        values.append(wval)
+            elif f"<global>::{sym}" in local_arrays:
+                is_known_table = True
+                values = [0] + [v for v in local_arrays[f"<global>::{sym}"] if v != 0]
+            if fref.get("unresolved_expr"):
+                if is_known_table or sym == "<cast>":
+                    raise CompiledInputError(
+                        f"{src}: unsupported expression {fref['unresolved_expr']!r} over "
+                        f"finite integer table {sym} assigned to {field_desc}"
+                    )
+                continue
+            if values is None:
+                continue
+            ptr_espec = fref.get("ptr_elem_spec")
+            if ptr_espec is not None and sym in global_array_elem_specs:
+                if (int(ptr_espec[0]), bool(ptr_espec[1])) != global_array_elem_specs[sym]:
+                    raise CompiledInputError(
+                        f"{src}: reinterpreted pointer alias over finite integer table {sym} "
+                        f"assigned to {field_desc}"
+                    )
+            guarded = set(fref.get("guarded_sentinels", ()))
+            base_casts = fref.get("base_casts", ())
+            outer_casts = fref.get("casts", ())
+            for idx, raw_val in enumerate(values):
+                if raw_val in guarded:
+                    continue
+                eff_val = _apply_c_int_casts(
+                    _apply_c_int_casts(raw_val, base_casts) + delta, outer_casts
+                )
+                _require_active(
+                    eff_val,
+                    owner_src,
+                    f"{sym}[{idx}]{f' + {delta}' if delta else ''} assigned to {field_desc}",
+                )
+                table_count += 1
+
         for item in obs["retained_fields"]:
+            if item.get("unresolved_mutation"):
+                raise CompiledInputError(
+                    f"{src}: unresolved mutation of retained message field "
+                    f"{item['symbol']}.{item['field']} ({item['struct']}): "
+                    f"{item['unresolved_mutation']}"
+                )
             _require_active(
                 item["value"],
                 src,
@@ -7563,6 +9561,45 @@ def validate_compiled_references(
                     )
                     if 0 <= eff < target_count:
                         dest.add(eff)
+        for gref in obs.get("getter_call_refs", ()):
+            fn = gref["function"]
+            arg_idx = gref.get("arg_index")
+            resolved = _resolve_getter_call_values(
+                obs_idx,
+                gref,
+                unit_getters_by_idx=unit_getters_by_idx,
+                global_getters=global_getters,
+                global_arrays=global_arrays,
+                global_const_writes=global_const_writes,
+                global_nonconst_writes=global_nonconst_writes,
+                global_incbin_arrays_map=global_incbin_arrays_map,
+            )
+            if resolved is None:
+                continue
+            _, resolved_vals = resolved
+            if gref.get("is_shop"):
+                _, offset_table_name = WRAPPER_OFFSET_CALLS[fn]
+                offsets = _resolve_shop_offsets(obs, offset_table_name, fn, obs["selected_source"])
+                for base_v in resolved_vals:
+                    for offset in offsets:
+                        tid = base_v + offset
+                        if 0 <= tid < target_count:
+                            special_transform_targets.add(tid)
+                continue
+            is_uncond = (
+                fn in _SPECIAL_TRANSFORM_CALLS
+                or (fn, arg_idx) in _SPECIAL_TRANSFORM_CALL_ARGS
+            )
+            if not is_uncond and fn not in _CONDITIONAL_SPECIAL_TRANSFORM_CALLS:
+                continue
+            dest = (
+                special_transform_targets
+                if is_uncond
+                else conditional_special_transform_targets
+            )
+            for eff in resolved_vals:
+                if 0 <= eff < target_count:
+                    dest.add(eff)
         for item in obs["retained_fields"]:
             val = item["value"]
             if val < 0 or val >= target_count:
@@ -7582,11 +9619,66 @@ def validate_compiled_references(
                 val > 0
                 or (
                     val == 0
-                    and base_field == "mid"
-                    and item.get("struct") in ("HelpBoxInfo", "HelpBoxProc")
+                    and (
+                        (base_field == "mid" and item.get("struct") in ("HelpBoxInfo", "HelpBoxProc"))
+                        or (base_field == "descTextId" and item.get("struct") == "ItemData")
+                    )
                 )
             ) and base_field in _SPECIAL_TRANSFORM_FIELDS:
                 special_transform_targets.add(val)
+        for fref in obs.get("field_table_refs", ()):
+            if fref.get("unresolved_expr"):
+                continue
+            sym = fref["symbol"]
+            delta = int(fref.get("offset_delta", 0))
+            guarded = set(fref.get("guarded_sentinels", ()))
+            base_casts = fref.get("base_casts", ())
+            outer_casts = fref.get("casts", ())
+            local_key = fref.get("local_key")
+            if local_key is not None and local_key in local_arrays:
+                values = local_arrays[local_key]
+            elif sym in unit_arrays:
+                gkey = f"<global>::{sym}"
+                is_external = sym in obs.get("global_integer_arrays", {})
+                extra = (
+                    global_const_writes.get(sym, ())
+                    if is_external
+                    else local_arrays.get(gkey, ())
+                )
+                values = list(unit_arrays[sym]) + [v for v in extra if v not in unit_arrays[sym]]
+            elif sym in global_arrays:
+                base_vals = global_arrays[sym][1]
+                values = list(base_vals) + [v for v in global_const_writes.get(sym, ()) if v not in base_vals]
+            elif f"<global>::{sym}" in local_arrays:
+                values = [0] + [v for v in local_arrays[f"<global>::{sym}"] if v != 0]
+            else:
+                values = None
+            if values is None:
+                continue
+            base_field = fref["field"].split("[", 1)[0]
+            f_struct = fref.get("struct")
+            for raw_val in values:
+                if raw_val in guarded:
+                    continue
+                val = _apply_c_int_casts(
+                    _apply_c_int_casts(raw_val, base_casts) + delta, outer_casts
+                )
+                if val < 0 or val >= target_count:
+                    continue
+                if base_field == "nameTextId":
+                    if f_struct == "ItemData":
+                        item_name_targets.add(val)
+                    elif f_struct == "CharacterData":
+                        character_name_targets.add(val)
+                elif (
+                    val > 0
+                    or (
+                        val == 0
+                        and base_field == "mid"
+                        and f_struct in ("HelpBoxInfo", "HelpBoxProc")
+                    )
+                ) and base_field in _SPECIAL_TRANSFORM_FIELDS:
+                    special_transform_targets.add(val)
         redecoded_syms = {
             sym for (oi, sym) in cross_unit_event_results if oi == obs_idx
         }
