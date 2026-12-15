@@ -175,7 +175,8 @@ class GradoCjkFontTests(unittest.TestCase):
             _copy_grado_font_tree(d)
             w_path = d / "graphics/fonts/grado/zh-Hans.system.widths.u8"
             wraw = bytearray(w_path.read_bytes())
-            wraw[0] = 16 if wraw[0] != 16 else 15
+            # Tamper the last glyph (a FEHRR-backed Han character, not index 0 fallback U+00A7).
+            wraw[-1] = 16 if wraw[-1] != 16 else 15
             w_path.write_bytes(bytes(wraw))
             mp = d / "graphics/fonts/grado/manifest.json"
             mdoc = json.loads(mp.read_text(encoding="utf-8"))
@@ -344,15 +345,15 @@ class GradoCjkFontTests(unittest.TestCase):
                 for ch in (
                     "飢饉の冬"  # chapter title
                     "築城"  # un-backticked choice label
+                    "抑止料"  # un-backticked choice preview (box_dialogue_192 system premeasurement)
                     "半島の被災地が救済候補になった。"  # ＜系统＞ notice
+                    "夜明け：曙光。"  # colon narration after （旁白） (box_dialogue_192 system premeasurement)
                     "葬儀"  # EARLY_UI_TEXT ja column
                 )
             }
             expected_ja_talk = expected_ja_system | {
                 ord(ch)
                 for ch in (
-                    "抑止料"  # un-backticked choice preview
-                    "夜明け：曙光。"  # colon narration after （旁白）
                     "アメリア！光。"  # dialogue after speaker[肖像:沉痛]： with <停顿>（旁白）<换行> stripped
                 )
             }
@@ -364,6 +365,8 @@ class GradoCjkFontTests(unittest.TestCase):
                     "生擒"  # in-dialogue · choice
                     "强枢续存"  # 选项与分支 · choice with （默认） stripped
                     "是否"  # ＜复确认＞
+                    "黎明：曙光。"  # colon narration after 〔通用〕（旁白） (box_dialogue_192 system premeasurement)
+                    "终。"  # ending narration (ending_details.c system font)
                     "葬礼"  # EARLY_UI_TEXT zh-Hans column
                     "赔款"  # TERMINOLOGY_AND_NAMING §2 lore term (§7 excluded)
                 )
@@ -371,10 +374,8 @@ class GradoCjkFontTests(unittest.TestCase):
             expected_zh_talk = expected_zh_system | {
                 ord(ch)
                 for ch in (
-                    "黎明：曙光。"  # colon narration after 〔通用〕（旁白）
                     "前路在脚下。"  # dialogue with [肖像:凝重] and <换行> stripped
                     "好。"  # support dialogue
-                    "终。"  # ending narration
                 )
             }
             self.assertEqual(sets["ja"]["system"], expected_ja_system)
@@ -549,14 +550,12 @@ class GradoCjkFontNativeTests(unittest.TestCase):
 
             # 3. Bilingual ja-backup isolation: en,ja omits zh-Hans tables cleanly.
             ja_root = (tmp_root / "3").relative_to(ROOT)
-            ja_obj = f"{ja_root}/projects/restoration-of-grado/primary/release/aapcs/src/data/localized_font_data.o"
+            ja_obj = f"{ja_root}/projects/restoration-of-grado/ja-backup/release/aapcs/src/data/localized_font_data.o"
             ja_sizes, _ = self._build_and_inspect_object(
                 build_root=ja_root,
                 extra_make_args=[
                     "FE8_PROJECT=restoration-of-grado",
-                    "FE8_PROJECT_PROFILE=primary",
-                    "MODERN_ROM_SIZE=32M",
-                    "EXPANSION_ENABLED_LOCALES=en,ja",
+                    "FE8_PROJECT_PROFILE=ja-backup",
                 ],
                 obj_rel=ja_obj,
             )
@@ -567,14 +566,12 @@ class GradoCjkFontNativeTests(unittest.TestCase):
 
             # 4. Bilingual zh-Hans-backup isolation: en,zh-Hans omits ja tables cleanly.
             zh_root = (tmp_root / "4").relative_to(ROOT)
-            zh_obj = f"{zh_root}/projects/restoration-of-grado/primary/release/aapcs/src/data/localized_font_data.o"
+            zh_obj = f"{zh_root}/projects/restoration-of-grado/zh-Hans-backup/release/aapcs/src/data/localized_font_data.o"
             zh_sizes, _ = self._build_and_inspect_object(
                 build_root=zh_root,
                 extra_make_args=[
                     "FE8_PROJECT=restoration-of-grado",
-                    "FE8_PROJECT_PROFILE=primary",
-                    "MODERN_ROM_SIZE=32M",
-                    "EXPANSION_ENABLED_LOCALES=en,zh-Hans",
+                    "FE8_PROJECT_PROFILE=zh-Hans-backup",
                 ],
                 obj_rel=zh_obj,
             )
@@ -585,26 +582,25 @@ class GradoCjkFontNativeTests(unittest.TestCase):
 
             # 5. English-only (en-backup) compiles zero CJK font tables (Latin path unchanged).
             en_root = (tmp_root / "5").relative_to(ROOT)
-            en_obj = f"{en_root}/projects/restoration-of-grado/primary/release/aapcs/src/data/localized_font_data.o"
+            en_obj = f"{en_root}/projects/restoration-of-grado/en-backup/release/aapcs/src/data/localized_font_data.o"
             en_sizes, _ = self._build_and_inspect_object(
                 build_root=en_root,
                 extra_make_args=[
                     "FE8_PROJECT=restoration-of-grado",
-                    "FE8_PROJECT_PROFILE=primary",
-                    "EXPANSION_ENABLED_LOCALES=en",
+                    "FE8_PROJECT_PROFILE=en-backup",
                 ],
                 obj_rel=en_obj,
             )
             self.assertEqual(en_sizes, {})
 
-            # 6. EU locale guard parity: en,fr emits EU font tables without CJK tables.
+            # 6. EU locale guard parity on default/reference: en,fr emits EU font tables without CJK tables.
             eu_root = (tmp_root / "6").relative_to(ROOT)
-            eu_obj = f"{eu_root}/projects/restoration-of-grado/primary/release/aapcs/src/data/localized_font_data.o"
+            eu_obj = f"{eu_root}/projects/restoration-of-grado/reference/release/aapcs/src/data/localized_font_data.o"
             eu_sizes, _ = self._build_and_inspect_object(
                 build_root=eu_root,
                 extra_make_args=[
                     "FE8_PROJECT=restoration-of-grado",
-                    "FE8_PROJECT_PROFILE=primary",
+                    "FE8_PROJECT_PROFILE=reference",
                     "MODERN_ROM_SIZE=32M",
                     "EXPANSION_ENABLED_LOCALES=en,fr",
                 ],

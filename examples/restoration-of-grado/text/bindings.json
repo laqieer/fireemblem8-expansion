@@ -7,8 +7,8 @@
     "repository": "laqieer/Restoration_of_Grado-Design",
     "revision": "7dbecc6c13b4f74a3753f6138827e6b77edaeecd",
     "branch": "main",
-    "lqa_status": "draft-unreviewed",
-    "lqa_note": "Representative CH00/CH02 trilingual drafts are structurally and mechanically validated against FE8 control, width, and storage contracts; human target-language TEST-I18N-LQA acceptance and project CJK font generation (#326) remain explicitly separate."
+    "lqa_status": "ai-lqa-accepted",
+    "lqa_note": "Full trilingual TEST-I18N-LQA across en/ja/zh-Hans completed and accepted under repository-owner authorization #534 (AI-based linguistic acceptance, explicitly distinct from human native-speaker review). Authored original portraits for Odo (110), Perrin (112), Roderich (113), and Ingrid (108) bound via #325; full-corpus CJK fonts bound via #326."
   },
   "required_slots": {
     "0x0000": {
@@ -72,21 +72,21 @@
       "slot": "OpenRight"
     },
     "CHAR-ODO": {
-      "fid_token": "FID_Soldier1",
-      "portrait_id": 106,
-      "portrait_status": "provisional-standin",
+      "fid_token": "FID_GradoOdo",
+      "portrait_id": 110,
+      "portrait_status": "authored-original",
       "slot": "OpenMidRight"
     },
     "CHAR-PERRIN": {
-      "fid_token": "FID_Soldier2",
-      "portrait_id": 107,
-      "portrait_status": "provisional-standin",
+      "fid_token": "FID_GradoPerrin",
+      "portrait_id": 112,
+      "portrait_status": "authored-original",
       "slot": "OpenMidRight"
     },
     "CHAR-RODERICH": {
-      "fid_token": "FID_Vigarde",
-      "portrait_id": 64,
-      "portrait_status": "provisional-standin",
+      "fid_token": "FID_GradoRoderich",
+      "portrait_id": 113,
+      "portrait_status": "authored-original",
       "slot": "OpenFarRight"
     },
     "CHAR-REVA": {
@@ -96,9 +96,9 @@
       "slot": "OpenLeft"
     },
     "NPC-CH02-INGRID": {
-      "fid_token": "FID_VillagerWoman",
-      "portrait_id": 96,
-      "portrait_status": "provisional-standin",
+      "fid_token": "FID_GradoIngrid",
+      "portrait_id": 108,
+      "portrait_status": "authored-original",
       "slot": "OpenRight"
     },
     "BOSS-CH00-RAIDER": {

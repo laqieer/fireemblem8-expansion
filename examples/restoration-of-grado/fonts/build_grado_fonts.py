@@ -133,7 +133,11 @@ def _extract_chapter_title_from_heading(line: str) -> str:
     return m.group(1) if m else ""
 
 
-def _extract_design_corpus(design_root: Path) -> Tuple[Dict[str, Dict[str, Set[int]]], Dict[str, Any]]:
+def _extract_design_corpus(
+    design_root: Path,
+    *,
+    bindings_root: Path | None = None,
+) -> Tuple[Dict[str, Dict[str, Set[int]]], Dict[str, Any]]:
     """Extract player-visible JA and ZH-Hans glyphs from all 594 merged Grado manuscripts."""
     design_root = design_root.resolve()
     scripts_dir = design_root / "docs/05_scripts"
@@ -163,6 +167,7 @@ def _extract_design_corpus(design_root: Path) -> Tuple[Dict[str, Dict[str, Set[i
         raise CjkFontError(f"{ja_dir}: found zero Japanese manuscript files")
     for path in ja_paths:
         file_counts["ja_files"] += 1
+        is_ending_doc = path.name.startswith("ENDING_")
         in_code_block = False
         for line in path.read_text(encoding="utf-8").splitlines():
             stripped = line.strip()
@@ -176,14 +181,26 @@ def _extract_design_corpus(design_root: Path) -> Tuple[Dict[str, Dict[str, Set[i
                     sets["ja"]["talk"].update(g)
                     sets["ja"]["system"].update(g)
                 elif _LEADING_NARRATION_RE.match(stripped):
+                    # Box/narration lines premeasure in inherited System font (box_dialogue_192).
                     body = _LEADING_NARRATION_RE.sub("", stripped, count=1)
-                    sets["ja"]["talk"].update(_non_ascii_glyphs(body))
+                    ng = _non_ascii_glyphs(body)
+                    sets["ja"]["talk"].update(ng)
+                    sets["ja"]["system"].update(ng)
                 elif "：" in stripped:
                     body = stripped.split("：", 1)[1]
-                    sets["ja"]["talk"].update(_non_ascii_glyphs(body))
+                    dg = _non_ascii_glyphs(body)
+                    sets["ja"]["talk"].update(dg)
+                    if is_ending_doc:
+                        sets["ja"]["system"].update(dg)
                 elif "（旁白）" in stripped:
                     body = stripped.split("（旁白）", 1)[1]
-                    sets["ja"]["talk"].update(_non_ascii_glyphs(body))
+                    ng = _non_ascii_glyphs(body)
+                    sets["ja"]["talk"].update(ng)
+                    sets["ja"]["system"].update(ng)
+                elif is_ending_doc and stripped and not stripped.startswith(("〔", "[", "#")):
+                    eg = _non_ascii_glyphs(stripped)
+                    sets["ja"]["system"].update(eg)
+                    sets["ja"]["talk"].update(eg)
                 continue
 
             # Outside code blocks: chapter title headings, choice/preview tables, common closing lines.
@@ -195,7 +212,9 @@ def _extract_design_corpus(design_root: Path) -> Tuple[Dict[str, Dict[str, Set[i
                 continue
             if stripped.startswith("Common closing text:"):
                 body = stripped.split(":", 1)[1]
-                sets["ja"]["talk"].update(_non_ascii_glyphs(body))
+                cg = _non_ascii_glyphs(body)
+                sets["ja"]["talk"].update(cg)
+                sets["ja"]["system"].update(cg)
                 continue
             if stripped.startswith("Confirmation buttons:"):
                 body = stripped.split(":", 1)[1]
@@ -209,9 +228,10 @@ def _extract_design_corpus(design_root: Path) -> Tuple[Dict[str, Dict[str, Set[i
                     any(c.startswith("`") for c in cols[:2])
                     or re.fullmatch(r"`?(?:CENTRAL|AUTONOMY|FOREIGN|RECKONING|[A-Z0-9_-]{3,})`?", cols[0])
                 ):
-                    sets["ja"]["system"].update(_non_ascii_glyphs(cols[1]))
                     for col in cols[1:]:
-                        sets["ja"]["talk"].update(_non_ascii_glyphs(col))
+                        cg = _non_ascii_glyphs(col)
+                        sets["ja"]["system"].update(cg)
+                        sets["ja"]["talk"].update(cg)
 
     # 2. All authoritative Simplified Chinese manuscripts (chapters, supports, endings).
     zh_chapter_paths = sorted(zh_chapters_dir.glob("*.md"))
@@ -221,6 +241,7 @@ def _extract_design_corpus(design_root: Path) -> Tuple[Dict[str, Dict[str, Set[i
     zh_paths = zh_chapter_paths + zh_support_paths + [zh_endings_path]
     for path in zh_paths:
         file_counts["zh_files"] += 1
+        is_ending_doc = path == zh_endings_path
         in_code_block = False
         section = ""  # "", "dialogue", "choice"
         for line in path.read_text(encoding="utf-8").splitlines():
@@ -239,9 +260,10 @@ def _extract_design_corpus(design_root: Path) -> Tuple[Dict[str, Dict[str, Set[i
                 if stripped.startswith("|") and not stripped.startswith("|---"):
                     cols = [c.strip() for c in stripped.strip("|").split("|")]
                     if len(cols) >= 3 and re.match(r"^`?(?:CHOICE|OPT|STATE|DIR)-", cols[0]):
-                        sets["zh-Hans"]["system"].update(_non_ascii_glyphs(cols[1]))
                         for col in cols[1:]:
-                            sets["zh-Hans"]["talk"].update(_non_ascii_glyphs(col))
+                            cg = _non_ascii_glyphs(col)
+                            sets["zh-Hans"]["system"].update(cg)
+                            sets["zh-Hans"]["talk"].update(cg)
                 continue
 
             # Track exact section inside ZH fenced blocks so scene metadata never leaks into fonts.
@@ -249,7 +271,10 @@ def _extract_design_corpus(design_root: Path) -> Tuple[Dict[str, Dict[str, Set[i
                 section = "dialogue"
                 rest = stripped.split("：", 1)[1].strip()
                 if rest and rest != "无":
-                    sets["zh-Hans"]["talk"].update(_non_ascii_glyphs(rest))
+                    rg = _non_ascii_glyphs(rest)
+                    sets["zh-Hans"]["talk"].update(rg)
+                    if is_ending_doc:
+                        sets["zh-Hans"]["system"].update(rg)
                 continue
             if stripped.startswith("选项与分支："):
                 section = "choice"
@@ -276,20 +301,30 @@ def _extract_design_corpus(design_root: Path) -> Tuple[Dict[str, Dict[str, Set[i
                     if "：「" in stripped:
                         head, body = stripped.split("：「", 1)
                         label = re.sub(r"^＜确认前[^＞]*＞[·\s]*", "", head)
-                        sets["zh-Hans"]["system"].update(_non_ascii_glyphs(label))
-                        sets["zh-Hans"]["talk"].update(_non_ascii_glyphs(label))
-                        sets["zh-Hans"]["talk"].update(_non_ascii_glyphs(body))
+                        lg = _non_ascii_glyphs(label)
+                        bg = _non_ascii_glyphs(body)
+                        sets["zh-Hans"]["system"].update(lg | bg)
+                        sets["zh-Hans"]["talk"].update(lg | bg)
                     else:
-                        sets["zh-Hans"]["talk"].update(_non_ascii_glyphs(stripped))
+                        sg = _non_ascii_glyphs(stripped)
+                        sets["zh-Hans"]["system"].update(sg)
+                        sets["zh-Hans"]["talk"].update(sg)
                 elif _LEADING_NARRATION_RE.match(stripped):
                     body = _LEADING_NARRATION_RE.sub("", stripped, count=1)
-                    sets["zh-Hans"]["talk"].update(_non_ascii_glyphs(body))
+                    ng = _non_ascii_glyphs(body)
+                    sets["zh-Hans"]["talk"].update(ng)
+                    sets["zh-Hans"]["system"].update(ng)
                 elif "：" in stripped:
                     body = stripped.split("：", 1)[1]
-                    sets["zh-Hans"]["talk"].update(_non_ascii_glyphs(body))
+                    dg = _non_ascii_glyphs(body)
+                    sets["zh-Hans"]["talk"].update(dg)
+                    if is_ending_doc:
+                        sets["zh-Hans"]["system"].update(dg)
                 elif "（旁白）" in stripped:
                     body = stripped.split("（旁白）", 1)[1]
-                    sets["zh-Hans"]["talk"].update(_non_ascii_glyphs(body))
+                    ng = _non_ascii_glyphs(body)
+                    sets["zh-Hans"]["talk"].update(ng)
+                    sets["zh-Hans"]["system"].update(ng)
             elif section == "choice":
                 if stripped.startswith("·"):
                     # '· <choice label> → 设:...' — only the player-visible label before '→'!
@@ -313,7 +348,9 @@ def _extract_design_corpus(design_root: Path) -> Tuple[Dict[str, Dict[str, Set[i
                         sets["zh-Hans"]["system"].update(lg)
                         sets["zh-Hans"]["talk"].update(lg)
                     for quoted in re.findall(r"「([^」]+)」", stripped):
-                        sets["zh-Hans"]["talk"].update(_non_ascii_glyphs(quoted))
+                        qg = _non_ascii_glyphs(quoted)
+                        sets["zh-Hans"]["system"].update(qg)
+                        sets["zh-Hans"]["talk"].update(qg)
 
     # 3. Short UI table (EARLY_UI_TEXT.md: titles, character names, objectives, notices).
     for line in ui_path.read_text(encoding="utf-8").splitlines():
@@ -353,6 +390,36 @@ def _extract_design_corpus(design_root: Path) -> Tuple[Dict[str, Dict[str, Set[i
         zh_g = _non_ascii_glyphs(zh_cell)
         sets["zh-Hans"]["system"].update(zh_g)
         sets["zh-Hans"]["talk"].update(zh_g)
+
+    # 5. Selected project narrative bindings (examples/restoration-of-grado/text/) by exact #375 renderer role.
+    if bindings_root is not None:
+        text_dir = bindings_root / "examples/restoration-of-grado/text"
+        bindings_path = text_dir / "bindings.json"
+        if bindings_path.is_file():
+            b_doc = json.loads(bindings_path.read_text(encoding="utf-8"))
+            rend_by_seg = {
+                seg["segment_id"]: seg["renderer"]
+                for seg in b_doc.get("segments", ())
+                if isinstance(seg, dict) and "segment_id" in seg and "renderer" in seg
+            }
+            for loc in LOCALES:
+                cat_path = text_dir / f"catalog.{loc}.json"
+                if not cat_path.is_file():
+                    continue
+                c_doc = json.loads(cat_path.read_text(encoding="utf-8"))
+                for seg_id, payload in c_doc.get("strings", {}).items():
+                    if not isinstance(payload, str):
+                        continue
+                    stripped_ctrl = re.sub(r"\[[^\[\]\r\n]+\]", "", payload)
+                    glyphs = _non_ascii_glyphs(stripped_ctrl)
+                    rend = rend_by_seg.get(seg_id, "talk_dialogue_240")
+                    if rend == "box_dialogue_192":
+                        sets[loc]["system"].update(glyphs)
+                        sets[loc]["talk"].update(glyphs)
+                    elif rend in ("character_name_40", "system_default_240"):
+                        sets[loc]["system"].update(glyphs)
+                    else:
+                        sets[loc]["talk"].update(glyphs)
 
     meta = {
         "repository": DESIGN_REPOSITORY,
@@ -813,7 +880,7 @@ def generate_grado_fonts(
     febuilder_repo_dir: Path,
     extra_catalog_dir: Path | None = None,
 ) -> Dict[str, bytes]:
-    design_sets, design_meta = _extract_design_corpus(design_root)
+    design_sets, design_meta = _extract_design_corpus(design_root, bindings_root=repo_root)
     extra_sets = _extract_extra_catalogs(extra_catalog_dir)
     base_sets = _load_framework_baseline_corpora(repo_root)
 
@@ -919,7 +986,7 @@ def generate_grado_fonts(
     )
     # Determinism check: re-extract corpus, run a second independent FEBuilder generation,
     # compare decoded fallback payloads, and re-assemble to verify byte-identical outputs.
-    repeated_design, _ = _extract_design_corpus(design_root)
+    repeated_design, _ = _extract_design_corpus(design_root, bindings_root=repo_root)
     repeated_extra = _extract_extra_catalogs(extra_catalog_dir)
     if repeated_design != design_sets or repeated_extra != extra_sets:
         raise CjkFontError("Grado corpus extraction is not deterministic")

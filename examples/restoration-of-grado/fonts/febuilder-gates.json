@@ -6,49 +6,49 @@
     "repository": "https://github.com/laqieer/FEBuilderGBA"
   },
   "files": {
-    "generation_report_sha256": "23922ba7242088aa2d1c4dff2b658262494f5b9beae3a92a05e0935f5fbd3132",
-    "manifest_sha256": "0dc76822a637353733441f8ca8abc001762049da63cf66f5eb8598e094c4849e"
+    "generation_report_sha256": "f543e0d6ee31b0efa17158d7d50cd13a5304418ebdea99a3cd5a63202c68f0e1",
+    "manifest_sha256": "06fefb344f916e962e6fe3ab49a37475454e0f571781e44df39e434f40e75da3"
   },
   "gates": {
     "dry_run": {
       "full_tree_sha256": "",
-      "job_count": 3,
-      "manifest_sha256": "0dc76822a637353733441f8ca8abc001762049da63cf66f5eb8598e094c4849e",
+      "job_count": 4,
+      "manifest_sha256": "06fefb344f916e962e6fe3ab49a37475454e0f571781e44df39e434f40e75da3",
       "mode": "dry-run",
       "oracle": "plan-and-provenance-only",
       "outcomes": [],
       "payload_tree_sha256": "",
-      "row_count": 15
+      "row_count": 23
     },
     "generate": {
-      "full_tree_sha256": "aa9554c2a7a680f58c5fc5d66417c62de39e1eb997958ec83993d0df04e8ce94",
-      "job_count": 3,
-      "manifest_sha256": "0dc76822a637353733441f8ca8abc001762049da63cf66f5eb8598e094c4849e",
+      "full_tree_sha256": "fe55097d88b14ca45a21954cdce746548cddee23972b662dadf1a1d3ccd7d11e",
+      "job_count": 4,
+      "manifest_sha256": "06fefb344f916e962e6fe3ab49a37475454e0f571781e44df39e434f40e75da3",
       "mode": "generate",
       "oracle": "generation",
       "outcomes": [],
-      "payload_tree_sha256": "d3c0ccc8b0f95214d9e8da93d97ef0f7427c600e9b427648a7ae40b8f2721e05",
-      "row_count": 15
+      "payload_tree_sha256": "9b08ff7c35f74c01fa800fed4fc368fd10b573127fcbeb0600b6aafd0d058005",
+      "row_count": 23
     },
     "roundtrip": {
-      "full_tree_sha256": "aa9554c2a7a680f58c5fc5d66417c62de39e1eb997958ec83993d0df04e8ce94",
-      "job_count": 3,
-      "manifest_sha256": "0dc76822a637353733441f8ca8abc001762049da63cf66f5eb8598e094c4849e",
+      "full_tree_sha256": "fe55097d88b14ca45a21954cdce746548cddee23972b662dadf1a1d3ccd7d11e",
+      "job_count": 4,
+      "manifest_sha256": "06fefb344f916e962e6fe3ab49a37475454e0f571781e44df39e434f40e75da3",
       "mode": "roundtrip",
       "oracle": "immutable-external-report",
       "outcomes": [],
-      "payload_tree_sha256": "d3c0ccc8b0f95214d9e8da93d97ef0f7427c600e9b427648a7ae40b8f2721e05",
-      "row_count": 15
+      "payload_tree_sha256": "9b08ff7c35f74c01fa800fed4fc368fd10b573127fcbeb0600b6aafd0d058005",
+      "row_count": 23
     },
     "validate": {
-      "full_tree_sha256": "aa9554c2a7a680f58c5fc5d66417c62de39e1eb997958ec83993d0df04e8ce94",
-      "job_count": 3,
-      "manifest_sha256": "0dc76822a637353733441f8ca8abc001762049da63cf66f5eb8598e094c4849e",
+      "full_tree_sha256": "fe55097d88b14ca45a21954cdce746548cddee23972b662dadf1a1d3ccd7d11e",
+      "job_count": 4,
+      "manifest_sha256": "06fefb344f916e962e6fe3ab49a37475454e0f571781e44df39e434f40e75da3",
       "mode": "validate",
       "oracle": "immutable-external-report",
       "outcomes": [],
-      "payload_tree_sha256": "d3c0ccc8b0f95214d9e8da93d97ef0f7427c600e9b427648a7ae40b8f2721e05",
-      "row_count": 15
+      "payload_tree_sha256": "9b08ff7c35f74c01fa800fed4fc368fd10b573127fcbeb0600b6aafd0d058005",
+      "row_count": 23
     }
   },
   "result": "all FEBuilder schema-v1 gates exited 0",

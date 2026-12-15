@@ -2,34 +2,34 @@
   "assets": {
     "ja.system": {
       "bitmap": {
-        "byte_count": 80448,
+        "byte_count": 95808,
         "format": "16x16 row-major 2bpp, four pixels per byte, low-bit-first",
         "path": "graphics/fonts/grado/ja.system.glyphs.2bpp",
-        "sha256": "fcc8d3ba64471de4b3fbe19d619d74e586f7d5e5d1533e5905d11175faf79e96",
+        "sha256": "b543ac1381b4db7de035271b45a7bc054ba0f237c5fc578505c206187352d23a",
         "stride_bytes": 64
       },
       "codepoints": {
-        "byte_count": 5028,
+        "byte_count": 5988,
         "format": "sorted unique uint32le Unicode scalar values",
         "path": "graphics/fonts/grado/ja.system.codepoints.u32le",
-        "sha256": "a2eb13244e139909d763089f16e256b830e535857a9d45748fac70b56be5efed"
+        "sha256": "5fc2a34bf1e7d1de76d5d5819f45dd87a6ccf86dff90efe414dad376d33e34f8"
       },
       "febuilder_job": "ja-system",
       "febuilder_style": "item",
-      "glyph_count": 1257,
+      "glyph_count": 1497,
       "locale": "ja",
       "runtime_style": "system",
       "source_priority": {
-        "febuilder_fallback_glyph_count": 1,
-        "fehrr_glyph_count": 1256,
+        "febuilder_fallback_glyph_count": 8,
+        "fehrr_glyph_count": 1489,
         "source_locale": "fe8j",
         "source_style": "item"
       },
       "widths": {
-        "byte_count": 1257,
+        "byte_count": 1497,
         "format": "uint8 pixel advance array parallel to codepoints",
         "path": "graphics/fonts/grado/ja.system.widths.u8",
-        "sha256": "d1d622e5b941445639c400219e207f0777937e6739fffd58b7e3f30cf474b732"
+        "sha256": "e46c48eb123697d73c7e201c86a60b36b9cd84718bde963b5be33dcb211084ea"
       }
     },
     "ja.talk": {
@@ -66,34 +66,34 @@
     },
     "zh-Hans.system": {
       "bitmap": {
-        "byte_count": 99392,
+        "byte_count": 118848,
         "format": "16x16 row-major 2bpp, four pixels per byte, low-bit-first",
         "path": "graphics/fonts/grado/zh-Hans.system.glyphs.2bpp",
-        "sha256": "bb85cc7ab7feefb59f6352c470c852003082d604265bae951657ce9dfd732a6e",
+        "sha256": "bf2c7e78f986bbcc6125ed404a1201a32ab0d82462a3651f41441448aae2e97e",
         "stride_bytes": 64
       },
       "codepoints": {
-        "byte_count": 6212,
+        "byte_count": 7428,
         "format": "sorted unique uint32le Unicode scalar values",
         "path": "graphics/fonts/grado/zh-Hans.system.codepoints.u32le",
-        "sha256": "507672c16ff5cb6ee652f7735195495ce8126841b0d66a775000f7a8682d5a93"
+        "sha256": "cd8b253132a14a381d701488d4c83d45a6a93f0e16d5e436aa6071b64a7e1081"
       },
-      "febuilder_job": null,
+      "febuilder_job": "zh-Hans-system",
       "febuilder_style": "item",
-      "glyph_count": 1553,
+      "glyph_count": 1857,
       "locale": "zh-Hans",
       "runtime_style": "system",
       "source_priority": {
-        "febuilder_fallback_glyph_count": 0,
-        "fehrr_glyph_count": 1553,
+        "febuilder_fallback_glyph_count": 1,
+        "fehrr_glyph_count": 1856,
         "source_locale": "fe8cn",
         "source_style": "item"
       },
       "widths": {
-        "byte_count": 1553,
+        "byte_count": 1857,
         "format": "uint8 pixel advance array parallel to codepoints",
         "path": "graphics/fonts/grado/zh-Hans.system.widths.u8",
-        "sha256": "ad12195b283f84680f0542a3ddfc69877fe1be3566457923177112537dc3a4e8"
+        "sha256": "002fb9b3ea219e5851f7b2199336b31760b1fcb9f6a4cb5ce6aa66e8d31f1f23"
       }
     },
     "zh-Hans.talk": {
@@ -134,45 +134,45 @@
   "project": "restoration-of-grado",
   "provider_seam": "FE8_PROJECT_FONT_REPLACEMENTS (src/data/localized_font_data.c -> examples/restoration-of-grado/providers/localized_font_data.c)",
   "rom_budget": {
-    "backup_bilingual_en_ja_bytes": 217080,
-    "backup_bilingual_en_zh_hans_bytes": 285528,
+    "backup_bilingual_en_ja_bytes": 233640,
+    "backup_bilingual_en_zh_hans_bytes": 306504,
     "bytes_per_glyph": 69,
-    "primary_trilingual_en_ja_zh_bytes": 502608,
+    "primary_trilingual_en_ja_zh_bytes": 540144,
     "rom_limit_bytes": 33554432,
-    "total_aligned_bytes": 502608,
-    "total_payload_bytes": 502596
+    "total_aligned_bytes": 540144,
+    "total_payload_bytes": 540132
   },
   "schema_version": 2,
   "sources": {
     "febuilder_gates": {
       "path": "examples/restoration-of-grado/fonts/febuilder-gates.json",
-      "sha256": "160b4dc9ff4bbc0d82f1863d22dd3ca8a55db15e221b6f2b66907aa093452a62"
+      "sha256": "ba53f449d5a718c0c45ed411738c24f0644ab2297dcf1fff871a85180e50eaaf"
     },
     "febuilder_generation_report": {
       "path": "examples/restoration-of-grado/fonts/febuilder-generation-report.json",
-      "sha256": "23922ba7242088aa2d1c4dff2b658262494f5b9beae3a92a05e0935f5fbd3132"
+      "sha256": "f543e0d6ee31b0efa17158d7d50cd13a5304418ebdea99a3cd5a63202c68f0e1"
     },
     "febuilder_manifest": {
       "path": "examples/restoration-of-grado/fonts/febuilder-manifest.json",
-      "sha256": "0dc76822a637353733441f8ca8abc001762049da63cf66f5eb8598e094c4849e"
+      "sha256": "06fefb344f916e962e6fe3ab49a37475454e0f571781e44df39e434f40e75da3"
     },
     "fehrr_priority": {
       "path": "examples/restoration-of-grado/fonts/fehrr-sources.json",
       "policy": "same-game same-style FEHRR glyph first; same-game cross-style FEHRR glyph second; pinned FEHRR supplemental style tier third; verified FEBuilder baseline fallback last",
       "selection_counts": {
-        "common-japanese": 67,
+        "common-japanese": 101,
         "fe8j": 8,
-        "gba-tier1": 179,
-        "gba-tier2": 29,
-        "missing-glyph": 11,
-        "punctuation": 45,
-        "same-game": 6930
+        "gba-tier1": 268,
+        "gba-tier2": 44,
+        "missing-glyph": 19,
+        "punctuation": 47,
+        "same-game": 7318
       },
-      "sha256": "ffe9d5531d2956aa91fe578807f081ec245658271be311685af02601b10f25a6"
+      "sha256": "c3d2931622384f7d541b603d34c812ac50fe8bc270a0d0287b3594cf86f534e0"
     },
     "inventory": {
       "path": "examples/restoration-of-grado/fonts/inventory.json",
-      "sha256": "8aef9199d12bf9143056726fa3075ac0014f6c9f9107280611615409751bd496"
+      "sha256": "34c70dafc42617e42968668beb64e26dd90826d16fe08353989925534c9edd31"
     }
   }
 }

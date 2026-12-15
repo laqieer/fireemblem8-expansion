@@ -1,26 +1,15 @@
-FE8_PROJECT_PROFILES := primary reference
-FE8_PROJECT_DEFAULT_PROFILE := reference
+FE8_PROJECT_PROFILES := primary en-backup ja-backup zh-Hans-backup reference
+FE8_PROJECT_DEFAULT_PROFILE := primary
 
-ifeq ($(or $(FE8_PROJECT_PROFILE),$(FE8_PROJECT_DEFAULT_PROFILE)),primary)
-FE8_PROJECT_REQUIRED_SETTINGS :=
-FE8_PROJECT_REPLACE := assets code fonts
-FE8_PROJECT_INHERIT := $(filter-out $(FE8_PROJECT_REPLACE),$(FE8_PROJECT_MODULES))
+_GRADO_PROFILE := $(or $(FE8_PROJECT_PROFILE),$(FE8_PROJECT_DEFAULT_PROFILE))
 
-FE8_PROJECT_SOURCE_assets := examples/restoration-of-grado/assets/manifest.json
-FE8_PROJECT_CODE_REPLACEMENTS := \
+_GRADO_VISUAL_CODE_REPLACEMENTS := \
 	src/cg.c=examples/restoration-of-grado/providers/cg.c \
 	src/eventscr2.c=examples/restoration-of-grado/providers/eventscr2.c \
 	src/data/data_bg.c=examples/restoration-of-grado/providers/data_bg.c \
 	src/data/ending/ending_cg.c=examples/restoration-of-grado/providers/ending_cg.c
-FE8_PROJECT_FONT_REPLACEMENTS := \
-	src/data/localized_font_data.c=examples/restoration-of-grado/providers/localized_font_data.c
-else
-FE8_PROJECT_REQUIRED_SETTINGS := EXPANSION_SAVE_COMPAT_EPOCH
-FE8_PROJECT_reference_EXPANSION_SAVE_COMPAT_EPOCH := 256
 
-FE8_PROJECT_REPLACE := code
-FE8_PROJECT_INHERIT := $(filter-out $(FE8_PROJECT_REPLACE),$(FE8_PROJECT_MODULES))
-FE8_PROJECT_CODE_REPLACEMENTS := \
+_GRADO_STATE_CODE_REPLACEMENTS := \
 	src/bmdebug.c=examples/restoration-of-grado/src/native_bmdebug.c \
 	src/bmguide.c=examples/restoration-of-grado/src/static_guide.c \
 	src/eventinfo.c=examples/restoration-of-grado/src/native_flags.c \
@@ -29,11 +18,69 @@ FE8_PROJECT_CODE_REPLACEMENTS := \
 	src/debug_save_fixture.c=examples/restoration-of-grado/src/native_debug_save_fixture.c \
 	src/savemenu.c=examples/restoration-of-grado/src/native_savemenu.c \
 	src/sio_term.c=examples/restoration-of-grado/src/native_sio_term.c
-FE8_PROJECT_C_SOURCES := \
+
+_GRADO_STATE_C_SOURCES := \
 	examples/restoration-of-grado/src/state.c \
 	examples/restoration-of-grado/src/values.c \
 	examples/restoration-of-grado/src/campaign_state.c \
 	examples/restoration-of-grado/src/lifecycle.c \
 	examples/restoration-of-grado/src/native_save_load.c \
 	examples/restoration-of-grado/src/native_save_load_ui.c
+
+ifeq ($(_GRADO_PROFILE),reference)
+FE8_PROJECT_REQUIRED_SETTINGS := EXPANSION_SAVE_COMPAT_EPOCH
+FE8_PROJECT_reference_EXPANSION_SAVE_COMPAT_EPOCH := 256
+
+FE8_PROJECT_REPLACE := code
+FE8_PROJECT_INHERIT := $(filter-out $(FE8_PROJECT_REPLACE),$(FE8_PROJECT_MODULES))
+FE8_PROJECT_CODE_REPLACEMENTS := $(_GRADO_STATE_CODE_REPLACEMENTS)
+FE8_PROJECT_C_SOURCES := $(_GRADO_STATE_C_SOURCES)
+else
+# Accepted Restoration of Grado four-profile release contract (DEC-028 / §2.3):
+# primary (en,ja,zh-Hans; default en), en-backup (en), ja-backup (en,ja; default ja),
+# zh-Hans-backup (en,zh-Hans; default zh-Hans) — all 32 MiB, schema v1 epoch 256.
+FE8_PROJECT_REQUIRED_SETTINGS := \
+	MODERN_ROM_SIZE \
+	EXPANSION_ROM_TITLE \
+	EXPANSION_ENABLED_LOCALES \
+	EXPANSION_DEFAULT_LOCALE \
+	EXPANSION_SAVE_COMPAT_EPOCH
+
+FE8_PROJECT_primary_MODERN_ROM_SIZE := 32M
+FE8_PROJECT_primary_EXPANSION_ROM_TITLE := GRADO RESTOR
+FE8_PROJECT_primary_EXPANSION_ENABLED_LOCALES := en,ja,zh-Hans
+FE8_PROJECT_primary_EXPANSION_DEFAULT_LOCALE := en
+FE8_PROJECT_primary_EXPANSION_SAVE_COMPAT_EPOCH := 256
+
+FE8_PROJECT_en-backup_MODERN_ROM_SIZE := 32M
+FE8_PROJECT_en-backup_EXPANSION_ROM_TITLE := GRADO RESTOR
+FE8_PROJECT_en-backup_EXPANSION_ENABLED_LOCALES := en
+FE8_PROJECT_en-backup_EXPANSION_DEFAULT_LOCALE := en
+FE8_PROJECT_en-backup_EXPANSION_SAVE_COMPAT_EPOCH := 256
+
+FE8_PROJECT_ja-backup_MODERN_ROM_SIZE := 32M
+FE8_PROJECT_ja-backup_EXPANSION_ROM_TITLE := GRADO RESTOR
+FE8_PROJECT_ja-backup_EXPANSION_ENABLED_LOCALES := en,ja
+FE8_PROJECT_ja-backup_EXPANSION_DEFAULT_LOCALE := ja
+FE8_PROJECT_ja-backup_EXPANSION_SAVE_COMPAT_EPOCH := 256
+
+FE8_PROJECT_zh-Hans-backup_MODERN_ROM_SIZE := 32M
+FE8_PROJECT_zh-Hans-backup_EXPANSION_ROM_TITLE := GRADO RESTOR
+FE8_PROJECT_zh-Hans-backup_EXPANSION_ENABLED_LOCALES := en,zh-Hans
+FE8_PROJECT_zh-Hans-backup_EXPANSION_DEFAULT_LOCALE := zh-Hans
+FE8_PROJECT_zh-Hans-backup_EXPANSION_SAVE_COMPAT_EPOCH := 256
+
+ifeq ($(_GRADO_PROFILE),en-backup)
+# English-only backup keeps the untouched framework Latin font path with zero CJK tables.
+FE8_PROJECT_REPLACE := assets code
+else
+FE8_PROJECT_REPLACE := assets code fonts
+FE8_PROJECT_FONT_REPLACEMENTS := \
+	src/data/localized_font_data.c=examples/restoration-of-grado/providers/localized_font_data.c
+endif
+FE8_PROJECT_INHERIT := $(filter-out $(FE8_PROJECT_REPLACE),$(FE8_PROJECT_MODULES))
+
+FE8_PROJECT_SOURCE_assets := examples/restoration-of-grado/assets/manifest.json
+FE8_PROJECT_CODE_REPLACEMENTS := $(_GRADO_VISUAL_CODE_REPLACEMENTS) $(_GRADO_STATE_CODE_REPLACEMENTS)
+FE8_PROJECT_C_SOURCES := $(_GRADO_STATE_C_SOURCES)
 endif

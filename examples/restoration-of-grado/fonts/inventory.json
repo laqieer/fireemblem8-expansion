@@ -11,14 +11,14 @@
     "ja": {
       "styles": {
         "system": {
-          "added_beyond_framework_count": 73,
+          "added_beyond_framework_count": 313,
           "corpus_path": "examples/restoration-of-grado/fonts/corpora/ja.system.txt",
-          "corpus_sha256": "9db2de018963009095a78270d6c0e5344ba4fe3d72a8b19257526e7632b08b31",
-          "febuilder_fallback_count": 1,
-          "fehrr_glyph_count": 1256,
+          "corpus_sha256": "8b9931df0c4f92f336b35777d5d527008a7bd760ace2d6b94b769e7427fffd55",
+          "febuilder_fallback_count": 8,
+          "fehrr_glyph_count": 1489,
           "framework_baseline_count": 1184,
-          "grado_corpus_count": 478,
-          "total_glyph_count": 1257
+          "grado_corpus_count": 1162,
+          "total_glyph_count": 1497
         },
         "talk": {
           "added_beyond_framework_count": 150,
@@ -36,14 +36,14 @@
     "zh-Hans": {
       "styles": {
         "system": {
-          "added_beyond_framework_count": 70,
+          "added_beyond_framework_count": 374,
           "corpus_path": "examples/restoration-of-grado/fonts/corpora/zh-Hans.system.txt",
-          "corpus_sha256": "da41280ecb3ef26215716bfe3cead49481110db76c0dc0c25430da65d36d2871",
-          "febuilder_fallback_count": 0,
-          "fehrr_glyph_count": 1553,
+          "corpus_sha256": "2ab034e92fee9ae52f4303d22239058cb833d368a8d07f25e064166dfa506668",
+          "febuilder_fallback_count": 1,
+          "fehrr_glyph_count": 1856,
           "framework_baseline_count": 1483,
-          "grado_corpus_count": 511,
-          "total_glyph_count": 1553
+          "grado_corpus_count": 1365,
+          "total_glyph_count": 1857
         },
         "talk": {
           "added_beyond_framework_count": 188,

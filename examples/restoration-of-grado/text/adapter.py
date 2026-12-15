@@ -53,6 +53,7 @@ ALLOWED_KINDS: frozenset[str] = frozenset((
     "ending",
 ))
 PORTRAIT_REQUIRED_STATUSES: frozenset[str] = frozenset((
+    "authored-original",
     "shipped-alias",
     "provisional-standin",
     "engine-active-unit",
@@ -228,8 +229,15 @@ def _load_grado_state_symbols(
     return fields, field_chapters, aliases, recoveries
 
 
-def _load_portrait_fid_map(repo_root: Path) -> dict[str, int]:
-    defs = load_english_definitions(repo_root / "texts/textdefs.txt")
+def _resolve_definitions_path(text_dir: Path, repo_root: Path) -> Path:
+    project_defs = text_dir / "textdefs.txt"
+    if project_defs.is_file():
+        return project_defs
+    return repo_root / "texts/textdefs.txt"
+
+
+def _load_portrait_fid_map(repo_root: Path, definitions_path: Path | None = None) -> dict[str, int]:
+    defs = load_english_definitions(definitions_path or (repo_root / "texts/textdefs.txt"))
     fid_map: dict[str, int] = {}
     for name, raw in defs.items():
         if not name.startswith("FID_") or len(raw) != 2:
@@ -695,7 +703,8 @@ def validate_grado_bindings(
 
     # 3. Speaker / portrait registry bindings.
     valid_portrait_ids = load_valid_portrait_ids(repo_root)
-    valid_fid_map = _load_portrait_fid_map(repo_root)
+    definitions_path = _resolve_definitions_path(text_dir, repo_root)
+    valid_fid_map = _load_portrait_fid_map(repo_root, definitions_path)
     speakers = bindings.get("speakers")
     if not isinstance(speakers, dict) or not speakers:
         raise GradoNarrativeError(f"{bindings_path}: speakers must be a non-empty object")
@@ -731,7 +740,7 @@ def validate_grado_bindings(
     state_fields, state_field_chapters, state_aliases, state_recoveries = _load_grado_state_symbols(
         repo_root
     )
-    definitions = load_english_definitions(repo_root / "texts/textdefs.txt")
+    definitions = load_english_definitions(definitions_path)
 
     # 5. Load and validate headers of all 3 locale catalogs.
     catalogs: dict[str, dict[str, str]] = {}
