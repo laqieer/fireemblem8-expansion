@@ -589,10 +589,25 @@ def compute_substitution_bounds(
         (metrics.ascii_widths[s] for s in permitted_ascii_tact if s in metrics.ascii_widths),
         default=0,
     )
+    enabled_set = set(enabled_locales) if enabled_locales is not None else {metrics.locale}
+    cjk_enabled = bool(enabled_set & {"ja", "zh-Hans"})
     tact_grid = _tactician_grid_scalars(
         repo_root, metrics.locale, enabled_locales=enabled_locales
     )
     max_grid_by_utf8_len: dict[int, int] = {}
+    extra_fallback_scalars: set[int] = set()
+    if metrics.locale not in ("ja", "zh-Hans") and cjk_enabled:
+        # Cross-locale [Tact] switching from JA/zh-Hans into EN/EU preserves UTF-8 CJK
+        # bytes in gPlaySt.playerName; EN/EU render unsupported glyphs via '?' fallback
+        # (src/fontgrp.c:Text_DrawCharacterAscii / GetStringTextLenASCII / Text_DrawLocalizedScalar).
+        extra_fallback_scalars.add(0x3F)
+        if 0x3F in metrics.ascii_widths:
+            q_w = metrics.ascii_widths[0x3F]
+            # Bytewise EN draws 1 '?' per UTF-8 byte; localized EU draws 1 '?' per 3-byte scalar.
+            if metrics.locale == "en":
+                max_ascii_tact = max(max_ascii_tact, q_w)
+            else:
+                max_grid_by_utf8_len[3] = max(max_grid_by_utf8_len.get(3, 0), q_w)
     for s in tact_grid:
         try:
             w = _scalar_width(s, metrics)
@@ -613,7 +628,7 @@ def compute_substitution_bounds(
                 best = dp[b - blen] + w
         dp[b] = best
     tact_px = dp[_TACTICIAN_NAME_MAX_BYTES]
-    tact_scalars = tuple(sorted(set(permitted_ascii_tact) | set(tact_grid)))
+    tact_scalars = tuple(sorted(set(permitted_ascii_tact) | set(tact_grid) | extra_fallback_scalars))
 
     def _measure_name_set(ids: Iterable[int]) -> Tuple[int, Tuple[int, ...]]:
         if target_payloads is None:
@@ -1057,10 +1072,16 @@ def validate_token_widths(
     # (proc->textCount = ((total_width + 16) >> 5) + 1 <= 13 -> total_width <= 399px).
     sub_line = 0
     sub_cursor = 0
+    saw_subtitle_nl = False
     en_bytewise_sys = _uses_bytewise_ascii_system_renderer(metrics, renderer)
     for token in tokens:
         if _visible_scalar(token):
             assert token.scalar is not None
+            if renderer == TextRenderer.SUBTITLE and saw_subtitle_nl:
+                raise TextWidthContractError(
+                    f"{source_name}: subtitle contains visible content after [NL], "
+                    "which InitSubtitleHelpText truncates (src/bb.c:54)"
+                )
             try:
                 if en_bytewise_sys:
                     glyph_w = _bytewise_ascii_token_width(
@@ -1096,6 +1117,11 @@ def validate_token_widths(
         if _is_substitution_token(token) and not _uses_bytewise_ascii_system_renderer(
             metrics, renderer
         ):
+            if renderer == TextRenderer.SUBTITLE and saw_subtitle_nl:
+                raise TextWidthContractError(
+                    f"{source_name}: subtitle contains substitution after [NL], "
+                    "which InitSubtitleHelpText truncates (src/bb.c:54)"
+                )
             sub_px = _substitution_advance(
                 token,
                 metrics=metrics,
@@ -1213,9 +1239,13 @@ def validate_token_widths(
             line_count += 1
         if token.kind == "control" and token.control == 0x01:
             physical_row += 1
+            if renderer == TextRenderer.SUBTITLE:
+                saw_subtitle_nl = True
         width = 0
         saw_visible = False
         if _ends_rendering(token, renderer):
+            if renderer == TextRenderer.SUBTITLE and token.kind == "control" and token.control == 0x01:
+                continue
             break
     if max_lines is not None and max_physical_row_used > max_lines:
         raise TextWidthContractError(
@@ -1700,6 +1730,7 @@ def classify_targets(
     compiled_models: Mapping[int, Tuple[EventContinuationModel, ...]] | None = None,
     compiled_direct_system: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_system_widths: Mapping[int, int] | None = None,
+    compiled_direct_system_max_lines: Mapping[int, int] | None = None,
     compiled_direct_single_line_system: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_talk: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_talk_single_line: Mapping[int, Tuple[str, ...]] | None = None,
@@ -1926,10 +1957,12 @@ def classify_targets(
     if compiled_direct_system is not None:
         single_line_map = compiled_direct_single_line_system or {}
         sys_widths = compiled_direct_system_widths or {}
+        sys_max_lines = compiled_direct_system_max_lines or {}
         for target_id, reasons in compiled_direct_system.items():
             if target_id in uses:
                 is_single = target_id in single_line_map
                 sys_limit = sys_widths.get(target_id)
+                row_limit = 1 if is_single else sys_max_lines.get(target_id)
                 for reason in reasons:
                     add(
                         target_id,
@@ -1937,7 +1970,7 @@ def classify_targets(
                         TextRenderer.TEXT,
                         reason,
                         max_pixels=sys_limit,
-                        max_lines=1 if is_single else None,
+                        max_lines=row_limit,
                     )
         for target_id, reasons in single_line_map.items():
             if target_id in uses and target_id not in compiled_direct_system:
@@ -2161,9 +2194,11 @@ def apply_width_contract(
     compiled_models: Mapping[int, Tuple[EventContinuationModel, ...]] | None = None,
     compiled_direct_system: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_system_widths: Mapping[int, int] | None = None,
+    compiled_direct_system_max_lines: Mapping[int, int] | None = None,
     compiled_direct_single_line_system: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_talk: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_talk_single_line: Mapping[int, Tuple[str, ...]] | None = None,
+    compiled_choice_pairs: Sequence[Tuple[int, int]] | None = None,
     compiled_direct_box: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_helpbox: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg: Mapping[int, Tuple[str, ...]] | None = None,
@@ -2204,6 +2239,7 @@ def apply_width_contract(
         compiled_models=compiled_models,
         compiled_direct_system=compiled_direct_system,
         compiled_direct_system_widths=compiled_direct_system_widths,
+        compiled_direct_system_max_lines=compiled_direct_system_max_lines,
         compiled_direct_single_line_system=compiled_direct_single_line_system,
         compiled_direct_talk=compiled_direct_talk,
         compiled_direct_talk_single_line=compiled_direct_talk_single_line,
@@ -2397,6 +2433,47 @@ def apply_width_contract(
                 sorted({src for item in requirements for src in item.sources})
             ),
         })
+
+    # Validate paired ChoiceEntryInfo[2] combined layout (src/scene.c:1537-1588:
+    # GetTalkChoiceLabelLayout computes step = max(40, w0 + 8), right = max(0, 16 - overflow) + step + w1;
+    # at origin == 0, combined fit inside 240px requires max(40, w0 + 8) + w1 <= 240).
+    effective_choice_pairs: Sequence[Tuple[int, int]] = (
+        compiled_choice_pairs
+        if compiled_choice_pairs is not None
+        else (((0x843, 0x844), (0x845, 0x846)) if len(target_payloads) == 3414 else ())
+    )
+    talk_limit = registry.contexts[registry.talk_context].max_pixels
+    for id0, id1 in effective_choice_pairs:
+        if not (0 <= id0 < len(output) and 0 <= id1 < len(output)):
+            continue
+        p0 = output[id0] if output[id0] is not None else effective[id0]
+        p1 = output[id1] if output[id1] is not None else effective[id1]
+        s0 = validate_payload_width(
+            p0,
+            metrics=metrics_by_style["talk"],
+            max_pixels=talk_limit,
+            source_name=f"{locale} choice pair (0x{id0:04X}, 0x{id1:04X}) label[0]",
+            renderer=TextRenderer.TEXT,
+            substitution_bounds=sub_bounds_by_style["talk"],
+            max_lines=1,
+        )
+        s1 = validate_payload_width(
+            p1,
+            metrics=metrics_by_style["talk"],
+            max_pixels=talk_limit,
+            source_name=f"{locale} choice pair (0x{id0:04X}, 0x{id1:04X}) label[1]",
+            renderer=TextRenderer.TEXT,
+            substitution_bounds=sub_bounds_by_style["talk"],
+            max_lines=1,
+        )
+        combined_right = max(40, s0["max_line_width"] + 8) + s1["max_line_width"]
+        if combined_right > talk_limit:
+            raise TextWidthContractError(
+                f"{locale} choice pair (0x{id0:04X}, 0x{id1:04X}): combined Talk choice "
+                f"layout right edge is {combined_right}px (label0={s0['max_line_width']}px, "
+                f"label1={s1['max_line_width']}px), exceeding {talk_limit}px"
+            )
+
     return tuple(output), {
         "context_counts": counts,
         "generated_line_break_count": inserted_total,
