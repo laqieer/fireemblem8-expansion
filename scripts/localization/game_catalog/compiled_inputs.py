@@ -70,7 +70,7 @@ class RendererConstraint:
     sources: tuple[str, ...] = ()
 
 
-OBSERVATION_SCHEMA_VERSION = 52
+OBSERVATION_SCHEMA_VERSION = 53
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -483,7 +483,8 @@ _SPECIAL_TRANSFORM_CALL_ARGS: frozenset[tuple[str, int]] = frozenset((
 ))
 # String-taking native consumers that run StringInsertSpecialPrefixIfNeeded/ByCtrl on
 # the decoded string returned by GetStringFromIndex* (src/fontgrp.c:717, 4928256078).
-_STRING_TRANSFORM_CONSUMERS_RE = re.compile(r"\b(GetStringTextBox)\s*\(")
+_STRING_TRANSFORM_CONSUMERS_RE = re.compile(r"(?<!\.)(?<!->)\b(GetStringTextBox)\s*\(")
+_MSG_CACHE_WRITE_RE = re.compile(r"(?<!\.)(?<!->)\b(GetStringFromIndex)\s*\(")
 # StartCgText / EventText_StartCgTextMsg call StringInsertSpecialPrefixByCtrl only when DoesStringContainTact() succeeds (src/cgtext.c:608,671).
 _CONDITIONAL_SPECIAL_TRANSFORM_CALLS = frozenset(("StartCgText", "EventText_StartCgTextMsg"))
 # include/popup.h enum popup_opcode_index: POPUP_OP_MSG == 6 stores a message ID in PopupInstruction.data.
@@ -573,8 +574,45 @@ _REF_OFFSET_RE = re.compile(r"<0x([0-9a-fA-F]+)>")
 _DW_OP_ADDR_RE = re.compile(r"DW_OP_addr:\s*(?:0x)?([0-9a-fA-F]+)")
 _INT_LITERAL_RE = re.compile(r"^-?(?:0[xX][0-9A-Fa-f]+|[0-9]+)$")
 _CALL_NAME_RE = re.compile(
-    r"\b(" + "|".join(sorted(_ALL_CALL_NAMES)) + r")\s*\("
+    r"(?<!\.)(?<!->)\b(" + "|".join(sorted(_ALL_CALL_NAMES)) + r")\s*\("
 )
+
+
+def _is_member_qualified_callee(text: str, pos: int) -> bool:
+    """Return True when the callee at `pos` is member-qualified (`.fn` or `->fn`)."""
+    idx = pos - 1
+    while idx >= 0 and text[idx].isspace():
+        idx -= 1
+    if idx < 0:
+        return False
+    if text[idx] == ".":
+        return not (idx >= 2 and text[idx - 2 : idx + 1] == "...")
+    return text[idx] == ">" and idx >= 1 and text[idx - 1] == "-"
+
+
+def _iter_engine_call_matches(
+    pattern: re.Pattern[str], block: str, masked_block: str
+):
+    """Yield `(match, open_idx, close_idx)` for unqualified engine calls in a tree-original block."""
+    for match in pattern.finditer(masked_block):
+        if _is_member_qualified_callee(masked_block, match.start()):
+            continue
+        line_start = masked_block.rfind("\n", 0, match.start()) + 1
+        prefix = masked_block[line_start : match.start()]
+        if prefix.lstrip().startswith(";;"):
+            continue
+        open_idx = match.end() - 1
+        close_idx = _matching_paren(block, open_idx)
+        if close_idx is None:
+            continue
+        line_end = masked_block.find("\n", close_idx + 1)
+        after = masked_block[close_idx + 1 : None if line_end < 0 else line_end]
+        if line_start == match.start() or (
+            not prefix.startswith(" ")
+            and not after.strip().startswith((";", ",", ")", "&&", "||"))
+        ):
+            continue
+        yield match, open_idx, close_idx
 _LOCAL_DECL_STRUCT_RE = re.compile(
     r"\b(?:struct|union)\s+([A-Za-z_]\w*)\s+(\*\s*)?([A-Za-z_]\w*)\b"
 )
@@ -1977,6 +2015,7 @@ def _decode_eventscr_ir(
     root_unit: int = 0,
     unit_ir_maps: Mapping[int, Mapping[str, Mapping[str, Any]]] | None = None,
     global_event_ir: Mapping[str, tuple[int, Mapping[str, Any]]] | None = None,
+    unit_global_event_names: Mapping[int, set[str]] | None = None,
     called_targets_out: set[tuple[int, str]] | None = None,
     asmc_queue_safe: Any = None,
     asmc_slot_c_safe: Any = None,
@@ -1991,6 +2030,7 @@ def _decode_eventscr_ir(
     """Bounded interprocedural CFG traversal of EventScr IR with unit-scoped CALL-stack propagation."""
     units = unit_ir_maps if unit_ir_maps is not None else {root_unit: ir_map}
     globals_map = global_event_ir if global_event_ir is not None else {}
+    unit_globals = unit_global_event_names if unit_global_event_names is not None else {}
 
     def _get_ir(unit_id: int, sym: str) -> Mapping[str, Any]:
         u_map = units.get(unit_id)
@@ -2000,11 +2040,17 @@ def _decode_eventscr_ir(
 
     def _resolve_call_target(unit_id: int, target: str) -> tuple[int, str] | None:
         u_map = units.get(unit_id)
-        if u_map is not None and target in u_map:
+        if (
+            u_map is not None
+            and target in u_map
+            and target not in unit_globals.get(unit_id, ())
+        ):
             return (unit_id, target)
         g_entry = globals_map.get(target)
         if g_entry is not None:
             return (g_entry[0], target)
+        if u_map is not None and target in u_map:
+            return (unit_id, target)
         return None
 
     root_ir = _get_ir(root_unit, root_symbol)
@@ -8447,32 +8493,25 @@ def _parse_tree_original(
 
 
         # Collect spans of string-taking special-transform consumers (GetStringTextBox, 4928256078)
-        # AND every GetStringFromIndex(...) write to the active message cache (src/fontgrp.c:719-722, 4928492228).
-        string_transform_spans: list[tuple[int, int, int]] = []
-        for st_m in _STRING_TRANSFORM_CONSUMERS_RE.finditer(masked_block):
-            st_open = st_m.end() - 1
-            st_close = _matching_paren(block, st_open)
-            if st_close is not None:
-                string_transform_spans.append((st_m.start(), st_open, st_close))
+        # AND every GetStringFromIndex(...) write to the active message cache (src/fontgrp.c:719-722, 4928492228),
+        # excluding member-qualified callbacks (`.fn` / `->fn`, 4932541732) consistently across all scans.
+        string_transform_spans: list[tuple[int, int, int]] = [
+            (st_m.start(), st_open, st_close)
+            for st_m, st_open, st_close in _iter_engine_call_matches(
+                _STRING_TRANSFORM_CONSUMERS_RE, block, masked_block
+            )
+        ]
 
-        msg_cache_write_positions: list[int] = []
-        if string_transform_spans:
-            for cw_m in re.finditer(r"\bGetStringFromIndex\s*\(", masked_block):
-                cw_ls = masked_block.rfind("\n", 0, cw_m.start()) + 1
-                cw_pre = masked_block[cw_ls : cw_m.start()]
-                if cw_pre.lstrip().startswith(";;"):
-                    continue
-                cw_open = cw_m.end() - 1
-                cw_close = _matching_paren(block, cw_open)
-                if cw_close is None:
-                    continue
-                cw_after = masked_block[cw_close + 1 : masked_block.find("\n", cw_close + 1)]
-                if cw_ls == cw_m.start() or (
-                    not cw_pre.startswith(" ")
-                    and not cw_after.strip().startswith((";", ",", ")", "&&", "||"))
-                ):
-                    continue
-                msg_cache_write_positions.append(cw_m.start())
+        msg_cache_write_positions: list[int] = (
+            [
+                cw_m.start()
+                for cw_m, _cw_open, _cw_close in _iter_engine_call_matches(
+                    _MSG_CACHE_WRITE_RE, block, masked_block
+                )
+            ]
+            if string_transform_spans
+            else []
+        )
 
         def _msg_cache_write_reaches(write_pos: int, consumer_pos: int) -> bool:
             """Return True iff GetStringFromIndex at write_pos can supply the active cache at consumer_pos (4928492228)."""
@@ -8526,24 +8565,13 @@ def _parse_tree_original(
                 _prior_cache_str_vars.append((_pcm.start(), _pc_am.group(1)))
 
         # 2. Inspect direct text/shop calls within this function block (scanning masked_block
-        #    so quoted string literals never match as calls), binding each array operand,
-        #    integer cast conversion, and sentinel guard to its exact lexical declaration.
-        for match in _CALL_NAME_RE.finditer(masked_block):
+        #    so quoted string literals never match as calls and excluding member-qualified
+        #    callbacks), binding each array operand, integer cast conversion, and sentinel
+        #    guard to its exact lexical declaration.
+        for match, open_idx, close_idx in _iter_engine_call_matches(
+            _CALL_NAME_RE, block, masked_block
+        ):
             func_name = match.group(1)
-            line_start = masked_block.rfind("\n", 0, match.start()) + 1
-            prefix = masked_block[line_start : match.start()]
-            if prefix.lstrip().startswith(";;"):
-                continue
-            open_idx = match.end() - 1
-            close_idx = _matching_paren(block, open_idx)
-            if close_idx is None:
-                continue
-            after = masked_block[close_idx + 1 : masked_block.find("\n", close_idx + 1)]
-            if line_start == match.start() or (
-                not prefix.startswith(" ")
-                and not after.strip().startswith((";", ",", ")", "&&", "||"))
-            ):
-                continue
             arg_body = block[open_idx + 1 : close_idx]
             raw_args: list[str] = []
             parts = _split_top_level(arg_body, ",")
@@ -10155,8 +10183,8 @@ def observe_compile_unit(
             | _GLOBAL_TRACKED_ARRAYS
         )
 
-        # Index defined ELF OBJECT symbols by exact (shndx, offset) and exact name,
-        # plus preserve STB_LOCAL binding, defined functions, and external symbol names.
+        # Index defined ELF OBJECT and FUNC symbols by exact (shndx, offset) and exact name,
+        # plus preserve STB_LOCAL vs STB_GLOBAL vs STB_WEAK binding independently of text refs.
         elf_by_loc: dict[tuple[int, int], dict[str, Any]] = {}
         elf_func_by_loc: dict[tuple[int, int], dict[str, Any]] = {}
         elf_by_exact_name: dict[str, dict[str, Any]] = {}
@@ -10165,11 +10193,20 @@ def observe_compile_unit(
         defined_functions: set[str] = set(tree_defined_functions)
         local_defined_functions: set[str] = set()
         global_defined_functions: set[str] = set()
+        global_symbol_bindings: dict[str, str] = {}
+
+        def _elf_bind_label(bind_val: int) -> str:
+            if bind_val == 1:
+                return "global"
+            if bind_val == 2:
+                return "weak"
+            return f"bind:{bind_val}"
+
         for sym in symbols:
             sname = sym["name"]
             if not sname or sname.startswith("$"):
                 continue
-            if sym["bind"] == 1:
+            if sym["bind"] in (1, 2):
                 elf_external_names.add(sname)
             if sym["shndx"] == 0 or sym["shndx"] >= len(sections):
                 continue
@@ -10184,18 +10221,26 @@ def observe_compile_unit(
                     local_defined_functions.add(sname)
                 else:
                     global_defined_functions.add(sname)
+                    global_symbol_bindings[sname] = _elf_bind_label(sym["bind"])
                 continue
             if sym["type"] not in (0, 1):  # STT_NOTYPE / STT_OBJECT
                 continue
             if sym["bind"] == 0:
                 unit_static_defined_names.add(sname)
+            else:
+                global_symbol_bindings[sname] = _elf_bind_label(sym["bind"])
             if sym["size"] <= 0:
                 continue
             loc = (sym["shndx"], sym["value"])
             # Prefer STT_OBJECT over STT_NOTYPE at the same location.
             if loc not in elf_by_loc or sym["type"] == 1:
                 elf_by_loc[loc] = sym
-            if sname not in elf_by_exact_name or sym["bind"] == 1:
+            prev_exact = elf_by_exact_name.get(sname)
+            if (
+                prev_exact is None
+                or (sym["bind"] == 1 and prev_exact["bind"] != 1)
+                or (sym["bind"] == 2 and prev_exact["bind"] == 0)
+            ):
                 elf_by_exact_name[sname] = sym
         defined_functions = local_defined_functions | global_defined_functions
         for w_fn, (_, w_tbl) in WRAPPER_OFFSET_CALLS.items():
@@ -10305,6 +10350,7 @@ def observe_compile_unit(
         unit_event_ir: dict[str, dict[str, Any]] = {}
         unit_call_target_relocs: set[tuple[int, int]] = set()
         global_event_ir_names: set[str] = set()
+        weak_global_event_ir_names: set[str] = set()
         seen_locations: set[tuple[int, int, int]] = set()
 
         for die in dies.values():
@@ -10325,19 +10371,30 @@ def observe_compile_unit(
             sym: dict[str, Any] | None = None
             if resolved is not None:
                 shndx, offset = resolved
-                sym = elf_by_loc.get((shndx, offset))
+                exact_sym = elf_by_exact_name.get(name)
+                if exact_sym is not None and (exact_sym["shndx"], exact_sym["value"]) == (shndx, offset):
+                    sym = exact_sym
+                else:
+                    sym = elf_by_loc.get((shndx, offset))
                 size = sym["size"] if sym is not None else (_type_byte_size(dies, type_off) or 0)
-                is_global = (
-                    (sym["bind"] != 0)
-                    if sym is not None
-                    else ("DW_AT_external" in die["attrs"])
-                )
+                if sym is not None:
+                    is_global = sym["bind"] != 0
+                    is_weak_global = sym["bind"] == 2
+                else:
+                    is_global = "DW_AT_external" in die["attrs"]
+                    is_weak_global = False
             else:
                 sym = elf_by_exact_name.get(name)
                 if sym is None:
                     continue
                 shndx, offset, size = sym["shndx"], sym["value"], sym["size"]
                 is_global = sym["bind"] != 0
+                is_weak_global = sym["bind"] == 2
+
+            if is_global and name not in global_symbol_bindings:
+                global_symbol_bindings[name] = (
+                    _elf_bind_label(sym["bind"]) if sym is not None else "global"
+                )
 
             if size <= 0 or shndx <= 0 or shndx >= len(sections):
                 continue
@@ -10410,6 +10467,12 @@ def observe_compile_unit(
                     unit_event_ir[ev_key] = ir
                     if is_global:
                         global_event_ir_names.add(ev_key)
+                        if ev_key not in global_symbol_bindings:
+                            global_symbol_bindings[ev_key] = (
+                                _elf_bind_label(sym["bind"]) if sym is not None else "global"
+                            )
+                        if is_weak_global or global_symbol_bindings.get(ev_key) == "weak":
+                            weak_global_event_ir_names.add(ev_key)
                 continue
 
             if name not in _EXCLUDED_GLOBAL_ARRAYS:
@@ -10516,6 +10579,8 @@ def observe_compile_unit(
             dwarf_owner_binding = "external" if is_global else "local"
             for rf_item in retained_fields[rf_start:]:
                 rf_item["owner_binding"] = dwarf_owner_binding
+                if is_weak_global:
+                    rf_item["weak_definition"] = True
 
         # Collect symbols referenced by any ELF relocation outside EventScr 0x0A CALL
         # operands, separating private unit-local (STB_LOCAL) references from external
@@ -10582,6 +10647,8 @@ def observe_compile_unit(
                         if callee in unit_event_ir:
                             local_callees.setdefault(ev_name, set()).add(callee)
                             local_callers.setdefault(callee, set()).add(ev_name)
+                            if callee in weak_global_event_ir_names:
+                                direct_ext_callers.add(ev_name)
                         else:
                             direct_ext_callers.add(ev_name)
                     elif not inst[4] and inst[3] is not None and (inst[3] & 0x80000000):
@@ -10592,6 +10659,8 @@ def observe_compile_unit(
                     callee = inst[5]
                     local_callees.setdefault(ev_name, set()).add(callee)
                     local_callers.setdefault(callee, set()).add(ev_name)
+                    if callee in weak_global_event_ir_names:
+                        direct_ext_callers.add(ev_name)
         # Compute replay eligibility across reachable local CALLs so parents that
         # split queue pushes/ASMC/dequeues or ASMC/Slot-C reads into local helpers
         # are always replayed with the full cross-unit ASMC mutation oracles.
@@ -10927,6 +10996,7 @@ def observe_compile_unit(
         "defined_functions": sorted(defined_functions),
         "local_defined_functions": sorted(local_defined_functions),
         "global_defined_functions": sorted(global_defined_functions),
+        "global_symbol_bindings": global_symbol_bindings,
         "global_integer_arrays": global_integer_arrays,
         "integer_scalars": integer_scalars,
         "global_integer_scalars": global_integer_scalars,
@@ -12774,6 +12844,54 @@ def _build_asmc_safe_checker(
     return _is_safe
 
 
+def _base_elf_symbol(sym: str) -> str:
+    return sym.split(".", 1)[0].split("[", 1)[0]
+
+
+def _resolve_external_definitions(
+    candidates: Mapping[str, list[tuple[int, str, str, Any]]],
+    *,
+    kind_label: str,
+) -> tuple[dict[str, tuple[int, str, Any]], dict[str, str]]:
+    """Resolve external ELF definitions using strong (`STB_GLOBAL`) > weak (`STB_WEAK`) precedence.
+
+    - Exactly one strong definition wins over any number of weak definitions, independent of order.
+    - Otherwise, exactly one weak definition wins.
+    - Multiple strong definitions, multiple weak definitions without a strong override, or
+      unsupported bindings are reported in `ambiguous` with deterministic sorted sources.
+    """
+    winners: dict[str, tuple[int, str, Any]] = {}
+    ambiguous: dict[str, str] = {}
+    for sym, defs in candidates.items():
+        strong = [d for d in defs if d[2] == "global"]
+        weak = [d for d in defs if d[2] == "weak"]
+        other = [d for d in defs if d[2] not in ("global", "weak")]
+        if other:
+            srcs = ", ".join(sorted({d[1] for d in defs}))
+            ambiguous[sym] = (
+                f"ambiguous {kind_label} symbol {sym} has unsupported ELF binding across: {srcs}"
+            )
+        elif len(strong) == 1:
+            obs_idx, src, _bind, payload = strong[0]
+            winners[sym] = (obs_idx, src, payload)
+        elif len(strong) > 1:
+            srcs = ", ".join(sorted(d[1] for d in strong))
+            ambiguous[sym] = (
+                f"ambiguous {kind_label} symbol {sym} has multiple strong (STB_GLOBAL) "
+                f"definitions: {srcs}"
+            )
+        elif len(weak) == 1:
+            obs_idx, src, _bind, payload = weak[0]
+            winners[sym] = (obs_idx, src, payload)
+        elif len(weak) > 1:
+            srcs = ", ".join(sorted(d[1] for d in weak))
+            ambiguous[sym] = (
+                f"ambiguous {kind_label} symbol {sym} has multiple weak (STB_WEAK) "
+                f"definitions without a strong override: {srcs}"
+            )
+    return winners, ambiguous
+
+
 def validate_compiled_references(
     context_path: Path,
     *,
@@ -12790,8 +12908,38 @@ def validate_compiled_references(
         generated_catalog_dir=generated_catalog_dir,
     )
 
+    # Resolve program-wide external ELF symbol ownership using strong (STB_GLOBAL) >
+    # weak (STB_WEAK) precedence so cross-unit joins are strictly order-independent
+    # and reject ambiguous ownership across array, scalar, function, and event joins (4932541839).
+    elf_sym_candidates: dict[str, list[tuple[int, str, str, None]]] = {}
+    for obs_idx, obs in enumerate(observations):
+        src = obs["selected_source"]
+        unit_ext_bindings: dict[str, str] = {
+            str(sym): str(bind)
+            for sym, bind in obs.get("global_symbol_bindings", {}).items()
+        }
+        for sym in obs.get("global_integer_arrays", ()):
+            unit_ext_bindings.setdefault(_base_elf_symbol(str(sym)), "global")
+        for sym in obs.get("global_incbin_stubbed_arrays", ()):
+            unit_ext_bindings.setdefault(_base_elf_symbol(str(sym)), "global")
+        for sym in obs.get("global_integer_scalars", ()):
+            unit_ext_bindings.setdefault(str(sym), "global")
+        for sym in obs.get("global_defined_functions", ()):
+            unit_ext_bindings.setdefault(str(sym), "global")
+        for sym in obs.get("global_event_script_names", ()):
+            unit_ext_bindings.setdefault(str(sym), "global")
+        for sym, bind in unit_ext_bindings.items():
+            elf_sym_candidates.setdefault(sym, []).append((obs_idx, src, bind, None))
+    elf_sym_winner, elf_sym_ambiguous = _resolve_external_definitions(
+        elf_sym_candidates, kind_label="external ELF"
+    )
+
     global_arrays: dict[str, tuple[str, list[int]]] = {}
+    ambiguous_global_arrays: dict[str, str] = {}
+    seen_global_array_keys: set[str] = set()
     global_scalars: dict[str, tuple[str, int]] = {}
+    ambiguous_global_scalars: dict[str, str] = {}
+    seen_global_scalar_keys: set[str] = set()
     global_array_elem_specs: dict[str, tuple[int, bool]] = {}
     global_mutable_arrays: set[str] = set()
     global_mutable_scalars: set[str] = set()
@@ -12805,23 +12953,54 @@ def validate_compiled_references(
     global_nonconst_writes: dict[str, str] = {}
     global_scalar_const_writes: dict[str, list[int]] = {}
     global_scalar_nonconst_writes: dict[str, str] = {}
-    for obs in observations:
+    for obs_idx, obs in enumerate(observations):
         obs_unit_arrays = obs.get("integer_arrays", {})
         obs_global_arrays = obs.get("global_integer_arrays", {})
         obs_unit_scalars = obs.get("integer_scalars", {})
         obs_global_scalars = obs.get("global_integer_scalars", {})
         obs_static_syms = set(obs.get("static_written_symbols", ()))
+        obs_elem_specs = obs.get("global_array_elem_specs", {})
+        obs_mut_arrs = set(obs.get("mutable_global_arrays", ()))
+        obs_reloc_arrs = set(obs.get("global_relocated_integer_arrays", ()))
+        obs_mut_scals = set(obs.get("mutable_global_scalars", ()))
         for sym, values in obs_global_arrays.items():
+            seen_global_array_keys.add(sym)
+            base = _base_elf_symbol(sym)
+            if base in elf_sym_ambiguous:
+                ambiguous_global_arrays[sym] = elf_sym_ambiguous[base]
+                continue
+            winner = elf_sym_winner.get(base)
+            if winner is None or winner[0] != obs_idx:
+                continue
             global_arrays[sym] = (obs["selected_source"], list(values))
-        for sym, sval in obs_global_scalars.items():
-            global_scalars[sym] = (obs["selected_source"], int(sval))
-        for sym, espec in obs.get("global_array_elem_specs", {}).items():
+            espec = obs_elem_specs.get(sym)
             if isinstance(espec, (list, tuple)) and len(espec) == 2:
                 global_array_elem_specs[sym] = (int(espec[0]), bool(espec[1]))
-        for sym in obs.get("mutable_global_arrays", ()):
-            global_mutable_arrays.add(sym)
-        for sym in obs.get("mutable_global_scalars", ()):
-            global_mutable_scalars.add(sym)
+            if sym in obs_mut_arrs:
+                global_mutable_arrays.add(sym)
+            if sym in obs_reloc_arrs:
+                global_relocated_arrays_map[sym] = obs["selected_source"]
+        for sym in obs.get("global_incbin_stubbed_arrays", ()):
+            seen_global_array_keys.add(sym)
+            base = _base_elf_symbol(sym)
+            if base in elf_sym_ambiguous:
+                ambiguous_global_arrays[sym] = elf_sym_ambiguous[base]
+                continue
+            winner = elf_sym_winner.get(base)
+            if winner is None or winner[0] != obs_idx:
+                continue
+            global_incbin_arrays_map[sym] = obs["selected_source"]
+        for sym, sval in obs_global_scalars.items():
+            seen_global_scalar_keys.add(sym)
+            if sym in elf_sym_ambiguous:
+                ambiguous_global_scalars[sym] = elf_sym_ambiguous[sym]
+                continue
+            winner = elf_sym_winner.get(sym)
+            if winner is None or winner[0] != obs_idx:
+                continue
+            global_scalars[sym] = (obs["selected_source"], int(sval))
+            if sym in obs_mut_scals:
+                global_mutable_scalars.add(sym)
         for sym in obs.get("escaped_globals", ()):
             if sym in obs_static_syms or (
                 sym in obs_unit_arrays and sym not in obs_global_arrays
@@ -12841,10 +13020,6 @@ def validate_compiled_references(
                 global_struct_scalar_edges.append((str(edge[0]), str(edge[1]), obs["selected_source"]))
         for h_nm in obs.get("non_readonly_struct_holders", ()):
             global_non_readonly_struct_holders.add(str(h_nm))
-        for sym in obs.get("global_incbin_stubbed_arrays", ()):
-            global_incbin_arrays_map[sym] = obs["selected_source"]
-        for sym in obs.get("global_relocated_integer_arrays", ()):
-            global_relocated_arrays_map[sym] = obs["selected_source"]
         for gkey, gvals in obs.get("local_integer_arrays", {}).items():
             if gkey.startswith("<global>::"):
                 gsym = gkey[len("<global>::"):]
@@ -12881,6 +13056,24 @@ def validate_compiled_references(
                 ):
                     continue
                 global_scalar_nonconst_writes.setdefault(ssym, obs["selected_source"])
+    # Fail closed if a weak global array/scalar was overridden by an incompatible strong symbol.
+    for sym in seen_global_array_keys:
+        if sym in ambiguous_global_arrays or sym in global_arrays or sym in global_incbin_arrays_map:
+            continue
+        base = _base_elf_symbol(sym)
+        if base in elf_sym_winner:
+            ambiguous_global_arrays[sym] = (
+                f"external array {sym} is overridden by incompatible strong definition "
+                f"of {base} in {elf_sym_winner[base][1]}"
+            )
+    for sym in seen_global_scalar_keys:
+        if sym in ambiguous_global_scalars or sym in global_scalars:
+            continue
+        if sym in elf_sym_winner:
+            ambiguous_global_scalars[sym] = (
+                f"external scalar {sym} is overridden by incompatible strong definition "
+                f"in {elf_sym_winner[sym][1]}"
+            )
     for h_nm, t_nm, h_src in global_struct_scalar_edges:
         if h_nm in global_non_readonly_struct_holders:
             global_data_escaped_symbols.setdefault(t_nm, h_src)
@@ -12896,21 +13089,32 @@ def validate_compiled_references(
                 f"the active message set of {target_count} targets"
             )
 
+    def _is_unit_local_array(unit_obs: Mapping[str, Any], sym_name: str) -> bool:
+        return (
+            sym_name not in unit_obs.get("global_integer_arrays", {})
+            and sym_name not in unit_obs.get("global_incbin_stubbed_arrays", ())
+        )
+
+    def _is_unit_local_scalar(unit_obs: Mapping[str, Any], sym_name: str) -> bool:
+        return (
+            sym_name in unit_obs.get("integer_scalars", {})
+            and sym_name not in unit_obs.get("global_integer_scalars", {})
+        )
+
     def _resolve_scalar_global_values(
         unit_obs: Mapping[str, Any], sym_name: str
     ) -> list[int] | None:
         unit_scalars = unit_obs.get("integer_scalars", {})
         unit_larr = unit_obs.get("local_integer_arrays", {})
         sgkey = f"<scalar_global>::{sym_name}"
-        if sym_name in unit_scalars:
-            is_ext_sc = sym_name in unit_obs.get("global_integer_scalars", {})
-            extra_sc = (
-                global_scalar_const_writes.get(sym_name, ())
-                if is_ext_sc
-                else unit_larr.get(sgkey, ())
-            )
+        if _is_unit_local_scalar(unit_obs, sym_name):
             init_v = int(unit_scalars[sym_name])
+            extra_sc = unit_larr.get(sgkey, ())
             return [init_v] + [v for v in extra_sc if v != init_v]
+        if sym_name in ambiguous_global_scalars:
+            raise CompiledInputError(
+                f"{unit_obs['selected_source']}: {ambiguous_global_scalars[sym_name]}"
+            )
         if sym_name in global_scalars:
             init_v = int(global_scalars[sym_name][1])
             return [init_v] + [
@@ -12928,6 +13132,13 @@ def validate_compiled_references(
         if not owner_val:
             return None
         return "local" if str(owner_val).startswith("<local:") else "external"
+
+    def _is_overridden_weak_retained_field(cand_idx: int, item: Mapping[str, Any]) -> bool:
+        if not item.get("weak_definition") or _entry_owner_binding(item, "symbol") != "external":
+            return False
+        base = _base_elf_symbol(str(item.get("symbol", "")))
+        winner = elf_sym_winner.get(base)
+        return winner is not None and winner[0] != cand_idx
 
     def _resolve_retained_field_values(
         ref_obs_idx: int,
@@ -12976,6 +13187,12 @@ def validate_compiled_references(
             for rf in any_obs.get("retained_fields", ()):
                 if not _owner_matches(rf, "symbol", cand_idx):
                     continue
+                if _entry_owner_binding(rf, "symbol") == "external":
+                    rf_base = _base_elf_symbol(str(rf.get("symbol", "")))
+                    if rf_base in elf_sym_ambiguous:
+                        raise CompiledInputError(f"{rf_src}: {elf_sym_ambiguous[rf_base]}")
+                    if _is_overridden_weak_retained_field(cand_idx, rf):
+                        continue
                 if rf.get("unresolved_mutation"):
                     if fail_on_unresolved_mutation:
                         raise CompiledInputError(
@@ -12999,15 +13216,14 @@ def validate_compiled_references(
                     ft_vals: Sequence[int] = _resolve_scalar_global_values(any_obs, ft_tsym) or ()
                 elif ft_lkey is not None and ft_lkey in ft_larr:
                     ft_vals = ft_larr[ft_lkey]
-                elif ft_tsym in ft_uarr:
+                elif ft_tsym in ft_uarr and _is_unit_local_array(any_obs, ft_tsym):
                     ft_vals = list(ft_uarr[ft_tsym]) + [
-                        v for v in (
-                            global_const_writes.get(ft_tsym, ())
-                            if ft_tsym in any_obs.get("global_integer_arrays", {})
-                            else ft_larr.get(f"<global>::{ft_tsym}", ())
-                        )
+                        v
+                        for v in ft_larr.get(f"<global>::{ft_tsym}", ())
                         if v not in ft_uarr[ft_tsym]
                     ]
+                elif ft_tsym in ambiguous_global_arrays:
+                    raise CompiledInputError(f"{rf_src}: {ambiguous_global_arrays[ft_tsym]}")
                 elif ft_tsym in global_arrays:
                     ft_base = global_arrays[ft_tsym][1]
                     ft_vals = list(ft_base) + [
@@ -13038,21 +13254,40 @@ def validate_compiled_references(
     cont_by_target: dict[int, list[EventContinuationModel]] = {}
 
     global_fn_def_obs: dict[str, Mapping[str, Any]] = {}
-    for _obs in observations:
+    ambiguous_global_functions: dict[str, str] = {}
+    seen_global_fn_names: set[str] = set()
+    for _obs_idx, _obs in enumerate(observations):
         for _gfn in _obs.get("global_defined_functions", ()):
+            seen_global_fn_names.add(_gfn)
+            if _gfn in elf_sym_ambiguous:
+                ambiguous_global_functions[_gfn] = elf_sym_ambiguous[_gfn]
+                continue
+            _winner = elf_sym_winner.get(_gfn)
+            if _winner is None or _winner[0] != _obs_idx:
+                continue
             global_fn_def_obs[_gfn] = _obs
+    for _gfn in seen_global_fn_names:
+        if _gfn in ambiguous_global_functions or _gfn in global_fn_def_obs:
+            continue
+        if _gfn in elf_sym_winner:
+            ambiguous_global_functions[_gfn] = (
+                f"external function {_gfn} is overridden by incompatible strong definition "
+                f"in {elf_sym_winner[_gfn][1]}"
+            )
 
     def _resolve_shop_offsets(
         obs: Mapping[str, Any], offset_table_name: str, fn_name: str, src: str
     ) -> list[int]:
-        # Resolve shop offset tables in the shop wrapper's defining TU (NOT the caller's TU)
-        # so an unrelated caller-local `static const gShopDialogueOffsetLut[]` cannot shadow
-        # the actual wrapper's offset table (4923049071).
-        if fn_name in obs.get("local_defined_functions", ()) or fn_name in obs.get(
-            "global_defined_functions", ()
-        ):
+        # Resolve shop offset tables in the shop wrapper's winning ELF defining TU (NOT the caller's TU
+        # or an overridden weak definition) so an unrelated caller-local `static const gShopDialogueOffsetLut[]`
+        # or overridden weak wrapper cannot shadow the linked wrapper's offset table (4923049071, 4932541839).
+        if fn_name in obs.get("local_defined_functions", ()):
             wrapper_obs: Mapping[str, Any] | None = obs
         else:
+            if fn_name in ambiguous_global_functions:
+                raise CompiledInputError(
+                    f"{src}: {ambiguous_global_functions[fn_name]} (called via {fn_name})"
+                )
             wrapper_obs = global_fn_def_obs.get(fn_name)
         gkey = f"<global>::{offset_table_name}"
         if wrapper_obs is not None:
@@ -13061,42 +13296,41 @@ def validate_compiled_references(
             w_unresolved_locals = set(wrapper_obs.get("unresolved_local_arrays", ()))
             w_incbin = set(wrapper_obs.get("incbin_stubbed_arrays", ()))
             w_reloc = set(wrapper_obs.get("relocated_integer_arrays", ()))
-            if offset_table_name in w_incbin:
-                raise CompiledInputError(
-                    f"{src}: INCBIN-backed offset table {offset_table_name} used by {fn_name} "
-                    "cannot be validated through stubbed observation"
-                )
-            if offset_table_name in w_reloc:
-                raise CompiledInputError(
-                    f"{src}: offset table {offset_table_name} used by {fn_name} contains "
-                    "relocated address-valued element(s)"
-                )
-            if offset_table_name in w_arrays:
-                is_external = offset_table_name in wrapper_obs.get("global_integer_arrays", {})
-                if gkey in w_unresolved_locals or (
-                    is_external and offset_table_name in global_nonconst_writes
-                ):
+            w_is_local = _is_unit_local_array(wrapper_obs, offset_table_name)
+            if w_is_local:
+                if offset_table_name in w_incbin:
                     raise CompiledInputError(
-                        f"{src}: mutable offset table {offset_table_name} used by {fn_name} "
-                        "has an unresolved non-constant write"
+                        f"{src}: INCBIN-backed offset table {offset_table_name} used by {fn_name} "
+                        "cannot be validated through stubbed observation"
                     )
-                vals = list(w_arrays[offset_table_name])
-                extra = (
-                    global_const_writes.get(offset_table_name, ())
-                    if is_external
-                    else w_local_arrays.get(gkey, ())
-                )
-                for wval in extra:
-                    if wval not in vals:
-                        vals.append(wval)
-                return vals
-            if gkey in w_unresolved_locals:
-                raise CompiledInputError(
-                    f"{src}: mutable offset table {offset_table_name} used by {fn_name} "
-                    "has an unresolved non-constant write"
-                )
-            if gkey in w_local_arrays:
-                return [0] + [v for v in w_local_arrays[gkey] if v != 0]
+                if offset_table_name in w_reloc:
+                    raise CompiledInputError(
+                        f"{src}: offset table {offset_table_name} used by {fn_name} contains "
+                        "relocated address-valued element(s)"
+                    )
+                if offset_table_name in w_arrays:
+                    if gkey in w_unresolved_locals:
+                        raise CompiledInputError(
+                            f"{src}: mutable offset table {offset_table_name} used by {fn_name} "
+                            "has an unresolved non-constant write"
+                        )
+                    vals = list(w_arrays[offset_table_name])
+                    for wval in w_local_arrays.get(gkey, ()):
+                        if wval not in vals:
+                            vals.append(wval)
+                    return vals
+                if offset_table_name in wrapper_obs.get("static_written_symbols", ()):
+                    if gkey in w_unresolved_locals:
+                        raise CompiledInputError(
+                            f"{src}: mutable offset table {offset_table_name} used by {fn_name} "
+                            "has an unresolved non-constant write"
+                        )
+                    if gkey in w_local_arrays:
+                        return [0] + [v for v in w_local_arrays[gkey] if v != 0]
+        if offset_table_name in ambiguous_global_arrays:
+            raise CompiledInputError(
+                f"{src}: {ambiguous_global_arrays[offset_table_name]} (used by {fn_name})"
+            )
         if offset_table_name in global_incbin_arrays_map:
             raise CompiledInputError(
                 f"{src}: cross-unit INCBIN-backed offset table {offset_table_name} "
@@ -13127,15 +13361,26 @@ def validate_compiled_references(
             )
         if offset_table_name in global_const_writes:
             return [0] + [v for v in global_const_writes[offset_table_name] if v != 0]
+        if wrapper_obs is not None:
+            w_local_arrays = wrapper_obs.get("local_integer_arrays", {})
+            w_unresolved_locals = set(wrapper_obs.get("unresolved_local_arrays", ()))
+            if gkey in w_unresolved_locals:
+                raise CompiledInputError(
+                    f"{src}: mutable offset table {offset_table_name} used by {fn_name} "
+                    "has an unresolved non-constant write"
+                )
+            if gkey in w_local_arrays:
+                return [0] + [v for v in w_local_arrays[gkey] if v != 0]
         return [0, 1, 2]
 
-    # Build unit-scoped EventScr IR maps and external-only global index so private
-    # static scripts never collide across units and exported wrappers resolve their
-    # own private callees inside their defining unit's scope.
+    # Build unit-scoped EventScr IR maps and ELF-resolved external-only global index so
+    # private static scripts never collide across units, strong scripts beat weak scripts
+    # independent of observation order, and ambiguous event script ownership fails closed.
     unit_ir_maps: dict[int, Mapping[str, Mapping[str, Any]]] = {}
     unit_global_event_names: dict[int, set[str]] = {}
     unit_local_non_call_refs: dict[int, set[str]] = {}
     global_event_ir: dict[str, tuple[int, Mapping[str, Any]]] = {}
+    overridden_weak_events: set[tuple[int, str]] = set()
     program_external_non_call_refs: set[str] = set()
     for obs_idx, obs in enumerate(observations):
         ev_ir_map = obs.get("event_script_ir", {})
@@ -13148,9 +13393,23 @@ def validate_compiled_references(
         program_external_non_call_refs.update(obs.get("non_call_referenced_events", ()))
         global_names = set(obs.get("global_event_script_names", ()))
         unit_global_event_names[obs_idx] = global_names
-        for ev_sym in global_names:
+        for ev_sym in sorted(global_names):
+            if ev_sym in elf_sym_ambiguous:
+                raise CompiledInputError(
+                    f"{obs['selected_source']}: {elf_sym_ambiguous[ev_sym]}"
+                )
+            ev_winner = elf_sym_winner.get(ev_sym)
+            if ev_winner is not None and ev_winner[0] != obs_idx:
+                overridden_weak_events.add((obs_idx, ev_sym))
+                continue
             if ev_sym in ev_ir_map:
                 global_event_ir[ev_sym] = (obs_idx, ev_ir_map[ev_sym])
+    for _ov_idx, _ov_sym in sorted(overridden_weak_events):
+        if _ov_sym not in global_event_ir and _ov_sym in elf_sym_winner:
+            raise CompiledInputError(
+                f"{observations[_ov_idx]['selected_source']}: external event script {_ov_sym} "
+                f"is overridden by incompatible strong definition in {elf_sym_winner[_ov_sym][1]}"
+            )
 
     asmc_queue_safe = _build_asmc_safe_checker(observations, mutating_field="queue_mutating_functions")
     asmc_slot_c_safe = _build_asmc_safe_checker(observations, mutating_field="slot_c_mutating_functions")
@@ -13190,6 +13449,8 @@ def validate_compiled_references(
             continue
         u_map = unit_ir_maps[obs_idx]
         for root_sym in ext_roots:
+            if (obs_idx, root_sym) in overridden_weak_events:
+                continue
             if root_sym in u_map:
                 cross_unit_event_results[(obs_idx, root_sym)] = _decode_eventscr_ir(
                     root_sym,
@@ -13197,6 +13458,7 @@ def validate_compiled_references(
                     root_unit=obs_idx,
                     unit_ir_maps=unit_ir_maps,
                     global_event_ir=global_event_ir,
+                    unit_global_event_names=unit_global_event_names,
                     called_targets_out=cross_unit_called_targets,
                     asmc_queue_safe=asmc_queue_safe,
                     asmc_slot_c_safe=asmc_slot_c_safe,
@@ -13236,6 +13498,13 @@ def validate_compiled_references(
         unit_arrays = obs["integer_arrays"]
 
         for stub_rec in obs.get("incbin_typed_consumers", ()):
+            stub_sym = str(stub_rec["symbol"])
+            if obs.get("global_symbol_bindings", {}).get(stub_sym) == "weak":
+                if stub_sym in elf_sym_ambiguous:
+                    raise CompiledInputError(f"{src}: {elf_sym_ambiguous[stub_sym]}")
+                stub_winner = elf_sym_winner.get(stub_sym)
+                if stub_winner is not None and stub_winner[0] != obs_idx:
+                    continue
             raise CompiledInputError(
                 f"{src}: INCBIN-backed {stub_rec['kind']} symbol {stub_rec['symbol']} "
                 "cannot be validated through stubbed observation"
@@ -13277,25 +13546,21 @@ def validate_compiled_references(
             if ref.get("is_scalar_global"):
                 unit_scalars = obs.get("integer_scalars", {})
                 sgkey = f"<scalar_global>::{sym}"
-                if sym in unit_scalars:
+                if _is_unit_local_scalar(obs, sym):
                     is_known_table = True
-                    is_external_sc = sym in obs.get("global_integer_scalars", {})
-                    if (not is_external_sc and sgkey in unresolved_locals) or (
-                        is_external_sc and sym in global_scalar_nonconst_writes
-                    ):
+                    if sgkey in unresolved_locals:
                         raise CompiledInputError(
                             f"{src}: mutable scalar global {sym} passed to "
                             f"{ref['function']} has an unresolved non-constant write"
                         )
                     values = [int(unit_scalars[sym])]
-                    extra_sc = (
-                        global_scalar_const_writes.get(sym, ())
-                        if is_external_sc
-                        else local_arrays.get(sgkey, ())
-                    )
-                    for wv in extra_sc:
+                    for wv in local_arrays.get(sgkey, ()):
                         if wv not in values:
                             values.append(wv)
+                elif sym in ambiguous_global_scalars:
+                    raise CompiledInputError(
+                        f"{src}: {ambiguous_global_scalars[sym]} (passed to {ref['function']})"
+                    )
                 elif sym in global_scalars:
                     is_known_table = True
                     if sym in global_scalar_nonconst_writes:
@@ -13323,34 +13588,32 @@ def validate_compiled_references(
                     f"{src}: finite automatic array {sym} in {caller} passed to "
                     f"{ref['function']} has an unresolved non-constant initializer"
                 )
-            elif sym in unit_incbin:
+            elif _is_unit_local_array(obs, sym) and sym in unit_incbin:
                 raise CompiledInputError(
                     f"{src}: INCBIN-backed message table {sym} passed to {ref['function']} "
                     "cannot be validated through stubbed observation"
                 )
-            elif sym in unit_reloc:
+            elif _is_unit_local_array(obs, sym) and sym in unit_reloc:
                 raise CompiledInputError(
                     f"{src}: finite integer table {sym} passed to {ref['function']} "
                     "contains relocated address-valued element(s)"
                 )
-            elif sym in unit_arrays:
+            elif _is_unit_local_array(obs, sym) and sym in unit_arrays:
                 is_known_table = True
                 gkey = f"<global>::{sym}"
-                is_external = sym in obs.get("global_integer_arrays", {})
-                if gkey in unresolved_locals or (is_external and sym in global_nonconst_writes):
+                if gkey in unresolved_locals:
                     raise CompiledInputError(
                         f"{src}: mutable integer table {sym} passed to "
                         f"{ref['function']} has an unresolved non-constant write"
                     )
                 values = list(unit_arrays[sym])
-                extra_writes = (
-                    global_const_writes.get(sym, ())
-                    if is_external
-                    else local_arrays.get(gkey, ())
-                )
-                for wval in extra_writes:
+                for wval in local_arrays.get(gkey, ()):
                     if wval not in values:
                         values.append(wval)
+            elif sym in ambiguous_global_arrays:
+                raise CompiledInputError(
+                    f"{src}: {ambiguous_global_arrays[sym]} (passed to {ref['function']})"
+                )
             elif sym in global_incbin_arrays_map:
                 raise CompiledInputError(
                     f"{src}: cross-unit INCBIN-backed message table {sym} (from "
@@ -13508,23 +13771,19 @@ def validate_compiled_references(
             if fref.get("is_scalar_global"):
                 unit_scalars = obs.get("integer_scalars", {})
                 sgkey = f"<scalar_global>::{sym}"
-                if sym in unit_scalars:
+                if _is_unit_local_scalar(obs, sym):
                     is_known_table = True
-                    is_external_sc = sym in obs.get("global_integer_scalars", {})
-                    if sgkey in unresolved_locals or (
-                        is_external_sc and sym in global_scalar_nonconst_writes
-                    ):
+                    if sgkey in unresolved_locals:
                         raise CompiledInputError(
                             f"{src}: mutable scalar global {sym} assigned to "
                             f"{field_desc} has an unresolved non-constant write"
                         )
                     init_v = int(unit_scalars[sym])
-                    extra_sc = (
-                        global_scalar_const_writes.get(sym, ())
-                        if is_external_sc
-                        else local_arrays.get(sgkey, ())
+                    values = [init_v] + [v for v in local_arrays.get(sgkey, ()) if v != init_v]
+                elif sym in ambiguous_global_scalars:
+                    raise CompiledInputError(
+                        f"{src}: {ambiguous_global_scalars[sym]} (assigned to {field_desc})"
                     )
-                    values = [init_v] + [v for v in extra_sc if v != init_v]
                 elif sym in global_scalars:
                     is_known_table = True
                     if sym in global_scalar_nonconst_writes:
@@ -13553,34 +13812,32 @@ def validate_compiled_references(
                     f"{src}: finite automatic array {sym} in {caller} assigned to "
                     f"{field_desc} has an unresolved non-constant initializer"
                 )
-            elif sym in unit_incbin:
+            elif _is_unit_local_array(obs, sym) and sym in unit_incbin:
                 raise CompiledInputError(
                     f"{src}: INCBIN-backed message table {sym} assigned to {field_desc} "
                     "cannot be validated through stubbed observation"
                 )
-            elif sym in unit_reloc:
+            elif _is_unit_local_array(obs, sym) and sym in unit_reloc:
                 raise CompiledInputError(
                     f"{src}: finite integer table {sym} assigned to {field_desc} "
                     "contains relocated address-valued element(s)"
                 )
-            elif sym in unit_arrays:
+            elif _is_unit_local_array(obs, sym) and sym in unit_arrays:
                 is_known_table = True
                 gkey = f"<global>::{sym}"
-                is_external = sym in obs.get("global_integer_arrays", {})
-                if gkey in unresolved_locals or (is_external and sym in global_nonconst_writes):
+                if gkey in unresolved_locals:
                     raise CompiledInputError(
                         f"{src}: mutable integer table {sym} assigned to "
                         f"{field_desc} has an unresolved non-constant write"
                     )
                 values = list(unit_arrays[sym])
-                extra_writes = (
-                    global_const_writes.get(sym, ())
-                    if is_external
-                    else local_arrays.get(gkey, ())
-                )
-                for wval in extra_writes:
+                for wval in local_arrays.get(gkey, ()):
                     if wval not in values:
                         values.append(wval)
+            elif sym in ambiguous_global_arrays:
+                raise CompiledInputError(
+                    f"{src}: {ambiguous_global_arrays[sym]} (assigned to {field_desc})"
+                )
             elif sym in global_incbin_arrays_map:
                 raise CompiledInputError(
                     f"{src}: cross-unit INCBIN-backed message table {sym} (from "
@@ -13641,6 +13898,12 @@ def validate_compiled_references(
                 table_count += 1
 
         for item in obs["retained_fields"]:
+            if _entry_owner_binding(item, "symbol") == "external":
+                item_base = _base_elf_symbol(str(item.get("symbol", "")))
+                if item_base in elf_sym_ambiguous:
+                    raise CompiledInputError(f"{src}: {elf_sym_ambiguous[item_base]}")
+                if _is_overridden_weak_retained_field(obs_idx, item):
+                    continue
             if item.get("unresolved_mutation"):
                 raise CompiledInputError(
                     f"{src}: unresolved mutation of retained message field "
@@ -13660,7 +13923,10 @@ def validate_compiled_references(
         suppressed_syms = {
             sym for (oi, sym) in suppressed_cross_unit_helpers if oi == obs_idx
         }
-        skip_standalone = redecoded_syms | suppressed_syms
+        overridden_syms = {
+            sym for (oi, sym) in overridden_weak_events if oi == obs_idx
+        }
+        skip_standalone = redecoded_syms | suppressed_syms | overridden_syms
         eff_event_messages = [
             ev for ev in obs["event_messages"] if ev["symbol"] not in skip_standalone
         ]
@@ -13821,14 +14087,9 @@ def validate_compiled_references(
                 values = _resolve_scalar_global_values(obs, sym)
             elif local_key is not None and local_key in local_arrays:
                 values = local_arrays[local_key]
-            elif sym in unit_arrays:
+            elif _is_unit_local_array(obs, sym) and sym in unit_arrays:
                 gkey = f"<global>::{sym}"
-                is_external = sym in obs.get("global_integer_arrays", {})
-                extra = (
-                    global_const_writes.get(sym, ())
-                    if is_external
-                    else local_arrays.get(gkey, ())
-                )
+                extra = local_arrays.get(gkey, ())
                 values = list(unit_arrays[sym]) + [v for v in extra if v not in unit_arrays[sym]]
             elif sym in global_arrays:
                 base_vals = global_arrays[sym][1]
@@ -13902,6 +14163,8 @@ def validate_compiled_references(
                 if 0 <= eff < target_count:
                     dest.add(eff)
         for item in obs["retained_fields"]:
+            if _is_overridden_weak_retained_field(obs_idx, item):
+                continue
             val = item["value"]
             if val < 0 or val >= target_count:
                 continue
@@ -13940,14 +14203,9 @@ def validate_compiled_references(
                 values = _resolve_scalar_global_values(obs, sym)
             elif local_key is not None and local_key in local_arrays:
                 values = local_arrays[local_key]
-            elif sym in unit_arrays:
+            elif _is_unit_local_array(obs, sym) and sym in unit_arrays:
                 gkey = f"<global>::{sym}"
-                is_external = sym in obs.get("global_integer_arrays", {})
-                extra = (
-                    global_const_writes.get(sym, ())
-                    if is_external
-                    else local_arrays.get(gkey, ())
-                )
+                extra = local_arrays.get(gkey, ())
                 values = list(unit_arrays[sym]) + [v for v in extra if v not in unit_arrays[sym]]
             elif sym in global_arrays:
                 base_vals = global_arrays[sym][1]
@@ -13996,7 +14254,10 @@ def validate_compiled_references(
         suppressed_syms = {
             sym for (oi, sym) in suppressed_cross_unit_helpers if oi == obs_idx
         }
-        skip_standalone = redecoded_syms | suppressed_syms
+        overridden_syms = {
+            sym for (oi, sym) in overridden_weak_events if oi == obs_idx
+        }
+        skip_standalone = redecoded_syms | suppressed_syms | overridden_syms
         eff_conts = [
             ec for ec in obs["event_continuations"] if ec["symbol"] not in skip_standalone
         ]
