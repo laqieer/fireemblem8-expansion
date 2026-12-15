@@ -1611,7 +1611,7 @@ include $(MODERN_ALL_DATA_ASSET_DEPS)
 else
 ifneq ($(strip $(MODERN_GAME_LOCALIZATION_CATALOG_LOCALES)),)
 ifneq (,$(filter-out $(MODERN_TEXT_NONCONSUMER_GOALS),$(or $(MAKECMDGOALS),$(.DEFAULT_GOAL))))
-include $(filter $(MODERN_TEXT_FONT_OBJECTS:.o=.assets.d),$(MODERN_ALL_DATA_ASSET_DEPS))
+include $(MODERN_ALL_DATA_ASSET_DEPS)
 endif
 endif
 endif
