@@ -2543,8 +2543,8 @@ class RendererQualificationTests(unittest.TestCase):
 
             src_a.write_text(
                 '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
-                "int ComputeUnknownId(void);\n"
-                "static void PickUnresolved(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(ComputeUnknownId()); }\n"
+                "extern int gUnknownSlotCVal;\n"
+                "static void PickUnresolved(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(gUnknownSlotCVal); }\n"
                 "const EventScr gUnresSlotC[] = {\n"
                 "    ASMC(PickUnresolved)\n"
                 "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
@@ -3475,12 +3475,31 @@ class RendererQualificationTests(unittest.TestCase):
                     }),
                     encoding="ascii",
                 )
-                with self.assertRaisesRegex(FixedWidthLabelError, r"raw byte 0xE3 has no glyph"):
+                # Shared-UTF-8 English consumes U+3000 atomically as a 16px space in GetStringTextLenASCII
+                # (src/fontgrp.c:1230-1241 under FE8_TEXT_UTF8_ENABLED), while other non-ASCII bytes still fail!
+                fw_u3000 = build_fixed_width_label_metrics(
+                    ROOT,
+                    aliases_path=ap22,
+                    localized_payloads={"en": {1: "A\u3000B\x00".encode("utf-8")}},
+                    fallback_payloads={1: "A\u3000B\x00".encode("utf-8")},
+                    compiled_surface_targets={
+                        "character_name_40": frozenset((1,)),
+                        "class_name_64": frozenset(),
+                        "item_name_56": frozenset(),
+                    },
+                    font_metrics=synth_metrics,
+                    native_english=False,
+                )
+                self.assertEqual(
+                    fw_u3000["locales"]["en"]["surfaces"]["character_name_40"]["records"][0]["canonical_width"],
+                    28,  # A=6 + U+3000=16 + B=6
+                )
+                with self.assertRaisesRegex(FixedWidthLabelError, r"raw byte 0xC3 has no glyph"):
                     build_fixed_width_label_metrics(
                         ROOT,
                         aliases_path=ap22,
-                        localized_payloads={"en": {1: "A\u3000B\x00".encode("utf-8")}},
-                        fallback_payloads={1: "A\u3000B\x00".encode("utf-8")},
+                        localized_payloads={"en": {1: "A\u00e9B\x00".encode("utf-8")}},
+                        fallback_payloads={1: "A\u00e9B\x00".encode("utf-8")},
                         compiled_surface_targets={
                             "character_name_40": frozenset((1,)),
                             "class_name_64": frozenset(),
@@ -3490,8 +3509,9 @@ class RendererQualificationTests(unittest.TestCase):
                         native_english=False,
                     )
 
-            # (d) Shared-catalog English System TEXT measures U+3000 (E3 80 80) as 3 fallback '?' bytes!
-            # A=5px, '?'=8px -> 44*5 + 3*8 = 220 + 24 = 244px > 240px!
+            # (d) Shared-catalog English System TEXT measures U+3000 (E3 80 80) atomically as 16px!
+            # A=5px, '?'=8px -> 44*5 + 16 = 236px <= 240px (PASS), 45*5 + 16 = 241px > 240px (FAIL);
+            # strict ASCII check also accepts U+3000 atomically while still rejecting other non-ASCII bytes!
             shared_en_5_8 = WidthMetrics(
                 locale="en",
                 style="system",
@@ -3499,13 +3519,31 @@ class RendererQualificationTests(unittest.TestCase):
                 cjk_widths={},
                 native_english=False,
             )
-            with self.assertRaisesRegex(TextWidthContractError, r"exceeding 240px"):
+            st_u3000 = validate_payload_width(
+                ("A" * 44 + "\u3000\x00").encode("utf-8"),
+                metrics=shared_en_5_8,
+                max_pixels=240,
+                source_name="shared-en-u3000-atomic",
+                renderer=TextRenderer.TEXT,
+                strict_ascii_glyphs=True,
+            )
+            self.assertEqual(st_u3000["max_line_width"], 236)
+            with self.assertRaisesRegex(TextWidthContractError, r"241px.*exceeding 240px"):
                 validate_payload_width(
-                    ("A" * 44 + "\u3000\x00").encode("utf-8"),
+                    ("A" * 45 + "\u3000\x00").encode("utf-8"),
                     metrics=shared_en_5_8,
                     max_pixels=240,
-                    source_name="shared-en-u3000-fallback",
+                    source_name="shared-en-u3000-over",
                     renderer=TextRenderer.TEXT,
+                )
+            with self.assertRaisesRegex(TextWidthContractError, r"byte 0xC3 has no glyph"):
+                validate_payload_width(
+                    "A\u00e9B\x00".encode("utf-8"),
+                    metrics=shared_en_5_8,
+                    max_pixels=240,
+                    source_name="shared-en-other-nonascii-strict",
+                    renderer=TextRenderer.TEXT,
+                    strict_ascii_glyphs=True,
                 )
 
             # 14 (Round-23).
@@ -4216,6 +4254,109 @@ class RendererQualificationTests(unittest.TestCase):
                     source_name="en-tact-missing-q-fallback",
                     renderer=TextRenderer.TALK,
                     substitution_bounds=bounds_en_cjk,
+                )
+
+            # 22 (Round-31). Finite message-ID getter resolution across TUs:
+            # (a) Prep_GetActiveMenuItemTextId returning gPrepscreen_6 -> ParsePrepMenuDescTexts / StartPrepMenuDesc
+            #     enforces 112px x 5 rows after wrapping (4923457932)!
+            # (b) SaveCompatMenu_GetDiagnosticMsgId returning literals -> StartHelpBoxExt_Unk enforces
+            #     HelpBox 3-row capacity (4923605447)!
+            # (c) SaveMenuDrawSubSelBoxExt array-backed Cancel gets caller 36px cap (4923457968)!
+            src_b.write_text(
+                '#include "global.h"\n'
+                "int CONST_DATA gTestPrepTbl[][2] = { { 1, 2 }, { 0, 2 } };\n"
+                "int TestPrepGetDesc(int idx) { return gTestPrepTbl[idx][1]; }\n"
+                "static int TestCompatDiag(int s) { if (s == 1) return 3; return 4; }\n"
+                "extern void StartHelpBoxExt_Unk(int x, int y, int mid);\n"
+                "void TestCompatInit(int s) { StartHelpBoxExt_Unk(0x30, 0x30, TestCompatDiag(s)); }\n",
+                encoding="ascii",
+            )
+            src_a.write_text(
+                '#include "global.h"\n'
+                "extern int TestPrepGetDesc(int idx);\n"
+                "extern void ParsePrepMenuDescTexts(int msg);\n"
+                "extern void StartPrepMenuDesc(int msg, void *parent);\n"
+                "extern char *GetStringFromIndex(int id);\n"
+                "extern void Text_DrawString(void *th, const char *str);\n"
+                "static const int sCancelIds[] = { 5 };\n"
+                "void SaveMenuDrawSubSelBoxExt(int msgId, int draw_en) {\n"
+                "    if (draw_en) Text_DrawString(0, GetStringFromIndex(sCancelIds[0]));\n"
+                "}\n"
+                "void TestPrepEntry(int idx) {\n"
+                "    ParsePrepMenuDescTexts(TestPrepGetDesc(idx));\n"
+                "    StartPrepMenuDesc(TestPrepGetDesc(idx), 0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r31 = validate_compiled_references(
+                ctx, target_count=6, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r31["direct_system_widths"].get(1), 112)
+            self.assertEqual(robs_r31["direct_system_widths"].get(2), 112)
+            self.assertEqual(robs_r31["direct_system_max_lines"].get(1), 5)
+            self.assertEqual(robs_r31["direct_system_max_lines"].get(2), 5)
+            self.assertIn(3, robs_r31["direct_helpbox"])
+            self.assertIn(4, robs_r31["direct_helpbox"])
+            self.assertEqual(robs_r31["direct_system_widths"].get(5), 36)
+            # 4-line diagnostic payload on ID 3 must be rejected by HelpBox 3-row capacity!
+            with self.assertRaisesRegex(TextWidthContractError, r"rendered row 4, exceeding 3-row capacity"):
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=(b"\x00", b"ok\x00", b"ok\x00", b"a\x01b\x01c\x01d\x00", b"ok\x00", b"ok\x00"),
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system=robs_r31["direct_system"],
+                    compiled_direct_system_widths=robs_r31["direct_system_widths"],
+                    compiled_direct_system_max_lines=robs_r31["direct_system_max_lines"],
+                    compiled_direct_single_line_system=robs_r31["direct_single_line_system"],
+                    compiled_direct_talk={},
+                    compiled_direct_box={},
+                    compiled_direct_helpbox=robs_r31["direct_helpbox"],
+                    compiled_direct_cg={},
+                    compiled_direct_cg_widths={},
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_metrics,
+                    rewrite=True,
+                    native_english=True,
+                )
+            # Wrapping >5 rows on getter-resolved Prep desc ID 1 must be rejected after wrapping!
+            with self.assertRaisesRegex(TextWidthContractError, r"exceeding 5-row capacity"):
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=(b"\x00", b" ".join([b"word"] * 24) + b"\x00", b"ok\x00", b"ok\x00", b"ok\x00", b"ok\x00"),
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system=robs_r31["direct_system"],
+                    compiled_direct_system_widths=robs_r31["direct_system_widths"],
+                    compiled_direct_system_max_lines=robs_r31["direct_system_max_lines"],
+                    compiled_direct_single_line_system=robs_r31["direct_single_line_system"],
+                    compiled_direct_talk={},
+                    compiled_direct_box={},
+                    compiled_direct_helpbox=robs_r31["direct_helpbox"],
+                    compiled_direct_cg={},
+                    compiled_direct_cg_widths={},
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_metrics,
+                    rewrite=True,
+                    native_english=True,
                 )
 
 

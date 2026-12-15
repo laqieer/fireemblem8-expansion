@@ -29,7 +29,7 @@ class AuthoredMenuShardTests(unittest.TestCase):
     QUEUE_PATH = ROOT / "texts/locales/mapping/authored_translation_queue.json"
     SHARD_DIR = ROOT / "texts/locales/authored/shards"
     EXPECTED_QUEUE_SHA256 = (
-        "ffdff913a552076928d5cb06634ed75d8983b65c05bb4ecec9aa2b610ffe6ad6"
+        "dc5700b3dbdaac8f4b2071e7bc57094fc6924455ebb99209b757d5690553dd6e"
     )
     LOCALES = ("ja", "zh-Hans")
     CONTROL_RE = re.compile(r"\[[^\]\n]+\]")

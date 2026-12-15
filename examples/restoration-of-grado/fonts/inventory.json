@@ -13,22 +13,22 @@
         "system": {
           "added_beyond_framework_count": 73,
           "corpus_path": "examples/restoration-of-grado/fonts/corpora/ja.system.txt",
-          "corpus_sha256": "9db2de018963009095a78270d6c0e5344ba4fe3d72a8b19257526e7632b08b31",
+          "corpus_sha256": "b6068755f9cda5ded804a2fcc49a8e0f6cefeb09b29f6431e8f200abc5da6705",
           "febuilder_fallback_count": 1,
-          "fehrr_glyph_count": 1256,
-          "framework_baseline_count": 1184,
+          "fehrr_glyph_count": 1253,
+          "framework_baseline_count": 1181,
           "grado_corpus_count": 478,
-          "total_glyph_count": 1257
+          "total_glyph_count": 1254
         },
         "talk": {
           "added_beyond_framework_count": 150,
           "corpus_path": "examples/restoration-of-grado/fonts/corpora/ja.talk.txt",
-          "corpus_sha256": "2ab1da7cee856afe3f8786da240ab344ffbd63dab561e1905284569e3ce9266d",
+          "corpus_sha256": "41dab2925d1f00235247143542cc02e59854e02495d4a3c1a0627613d1c8204b",
           "febuilder_fallback_count": 12,
-          "fehrr_glyph_count": 1877,
-          "framework_baseline_count": 1739,
+          "fehrr_glyph_count": 1880,
+          "framework_baseline_count": 1742,
           "grado_corpus_count": 1379,
-          "total_glyph_count": 1889
+          "total_glyph_count": 1892
         }
       },
       "union_glyph_count": 1923
@@ -38,22 +38,22 @@
         "system": {
           "added_beyond_framework_count": 70,
           "corpus_path": "examples/restoration-of-grado/fonts/corpora/zh-Hans.system.txt",
-          "corpus_sha256": "da41280ecb3ef26215716bfe3cead49481110db76c0dc0c25430da65d36d2871",
+          "corpus_sha256": "09c9753e2b4de58cc5cd8d3b36b4fad95423c6251ff0fcf8c3440ba51dc9b4d4",
           "febuilder_fallback_count": 0,
-          "fehrr_glyph_count": 1553,
-          "framework_baseline_count": 1483,
+          "fehrr_glyph_count": 1550,
+          "framework_baseline_count": 1480,
           "grado_corpus_count": 511,
-          "total_glyph_count": 1553
+          "total_glyph_count": 1550
         },
         "talk": {
           "added_beyond_framework_count": 188,
           "corpus_path": "examples/restoration-of-grado/fonts/corpora/zh-Hans.talk.txt",
-          "corpus_sha256": "d99bb4b83ba460169d14bff22d9c443b7f1bec07c6902f89e5a6dc8357793ec0",
+          "corpus_sha256": "78a7e13549b0cfec8dd9b6f720ae176197c82e7671e4cc58249e024c31cf8a3e",
           "febuilder_fallback_count": 2,
-          "fehrr_glyph_count": 2583,
-          "framework_baseline_count": 2397,
+          "fehrr_glyph_count": 2584,
+          "framework_baseline_count": 2398,
           "grado_corpus_count": 1670,
-          "total_glyph_count": 2585
+          "total_glyph_count": 2586
         }
       },
       "union_glyph_count": 2620

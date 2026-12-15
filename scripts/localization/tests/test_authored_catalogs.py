@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[3]
 AUTHORED_DIR = ROOT / "texts/locales/authored"
 QUEUE_PATH = ROOT / "texts/locales/mapping/authored_translation_queue.json"
 EXPECTED_QUEUE_SHA256 = (
-    "ffdff913a552076928d5cb06634ed75d8983b65c05bb4ecec9aa2b610ffe6ad6"
+    "dc5700b3dbdaac8f4b2071e7bc57094fc6924455ebb99209b757d5690553dd6e"
 )
 LOCALES = ("ja", "zh-Hans")
 ASCII_WORD_RE = re.compile(r"[A-Za-z]{2,}")

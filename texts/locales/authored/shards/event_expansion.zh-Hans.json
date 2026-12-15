@@ -7,7 +7,7 @@
   "source_queue": {
     "path": "texts/locales/mapping/authored_translation_queue.json",
     "revision": "e6435a8e2f444f0e16cab21713fe052b543d2e6e",
-    "sha256": "ffdff913a552076928d5cb06634ed75d8983b65c05bb4ecec9aa2b610ffe6ad6"
+    "sha256": "dc5700b3dbdaac8f4b2071e7bc57094fc6924455ebb99209b757d5690553dd6e"
   },
   "subsystem_counts": {
     "chapter-event": 28,
@@ -348,20 +348,20 @@
       "text": "存档的扩展信息[.][LF]\n已经损坏，[.][LF]\n无法读取。[X]\n"
     },
     {
-      "english_payload_sha256": "0c70666bc408f0880088aa71c04f11287dcf29e9ca5142ec875ff3c43886d5fe",
+      "english_payload_sha256": "acd9bde750aa58c1271551873e96d21e605a44750c0ef28299145e642b80c933",
       "key": "game.expansion.msg_save_compat_older",
-      "source_text_sha256": "60c586e4ef468c402612dd0b91fc0357e3e526e7763a20a7df6a241d2d1facb7",
+      "source_text_sha256": "1f37ebff26b61bda8b1cc8659c12ecbaa4e252bf13f20b442c7aa9cd28c2126a",
       "subsystem": "expansion",
       "target_id": "0x0D4F",
-      "text": "此存档来自较旧的[.][LF]\n扩展版本，[.][LF]\n可使用外部工具[.][LF]\n进行迁移。[X]\n"
+      "text": "此存档来自较旧的扩展版本，[.][LF]\n可使用外部工具[.][LF]\n进行迁移。[X]\n"
     },
     {
-      "english_payload_sha256": "c1b996083e9cb30e8c39cc6205beb2c54b5ada2391e4244e0e074cd95877d370",
+      "english_payload_sha256": "41bad0914125ff30ea24e99619c357d965c5fb1b95f35ac6aedd6365f71cd35c",
       "key": "game.expansion.msg_save_compat_newer",
-      "source_text_sha256": "cedd91242c5399e4f6d0717393592754f656c58fb00077eea31f6eec6b5aba97",
+      "source_text_sha256": "284ac630e1a09dc601e4d8ae7d47456abdbd71db9bb232143e28b5f47ef4ee86",
       "subsystem": "expansion",
       "target_id": "0x0D50",
-      "text": "此存档来自较新的[.][LF]\n扩展版本，[.][LF]\n当前版本[.][LF]\n不支持该存档。[X]\n"
+      "text": "此存档来自较新的扩展版本，[.][LF]\n当前版本[.][LF]\n不支持该存档。[X]\n"
     },
     {
       "english_payload_sha256": "2fc82b71e2fac5cfb7c9c458f0254385719756ee48557acb5243f83d13f0de6d",
