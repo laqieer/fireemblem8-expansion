@@ -580,12 +580,24 @@ def build_fixed_width_label_metrics(
                 "widths_path": width_path.relative_to(repo_root).as_posix(),
             }
         else:
-            try:
-                cjk_widths = font_metrics["localized"][locale]["system"]
-            except KeyError as error:
-                raise FixedWidthLabelError(
-                    f"{locale}: selected native system-font metrics are unavailable"
-                ) from error
+            locale_tables = font_metrics["localized"].get(locale)
+            if locale_tables is not None and "system" in locale_tables:
+                cjk_widths = locale_tables["system"]
+            else:
+                has_non_ascii = False
+                for _val in localized_payloads[locale].values():
+                    if isinstance(_val, bytes):
+                        if any(b >= 0x80 for b in _val):
+                            has_non_ascii = True
+                            break
+                    elif any(ord(ch) >= 0x80 for ch in _val):
+                        has_non_ascii = True
+                        break
+                if has_non_ascii:
+                    raise FixedWidthLabelError(
+                        f"{locale}: selected native system-font metrics are unavailable"
+                    )
+                cjk_widths = {}
             font_input = {
                 "native": font_metrics["inputs"],
                 "locale": locale,

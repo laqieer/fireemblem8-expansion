@@ -5183,6 +5183,59 @@ class RendererQualificationTests(unittest.TestCase):
             )
             self.assertIn(1, robs_r43c["direct_system"])
 
+            # PR #531 Round-44 regressions (review 6348995148):
+            # (a) Unknown ItemData attributes (e.g. dynamic ItemData.descTextId assignment)
+            #     conservatively enforce 1 helpbox description row (4927785355).
+            src_a.write_text(
+                '#include "global.h"\n#include "bmitem.h"\n'
+                "static const u16 sDescIds[2] = { 1, 2 };\n"
+                "void SetItemDesc(struct ItemData *it, int i) {\n"
+                "    it->descTextId = sDescIds[i];\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r44a = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r44a["helpbox_max_lines"].get(1), 1)
+            self.assertEqual(robs_r44a["helpbox_max_lines"].get(2), 1)
+
+            # (b) Reassigned sizing variable `n = GetStringTextLen(s); n = 1;` and
+            #     measuring an unrelated string both fail closed (4927785420).
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawReassignedLenBad(void) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    int n = GetStringTextLen(s);\n"
+                "    n = 1;\n"
+                "    InitText(&th, (n + 7) >> 3);\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved Text allocation width"):
+                validate_compiled_references(
+                    ctx, target_count=16, return_renderer_observations=True
+                )
+
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawUnrelatedMeasuredBad(void) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    const char *t = GetStringFromIndex(2);\n"
+                "    int n = GetStringTextLen(s);\n"
+                "    InitText(&th, (n + 7) >> 3);\n"
+                "    Text_DrawString(&th, t);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved Text allocation width"):
+                validate_compiled_references(
+                    ctx, target_count=16, return_renderer_observations=True
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

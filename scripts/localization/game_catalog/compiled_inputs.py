@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 43
+OBSERVATION_SCHEMA_VERSION = 44
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -394,9 +394,14 @@ _IA_LOCK_3 = 0x00000400  # 1 << 10 (include/bmitem.h:47; 0x4000 is IA_NEGATE_FLY
 
 
 def _helpbox_rows_for_item_attributes(attributes: int | None) -> int:
-    """Return remaining HelpBoxTextScroll rows (3 - pretext_lines) from src/helpbox.c."""
+    """Return remaining HelpBoxTextScroll rows (3 - pretext_lines) from src/helpbox.c.
+
+    When attributes are unknown (e.g. finite-table assignments to ItemData.descTextId
+    without proven item attributes), conservatively enforce 1 description row so weapon
+    stat pretext lines cannot index past texts[2] in HelpBoxTextScroll_OnLoop (4927785355).
+    """
     if attributes is None:
-        return 3
+        return 1
     if attributes & _IA_LOCK_3:
         return 3
     if attributes & _IA_WEAPON:
@@ -6856,60 +6861,185 @@ def _parse_tree_original(
                     out.append(cur)
             return tuple(out) if out else (hkey,)
 
-        # Track ONLY proven non-shrinking GetStringTextLen pixel sums and exact ceiling-tile
-        # widths `(px + C) >> 3` / `(px + C) / 8` (C >= 7) or `(px >> 3) + C` / `(px / 8) + C` (C >= 1)
-        # so runtime auto-sized popups (e.g. src/banim-ekrpopup.c:DrawBattlePopup) pass while
-        # unproven expressions like `n / 100 + 1` fail closed (4926868191, 4927564400).
-        proven_strlen_px_vars: set[str] = set()
-        proven_tile_width_vars: set[str] = set()
-        _scalar_assign_pairs: list[tuple[str, str]] = []
+        # Bind auto-sizing proofs strictly to reaching assignments AND measured string payloads
+        # (invalidating on reassignment/mutation and rejecting unrelated strings, 4927785420).
+        _auto_var_defs: dict[str, list[tuple[int, str]]] = {}
         for _am in re.finditer(r"(?<![=!<>.\w>])([A-Za-z_]\w*)\s*=(?!=)([^;]+);", masked_block):
             _av = _am.group(1)
             if _av in _C_KEYWORDS:
                 continue
-            _arhs = block[_am.start(2) : _am.end(2)].strip()
-            _scalar_assign_pairs.append((_av, _arhs))
+            _auto_var_defs.setdefault(_av, []).append((_am.start(1), block[_am.start(2) : _am.end(2)].strip()))
+        for _mm in _SCALAR_MUTATE_RE.finditer(masked_block):
+            _mv = _mm.group(1) or _mm.group(2)
+            if _mv and _mv not in _C_KEYWORDS:
+                _auto_var_defs.setdefault(_mv, []).append((_mm.start(), "<mutated>"))
 
-        def _is_nonshrinking_px_sum(expr_txt: str) -> bool:
+        def _auto_reaching_defs(var_name: str, at_pos: int) -> list[tuple[int, str]]:
+            defs = _auto_var_defs.get(var_name)
+            if not defs:
+                return []
+            reaching: list[tuple[int, str]] = []
+            for dp, rhs in defs:
+                reaches = False
+                if dp < at_pos and not _is_disjoint_if_else_early(dp, at_pos):
+                    reaches = True
+                else:
+                    for ls, le in loop_intervals:
+                        if ls <= at_pos <= le and ls <= dp <= le:
+                            reaches = True
+                            break
+                if not reaches:
+                    continue
+                # Check if another assignment to var_name dominantly kills dp before at_pos.
+                killed = False
+                if dp < at_pos:
+                    for kp, _ in defs:
+                        if dp < kp < at_pos and _event_dominates_early(kp, at_pos):
+                            if all(
+                                ls <= kp < at_pos
+                                for ls, le in loop_intervals
+                                if ls <= dp <= le and ls <= at_pos <= le
+                            ):
+                                killed = True
+                                break
+                else:
+                    killed = all(
+                        any(ls <= kp < at_pos and _event_dominates_early(kp, at_pos) for kp, _ in defs)
+                        for ls, le in loop_intervals
+                        if ls <= at_pos <= le and ls <= dp <= le
+                    )
+                if not killed:
+                    reaching.append((dp, rhs))
+            return reaching
+
+        def _extract_balanced_call_arg(expr_txt: str, fn_name: str) -> str | None:
+            m_fn = re.match(rf"^{re.escape(fn_name)}\s*\(", expr_txt)
+            if not m_fn:
+                return None
+            op_i = m_fn.end() - 1
+            cl_i = _matching_paren(expr_txt, op_i)
+            if cl_i is None or expr_txt[cl_i + 1 :].strip():
+                return None
+            return expr_txt[op_i + 1 : cl_i].strip()
+
+        def _resolve_str_payload_keys(str_expr: str, at_pos: int, depth: int = 0) -> frozenset[str]:
+            if depth > 6:
+                return frozenset()
+            cleaned, _, _ = _strip_tree_casts_checked(
+                str_expr.strip(),
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            if not cleaned:
+                return frozenset()
+            for dec_fn in ("GetStringFromIndex", "GetStringFromIndexInBuffer", "GetStringFromIndexInBufferWithLimit"):
+                arg_body = _extract_balanced_call_arg(cleaned, dec_fn)
+                if arg_body is not None:
+                    d_args = _split_top_level(arg_body, ",")
+                    if d_args:
+                        lit_id = _parse_int_lit_simple(d_args[0])
+                        if lit_id is not None:
+                            return frozenset((f"msg:{lit_id}",))
+                    return frozenset()
+            if re.fullmatch(r"[A-Za-z_]\w*", cleaned) and cleaned not in _C_KEYWORDS:
+                rdefs = _auto_reaching_defs(cleaned, at_pos)
+                if not rdefs:
+                    return frozenset()
+                keys: set[str] = set()
+                for dp, rhs in rdefs:
+                    keys.add(f"var:{cleaned}@{dp}")
+                    sub = _resolve_str_payload_keys(rhs, dp, depth + 1)
+                    keys.update(sub)
+                return frozenset(keys)
+            return frozenset()
+
+        def _eval_proven_px_sum(expr_txt: str, at_pos: int, depth: int = 0) -> tuple[bool, frozenset[str]]:
+            if depth > 8:
+                return (False, frozenset())
             cleaned, _, _ = _strip_tree_casts_checked(
                 expr_txt.strip(),
                 plain_char_signed=plain_char_signed,
                 typedef_int_specs=typedef_int_specs,
             )
-            if not cleaned:
-                return False
+            if not cleaned or cleaned == "<mutated>":
+                return (False, frozenset())
             terms = _split_top_level(cleaned, "+")
             has_proven = False
+            payloads: set[str] = set()
             for term in terms:
                 t_clean, _, _ = _strip_tree_casts_checked(
                     term.strip(),
                     plain_char_signed=plain_char_signed,
                     typedef_int_specs=typedef_int_specs,
                 )
-                if re.fullmatch(r"GetStringTextLen\s*\([^()]*\)", t_clean):
+                len_arg = _extract_balanced_call_arg(t_clean, "GetStringTextLen")
+                if len_arg is not None:
                     has_proven = True
+                    payloads.update(_resolve_str_payload_keys(len_arg, at_pos))
                     continue
-                if t_clean in proven_strlen_px_vars:
+                if len(_split_top_level(t_clean, "+")) >= 2:
+                    ok_sub, keys_sub = _eval_proven_px_sum(t_clean, at_pos, depth + 1)
+                    if not ok_sub:
+                        return (False, frozenset())
                     has_proven = True
+                    payloads.update(keys_sub)
                     continue
                 lit_v = _parse_int_lit_simple(t_clean)
                 if lit_v is not None and lit_v >= 0:
                     continue
-                return False
-            return has_proven
+                if re.fullmatch(r"[A-Za-z_]\w*", t_clean) and t_clean not in _C_KEYWORDS:
+                    rdefs = _auto_reaching_defs(t_clean, at_pos)
+                    if not rdefs:
+                        return (False, frozenset())
+                    var_all_ok = True
+                    var_has_measured = False
+                    var_payloads: set[str] = set()
+                    for dp, rhs in rdefs:
+                        ok_d, keys_d = _eval_proven_px_sum(rhs, dp, depth + 1)
+                        if ok_d:
+                            var_has_measured = True
+                            var_payloads.update(keys_d)
+                        else:
+                            # Allow a branch that sets a non-negative base padding literal (e.g. `width2 = 0x10`)
+                            # ONLY when another term in this sum already provides GetStringTextLen.
+                            lit_d = _parse_int_lit_simple(rhs)
+                            if lit_d is None or lit_d < 0:
+                                var_all_ok = False
+                                break
+                    if not var_all_ok:
+                        return (False, frozenset())
+                    if var_has_measured:
+                        has_proven = True
+                        payloads.update(var_payloads)
+                    continue
+                return (False, frozenset())
+            return (has_proven, frozenset(payloads))
 
-        def _is_proven_tile_width_expr(expr_txt: str) -> bool:
+        def _eval_proven_tile_width(expr_txt: str, at_pos: int, depth: int = 0) -> frozenset[str] | None:
+            if depth > 8:
+                return None
             cleaned, _, _ = _strip_tree_casts_checked(
                 expr_txt.strip(),
                 plain_char_signed=plain_char_signed,
                 typedef_int_specs=typedef_int_specs,
             )
-            if not cleaned:
-                return False
-            if cleaned in proven_tile_width_vars:
-                return True
-            if re.fullmatch(r"strlen\s*\([^()]*\)", cleaned):
-                return True
+            if not cleaned or cleaned == "<mutated>":
+                return None
+            sl_arg = _extract_balanced_call_arg(cleaned, "strlen")
+            if sl_arg is not None:
+                pks = _resolve_str_payload_keys(sl_arg, at_pos)
+                return pks if pks else None
+            if re.fullmatch(r"[A-Za-z_]\w*", cleaned) and cleaned not in _C_KEYWORDS:
+                rdefs = _auto_reaching_defs(cleaned, at_pos)
+                if not rdefs:
+                    return None
+                all_keys: set[str] = set()
+                for dp, rhs in rdefs:
+                    rk = _eval_proven_tile_width(rhs, dp, depth + 1)
+                    if rk is None:
+                        return None
+                    all_keys.update(rk)
+                return frozenset(all_keys) if all_keys else None
             # Form 1: `(px_sum + C) >> 3` or `(px_sum + C) / 8` with C >= 7
             m_div = re.match(r"^(.*)\s*(>>|/)\s*(0x[0-9a-fA-F]+|\d+)[uUlL]*$", cleaned, re.DOTALL)
             if m_div:
@@ -6934,8 +7064,10 @@ def _parse_tree_original(
                                 const_sum += lit_v
                             else:
                                 non_const.append(term)
-                        if ok_terms and const_sum >= 7 and non_const and _is_nonshrinking_px_sum(" + ".join(non_const)):
-                            return True
+                        if ok_terms and const_sum >= 7 and non_const:
+                            ok_px, pks = _eval_proven_px_sum(" + ".join(non_const), at_pos, depth + 1)
+                            if ok_px and pks:
+                                return pks
             # Form 2: `(px_sum >> 3) + C` or `(px_sum / 8) + C` with C >= 1
             sum_parts = _split_top_level(cleaned, "+")
             if len(sum_parts) >= 2:
@@ -6960,25 +7092,13 @@ def _parse_tree_original(
                     m_d2 = re.match(r"^(.*)\s*(>>|/)\s*(0x[0-9a-fA-F]+|\d+)[uUlL]*$", dp_clean, re.DOTALL)
                     if m_d2:
                         op2, rhs2 = m_d2.group(2), int(m_d2.group(3), 0)
-                        if ((op2 == ">>" and rhs2 == 3) or (op2 == "/" and rhs2 == 8)) and _is_nonshrinking_px_sum(m_d2.group(1)):
-                            return True
-            return False
+                        if (op2 == ">>" and rhs2 == 3) or (op2 == "/" and rhs2 == 8):
+                            ok_px, pks = _eval_proven_px_sum(m_d2.group(1), at_pos, depth + 1)
+                            if ok_px and pks:
+                                return pks
+            return None
 
-        _auto_changed = True
-        while _auto_changed:
-            _auto_changed = False
-            for _av, _arhs in _scalar_assign_pairs:
-                if _av not in proven_strlen_px_vars and _is_nonshrinking_px_sum(_arhs):
-                    proven_strlen_px_vars.add(_av)
-                    _auto_changed = True
-                if _av not in proven_tile_width_vars and _is_proven_tile_width_expr(_arhs):
-                    proven_tile_width_vars.add(_av)
-                    _auto_changed = True
-
-        def _is_auto_sized_width_expr(expr_txt: str) -> bool:
-            return _is_proven_tile_width_expr(expr_txt)
-
-        text_alloc_events: list[tuple[int, str, int | str]] = []
+        text_alloc_events: list[tuple[int, str, int | str | tuple[str, frozenset[str]]]] = []
         text_cursor_events: list[tuple[int, str, str, int | None]] = []
         text_glyph_style_events: list[tuple[int, str]] = []
         _TEXT_EVENT_RE = re.compile(
@@ -7046,11 +7166,13 @@ def _parse_tree_original(
                 if th_fn in ("InitText", "InitTextDb") and len(th_args) >= 2:
                     tw = _parse_int_lit_simple(th_args[1])
                     if tw is not None:
-                        alloc_val: int | str = tw * 8
-                    elif _is_auto_sized_width_expr(th_args[1]):
-                        alloc_val = "auto_sized"
+                        alloc_val: int | str | tuple[str, frozenset[str]] = tw * 8
                     else:
-                        alloc_val = "unresolved"
+                        auto_keys = _eval_proven_tile_width(th_args[1], th_m.start())
+                        if auto_keys is not None:
+                            alloc_val = ("auto_sized", auto_keys)
+                        else:
+                            alloc_val = "unresolved"
                     text_alloc_events.append((th_m.start(), hkey, alloc_val))
                 elif th_fn == "InitSpriteText":
                     text_alloc_events.append((th_m.start(), hkey, "sprite"))
@@ -7180,6 +7302,7 @@ def _parse_tree_original(
             *,
             explicit_x_expr: str | None,
             has_explicit_x: bool,
+            draw_str_expr: str | None = None,
         ) -> int | None:
             explicit_x = _parse_int_lit_simple(explicit_x_expr) if (has_explicit_x and explicit_x_expr is not None) else None
             centered_spec = _parse_centered_pos_width(explicit_x_expr) if (has_explicit_x and explicit_x is None and explicit_x_expr is not None) else None
@@ -7187,9 +7310,14 @@ def _parse_tree_original(
                 return -1
             if has_explicit_x and centered_spec is not None and (centered_spec[0] < 0 or centered_spec[1] < 0):
                 return -1
+            drawn_payload_keys = (
+                _resolve_str_payload_keys(draw_str_expr, enc_pos)
+                if draw_str_expr is not None
+                else frozenset()
+            )
             overall_worst: int | None = None
             for hkey in hkeys:
-                reaching_allocs: list[tuple[int, int | str]] = []
+                reaching_allocs: list[tuple[int, int | str | tuple[str, frozenset[str]]]] = []
                 for apos, ahkey, apx in text_alloc_events:
                     if apos >= enc_pos or ahkey != hkey:
                         continue
@@ -7199,10 +7327,15 @@ def _parse_tree_original(
                         reaching_allocs = [(apos, apx)]
                     else:
                         reaching_allocs.append((apos, apx))
-                # Fail closed if any reaching InitText/InitTextDb allocation has an unresolved width,
-                # while distinguishing the supported InitSpriteText case (4926868191).
-                if any(apx == "unresolved" for _, apx in reaching_allocs):
-                    return _UNKNOWN_TEXT_ALLOC_SENTINEL
+                # Fail closed if any reaching InitText/InitTextDb allocation is unresolved OR
+                # auto-sized from a different string payload than the one drawn (4926868191, 4927785420).
+                for _, apx in reaching_allocs:
+                    if apx == "unresolved":
+                        return _UNKNOWN_TEXT_ALLOC_SENTINEL
+                    if isinstance(apx, tuple) and apx[0] == "auto_sized":
+                        measured_keys = apx[1]
+                        if not drawn_payload_keys or not (drawn_payload_keys & measured_keys):
+                            return _UNKNOWN_TEXT_ALLOC_SENTINEL
                 known_allocs = [(apos, apx) for apos, apx in reaching_allocs if isinstance(apx, int)]
                 if not known_allocs:
                     continue
@@ -7295,7 +7428,11 @@ def _parse_tree_original(
                 if not hkeys:
                     return None
                 return _resolve_handle_capacity(
-                    hkeys, enc_pos, explicit_x_expr=x_expr, has_explicit_x=True
+                    hkeys,
+                    enc_pos,
+                    explicit_x_expr=x_expr,
+                    has_explicit_x=True,
+                    draw_str_expr=enc_args[5] if len(enc_args) >= 6 else None,
                 )
             if enc_fn == "PutDrawTextCentered" and len(enc_args) >= 5:
                 # PutDrawTextCentered(text, x, y, str, tile_width) centers str in tile_width*8 px
@@ -7309,7 +7446,11 @@ def _parse_tree_original(
                 hkeys = _resolve_text_handle_keys(enc_args[0], enc_pos)
                 if hkeys:
                     h_cap = _resolve_handle_capacity(
-                        hkeys, enc_pos, explicit_x_expr="0", has_explicit_x=True
+                        hkeys,
+                        enc_pos,
+                        explicit_x_expr="0",
+                        has_explicit_x=True,
+                        draw_str_expr=enc_args[3],
                     )
                     if h_cap is not None:
                         if h_cap <= _UNKNOWN_TEXT_CURSOR_SENTINEL or h_cap < 0:
@@ -7325,10 +7466,18 @@ def _parse_tree_original(
                 return None
             if enc_fn == "Text_InsertDrawString" and len(enc_args) >= 2:
                 return _resolve_handle_capacity(
-                    hkeys, enc_pos, explicit_x_expr=enc_args[1], has_explicit_x=True
+                    hkeys,
+                    enc_pos,
+                    explicit_x_expr=enc_args[1],
+                    has_explicit_x=True,
+                    draw_str_expr=enc_args[3] if len(enc_args) >= 4 else None,
                 )
             return _resolve_handle_capacity(
-                hkeys, enc_pos, explicit_x_expr=None, has_explicit_x=False
+                hkeys,
+                enc_pos,
+                explicit_x_expr=None,
+                has_explicit_x=False,
+                draw_str_expr=enc_args[1] if len(enc_args) >= 2 else None,
             )
 
         enclosing_getstring_spans: list[tuple[int, int, str, str, int | None]] = []
