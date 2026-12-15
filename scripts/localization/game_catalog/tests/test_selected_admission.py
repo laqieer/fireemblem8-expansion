@@ -4738,6 +4738,502 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
                 validate_compiled_references(ctx, target_count=3)
 
+            # 43 (Round-48 — review 6349265192):
+            # (a) Short-circuit && and || assignments do NOT kill earlier reaching IDs (4928009155):
+            src.write_text(
+                '#include "global.h"\n'
+                "void ShortCircuitAndBad(int flag) {\n"
+                "    int id = 99;\n"
+                "    flag && (id = 1);\n"
+                "    GetStringFromIndex(id);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "void ShortCircuitOrBad(int flag) {\n"
+                "    int id = 99;\n"
+                "    flag || (id = 1);\n"
+                "    GetStringFromIndex(id);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (b) Direct switch case entry after preceding statement preserves earlier ID 99 (4928009243):
+            src.write_text(
+                '#include "global.h"\n'
+                "extern void Touch(void);\n"
+                "void SwitchCaseDirectEntryBad(int flag) {\n"
+                "    int id = 99;\n"
+                "    switch (flag) {\n"
+                "        case 0: Touch(); id = 1;\n"
+                "        case 1: GetStringFromIndex(id); break;\n"
+                "    }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 44 (Round-49 — review 6349559242 / 4928256078):
+            # GetStringTextBox(GetStringFromIndex(id), &w, &h) runs StringInsertSpecialPrefixIfNeeded,
+            # so message IDs passed directly or via a local pointer join special_transform_targets
+            # and reject 845-byte + [Tact][X] payloads whose 10-byte tactician expansion exceeds 0x356!
+            from scripts.localization.game_catalog.control_streams import (
+                ControlStreamError,
+                validate_final_payload_storage,
+            )
+            src.write_text(
+                '#include "global.h"\n'
+                "void GetStringTextBox(const char *str, int *w, int *h);\n"
+                "void MeasureBox(int *w, int *h) {\n"
+                "    GetStringTextBox(GetStringFromIndex(1), w, h);\n"
+                "    const char *s = GetStringFromIndex(2);\n"
+                "    GetStringTextBox(s, w, h);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, summary_tb = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, summary_tb["special_transform_targets"])
+            self.assertIn(2, summary_tb["special_transform_targets"])
+            # 845 ASCII bytes + [Tact] (0x80 0x20) + NUL = 848 bytes raw; 10-byte Tact expands to 856 > 0x356 (854)!
+            overflow_payload = (b"A" * 845) + b"\x80\x20\x00"
+            self.assertEqual(len(overflow_payload), 848)
+            with self.assertRaisesRegex(ControlStreamError, "0x356|854|exceeds|buffer"):
+                validate_final_payload_storage(
+                    overflow_payload,
+                    source_name="GetStringTextBox target 0x0001",
+                    max_storage_bytes=4000,
+                    english_native_buffers=True,
+                    native_english=True,
+                    strict_opcodes=True,
+                    force_special_transform=(1 in summary_tb["special_transform_targets"]),
+                )
+
+            # 45 (Round-50 — review 6349850680):
+            # (a) Self-referential ternary arm preserves incoming provenance (4928492151):
+            src.write_text(
+                '#include "global.h"\n'
+                "void SelfRefTernaryDangling(int flag) {\n"
+                "    int id = 99;\n"
+                "    id = flag ? 1 : id;\n"
+                "    GetStringFromIndex(id);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # Control: unconditional overwrite after self-ref ternary DOES kill 99.
+            src.write_text(
+                '#include "global.h"\n'
+                "void SelfRefTernaryOverwritten(int flag) {\n"
+                "    int id = 99;\n"
+                "    id = flag ? 1 : id;\n"
+                "    id = 2;\n"
+                "    GetStringFromIndex(id);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
+            # (b) GetStringTextBox transforms the active GetStringFromIndex cache (4928492228):
+            # Split call: `GetStringFromIndex(1); GetStringTextBox(NULL, w, h);` -> 1 in special_transform_targets.
+            src.write_text(
+                '#include "global.h"\n'
+                "void GetStringTextBox(const char *str, int *w, int *h);\n"
+                "void SplitCacheTransform(int *w, int *h) {\n"
+                "    GetStringFromIndex(1);\n"
+                "    GetStringTextBox(NULL, w, h);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, summary_split = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, summary_split["special_transform_targets"])
+            with self.assertRaisesRegex(ControlStreamError, "0x356|854|exceeds|buffer"):
+                validate_final_payload_storage(
+                    overflow_payload,
+                    source_name="Split GetStringTextBox target 0x0001",
+                    max_storage_bytes=4000,
+                    english_native_buffers=True,
+                    native_english=True,
+                    strict_opcodes=True,
+                    force_special_transform=(1 in summary_split["special_transform_targets"]),
+                )
+
+            # Overwritten-cache control: dominating `GetStringFromIndex(2)` replaces `1` before GetStringTextBox.
+            src.write_text(
+                '#include "global.h"\n'
+                "void GetStringTextBox(const char *str, int *w, int *h);\n"
+                "void OverwrittenCacheTransform(int *w, int *h) {\n"
+                "    GetStringFromIndex(1);\n"
+                "    GetStringFromIndex(2);\n"
+                "    GetStringTextBox(NULL, w, h);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, summary_over = validate_compiled_references(ctx, target_count=3)
+            self.assertNotIn(1, summary_over["special_transform_targets"])
+            self.assertIn(2, summary_over["special_transform_targets"])
+
+            # (c) Arithmetic on retained message fields fails closed across direct, scalar, and shop calls (4928492302):
+            src.write_text(
+                '#include "global.h"\n'
+                "struct MsgRow { u16 msgId; };\n"
+                "void FieldArithDirect(void) {\n"
+                "    struct MsgRow row = { .msgId = 2 };\n"
+                "    GetStringFromIndex(row.msgId + 1);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "struct MsgRow { u16 msgId; };\n"
+                "void FieldArithViaScalar(void) {\n"
+                "    struct MsgRow row = { .msgId = 2 };\n"
+                "    int id = row.msgId;\n"
+                "    GetStringFromIndex(id + 1);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "struct MsgRow { u16 msgId; };\n"
+                "void StartShopDialogue(int baseTextId, void *proc);\n"
+                "void FieldArithShop(void *proc) {\n"
+                "    struct MsgRow row = { .msgId = 2 };\n"
+                "    StartShopDialogue(row.msgId + 1, proc);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 46 (Round-51 — review 6350203256):
+            # (a) Slot-D queue length tracked both without SDEQUEUE and with SDEQUEUE across multiple pushes (4928776468):
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gQueueLenNoDequeue[] = {\n"
+                "    SVAL(0xD, 0)\n"
+                "    SVAL(1, 1)\n"
+                "    SENQUEUE1\n"
+                "    SENQUEUE1\n"
+                "    SADD(2, 0xD, 0)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            # Queue length == 2 -> copied into slot 2; target_count=2 rejects dangling ID 2!
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=2)
+
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gQueueLenWithDequeue[] = {\n"
+                "    SVAL(0xD, 0)\n"
+                "    SVAL(1, 0)\n"
+                "    SENQUEUE1\n"
+                "    SENQUEUE1\n"
+                "    SADD(2, 0xD, 0)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    SDEQUEUE(1)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=2)
+
+            # (b) Retained message field passed to StartShopDialogue validates base + gShopDialogueOffsetLut (4928776779):
+            src.write_text(
+                '#include "global.h"\n'
+                "const u16 gShopDialogueOffsetLut[3] = { 0, 1, 2 };\n"
+                "struct MsgRow { u16 msgId; };\n"
+                "void StartShopDialogue(int baseTextId, void *proc);\n"
+                "void ShopFromRetainedFieldBad(void *proc) {\n"
+                "    struct MsgRow row = { .msgId = 2 };\n"
+                "    StartShopDialogue(row.msgId, proc);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "const u16 gShopDialogueOffsetLut[3] = { 0, 1, 2 };\n"
+                "struct MsgRow { u16 msgId; };\n"
+                "void StartShopDialogue(int baseTextId, void *proc);\n"
+                "void ShopFromRetainedFieldScalarBad(void *proc) {\n"
+                "    struct MsgRow row = { .msgId = 2 };\n"
+                "    int id = row.msgId;\n"
+                "    StartShopDialogue(id, proc);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "const u16 gShopDialogueOffsetLut[3] = { 0, 1, 2 };\n"
+                "struct MsgRow { u16 msgId; };\n"
+                "void StartShopDialogue(int baseTextId, void *proc);\n"
+                "void ShopFromRetainedFieldGood(void *proc) {\n"
+                "    struct MsgRow row = { .msgId = 0 };\n"
+                "    StartShopDialogue(row.msgId, proc);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
+            # (c) SetMsgTerminator strips trailing standalone 0x1F ([.]) before article/transform sizing (4928776932):
+            from scripts.localization.game_catalog.control_streams import (
+                ITEM_ARTICLE_INDEFINITE,
+                expanded_replacement_length,
+            )
+            # 252 'A' + [.] (0x1F) + NUL -> normalized 253 bytes + "an " (3B) = 256 == 0x100 -> ADMITTED!
+            item_252_term = (b"A" * 252) + b"\x1f\x00"
+            self.assertEqual(
+                expanded_replacement_length(item_252_term, source_name="item252", native_english=True),
+                252,
+            )
+            validate_final_payload_storage(
+                item_252_term,
+                source_name="item252",
+                max_storage_bytes=4000,
+                english_native_buffers=True,
+                native_english=True,
+                strict_opcodes=True,
+                item_article_kind=ITEM_ARTICLE_INDEFINITE,
+            )
+            # Negative control: 253 'A' + [.] + NUL -> normalized 254 + 3 = 257 > 256 -> REJECTED!
+            item_253_term = (b"A" * 253) + b"\x1f\x00"
+            with self.assertRaisesRegex(ControlStreamError, "0x100|256|exceed"):
+                validate_final_payload_storage(
+                    item_253_term,
+                    source_name="item253",
+                    max_storage_bytes=4000,
+                    english_native_buffers=True,
+                    native_english=True,
+                    strict_opcodes=True,
+                    item_article_kind=ITEM_ARTICLE_INDEFINITE,
+                )
+
+            # 47 (Round-52 — review 6350607275):
+            # (a) Address-taken scalar `&id` stays escaped even after later `id = 1;` overwrite (4929057361):
+            src.write_text(
+                '#include "global.h"\n'
+                "void EscapedAfterOverwriteBad(void) {\n"
+                "    int id = 0;\n"
+                "    int *p = &id;\n"
+                "    id = 1;\n"
+                "    *p = 99;\n"
+                "    GetStringFromIndex(id);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "mutated scalar|unsupported expression"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (b) Native replacement raw bound uses normalized post-SetMsgTerminator length (4929057456):
+            from scripts.localization.game_catalog.build import _replacement_bounds
+            item_255_term = (b"R" * 255) + b"\x1f\x00"
+            nat_raw, nat_exp = _replacement_bounds(
+                [b"\x00", item_255_term],
+                frozenset((1,)),
+                source_prefix="English target",
+                native_english=True,
+                expand_tact=True,
+            )
+            self.assertEqual(nat_raw, 256)
+            self.assertEqual(nat_exp, 255)
+            # Localized catalog retains raw encoded length (257) because it decodes directly into insertion buffer:
+            loc_raw, _ = _replacement_bounds(
+                [b"\x00", item_255_term],
+                frozenset((1,)),
+                source_prefix="Localized target",
+                native_english=False,
+                expand_tact=True,
+            )
+            self.assertEqual(loc_raw, 257)
+
+            # (c) Retained-field shop validation scopes to owning struct/object so unrelated UnrelatedRow{.msgId=2}
+            # does not pollute valid ShopRow{.msgId=0} (4929057540):
+            src.write_text(
+                '#include "global.h"\n'
+                "const u16 gShopDialogueOffsetLut[3] = { 0, 1, 2 };\n"
+                "struct ShopRow { u16 msgId; };\n"
+                "struct UnrelatedRow { u16 msgId; };\n"
+                "const struct UnrelatedRow gOtherRow = { .msgId = 2 };\n"
+                "void StartShopDialogue(int baseTextId, void *proc);\n"
+                "void ShopScopedClean(void *proc) {\n"
+                "    struct ShopRow row = { .msgId = 0 };\n"
+                "    StartShopDialogue(row.msgId, proc);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
+            # 48 (Round-53 — review 6351062491):
+            # (a) Unknown item_index (e.g. runtime field write) uses worst-case 5-byte Juna Fruit prefix (4929397996):
+            from scripts.localization.game_catalog.control_streams import ITEM_ARTICLE_JUNA_FRUIT
+            src.write_text(
+                '#include "global.h"\n#include "bmitem.h"\n#include "constants/items.h"\n'
+                "extern struct ItemData gItemData[];\n"
+                "void SetJunaName(void) { gItemData[ITEM_JUNAFRUIT].nameTextId = 1; }\n",
+                encoding="ascii",
+            )
+            _, summary_juna = validate_compiled_references(ctx, target_count=3)
+            self.assertEqual(summary_juna["item_article_kinds"].get("0x0001"), ITEM_ARTICLE_JUNA_FRUIT)
+            # 251 consonant bytes + NUL = 252B; with 5-byte "Some " -> 257 > 256 (0x100) -> REJECTED!
+            with self.assertRaisesRegex(ControlStreamError, "0x100|256|exceed"):
+                validate_final_payload_storage(
+                    (b"B" * 251) + b"\x00",
+                    source_name="unknown_item_index_juna",
+                    max_storage_bytes=4000,
+                    english_native_buffers=True,
+                    native_english=True,
+                    strict_opcodes=True,
+                    item_article_kind=summary_juna["item_article_kinds"].get("0x0001"),
+                )
+
+            # (b) Narrowing casts on retained-field reads `(s8)gRow.msgId` (direct & via scalar) fail closed (4929398075):
+            src.write_text(
+                '#include "global.h"\n'
+                "struct CastRow { u16 msgId; };\n"
+                "const struct CastRow gCastRow = { .msgId = 255 };\n"
+                "void CastFieldDirectBad(void) { GetStringFromIndex((s8)gCastRow.msgId); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=256)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "struct CastRow { u16 msgId; };\n"
+                "const struct CastRow gCastRow = { .msgId = 255 };\n"
+                "void CastFieldScalarBad(void) {\n"
+                "    int id = (s8)gCastRow.msgId;\n"
+                "    int id2 = id;\n"
+                "    GetStringFromIndex(id2);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=256)
+
+            # (c) Cross-unit scalar global message IDs (e.g. gMid_Lv) are observed and validated (4929398130):
+            src_ext.write_text(
+                '#include "global.h"\n'
+                "const int gMid_TestGlobal = 3;\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n'
+                "extern const int gMid_TestGlobal;\n"
+                "void ReadGlobalScalarBad(void) { GetStringFromIndex(gMid_TestGlobal); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+            # Valid control: within active set passes!
+            src_ext.write_text(
+                '#include "global.h"\n'
+                "const int gMid_TestGlobal = 2;\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
+            # 49 (Round-54 — review 6351430173):
+            # (a) Mutable scalar global written by a selected setter catches dangling ID 99 and non-const writes (4929698889):
+            src_ext.write_text(
+                '#include "global.h"\n'
+                "int gSelectedId = 1;\n"
+                "void SetSelectedIdBad(void) { gSelectedId = 99; }\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n'
+                "extern int gSelectedId;\n"
+                "void UseSelectedId(void) { GetStringFromIndex(gSelectedId); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src_ext.write_text(
+                '#include "global.h"\n'
+                "int gSelectedId = 1;\n"
+                "void SetSelectedIdRuntime(int v) { gSelectedId = v; }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved non-constant write"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (b) Scalar global passed to StartHelpBox enters special_transform_targets (4929698968):
+            src_ext.write_text(
+                '#include "global.h"\n'
+                "const int gHelpMidGlobal = 1;\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n'
+                "extern const int gHelpMidGlobal;\n"
+                "void StartHelpBox(int x, int y, int mid, void *proc);\n"
+                "void OpenHelpFromScalarGlobal(void *proc) { StartHelpBox(0, 0, gHelpMidGlobal, proc); }\n",
+                encoding="ascii",
+            )
+            _, summary_hb_sg = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, summary_hb_sg["special_transform_targets"])
+
+            # (c) Table-derived ItemData.nameTextId assignment applies worst-case Juna Fruit article prefix (4929699047):
+            src_ext.write_text('#include "global.h"\nconst int gDummyExt = 0;\n', encoding="ascii")
+            src.write_text(
+                '#include "global.h"\n#include "bmitem.h"\n#include "constants/items.h"\n'
+                "extern struct ItemData gItemData[];\n"
+                "const u16 gNameIds[2] = { 1, 2 };\n"
+                "void SetJunaNameFromTable(int i) { gItemData[ITEM_JUNAFRUIT].nameTextId = gNameIds[i]; }\n",
+                encoding="ascii",
+            )
+            _, summary_juna_tbl = validate_compiled_references(ctx, target_count=3)
+            self.assertEqual(summary_juna_tbl["item_article_kinds"].get("0x0001"), ITEM_ARTICLE_JUNA_FRUIT)
+            self.assertEqual(summary_juna_tbl["item_article_kinds"].get("0x0002"), ITEM_ARTICLE_JUNA_FRUIT)
+
+            # (d) Round-55 (4929968549): retained-field reads (direct AND scalar aliases) preserve
+            #     consumer provenance into special_transform_targets & conditional_special_transform_targets:
+            src.write_text(
+                '#include "global.h"\n'
+                "struct CustomMsgRow { int msgId; };\n"
+                "struct CustomMsgRow gRow = { 0 };\n"
+                "struct CustomMsgRow gRow2 = { 0 };\n"
+                "void StartHelpBox(int x, int y, int mid, void *proc);\n"
+                "void InitRow(void) { gRow.msgId = 1; gRow2.msgId = 2; }\n"
+                "void OpenHelpDirectAndAlias(void *proc) {\n"
+                "    int aliased = gRow2.msgId;\n"
+                "    StartHelpBox(0, 0, gRow.msgId, proc);\n"
+                "    StartHelpBox(0, 0, aliased, proc);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, summary_rf_tr = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, summary_rf_tr["special_transform_targets"])
+            self.assertIn(2, summary_rf_tr["special_transform_targets"])
+
 
 if __name__ == "__main__":
     unittest.main()

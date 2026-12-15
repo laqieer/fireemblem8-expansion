@@ -60,12 +60,10 @@ int GradoState_TryLoadLinkArenaNativeSaveFromProc(
 
 static int GetNativeLoadRefusalMessage(enum GradoStateLoadResult result)
 {
-    int message = MSG_SAVE_COMPAT_UNKNOWN;
-
     if (result == GRADO_STATE_LOAD_INCOMPATIBLE)
-        message = MSG_SAVE_COMPAT_CONFIG_INCOMPATIBLE;
+        return MSG_SAVE_COMPAT_CONFIG_INCOMPATIBLE;
 
-    return message;
+    return MSG_SAVE_COMPAT_UNKNOWN;
 }
 
 void GradoState_ReportNativeLoadRefusal(
