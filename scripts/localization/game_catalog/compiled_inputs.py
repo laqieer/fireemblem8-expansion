@@ -45,14 +45,32 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 14
+OBSERVATION_SCHEMA_VERSION = 16
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
 _SLOT_C_BAD_OP_TAG = "__slot_c_unsupported__"
+_UNKNOWN_QUEUE_TAG = "__unknown_queue__"
 # CgText auto-size (src/cgtext.c:297-309): PutTalkBubbleTm renders (boxWidth + 2) tiles
 # on the 30-tile GBA screen, capping auto-sized inner width at 28 tiles (224px).
 _CG_AUTO_MAX_PIXELS = 224
+# Direct System-font callers whose backing Text allocation is narrower than 30 tiles:
+# - PutSioText draws into gSioTexts[text_idx] (24 tiles = 192px, src/sio_main2.c:105-106)
+# - SetPrepScreenMenuItem draws arg3 label into InitText(..., 7) (7 tiles = 56px, src/prep_menuproc.c:599)
+_DIRECT_SYSTEM_PIXEL_LIMITS: Mapping[str, int] = {
+    "PutSioText": 192,
+    "SetPrepScreenMenuItem": 56,
+}
+_QUEUE_MUTATION_RE = re.compile(
+    r"\b(?:gEventSlotQueue|SlotQueuePush|SlotQueuePop)\b"
+    r"|\bgEventSlots\s*\[\s*(?:0x[dD]|13|EVT_SLOT_D)\s*\]"
+    r"|(?:->|\.)[A-Za-z_]\w*\s*\(|\(\s*\*\s*[A-Za-z_]\w*[^)]*\)\s*\("
+)
+_SLOT_C_MUTATION_RE = re.compile(
+    r"\bSetEventSlotC\b"
+    r"|\bgEventSlots\s*\[\s*(?:0x[cC]|12|EVT_SLOT_C)\s*\]"
+    r"|(?:->|\.)[A-Za-z_]\w*\s*\(|\(\s*\*\s*[A-Za-z_]\w*[^)]*\)\s*\("
+)
 _C_CALL_KEYWORDS = frozenset((
     "if", "else", "for", "while", "switch", "return", "sizeof", "do", "case",
     "goto", "typedef", "struct", "union", "enum", "_Static_assert", "typeof",
@@ -225,6 +243,10 @@ SYSTEM_STRUCT_FIELDS: frozenset[tuple[str, str]] = frozenset((
     ("UnitListScreenField", "labelString"),
     ("LATeamListConfig", "menuTextId"),
     ("PopupInstruction", "data"),
+))
+# ChoiceEntryInfo.msgid is measured and drawn in Talk font by StartTalkChoice (src/scene.c:1573-1588).
+TALK_SINGLE_LINE_STRUCT_FIELDS: frozenset[tuple[str, str]] = frozenset((
+    ("ChoiceEntryInfo", "msgid"),
 ))
 ENDING_TITLE_STRUCT_FIELDS: frozenset[tuple[str, str]] = frozenset((
     ("EndingTitleEnt", "titleTextId"),
@@ -1269,9 +1291,10 @@ def _extract_integer_array(
 # Always prefer selected compiled EventScr IR over name-based summaries.
 _BUILTIN_EVENT_CALLS: frozenset[str] = frozenset()
 _TRACKED_EVENT_SLOTS: frozenset[int] = frozenset(range(1, 0xE))
-# Opcodes from src/eventscr.c that overwrite gEventSlots[0xC] or gEventSlots[0xD].
-_SLOT_C_WRITE_CMDS: frozenset[int] = frozenset((0x03, 0x04, 0x0F, 0x19, 0x1D, 0x2E, 0x33, 0x36))
-_SLOT_D_WRITE_CMDS: frozenset[int] = frozenset((0x07, 0x27, 0x2F, 0x3E, 0x3F))
+# Opcodes from src/eventscr.c that overwrite gEventSlots[0xC] or gEventSlots[0xD]
+# (0x0F Event0F_CounterOps writes 0xC only on sub == 0; world-map 0x80..0xCF never write slots).
+_SLOT_C_WRITE_CMDS: frozenset[int] = frozenset((0x03, 0x04, 0x19, 0x1D, 0x2E, 0x33, 0x36))
+_SLOT_D_WRITE_CMDS: frozenset[int] = frozenset((0x07,))
 _WIDENED_SLOT = -1
 _MAX_LOOP_SLOT_VALUES = 256
 _MAX_EVENT_CALL_DEPTH = 8
@@ -1333,6 +1356,13 @@ def _slot_set(
 
 
 def _eval_event_slot_op(sub: int, v1: Any, v2: Any) -> Any:
+    if (isinstance(v1, tuple) and v1[0] == _UNKNOWN_QUEUE_TAG) or (
+        isinstance(v2, tuple) and v2[0] == _UNKNOWN_QUEUE_TAG
+    ):
+        origin = (
+            v1[1] if (isinstance(v1, tuple) and v1[0] == _UNKNOWN_QUEUE_TAG) else v2[1]
+        )
+        return (_UNKNOWN_QUEUE_TAG, origin)
     if sub in (0, 6, 7):  # SADD / SORR / SXOR with 0 preserves symbolic Slot-C value
         if v1 == 0 and isinstance(v2, tuple):
             return v2
@@ -1501,6 +1531,9 @@ def _decode_eventscr_ir(
     unit_ir_maps: Mapping[int, Mapping[str, Mapping[str, Any]]] | None = None,
     global_event_ir: Mapping[str, tuple[int, Mapping[str, Any]]] | None = None,
     called_targets_out: set[tuple[int, str]] | None = None,
+    asmc_queue_safe: Any = None,
+    asmc_slot_c_safe: Any = None,
+    strict_unknown_queue: bool = False,
 ) -> tuple[
     list[dict[str, Any]],
     list[dict[str, Any]],
@@ -1528,15 +1561,17 @@ def _decode_eventscr_ir(
     root_ir = _get_ir(root_unit, root_symbol)
     labels_cache: dict[tuple[int, str], dict[int, int]] = {}
 
-    def _labels_for(unit_id: int, sym: str) -> dict[int, int]:
-        key = (unit_id, sym)
+    def _labels_for(unit_id: int, sym: str, entry_pc: int = 0) -> dict[int, int]:
+        key = (unit_id, sym, entry_pc)
         cached = labels_cache.get(key)
         if cached is not None:
             return cached
         tbl: dict[int, int] = {}
-        for pos, inst in enumerate(_get_ir(unit_id, sym)["insts"]):
-            if inst[0] == 0x08:  # EV_CMD_LABEL
-                tbl[inst[2]] = pos
+        insts_list = _get_ir(unit_id, sym)["insts"]
+        for pos in range(entry_pc, len(insts_list)):
+            inst = insts_list[pos]
+            if inst[0] == 0x08:  # EV_CMD_LABEL (Event09_Goto searches from pEventStart = entry_pc)
+                tbl.setdefault(inst[2], pos)
         labels_cache[key] = tbl
         return tbl
 
@@ -1571,6 +1606,7 @@ def _decode_eventscr_ir(
     live_set: set[int] = {2, 3}
     if tracks_queue:
         live_set.add(1)
+        live_set.add(0xD)
         for runit, rsym in reachable_scripts:
             for rinst in _get_ir(runit, rsym)["insts"]:
                 if rinst[0] == 0x07 and rinst[1] == 0 and rinst[2] in _TRACKED_EVENT_SLOTS:
@@ -1597,10 +1633,10 @@ def _decode_eventscr_ir(
                                 changed = True
     live_slots = frozenset(live_set)
 
-    # State: (cur_unit, cur_sym, pc, call_stack, target_id, start_kind, cont, skipped,
-    #         active_mode, text_mode, slots, queue, slot_c_asmc)
+    # State: (cur_unit, cur_sym, pc, cur_entry_pc, call_stack, target_id, start_kind,
+    #         cont, skipped, active_mode, text_mode, slots, queue, slot_c_asmc)
     initial = (
-        root_unit, root_symbol, 0, (), None, None, 0, False,
+        root_unit, root_symbol, 0, 0, (), None, None, 0, False,
         int(EventTextMode.TALK), int(EventTextMode.TALK), (), (), None,
     )
     stack = [initial]
@@ -1655,7 +1691,7 @@ def _decode_eventscr_ir(
             continue
         visited.add(state)
         (
-            cur_unit, cur_sym, pc, call_stack, target_id, start_kind, cont, skipped,
+            cur_unit, cur_sym, pc, cur_entry_pc, call_stack, target_id, start_kind, cont, skipped,
             active_mode, text_mode, slots, queue, slot_c_asmc,
         ) = state
         steps += 1
@@ -1673,10 +1709,10 @@ def _decode_eventscr_ir(
                     f"(0x{cur_ir['undecodable_val']:08X})"
                 )
             if call_stack:
-                ret_unit, ret_sym, ret_pc = call_stack[-1]
+                ret_unit, ret_sym, ret_pc, ret_entry_pc = call_stack[-1]
                 stack.append((
-                    ret_unit, ret_sym, ret_pc, call_stack[:-1], target_id, start_kind, cont, skipped,
-                    active_mode, text_mode, slots, queue, slot_c_asmc,
+                    ret_unit, ret_sym, ret_pc, ret_entry_pc, call_stack[:-1], target_id, start_kind,
+                    cont, skipped, active_mode, text_mode, slots, queue, slot_c_asmc,
                 ))
             else:
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
@@ -1692,19 +1728,31 @@ def _decode_eventscr_ir(
         slot2 = _slot_get(slots, 2)
         slot3 = _slot_get(slots, 3)
 
-        if cmd in _SLOT_C_WRITE_CMDS or 0x80 <= cmd <= 0xCF:
+        if cmd in _SLOT_C_WRITE_CMDS or (cmd == 0x0F and sub == 0):
             next_slots = _slot_set(next_slots, 0xC, None, live_slots=live_slots)
             next_slot_c_asmc = None
         if cmd in _SLOT_D_WRITE_CMDS:
             next_slots = _slot_set(next_slots, 0xD, None, live_slots=live_slots)
+
+        def _reconcile_queue_slot_d(cur_q: tuple[Any, ...], new_len: Any) -> tuple[Any, ...]:
+            if not tracks_queue:
+                return cur_q
+            if new_len == 0:
+                return ()
+            q_unk = bool(
+                cur_q and isinstance(cur_q[0], tuple) and cur_q[0][0] == _UNKNOWN_QUEUE_TAG
+            )
+            if not q_unk and isinstance(new_len, int) and 0 < new_len <= len(cur_q):
+                return cur_q[:new_len]
+            return ((_UNKNOWN_QUEUE_TAG, "EVT_SLOT_D"),)
 
         if cmd == 0x05:  # EV_CMD_SVAL
             val = None if (has_rel or extra0 is None) else extra0
             next_slots = _slot_set(next_slots, arg0, val, live_slots=live_slots)
             if arg0 == 0xC:
                 next_slot_c_asmc = None
-            elif arg0 == 0xD and val == 0:
-                next_queue = ()
+            elif arg0 == 0xD:
+                next_queue = _reconcile_queue_slot_d(next_queue, val)
         elif cmd == 0x06:  # EV_CMD_SLOT_OP (dest=arg0&F, src1=(arg0>>4)&F, src2=(arg0>>8)&F)
             dest_slot = arg0 & 0xF
             src1 = (arg0 >> 4) & 0xF
@@ -1722,30 +1770,51 @@ def _decode_eventscr_ir(
             next_slots = _slot_set(next_slots, dest_slot, op_res, live_slots=live_slots)
             if dest_slot == 0xC:
                 next_slot_c_asmc = None
+            elif dest_slot == 0xD:
+                next_queue = _reconcile_queue_slot_d(next_queue, op_res)
         elif cmd == 0x07 and tracks_queue:  # EV_CMD_SLOT_QUEUE
+            queue_is_unknown = bool(
+                next_queue
+                and isinstance(next_queue[0], tuple)
+                and next_queue[0][0] == _UNKNOWN_QUEUE_TAG
+            )
             if sub == 1:  # SAVETOQUEUE (push slot 1)
-                if len(next_queue) < max_queue_len:
+                if not queue_is_unknown and len(next_queue) < max_queue_len:
                     pushed_val = (
                         slot1
                         if has_dequeue or len(next_queue) in tut_msg_positions
                         else None
                     )
                     next_queue = (*next_queue, pushed_val)
-            elif sub == 0:  # SENQUEUE
-                pushed = _slot_get(slots, arg0)
-                if pushed is None and arg0 == 0xC:
-                    pushed = (_SLOT_C_TAG, slot_c_asmc, ())
-                if len(next_queue) < max_queue_len:
-                    pushed_val = (
-                        pushed
-                        if has_dequeue or len(next_queue) in tut_msg_positions
-                        else None
+                    next_slots = _slot_set(
+                        next_slots, 0xD, len(next_queue), live_slots=live_slots
                     )
-                    next_queue = (*next_queue, pushed_val)
+            elif sub == 0:  # SENQUEUE
+                if not queue_is_unknown:
+                    pushed = _slot_get(slots, arg0)
+                    if pushed is None and arg0 == 0xC:
+                        pushed = (_SLOT_C_TAG, slot_c_asmc, ())
+                    if len(next_queue) < max_queue_len:
+                        pushed_val = (
+                            pushed
+                            if has_dequeue or len(next_queue) in tut_msg_positions
+                            else None
+                        )
+                        next_queue = (*next_queue, pushed_val)
+                        next_slots = _slot_set(
+                            next_slots, 0xD, len(next_queue), live_slots=live_slots
+                        )
             elif sub == 2:  # SDEQUEUE
-                popped = next_queue[0] if next_queue else None
-                next_queue = next_queue[1:] if next_queue else ()
+                if queue_is_unknown:
+                    popped = next_queue[0]
+                else:
+                    popped = next_queue[0] if next_queue else None
+                    next_queue = next_queue[1:] if next_queue else ()
                 next_slots = _slot_set(next_slots, arg0, popped, live_slots=live_slots)
+                if not queue_is_unknown and arg0 != 0xD:
+                    next_slots = _slot_set(
+                        next_slots, 0xD, len(next_queue), live_slots=live_slots
+                    )
                 if arg0 == 0xC:
                     next_slot_c_asmc = None
         elif cmd == 0x07 and sub == 2:  # SDEQUEUE without queue tracking
@@ -1760,12 +1829,19 @@ def _decode_eventscr_ir(
                 if call_target
                 else None
             )
-            if (
-                resolved_callee is not None
-                and len(call_stack) < _MAX_EVENT_CALL_DEPTH
-                and resolved_callee != (cur_unit, cur_sym)
-                and all((frame[0], frame[1]) != resolved_callee for frame in call_stack)
-            ):
+            if resolved_callee is not None:
+                if len(call_stack) >= _MAX_EVENT_CALL_DEPTH:
+                    raise CompiledInputError(
+                        f"event {cur_sym}: CALL to {resolved_callee[1]} exceeded maximum "
+                        f"call depth ({_MAX_EVENT_CALL_DEPTH}) and cannot be statically admitted"
+                    )
+                if resolved_callee == (cur_unit, cur_sym) or any(
+                    (frame[0], frame[1]) == resolved_callee for frame in call_stack
+                ):
+                    raise CompiledInputError(
+                        f"event {cur_sym}: recursive CALL to {resolved_callee[1]} "
+                        "cannot be statically admitted"
+                    )
                 callee_unit, callee_sym = resolved_callee
                 entry_pc = 0
                 if call_entry_off:
@@ -1780,8 +1856,8 @@ def _decode_eventscr_ir(
                 if called_targets_out is not None:
                     called_targets_out.add(resolved_callee)
                 stack.append((
-                    callee_unit, callee_sym, entry_pc,
-                    (*call_stack, (cur_unit, cur_sym, pc + 1)),
+                    callee_unit, callee_sym, entry_pc, entry_pc,
+                    (*call_stack, (cur_unit, cur_sym, pc + 1, cur_entry_pc)),
                     target_id, start_kind, cont, skipped,
                     active_mode, text_mode, next_slots, next_queue, next_slot_c_asmc,
                 ))
@@ -1808,6 +1884,12 @@ def _decode_eventscr_ir(
                                 f"event {root_symbol}: TutEventExecType0 depends on unsupported "
                                 f"arithmetic over EVT_SLOT_C from {q_msg[1] or '<unknown>'}"
                             )
+                        if isinstance(q_msg, tuple) and q_msg[0] == _UNKNOWN_QUEUE_TAG:
+                            if strict_unknown_queue or q_msg[1] == "EVT_SLOT_D":
+                                raise CompiledInputError(
+                                    f"event {root_symbol}: TutEventExecType0 consumes event queue after "
+                                    f"unreconstructable queue mutation ({q_msg[1] or '<unknown>'})"
+                                )
                         if isinstance(q_msg, int):
                             q_id = q_msg & 0xFFFF
                             if q_id != 0:
@@ -1845,6 +1927,12 @@ def _decode_eventscr_ir(
                             f"event {root_symbol}: TutEventExecType1 depends on unsupported "
                             f"arithmetic over EVT_SLOT_C from {q_msg[1] or '<unknown>'}"
                         )
+                    if isinstance(q_msg, tuple) and q_msg[0] == _UNKNOWN_QUEUE_TAG:
+                        if strict_unknown_queue or q_msg[1] == "EVT_SLOT_D":
+                            raise CompiledInputError(
+                                f"event {root_symbol}: TutEventExecType1 consumes event queue after "
+                                f"unreconstructable queue mutation ({q_msg[1] or '<unknown>'})"
+                            )
                     if isinstance(q_msg, int):
                         q_id = q_msg & 0xFFFF
                         if q_id != 0:
@@ -1885,6 +1973,12 @@ def _decode_eventscr_ir(
                         f"event {root_symbol}: Text_BG depends on unsupported arithmetic over "
                         f"EVT_SLOT_C from {slot3[1] or '<unknown>'}"
                     )
+                if isinstance(slot3, tuple) and slot3[0] == _UNKNOWN_QUEUE_TAG:
+                    if strict_unknown_queue or slot3[1] == "EVT_SLOT_D":
+                        raise CompiledInputError(
+                            f"event {root_symbol}: Text_BG consumes event queue after "
+                            f"unreconstructable queue mutation ({slot3[1] or '<unknown>'})"
+                        )
                 if isinstance(slot3, int):
                     slot3_id = slot3 & 0xFFFF
                     if slot3_id != 0:
@@ -1908,8 +2002,22 @@ def _decode_eventscr_ir(
             else:
                 next_slots, next_queue, next_slot_c_asmc = (), (), None
         elif cmd == 0x0D:  # ASMC (0x0B ENQUEUE_CALL queues an event without altering slots)
-            next_slots, next_queue = (), ()
-            next_slot_c_asmc = call_target
+            if asmc_slot_c_safe is not None and asmc_slot_c_safe(cur_unit, call_target):
+                # Proven non-Slot-C-writing ASMC preserves both concrete slot C values
+                # and the reaching Slot-C producer callback.
+                sc_val = _slot_get(slots, 0xC)
+                next_slots = _slot_set((), 0xC, sc_val, live_slots=live_slots) if sc_val is not None else ()
+                next_slot_c_asmc = slot_c_asmc
+            else:
+                next_slots = ()
+                next_slot_c_asmc = call_target
+            if tracks_queue:
+                if asmc_queue_safe is not None and asmc_queue_safe(cur_unit, call_target):
+                    next_queue = queue
+                else:
+                    next_queue = ((_UNKNOWN_QUEUE_TAG, call_target),)
+            else:
+                next_queue = ()
         elif cmd == 0x1A:  # EV_CMD_SETTEXTTYPE
             next_mode = sub if sub <= 5 else int(EventTextMode.TALK)
             if (
@@ -1922,49 +2030,63 @@ def _decode_eventscr_ir(
             active_mode = next_mode
         elif cmd == 0x1B:  # EV_CMD_DISPLAYTEXT
             if sub in (0, 1):  # TEXTSHOW / TEXTSHOW2
-                _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
                 kind = "TEXTSHOW" if sub == 0 else "EvtTextShow2"
-                dynamic = is_dynamic_event_message(kind, arg0)
-                resolved_id = arg0
-                slot_c_used = False
-                slot_c_origin: str | None = None
-                slot_c_ops: tuple[Any, ...] = ()
-                if dynamic:
-                    if slot2 == _WIDENED_SLOT:
-                        raise CompiledInputError(
-                            f"event {root_symbol}: {kind} slot 2 operand widened across loop bound "
-                            "and cannot be statically admitted"
-                        )
-                    if isinstance(slot2, tuple) and slot2[0] == _SLOT_C_BAD_OP_TAG:
-                        raise CompiledInputError(
-                            f"event {root_symbol}: {kind} depends on unsupported arithmetic over "
-                            f"EVT_SLOT_C from {slot2[1] or '<unknown>'}"
-                        )
-                    if isinstance(slot2, int):
-                        # Event1B_TEXTSHOW narrows gEventSlots[2] to unsigned 16-bit (src/eventscr.c:1030).
-                        resolved_id = slot2 & 0xFFFF
-                        dynamic = False
-                    elif isinstance(slot2, tuple) and slot2[0] == _SLOT_C_TAG:
-                        slot_c_used = True
-                        slot_c_origin = slot2[1]
-                        slot_c_ops = slot2[2]
-                if resolved_id != 0:
-                    messages.add((
-                        kind, resolved_id, dynamic, slot_c_used, slot_c_origin, slot_c_ops,
-                        active_mode,
-                    ))
-                if slot_c_used:
-                    target_id = (_SLOT_C_TAG, slot_c_origin, slot_c_ops)
-                    start_kind = kind
-                elif not dynamic and resolved_id != 0:
-                    target_id = resolved_id
-                    start_kind = kind
+                if arg0 == 0:
+                    # Event1B_TEXTSHOW treats literal 0 as an immediate no-op without
+                    # reading slot 2 or clearing the active continuation (src/eventscr.c:1032).
+                    pass
                 else:
-                    target_id = None
-                    start_kind = None
-                text_mode = active_mode
-                cont = 0
-                skipped = False
+                    dynamic = 0x8000 <= arg0 <= 0xFFFF
+                    resolved_id = arg0
+                    slot_c_used = False
+                    slot_c_origin: str | None = None
+                    slot_c_ops: tuple[Any, ...] = ()
+                    if dynamic:
+                        if slot2 == _WIDENED_SLOT:
+                            raise CompiledInputError(
+                                f"event {root_symbol}: {kind} slot 2 operand widened across loop bound "
+                                "and cannot be statically admitted"
+                            )
+                        if isinstance(slot2, tuple) and slot2[0] == _SLOT_C_BAD_OP_TAG:
+                            raise CompiledInputError(
+                                f"event {root_symbol}: {kind} depends on unsupported arithmetic over "
+                                f"EVT_SLOT_C from {slot2[1] or '<unknown>'}"
+                            )
+                        if isinstance(slot2, tuple) and slot2[0] == _UNKNOWN_QUEUE_TAG:
+                            if strict_unknown_queue or slot2[1] == "EVT_SLOT_D":
+                                raise CompiledInputError(
+                                    f"event {root_symbol}: {kind} consumes event queue after "
+                                    f"unreconstructable queue mutation ({slot2[1] or '<unknown>'})"
+                                )
+                        if isinstance(slot2, int):
+                            # Event1B_TEXTSHOW narrows gEventSlots[2] to unsigned 16-bit (src/eventscr.c:1030).
+                            resolved_id = slot2 & 0xFFFF
+                            dynamic = False
+                        elif isinstance(slot2, tuple) and slot2[0] == _SLOT_C_TAG:
+                            slot_c_used = True
+                            slot_c_origin = slot2[1]
+                            slot_c_ops = slot2[2]
+                    if not dynamic and not slot_c_used and resolved_id == 0:
+                        # Slot-resolved 0 is also a no-op preserving the active continuation.
+                        pass
+                    else:
+                        _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
+                        messages.add((
+                            kind, resolved_id, dynamic, slot_c_used, slot_c_origin, slot_c_ops,
+                            active_mode,
+                        ))
+                        if slot_c_used:
+                            target_id = (_SLOT_C_TAG, slot_c_origin, slot_c_ops)
+                            start_kind = kind
+                        elif not dynamic:
+                            target_id = resolved_id
+                            start_kind = kind
+                        else:
+                            target_id = None
+                            start_kind = None
+                        text_mode = active_mode
+                        cont = 0
+                        skipped = False
             elif sub == 2:  # REMA
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
                 target_id, start_kind, cont, skipped = None, None, 0, False
@@ -2004,6 +2126,12 @@ def _decode_eventscr_ir(
                             f"event {root_symbol}: {kind} depends on unsupported arithmetic over "
                             f"EVT_SLOT_C from {slot2[1] or '<unknown>'}"
                         )
+                    if isinstance(slot2, tuple) and slot2[0] == _UNKNOWN_QUEUE_TAG:
+                        if strict_unknown_queue or slot2[1] == "EVT_SLOT_D":
+                            raise CompiledInputError(
+                                f"event {root_symbol}: {kind} consumes event queue after "
+                                f"unreconstructable queue mutation ({slot2[1] or '<unknown>'})"
+                            )
                     if isinstance(slot2, int):
                         # Event3A_DisplayPopup stores gEventSlots[2] in `s16 textId` (src/eventscr.c:3715).
                         raw16 = slot2 & 0xFFFF
@@ -2040,16 +2168,16 @@ def _decode_eventscr_ir(
             portraits.add(("WM_CLEARPORTRAIT", arg0, -1))
         elif cmd == 0x01:  # EV_CMD_END (ENDA=sub 0 returns from CALL; ENDB=sub 1 exits all)
             if sub == 0 and call_stack:
-                ret_unit, ret_sym, ret_pc = call_stack[-1]
+                ret_unit, ret_sym, ret_pc, ret_entry_pc = call_stack[-1]
                 stack.append((
-                    ret_unit, ret_sym, ret_pc, call_stack[:-1], target_id, start_kind, cont, skipped,
-                    active_mode, text_mode, next_slots, next_queue, next_slot_c_asmc,
+                    ret_unit, ret_sym, ret_pc, ret_entry_pc, call_stack[:-1], target_id, start_kind,
+                    cont, skipped, active_mode, text_mode, next_slots, next_queue, next_slot_c_asmc,
                 ))
             else:
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
             continue
         elif cmd == 0x09:  # EV_CMD_GOTO
-            dest = _labels_for(cur_unit, cur_sym).get(arg0)
+            dest = _labels_for(cur_unit, cur_sym, cur_entry_pc).get(arg0)
             if dest is not None:
                 dest_pc = dest + 1
                 edge_slots = (
@@ -2058,8 +2186,8 @@ def _decode_eventscr_ir(
                     else next_slots
                 )
                 stack.append((
-                    cur_unit, cur_sym, dest_pc, call_stack, target_id, start_kind, cont, skipped,
-                    active_mode, text_mode, edge_slots, next_queue, next_slot_c_asmc,
+                    cur_unit, cur_sym, dest_pc, cur_entry_pc, call_stack, target_id, start_kind,
+                    cont, skipped, active_mode, text_mode, edge_slots, next_queue, next_slot_c_asmc,
                 ))
             else:
                 _emit_continuation(target_id, start_kind, cont, skipped, text_mode)
@@ -2085,7 +2213,7 @@ def _decode_eventscr_ir(
                             taken_skip = True
                         elif sub == 0:
                             taken_skip = False
-            dest = _labels_for(cur_unit, cur_sym).get(arg0)
+            dest = _labels_for(cur_unit, cur_sym, cur_entry_pc).get(arg0)
             if known_branch is not False and dest is not None:
                 dest_pc = dest + 1
                 edge_slots = (
@@ -2094,21 +2222,21 @@ def _decode_eventscr_ir(
                     else next_slots
                 )
                 stack.append((
-                    cur_unit, cur_sym, dest_pc, call_stack, target_id, start_kind, cont,
-                    skipped or (taken_skip is True),
+                    cur_unit, cur_sym, dest_pc, cur_entry_pc, call_stack, target_id, start_kind,
+                    cont, skipped or (taken_skip is True),
                     active_mode, text_mode, edge_slots, next_queue, next_slot_c_asmc,
                 ))
             if known_branch is not True:
                 stack.append((
-                    cur_unit, cur_sym, pc + 1, call_stack, target_id, start_kind, cont,
-                    skipped or (taken_skip is False),
+                    cur_unit, cur_sym, pc + 1, cur_entry_pc, call_stack, target_id, start_kind,
+                    cont, skipped or (taken_skip is False),
                     active_mode, text_mode, next_slots, next_queue, next_slot_c_asmc,
                 ))
             continue
 
         stack.append((
-            cur_unit, cur_sym, pc + 1, call_stack, target_id, start_kind, cont, skipped,
-            active_mode, text_mode, next_slots, next_queue, next_slot_c_asmc,
+            cur_unit, cur_sym, pc + 1, cur_entry_pc, call_stack, target_id, start_kind, cont,
+            skipped, active_mode, text_mode, next_slots, next_queue, next_slot_c_asmc,
         ))
 
     def _msg_rec(
@@ -3505,6 +3633,8 @@ def _parse_tree_original(
     list[dict[str, Any]],
     list[str],
     dict[str, list[str]],
+    list[str],
+    list[str],
 ]:
     direct_calls: list[dict[str, Any]] = []
     shop_calls: list[dict[str, Any]] = []
@@ -3518,6 +3648,8 @@ def _parse_tree_original(
     event_slot_c_calls: list[dict[str, Any]] = []
     defined_functions: list[str] = []
     function_calls: dict[str, list[str]] = {}
+    queue_mutating_functions: set[str] = set()
+    slot_c_mutating_functions: set[str] = set()
     valid_map = valid_struct_fields or {}
     excluded_map = excluded_struct_fields or {}
     nested_types = member_struct_types or {}
@@ -3574,6 +3706,10 @@ def _parse_tree_original(
             })
             if callees:
                 function_calls[caller_fn] = callees
+            if _QUEUE_MUTATION_RE.search(masked_block):
+                queue_mutating_functions.add(caller_fn)
+            if _SLOT_C_MUTATION_RE.search(masked_block):
+                slot_c_mutating_functions.add(caller_fn)
         scopes = _compute_lexical_scopes(block)
         default_scope = (0, len(block))
 
@@ -3600,7 +3736,7 @@ def _parse_tree_original(
         struct_decl_matches = list(_LOCAL_DECL_STRUCT_RE.finditer(masked_block))
         struct_init_matches = list(
             re.finditer(
-                r"\b(?:struct|union)\s+([A-Za-z_]\w*)\s+([A-Za-z_]\w*)\s*(?:\[[^\]]*\]\s*)*=\s*\{",
+                r"\b(?:struct|union)\s+([A-Za-z_]\w*)\s+(?:(?:const|volatile|restrict)\s+)*([A-Za-z_][\w.]*)\s*(?:\[[^\]]*\]\s*)*=\s*\{",
                 masked_block,
             )
         )
@@ -3950,28 +4086,45 @@ def _parse_tree_original(
 
             cg_viewport_px: int | None = None
             cg_viewport_unresolved: str | None = None
+            cg_auto_size: bool = False
             helpbox_items: list[int] | None = None
             helpbox_item_unresolved: str | None = None
             if func_name == "StartCgText" and len(raw_args) > 2:
-                width_vals = _eval_finite_int_expr(raw_args[2])
-                height_vals = (
+                def _to_s8(v: int) -> int:
+                    b = v & 0xFF
+                    return b - 0x100 if (b & 0x80) else b
+
+                raw_w_vals = _eval_finite_int_expr(raw_args[2])
+                raw_h_vals = (
                     _eval_finite_int_expr(raw_args[3]) if len(raw_args) > 3 else None
                 )
-                # CgText_Init (src/cgtext.c:297-309) recomputes both dimensions via
-                # GetCgTextBoxDimensions whenever either boxWidth < 0 or boxHeight < 0.
+                # StartCgText stores width/height into s8 boxWidth/boxHeight (include/cgtext.h,
+                # src/cgtext.c:651-652) before CgText_Init checks `< 0` and initializes
+                # `for (i = 0; i <= boxHeight / 2; i++) InitSpriteText(proc->pTexts[i])`
+                # over the 6-entry gCgTextSt.texts[6] array (src/cgtext.c:356-358).
+                width_vals = [_to_s8(w) for w in raw_w_vals] if raw_w_vals is not None else None
+                height_vals = [_to_s8(h) for h in raw_h_vals] if raw_h_vals is not None else None
+                all_auto_width = bool(width_vals) and all(w < 0 for w in width_vals)
                 all_auto_height = bool(height_vals) and all(h < 0 for h in height_vals)
                 any_auto_height = bool(height_vals) and any(h < 0 for h in height_vals)
-                if width_vals is None:
-                    if all_auto_height:
-                        cg_viewport_px = _CG_AUTO_MAX_PIXELS
-                    else:
-                        cg_viewport_unresolved = raw_args[2].strip()
-                elif any(w == 0 for w in width_vals) and not all_auto_height:
+                if not all_auto_width and height_vals is None and len(raw_args) > 3:
+                    cg_viewport_unresolved = f"height {raw_args[3].strip()}"
+                elif not all_auto_width and height_vals is not None and any(
+                    h >= 0 and (h // 2) >= 6 for h in height_vals
+                ):
+                    cg_viewport_unresolved = (
+                        f"height {raw_args[3].strip()} (exceeds 6-slot CgTextSt.texts capacity)"
+                    )
+                elif all_auto_height:
+                    cg_viewport_px = _CG_AUTO_MAX_PIXELS
+                    cg_auto_size = True
+                elif width_vals is None or any(w == 0 for w in width_vals):
                     cg_viewport_unresolved = raw_args[2].strip()
                 else:
                     cand_px = [w * 8 for w in width_vals if w > 0]
                     if any(w < 0 for w in width_vals) or any_auto_height:
                         cand_px.append(_CG_AUTO_MAX_PIXELS)
+                        cg_auto_size = True
                     if cand_px:
                         cg_viewport_px = min(cand_px)
                     else:
@@ -4011,21 +4164,40 @@ def _parse_tree_original(
                 if assign_m is not None:
                     assigned_var = assign_m.group(1)
                     if assigned_var not in ("return", "case"):
-                        reassign_m = re.search(
-                            rf"(?<![.\w>])\b{re.escape(assigned_var)}\b\s*=(?!=)",
-                            masked_block[close_idx + 1 :],
+                        call_scope_set = set(call_enclosing)
+                        assign_inner = call_enclosing[0] if call_enclosing else default_scope
+                        use_limit = len(masked_block)
+                        reassign_re = re.compile(
+                            rf"(?<![.\w>])\b{re.escape(assigned_var)}\b\s*=(?!=)"
                         )
-                        use_limit = (
-                            close_idx + 1 + reassign_m.start()
-                            if reassign_m is not None
-                            else len(masked_block)
-                        )
+                        for rm in reassign_re.finditer(masked_block, close_idx + 1):
+                            rm_abs = rm.start()
+                            rm_scope = _innermost_scope(rm_abs)
+                            if rm_scope not in call_scope_set:
+                                # Reassignment in a sibling branch (e.g. `else { str = ...; }`)
+                                # does not kill this reaching definition at the post-branch join.
+                                continue
+                            rm_sep = max(
+                                masked_block.rfind(";", 0, rm_abs),
+                                masked_block.rfind("{", 0, rm_abs),
+                                masked_block.rfind("}", 0, rm_abs),
+                            )
+                            if re.match(r"^\s*else\b", masked_block[rm_sep + 1 : rm_abs]):
+                                continue
+                            use_limit = rm_abs
+                            break
                         var_use_re = re.compile(
                             rf"(?<![.\w>])\b{re.escape(assigned_var)}\b(?!\s*(?:\.|->|\())"
                         )
                         for s_open, s_close, e_fn, e_role in enclosing_getstring_spans:
                             if close_idx < s_open < use_limit:
-                                if var_use_re.search(masked_block[s_open + 1 : s_close]):
+                                use_scope = _innermost_scope(s_open)
+                                # Reachable if in the same/inner block OR in an enclosing scope
+                                # after our branch joins (never inside a disjoint sibling branch).
+                                if (
+                                    use_scope in call_scope_set
+                                    or (assign_inner[0] <= s_open <= assign_inner[1])
+                                ) and var_use_re.search(masked_block[s_open + 1 : s_close]):
                                     pair = [e_fn, e_role]
                                     if pair not in enclosing_renderers:
                                         enclosing_renderers.append(pair)
@@ -4085,6 +4257,8 @@ def _parse_tree_original(
                             call_entry["viewport_px"] = cg_viewport_px
                         if cg_viewport_unresolved is not None:
                             call_entry["viewport_unresolved"] = cg_viewport_unresolved
+                        if cg_auto_size:
+                            call_entry["cg_auto_size"] = True
                         if helpbox_items is not None:
                             call_entry["helpbox_items"] = helpbox_items
                             call_entry["helpbox_item"] = helpbox_items[0]
@@ -4156,6 +4330,8 @@ def _parse_tree_original(
                         ref_entry["viewport_px"] = cg_viewport_px
                     if cg_viewport_unresolved is not None:
                         ref_entry["viewport_unresolved"] = cg_viewport_unresolved
+                    if cg_auto_size:
+                        ref_entry["cg_auto_size"] = True
                     if helpbox_items is not None:
                         ref_entry["helpbox_items"] = helpbox_items
                         ref_entry["helpbox_item"] = helpbox_items[0]
@@ -4359,6 +4535,8 @@ def _parse_tree_original(
         dedup_slotc,
         sorted(set(defined_functions)),
         function_calls,
+        sorted(queue_mutating_functions),
+        sorted(slot_c_mutating_functions),
     )
 
 
@@ -4500,6 +4678,8 @@ def observe_compile_unit(
             event_slot_c_calls,
             tree_defined_functions,
             function_calls,
+            queue_mutating_functions,
+            slot_c_mutating_functions,
         ) = _parse_tree_original(
             dump_text,
             valid_struct_fields=valid_struct_fields,
@@ -4748,15 +4928,52 @@ def observe_compile_unit(
         local_callees: dict[str, set[str]] = {}
         local_callers: dict[str, set[str]] = {}
         direct_ext_callers: set[str] = set()
+        ev_direct_asmc: set[str] = set()
+        ev_direct_queue: set[str] = set()
+        ev_direct_slotc_read: set[str] = set()
         for ev_name, ev_ir in unit_event_ir.items():
             for inst in ev_ir["insts"]:
-                if inst[0] == 0x0A and inst[5] and inst[5] not in _BUILTIN_EVENT_CALLS:
+                if inst[0] == 0x0D:
+                    ev_direct_asmc.add(ev_name)
+                elif inst[0] == 0x07:
+                    ev_direct_queue.add(ev_name)
+                    if inst[1] == 0 and inst[2] == 0xC:
+                        ev_direct_slotc_read.add(ev_name)
+                elif inst[0] == 0x06:
+                    if ((inst[2] >> 4) & 0xF) == 0xC or ((inst[2] >> 8) & 0xF) == 0xC:
+                        ev_direct_slotc_read.add(ev_name)
+                elif inst[0] == 0x0A and inst[5] and inst[5] not in _BUILTIN_EVENT_CALLS:
                     callee = inst[5]
+                    if callee in ("EventScr_Tutorial_Exec0", "EventScr_Tutorial_Exec1"):
+                        ev_direct_queue.add(ev_name)
                     if callee in unit_event_ir:
                         local_callees.setdefault(ev_name, set()).add(callee)
                         local_callers.setdefault(callee, set()).add(ev_name)
                     else:
                         direct_ext_callers.add(ev_name)
+        # Compute replay eligibility across reachable local CALLs so parents that
+        # split queue pushes/ASMC/dequeues or ASMC/Slot-C reads into local helpers
+        # are always replayed with the full cross-unit ASMC mutation oracles.
+        for ev_name in unit_event_ir:
+            seen_loc: set[str] = set()
+            lstack = [ev_name]
+            reaches_asmc = False
+            reaches_queue_or_slotc = False
+            while lstack:
+                cur_loc = lstack.pop()
+                if cur_loc in seen_loc:
+                    continue
+                seen_loc.add(cur_loc)
+                if cur_loc in ev_direct_asmc:
+                    reaches_asmc = True
+                if cur_loc in ev_direct_queue or cur_loc in ev_direct_slotc_read:
+                    reaches_queue_or_slotc = True
+                if reaches_asmc and reaches_queue_or_slotc:
+                    direct_ext_callers.add(ev_name)
+                    break
+                for c_loc in local_callees.get(cur_loc, ()):
+                    if c_loc not in seen_loc:
+                        lstack.append(c_loc)
 
         external_call_event_roots_set: set[str] = set()
         rev_stack = list(direct_ext_callers)
@@ -4918,6 +5135,8 @@ def observe_compile_unit(
         "event_slot_c_targets": event_slot_c_targets,
         "event_slot_c_calls": event_slot_c_calls,
         "function_calls": function_calls,
+        "queue_mutating_functions": queue_mutating_functions,
+        "slot_c_mutating_functions": slot_c_mutating_functions,
         "defined_functions": sorted(defined_functions),
         "local_defined_functions": sorted(local_defined_functions),
         "global_defined_functions": sorted(global_defined_functions),
@@ -4979,9 +5198,9 @@ def write_unit_observation(
 
 
 def _depfile_prereqs_are_fresh(depfile_path: Path, obs_mtime_ns: int, source_root: Path) -> bool:
-    """Return False if any prerequisite in the first Make .d rule is missing or newer than obs."""
+    """Return False if the sibling Make .d depfile is missing or any prerequisite in its first rule is missing/newer than obs."""
     if not depfile_path.is_file():
-        return True
+        return False
     try:
         raw = depfile_path.read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -5370,6 +5589,9 @@ def _build_slot_c_callback_resolver(
                 tu_recs = [r for oi in legacy_fn_def_units[asmc] for r in recs_by_obs.get(oi, ())]
                 if tu_recs:
                     selected = tu_recs
+            else:
+                # Unknown/uncompiled named ASMC callback has no resolvable producer.
+                selected = []
         if selected is None:
             selected = all_recs
         expanded: list[tuple[str, int]] = []
@@ -5410,17 +5632,19 @@ def _resolve_slot_c_text_bindings(
         for ev in eff_msgs:
             if not ev.get("slot_c_consumer"):
                 continue
-            candidates = resolve_cb(obs_idx, ev.get("slot_c_asmc"))
+            sc_asmc = ev.get("slot_c_asmc")
+            candidates = resolve_cb(obs_idx, sc_asmc)
             ev_sym = str(ev.get("symbol", ""))
             ev_kind = str(ev.get("kind", "TEXTSHOW"))
             tmode = int(ev.get("text_mode", int(EventTextMode.TUTORIAL_BOX)))
+            if sc_asmc and not candidates:
+                raise CompiledInputError(
+                    f"{obs['selected_source']}: event {ev_sym} {ev_kind} consumes EVT_SLOT_C "
+                    f"from {sc_asmc} with no resolvable SetEventSlotC producer"
+                )
             sc_ops = ev.get("slot_c_ops")
             for call_src, val in candidates:
-                eff_val = (
-                    _apply_slot_c_ops(val, sc_ops, kind=ev_kind, symbol=ev_sym)
-                    if sc_ops
-                    else val
-                )
+                eff_val = _apply_slot_c_ops(val, sc_ops, kind=ev_kind, symbol=ev_sym)
                 sig = (call_src, eff_val, ev_sym, ev_kind, tmode)
                 if sig not in seen:
                     seen.add(sig)
@@ -5496,12 +5720,15 @@ def extract_renderer_observations(
     ending_targets: set[int] = set()
     helpbox_max_lines: dict[int, int] = {}
     direct_system: dict[int, set[str]] = {}
+    direct_system_widths: dict[int, int] = {}
     direct_single_line_system: dict[int, set[str]] = {}
     direct_talk: dict[int, set[str]] = {}
+    direct_talk_single_line: dict[int, set[str]] = {}
     direct_box: dict[int, set[str]] = {}
     direct_helpbox: dict[int, set[str]] = {}
     direct_cg: dict[int, set[str]] = {}
     direct_cg_widths: dict[int, int] = {}
+    direct_cg_auto_size: set[int] = set()
     direct_subtitle: dict[int, set[str]] = {}
 
     struct_to_surface = {
@@ -5518,6 +5745,7 @@ def extract_renderer_observations(
         arg_index: int | None = None,
         viewport_px: int | None = None,
         viewport_unresolved: str | None = None,
+        cg_auto_size: bool = False,
         helpbox_item: int | None = None,
         helpbox_items: Sequence[int] | None = None,
         helpbox_item_unresolved: str | None = None,
@@ -5571,6 +5799,12 @@ def extract_renderer_observations(
                 direct_single_line_system.setdefault(tid, set()).add(
                     f"{fn} single-line system consumer in {src}"
                 )
+            sys_cap = _DIRECT_SYSTEM_PIXEL_LIMITS.get(fn)
+            if sys_cap is not None:
+                prev_sys = direct_system_widths.get(tid)
+                direct_system_widths[tid] = (
+                    sys_cap if prev_sys is None else min(prev_sys, sys_cap)
+                )
         elif family == "talk":
             direct_talk.setdefault(tid, set()).add(f"{fn} consumer in {src}")
         elif family == "box":
@@ -5608,6 +5842,8 @@ def extract_renderer_observations(
                 direct_cg_widths[tid] = (
                     viewport_px if prev is None else min(prev, viewport_px)
                 )
+            if cg_auto_size:
+                direct_cg_auto_size.add(tid)
 
     # First collect ItemData attributes by item index.
     item_attrs_by_index: dict[int, int] = {}
@@ -5656,6 +5892,10 @@ def extract_renderer_observations(
                 direct_single_line_system.setdefault(val, set()).add(
                     f"{sname}.{fname} single-line system consumer in {src}"
                 )
+            elif (sname, fname) in TALK_SINGLE_LINE_STRUCT_FIELDS and val != 0:
+                direct_talk_single_line.setdefault(val, set()).add(
+                    f"{sname}.{fname} Talk-font label consumer in {src}"
+                )
 
         for call in obs.get("direct_calls", ()):
             _record_renderer_call(
@@ -5665,6 +5905,7 @@ def extract_renderer_observations(
                 arg_index=call.get("arg_index"),
                 viewport_px=call.get("viewport_px"),
                 viewport_unresolved=call.get("viewport_unresolved"),
+                cg_auto_size=bool(call.get("cg_auto_size", False)),
                 helpbox_item=call.get("helpbox_item"),
                 helpbox_items=call.get("helpbox_items"),
                 helpbox_item_unresolved=call.get("helpbox_item_unresolved"),
@@ -5735,6 +5976,7 @@ def extract_renderer_observations(
                         arg_index=ref.get("arg_index"),
                         viewport_px=ref.get("viewport_px"),
                         viewport_unresolved=ref.get("viewport_unresolved"),
+                        cg_auto_size=bool(ref.get("cg_auto_size", False)),
                         helpbox_item=ref.get("helpbox_item"),
                         helpbox_items=ref.get("helpbox_items"),
                         helpbox_item_unresolved=ref.get("helpbox_item_unresolved"),
@@ -5812,16 +6054,83 @@ def extract_renderer_observations(
         "ending_body_targets": frozenset(ending_body_targets),
         "helpbox_max_lines": dict(sorted(helpbox_max_lines.items())),
         "direct_system": {k: tuple(sorted(v)) for k, v in sorted(direct_system.items())},
+        "direct_system_widths": dict(sorted(direct_system_widths.items())),
         "direct_single_line_system": {
             k: tuple(sorted(v)) for k, v in sorted(direct_single_line_system.items())
         },
         "direct_talk": {k: tuple(sorted(v)) for k, v in sorted(direct_talk.items())},
+        "direct_talk_single_line": {
+            k: tuple(sorted(v)) for k, v in sorted(direct_talk_single_line.items())
+        },
         "direct_box": {k: tuple(sorted(v)) for k, v in sorted(direct_box.items())},
         "direct_helpbox": {k: tuple(sorted(v)) for k, v in sorted(direct_helpbox.items())},
         "direct_cg": {k: tuple(sorted(v)) for k, v in sorted(direct_cg.items())},
         "direct_cg_widths": dict(sorted(direct_cg_widths.items())),
+        "direct_cg_auto_size": frozenset(direct_cg_auto_size),
         "direct_subtitle": {k: tuple(sorted(v)) for k, v in sorted(direct_subtitle.items())},
     }
+
+
+def _build_asmc_safe_checker(
+    observations: Sequence[Mapping[str, Any]],
+    *,
+    mutating_field: str,
+):
+    """Return (consumer_obs_idx, fn_name) -> True iff fn_name is proven free of `mutating_field`."""
+    unit_local_fns: dict[int, set[str]] = {}
+    unit_global_fns: dict[int, set[str]] = {}
+    global_fn_units: dict[str, list[int]] = {}
+    unit_mutators: dict[int, set[str]] = {}
+    for oi, obs in enumerate(observations):
+        l_fns = set(obs.get("local_defined_functions", ()))
+        g_fns = set(obs.get("global_defined_functions", ()))
+        unit_local_fns[oi] = l_fns
+        unit_global_fns[oi] = g_fns
+        for fn in g_fns:
+            global_fn_units.setdefault(fn, []).append(oi)
+        unit_mutators[oi] = set(obs.get(mutating_field, ()))
+    cache: dict[tuple[int, str], bool] = {}
+
+    def _is_safe(consumer_oi: int, fn_name: str | None) -> bool:
+        if not fn_name:
+            return False
+        key = (consumer_oi, fn_name)
+        cached = cache.get(key)
+        if cached is not None:
+            return cached
+        if fn_name in unit_local_fns[consumer_oi] or fn_name in unit_global_fns[consumer_oi]:
+            starts = [(consumer_oi, fn_name)]
+        elif fn_name in global_fn_units:
+            starts = [(oi, fn_name) for oi in global_fn_units[fn_name]]
+        else:
+            cache[key] = False
+            return False
+        visited: set[tuple[int, str]] = set()
+        stack = list(starts)
+        while stack:
+            cur_oi, cur_fn = stack.pop()
+            if (cur_oi, cur_fn) in visited:
+                continue
+            visited.add((cur_oi, cur_fn))
+            if cur_fn in unit_mutators[cur_oi]:
+                cache[key] = False
+                return False
+            for callee in observations[cur_oi].get("function_calls", {}).get(cur_fn, ()):
+                if callee in unit_local_fns[cur_oi] or callee in unit_global_fns[cur_oi]:
+                    if (cur_oi, callee) not in visited:
+                        stack.append((cur_oi, callee))
+                elif callee in global_fn_units:
+                    for g_oi in global_fn_units[callee]:
+                        if (g_oi, callee) not in visited:
+                            stack.append((g_oi, callee))
+                else:
+                    # Unknown/uncompiled callee cannot be proven non-mutating.
+                    cache[key] = False
+                    return False
+        cache[key] = True
+        return True
+
+    return _is_safe
 
 
 def validate_compiled_references(
@@ -5981,6 +6290,8 @@ def validate_compiled_references(
             if ev_sym in ev_ir_map:
                 global_event_ir[ev_sym] = (obs_idx, ev_ir_map[ev_sym])
 
+    asmc_queue_safe = _build_asmc_safe_checker(observations, mutating_field="queue_mutating_functions")
+    asmc_slot_c_safe = _build_asmc_safe_checker(observations, mutating_field="slot_c_mutating_functions")
     cross_unit_called_targets: set[tuple[int, str]] = set()
     cross_unit_event_results: dict[tuple[int, str], tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]] = {}
     for obs_idx, obs in enumerate(observations):
@@ -5997,6 +6308,9 @@ def validate_compiled_references(
                     unit_ir_maps=unit_ir_maps,
                     global_event_ir=global_event_ir,
                     called_targets_out=cross_unit_called_targets,
+                    asmc_queue_safe=asmc_queue_safe,
+                    asmc_slot_c_safe=asmc_slot_c_safe,
+                    strict_unknown_queue=True,
                 )
     suppressed_cross_unit_helpers: set[tuple[int, str]] = {
         (oi, sym)
@@ -6207,12 +6521,11 @@ def validate_compiled_references(
             if ec.get("slot_c_consumer"):
                 sc_ops = ec.get("slot_c_ops")
                 for _call_src, bound_val in resolve_slot_c_cb(obs_idx, ec.get("slot_c_asmc")):
-                    eff_bound = (
-                        _apply_slot_c_ops(
-                            bound_val, sc_ops, kind=ec["start_kind"], symbol=str(ec.get("symbol", ""))
-                        )
-                        if sc_ops
-                        else bound_val
+                    eff_bound = _apply_slot_c_ops(
+                        bound_val,
+                        sc_ops,
+                        kind=ec["start_kind"],
+                        symbol=str(ec.get("symbol", "")),
                     )
                     if 0 <= eff_bound < target_count:
                         cont_by_target.setdefault(eff_bound, []).append(

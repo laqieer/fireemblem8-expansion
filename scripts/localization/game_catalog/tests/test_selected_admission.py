@@ -3303,6 +3303,174 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             )
             validate_compiled_references(ctx, target_count=3)
 
+            # 30 (Round-25). (a) Whole-aggregate compound-literal assignments
+            # (`row = (struct MsgRow){99}`, `rows[i] = (const MsgRowT){99}`, anonymous typedefs)
+            # are admitted via GCC's `D.<id>` temporary initializers, while non-message aggregates pass;
+            # (b) a missing `.textobs.d` depfile is treated as a cache miss so header edits cannot bypass admission!
+            src.write_text(
+                '#include "global.h"\n'
+                "struct MsgRow { u16 msgId; };\n"
+                "void ReplaceAggregate(void) {\n"
+                "    struct MsgRow row = { 1 };\n"
+                "    row = (struct MsgRow){ 99 };\n"
+                "    GetStringFromIndex(row.msgId);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "typedef struct { u16 msgId; } AnonMsgRow;\n"
+                "void ReplaceAnonAggregate(int i) {\n"
+                "    AnonMsgRow rows[2] = { { 1 }, { 1 } };\n"
+                "    rows[i] = (const AnonMsgRow){ .msgId = 99 };\n"
+                "    GetStringFromIndex(rows[i].msgId);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "struct PtrAggRow { const char *msgId; };\n"
+                "void ReplacePtrAggregate(void) {\n"
+                "    struct PtrAggRow r = { 0 };\n"
+                "    r = (struct PtrAggRow){ (const char *)99 };\n"
+                "}\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
+            # (b) Observation written WITHOUT a sibling `.textobs.d` depfile is NOT reused after header edit!
+            hdr_file.write_text("#define STALE_MSG_ID 1\n", encoding="ascii")
+            src.write_text(
+                '#include "global.h"\n'
+                f'#include "{hdr_file}"\n'
+                "void ProbeNoDep(void) { GetStringFromIndex(STALE_MSG_ID); }\n",
+                encoding="ascii",
+            )
+            if dep_path.exists():
+                dep_path.unlink()
+            write_unit_observation(
+                cache_unit,
+                source_root=ROOT,
+                output_path=obs_path,
+                depfile_path=None,
+            )
+            self.assertFalse(dep_path.exists())
+            hdr_file.write_text("#define STALE_MSG_ID 99\n", encoding="ascii")
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx_cache, target_count=3, observations_dir=obs_dir)
+
+            # 31 (Round-26). (a) Duplicate LABEL(1) jumps to the FIRST occurrence matching Event09_Goto,
+            # (b) world-map opcodes (WM_SETCAM) preserve EVT_SLOT_C, (c) recursive and over-depth CALLs
+            # fail closed, and (d) literal & slot-resolved TEXTSHOW(0) preserve the active continuation!
+            src_ext.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n'
+                "const EventScr gExtNoOp[] = { EvtReturn };\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gDupLabel[] = {\n"
+                "    GOTO(1)\n"
+                "    LABEL(1)\n"
+                "    TEXTSHOW(99)\n"
+                "    ENDA\n"
+                "    LABEL(1)\n"
+                "    TEXTSHOW(1)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gWmPreservesSlotC[] = {\n"
+                "    SVAL(EVT_SLOT_C, 99)\n"
+                "    WM_SETCAM(0, 0)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gRecCall[] = { CALL(gRecCall) ENDA };\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "recursive CALL"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gD9[] = { TEXTSHOW(1) REMA ENDA };\n"
+                "const EventScr gD8[] = { CALL(gD9) ENDA };\n"
+                "const EventScr gD7[] = { CALL(gD8) ENDA };\n"
+                "const EventScr gD6[] = { CALL(gD7) ENDA };\n"
+                "const EventScr gD5[] = { CALL(gD6) ENDA };\n"
+                "const EventScr gD4[] = { CALL(gD5) ENDA };\n"
+                "const EventScr gD3[] = { CALL(gD4) ENDA };\n"
+                "const EventScr gD2[] = { CALL(gD3) ENDA };\n"
+                "const EventScr gD1[] = { CALL(gD2) ENDA };\n"
+                "const EventScr gD0[] = { CALL(gD1) ENDA };\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "exceeded maximum call depth"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gZeroTextShowNoOp[] = {\n"
+                "    TEXTSHOW(1)\n"
+                "    TEXTSHOW(0)\n"
+                "    TEXTCONT\n"
+                "    REMA\n"
+                "    TEXTSHOW(2)\n"
+                "    SVAL(EVT_SLOT_2, 0)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    TEXTCONT\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            conts_z, _ = validate_compiled_references(ctx, target_count=3)
+            self.assertEqual({m.continuation_count for m in conts_z[1]}, {1})
+            self.assertEqual({m.continuation_count for m in conts_z[2]}, {1})
+
+            # 32 (Round-27). CALL(helper + offset) starts Event09_Goto label search from the
+            # CALL destination entry_pc (not array index 0), catching dangling ID 99 after entry!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gOffsetLabelHelper[] = {\n"
+                "    LABEL(1)\n"
+                "    TEXTSHOW(1)\n"
+                "    ENDA\n"
+                "    GOTO(1)\n"
+                "    LABEL(1)\n"
+                "    TEXTSHOW(99)\n"
+                "    ENDA\n"
+                "};\n"
+                "const EventScr gOffsetLabelCaller[] = {\n"
+                "    CALL(gOffsetLabelHelper + 3)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()

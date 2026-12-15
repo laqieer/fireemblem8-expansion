@@ -2575,9 +2575,11 @@ class RendererQualificationTests(unittest.TestCase):
         from scripts.localization.game_locales.width_contract import (
             TextRenderer,
             TextWidthContractError,
+            WidthMetrics,
             apply_width_contract,
             classify_targets,
             load_width_registry,
+            validate_payload_width,
         )
 
         registry = load_width_registry(ROOT / "texts/locales/mapping/text_width_contexts.json")
@@ -2770,6 +2772,594 @@ class RendererQualificationTests(unittest.TestCase):
             )
             self.assertIn(1, robs_cg["direct_cg"])
             self.assertEqual(robs_cg["direct_cg_widths"].get(1), 224)
+            self.assertIn(1, robs_cg["direct_cg_auto_size"])
+
+            # 6 (Round-18). StartCgText(..., 20, -1, msg, ...): all_auto_height ignores supplied width (20 -> 160px)
+            #    and uses automatic 224px bound + cg_auto_size height validation!
+            src_a.write_text(
+                '#include "global.h"\n'
+                "void StartCgText(int x, int y, int width, int height, int stringId, void *vram, int pal, ProcPtr p);\n"
+                "void AutoHeightCg(void) { StartCgText(3, 18, 20, -1, 1, 0, -1, 0); }\n",
+                encoding="ascii",
+            )
+            _, _, robs_ah = validate_compiled_references(
+                ctx, target_count=3, return_renderer_observations=True
+            )
+            self.assertEqual(robs_ah["direct_cg_widths"].get(1), 224)
+            self.assertIn(1, robs_ah["direct_cg_auto_size"])
+
+            # 7 (Round-18). Auto-sized CG enforces 6-slot CgTextSt.texts height capacity (<= 5 lines/page),
+            #    rejecting both authored 6-line payloads and wrapping-induced 6-line overflow!
+            with self.assertRaisesRegex(TextWidthContractError, r"exceeding 6-slot CgTextSt\.texts"):
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=(b"\x00", b"L1\x01L2\x01L3\x01L4\x01L5\x01L6\x00"),
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system={},
+                    compiled_direct_talk={},
+                    compiled_direct_box={},
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg={1: ("StartCgText auto-size",)},
+                    compiled_direct_cg_widths={1: 224},
+                    compiled_direct_cg_auto_size=(1,),
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_metrics,
+                    rewrite=False,
+                    native_english=True,
+                )
+            # Wrapping-induced 6-line overflow on an auto-sized CG box is also rejected after wrapping!
+            with self.assertRaisesRegex(TextWidthContractError, r"exceeding 6-slot CgTextSt\.texts"):
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="ja",
+                    target_payloads=(b"\x00", ("あ" * 160 + "\x00").encode("utf-8")),
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system={},
+                    compiled_direct_talk={},
+                    compiled_direct_box={},
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg={1: ("StartCgText auto-size wrap",)},
+                    compiled_direct_cg_widths={1: 224},
+                    compiled_direct_cg_auto_size=(1,),
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_metrics,
+                    rewrite=True,
+                    native_english=False,
+                )
+            # 5 lines fits CgTextSt.texts[0..5], and multi-page 2+2+2 lines separated by [2NL] fits!
+            # (Note: native English GetCgTextBoxDimensions resets height ONLY on [2NL] 0x02,
+            # NOT on [A] 0x03 — whereas UTF-8 resets on both [2NL] and [A]!)
+            apply_width_contract(
+                repo_root=ROOT,
+                locale="en",
+                target_payloads=(b"\x00", b"L1\x01L2\x01L3\x01L4\x01L5\x00", b"A\x01B\x02C\x01D\x02E\x01F\x00"),
+                registry=registry,
+                compiled_models={},
+                compiled_direct_system={},
+                compiled_direct_talk={},
+                compiled_direct_box={},
+                compiled_direct_helpbox={},
+                compiled_direct_cg={1: ("auto5",), 2: ("auto_pages_2nl",)},
+                compiled_direct_cg_widths={1: 224, 2: 224},
+                compiled_direct_cg_auto_size=(1, 2),
+                compiled_direct_subtitle={},
+                compiled_ending_targets=(),
+                compiled_ending_title_targets=(),
+                compiled_ending_body_targets=(),
+                compiled_helpbox_max_lines={},
+                fixed_label_ids=(),
+                description_target_ids=(),
+                character_name_targets=(),
+                item_name_targets=(),
+                font_metrics=synth_metrics,
+                rewrite=False,
+                native_english=True,
+            )
+            # Round-19 (4921708403): Native English 4 lines + [A] + 4 lines does NOT reset h -> REJECTED!
+            with self.assertRaisesRegex(TextWidthContractError, r"exceeding 6-slot CgTextSt\.texts"):
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=(b"\x00", b"A\x01B\x01C\x01D\x03E\x01F\x01G\x01H\x00"),
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system={},
+                    compiled_direct_talk={},
+                    compiled_direct_box={},
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg={1: ("native_en_a_no_reset",)},
+                    compiled_direct_cg_widths={1: 224},
+                    compiled_direct_cg_auto_size=(1,),
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_metrics,
+                    rewrite=False,
+                    native_english=True,
+                )
+            # Same 4 lines + [A] + 4 lines in UTF-8 DOES reset h on [A] -> PASSES!
+            apply_width_contract(
+                repo_root=ROOT,
+                locale="ja",
+                target_payloads=(b"\x00", b"A\x01B\x01C\x01D\x03E\x01F\x01G\x01H\x00"),
+                registry=registry,
+                compiled_models={},
+                compiled_direct_system={},
+                compiled_direct_talk={},
+                compiled_direct_box={},
+                compiled_direct_helpbox={},
+                compiled_direct_cg={1: ("utf8_a_resets",)},
+                compiled_direct_cg_widths={1: 224},
+                compiled_direct_cg_auto_size=(1,),
+                compiled_direct_subtitle={},
+                compiled_ending_targets=(),
+                compiled_ending_title_targets=(),
+                compiled_ending_body_targets=(),
+                compiled_helpbox_max_lines={},
+                fixed_label_ids=(),
+                description_target_ids=(),
+                character_name_targets=(),
+                item_name_targets=(),
+                font_metrics=synth_metrics,
+                rewrite=False,
+                native_english=False,
+            )
+
+            # Round-19 (4921708352): Native English BOX & BOX_MEASURE count unhandled 0x16 as raw '?' (6px):
+            # 32 * 6 = 192px + 6px = 198px > 192px!
+            for box_rend in (TextRenderer.BOX, TextRenderer.BOX_MEASURE):
+                with self.assertRaisesRegex(TextWidthContractError, r"exceeding 192px"):
+                    validate_payload_width(
+                        b"A" * 32 + b"\x16\x00",
+                        metrics=WidthMetrics(
+                            locale="en",
+                            style="talk",
+                            ascii_widths={c: 6 for c in range(0x20, 0x7F)},
+                            cjk_widths={},
+                            native_english=True,
+                        ),
+                        max_pixels=192,
+                        source_name="native-box-0x16",
+                        renderer=box_rend,
+                    )
+
+            # 8 (Round-18). PutSioText carries 192px capacity (gSioTexts 24 tiles) + single-line limit!
+            src_a.write_text(
+                '#include "global.h"\n'
+                "void PutSioText(int msg, int idx);\n"
+                "void ShowSio(void) { PutSioText(1, 0); }\n",
+                encoding="ascii",
+            )
+            _, _, robs_sio = validate_compiled_references(
+                ctx, target_count=3, return_renderer_observations=True
+            )
+            self.assertEqual(robs_sio["direct_system_widths"].get(1), 192)
+            with self.assertRaisesRegex(TextWidthContractError, r"exceeding 192px"):
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=(b"\x00", b"W" * 35 + b"\x00"),  # 35 * 6 = 210px (> 192px, < 240px)!
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system=robs_sio["direct_system"],
+                    compiled_direct_system_widths=robs_sio["direct_system_widths"],
+                    compiled_direct_single_line_system=robs_sio["direct_single_line_system"],
+                    compiled_direct_talk={},
+                    compiled_direct_box={},
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg={},
+                    compiled_direct_cg_widths={},
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_metrics,
+                    rewrite=False,
+                    native_english=True,
+                )
+
+            # 9 (Round-18). Non-mutating ASMC preserves event queue across SDEQUEUE -> TEXTSHOW(-1),
+            #    while queue-mutating ASMC fails closed on text-dependent SDEQUEUE!
+            src_b.write_text(
+                '#include "global.h"\n#include "event.h"\n'
+                "static int gTouchCount;\n"
+                "void NonMutatingAsmc(struct EventEngineProc *proc) { (void)proc; gTouchCount++; }\n"
+                "void MutatingAsmc(struct EventEngineProc *proc) { (void)proc; SlotQueuePush(99); }\n",
+                encoding="ascii",
+            )
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern void NonMutatingAsmc(struct EventEngineProc *proc);\n"
+                "const EventScr gPreserveQueueBad[] = {\n"
+                "    SVAL(EVT_SLOT_1, 99)\n"
+                "    SAVETOQUEUE\n"
+                "    ASMC(NonMutatingAsmc)\n"
+                "    SDEQUEUE(EVT_SLOT_2)\n"
+                "    TUTORIALTEXTBOXSTART\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "0x0063.*outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern void NonMutatingAsmc(struct EventEngineProc *proc);\n"
+                "const EventScr gPreserveQueueOk[] = {\n"
+                "    SVAL(EVT_SLOT_1, 1)\n"
+                "    SAVETOQUEUE\n"
+                "    ASMC(NonMutatingAsmc)\n"
+                "    SDEQUEUE(EVT_SLOT_2)\n"
+                "    TUTORIALTEXTBOXSTART\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            conts_q, _ = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, conts_q)
+            self.assertEqual({m.text_mode for m in conts_q[1]}, {EventTextMode.TUTORIAL_BOX})
+
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern void MutatingAsmc(struct EventEngineProc *proc);\n"
+                "const EventScr gMutateQueueFail[] = {\n"
+                "    SVAL(EVT_SLOT_1, 1)\n"
+                "    SAVETOQUEUE\n"
+                "    ASMC(MutatingAsmc)\n"
+                "    SDEQUEUE(EVT_SLOT_2)\n"
+                "    TUTORIALTEXTBOXSTART\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unreconstructable queue mutation"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 10 (Round-19). (a) `gEventSlots[13] = 0` (no trailing \b after `]`) is detected as queue-mutating,
+            # (b) SVAL(0xD, 1) truncates queue so subsequent enqueue 99 + dequeue twice catches 99,
+            # (c) SVAL(0xD, 5) exceeding modeled length fails closed, and
+            # (d) parent CALLing local enqueue helper -> ASMC -> local dequeue helper is replayed!
+            src_b.write_text(
+                '#include "global.h"\n#include "event.h"\n'
+                "void SlotDResetAsmc(struct EventEngineProc *proc) { (void)proc; gEventSlots[13] = 0; }\n"
+                "void SafeHelperAsmc(struct EventEngineProc *proc) { (void)proc; }\n",
+                encoding="ascii",
+            )
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern void SlotDResetAsmc(struct EventEngineProc *proc);\n"
+                "const EventScr gSlotDAsmcFail[] = {\n"
+                "    SVAL(EVT_SLOT_1, 1)\n"
+                "    SAVETOQUEUE\n"
+                "    ASMC(SlotDResetAsmc)\n"
+                "    SDEQUEUE(EVT_SLOT_2)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unreconstructable queue mutation"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gSlotDTruncateBad[] = {\n"
+                "    SVAL(EVT_SLOT_1, 1)\n"
+                "    SAVETOQUEUE\n"
+                "    SVAL(EVT_SLOT_1, 2)\n"
+                "    SAVETOQUEUE\n"
+                "    SVAL(EVT_SLOT_D, 1)\n"
+                "    SVAL(EVT_SLOT_1, 99)\n"
+                "    SAVETOQUEUE\n"
+                "    SDEQUEUE(EVT_SLOT_2)\n"
+                "    SDEQUEUE(EVT_SLOT_2)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "0x0063.*outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gSlotDUnkFail[] = {\n"
+                "    SVAL(EVT_SLOT_1, 1)\n"
+                "    SAVETOQUEUE\n"
+                "    SVAL(EVT_SLOT_D, 5)\n"
+                "    SDEQUEUE(EVT_SLOT_2)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unreconstructable queue mutation"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern void SafeHelperAsmc(struct EventEngineProc *proc);\n"
+                "static const EventScr gLocalPush[] = { SVAL(EVT_SLOT_1, 99) SAVETOQUEUE ENDA };\n"
+                "static const EventScr gLocalPopShow[] = { SDEQUEUE(EVT_SLOT_2) TEXTSHOW(0xFFFF) REMA ENDA };\n"
+                "const EventScr gParentCallsHelpers[] = {\n"
+                "    CALL(gLocalPush)\n"
+                "    ASMC(SafeHelperAsmc)\n"
+                "    CALL(gLocalPopShow)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "0x0063.*outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 11 (Round-20).
+            # (a) SetPrepScreenMenuItem arg3 enforces 56px limit (InitText 7 tiles, src/prep_menuproc.c:599),
+            # (b) StartCgText(0, 0, 20, 12, ...) & StartCgText(0, 0, 20, dynH, ...) fail closed on height,
+            # (c) StartCgText(0, 0, 255, 4, ...) normalizes width 255 -> s8(-1) auto-size (224px + cg_auto_size),
+            # (d) if (flag) str = GetStringFromIndex(1); else str = GetStringFromIndex(2); Text_DrawString(th, str);
+            #     propagates single_line_system to BOTH 1 and 2 across the branch join,
+            # (e) SetEventSlotC(0x10001) without Slot-C ops still applies native unsigned 16-bit narrowing -> 1,
+            # (f) Native English CG & CG_MEASURE count unhandled 0x1C as raw '?' (26*6 + 6 = 162 > 160px)!
+            src_b.write_text('#include "global.h"\n', encoding="ascii")
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void SetPrepScreenMenuItem(int idx, const void *fn, int col, int msg, int rtext);\n"
+                "void StartCgText(int x, int y, int w, int h, int id, void *v, int p, ProcPtr pr);\n"
+                "void ProbeR20(int flag, struct Text *th) {\n"
+                "    const char *str;\n"
+                "    SetPrepScreenMenuItem(0, 0, 0, 1, 2);\n"
+                "    StartCgText(0, 0, 255, 4, 2, 0, -1, 0);\n"
+                "    if (flag) { str = GetStringFromIndex(1); }\n"
+                "    else { str = GetStringFromIndex(2); }\n"
+                "    Text_DrawString(th, str);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r20 = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r20["direct_system_widths"].get(1), 56)
+            self.assertEqual(robs_r20["direct_cg_widths"].get(2), 224)
+            self.assertIn(2, robs_r20["direct_cg_auto_size"])
+            self.assertIn(1, robs_r20["direct_single_line_system"])
+            self.assertIn(2, robs_r20["direct_single_line_system"])
+
+            # Explicit CG height 12 (12 // 2 == 6 >= 6 slots) fails closed!
+            src_a.write_text(
+                '#include "global.h"\n'
+                "void StartCgText(int x, int y, int w, int h, int id, void *v, int p, ProcPtr pr);\n"
+                "void BadCgH12(void) { StartCgText(0, 0, 20, 12, 1, 0, -1, 0); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"6-slot CgTextSt\.texts"):
+                validate_compiled_references(ctx, target_count=3, return_renderer_observations=True)
+
+            # Unresolved CG height with positive fixed width fails closed!
+            src_a.write_text(
+                '#include "global.h"\n'
+                "void StartCgText(int x, int y, int w, int h, int id, void *v, int p, ProcPtr pr);\n"
+                "void BadCgDynH(int dynH) { StartCgText(0, 0, 20, dynH, 1, 0, -1, 0); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved viewport width"):
+                validate_compiled_references(ctx, target_count=3, return_renderer_observations=True)
+
+            # SetEventSlotC(0x10001) narrows to unsigned 16-bit target 1 in BOTH admission & continuations!
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "static void PickWide(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(0x10001); }\n"
+                "const EventScr gWideSlotC[] = {\n"
+                "    ASMC(PickWide)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TUTORIALTEXTBOXSTART\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    TEXTCONT\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            conts_w, _, robs_w = validate_compiled_references(
+                ctx, target_count=3, return_renderer_observations=True
+            )
+            self.assertIn(1, conts_w)
+            self.assertEqual({m.continuation_count for m in conts_w[1]}, {1})
+            self.assertIn(1, robs_w["direct_box"])
+
+            # Native English CG & CG_MEASURE count unhandled 0x1C as raw '?' (26*6 + 6 = 162 > 160px)!
+            for cg_rend in (TextRenderer.CG, TextRenderer.CG_MEASURE):
+                with self.assertRaisesRegex(TextWidthContractError, r"exceeding 160px"):
+                    validate_payload_width(
+                        b"A" * 26 + b"\x1c\x00",
+                        metrics=WidthMetrics(
+                            locale="en",
+                            style="talk",
+                            ascii_widths={c: 6 for c in range(0x20, 0x7F)},
+                            cjk_widths={},
+                            native_english=True,
+                        ),
+                        max_pixels=160,
+                        source_name="native-cg-0x1c",
+                        renderer=cg_rend,
+                    )
+
+            # 12 (Round-21).
+            # (a) Proven non-Slot-C-writing ASMC preserves reaching Slot-C producer (`ASMC(Pick99); ASMC(Noop)`),
+            #     and an unresolved Slot-C producer with empty bindings fails closed!
+            # (b) ChoiceEntryInfo.msgid emits a single-line Talk-font TEXT requirement (src/scene.c:1573-1588).
+            # (c) Shared-catalog English (locale="en", native_english=False) STILL validates System TEXT
+            #     byte-wise (src/fontgrp.c:814-850), rejecting 40*'A' + 0x03 (246px > 240px)!
+            # (d) Interior 0x1F validates glyph presence in native HelpBox and counts nonzero advance,
+            #     while trailing 0x1F runs remain stripped matching SetMsgTerminator!
+            src_b.write_text(
+                '#include "global.h"\n#include "event.h"\n'
+                "void NoopNoSlotC(struct EventEngineProc *proc) { (void)proc; }\n"
+                "void DirectRawSlotC(struct EventEngineProc *proc) { (void)proc; gEventSlots[0xC] = 99; }\n",
+                encoding="ascii",
+            )
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern void NoopNoSlotC(struct EventEngineProc *proc);\n"
+                "static void Pick99(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(99); }\n"
+                "const EventScr gPreserveSlotC[] = {\n"
+                "    ASMC(Pick99)\n"
+                "    ASMC(NoopNoSlotC)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "0x0063.*outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src_a.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern void DirectRawSlotC(struct EventEngineProc *proc);\n"
+                "const EventScr gUnresDirectSlotC[] = {\n"
+                "    ASMC(DirectRawSlotC)\n"
+                "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "no resolvable SetEventSlotC producer"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (b) ChoiceEntryInfo.msgid -> Talk-font single-line TEXT requirement!
+            src_b.write_text('#include "global.h"\n', encoding="ascii")
+            src_a.write_text(
+                '#include "global.h"\n#include "scene.h"\n'
+                "const struct ChoiceEntryInfo gTestChoice[2] = { { 1, 0 }, { 2, 0 } };\n",
+                encoding="ascii",
+            )
+            _, _, robs_ch = validate_compiled_references(
+                ctx, target_count=3, return_renderer_observations=True
+            )
+            self.assertIn(1, robs_ch["direct_talk_single_line"])
+            self.assertIn(2, robs_ch["direct_talk_single_line"])
+            ch_reqs, _ = classify_targets(
+                ROOT,
+                target_count=3,
+                registry=registry,
+                compiled_models={},
+                compiled_direct_system={},
+                compiled_direct_talk={},
+                compiled_direct_talk_single_line=robs_ch["direct_talk_single_line"],
+                compiled_direct_box={},
+                compiled_direct_helpbox={},
+                compiled_direct_cg={},
+                compiled_direct_cg_widths={},
+                compiled_direct_subtitle={},
+                compiled_ending_targets=(),
+                compiled_helpbox_max_lines={},
+                fixed_label_ids=(),
+                description_target_ids=(),
+            )
+            self.assertTrue(
+                any(r.renderer == TextRenderer.TEXT and r.style == "talk" and r.max_lines == 1 for r in ch_reqs[1])
+            )
+
+            # (c) Shared-catalog English (native_english=False) STILL validates System TEXT byte-wise!
+            shared_en_sys = WidthMetrics(
+                locale="en",
+                style="system",
+                ascii_widths={c: 6 for c in range(0x20, 0x7F)},
+                cjk_widths={},
+                native_english=False,
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"exceeding 240px"):
+                validate_payload_width(
+                    b"A" * 40 + b"\x03\x00",
+                    metrics=shared_en_sys,
+                    max_pixels=240,
+                    source_name="shared-en-sys-ctrl",
+                    renderer=TextRenderer.TEXT,
+                )
+
+            # (d) Interior 0x1F checks glyph presence & counts nonzero advance in native HelpBox,
+            #     while trailing 0x1F runs are stripped cleanly!
+            hb_no_1f = WidthMetrics(
+                locale="en",
+                style="talk",
+                ascii_widths={c: 6 for c in range(0x20, 0x7F)},
+                cjk_widths={},
+                native_english=True,
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"interior 0x1F glyph is missing"):
+                validate_payload_width(
+                    b"A\x1fB\x00",
+                    metrics=hb_no_1f,
+                    max_pixels=192,
+                    source_name="hb-interior-1f-missing",
+                    renderer=TextRenderer.HELPBOX,
+                )
+            # Trailing 0x1F is stripped by SetMsgTerminator even when glyph 0x1F is absent!
+            validate_payload_width(
+                b"AB\x1f\x1f\x00",
+                metrics=hb_no_1f,
+                max_pixels=192,
+                source_name="hb-trailing-1f-ok",
+                renderer=TextRenderer.HELPBOX,
+            )
+            hb_wide_1f = WidthMetrics(
+                locale="en",
+                style="talk",
+                ascii_widths={**{c: 6 for c in range(0x20, 0x7F)}, 0x1F: 8},
+                cjk_widths={},
+                native_english=True,
+            )
+            with self.assertRaisesRegex(TextWidthContractError, r"exceeding 192px"):
+                validate_payload_width(
+                    b"A" * 31 + b"\x1fB\x00",  # 31*6=186 + 8 + 6 = 200 > 192px!
+                    metrics=hb_wide_1f,
+                    max_pixels=192,
+                    source_name="hb-interior-1f-width",
+                    renderer=TextRenderer.HELPBOX,
+                )
 
 
 if __name__ == "__main__":
