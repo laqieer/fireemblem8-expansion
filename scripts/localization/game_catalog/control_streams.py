@@ -764,6 +764,7 @@ def validate_final_payload_storage(
     *,
     source_name: str,
     max_storage_bytes: int,
+    dest_buffer_limit: tuple[int, str] | None = None,
     transform_output_bytes: int = LOCALIZED_TRANSFORM_OUTPUT_BYTES,
     transform_insertion_bytes: int = LOCALIZED_TRANSFORM_INSERTION_BYTES,
     english_native_buffers: bool = False,
@@ -799,6 +800,13 @@ def validate_final_payload_storage(
             f"{source_name}: final payload ({len(payload)} bytes) exceeds the "
             f"0x{max_storage_bytes:X}-byte storage bound"
         )
+    if dest_buffer_limit is not None:
+        dest_capacity, dest_source = dest_buffer_limit
+        if len(payload) > dest_capacity:
+            raise ControlStreamError(
+                f"{source_name}: final payload ({len(payload)} bytes including NUL) exceeds "
+                f"destination buffer capacity {dest_capacity} bytes (0x{dest_capacity:X}) at {dest_source}"
+            )
     expanded_bytes = validate_substitution_bounds(
         payload,
         source_name=source_name,

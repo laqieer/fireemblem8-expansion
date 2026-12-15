@@ -7096,6 +7096,348 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             _, sum_sc_ok = validate_compiled_references(ctx, target_count=3)
             self.assertEqual(sum_sc_ok["direct_call_count"], 1)
 
+    def test_pr530_review_6358167574_dest_buffer_limits_textbox_cache_and_observe_all(self):
+        """PR #530 review 6358167574: destination buffer capacities (4935106047), GetStringTextBox active-cache-only transform semantics (4935106183), and parallel observe-all."""
+        import os
+        import time
+        from scripts.localization.game_catalog.build import (
+            _dest_buffer_limit_for_target,
+            _parse_dest_buffer_limit_entries,
+            _parse_dest_buffer_limits,
+            _validate_final_catalog_payloads,
+        )
+        from scripts.localization.game_catalog.compiled_inputs import observe_all_units
+        from scripts.localization.game_catalog.constants import FALLBACK_KIND_NONE
+        from scripts.localization.game_catalog.control_streams import (
+            CONTROL_DOMAIN_FE8U,
+            load_portrait_operand_map,
+        )
+        from scripts.localization.game_catalog.model import (
+            EnglishSourceEntry,
+            EntryPayloadMeta,
+            LocaleCatalogBundle,
+        )
+
+        (ROOT / "build").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="fe8-r6358167574-", dir=ROOT / "build") as td:
+            work = Path(td)
+            cat_dir = work / "cat"
+            cat_dir.mkdir()
+            files = _write_minimal_english_set(cat_dir, count=3)
+            ev_dir = work / "events"
+            ev_dir.mkdir()
+            src = work / "unit.c"
+            src2 = work / "unit2.c"
+            src2.write_text('#include "global.h"\nchar gExtBuf[12];\n', encoding="ascii")
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/unit.c",
+                        source_path=src,
+                        object_path=work / "unit.o",
+                    ),
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/unit2.c",
+                        source_path=src2,
+                        object_path=work / "unit2.o",
+                    ),
+                ],
+            )
+
+            def _write_texts(m0: str = "Zero[X]", m1: str = "One[X]", m2: str = "Two[X]") -> None:
+                files["texts"].write_text(
+                    f"#0x0\n{m0}\n## MSG_ONE\n{m1}\n## MSG_002\n{m2}\n",
+                    encoding="utf-8",
+                )
+
+            def _admit() -> dict:
+                return admit_english_catalog(
+                    english_texts_path=files["texts"],
+                    english_definitions_path=files["defs"],
+                    target_header_path=files["header"],
+                    compile_context_path=ctx,
+                    event_root_path=ev_dir,
+                )
+
+            # === (1) Finding 4935106047: Destination buffer capacities ===
+            # (1a) Direct GetStringFromIndexInBufferWithLimit(1, buf, 20):
+            #      19 ASCII chars + NUL (20 B <= 20 B) PASSES; 20 ASCII chars + NUL (21 B > 20 B) FAILS!
+            src.write_text(
+                '#include "global.h"\n'
+                "void DirectLimit20(char *buf) {\n"
+                "    GetStringFromIndexInBufferWithLimit(1, buf, 20);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_dir20 = validate_compiled_references(ctx, target_count=3)
+            self.assertEqual(sum_dir20["dest_buffer_limits"]["0x0001"][0], 20)
+            self.assertIn("DirectLimit20", sum_dir20["dest_buffer_limits"]["0x0001"][1])
+            _write_texts(m1=("A" * 19) + "[X]")
+            _admit()
+            _write_texts(m1=("A" * 20) + "[X]")
+            with self.assertRaisesRegex(
+                GameCatalogError,
+                r"21 bytes including NUL.*destination buffer capacity 20 bytes.*DirectLimit20",
+            ):
+                _admit()
+
+            # (1b) Field-backed GetStringFromIndexInBufferWithLimit(cls->nameTextId, (char *)str, sizeof(str))
+            #      (mirrors src/classchg-sel.c:LoadClassReelFontPalette with s8 str[20]):
+            src.write_text(
+                '#include "global.h"\n'
+                '#include "bmunit.h"\n'
+                "const struct ClassData gTestClasses[2] = {\n"
+                "    { .nameTextId = 1 },\n"
+                "    { .nameTextId = 2 },\n"
+                "};\n"
+                "void LoadClassReelFontPalette_Like(const struct ClassData *cls) {\n"
+                "    s8 str[20];\n"
+                "    GetStringFromIndexInBufferWithLimit(cls->nameTextId, (char *)str, (u32)sizeof(str));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_cls = validate_compiled_references(ctx, target_count=3)
+            self.assertEqual(sum_cls["dest_buffer_limits"]["0x0001"][0], 20)
+            self.assertEqual(sum_cls["dest_buffer_limits"]["0x0002"][0], 20)
+            self.assertIn("LoadClassReelFontPalette_Like", sum_cls["dest_buffer_limits"]["0x0001"][1])
+            # 19 narrow ASCII + NUL = 20 bytes fits both s8 str[20] and 64px class_name_64 width.
+            _write_texts(m1=("i" * 19) + "[X]", m2=("l" * 19) + "[X]")
+            _admit()
+            # 20 narrow ASCII + NUL = 21 bytes fails admission on destination buffer capacity!
+            _write_texts(m1=("i" * 19) + "[X]", m2=("l" * 20) + "[X]")
+            with self.assertRaisesRegex(
+                GameCatalogError,
+                r"0x0002.*21 bytes including NUL.*destination buffer capacity 20 bytes.*LoadClassReelFontPalette_Like",
+            ):
+                _admit()
+
+            # (1c) Siblings: fixed-size dst array in GetStringFromIndexInBuffer, struct member dst,
+            #      cross-TU extern array dst, static const limit scalar, smaller dst than explicit limit,
+            #      and array-backed message IDs!
+            src.write_text(
+                '#include "global.h"\n'
+                "extern char gExtBuf[];\n"
+                "struct TeamRow { char name[14]; };\n"
+                "static const u32 kCap = 18;\n"
+                "static const u16 sTableIds[2] = { 1, 2 };\n"
+                "void Siblings(struct TeamRow *row, char *dyn, int i) {\n"
+                "    char local16[16];\n"
+                "    char small15[15];\n"
+                "    GetStringFromIndexInBuffer(0, local16);\n"
+                "    GetStringFromIndexInBuffer(1, gExtBuf);\n"
+                "    GetStringFromIndexInBuffer(2, row->name);\n"
+                "    GetStringFromIndexInBufferWithLimit(0, small15, 32);\n"
+                "    GetStringFromIndexInBufferWithLimit(sTableIds[i], dyn, kCap);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_sib = validate_compiled_references(ctx, target_count=3)
+            # target 0: min(local16=16, min(small15=15, 32)=15) = 15
+            self.assertEqual(sum_sib["dest_buffer_limits"]["0x0000"][0], 15)
+            # target 1: min(gExtBuf=12, kCap=18) = 12
+            self.assertEqual(sum_sib["dest_buffer_limits"]["0x0001"][0], 12)
+            # target 2: min(row->name=14, kCap=18) = 14
+            self.assertEqual(sum_sib["dest_buffer_limits"]["0x0002"][0], 14)
+            _write_texts(m0=("X" * 14) + "[X]", m1=("Y" * 11) + "[X]", m2=("Z" * 13) + "[X]")
+            _admit()
+            _write_texts(m0=("X" * 14) + "[X]", m1=("Y" * 12) + "[X]", m2=("Z" * 13) + "[X]")
+            with self.assertRaisesRegex(GameCatalogError, r"0x0001.*13 bytes including NUL.*capacity 12 bytes"):
+                _admit()
+
+            # (1d) Localized catalog enforcement + static locale-guard exclusion (mirrors src/bmsave-multiarena.c):
+            src.write_text(
+                '#include "global.h"\n'
+                "static const char sJa0[] = \"A\";\n"
+                "static const char sJa1[] = \"B\";\n"
+                "static const char *const sJaNames[2] = { sJa0, sJa1 };\n"
+                "static const char *GetJaOverride(int i) {\n"
+                "    switch (ExpansionLocale_GetCurrent()) {\n"
+                "    case EXPANSION_LOCALE_JA:\n"
+                "        return sJaNames[i];\n"
+                "    default:\n"
+                "        return 0;\n"
+                "    }\n"
+                "}\n"
+                "void GuardedSave(int i, char *buf32) {\n"
+                "    char rank_name[18];\n"
+                "    const char *ov = GetJaOverride(i);\n"
+                "    if (ov != 0) {\n"
+                "        (void)ov;\n"
+                "    } else {\n"
+                "        GetStringFromIndexInBufferWithLimit(1, rank_name, (u32)sizeof(rank_name));\n"
+                "    }\n"
+                "    GetStringFromIndexInBufferWithLimit(1, buf32, 32);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_loc = validate_compiled_references(ctx, target_count=3)
+            parsed_limits = _parse_dest_buffer_limits(sum_loc["dest_buffer_limits"])
+            parsed_entries = _parse_dest_buffer_limit_entries(sum_loc["dest_buffer_limit_entries"])
+            # EN and FR enforce 18B; JA bypasses the 18B branch and enforces 32B!
+            self.assertEqual(_dest_buffer_limit_for_target(1, "en", parsed_limits, parsed_entries)[0], 18)
+            self.assertEqual(_dest_buffer_limit_for_target(1, "fr", parsed_limits, parsed_entries)[0], 18)
+            self.assertEqual(_dest_buffer_limit_for_target(1, "ja", parsed_limits, parsed_entries)[0], 32)
+            pmap = load_portrait_operand_map()
+            en_ents = (
+                EnglishSourceEntry(
+                    target_id=0, definition=None, source_text="Z", message_text="Z", encoded_bytes=b"Z\x00"
+                ),
+                EnglishSourceEntry(
+                    target_id=1,
+                    definition=None,
+                    source_text="A" * 17,
+                    message_text="A" * 17,
+                    encoded_bytes=(b"A" * 17) + b"\x00",
+                ),
+            )
+            def _loc_entry(tid: int, txt: str) -> EntryPayloadMeta:
+                return EntryPayloadMeta(
+                    target_id=tid,
+                    mapping_source_kind="authored",
+                    mapping_source={},
+                    locale_provider_kind="authored",
+                    control_domain=CONTROL_DOMAIN_FE8U,
+                    source_text=txt,
+                    encoded_bytes=txt.encode("utf-8") + b"\x00",
+                    fallback_kind=FALLBACK_KIND_NONE,
+                    fallback_reason=None,
+                    note=None,
+                )
+
+            # JA payload of 22 bytes fits JA's 32B limit (18B excluded for JA):
+            ja_ok_bundle = LocaleCatalogBundle(
+                locale="ja",
+                entries=(_loc_entry(0, "Z"), _loc_entry(1, "A" * 21)),
+                catalog=None,
+            )
+            _validate_final_catalog_payloads(
+                locale_bundles=(ja_ok_bundle,),
+                english_entries=en_ents,
+                portrait_map=pmap,
+                font_root_path=ROOT,
+                max_storage_bytes=4096,
+                dest_buffer_limits=parsed_limits,
+                dest_buffer_limit_entries=parsed_entries,
+            )
+            # JA payload of 33 bytes (> 32B) MUST be rejected by _validate_final_catalog_payloads!
+            ja_ovf_bundle = LocaleCatalogBundle(
+                locale="ja",
+                entries=(_loc_entry(0, "Z"), _loc_entry(1, "A" * 32)),
+                catalog=None,
+            )
+            with self.assertRaisesRegex(GameCatalogError, r"ja target 0x0001.*33 bytes including NUL.*capacity 32 bytes"):
+                _validate_final_catalog_payloads(
+                    locale_bundles=(ja_ovf_bundle,),
+                    english_entries=en_ents,
+                    portrait_map=pmap,
+                    font_root_path=ROOT,
+                    max_storage_bytes=4096,
+                    dest_buffer_limits=parsed_limits,
+                    dest_buffer_limit_entries=parsed_entries,
+                )
+            # FR payload of 19 bytes (> 18B) MUST be rejected!
+            fr_ovf_bundle = LocaleCatalogBundle(
+                locale="fr",
+                entries=(_loc_entry(0, "Z"), _loc_entry(1, "A" * 18)),
+                catalog=None,
+            )
+            with self.assertRaisesRegex(GameCatalogError, r"fr target 0x0001.*19 bytes including NUL.*capacity 18 bytes"):
+                _validate_final_catalog_payloads(
+                    locale_bundles=(fr_ovf_bundle,),
+                    english_entries=en_ents,
+                    portrait_map=pmap,
+                    font_root_path=ROOT,
+                    max_storage_bytes=4096,
+                    dest_buffer_limits=parsed_limits,
+                    dest_buffer_limit_entries=parsed_entries,
+                )
+
+            # === (2) Finding 4935106183: GetStringTextBox transforms ONLY the active cache ===
+            for label, body in (
+                (
+                    "separate-buf-stmt",
+                    "char buf[2048];\n"
+                    "GetStringFromIndex(1);\n"
+                    "GetStringFromIndexInBuffer(2, buf);\n"
+                    "GetStringTextBox(buf, w, h);\n",
+                ),
+                (
+                    "inline-inbuffer-arg",
+                    "char buf[2048];\n"
+                    "GetStringFromIndex(1);\n"
+                    "GetStringTextBox(GetStringFromIndexInBufferWithLimit(2, buf, (u32)sizeof(buf)), w, h);\n",
+                ),
+            ):
+                with self.subTest(case=label):
+                    src.write_text(
+                        '#include "global.h"\n'
+                        "void GetStringTextBox(const char *str, int *w, int *h);\n"
+                        "void MeasureSeparateBuf(int *w, int *h) {\n"
+                        + body
+                        + "}\n",
+                        encoding="ascii",
+                    )
+                    _, sum_tb = validate_compiled_references(ctx, target_count=3)
+                    self.assertIn(1, sum_tb["special_transform_targets"])
+                    self.assertNotIn(2, sum_tb["special_transform_targets"])
+                    self.assertEqual(sum_tb["dest_buffer_limits"]["0x0002"][0], 2048)
+                    # Message 2 (separate buffer, NOT active cache) with [Tact] + >0x356 wrapped bytes (<= 2048) PASSES!
+                    wrapped_930 = "[LF]".join(["A" * 30] * 30)
+                    _write_texts(m1="Short[X]", m2="[Tact]" + wrapped_930 + "[X]")
+                    _admit()
+                    # Message 1 (in active cache) with [Tact] + >0x356 wrapped bytes MUST FAIL!
+                    _write_texts(m1="[Tact]" + wrapped_930 + "[X]", m2="Short[X]")
+                    with self.assertRaisesRegex(GameCatalogError, "0x356|transform"):
+                        _admit()
+                    # Message 2 exceeding its own 2048-byte destination buffer STILL fails on buffer capacity!
+                    wrapped_2048 = "[LF]".join(["A" * 30] * 66) + "[LF]AA"
+                    _write_texts(m1="Short[X]", m2=wrapped_2048 + "[X]")
+                    with self.assertRaisesRegex(GameCatalogError, r"2049 bytes including NUL.*capacity 2048 bytes"):
+                        _admit()
+
+            # === (3) Parallel observe-all batching, warm reuse, and merged depfile invalidation ===
+            inc_h = work / "shared_obs.h"
+            inc_h.write_text("#define SHARED_ID 1\n", encoding="ascii")
+            src.write_text(
+                f'#include "global.h"\n#include "{inc_h}"\n'
+                "void U1(void) { GetStringFromIndex(SHARED_ID); }\n",
+                encoding="ascii",
+            )
+            src2.write_text(
+                '#include "global.h"\n'
+                "void U2(void) { GetStringFromIndex(2); }\n",
+                encoding="ascii",
+            )
+            stamp = work / "obs.stamp"
+            merged_dep = work / "obs.d"
+            r_cold = observe_all_units(
+                ctx, stamp_path=stamp, depfile_path=merged_dep, max_workers=2
+            )
+            self.assertEqual(r_cold, {"unit_count": 2, "reused_count": 0, "refreshed_count": 2})
+            self.assertTrue(stamp.is_file())
+            self.assertTrue(merged_dep.is_file())
+            self.assertIn(str(inc_h), merged_dep.read_text(encoding="utf-8"))
+            self.assertTrue((work / "unit.textobs.json").is_file())
+            self.assertTrue((work / "unit2.textobs.json").is_file())
+
+            # Warm second run reuses both units without recompiling either!
+            r_warm = observe_all_units(
+                ctx, stamp_path=stamp, depfile_path=merged_dep, max_workers=2
+            )
+            self.assertEqual(r_warm, {"unit_count": 2, "reused_count": 2, "refreshed_count": 0})
+
+            # Editing shared_obs.h (included ONLY by unit.c) refreshes ONLY unit.c!
+            future_ns = time.time_ns() + 2_000_000_000
+            inc_h.write_text("#define SHARED_ID 2\n", encoding="ascii")
+            os.utime(inc_h, ns=(future_ns, future_ns))
+            r_inc = observe_all_units(
+                ctx, stamp_path=stamp, depfile_path=merged_dep, max_workers=2
+            )
+            self.assertEqual(r_inc, {"unit_count": 2, "reused_count": 1, "refreshed_count": 1})
+
 
 if __name__ == "__main__":
     unittest.main()

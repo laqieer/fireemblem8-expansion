@@ -43,7 +43,7 @@ from .build import (
 )
 from .c_emitter import render_declarations
 from .compiled_fonts import measure_selected_fonts
-from .compiled_inputs import load_compile_context, write_unit_observation
+from .compiled_inputs import load_compile_context, observe_all_units, write_unit_observation
 from .constants import CJK_LOCALE_IDS, LOCALE_IDS
 from .leakage import (
     DEFAULT_RAW_CLOSURE_PATH,
@@ -654,6 +654,17 @@ def cmd_observe_unit(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_observe_all(args: argparse.Namespace) -> int:
+    observe_all_units(
+        args.compile_context,
+        observations_dir=args.observations_dir,
+        stamp_path=args.stamp,
+        depfile_path=args.depfile,
+        max_workers=args.max_workers,
+    )
+    return 0
+
+
 def cmd_admit_english(args: argparse.Namespace) -> int:
     font_metrics = None
     if args.compile_context is not None and not args.no_measure_fonts:
@@ -837,6 +848,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="compile the unit's preprocessed compiler_input instead of INCBIN observation stubs",
     )
     observe_p.set_defaults(handler=cmd_observe_unit)
+
+    observe_all_p = sub.add_parser(
+        "observe-all",
+        help="observe all selected compilation units in parallel and write a merged stamp/depfile",
+    )
+    observe_all_p.add_argument("--compile-context", type=Path, required=True)
+    observe_all_p.add_argument("--observations-dir", type=Path)
+    observe_all_p.add_argument("--stamp", type=Path)
+    observe_all_p.add_argument("--depfile", type=Path)
+    observe_all_p.add_argument("--max-workers", type=int)
+    observe_all_p.set_defaults(handler=cmd_observe_all)
 
     admit_p = sub.add_parser(
         "admit-english",
