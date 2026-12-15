@@ -292,6 +292,10 @@ void GradoCh07_RecordClear(void)
     }
 
     GradoState_WriteSymbol(GRADO_FLAG_CH07_CLEAR, GRADO_CHAPTER_CH07, 1);
+    /* Advance active world-map story node from NODE_RENVALL_07 to NODE_RENVALL_08 (GRADO_CHAPTER_CH08). */
+    gGMData.nodes[NODE_RENVALL_07].state = GM_NODE_STATE_VALID;
+    gGMData.nodes[NODE_RENVALL_08].state = GM_NODE_STATE_VALID | GM_NODE_STATE_CLEARED;
+    gGMData.units[0].location = NODE_RENVALL_08;
     gEventSlots[EVT_SLOT_C] = (kept == 1) ? 1 : 0;
 }
 

@@ -13,6 +13,7 @@
 #include "bmmind.h"
 #include "bmsave.h"
 #include "chap_title.h"
+#include "debugtools_internal.h"
 #include "eventscript.h"
 #include "expansion_config.h"
 #include "fontgrp.h"
@@ -38,7 +39,7 @@
 #include "../include/grado_roster.h"
 #include "../include/grado_state_internal.h"
 
-struct PlaySt gPlaySt;
+/* gPlaySt and gBmSt come from real linked src/bm.c. */
 struct Unit gUnitArrayBlue[62];
 struct Unit gUnitArrayRed[50];
 struct Unit gUnitArrayGreen[20];
@@ -48,7 +49,6 @@ u32 gEventSlots[EVENT_SLOT_COUNT];
 u8 gPermanentFlagBits[0x20];
 u8 gChapterFlagBits[0x10];
 struct ActionData gActionData;
-struct BmSt gBmSt;
 struct BattleUnit gBattleActor;
 struct BattleUnit gBattleTarget;
 CONST_DATA struct Unit * gUnitLookup[0x100] = { 0 };
@@ -86,7 +86,6 @@ static int sTileChangeCallCount = 0;
 static int sLastTileChangeId = -1;
 static char sLastTitleStr[64];
 static int sBonusLevelCalls = 0;
-static u32 sTestBattleMapKind = 0;
 static int sBlendClearCount = 0;
 static int sLastNextChapter = -1;
 static u32 sExecEvBits = 0;
@@ -162,6 +161,9 @@ static void FailTest(const char * msg, int line)
 
 extern int GradoChapterTitle_RenderToBuffer(u32 * dst64Tiles, u32 titleId);
 extern bool8 GradoNative_HasConvoyAccess(void);
+extern int GradoHost_DebugToolsSelector_IsChapterAvailable(int chapterId);
+extern int CallBeginningEvents(void);
+extern void CallEndEvent(void);
 extern s8 CheckBattleDefeatTalk(u8 pid);
 extern void DisplayDefeatTalkForPid(u8 pid);
 extern void StartAvailableTileEvent(s8 x, s8 y);
@@ -171,7 +173,22 @@ extern s8 StartDestSelectedEvent(void);
 extern s8 StartAfterUnitMovedEvent(void);
 extern u8 SupplyUsability(const struct MenuItemDef * def, int number);
 
-static void ResetTestWorld(u8 chapterIndex, u8 chapterStateBits, u8 controller)
+static void ActivateStoryNodeForChapter(u8 chapterIndex)
+{
+    int i;
+
+    for (i = 0; i < NODE_MAX; i++)
+    {
+        if (gWMNodeData[i].chapteridx_eirika == chapterIndex)
+        {
+            gGMData.nodes[i].state = GM_NODE_STATE_VALID | GM_NODE_STATE_CLEARED;
+            gGMData.units[0].location = (u8)i;
+            break;
+        }
+    }
+}
+
+static void ResetTestWorldRaw(u8 chapterIndex, u8 chapterStateBits, u8 controller)
 {
     int i, y;
 
@@ -189,7 +206,6 @@ static void ResetTestWorld(u8 chapterIndex, u8 chapterStateBits, u8 controller)
     sTileChangeCallCount = 0;
     sLastTileChangeId = -1;
     sBonusLevelCalls = 0;
-    sTestBattleMapKind = 0;
     sBlendClearCount = 0;
     sLastNextChapter = -1;
     sExecEvBits = 0;
@@ -219,6 +235,30 @@ static void ResetTestWorld(u8 chapterIndex, u8 chapterStateBits, u8 controller)
     gPlaySt.config.controller = controller;
     gPlaySt.partyGoldAmount = 1000;
     ResetPermanentFlags();
+}
+
+static void ResetTestWorld(u8 chapterIndex, u8 chapterStateBits, u8 controller)
+{
+    ResetTestWorldRaw(chapterIndex, chapterStateBits, controller);
+    ActivateStoryNodeForChapter(chapterIndex);
+}
+
+/* Advances to the MNC2 destination chapter WITHOUT modifying gGMData so real
+ * GetBattleMapKind() / CallBeginningEvents() / CallEndEvent() observe the exact
+ * world-map state produced by the previous chapter's clear hook. */
+static void TransitionChapterPreservingWorldMap(u8 nextChapter)
+{
+    memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+    memset(gEventSlots, 0, sizeof(gEventSlots));
+    gActiveUnit = NULL;
+    sLastCalledEvent = NULL;
+    sCallEventCount = 0;
+    sLastNextChapter = -1;
+    sExecEvBits = 0;
+    sExecFaduCount = 0;
+    sExecEvBitModCount = 0;
+    ResetMenuQueue();
+    gPlaySt.chapterIndex = nextChapter;
 }
 
 static void PrepareUnitsForHostSave(void)
@@ -411,7 +451,18 @@ static int CountFaction(int faction)
     return c;
 }
 
-u32 GetNextUnclearedChapter(void) { return gPlaySt.chapterIndex; }
+/* World-map link buffer and opaque sprite symbols referenced by real src/worldmap_path.c. */
+struct GMapNodeLink gUnk_10[NODE_MAX];
+u8 gWorldmapSprite_2[1], gWorldmapSprite_3[1], gWorldmapSprite_4[1], gWorldmapSprite_5[1],
+   gWorldmapSprite_6[1], gWorldmapSprite_7[1], gWorldmapSprite_8[1], gWorldmapSprite_9[1],
+   gWorldmapSprite_10[1], gWorldmapSprite_11[1], gWorldmapSprite_12[1], gWorldmapSprite_13[1],
+   gWorldmapSprite_14[1], gWorldmapSprite_15[1], gWorldmapSprite_16[1], gWorldmapSprite_17[1],
+   gWorldmapSprite_18[1], gWorldmapSprite_19[1], gWorldmapSprite_20[1], gWorldmapSprite_21[1],
+   gWorldmapSprite_22[1], gWorldmapSprite_23[1], gWorldmapSprite_24[1], gWorldmapSprite_25[1],
+   gWorldmapSprite_26[1], gWorldmapSprite_27[1], gWorldmapSprite_28[1], gWorldmapSprite_29[1],
+   gWorldmapSprite_30[1], gWorldmapSprite_31[1], gWorldmapSprite_32[1], gWorldmapSprite_33[1];
+
+/* GetNextUnclearedChapter() comes from real linked src/worldmap_path.c. */
 u8 MenuAlwaysEnabled(const struct MenuItemDef * d, int n) { (void)d; (void)n; return MENU_ENABLED; }
 
 struct MenuProc * StartMenu(const struct MenuDef * d, ProcPtr p)
@@ -454,7 +505,7 @@ void SetEventId_08083D80(int eid) { SetFlag(eid); }
 void StartBattleTalk(u16 m) { (void)m; }
 void CallBattleQuoteEventInBattle(u16 m) { sLastBattleQuoteMsg = m; }
 void EventEngine_CreateBattle(const u16 * ev) { sLastBattleEvent = ev; }
-u32 GetBattleMapKind(void) { return sTestBattleMapKind; }
+/* GetBattleMapKind() and SetCursorMapPosition() come from real linked src/worldmap_path.c and src/bm.c. */
 void ExpansionBgm_Start(int s, struct MusicPlayerInfo * p) { (void)s; (void)p; }
 void SetBlendConfig(u16 e, u8 a, u8 b, u8 y)
 {
@@ -464,7 +515,6 @@ void SetBlendConfig(u16 e, u8 a, u8 b, u8 y)
 bool IsUnitMagicSealed(struct Unit * u) { (void)u; return FALSE; }
 int GetUnitItemSlot(struct Unit * u, int i) { (void)u; (void)i; return -1; }
 s8 GetEventTriggerState(u16 eid) { return CheckFlag(eid) ? 1 : 0; }
-void SetCursorMapPosition(int x, int y) { gBmSt.playerCursor.x = (s16)x; gBmSt.playerCursor.y = (s16)y; }
 void CpuSet(const void * s, void * d, u32 m) { (void)s; (void)d; (void)m; }
 void CpuFastSet(const void * s, void * d, u32 m) { (void)s; (void)d; (void)m; }
 void Decompress(void const * s, void * d) { (void)s; (void)d; }
@@ -541,6 +591,8 @@ void StartVendorScreenOrphaned(struct Unit * u, const u16 * l) { (void)u; (void)
 void StartSecretShopScreenOrphaned(struct Unit * u, const u16 * l) { (void)u; (void)l; }
 CONST_DATA EventScr EventScr_GameOver[] = { 0 };
 CONST_DATA EventListScr EventScr_CommonPrep[] = { 0 };
+CONST_DATA EventListScr EventScr_SkirmishCommonBeginning[] = { 0 };
+CONST_DATA EventListScr EventScr_SkirmishCommonEnd[] = { 0 };
 
 const struct CharacterData * GetCharacterData(int id) { return (id > 0 && id < 0x100) ? &sTestCharData[id] : NULL; }
 const struct ClassData * GetClassData(int id) { return (id > 0 && id < 0x100) ? &sTestClassData[id] : NULL; }
@@ -566,10 +618,8 @@ void WritePidStats(void * d) { (void)d; }
 void ReadPidStats(void * s) { (void)s; }
 void WriteChapterStats(void * d) { (void)d; }
 void ReadChapterStats(const void * s) { (void)s; }
-void WriteWorldMapStuff(void * d, void * s) { (void)d; (void)s; }
-void ReadWorldMapStuff(const void * s, void * d) { (void)s; (void)d; }
-void StoreGMMonsterRnState(void * d) { (void)d; }
-void LoadGMMonsterRnState(void * s) { (void)s; }
+/* WriteWorldMapStuff(), ReadWorldMapStuff(), StoreGMMonsterRnState(), LoadGMMonsterRnState()
+ * come from real linked src/bmsave-gmap.c. */
 void StoreRNStateToActionStruct(void) {}
 void LoadRNStateFromActionStruct(void) {}
 void GetForceDisabledMenuItems(u8 l[MENU_OVERRIDE_MAX]) { memset(l, 0, MENU_OVERRIDE_MAX); }
@@ -1752,6 +1802,228 @@ static void RunTestReviewRegressions(void)
     }
 }
 
+static void VerifyDestinationChapterIsStory(
+    u8 expectedChapter,
+    const struct ChapterEventGroup * expectedGroup,
+    u8 prevNode,
+    u8 activeNode)
+{
+    EXPECT(sLastNextChapter == (int)expectedChapter);
+    EXPECT(gGMData.nodes[prevNode].state == GM_NODE_STATE_VALID);
+    EXPECT(gGMData.nodes[activeNode].state == (GM_NODE_STATE_VALID | GM_NODE_STATE_CLEARED));
+    EXPECT(gGMData.units[0].location == activeNode);
+
+    TransitionChapterPreservingWorldMap(expectedChapter);
+    EXPECT(GetBattleMapKind() == BATTLEMAP_KIND_STORY);
+    if (expectedGroup != NULL)
+    {
+        CallBeginningEvents();
+        EXPECT(sCallEventCount == 1);
+        EXPECT(sLastCalledEvent == (const u16 *)expectedGroup->beginningSceneEvents);
+        EXPECT(sLastCalledEvent != (const u16 *)EventScr_SkirmishCommonBeginning);
+
+        CallEndEvent();
+        EXPECT(sCallEventCount == 2);
+        EXPECT(sLastCalledEvent == (const u16 *)expectedGroup->endingSceneEvents);
+        EXPECT(sLastCalledEvent != (const u16 *)EventScr_SkirmishCommonEnd);
+    }
+}
+
+/* Findings 4936434377 & 4936434500: production-backed world-map transitions across BOTH
+ * gaiden paths (CH-04 -> CH-05 -> CH-06 locked AND CH-04 -> CH-05 -> CH-05X -> CH-06 unlocked
+ * -> CH-07 -> CH-08 -> CH-09), real GetBattleMapKind() / CallBeginningEvents() / CallEndEvent(),
+ * real bmsave-gmap.c SRAM persistence, and negative controls proving omitted gGMData updates
+ * classify as BATTLEMAP_KIND_SKIRMISH and dispatch EventScr_SkirmishCommonBeginning. */
+static void RunTestM3WorldMapTransitions(void)
+{
+    static const struct {
+        u8 staleNode;
+        u8 destChapter;
+        const struct ChapterEventGroup * destGroup;
+    } sSkippedNodeControls[] = {
+        { NODE_ZAHA_WOODS,   GRADO_CHAPTER_CH05X, &gGradoCh05xEvents },
+        { NODE_SERAFEW,      GRADO_CHAPTER_CH06,  &gGradoCh06Events },
+        { NODE_ADLAS_PLAINS, GRADO_CHAPTER_CH07,  &gGradoCh07Events },
+        { NODE_RENVALL_07,   GRADO_CHAPTER_CH08,  &gGradoCh08Events },
+        { NODE_RENVALL_08,   CHAPTER_E_9,         NULL },
+    };
+    u16 msgs[24];
+    int i;
+
+    /* 1. Locked Gaiden path: CH-04 -> CH-05 (locked) -> CH-06 -> CH-07 -> CH-08 -> CH-09. */
+    ResetTestWorld(CHAPTER_L_4, 0, 1);
+    GradoCh04_InitOpeningState();
+    ExecuteTestEventScript(gGradoCh04Events.endingSceneEvents, msgs, 24);
+    VerifyDestinationChapterIsStory(GRADO_CHAPTER_CH05, &gGradoCh05Events, NODE_ZAHA_WOODS, NODE_SERAFEW);
+
+    GradoCh05_InitOpeningState();
+    ExecuteTestEventScript(gGradoCh05Events.endingSceneEvents, msgs, 24);
+    EXPECT(gGMData.nodes[NODE_ZAHA_WOODS].state == GM_NODE_STATE_VALID);
+    VerifyDestinationChapterIsStory(GRADO_CHAPTER_CH06, &gGradoCh06Events, NODE_SERAFEW, NODE_ADLAS_PLAINS);
+
+    GradoCh06_InitOpeningState();
+    ResetMenuQueue();
+    PushMenuSelect(GRADO_MSG_CHOICE_CH06_RENAIS_FULL_LABEL, 1);
+    PushMenuSelect(GRADO_MSG_CHOICE_CONFIRM_YES, 0);
+    ExecuteTestEventScript(gGradoCh06Events.endingSceneEvents, msgs, 24);
+    VerifyDestinationChapterIsStory(GRADO_CHAPTER_CH07, &gGradoCh07Events, NODE_ADLAS_PLAINS, NODE_RENVALL_07);
+
+    GradoCh07_InitOpeningState();
+    ExecuteTestEventScript(gGradoCh07Events.endingSceneEvents, msgs, 24);
+    VerifyDestinationChapterIsStory(GRADO_CHAPTER_CH08, &gGradoCh08Events, NODE_RENVALL_07, NODE_RENVALL_08);
+
+    GradoCh08_InitOpeningState();
+    ResetMenuQueue();
+    PushMenuSelect(GRADO_MSG_CHOICE_CH08_SALTROAD_SUPPRESS_LABEL, 1);
+    PushMenuSelect(GRADO_MSG_CHOICE_CONFIRM_YES, 0);
+    ExecuteTestEventScript(gGradoCh08Events.endingSceneEvents, msgs, 24);
+    VerifyDestinationChapterIsStory(CHAPTER_E_9, NULL, NODE_RENVALL_08, NODE_PORT_KIRIS);
+
+    /* 2. Unlocked Gaiden path: CH-04 -> CH-05 (unlocked) -> CH-05X -> CH-06 -> CH-07 -> CH-08 -> CH-09,
+     *    including real Normal SRAM save/load round-trip via bmsave-gmap.c! */
+    ResetTestWorld(CHAPTER_L_4, 0, 1);
+    ResetTestSram();
+    GradoCh04_InitOpeningState();
+    ExecuteTestEventScript(gGradoCh04Events.endingSceneEvents, msgs, 24);
+    VerifyDestinationChapterIsStory(GRADO_CHAPTER_CH05, &gGradoCh05Events, NODE_ZAHA_WOODS, NODE_SERAFEW);
+
+    GradoCh05_InitOpeningState();
+    GradoCh05_SalvageLyonBox();
+    ExecuteTestEventScript(gGradoCh05Events.endingSceneEvents, msgs, 24);
+    VerifyDestinationChapterIsStory(GRADO_CHAPTER_CH05X, &gGradoCh05xEvents, NODE_ZAHA_WOODS, NODE_SERAFEW);
+
+    PrepareUnitsForHostSave();
+    WriteGameSave(SAVE_ID_GAME0);
+    memset(&gPlaySt, 0, sizeof(gPlaySt));
+    memset(&gGMData, 0, sizeof(gGMData));
+    {
+        struct GradoStateLoadDiagnostic diag;
+        EXPECT(GradoState_LoadNativeSave(GRADO_LOAD_NORMAL, SAVE_ID_GAME0, &diag) == GRADO_STATE_LOAD_VALID);
+        EXPECT(gPlaySt.chapterIndex == GRADO_CHAPTER_CH05X);
+        EXPECT(gGMData.nodes[NODE_SERAFEW].state == (GM_NODE_STATE_VALID | GM_NODE_STATE_CLEARED));
+        EXPECT(gGMData.units[0].location == NODE_SERAFEW);
+        EXPECT(GetBattleMapKind() == BATTLEMAP_KIND_STORY);
+        sCallEventCount = 0;
+        sLastCalledEvent = NULL;
+        CallBeginningEvents();
+        EXPECT(sCallEventCount == 1 && sLastCalledEvent == (const u16 *)gGradoCh05xEvents.beginningSceneEvents);
+    }
+
+    GradoCh05x_InitOpeningState();
+    ExecuteTestEventScript(gGradoCh05xEvents.endingSceneEvents, msgs, 24);
+    VerifyDestinationChapterIsStory(GRADO_CHAPTER_CH06, &gGradoCh06Events, NODE_SERAFEW, NODE_ADLAS_PLAINS);
+
+    GradoCh06_InitOpeningState();
+    ResetMenuQueue();
+    PushMenuSelect(GRADO_MSG_CHOICE_CH06_RENAIS_FULL_LABEL, 0);
+    PushMenuSelect(GRADO_MSG_CHOICE_CONFIRM_YES, 0);
+    ExecuteTestEventScript(gGradoCh06Events.endingSceneEvents, msgs, 24);
+    VerifyDestinationChapterIsStory(GRADO_CHAPTER_CH07, &gGradoCh07Events, NODE_ADLAS_PLAINS, NODE_RENVALL_07);
+
+    GradoCh07_InitOpeningState();
+    ExecuteTestEventScript(gGradoCh07Events.endingSceneEvents, msgs, 24);
+    VerifyDestinationChapterIsStory(GRADO_CHAPTER_CH08, &gGradoCh08Events, NODE_RENVALL_07, NODE_RENVALL_08);
+
+    GradoCh08_InitOpeningState();
+    ResetMenuQueue();
+    PushMenuSelect(GRADO_MSG_CHOICE_CH08_SALTROAD_SUPPRESS_LABEL, 2);
+    PushMenuSelect(GRADO_MSG_CHOICE_CONFIRM_YES, 0);
+    ExecuteTestEventScript(gGradoCh08Events.endingSceneEvents, msgs, 24);
+    VerifyDestinationChapterIsStory(CHAPTER_E_9, NULL, NODE_RENVALL_08, NODE_PORT_KIRIS);
+
+    /* 3. Direct CH-05 entry with blank gGMData (e.g. direct launch) -> unlocked -> CH-05X still STORY. */
+    ResetTestWorldRaw(GRADO_CHAPTER_CH05, 0, 1);
+    EXPECT(GetBattleMapKind() == BATTLEMAP_KIND_STORY);
+    GradoCh05_InitOpeningState();
+    GradoCh05_SalvageLyonBox();
+    ExecuteTestEventScript(gGradoCh05Events.endingSceneEvents, msgs, 24);
+    VerifyDestinationChapterIsStory(GRADO_CHAPTER_CH05X, &gGradoCh05xEvents, NODE_ZAHA_WOODS, NODE_SERAFEW);
+
+    /* 4. Negative control: skipping the gGMData update leaves the prior node active so real
+     *    GetBattleMapKind() classifies EVERY destination chapter as BATTLEMAP_KIND_SKIRMISH
+     *    and CallBeginningEvents() / CallEndEvent() route to stock skirmish scripts! */
+    for (i = 0; i < (int)(sizeof(sSkippedNodeControls) / sizeof(sSkippedNodeControls[0])); i++)
+    {
+        ResetTestWorldRaw(sSkippedNodeControls[i].destChapter, 0, 1);
+        gGMData.nodes[sSkippedNodeControls[i].staleNode].state = GM_NODE_STATE_VALID | GM_NODE_STATE_CLEARED;
+        gGMData.units[0].location = sSkippedNodeControls[i].staleNode;
+
+        EXPECT(GetBattleMapKind() == BATTLEMAP_KIND_SKIRMISH);
+        if (sSkippedNodeControls[i].destGroup != NULL)
+        {
+            CallBeginningEvents();
+            EXPECT(sLastCalledEvent == (const u16 *)EventScr_SkirmishCommonBeginning);
+            EXPECT(sLastCalledEvent != (const u16 *)sSkippedNodeControls[i].destGroup->beginningSceneEvents);
+
+            CallEndEvent();
+            EXPECT(sLastCalledEvent == (const u16 *)EventScr_SkirmishCommonEnd);
+            EXPECT(sLastCalledEvent != (const u16 *)sSkippedNodeControls[i].destGroup->endingSceneEvents);
+        }
+    }
+}
+
+/* Finding 4936434561: all 5 M3 ROMChapterData records populate non-NULL internalName and nonzero
+ * mapEventDataId so real DebugToolsSelector_IsChapterAvailable() and DebugTools_GetLaunchTarget()
+ * expose every playable M3 chapter. */
+static void RunTestDebugToolsChapterAvailability(void)
+{
+    static const struct {
+        u8 ch;
+        const char * expectName;
+        u8 expectEventId;
+        u8 expectGmapEventId;
+    } sM3Chapters[] = {
+        { GRADO_CHAPTER_CH05,  "GRADO_CH05",  30, 6 },
+        { GRADO_CHAPTER_CH05X, "GRADO_CH05X", 33, 7 },
+        { GRADO_CHAPTER_CH06,  "GRADO_CH06",  36, 8 },
+        { GRADO_CHAPTER_CH07,  "GRADO_CH07",  39, 9 },
+        { GRADO_CHAPTER_CH08,  "GRADO_CH08",  42, 10 },
+    };
+    int foundCh05x = 0, foundCh06 = 0, foundCh07 = 0, foundCh08 = 0;
+    int targetCount;
+    int i;
+
+    for (i = 0; i < (int)(sizeof(sM3Chapters) / sizeof(sM3Chapters[0])); i++)
+    {
+        const struct ROMChapterData * romCh = GetROMChapterStruct(sM3Chapters[i].ch);
+
+        EXPECT(romCh != NULL);
+        EXPECT(romCh->internalName != NULL);
+        EXPECT(strcmp(romCh->internalName, sM3Chapters[i].expectName) == 0);
+        EXPECT(romCh->mapEventDataId == sM3Chapters[i].expectEventId && romCh->mapEventDataId != 0);
+        EXPECT(romCh->gmapEventId == sM3Chapters[i].expectGmapEventId);
+        EXPECT(GradoHost_DebugToolsSelector_IsChapterAvailable(sM3Chapters[i].ch) == 1);
+    }
+
+    targetCount = DebugTools_GetLaunchTargetCount();
+    EXPECT(targetCount >= 4);
+    for (i = 0; i < targetCount; i++)
+    {
+        struct DebugToolsLaunchTarget target;
+        EXPECT(DebugTools_GetLaunchTarget(i, &target) == 1);
+        if (target.kind != DEBUGTOOLS_LAUNCH_TARGET_CHAPTER)
+            continue;
+        if (target.nodeId == NODE_SERAFEW && target.chapterId == GRADO_CHAPTER_CH05X)
+            foundCh05x = 1;
+        else if (target.nodeId == NODE_ADLAS_PLAINS && target.chapterId == GRADO_CHAPTER_CH06)
+            foundCh06 = 1;
+        else if (target.nodeId == NODE_RENVALL_07 && target.chapterId == GRADO_CHAPTER_CH07)
+            foundCh07 = 1;
+        else if (target.nodeId == NODE_RENVALL_08 && target.chapterId == GRADO_CHAPTER_CH08)
+            foundCh08 = 1;
+    }
+    EXPECT(foundCh05x && foundCh06 && foundCh07 && foundCh08);
+
+    /* Negative controls: out-of-range IDs, empty internalName (CHAPTER_48), and
+     * unbacked event slots (CHAPTER_E_9) are rejected by real DebugToolsSelector_IsChapterAvailable(). */
+    EXPECT(GradoHost_DebugToolsSelector_IsChapterAvailable(-1) == 0);
+    EXPECT(GradoHost_DebugToolsSelector_IsChapterAvailable((int)gChapterDataCount) == 0);
+    EXPECT(GetROMChapterStruct(CHAPTER_48)->internalName == NULL
+        || GetROMChapterStruct(CHAPTER_48)->internalName[0] == '\0');
+    EXPECT(GradoHost_DebugToolsSelector_IsChapterAvailable(CHAPTER_48) == 0);
+    EXPECT(GradoHost_DebugToolsSelector_IsChapterAvailable(CHAPTER_E_9) == 0);
+}
+
 int main(void)
 {
     RunTestCh05AndGaidenGate();
@@ -1760,10 +2032,14 @@ int main(void)
     RunTestCh07Main();
     RunTestCh08Main();
     RunTestReviewRegressions();
+    RunTestM3WorldMapTransitions();
+    RunTestDebugToolsChapterAvailability();
     printf(
         "{\"status\":\"ok\","
         "\"tests\":[\"TEST-CH05-MAIN\",\"TEST-CH05X-LOCKED/UNLOCKED\","
-        "\"TEST-CH05X-MAIN\",\"TEST-CH06-MAIN\",\"TEST-CH07-MAIN\",\"TEST-CH08-MAIN\"]}\n"
+        "\"TEST-CH05X-MAIN\",\"TEST-CH06-MAIN\",\"TEST-CH07-MAIN\",\"TEST-CH08-MAIN\"],"
+        "\"worldmap_transitions_verified\":true,"
+        "\"debugtools_m3_chapters_verified\":5}\n"
     );
     return 0;
 }

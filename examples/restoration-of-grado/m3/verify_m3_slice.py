@@ -7,11 +7,13 @@ Verifies real M3 contracts (CH-05 / CH-05X / CH-06 / CH-07 / CH-08):
   2. All 9 new M3 authored original 4-bit indexed PNG portrait packages (tRNS,
      PLTE == .pal, manifest.json ownership).
   3. Deterministic characters.json roster & project-authored descTextId >= 3414
-     and zero inherited stock supportData on remapped M3 recruits.
+     and zero inherited stock supportData across all 256 character rows.
   4. Strict-linked native C suite (TEST-CH05-MAIN, TEST-CH05X-LOCKED/UNLOCKED,
      TEST-CH05X-MAIN, TEST-CH06-MAIN, TEST-CH07-MAIN, TEST-CH08-MAIN) against
      real ch00..ch08_events.c, native_flags.c, chapterdata.c, chapter_title.c,
-     data_battlequotes.c, bmsave.c, and #327 state.
+     data_battlequotes.c, bmsave.c, bmsave-gmap.c, worldmap_path.c,
+     worldmap_node_data.c, worldmap_screen2.c, bm.c, debugtools_selector.c,
+     and #327 state.
 """
 
 from __future__ import annotations
@@ -176,10 +178,20 @@ def check_roster(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             raise M3VerificationError(f"{cid} ({slug}): portrait {by_id[cid]['portrait']} != {pid}")
         if int(by_id[cid].get("descTextId", 0)) < 3414:
             raise M3VerificationError(f"{cid}: retained stock descTextId")
-    for recruit_cid in ("CHARACTER_SYRENE", "CHARACTER_KYLE", "CHARACTER_GARCIA"):
-        if by_id[recruit_cid].get("supportData") is not None:
-            raise M3VerificationError(f"{recruit_cid}: retained stock supportData")
-    return {"character_count": len(committed["characters"]), "m3_desc_and_portraits_verified": len(M3_PORTRAIT_SPECS)}
+    non_null_supports = [
+        row.get("character") or row.get("characterId")
+        for row in committed["characters"]
+        if row.get("supportData") is not None
+    ]
+    if non_null_supports:
+        raise M3VerificationError(
+            f"inherited stock supportData retained on {len(non_null_supports)} character row(s): {non_null_supports[:5]}"
+        )
+    return {
+        "character_count": len(committed["characters"]),
+        "m3_desc_and_portraits_verified": len(M3_PORTRAIT_SPECS),
+        "support_data_count": 0,
+    }
 
 
 def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
@@ -200,11 +212,33 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         )
         if cp_txt.returncode != 0:
             raise M3VerificationError(f"textprocess failed: {cp_txt.stderr}")
+        gen_loc = td / "gen_loc"
+        gen_loc.mkdir(parents=True, exist_ok=True)
+        cp_loc = subprocess.run(
+            [sys.executable, "-m", "scripts.localization.cli",
+             "generate", "--out-dir", str(gen_loc)],
+            cwd=repo_root, capture_output=True, text=True, check=False,
+        )
+        if cp_loc.returncode != 0:
+            raise M3VerificationError(f"localization header generate failed: {cp_loc.stderr or cp_loc.stdout}")
         fb = td / "fb"
         (fb / "src/data").mkdir(parents=True, exist_ok=True)
-        (fb / "src/data/chapter_settings.h").write_text("struct ROMChapterData CONST_DATA gChapterDataTable[0x50] = {};\n", encoding="ascii")
+        (fb / "src/data/chapter_settings.h").write_text(
+            "struct ROMChapterData CONST_DATA gChapterDataTable[0x50] = {};\n"
+            "const unsigned gChapterDataCount = 0x50;\n",
+            encoding="ascii",
+        )
         bw = td / "bmsave_host.c"
         bw.write_text('#include "global.h"\n#include "bmunit.h"\n#undef UNIT_CHAR_ID\n#define UNIT_CHAR_ID(aUnit) (((aUnit) != NULL && (aUnit)->pCharacterData != NULL) ? (aUnit)->pCharacterData->number : 0)\n#include "src/bmsave.c"\n', encoding="ascii")
+        dw = td / "debugtools_selector_host.c"
+        dw.write_text(
+            '#include "src/debugtools_selector.c"\n'
+            'int GradoHost_DebugToolsSelector_IsChapterAvailable(int chapterId)\n'
+            '{\n'
+            '    return DebugToolsSelector_IsChapterAvailable(chapterId);\n'
+            '}\n',
+            encoding="ascii",
+        )
         common = [
             cc, "-std=gnu11", "-fgnu89-inline", "-Wall", "-Wextra", "-Werror=implicit-function-declaration",
             "-Wno-unused-parameter", "-Wno-unused-variable", "-Wno-unused-function", "-Wno-int-to-pointer-cast",
@@ -214,6 +248,7 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             "-DMODERN=1", "-DNONMATCHING=1", "-DBUGFIX=1", "-DFE8_EXPANSION_DEBUGTOOLS_ENABLED=0",
             "-DFE8_EXPANSION_SAVE_COMPAT_EPOCH=256",
             "-I", str(gen_inc), "-include", str(gen_inc / "constants/msg.h"),
+            "-I", str(gen_loc),
             "-I", str(repo_root / "include"), "-I", str(repo_root), "-I", str(fb),
         ]
         sources = [
@@ -235,6 +270,14 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             repo_root / "examples/restoration-of-grado/src/native_save_load.c",
             bw,
             repo_root / "src/bmsave-lib.c",
+            repo_root / "src/bmsave-gmap.c",
+            repo_root / "src/bm.c",
+            repo_root / "src/worldmap_node_data.c",
+            repo_root / "src/worldmap_shop_data.c",
+            repo_root / "src/worldmap_screen2.c",
+            repo_root / "src/worldmap_path.c",
+            repo_root / "src/worldmap_timemons.c",
+            dw,
             repo_root / "examples/restoration-of-grado/src/native_flags.c",
             repo_root / "examples/restoration-of-grado/providers/bmcontainer.c",
             repo_root / "examples/restoration-of-grado/providers/bmdifficulty.c",
@@ -250,7 +293,12 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         objs: list[str] = []
         for idx, src in enumerate(sources):
             obj = td / f"o{idx}.o"
-            cp_c = subprocess.run(common + ["-c", str(src), "-o", str(obj)], cwd=repo_root, capture_output=True, text=True, check=False)
+            extra = (
+                ["-UFE8_EXPANSION_DEBUGTOOLS_ENABLED", "-DFE8_EXPANSION_DEBUGTOOLS_ENABLED=1"]
+                if src == dw or src.name == "test_m3_mid_campaign.c"
+                else []
+            )
+            cp_c = subprocess.run(common + extra + ["-c", str(src), "-o", str(obj)], cwd=repo_root, capture_output=True, text=True, check=False)
             if cp_c.returncode != 0:
                 raise M3VerificationError(f"M3 host compile failed for {src.name}:\n{cp_c.stderr}")
             if src.name == "native_flags.c":

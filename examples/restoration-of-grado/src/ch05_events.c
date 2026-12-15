@@ -349,10 +349,19 @@ void GradoCh05_RecordClear(void)
     GradoState_WriteSymbol(GRADO_FLAG_CH05_CLEAR, GRADO_CHAPTER_CH05, 1);
     if (GradoCh05_IsCh05xUnlocked())
     {
+        /* Keep NODE_SERAFEW (CHAPTER_L_5 == GRADO_CHAPTER_CH05X) as the active story node. */
+        gGMData.nodes[NODE_ZAHA_WOODS].state = GM_NODE_STATE_VALID;
+        gGMData.nodes[NODE_SERAFEW].state = GM_NODE_STATE_VALID | GM_NODE_STATE_CLEARED;
+        gGMData.units[0].location = NODE_SERAFEW;
         gEventSlots[EVT_SLOT_C] = 1;
     }
     else
     {
+        /* Gaiden skipped: advance directly to NODE_ADLAS_PLAINS (CHAPTER_L_6 == GRADO_CHAPTER_CH06). */
+        gGMData.nodes[NODE_ZAHA_WOODS].state = GM_NODE_STATE_VALID;
+        gGMData.nodes[NODE_SERAFEW].state = GM_NODE_STATE_VALID;
+        gGMData.nodes[NODE_ADLAS_PLAINS].state = GM_NODE_STATE_VALID | GM_NODE_STATE_CLEARED;
+        gGMData.units[0].location = NODE_ADLAS_PLAINS;
         gEventSlots[EVT_SLOT_C] = 0;
     }
 }

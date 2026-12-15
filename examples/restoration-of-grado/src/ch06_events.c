@@ -249,6 +249,10 @@ void GradoCh06_RecordClear(void)
 
     GradoState_WriteSymbol(GRADO_FLAG_CH06_ENVOY_SAFE, GRADO_CHAPTER_CH06, 1);
     GradoState_WriteSymbol(GRADO_FLAG_CH06_CLEAR, GRADO_CHAPTER_CH06, 1);
+    /* Advance active world-map story node from NODE_ADLAS_PLAINS to NODE_RENVALL_07 (GRADO_CHAPTER_CH07). */
+    gGMData.nodes[NODE_ADLAS_PLAINS].state = GM_NODE_STATE_VALID;
+    gGMData.nodes[NODE_RENVALL_07].state = GM_NODE_STATE_VALID | GM_NODE_STATE_CLEARED;
+    gGMData.units[0].location = NODE_RENVALL_07;
 }
 
 void GradoCh06_SelectPendingRenais(u16 choice)

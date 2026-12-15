@@ -173,6 +173,10 @@ void GradoCh05x_RecordClear(void)
 {
     GradoState_WriteSymbol(GRADO_FLAG_CH05X_CLEAR, GRADO_CHAPTER_CH05X, 1);
     GradoState_WriteSymbol(GRADO_FLAG_CH05X_WISH, GRADO_CHAPTER_CH05X, 1);
+    /* Advance active world-map story node from NODE_SERAFEW to NODE_ADLAS_PLAINS (GRADO_CHAPTER_CH06). */
+    gGMData.nodes[NODE_SERAFEW].state = GM_NODE_STATE_VALID;
+    gGMData.nodes[NODE_ADLAS_PLAINS].state = GM_NODE_STATE_VALID | GM_NODE_STATE_CLEARED;
+    gGMData.units[0].location = NODE_ADLAS_PLAINS;
 }
 
 static CONST_DATA EventScr EventScr_GradoCh05x_Opening[] = {

@@ -46,7 +46,8 @@ archival builds.
   fallbacks, `0` unresolved, `978/978` native C render probes passing), localized
   Grado titles for all 10 chapters (`titleId 0..9`), project-authored
   `descTextId >= 3414` on all remapped M3 characters, and zero inherited stock
-  `supportData` on remapped original Grado recruits.
+  `supportData` across all 256 character rows (until M7 `#335` authors
+  reciprocal Grado support tables).
 
 ## Dependencies and Conflicts
 

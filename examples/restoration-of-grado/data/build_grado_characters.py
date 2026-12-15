@@ -63,6 +63,12 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     msg_ids = _load_grado_msg_ids(repo_root)
     cls_bases = _load_class_bases(repo_root)
 
+    # Strip inherited stock FE8 supportData across all 256 rows until M7 (#335)
+    # authors complete reciprocal Grado support tables, preventing asymmetric
+    # UnitKill -> InitUnitsupports writes to other->supports[-1] (src/bmreliance.c).
+    for row in stock["characters"]:
+        row.pop("supportData", None)
+
     by_id = {row["character"]: row for row in stock["characters"] if "character" in row}
     by_cid = {row["characterId"]: row for row in stock["characters"] if "characterId" in row}
 
@@ -317,7 +323,6 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     vera["baseRanks"] = {"ITYPE_ANIMA": "WPN_EXP_D"}
     vera["growth"] = {"hp": 55, "pow": 50, "skl": 45, "spd": 45, "def": 20, "res": 45, "lck": 35}
     vera["attributes"] = ["CA_FEMALE"]
-    vera.pop("supportData", None)
 
     corbin = by_id["CHARACTER_NOVALA"]
     corbin["nameTextId"] = msg_ids["UI-NAME-BOSS-CH05-CORBIN"]
@@ -371,7 +376,6 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     )
     falk["baseRanks"] = {"ITYPE_LANCE": "WPN_EXP_C"}
     falk["growth"] = {"hp": 80, "pow": 50, "skl": 40, "spd": 40, "def": 40, "res": 15, "lck": 25}
-    falk.pop("supportData", None)
 
     oran = by_id["CHARACTER_AIAS"]
     oran["nameTextId"] = msg_ids["UI-NAME-NPC-CH07-ORAN"]
@@ -411,7 +415,6 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     )
     halric["baseRanks"] = {"ITYPE_AXE": "WPN_EXP_D"}
     halric["growth"] = {"hp": 85, "pow": 55, "skl": 35, "spd": 35, "def": 25, "res": 15, "lck": 25}
-    halric.pop("supportData", None)
 
     krahl = by_id["CHARACTER_GHEB"]
     krahl["nameTextId"] = msg_ids["UI-NAME-CHAR-KRAHL"]

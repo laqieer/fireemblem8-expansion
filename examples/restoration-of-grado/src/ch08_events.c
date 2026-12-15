@@ -298,6 +298,10 @@ void GradoCh08_RecordClear(void)
         GradoCh08_ApplySaltroadChoice(GRADO_SALTROAD_CONCEDE);
 
     GradoState_WriteSymbol(GRADO_FLAG_CH08_CLEAR, GRADO_CHAPTER_CH08, 1);
+    /* Advance active world-map story node from NODE_RENVALL_08 to NODE_PORT_KIRIS (CHAPTER_E_9). */
+    gGMData.nodes[NODE_RENVALL_08].state = GM_NODE_STATE_VALID;
+    gGMData.nodes[NODE_PORT_KIRIS].state = GM_NODE_STATE_VALID | GM_NODE_STATE_CLEARED;
+    gGMData.units[0].location = NODE_PORT_KIRIS;
 }
 
 void GradoCh08_SelectPendingSaltroad(u16 choice)
