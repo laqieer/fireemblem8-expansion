@@ -1837,6 +1837,16 @@ def build_game_catalog(
             if renderer_observations is not None
             else None
         )
+        compiled_direct_system_max_lines = (
+            renderer_observations.get("direct_system_max_lines")
+            if renderer_observations is not None
+            else None
+        )
+        compiled_choice_pairs = (
+            renderer_observations.get("choice_entry_pairs")
+            if renderer_observations is not None
+            else None
+        )
         compiled_helpbox_max_lines = (
             renderer_observations["helpbox_max_lines"]
             if renderer_observations is not None
@@ -1844,6 +1854,7 @@ def build_game_catalog(
         )
         width_char_targets = surface_target_ids.get("character_name_40", ())
         width_item_targets = surface_target_ids.get("item_name_56", ())
+        all_active_locales = ("en", *enabled_locales)
         _, english_width_validation = apply_width_contract(
             repo_root=repo_root,
             locale="en",
@@ -1853,9 +1864,11 @@ def build_game_catalog(
             compiled_models=compiled_models,
             compiled_direct_system=compiled_direct_system,
             compiled_direct_system_widths=compiled_direct_system_widths,
+            compiled_direct_system_max_lines=compiled_direct_system_max_lines,
             compiled_direct_single_line_system=compiled_direct_single_line_system,
             compiled_direct_talk=compiled_direct_talk,
             compiled_direct_talk_single_line=compiled_direct_talk_single_line,
+            compiled_choice_pairs=compiled_choice_pairs,
             compiled_direct_box=compiled_direct_box,
             compiled_direct_helpbox=compiled_direct_helpbox,
             compiled_direct_cg=compiled_direct_cg,
@@ -1873,6 +1886,7 @@ def build_game_catalog(
             font_metrics=font_metrics,
             rewrite=False,
             native_english=False,
+            enabled_locales=all_active_locales,
         )
         width_validation: Dict[str, Any] = {"en": english_width_validation}
         rewritten_bundles = []
@@ -1887,9 +1901,11 @@ def build_game_catalog(
                 compiled_models=compiled_models,
                 compiled_direct_system=compiled_direct_system,
                 compiled_direct_system_widths=compiled_direct_system_widths,
+                compiled_direct_system_max_lines=compiled_direct_system_max_lines,
                 compiled_direct_single_line_system=compiled_direct_single_line_system,
                 compiled_direct_talk=compiled_direct_talk,
                 compiled_direct_talk_single_line=compiled_direct_talk_single_line,
+                compiled_choice_pairs=compiled_choice_pairs,
                 compiled_direct_box=compiled_direct_box,
                 compiled_direct_helpbox=compiled_direct_helpbox,
                 compiled_direct_cg=compiled_direct_cg,
@@ -1906,7 +1922,7 @@ def build_game_catalog(
                 item_name_targets=width_item_targets,
                 font_metrics=font_metrics,
                 native_english=False,
-                enabled_locales=enabled_locales,
+                enabled_locales=all_active_locales,
             )
             entries = tuple(
                 replace(entry, encoded_bytes=payload)
@@ -2323,6 +2339,11 @@ def admit_english_catalog(
                 if renderer_observations is not None
                 else None
             ),
+            compiled_direct_system_max_lines=(
+                renderer_observations.get("direct_system_max_lines")
+                if renderer_observations is not None
+                else None
+            ),
             compiled_direct_single_line_system=(
                 renderer_observations.get("direct_single_line_system")
                 if renderer_observations is not None
@@ -2335,6 +2356,11 @@ def admit_english_catalog(
             ),
             compiled_direct_talk_single_line=(
                 renderer_observations.get("direct_talk_single_line")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_choice_pairs=(
+                renderer_observations.get("choice_entry_pairs")
                 if renderer_observations is not None
                 else None
             ),

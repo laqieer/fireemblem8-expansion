@@ -1196,7 +1196,14 @@ void Text_InsertDrawNumberOrBlank(struct Text *text, int x, int colorId, int n)
 void Text_DrawStringASCII(struct Text *text, const char *str)
 {
     while (*str != 0 && *str != CHAR_NEWLINE) {
-        struct Glyph *glyph = gActiveFont->glyphs[*str++];
+#ifdef FE8_TEXT_UTF8_ENABLED
+        if ((u8)str[0] == 0xE3 && (u8)str[1] == 0x80 && (u8)str[2] == 0x80) {
+            Text_Skip(text, 16);
+            str += 3;
+            continue;
+        }
+#endif
+        struct Glyph *glyph = gActiveFont->glyphs[(u8)*str++];
 
         if (glyph == NULL)
             glyph = gActiveFont->glyphs['?'];
@@ -1207,7 +1214,13 @@ void Text_DrawStringASCII(struct Text *text, const char *str)
 
 const char *Text_DrawCharacterAscii(struct Text *th, const char *str)
 {
-    struct Glyph *glyph = gActiveFont->glyphs[*str++];
+#ifdef FE8_TEXT_UTF8_ENABLED
+    if ((u8)str[0] == 0xE3 && (u8)str[1] == 0x80 && (u8)str[2] == 0x80) {
+        Text_Skip(th, 16);
+        return str + 3;
+    }
+#endif
+    struct Glyph *glyph = gActiveFont->glyphs[(u8)*str++];
 
     if (glyph == NULL)
         glyph = gActiveFont->glyphs['?'];
@@ -1218,7 +1231,13 @@ const char *Text_DrawCharacterAscii(struct Text *th, const char *str)
 
 const char *GetCharTextLenASCII(const char *str, u32 *width)
 {
-    struct Glyph *glyph = gActiveFont->glyphs[*str++];
+#ifdef FE8_TEXT_UTF8_ENABLED
+    if ((u8)str[0] == 0xE3 && (u8)str[1] == 0x80 && (u8)str[2] == 0x80) {
+        *width = 16;
+        return str + 3;
+    }
+#endif
+    struct Glyph *glyph = gActiveFont->glyphs[(u8)*str++];
 
     if (glyph == NULL)
         glyph = gActiveFont->glyphs['?'];
@@ -1233,8 +1252,20 @@ int GetStringTextLenASCII(const char *str)
 
     while (*str != 0 && *str != CHAR_NEWLINE)
     {
-        struct Glyph *glyph = gActiveFont->glyphs[*str++];
+#ifdef FE8_TEXT_UTF8_ENABLED
+        if ((u8)str[0] == 0xE3 && (u8)str[1] == 0x80 && (u8)str[2] == 0x80) {
+            width += 16;
+            str += 3;
+            continue;
+        }
+#endif
+        struct Glyph *glyph = gActiveFont->glyphs[(u8)*str++];
 
+#ifdef MODERN
+        if (glyph == NULL)
+            glyph = gActiveFont->glyphs['?'];
+        if (glyph != NULL)
+#endif
         width += glyph->width;
     }
     return width;
