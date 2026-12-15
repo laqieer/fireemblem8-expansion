@@ -4772,7 +4772,7 @@ def _decode_c_byte_string(literal: str, *, signed: bool = False) -> list[int]:
         values.append(byte - 256 if (signed and byte >= 128) else byte)
     return values
 _LOCAL_ARRAY_ELEM_ASSIGN_RE = re.compile(
-    r"\b([A-Za-z_]\w*(?:\s*(?:\[[^\]]+\])*\s*\.\s*[A-Za-z_]\w*)*)\s*((?:\[[^\]]+\])+)\s*=(?!=)\s*([^;]+);"
+    r"\b([A-Za-z_]\w*(?:(?:\s*\[[^\]]+\])*\s*\.\s*[A-Za-z_]\w*)*)\s*((?:\[[^\]]+\])+)\s*=(?!=)\s*([^;]+);"
 )
 _C_KEYWORDS: frozenset[str] = frozenset((
     "auto", "break", "case", "char", "const", "continue", "default", "do",
@@ -4785,8 +4785,8 @@ _C_KEYWORDS: frozenset[str] = frozenset((
 # prefix/postfix ++/--, and taking the address of an element (&arr[idx]).
 _ARRAY_ELEM_MUTATE_RE = re.compile(
     r"(?:"
-    r"(?:\+\+|--|&)\s*\b([A-Za-z_]\w*(?:\s*(?:\[[^\]]+\])*\s*\.\s*[A-Za-z_]\w*)*)\s*\["
-    r"|\b([A-Za-z_]\w*(?:\s*(?:\[[^\]]+\])*\s*\.\s*[A-Za-z_]\w*)*)\s*(?:\[[^\]]+\])+\s*(?:\+\+|--|[+\-*/%&|^]=|<<=|>>=)"
+    r"(?:\+\+|--|&)\s*\b([A-Za-z_]\w*(?:(?:\s*\[[^\]]+\])*\s*\.\s*[A-Za-z_]\w*)*)\s*\["
+    r"|\b([A-Za-z_]\w*(?:(?:\s*\[[^\]]+\])*\s*\.\s*[A-Za-z_]\w*)*)\s*(?:\[[^\]]+\])+\s*(?:\+\+|--|[+\-*/%&|^]=|<<=|>>=)"
     r")"
 )
 
@@ -5326,7 +5326,7 @@ def _extract_ptr_target_entries(
 
 _PTR_DECL_ANY_RE = re.compile(
     r"^\s*(?P<ptype>(?:(?:const|volatile|register|static|restrict|unsigned|signed|short|long|struct\s+[A-Za-z_]\w*|union\s+[A-Za-z_]\w*|enum\s+[A-Za-z_]\w*)\s+)*"
-    r"[A-Za-z_]\w*(?:\s*\*+)+)\s*(?:(?:const|volatile|restrict)\s+)*(?P<name>[A-Za-z_]\w*)\s*(?:=(?!=)\s*(?P<rhs>[^;]+))?;"
+    r"[A-Za-z_]\w*(?:\s*\*)+)\s*(?:(?:const|volatile|restrict)\s+)*(?P<name>[A-Za-z_]\w*)\s*(?:=(?!=)\s*(?P<rhs>[^;]+))?;"
 )
 _SCALAR_DECL_ANY_RE = re.compile(
     r"^\s*(?:(?:const|volatile|register|static|unsigned|signed|short|long)\s+)*"
