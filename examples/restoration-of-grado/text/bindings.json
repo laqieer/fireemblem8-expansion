@@ -5,8 +5,8 @@
   "issue": 316,
   "design_source": {
     "repository": "laqieer/Restoration_of_Grado-Design",
-    "revision": "554891859ce1b27d497aa066da9df6ba94336e13",
-    "branch": "content/issue-317-early-locales",
+    "revision": "7dbecc6c13b4f74a3753f6138827e6b77edaeecd",
+    "branch": "main",
     "lqa_status": "draft-unreviewed",
     "lqa_note": "Representative CH00/CH02 trilingual drafts are structurally and mechanically validated against FE8 control, width, and storage contracts; human target-language TEST-I18N-LQA acceptance and project CJK font generation (#326) remain explicitly separate."
   },

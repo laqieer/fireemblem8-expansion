@@ -1040,8 +1040,9 @@ def emit_grado_build_inputs(
         else:
             seg = segments_by_mid[mid]
             seg_id = seg["segment_id"]
-            # Escape literal '#' as [HASH] so English text never becomes a textprocess.py directive.
-            en_text_line = catalogs["en"][seg_id].replace("#", "[HASH]")
+            # Escape only line-leading '#' as [HASH] so textprocess.py never parses it as a directive,
+            # while preserving any internal '#' characters verbatim.
+            en_text_line = re.sub(r"(?m)^#", "[HASH]", catalogs["en"][seg_id])
             txt_lines.extend([f"## {seg['macro']}", en_text_line, ""])
             hdr_lines.append(f"#define {seg['macro']} {hex_id} /* {seg_id} */")
             authored_strings["ja"][seg_id] = catalogs["ja"][seg_id]
