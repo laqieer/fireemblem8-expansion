@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+import struct
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,6 +13,8 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[4]
 M0B_SCRIPT = ROOT / "examples/restoration-of-grado/m0b/qualify_m0b.py"
+
+EPOCH_ROM_OFFSET = 0x1000
 
 
 def _load_m0b():
@@ -20,17 +25,57 @@ def _load_m0b():
     return mod
 
 
-def _make_fake_rom_tree(base: Path, *, rom_title: bytes = b"GRADO RESTOR", rom_size: int = 32 * 1024 * 1024) -> None:
-    hdr = bytearray(0xC0)
-    hdr[0xA0 : 0xA0 + len(rom_title)] = rom_title
+def _make_fake_rom_tree(
+    base: Path,
+    *,
+    rom_title: bytes = b"GRADO RESTOR",
+    rom_size: int = 32 * 1024 * 1024,
+    epoch_by_profile: dict[str, int] | None = None,
+) -> dict[str, bytes]:
+    elf_bins: dict[str, bytes] = {}
     for prof in ("primary", "en-backup", "ja-backup", "zh-Hans-backup"):
         art = base / "projects/restoration-of-grado" / prof / "release/aapcs"
         art.mkdir(parents=True, exist_ok=True)
         (art / "fireemblem8.elf").write_bytes(b"\x7fELF")
+        epoch = (epoch_by_profile or {}).get(prof, 256)
+        img = bytearray(0x2000)
+        img[0xA0 : 0xA0 + len(rom_title)] = rom_title
+        struct.pack_into("<H", img, EPOCH_ROM_OFFSET, epoch)
+        elf_bins[prof] = bytes(img)
         rom = art / "fireemblem8.gba"
         with rom.open("wb") as fh:
-            fh.write(hdr)
-            fh.truncate(rom_size)
+            fh.write(img)
+            fh.write(b"\xff" * (rom_size - len(img)))
+    return elf_bins
+
+
+_REAL_SUBPROCESS_RUN = subprocess.run
+
+
+def _fake_objcopy_runner(elf_bins: dict[str, bytes], *, corrupt_profile: str | None = None):
+    def _run(cmd, **kwargs):
+        if isinstance(cmd, (list, tuple)) and cmd and "objcopy" in str(cmd[0]):
+            elf_path = Path(cmd[-2])
+            out_path = Path(cmd[-1])
+            prof = elf_path.parents[2].name
+            payload = bytearray(elf_bins[prof])
+            if prof == corrupt_profile:
+                payload[0x200] ^= 0xFF
+            out_path.write_bytes(bytes(payload))
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        return _REAL_SUBPROCESS_RUN(cmd, **kwargs)
+
+    return _run
+
+
+def _fake_verify_rom_header(rom_path, *, expected_size, expected_title, expected_metadata):
+    return {
+        "metadata": {
+            "config_fingerprint": expected_metadata["config_fingerprint"],
+            "enabled_locale_mask": expected_metadata["enabled_locale_mask"],
+            "default_locale_id": expected_metadata["default_locale_id"],
+        }
+    }
 
 
 def _baseline_sections(*, rom_used: int = 19_000_000, ewram_used: int = 260_000, iwram_used: int = 27_800) -> list[dict]:
@@ -41,7 +86,7 @@ def _baseline_sections(*, rom_used: int = 19_000_000, ewram_used: int = 260_000,
     ]
 
 
-def _baseline_symbols(prof: str) -> dict[str, tuple[int, int]]:
+def _baseline_symbols(prof: str, *, msg_count: int = 3535) -> dict[str, tuple[int, int]]:
     syms: dict[str, tuple[int, int]] = {
         "gPlaySt": (0x0202BCF0, 76),
         "gUnitArrayBlue": (0x0202BE4C, 4464),
@@ -52,17 +97,21 @@ def _baseline_symbols(prof: str) -> dict[str, tuple[int, int]]:
         "gGMData": (0x03005280, 164),
         "gPermanentFlagBits": (0x03005250, 32),
         "gChapterFlagBits": (0x03005270, 16),
+        "gGradoNarrativeCharacters": (0x08001800, 624),
+        "gGradoCompiledSaveCompatEpoch": (0x08000000 + EPOCH_ROM_OFFSET, 2),
+        "gMsgTable": (0x08100000, msg_count * 4),
         "GradoState_ValidateCampaign": (0x08001000, 100),
         "GradoState_PreflightNativeSave": (0x08001100, 100),
         "GradoState_ApplyLoadRecovery": (0x08001200, 100),
         "GradoState_ResolveEnding": (0x08001300, 100),
+        "GradoNarrative_ReferenceConsumers": (0x08001400, 100),
     }
     if prof in ("primary", "ja-backup"):
-        syms["gLocalizedFontJaSystemWidths"] = (0x08800000, 1497)
-        syms["gLocalizedFontJaTalkWidths"] = (0x08810000, 1889)
+        syms["gLocalizedFontJaSystemWidths"] = (0x08800000, 1495)
+        syms["gLocalizedFontJaTalkWidths"] = (0x08810000, 1892)
     if prof in ("primary", "zh-Hans-backup"):
-        syms["gLocalizedFontZhHansSystemWidths"] = (0x08820000, 1857)
-        syms["gLocalizedFontZhHansTalkWidths"] = (0x08830000, 2585)
+        syms["gLocalizedFontZhHansSystemWidths"] = (0x08820000, 1856)
+        syms["gLocalizedFontZhHansTalkWidths"] = (0x08830000, 2586)
     return syms
 
 
@@ -101,26 +150,36 @@ class GradoM0bQualificationTests(unittest.TestCase):
         M0bQualificationError = self.mod.M0bQualificationError
         with tempfile.TemporaryDirectory(prefix="grado-m0b-test-") as tmp:
             base = Path(tmp)
-            _make_fake_rom_tree(base)
+            elf_bins = _make_fake_rom_tree(base)
 
             def _prof_of(elf: Path) -> str:
                 return elf.parents[2].name
 
-            # 1. Positive control: all 4 profiles satisfy budgets, parity, and CJK font isolation.
+            # 1. Positive control: all 4 profiles satisfy budgets, parity, epoch 256,
+            #    wired 3,535-slot gMsgTable, header/ELF binding, and CJK font isolation.
             with (
+                mock.patch.object(self.mod, "verify_rom_header", side_effect=_fake_verify_rom_header),
+                mock.patch.object(self.mod.subprocess, "run", side_effect=_fake_objcopy_runner(elf_bins)),
                 mock.patch.object(self.mod, "_read_elf_sections", side_effect=lambda elf, _r: _baseline_sections()),
                 mock.patch.object(self.mod, "_read_elf_symbols", side_effect=lambda elf, _n: _baseline_symbols(_prof_of(elf))),
             ):
                 rep = self.mod.check_built_roms(base, repo_root=ROOT)
-            self.assertEqual(rep["go_decision"], "primary")
+            self.assertEqual(rep["go_decision"], "conditional-primary")
+            self.assertTrue(rep["deterministic_checks_passed"])
+            self.assertTrue(rep["pending_manual_criteria"])
             self.assertFalse(rep["contingency_required"])
             self.assertFalse(rep["profiles"]["en-backup"]["has_ja_cjk_font"])
             self.assertFalse(rep["profiles"]["en-backup"]["has_zh_hans_cjk_font"])
             self.assertTrue(rep["profiles"]["primary"]["has_ja_cjk_font"])
             self.assertTrue(rep["profiles"]["primary"]["has_zh_hans_cjk_font"])
+            self.assertEqual(rep["profiles"]["primary"]["compiled_save_compat_epoch"], 256)
+            self.assertEqual(rep["profiles"]["primary"]["msg_table_entries"], 3535)
+            self.assertTrue(rep["profiles"]["primary"]["elf_rom_bound"])
 
             # 2. Negative control: ROM free headroom below M1-M8 reserve must fail loudly.
             with (
+                mock.patch.object(self.mod, "verify_rom_header", side_effect=_fake_verify_rom_header),
+                mock.patch.object(self.mod.subprocess, "run", side_effect=_fake_objcopy_runner(elf_bins)),
                 mock.patch.object(
                     self.mod,
                     "_read_elf_sections",
@@ -131,16 +190,18 @@ class GradoM0bQualificationTests(unittest.TestCase):
                 with self.assertRaisesRegex(M0bQualificationError, "ROM headroom"):
                     self.mod.check_built_roms(base, repo_root=ROOT)
 
-            # 3. Negative control: IWRAM stack headroom overflow must fail loudly.
+            # 3. Negative control: IWRAM stack headroom overflow against __sp_usr must fail loudly.
             with (
+                mock.patch.object(self.mod, "verify_rom_header", side_effect=_fake_verify_rom_header),
+                mock.patch.object(self.mod.subprocess, "run", side_effect=_fake_objcopy_runner(elf_bins)),
                 mock.patch.object(
                     self.mod,
                     "_read_elf_sections",
-                    side_effect=lambda elf, _r: _baseline_sections(iwram_used=0x7D00),
+                    side_effect=lambda elf, _r: _baseline_sections(iwram_used=0x7B00),
                 ),
                 mock.patch.object(self.mod, "_read_elf_symbols", side_effect=lambda elf, _n: _baseline_symbols(_prof_of(elf))),
             ):
-                with self.assertRaisesRegex(M0bQualificationError, "IWRAM stack headroom"):
+                with self.assertRaisesRegex(M0bQualificationError, "IWRAM user-stack headroom"):
                     self.mod.check_built_roms(base, repo_root=ROOT)
 
             # 4. Negative control: non-locale symbol size drift between primary and ja-backup fails parity.
@@ -151,6 +212,8 @@ class GradoM0bQualificationTests(unittest.TestCase):
                 return s
 
             with (
+                mock.patch.object(self.mod, "verify_rom_header", side_effect=_fake_verify_rom_header),
+                mock.patch.object(self.mod.subprocess, "run", side_effect=_fake_objcopy_runner(elf_bins)),
                 mock.patch.object(self.mod, "_read_elf_sections", side_effect=lambda elf, _r: _baseline_sections()),
                 mock.patch.object(self.mod, "_read_elf_symbols", side_effect=_drifted_syms),
             ):
@@ -161,16 +224,104 @@ class GradoM0bQualificationTests(unittest.TestCase):
             def _leaked_cjk(elf: Path, _n: str):
                 s = _baseline_symbols(_prof_of(elf))
                 if _prof_of(elf) == "en-backup":
-                    s["gLocalizedFontJaSystemWidths"] = (0x08800000, 1497)
-                    s["gLocalizedFontJaTalkWidths"] = (0x08810000, 1889)
+                    s["gLocalizedFontJaSystemWidths"] = (0x08800000, 1495)
+                    s["gLocalizedFontJaTalkWidths"] = (0x08810000, 1892)
                 return s
 
             with (
+                mock.patch.object(self.mod, "verify_rom_header", side_effect=_fake_verify_rom_header),
+                mock.patch.object(self.mod.subprocess, "run", side_effect=_fake_objcopy_runner(elf_bins)),
                 mock.patch.object(self.mod, "_read_elf_sections", side_effect=lambda elf, _r: _baseline_sections()),
                 mock.patch.object(self.mod, "_read_elf_symbols", side_effect=_leaked_cjk),
             ):
                 with self.assertRaisesRegex(M0bQualificationError, "ja font presence True != expected False"):
                     self.mod.check_built_roms(base, repo_root=ROOT)
+
+            # 6. Negative control: stale/mismatched .gba vs .elf bytes must fail loudly.
+            with (
+                mock.patch.object(self.mod, "verify_rom_header", side_effect=_fake_verify_rom_header),
+                mock.patch.object(
+                    self.mod.subprocess,
+                    "run",
+                    side_effect=_fake_objcopy_runner(elf_bins, corrupt_profile="primary"),
+                ),
+                mock.patch.object(self.mod, "_read_elf_sections", side_effect=lambda elf, _r: _baseline_sections()),
+                mock.patch.object(self.mod, "_read_elf_symbols", side_effect=lambda elf, _n: _baseline_symbols(_prof_of(elf))),
+            ):
+                with self.assertRaisesRegex(M0bQualificationError, "ROM bytes do not match ELF"):
+                    self.mod.check_built_roms(base, repo_root=ROOT)
+
+            # 7. Negative control: missing wired Grado text slots in gMsgTable must fail loudly.
+            with (
+                mock.patch.object(self.mod, "verify_rom_header", side_effect=_fake_verify_rom_header),
+                mock.patch.object(self.mod.subprocess, "run", side_effect=_fake_objcopy_runner(elf_bins)),
+                mock.patch.object(self.mod, "_read_elf_sections", side_effect=lambda elf, _r: _baseline_sections()),
+                mock.patch.object(
+                    self.mod,
+                    "_read_elf_symbols",
+                    side_effect=lambda elf, _n: _baseline_symbols(_prof_of(elf), msg_count=3414),
+                ),
+            ):
+                with self.assertRaisesRegex(M0bQualificationError, "Grado release text provider not linked"):
+                    self.mod.check_built_roms(base, repo_root=ROOT)
+
+            # 8. Negative control: compiled ROM save_compat_epoch != 256 must fail loudly.
+            bad_bins = _make_fake_rom_tree(base, epoch_by_profile={"ja-backup": 2})
+            with (
+                mock.patch.object(self.mod, "verify_rom_header", side_effect=_fake_verify_rom_header),
+                mock.patch.object(self.mod.subprocess, "run", side_effect=_fake_objcopy_runner(bad_bins)),
+                mock.patch.object(self.mod, "_read_elf_sections", side_effect=lambda elf, _r: _baseline_sections()),
+                mock.patch.object(self.mod, "_read_elf_symbols", side_effect=lambda elf, _n: _baseline_symbols(_prof_of(elf))),
+            ):
+                with self.assertRaisesRegex(M0bQualificationError, "compiled ROM save_compat_epoch=2 != 256"):
+                    self.mod.check_built_roms(base, repo_root=ROOT)
+
+    def test_authored_locale_extends_overlay_and_project_control_tokens(self):
+        from scripts.localization.game_catalog.build import (
+            GameCatalogError,
+            _load_authored_catalog_file,
+        )
+        from scripts.localization.game_catalog.leakage import (
+            _latin_spans,
+            _visible_text,
+        )
+
+        with tempfile.TemporaryDirectory(prefix="grado-overlay-test-") as tmp:
+            td = Path(tmp)
+            base_doc = {
+                "locale": "ja",
+                "strings": {"MSG_A": "拠点", "MSG_B": "元の文"},
+            }
+            overlay_doc = {
+                "locale": "ja",
+                "extends": "base.json",
+                "strings": {"MSG_B": "上書き", "MSG_GRADO": "グラド帝国"},
+            }
+            (td / "base.json").write_text(json.dumps(base_doc), encoding="utf-8")
+            (td / "overlay.json").write_text(json.dumps(overlay_doc), encoding="utf-8")
+            merged = _load_authored_catalog_file("ja", td / "overlay.json", repo_root=td)
+            self.assertEqual(merged, {"MSG_A": "拠点", "MSG_B": "上書き", "MSG_GRADO": "グラド帝国"})
+
+            # Negative control: path escaping repo_root fails closed.
+            escape_doc = {"locale": "ja", "extends": "../../etc/passwd", "strings": {}}
+            (td / "escape.json").write_text(json.dumps(escape_doc), encoding="utf-8")
+            with self.assertRaisesRegex(GameCatalogError, "escapes repository root"):
+                _load_authored_catalog_file("ja", td / "escape.json", repo_root=td)
+
+        # Project-defined control token [FID_GradoIngrid] is flagged as an
+        # English Latin span under stock definitions and stripped cleanly when
+        # supplied in control_tokens.
+        sample = "[OpenMidLeft][LoadFace][FID_GradoIngrid]グラド帝国の使者。[X]"
+        self.assertTrue(_latin_spans(_visible_text(sample)))
+        self.assertEqual(
+            _latin_spans(
+                _visible_text(
+                    sample,
+                    control_tokens=frozenset({"OpenMidLeft", "LoadFace", "FID_GradoIngrid", "X"}),
+                )
+            ),
+            (),
+        )
 
 
 if __name__ == "__main__":

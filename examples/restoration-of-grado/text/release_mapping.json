@@ -1,0 +1,2313 @@
+{
+  "schema_version": 2,
+  "kind": "fe8u-locale-mapping",
+  "authority": "verified",
+  "authoritative": true,
+  "locale_ids": [
+    "ja",
+    "zh-Hans"
+  ],
+  "extends": "texts/locales/mapping/fe8u_target_map.json",
+  "note": "Restoration of Grado release mapping extending verified FE8U slots with authored Grado segments.",
+  "rows": [
+    {
+      "target_id": "0x0D56",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-TITLE-CH-00"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/locales/EARLY_UI_TEXT.md#CH-00",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_TITLE_CH_00",
+        "source_key": "UI-TITLE-CH-00",
+        "subsystem": "ui_title",
+        "rationale": "Typed Restoration of Grado narrative segment UI-TITLE-CH-00.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D57",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-TITLE-CH-02"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/locales/EARLY_UI_TEXT.md#CH-02",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_TITLE_CH_02",
+        "source_key": "UI-TITLE-CH-02",
+        "subsystem": "ui_title",
+        "rationale": "Typed Restoration of Grado narrative segment UI-TITLE-CH-02.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D58",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NAME-CHAR-AMELIA"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/locales/EARLY_UI_TEXT.md#CHAR-AMELIA",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NAME_CHAR_AMELIA",
+        "source_key": "UI-NAME-CHAR-AMELIA",
+        "subsystem": "ui_name",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NAME-CHAR-AMELIA.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D59",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NAME-CHAR-DUESSEL"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/locales/EARLY_UI_TEXT.md#CHAR-DUESSEL",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NAME_CHAR_DUESSEL",
+        "source_key": "UI-NAME-CHAR-DUESSEL",
+        "subsystem": "ui_name",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NAME-CHAR-DUESSEL.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D5A",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NAME-CHAR-NATASHA"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/locales/EARLY_UI_TEXT.md#CHAR-NATASHA",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NAME_CHAR_NATASHA",
+        "source_key": "UI-NAME-CHAR-NATASHA",
+        "subsystem": "ui_name",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NAME-CHAR-NATASHA.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D5B",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NAME-CHAR-KNOLL"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/locales/EARLY_UI_TEXT.md#CHAR-KNOLL",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NAME_CHAR_KNOLL",
+        "source_key": "UI-NAME-CHAR-KNOLL",
+        "subsystem": "ui_name",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NAME-CHAR-KNOLL.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D5C",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NAME-CHAR-REVA"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/locales/EARLY_UI_TEXT.md#CHAR-REVA",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NAME_CHAR_REVA",
+        "source_key": "UI-NAME-CHAR-REVA",
+        "subsystem": "ui_name",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NAME-CHAR-REVA.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D5D",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NAME-CHAR-ODO"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/locales/EARLY_UI_TEXT.md#CHAR-ODO",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NAME_CHAR_ODO",
+        "source_key": "UI-NAME-CHAR-ODO",
+        "subsystem": "ui_name",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NAME-CHAR-ODO.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D5E",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NAME-CHAR-PERRIN"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/locales/EARLY_UI_TEXT.md#CHAR-PERRIN",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NAME_CHAR_PERRIN",
+        "source_key": "UI-NAME-CHAR-PERRIN",
+        "subsystem": "ui_name",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NAME-CHAR-PERRIN.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D5F",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NAME-CHAR-RODERICH"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/locales/EARLY_UI_TEXT.md#CHAR-RODERICH",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NAME_CHAR_RODERICH",
+        "source_key": "UI-NAME-CHAR-RODERICH",
+        "subsystem": "ui_name",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NAME-CHAR-RODERICH.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D60",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NAME-NPC-CH02-INGRID"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/locales/EARLY_UI_TEXT.md#NPC-CH02-INGRID",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NAME_NPC_CH02_INGRID",
+        "source_key": "UI-NAME-NPC-CH02-INGRID",
+        "subsystem": "ui_name",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NAME-NPC-CH02-INGRID.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D61",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NAME-BOSS-CH00-RAIDER"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/locales/EARLY_UI_TEXT.md#BOSS-CH00-RAIDER",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NAME_BOSS_CH00_RAIDER",
+        "source_key": "UI-NAME-BOSS-CH00-RAIDER",
+        "subsystem": "ui_name",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NAME-BOSS-CH00-RAIDER.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D62",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NAME-BOSS-CH02-DRUS"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/locales/EARLY_UI_TEXT.md#BOSS-CH02-DRUS",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NAME_BOSS_CH02_DRUS",
+        "source_key": "UI-NAME-BOSS-CH02-DRUS",
+        "subsystem": "ui_name",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NAME-BOSS-CH02-DRUS.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D63",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NAME-NPC-CH00-CORTEGE"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/locales/EARLY_UI_TEXT.md#NPC-CH00-CORTEGE",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NAME_NPC_CH00_CORTEGE",
+        "source_key": "UI-NAME-NPC-CH00-CORTEGE",
+        "subsystem": "ui_name",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NAME-NPC-CH00-CORTEGE.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D64",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-OBJ-CH-00"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/locales/EARLY_UI_TEXT.md#CH-00",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_OBJ_CH_00",
+        "source_key": "UI-OBJ-CH-00",
+        "subsystem": "ui_objective",
+        "rationale": "Typed Restoration of Grado narrative segment UI-OBJ-CH-00.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D65",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-OBJ-CH-02"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/locales/EARLY_UI_TEXT.md#CH-02",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_OBJ_CH_02",
+        "source_key": "UI-OBJ-CH-02",
+        "subsystem": "ui_objective",
+        "rationale": "Typed Restoration of Grado narrative segment UI-OBJ-CH-02.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D66",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NOTICE-SCN-CH02-TALK-ODO"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/locales/EARLY_UI_TEXT.md#SCN-CH02-TALK-ODO",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NOTICE_SCN_CH02_TALK_ODO",
+        "source_key": "UI-NOTICE-SCN-CH02-TALK-ODO",
+        "subsystem": "ui_notice",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NOTICE-SCN-CH02-TALK-ODO.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D67",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NOTICE-SCN-CH02-TALK-PERRIN"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/locales/EARLY_UI_TEXT.md#SCN-CH02-TALK-PERRIN",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NOTICE_SCN_CH02_TALK_PERRIN",
+        "source_key": "UI-NOTICE-SCN-CH02-TALK-PERRIN",
+        "subsystem": "ui_notice",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NOTICE-SCN-CH02-TALK-PERRIN.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D68",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NOTICE-SCN-CH02-END-KNOLL"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/locales/EARLY_UI_TEXT.md#SCN-CH02-END-KNOLL",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NOTICE_SCN_CH02_END_KNOLL",
+        "source_key": "UI-NOTICE-SCN-CH02-END-KNOLL",
+        "subsystem": "ui_notice",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NOTICE-SCN-CH02-END-KNOLL.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D69",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "CHOICE-CH02-LEGITIMACY.CENTRAL.LABEL"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-CHOICE-LEGITIMACY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_CHOICE_CH02_LEGITIMACY_CENTRAL_LABEL",
+        "source_key": "CHOICE-CH02-LEGITIMACY.CENTRAL.LABEL",
+        "subsystem": "choice_label",
+        "rationale": "Typed Restoration of Grado narrative segment CHOICE-CH02-LEGITIMACY.CENTRAL.LABEL.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D6A",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "CHOICE-CH02-LEGITIMACY.CENTRAL.CONFIRM"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-CHOICE-LEGITIMACY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_CHOICE_CH02_LEGITIMACY_CENTRAL_CONFIRM",
+        "source_key": "CHOICE-CH02-LEGITIMACY.CENTRAL.CONFIRM",
+        "subsystem": "choice_confirm",
+        "rationale": "Typed Restoration of Grado narrative segment CHOICE-CH02-LEGITIMACY.CENTRAL.CONFIRM.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D6B",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "CHOICE-CH02-LEGITIMACY.COUNCIL.LABEL"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-CHOICE-LEGITIMACY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_CHOICE_CH02_LEGITIMACY_COUNCIL_LABEL",
+        "source_key": "CHOICE-CH02-LEGITIMACY.COUNCIL.LABEL",
+        "subsystem": "choice_label",
+        "rationale": "Typed Restoration of Grado narrative segment CHOICE-CH02-LEGITIMACY.COUNCIL.LABEL.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D6C",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "CHOICE-CH02-LEGITIMACY.COUNCIL.CONFIRM"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-CHOICE-LEGITIMACY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_CHOICE_CH02_LEGITIMACY_COUNCIL_CONFIRM",
+        "source_key": "CHOICE-CH02-LEGITIMACY.COUNCIL.CONFIRM",
+        "subsystem": "choice_confirm",
+        "rationale": "Typed Restoration of Grado narrative segment CHOICE-CH02-LEGITIMACY.COUNCIL.CONFIRM.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D6D",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "CHOICE-CH02-LEGITIMACY.LOCAL.LABEL"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-CHOICE-LEGITIMACY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_CHOICE_CH02_LEGITIMACY_LOCAL_LABEL",
+        "source_key": "CHOICE-CH02-LEGITIMACY.LOCAL.LABEL",
+        "subsystem": "choice_label",
+        "rationale": "Typed Restoration of Grado narrative segment CHOICE-CH02-LEGITIMACY.LOCAL.LABEL.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D6E",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "CHOICE-CH02-LEGITIMACY.LOCAL.CONFIRM"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-CHOICE-LEGITIMACY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_CHOICE_CH02_LEGITIMACY_LOCAL_CONFIRM",
+        "source_key": "CHOICE-CH02-LEGITIMACY.LOCAL.CONFIRM",
+        "subsystem": "choice_confirm",
+        "rationale": "Typed Restoration of Grado narrative segment CHOICE-CH02-LEGITIMACY.LOCAL.CONFIRM.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D6F",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "CHOICE-CONFIRM-YES"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/locales/en/chapters/CH02_SCRIPT.md#SCN-CH02-CHOICE-LEGITIMACY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_CHOICE_CONFIRM_YES",
+        "source_key": "CHOICE-CONFIRM-YES",
+        "subsystem": "choice_label",
+        "rationale": "Typed Restoration of Grado narrative segment CHOICE-CONFIRM-YES.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D70",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "CHOICE-CONFIRM-NO"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/locales/en/chapters/CH02_SCRIPT.md#SCN-CH02-CHOICE-LEGITIMACY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_CHOICE_CONFIRM_NO",
+        "source_key": "CHOICE-CONFIRM-NO",
+        "subsystem": "choice_label",
+        "rationale": "Typed Restoration of Grado narrative segment CHOICE-CONFIRM-NO.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D71",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH00-OPEN-01"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-OPEN-01",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH00_OPEN_01",
+        "source_key": "SCN-CH00-OPEN-01",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH00-OPEN-01.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D72",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH00-OMEN-FLAG"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-OMEN-FLAG",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH00_OMEN_FLAG",
+        "source_key": "SCN-CH00-OMEN-FLAG",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH00-OMEN-FLAG.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D73",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH00-REINFORCE-WARN"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-REINFORCE-WARN",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH00_REINFORCE_WARN",
+        "source_key": "SCN-CH00-REINFORCE-WARN",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH00-REINFORCE-WARN.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D74",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH00-BOSS-AGGRO"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-BOSS-AGGRO",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH00_BOSS_AGGRO",
+        "source_key": "SCN-CH00-BOSS-AGGRO",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH00-BOSS-AGGRO.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D75",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH00-BATTLE-RAIDER.AMELIA"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-BATTLE-RAIDER",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH00_BATTLE_RAIDER_AMELIA",
+        "source_key": "SCN-CH00-BATTLE-RAIDER.AMELIA",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH00-BATTLE-RAIDER.AMELIA.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D76",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH00-BATTLE-RAIDER.DUESSEL"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-BATTLE-RAIDER",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH00_BATTLE_RAIDER_DUESSEL",
+        "source_key": "SCN-CH00-BATTLE-RAIDER.DUESSEL",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH00-BATTLE-RAIDER.DUESSEL.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D77",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH00-BATTLE-RAIDER.OTHER"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-BATTLE-RAIDER",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH00_BATTLE_RAIDER_OTHER",
+        "source_key": "SCN-CH00-BATTLE-RAIDER.OTHER",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH00-BATTLE-RAIDER.OTHER.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D78",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH00-RETREAT-DUESSEL"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-RETREAT-DUESSEL",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH00_RETREAT_DUESSEL",
+        "source_key": "SCN-CH00-RETREAT-DUESSEL",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH00-RETREAT-DUESSEL.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D79",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH00-RETREAT-NATASHA"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-RETREAT-NATASHA",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH00_RETREAT_NATASHA",
+        "source_key": "SCN-CH00-RETREAT-NATASHA",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH00-RETREAT-NATASHA.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D7A",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH00-GAMEOVER-AMELIA.PART1"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-GAMEOVER-AMELIA",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH00_GAMEOVER_AMELIA_PART1",
+        "source_key": "SCN-CH00-GAMEOVER-AMELIA.PART1",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH00-GAMEOVER-AMELIA.PART1.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D7B",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH00-GAMEOVER-AMELIA.DUESSEL_PRESENT"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-GAMEOVER-AMELIA",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH00_GAMEOVER_AMELIA_DUESSEL_PRESENT",
+        "source_key": "SCN-CH00-GAMEOVER-AMELIA.DUESSEL_PRESENT",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH00-GAMEOVER-AMELIA.DUESSEL_PRESENT.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D7C",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH00-CORTEGE-LOST.PART1"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-CORTEGE-LOST",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH00_CORTEGE_LOST_PART1",
+        "source_key": "SCN-CH00-CORTEGE-LOST.PART1",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH00-CORTEGE-LOST.PART1.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D7D",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH00-CORTEGE-LOST.DUESSEL_ACTIVE"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-CORTEGE-LOST",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH00_CORTEGE_LOST_DUESSEL_ACTIVE",
+        "source_key": "SCN-CH00-CORTEGE-LOST.DUESSEL_ACTIVE",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH00-CORTEGE-LOST.DUESSEL_ACTIVE.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D7E",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH00-CORTEGE-LOST.DUESSEL_ABSENT"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-CORTEGE-LOST",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH00_CORTEGE_LOST_DUESSEL_ABSENT",
+        "source_key": "SCN-CH00-CORTEGE-LOST.DUESSEL_ABSENT",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH00-CORTEGE-LOST.DUESSEL_ABSENT.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D7F",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH00-END-01.PART1"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-END-01",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH00_END_01_PART1",
+        "source_key": "SCN-CH00-END-01.PART1",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH00-END-01.PART1.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D80",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH00-END-01.DUESSEL_ACTIVE"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-END-01",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH00_END_01_DUESSEL_ACTIVE",
+        "source_key": "SCN-CH00-END-01.DUESSEL_ACTIVE",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH00-END-01.DUESSEL_ACTIVE.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D81",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH00-END-01.DUESSEL_ABSENT"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-END-01",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH00_END_01_DUESSEL_ABSENT",
+        "source_key": "SCN-CH00-END-01.DUESSEL_ABSENT",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH00-END-01.DUESSEL_ABSENT.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D82",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH00-END-01.CORTEGE_LOST"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-END-01",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH00_END_01_CORTEGE_LOST",
+        "source_key": "SCN-CH00-END-01.CORTEGE_LOST",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH00-END-01.CORTEGE_LOST.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D83",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-WM-CH00.PART1"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-WM-CH00",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_WM_CH00_PART1",
+        "source_key": "SCN-WM-CH00.PART1",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-WM-CH00.PART1.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D84",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-WM-CH00.DUESSEL_ACTIVE"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-WM-CH00",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_WM_CH00_DUESSEL_ACTIVE",
+        "source_key": "SCN-WM-CH00.DUESSEL_ACTIVE",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-WM-CH00.DUESSEL_ACTIVE.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D85",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-WM-CH00.DUESSEL_ABSENT"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-WM-CH00",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_WM_CH00_DUESSEL_ABSENT",
+        "source_key": "SCN-WM-CH00.DUESSEL_ABSENT",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-WM-CH00.DUESSEL_ABSENT.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D86",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-WM-CH00.PART4"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-WM-CH00",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_WM_CH00_PART4",
+        "source_key": "SCN-WM-CH00.PART4",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-WM-CH00.PART4.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D87",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-OPEN-01.PART1"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-OPEN-01",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_OPEN_01_PART1",
+        "source_key": "SCN-CH02-OPEN-01.PART1",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-OPEN-01.PART1.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D88",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-OPEN-01.DUESSEL_ACTIVE"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-OPEN-01",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_OPEN_01_DUESSEL_ACTIVE",
+        "source_key": "SCN-CH02-OPEN-01.DUESSEL_ACTIVE",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-OPEN-01.DUESSEL_ACTIVE.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D89",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-OPEN-01.DUESSEL_RETIRED"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-OPEN-01",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_OPEN_01_DUESSEL_RETIRED",
+        "source_key": "SCN-CH02-OPEN-01.DUESSEL_RETIRED",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-OPEN-01.DUESSEL_RETIRED.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D8A",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-OPEN-01.PART4"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-OPEN-01",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_OPEN_01_PART4",
+        "source_key": "SCN-CH02-OPEN-01.PART4",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-OPEN-01.PART4.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D8B",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-RODERICH-CHALLENGE.DUESSEL_ACTIVE"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-RODERICH-CHALLENGE",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_RODERICH_CHALLENGE_DUESSEL_ACTIVE",
+        "source_key": "SCN-CH02-RODERICH-CHALLENGE.DUESSEL_ACTIVE",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-RODERICH-CHALLENGE.DUESSEL_ACTIVE.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D8C",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-RODERICH-CHALLENGE.DUESSEL_RETIRED"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-RODERICH-CHALLENGE",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_RODERICH_CHALLENGE_DUESSEL_RETIRED",
+        "source_key": "SCN-CH02-RODERICH-CHALLENGE.DUESSEL_RETIRED",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-RODERICH-CHALLENGE.DUESSEL_RETIRED.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D8D",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-RODERICH-CHALLENGE.PART3"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-RODERICH-CHALLENGE",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_RODERICH_CHALLENGE_PART3",
+        "source_key": "SCN-CH02-RODERICH-CHALLENGE.PART3",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-RODERICH-CHALLENGE.PART3.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D8E",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-RODERICH-CHALLENGE.DUESSEL_ACTIVE_2"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-RODERICH-CHALLENGE",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_RODERICH_CHALLENGE_DUESSEL_ACTIVE_2",
+        "source_key": "SCN-CH02-RODERICH-CHALLENGE.DUESSEL_ACTIVE_2",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-RODERICH-CHALLENGE.DUESSEL_ACTIVE_2.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D8F",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-RODERICH-CHALLENGE.DUESSEL_RETIRED_2"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-RODERICH-CHALLENGE",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_RODERICH_CHALLENGE_DUESSEL_RETIRED_2",
+        "source_key": "SCN-CH02-RODERICH-CHALLENGE.DUESSEL_RETIRED_2",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-RODERICH-CHALLENGE.DUESSEL_RETIRED_2.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D90",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-OMEN-OATH"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-OMEN-OATH",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_OMEN_OATH",
+        "source_key": "SCN-CH02-OMEN-OATH",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-OMEN-OATH.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D91",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-CHOICE-LEGITIMACY.PART1"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-CHOICE-LEGITIMACY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_CHOICE_LEGITIMACY_PART1",
+        "source_key": "SCN-CH02-CHOICE-LEGITIMACY.PART1",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-CHOICE-LEGITIMACY.PART1.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D92",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-CHOICE-LEGITIMACY.DUESSEL_ACTIVE"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-CHOICE-LEGITIMACY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_CHOICE_LEGITIMACY_DUESSEL_ACTIVE",
+        "source_key": "SCN-CH02-CHOICE-LEGITIMACY.DUESSEL_ACTIVE",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-CHOICE-LEGITIMACY.DUESSEL_ACTIVE.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D93",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-CHOICE-LEGITIMACY.DUESSEL_RETIRED"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-CHOICE-LEGITIMACY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_CHOICE_LEGITIMACY_DUESSEL_RETIRED",
+        "source_key": "SCN-CH02-CHOICE-LEGITIMACY.DUESSEL_RETIRED",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-CHOICE-LEGITIMACY.DUESSEL_RETIRED.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D94",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-CHOICE-LEGITIMACY.OUTCOME_CENTRAL"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-CHOICE-LEGITIMACY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_CHOICE_LEGITIMACY_OUTCOME_CENTRAL",
+        "source_key": "SCN-CH02-CHOICE-LEGITIMACY.OUTCOME_CENTRAL",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-CHOICE-LEGITIMACY.OUTCOME_CENTRAL.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D95",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-CHOICE-LEGITIMACY.OUTCOME_COUNCIL"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-CHOICE-LEGITIMACY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_CHOICE_LEGITIMACY_OUTCOME_COUNCIL",
+        "source_key": "SCN-CH02-CHOICE-LEGITIMACY.OUTCOME_COUNCIL",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-CHOICE-LEGITIMACY.OUTCOME_COUNCIL.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D96",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-CHOICE-LEGITIMACY.OUTCOME_COUNCIL_DUESSEL_ACTIVE"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-CHOICE-LEGITIMACY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_CHOICE_LEGITIMACY_OUTCOME_COUNCIL_DUESSEL_ACTIVE",
+        "source_key": "SCN-CH02-CHOICE-LEGITIMACY.OUTCOME_COUNCIL_DUESSEL_ACTIVE",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-CHOICE-LEGITIMACY.OUTCOME_COUNCIL_DUESSEL_ACTIVE.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D97",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-CHOICE-LEGITIMACY.OUTCOME_COUNCIL_DUESSEL_RETIRED"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-CHOICE-LEGITIMACY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_CHOICE_LEGITIMACY_OUTCOME_COUNCIL_DUESSEL_RETIRED",
+        "source_key": "SCN-CH02-CHOICE-LEGITIMACY.OUTCOME_COUNCIL_DUESSEL_RETIRED",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-CHOICE-LEGITIMACY.OUTCOME_COUNCIL_DUESSEL_RETIRED.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D98",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-CHOICE-LEGITIMACY.OUTCOME_LOCAL"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-CHOICE-LEGITIMACY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_CHOICE_LEGITIMACY_OUTCOME_LOCAL",
+        "source_key": "SCN-CH02-CHOICE-LEGITIMACY.OUTCOME_LOCAL",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-CHOICE-LEGITIMACY.OUTCOME_LOCAL.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D99",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-CHOICE-LEGITIMACY.OUTCOME_LOCAL_DUESSEL_ACTIVE"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-CHOICE-LEGITIMACY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_CHOICE_LEGITIMACY_OUTCOME_LOCAL_DUESSEL_ACTIVE",
+        "source_key": "SCN-CH02-CHOICE-LEGITIMACY.OUTCOME_LOCAL_DUESSEL_ACTIVE",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-CHOICE-LEGITIMACY.OUTCOME_LOCAL_DUESSEL_ACTIVE.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D9A",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-CHOICE-LEGITIMACY.OUTCOME_LOCAL_DUESSEL_RETIRED"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-CHOICE-LEGITIMACY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_CHOICE_LEGITIMACY_OUTCOME_LOCAL_DUESSEL_RETIRED",
+        "source_key": "SCN-CH02-CHOICE-LEGITIMACY.OUTCOME_LOCAL_DUESSEL_RETIRED",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-CHOICE-LEGITIMACY.OUTCOME_LOCAL_DUESSEL_RETIRED.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D9B",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-RODERICH-WITHDRAW"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-RODERICH-WITHDRAW",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_RODERICH_WITHDRAW",
+        "source_key": "SCN-CH02-RODERICH-WITHDRAW",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-RODERICH-WITHDRAW.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D9C",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-SHOP-OPEN.PART1"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-SHOP-OPEN",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_SHOP_OPEN_PART1",
+        "source_key": "SCN-CH02-SHOP-OPEN.PART1",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-SHOP-OPEN.PART1.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D9D",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-SHOP-OPEN.CENTRAL"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-SHOP-OPEN",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_SHOP_OPEN_CENTRAL",
+        "source_key": "SCN-CH02-SHOP-OPEN.CENTRAL",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-SHOP-OPEN.CENTRAL.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D9E",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-SHOP-OPEN.LOCAL"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-SHOP-OPEN",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_SHOP_OPEN_LOCAL",
+        "source_key": "SCN-CH02-SHOP-OPEN.LOCAL",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-SHOP-OPEN.LOCAL.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0D9F",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-VISIT-CIVIC"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-VISIT-CIVIC",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_VISIT_CIVIC",
+        "source_key": "SCN-CH02-VISIT-CIVIC",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-VISIT-CIVIC.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DA0",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-TALK-ODO.DUESSEL"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-TALK-ODO",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_TALK_ODO_DUESSEL",
+        "source_key": "SCN-CH02-TALK-ODO.DUESSEL",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-TALK-ODO.DUESSEL.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DA1",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-TALK-ODO.AMELIA"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-TALK-ODO",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_TALK_ODO_AMELIA",
+        "source_key": "SCN-CH02-TALK-ODO.AMELIA",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-TALK-ODO.AMELIA.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DA2",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-TALK-ODO.PART3"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-TALK-ODO",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_TALK_ODO_PART3",
+        "source_key": "SCN-CH02-TALK-ODO.PART3",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-TALK-ODO.PART3.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DA3",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-TALK-PERRIN.AMELIA"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-TALK-PERRIN",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_TALK_PERRIN_AMELIA",
+        "source_key": "SCN-CH02-TALK-PERRIN.AMELIA",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-TALK-PERRIN.AMELIA.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DA4",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-TALK-PERRIN.DUESSEL"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-TALK-PERRIN",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_TALK_PERRIN_DUESSEL",
+        "source_key": "SCN-CH02-TALK-PERRIN.DUESSEL",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-TALK-PERRIN.DUESSEL.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DA5",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-TALK-PERRIN.PART3"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-TALK-PERRIN",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_TALK_PERRIN_PART3",
+        "source_key": "SCN-CH02-TALK-PERRIN.PART3",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-TALK-PERRIN.PART3.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DA6",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-BATTLE-DRUS.DUESSEL"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-BATTLE-DRUS",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_BATTLE_DRUS_DUESSEL",
+        "source_key": "SCN-CH02-BATTLE-DRUS.DUESSEL",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-BATTLE-DRUS.DUESSEL.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DA7",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-BATTLE-DRUS.OTHER"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-BATTLE-DRUS",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_BATTLE_DRUS_OTHER",
+        "source_key": "SCN-CH02-BATTLE-DRUS.OTHER",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-BATTLE-DRUS.OTHER.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DA8",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-BATTLE-DRUS.PART3"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-BATTLE-DRUS",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_BATTLE_DRUS_PART3",
+        "source_key": "SCN-CH02-BATTLE-DRUS.PART3",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-BATTLE-DRUS.PART3.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DA9",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-RETREAT-DUESSEL"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-RETREAT-DUESSEL",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_RETREAT_DUESSEL",
+        "source_key": "SCN-CH02-RETREAT-DUESSEL",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-RETREAT-DUESSEL.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DAA",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-RETREAT-NATASHA"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-RETREAT-NATASHA",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_RETREAT_NATASHA",
+        "source_key": "SCN-CH02-RETREAT-NATASHA",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-RETREAT-NATASHA.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DAB",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-DEATH-ORDINARY.ODO"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-DEATH-ORDINARY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_DEATH_ORDINARY_ODO",
+        "source_key": "SCN-CH02-DEATH-ORDINARY.ODO",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-DEATH-ORDINARY.ODO.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DAC",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-DEATH-ORDINARY.PERRIN"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-DEATH-ORDINARY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_DEATH_ORDINARY_PERRIN",
+        "source_key": "SCN-CH02-DEATH-ORDINARY.PERRIN",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-DEATH-ORDINARY.PERRIN.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DAD",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-DEATH-ORDINARY.REVA"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-DEATH-ORDINARY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_DEATH_ORDINARY_REVA",
+        "source_key": "SCN-CH02-DEATH-ORDINARY.REVA",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-DEATH-ORDINARY.REVA.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DAE",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-DEATH-ORDINARY.INGRID"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-DEATH-ORDINARY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_DEATH_ORDINARY_INGRID",
+        "source_key": "SCN-CH02-DEATH-ORDINARY.INGRID",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-DEATH-ORDINARY.INGRID.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DAF",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-GAMEOVER-AMELIA.PART1"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-GAMEOVER-AMELIA",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_GAMEOVER_AMELIA_PART1",
+        "source_key": "SCN-CH02-GAMEOVER-AMELIA.PART1",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-GAMEOVER-AMELIA.PART1.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DB0",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-GAMEOVER-AMELIA.DUESSEL_PRESENT"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-GAMEOVER-AMELIA",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_GAMEOVER_AMELIA_DUESSEL_PRESENT",
+        "source_key": "SCN-CH02-GAMEOVER-AMELIA.DUESSEL_PRESENT",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-GAMEOVER-AMELIA.DUESSEL_PRESENT.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DB1",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-END-KNOLL.DUESSEL_ACTIVE"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-END-KNOLL",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_END_KNOLL_DUESSEL_ACTIVE",
+        "source_key": "SCN-CH02-END-KNOLL.DUESSEL_ACTIVE",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-END-KNOLL.DUESSEL_ACTIVE.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DB2",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-END-KNOLL.DUESSEL_RETIRED"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-END-KNOLL",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_END_KNOLL_DUESSEL_RETIRED",
+        "source_key": "SCN-CH02-END-KNOLL.DUESSEL_RETIRED",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-END-KNOLL.DUESSEL_RETIRED.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DB3",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-END-KNOLL.PART3"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-END-KNOLL",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_END_KNOLL_PART3",
+        "source_key": "SCN-CH02-END-KNOLL.PART3",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-END-KNOLL.PART3.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DB4",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-END-01.PART1"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-END-01",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_END_01_PART1",
+        "source_key": "SCN-CH02-END-01.PART1",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-END-01.PART1.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DB5",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-END-01.DUESSEL_ACTIVE"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-END-01",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_END_01_DUESSEL_ACTIVE",
+        "source_key": "SCN-CH02-END-01.DUESSEL_ACTIVE",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-END-01.DUESSEL_ACTIVE.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DB6",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-END-01.DUESSEL_RETIRED"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-END-01",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_END_01_DUESSEL_RETIRED",
+        "source_key": "SCN-CH02-END-01.DUESSEL_RETIRED",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-END-01.DUESSEL_RETIRED.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DB7",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-END-01.INGRID_ALIVE_CENTRAL"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-END-01",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_END_01_INGRID_ALIVE_CENTRAL",
+        "source_key": "SCN-CH02-END-01.INGRID_ALIVE_CENTRAL",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-END-01.INGRID_ALIVE_CENTRAL.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DB8",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-END-01.INGRID_ALIVE_COUNCIL"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-END-01",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_END_01_INGRID_ALIVE_COUNCIL",
+        "source_key": "SCN-CH02-END-01.INGRID_ALIVE_COUNCIL",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-END-01.INGRID_ALIVE_COUNCIL.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DB9",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-END-01.INGRID_ALIVE_LOCAL"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-END-01",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_END_01_INGRID_ALIVE_LOCAL",
+        "source_key": "SCN-CH02-END-01.INGRID_ALIVE_LOCAL",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-END-01.INGRID_ALIVE_LOCAL.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DBA",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-END-01.INGRID_ABSENT_CENTRAL"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-END-01",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_END_01_INGRID_ABSENT_CENTRAL",
+        "source_key": "SCN-CH02-END-01.INGRID_ABSENT_CENTRAL",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-END-01.INGRID_ABSENT_CENTRAL.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DBB",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-END-01.INGRID_ABSENT_COUNCIL"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-END-01",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_END_01_INGRID_ABSENT_COUNCIL",
+        "source_key": "SCN-CH02-END-01.INGRID_ABSENT_COUNCIL",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-END-01.INGRID_ABSENT_COUNCIL.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DBC",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-END-01.INGRID_ABSENT_LOCAL"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-END-01",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_END_01_INGRID_ABSENT_LOCAL",
+        "source_key": "SCN-CH02-END-01.INGRID_ABSENT_LOCAL",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-END-01.INGRID_ABSENT_LOCAL.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DBD",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-END-01.PART10"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-END-01",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_END_01_PART10",
+        "source_key": "SCN-CH02-END-01.PART10",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-END-01.PART10.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DBE",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-WM-CH02.PART1"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-WM-CH02",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_WM_CH02_PART1",
+        "source_key": "SCN-WM-CH02.PART1",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-WM-CH02.PART1.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DBF",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-WM-CH02.DUESSEL_ACTIVE"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-WM-CH02",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_WM_CH02_DUESSEL_ACTIVE",
+        "source_key": "SCN-WM-CH02.DUESSEL_ACTIVE",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-WM-CH02.DUESSEL_ACTIVE.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DC0",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-WM-CH02.DUESSEL_RETIRED"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-WM-CH02",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_WM_CH02_DUESSEL_RETIRED",
+        "source_key": "SCN-WM-CH02.DUESSEL_RETIRED",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-WM-CH02.DUESSEL_RETIRED.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DC1",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-WM-CH02.PART4"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-WM-CH02",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_WM_CH02_PART4",
+        "source_key": "SCN-WM-CH02.PART4",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-WM-CH02.PART4.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DC2",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-WM-CH02.DUESSEL_ACTIVE_2"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-WM-CH02",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_WM_CH02_DUESSEL_ACTIVE_2",
+        "source_key": "SCN-WM-CH02.DUESSEL_ACTIVE_2",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-WM-CH02.DUESSEL_ACTIVE_2.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DC3",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-WM-CH02.DUESSEL_RETIRED_2"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-WM-CH02",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_WM_CH02_DUESSEL_RETIRED_2",
+        "source_key": "SCN-WM-CH02.DUESSEL_RETIRED_2",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-WM-CH02.DUESSEL_RETIRED_2.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DC4",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-WM-CH02.LOCAL"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-WM-CH02",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_WM_CH02_LOCAL",
+        "source_key": "SCN-WM-CH02.LOCAL",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-WM-CH02.LOCAL.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DC5",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH00-OPEN-01.INTRO_NARRATION"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-OPEN-01",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH00_OPEN_01_INTRO_NARRATION",
+        "source_key": "SCN-CH00-OPEN-01.INTRO_NARRATION",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH00-OPEN-01.INTRO_NARRATION.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DC6",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH00-OPEN-01.BANNER_NARRATION"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-OPEN-01",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH00_OPEN_01_BANNER_NARRATION",
+        "source_key": "SCN-CH00-OPEN-01.BANNER_NARRATION",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH00-OPEN-01.BANNER_NARRATION.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DC7",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH00-OPEN-01.OBJECTIVE_NOTICE"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-OPEN-01",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH00_OPEN_01_OBJECTIVE_NOTICE",
+        "source_key": "SCN-CH00-OPEN-01.OBJECTIVE_NOTICE",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH00-OPEN-01.OBJECTIVE_NOTICE.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DC8",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH00-REINFORCE-WARN.NARRATION"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-REINFORCE-WARN",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH00_REINFORCE_WARN_NARRATION",
+        "source_key": "SCN-CH00-REINFORCE-WARN.NARRATION",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH00-REINFORCE-WARN.NARRATION.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DC9",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH00-CORTEGE-LOST.NARRATION"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-CORTEGE-LOST",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH00_CORTEGE_LOST_NARRATION",
+        "source_key": "SCN-CH00-CORTEGE-LOST.NARRATION",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH00-CORTEGE-LOST.NARRATION.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DCA",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH00-END-01.WITHDRAW_NARRATION"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH00_PROLOGUE_SCRIPT.md#SCN-CH00-END-01",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH00_END_01_WITHDRAW_NARRATION",
+        "source_key": "SCN-CH00-END-01.WITHDRAW_NARRATION",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH00-END-01.WITHDRAW_NARRATION.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DCB",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-OMEN-OATH.NARRATION"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-OMEN-OATH",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_OMEN_OATH_NARRATION",
+        "source_key": "SCN-CH02-OMEN-OATH.NARRATION",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-OMEN-OATH.NARRATION.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DCC",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-RODERICH-WITHDRAW.NARRATION"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-RODERICH-WITHDRAW",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_RODERICH_WITHDRAW_NARRATION",
+        "source_key": "SCN-CH02-RODERICH-WITHDRAW.NARRATION",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-RODERICH-WITHDRAW.NARRATION.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DCD",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-DEATH-ORDINARY.INGRID_NARRATION"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-DEATH-ORDINARY",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_DEATH_ORDINARY_INGRID_NARRATION",
+        "source_key": "SCN-CH02-DEATH-ORDINARY.INGRID_NARRATION",
+        "subsystem": "branch",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-DEATH-ORDINARY.INGRID_NARRATION.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0DCE",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "SCN-CH02-END-KNOLL.RECRUIT_NOTICE"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@554891859c:docs/05_scripts/chapters/CH02_SCRIPT.md#SCN-CH02-END-KNOLL",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_SCN_CH02_END_KNOLL_RECRUIT_NOTICE",
+        "source_key": "SCN-CH02-END-KNOLL.RECRUIT_NOTICE",
+        "subsystem": "scene",
+        "rationale": "Typed Restoration of Grado narrative segment SCN-CH02-END-KNOLL.RECRUIT_NOTICE.",
+        "confidence": "explicit"
+      }
+    }
+  ]
+}

@@ -6,55 +6,80 @@ save-compatibility qualification for **Restoration of Grado** (`#328`, umbrella
 
 ## M0B Stop/Go Decision
 
-- **Decision:** **`go_decision = primary`** (`contingency_required = false`).
+- **Decision:** **`go_decision = conditional-primary`** (`deterministic_checks_passed = true`, `contingency_required = false`).
 - Normal single trilingual 32 MiB release patch (`primary`: `en,ja,zh-Hans`,
   default `en`, `EXPANSION_ROM_TITLE=GRADO RESTOR`,
-  `EXPANSION_SAVE_COMPAT_EPOCH=256`) compiles, passes `#374` compiled-reference
-  admission and `#375` renderer width/glyph qualification, links with **13.80 MiB**
-  free ROM headroom (>2.3× the explicit 6 MiB M1–M8 reserve), passes headless
-  libmGBA boot + trilingual selector (`en`/`ja`/`zh-Hans`) + CJK soft-reset
-  SRAM persistence, and preserves 100% non-locale gameplay/state/unit/world-map/flag
-  parity with all three §2.3 backup profiles (`en-backup`, `ja-backup`,
-  `zh-Hans-backup`).
+  `EXPANSION_SAVE_COMPAT_EPOCH=256`, with wired Grado release text providers
+  supplying all **3,535** message slots = 3,414 stock + 121 CH00/CH02 Grado
+  narrative segments) compiles, passes `#374` compiled-reference admission,
+  `#375` renderer width/glyph qualification, and leakage checks, links with
+  **13.78 MiB** free ROM headroom (>2.2× the explicit 6 MiB M1–M8 reserve),
+  passes headless libmGBA boot + trilingual selector (`en`/`ja`/`zh-Hans`) +
+  CJK soft-reset SRAM persistence, and preserves 100% non-locale
+  gameplay/state/unit/world-map/flag/compiled-epoch parity with all three §2.3
+  backup profiles (`en-backup`, `ja-backup`, `zh-Hans-backup`).
 - All three backup profiles also build, link, pass headless libmGBA boot, and
   satisfy `TEST-I18N-BUILD-PARITY` as qualified fallbacks without being needed.
+- **Pending manual criterion (`conditional-primary`):** physical GBA /
+  flashcart hardware boot and visual legibility verification remains unexecuted
+  on the headless Linux host and is tracked explicitly as a release-candidate
+  check in M12/M13 (`#340`/`#341`).
 
 ## Unified Four-Profile Contract (`examples/restoration-of-grado/project.mk`)
 
 All four release profiles combine `#325` visual assets/providers, `#326`
 full-corpus FEHRR-first + FEBuilderGBA fallback CJK fonts (`en-backup` inherits
-the untouched Latin font path with zero CJK tables), and `#327` 243-symbol
-campaign state/save/guide/choice providers (`reference` is preserved for
-existing `#327` tests):
+the untouched Latin font path with zero CJK tables), `#327` 243-symbol campaign
+state/save/guide/choice providers, and `#316` wired release text providers
+(`examples/restoration-of-grado/text/release_*`, 3,535 slots via `FE8_PROJECT_TEXT_BUILD_FILE`,
+`FE8_PROJECT_ENGLISH_DEFINITIONS`, and `FE8_PROJECT_AUTHORED_LOCALES`;
+`reference` is preserved for existing `#327` tests):
 
-| Profile | Locales | Default | ROM Used / 32 MiB | ROM Free | EWRAM Used / 256 KiB | IWRAM Stack Headroom | Epoch | Config Fingerprint |
-|---|---|---|---:|---:|---:|---:|---:|---|
-| `primary` | `en,ja,zh-Hans` | `en` | 19,079,240 B (56.86%) | 14,475,192 B (13.80 MiB) | 260,712 B (1,432 B free) | 4,624 B | 256 | `d970d17368ff5385` |
-| `en-backup` | `en` | `en` | 16,776,960 B (50.00%) | 16,777,472 B (16.00 MiB) | 259,088 B (3,056 B free) | 5,904 B | 256 | `b4760e1431bbc8de` |
-| `ja-backup` | `en,ja` | `ja` | 18,178,128 B (54.18%) | 15,376,304 B (14.66 MiB) | 260,676 B (1,468 B free) | 4,624 B | 256 | `5e9607f78504b689` |
-| `zh-Hans-backup` | `en,zh-Hans` | `zh-Hans` | 18,224,280 B (54.31%) | 15,330,152 B (14.62 MiB) | 260,676 B (1,468 B free) | 4,624 B | 256 | `3c7551a73a6fc67f` |
+| Profile | Locales | Default | ROM Used / 32 MiB | ROM Free | EWRAM Used / 256 KiB | IWRAM Stack Headroom (`__sp_usr=0x03007E00`) | `gMsgTable` Slots | Compiled Epoch | Config Fingerprint |
+|---|---|---|---:|---:|---:|---:|---:|---:|---|
+| `primary` | `en,ja,zh-Hans` | `en` | 19,109,136 B (56.95%) | 14,445,296 B (13.78 MiB) | 260,712 B (1,432 B free) | 4,368 B | 3,535 | 256 | `d970d17368ff5385` |
+| `en-backup` | `en` | `en` | 16,776,960 B (50.00%) | 16,777,472 B (16.00 MiB) | 259,088 B (3,056 B free) | 5,648 B | 3,535 | 256 | `b4760e1431bbc8de` |
+| `ja-backup` | `en,ja` | `ja` | 18,198,688 B (54.24%) | 15,355,744 B (14.64 MiB) | 260,676 B (1,468 B free) | 4,368 B | 3,535 | 256 | `5e9607f78504b689` |
+| `zh-Hans-backup` | `en,zh-Hans` | `zh-Hans` | 18,242,904 B (54.37%) | 15,311,528 B (14.60 MiB) | 260,676 B (1,468 B free) | 4,368 B | 3,535 | 256 | `3c7551a73a6fc67f` |
 
-Non-locale ELF symbol parity verified identically across all four linked ELFs:
+Non-locale ELF symbol parity and compiled ROM bindings verified identically across all four linked ELFs/ROMs:
 - `gUnitArrayBlue = 4464 B` (62 × 72 B), `gUnitArrayRed = 3600 B` (50 × 72 B),
   `gUnitArrayGreen = 1440 B` (20 × 72 B)
 - `gPlaySt = 76 B`, `gBattleActor = 128 B`, `gBattleTarget = 128 B`, `gGMData = 164 B`
 - `gPermanentFlagBits = 32 B` (backing 25-byte / 200-bit saved permanent slice),
   `gChapterFlagBits = 16 B` (backing 5-byte / 40-bit saved chapter slice)
+- `gGradoNarrativeCharacters = 624 B`, `gGradoCompiledSaveCompatEpoch = 2 B` (ROM u16 value `256`),
+  `gMsgTable = 3,535` entries (`3,414` stock + `121` wired Grado narrative slots)
 - `GradoState_ValidateCampaign`, `GradoState_PreflightNativeSave`,
-  `GradoState_ApplyLoadRecovery`, `GradoState_ResolveEnding` present in all four ELFs.
+  `GradoState_ApplyLoadRecovery`, `GradoState_ResolveEnding`, and
+  `GradoNarrative_ReferenceConsumers` present in all four ELFs, with every
+  `.gba` ROM verified by `verify_rom_header` and byte-matched to its exact
+  `.elf` via `arm-none-eabi-objcopy`.
 
-## Real M0B Finding Caught and Resolved
+## Real M0B Findings Caught and Resolved
 
-Replacing synthetic test widths in `test_grado_narrative_bindings.py` with the
-real committed `#326` `graphics/fonts/grado/*` atlas surfaced missing inherited
-System-font premeasurement glyphs (starting at `U+7B46` `筆` on `ja` target
-`0x002C` under `box_dialogue_192/system/box_dimensions`). Extending
-`examples/restoration-of-grado/fonts/build_grado_fonts.py` to populate both
-`system` and `talk` for box-narration, choice-preview, and ending surfaces
-expanded `graphics/fonts/grado/*` to **7,828 glyphs** (`ja.system = 1,497`,
-`ja.talk = 1,889`, `zh-Hans.system = 1,857`, `zh-Hans.talk = 2,585`; 99.71%
-FEHRR-first, 0.29% FEBuilderGBA fallback; **540,144 B** aligned) and achieved
-zero missing glyphs across every Grado `en`/`ja`/`zh-Hans` binding.
+1. **System-font premeasurement glyphs:** Replacing synthetic test widths in
+   `test_grado_narrative_bindings.py` with the real committed `#326`
+   `graphics/fonts/grado/*` atlas surfaced missing inherited System-font
+   premeasurement glyphs (starting at `U+7B46` `筆` on `ja` target `0x002C`
+   under `box_dialogue_192/system/box_dimensions`). Extending
+   `examples/restoration-of-grado/fonts/build_grado_fonts.py` to populate both
+   `system` and `talk` for box-narration, choice-preview, and ending surfaces
+   expanded `graphics/fonts/grado/*` to **7,829 glyphs** (`ja.system = 1,495`,
+   `ja.talk = 1,892`, `zh-Hans.system = 1,856`, `zh-Hans.talk = 2,586`; 99.71%
+   FEHRR-first, 0.29% FEBuilderGBA fallback; **540,204 B** aligned) and
+   achieved zero missing glyphs across every Grado `en`/`ja`/`zh-Hans` binding.
+2. **Project control-token leakage boundary and `zh-Hans` chapter label:**
+   Wiring the 121 Grado narrative segments into real `FE8_PROJECT=restoration-of-grado`
+   release builds via `FE8_PROJECT_TEXT_BUILD_FILE` surfaced that
+   `scripts/localization/game_catalog/leakage.py` previously read named control
+   tokens only from the root `texts/textdefs.txt`, flagging project-defined
+   portrait aliases such as `[FID_GradoIngrid]`, and flagged English `CH-03`
+   inside a `zh-Hans` guide entry. Threading `english_definitions` into
+   `leakage.py` (`control_tokens`), adding `"extends"` support for project
+   authored-locale overlays in `scripts/localization/game_catalog/build.py`,
+   and translating `CH-03` to `第3章` resolved all 101 findings across all four
+   real 32 MiB release ROMs.
 
 ## Provenance and Acceptance Boundaries
 
@@ -139,17 +164,22 @@ python3 tools/gba-playtest/gba_playtest.py capture \
      `qualify_m0b.py check-all --build-root <dir>`.
   4. Run the headless libmGBA selector/persistence scenarios against the linked
      `primary`, `ja-backup`, and `zh-Hans-backup` ROM/ELF pairs.
-- **Expected result:** All four 32 MiB ROMs link, boot-verify, satisfy
-  ROM/EWRAM/IWRAM/stack budgets with `go_decision = primary` (`>= 6 MiB` free
-  ROM headroom), maintain identical non-locale gameplay/state/save/unit/flag
-  symbol sizes and epoch `256`, cover 100% of Grado CJK glyphs with lossless
-  Huffman round-trip, and commit Japanese and Simplified Chinese with soft-reset
-  SRAM persistence in headless libmGBA.
+- **Expected result:** All four 32 MiB ROMs link, boot-verify, pass
+  `verify_rom_header` and bytewise ELF-to-ROM binding, link all 3,535 wired
+  message slots (`3,414` stock + `121` Grado narrative segments), satisfy
+  ROM/EWRAM/IWRAM/stack (`__sp_usr=0x03007E00`) budgets with
+  `go_decision = conditional-primary` (`deterministic_checks_passed = true`,
+  `>= 6 MiB` free ROM headroom), maintain identical non-locale
+  gameplay/state/save/unit/flag symbol sizes and compiled ROM epoch `256`,
+  cover 100% of Grado CJK glyphs with lossless Huffman round-trip, and commit
+  Japanese and Simplified Chinese with soft-reset SRAM persistence in headless
+  libmGBA.
 - **Negative controls:** Contradicting `MODERN_ROM_SIZE=16M` or
   `EXPANSION_SAVE_COMPAT_EPOCH=2` overrides on `primary` fail closed; unselected
   default builds retain epoch `2` and stock CJK fonts; `test_grado_m0b_qualification.py`
-  verifies that ROM reserve overflow, EWRAM/IWRAM stack overflow, missing CJK
-  glyphs, parity symbol drift, or leaked CJK tables on `en-backup` fail loudly.
+  verifies that ROM reserve overflow, EWRAM/IWRAM stack overflow, ELF/ROM
+  mismatch, compiled epoch drift, missing wired Grado `gMsgTable` slots, parity
+  symbol drift, or leaked CJK tables on `en-backup` fail loudly.
 - **Dependencies, conflicts, and save expectations:** Requires `#316`, `#325`,
   `#326`, `#327`, `#374`, and `#375`; no conflicts with default or archival
   builds; save format remains Grado schema v1 at `EXPANSION_SAVE_COMPAT_EPOCH=256`.

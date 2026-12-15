@@ -34,14 +34,24 @@ from scripts.localization.game_catalog.english_source import (
 )
 from scripts.texttools.multilang_codec import DecodeStatus, build_catalog
 from scripts.modernize.expansion_config import ConfigError, load_identity
+from scripts.modernize.verify_rom_header import (
+    ExpansionMetadataError,
+    RomHeaderError,
+    verify_rom_header,
+)
 
 ROM_32M_BYTES = 32 * 1024 * 1024
 EWRAM_LIMIT_BYTES = 256 * 1024
 IWRAM_LIMIT_BYTES = 32 * 1024
 IWRAM_BASE = 0x03000000
-IWRAM_STACK_TOP = 0x03007F00
-# Minimum guaranteed IRQ + USR stack headroom in IWRAM (bytes).
-MIN_IWRAM_STACK_HEADROOM_BYTES = 1024
+# Exact linker bounds from linker/expansion.ld:14-23:
+#   __iwram_top          = 0x03008000
+#   __sp_irq             = __iwram_top - 0x060 = 0x03007FA0
+#   __sp_usr             = __sp_irq - 0x1A0    = 0x03007E00
+#   __iwram_static_limit = __sp_usr - 0x1000   = 0x03006E00
+IWRAM_SP_IRQ = 0x03007FA0
+IWRAM_SP_USR = 0x03007E00
+MIN_IWRAM_STACK_HEADROOM_BYTES = 0x1000
 # Explicit M1-M8 remaining content headroom reserve inside 32 MiB primary ROM
 # (remaining 21 maps + 15 BG + 13 CG + remaining campaign/support/ending scripts).
 M1_TO_M8_REMAINING_ROM_RESERVE_BYTES = 6 * 1024 * 1024
@@ -97,12 +107,15 @@ PARITY_DATA_SYMBOLS: tuple[str, ...] = (
     "gGMData",
     "gPermanentFlagBits",
     "gChapterFlagBits",
+    "gGradoCompiledSaveCompatEpoch",
+    "gGradoNarrativeCharacters",
 )
 PARITY_CODE_SYMBOLS: tuple[str, ...] = (
     "GradoState_ValidateCampaign",
     "GradoState_PreflightNativeSave",
     "GradoState_ApplyLoadRecovery",
     "GradoState_ResolveEnding",
+    "GradoNarrative_ReferenceConsumers",
 )
 # Expected physical live EWRAM flag-buffer sizes verified directly on linked ELFs
 # (backing the 25-byte / 200-bit saved permanent slice and 5-byte / 40-bit chapter slice).
@@ -278,6 +291,7 @@ def check_corpus_and_glyphs(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     text_dir = repo_root / "examples/restoration-of-grado/text"
     adapter = _load_module("grado_adapter_m0b", text_dir / "adapter.py")
     binding_report = adapter.validate_grado_bindings(text_dir, repo_root=repo_root)
+    release_providers = adapter.check_grado_release_providers(text_dir, repo_root=repo_root)
     bindings = binding_report["bindings"]
 
     # Confirm #325 authored-original portraits are bound (not provisional stand-ins).
@@ -360,6 +374,7 @@ def check_corpus_and_glyphs(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     return {
         "grado_fonts": font_report,
         "segment_count": len(bindings["segments"]),
+        "release_providers": release_providers,
         "authored_original_portraits": sorted(expected_originals.keys()),
         "lqa_status": bindings["design_source"]["lqa_status"],
         "huffman_roundtrip": huffman_stats,
@@ -416,10 +431,20 @@ def check_built_roms(
     profiles: Sequence[str] = tuple(EXPECTED_RELEASE_PROFILES.keys()),
     config: str = "release",
 ) -> dict[str, Any]:
-    """Verify ROM/EWRAM/IWRAM/stack budgets, unit/flag limits, and 4-profile non-locale parity on linked ELFs."""
+    """Verify ROM/ELF identity, metadata, save epoch, Grado text, budgets, and 4-profile parity."""
+    import tempfile
+
     readelf = shutil.which("arm-none-eabi-readelf") or "arm-none-eabi-readelf"
     nm = shutil.which("arm-none-eabi-nm") or "arm-none-eabi-nm"
+    objcopy = shutil.which("arm-none-eabi-objcopy") or "arm-none-eabi-objcopy"
+    repo_root = repo_root.resolve()
+    config_mk = repo_root / "config.mk"
     build_root = (repo_root / build_root) if not build_root.is_absolute() else build_root
+
+    text_dir = repo_root / "examples/restoration-of-grado/text"
+    adapter = _load_module("grado_adapter_m0b_roms", text_dir / "adapter.py")
+    rel_info = adapter.check_grado_release_providers(text_dir, repo_root=repo_root)
+    expected_msg_count = rel_info["release_target_count"]
 
     per_profile: dict[str, dict[str, Any]] = {}
     parity_ref: dict[str, int] | None = None
@@ -433,14 +458,78 @@ def check_built_roms(
             raise M0bQualificationError(
                 f"missing linked artifacts for profile {prof}: {elf_path} / {rom_path}"
             )
-        rom_size = rom_path.stat().st_size
-        if rom_size != ROM_32M_BYTES:
-            raise M0bQualificationError(f"profile {prof}: ROM file size {rom_size} != 32 MiB")
-        rom_hdr_title = rom_path.read_bytes()[0xA0:0xAC].rstrip(b"\x00").decode("ascii", errors="replace")
-        if rom_hdr_title != expected["rom_title"]:
-            raise M0bQualificationError(
-                f"profile {prof}: GBA header title {rom_hdr_title!r} != {expected['rom_title']!r}"
+
+        # 1. Validate GBA ROM header, checksum, and embedded ExpansionMetadata against
+        #    this exact profile's expected identity (title, size, locales, default locale,
+        #    config_fingerprint, preset, ABI).
+        identity = load_identity(
+            config_mk,
+            config_preset=config,
+            abi="aapcs",
+            rom_size=None,
+            project="restoration-of-grado",
+            project_profile=prof,
+            repo_root=repo_root,
+        )
+        expected_meta = identity.to_dict()
+        # build_commit reflects the commit that built the ROM; keep all config/profile fields strict.
+        expected_meta.pop("build_commit", None)
+        try:
+            hdr_info = verify_rom_header(
+                rom_path,
+                expected_size=ROM_32M_BYTES,
+                expected_title=expected["rom_title"],
+                expected_metadata=expected_meta,
             )
+        except (RomHeaderError, ExpansionMetadataError) as error:
+            raise M0bQualificationError(
+                f"profile {prof}: ROM header/metadata verification failed: {error}"
+            ) from error
+        rom_bytes = rom_path.read_bytes()
+        rom_size = len(rom_bytes)
+
+        # 2. Cryptographically/bytewise bind the .gba ROM to the exact inspected .elf via objcopy.
+        with tempfile.TemporaryDirectory(prefix=f"grado-m0b-elfbind-{prof}-") as td:
+            elf_bin_path = Path(td) / "from_elf.bin"
+            cp = subprocess.run(
+                [
+                    objcopy,
+                    "--strip-debug",
+                    "-O",
+                    "binary",
+                    "--gap-fill=0xff",
+                    str(elf_path),
+                    str(elf_bin_path),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if cp.returncode != 0:
+                raise M0bQualificationError(
+                    f"profile {prof}: objcopy failed on {elf_path}: {cp.stderr}"
+                )
+            elf_bin = elf_bin_path.read_bytes()
+            if len(elf_bin) > rom_size:
+                raise M0bQualificationError(
+                    f"profile {prof}: ELF binary image ({len(elf_bin)} B) exceeds ROM size ({rom_size} B)"
+                )
+            # modern_rom_header.py finalize stamps the GBA title/code/checksum
+            # at 0xA0..0xBD after objcopy; verify_rom_header above already checked
+            # that exact slice against the profile identity. Every other byte of
+            # the ROM image must match the ELF binary verbatim.
+            if (
+                rom_bytes[:0xA0] != elf_bin[:0xA0]
+                or rom_bytes[0xBE : len(elf_bin)] != elf_bin[0xBE:]
+            ):
+                raise M0bQualificationError(
+                    f"profile {prof}: ROM bytes do not match ELF {elf_path} (stale or mismatched ROM/ELF pair)"
+                )
+            tail = rom_bytes[len(elf_bin) :]
+            if tail and set(tail) - {0xFF, 0x00}:
+                raise M0bQualificationError(
+                    f"profile {prof}: ROM padding past ELF end contains unexpected non-pad bytes"
+                )
 
         sections = _read_elf_sections(elf_path, readelf)
         syms = _read_elf_symbols(elf_path, nm)
@@ -463,7 +552,7 @@ def check_built_roms(
         rom_free = ROM_32M_BYTES - rom_used
         ewram_used = ewram_end - 0x02000000
         iwram_used = iwram_end - IWRAM_BASE
-        stack_headroom = IWRAM_STACK_TOP - iwram_end
+        stack_headroom = IWRAM_SP_USR - iwram_end
 
         if rom_used > ROM_32M_BYTES:
             raise M0bQualificationError(f"profile {prof}: ROM used {rom_used} exceeds 32 MiB")
@@ -476,10 +565,11 @@ def check_built_roms(
             raise M0bQualificationError(f"profile {prof}: EWRAM used {ewram_used} exceeds 256 KiB")
         if stack_headroom < MIN_IWRAM_STACK_HEADROOM_BYTES:
             raise M0bQualificationError(
-                f"profile {prof}: IWRAM stack headroom {stack_headroom} B < {MIN_IWRAM_STACK_HEADROOM_BYTES} B"
+                f"profile {prof}: IWRAM user-stack headroom {stack_headroom} B < linker floor "
+                f"{MIN_IWRAM_STACK_HEADROOM_BYTES} B (__sp_usr=0x{IWRAM_SP_USR:08X})"
             )
 
-        # Verify required non-locale gameplay/state/save symbols and parity across profiles.
+        # 3. Verify required non-locale gameplay/state/save/Grado-text symbols and parity across profiles.
         parity_sizes: dict[str, int] = {}
         for sname in PARITY_DATA_SYMBOLS:
             if sname not in syms or syms[sname][1] <= 0:
@@ -493,6 +583,29 @@ def check_built_roms(
                 raise M0bQualificationError(
                     f"profile {prof}: {fname} size {parity_sizes[fname]} != {exp_bytes}"
                 )
+
+        # 4. Verify compiled save-compatibility epoch 256 directly from the linked ROM bytes.
+        epoch_addr, epoch_size = syms["gGradoCompiledSaveCompatEpoch"]
+        if epoch_size != 2 or not (0x08000000 <= epoch_addr < 0x08000000 + rom_size - 1):
+            raise M0bQualificationError(
+                f"profile {prof}: gGradoCompiledSaveCompatEpoch invalid location 0x{epoch_addr:08X} ({epoch_size} B)"
+            )
+        compiled_epoch = struct.unpack_from("<H", rom_bytes, epoch_addr - 0x08000000)[0]
+        if compiled_epoch != int(expected["save_compat_epoch"]):
+            raise M0bQualificationError(
+                f"profile {prof}: compiled ROM save_compat_epoch={compiled_epoch} != {expected['save_compat_epoch']}"
+            )
+
+        # 5. Verify real Grado release text table count (vanilla + Grado narrative segments) is linked.
+        if "gMsgTable" not in syms:
+            raise M0bQualificationError(f"profile {prof}: missing gMsgTable symbol")
+        msg_table_entries = syms["gMsgTable"][1] // 4
+        if msg_table_entries != expected_msg_count:
+            raise M0bQualificationError(
+                f"profile {prof}: gMsgTable has {msg_table_entries} entries, expected "
+                f"{expected_msg_count} (Grado release text provider not linked)"
+            )
+
         if parity_ref is None:
             parity_ref = parity_sizes
         elif parity_sizes != parity_ref:
@@ -501,7 +614,7 @@ def check_built_roms(
                 f"{parity_sizes} != {parity_ref}"
             )
 
-        # Verify intentional locale font isolation (en-backup must NOT embed CJK font tables).
+        # 6. Verify intentional locale font isolation (en-backup must NOT embed CJK font tables).
         has_ja_font = "gLocalizedFontJaSystemWidths" in syms and "gLocalizedFontJaTalkWidths" in syms
         has_zh_font = "gLocalizedFontZhHansSystemWidths" in syms and "gLocalizedFontZhHansTalkWidths" in syms
         if has_ja_font != ("ja" in expected["cjk_locales"]):
@@ -521,14 +634,25 @@ def check_built_roms(
             "ewram_used_bytes": ewram_used,
             "ewram_free_bytes": EWRAM_LIMIT_BYTES - ewram_used,
             "iwram_used_bytes": iwram_used,
+            "iwram_sp_usr": f"0x{IWRAM_SP_USR:08X}",
             "iwram_stack_headroom_bytes": stack_headroom,
+            "compiled_save_compat_epoch": compiled_epoch,
+            "msg_table_entries": msg_table_entries,
+            "config_fingerprint": hdr_info["metadata"]["config_fingerprint"],
+            "enabled_locale_mask": hdr_info["metadata"]["enabled_locale_mask"],
+            "default_locale_id": hdr_info["metadata"]["default_locale_id"],
+            "elf_rom_bound": True,
             "has_ja_cjk_font": has_ja_font,
             "has_zh_hans_cjk_font": has_zh_font,
             "parity_data_sizes": parity_sizes,
         }
 
     return {
-        "go_decision": "primary",
+        "go_decision": "conditional-primary",
+        "deterministic_checks_passed": True,
+        "pending_manual_criteria": [
+            "physical GBA/flashcart hardware boot and visual legibility verification (unexecuted on headless Linux host)"
+        ],
         "contingency_required": False,
         "profiles": per_profile,
         "m1_to_m8_reserve_bytes": M1_TO_M8_REMAINING_ROM_RESERVE_BYTES,

@@ -71,16 +71,24 @@ FE8_PROJECT_zh-Hans-backup_EXPANSION_DEFAULT_LOCALE := zh-Hans
 FE8_PROJECT_zh-Hans-backup_EXPANSION_SAVE_COMPAT_EPOCH := 256
 
 ifeq ($(_GRADO_PROFILE),en-backup)
-# English-only backup keeps the untouched framework Latin font path with zero CJK tables.
-FE8_PROJECT_REPLACE := assets code
+# English-only backup keeps the untouched framework Latin font path with zero CJK tables
+# while compiling, admitting, and embedding the Grado release text provider and consumers.
+FE8_PROJECT_REPLACE := assets code game-text game-mapping game-authored-ja game-authored-zh-Hans
 else
-FE8_PROJECT_REPLACE := assets code fonts
+FE8_PROJECT_REPLACE := assets code fonts game-text game-mapping game-authored-ja game-authored-zh-Hans
 FE8_PROJECT_FONT_REPLACEMENTS := \
 	src/data/localized_font_data.c=examples/restoration-of-grado/providers/localized_font_data.c
 endif
 FE8_PROJECT_INHERIT := $(filter-out $(FE8_PROJECT_REPLACE),$(FE8_PROJECT_MODULES))
 
 FE8_PROJECT_SOURCE_assets := examples/restoration-of-grado/assets/manifest.json
+FE8_PROJECT_TEXT_MAIN := examples/restoration-of-grado/text/release_texts.txt
+FE8_PROJECT_TEXT_DEFS := examples/restoration-of-grado/text/textdefs.txt
+FE8_PROJECT_SOURCE_game-mapping := examples/restoration-of-grado/text/release_mapping.json
+FE8_PROJECT_SOURCE_game-authored-ja := examples/restoration-of-grado/text/release_authored_ja.json
+FE8_PROJECT_SOURCE_game-authored-zh-Hans := examples/restoration-of-grado/text/release_authored_zh_hans.json
 FE8_PROJECT_CODE_REPLACEMENTS := $(_GRADO_VISUAL_CODE_REPLACEMENTS) $(_GRADO_STATE_CODE_REPLACEMENTS)
-FE8_PROJECT_C_SOURCES := $(_GRADO_STATE_C_SOURCES)
+FE8_PROJECT_C_SOURCES := \
+	$(_GRADO_STATE_C_SOURCES) \
+	examples/restoration-of-grado/src/grado_narrative_consumers.c
 endif

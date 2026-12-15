@@ -1,7 +1,15 @@
 #include "global.h"
 
+#include "expansion_config.h"
 #include "bmsave.h"
 #include "../include/grado_campaign_state.h"
+
+/*
+ * Compiled save-compatibility epoch anchor (TEST-SAVE-COMPAT / M0B).
+ * Placed in ROM .rodata so artifact verification can read the exact compiled
+ * epoch directly from the linked .gba binary alongside gExpansionMetadata.
+ */
+const u16 gGradoCompiledSaveCompatEpoch = FE8_EXPANSION_SAVE_COMPAT_EPOCH;
 
 enum GradoStateLoadResult GradoState_LoadNativeSave(
     enum GradoStateLoadRoute route,

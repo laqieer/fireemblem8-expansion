@@ -45,6 +45,7 @@ from .c_emitter import render_declarations
 from .compiled_fonts import measure_selected_fonts
 from .compiled_inputs import load_compile_context, write_unit_observation
 from .constants import CJK_LOCALE_IDS, LOCALE_IDS
+from .english_source import load_english_definitions
 from .leakage import (
     DEFAULT_RAW_CLOSURE_PATH,
     DEFAULT_REVIEW_PATH,
@@ -295,6 +296,7 @@ def _audit_from_args(args: argparse.Namespace, build):
             if bundle.locale in CJK_LOCALE_IDS
         ),
     )
+    control_tokens = frozenset(load_english_definitions(args.english_definitions))
     return build_leakage_report(
         audit_build,
         review=review,
@@ -302,6 +304,7 @@ def _audit_from_args(args: argparse.Namespace, build):
         raw_closure=raw_closure,
         expansion_catalogs=expansion_catalogs,
         inputs=_leakage_input_records(args),
+        control_tokens=control_tokens,
     )
 
 
