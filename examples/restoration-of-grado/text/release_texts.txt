@@ -1032,37 +1032,37 @@ A false resonance phantom mimicking[NL]Prince Lyon and summoning shades.[X]
 Full Public[X]
 
 ## GRADO_MSG_CHOICE_CH10_TRUTH_FULL_CONFIRM
-Release every wartime record[NL]and accept full responsibility?[X]
+Release every wartime record[NL]and accept full responsibility?[A][X]
 
 ## GRADO_MSG_CHOICE_CH10_TRUTH_LIMITED_LABEL
 Limited Truth[X]
 
 ## GRADO_MSG_CHOICE_CH10_TRUTH_LIMITED_CONFIRM
-Publish core facts while keeping[NL]volatile military names sealed?[X]
+Publish core facts while keeping[NL]volatile military names sealed?[A][X]
 
 ## GRADO_MSG_CHOICE_CH10_TRUTH_SEALED_LABEL
 Seal Records[X]
 
 ## GRADO_MSG_CHOICE_CH10_TRUTH_SEALED_CONFIRM
-Seal the Dark Stone testimony[NL]to prevent immediate unrest?[X]
+Seal the Dark Stone testimony[NL]to prevent immediate unrest?[A][X]
 
 ## GRADO_MSG_CHOICE_CH11_RATION_CAPITAL_LABEL
 Feed Capital[X]
 
 ## GRADO_MSG_CHOICE_CH11_RATION_CAPITAL_CONFIRM
-Direct winter grain to the capital[NL]at the expense of outer towns?[X]
+Direct winter grain to the capital[NL]at the expense of outer towns?[A][X]
 
 ## GRADO_MSG_CHOICE_CH11_RATION_FRONTIER_LABEL
 Feed Frontier[X]
 
 ## GRADO_MSG_CHOICE_CH11_RATION_FRONTIER_CONFIRM
-Send grain first to starving outer[NL]regions and tighten capital rations?[X]
+Send grain first to starving outer[NL]regions and tighten capital rations?[A][X]
 
 ## GRADO_MSG_CHOICE_CH11_RATION_EVEN_LABEL
 Split Evenly[X]
 
 ## GRADO_MSG_CHOICE_CH11_RATION_EVEN_CONFIRM
-Divide the surviving grain evenly[NL]across both capital and frontier?[X]
+Divide the surviving grain evenly[NL]across both capital and frontier?[A][X]
 
 ## GRADO_MSG_SCN_CH09_OPEN_01_NARRATION
 Riots erupt outside the white[NL]medical tents as looters eye[A][NL2]the medicine depot.[A][X]

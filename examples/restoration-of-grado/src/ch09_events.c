@@ -127,9 +127,20 @@ void GradoCh09_VisitVillage(void)
     GradoState_WriteSymbol(GRADO_FLAG_CH09_VILLAGE, GRADO_CHAPTER_CH09, 1);
 }
 
+int GradoCh09_IsShopOpen(void)
+{
+    u16 open = 0;
+
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH09_SHOP_OPEN, GRADO_CHAPTER_CH09, &open)
+        == GRADO_STATE_VALUE_VALID && open != 0)
+        return TRUE;
+    return FALSE;
+}
+
 void GradoCh09_VisitReliefStation(void)
 {
     u16 done = 0;
+    SetFlag(EVFLAG_TMP(24));
     if (GradoState_ReadSymbol(GRADO_FLAG_CH09_SHOP_OPEN, GRADO_CHAPTER_CH09, &done) == GRADO_STATE_VALUE_VALID && done != 0)
         return;
     gPlaySt.partyGoldAmount += 500;
@@ -139,10 +150,24 @@ void GradoCh09_VisitReliefStation(void)
 void GradoCh09_RetakeDepot(void)
 {
     u16 done = 0;
+    SetFlag(EVFLAG_TMP(22));
     if (GradoState_ReadSymbol(GRADO_FLAG_CH09_DEPOT, GRADO_CHAPTER_CH09, &done) == GRADO_STATE_VALUE_VALID && done != 0)
         return;
     GradoState_WriteSymbol(GRADO_FLAG_CH09_DEPOT, GRADO_CHAPTER_CH09, 1);
     GradoState_WriteSymbol(GRADO_FLAG_CH09_PACIFY, GRADO_CHAPTER_CH09, 1);
+}
+
+/* Re-arm AREA trigger EVFLAG_TMP(22) at each Blue turn start while the depot has not
+ * yet been retaken, so a Red/Green unit ending on (8,2) breaks the wait-event loop
+ * immediately without permanently consuming the player's recapture trigger. */
+void GradoCh09_ResetDepotFlagIfUnretaken(void)
+{
+    u16 done = 0;
+    if (!(GradoState_ReadSymbol(GRADO_FLAG_CH09_DEPOT, GRADO_CHAPTER_CH09, &done)
+          == GRADO_STATE_VALUE_VALID && done != 0))
+    {
+        ClearFlag(EVFLAG_TMP(22));
+    }
 }
 
 void GradoCh09_RecordOmenFlag(void)
@@ -191,11 +216,16 @@ void GradoCh09_RecordClear(void)
     gEventSlots[EVT_SLOT_C] = mednet;
 }
 
+/* Note: StartEventFromInfo sets AREA trigger flag EVFLAG_TMP(22) BEFORE calling this
+ * script, so eligibility checks persistent chapter flag GRADO_FLAG_CH09_DEPOT instead. */
 static void GradoCh09_CanActiveBlueRetakeDepot(void)
 {
-    if (gActiveUnit != NULL && UNIT_FACTION(gActiveUnit) == FACTION_BLUE && !CheckFlag(EVFLAG_TMP(22)))
+    u16 done = 0;
+    if (gActiveUnit != NULL
+        && UNIT_FACTION(gActiveUnit) == FACTION_BLUE
+        && !(GradoState_ReadSymbol(GRADO_FLAG_CH09_DEPOT, GRADO_CHAPTER_CH09, &done)
+             == GRADO_STATE_VALUE_VALID && done != 0))
     {
-        SetFlag(EVFLAG_TMP(22));
         gEventSlots[EVT_SLOT_C] = 1;
     }
     else
@@ -231,6 +261,16 @@ static CONST_DATA EventScr EventScr_GradoCh09_VisitVillage[] = {
     ASMC(GradoCh09_VisitVillage) EVBIT_T(7) ENDA
 };
 
+static CONST_DATA EventScr EventScr_GradoCh09_ReliefStation[] = {
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH09_RELIEF) TEXTEND REMA
+    ASMC(GradoCh09_VisitReliefStation) EVBIT_T(7) ENDA
+};
+
+static CONST_DATA EventScr EventScr_GradoCh09_ResetDepotFlagIfUnretaken[] = {
+    ASMC(GradoCh09_ResetDepotFlagIfUnretaken)
+    EVBIT_T(7) ENDA
+};
+
 static CONST_DATA EventScr EventScr_GradoCh09_RetakeDepot[] = {
     ASMC(GradoCh09_CanActiveBlueRetakeDepot)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
@@ -257,6 +297,7 @@ static CONST_DATA EventScr EventScr_GradoCh09_Ending[] = {
 };
 
 static CONST_DATA EventListScr sGradoCh09TurnEvents[] = {
+    TURN(0, EventScr_GradoCh09_ResetDepotFlagIfUnretaken, 1, 255, FACTION_BLUE)
     TURN(0, EventScr_GradoCh09_Turn3Omen, 3, 0, FACTION_BLUE)
     TURN(0, EventScr_GradoCh09_Ending, 8, 0, FACTION_BLUE)
     END_MAIN
@@ -268,11 +309,12 @@ static CONST_DATA EventListScr sGradoCh09CharEvents[] = {
 };
 static CONST_DATA EventListScr sGradoCh09LocationEvents[] = {
     Village(EVFLAG_TMP(23), EventScr_GradoCh09_VisitVillage, 2, 3)
+    House(EVFLAG_TMP(24), EventScr_GradoCh09_ReliefStation, 13, 3)
     Vendor(sGradoCh09VendorItems, 13, 3)
     END_MAIN
 };
 static CONST_DATA EventListScr sGradoCh09MiscEvents[] = {
-    AREA(0, EventScr_GradoCh09_RetakeDepot, 8, 2, 8, 2)
+    AREA(EVFLAG_TMP(22), EventScr_GradoCh09_RetakeDepot, 8, 2, 8, 2)
     DefeatAll(EventScr_GradoCh09_Ending)
     CauseGameOverIfLordDies
     END_MAIN

@@ -5,19 +5,28 @@ Tracks [issue #332](https://github.com/laqieer/fireemblem8-expansion/issues/332)
 four-chapter crisis arc:
 
 - **CH-09 (`GRADO_CHAPTER_CH09 = 10`, `Ch9EirikaMap`, 16×12):** Elna (`63`) and
-  Artur recruitments, depot recapture with Restore Staff (`GIVEITEMTO`), and the
+  Artur recruitments, Relief Station House visit at `(13, 3)` (`+500G` once and
+  unlocks the conditional CH-09 Vendor on `(13, 3)` via `VendorCommandUsability`),
+  non-infinite `AREA(EVFLAG_TMP(22))` depot recapture at `(8, 2)` (re-armed on
+  Blue turn start if unretaken) with Restore Staff (`GIVEITEMTO`), and the
   4-condition `GRADO_FLAG_CH09_MEDNET` (`STRONG` / `BASE` / `WEAK`) medical
   network evaluator persisted across SRAM.
 - **CH-10 (`GRADO_CHAPTER_CH10 = 11`, `Ch10EirikaMap`, 17×12):** Public trial
-  with 3 witnesses, scripted chests via `StartAvailableTileEvent`, non-lethal
-  Weiss (`67`) withdrawal via `gDefeatTalkList` event override, and 3-way
-  `CHOICE-TRUTH` (`FULL` / `LIMITED` / `SEALED`) with automatic witness-loss
-  collapse to `SEALED` without Game Over or soft-lock.
+  with 3 witnesses, scripted chests via `StartAvailableTileEvent` /
+  `StartAvailableChestTileEvent`, non-lethal Weiss (`67`) withdrawal via
+  `gDefeatTalkList` event override, idempotent `+500G` clear reward, and 3-way
+  `CHOICE-TRUTH` (`FULL` / `LIMITED` / `SEALED`) with `EVBIT_MODIFY(0x1)`
+  no-skip lock across selection, `TRUTH_*_CONFIRM` prompts, and Yes/No loops,
+  plus explicit witness-loss collapse directly to `SEALED` (skipping the choice
+  menu) without Game Over or soft-lock.
 - **CH-11 (`GRADO_CHAPTER_CH11 = 12`, `Ch12EirikaMap`, 20×13):** Cross-chapter
   `GRADO_FLAG_CH09_MEDNET` grain-wagon HP (`25 / 20 / 15`), `STATE-RENAIS == FULL`
-  `+1,000G` famine relief subsidy, Krahl's final lethal defeat
-  (`GRADO_FLAG_CH11_KRAHL_DEAD`), and 3-way `CHOICE-RATION`
-  (`CAPITAL` / `FRONTIER` / `EVEN`).
+  `+1,000G` famine relief subsidy, escort grain-delivery gate on `Seize(18, 6)`
+  and depot zone `(17, 5)..(19, 7)` (walking/dropped or rescued/carried by a
+  Blue unit) plus post-action total convoy-loss `EVFLAG_GAMEOVER` check, Krahl's
+  final lethal defeat (`GRADO_FLAG_CH11_KRAHL_DEAD`), and 3-way `CHOICE-RATION`
+  (`CAPITAL` / `FRONTIER` / `EVEN`) with `EVBIT_MODIFY(0x1)` and
+  `RATION_*_CONFIRM` prompts before Yes/No confirmation.
 - **CH-12 (`GRADO_CHAPTER_CH12 = 13`, `Ch13EirikaMap`, 18×13):** Saleh and Ewan
   arrival, `BOSS-NEWLYON` (`72`) finite phantom-summon waves (Turn 6 suppressed
   when `STATE-TRUTH == FULL`), scripted chests, 4-axis active core denial count
@@ -30,8 +39,13 @@ four-chapter crisis arc:
 make expansion-modern-rom MODERN_CONFIG=release \
   FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary
 
-# Run M4 maps, portraits, roster, and strict-linked native C suite
+# Run M4 maps, portraits, roster, and strict-linked native C bytecode suite
 python3 examples/restoration-of-grado/m4/verify_m4_slice.py check-all
+
+# Run live ARM7TDMI libmGBA boot + progression + M4 ELF/ROM symbol check
+python3 examples/restoration-of-grado/m4/verify_m4_slice.py check-m4-emulator \
+  --rom build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.gba \
+  --elf build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.elf
 
 # Run M4 unittest suite
 python3 -m unittest scripts/localization/game_catalog/tests/test_grado_m4_medical_truth_ration.py -v

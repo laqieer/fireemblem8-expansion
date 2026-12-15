@@ -90,6 +90,8 @@ void GradoCh11_InitOpeningState(void)
             }
         }
     }
+    if (GetUnitFromCharId(GRADO_CHAR_CH11_GRAIN_WAGON) != NULL)
+        SetFlag(EVFLAG_TMP(25));
     if (GetUnitFromCharId(GRADO_CHAR_KRAHL) == NULL)
         GradoM4_LoadEnemyUnits(sGradoCh11Enemies, GRADO_CHAPTER_CH11);
 
@@ -105,6 +107,116 @@ void GradoCh11_InitOpeningState(void)
     gPlaySt.xCursor = 2;
     gPlaySt.yCursor = 6;
     SetCursorMapPosition(2, 6);
+}
+
+static int GradoCh11_IsNearDepot(int x, int y)
+{
+    int dx = x - 18;
+    int dy = y - 6;
+    if (dx < 0) dx = -dx;
+    if (dy < 0) dy = -dy;
+    return (dx + dy <= 3) ? TRUE : FALSE;
+}
+
+/* True iff at least one grain wagon has already been delivered (EVFLAG_TMP(22) /
+ * GRADO_FLAG_CH11_GRAIN_SAFE), is currently standing within Manhattan distance <= 3 of
+ * the depot (18,6), or is currently rescued by a living blue carrier within distance <= 3. */
+int GradoCh11_IsGrainDelivered(void)
+{
+    u16 safe = 0;
+    int i;
+
+    if (CheckFlag(EVFLAG_TMP(22)))
+        return TRUE;
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH11_GRAIN_SAFE, GRADO_CHAPTER_CH11, &safe)
+        == GRADO_STATE_VALUE_VALID && safe != 0)
+        return TRUE;
+
+    for (i = FACTION_GREEN + 1; i < FACTION_RED; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        if (!UNIT_IS_VALID(u) || (u->state & US_DEAD) != 0)
+            continue;
+        if (u->pCharacterData->number != GRADO_CHAR_CH11_GRAIN_WAGON)
+            continue;
+        if ((u->state & US_RESCUED) != 0)
+        {
+            struct Unit * carrier = GetUnit(u->rescue);
+            if (UNIT_IS_VALID(carrier)
+                && (carrier->state & US_DEAD) == 0
+                && UNIT_FACTION(carrier) == FACTION_BLUE
+                && GradoCh11_IsNearDepot(carrier->xPos, carrier->yPos))
+                return TRUE;
+        }
+        else if (GradoCh11_IsNearDepot(u->xPos, u->yPos))
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+void GradoCh11_CheckGrainDelivered(void)
+{
+    if (GradoCh11_IsGrainDelivered())
+    {
+        SetFlag(EVFLAG_TMP(22));
+        GradoState_WriteSymbol(GRADO_FLAG_CH11_GRAIN_SAFE, GRADO_CHAPTER_CH11, 1);
+        gEventSlots[EVT_SLOT_C] = 1;
+    }
+    else
+    {
+        gEventSlots[EVT_SLOT_C] = 0;
+    }
+}
+
+int GradoCh11_IsConvoyLost(void)
+{
+    int i, aliveWagons = 0, deadWagons = 0;
+
+    if (GradoCh11_IsGrainDelivered())
+        return FALSE;
+
+    for (i = FACTION_GREEN + 1; i < FACTION_RED; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        if (!UNIT_IS_VALID(u) || u->pCharacterData->number != GRADO_CHAR_CH11_GRAIN_WAGON)
+            continue;
+        if (u->state & US_DEAD)
+            deadWagons++;
+        else
+            aliveWagons++;
+    }
+
+    if (aliveWagons == 0 && (deadWagons > 0 || CheckFlag(EVFLAG_TMP(25))))
+        return TRUE;
+    return FALSE;
+}
+
+void GradoCh11_CheckConvoyLoss(void)
+{
+    if (GradoCh11_IsConvoyLost())
+    {
+        ClearFlag(EVFLAG_WIN);
+        SetFlag(EVFLAG_GAMEOVER);
+        gEventSlots[EVT_SLOT_C] = 1;
+    }
+    else
+    {
+        gEventSlots[EVT_SLOT_C] = 0;
+    }
+}
+
+void GradoCh11_ResetDeliveryAreaIfUndelivered(void)
+{
+    if (!GradoCh11_IsGrainDelivered())
+        ClearFlag(EVFLAG_TMP(23));
+}
+
+static s8 GradoCh11_IsConvoyLostEventCond(struct EventInfo * info)
+{
+    (void)info;
+    return GradoCh11_IsConvoyLost() ? 1 : 0;
 }
 
 void GradoCh11_RelievePeninsula(void)
@@ -158,7 +270,7 @@ void GradoCh11_RecordClear(void)
         if (UNIT_IS_VALID(u) && !(u->state & US_DEAD) && u->pCharacterData->number == GRADO_CHAR_CH11_GRAIN_WAGON)
             wagonsAlive++;
     }
-    if (wagonsAlive > 0)
+    if (GradoCh11_IsGrainDelivered() || wagonsAlive > 0)
         GradoState_WriteSymbol(GRADO_FLAG_CH11_GRAIN_SAFE, GRADO_CHAPTER_CH11, 1);
 
     GradoState_WriteSymbol(GRADO_FLAG_CH11_DEPOT, GRADO_CHAPTER_CH11, 1);
@@ -217,6 +329,7 @@ static CONST_DATA struct MenuDef sGradoCh11ConfirmMenuDef = { .rect = { 10, 6, 1
 static void GradoCh11_EnsureDisplayVisible(void) { SetDispEnable(1, 1, 1, 1, 1); SetBlendConfig(0, 0, 0, 0); }
 static void GradoCh11_StartRationMenu(ProcPtr proc) { sGradoCh11PendingRation = GRADO_RATION_UNSET; StartMenu(&sGradoCh11RationMenuDef, proc); }
 static void GradoCh11_StartConfirmMenu(ProcPtr proc) { StartMenu(&sGradoCh11ConfirmMenuDef, proc); }
+static void GradoCh11_SlotCPendingRation(void) { gEventSlots[EVT_SLOT_C] = sGradoCh11PendingRation; }
 static void GradoCh11_ReadCommittedRation(void)
 {
     u16 cur = GRADO_RATION_EVEN;
@@ -246,17 +359,82 @@ static CONST_DATA EventScr EventScr_GradoCh11_South[] = {
     ASMC(GradoCh11_RelieveSouth) EVBIT_T(7) ENDA
 };
 
+static CONST_DATA EventScr EventScr_GradoCh11_ResetDeliveryAreaIfUndelivered[] = {
+    ASMC(GradoCh11_ResetDeliveryAreaIfUndelivered)
+    EVBIT_T(7) ENDA
+};
+
+static CONST_DATA EventScr EventScr_GradoCh11_CheckDeliveryZone[] = {
+    ASMC(GradoCh11_CheckGrainDelivered)
+    EVBIT_T(7) ENDA
+};
+
+static CONST_DATA EventScr EventScr_GradoCh11_ConvoyLost[] = {
+    ASMC(GradoCh11_CheckConvoyLoss)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    CALL(EventScr_GameOver)
+LABEL(0x1)
+    EVBIT_T(7) ENDA
+};
+
+static CONST_DATA EventScr EventScr_GradoCh11_TrySeizeDepot[] = {
+    ASMC(GradoCh11_CheckConvoyLoss)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    CALL(EventScr_GameOver)
+    GOTO(0x3)
+LABEL(0x1)
+    ASMC(GradoCh11_CheckGrainDelivered)
+    BEQ(0x2, EVT_SLOT_C, EVT_SLOT_0)
+    ENUT(EVFLAG_WIN)
+    GOTO(0x3)
+LABEL(0x2)
+    ENUF(EVFLAG_WIN)
+    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH11_OPEN_01_TALK) TEXTEND REMA
+LABEL(0x3)
+    EVBIT_T(7) ENDA
+};
+
 static CONST_DATA EventScr EventScr_GradoCh11_Ending[] = {
+    ASMC(GradoCh11_CheckConvoyLoss)
+    BEQ(0x16, EVT_SLOT_C, EVT_SLOT_0)
+    CALL(EventScr_GameOver)
+    GOTO(0x17)
+LABEL(0x16)
+    ASMC(GradoCh11_CheckGrainDelivered)
+    BNE(0x14, EVT_SLOT_C, EVT_SLOT_0)
+    ENUF(EVFLAG_WIN)
+    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH11_OPEN_01_TALK) TEXTEND REMA
+    GOTO(0x17)
+LABEL(0x14)
     MUSC(SONG_VICTORY)
     TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH11_CHOICE_RATION_PROMPT) TEXTEND REMA
+    /* Lock no-skip (EVBIT_MODIFY(0x1)) across choice, confirmation text, and Yes/No loop (ch02 pattern). */
+    EVBIT_MODIFY(0x1)
     EVBIT_F(2)
-    ASMC(GradoCh11_EnsureDisplayVisible)
+    CHECK_EVBIT(8)
+    BEQ(0x11, EVT_SLOT_C, EVT_SLOT_0)
     FADU(16)
+LABEL(0x11)
+    ASMC(GradoCh11_EnsureDisplayVisible)
 LABEL(0x10)
     ASMC(GradoCh11_StartRationMenu)
+    ASMC(GradoCh11_SlotCPendingRation)
+    SVAL(EVT_SLOT_1, GRADO_RATION_CAPITAL)
+    BNE(0x12, EVT_SLOT_C, EVT_SLOT_1)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_CHOICE_CH11_RATION_CAPITAL_CONFIRM) TEXTEND REMA
+    GOTO(0x13)
+LABEL(0x12)
+    SVAL(EVT_SLOT_1, GRADO_RATION_FRONTIER)
+    BNE(0x15, EVT_SLOT_C, EVT_SLOT_1)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_CHOICE_CH11_RATION_FRONTIER_CONFIRM) TEXTEND REMA
+    GOTO(0x13)
+LABEL(0x15)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_CHOICE_CH11_RATION_EVEN_CONFIRM) TEXTEND REMA
+LABEL(0x13)
     ASMC(GradoCh11_StartConfirmMenu)
     BEQ(0x10, EVT_SLOT_C, EVT_SLOT_0)
     ASMC(GradoCh11_ReadCommittedRation)
+    EVBIT_MODIFY(0x0)
     SVAL(EVT_SLOT_1, GRADO_RATION_CAPITAL)
     BNE(0x1, EVT_SLOT_C, EVT_SLOT_1)
     TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH11_CHOICE_RATION_CAPITAL) TEXTEND REMA
@@ -271,24 +449,36 @@ LABEL(0x2)
 LABEL(0x3)
     ASMC(GradoCh11_RecordClear)
     MNC2(GRADO_CHAPTER_CH12)
+    GOTO(0x18)
+LABEL(0x17)
+    EVBIT_T(7)
+LABEL(0x18)
     ENDA
 };
 
+static CONST_DATA EventListScr sGradoCh11TurnEvents[] = {
+    TURN(0, EventScr_GradoCh11_ResetDeliveryAreaIfUndelivered, 1, 255, FACTION_BLUE)
+    END_MAIN
+};
 static CONST_DATA EventListScr sGradoCh11Empty[] = { END_MAIN };
 static CONST_DATA EventListScr sGradoCh11LocationEvents[] = {
-    Seize(18, 6)
+    Seize_(0, EventScr_GradoCh11_TrySeizeDepot, 18, 6)
     House(EVFLAG_TMP(20), EventScr_GradoCh11_Peninsula, 2, 1)
     House(EVFLAG_TMP(21), EventScr_GradoCh11_South, 17, 11)
     END_MAIN
 };
 static CONST_DATA EventListScr sGradoCh11MiscEvents[] = {
+    AREA(EVFLAG_TMP(23), EventScr_GradoCh11_CheckDeliveryZone, 17, 5, 19, 7)
+    _EvtParams2(EVT_LIST_CMD_E, EVFLAG_TMP(24)),
+    (EventListScr)EventScr_GradoCh11_ConvoyLost,
+    (EventListScr)GradoCh11_IsConvoyLostEventCond,
     CauseGameOverIfLordDies
     END_MAIN
 };
 static CONST_DATA u8 sGradoCh11Traps[] = { 0 };
 
 CONST_DATA struct ChapterEventGroup gGradoCh11Events = {
-    .turnBasedEvents = sGradoCh11Empty,
+    .turnBasedEvents = sGradoCh11TurnEvents,
     .characterBasedEvents = sGradoCh11Empty,
     .locationBasedEvents = sGradoCh11LocationEvents,
     .miscBasedEvents = sGradoCh11MiscEvents,

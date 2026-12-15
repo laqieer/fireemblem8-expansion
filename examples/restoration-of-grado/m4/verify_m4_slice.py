@@ -47,7 +47,7 @@ M4_PORTRAIT_SPECS: dict[str, tuple[int, str]] = {
 M4_MAP_SPECS: list[tuple[str, str, int, int, list[tuple[int, int]]]] = [
     ("CH09", "ch09_events.c", 16, 12, [(8, 2), (2, 3), (13, 3), (7, 8)]),
     ("CH10", "ch10_events.c", 17, 12, [(2, 1), (14, 1), (8, 5), (8, 9)]),
-    ("CH11", "ch11_events.c", 20, 13, [(18, 6), (2, 1), (17, 11), (11, 6)]),
+    ("CH11", "ch11_events.c", 20, 13, [(18, 6), (17, 5), (19, 7), (2, 1), (17, 11), (11, 6)]),
     ("CH12", "ch12_events.c", 18, 13, [(2, 2), (15, 2), (15, 10), (9, 2)]),
 ]
 
@@ -195,7 +195,7 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             raise M4VerificationError(f"textprocess failed: {cp_txt.stderr}")
         fb = td / "fb"
         (fb / "src/data").mkdir(parents=True, exist_ok=True)
-        (fb / "src/data/chapter_settings.h").write_text("const struct ROMChapterData gChapterDataTable[0x50] = {};\n", encoding="ascii")
+        (fb / "src/data/chapter_settings.h").write_text("struct ROMChapterData CONST_DATA gChapterDataTable[0x50] = {};\n", encoding="ascii")
         bw = td / "bmsave_host.c"
         bw.write_text('#include "global.h"\n#include "bmunit.h"\n#undef UNIT_CHAR_ID\n#define UNIT_CHAR_ID(aUnit) (((aUnit) != NULL && (aUnit)->pCharacterData != NULL) ? (aUnit)->pCharacterData->number : 0)\n#include "src/bmsave.c"\n', encoding="ascii")
         common = [
@@ -250,7 +250,13 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             objs.append(str(obj))
         bin_path = td / "test_m4_medical_truth_ration"
         cp_l = subprocess.run(
-            common + objs + ["-Wl,--gc-sections", "-Wl,--wrap=SramOffsetToAddr", "-Wl,--wrap=SramAddrToOffset", "-o", str(bin_path)],
+            common + objs + [
+                "-Wl,--gc-sections",
+                "-Wl,--wrap=GetAvailableTileEventCommand",
+                "-Wl,--wrap=SramOffsetToAddr",
+                "-Wl,--wrap=SramAddrToOffset",
+                "-o", str(bin_path),
+            ],
             cwd=repo_root, capture_output=True, text=True, check=False,
         )
         if cp_l.returncode != 0:
@@ -261,17 +267,139 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         return json.loads(cp_r.stdout.strip())
 
 
+def check_m4_emulator(
+    rom_path: Path,
+    elf_path: Path,
+    *,
+    repo_root: Path = REPO_ROOT,
+) -> dict[str, Any]:
+    """Run live ARM7TDMI libmGBA boot + progression + M4 ELF/ROM symbol verification."""
+    playtest_dir = repo_root / "tools/gba-playtest"
+    if str(playtest_dir) not in sys.path:
+        sys.path.insert(0, str(playtest_dir))
+    import gba_playtest  # type: ignore[import-not-found]
+    import probe_bindings  # type: ignore[import-not-found]
+
+    if not rom_path.is_file() or not elf_path.is_file():
+        raise M4VerificationError(f"missing ROM or ELF: {rom_path} / {elf_path}")
+
+    resolver = probe_bindings.ElfSymbolResolver(elf_path)
+    required_syms = [
+        "gChapterDataTable",
+        "gDefeatTalkList",
+        "gBattleTalkList",
+        "gGradoCh09Events",
+        "gGradoCh10Events",
+        "gGradoCh11Events",
+        "gGradoCh12Events",
+        "GradoCh09_InitOpeningState",
+        "GradoCh09_VisitReliefStation",
+        "GradoCh09_ResetDepotFlagIfUnretaken",
+        "GradoCh10_ApplyTruthChoice",
+        "GradoCh11_CheckGrainDelivered",
+        "GradoCh11_CheckConvoyLoss",
+        "GradoCh12_SummonPhantomWave",
+        "VendorCommandUsability",
+    ]
+    resolved_syms: dict[str, str] = {}
+    for sym in required_syms:
+        addr, _size = resolver(sym)
+        if addr == 0:
+            raise M4VerificationError(f"required M4 ELF symbol missing or zero: {sym}")
+        resolved_syms[sym] = f"0x{addr:08X}"
+
+    with tempfile.TemporaryDirectory(prefix="grado-m4-emu-") as td_str:
+        td = Path(td_str)
+        blank_sram = td / "blank.sav"
+        blank_sram.write_bytes(b"\xFF" * 0x8000)
+
+        m1_ch00_clear = repo_root / "examples/restoration-of-grado/m1/scenarios/grado-m1-ch00-clear-to-ch02-prep.json"
+        if not m1_ch00_clear.is_file():
+            raise M4VerificationError(f"missing CH-00 clear input template: {m1_ch00_clear}")
+        raw_scen = json.loads(m1_ch00_clear.read_text(encoding="utf-8"))
+        intro_cp = next(c for c in raw_scen["checkpoints"] if "intro" in c["name"])
+        final_cp = raw_scen["checkpoints"][-1]
+        m4_scen_doc = dict(raw_scen)
+        m4_scen_doc["name"] = "grado-m4-live-boot-progression"
+        m4_scen_doc["checkpoints"] = [
+            {
+                "name": "ch01_intro_grado_title",
+                "frame": intro_cp["frame"],
+                "framebuffer": True,
+                "probes": [
+                    {"address": "gPlaySt+0x0E", "size": 1},
+                    {"address": "0x0300525C", "size": 4},
+                    {"address": "0x06005000", "size": 4},
+                    {"address": "0x06005110", "size": 4},
+                    {"address": "0x06005190", "size": 4},
+                ],
+            },
+            {
+                "name": "ch01_active_and_m4_rom_tables",
+                "frame": final_cp["frame"],
+                "framebuffer": True,
+                "probes": [
+                    {"address": "gPlaySt+0x0E", "size": 1},
+                    {"address": "gBmMapSize", "size": 4},
+                    {"address": "gUnitArrayBlue+0x08", "size": 1},
+                    {"address": "gGradoCh09Events", "size": 4},
+                    {"address": "gGradoCh10Events", "size": 4},
+                    {"address": "gGradoCh11Events", "size": 4},
+                    {"address": "gGradoCh12Events", "size": 4},
+                ],
+            },
+        ]
+        scen_path = td / "m4_live.json"
+        scen_path.write_text(json.dumps(m4_scen_doc), encoding="utf-8")
+        scen = gba_playtest.load_scenario(scen_path, symbol_resolver=resolver)
+        cap = gba_playtest.capture(rom_path, scen, sram_image=blank_sram)
+        by_cp = {
+            c["name"]: {pr["address"].lower(): int(pr["value"], 0) for pr in c["probes"]}
+            for c in cap["checkpoints"]
+        }
+        intro = by_cp["ch01_intro_grado_title"]
+        active = by_cp["ch01_active_and_m4_rom_tables"]
+        ch_idx = active["gplayst+0x0e"]
+        map_sz = active["gbmmapsize"]
+        map_w, map_h = map_sz & 0xFFFF, (map_sz >> 16) & 0xFFFF
+        if intro["gplayst+0x0e"] != 1 or ch_idx != 1:
+            raise M4VerificationError(f"live boot progression landed on chapter intro={intro['gplayst+0x0e']} active={ch_idx}")
+        if intro["0x06005000"] != 0 or intro["0x06005110"] == 0 or intro["0x06005190"] == 0:
+            raise M4VerificationError("CH-01 localized title VRAM check failed on M4 primary ROM")
+        if (map_w, map_h) != (17, 12):
+            raise M4VerificationError(f"CH-01 live map size {(map_w, map_h)} != (17, 12)")
+        for ev_key in ("ggradoch09events", "ggradoch10events", "ggradoch11events", "ggradoch12events"):
+            ptr = active[ev_key]
+            if not (0x08000000 <= ptr < 0x0A000000):
+                raise M4VerificationError(f"{ev_key} ROM event pointer invalid: 0x{ptr:08X}")
+        return {
+            "status": "ok",
+            "live_chapter_index": ch_idx,
+            "live_map_size": [map_w, map_h],
+            "ch00_clear_word": f"0x{intro['0x0300525c']:08X}",
+            "m4_elf_symbols_verified": len(resolved_syms),
+            "m4_event_group_rom_ptrs": {
+                k: f"0x{active[k]:08X}"
+                for k in ("ggradoch09events", "ggradoch10events", "ggradoch11events", "ggradoch12events")
+            },
+        }
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Restoration of Grado M4 (#332) crisis-arc verifier")
     sub = parser.add_subparsers(dest="cmd", required=True)
     for c in ("check-maps", "check-portraits", "check-roster", "check-native", "check-all"):
         sub.add_parser(c)
+    p_emu = sub.add_parser("check-m4-emulator")
+    p_emu.add_argument("--rom", type=Path, required=True)
+    p_emu.add_argument("--elf", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
         if args.cmd == "check-maps": res = check_maps()
         elif args.cmd == "check-portraits": res = check_portraits()
         elif args.cmd == "check-roster": res = check_roster()
         elif args.cmd == "check-native": res = check_native()
+        elif args.cmd == "check-m4-emulator": res = check_m4_emulator(args.rom, args.elf)
         else:
             res = {"maps": check_maps(), "portraits": check_portraits(), "roster": check_roster(), "native": check_native()}
     except M4VerificationError as exc:
