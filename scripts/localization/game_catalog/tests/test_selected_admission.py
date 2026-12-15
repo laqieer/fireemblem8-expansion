@@ -4415,6 +4415,26 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
                 validate_compiled_references(ctx, target_count=3)
 
+            # 38 (Round-43 — review 6345988015):
+            # (a) Bitwise complement temporary (`int copy = ~id; GetStringFromIndex(copy);`) fails closed (4925424127):
+            src.write_text(
+                '#include "global.h"\n'
+                "void BitnotTempBad(void) { int id = 1; int copy = ~id; GetStringFromIndex(copy); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unsupported expression"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (b) Bitwise complement pointer-field assignment (`row->msgId = ~id;`) fails closed (4925424172):
+            src.write_text(
+                '#include "global.h"\n'
+                "struct BitnotRow { u16 msgId; };\n"
+                "void BitnotPtrFieldBad(struct BitnotRow *row) { int id = 1; row->msgId = ~id; }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved mutation"):
+                validate_compiled_references(ctx, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()

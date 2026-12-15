@@ -4949,7 +4949,7 @@ def _parse_tree_original(
                 bucket = scalar_table_origins.setdefault(dest_key, [])
                 if entry not in bucket:
                     bucket.append(entry)
-            if any(ch in op for ch in "+-*/%&|^<>"):
+            if any(ch in op for ch in "+-*/%&|^<>~"):
                 for id_m in re.finditer(r"\b([A-Za-z_]\w*)\b", op):
                     src_id = id_m.group(1)
                     if src_id not in _C_KEYWORDS:
@@ -5447,7 +5447,7 @@ def _parse_tree_original(
                     })
                 return
             rhs_no_arrow = raw_expr.replace("->", " ")
-            has_arith = bool(re.search(r"[+\-*/%&|^]|<<|>>", rhs_no_arrow))
+            has_arith = bool(re.search(r"[+\-*/%&|^~]|<<|>>", rhs_no_arrow))
             if strict_unresolved or any_unres or has_arith:
                 local_fields.append({
                     "symbol": field_symbol,
@@ -5617,7 +5617,7 @@ def _parse_tree_original(
                         re.fullmatch(r"[A-Za-z_]\w*", lhs_ident) is not None
                         and re.search(rf"\b{re.escape(lhs_ident)}\b", a_rhs) is not None
                     )
-                    if a_op != "=" or (lhs_self_ref and any(ch in a_rhs for ch in "+-*/%&|^<>")):
+                    if a_op != "=" or (lhs_self_ref and any(ch in a_rhs for ch in "+-*/%&|^<>~")):
                         array_call_refs.append({
                             "caller": caller_fn,
                             "function": func_name,
