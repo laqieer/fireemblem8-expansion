@@ -1072,16 +1072,21 @@ def _parse_reinforcement_waves(
     full_row: str,
     *,
     chapter_label: str,
-    chapter_min_turns: int | None,
-) -> int:
-    """Derive exact reinforcement wave count from a chapter schedule; fail closed on unsupported forms (4930281349)."""
-    # 1. Explicit numeric wave count (`出 N 波` / `共 N 波` / `最多 N 波` / `至多 N 波`).
+) -> tuple[int, int | None]:
+    """Derive exact reinforcement wave count (or explicit simultaneous unit cap) from a chapter schedule.
+
+    Rejects unsupported/unbounded periodic schedules and never treats estimated chapter duration
+    (`预计游玩回合`) as an enforced reinforcement limit (4930281349, 4931039329).
+    Returns `(waves, explicit_simultaneous_cap)` where `explicit_simultaneous_cap` is non-None
+    only when the schedule states an enforced active-unit cap instead of a finite wave count.
+    """
+    # 1. Explicit enforced wave count (`出 N 波` / `共 N 波` / `最多 N 波` / `至多 N 波`).
     w_m = re.search(r"(?:出|共|最多|至多)\s*(\d+)\s*波", full_row)
     if w_m:
         waves = int(w_m.group(1))
         if waves <= 0:
             raise M0bQualificationError(f"{chapter_label}: non-positive reinforcement wave count in row {full_row!r}")
-        return waves
+        return waves, None
 
     sched_txt = f"{turn_col} {stop_col}"
     step_m = re.search(r"每\s*(\d+)\s*回合", sched_txt)
@@ -1089,7 +1094,7 @@ def _parse_reinforcement_waves(
     if step <= 0:
         raise M0bQualificationError(f"{chapter_label}: invalid reinforcement step {step} in row {full_row!r}")
 
-    # 2. Explicit finite turn range (`T3..T62`, `3-62`, `3~62`, `第 3 至 62 回合`, or `第 3 回合起每回合` + `至 T62`).
+    # 2. Explicit enforced finite turn range (`T3..T62`, `3-62`, `3~62`, `第 3 至 62 回合`, or `第 3 回合起每回合` + `至 T62`).
     range_m = re.search(
         r"(?:第\s*)?T?(\d+)\s*(?:回合)?\s*(?:\.\.|~|～|—|–|-|至|到)\s*(?:第\s*)?T?(\d+)",
         turn_col,
@@ -1105,32 +1110,32 @@ def _parse_reinforcement_waves(
             raise M0bQualificationError(
                 f"{chapter_label}: inverted reinforcement turn range {start_t}..{end_t} in row {full_row!r}"
             )
-        return ((end_t - start_t) // step) + 1
+        return ((end_t - start_t) // step) + 1, None
 
-    # 3. Objective-bounded per-turn summon (e.g. CH12 destroyable magic cores `魔核被摧毁即止`):
-    #    bound using the chapter's own documented `预计游玩回合` lower bound (never a guessed constant).
+    # 3. Explicit enforced simultaneous active-unit cap (`同屏上限 N` / `同时在场上限 N` / `场上上限 N`).
+    sim_m = re.search(r"(?:同屏|同时在场|场上|在场)(?:敌军|幻影|单位)?上限\s*(\d+)", full_row)
+    if sim_m is not None:
+        cap = int(sim_m.group(1))
+        if cap <= 0:
+            raise M0bQualificationError(f"{chapter_label}: non-positive simultaneous unit cap in row {full_row!r}")
+        return 0, cap
+
+    # 4. Any remaining periodic schedule (`每回合` / `每 N 回合`) has no enforced wave/turn/simultaneous
+    #    bound (estimated `预计游玩回合` is not an enforced limit); fail closed (4931039329).
     if "每回合" in sched_txt or step_m is not None:
-        start_m = re.search(r"(?:第\s*)?T?(\d+)", turn_col)
-        has_obj_stop = bool(re.search(r"(?:摧毁|击破|占领|封口|撤离|抵达|达成|清).*?(?:即止|即停|停止)", stop_col))
-        if start_m is not None and has_obj_stop and chapter_min_turns is not None:
-            start_t = int(start_m.group(1))
-            if chapter_min_turns < start_t:
-                raise M0bQualificationError(
-                    f"{chapter_label}: chapter turn budget {chapter_min_turns} < reinforcement start T{start_t}"
-                )
-            return ((chapter_min_turns - start_t) // step) + 1
         raise M0bQualificationError(
-            f"{chapter_label}: unsupported or unbounded periodic reinforcement schedule {turn_col!r} / {stop_col!r}"
+            f"{chapter_label}: periodic reinforcement schedule lacks an enforced wave, turn, "
+            f"or simultaneous-unit limit: {turn_col!r} / {stop_col!r}"
         )
 
-    # 4. Explicit discrete turn list (`第 3 回合`, `第 3、5、7 回合`, `T3, T5`).
+    # 5. Explicit discrete turn list (`第 3 回合`, `第 3、5、7 回合`, `T3, T5`).
     branch_counts = [
         len(re.findall(r"\d+", part))
         for part in re.split(r"[;；]", turn_col)
         if re.findall(r"\d+", part)
     ]
     if branch_counts:
-        return max(branch_counts)
+        return max(branch_counts), None
 
     raise M0bQualificationError(
         f"{chapter_label}: unable to derive reinforcement wave count from schedule {turn_col!r} / {stop_col!r}"
@@ -1181,9 +1186,6 @@ def measure_campaign_unit_and_worldmap_peaks(
         sec_d = m_d.group(0) if m_d else ""
         sec_c = m_c.group(0) if m_c else ""
 
-        m_turns = re.search(r"预计游玩回合[^0-9]*(\d+)\s*(?:[—–\-~～]|至|到)\s*(\d+)", txt)
-        chapter_min_turns = int(m_turns.group(1)) if m_turns else None
-
         init_red = 0
         rein_units = 0
         flipped_green = 0
@@ -1215,14 +1217,13 @@ def measure_campaign_unit_and_worldmap_peaks(
                 ms = re.findall(r"×\s*(\d+)", cols[3])
                 per_wave = sum(int(x) for x in ms) if ms else 1
                 stop_col = cols[5] if len(cols) >= 6 else ""
-                waves = _parse_reinforcement_waves(
+                waves, sim_cap = _parse_reinforcement_waves(
                     cols[1],
                     stop_col,
                     " ".join(cols),
                     chapter_label=ch_name,
-                    chapter_min_turns=chapter_min_turns,
                 )
-                rein_units += per_wave * waves
+                rein_units += sim_cap if sim_cap is not None else (per_wave * waves)
 
         green_coords = 0
         for line in sec_c.splitlines():

@@ -987,8 +987,26 @@ class GradoM0bQualificationTests(unittest.TestCase):
                     td, design_repo=design_r60, verify_git_revision=False
                 )
 
-            # 6. Unbounded periodic reinforcement schedule without end turn or objective cap fails closed (4930281349).
+            # 6. Delayed-objective periodic reinforcement schedule with only an estimated `预计游玩回合`
+            #    (no enforced wave, turn, or simultaneous-unit cap) MUST fail closed (4930281349, 4931039329).
             design_unb = _make_complete_design_stub(self.mod, td / "design-unb")
+            (design_unb / "docs/04_chapters/CH00_PROLOGUE.md").write_text(
+                "# CH-00\n"
+                "- 预计游玩回合 / 部署上限：9—10 回合 / 部署上限 8\n"
+                "## C. 地图\n- 初始位置：我军 (1,1)\n"
+                "## D. 敌军\n"
+                "| 标签 | 兵种 |\n| --- | --- |\n| B | 队长 ×1 |\n\n"
+                "| 编号 | 出现回合 | 出现点 | 每波编成 | AI | 停止条件 |\n"
+                "| --- | --- | --- | --- | --- | --- |\n"
+                "| R1 | 第 3 回合起每回合 | 魔核 (6,1) | 幻影 ×1 | 进攻 | 魔核被摧毁即止 |\n"
+                "## E. 结算\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(M0bQualificationError, "lacks an enforced wave, turn, or simultaneous-unit limit"):
+                self.mod.measure_campaign_unit_and_worldmap_peaks(design_unb, repo_root=td)
+
+            # 7. Positive control: periodic summon with an explicit enforced simultaneous-unit cap (`同屏上限 4`)
+            #    is accepted when init + simultaneous cap fits within UNIT_SAVE_AMOUNT_RED (50).
             (design_unb / "docs/04_chapters/CH00_PROLOGUE.md").write_text(
                 "# CH-00\n"
                 "## C. 地图\n- 初始位置：我军 (1,1)\n"
@@ -996,12 +1014,12 @@ class GradoM0bQualificationTests(unittest.TestCase):
                 "| 标签 | 兵种 |\n| --- | --- |\n| B | 队长 ×1 |\n\n"
                 "| 编号 | 出现回合 | 出现点 | 每波编成 | AI | 停止条件 |\n"
                 "| --- | --- | --- | --- | --- | --- |\n"
-                "| R1 | 第 3 回合起每回合 | 祭坛 (6,1) | 战士 ×1 | 进攻 | 无上限 |\n"
+                "| R1 | 第 3 回合起每回合 | 魔核 (6,1) | 幻影 ×1 | 进攻 | 魔核被摧毁即止（同屏上限 4） |\n"
                 "## E. 结算\n",
                 encoding="utf-8",
             )
-            with self.assertRaisesRegex(M0bQualificationError, "unsupported or unbounded periodic reinforcement"):
-                self.mod.measure_campaign_unit_and_worldmap_peaks(design_unb, repo_root=td)
+            peaks_sim = self.mod.measure_campaign_unit_and_worldmap_peaks(design_unb, repo_root=td)
+            self.assertEqual(peaks_sim["peak_chapter_red"], 5)
 
     def test_localized_aggregate_free_space_sums_regional_reserves(self) -> None:
         """Aggregate remaining headroom = lower_after + upper_after (no double-charge of English, 4930281506)."""
