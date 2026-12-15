@@ -304,6 +304,10 @@ SUPPORTED_SINGLE_CONTROLS = frozenset(range(0x00, 0x1E)) | frozenset((0x1F,))
 # 0x09 has no handler in TalkInterpret (src/scene.c:1198-1199 takes default: return 0)
 # or any msg/cg/helpbox consumer, so exclude it from supported extended opcodes.
 SUPPORTED_EXTENDED_CONTROLS = frozenset(range(0x00, 0x26)) - frozenset((0x09,))
+# src/fontgrp.c: s2bppTo4bppLutTable has 13 entries (indices 0..12); TalkInterpret
+# passes 0x80 0x00..0x03 operands directly through Text_SetColor -> GetColorLut.
+TEXT_COLOR_LUT_COUNT = 13
+_COLOR_EXTENDED_CONTROLS = frozenset((0x00, 0x01, 0x02, 0x03))
 _NATIVE_ENGLISH_LEGACY_PRINTABLES = frozenset((0x93, 0x94, 0xE9))
 
 
@@ -373,6 +377,16 @@ def tokenize_payload(
                     f"{source_name}: truncated extended argument at byte {offset}"
                 )
             argument = payload[offset + 2] if length == 3 else None
+            if (
+                (strict_opcodes or native_english)
+                and payload_byte in _COLOR_EXTENDED_CONTROLS
+                and (argument is None or argument >= TEXT_COLOR_LUT_COUNT)
+            ):
+                raise ControlStreamError(
+                    f"{source_name}: out-of-range color operand 0x{argument:02X} "
+                    f"for extended control 0x80 0x{payload_byte:02X} at byte {offset} "
+                    f"(valid range 0x00..0x{TEXT_COLOR_LUT_COUNT - 1:02X})"
+                )
             tokens.append(
                 StreamToken(
                     "extended",
@@ -440,6 +454,9 @@ def tokenize_payload(
 ENGLISH_STORAGE_BYTES = 0x1000
 LOCALIZED_TRANSFORM_OUTPUT_BYTES = 0x400
 LOCALIZED_TRANSFORM_INSERTION_BYTES = 0x100
+# include/localized_game_text.h: sMsgString.buffer1 is 0x555 bytes; live parent
+# scratch (buffer2) begins at offset 0x555 and live output (buffer3) at 0xAAA.
+ENGLISH_DECODE_CACHE_BYTES = 0x555
 ENGLISH_SPECIAL_SCRATCH_BYTES = 0x555
 ENGLISH_SPECIAL_OUTPUT_BYTES = 0x356
 ENGLISH_TACT_BUFFER_BYTES = 0x100
@@ -534,6 +551,8 @@ def validate_substitution_bounds(
     item_substitution_max_bytes: int | None = None,
     char_raw_max_bytes: int | None = None,
     item_raw_max_bytes: int | None = None,
+    char_decode_max_bytes: int | None = None,
+    item_decode_max_bytes: int | None = None,
 ) -> int:
     """Validate worst-case post-substitution size against native transform buffers."""
     tokens = tokenize_payload(
@@ -575,9 +594,23 @@ def validate_substitution_bounds(
             else None
         )
     )
+    effective_char_decode = (
+        char_decode_max_bytes
+        if char_decode_max_bytes is not None
+        else effective_char_raw
+    )
+    effective_item_decode = (
+        item_decode_max_bytes
+        if item_decode_max_bytes is not None
+        else effective_item_raw
+    )
 
-    # Validate referenced raw replacement sizes against their runtime insertion buffers
-    # independently of final expanded-output bounds.
+    # Validate normalized insertion-buffer bounds and original pre-normalization nested
+    # decode footprint separately. In native English (src/msg.c), GetStringFromIndex decodes
+    # the full un-normalized replacement starting at sMsgString.buffer1 (0x555B) before
+    # SetMsgTerminator runs, while the parent's buffer2 scratch (offset 0x555) and buffer3
+    # output (0xAAA) are live; in localized builds, decoding writes directly into the
+    # 0x100-byte insertion buffer before SetLocalizedMsgTerminator runs.
     has_char_sub = any(s in _CHAR_SUBSTITUTION_EXTENDED_CONTROLS for s in substitutions)
     has_item_sub = 0x22 in substitutions
     if has_char_sub and effective_char_raw is not None:
@@ -603,6 +636,30 @@ def validate_substitution_bounds(
                 f"{source_name}: referenced item-name replacement "
                 f"({effective_item_raw} raw bytes) exceeds the "
                 f"0x{item_insertion_cap:X}-byte insertion buffer"
+            )
+    if has_char_sub and effective_char_decode is not None:
+        char_decode_cap = (
+            ENGLISH_DECODE_CACHE_BYTES
+            if english_native_buffers
+            else transform_insertion_bytes
+        )
+        if effective_char_decode > char_decode_cap:
+            raise ControlStreamError(
+                f"{source_name}: referenced character-name replacement "
+                f"({effective_char_decode} decoded bytes) exceeds the "
+                f"0x{char_decode_cap:X}-byte live decode region"
+            )
+    if has_item_sub and effective_item_decode is not None:
+        item_decode_cap = (
+            ENGLISH_DECODE_CACHE_BYTES
+            if english_native_buffers
+            else transform_insertion_bytes
+        )
+        if effective_item_decode > item_decode_cap:
+            raise ControlStreamError(
+                f"{source_name}: referenced item-name replacement "
+                f"({effective_item_decode} decoded bytes) exceeds the "
+                f"0x{item_decode_cap:X}-byte live decode region"
             )
 
     # SetMsgTerminator (src/msg.c:1148) runs immediately after decode and removes
@@ -718,6 +775,8 @@ def validate_final_payload_storage(
     item_substitution_max_bytes: int | None = None,
     char_raw_max_bytes: int | None = None,
     item_raw_max_bytes: int | None = None,
+    char_decode_max_bytes: int | None = None,
+    item_decode_max_bytes: int | None = None,
 ) -> Dict[str, int]:
     """Reusable final-payload storage and control-stream validator for published bytes.
 
@@ -753,6 +812,8 @@ def validate_final_payload_storage(
         item_substitution_max_bytes=item_substitution_max_bytes,
         char_raw_max_bytes=char_raw_max_bytes,
         item_raw_max_bytes=item_raw_max_bytes,
+        char_decode_max_bytes=char_decode_max_bytes,
+        item_decode_max_bytes=item_decode_max_bytes,
     )
     return {
         "payload_bytes": len(payload),
@@ -1085,9 +1146,9 @@ def validate_final_payload(
     talk_metrics: TalkFontMetrics,
 ) -> Dict[str, int]:
     name = f"{locale} target 0x{target_id:04X}"
-    tokens = tokenize_payload(payload, source_name=name)
+    tokens = tokenize_payload(payload, source_name=name, strict_opcodes=True)
     english_tokens = tokenize_payload(
-        english_payload, source_name=f"English target 0x{target_id:04X}"
+        english_payload, source_name=f"English target 0x{target_id:04X}", strict_opcodes=True
     )
     faces = _face_operands(tokens)
     english_faces = _face_operands(english_tokens)
