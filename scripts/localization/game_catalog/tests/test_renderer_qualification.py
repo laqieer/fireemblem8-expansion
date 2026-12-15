@@ -5236,6 +5236,324 @@ class RendererQualificationTests(unittest.TestCase):
                     ctx, target_count=16, return_renderer_observations=True
                 )
 
+            # PR #531 Round-45 regressions (review 6349392643):
+            # (a) Conditional overwrite `if (flag) n = 1;` breaks auto-sizing proof (4928112670):
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawCondOverwriteLenBad(int flag) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    int n = GetStringTextLen(s);\n"
+                "    if (flag)\n"
+                "        n = 1;\n"
+                "    InitText(&th, (n + 7) >> 3);\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved Text allocation width"):
+                validate_compiled_references(
+                    ctx, target_count=16, return_renderer_observations=True
+                )
+
+            # (b) Conditional string reassignment `if (flag) s = GetStringFromIndex(2);` fails payload proof (4928112724):
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawCondReassignStrBad(int flag) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    int n = GetStringTextLen(s);\n"
+                "    if (flag)\n"
+                "        s = GetStringFromIndex(2);\n"
+                "    InitText(&th, (n + 7) >> 3);\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved Text allocation width"):
+                validate_compiled_references(
+                    ctx, target_count=16, return_renderer_observations=True
+                )
+
+            # (c) Auto-sized handle with cursor=8 fails closed, and InitSpriteText with cursor=248 enforces 8px (4928112773):
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawAutoSizedCursorOverrunBad(void) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    int n = GetStringTextLen(s);\n"
+                "    InitText(&th, (n + 7) >> 3);\n"
+                "    Text_SetCursor(&th, 8);\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unproven Text cursor/remaining capacity"):
+                validate_compiled_references(
+                    ctx, target_count=16, return_renderer_observations=True
+                )
+
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawSpriteCursorTight(struct Text *sp) {\n"
+                "    InitSpriteText(sp);\n"
+                "    Text_SetCursor(sp, 248);\n"
+                "    Text_DrawString(sp, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r45c = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r45c["direct_system_widths"].get(1), 8)
+
+            # PR #531 Round-46 regressions (review 6350303451):
+            # (a) Alternative sizing path replacing width with another string fails closed (4928851626):
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawAltSizingPathBad(int flag) {\n"
+                "    struct Text th;\n"
+                "    const char *s1 = GetStringFromIndex(1);\n"
+                "    const char *s2 = GetStringFromIndex(2);\n"
+                "    int n = GetStringTextLen(s1);\n"
+                "    if (flag)\n"
+                "        n = GetStringTextLen(s2);\n"
+                "    InitText(&th, (n + 7) >> 3);\n"
+                "    Text_DrawString(&th, s1);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved Text allocation width"):
+                validate_compiled_references(
+                    ctx, target_count=16, return_renderer_observations=True
+                )
+
+            # (b) InitText(&th, strlen(s)) records direct_system_strlen_ids, admits 6px <= 8px,
+            # and rejects 12px > 8px 1-byte glyph (4928851693, 4929330552):
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n#include <string.h>\n'
+                "void DrawStrlenSized(void) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    InitText(&th, strlen(s));\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r46b = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertIn(1, robs_r46b["direct_system_strlen_ids"])
+            fit_sys_widths = {c: 6 for c in range(0x20, 0x80)}
+            fit_metrics = {
+                "ascii": {"system": fit_sys_widths, "talk": fit_sys_widths},
+                "cjk": {},
+            }
+            wide_sys_widths = {c: (12 if c == ord("A") else 6) for c in range(0x20, 0x80)}
+            wide_metrics = {
+                "ascii": {"system": wide_sys_widths, "talk": wide_sys_widths},
+                "cjk": {},
+            }
+            # Positive control: 6px 'A' fits in strlen("A")*8 == 8px!
+            isolated_kwargs = dict(
+                repo_root=ROOT,
+                locale="en",
+                target_payloads=[b"\x00", b"A\x00"],
+                registry=registry,
+                compiled_models={},
+                compiled_direct_system={1: ("DrawStrlenSized",)},
+                compiled_direct_single_line_system={1: ("DrawStrlenSized",)},
+                compiled_direct_system_strlen_ids=robs_r46b["direct_system_strlen_ids"],
+                compiled_direct_talk={},
+                compiled_direct_talk_single_line={},
+                compiled_direct_box={},
+                compiled_direct_helpbox={},
+                compiled_direct_cg={},
+                compiled_direct_subtitle={},
+                compiled_ending_targets=(),
+                compiled_choice_pairs=(),
+                rewrite=False,
+                native_english=False,
+            )
+            apply_width_contract(**isolated_kwargs, font_metrics=fit_metrics)
+            # Negative control: 12px 'A' overflows 8px strlen allocation (assert exact 12px vs 8px)!
+            with self.assertRaisesRegex(TextWidthContractError, r"12px.*8px"):
+                apply_width_contract(**isolated_kwargs, font_metrics=wide_metrics)
+
+            # PR #531 Round-47 regressions (review 6350974232):
+            # (a) Intervening GetStringFromIndex(2) invalidates shared-cache sizing proof for s (4929330306):
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawStaleCacheSizeBad(void) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    GetStringFromIndex(2);\n"
+                "    int n = GetStringTextLen(s);\n"
+                "    InitText(&th, (n + 7) >> 3);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved Text allocation width"):
+                validate_compiled_references(
+                    ctx, target_count=16, return_renderer_observations=True
+                )
+
+            # (b) Copied message pointer `q = s` retains 16px Text_DrawString renderer bound (4929330385):
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawCopiedStrAlias(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    const char *q = s;\n"
+                "    Text_DrawString(&th, q);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r47b = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r47b["direct_system_widths"].get(1), 16)
+
+            # (c) Two nested ChoiceEntryInfo[2] members inside one struct produce BOTH choice pairs (4929330461):
+            src_a.write_text(
+                '#include "global.h"\n#include "scene.h"\n'
+                "struct TwoChoices { struct ChoiceEntryInfo a[2]; struct ChoiceEntryInfo b[2]; };\n"
+                "const struct TwoChoices gTwoChoices = {\n"
+                "    .a = { { .msgid = 1 }, { .msgid = 2 } },\n"
+                "    .b = { { .msgid = 3 }, { .msgid = 4 } },\n"
+                "};\n",
+                encoding="ascii",
+            )
+            _, _, robs_r47c = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertIn((1, 2), robs_r47c["choice_entry_pairs"])
+            self.assertIn((3, 4), robs_r47c["choice_entry_pairs"])
+
+            # (c) GetStringTextCenteredPos(8, "") does not match drawn GetStringFromIndex(1) (4928851751):
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawMismatchedCenterBad(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 1);\n"
+                '    Text_InsertDrawString(&th, GetStringTextCenteredPos(8, ""), 0, GetStringFromIndex(1));\n'
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unproven Text cursor/remaining capacity"):
+                validate_compiled_references(
+                    ctx, target_count=16, return_renderer_observations=True
+                )
+
+            # (d) Repeated Text_DrawString(&th, s) on single-measured auto-sized handle fails closed (4928851793):
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawRepeatedAutoSizedBad(void) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    int n = GetStringTextLen(s);\n"
+                "    InitText(&th, (n + 7) >> 3);\n"
+                "    Text_DrawString(&th, s);\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unproven Text cursor/remaining capacity"):
+                validate_compiled_references(
+                    ctx, target_count=16, return_renderer_observations=True
+                )
+
+            # (e) SUBTITLE width does NOT reset at [2NL] (0x02): 198px + [2NL] + 204px = 402px > 384px fails (4928851905):
+            sub_metrics = WidthMetrics(
+                locale="en",
+                style="system",
+                ascii_widths={c: 6 for c in range(0x20, 0x80)},
+                cjk_widths={},
+                native_english=True,
+            )
+            # 33 * 6 = 198px, 34 * 6 = 204px -> total 402px > 384px subtitle limit!
+            sub_payload = (b"W" * 33) + b"\x02" + (b"W" * 34) + b"\x00"
+            with self.assertRaisesRegex(TextWidthContractError, "width|exceed|384"):
+                validate_payload_width(
+                    sub_payload,
+                    metrics=sub_metrics,
+                    max_pixels=384,
+                    source_name="subtitle_2nl_overflow",
+                    renderer=TextRenderer.SUBTITLE,
+                )
+
+            # (f) Round-48 (4929607651): GetStringTextLen measured in talk font then drawn in system font fails closed:
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawFontSwapBad(void) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    SetTextFontGlyphs(1);\n"
+                "    int n = GetStringTextLen(s);\n"
+                "    SetTextFontGlyphs(0);\n"
+                "    InitText(&th, (n + 7) >> 3);\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unresolved Text allocation width"):
+                validate_compiled_references(
+                    ctx, target_count=16, return_renderer_observations=True
+                )
+
+            # (g) Round-48 (4929607766): InitText / PutDrawText / PutDrawTextCentered reject u8 tile_width > 255:
+            for bad_tw_src in (
+                'void DrawTwWrapInit(void) { struct Text th; InitText(&th, 256); Text_DrawString(&th, GetStringFromIndex(1)); }\n',
+                'void DrawTwWrapPut(u16 *tm) { PutDrawText(NULL, tm, 0, 0, 256, GetStringFromIndex(1)); }\n',
+                'void DrawTwWrapCen(void) { struct Text th; PutDrawTextCentered(&th, 0, 0, GetStringFromIndex(1), 256); }\n',
+            ):
+                src_a.write_text('#include "global.h"\n#include "fontgrp.h"\n#include "bmlib.h"\n' + bad_tw_src, encoding="ascii")
+                with self.assertRaisesRegex(CompiledInputError, "out-of-range Text allocation/cursor"):
+                    validate_compiled_references(
+                        ctx, target_count=16, return_renderer_observations=True
+                    )
+
+            # (h) Round-48 (4929607825): ternary assignment propagates renderer/width cap to BOTH arms:
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawTernaryBothArms(int flag) {\n"
+                "    struct Text th;\n"
+                "    const char *s = flag ? GetStringFromIndex(1) : GetStringFromIndex(2);\n"
+                "    InitText(&th, 2);\n"
+                "    Text_DrawString(&th, s);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r48h = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r48h["direct_system_widths"].get(1), 16)
+            self.assertEqual(robs_r48h["direct_system_widths"].get(2), 16)
+            self.assertIn(1, robs_r48h["direct_single_line_system"])
+            self.assertIn(2, robs_r48h["direct_single_line_system"])
+
+            # (i) Round-48 (4929607896): standalone GetStringFromIndex(2) overwriting shared sMsgString
+            #     inherits downstream Text_DrawString(&th, s) / alias q constraints:
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawOverwriteCache(void) {\n"
+                "    struct Text th;\n"
+                "    const char *s = GetStringFromIndex(1);\n"
+                "    const char *q = s;\n"
+                "    InitText(&th, 1);\n"
+                "    GetStringFromIndex(2);\n"
+                "    Text_DrawString(&th, q);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r48i = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r48i["direct_system_widths"].get(2), 8)
+            self.assertIn(2, robs_r48i["direct_single_line_system"])
+
 
 if __name__ == "__main__":
     unittest.main()

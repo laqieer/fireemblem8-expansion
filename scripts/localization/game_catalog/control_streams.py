@@ -451,6 +451,24 @@ _SPECIAL_SUBSTITUTION_EXTENDED_CONTROLS = frozenset((0x12, 0x13, 0x14, 0x15, 0x2
 _CHAR_SUBSTITUTION_EXTENDED_CONTROLS = frozenset((0x12, 0x13, 0x14, 0x15))
 
 
+def _normalize_terminator_payload(
+    payload: bytes,
+    tokens: Sequence[StreamToken],
+) -> bytes:
+    """Mirror SetMsgTerminator (src/msg.c:1148): strip trailing standalone 0x1F ([.]) tokens before NUL."""
+    cut_offset: int | None = None
+    for token in reversed(tokens):
+        if token.kind == "end":
+            continue
+        if token.kind == "control" and token.control == 0x1F:
+            cut_offset = token.offset
+        else:
+            break
+    if cut_offset is None:
+        return payload
+    return payload[:cut_offset] + b"\x00"
+
+
 def expanded_replacement_length(
     payload: bytes,
     *,
@@ -465,7 +483,8 @@ def expanded_replacement_length(
         native_english=native_english,
         strict_opcodes=True,
     )
-    raw_len = len(payload) - 1
+    norm_payload = _normalize_terminator_payload(payload, tokens)
+    raw_len = len(norm_payload) - 1
     if not expand_tact:
         return raw_len
     tact_count = sum(
@@ -586,7 +605,11 @@ def validate_substitution_bounds(
                 f"0x{item_insertion_cap:X}-byte insertion buffer"
             )
 
-    article_prefix_bytes = item_article_prefix_bytes(payload, item_article_kind)
+    # SetMsgTerminator (src/msg.c:1148) runs immediately after decode and removes
+    # trailing standalone 0x1F ([.]) tokens before transform/article sizing (4928776932).
+    norm_payload = _normalize_terminator_payload(payload, tokens)
+    norm_len = len(norm_payload)
+    article_prefix_bytes = item_article_prefix_bytes(norm_payload, item_article_kind)
     # Modern HelpBox/BoxDialogue/EventBox/GetStringTextBox consumers route through
     # StringInsertSpecialPrefixIfNeeded() (src/msg.c), which returns MSG_BUFFER1 /
     # MSG_LOCALIZED_STORAGE directly whenever a payload has zero substitution tokens
@@ -603,17 +626,17 @@ def validate_substitution_bounds(
     # [Tact] directly from GetTacticianNameString() (src/scene.c:1100-1107).
     has_tact = force_tact_transform or (article_prefix_bytes > 0)
     if not has_special and not has_tact:
-        return len(payload)
+        return norm_len
 
     if english_native_buffers:
-        worst = len(payload)
+        worst = norm_len
         if has_special:
-            if len(payload) > ENGLISH_SPECIAL_SCRATCH_BYTES:
+            if norm_len > ENGLISH_SPECIAL_SCRATCH_BYTES:
                 raise ControlStreamError(
-                    f"{source_name}: payload ({len(payload)} bytes) exceeds the "
+                    f"{source_name}: payload ({norm_len} bytes) exceeds the "
                     f"0x{ENGLISH_SPECIAL_SCRATCH_BYTES:X}-byte transform scratch buffer"
                 )
-            expanded = len(payload) + sum(
+            expanded = norm_len + sum(
                 (TACTICIAN_NAME_MAX_BYTES - 2)
                 if scalar == 0x20
                 else (
@@ -630,14 +653,14 @@ def validate_substitution_bounds(
                 )
             worst = max(worst, expanded)
         if has_tact:
-            if len(payload) > ENGLISH_TACT_BUFFER_BYTES:
+            if norm_len > ENGLISH_TACT_BUFFER_BYTES:
                 raise ControlStreamError(
-                    f"{source_name}: payload ({len(payload)} bytes) exceeds the "
+                    f"{source_name}: payload ({norm_len} bytes) exceeds the "
                     f"0x{ENGLISH_TACT_BUFFER_BYTES:X}-byte Tact transform scratch buffer"
                 )
             tact_count = sum(1 for scalar in substitutions if scalar == 0x20)
             expanded = (
-                len(payload)
+                norm_len
                 + tact_count * (TACTICIAN_NAME_MAX_BYTES - 2)
                 + article_prefix_bytes
             )
@@ -654,7 +677,7 @@ def validate_substitution_bounds(
             worst = max(worst, expanded)
         return worst
 
-    expanded = len(payload) + sum(
+    expanded = norm_len + sum(
         (TACTICIAN_NAME_MAX_BYTES - 2)
         if scalar == 0x20
         else (

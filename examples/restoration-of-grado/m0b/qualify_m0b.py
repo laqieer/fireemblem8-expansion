@@ -1451,8 +1451,12 @@ def _measure_compiler_linker_symbol_sizes(repo_root: Path = REPO_ROOT) -> dict[s
     if cached is not None:
         return dict(cached)
 
-    arm_gcc = shutil.which("arm-none-eabi-gcc") or "arm-none-eabi-gcc"
-    arm_objcopy = shutil.which("arm-none-eabi-objcopy") or "arm-none-eabi-objcopy"
+    arm_gcc = shutil.which("arm-none-eabi-gcc")
+    arm_objcopy = shutil.which("arm-none-eabi-objcopy")
+    if not arm_gcc or not arm_objcopy:
+        raise M0bQualificationError(
+            "arm-none-eabi-gcc and arm-none-eabi-objcopy are required to measure ARM aggregate sizes"
+        )
     probe_c = (
         '#include "global.h"\n'
         '#include "worldmap.h"\n'
