@@ -6610,6 +6610,420 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                 _, fb_obs = collect_compiled_observations(pool_ctx, max_workers=3)
             self.assertEqual(fb_obs, seq_obs)
 
+    def test_pr530_review_6357305567_implicit_zero_inits_and_full_expr_cache_ordering(self):
+        """PR #530 review 6357305567: compiler-implied zero init for automatic retained structs/arrays (4934377614) and full-expression execution-order cache/scalar reaching analysis (4934377724)."""
+        from scripts.localization.game_catalog.compiled_inputs import collect_compiled_observations
+
+        (ROOT / "build").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="fe8-r6357305567-", dir=ROOT / "build") as td:
+            work = Path(td)
+            cat_dir = work / "cat"
+            cat_dir.mkdir()
+            files = _write_minimal_english_set(cat_dir, count=3)
+            ev_dir = work / "events"
+            ev_dir.mkdir()
+            src = work / "unit.c"
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/unit.c",
+                        source_path=src,
+                        object_path=work / "unit.o",
+                    ),
+                ],
+            )
+
+            def _write_texts(m0: str, m1: str = "One[X]", m2: str = "Two[X]") -> None:
+                files["texts"].write_text(
+                    f"#0x0\n{m0}\n## MSG_ONE\n{m1}\n## MSG_002\n{m2}\n",
+                    encoding="utf-8",
+                )
+
+            def _admit() -> dict:
+                return admit_english_catalog(
+                    english_texts_path=files["texts"],
+                    english_definitions_path=files["defs"],
+                    target_header_path=files["header"],
+                    compile_context_path=ctx,
+                    event_root_path=ev_dir,
+                )
+
+            # === (1) Finding 4934377614: implicit zero initialization in automatic retained structs & arrays ===
+            # (1a) Explicit { .mid = 0 } and implicit {}, { 0 }, { .xDisplay = 16 }, and compound literals
+            #      must emit equivalent HelpBoxInfo.mid == 0 retained refs & transform requirements.
+            hb_hdr = '#include "global.h"\n#include "statscreen.h"\nvoid UseHb(const struct HelpBoxInfo *p);\n'
+            for label, body in (
+                ("explicit-zero", "struct HelpBoxInfo info = { .mid = 0 }; UseHb(&info);"),
+                ("empty-braces", "struct HelpBoxInfo info = {}; UseHb(&info);"),
+                ("positional-zero", "struct HelpBoxInfo info = { 0 }; UseHb(&info);"),
+                ("partial-xDisplay", "struct HelpBoxInfo info = { .xDisplay = 16 }; UseHb(&info);"),
+                ("compound-empty", "UseHb(&(struct HelpBoxInfo){});"),
+                ("compound-partial", "UseHb(&(struct HelpBoxInfo){ .xDisplay = 16 });"),
+                ("array-trailing-omitted", "struct HelpBoxInfo infos[2] = { { .mid = 1 } }; UseHb(infos);"),
+                ("array-empty-braces", "struct HelpBoxInfo infos[2] = {}; UseHb(infos);"),
+                ("array-leading-omitted", "struct HelpBoxInfo infos[2] = { [1] = { .mid = 1 } }; UseHb(infos);"),
+                ("array-2d-partial", "struct HelpBoxInfo infos[2][2] = { { { .mid = 1 } } }; UseHb(&infos[0][0]);"),
+                ("nested-struct-omitted", "struct Outer { struct HelpBoxInfo inner; int x; } o = { .x = 1 }; UseHb(&o.inner);"),
+                ("nested-array-partial", "struct OuterA { struct HelpBoxInfo items[2]; int x; } oa = { .items = { { .mid = 1 } } }; UseHb(oa.items);"),
+                ("union-empty-braces", "union HbUnion { int x; struct HelpBoxInfo hb; } u = {}; UseHb(&u.hb);"),
+            ):
+                with self.subTest(case=f"auto-zero-{label}"):
+                    src.write_text(f"{hb_hdr}void F(void) {{\n    {body}\n}}\n", encoding="ascii")
+                    _, summary = validate_compiled_references(ctx, target_count=3)
+                    self.assertIn(0, summary["special_transform_targets"])
+                    if "mid = 1" in body:
+                        self.assertIn(1, summary["special_transform_targets"])
+                    # Valid short message 0 passes admission.
+                    _write_texts("Zero[X]")
+                    _admit()
+                    # Oversized [Tact] payload at message 0 (861B > 0x356) MUST fail admission.
+                    _write_texts("[Tact]" + ("A" * 850) + "[X]")
+                    with self.assertRaisesRegex(GameCatalogError, "0x356|transform"):
+                        _admit()
+                    # Exact-fit [Tact] payload at message 0 (10 + 843 + 1 == 854 == 0x356) passes.
+                    _write_texts("[Tact]" + ("A" * 843) + "[X]")
+                    _admit()
+
+            # (1b) Negative control: fully initialized struct array with non-zero mids does NOT add 0.
+            src.write_text(
+                hb_hdr
+                + "void FullArray(void) {\n"
+                + "    struct HelpBoxInfo infos[2] = { { .mid = 1 }, { .mid = 2 } };\n"
+                + "    UseHb(infos);\n"
+                + "}\n",
+                encoding="ascii",
+            )
+            _, sum_full = validate_compiled_references(ctx, target_count=3)
+            self.assertEqual(sum_full["special_transform_targets"], [1, 2])
+            _write_texts("[Tact]" + ("A" * 850) + "[X]")
+            _admit()
+
+            # (1c) Static/global .bss & partial .rodata HelpBoxInfo parity with automatic zero-init.
+            for label, decl in (
+                ("global-bss-empty", "struct HelpBoxInfo gHbZero = {};"),
+                ("global-bss-tentative", "struct HelpBoxInfo gHbTentative;"),
+                ("global-rodata-partial", "const struct HelpBoxInfo gHbPartial = { .xDisplay = 10 };"),
+                ("global-rodata-arr-partial", "const struct HelpBoxInfo gHbArr[2] = { { .mid = 1 } };"),
+            ):
+                with self.subTest(case=f"static-zero-{label}"):
+                    src.write_text(f"{hb_hdr}{decl}\n", encoding="ascii")
+                    _, sum_st = validate_compiled_references(ctx, target_count=3)
+                    self.assertIn(0, sum_st["special_transform_targets"])
+                    _write_texts("[Tact]" + ("A" * 850) + "[X]")
+                    with self.assertRaisesRegex(GameCatalogError, "0x356|transform"):
+                        _admit()
+
+            # (1d) Other retained struct schemas: ItemData, PopupInstruction, MenuItemDef, message-array fields,
+            #      anonymous nested structs, and bitfield retained fields.
+            src.write_text(
+                '#include "global.h"\n#include "bmitem.h"\n'
+                "void AutoItem(void) {\n"
+                "    struct ItemData it = {};\n"
+                "    struct ItemData arr[2] = { { .nameTextId = 1 } };\n"
+                "    (void)it; (void)arr;\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_item = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(0, sum_item["item_name_targets"])
+            self.assertIn(1, sum_item["item_name_targets"])
+
+            src.write_text(
+                '#include "global.h"\n#include "popup.h"\n'
+                "void AutoPopup(void) {\n"
+                "    struct PopupInstruction empty_p = {};\n"
+                "    struct PopupInstruction msg_omitted = { .opcode = 6 };\n"
+                "    (void)empty_p; (void)msg_omitted;\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, obs_pop = collect_compiled_observations(ctx)
+            pop_fields = [
+                (rf["struct"], rf["field"], rf["value"])
+                for rf in obs_pop[0]["retained_fields"]
+            ]
+            self.assertIn(("PopupInstruction", "data", 0), pop_fields)
+            # Empty PopupInstruction alone (opcode == 0 != POPUP_OP_MSG) emits no retained message ref.
+            src.write_text(
+                '#include "global.h"\n#include "popup.h"\n'
+                "void AutoPopupEmpty(void) {\n"
+                "    struct PopupInstruction empty_p[2] = {};\n"
+                "    (void)empty_p;\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_pop_empty = validate_compiled_references(ctx, target_count=3)
+            self.assertEqual(sum_pop_empty["retained_field_count"], 0)
+
+            src.write_text(
+                '#include "global.h"\n#include "uimenu.h"\n'
+                "int ExpansionMapMenuItem_Draw(struct MenuProc *m, struct MenuItemProc *mi);\n"
+                "void AutoMenu(void) {\n"
+                "    struct MenuItemDef exp_row = { .onDraw = ExpansionMapMenuItem_Draw, .nameMsgId = 999 };\n"
+                "    struct MenuItemDef std_row = {};\n"
+                "    (void)exp_row; (void)std_row;\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, obs_menu = collect_compiled_observations(ctx)
+            menu_vals = {(rf["field"], rf["value"]) for rf in obs_menu[0]["retained_fields"]}
+            self.assertEqual(menu_vals, {("nameMsgId", 0), ("helpMsgId", 0)})
+
+            src.write_text(
+                '#include "global.h"\n'
+                "struct WithMsgArr { u16 msgId[3]; int y; };\n"
+                "struct AnonMsgWrap { struct { u16 msgId; u16 other; }; int k; };\n"
+                "struct BitMsg { u16 x : 4; u16 msgId : 12; };\n"
+                "void AutoOtherSchemas(void) {\n"
+                "    struct WithMsgArr wa = { .msgId = { [1] = 2 } };\n"
+                "    struct AnonMsgWrap aw = { .other = 5 };\n"
+                "    struct BitMsg bm = { .x = 1 };\n"
+                "    (void)wa; (void)aw; (void)bm;\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, obs_other = collect_compiled_observations(ctx)
+            other_pairs = {(rf["struct"], rf["field"], rf["value"]) for rf in obs_other[0]["retained_fields"]}
+            self.assertIn(("WithMsgArr", "msgId[0]", 0), other_pairs)
+            self.assertIn(("WithMsgArr", "msgId[1]", 2), other_pairs)
+            self.assertIn(("WithMsgArr", "msgId[2]", 0), other_pairs)
+            self.assertIn(("BitMsg", "msgId", 0), other_pairs)
+            self.assertTrue(
+                any(rf["field"] == "msgId" and rf["value"] == 0 and rf["struct"] not in ("WithMsgArr", "BitMsg")
+                    for rf in obs_other[0]["retained_fields"])
+            )
+
+            # === (2) Finding 4934377724: execution-order / full-expression cache & scalar reaching analysis ===
+            # (2a) Exact repro: nested GetStringFromIndex(1) in outer GetStringFromIndex((..., 2)) must NOT kill 2!
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "char *StringInsertSpecialPrefixIfNeeded(void);\n"
+                "char *NestedComma(void) {\n"
+                "    GetStringFromIndex((GetStringFromIndex(1), 2));\n"
+                "    return StringInsertSpecialPrefixIfNeeded();\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_nested = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(2, sum_nested["special_transform_targets"])
+            # Oversized [Tact] in message 2 MUST fail admission!
+            _write_texts("Zero[X]", "One[X]", "[Tact]" + ("A" * 850) + "[X]")
+            with self.assertRaisesRegex(GameCatalogError, "0x356|transform"):
+                _admit()
+            # Exact-fit [Tact] in message 2 passes!
+            _write_texts("Zero[X]", "One[X]", "[Tact]" + ("A" * 843) + "[X]")
+            _admit()
+
+            # (2b) Same nested-lookup protection across ByCtrl, StrInsertTact, and GetStringTextBox!
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "char *StringInsertSpecialPrefixByCtrl(void);\n"
+                "char *NestedByCtrl(void) {\n"
+                "    GetStringFromIndex((GetStringFromIndex(1), 2));\n"
+                "    return StringInsertSpecialPrefixByCtrl();\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_nbc = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(2, sum_nbc["unconditional_special_transform_targets"])
+            _write_texts("Zero[X]", "One[X]", ("A" * 854) + "[X]")
+            with self.assertRaisesRegex(GameCatalogError, "0x356|transform"):
+                _admit()
+
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "char *StrInsertTact(void);\n"
+                "char *NestedTact(void) {\n"
+                "    GetStringFromIndex((GetStringFromIndex(1), 2));\n"
+                "    return StrInsertTact();\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_nt = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(2, sum_nt["tact_transform_targets"])
+            _write_texts("Zero[X]", "One[X]", ("A" * 256) + "[X]")
+            with self.assertRaisesRegex(GameCatalogError, "0x100|Tact"):
+                _admit()
+
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "void GetStringTextBox(const char *str, int *w, int *h);\n"
+                "void NestedBox(int *w, int *h) {\n"
+                "    GetStringFromIndex((GetStringFromIndex(1), 2));\n"
+                "    GetStringTextBox(0, w, h);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_nbox = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(2, sum_nbox["special_transform_targets"])
+
+            # (2c) Unsequenced sibling arguments retain BOTH messages 1 and 2!
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "char *StringInsertSpecialPrefixIfNeeded(void);\n"
+                "void Helper(char *a, char *b);\n"
+                "char *UnsequencedArgs(void) {\n"
+                "    Helper(GetStringFromIndex(1), GetStringFromIndex(2));\n"
+                "    return StringInsertSpecialPrefixIfNeeded();\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_unseq = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, sum_unseq["special_transform_targets"])
+            self.assertIn(2, sum_unseq["special_transform_targets"])
+            _write_texts("Zero[X]", "[Tact]" + ("A" * 850) + "[X]", "Two[X]")
+            with self.assertRaisesRegex(GameCatalogError, "0x356|transform"):
+                _admit()
+            _write_texts("Zero[X]", "One[X]", "[Tact]" + ("A" * 850) + "[X]")
+            with self.assertRaisesRegex(GameCatalogError, "0x356|transform"):
+                _admit()
+
+            # (2d) Consumer and write as unsequenced sibling arguments (either order) & unsequenced
+            #      aggregate initializer & conditional ternary comma after `;,`.
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "char *StringInsertSpecialPrefixIfNeeded(void);\n"
+                "void Helper(char *a, char *b);\n"
+                "void ConsumerBeforeUnseqWrite(void) {\n"
+                "    Helper(StringInsertSpecialPrefixIfNeeded(), GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_cbw = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, sum_cbw["special_transform_targets"])
+
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "char *StringInsertSpecialPrefixIfNeeded(void);\n"
+                "void Helper(char *a, char *b);\n"
+                "void UnseqWriteDoesNotKillPrior(void) {\n"
+                "    GetStringFromIndex(1);\n"
+                "    Helper(GetStringFromIndex(2), StringInsertSpecialPrefixIfNeeded());\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_uwd = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, sum_uwd["special_transform_targets"])
+            self.assertIn(2, sum_uwd["special_transform_targets"])
+
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "char *StringInsertSpecialPrefixIfNeeded(void);\n"
+                "int IntOf(char *s);\n"
+                "struct Pair { int a; int b; };\n"
+                "char *UnseqInit(void) {\n"
+                "    struct Pair p = { .a = IntOf(GetStringFromIndex(1)), .b = IntOf(GetStringFromIndex(2)) };\n"
+                "    (void)p;\n"
+                "    return StringInsertSpecialPrefixIfNeeded();\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_uinit = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, sum_uinit["special_transform_targets"])
+            self.assertIn(2, sum_uinit["special_transform_targets"])
+
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "char *StringInsertSpecialPrefixIfNeeded(void);\n"
+                "void SideEffect(void);\n"
+                "char *TernaryComma(int cond) {\n"
+                "    GetStringFromIndex(1);\n"
+                "    cond ? (SideEffect(), GetStringFromIndex(2)) : (char *)0;\n"
+                "    return StringInsertSpecialPrefixIfNeeded();\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_tcomma = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, sum_tcomma["special_transform_targets"])
+            self.assertIn(2, sum_tcomma["special_transform_targets"])
+
+            # (2e) Sequential unconditional overwrite control: separate-statement write 2 STILL kills 1!
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "char *StringInsertSpecialPrefixIfNeeded(void);\n"
+                "char *SeqOverwrite(void) {\n"
+                "    GetStringFromIndex(1);\n"
+                "    GetStringFromIndex(2);\n"
+                "    return StringInsertSpecialPrefixIfNeeded();\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_seq = validate_compiled_references(ctx, target_count=3)
+            self.assertNotIn(1, sum_seq["special_transform_targets"])
+            self.assertIn(2, sum_seq["special_transform_targets"])
+            _write_texts("Zero[X]", "[Tact]" + ("A" * 850) + "[X]", "Two[X]")
+            _admit()
+            _write_texts("Zero[X]", "One[X]", "[Tact]" + ("A" * 850) + "[X]")
+            with self.assertRaisesRegex(GameCatalogError, "0x356|transform"):
+                _admit()
+
+            # Consumer strictly inside outer write's argument (no loop) executes BEFORE outer write.
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "char *StringInsertSpecialPrefixIfNeeded(void);\n"
+                "void ConsumerInWriteArg(void) {\n"
+                "    GetStringFromIndex((StringInsertSpecialPrefixIfNeeded(), 2));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_ciw = validate_compiled_references(ctx, target_count=3)
+            self.assertNotIn(2, sum_ciw["special_transform_targets"])
+
+            # (2f) Sibling scalar reaching-definition kill soundness: nested `id = 1` inside
+            #      `id = ComputeBadId(id = 1)` must NOT kill the outer unresolved assignment,
+            #      and intra-expression `GetStringFromIndex((id = 99, id))` must fail closed!
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "int ComputeBadId(int x);\n"
+                "void NestedScalarKillBug(void) {\n"
+                "    int id = 0;\n"
+                "    id = ComputeBadId(id = 1);\n"
+                "    GetStringFromIndex(id);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "reassigned scalar id"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "void IntraExprScalarDef(void) {\n"
+                "    int id = 1;\n"
+                "    GetStringFromIndex((id = 99, id));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "99.*outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "void SeqScalarOverwrite(void) {\n"
+                "    int id = 99;\n"
+                "    id = 1;\n"
+                "    GetStringFromIndex(id);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, sum_sc_ok = validate_compiled_references(ctx, target_count=3)
+            self.assertEqual(sum_sc_ok["direct_call_count"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
