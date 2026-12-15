@@ -4643,6 +4643,45 @@ class RendererQualificationTests(unittest.TestCase):
                     cg_box_height=4,
                 )
 
+            # 26 (Round-36 — review 6346173855):
+            # (a) Static struct tables with the same symbol name in separate TUs do NOT merge
+            #     into another TU's getter resolution (4925575239)!
+            # (b) Message ID 0 in retained fields is preserved through getter resolution (4925575315)!
+            # (c) Finite-table field assignments (`ch->nameTextId = ids[i]`) propagate surface
+            #     & renderer limits (4925575367)!
+            src_a.write_text(
+                '#include "global.h"\n#include "bmunit.h"\n'
+                "extern void PutSioText(int msgId, int idx);\n"
+                "struct StaticCfgA { u16 helpTextId; };\n"
+                "static const struct StaticCfgA sStaticCfg[2] = {\n"
+                "    { .helpTextId = 0 },\n"
+                "    { .helpTextId = 1 },\n"
+                "};\n"
+                "static const u16 sCharNameIds[1] = { 2 };\n"
+                "static u16 GetHelpA(int i) { return sStaticCfg[i].helpTextId; }\n"
+                "void UseGetterAndFieldTable(int i, struct CharacterData *ch) {\n"
+                "    PutSioText(GetHelpA(i), 0);\n"
+                "    ch->nameTextId = sCharNameIds[i];\n"
+                "}\n",
+                encoding="ascii",
+            )
+            src_b.write_text(
+                '#include "global.h"\n'
+                "struct StaticCfgB { u16 helpTextId; };\n"
+                "static const struct StaticCfgB sStaticCfg[1] = { { .helpTextId = 2 } };\n"
+                "u16 ReadOtherStatic(int i) { return sStaticCfg[i].helpTextId; }\n",
+                encoding="ascii",
+            )
+            _, _, robs_r36 = validate_compiled_references(
+                ctx, target_count=3, return_renderer_observations=True
+            )
+            # Target 0 and 1 get PutSioText 192px; target 2 from src_b's static sStaticCfg does NOT!
+            self.assertEqual(robs_r36["direct_system_widths"].get(0), 192)
+            self.assertEqual(robs_r36["direct_system_widths"].get(1), 192)
+            self.assertNotIn(2, robs_r36["direct_system_widths"])
+            # Finite-table field assignment `ch->nameTextId = sCharNameIds[i]` classifies 2 as character_name_40!
+            self.assertIn(2, robs_r36["surface_targets"]["character_name_40"])
+
 
 if __name__ == "__main__":
     unittest.main()
