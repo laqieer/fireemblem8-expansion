@@ -3700,6 +3700,127 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, "0x0063.*outside the active message set"):
                 validate_compiled_references(ctx, target_count=3)
 
+            # 18 (Round-32):
+            # (a) SDEQUEUE preserves known queued message IDs (4923049031)!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gDequeueBad[] = {\n"
+                "    SVAL(EVT_SLOT_D, 0)\n"
+                "    SVAL(EVT_SLOT_1, 99)\n"
+                "    SAVETOQUEUE\n"
+                "    SDEQUEUE(EVT_SLOT_2)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "0x0063.*outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "const EventScr gDequeueOk[] = {\n"
+                "    SVAL(EVT_SLOT_D, 0)\n"
+                "    SVAL(EVT_SLOT_1, 1)\n"
+                "    SAVETOQUEUE\n"
+                "    SDEQUEUE(EVT_SLOT_2)\n"
+                "    TEXTSHOW(0xFFFF)\n"
+                "    REMA\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            conts_dq, _ = validate_compiled_references(ctx, target_count=3)
+            self.assertIn(1, conts_dq)
+
+            # (b) Caller-local `static const gShopDialogueOffsetLut[] = { 0 }` must NOT hide
+            #     the wrapper TU's real `{ 0, 1, 2 }` table for direct or table-derived shop calls (4923049071)!
+            src_ext.write_text(
+                '#include "global.h"\n'
+                "static const u16 gShopDialogueOffsetLut[] = { 0, 1, 2 };\n"
+                "void StartShopDialogue(int base, void *proc) {\n"
+                "    (void)proc;\n"
+                "    GetStringFromIndex(base + gShopDialogueOffsetLut[0]);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            src.write_text(
+                '#include "global.h"\n'
+                "extern void StartShopDialogue(int base, void *proc);\n"
+                "static const u16 gShopDialogueOffsetLut[] = { 0 };\n"
+                "void CallShopDirect(void) {\n"
+                "    (void)gShopDialogueOffsetLut[0];\n"
+                "    StartShopDialogue(2, 0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "extern void StartShopDialogue(int base, void *proc);\n"
+                "static const u16 gShopDialogueOffsetLut[] = { 0 };\n"
+                "static const u16 gShopBases[] = { 2 };\n"
+                "void CallShopTable(int i) {\n"
+                "    (void)gShopDialogueOffsetLut[0];\n"
+                "    StartShopDialogue(gShopBases[i], 0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # 19 (Round-33):
+            # (a) Excluded typedef bitfield `ExpansionMsgId msgId : 16` is ignored without raising
+            #     a malformed bitfield-layout error (4923201390)!
+            src_ext.write_text('#include "global.h"\n', encoding="ascii")
+            src.write_text(
+                '#include "global.h"\n'
+                "typedef u16 ExpansionMsgId;\n"
+                "struct ExpBf { ExpansionMsgId msgId : 16; };\n"
+                "const struct ExpBf gExpBf = { .msgId = 99 };\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
+            # (b) ASMC + SDEQUEUE into a non-text slot preserves tagged unknown without TypeError (4923201444)!
+            src.write_text(
+                '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+                "extern void SomeNonTextAsmc(struct EventEngineProc *proc);\n"
+                "const EventScr gDequeueUnused[] = {\n"
+                "    ASMC(SomeNonTextAsmc)\n"
+                "    SDEQUEUE(EVT_SLOT_1)\n"
+                "    BNE(1, EVT_SLOT_1, EVT_SLOT_0)\n"
+                "    LABEL(1)\n"
+                "    ENDA\n"
+                "};\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
+            # (c) Exact 10-byte playerName limit: 245 ASCII + [Tact][X] == 256B passes, 246B fails (4923201474)!
+            from scripts.localization.game_catalog.control_streams import (
+                ControlStreamError,
+                validate_final_payload_storage,
+            )
+            validate_final_payload_storage(
+                b"A" * 245 + b"\x80\x20\x00",
+                source_name="tact-exact-256",
+                max_storage_bytes=0x1000,
+                english_native_buffers=True,
+                force_tact_transform=True,
+            )
+            with self.assertRaisesRegex(ControlStreamError, r"exceed the 0x100-byte transform buffer"):
+                validate_final_payload_storage(
+                    b"A" * 246 + b"\x80\x20\x00",
+                    source_name="tact-over-257",
+                    max_storage_bytes=0x1000,
+                    english_native_buffers=True,
+                    force_tact_transform=True,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

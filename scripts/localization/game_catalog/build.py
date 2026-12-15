@@ -1906,6 +1906,7 @@ def build_game_catalog(
                 item_name_targets=width_item_targets,
                 font_metrics=font_metrics,
                 native_english=False,
+                enabled_locales=enabled_locales,
             )
             entries = tuple(
                 replace(entry, encoded_bytes=payload)
