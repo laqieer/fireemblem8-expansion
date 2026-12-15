@@ -88,7 +88,11 @@ def _baseline_sections(*, rom_used: int = 19_000_000, ewram_used: int = 260_000,
 
 
 def _baseline_symbols(
-    prof: str, *, msg_count: int = 3535, floating_end: int = 0x08B80000
+    prof: str,
+    *,
+    msg_count: int = 3535,
+    floating_end: int = 0x08B80000,
+    locale_end: int | None = None,
 ) -> dict[str, tuple[int, int]]:
     syms: dict[str, tuple[int, int]] = {
         "__floating_end": (floating_end, 0),
@@ -110,6 +114,8 @@ def _baseline_symbols(
         "GradoState_ResolveEnding": (0x08001300, 100),
         "GradoNarrative_ReferenceConsumers": (0x08001400, 100),
     }
+    if locale_end is not None and prof != "en-backup":
+        syms["__locale_bank_end"] = (locale_end, 0)
     if prof in ("primary", "ja-backup"):
         syms["gLocalizedFontJaSystemWidths"] = (0x08800000, 1495)
         syms["gLocalizedFontJaTalkWidths"] = (0x08810000, 1892)
@@ -308,20 +314,30 @@ class GradoM0bQualificationTests(unittest.TestCase):
             #     even when a naive 4-byte pointer estimate would falsely pass.
             big_stub = _make_complete_design_stub(self.mod, base / "design-big", extra_zh_lines=5000)
             big_storage = self.mod.measure_full_corpus_message_storage(big_stub, verify_git_revision=False)
-            big_prod = self.mod.compute_profile_full_corpus_storage("primary", big_storage)["total_storage_bytes"]
+            big_bd = self.mod.compute_profile_full_corpus_storage("primary", big_storage)
+            big_prod = big_bd["total_storage_bytes"]
+            big_upper_prod = big_bd["upper_locale_bank_bytes"]
             big_naive = sum(
                 big_storage[loc]["compressed_bytes"]
                 + big_storage[loc]["huffman_table_bytes"]
                 + big_storage[loc]["legacy_pointer_table_bytes"]
                 for loc in ("en", "ja", "zh-Hans")
             )
-            self.assertGreater(big_prod, big_naive + 100_000)
-            # Pick rom_used so naive leaves > 6 MiB free, while production leaves < 6 MiB free.
-            tight_rom_used = (
-                self.mod.ROM_32M_BYTES
-                - self.mod.M1_TO_M8_REMAINING_ROM_RESERVE_BYTES
-                - (big_naive + (big_prod - big_naive) // 2)
+            big_upper_naive = sum(
+                big_storage[loc]["compressed_bytes"]
+                + big_storage[loc]["huffman_table_bytes"]
+                + big_storage[loc]["legacy_pointer_table_bytes"]
+                for loc in ("ja", "zh-Hans")
             )
+            self.assertGreater(big_prod, big_naive + 100_000)
+            self.assertGreater(big_upper_prod, big_upper_naive + 50_000)
+            # Pick upper-bank end so naive leaves > 6 MiB free, while production leaves < 6 MiB free.
+            tight_upper_free = (
+                self.mod.M1_TO_M8_REMAINING_ROM_RESERVE_BYTES
+                + big_upper_naive
+                + (big_upper_prod - big_upper_naive) // 2
+            )
+            tight_locale_end = 0x0A000000 - tight_upper_free
             with (
                 mock.patch.object(self.mod, "_verify_design_repo_checkout", return_value=fake_verified_design),
                 mock.patch.object(self.mod, "verify_rom_header", side_effect=_fake_verify_rom_header),
@@ -329,11 +345,15 @@ class GradoM0bQualificationTests(unittest.TestCase):
                 mock.patch.object(
                     self.mod,
                     "_read_elf_sections",
-                    side_effect=lambda elf, _r: _baseline_sections(rom_used=tight_rom_used),
+                    side_effect=lambda elf, _r: _baseline_sections(),
                 ),
-                mock.patch.object(self.mod, "_read_elf_symbols", side_effect=lambda elf, _n: _baseline_symbols(_prof_of(elf))),
+                mock.patch.object(
+                    self.mod,
+                    "_read_elf_symbols",
+                    side_effect=lambda elf, _n: _baseline_symbols(_prof_of(elf), locale_end=tight_locale_end),
+                ),
             ):
-                with self.assertRaisesRegex(M0bQualificationError, "ROM headroom after full-corpus message storage"):
+                with self.assertRaisesRegex(M0bQualificationError, "upper 32 MiB locale bank headroom"):
                     self.mod.check_built_roms(base, repo_root=ROOT, design_repo=big_stub, render_probe_passed=True)
 
             # 1d. Negative controls (4925817317): missing manuscript roots and missing individual files fail closed.
@@ -446,7 +466,11 @@ class GradoM0bQualificationTests(unittest.TestCase):
                     "SECTIONS {\n"
                     "  .text 0x08000000 : { *(.text) }\n"
                     "  .data : { *(.data) __floating_end = .; }\n"
-                    "  .iwram 0x03005280 (NOLOAD) : {\n"
+                    "  .iwram 0x03005250 (NOLOAD) : {\n"
+                    "    gPermanentFlagBits = .;\n"
+                    "    . = . + 0x20;\n"
+                    "    gChapterFlagBits = .;\n"
+                    "    . = . + 0x10;\n"
                     "    gGMData = .;\n"
                     "    . = . + 0xA4;\n"
                     "    gUnk_78 = .;\n"
@@ -468,18 +492,64 @@ class GradoM0bQualificationTests(unittest.TestCase):
                     with mock.patch.object(
                         self.mod,
                         "_measure_compiler_linker_symbol_sizes",
-                        return_value={"gGMData": 208, "gPermanentFlagBits": 32, "gChapterFlagBits": 16},
+                        return_value={"gGMData": 208},
                     ):
                         real_syms = self.mod._read_elf_symbols(out_elf, nm)
                 self.assertIn("__floating_end", real_syms)
                 self.assertGreaterEqual(real_syms["__floating_end"][0], 0x08000000)
                 self.assertIn("gVal", real_syms)
                 self.assertGreater(real_syms["gVal"][1], 0)
-                # Interior alias gUnk_78 at gGMData + 0xA4 (164 B) must NOT truncate gGMData's
-                # compiler-derived sizeof(struct GMapData) == 208 B (4928256005).
+                # Flag buffers derive exact sizes from owning linker boundaries (4930281440);
+                # gGMData uses compiler sizeof(struct GMapData)==208 despite interior gUnk_78 (4928256005).
+                self.assertEqual(real_syms["gPermanentFlagBits"][1], 32)
+                self.assertEqual(real_syms["gChapterFlagBits"][1], 16)
                 self.assertIn("gGMData", real_syms)
                 self.assertIn("gUnk_78", real_syms)
                 self.assertEqual(real_syms["gGMData"][1], 208)
+
+                # Negative control (4930281440): narrowed 16-byte gPermanentFlagBits linker allocation
+                # must be measured as 16 (not hard-coded 32) and rejected by check_built_roms!
+                (elf_dir / "t_narrow.ld").write_text(
+                    "SECTIONS {\n"
+                    "  .text 0x08000000 : { *(.text) }\n"
+                    "  .data : { *(.data) __floating_end = .; }\n"
+                    "  .iwram 0x03005250 (NOLOAD) : {\n"
+                    "    gPermanentFlagBits = .;\n"
+                    "    . = . + 0x10;\n"
+                    "    gChapterFlagBits = .;\n"
+                    "    . = . + 0x10;\n"
+                    "    gGMData = .;\n"
+                    "    . = . + 0xD0;\n"
+                    "  }\n"
+                    "}\n",
+                    encoding="ascii",
+                )
+                narrow_elf = elf_dir / "t_narrow.elf"
+                subprocess.check_call(
+                    [cc, "-nostdlib", "-no-pie", f"-Wl,-T,{elf_dir / 't_narrow.ld'}", str(elf_dir / "t.c"), "-o", str(narrow_elf)]
+                )
+                if has_arm_toolchain:
+                    narrow_syms = self.mod._read_elf_symbols(narrow_elf, nm)
+                else:
+                    with mock.patch.object(
+                        self.mod,
+                        "_measure_compiler_linker_symbol_sizes",
+                        return_value={"gGMData": 208},
+                    ):
+                        narrow_syms = self.mod._read_elf_symbols(narrow_elf, nm)
+                self.assertEqual(narrow_syms["gPermanentFlagBits"][1], 16)
+                def _narrow_flag_syms(elf_p, _n):
+                    s = _baseline_symbols(_prof_of(elf_p))
+                    s["gPermanentFlagBits"] = narrow_syms["gPermanentFlagBits"]
+                    return s
+                with (
+                    mock.patch.object(self.mod, "verify_rom_header", side_effect=_fake_verify_rom_header),
+                    mock.patch.object(self.mod.subprocess, "run", side_effect=_fake_objcopy_runner(elf_bins)),
+                    mock.patch.object(self.mod, "_read_elf_sections", side_effect=lambda elf, _r: _baseline_sections()),
+                    mock.patch.object(self.mod, "_read_elf_symbols", side_effect=_narrow_flag_syms),
+                ):
+                    with self.assertRaisesRegex(M0bQualificationError, "gPermanentFlagBits.*16.*32"):
+                        self.mod.check_built_roms(base, repo_root=ROOT)
 
             # 2. Negative control: ROM free headroom below M1-M8 reserve must fail loudly.
             with (
@@ -894,6 +964,163 @@ class GradoM0bQualificationTests(unittest.TestCase):
             with self.assertRaisesRegex(M0bQualificationError, "saved blue units.*51 < required Grado campaign peak 55"):
                 self.mod.check_saved_unit_and_worldmap_capacities(
                     td, design_repo=design_over, verify_git_revision=False
+                )
+
+            # 5. Bounded per-turn reinforcement schedule T3..T62 (60 waves + 1 initial = 61 > 50)
+            #    must be derived from the turn range (not guessed as 4) and fail closed (4930281349).
+            design_r60 = _make_complete_design_stub(self.mod, td / "design-r60")
+            (design_r60 / "docs/04_chapters/CH00_PROLOGUE.md").write_text(
+                "# CH-00\n"
+                "## C. 地图\n- 初始位置：我军 (1,1)；敌军 (5,5)\n"
+                "## D. 敌军\n"
+                "| 标签 | 兵种 |\n| --- | --- |\n| B | 队长 ×1 |\n\n"
+                "| 编号 | 出现回合 | 出现点 | 每波编成 | AI | 停止条件 |\n"
+                "| --- | --- | --- | --- | --- | --- |\n"
+                "| R1 | 第 3 回合起每回合 | 祭坛 (6,1) | 战士 ×1 | 进攻 | 至 T62 停止 |\n"
+                "## E. 结算\n",
+                encoding="utf-8",
+            )
+            peaks_r60 = self.mod.measure_campaign_unit_and_worldmap_peaks(design_r60, repo_root=td)
+            self.assertEqual(peaks_r60["peak_chapter_red"], 61)
+            with self.assertRaisesRegex(M0bQualificationError, "saved red units.*50 < required Grado campaign peak 61"):
+                self.mod.check_saved_unit_and_worldmap_capacities(
+                    td, design_repo=design_r60, verify_git_revision=False
+                )
+
+            # 6. Delayed-objective periodic reinforcement schedule with only an estimated `预计游玩回合`
+            #    (no enforced wave, turn, or simultaneous-unit cap) MUST fail closed (4930281349, 4931039329).
+            design_unb = _make_complete_design_stub(self.mod, td / "design-unb")
+            (design_unb / "docs/04_chapters/CH00_PROLOGUE.md").write_text(
+                "# CH-00\n"
+                "- 预计游玩回合 / 部署上限：9—10 回合 / 部署上限 8\n"
+                "## C. 地图\n- 初始位置：我军 (1,1)\n"
+                "## D. 敌军\n"
+                "| 标签 | 兵种 |\n| --- | --- |\n| B | 队长 ×1 |\n\n"
+                "| 编号 | 出现回合 | 出现点 | 每波编成 | AI | 停止条件 |\n"
+                "| --- | --- | --- | --- | --- | --- |\n"
+                "| R1 | 第 3 回合起每回合 | 魔核 (6,1) | 幻影 ×1 | 进攻 | 魔核被摧毁即止 |\n"
+                "## E. 结算\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(M0bQualificationError, "lacks an enforced wave, turn, or simultaneous-unit limit"):
+                self.mod.measure_campaign_unit_and_worldmap_peaks(design_unb, repo_root=td)
+
+            # 7. Positive control: periodic summon with an explicit enforced simultaneous-unit cap (`同屏上限 4`)
+            #    is accepted when init + simultaneous cap fits within UNIT_SAVE_AMOUNT_RED (50).
+            (design_unb / "docs/04_chapters/CH00_PROLOGUE.md").write_text(
+                "# CH-00\n"
+                "## C. 地图\n- 初始位置：我军 (1,1)\n"
+                "## D. 敌军\n"
+                "| 标签 | 兵种 |\n| --- | --- |\n| B | 队长 ×1 |\n\n"
+                "| 编号 | 出现回合 | 出现点 | 每波编成 | AI | 停止条件 |\n"
+                "| --- | --- | --- | --- | --- | --- |\n"
+                "| R1 | 第 3 回合起每回合 | 魔核 (6,1) | 幻影 ×1 | 进攻 | 魔核被摧毁即止（同屏上限 4） |\n"
+                "## E. 结算\n",
+                encoding="utf-8",
+            )
+            peaks_sim = self.mod.measure_campaign_unit_and_worldmap_peaks(design_unb, repo_root=td)
+            self.assertEqual(peaks_sim["peak_chapter_red"], 5)
+
+    def test_localized_aggregate_free_space_sums_regional_reserves(self) -> None:
+        """Aggregate remaining headroom = lower_after + upper_after (no double-charge of English, 4930281506)."""
+        real_run = self.mod.subprocess.run
+        with tempfile.TemporaryDirectory(prefix="grado-m0b-agg-") as tmp:
+            base = Path(tmp) / "roms"
+            design_stub = _make_complete_design_stub(self.mod, Path(tmp) / "design")
+            elf_bins: dict[str, bytes] = {}
+            for prof in self.mod.EXPECTED_RELEASE_PROFILES:
+                d = base / "projects/restoration-of-grado" / prof / "release/aapcs"
+                d.mkdir(parents=True)
+                rom_bytes = bytearray(b"\x00" * (EPOCH_ROM_OFFSET + 64))
+                rom_bytes[EPOCH_ROM_OFFSET : EPOCH_ROM_OFFSET + 2] = (256).to_bytes(2, "little")
+                (d / "fireemblem8.gba").write_bytes(rom_bytes)
+                elf = d / "fireemblem8.elf"
+                elf.write_bytes(b"ELF")
+                elf_bins[str(elf)] = bytes(rom_bytes)
+
+            # Set upper_bank_free = M1_TO_M8 reserve + 1.0 MiB and lower_floating_free = 2.0 MiB.
+            # With lower_needed = 1.2 MiB and upper_needed = 0.8 MiB:
+            #   lower_after = 0.8 MiB >= 512 KiB reserve (PASS)
+            #   upper_after = M1_TO_M8 reserve + 0.2 MiB >= M1_TO_M8 reserve (PASS)
+            #   Old bug: rom_free_bytes (upper only) - (1.2 + 0.8 MiB) = M1_TO_M8 reserve - 1.0 MiB (FALSE FAIL!)
+            #   Fixed: lower_after + upper_after = M1_TO_M8 reserve + 1.0 MiB (PASS!)
+            reserve = self.mod.M1_TO_M8_REMAINING_ROM_RESERVE_BYTES
+            upper_free = reserve + 1024 * 1024
+            upper_end = 0x0A000000 - upper_free
+            lower_end = self.mod.FLOATING_ROM_LIMIT - 2 * 1024 * 1024
+
+            fake_storage = {
+                "_design_source": {"revision": "test"},
+                "locales": {"en": 1200 * 1024, "ja": 400 * 1024, "zh-Hans": 400 * 1024},
+            }
+
+            def _fake_breakdown(prof, _st):
+                if prof == "en-backup":
+                    return {
+                        "lower_floating_bytes": 1200 * 1024,
+                        "upper_locale_bank_bytes": 0,
+                        "total_storage_bytes": 1200 * 1024,
+                    }
+                return {
+                    "lower_floating_bytes": 1200 * 1024,
+                    "upper_locale_bank_bytes": 800 * 1024,
+                    "total_storage_bytes": 2000 * 1024,
+                }
+
+            def _fake_run(cmd, *args, **kwargs):
+                if cmd and "objcopy" in str(cmd[0]):
+                    Path(cmd[-1]).write_bytes(elf_bins[str(cmd[-2])])
+                    return mock.Mock(returncode=0, stdout="", stderr="")
+                return real_run(cmd, *args, **kwargs)
+
+            with (
+                mock.patch.object(
+                    self.mod,
+                    "verify_rom_header",
+                    side_effect=lambda p, **kw: {
+                        "title": "GRADO RESTOR",
+                        "game_code": "BE8E",
+                        "size": 32 * 1024 * 1024,
+                        "metadata": {
+                            "config_fingerprint": f"fp-{p.parents[2].name}",
+                            "enabled_locale_mask": (
+                                0x07 if p.parents[2].name == "primary"
+                                else 0x01 if p.parents[2].name == "en-backup"
+                                else 0x03 if p.parents[2].name == "ja-backup"
+                                else 0x05
+                            ),
+                            "default_locale": "en",
+                            "default_locale_id": 0,
+                        },
+                    },
+                ),
+                mock.patch.object(self.mod.subprocess, "run", side_effect=_fake_run),
+                mock.patch.object(
+                    self.mod,
+                    "_read_elf_sections",
+                    side_effect=lambda elf, _r: _baseline_sections(),
+                ),
+                mock.patch.object(
+                    self.mod,
+                    "_read_elf_symbols",
+                    side_effect=lambda elf, _n: _baseline_symbols(
+                        elf.parents[2].name, floating_end=lower_end, locale_end=upper_end
+                    ),
+                ),
+                mock.patch.object(self.mod, "measure_full_corpus_message_storage", return_value=fake_storage),
+                mock.patch.object(self.mod, "compute_profile_full_corpus_storage", side_effect=_fake_breakdown),
+                mock.patch.object(
+                    self.mod,
+                    "check_saved_unit_and_worldmap_capacities",
+                    return_value={"status": "ok"},
+                ),
+            ):
+                rep = self.mod.check_built_roms(base, repo_root=ROOT, design_repo=design_stub)
+                prim = rep["profiles"]["primary"]
+                self.assertEqual(
+                    prim["rom_free_after_full_corpus_bytes"],
+                    prim["lower_floating_free_after_full_corpus_bytes"]
+                    + prim["upper_bank_free_after_full_corpus_bytes"],
                 )
 
 
