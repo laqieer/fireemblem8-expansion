@@ -2,7 +2,7 @@
   "checkpoints": [
     {
       "frame": 900,
-      "framebuffer_hash": "fnv1a64-rgb24:bb6574f44f938039",
+      "framebuffer_hash": "fnv1a64-rgb24:763757948d5f4252",
       "name": "dialog-shown",
       "probes": [],
       "sram_hash": "fnv1a64-sram:cf00cfe068119bc5"
@@ -23,5 +23,11 @@
     }
   ],
   "format_version": 2,
+  "rom": {
+    "game_code": "BE8E",
+    "sha1": "f396b186c3e7c85f728510845720b0b780e4165a",
+    "size": 16777216,
+    "title": "FIREEMBLEM2E"
+  },
   "scenario": "savecompat-dialog-back"
 }

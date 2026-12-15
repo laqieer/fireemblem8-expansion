@@ -4919,6 +4919,45 @@ class RendererQualificationTests(unittest.TestCase):
                         ctx, target_count=16, return_renderer_observations=True
                     )
 
+            # PR #531 Round-40 regressions:
+            # (a) Unconditional ClearText in outer scope dominates draw inside nested if-block (4926577821)
+            # (b) goto bypassing ClearText to a later label retains unknown cursor and fails closed (4926577756)
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawNestedAfterClear(int flag) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    Text_DrawString(&th, \"A\");\n"
+                "    ClearText(&th);\n"
+                "    if (flag) {\n"
+                "        Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "    }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r40 = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r40["direct_system_widths"].get(1), 16)
+
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawGotoBypassesClear(int flag) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 2);\n"
+                "    Text_DrawString(&th, \"A\");\n"
+                "    if (flag) goto draw;\n"
+                "    ClearText(&th);\n"
+                "draw:\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unproven Text cursor/remaining capacity"):
+                validate_compiled_references(
+                    ctx, target_count=16, return_renderer_observations=True
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

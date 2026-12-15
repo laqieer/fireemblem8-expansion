@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 39
+OBSERVATION_SCHEMA_VERSION = 40
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -6442,15 +6442,40 @@ def _parse_tree_original(
             elif th_fn in _TEXT_DRAW_ADVANCE_FNS:
                 text_cursor_events.append((th_m.start(), hkey, "draw", None))
 
-        def _parse_centered_pos_width(expr_txt: str) -> int | None:
-            """Recognize GetStringTextCenteredPos(width, str) where rendered text fits within width."""
-            cleaned = expr_txt.strip()
+        def _parse_centered_pos_width(expr_txt: str) -> tuple[int, int] | None:
+            """Recognize [base_x +] (cast)GetStringTextCenteredPos(width, str) -> (base_x, width)."""
+            cleaned, _, _ = _strip_tree_casts_checked(
+                expr_txt.strip(),
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
             m_cp = re.match(r"^GetStringTextCenteredPos\s*\((.*)\)$", cleaned, re.DOTALL)
-            if not m_cp:
+            if m_cp:
+                cp_args = _split_top_level(m_cp.group(1), ",")
+                if len(cp_args) >= 1:
+                    w = _parse_int_lit_simple(cp_args[0])
+                    if w is not None:
+                        return (0, w)
                 return None
-            cp_args = _split_top_level(m_cp.group(1), ",")
-            if len(cp_args) >= 1:
-                return _parse_int_lit_simple(cp_args[0])
+            # Also handle `base_x + (cast)GetStringTextCenteredPos(width, str)` or reversed sum.
+            sum_parts = _split_top_level(cleaned, "+")
+            if len(sum_parts) == 2:
+                for p_base, p_call in ((sum_parts[0], sum_parts[1]), (sum_parts[1], sum_parts[0])):
+                    b_val = _parse_int_lit_simple(p_base)
+                    if b_val is None:
+                        continue
+                    c_clean, _, _ = _strip_tree_casts_checked(
+                        p_call.strip(),
+                        plain_char_signed=plain_char_signed,
+                        typedef_int_specs=typedef_int_specs,
+                    )
+                    m_sub = re.match(r"^GetStringTextCenteredPos\s*\((.*)\)$", c_clean, re.DOTALL)
+                    if m_sub:
+                        cp_args = _split_top_level(m_sub.group(1), ",")
+                        if len(cp_args) >= 1:
+                            w = _parse_int_lit_simple(cp_args[0])
+                            if w is not None:
+                                return (b_val, w)
             return None
 
         def _is_disjoint_if_else(ev_pos: int, target_pos: int) -> bool:
@@ -6485,7 +6510,8 @@ def _parse_tree_original(
                 return False
             ev_sc = _enclosing_scopes(scopes, ev_pos)
             tgt_sc = _enclosing_scopes(scopes, target_pos)
-            if len(ev_sc) > len(tgt_sc) or ev_sc != tgt_sc[: len(ev_sc)]:
+            # _enclosing_scopes returns innermost-first, so an ancestor scope is a suffix (4926577821).
+            if len(ev_sc) > len(tgt_sc) or ev_sc != tgt_sc[len(tgt_sc) - len(ev_sc) :]:
                 return False
             stmt_sep = max(
                 masked_block.rfind(";", 0, ev_pos),
@@ -6495,8 +6521,12 @@ def _parse_tree_original(
             prefix = masked_block[stmt_sep + 1 : ev_pos]
             if re.search(r"\b(?:if|else|for|while|do|switch)\b|\?", prefix):
                 return False
+            between = masked_block[ev_pos:target_pos]
+            # Any label (C label or GCC <D.xxxx>:) between ev_pos and target_pos allows
+            # a jump (goto/switch/loop back-edge) to bypass ev_pos (4926577756).
+            if re.search(r"(?:^|[;{}]\s*)(?:<[^>]+>|[A-Za-z_]\w*)\s*:(?!:)", between, re.MULTILINE):
+                return False
             if re.search(r"\b(?:case|default)\b", prefix):
-                between = masked_block[ev_pos:target_pos]
                 if re.search(r"\b(?:case|default|break|return|goto)\b", between):
                     return False
             return True
@@ -6513,10 +6543,10 @@ def _parse_tree_original(
             has_explicit_x: bool,
         ) -> int | None:
             explicit_x = _parse_int_lit_simple(explicit_x_expr) if (has_explicit_x and explicit_x_expr is not None) else None
-            centered_w = _parse_centered_pos_width(explicit_x_expr) if (has_explicit_x and explicit_x is None and explicit_x_expr is not None) else None
+            centered_spec = _parse_centered_pos_width(explicit_x_expr) if (has_explicit_x and explicit_x is None and explicit_x_expr is not None) else None
             if has_explicit_x and explicit_x is not None and explicit_x < 0:
                 return -1
-            if has_explicit_x and centered_w is not None and centered_w < 0:
+            if has_explicit_x and centered_spec is not None and (centered_spec[0] < 0 or centered_spec[1] < 0):
                 return -1
             reaching_allocs: list[tuple[int, int | None]] = []
             for apos, ahkey, apx in text_alloc_events:
@@ -6538,10 +6568,11 @@ def _parse_tree_original(
                 if has_explicit_x:
                     if explicit_x is not None:
                         rem = apx - explicit_x
-                    elif centered_w is not None:
-                        if centered_w > apx:
+                    elif centered_spec is not None:
+                        c_base, c_w = centered_spec
+                        if c_base + c_w > apx:
                             return -1
-                        rem = min(apx, centered_w)
+                        rem = min(apx - c_base, c_w)
                     else:
                         return _UNKNOWN_TEXT_CURSOR_SENTINEL
                 else:
@@ -6579,10 +6610,10 @@ def _parse_tree_original(
             if enc_fn == "PutDrawText" and len(enc_args) >= 5:
                 x_expr = enc_args[3]
                 x_val = _parse_int_lit_simple(x_expr)
-                centered_w = _parse_centered_pos_width(x_expr) if x_val is None else None
+                centered_spec = _parse_centered_pos_width(x_expr) if x_val is None else None
                 if x_val is not None and x_val < 0:
                     return -1
-                if centered_w is not None and centered_w < 0:
+                if centered_spec is not None and (centered_spec[0] < 0 or centered_spec[1] < 0):
                     return -1
                 if _is_null_text_handle(enc_args[0]):
                     tw = _parse_int_lit_simple(enc_args[4])
@@ -6593,8 +6624,9 @@ def _parse_tree_original(
                     alloc_px = tw * 8
                     if x_val is not None:
                         return alloc_px - x_val
-                    if centered_w is not None:
-                        return -1 if centered_w > alloc_px else min(alloc_px, centered_w)
+                    if centered_spec is not None:
+                        c_base, c_w = centered_spec
+                        return -1 if c_base + c_w > alloc_px else min(alloc_px - c_base, c_w)
                     return _UNKNOWN_TEXT_CURSOR_SENTINEL
                 hkey = _norm_text_handle(enc_args[0])
                 if not hkey:
