@@ -527,6 +527,11 @@ static void RunEventScript(const EventScr * scr)
         sGameOverCalls++;
         return;
     }
+    if (scr == (const EventScr *)EventScr_CommonPrep)
+    {
+        gPlaySt.chapterStateBits &= ~PLAY_FLAG_PREPSCREEN;
+        return;
+    }
 
     while (1)
     {
@@ -1236,7 +1241,8 @@ static void RunTestCh14Village(void)
  *   3. Temple arrival AREA(0, 14..16, 4..6) for both direct envoy and rescue-carried envoy.
  *   4. Independent Natasha/Knoll at-event absence through REAL EventScr_GradoCh15_Ending bytecode.
  *   5. NEGATIVE escort failure (envoy dies -> battle defeat flag + AFEV post-action GameOver +
- *      Turn-8/DefeatAll/Seize Ending refusal -> EVFLAG_GAMEOVER, NO CLEAR, NO MNC2)! */
+ *      Turn-9/DefeatAll/Seize Ending refusal -> EVFLAG_GAMEOVER, NO CLEAR, NO MNC2), plus
+ *      full 8-turn deadline regression (goalWindowEndTurnNumber == 9, Turn 8 does NOT end, Turn 9 does)! */
 static void RunTestCh15DualChoice(void)
 {
     static const u16 kMedConfMsg[4] = {
@@ -1354,7 +1360,7 @@ static void RunTestCh15DualChoice(void)
             GradoCh15_ApplyRaustenMedChoice(GRADO_RAUSTEN_MED_LIMITED);
             GradoCh15_ApplyRaustenDataChoice(GRADO_RAUSTEN_DATA_JOINT);
 
-            /* Escort envoy to temple hall (15,5) before Turn-8 / Ending! */
+            /* Escort envoy to temple hall (15,5) before Turn-9 (8-turn) / Ending! */
             {
                 struct Unit * envoy = GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY);
                 envoy->xPos = 15; envoy->yPos = 5;
@@ -1446,16 +1452,26 @@ static void RunTestCh15DualChoice(void)
     EXPECT(GradoState_ReadSymbol(GRADO_STATE_RAUSTEN_DATA, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == GRADO_RAUSTEN_DATA_JOINT);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH15_DATA_KNOLL_ABSENT, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == 1);
 
-    /* 5. Finding 3 (4936952200): ALIVE-BUT-UNESCORTED envoy at spawn (6,5):
+    /* 5. Finding 3 (4936952200) + Round-3 Finding 1 (4937676426):
+     *    Defense objective displays goalWindowEndTurnNumber - 1 (src/player_interface.c:1616,1642),
+     *    so "8 turns" requires goalWindowEndTurnNumber == 9 and ending turn event at blue Turn 9!
      *    (a) Mid-chapter negotiation (Turn 2) still works (alive-only check preserved);
      *    (b) Seize at (15,5) is hidden via UnitActionMenu_CanSeize until envoy arrives;
      *    (c) DefeatAll (EVFLAG_DEFEAT_ALL) does NOT end early, record SAFE/CLEAR, or advance;
      *        once envoy reaches temple hall (15,5), DefeatAll immediately completes & advances to CH-16!
-     *    (d) Turn-8 expiration without arrival triggers GameOver (NO SAFE, NO CLEAR, NO MNC2);
+     *    (d) Turn 8 does NOT end the chapter (full 8th player phase allowed); Turn 9 expiration
+     *        without arrival triggers GameOver (NO SAFE, NO CLEAR, NO MNC2), while Turn 9 with
+     *        envoy arrived completes the chapter & advances to CH-16!
      *    (e) Direct GradoCh15_RecordClear() without arrival refuses to record SAFE or CLEAR! */
     {
         struct Unit * amelia;
         struct Unit * envoy;
+        const struct ROMChapterData * ch15Data = GetROMChapterStruct(GRADO_CHAPTER_CH15);
+
+        EXPECT(ch15Data != NULL);
+        EXPECT(ch15Data->goalWindowDataType == GOAL_TYPE_DEFENSE);
+        EXPECT(ch15Data->goalWindowEndTurnNumber == 9);
+        EXPECT(ch15Data->goalWindowEndTurnNumber - 1 == 8);
 
         /* (a)+(b)+(c): Alive unescorted envoy on DefeatAll path, then arrives at temple to win */
         ResetTestWorld(GRADO_CHAPTER_CH15, 0, 1);
@@ -1499,13 +1515,23 @@ static void RunTestCh15DualChoice(void)
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH15_ENVOY_SAFE, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == 1);
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH15_CLEAR, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == 1);
 
-        /* (d): Turn-8 expiration with alive-but-unescorted envoy at (6,5) -> GameOver, NO SAFE/CLEAR/MNC2! */
+        /* (d1): Turn 8 MUST NOT end CH-15 (unescorted envoy still gets 8th player phase);
+         *       Turn 9 expiration with alive-but-unescorted envoy at (6,5) -> GameOver, NO SAFE/CLEAR/MNC2! */
         ResetTestWorld(GRADO_CHAPTER_CH15, 0, 1);
         GradoCh15_InitOpeningState();
         envoy = GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY);
         EXPECT(envoy != NULL && envoy->xPos == 6 && envoy->yPos == 5 && GradoCh15_IsEnvoyAlive() == TRUE);
         ResetEventTrace();
-        EXPECT(DispatchTurnEvents(GRADO_CHAPTER_CH15, 8, FACTION_BLUE) == 1);
+        EXPECT(DispatchTurnEvents(GRADO_CHAPTER_CH15, 8, FACTION_BLUE) == 0);
+        EXPECT(!CheckFlag(EVFLAG_GAMEOVER));
+        EXPECT(!CheckFlag(EVFLAG_WIN));
+        EXPECT(sGameOverCalls == 0);
+        EXPECT(sMenuCallCount == 0);
+        EXPECT(sMnc2Count == 0);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH15_ENVOY_SAFE, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == 0);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH15_CLEAR, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == 0);
+
+        EXPECT(DispatchTurnEvents(GRADO_CHAPTER_CH15, 9, FACTION_BLUE) == 1);
         EXPECT(CheckFlag(EVFLAG_GAMEOVER));
         EXPECT(!CheckFlag(EVFLAG_WIN));
         EXPECT(sGameOverCalls == 1);
@@ -1514,7 +1540,27 @@ static void RunTestCh15DualChoice(void)
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH15_ENVOY_SAFE, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == 0);
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH15_CLEAR, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == 0);
 
+        /* (d2): Even when envoy has already reached temple (15,5), Turn 8 does NOT end early,
+         *       and Turn 9 completes the chapter & advances to CH-16! */
+        ResetTestWorld(GRADO_CHAPTER_CH15, 0, 1);
+        GradoCh15_InitOpeningState();
+        envoy = GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY);
+        envoy->xPos = 15; envoy->yPos = 5;
+        ResetEventTrace();
+        EXPECT(DispatchTurnEvents(GRADO_CHAPTER_CH15, 8, FACTION_BLUE) == 0);
+        EXPECT(sMnc2Count == 0 && !CheckFlag(EVFLAG_GAMEOVER));
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH15_CLEAR, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == 0);
+        PushMenuSelect(1); PushMenuSelect(0); /* MED = LIMITED */
+        PushMenuSelect(1); PushMenuSelect(0); /* DATA = JOINT */
+        EXPECT(DispatchTurnEvents(GRADO_CHAPTER_CH15, 9, FACTION_BLUE) == 1);
+        EXPECT(sGameOverCalls == 0 && !CheckFlag(EVFLAG_GAMEOVER));
+        EXPECT(sMnc2Count == 1 && sLastMnc2Chapter == GRADO_CHAPTER_CH16);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH15_ENVOY_SAFE, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH15_CLEAR, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+
         /* (e): Direct GradoCh15_RecordClear() with alive-but-unescorted envoy refuses SAFE/CLEAR! */
+        ResetTestWorld(GRADO_CHAPTER_CH15, 0, 1);
+        GradoCh15_InitOpeningState();
         ClearFlag(EVFLAG_GAMEOVER);
         GradoCh15_RecordClear();
         EXPECT(CheckFlag(EVFLAG_GAMEOVER));
@@ -1546,7 +1592,7 @@ static void RunTestCh15DualChoice(void)
         EXPECT(!CheckFlag(EVFLAG_WIN));
         EXPECT(sGameOverCalls >= 1);
 
-        /* (c) Turn-8 / DefeatAll / Seize Ending with dead envoy REFUSES victory and NEVER executes MNC2! */
+        /* (c) Turn-9 / DefeatAll / Seize Ending with dead envoy REFUSES victory and NEVER executes MNC2! */
         ClearFlag(EVFLAG_GAMEOVER);
         SetFlag(EVFLAG_WIN);
         ResetEventTrace();
@@ -1762,6 +1808,61 @@ static void RunTestCh16SouthernFissure(void)
         GradoCh16_RecordClear();
         GradoCh16_RecordClear();
         EXPECT(GradoCh16_CountEvacuated() == 1);
+    }
+
+    /* Round-3 Finding 2 (4937676508): CH-16 Prep-screen save/reload must NOT double-award +500G!
+     * FE8 preserves awarded gold and PLAY_FLAG_PREPSCREEN in WriteGameSave, clears chapter flags
+     * (including EVFLAG_TMP(18)) on reload, replays EventScr_GradoCh16_Opening with PLAY_FLAG_PREPSCREEN
+     * set, then clears PLAY_FLAG_PREPSCREEN on Prep exit before calling the post-Prep initializer. */
+    {
+        int cycle;
+        struct GradoStateLoadDiagnostic diag;
+
+        ResetTestWorld(GRADO_CHAPTER_CH16, 0, 1);
+        ResetTestSram();
+        GradoState_WriteSymbol(GRADO_STATE_WYVERN, GRADO_CHAPTER_CH16, GRADO_WYVERN_SHIELD);
+        gPlaySt.partyGoldAmount = 1000;
+
+        /* Fresh entry: real EventScr_GradoCh16_Opening pays +500G exactly once (pre-Prep pays, post-Prep skips). */
+        ResetEventTrace();
+        RunEventScript(gGradoCh16Events.beginningSceneEvents);
+        EXPECT(gPlaySt.partyGoldAmount == 1500);
+        EXPECT(CheckFlag(EVFLAG_TMP(18)));
+
+        for (cycle = 0; cycle < 2; cycle++)
+        {
+            int ui;
+            /* Enter Prep screen -> FE8 sets PLAY_FLAG_PREPSCREEN and saves via WriteGameSave.
+             * On host, WriteGameSavePackedUnit reads pClassData->number even for empty slots
+             * whose prior ReadGameSave set pClassData = GetClassData(0) == NULL (BIOS-readable on GBA). */
+            for (ui = 0; ui < 62; ui++)
+            {
+                if (gUnitArrayBlue[ui].pClassData == NULL)
+                    gUnitArrayBlue[ui].pClassData = &sTestClassData[0];
+            }
+            gPlaySt.chapterStateBits |= PLAY_FLAG_PREPSCREEN;
+            WriteGameSave(SAVE_ID_GAME0);
+
+            /* Reload Prep save: FE8 clears chapter flags (wiping EVFLAG_TMP(18)) and replays opening. */
+            memset(&gPlaySt, 0, sizeof(gPlaySt));
+            memset(gPermanentFlagBits, 0, sizeof(gPermanentFlagBits));
+            memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+            InitUnits();
+            EXPECT(GradoState_LoadNativeSave(GRADO_LOAD_NORMAL, SAVE_ID_GAME0, &diag) == GRADO_STATE_LOAD_VALID);
+            EXPECT((gPlaySt.chapterStateBits & PLAY_FLAG_PREPSCREEN) != 0);
+            EXPECT(!CheckFlag(EVFLAG_TMP(18)));
+            EXPECT(gPlaySt.partyGoldAmount == 1500);
+            EXPECT(GradoState_ReadSymbol(GRADO_STATE_WYVERN, GRADO_CHAPTER_CH16, &val) == GRADO_STATE_VALUE_VALID
+                && val == GRADO_WYVERN_SHIELD);
+
+            /* Replay full EventScr_GradoCh16_Opening (pre-Prep skips & sets EVFLAG_TMP(18);
+             * CommonPrep clears PLAY_FLAG_PREPSCREEN; post-Prep sees EVFLAG_TMP(18) and also skips!). */
+            ResetEventTrace();
+            RunEventScript(gGradoCh16Events.beginningSceneEvents);
+            EXPECT(gPlaySt.partyGoldAmount == 1500);
+            EXPECT(CheckFlag(EVFLAG_TMP(18)));
+            EXPECT((gPlaySt.chapterStateBits & PLAY_FLAG_PREPSCREEN) == 0);
+        }
     }
 
     /* Reload main SRAM check (using 2-evacuated clear state) */

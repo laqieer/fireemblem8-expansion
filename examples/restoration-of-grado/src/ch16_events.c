@@ -104,11 +104,16 @@ void GradoCh16_InitOpeningState(void)
             && data == GRADO_RAUSTEN_DATA_RETAIN)
             GradoM4_LoadEnemyUnits(sGradoCh16RetainedDataExtra, GRADO_CHAPTER_CH16);
     }
-    if (!CheckFlag(EVFLAG_TMP(18))
-        && GradoState_ReadSymbol(GRADO_STATE_WYVERN, GRADO_CHAPTER_CH16, &wyv) == GRADO_STATE_VALUE_VALID
-        && wyv == GRADO_WYVERN_SHIELD)
+    /* When reloading a Prep-screen save, FE8 clears chapter flags and replays
+     * the opening event with PLAY_FLAG_PREPSCREEN already set in gPlaySt; do
+     * not pay the airlift morale bonus again while still setting EVFLAG_TMP(18)
+     * so the post-Prep initializer cannot pay it either. */
+    if (!CheckFlag(EVFLAG_TMP(18)))
     {
-        gPlaySt.partyGoldAmount += 500;
+        if ((gPlaySt.chapterStateBits & PLAY_FLAG_PREPSCREEN) == 0
+            && GradoState_ReadSymbol(GRADO_STATE_WYVERN, GRADO_CHAPTER_CH16, &wyv) == GRADO_STATE_VALUE_VALID
+            && wyv == GRADO_WYVERN_SHIELD)
+            gPlaySt.partyGoldAmount += 500;
         SetFlag(EVFLAG_TMP(18));
     }
 

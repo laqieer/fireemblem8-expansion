@@ -160,7 +160,7 @@ void GradoCh15_CheckEscortOutcome(void)
     gEventSlots[EVT_SLOT_C] = 1;
 }
 
-/* Turn-8 / ending escort gate: requires the envoy to be alive AND have reached the temple hall. */
+/* Turn-9 (after 8 full turns) / ending escort gate: requires the envoy to be alive AND have reached the temple hall. */
 void GradoCh15_CheckEndingEscortArrived(void)
 {
     if (!GradoCh15_HasEnvoyArrivedAtTemple())
@@ -176,7 +176,7 @@ void GradoCh15_CheckEndingEscortArrived(void)
 
 /* DefeatAll escort gate:
  *   - 2: envoy dead -> Game Over
- *   - 0: envoy alive but unescorted -> keep chapter active until temple arrival or Turn 8
+ *   - 0: envoy alive but unescorted -> keep chapter active until temple arrival or Turn 9 (8-turn deadline)
  *   - 1: envoy alive and arrived at temple -> allow chapter victory */
 void GradoCh15_CheckDefeatAllEscort(void)
 {
@@ -669,7 +669,7 @@ LABEL(0xFF)
 static CONST_DATA EventListScr sGradoCh15TurnEvents[] = {
     TURN(EVFLAG_TMP(22), EventScr_GradoCh15_MidNegotiation, 2, 0, FACTION_BLUE)
     TURN(0, EventScr_GradoCh15_Turn4Omen, 4, 0, FACTION_BLUE)
-    TURN(0, EventScr_GradoCh15_Ending, 8, 0, FACTION_BLUE)
+    TURN(0, EventScr_GradoCh15_Ending, 9, 0, FACTION_BLUE)
     END_MAIN
 };
 static CONST_DATA EventListScr sGradoCh15CharEvents[] = {
