@@ -570,6 +570,18 @@
         "watermark": {"$ref": "#/$defs/integer"},
         "full_run_id": {"$ref": "#/$defs/nullablePositive"},
         "full_attempt": {"$ref": "#/$defs/nullablePositive"},
+        "prior_full_attempts": {
+          "type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true,
+          "items": {
+            "allOf": [
+              {"$ref": "#/$defs/run"},
+              {"properties": {
+                "status": {"const": "completed"},
+                "conclusion": {"enum": ["action_required", "cancelled", "failure", "stale", "startup_failure", "timed_out"]}
+              }}
+            ]
+          }
+        },
         "local_validation": {"$ref": "#/$defs/coordinatorLocal"},
         "intake_control": {
           "$ref": "#/$defs/pilotControl",
@@ -582,6 +594,13 @@
           "then": {"properties": {
             "dispatch_requested_at": {"$ref": "#/$defs/time"},
             "full_run_id": {"$ref": "#/$defs/positive"}, "full_attempt": {"$ref": "#/$defs/positive"}
+          }}
+        },
+        {
+          "if": {"required": ["prior_full_attempts"]},
+          "then": {"properties": {
+            "full_run_id": {"$ref": "#/$defs/positive"},
+            "full_attempt": {"type": "integer", "minimum": 2, "maximum": 9223372036854775807}
           }}
         },
         {

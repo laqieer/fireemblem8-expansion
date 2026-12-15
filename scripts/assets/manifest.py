@@ -2655,6 +2655,54 @@ def render_portrait_symbols(records):
     return "".join(lines)
 
 
+def _pack_tile_4bpp(rows, tile_x, tile_y):
+    out = bytearray()
+    for row in rows[tile_y:tile_y + 8]:
+        for column in range(tile_x, tile_x + 8, 2):
+            out.append(row[column] | (row[column + 1] << 4))
+    return bytes(out)
+
+
+def _pack_portrait_tileset_2d(rows, frames):
+    """Pack an 80x72 portrait + 32x16 blink frames into FE8's 32x4 (128-tile) 2D VRAM layout.
+
+    Matches src/face.c (gSprite_Face80x72, FaceBlink_PutEyeSprite, FaceMouth_Loop)
+    and graphics/misc/gBattleForecast_0.tsa.bin:
+      - Center 64x32 top (cols 1..8, rows 0..3)   -> 2D cols 0..7,   rows 0..3 (0x00..0x67)
+      - Center 64x32 mid (cols 1..8, rows 4..7)   -> 2D cols 8..15,  rows 0..3 (0x08..0x6F)
+      - Bottom row center-left  (cols 1..4, row 8) -> 0x10..0x13
+      - Bottom row center-right (cols 5..8, row 8) -> 0x50..0x53
+      - Left shoulder strip  (col 0, rows 6..8)    -> 0x15, 0x35, 0x55
+      - Right shoulder strip (col 9, rows 6..8)    -> 0x16, 0x36, 0x56
+      - eyeOpen   (4x2 tiles)                      -> 0x18..0x1B, 0x38..0x3B
+      - eyeClosed (4x2 tiles)                      -> 0x58..0x5B, 0x78..0x7B
+      - mouthClosed (4x2 tiles)                    -> 0x1C..0x1F, 0x3C..0x3F
+        (rendered directly by BG PutFace80x72_* and safely overwritten in OBJ
+         VRAM at runtime by FaceMouth_Loop).
+    """
+    tiles = [b"\x00" * 32] * 128
+    mx, my, _, _ = frames["main"]
+    for ty in range(4):
+        for tx in range(8):
+            tiles[ty * 32 + tx] = _pack_tile_4bpp(rows, mx + (tx + 1) * 8, my + ty * 8)
+            tiles[ty * 32 + (tx + 8)] = _pack_tile_4bpp(rows, mx + (tx + 1) * 8, my + (ty + 4) * 8)
+    for tx in range(4):
+        tiles[0x10 + tx] = _pack_tile_4bpp(rows, mx + (tx + 1) * 8, my + 8 * 8)
+        tiles[0x50 + tx] = _pack_tile_4bpp(rows, mx + (tx + 5) * 8, my + 8 * 8)
+    for idx, src_row in enumerate((6, 7, 8)):
+        tiles[idx * 32 + 0x15] = _pack_tile_4bpp(rows, mx, my + src_row * 8)
+        tiles[idx * 32 + 0x16] = _pack_tile_4bpp(rows, mx + 9 * 8, my + src_row * 8)
+    eox, eoy, _, _ = frames["eyeOpen"]
+    ecx, ecy, _, _ = frames["eyeClosed"]
+    mcx, mcy, _, _ = frames["mouthClosed"]
+    for dy in range(2):
+        for dx in range(4):
+            tiles[dy * 32 + 0x18 + dx] = _pack_tile_4bpp(rows, eox + dx * 8, eoy + dy * 8)
+            tiles[(dy + 2) * 32 + 0x18 + dx] = _pack_tile_4bpp(rows, ecx + dx * 8, ecy + dy * 8)
+            tiles[dy * 32 + 0x1C + dx] = _pack_tile_4bpp(rows, mcx + dx * 8, mcy + dy * 8)
+    return b"".join(tiles)
+
+
 def portrait_component_outputs(records, out_dir):
     outputs = {}
     for record in _portrait_records(records):
@@ -2667,6 +2715,7 @@ def portrait_component_outputs(records, out_dir):
         main = _pack_4bpp(rows, *frames["main"])
         chibi = _pack_4bpp(rows, *frames["minimug"])
         eyes = _pack_4bpp(rows, *frames["eyeOpen"]) + _pack_4bpp(rows, *frames["eyeClosed"])
+        tileset_2d = _pack_portrait_tileset_2d(rows, frames)
         mouth_closed = _pack_4bpp(rows, *frames["mouthClosed"])
         mouth_open = _pack_4bpp(rows, *frames["mouthOpen"])
         mouth = (mouth_open + mouth_open + mouth_closed) * 2
@@ -2676,12 +2725,10 @@ def portrait_component_outputs(records, out_dir):
             value = ((red >> 3) | ((green >> 3) << 5) | ((blue >> 3) << 10))
             palette_bytes.extend(value.to_bytes(2, "little"))
         palette_bytes.extend(b"\0" * (32 - len(palette_bytes)))
-        # The face renderer decompresses img; it reads eye tiles after the
-        # 80x72 main image, so the generated stream packs them contiguously.
         for name, data in (
             (files["main"], main), (files["chibi"], chibi), (files["eyes"], eyes),
             (files["mouth"], mouth), (files["palette"], bytes(palette_bytes)),
-            (files["tileset_lz"], _gba_lz77(main + eyes)),
+            (files["tileset_lz"], _gba_lz77(tileset_2d)),
             (files["chibi_lz"], _gba_lz77(chibi)),
         ):
             outputs[os.path.join(out_dir, name)] = data

@@ -2,12 +2,13 @@
 Issue #6 starter-feature runtime scenarios (reuses the issue #13 gba-playtest
 harness; no new framework).
 
-Schema/pointer-audit checks always run. The libmGBA runtime verifications run
-only when the Make gates point at built modern ROMs (the starter runtime gate
-does this after building the dedicated starter-foundation profile ROM and the
-default ROM);
-otherwise they skip, exactly like the other modern-ROM scenario tests that
-skip when the ROM has not been built.
+Schema/pointer-audit checks (StarterHookScenarioSchemaTests) always run,
+including in host-only mode. The ELF probe-binding checks
+(StarterProbeBindingTests) and libmGBA runtime verifications
+(StarterHookRuntimeTests) are Category B live-artifact classes guarded by
+tests/host_mode.py: they skip before probing any repository ROM/ELF in
+host-only mode, and in normal mode run when the corresponding built modern
+ELFs/ROMs exist (skipping explicitly when artifacts are absent).
 """
 
 import os
@@ -72,79 +73,6 @@ class StarterHookScenarioSchemaTests(unittest.TestCase):
             fp = self._fingerprint(name)
             self.assertEqual(fp["scenario"], name)
 
-    def test_probe_addresses_bind_to_current_debug_and_release_elves(self):
-        cases = (
-            (
-                "build/expansion-modern-starter/debug/aapcs/fireemblem8.elf",
-                "starter-hook-modern-debug",
-            ),
-            (
-                "build/expansion-modern/debug/aapcs/fireemblem8.elf",
-                "starter-hook-negative-modern-debug",
-            ),
-            (
-                "build/expansion-modern-starter/release/aapcs/fireemblem8.elf",
-                "starter-hook-clean-modern-release",
-            ),
-            (
-                "build/expansion-modern/release/aapcs/fireemblem8.elf",
-                "starter-hook-clean-negative-modern-release",
-            ),
-        )
-        missing = [
-            elf
-            for elf, _ in cases
-            if not (REPO_ROOT / elf).is_file()
-        ]
-        if missing:
-            raise unittest.SkipTest(
-                "starter probe binding ELFs not built: %s" % ", ".join(missing)
-            )
-        for elf, name in cases:
-            check_starter_probe_addresses.check_bindings(
-                REPO_ROOT / elf,
-                SCENARIOS_DIR / (name + ".json"),
-                FINGERPRINTS_DIR / (name + ".json"),
-            )
-
-    def test_danger_overlay_probe_addresses_bind_to_current_elves(self):
-        cases = (
-            (
-                "build/expansion-modern-starter/debug/aapcs/fireemblem8.elf",
-                "starter-danger-overlay-modern-debug",
-            ),
-            (
-                "build/expansion-modern/debug/aapcs/fireemblem8.elf",
-                "starter-danger-overlay-negative-modern-debug",
-            ),
-            (
-                "build/expansion-modern-starter/release/aapcs/fireemblem8.elf",
-                "starter-danger-overlay-modern-release",
-            ),
-            (
-                "build/expansion-modern/release/aapcs/fireemblem8.elf",
-                "starter-danger-overlay-negative-modern-release",
-            ),
-        )
-        missing = [
-            elf
-            for elf, _ in cases
-            if not (REPO_ROOT / elf).is_file()
-        ]
-        if missing:
-            raise unittest.SkipTest(
-                "danger-overlay probe binding ELFs not built: %s" % ", ".join(missing)
-            )
-        for elf, name in cases:
-            check_starter_probe_addresses.check_bindings(
-                REPO_ROOT / elf,
-                SCENARIOS_DIR / (name + ".json"),
-                FINGERPRINTS_DIR / (name + ".json"),
-                symbol="gExpansionDangerOverlayProbe",
-                probe_size=5 * 4,
-                checkpoint_markers=("overlay",),
-            )
-
     def test_probes_are_semantic_scalars_not_pointers(self):
         import json
         for name in (POSITIVE, NEGATIVE):
@@ -172,6 +100,91 @@ class StarterHookScenarioSchemaTests(unittest.TestCase):
             curhp = [p for p in after["probes"] if p["address"] == "0x0202eba7"][0]
             self.assertEqual(int(curhp["value"], 16), 0,
                              "%s enemy must actually die in real combat" % name)
+
+
+@host_mode.live_artifact_testcase("starter probe ELF binding coverage")
+class StarterProbeBindingTests(unittest.TestCase):
+    """Category B (tests/host_mode.py): verify starter probe expressions against
+    built modern debug/release starter and default ELFs."""
+
+    def _check_elf_bindings(self, label, cases, **check_kwargs):
+        resolved = [
+            (host_mode.modern_elf(config, build_root=build_root), name)
+            for build_root, config, name in cases
+        ]
+        missing = [
+            str(elf)
+            for elf, _ in resolved
+            if not elf.is_file()
+        ]
+        if missing:
+            raise unittest.SkipTest(
+                "%s probe binding ELFs not built: %s" % (label, ", ".join(missing))
+            )
+        for elf, name in resolved:
+            check_starter_probe_addresses.check_bindings(
+                elf,
+                SCENARIOS_DIR / (name + ".json"),
+                FINGERPRINTS_DIR / (name + ".json"),
+                **check_kwargs,
+            )
+
+    def test_probe_addresses_bind_to_current_debug_and_release_elves(self):
+        self._check_elf_bindings(
+            "starter",
+            (
+                (
+                    host_mode.MODERN_STARTER_BUILD_ROOT,
+                    "debug",
+                    "starter-hook-modern-debug",
+                ),
+                (
+                    host_mode.MODERN_BUILD_ROOT,
+                    "debug",
+                    "starter-hook-negative-modern-debug",
+                ),
+                (
+                    host_mode.MODERN_STARTER_BUILD_ROOT,
+                    "release",
+                    "starter-hook-clean-modern-release",
+                ),
+                (
+                    host_mode.MODERN_BUILD_ROOT,
+                    "release",
+                    "starter-hook-clean-negative-modern-release",
+                ),
+            ),
+        )
+
+    def test_danger_overlay_probe_addresses_bind_to_current_elves(self):
+        self._check_elf_bindings(
+            "danger-overlay",
+            (
+                (
+                    host_mode.MODERN_STARTER_BUILD_ROOT,
+                    "debug",
+                    "starter-danger-overlay-modern-debug",
+                ),
+                (
+                    host_mode.MODERN_BUILD_ROOT,
+                    "debug",
+                    "starter-danger-overlay-negative-modern-debug",
+                ),
+                (
+                    host_mode.MODERN_STARTER_BUILD_ROOT,
+                    "release",
+                    "starter-danger-overlay-modern-release",
+                ),
+                (
+                    host_mode.MODERN_BUILD_ROOT,
+                    "release",
+                    "starter-danger-overlay-negative-modern-release",
+                ),
+            ),
+            symbol="gExpansionDangerOverlayProbe",
+            probe_size=5 * 4,
+            checkpoint_markers=("overlay",),
+        )
 
 
 @host_mode.live_artifact_testcase("starter-hook runtime coverage")

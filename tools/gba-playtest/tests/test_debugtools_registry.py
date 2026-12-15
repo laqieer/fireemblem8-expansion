@@ -184,10 +184,37 @@ def _defined_symbol_names(obj: Path) -> set:
     return names
 
 
+def _all_object_symbols(obj: Path):
+    """Returns all (name, sym_type) entries from a compiled object file via
+    POSIX `nm -P`, including defined global symbols, defined local/static
+    symbols, and undefined references, without `-a` file entries."""
+    nm = shutil.which("nm")
+    if nm is None:
+        raise unittest.SkipTest("no host 'nm' available")
+    proc = subprocess.run([nm, "-P", str(obj)], capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise AssertionError(
+            f"nm -P {obj} failed (rc={proc.returncode}):\n"
+            f"{proc.stdout}{proc.stderr}"
+        )
+    symbols = []
+    for line in proc.stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and len(parts[1]) == 1:
+            symbols.append((parts[0], parts[1]))
+    return symbols
+
+
 class DebugToolsOverrideIdRegistryTests(unittest.TestCase):
     """Parses every custom debugtools override definition and the live
-    menu_def dispatch ID, reserves #124's planned phase-control block, then
-    compiles them as one switch so duplicate menu-dispatch cases fail in C."""
+    menu_def dispatch ID, reserves #124's phase-control block, verifies
+    uniqueness across all parsed IDs, and compiles them as one GNU C11
+    switch so duplicate menu-dispatch cases fail in C.
+
+    Regex parsing covers the explicit ``DEBUGTOOLS_*_OVERRIDE_ID = <int>``
+    declarations, ``.overrideId = ...`` assignments, and ``overrideId == <int>``
+    dispatch comparisons used by these sources; it does not claim to parse
+    arbitrary C syntax or preprocessor expressions."""
 
     DEBUGTOOLS_SOURCES = (ACTIONS_SRC, TOOLS_SRC, MUSIC_SRC)
     PHASE_CONTROL_OVERRIDE_IDS = {
@@ -198,49 +225,113 @@ class DebugToolsOverrideIdRegistryTests(unittest.TestCase):
         "DEBUGTOOLS_GREEN_BLOCKED_OVERRIDE_ID": 0xFA,
         "DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID": 0xFC,
     }
+    INTEGER_LITERAL_PATTERN = r"0x[0-9A-Fa-f]+|\d+"
+    DECLARATION_RE = re.compile(
+        rf"\b(DEBUGTOOLS_[A-Z0-9_]+_OVERRIDE_ID)\s*=\s*({INTEGER_LITERAL_PATTERN})"
+    )
+    MENU_ASSIGNMENT_RE = re.compile(
+        r"\.overrideId\s*=\s*(DEBUGTOOLS_[A-Z0-9_]+_OVERRIDE_ID)"
+    )
+    MENU_DISPATCH_RE = re.compile(
+        rf"\boverrideId\s*==\s*({INTEGER_LITERAL_PATTERN})"
+    )
 
     @classmethod
     def setUpClass(cls):
         _skip_if_no_host_compiler()
 
-    def test_complete_override_registry_is_unique_and_compilable(self):
-        declaration = re.compile(
-            r"\b(DEBUGTOOLS_[A-Z0-9_]+_OVERRIDE_ID)\s*=\s*(0x[0-9A-Fa-f]+|\d+)"
+    def _find_source_defining(self, constant_name: str) -> Path:
+        pattern = re.compile(rf"\b{re.escape(constant_name)}\s*=")
+        matches = []
+        for source in self.DEBUGTOOLS_SOURCES:
+            text = _strip_c_comments(source.read_text(encoding="utf-8"))
+            if pattern.search(text):
+                matches.append(source)
+        self.assertEqual(
+            len(matches),
+            1,
+            f"expected exactly one debugtools source defining {constant_name}, found {matches}",
         )
-        menu_assignment = re.compile(
-            r"\.overrideId\s*=\s*(DEBUGTOOLS_[A-Z0-9_]+_OVERRIDE_ID)"
+        return matches[0]
+
+    @classmethod
+    def _rewrite_override_assignment(
+        cls,
+        source_text: str,
+        constant_name: str,
+        replacement_assignment: str,
+    ):
+        """Rewrites one live ``<constant_name> = <int>`` assignment outside C
+        comments, tolerating arbitrary whitespace around ``=``, and returns
+        ``(rewritten_text, original_value)``."""
+        pattern = re.compile(
+            r"(/\*.*?\*/|//[^\n]*)"
+            rf"|\b({re.escape(constant_name)})\s*=\s*({cls.INTEGER_LITERAL_PATTERN})",
+            flags=re.DOTALL,
         )
-        menu_dispatch = re.compile(
-            r"\boverrideId\s*==\s*(0x[0-9A-Fa-f]+|\d+)"
+        matched_values = []
+
+        def _replace(match):
+            if match.group(1) is not None:
+                return match.group(1)
+            matched_values.append(int(match.group(3), 0))
+            return replacement_assignment
+
+        rewritten = pattern.sub(_replace, source_text)
+        if len(matched_values) != 1:
+            raise AssertionError(
+                f"expected exactly one live assignment to {constant_name}, "
+                f"found {len(matched_values)}"
+            )
+        return rewritten, matched_values[0]
+
+    def _assert_override_registry_valid(self, *, source_overrides=None):
+        overrides = dict(source_overrides or {})
+        valid_keys = set(self.DEBUGTOOLS_SOURCES) | {MENU_DEF_SRC}
+        unexpected_keys = set(overrides) - valid_keys
+        self.assertEqual(
+            unexpected_keys,
+            set(),
+            f"unexpected source_overrides keys: {sorted(str(k) for k in unexpected_keys)}",
         )
+
         registry = {}
         defined = set()
 
-        for source in self.DEBUGTOOLS_SOURCES:
+        for canonical_source in self.DEBUGTOOLS_SOURCES:
+            source = overrides.get(canonical_source, canonical_source)
             text = _strip_c_comments(source.read_text(encoding="utf-8"))
-            for name, value_text in declaration.findall(text):
+            for name, value_text in self.DECLARATION_RE.findall(text):
                 value = int(value_text, 0)
                 self.assertNotIn(name, registry)
                 registry[name] = value
                 defined.add(name)
 
-            for name in menu_assignment.findall(text):
+            for name in self.MENU_ASSIGNMENT_RE.findall(text):
                 self.assertIn(name, defined, (source, name))
 
+        self.assertIn("DEBUGTOOLS_MUSIC_OVERRIDE_ID", registry)
         self.assertEqual(registry["DEBUGTOOLS_MUSIC_OVERRIDE_ID"], 0xFB)
         self.assertEqual(
-            {name: registry[name] for name in self.PHASE_CONTROL_OVERRIDE_IDS},
+            {name: registry.get(name) for name in self.PHASE_CONTROL_OVERRIDE_IDS},
             self.PHASE_CONTROL_OVERRIDE_IDS,
             "phase-control override constants must own their exact reserved IDs",
         )
 
-        entries = [(name, value) for name, value in registry.items()]
-        entries.extend(
+        menu_def_source = overrides.get(MENU_DEF_SRC, MENU_DEF_SRC)
+        menu_dispatch_entries = [
             (f"MENU_DEF_DISPATCH_{value_text}", int(value_text, 0))
-            for value_text in menu_dispatch.findall(
-                _strip_c_comments(MENU_DEF_SRC.read_text(encoding="utf-8"))
+            for value_text in self.MENU_DISPATCH_RE.findall(
+                _strip_c_comments(menu_def_source.read_text(encoding="utf-8"))
             )
+        ]
+        self.assertTrue(
+            menu_dispatch_entries,
+            f"expected live overrideId dispatch entry in {menu_def_source}",
         )
+
+        entries = [(name, value) for name, value in registry.items()]
+        entries.extend(menu_dispatch_entries)
 
         values = {}
         for name, value in entries:
@@ -261,41 +352,127 @@ class DebugToolsOverrideIdRegistryTests(unittest.TestCase):
                 "{\n"
                 "    switch (value)\n"
                 "    {\n"
-                + "".join(f"        case 0x{value:02X}: return {index};\n"
-                          for index, (_, value) in enumerate(entries))
+                + "".join(
+                    f"        case 0x{value:02X}: return {index};\n"
+                    for index, (_, value) in enumerate(entries)
+                )
                 + "        default: return -1;\n"
                 "    }\n"
                 "}\n",
                 encoding="utf-8",
             )
-            rc, out, _ = _compile(work, source, "debugtools_override_ids.o")
+            rc, out, _ = _compile(
+                work,
+                source,
+                "debugtools_override_ids.o",
+                extra_flags=("-std=gnu11",),
+            )
             self.assertEqual(
                 rc,
                 0,
                 f"compiled override registry contains a duplicate case:\n{out}",
             )
 
-    def test_override_registry_rejects_parsed_phase_constant_collision(self):
-        source = _strip_c_comments(TOOLS_SRC.read_text(encoding="utf-8"))
-        collision = source.replace(
-            "DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID = 0xFC",
-            "DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID = 0xF6",
-            1,
-        )
-        declaration = re.compile(
-            r"\b(DEBUGTOOLS_[A-Z0-9_]+_OVERRIDE_ID)\s*=\s*(0x[0-9A-Fa-f]+|\d+)"
-        )
-        values = {}
-        with self.assertRaisesRegex(AssertionError, "shared by"):
-            for name, value_text in declaration.findall(collision):
-                value = int(value_text, 0)
-                self.assertNotIn(
-                    value,
-                    values,
-                    f"override ID 0x{value:02X} is shared by "
-                    f"{values.get(value)} and {name}",
+        return registry, menu_dispatch_entries
+
+    def test_complete_override_registry_is_unique_and_compilable(self):
+        self._assert_override_registry_valid()
+
+    def test_override_registry_guard_rejects_collisions_and_accepts_equivalent_whitespace(self):
+        # Validate unmodified live sources first so an already-broken tree
+        # fails here too instead of passing a synthetic negative control.
+        registry, menu_dispatch_entries = self._assert_override_registry_valid()
+
+        tools_source = self._find_source_defining("DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID")
+        tools_text = tools_source.read_text(encoding="utf-8")
+        phase_id = self.PHASE_CONTROL_OVERRIDE_IDS["DEBUGTOOLS_TURN_OVERRIDE_ID"]
+        decrement_id = registry["DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID"]
+        existing_override_id = registry["DEBUGTOOLS_UNIT_OVERRIDE_ID"]
+        menu_dispatch_name, menu_dispatch_id = menu_dispatch_entries[0]
+
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+
+            with self.subTest(case="phase_id_collision_0xf6"):
+                mutated_text, original_value = self._rewrite_override_assignment(
+                    tools_text,
+                    "DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID",
+                    f"DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID = 0x{phase_id:02X}",
                 )
-                values[value] = name
+                self.assertNotEqual(original_value, phase_id)
+                mutated_path = work / "debugtools_tools_phase_collision.c"
+                mutated_path.write_text(mutated_text, encoding="utf-8")
+                with self.assertRaisesRegex(AssertionError, "exact reserved IDs"):
+                    self._assert_override_registry_valid(
+                        source_overrides={tools_source: mutated_path}
+                    )
+
+            with self.subTest(case="duplicate_override_id_collision"):
+                convoy_source = self._find_source_defining("DEBUGTOOLS_CONVOY_OVERRIDE_ID")
+                convoy_text = convoy_source.read_text(encoding="utf-8")
+                mutated_text, original_value = self._rewrite_override_assignment(
+                    convoy_text,
+                    "DEBUGTOOLS_CONVOY_OVERRIDE_ID",
+                    f"DEBUGTOOLS_CONVOY_OVERRIDE_ID = 0x{existing_override_id:02X}",
+                )
+                self.assertNotEqual(original_value, existing_override_id)
+                mutated_path = work / "debugtools_tools_dup_override.c"
+                mutated_path.write_text(mutated_text, encoding="utf-8")
+                with self.assertRaisesRegex(AssertionError, "shared by") as ctx:
+                    self._assert_override_registry_valid(
+                        source_overrides={convoy_source: mutated_path}
+                    )
+                self.assertIn("DEBUGTOOLS_UNIT_OVERRIDE_ID", str(ctx.exception))
+                self.assertIn("DEBUGTOOLS_CONVOY_OVERRIDE_ID", str(ctx.exception))
+
+            with self.subTest(case="menu_dispatch_id_collision"):
+                convoy_source = self._find_source_defining("DEBUGTOOLS_CONVOY_OVERRIDE_ID")
+                convoy_text = convoy_source.read_text(encoding="utf-8")
+                mutated_text, original_value = self._rewrite_override_assignment(
+                    convoy_text,
+                    "DEBUGTOOLS_CONVOY_OVERRIDE_ID",
+                    f"DEBUGTOOLS_CONVOY_OVERRIDE_ID = 0x{menu_dispatch_id:02X}",
+                )
+                self.assertNotEqual(original_value, menu_dispatch_id)
+                mutated_path = work / "debugtools_tools_menu_dispatch_collision.c"
+                mutated_path.write_text(mutated_text, encoding="utf-8")
+                with self.assertRaisesRegex(AssertionError, "shared by") as ctx:
+                    self._assert_override_registry_valid(
+                        source_overrides={convoy_source: mutated_path}
+                    )
+                self.assertIn("DEBUGTOOLS_CONVOY_OVERRIDE_ID", str(ctx.exception))
+                self.assertIn(menu_dispatch_name, str(ctx.exception))
+
+            with self.subTest(case="equivalent_whitespace_formatting"):
+                reformatted_text, original_value = self._rewrite_override_assignment(
+                    tools_text,
+                    "DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID",
+                    f"DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID\n        =   0x{decrement_id:02X}",
+                )
+                self.assertEqual(original_value, decrement_id)
+                reformatted_path = work / "debugtools_tools_whitespace.c"
+                reformatted_path.write_text(reformatted_text, encoding="utf-8")
+                self._assert_override_registry_valid(
+                    source_overrides={tools_source: reformatted_path}
+                )
+
+                # Confirm the mutation helper also tolerates equivalent whitespace.
+                collision_from_reformatted, reformatted_value = (
+                    self._rewrite_override_assignment(
+                        reformatted_text,
+                        "DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID",
+                        f"DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID = 0x{phase_id:02X}",
+                    )
+                )
+                self.assertEqual(reformatted_value, decrement_id)
+                collision_path = work / "debugtools_tools_whitespace_collision.c"
+                collision_path.write_text(collision_from_reformatted, encoding="utf-8")
+                with self.assertRaisesRegex(AssertionError, "exact reserved IDs"):
+                    self._assert_override_registry_valid(
+                        source_overrides={tools_source: collision_path}
+                    )
 
 
 class DebugToolsRegistryHostTests(unittest.TestCase):
@@ -764,7 +941,7 @@ class DebugToolsHotkeyCollisionHostTests(unittest.TestCase):
     """Compiles small snippets against the real include/expansion_debugtools.h
     to prove its compile-time #error guards actually fire for both reserved
     soft-reset combos and for a zero mask, and that a legitimate override
-    (and the untouched default) still compile cleanly."""
+    and the untouched default title/map/prep masks still compile cleanly."""
 
     @classmethod
     def setUpClass(cls):
@@ -774,7 +951,7 @@ class DebugToolsHotkeyCollisionHostTests(unittest.TestCase):
         work = Path(tmp_path)
         src = work / "snippet.c"
         src.write_text(body)
-        cmd = [CC, "-c", "-w"] + _include_flags() + [str(src), "-o", str(work / "snippet.o")]
+        cmd = [CC, "-c", "-std=gnu11", "-w"] + _include_flags() + [str(src), "-o", str(work / "snippet.o")]
         proc = subprocess.run(cmd, cwd=str(REPO_ROOT), capture_output=True, text=True)
         return proc.returncode, proc.stdout + proc.stderr
 
@@ -784,7 +961,11 @@ class DebugToolsHotkeyCollisionHostTests(unittest.TestCase):
             rc, out = self._compile_snippet(
                 tmp, '#include "expansion_debugtools.h"\nint main(void) { return 0; }\n'
             )
-            self.assertEqual(rc, 0, f"the untouched default hotkey mask must compile cleanly:\n{out}")
+            self.assertEqual(
+                rc,
+                0,
+                f"the untouched default title/map/prep hotkey masks must compile cleanly:\n{out}",
+            )
 
     def test_zero_mask_rejected(self):
         import tempfile
@@ -901,9 +1082,77 @@ class DebugToolsInternalHeaderCompileTests(unittest.TestCase):
 
 
 class DebugToolsOneEntryPathTests(unittest.TestCase):
-    """Structural (source-grep) proof that the title-screen hotkey has
-    exactly one call site and one definition, matching the WHERE
-    constraint that this slice adds exactly one global hub entry path."""
+    """Proves the title-screen hotkey has exactly one call site and one
+    enabled + one disabled definition, and enforces the compiled symbol
+    boundary keeping the dormant engine-owned menu sources free of
+    DebugTools symbol definitions and references across supported archival
+    and modern preprocessor configurations."""
+
+    DORMANT_SOURCES = (
+        ("src/bmdebug.c", "DebugMenuInit"),
+        ("src/uidebug.c", "Uidebug_ConstFalse"),
+        ("src/menu_def.c", "gDebugMenuDef"),
+    )
+    DORMANT_BUILD_MODES = (
+        (
+            "archival",
+            ("-std=gnu89", "-O0"),
+            ("FE8_ARCHIVAL_BUILD=1",),
+            {},
+        ),
+        (
+            "modern-release",
+            ("-std=gnu11", "-fgnu89-inline", "-O0"),
+            (
+                "MODERN=1",
+                "NONMATCHING=1",
+                "BUGFIX=1",
+                "FE8_EXPANSION_MODERN_BUILD=1",
+                "NDEBUG=1",
+                "FE8_EXPANSION_DEBUG=0",
+                "FE8_EXPANSION_DEBUGTOOLS_ENABLED=0",
+                "FE8_EXPANSION_DANGER_OVERLAY_MENU=0",
+                "FE8_EXPANSION_BLUE_PHASE_DELEGATE=0",
+            ),
+            {"src/menu_def.c": ("LocalizedRawUnitActionMenuDraw",)},
+        ),
+        (
+            "modern-debug",
+            ("-std=gnu11", "-fgnu89-inline", "-O0"),
+            (
+                "MODERN=1",
+                "NONMATCHING=1",
+                "BUGFIX=1",
+                "FE8_EXPANSION_MODERN_BUILD=1",
+                "FE8_EXPANSION_DEBUG=1",
+                "FE8_EXPANSION_DEBUGTOOLS_ENABLED=1",
+                "FE8_EXPANSION_DANGER_OVERLAY_MENU=0",
+                "FE8_EXPANSION_BLUE_PHASE_DELEGATE=0",
+            ),
+            {"src/menu_def.c": ("LocalizedRawUnitActionMenuDraw",)},
+        ),
+        (
+            "modern-debug-mapmenu-optins",
+            ("-std=gnu11", "-fgnu89-inline", "-O0"),
+            (
+                "MODERN=1",
+                "NONMATCHING=1",
+                "BUGFIX=1",
+                "FE8_EXPANSION_MODERN_BUILD=1",
+                "FE8_EXPANSION_DEBUG=1",
+                "FE8_EXPANSION_DEBUGTOOLS_ENABLED=1",
+                "FE8_EXPANSION_DANGER_OVERLAY_MENU=1",
+                "FE8_EXPANSION_BLUE_PHASE_DELEGATE=1",
+            ),
+            {
+                "src/menu_def.c": (
+                    "LocalizedRawUnitActionMenuDraw",
+                    "ExpansionDangerOverlay_MenuSelect",
+                    "ExpansionBluePhaseDelegate_MenuSelect",
+                )
+            },
+        ),
+    )
 
     def test_hotkey_check_has_exactly_one_call_site(self):
         call_sites = []
@@ -926,10 +1175,72 @@ class DebugToolsOneEntryPathTests(unittest.TestCase):
         defs = re.findall(r"^void DebugTools_TitleHotkeyCheck\(void\)$", text, flags=re.MULTILINE)
         self.assertEqual(len(defs), 2, "expected exactly one enabled + one disabled definition")
 
+    def _assert_dormant_source_has_no_debugtools_symbols(
+        self,
+        work: Path,
+        source_path: Path,
+        source_label: str,
+        required_symbol: str,
+    ):
+        for mode_name, std_flags, defines, mode_required in self.DORMANT_BUILD_MODES:
+            with self.subTest(source=source_label, mode=mode_name):
+                obj_name = f"{Path(source_label).stem}_{mode_name}.o"
+                rc, out, obj = _compile(
+                    work,
+                    source_path,
+                    obj_name,
+                    defines=defines,
+                    extra_flags=(*std_flags, "-I", str(work)),
+                )
+                self.assertEqual(
+                    rc,
+                    0,
+                    f"compiling {source_label} ({mode_name}) failed:\n{out}",
+                )
+                symbols = _all_object_symbols(obj)
+                symbol_names = {name for name, _ in symbols}
+                self.assertIn(
+                    required_symbol,
+                    symbol_names,
+                    f"{source_label} ({mode_name}) object missing expected symbol {required_symbol}",
+                )
+                for extra_sym in mode_required.get(source_label, ()):
+                    self.assertIn(
+                        extra_sym,
+                        symbol_names,
+                        f"{source_label} ({mode_name}) object missing mode-specific symbol {extra_sym}",
+                    )
+                offending = sorted(
+                    f"{sym_type} {name}"
+                    for name, sym_type in symbols
+                    if "DebugTools" in name
+                )
+                self.assertEqual(
+                    offending,
+                    [],
+                    f"{source_label} ({mode_name}) must not define or reference "
+                    f"DebugTools symbols per issue #11: {offending}",
+                )
+
     def test_dormant_tools_untouched(self):
-        for name in ("src/bmdebug.c", "src/uidebug.c", "src/menu_def.c"):
-            text = (REPO_ROOT / name).read_text(encoding="utf-8", errors="replace")
-            self.assertNotIn("DebugTools_", text, f"{name} must stay untouched/unreachable per issue #11 slice 1 WHERE")
+        """Compiles the three dormant engine-owned menu sources across the
+        supported archival and modern preprocessor configurations and inspects
+        every defined (global and local/static) and undefined object symbol
+        via POSIX `nm -P` to prove none defines or references a DebugTools
+        symbol."""
+        _skip_if_no_host_compiler()
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            _write_debugtools_msg_id_header(work)
+            for rel_path, required_symbol in self.DORMANT_SOURCES:
+                self._assert_dormant_source_has_no_debugtools_symbols(
+                    work,
+                    REPO_ROOT / rel_path,
+                    rel_path,
+                    required_symbol,
+                )
 
 
 class DebugToolsScenarioSchemaTests(unittest.TestCase):
@@ -1830,7 +2141,8 @@ class DebugToolsMapPrepHotkeyCollisionHostTests(unittest.TestCase):
     each phase's own bare R/L/START vanilla control, for a collision
     against the title mask, and (prep only) for a collision against the
     map mask -- and that a legitimate override of either still compiles
-    cleanly."""
+    cleanly. The untouched default title/map/prep compile is covered once by
+    DebugToolsHotkeyCollisionHostTests.test_default_mask_compiles."""
 
     @classmethod
     def setUpClass(cls):
@@ -1840,7 +2152,7 @@ class DebugToolsMapPrepHotkeyCollisionHostTests(unittest.TestCase):
         work = Path(tmp_path)
         src = work / "snippet.c"
         src.write_text(body)
-        cmd = [CC, "-c", "-w"] + _include_flags() + [str(src), "-o", str(work / "snippet.o")]
+        cmd = [CC, "-c", "-std=gnu11", "-w"] + _include_flags() + [str(src), "-o", str(work / "snippet.o")]
         proc = subprocess.run(cmd, cwd=str(REPO_ROOT), capture_output=True, text=True)
         return proc.returncode, proc.stdout + proc.stderr
 
@@ -1858,14 +2170,6 @@ class DebugToolsMapPrepHotkeyCollisionHostTests(unittest.TestCase):
             define_line + '\n#include "expansion_debugtools.h"\nint main(void) { return 0; }\n',
         )
         self.assertEqual(rc, 0, f"expected a clean compile for:\n{define_line}\ngot:\n{out}")
-
-    def test_default_map_and_prep_masks_compile(self):
-        import tempfile
-        with tempfile.TemporaryDirectory() as tmp:
-            rc, out = self._compile_snippet(
-                tmp, '#include "expansion_debugtools.h"\nint main(void) { return 0; }\n'
-            )
-            self.assertEqual(rc, 0, f"the untouched default map/prep hotkey masks must compile cleanly:\n{out}")
 
     def test_map_mask_zero_rejected(self):
         import tempfile
@@ -1989,7 +2293,10 @@ class DebugToolsMapPrepOneEntryPathTests(unittest.TestCase):
     hotkeys each have exactly one call site and one enabled + one disabled
     definition, matching the WHERE constraint that this slice adds
     exactly one global hub entry path per phase -- mirrors
-    DebugToolsOneEntryPathTests for the title hotkey."""
+    DebugToolsOneEntryPathTests for the title hotkey. The shared
+    dormant-menu compiled symbol boundary for src/bmdebug.c, src/uidebug.c,
+    and src/menu_def.c is enforced once by
+    DebugToolsOneEntryPathTests.test_dormant_tools_untouched."""
 
     def _call_sites(self, func_name):
         call_sites = []
@@ -2061,11 +2368,6 @@ class DebugToolsMapPrepOneEntryPathTests(unittest.TestCase):
             hotkey,
             "a newly opened hub must still block vanilla prep input in its opening frame",
         )
-
-    def test_dormant_tools_still_untouched(self):
-        for name in ("src/bmdebug.c", "src/uidebug.c", "src/menu_def.c"):
-            text = (REPO_ROOT / name).read_text(encoding="utf-8", errors="replace")
-            self.assertNotIn("DebugTools_", text, f"{name} must stay untouched/unreachable per issue #11 slice 2 WHERE")
 
 
 class DebugToolsWeatherFogActionsHostTests(unittest.TestCase):

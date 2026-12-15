@@ -366,3 +366,347 @@ checks do not replace the target-ROM checks.
 No framebuffer, screenshot, pointer, or subjective visual criterion is an
 acceptance oracle. Close or force-end the session and reset the disposable
 fixture after testing.
+
+## TC-DEBUGTOOLS-DEFAULT-DEDUP-001: Deduplicated default debug-hotkey compile
+
+- **Feature / originating issue:** `debug-tools` /
+  [issue #456](https://github.com/laqieer/fireemblem8-expansion/issues/456)
+  (part of [issue #400](https://github.com/laqieer/fireemblem8-expansion/issues/400)
+  and [issue #391](https://github.com/laqieer/fireemblem8-expansion/issues/391),
+  preserving [issue #11](https://github.com/laqieer/fireemblem8-expansion/issues/11)'s
+  title, map, and prep hotkey contracts).
+- **Supported configuration or artifact:** Build host-only Python 3 suite with
+  a host C compiler supporting GNU C11 (`-std=gnu11`, matching `modern.mk`).
+  No ROM, emulator, or downloadable artifact is required.
+- **Prerequisites and clean starting state:** clean source checkout with
+  Python 3 and a host C compiler (`gcc`/`cc`). Do not leave modified copies of
+  `include/expansion_debugtools.h` in the checkout.
+
+### Actions
+
+1. Run both hotkey-collision host test classes in the Build host-only
+   configuration:
+
+   ```sh
+   GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests \
+     python3 -m unittest -v \
+     test_debugtools_registry.DebugToolsHotkeyCollisionHostTests \
+     test_debugtools_registry.DebugToolsMapPrepHotkeyCollisionHostTests
+   ```
+
+2. Verify that complete Build host-test discovery
+   (`GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -v`)
+   still selects `DebugToolsHotkeyCollisionHostTests.test_default_mask_compiles`
+   and every retained map/prep invalid-mask and custom-mask case, and no longer
+   defines `test_default_map_and_prep_masks_compile`.
+3. In a disposable temporary checkout/worktree of the repository (leaving the
+   main checkout's tracked `include/expansion_debugtools.h` untouched, since
+   `_compile_snippet` reads `INCLUDE_DIRS` under `REPO_ROOT/include`):
+   - Independently change each of the three default definitions in the
+     disposable checkout's `include/expansion_debugtools.h`
+     (`FE8_EXPANSION_DEBUGTOOLS_HOTKEY_MASK`,
+     `FE8_EXPANSION_DEBUGTOOLS_MAP_HOTKEY_MASK`,
+     `FE8_EXPANSION_DEBUGTOOLS_PREP_HOTKEY_MASK`) to `(0)` and run
+     `DebugToolsHotkeyCollisionHostTests.test_default_mask_compiles` from that
+     disposable checkout.
+   - Restore the disposable checkout's `include/expansion_debugtools.h`, add a
+     harmless C comment to it, and run
+     `DebugToolsHotkeyCollisionHostTests.test_default_mask_compiles` from that
+     disposable checkout.
+
+### Expected result
+
+- Step 1 runs 20 host tests (5 in `DebugToolsHotkeyCollisionHostTests` and 15
+  in `DebugToolsMapPrepHotkeyCollisionHostTests`), all passing in GNU C11 mode:
+  the retained `test_default_mask_compiles` compiles the untouched header with
+  all three default-mask guard sets active, and every separate title, map, and
+  prep invalid-mask (`0`, soft-reset combos, bare `R`/`L`/`START`,
+  cross-mask collisions) and custom-mask test passes.
+- Step 2 discovers the retained default compile and all separate invalid/custom
+  mask cases under the Build host-only configuration.
+- Step 3 passes on the comment-only header inside the disposable checkout.
+
+### Negative control
+
+In the disposable checkout from step 3, changing any one of the three default
+masks (title, map, or prep) to `(0)` in its `include/expansion_debugtools.h`
+independently causes the retained
+`DebugToolsHotkeyCollisionHostTests.test_default_mask_compiles` to fail with
+the corresponding `must not be 0` `#error` diagnostic.
+
+### Interactions and save compatibility
+
+This deduplication preserves issue #11's compile-time title, map, and prep
+hotkey guardrails and depends only on `include/expansion_debugtools.h` and
+`tools/gba-playtest/tests/test_debugtools_registry.py`. It does not alter
+gameplay, profile configuration, saves, localization, generated data, ROM/RAM
+layout, or archival-lane behavior.
+
+### Automation
+
+- `GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_debugtools_registry.DebugToolsHotkeyCollisionHostTests test_debugtools_registry.DebugToolsMapPrepHotkeyCollisionHostTests`
+  — `tools/gba-playtest/tests/test_debugtools_registry.py` (compiles real
+  snippets against `include/expansion_debugtools.h` with `-std=gnu11` for the
+  single retained default check and all 19 separate invalid/custom mask cases).
+- `GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -v`
+  — `.github/workflows/build.yml` (Build host-test discovery selects the
+  retained default compile and every separate invalid/custom mask case).
+- `python3 scripts/check_docs.py --check` — `scripts/check_docs.py` (verifies
+  catalog indexing, anchor integrity, and reference links).
+
+No manual-only visual, audio, or UX criterion applies.
+
+### Cleanup and limitations
+
+Remove only the disposable temporary checkout used for step 3; leave the tracked
+`include/expansion_debugtools.h` untouched. This host compile check verifies
+preprocessor `#error` guardrails only; it does not claim target-ROM execution
+or a material CI speedup from removing one small duplicate compile.
+
+## TC-DEBUGTOOLS-DORMANT-DEDUP-001: Consolidated dormant-menu debug symbol boundary
+
+- **Feature / originating issue:** `debug-tools` /
+  [issue #457](https://github.com/laqieer/fireemblem8-expansion/issues/457)
+  (part of [issue #400](https://github.com/laqieer/fireemblem8-expansion/issues/400)
+  and [issue #391](https://github.com/laqieer/fireemblem8-expansion/issues/391),
+  preserving [issue #11](https://github.com/laqieer/fireemblem8-expansion/issues/11)'s
+  boundary between the new debug-tools entry points and the dormant
+  engine-owned menus).
+- **Supported configuration or artifact:** Build host-only Python 3 suite with
+  a host C compiler (`gcc`/`cc`) and POSIX `nm` (`nm -P`), compiling the three
+  dormant translation units (`src/bmdebug.c`, `src/uidebug.c`, `src/menu_def.c`)
+  across four supported preprocessor configurations:
+  - `archival`: `-std=gnu89 -O0` with `FE8_ARCHIVAL_BUILD=1` (no `MODERN`).
+  - `modern-release`: `-std=gnu11 -fgnu89-inline -O0` with `MODERN=1`,
+    `NONMATCHING=1`, `BUGFIX=1`, `FE8_EXPANSION_MODERN_BUILD=1`, `NDEBUG=1`,
+    `FE8_EXPANSION_DEBUG=0`, `FE8_EXPANSION_DEBUGTOOLS_ENABLED=0`,
+    `FE8_EXPANSION_DANGER_OVERLAY_MENU=0`,
+    `FE8_EXPANSION_BLUE_PHASE_DELEGATE=0`.
+  - `modern-debug`: `-std=gnu11 -fgnu89-inline -O0` with `MODERN=1`,
+    `NONMATCHING=1`, `BUGFIX=1`, `FE8_EXPANSION_MODERN_BUILD=1`,
+    `FE8_EXPANSION_DEBUG=1`, `FE8_EXPANSION_DEBUGTOOLS_ENABLED=1`,
+    `FE8_EXPANSION_DANGER_OVERLAY_MENU=0`,
+    `FE8_EXPANSION_BLUE_PHASE_DELEGATE=0`.
+  - `modern-debug-mapmenu-optins`: same as `modern-debug` with
+    `FE8_EXPANSION_DANGER_OVERLAY_MENU=1` and
+    `FE8_EXPANSION_BLUE_PHASE_DELEGATE=1` so the opt-in map-menu `#if`
+    branches in `src/menu_def.c` are also compiled and inspected.
+  No ROM, emulator, or downloadable artifact is required for this host check.
+- **Prerequisites and clean starting state:** clean source checkout with
+  Python 3, a host C compiler, and `nm`. Do not leave mutated copies of
+  `src/bmdebug.c`, `src/uidebug.c`, or `src/menu_def.c` in the checkout.
+
+### Actions
+
+1. Run both entry-path host test classes in the Build host-only configuration:
+
+   ```sh
+   GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests \
+     python3 -m unittest -v \
+     test_debugtools_registry.DebugToolsOneEntryPathTests \
+     test_debugtools_registry.DebugToolsMapPrepOneEntryPathTests
+   ```
+
+2. Confirm `DebugToolsOneEntryPathTests.test_dormant_tools_untouched` and every
+   independent title, map, and prep entry-path check are selected under Build
+   host-test discovery, while `test_dormant_tools_still_untouched` is removed.
+3. On disposable temporary copies of each real source file (`src/bmdebug.c`,
+   `src/uidebug.c`, `src/menu_def.c`), invoke
+   `DebugToolsOneEntryPathTests._assert_dormant_source_has_no_debugtools_symbols`
+   across all four build modes for four controlled mutations:
+   - Appended compiled call to `DebugTools_Probe()` (undefined `U` symbol).
+   - Appended compiled `static` and global definitions
+     (`static void DebugTools_StaticProbe(void) {}` and
+     `void DebugTools_LocalProbe(void) {}`, defined `t`/`T` symbols).
+   - Preprocessor-guarded call hidden behind `#if FE8_EXPANSION_DEBUGTOOLS_ENABLED`
+     (plus mode-specific `#ifdef FE8_ARCHIVAL_BUILD`, `#ifdef NDEBUG`, and
+     `#if FE8_EXPANSION_DANGER_OVERLAY_MENU` / `#if FE8_EXPANSION_BLUE_PHASE_DELEGATE`
+     checks).
+   - Harmless comment `/* DebugTools_ note */` (semantics-preserving refactor
+     control).
+
+### Expected result
+
+- Step 1 runs 9 host tests (3 in `DebugToolsOneEntryPathTests` and 6 in
+  `DebugToolsMapPrepOneEntryPathTests`), all passing: `test_dormant_tools_untouched`
+  compiles all 3 real sources across all 4 build modes (12 object compiles),
+  verifies expected baseline and mode-specific symbols are emitted, and proves
+  none defines or references any `DebugTools` symbol.
+- Step 2 discovers `test_dormant_tools_untouched` and all 8 title/map/prep
+  entry-path tests without `test_dormant_tools_still_untouched`.
+- Step 3 passes on the comment-only copy (`/* DebugTools_ note */`) for all 3
+  files and all 4 build modes.
+
+### Negative control
+
+In step 3, for every one of `src/bmdebug.c`, `src/uidebug.c`, and
+`src/menu_def.c`:
+- Appending a compiled call to `DebugTools_Probe()` fails with an undefined
+  `U DebugTools_Probe` symbol in all 4 build modes.
+- Appending a `static` or global `DebugTools_*` definition fails with a
+  defined `t`/`T` symbol in all 4 build modes.
+- Guarding a `DebugTools_` call behind `#if FE8_EXPANSION_DEBUGTOOLS_ENABLED`
+  fails in `modern-debug` and `modern-debug-mapmenu-optins` (and mode-specific
+  `#ifdef FE8_ARCHIVAL_BUILD`, `#ifdef NDEBUG`, and map-menu opt-in `#if`
+  guards fail in their matching modes).
+
+### Interactions and save compatibility
+
+Preserves issue #11's isolation boundary between `DebugTools` and the dormant
+engine-owned menus (`src/bmdebug.c`, `src/uidebug.c`, `src/menu_def.c`) and
+depends only on `tools/gba-playtest/tests/test_debugtools_registry.py` and the
+existing `texts/expansion/registry.json` message-ID fixture helper. No
+gameplay, profile, save, locale, generated-data, ROM/RAM, or archival-lane
+behavior change is introduced.
+
+### Automation
+
+- `GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_debugtools_registry.DebugToolsOneEntryPathTests test_debugtools_registry.DebugToolsMapPrepOneEntryPathTests`
+  — `tools/gba-playtest/tests/test_debugtools_registry.py` (host-compiled
+  `nm -P` symbol boundary across all 3 dormant files and 4 preprocessor modes,
+  plus all 8 independent title/map/prep entry-path checks).
+- `GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -v`
+  — `.github/workflows/build.yml` (Build host-test discovery selects the
+  consolidated boundary check and all independent entry-path checks).
+- `python3 scripts/check_docs.py --check` — `scripts/check_docs.py` (verifies
+  catalog indexing, anchor integrity, and reference links).
+
+No manual-only visual, audio, or UX criterion applies.
+
+### Cleanup and limitations
+
+Remove all disposable temporary copies used for step 3; leave tracked
+`src/bmdebug.c`, `src/uidebug.c`, and `src/menu_def.c` untouched. This check
+provides host-compiled object symbol-table evidence only; it does not claim
+whole-file immutability, target-ROM execution (which remains separately
+covered by the existing debug and release ROM playtest gates), or a material
+end-to-end CI speedup from removing one duplicate source scan.
+
+## TC-DEBUGTOOLS-OVERRIDE-DEDUP-001: Real-guard debug override-ID registry and negative controls
+
+- **Feature / originating issue:** `debug-tools` /
+  [issue #458](https://github.com/laqieer/fireemblem8-expansion/issues/458)
+  (part of [issue #400](https://github.com/laqieer/fireemblem8-expansion/issues/400)
+  and [issue #391](https://github.com/laqieer/fireemblem8-expansion/issues/391),
+  preserving [issue #11](https://github.com/laqieer/fireemblem8-expansion/issues/11)
+  and [issue #124](https://github.com/laqieer/fireemblem8-expansion/issues/124)
+  debug-tools override-ID uniqueness and reserved phase-ID contracts).
+- **Supported configuration or artifact:** Build host-only Python 3 suite with
+  a host C compiler supporting GNU C11 (`-std=gnu11`, matching `modern.mk`).
+  No ROM, emulator, or downloadable artifact is required.
+- **Prerequisites and clean starting state:** clean source checkout with
+  Python 3 and a host C compiler (`gcc`/`cc`). Do not leave modified copies of
+  `src/debugtools_actions.c`, `src/debugtools_tools.c`,
+  `src/debugtools_music.c`, or `src/menu_def.c` in the checkout.
+
+### Actions
+
+1. Run the focused override-ID registry host test class in the Build host-only
+   configuration:
+
+   ```sh
+   GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests \
+     python3 -m unittest -v \
+     test_debugtools_registry.DebugToolsOverrideIdRegistryTests
+   ```
+
+2. Verify that complete Build host-test discovery
+   (`GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -v`)
+   selects
+   `DebugToolsOverrideIdRegistryTests.test_complete_override_registry_is_unique_and_compilable`
+   and
+   `DebugToolsOverrideIdRegistryTests.test_override_registry_guard_rejects_collisions_and_accepts_equivalent_whitespace`,
+   and no longer defines the standalone imitation
+   `test_override_registry_rejects_parsed_phase_constant_collision`.
+3. Optionally verify directly against temporary copies of `src/debugtools_tools.c`
+   (without editing tracked repository files): supply a temporary copy whose
+   `DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID` is mutated to `0xF6` and a second
+   temporary copy with semantically equivalent whitespace around that assignment
+   to `test_complete_override_registry_is_unique_and_compilable`, then remove
+   both temporary fixtures.
+
+### Expected result
+
+- Step 1 runs both host tests in `DebugToolsOverrideIdRegistryTests` and passes
+  in GNU C11 (`-std=gnu11`) mode:
+  - `test_complete_override_registry_is_unique_and_compilable` invokes the
+    shared real guard (`_assert_override_registry_valid`) on the unmodified
+    sources (`src/debugtools_actions.c`, `src/debugtools_tools.c`,
+    `src/debugtools_music.c`, and `src/menu_def.c`), confirming unique constant
+    names, defined `.overrideId` references, `DEBUGTOOLS_MUSIC_OVERRIDE_ID == 0xFB`,
+    issue #124's exact reserved phase-control block (`0xF6`--`0xFA`, `0xFC`),
+    uniqueness across all parsed override constants and live `menu_def.c`
+    dispatch IDs (`0x57`), and clean GNU C11 compilation of the generated C
+    `switch`.
+  - `test_override_registry_guard_rejects_collisions_and_accepts_equivalent_whitespace`
+    validates the live baseline first and then invokes that same shared guard on
+    temporary copies of `src/debugtools_tools.c` cleaned up via
+    `tempfile.TemporaryDirectory`, passing on semantically equivalent
+    multiline/spaced formatting around `DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID`
+    and confirming every collision subtest is rejected.
+- Step 2 discovers both retained tests under the Build host-only configuration.
+- Step 3 passes on the whitespace-only temporary copy and leaves `git status`
+  clean after fixture removal.
+
+### Negative control
+
+Through the shared production guard (`_assert_override_registry_valid`),
+mutating temporary copies of `src/debugtools_tools.c` produces three explicit
+failures:
+
+- Changing `DEBUGTOOLS_TURN_DECREMENT_OVERRIDE_ID` from its parsed current
+  value (`0xFC`) to the already reserved phase ID `0xF6` fails at the exact
+  reserved phase-ID assertion (`exact reserved IDs`), including when applied to
+  a whitespace-reformatted source copy.
+- Changing non-reserved `DEBUGTOOLS_CONVOY_OVERRIDE_ID` to collide with
+  `DEBUGTOOLS_UNIT_OVERRIDE_ID` (`0xE2`) fails at the cross-source uniqueness
+  assertion (`shared by`).
+- Changing non-reserved `DEBUGTOOLS_CONVOY_OVERRIDE_ID` to collide with
+  `src/menu_def.c`'s live dispatch ID (`0x57`) fails at the menu-dispatch
+  uniqueness assertion (`shared by` with `MENU_DEF_DISPATCH_0x57`).
+
+If the live `src/debugtools_tools.c` already contains a `0xF6` collision, both
+`test_complete_override_registry_is_unique_and_compilable` and
+`test_override_registry_guard_rejects_collisions_and_accepts_equivalent_whitespace`
+fail rather than passing falsely.
+
+### Interactions and save compatibility
+
+This refactoring preserves issue #11's and issue #124's override-ID uniqueness,
+`src/menu_def.c` dispatch separation, reserved phase-ID ownership, and
+generated C `switch` compilation contracts, and touches only
+`tools/gba-playtest/tests/test_debugtools_registry.py`, tester-case/reference
+docs, and regenerated `reports/id_space_audit.{json,md}` line indices. It does
+not alter gameplay, profile configuration, saves, localization, generated data,
+ROM/RAM layout, or archival-lane behavior.
+
+### Automation
+
+- `GBA_PLAYTEST_HOST_ONLY=1 PYTHONPATH=tools/gba-playtest:tools/gba-playtest/tests python3 -m unittest -v test_debugtools_registry.DebugToolsOverrideIdRegistryTests`
+  — `tools/gba-playtest/tests/test_debugtools_registry.py` (exercises the
+  shared production registry guard on unmodified sources and temporary mutated
+  and whitespace-reformatted copies of `src/debugtools_tools.c` with
+  `-std=gnu11`).
+- `GBA_PLAYTEST_HOST_ONLY=1 python3 -m unittest discover -s tools/gba-playtest/tests -v`
+  — `.github/workflows/build.yml` (Build host-test discovery selects the
+  retained production guard and maintained negative-control test).
+- `python3 scripts/check_docs.py --check` — `scripts/check_docs.py` (verifies
+  catalog indexing, anchor integrity, and reference links).
+- `python3 -m scripts.generated_data.idspace check` —
+  `scripts/generated_data/idspace.py` (verifies `reports/id_space_audit.{json,md}`
+  line indices stay synchronized with `test_debugtools_registry.py`).
+
+No manual-only visual, audio, or UX criterion applies.
+
+### Cleanup and limitations
+
+Temporary mutated copies created by the test live inside
+`tempfile.TemporaryDirectory()` and are removed automatically; remove any
+manual disposable fixture created in step 3 and leave tracked source files
+untouched. This is host source-parsing and GNU C11 generated-`switch` compile
+evidence only: regex parsing covers the explicit
+`DEBUGTOOLS_*_OVERRIDE_ID = <int>`, `.overrideId = ...`, and
+`overrideId == <int>` patterns in these four sources and does not claim to
+parse arbitrary C syntax or preprocessor expressions. Host evidence is reported
+separately from target-ROM execution and does not claim a measured CI
+performance win.

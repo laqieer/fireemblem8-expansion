@@ -1321,6 +1321,22 @@ tools" above for what each proves.
   label/value columns. The shared debug menu width is 19 tiles (18 text
   tiles); the CJK status allocation is 24 tiles, both still within the
   30-tile GBA screen.
+- **`DebugToolsOverrideIdRegistryTests`** runs one shared production guard
+  (`_assert_override_registry_valid`) over the real `src/debugtools_actions.c`,
+  `src/debugtools_tools.c`, `src/debugtools_music.c`, and `src/menu_def.c`
+  sources (parsing their explicit `DEBUGTOOLS_*_OVERRIDE_ID = <int>`
+  declarations, `.overrideId` assignments, and live `overrideId == <int>`
+  dispatch checks without claiming arbitrary C syntax coverage): verifying
+  `DEBUGTOOLS_MUSIC_OVERRIDE_ID == 0xFB`, issue #124's exact reserved
+  phase-control block (`0xF6`--`0xFA`, `0xFC`), uniqueness across all parsed
+  override constants and live `menu_def.c` dispatch IDs, and GNU C11
+  (`-std=gnu11`) compilation of the generated C `switch`. Its maintained
+  negative-control test invokes that same shared guard on temporary mutated
+  copies of `src/debugtools_tools.c` to prove it rejects a reserved phase-ID
+  collision (`0xF6`), a duplicate override-ID collision, and a `menu_def.c`
+  dispatch collision while accepting semantically equivalent whitespace-only
+  formatting changes (see
+  [`TC-DEBUGTOOLS-OVERRIDE-DEDUP-001`](test-cases/debugtools.md#tc-debugtools-override-dedup-001-real-guard-debug-override-id-registry-and-negative-controls)).
 - **`DebugToolsRegistryHostTests`** compiles+links+executes the real
   `src/debugtools_registry.c` (enabled path) against a small driver
   (`tools/gba-playtest/tests/c/debugtools_registry_driver.c`) through the
@@ -1351,12 +1367,28 @@ tools" above for what each proves.
 - **`DebugToolsHotkeyCollisionHostTests`** compiles small snippets against
   the real `include/expansion_debugtools.h`, proving its `#error` guards
   actually fire (zero mask, both reserved soft-reset combos) and that the
-  default and a legitimate custom mask still compile cleanly.
+  untouched default title/map/prep masks (covered once by
+  `test_default_mask_compiles`; see
+  [`TC-DEBUGTOOLS-DEFAULT-DEDUP-001`](test-cases/debugtools.md#tc-debugtools-default-dedup-001-deduplicated-default-debug-hotkey-compile))
+  and a legitimate custom mask still compile cleanly.
 - **`DebugToolsOneEntryPathTests`** greps the real sources to prove exactly
-  one call site of `DebugTools_TitleHotkeyCheck()` (in `titlescreen.c`) and
-  exactly one enabled + one disabled definition, and that
-  `bmdebug.c`/`uidebug.c`/`menu_def.c` remain untouched (no `DebugTools_`
-  references).
+  one call site of `DebugTools_TitleHotkeyCheck()` (in `src/titlescreen.c`) and
+  exactly one enabled + one disabled definition, and enforces the single
+  consolidated compiled symbol boundary for `src/bmdebug.c`, `src/uidebug.c`,
+  and `src/menu_def.c` (`test_dormant_tools_untouched`; see
+  [`TC-DEBUGTOOLS-DORMANT-DEDUP-001`](test-cases/debugtools.md#tc-debugtools-dormant-dedup-001-consolidated-dormant-menu-debug-symbol-boundary)).
+  That host check compiles all three translation units across the supported
+  archival (`-std=gnu89`, `FE8_ARCHIVAL_BUILD=1`), modern release
+  (`-std=gnu11 -fgnu89-inline`, `MODERN=1`, `NDEBUG=1`,
+  `FE8_EXPANSION_DEBUGTOOLS_ENABLED=0`), modern debug
+  (`FE8_EXPANSION_DEBUGTOOLS_ENABLED=1`), and modern debug map-menu opt-in
+  (`FE8_EXPANSION_DANGER_OVERLAY_MENU=1`,
+  `FE8_EXPANSION_BLUE_PHASE_DELEGATE=1`) preprocessor modes and inspects all
+  defined (global and local/`static`) and undefined object symbols via POSIX
+  `nm -P` to verify none defines or references a `DebugTools` symbol. This is
+  host-compiled symbol-boundary evidence only; it does not claim whole-file
+  immutability or target-ROM execution, which remain separately covered by
+  the debug and release ROM playtest gates.
 - **`DebugToolsScenarioSchemaTests`** validates both hub scenario JSON files
   against `gba_playtest`'s own schema parser, and asserts the debug/release
   scenarios use the identical (now doubled-pulse) input script while probing
@@ -1464,7 +1496,9 @@ tools" above for what each proves.
   (the map/prep phases' own vanilla controls), proves both masks reject a
   collision against the title mask, proves the prep mask additionally
   rejects a collision against the map mask, and proves a legitimate custom
-  override of either still compiles cleanly.
+  override of either still compiles cleanly (relying on
+  `DebugToolsHotkeyCollisionHostTests.test_default_mask_compiles` for the
+  shared untouched default compile across all three masks).
 - **`DebugToolsMapPrepOneEntryPathTests`** mirrors
   `DebugToolsOneEntryPathTests` for the two new call sites: greps for
   exactly one call site each of `DebugTools_MapHotkeyCheck()`
@@ -1475,7 +1509,11 @@ tools" above for what each proves.
   parses `PlayerPhase_MainIdle`'s and `PrepScreenProc_MapIdle`'s function
   bodies to confirm the hotkey check is textually the first statement and
   `DebugTools_IsHubActive()` appears in the guard immediately after it.
-  Also re-asserts `bmdebug.c`/`uidebug.c`/`menu_def.c` stay untouched.
+  The shared dormant-menu compiled symbol boundary for `src/bmdebug.c`,
+  `src/uidebug.c`, and `src/menu_def.c` is covered once by
+  `DebugToolsOneEntryPathTests.test_dormant_tools_untouched`
+  ([`TC-DEBUGTOOLS-DORMANT-DEDUP-001`](test-cases/debugtools.md#tc-debugtools-dormant-dedup-001-consolidated-dormant-menu-debug-symbol-boundary))
+  rather than duplicated as a second raw source scan.
 - **`DebugToolsWeatherFogActionsHostTests`** compiles+links+executes the
   real, unmodified `src/debugtools_actions.c` (enabled path) together with
   the real `src/debugtools_registry.c` against
@@ -1537,7 +1575,10 @@ part of the shipped feature.
   `sHubMenuItemDefs` directly, and never add a second title-screen (or any
   other) hotkey call site -- this slice's one entry path is a hard
   constraint, not a starting convention.
-- `src/bmdebug.c`, `src/uidebug.c`, and `src/menu_def.c` remain untouched and
+- Dormant debug menus in `src/bmdebug.c`, `src/uidebug.c`, and
+  `src/menu_def.c` remain separate from `DebugTools` (no compiled
+  `DebugTools` symbol definitions or references; verified on the host by
+  `DebugToolsOneEntryPathTests.test_dormant_tools_untouched`) and
   unreachable. The supported unit/convoy/flag/RNG tools are typed, bounded,
   debug-only actions; there is no save/gold/raw-memory editor.
 - No gameplay proc is ever torn down/recreated by this feature (no
@@ -1717,7 +1758,9 @@ Its bounded, explicit confirmation rows queue exactly one request:
 
 - **Apply Turn +1** and **Apply Turn -1** accept only the engine range
   `1..999`. Their menu override IDs are independently reserved as `0xF6`
-  and `0xFC`; `0xFC` must not alias Music Preview's `0xFB` override.
+  and `0xFC`; `0xFC` must not alias Music Preview's `0xFB` override (verified
+  by `DebugToolsOverrideIdRegistryTests`; see
+  [`TC-DEBUGTOOLS-OVERRIDE-DEDUP-001`](test-cases/debugtools.md#tc-debugtools-override-dedup-001-real-guard-debug-override-id-registry-and-negative-controls)).
 - **Apply Red/Green CPU** records an explicit one-phase ordinary computer
   route.
 - **Apply Red/Green Block** suppresses only the requested next red or green

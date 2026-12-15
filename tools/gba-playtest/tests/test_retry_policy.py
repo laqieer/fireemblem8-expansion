@@ -27,20 +27,11 @@ import gba_playtest
 
 
 class BoundedRetryCountTests(unittest.TestCase):
-    def test_default_is_zero_retries_one_attempt(self):
-        self.assertEqual(gba_playtest._bounded_retry_count(0), 0)
-
     def test_negative_is_clamped_to_zero(self):
         self.assertEqual(gba_playtest._bounded_retry_count(-5), 0)
 
     def test_value_within_cap_is_unchanged(self):
         self.assertEqual(gba_playtest._bounded_retry_count(3), 3)
-
-    def test_value_above_cap_is_clamped_to_cap(self):
-        self.assertEqual(
-            gba_playtest._bounded_retry_count(gba_playtest.MAX_RETRIES_CAP + 100),
-            gba_playtest.MAX_RETRIES_CAP,
-        )
 
 
 class TransientRetryHelperTests(unittest.TestCase):
@@ -68,24 +59,42 @@ class TransientRetryHelperTests(unittest.TestCase):
         self.assertNotIn("attempt 3/3 timed out", log)
 
     def test_retries_are_capped_regardless_of_requested_value(self):
-        calls = {"n": 0}
-
-        def always_times_out(*_args, **_kwargs):
-            calls["n"] += 1
-            raise subprocess.TimeoutExpired("cmd", 1)
-
-        with mock.patch.object(
-            gba_playtest.subprocess, "run", side_effect=always_times_out
+        expected_attempts = gba_playtest.MAX_RETRIES_CAP + 1
+        for requested_retries in (
+            gba_playtest.MAX_RETRIES_CAP + 50,
+            gba_playtest.MAX_RETRIES_CAP + 100,
         ):
-            with redirect_stderr(io.StringIO()):
-                with self.assertRaises(subprocess.TimeoutExpired):
-                    gba_playtest._run_transient_retryable(
-                        ["cmd"],
-                        timeout=1,
-                        retries=gba_playtest.MAX_RETRIES_CAP + 50,
-                        operation="widget-build",
-                    )
-        self.assertEqual(calls["n"], gba_playtest.MAX_RETRIES_CAP + 1)
+            with self.subTest(retries=requested_retries):
+                calls = {"n": 0}
+
+                def always_times_out(*_args, **_kwargs):
+                    calls["n"] += 1
+                    raise subprocess.TimeoutExpired("cmd", 1)
+
+                stderr = io.StringIO()
+                with mock.patch.object(
+                    gba_playtest.subprocess, "run", side_effect=always_times_out
+                ):
+                    with redirect_stderr(stderr):
+                        with self.assertRaises(subprocess.TimeoutExpired):
+                            gba_playtest._run_transient_retryable(
+                                ["cmd"],
+                                timeout=1,
+                                retries=requested_retries,
+                                operation="widget-build",
+                            )
+                self.assertEqual(calls["n"], expected_attempts)
+                log = stderr.getvalue()
+                self.assertIn(
+                    f"widget-build attempt 1/{expected_attempts} timed out", log
+                )
+                self.assertIn(
+                    f"widget-build attempt {gba_playtest.MAX_RETRIES_CAP}/{expected_attempts} timed out",
+                    log,
+                )
+                self.assertNotIn(
+                    f"attempt {expected_attempts}/{expected_attempts} timed out", log
+                )
 
     def test_default_zero_retries_means_exactly_one_attempt(self):
         calls = {"n": 0}
@@ -94,15 +103,17 @@ class TransientRetryHelperTests(unittest.TestCase):
             calls["n"] += 1
             raise subprocess.TimeoutExpired("cmd", 1)
 
+        stderr = io.StringIO()
         with mock.patch.object(
             gba_playtest.subprocess, "run", side_effect=always_times_out
         ):
-            with redirect_stderr(io.StringIO()):
+            with redirect_stderr(stderr):
                 with self.assertRaises(subprocess.TimeoutExpired):
                     gba_playtest._run_transient_retryable(
                         ["cmd"], timeout=1, retries=0, operation="widget-build"
                     )
         self.assertEqual(calls["n"], 1)
+        self.assertEqual(stderr.getvalue(), "")
 
     def test_non_zero_exit_is_returned_without_any_retry(self):
         calls = {"n": 0}
@@ -191,10 +202,31 @@ class CliRetriesFlagTests(unittest.TestCase):
         self.assertIn("--retries must be a non-negative integer", stderr.getvalue())
 
     def test_retries_defaults_to_zero_for_every_subcommand(self):
-        parser_args = gba_playtest._make_parser().parse_args(
-            ["backend-check"]
+        parser = gba_playtest._make_parser()
+        cases = (
+            (
+                "capture",
+                ["capture", "--rom", "fixture.gba", "--scenario", "fixture.json"],
+            ),
+            (
+                "verify",
+                [
+                    "verify",
+                    "--rom",
+                    "fixture.gba",
+                    "--scenario",
+                    "fixture.json",
+                    "--expected",
+                    "expected.json",
+                ],
+            ),
+            ("backend-check", ["backend-check"]),
         )
-        self.assertEqual(parser_args.retries, 0)
+        for subcommand, argv in cases:
+            with self.subTest(subcommand=subcommand):
+                parser_args = parser.parse_args(argv)
+                self.assertEqual(parser_args.mode, subcommand)
+                self.assertEqual(parser_args.retries, 0)
 
     def test_retries_above_cap_is_accepted_by_the_parser_and_bounded_later(self):
         # The CLI itself never rejects a large --retries value outright (that
