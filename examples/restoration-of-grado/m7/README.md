@@ -11,8 +11,9 @@ This milestone completes **Restoration of Grado** (`#311`, GitHub Project #4) by
 - **Support Talk List (`providers/data_event_trigger.c`):**
   - Replaces `gSupportTalkList[]` with all **44** adopted `SUP-001`..`SUP-051` entries (132 C/B/A message IDs).
 - **Paired & Solo Ending Overlay (`providers/ending_details.c`, `include/grado_ending_rules.h`):**
-  - Replaces `gCharacterEndings_Eirika[]`, `gCharacterEndings_Ephraim[]`, `gCharacterEndingTitleLut[]`, `DoesUnitHavePairedEnding`, and `LoadNextCharacterEnding`.
-  - Overlays all **44** paired endings + **26** solo endings cleanly on top of all **4** parallel national endings without introducing any hidden true ending.
+  - Replaces `gCharacterEndings_Eirika[]`, `gCharacterEndings_Ephraim[]`, `gCharacterEndingTitleLut[]`, `gCharacterEndingDefeatLut[]`, `GetPidTitleTextId`, `GetPidDefeatType`, `GetPidDefeatedEndingString`, `EndingBattleInitText`, `DoesUnitHavePairedEnding`, and `LoadNextCharacterEnding`.
+  - Overlays all **44** paired endings (+ **7** state-dependent variants) and **26** solo endings (+ **24** state-dependent/retirement variants + **21** permanent-death epitaphs) from the reviewed `#324` corpus cleanly on top of all **4** parallel national endings without introducing any hidden true ending.
+  - Binds Grado's defeat/retirement resolver so all 4 retired core characters (`Duessel`, `Natasha`, `Knoll`, `Cormag`) always receive wounded-retirement survivor text while permanently dead non-core units (including `Rein` and `L'Arachel`) receive permanent-death text plus their `#324` epitaphs.
   - Disqualifies paired endings whenever either partner died (`US_DEAD`) or retired under the 4-axis core retirement state (`GRADO_STATE_RETREAT_DUESSEL/NATASHA/KNOLL/CORMAG != 0`), falling back cleanly to the surviving partner's solo ending.
 - **Canon & Reserved-ID Policy (`data/support_policy.json`):**
   - Returning-character pairs remain strictly platonic/professional; restrained romantic ambiguity is scoped exclusively to original×original **`SUP-033`** (`Rein` × `Reva`).
@@ -33,7 +34,7 @@ Validate M7 44-Pair Supports, Paired-Ending Overlays & Trilingual Textbox Fit:
   - **`TEST-SUPPORT-ALL`:** All 26 playable owners have exact degree (Core 5: 5; others: 3), 44 reciprocal pairs (88 edges), 132 distinct C/B/A conversations, 44 paired + 26 solo endings, and 0 stale support links on all 230 non-playable rows.
   - **`TEST-SUPPORT-POLICY`:** Active A-rank alive pairs resolve paired endings across all 4 parallel national endings; only `SUP-033` carries romantic ambiguity; zero romantic phrasing appears in the other 43 pairs.
   - **`TEST-SUPPORT-RESERVED`:** All 7 reserved `SUP-*` IDs and forbidden canon-overwriting pairs are absent from `supports.json`, `gSupportTalkList`, and `gCharacterEndings_*`.
-  - **`TEST-SUPPORT-TEXTBOX`:** All 755 trilingual segments (2,265 records) pass native C pixel render probes (`max_measured_px <= 240`) with 100% `#326` CJK glyph coverage and zero locale leakage.
+  - **`TEST-SUPPORT-TEXTBOX`:** All 807 trilingual segments (2,421 records) pass native C pixel render probes (`max_measured_px <= 240`) with 100% `#326` CJK glyph coverage and zero locale leakage.
 - **Negative controls:**
   - `reference` profile inherits stock FE8 supports and endings (`FE8_PROJECT_REPLACE := code` only) and boots cleanly as 16 MiB.
   - Partner `US_DEAD`, B-rank-only support, and each of the 4 core retirement states (`GRADO_STATE_RETREAT_* != 0` without `US_DEAD`) all disqualify paired endings and fall back to solo endings.

@@ -110,8 +110,77 @@ static bool TargetListContainsUnit(int unitIndex)
 
 char * GetStringFromIndex(int index)
 {
-    (void)index;
-    return "";
+    static char sBuf[64];
+    switch (index)
+    {
+        case MSG_7D1: return "Died at";
+        case MSG_022: return ".";
+        case MSG_7D3: return "Wounded at";
+        case MSG_7D4: return ",\x01""but remained until the end.";
+        case GRADO_MSG_END_SOLO_DUESSEL_RETIRED: return "Wounds forced him from the front. Duessel retired.";
+        case GRADO_MSG_END_SOLO_KNOLL_RETIRED:   return "Wounds forced him from the front. Knoll retired.";
+        case GRADO_MSG_END_SOLO_CORMAG_RETIRED:  return "Wounds forced him from the front. Cormag retired.";
+        case GRADO_MSG_END_SOLO_NATASHA_RETIRED: return "Wounds forced her from the front. Natasha retired.";
+        case GRADO_MSG_END_SOLO_REIN_DEAD:       return "The smuggler who hoped to change never lived to see that day.";
+        case GRADO_MSG_END_SOLO_LARACHEL_DEAD:   return "Rausten's holy princess left prayers yet unfulfilled.";
+        default:
+            snprintf(sBuf, sizeof(sBuf), "MSG#0x%04X", index);
+            return sBuf;
+    }
+}
+
+static struct EndingDefeatEnt CONST_DATA sGradoEndingDefeatLut[] = {
+    GRADO_ENDING_DEFEAT_LUT_ENTRIES,
+};
+
+static char sHostDefeatedEndingBuf[256];
+
+static int Host_GetPidDefeatType(int pid)
+{
+    return GradoEnding_GetPidDefeatType(sGradoEndingDefeatLut, pid);
+}
+
+/* Host mirror of providers/ending_details.c:GetPidDefeatedEndingString using real grado_ending_rules.h */
+char * GetPidDefeatedEndingString(int pid)
+{
+    int type = Host_GetPidDefeatType(pid);
+
+    sHostDefeatedEndingBuf[0] = '\0';
+    if (type == DEFEAT_WOUNDED_REMAINED)
+    {
+        snprintf(
+            sHostDefeatedEndingBuf,
+            sizeof(sHostDefeatedEndingBuf),
+            "%s\x01""Grado Border%s",
+            GetStringFromIndex(MSG_7D3),
+            GetStringFromIndex(MSG_7D4));
+        return sHostDefeatedEndingBuf;
+    }
+    if (type == DEFEAT_DIED)
+    {
+        int epitaphId = GradoEnding_GetPermadeathEpitaphTextId(pid);
+        if (epitaphId != 0)
+        {
+            snprintf(
+                sHostDefeatedEndingBuf,
+                sizeof(sHostDefeatedEndingBuf),
+                "%s\x01""Grado Border%s\x01""%s",
+                GetStringFromIndex(MSG_7D1),
+                GetStringFromIndex(MSG_022),
+                GetStringFromIndex(epitaphId));
+        }
+        else
+        {
+            snprintf(
+                sHostDefeatedEndingBuf,
+                sizeof(sHostDefeatedEndingBuf),
+                "%s\x01""Grado Border%s",
+                GetStringFromIndex(MSG_7D1),
+                GetStringFromIndex(MSG_022));
+        }
+        return sHostDefeatedEndingBuf;
+    }
+    return NULL;
 }
 
 static void ResetHostWorld(void)
@@ -774,6 +843,303 @@ static void Test_PairedEndingOverlayAndExclusionControls(void)
     printf("PASS: Test_PairedEndingOverlayAndExclusionControls (all 4 national endings + death + 4-axis core retirement)\n");
 }
 
+static void Test_DefeatClassificationAndDisplayedText(void)
+{
+    static const struct {
+        u8 pid;
+        enum GradoStateSymbol retreatSym;
+        int retiredMsgId;
+        int activeMsgId;
+    } coreRetreaters[4] = {
+        { GRADO_CHAR_DUESSEL, GRADO_STATE_RETREAT_DUESSEL, GRADO_MSG_END_SOLO_DUESSEL_RETIRED, GRADO_MSG_END_SOLO_DUESSEL },
+        { GRADO_CHAR_NATASHA, GRADO_STATE_RETREAT_NATASHA, GRADO_MSG_END_SOLO_NATASHA_RETIRED, GRADO_MSG_END_SOLO_NATASHA },
+        { GRADO_CHAR_KNOLL,   GRADO_STATE_RETREAT_KNOLL,   GRADO_MSG_END_SOLO_KNOLL_RETIRED,   GRADO_MSG_END_SOLO_KNOLL },
+        { GRADO_CHAR_CORMAG,  GRADO_STATE_RETREAT_CORMAG,  GRADO_MSG_END_SOLO_CORMAG_RETIRED,  GRADO_MSG_END_SOLO_CORMAG },
+    };
+    size_t i;
+
+    /* 1. Defeat LUT classification for all 26 playable characters:
+     *    - Core 4 (Duessel, Natasha, Knoll, Cormag) -> DEFEAT_WOUNDED_REMAINED
+     *    - All other 22 (specifically including Rein/CHARACTER_INNES & L'Arachel/CHARACTER_LARACHEL!) -> DEFEAT_DIED */
+    assert(Host_GetPidDefeatType(GRADO_CHAR_REIN) == DEFEAT_DIED);
+    assert(Host_GetPidDefeatType(CHARACTER_INNES) == DEFEAT_DIED);
+    assert(Host_GetPidDefeatType(CHARACTER_LARACHEL) == DEFEAT_DIED);
+    for (i = 0; i < 26; i++)
+    {
+        u8 pid = sPlayable26[i];
+        int expectedType = GradoEnding_IsCoreRetreaterPid(pid)
+            ? DEFEAT_WOUNDED_REMAINED
+            : DEFEAT_DIED;
+        assert(Host_GetPidDefeatType(pid) == expectedType);
+    }
+
+    /* 2. Actual displayed ending text for all 4 retired core characters across all 3 retirement modes:
+     *    (a) GRADO_STATE_RETREAT_* set only, (b) US_DEAD set only, (c) BOTH set! */
+    for (i = 0; i < 4; i++)
+    {
+        int mode;
+        const char * directDefeat;
+
+        /* Direct GetPidDefeatedEndingString returns wounded-survivor text, NEVER death text! */
+        directDefeat = GetPidDefeatedEndingString(coreRetreaters[i].pid);
+        assert(directDefeat != NULL);
+        assert(strstr(directDefeat, "Wounded at") != NULL);
+        assert(strstr(directDefeat, "Died at") == NULL);
+
+        for (mode = 0; mode < 3; mode++)
+        {
+            const struct CharacterEndingEnt * ent;
+            struct Unit * u;
+            const char * displayed;
+
+            ResetHostWorld();
+            u = SetupBlueUnitAt(0, coreRetreaters[i].pid, 1, 1);
+            if (mode == 0 || mode == 2)
+            {
+                assert(GradoState_WriteSymbol(coreRetreaters[i].retreatSym, 10u, 1u) == GRADO_STATE_VALUE_VALID);
+            }
+            if (mode == 1 || mode == 2)
+            {
+                u->state |= US_DEAD;
+            }
+            /* Even under DIRECTION=FOREIGN (for Natasha), retirement takes precedence! */
+            assert(GradoState_WriteSymbol(GRADO_STATE_DIRECTION, GRADO_CHAPTER_CHFINAL, GRADO_DIR_FOREIGN) == GRADO_STATE_VALUE_VALID);
+
+            ent = ResolveEndingForPid(coreRetreaters[i].pid);
+            assert(ent != NULL && ent->type == CHARACTER_ENDING_SOLO);
+            assert(GradoEnding_ResolveEndingTextId(ent, u, NULL) == coreRetreaters[i].retiredMsgId);
+            assert(GradoEnding_ResolveEndingTextId(ent, u, NULL) != coreRetreaters[i].activeMsgId);
+
+            displayed = GradoEnding_ResolveDisplayedText(ent, u, NULL);
+            assert(displayed != NULL);
+            assert(strstr(displayed, "Wounds forced") != NULL);
+            assert(strstr(displayed, "Died at") == NULL);
+        }
+    }
+
+    /* 3. Actual displayed ending text for permanently dead Rein (CHARACTER_INNES),
+     *    L'Arachel (CHARACTER_LARACHEL), and all other 19 non-core playable characters! */
+    for (i = 0; i < 26; i++)
+    {
+        u8 pid = sPlayable26[i];
+        const struct CharacterEndingEnt * ent;
+        struct Unit * u;
+        const char * displayed;
+        int epitaphId;
+
+        if (pid == GRADO_CHAR_AMELIA || GradoEnding_IsCoreRetreaterPid(pid))
+            continue;
+
+        ResetHostWorld();
+        u = SetupBlueUnitAt(0, pid, 1, 1);
+        u->state |= US_DEAD;
+
+        ent = ResolveEndingForPid(pid);
+        assert(ent != NULL && ent->type == CHARACTER_ENDING_SOLO);
+
+        epitaphId = GradoEnding_GetPermadeathEpitaphTextId(pid);
+        assert(epitaphId != 0);
+
+        displayed = GradoEnding_ResolveDisplayedText(ent, u, NULL);
+        assert(displayed != NULL);
+        assert(strstr(displayed, "Died at") != NULL);
+        assert(strstr(displayed, "Wounded at") == NULL);
+        assert(strstr(displayed, "remained until the end") == NULL);
+        if (pid == GRADO_CHAR_REIN)
+            assert(strstr(displayed, "smuggler who hoped to change") != NULL);
+        if (pid == CHARACTER_LARACHEL)
+            assert(strstr(displayed, "holy princess left prayers") != NULL);
+    }
+
+    printf("PASS: Test_DefeatClassificationAndDisplayedText (4 core retreaters get wounded-retired text; Rein, L'Arachel, and all 19 other non-core US_DEAD units get permanent-death text + epitaph)\n");
+}
+
+static void Test_StateDependentEndingPredicatesAllDirectionsAndFlags(void)
+{
+    struct Unit * uA;
+    struct Unit * uB;
+    const struct CharacterEndingEnt * ent;
+
+    /* 1. Amelia: FLAG-CH18X-OPEN positive & negative control */
+    ResetHostWorld();
+    uA = SetupBlueUnitAt(0, GRADO_CHAR_AMELIA, 1, 1);
+    ent = ResolveEndingForPid(GRADO_CHAR_AMELIA);
+    assert(GradoEnding_ResolveEndingTextId(ent, uA, NULL) == GRADO_MSG_END_SOLO_AMELIA);
+    assert(GradoState_WriteSymbol(GRADO_FLAG_CH18X_OPEN, GRADO_CHAPTER_CH18X, 1u) == GRADO_STATE_VALUE_VALID);
+    assert(GradoEnding_ResolveEndingTextId(ent, uA, NULL) == GRADO_MSG_END_SOLO_AMELIA_CH18X);
+
+    /* 2. All 4 National Directions (CENTRAL=1, AUTONOMY=2, FOREIGN=3, RECKONING=4)
+     *    verified across Odo, Perrin, Natasha, Vanessa, Tana, and Pair SUP-019! */
+    /* CENTRAL (1) */
+    ResetHostWorld();
+    uA = SetupBlueUnitAt(0, GRADO_CHAR_ODO, 1, 1);
+    uB = SetupBlueUnitAt(1, GRADO_CHAR_PERRIN, 2, 1);
+    assert(GradoState_WriteSymbol(GRADO_STATE_DIRECTION, GRADO_CHAPTER_CHFINAL, GRADO_DIR_CENTRAL) == GRADO_STATE_VALUE_VALID);
+    ent = ResolveEndingForPid(GRADO_CHAR_ODO);
+    assert(GradoEnding_ResolveEndingTextId(ent, uA, NULL) == GRADO_MSG_END_SOLO_ODO_CENTRAL);
+    ent = ResolveEndingForPid(GRADO_CHAR_PERRIN);
+    assert(GradoEnding_ResolveEndingTextId(ent, uB, NULL) == GRADO_MSG_END_SOLO_PERRIN_CENTRAL);
+
+    /* AUTONOMY (2) */
+    ResetHostWorld();
+    uA = SetupBlueUnitAt(0, GRADO_CHAR_ODO, 1, 1);
+    uB = SetupBlueUnitAt(1, GRADO_CHAR_PERRIN, 2, 1);
+    assert(GradoState_WriteSymbol(GRADO_STATE_DIRECTION, GRADO_CHAPTER_CHFINAL, GRADO_DIR_AUTONOMY) == GRADO_STATE_VALUE_VALID);
+    ent = ResolveEndingForPid(GRADO_CHAR_ODO);
+    assert(GradoEnding_ResolveEndingTextId(ent, uA, NULL) == GRADO_MSG_END_SOLO_ODO);
+    ent = ResolveEndingForPid(GRADO_CHAR_PERRIN);
+    assert(GradoEnding_ResolveEndingTextId(ent, uB, NULL) == GRADO_MSG_END_SOLO_PERRIN_AUTONOMY);
+
+    /* FOREIGN (3) */
+    ResetHostWorld();
+    uA = SetupBlueUnitAt(0, GRADO_CHAR_NATASHA, 1, 1);
+    uB = SetupBlueUnitAt(1, CHARACTER_VANESSA, 2, 1);
+    SetupBlueUnitAt(2, CHARACTER_TANA, 3, 1);
+    SetupBlueUnitAt(3, GRADO_CHAR_CORMAG, 4, 1);
+    assert(GradoState_WriteSymbol(GRADO_STATE_DIRECTION, GRADO_CHAPTER_CHFINAL, GRADO_DIR_FOREIGN) == GRADO_STATE_VALUE_VALID);
+    ent = ResolveEndingForPid(GRADO_CHAR_NATASHA);
+    assert(GradoEnding_ResolveEndingTextId(ent, uA, NULL) == GRADO_MSG_END_SOLO_NATASHA_FOREIGN);
+    ent = ResolveEndingForPid(CHARACTER_VANESSA);
+    assert(GradoEnding_ResolveEndingTextId(ent, uB, NULL) == GRADO_MSG_END_SOLO_VANESSA_FOREIGN);
+    ent = ResolveEndingForPid(CHARACTER_TANA);
+    assert(GradoEnding_ResolveEndingTextId(ent, &gUnitArrayBlue[2], NULL) == GRADO_MSG_END_SOLO_TANA_FOREIGN);
+    /* Paired SUP-019 (Cormag x Tana) with FOREIGN vs non-FOREIGN */
+    SetPairSupportExp(&gUnitArrayBlue[3], &gUnitArrayBlue[2], SUPPORT_EXP_A);
+    ent = ResolveEndingForPid(GRADO_CHAR_CORMAG);
+    assert(ent != NULL && ent->type == CHARACTER_ENDING_PAIRED);
+    assert(GradoEnding_ResolveEndingTextId(ent, &gUnitArrayBlue[3], &gUnitArrayBlue[2]) == GRADO_MSG_END_PAIR_SUP_019_FOREIGN);
+
+    /* RECKONING (4) — positive for Odo, negative control for Perrin/Natasha/Vanessa/Tana/SUP-019 */
+    ResetHostWorld();
+    uA = SetupBlueUnitAt(0, GRADO_CHAR_ODO, 1, 1);
+    uB = SetupBlueUnitAt(1, GRADO_CHAR_PERRIN, 2, 1);
+    SetupBlueUnitAt(2, GRADO_CHAR_NATASHA, 3, 1);
+    SetupBlueUnitAt(3, CHARACTER_VANESSA, 4, 1);
+    SetupBlueUnitAt(4, CHARACTER_TANA, 5, 1);
+    SetupBlueUnitAt(5, GRADO_CHAR_CORMAG, 6, 1);
+    assert(GradoState_WriteSymbol(GRADO_STATE_DIRECTION, GRADO_CHAPTER_CHFINAL, GRADO_DIR_RECKONING) == GRADO_STATE_VALUE_VALID);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(GRADO_CHAR_ODO), uA, NULL) == GRADO_MSG_END_SOLO_ODO_RECKONING);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(GRADO_CHAR_PERRIN), uB, NULL) == GRADO_MSG_END_SOLO_PERRIN);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(GRADO_CHAR_NATASHA), &gUnitArrayBlue[2], NULL) == GRADO_MSG_END_SOLO_NATASHA);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(CHARACTER_VANESSA), &gUnitArrayBlue[3], NULL) == GRADO_MSG_END_SOLO_VANESSA);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(CHARACTER_TANA), &gUnitArrayBlue[4], NULL) == GRADO_MSG_END_SOLO_TANA);
+    SetPairSupportExp(&gUnitArrayBlue[5], &gUnitArrayBlue[4], SUPPORT_EXP_A);
+    ent = ResolveEndingForPid(GRADO_CHAR_CORMAG);
+    assert(ent != NULL && ent->type == CHARACTER_ENDING_PAIRED);
+    assert(GradoEnding_ResolveEndingTextId(ent, &gUnitArrayBlue[5], &gUnitArrayBlue[4]) == GRADO_MSG_END_PAIR_SUP_019);
+
+    /* 3. Prior state flags: STATE-VILLAGE (Reva solo + SUP-010 Amelia x Reva) */
+    ResetHostWorld();
+    uA = SetupBlueUnitAt(0, GRADO_CHAR_AMELIA, 1, 1);
+    uB = SetupBlueUnitAt(1, GRADO_CHAR_REVA, 2, 1);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(GRADO_CHAR_REVA), uB, NULL) == GRADO_MSG_END_SOLO_REVA);
+    assert(GradoState_WriteSymbol(GRADO_STATE_VILLAGE, GRADO_CHAPTER_CH14, GRADO_VILLAGE_SELF) == GRADO_STATE_VALUE_VALID);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(GRADO_CHAR_REVA), uB, NULL) == GRADO_MSG_END_SOLO_REVA_SELF);
+    SetPairSupportExp(uA, uB, SUPPORT_EXP_A);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(GRADO_CHAR_AMELIA), uA, uB) == GRADO_MSG_END_PAIR_SUP_010_SELF);
+
+    ResetHostWorld();
+    uA = SetupBlueUnitAt(0, GRADO_CHAR_AMELIA, 1, 1);
+    uB = SetupBlueUnitAt(1, GRADO_CHAR_REVA, 2, 1);
+    assert(GradoState_WriteSymbol(GRADO_STATE_VILLAGE, GRADO_CHAPTER_CH14, GRADO_VILLAGE_GARRISON) == GRADO_STATE_VALUE_VALID);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(GRADO_CHAR_REVA), uB, NULL) == GRADO_MSG_END_SOLO_REVA_GARRISON);
+    SetPairSupportExp(uA, uB, SUPPORT_EXP_A);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(GRADO_CHAR_AMELIA), uA, uB) == GRADO_MSG_END_PAIR_SUP_010);
+
+    /* 4. Prior state flags: STATE-SALTROAD (Rein, Halric, SUP-033 Rein x Reva, SUP-046 Tana x Rein) */
+    ResetHostWorld();
+    uA = SetupBlueUnitAt(0, GRADO_CHAR_REIN, 1, 1);
+    uB = SetupBlueUnitAt(1, GRADO_CHAR_REVA, 2, 1);
+    SetupBlueUnitAt(2, GRADO_CHAR_HALRIC, 3, 1);
+    assert(GradoState_WriteSymbol(GRADO_STATE_SALTROAD, GRADO_CHAPTER_CH08, GRADO_SALTROAD_SUPPRESS) == GRADO_STATE_VALUE_VALID);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(GRADO_CHAR_HALRIC), &gUnitArrayBlue[2], NULL) == GRADO_MSG_END_SOLO_HALRIC_SUPPRESS);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(GRADO_CHAR_REIN), uA, NULL) == GRADO_MSG_END_SOLO_REIN);
+    SetPairSupportExp(uA, uB, SUPPORT_EXP_A);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(GRADO_CHAR_REIN), uA, uB) == GRADO_MSG_END_PAIR_SUP_033);
+
+    ResetHostWorld();
+    uA = SetupBlueUnitAt(0, GRADO_CHAR_REIN, 1, 1);
+    uB = SetupBlueUnitAt(1, GRADO_CHAR_REVA, 2, 1);
+    SetupBlueUnitAt(2, GRADO_CHAR_HALRIC, 3, 1);
+    assert(GradoState_WriteSymbol(GRADO_STATE_SALTROAD, GRADO_CHAPTER_CH08, GRADO_SALTROAD_AUTONOMY) == GRADO_STATE_VALUE_VALID);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(GRADO_CHAR_HALRIC), &gUnitArrayBlue[2], NULL) == GRADO_MSG_END_SOLO_HALRIC);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(GRADO_CHAR_REIN), uA, NULL) == GRADO_MSG_END_SOLO_REIN_AUTONOMY);
+    SetPairSupportExp(uA, uB, SUPPORT_EXP_A);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(GRADO_CHAR_REIN), uA, uB) == GRADO_MSG_END_PAIR_SUP_033_AUTONOMY);
+
+    ResetHostWorld();
+    uA = SetupBlueUnitAt(0, CHARACTER_TANA, 1, 1);
+    uB = SetupBlueUnitAt(1, GRADO_CHAR_REIN, 2, 1);
+    SetPairSupportExp(uA, uB, SUPPORT_EXP_A);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(CHARACTER_TANA), uA, uB) == GRADO_MSG_END_PAIR_SUP_046);
+    assert(GradoState_WriteSymbol(GRADO_STATE_SALTROAD, GRADO_CHAPTER_CH08, GRADO_SALTROAD_AUTONOMY) == GRADO_STATE_VALUE_VALID);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(CHARACTER_TANA), uA, uB) == GRADO_MSG_END_PAIR_SUP_046_AUTONOMY);
+
+    /* 5. Prior state flags: STATE-WYVERN (Falk solo + SUP-017 Cormag x Falk) */
+    ResetHostWorld();
+    uA = SetupBlueUnitAt(0, GRADO_CHAR_CORMAG, 1, 1);
+    uB = SetupBlueUnitAt(1, GRADO_CHAR_FALK, 2, 1);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(GRADO_CHAR_FALK), uB, NULL) == GRADO_MSG_END_SOLO_FALK);
+    assert(GradoState_WriteSymbol(GRADO_STATE_WYVERN, GRADO_CHAPTER_CH13, GRADO_WYVERN_SHIELD) == GRADO_STATE_VALUE_VALID);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(GRADO_CHAR_FALK), uB, NULL) == GRADO_MSG_END_SOLO_FALK_SHIELD);
+    SetPairSupportExp(uA, uB, SUPPORT_EXP_A);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(GRADO_CHAR_CORMAG), uA, uB) == GRADO_MSG_END_PAIR_SUP_017_WYVERN_SHIELD);
+
+    ResetHostWorld();
+    uA = SetupBlueUnitAt(0, GRADO_CHAR_CORMAG, 1, 1);
+    uB = SetupBlueUnitAt(1, GRADO_CHAR_FALK, 2, 1);
+    assert(GradoState_WriteSymbol(GRADO_STATE_WYVERN, GRADO_CHAPTER_CH13, GRADO_WYVERN_DISBAND) == GRADO_STATE_VALUE_VALID);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(GRADO_CHAR_FALK), uB, NULL) == GRADO_MSG_END_SOLO_FALK_DISBAND);
+    SetPairSupportExp(uA, uB, SUPPORT_EXP_A);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(GRADO_CHAR_CORMAG), uA, uB) == GRADO_MSG_END_PAIR_SUP_017);
+
+    /* 6. Prior state flags: STATE-TRUTH & STATE-RETREAT-KNOLL (Vera all 4 combos) + Elna (Natasha retired) */
+    ResetHostWorld();
+    uA = SetupBlueUnitAt(0, GRADO_CHAR_VERA, 1, 1);
+    uB = SetupBlueUnitAt(1, GRADO_CHAR_ELNA, 2, 1);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(GRADO_CHAR_VERA), uA, NULL) == GRADO_MSG_END_SOLO_VERA);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(GRADO_CHAR_ELNA), uB, NULL) == GRADO_MSG_END_SOLO_ELNA);
+    assert(GradoState_WriteSymbol(GRADO_STATE_TRUTH, GRADO_CHAPTER_CH10, GRADO_TRUTH_FULL) == GRADO_STATE_VALUE_VALID);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(GRADO_CHAR_VERA), uA, NULL) == GRADO_MSG_END_SOLO_VERA_TRUTH);
+    assert(GradoState_WriteSymbol(GRADO_STATE_RETREAT_KNOLL, 10u, 1u) == GRADO_STATE_VALUE_VALID);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(GRADO_CHAR_VERA), uA, NULL) == GRADO_MSG_END_SOLO_VERA_TRUTH_KNOLL_RETIRED);
+    assert(GradoState_WriteSymbol(GRADO_STATE_RETREAT_NATASHA, 10u, 1u) == GRADO_STATE_VALUE_VALID);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(GRADO_CHAR_ELNA), uB, NULL) == GRADO_MSG_END_SOLO_ELNA_NATASHA_RETIRED);
+
+    ResetHostWorld();
+    uA = SetupBlueUnitAt(0, GRADO_CHAR_VERA, 1, 1);
+    assert(GradoState_WriteSymbol(GRADO_STATE_RETREAT_KNOLL, 10u, 1u) == GRADO_STATE_VALUE_VALID);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(GRADO_CHAR_VERA), uA, NULL) == GRADO_MSG_END_SOLO_VERA_KNOLL_RETIRED);
+
+    /* 7. Prior state flags: STATE-RAUSTEN-MED (L'Arachel solo, SUP-016 Knoll x L'Arachel, SUP-038 Artur x L'Arachel) */
+    ResetHostWorld();
+    uA = SetupBlueUnitAt(0, CHARACTER_ARTUR, 1, 1);
+    uB = SetupBlueUnitAt(1, CHARACTER_LARACHEL, 2, 1);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(CHARACTER_LARACHEL), uB, NULL) == GRADO_MSG_END_SOLO_LARACHEL);
+    assert(GradoState_WriteSymbol(GRADO_STATE_RAUSTEN_MED, GRADO_CHAPTER_CH15, GRADO_RAUSTEN_MED_FULL) == GRADO_STATE_VALUE_VALID);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(CHARACTER_LARACHEL), uB, NULL) == GRADO_MSG_END_SOLO_LARACHEL_MED_FULL);
+    SetPairSupportExp(uA, uB, SUPPORT_EXP_A);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(CHARACTER_ARTUR), uA, uB) == GRADO_MSG_END_PAIR_SUP_038_MED_FULL);
+
+    ResetHostWorld();
+    uA = SetupBlueUnitAt(0, GRADO_CHAR_KNOLL, 1, 1);
+    uB = SetupBlueUnitAt(1, CHARACTER_LARACHEL, 2, 1);
+    assert(GradoState_WriteSymbol(GRADO_STATE_RAUSTEN_MED, GRADO_CHAPTER_CH15, GRADO_RAUSTEN_MED_REFUSE) == GRADO_STATE_VALUE_VALID);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(CHARACTER_LARACHEL), uB, NULL) == GRADO_MSG_END_SOLO_LARACHEL_MED_REFUSE);
+    SetPairSupportExp(uA, uB, SUPPORT_EXP_A);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(GRADO_CHAR_KNOLL), uA, uB) == GRADO_MSG_END_PAIR_SUP_016_MED_REFUSE);
+
+    ResetHostWorld();
+    uA = SetupBlueUnitAt(0, GRADO_CHAR_KNOLL, 1, 1);
+    uB = SetupBlueUnitAt(1, CHARACTER_LARACHEL, 2, 1);
+    assert(GradoState_WriteSymbol(GRADO_STATE_RAUSTEN_MED, GRADO_CHAPTER_CH15, GRADO_RAUSTEN_MED_LIMITED) == GRADO_STATE_VALUE_VALID);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(CHARACTER_LARACHEL), uB, NULL) == GRADO_MSG_END_SOLO_LARACHEL);
+    SetPairSupportExp(uA, uB, SUPPORT_EXP_A);
+    assert(GradoEnding_ResolveEndingTextId(ResolveEndingForPid(GRADO_CHAR_KNOLL), uA, uB) == GRADO_MSG_END_PAIR_SUP_016);
+
+    printf("PASS: Test_StateDependentEndingPredicatesAllDirectionsAndFlags (all 4 national directions + CH18X + VILLAGE + SALTROAD + WYVERN + TRUTH + RAUSTEN_MED + RETREAT overlays verified with positive & negative controls)\n");
+}
+
 int main(void)
 {
     Test_SupportGraphAndTalkList();
@@ -782,6 +1148,8 @@ int main(void)
     Test_ReservedAndCanonPolicyExclusions();
     Test_EndingTitleLookupAll26Playable();
     Test_PairedEndingOverlayAndExclusionControls();
+    Test_DefeatClassificationAndDisplayedText();
+    Test_StateDependentEndingPredicatesAllDirectionsAndFlags();
     printf("ALL M7 NATIVE SUPPORT & PAIRED-ENDING TESTS PASSED!\n");
     return 0;
 }

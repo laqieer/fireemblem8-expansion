@@ -91,18 +91,46 @@ class GradoM7SupportsEndingsTests(unittest.TestCase):
         self.assertEqual(res["romantic_only"], ["SUP-033"])
         self.assertEqual(res["conversations"], 132)
         self.assertEqual(res["paired_endings"], 44)
+        self.assertEqual(res["paired_ending_variants"], 7)
         self.assertEqual(res["solo_endings"], 26)
+        self.assertEqual(res["solo_ending_state_variants"], 24)
+        self.assertEqual(res["solo_ending_dead_epitaphs"], 21)
 
     def test_m7_trilingual_support_textbox_render_probes(self) -> None:
         mod = _load_m7_verifier()
         res = mod.check_support_textbox(REPO_ROOT)
-        self.assertGreaterEqual(res["probed_records"], 2265)
+        self.assertGreaterEqual(res["probed_records"], 2421)
         self.assertLessEqual(res["max_measured_px"], 240)
 
     def test_m7_native_c_support_and_paired_ending_controls(self) -> None:
         mod = _load_m7_verifier()
         res = mod.check_native_tests(REPO_ROOT)
-        self.assertGreaterEqual(res["native_output_lines"], 7)
+        self.assertGreaterEqual(res["native_output_lines"], 9)
+
+    def test_m7_check_rom_symbols_fails_closed_when_primary_elf_missing(self) -> None:
+        from unittest import mock
+
+        mod = _load_m7_verifier()
+        build_dir = REPO_ROOT / "build"
+        build_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="grado-m7-missing-elf-", dir=build_dir) as tmp:
+            missing_root = pathlib.Path(tmp)
+            with self.assertRaisesRegex(
+                RuntimeError,
+                r"make FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary",
+            ):
+                mod.check_rom_symbols(missing_root)
+            with (
+                mock.patch.object(mod, "check_support_graph", return_value={"ok": True}),
+                mock.patch.object(mod, "check_support_policy_and_reserved", return_value={"ok": True}),
+                mock.patch.object(mod, "check_support_textbox", return_value={"ok": True}),
+                mock.patch.object(mod, "check_native_tests", return_value={"ok": True}),
+                self.assertRaisesRegex(
+                    RuntimeError,
+                    r"make FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary",
+                ),
+            ):
+                mod.check_all(missing_root)
 
     def test_m7_emitter_retired_identity_and_high_water_mark_controls(self) -> None:
         builder = _load_module(

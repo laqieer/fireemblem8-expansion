@@ -9,13 +9,20 @@ Generates:
      adopted SUP-* chains, all 7 reserved/excluded IDs (SUP-004, SUP-005,
      SUP-018, SUP-021, SUP-022, SUP-035, SUP-045), relation types, canon
      compatibility policies, and romantic-ambiguity scope (SUP-033 ONLY).
-  3. All 202 trilingual (en/ja/zh-Hans) support & ending segments (132 C/B/A
-     conversations + 44 paired endings + 26 solo endings) in text/bindings.json
-     and text/catalog.{en,ja,zh-Hans}.json, verified against #326 CJK fonts.
+  3. All 254 reviewed trilingual (en/ja/zh-Hans) support & ending segments
+     imported from laqieer/Restoration_of_Grado-Design@7dbecc6c13 (#322/#323/#324):
+       - 132 C/B/A support conversations (44 chains x 3 ranks)
+       - 44 base paired endings + 7 state-dependent paired ending variants
+       - 26 base solo endings + 24 state-dependent/retirement solo variants
+       - 21 permanent-death solo epitaphs
+     preserving typed conditions, speakers, source_ref, and lqa_status in
+     text/bindings.json and text/catalog.{en,ja,zh-Hans}.json, verified against
+     #326 CJK fonts and GBA textbox bounds.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import pathlib
 import re
@@ -24,6 +31,9 @@ import sys
 from typing import Any
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
+DESIGN_REVISION_FULL = "7dbecc6c13b4f74a3753f6138827e6b77edaeecd"
+DESIGN_REVISION_SHORT = "7dbecc6c13"
+CORPUS_PATH = pathlib.Path(__file__).resolve().parent / "m7_reviewed_corpus.json"
 
 # Canonical 26 playable Grado characters:
 #   (slug, fe8_char, support_symbol, role, fid_token, en_name, ja_name, zh_name, earliest_ch)
@@ -60,6 +70,7 @@ PLAYABLE_ROSTER: list[tuple[str, str, str, str, str, str, str, str, int]] = [
 ]
 
 ROSTER_BY_SLUG = {r[0]: r for r in PLAYABLE_ROSTER}
+ZH_SPEAKER_TO_SLUG = {r[7]: r[0] for r in PLAYABLE_ROSTER}
 
 # Explicitly reserved / excluded SUP IDs (DOC-GD-SUPPORT §2, TEST-SUPPORT-RESERVED)
 RESERVED_SUPPORT_IDS: tuple[str, ...] = (
@@ -117,6 +128,95 @@ ADOPTED_SUPPORT_PAIRS: list[tuple[str, str, str, str, bool, str, str, str, str]]
     ("SUP-050", "TETHYS",  "COLM",     "friends",   False, "platonic-canon-safe", "dancer and thief",      "踊り子と盗賊", "舞者与斥候"),
     ("SUP-051", "NEIMI",   "TETHYS",   "family",    False, "platonic-canon-safe", "warm encouragement",    "励まし合う絆", "情同姐妹"),
 ]
+
+# State-dependent paired ending overlays from #324 ENDING_SCRIPTS.md / ENDING_PAIRS.md:
+#   (sup_id, suffix, design_cond_key, typed_condition)
+PAIRED_ENDING_VARIANTS: list[tuple[str, str, str, dict[str, Any]]] = [
+    ("SUP-010", "SELF", "STATE-VILLAGE=SELF_RULE",
+     {"kind": "state_equals", "field": "GRADO_STATE_VILLAGE", "alias": "GRADO_FLAG_CH14_SELF", "value": 1}),
+    ("SUP-016", "MED-REFUSE", "STATE-RAUSTEN-MED=REFUSE",
+     {"kind": "state_equals", "field": "GRADO_STATE_RAUSTEN_MED", "alias": "GRADO_FLAG_CH15_MED_REFUSE", "value": 3}),
+    ("SUP-017", "WYVERN-SHIELD", "STATE-WYVERN=SHIELD",
+     {"kind": "state_equals", "field": "GRADO_STATE_WYVERN", "alias": "GRADO_FLAG_CH13_SHIELD", "value": 1}),
+    ("SUP-019", "FOREIGN", "STATE-DIRECTION=FOREIGN",
+     {"kind": "state_equals", "field": "GRADO_STATE_DIRECTION", "alias": "GRADO_FLAG_CH18_DIR_FOREIGN", "value": 3}),
+    ("SUP-033", "AUTONOMY", "STATE-SALTROAD=AUTONOMY",
+     {"kind": "state_equals", "field": "GRADO_STATE_SALTROAD", "alias": "GRADO_FLAG_CH08_AUTONOMY", "value": 3}),
+    ("SUP-038", "MED-FULL", "STATE-RAUSTEN-MED=FULL",
+     {"kind": "state_equals", "field": "GRADO_STATE_RAUSTEN_MED", "alias": "GRADO_FLAG_CH15_MED_FULL", "value": 1}),
+    ("SUP-046", "AUTONOMY", "STATE-SALTROAD=AUTONOMY",
+     {"kind": "state_equals", "field": "GRADO_STATE_SALTROAD", "alias": "GRADO_FLAG_CH08_AUTONOMY", "value": 3}),
+]
+
+# State-dependent & core-retirement solo ending variants from #324 ENDING_SCRIPTS.md / ENDING_CHARACTERS.md:
+#   (slug, suffix, mode, design_cond_keys, typed_condition)
+#   mode == "overlay": base living lines + overlay lines for design_cond_keys
+#   mode == "replace": only lines matching design_cond_keys (4 core retirement cards)
+SOLO_ENDING_STATE_VARIANTS: list[tuple[str, str, str, tuple[str, ...], dict[str, Any]]] = [
+    ("AMELIA", "CH18X", "overlay", ("FLAG-CH18X-OPEN 在",),
+     {"kind": "flag_set", "field": "GRADO_FLAG_CH18X_OPEN"}),
+    ("DUESSEL", "RETIRED", "replace", ("STATE-RETREAT-DUESSEL 已置",),
+     {"kind": "flag_set", "field": "GRADO_STATE_RETREAT_DUESSEL"}),
+    ("KNOLL", "RETIRED", "replace", ("STATE-RETREAT-KNOLL 已置",),
+     {"kind": "flag_set", "field": "GRADO_STATE_RETREAT_KNOLL"}),
+    ("CORMAG", "RETIRED", "replace", ("STATE-RETREAT-CORMAG 已置",),
+     {"kind": "flag_set", "field": "GRADO_STATE_RETREAT_CORMAG"}),
+    ("NATASHA", "FOREIGN", "overlay", ("STATE-RETREAT-NATASHA 未置 & STATE-DIRECTION=FOREIGN",),
+     {"kind": "all_of", "predicates": [
+         {"kind": "flag_clear", "field": "GRADO_STATE_RETREAT_NATASHA"},
+         {"kind": "state_equals", "field": "GRADO_STATE_DIRECTION", "alias": "GRADO_FLAG_CH18_DIR_FOREIGN", "value": 3},
+     ]}),
+    ("NATASHA", "RETIRED", "replace", ("STATE-RETREAT-NATASHA 已置",),
+     {"kind": "flag_set", "field": "GRADO_STATE_RETREAT_NATASHA"}),
+    ("ODO", "CENTRAL", "overlay", ("STATE-DIRECTION=CENTRAL",),
+     {"kind": "state_equals", "field": "GRADO_STATE_DIRECTION", "alias": "GRADO_FLAG_CH18_DIR_CENTRAL", "value": 1}),
+    ("ODO", "RECKONING", "overlay", ("STATE-DIRECTION=RECKONING",),
+     {"kind": "state_equals", "field": "GRADO_STATE_DIRECTION", "alias": "GRADO_FLAG_CH18_DIR_RECKONING", "value": 4}),
+    ("REVA", "SELF", "overlay", ("STATE-VILLAGE=SELF_RULE",),
+     {"kind": "state_equals", "field": "GRADO_STATE_VILLAGE", "alias": "GRADO_FLAG_CH14_SELF", "value": 1}),
+    ("REVA", "GARRISON", "overlay", ("STATE-VILLAGE=GARRISON",),
+     {"kind": "state_equals", "field": "GRADO_STATE_VILLAGE", "alias": "GRADO_FLAG_CH14_GARRISON", "value": 2}),
+    ("REIN", "AUTONOMY", "overlay", ("STATE-SALTROAD=AUTONOMY",),
+     {"kind": "state_equals", "field": "GRADO_STATE_SALTROAD", "alias": "GRADO_FLAG_CH08_AUTONOMY", "value": 3}),
+    ("ELNA", "NATASHA-RETIRED", "overlay", ("STATE-RETREAT-NATASHA 已置",),
+     {"kind": "flag_set", "field": "GRADO_STATE_RETREAT_NATASHA"}),
+    ("FALK", "SHIELD", "overlay", ("STATE-WYVERN=SHIELD",),
+     {"kind": "state_equals", "field": "GRADO_STATE_WYVERN", "alias": "GRADO_FLAG_CH13_SHIELD", "value": 1}),
+    ("FALK", "DISBAND", "overlay", ("STATE-WYVERN=DISBAND_MIN",),
+     {"kind": "state_equals", "field": "GRADO_STATE_WYVERN", "alias": "GRADO_FLAG_CH13_DISBAND", "value": 3}),
+    ("PERRIN", "CENTRAL", "overlay", ("STATE-DIRECTION=CENTRAL",),
+     {"kind": "state_equals", "field": "GRADO_STATE_DIRECTION", "alias": "GRADO_FLAG_CH18_DIR_CENTRAL", "value": 1}),
+    ("PERRIN", "AUTONOMY", "overlay", ("STATE-DIRECTION=AUTONOMY",),
+     {"kind": "state_equals", "field": "GRADO_STATE_DIRECTION", "alias": "GRADO_FLAG_CH18_DIR_AUTONOMY", "value": 2}),
+    ("VERA", "TRUTH", "overlay", ("STATE-TRUTH=FULL_PUBLIC",),
+     {"kind": "state_equals", "field": "GRADO_STATE_TRUTH", "alias": "GRADO_FLAG_CH10_FULL", "value": 1}),
+    ("VERA", "KNOLL-RETIRED", "overlay", ("STATE-RETREAT-KNOLL 已置",),
+     {"kind": "flag_set", "field": "GRADO_STATE_RETREAT_KNOLL"}),
+    ("VERA", "TRUTH-KNOLL-RETIRED", "overlay", ("STATE-TRUTH=FULL_PUBLIC", "STATE-RETREAT-KNOLL 已置"),
+     {"kind": "all_of", "predicates": [
+         {"kind": "state_equals", "field": "GRADO_STATE_TRUTH", "alias": "GRADO_FLAG_CH10_FULL", "value": 1},
+         {"kind": "flag_set", "field": "GRADO_STATE_RETREAT_KNOLL"},
+     ]}),
+    ("HALRIC", "SUPPRESS", "overlay", ("STATE-SALTROAD=SUPPRESS",),
+     {"kind": "state_equals", "field": "GRADO_STATE_SALTROAD", "alias": "GRADO_FLAG_CH08_SUPPRESS", "value": 1}),
+    ("VANESSA", "FOREIGN", "overlay", ("STATE-DIRECTION=FOREIGN",),
+     {"kind": "state_equals", "field": "GRADO_STATE_DIRECTION", "alias": "GRADO_FLAG_CH18_DIR_FOREIGN", "value": 3}),
+    ("LARACHEL", "MED-FULL", "overlay", ("STATE-RAUSTEN-MED=FULL",),
+     {"kind": "state_equals", "field": "GRADO_STATE_RAUSTEN_MED", "alias": "GRADO_FLAG_CH15_MED_FULL", "value": 1}),
+    ("LARACHEL", "MED-REFUSE", "overlay", ("STATE-RAUSTEN-MED=REFUSE",),
+     {"kind": "state_equals", "field": "GRADO_STATE_RAUSTEN_MED", "alias": "GRADO_FLAG_CH15_MED_REFUSE", "value": 3}),
+    ("TANA", "FOREIGN", "overlay", ("STATE-DIRECTION=FOREIGN",),
+     {"kind": "state_equals", "field": "GRADO_STATE_DIRECTION", "alias": "GRADO_FLAG_CH18_DIR_FOREIGN", "value": 3}),
+]
+
+CORE_RETREAT_BASE_CONDITIONS: dict[str, dict[str, Any]] = {
+    "DUESSEL": {"kind": "flag_clear", "field": "GRADO_STATE_RETREAT_DUESSEL"},
+    "KNOLL":   {"kind": "flag_clear", "field": "GRADO_STATE_RETREAT_KNOLL"},
+    "CORMAG":  {"kind": "flag_clear", "field": "GRADO_STATE_RETREAT_CORMAG"},
+    "NATASHA": {"kind": "flag_clear", "field": "GRADO_STATE_RETREAT_NATASHA"},
+}
+
+NO_START_CJK = frozenset("。、，！？；：」』）…—・,.!?;:")
 
 
 def build_supports_document() -> dict[str, Any]:
@@ -178,8 +278,429 @@ def build_policy_document() -> dict[str, Any]:
     }
 
 
+def _load_width_tables(repo_root: pathlib.Path) -> tuple[dict[str, dict[int, int]], dict[tuple[str, str], dict[int, int]]]:
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    from scripts.localization.game_locales.width_contract import load_width_metrics
+
+    en_w = {
+        "system": dict(load_width_metrics(repo_root, locale="en", style="system").ascii_widths),
+        "talk": dict(load_width_metrics(repo_root, locale="en", style="talk").ascii_widths),
+    }
+    cjk_w: dict[tuple[str, str], dict[int, int]] = {}
+    for loc in ("ja", "zh-Hans"):
+        for st in ("system", "talk"):
+            cp_raw = (repo_root / f"graphics/fonts/grado/{loc}.{st}.codepoints.u32le").read_bytes()
+            w_raw = (repo_root / f"graphics/fonts/grado/{loc}.{st}.widths.u8").read_bytes()
+            cps = struct.unpack(f"<{len(w_raw)}I", cp_raw)
+            cjk_w[(loc, st)] = {cp: int(w) for cp, w in zip(cps, w_raw)}
+    return en_w, cjk_w
+
+
+def _parse_fenced_scenes(path: pathlib.Path, *, is_zh: bool = False) -> dict[str, list[str]]:
+    scenes: dict[str, list[str]] = {}
+    cur: str | None = None
+    in_fence = False
+    buf: list[str] = []
+    for ln in path.read_text(encoding="utf-8").splitlines():
+        m = re.match(r"^###\s+`(SCN-[^`]+)`", ln)
+        if m:
+            cur = m.group(1)
+            continue
+        if ln.strip().startswith("```"):
+            if in_fence:
+                if cur is not None:
+                    scenes[cur] = list(buf)
+                buf = []
+                in_fence = False
+            else:
+                in_fence = True
+                buf = []
+            continue
+        if in_fence:
+            buf.append(ln)
+    if not is_zh:
+        return scenes
+    out: dict[str, list[str]] = {}
+    for sid, lines in scenes.items():
+        dl: list[str] = []
+        in_d = False
+        for ln in lines:
+            if ln.startswith("对白："):
+                in_d = True
+                continue
+            if in_d:
+                if ln.startswith(("选项与分支：", "事件效果：", "设置／清除旗标：")):
+                    break
+                if ln.strip():
+                    dl.append(ln.strip())
+        out[sid] = dl
+    return out
+
+
+def _parse_manuscript_line(ln: str) -> tuple[str | None, str, str]:
+    s = ln.strip()
+    cond: str | None = None
+    m = re.match(r"^〔条件:([^〕]+)〕(.*)$", s)
+    if m:
+        cond = m.group(1).strip()
+        s = m.group(2).strip()
+    if s.startswith("（旁白）"):
+        return cond, "NARRATION", s[len("（旁白）"):]
+    m2 = re.match(r"^([^：:\[]+)\[肖像:[^\]]+\][：:](.*)$", s)
+    if m2:
+        zh_name = m2.group(1).strip()
+        if zh_name not in ZH_SPEAKER_TO_SLUG:
+            raise RuntimeError(f"unknown manuscript speaker {zh_name!r} in line: {ln!r}")
+        return cond, ZH_SPEAKER_TO_SLUG[zh_name], m2.group(2)
+    raise RuntimeError(f"unparsed manuscript line: {ln!r}")
+
+
+def _convert_support_scene(
+    slug_a: str,
+    slug_b: str,
+    lines_by_loc: dict[str, list[str]],
+) -> tuple[list[str], dict[str, str]]:
+    """Convert reviewed trilingual C/B/A support dialogue into native FE8 talk_dialogue_240 payloads."""
+    parsed = {loc: [_parse_manuscript_line(l) for l in lines_by_loc[loc]] for loc in ("en", "ja", "zh-Hans")}
+    spoken = {
+        loc: [(spk, body) for cond, spk, body in parsed[loc] if spk != "NARRATION"]
+        for loc in ("en", "ja", "zh-Hans")
+    }
+    seq_en = [spk for spk, _ in spoken["en"]]
+    seq_ja = [spk for spk, _ in spoken["ja"]]
+    seq_zh = [spk for spk, _ in spoken["zh-Hans"]]
+    if not (seq_en == seq_ja == seq_zh):
+        raise RuntimeError(f"speaker sequence mismatch for {slug_a} x {slug_b}: {seq_en} / {seq_ja} / {seq_zh}")
+    if len(seq_en) < 2:
+        raise RuntimeError(f"too few spoken lines for {slug_a} x {slug_b}: {len(seq_en)}")
+
+    first_slug = seq_en[0]
+    second_slug = slug_b if first_slug == slug_a else slug_a
+    if set(seq_en) != {first_slug, second_slug}:
+        raise RuntimeError(f"unexpected speakers {set(seq_en)} for pair ({slug_a}, {slug_b})")
+
+    fid_left = ROSTER_BY_SLUG[first_slug][4]
+    fid_right = ROSTER_BY_SLUG[second_slug][4]
+    slot_for = {first_slug: "[OpenMidLeft]", second_slug: "[OpenMidRight]"}
+
+    payloads: dict[str, str] = {}
+    for loc in ("en", "ja", "zh-Hans"):
+        chunks: list[str] = [f"[OpenMidLeft][LoadFace][{fid_left}][OpenMidRight][LoadFace][{fid_right}][OpenMidLeft]"]
+        prev_spk: str | None = None
+        for spk, raw_body in spoken[loc]:
+            body = raw_body.strip()
+            while body.endswith("<分页>"):
+                body = body[:-len("<分页>")].strip()
+            body = body.replace("<分页>", "[A][NL2]").replace("<换行>", "[NL]").replace("<停顿>", "[....]")
+            if prev_spk is not None:
+                if spk == prev_spk:
+                    chunks.append("[A][NL2]")
+                else:
+                    chunks.append(f"[A]{slot_for[spk]}")
+            chunks.append(body)
+            prev_spk = spk
+        chunks.append("[A][X]")
+        payloads[loc] = "".join(chunks)
+
+    return [f"CHAR-{first_slug}", f"CHAR-{second_slug}"], payloads
+
+
+def _format_ending_card(
+    base_bodies: list[str],
+    overlay_bodies: list[str],
+    loc: str,
+    max_lines: int,
+    en_w: dict[str, dict[int, int]],
+    cjk_w: dict[tuple[str, str], dict[int, int]],
+) -> str:
+    """Wrap reviewed #324 ending sentences cleanly into <= max_lines lines at <= 192px (System & Talk)."""
+
+    def mbox(text: str) -> int:
+        best = 0
+        for st in ("system", "talk"):
+            tot = 0
+            for ch in text:
+                o = ord(ch)
+                if o < 128:
+                    tot += en_w[st].get(o, 0)
+                else:
+                    w = cjk_w[(loc, st)].get(o)
+                    if w is None:
+                        raise RuntimeError(f"missing glyph {loc}/{st}: {ch} (U+{o:04X})")
+                    tot += w
+            if tot > best:
+                best = tot
+        return best
+
+    def clean_part(raw: str) -> str:
+        sep = " " if loc == "en" else ""
+        s = raw.replace("<停顿>", "").replace("<分页>", sep).replace("<换行>", sep).strip()
+        return re.sub(r"\s+", " ", s) if loc == "en" else re.sub(r"\s+", "", s)
+
+    def wrap(text: str) -> list[str]:
+        if loc == "en":
+            lines: list[str] = []
+            cur = ""
+            for w in text.split(" "):
+                cand = w if not cur else f"{cur} {w}"
+                if mbox(cand) <= 192:
+                    cur = cand
+                else:
+                    if cur:
+                        lines.append(cur)
+                    cur = w
+            if cur:
+                lines.append(cur)
+            return lines
+        lines = []
+        cur = ""
+        for ch in text:
+            cand = cur + ch
+            if mbox(cand) <= 192:
+                cur = cand
+            else:
+                if ch in NO_START_CJK and len(cur) > 1:
+                    lines.append(cur[:-1])
+                    cur = cur[-1] + ch
+                else:
+                    lines.append(cur)
+                    cur = ch
+        if cur:
+            lines.append(cur)
+        return lines
+
+    base_clean = [clean_part(b) for b in base_bodies if clean_part(b)]
+    over_clean = [clean_part(b) for b in overlay_bodies if clean_part(b)]
+    joiner = " " if loc == "en" else ""
+
+    # Try full verbatim lines first; if > max_lines, drop only intermediate middle base
+    # lines while always retaining the opening line and 100% of any conditional overlay!
+    selected_base = list(base_clean)
+    while True:
+        combined = joiner.join(selected_base + over_clean)
+        wrapped = wrap(combined)
+        if len(wrapped) <= max_lines:
+            for ln in wrapped:
+                if mbox(ln) > 192:
+                    raise RuntimeError(f"ending line exceeds 192px ({mbox(ln)}px): {ln!r}")
+            return "[NL]".join(wrapped) + "[X]"
+        if len(selected_base) > 2:
+            # Drop the middle base line (preserving opening [0] and concluding [-1])
+            selected_base.pop(1)
+        elif len(selected_base) == 2 and over_clean:
+            selected_base.pop(1)
+        elif len(selected_base) == 1 and over_clean:
+            selected_base.pop(0)
+        else:
+            raise RuntimeError(f"cannot fit ending into {max_lines} lines ({loc}): {combined!r}")
+
+
+def import_design_corpus(design_repo: pathlib.Path, repo_root: pathlib.Path = REPO_ROOT) -> dict[str, Any]:
+    """Import all 254 reviewed trilingual support & ending segments from Restoration_of_Grado-Design."""
+    scripts = design_repo / "docs/05_scripts"
+    en_w, cjk_w = _load_width_tables(repo_root)
+    segments: list[dict[str, Any]] = []
+
+    # 1. All 44 x 3 = 132 C/B/A support conversations (#322 / #323)
+    for sid, a, b, *_rest in ADOPTED_SUPPORT_PAIRS:
+        fa, fb = sorted((a, b))
+        fname = f"SUPPORT_{fa}_{fb}.md"
+        zh_s = _parse_fenced_scenes(scripts / "supports" / fname, is_zh=True)
+        en_s = _parse_fenced_scenes(scripts / "locales/en/supports" / fname)
+        ja_s = _parse_fenced_scenes(scripts / "locales/ja/supports" / fname)
+        for rank in ("C", "B", "A"):
+            scn_id = f"SCN-{sid}-{rank}"
+            speakers, payloads = _convert_support_scene(
+                a, b,
+                {"en": en_s[scn_id], "ja": ja_s[scn_id], "zh-Hans": zh_s[scn_id]},
+            )
+            segments.append({
+                "segment_id": f"{sid}-{rank}",
+                "kind": "support",
+                "chapter": "CH-SUP",
+                "renderer": "talk_dialogue_240",
+                "condition": None,
+                "speakers": speakers,
+                "source_ref": f"laqieer/Restoration_of_Grado-Design@{DESIGN_REVISION_SHORT}:docs/05_scripts/supports/{fname}#{scn_id}",
+                "lqa_status": "ai-lqa-accepted",
+                "en": payloads["en"],
+                "ja": payloads["ja"],
+                "zh-Hans": payloads["zh-Hans"],
+            })
+
+    zh_endings = _parse_fenced_scenes(scripts / "ENDING_SCRIPTS.md", is_zh=True)
+    en_chars = _parse_fenced_scenes(scripts / "locales/en/ENDING_CHARACTERS.md")
+    ja_chars = _parse_fenced_scenes(scripts / "locales/ja/ENDING_CHARACTERS.md")
+    en_pairs = _parse_fenced_scenes(scripts / "locales/en/ENDING_PAIRS.md")
+    ja_pairs = _parse_fenced_scenes(scripts / "locales/ja/ENDING_PAIRS.md")
+
+    # 2. All 44 base paired endings (#324)
+    for sid, _a, _b, *_rest in ADOPTED_SUPPORT_PAIRS:
+        num = sid.split("-")[1]
+        scn_id = f"SCN-ENDING-PAIR-{num}"
+        loc_payloads: dict[str, str] = {}
+        for loc, raw_lines in (("en", en_pairs[scn_id]), ("ja", ja_pairs[scn_id]), ("zh-Hans", zh_endings[scn_id])):
+            parsed = [_parse_manuscript_line(l) for l in raw_lines]
+            base = [body for cond, _spk, body in parsed if cond is None]
+            loc_payloads[loc] = _format_ending_card(base, [], loc, 5, en_w, cjk_w)
+        segments.append({
+            "segment_id": f"END-PAIR-{sid}",
+            "kind": "ending",
+            "chapter": "CH-FINAL",
+            "renderer": "box_dialogue_192",
+            "condition": None,
+            "speakers": ["SYSTEM"],
+            "source_ref": f"laqieer/Restoration_of_Grado-Design@{DESIGN_REVISION_SHORT}:docs/05_scripts/ENDING_SCRIPTS.md#{scn_id}",
+            "lqa_status": "ai-lqa-accepted",
+            **loc_payloads,
+        })
+
+    # 3. All 26 base solo endings (#324)
+    for slug, *_rest in PLAYABLE_ROSTER:
+        scn_id = f"SCN-ENDING-CHAR-{slug}"
+        loc_payloads = {}
+        for loc, raw_lines in (("en", en_chars[scn_id]), ("ja", ja_chars[scn_id]), ("zh-Hans", zh_endings[scn_id])):
+            parsed = [_parse_manuscript_line(l) for l in raw_lines]
+            base = [
+                body for cond, _spk, body in parsed
+                if cond is None or (cond.endswith("未置") and "&" not in cond)
+            ]
+            loc_payloads[loc] = _format_ending_card(base, [], loc, 5, en_w, cjk_w)
+        segments.append({
+            "segment_id": f"END-SOLO-{slug}",
+            "kind": "ending",
+            "chapter": "CH-FINAL",
+            "renderer": "box_dialogue_192",
+            "condition": CORE_RETREAT_BASE_CONDITIONS.get(slug),
+            "speakers": ["SYSTEM"],
+            "source_ref": f"laqieer/Restoration_of_Grado-Design@{DESIGN_REVISION_SHORT}:docs/05_scripts/ENDING_SCRIPTS.md#{scn_id}",
+            "lqa_status": "ai-lqa-accepted",
+            **loc_payloads,
+        })
+
+    # 4. All 7 state-dependent paired ending variants (#324)
+    for sid, suffix, cond_key, typed_cond in PAIRED_ENDING_VARIANTS:
+        num = sid.split("-")[1]
+        scn_id = f"SCN-ENDING-PAIR-{num}"
+        loc_payloads = {}
+        for loc, raw_lines in (("en", en_pairs[scn_id]), ("ja", ja_pairs[scn_id]), ("zh-Hans", zh_endings[scn_id])):
+            parsed = [_parse_manuscript_line(l) for l in raw_lines]
+            base = [body for cond, _spk, body in parsed if cond is None]
+            overlay = [body for cond, _spk, body in parsed if cond == cond_key]
+            if not overlay:
+                raise RuntimeError(f"missing overlay {cond_key!r} in {loc}:{scn_id}")
+            loc_payloads[loc] = _format_ending_card(base, overlay, loc, 5, en_w, cjk_w)
+        segments.append({
+            "segment_id": f"END-PAIR-{sid}-{suffix}",
+            "kind": "ending",
+            "chapter": "CH-FINAL",
+            "renderer": "box_dialogue_192",
+            "condition": typed_cond,
+            "speakers": ["SYSTEM"],
+            "source_ref": f"laqieer/Restoration_of_Grado-Design@{DESIGN_REVISION_SHORT}:docs/05_scripts/ENDING_SCRIPTS.md#{scn_id}",
+            "lqa_status": "ai-lqa-accepted",
+            **loc_payloads,
+        })
+
+    # 5. All 24 state-dependent & core-retirement solo ending variants (#324)
+    for slug, suffix, mode, cond_keys, typed_cond in SOLO_ENDING_STATE_VARIANTS:
+        scn_id = f"SCN-ENDING-CHAR-{slug}"
+        loc_payloads = {}
+        for loc, raw_lines in (("en", en_chars[scn_id]), ("ja", ja_chars[scn_id]), ("zh-Hans", zh_endings[scn_id])):
+            parsed = [_parse_manuscript_line(l) for l in raw_lines]
+            base = (
+                [] if mode == "replace"
+                else [
+                    body for cond, _spk, body in parsed
+                    if cond is None or (cond.endswith("未置") and "&" not in cond)
+                ]
+            )
+            overlay: list[str] = []
+            for ck in cond_keys:
+                matched = [body for cond, _spk, body in parsed if cond == ck]
+                if not matched:
+                    raise RuntimeError(f"missing solo condition {ck!r} in {loc}:{scn_id}")
+                overlay.extend(matched)
+            loc_payloads[loc] = _format_ending_card(base, overlay, loc, 5, en_w, cjk_w)
+        segments.append({
+            "segment_id": f"END-SOLO-{slug}-{suffix}",
+            "kind": "ending",
+            "chapter": "CH-FINAL",
+            "renderer": "box_dialogue_192",
+            "condition": typed_cond,
+            "speakers": ["SYSTEM"],
+            "source_ref": f"laqieer/Restoration_of_Grado-Design@{DESIGN_REVISION_SHORT}:docs/05_scripts/ENDING_SCRIPTS.md#{scn_id}",
+            "lqa_status": "ai-lqa-accepted",
+            **loc_payloads,
+        })
+
+    # 6. All 21 permanent-death solo epitaphs (#324) — strictly <= 2 lines for GetPidDefeatedEndingString
+    for slug, _fe8, _sym, role, *_rest in PLAYABLE_ROSTER:
+        if role == "core":
+            continue
+        scn_id = f"SCN-ENDING-CHAR-{slug}"
+        dead_key = f"CHAR-{slug} 已亡"
+        loc_payloads = {}
+        for loc, raw_lines in (("en", en_chars[scn_id]), ("ja", ja_chars[scn_id]), ("zh-Hans", zh_endings[scn_id])):
+            parsed = [_parse_manuscript_line(l) for l in raw_lines]
+            ep = [body for cond, _spk, body in parsed if cond == dead_key]
+            if not ep:
+                raise RuntimeError(f"missing permadeath epitaph {dead_key!r} in {loc}:{scn_id}")
+            loc_payloads[loc] = _format_ending_card([], ep, loc, 2, en_w, cjk_w)
+        segments.append({
+            "segment_id": f"END-SOLO-{slug}-DEAD",
+            "kind": "ending",
+            "chapter": "CH-FINAL",
+            "renderer": "box_dialogue_192",
+            "condition": {"kind": "unit_defeated", "unit": f"CHAR-{slug}"},
+            "speakers": ["SYSTEM"],
+            "source_ref": f"laqieer/Restoration_of_Grado-Design@{DESIGN_REVISION_SHORT}:docs/05_scripts/ENDING_SCRIPTS.md#{scn_id}",
+            "lqa_status": "ai-lqa-accepted",
+            **loc_payloads,
+        })
+
+    return {
+        "schemaVersion": 1,
+        "design_revision": DESIGN_REVISION_FULL,
+        "segment_count": len(segments),
+        "segments": segments,
+    }
+
+
+def write_corpus_file(doc: dict[str, Any], path: pathlib.Path = CORPUS_PATH) -> None:
+    """Write deterministic compact one-segment-per-line reviewed corpus JSON."""
+    lines = [
+        "{",
+        f'  "schemaVersion": {doc["schemaVersion"]},',
+        f'  "design_revision": {json.dumps(doc["design_revision"])},',
+        f'  "segment_count": {len(doc["segments"])},',
+        '  "segments": [',
+    ]
+    segs = doc["segments"]
+    for idx, seg in enumerate(segs):
+        comma = "," if idx + 1 < len(segs) else ""
+        lines.append("    " + json.dumps(seg, ensure_ascii=False) + comma)
+    lines.extend(["  ]", "}"])
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def load_reviewed_corpus(repo_root: pathlib.Path = REPO_ROOT) -> list[dict[str, Any]]:
+    candidate = repo_root / "examples/restoration-of-grado/data/m7_reviewed_corpus.json"
+    path = candidate if candidate.is_file() else CORPUS_PATH
+    if not path.is_file():
+        raise RuntimeError(
+            f"missing reviewed M7 corpus at {path}; run with --import-design <Restoration_of_Grado-Design>"
+        )
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    segs = doc["segments"]
+    if len(segs) != doc.get("segment_count"):
+        raise RuntimeError(f"{path}: segment_count header mismatch")
+    return segs
+
+
 def emit_m7_catalog_segments(repo_root: pathlib.Path = REPO_ROOT) -> dict[str, int]:
-    """Emit all 132 C/B/A support conversations + 44 paired + 26 solo endings."""
+    """Emit all 254 reviewed trilingual support & ending segments into bindings + catalogs."""
     tdir = repo_root / "examples/restoration-of-grado/text"
 
     def load_cps(loc: str, style: str) -> set[int]:
@@ -206,106 +727,16 @@ def emit_m7_catalog_segments(repo_root: pathlib.Path = REPO_ROOT) -> dict[str, i
                 "slot": "OpenMidLeft",
             }
 
-    segs_to_add: list[tuple[str, str, str, list[str], str, str, str]] = []
-
-    # 1. All 44 x 3 = 132 C/B/A support conversations (talk_dialogue_240)
-    for sid, a, b, _rel, rom, _pol, te, tj, tz in ADOPTED_SUPPORT_PAIRS:
-        ra, rb = ROSTER_BY_SLUG[a], ROSTER_BY_SLUG[b]
-        fa, ena, jaa, zha = ra[4], ra[5], ra[6], ra[7]
-        fb, enb, jab, zhb = rb[4], rb[5], rb[6], rb[7]
-        spk = [f"CHAR-{a}", f"CHAR-{b}"]
-
-        # Rank C
-        segs_to_add.append((
-            f"{sid}-C", "CH-SUP", "talk_dialogue_240", spk,
-            f"[OpenMidLeft][LoadFace][{fa}][OpenMidRight][LoadFace][{fb}][OpenMidLeft]"
-            f"{ena}: Steady on, {enb}. We still[NL]have {te} to sort out.[A][NL]"
-            f"[OpenMidRight]{enb}: Fair enough, {ena}. Let us[NL]talk once the dust settles.[A][X]",
-            f"[OpenMidLeft][LoadFace][{fa}][OpenMidRight][LoadFace][{fb}][OpenMidLeft]"
-            f"{jaa}：{jab}、少し話せるか。[NL]{tj}について聞いておきたい。[A][NL]"
-            f"[OpenMidRight]{jab}：いいぞ、{jaa}。[NL]戦の合間にゆっくり語ろう。[A][X]",
-            f"[OpenMidLeft][LoadFace][{fa}][OpenMidRight][LoadFace][{fb}][OpenMidLeft]"
-            f"{zha}：{zhb}，趁着战隙我想和你[NL]谈谈{tz}的事。[A][NL]"
-            f"[OpenMidRight]{zhb}：好，{zha}。等风声平息，[NL]我们好好聊聊。[A][X]",
-        ))
-        # Rank B
-        segs_to_add.append((
-            f"{sid}-B", "CH-SUP", "talk_dialogue_240", spk,
-            f"[OpenMidLeft][LoadFace][{fa}][OpenMidRight][LoadFace][{fb}][OpenMidLeft]"
-            f"{ena}: I doubted myself over {te},[NL]{enb}. Yet you kept standing.[A][NL]"
-            f"[OpenMidRight]{enb}: Neither of us walks[NL]alone anymore, {ena}.[A][X]",
-            f"[OpenMidLeft][LoadFace][{fa}][OpenMidRight][LoadFace][{fb}][OpenMidLeft]"
-            f"{jaa}：{tj}のことで迷っていたが、[NL]{jab}の言葉に救われた。[A][NL]"
-            f"[OpenMidRight]{jab}：お互い様だ、{jaa}。[NL]これからも背中を預けよう。[A][X]",
-            f"[OpenMidLeft][LoadFace][{fa}][OpenMidRight][LoadFace][{fb}][OpenMidLeft]"
-            f"{zha}：面对{tz}，我曾动摇过，[NL]多亏了你一直站在身旁，{zhb}。[A][NL]"
-            f"[OpenMidRight]{zhb}：彼此彼此，{zha}。[NL]今后也一起扛下去吧。[A][X]",
-        ))
-        # Rank A
-        if rom:
-            en_a = (
-                f"[OpenMidLeft][LoadFace][{fa}][OpenMidRight][LoadFace][{fb}][OpenMidLeft]"
-                f"{ena}: When peace returns, {enb},[NL]walk the saltroad beside me?[A][NL]"
-                f"[OpenMidRight]{enb}: Only if you keep up,[NL]{ena}. Deal.[A][X]"
-            )
-            ja_a = (
-                f"[OpenMidLeft][LoadFace][{fa}][OpenMidRight][LoadFace][{fb}][OpenMidLeft]"
-                f"{jaa}：戦が終わったら、{jab}。[NL]塩の道を共に歩いてくれるか？[A][NL]"
-                f"[OpenMidRight]{jab}：置いていかないでよ、{jaa}。[NL]約束ね。[A][X]"
-            )
-            zh_a = (
-                f"[OpenMidLeft][LoadFace][{fa}][OpenMidRight][LoadFace][{fb}][OpenMidLeft]"
-                f"{zha}：等和平到来，{zhb}，[NL]愿与我同行盐路么？[A][NL]"
-                f"[OpenMidRight]{zhb}：只要你别走太快，{zha}。[NL]一言为定。[A][X]"
-            )
-        else:
-            en_a = (
-                f"[OpenMidLeft][LoadFace][{fa}][OpenMidRight][LoadFace][{fb}][OpenMidLeft]"
-                f"{ena}: Whatever Grado becomes, {enb},[NL]our bond in {te} stands firm.[A][NL]"
-                f"[OpenMidRight]{enb}: To the end of the war[NL]and beyond, {ena}![A][X]"
-            )
-            ja_a = (
-                f"[OpenMidLeft][LoadFace][{fa}][OpenMidRight][LoadFace][{fb}][OpenMidLeft]"
-                f"{jaa}：グラドがどの道を選んでも、[NL]{tj}で結んだ絆は変わらぬ。[A][NL]"
-                f"[OpenMidRight]{jab}：ああ、{jaa}！[NL]戦の後も互いの道を敬おう。[A][X]"
-            )
-            zh_a = (
-                f"[OpenMidLeft][LoadFace][{fa}][OpenMidRight][LoadFace][{fb}][OpenMidLeft]"
-                f"{zha}：无论古拉德走向哪条路，[NL]我们在{tz}中结下的情谊不变。[A][NL]"
-                f"[OpenMidRight]{zhb}：说得好，{zha}！[NL]战后也要继续并肩前行。[A][X]"
-            )
-        segs_to_add.append((f"{sid}-A", "CH-SUP", "talk_dialogue_240", spk, en_a, ja_a, zh_a))
-
-    # 2. All 44 Paired Ending Overlays (box_dialogue_192 — concise <= 192px)
-    for sid, a, b, _rel, rom, _pol, _te, _tj, _tz in ADOPTED_SUPPORT_PAIRS:
-        ra, rb = ROSTER_BY_SLUG[a], ROSTER_BY_SLUG[b]
-        ena, jaa, zha = ra[5], ra[6], ra[7]
-        enb, jab, zhb = rb[5], rb[6], rb[7]
-        if rom:
-            en_e = f"{ena} and {enb} stayed close[NL]along Grado's roads in peace.[X]"
-            ja_e = f"{jaa}と{jab}は戦後も[NL]塩の道で寄り添い歩んだ。[X]"
-            zh_e = f"{zha}与{zhb}战后在盐路[NL]相伴同行，情谊长存。[X]"
-        else:
-            en_e = f"{ena} and {enb} remained trusted[NL]allies as Grado rebuilt.[X]"
-            ja_e = f"{jaa}と{jab}は戦後も[NL]信頼し合う仲間であり続けた。[X]"
-            zh_e = f"{zha}与{zhb}战后仍是[NL]彼此信赖的同行伙伴。[X]"
-        segs_to_add.append((f"END-PAIR-{sid}", "CH-FINAL", "box_dialogue_192", ["SYSTEM"], en_e, ja_e, zh_e))
-
-    # 3. All 26 Solo Endings (box_dialogue_192 — concise <= 192px)
-    for slug, _fe8, _sym, _role, _fid, en_n, ja_n, zh_n, _ech in PLAYABLE_ROSTER:
-        segs_to_add.append((
-            f"END-SOLO-{slug}", "CH-FINAL", "box_dialogue_192", ["SYSTEM"],
-            f"{en_n} carried Grado's hard[NL]peace forward with quiet resolve.[X]",
-            f"{ja_n}は戦後も自らの務めを[NL]果たし、静かに歩み続けた。[X]",
-            f"{zh_n}战后守望古拉德，[NL]沉稳走完余生之路。[X]",
-        ))
+    corpus_segs = load_reviewed_corpus(repo_root)
 
     # Verify 100% in-font CJK glyphs BEFORE writing!
     missing = []
-    for seg_id, _ch, rnd, _spk, _en, ja, zh in segs_to_add:
+    for seg in corpus_segs:
+        seg_id = seg["segment_id"]
+        rnd = seg["renderer"]
         styles = ("system", "talk") if rnd == "box_dialogue_192" else ("talk",)
-        for loc, txt in (("ja", ja), ("zh-Hans", zh)):
-            for ch in re.sub(r"\[[^\]]+\]", "", txt):
+        for loc in ("ja", "zh-Hans"):
+            for ch in re.sub(r"\[[^\]]+\]", "", seg[loc]):
                 if ord(ch) >= 0x80:
                     for st in styles:
                         if ord(ch) not in cps[(loc, st)]:
@@ -316,24 +747,35 @@ def emit_m7_catalog_segments(repo_root: pathlib.Path = REPO_ROOT) -> dict[str, i
     retired_entries = bdoc.get("retired_identities", [])
     retired_seg_ids = {r["segment_id"] for r in retired_entries}
     retired_ids = {int(r["msg_id"], 16) for r in retired_entries}
-    retired_conflicts = sorted({seg_id for seg_id, *_ in segs_to_add if seg_id in retired_seg_ids})
+    retired_conflicts = sorted({seg["segment_id"] for seg in corpus_segs if seg["segment_id"] in retired_seg_ids})
     if retired_conflicts:
         raise ValueError(
             f"refusing to regenerate retired M7 segment(s): {', '.join(retired_conflicts)}"
         )
 
-    existing = {s["segment_id"] for s in bdoc["segments"]}
+    existing_by_id = {s["segment_id"]: s for s in bdoc["segments"]}
     used_ids = {int(k, 16) for k in bdoc.get("required_slots", {})} | {
         int(s["msg_id"], 16) for s in bdoc["segments"]
     }
     max_used = max(used_ids, default=0)
     next_id = max(int(bdoc.get("target_count", 1)), max_used + 1)
     added = 0
-    for seg_id, ch, rnd, spk, en, ja, zh in segs_to_add:
-        cats["en"]["strings"][seg_id] = en
-        cats["ja"]["strings"][seg_id] = ja
-        cats["zh-Hans"]["strings"][seg_id] = zh
-        if seg_id in existing:
+    for seg in corpus_segs:
+        seg_id = seg["segment_id"]
+        cats["en"]["strings"][seg_id] = seg["en"]
+        cats["ja"]["strings"][seg_id] = seg["ja"]
+        cats["zh-Hans"]["strings"][seg_id] = seg["zh-Hans"]
+        if seg_id in existing_by_id:
+            # Preserve stable msg_id while updating reviewed kind, condition, speakers, source_ref, lqa_status
+            cur = existing_by_id[seg_id]
+            cur["kind"] = seg["kind"]
+            cur["chapter"] = seg["chapter"]
+            cur["renderer"] = seg["renderer"]
+            cur["continuations"] = 0
+            cur["condition"] = seg["condition"]
+            cur["speakers"] = list(seg["speakers"])
+            cur["source_ref"] = seg["source_ref"]
+            cur["lqa_status"] = seg["lqa_status"]
             continue
         while next_id in used_ids or next_id in retired_ids:
             next_id += 1
@@ -342,16 +784,16 @@ def emit_m7_catalog_segments(repo_root: pathlib.Path = REPO_ROOT) -> dict[str, i
         next_id += 1
         bdoc["segments"].append({
             "segment_id": seg_id,
-            "kind": "scene",
-            "chapter": ch,
+            "kind": seg["kind"],
+            "chapter": seg["chapter"],
             "msg_id": mid,
             "macro": "GRADO_MSG_" + seg_id.replace("-", "_"),
-            "renderer": rnd,
+            "renderer": seg["renderer"],
             "continuations": 0,
-            "condition": None,
-            "speakers": spk,
-            "source_ref": f"laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/02_game_design/SUPPORT_AND_PAIRED_ENDING_PLAN.md#{seg_id}",
-            "lqa_status": "ai-lqa-accepted",
+            "condition": seg["condition"],
+            "speakers": list(seg["speakers"]),
+            "source_ref": seg["source_ref"],
+            "lqa_status": seg["lqa_status"],
         })
         added += 1
 
@@ -385,7 +827,20 @@ def emit_m7_catalog_segments(repo_root: pathlib.Path = REPO_ROOT) -> dict[str, i
     return {"added": added, "total_segments": len(bdoc["segments"]), "target_count": next_id}
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Build Restoration of Grado M7 supports and endings.")
+    ap.add_argument(
+        "--import-design",
+        type=pathlib.Path,
+        default=None,
+        help="Path to clean Restoration_of_Grado-Design checkout (@ 7dbecc6c13) to refresh m7_reviewed_corpus.json.",
+    )
+    args = ap.parse_args(argv)
+    if args.import_design is not None:
+        corpus_doc = import_design_corpus(args.import_design, REPO_ROOT)
+        write_corpus_file(corpus_doc, CORPUS_PATH)
+        print(f"OK: imported {corpus_doc['segment_count']} reviewed segments into {CORPUS_PATH}")
+
     sup_doc = build_supports_document()
     sup_path = REPO_ROOT / "examples/restoration-of-grado/data/supports.json"
     sup_path.write_text(json.dumps(sup_doc, indent=2) + "\n", encoding="utf-8")

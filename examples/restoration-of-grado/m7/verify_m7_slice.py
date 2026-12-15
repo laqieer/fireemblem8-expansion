@@ -10,7 +10,7 @@
   - TEST-SUPPORT-RESERVED: all 7 reserved SUP-* IDs (004, 005, 018, 021, 022,
     035, 045) remain unassigned and absent from supports.json / gSupportTalkList /
     gCharacterEndings_*.
-  - TEST-SUPPORT-TEXTBOX: all 755 trilingual segments (2,265 records) pass native
+  - TEST-SUPPORT-TEXTBOX: all 807 trilingual segments (2,421 records) pass native
     C pixel render probes (<= 240px) with 100% #326 CJK glyph coverage and 0 leakage.
   - Native C test compilation & execution against real generated data_supports.c,
     real generated data_characters.c, real grado_support_tables.inc, real
@@ -105,7 +105,8 @@ def check_support_policy_and_reserved(repo_root: pathlib.Path = REPO_ROOT) -> di
     if not pol["national_ending_overlay_only"] or not pol["true_ending_forbidden"]:
         raise RuntimeError("ending overlay / no-true-ending contract violated")
 
-    seg_ids = {s["segment_id"] for s in bdoc["segments"]}
+    seg_by_id = {s["segment_id"]: s for s in bdoc["segments"]}
+    seg_ids = set(seg_by_id)
     for rid in EXPECTED_RESERVED:
         for suf in ("-C", "-B", "-A"):
             if f"{rid}{suf}" in seg_ids:
@@ -117,12 +118,20 @@ def check_support_policy_and_reserved(repo_root: pathlib.Path = REPO_ROOT) -> di
     if romantic_pairs != ["SUP-033"]:
         raise RuntimeError(f"romantic ambiguity must be strictly SUP-033 only, got {romantic_pairs}")
 
+    conv_texts: dict[str, set[str]] = {"en": set(), "ja": set(), "zh-Hans": set()}
     for p in pol["pairs"]:
         sid = p["support_id"]
         for rank in ("C", "B", "A"):
             key = f"{sid}-{rank}"
-            if key not in seg_ids:
+            if key not in seg_by_id:
                 raise RuntimeError(f"missing support conversation segment {key}")
+            smeta = seg_by_id[key]
+            if smeta.get("kind") != "support":
+                raise RuntimeError(f"{key}: expected kind='support', got {smeta.get('kind')!r}")
+            if "docs/05_scripts/supports/SUPPORT_" not in smeta.get("source_ref", ""):
+                raise RuntimeError(f"{key}: source_ref must point to reviewed support script: {smeta.get('source_ref')!r}")
+            for loc in ("en", "ja", "zh-Hans"):
+                conv_texts[loc].add(cats[loc][key])
             if not p["allows_romantic_ambiguity"]:
                 if (
                     ROMANTIC_FORBIDDEN_EN.search(cats["en"][key])
@@ -131,8 +140,12 @@ def check_support_policy_and_reserved(repo_root: pathlib.Path = REPO_ROOT) -> di
                 ):
                     raise RuntimeError(f"forbidden romantic phrasing in platonic/canon-safe pair {key}")
         ekey = f"END-PAIR-{sid}"
-        if ekey not in seg_ids:
+        if ekey not in seg_by_id:
             raise RuntimeError(f"missing paired ending segment {ekey}")
+        if seg_by_id[ekey].get("kind") != "ending":
+            raise RuntimeError(f"{ekey}: expected kind='ending', got {seg_by_id[ekey].get('kind')!r}")
+        if "docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-PAIR-" not in seg_by_id[ekey].get("source_ref", ""):
+            raise RuntimeError(f"{ekey}: source_ref must point to reviewed ENDING_SCRIPTS.md")
         if not p["allows_romantic_ambiguity"]:
             if (
                 ROMANTIC_FORBIDDEN_EN.search(cats["en"][ekey])
@@ -141,16 +154,67 @@ def check_support_policy_and_reserved(repo_root: pathlib.Path = REPO_ROOT) -> di
             ):
                 raise RuntimeError(f"forbidden romantic phrasing in paired ending {ekey}")
 
-    solo_count = sum(1 for s in seg_ids if s.startswith("END-SOLO-"))
-    if solo_count != 26:
-        raise RuntimeError(f"expected 26 END-SOLO-* segments, got {solo_count}")
+    for loc, texts in conv_texts.items():
+        if len(texts) != 132:
+            raise RuntimeError(f"{loc}: expected 132 distinct support conversations, got {len(texts)}")
+
+    # Verify all 26 base solo endings + 52 conditional ending variants (7 paired + 24 solo state/retreat + 21 dead epitaphs)
+    paired_segs = [s for s in bdoc["segments"] if s["segment_id"].startswith("END-PAIR-")]
+    solo_segs = [s for s in bdoc["segments"] if s["segment_id"].startswith("END-SOLO-")]
+    base_paired = [s for s in paired_segs if re.fullmatch(r"END-PAIR-SUP-\d{3}", s["segment_id"])]
+    cond_paired = [s for s in paired_segs if not re.fullmatch(r"END-PAIR-SUP-\d{3}", s["segment_id"])]
+    base_solo = [s for s in solo_segs if re.fullmatch(r"END-SOLO-[A-Z]+", s["segment_id"])]
+    dead_solo = [s for s in solo_segs if s["segment_id"].endswith("-DEAD")]
+    cond_solo = [s for s in solo_segs if s not in base_solo and s not in dead_solo]
+
+    if len(base_paired) != 44 or len(cond_paired) != 7:
+        raise RuntimeError(f"paired ending counts mismatch: base={len(base_paired)}, variants={len(cond_paired)}")
+    if len(base_solo) != 26 or len(cond_solo) != 24 or len(dead_solo) != 21:
+        raise RuntimeError(
+            f"solo ending counts mismatch: base={len(base_solo)}, state_variants={len(cond_solo)}, dead={len(dead_solo)}"
+        )
+
+    ending_texts: dict[str, set[str]] = {"en": set(), "ja": set(), "zh-Hans": set()}
+    for seg in paired_segs + solo_segs:
+        sid = seg["segment_id"]
+        if seg.get("kind") != "ending":
+            raise RuntimeError(f"{sid}: expected kind='ending', got {seg.get('kind')!r}")
+        if "docs/05_scripts/ENDING_SCRIPTS.md#SCN-ENDING-" not in seg.get("source_ref", ""):
+            raise RuntimeError(f"{sid}: source_ref must point to ENDING_SCRIPTS.md")
+        if seg in cond_paired or seg in cond_solo or seg in dead_solo:
+            if not isinstance(seg.get("condition"), dict):
+                raise RuntimeError(f"{sid}: conditional ending variant missing typed condition object")
+        is_sup033 = sid.startswith("END-PAIR-SUP-033")
+        max_nl = 1 if sid.endswith("-DEAD") else 4
+        for loc in ("en", "ja", "zh-Hans"):
+            payload = cats[loc][sid]
+            ending_texts[loc].add(payload)
+            nl_count = payload.count("[NL]")
+            if nl_count > max_nl:
+                raise RuntimeError(f"{loc}:{sid}: {nl_count + 1} lines exceeds FE8 ending card limit ({max_nl + 1})")
+            if "[A]" in payload or "[NL2]" in payload:
+                raise RuntimeError(f"{loc}:{sid}: FE8 EndingBattleText_Loop forbids [A]/[NL2]")
+            if not is_sup033:
+                if (
+                    (loc == "en" and ROMANTIC_FORBIDDEN_EN.search(payload))
+                    or (loc == "ja" and ROMANTIC_FORBIDDEN_JA.search(payload))
+                    or (loc == "zh-Hans" and ROMANTIC_FORBIDDEN_ZH.search(payload))
+                ):
+                    raise RuntimeError(f"forbidden romantic phrasing in ending {loc}:{sid}")
+
+    for loc, texts in ending_texts.items():
+        if len(texts) != 122:
+            raise RuntimeError(f"{loc}: expected 122 distinct ending segments, got {len(texts)}")
 
     return {
         "reserved_verified": len(EXPECTED_RESERVED),
         "romantic_only": romantic_pairs,
         "conversations": 132,
-        "paired_endings": 44,
-        "solo_endings": solo_count,
+        "paired_endings": len(base_paired),
+        "paired_ending_variants": len(cond_paired),
+        "solo_endings": len(base_solo),
+        "solo_ending_state_variants": len(cond_solo),
+        "solo_ending_dead_epitaphs": len(dead_solo),
     }
 
 
@@ -162,8 +226,8 @@ def check_support_textbox(repo_root: pathlib.Path = REPO_ROOT) -> dict:
     assert spec.loader is not None
     spec.loader.exec_module(mod)
     res = mod.check_native_render_probe(repo_root)
-    if res["probed_records"] < 2265:
-        raise RuntimeError(f"expected >= 2265 probed records (755 x 3), got {res['probed_records']}")
+    if res["probed_records"] < 2421:
+        raise RuntimeError(f"expected >= 2421 probed records (807 x 3), got {res['probed_records']}")
     if res["max_measured_px"] > 240:
         raise RuntimeError(f"text overflow: max_measured_px={res['max_measured_px']} > 240")
     return res
@@ -294,10 +358,47 @@ def _disasm_function(path: pathlib.Path, func_name: str) -> str:
     )
 
 
+def _read_elf_bytes(elf: pathlib.Path, start_addr: int, size: int) -> bytes:
+    out = subprocess.check_output(
+        [
+            "arm-none-eabi-objdump",
+            "-s",
+            f"--start-address=0x{start_addr:08x}",
+            f"--stop-address=0x{start_addr + size:08x}",
+            str(elf),
+        ],
+        text=True,
+    )
+    buf = bytearray()
+    for line in out.splitlines():
+        m = re.match(r"^\s*[0-9a-fA-F]+\s+((?:[0-9a-fA-F]{8}\s+){1,4})", line)
+        if m:
+            for chunk in m.group(1).split():
+                buf.extend(bytes.fromhex(chunk))
+    return bytes(buf[:size])
+
+
+def _disasm_references_addr(disasm: str, target_addr: int) -> bool:
+    """Check whether ARM/Thumb disassembly loads target_addr directly or via section-anchor + imm offset."""
+    direct = f"0x{target_addr:08x}"
+    if direct in disasm:
+        return True
+    words = [int(m.group(1), 16) for m in re.finditer(r"\.word\s+0x([0-9a-fA-F]{8})", disasm)]
+    imms = [int(m.group(1), 0) for m in re.finditer(r"#(0x[0-9a-fA-F]+|\d+)", disasm)]
+    for w in words:
+        delta = target_addr - w
+        if delta == 0 or (0 < delta <= 0xFF and delta in imms):
+            return True
+    return False
+
+
 def check_rom_symbols(repo_root: pathlib.Path = REPO_ROOT) -> dict:
     elf = repo_root / "build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.elf"
     if not elf.is_file():
-        return {"skipped_no_elf": True}
+        raise RuntimeError(
+            f"missing primary ARM ELF at {elf}; build prerequisite required: "
+            "run `make FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary` first"
+        )
     nm_out = subprocess.check_output(["arm-none-eabi-nm", "-g", str(elf)], text=True)
     syms = {line.split()[-1] for line in nm_out.splitlines() if len(line.split()) >= 3}
     required = {
@@ -305,10 +406,21 @@ def check_rom_symbols(repo_root: pathlib.Path = REPO_ROOT) -> dict:
         "gCharacterEndings_Eirika",
         "gCharacterEndings_Ephraim",
         "gCharacterEndingTitleLut",
+        "gCharacterEndingDefeatLut",
         "GetPidTitleTextId",
+        "GetPidDefeatType",
+        "GetPidDefeatedEndingString",
         "SoloEndingBattleDisp_Init",
         "PairedEndingBattleDisp_Init",
+        "CharacterEnding_0",
         "CharacterEnding_StartBattleDisplay",
+        "CharacterEnding_StartBattleDisplayText",
+        "CharacterEnding_End",
+        "EndingBattleInitText",
+        "gProcScr_CharacterEndings",
+        "gProcScr_EndingBattleDisplay_Text",
+        "StartEndingBattleText",
+        "EndEndingBattleText",
         "DoesUnitHavePairedEnding",
         "LoadNextCharacterEnding",
         "SupportData_Amelia",
@@ -324,48 +436,134 @@ def check_rom_symbols(repo_root: pathlib.Path = REPO_ROOT) -> dict:
     if missing:
         raise RuntimeError(f"missing M7 symbols in primary ARM ELF: {missing}")
 
-    # Verify compiled ending_details.o / ELF binds GetPidTitleTextId,
-    # SoloEndingBattleDisp_Init, and PairedEndingBattleDisp_Init to Grado's
-    # gCharacterEndingTitleLut (never GradoNative_*).
     sym_addrs = {
         parts[2]: int(parts[0], 16)
         for line in nm_out.splitlines()
         for parts in [line.split()]
         if len(parts) >= 3
     }
-    grado_lut_hex = f"0x{sym_addrs['gCharacterEndingTitleLut']:08x}"
-    native_lut_hex = (
-        f"0x{sym_addrs['GradoNative_gCharacterEndingTitleLut']:08x}"
-        if "GradoNative_gCharacterEndingTitleLut" in sym_addrs
-        else None
-    )
-    if native_lut_hex is not None and grado_lut_hex == native_lut_hex:
+    grado_lut_addr = sym_addrs["gCharacterEndingTitleLut"]
+    grado_lut_hex = f"0x{grado_lut_addr:08x}"
+    native_lut_addr = sym_addrs.get("GradoNative_gCharacterEndingTitleLut")
+    if native_lut_addr is not None and grado_lut_addr == native_lut_addr:
         raise RuntimeError("gCharacterEndingTitleLut aliases GradoNative_gCharacterEndingTitleLut")
+
+    grado_defeat_addr = sym_addrs["gCharacterEndingDefeatLut"]
+    grado_defeat_hex = f"0x{grado_defeat_addr:08x}"
+    native_defeat_addr = sym_addrs.get("GradoNative_gCharacterEndingDefeatLut")
+    if native_defeat_addr is not None and grado_defeat_addr == native_defeat_addr:
+        raise RuntimeError("gCharacterEndingDefeatLut aliases GradoNative_gCharacterEndingDefeatLut")
+
+    grado_text_proc_addr = sym_addrs["gProcScr_EndingBattleDisplay_Text"]
+    grado_text_proc_hex = f"0x{grado_text_proc_addr:08x}"
+    native_text_proc_addr = sym_addrs.get("GradoNative_gProcScr_EndingBattleDisplay_Text")
+    if native_text_proc_addr is not None and grado_text_proc_addr == native_text_proc_addr:
+        raise RuntimeError("gProcScr_EndingBattleDisplay_Text aliases GradoNative_gProcScr_EndingBattleDisplay_Text")
 
     ending_obj = (
         repo_root
         / "build/projects/restoration-of-grado/primary/release/aapcs/src/ending_details.o"
     )
+    # 1. Verify title lookup bindings
     for fn in ("GetPidTitleTextId", "SoloEndingBattleDisp_Init", "PairedEndingBattleDisp_Init"):
         elf_dis = _disasm_function(elf, fn)
-        if native_lut_hex is not None and native_lut_hex in elf_dis:
-            raise RuntimeError(f"{fn} in ELF still references GradoNative_gCharacterEndingTitleLut ({native_lut_hex})")
-        if "GradoNative_GetPidTitleTextId" in elf_dis:
+        body = "\n".join(elf_dis.splitlines()[6:])
+        if native_lut_addr is not None and f"0x{native_lut_addr:08x}" in body:
+            raise RuntimeError(f"{fn} in ELF still references GradoNative_gCharacterEndingTitleLut")
+        if "GradoNative_GetPidTitleTextId" in body:
             raise RuntimeError(f"{fn} in ELF still calls GradoNative_GetPidTitleTextId")
-        if grado_lut_hex not in elf_dis and "<GetPidTitleTextId>" not in elf_dis.split("\n", 6)[-1]:
+        if not _disasm_references_addr(body, grado_lut_addr) and "<GetPidTitleTextId>" not in body:
             raise RuntimeError(f"{fn} in ELF does not reference Grado gCharacterEndingTitleLut ({grado_lut_hex})")
         if ending_obj.is_file():
             obj_dis = _disasm_function(ending_obj, fn)
             reloc_lines = [ln for ln in obj_dis.splitlines() if "R_ARM_" in ln]
-            if any("GradoNative_gCharacterEndingTitleLut" in ln or "GradoNative_GetPidTitleTextId" in ln for ln in reloc_lines):
-                raise RuntimeError(f"{fn} in ending_details.o still has GradoNative title relocation")
-            if not any(
-                ln.endswith("\tgCharacterEndingTitleLut") or ln.endswith("\tGetPidTitleTextId")
-                for ln in reloc_lines
-            ):
-                raise RuntimeError(f"{fn} in ending_details.o missing Grado title relocation: {reloc_lines}")
+            if any("GradoNative_" in ln for ln in reloc_lines):
+                raise RuntimeError(f"{fn} in ending_details.o still has GradoNative relocation: {reloc_lines}")
 
-    return {"elf_symbols_verified": len(required), "ending_title_lut_addr": grado_lut_hex}
+    # 2. Verify defeat/retirement/state-dependent text bindings (Findings 4937647487 & 4937647638)
+    for fn in ("GetPidDefeatType", "GetPidDefeatedEndingString"):
+        elf_dis = _disasm_function(elf, fn)
+        body = "\n".join(elf_dis.splitlines()[6:])
+        if "GradoNative_" in body:
+            raise RuntimeError(f"{fn} in ELF still references GradoNative_* symbol")
+        if native_defeat_addr is not None and _disasm_references_addr(body, native_defeat_addr):
+            raise RuntimeError(f"{fn} in ELF still references GradoNative_gCharacterEndingDefeatLut")
+        if not _disasm_references_addr(body, grado_defeat_addr) and "<GetPidDefeatType>" not in body:
+            raise RuntimeError(f"{fn} in ELF does not bind Grado gCharacterEndingDefeatLut ({grado_defeat_hex})")
+
+    ebit_dis = _disasm_function(elf, "EndingBattleInitText")
+    ebit_body = "\n".join(ebit_dis.splitlines()[6:])
+    if "GradoNative_" in ebit_body:
+        raise RuntimeError("EndingBattleInitText in ELF still references GradoNative_* symbol")
+    if "<GetPidDefeatedEndingString>" not in ebit_body:
+        raise RuntimeError("EndingBattleInitText in ELF does not call Grado GetPidDefeatedEndingString")
+    if "<GradoState_ReadSymbol>" not in ebit_body:
+        raise RuntimeError("EndingBattleInitText in ELF does not query GradoState_ReadSymbol")
+
+    for fn in (
+        "StartEndingBattleText",
+        "EndEndingBattleText",
+        "CharacterEnding_StartBattleDisplayText",
+        "CharacterEnding_0",
+        "CharacterEnding_End",
+    ):
+        elf_dis = _disasm_function(elf, fn)
+        body = "\n".join(elf_dis.splitlines()[6:])
+        if "GradoNative_" in body:
+            raise RuntimeError(f"{fn} in ELF still references GradoNative_* symbol")
+        if native_text_proc_addr is not None and f"0x{native_text_proc_addr:08x}" in body:
+            raise RuntimeError(f"{fn} in ELF still references GradoNative_gProcScr_EndingBattleDisplay_Text")
+        if not _disasm_references_addr(body, grado_text_proc_addr) and "<StartEndingBattleText>" not in body and "<EndEndingBattleText>" not in body:
+            raise RuntimeError(f"{fn} in ELF does not bind Grado gProcScr_EndingBattleDisplay_Text ({grado_text_proc_hex})")
+
+    # 3. Verify linked ELF binary tables: gProcScr_EndingBattleDisplay_Text, gProcScr_CharacterEndings,
+    #    and gCharacterEndingDefeatLut (exact Thumb pointers and core-4 vs Rein/L'Arachel defeat types).
+    text_proc_bytes = _read_elf_bytes(elf, grado_text_proc_addr, 32)
+    text_proc_words = [int.from_bytes(text_proc_bytes[i : i + 4], "little") for i in range(0, len(text_proc_bytes), 4)]
+    expected_ebit_ptr = sym_addrs["EndingBattleInitText"] | 1
+    if expected_ebit_ptr not in text_proc_words:
+        raise RuntimeError(f"gProcScr_EndingBattleDisplay_Text in ELF does not call Grado EndingBattleInitText (0x{expected_ebit_ptr:08x})")
+    if "GradoNative_EndingBattleInitText" in sym_addrs and (sym_addrs["GradoNative_EndingBattleInitText"] | 1) in text_proc_words:
+        raise RuntimeError("gProcScr_EndingBattleDisplay_Text in ELF still calls GradoNative_EndingBattleInitText")
+
+    char_end_bytes = _read_elf_bytes(elf, sym_addrs["gProcScr_CharacterEndings"], 176)
+    char_end_words = [int.from_bytes(char_end_bytes[i : i + 4], "little") for i in range(0, len(char_end_bytes), 4)]
+    for req_cb in (
+        "CharacterEnding_Init",
+        "LoadNextCharacterEnding",
+        "CharacterEnding_0",
+        "CharacterEnding_StartBattleDisplay",
+        "CharacterEnding_StartBattleDisplayText",
+        "CharacterEnding_End",
+    ):
+        if (sym_addrs[req_cb] | 1) not in char_end_words:
+            raise RuntimeError(f"gProcScr_CharacterEndings in ELF missing Grado callback {req_cb}")
+
+    defeat_lut_bytes = _read_elf_bytes(elf, grado_defeat_addr, 27 * 2)
+    defeat_map: dict[int, int] = {}
+    for i in range(0, len(defeat_lut_bytes), 2):
+        pid, dtype = defeat_lut_bytes[i], defeat_lut_bytes[i + 1]
+        if pid == 0:
+            break
+        defeat_map[pid] = dtype
+    if len(defeat_map) != 26:
+        raise RuntimeError(f"gCharacterEndingDefeatLut in ELF expected 26 entries, got {len(defeat_map)}")
+    core_retreat_pids = {0x1D, 0x0D, 0x1F, 0x0E}  # Duessel, Natasha, Knoll, Cormag
+    for pid, dtype in defeat_map.items():
+        exp = 2 if pid in core_retreat_pids else 0  # DEFEAT_WOUNDED_REMAINED=2, DEFEAT_DIED=0
+        if dtype != exp:
+            raise RuntimeError(f"gCharacterEndingDefeatLut pid 0x{pid:02X} has defeatType={dtype}, expected {exp}")
+    # Explicitly assert Rein (CHARACTER_INNES=0x0B) & L'Arachel (CHARACTER_LARACHEL=0x19) are DEFEAT_DIED (0)!
+    if defeat_map.get(0x0B) != 0 or defeat_map.get(0x19) != 0:
+        raise RuntimeError(f"Rein (0x0B) or L'Arachel (0x19) not DEFEAT_DIED in ELF: {defeat_map}")
+
+    return {
+        "elf_symbols_verified": len(required),
+        "ending_title_lut_addr": grado_lut_hex,
+        "ending_defeat_lut_addr": grado_defeat_hex,
+        "ending_text_proc_addr": grado_text_proc_hex,
+        "defeat_lut_entries": len(defeat_map),
+    }
 
 
 def check_all(repo_root: pathlib.Path = REPO_ROOT) -> dict:

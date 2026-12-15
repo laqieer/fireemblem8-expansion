@@ -4,20 +4,27 @@
 #include "ending_details.h"
 #include "constants/characters.h"
 #include "constants/msg.h"
-#include "../include/grado_ending_rules.h"
 
 void GradoNative_StartSoloEndingBattleDisplay(struct CharacterEndingEnt *, struct Unit *, struct CharacterEndingProc *);
 void GradoNative_StartPairedEndingBattleDisplay(struct CharacterEndingEnt *, struct Unit *, struct Unit *, struct CharacterEndingProc *);
+void GradoNative_StartEndingBattleText(struct CharacterEndingEnt *, struct Unit *, struct Unit *, struct CharacterEndingProc *);
+void GradoNative_EndEndingBattleText(void);
 
 #define gCharacterEndings_Eirika GradoNative_gCharacterEndings_Eirika
 #define gCharacterEndings_Ephraim GradoNative_gCharacterEndings_Ephraim
 #define gCharacterEndingsByRoute GradoNative_gCharacterEndingsByRoute
 #define gCharacterEndingTitleLut GradoNative_gCharacterEndingTitleLut
+#define gCharacterEndingDefeatLut GradoNative_gCharacterEndingDefeatLut
 #define GetPidTitleTextId GradoNative_GetPidTitleTextId
+#define GetPidDefeatType GradoNative_GetPidDefeatType
+#define GetPidDefeatedEndingString GradoNative_GetPidDefeatedEndingString
 #define CharacterEnding_Init GradoNative_CharacterEnding_Init
+#define CharacterEnding_0 GradoNative_CharacterEnding_0
 #define DoesUnitHavePairedEnding GradoNative_DoesUnitHavePairedEnding
 #define LoadNextCharacterEnding GradoNative_LoadNextCharacterEnding
 #define CharacterEnding_StartBattleDisplay GradoNative_CharacterEnding_StartBattleDisplay
+#define CharacterEnding_StartBattleDisplayText GradoNative_CharacterEnding_StartBattleDisplayText
+#define CharacterEnding_End GradoNative_CharacterEnding_End
 #define gProcScr_CharacterEndings GradoNative_gProcScr_CharacterEndings
 #define StartCharacterEndings GradoNative_StartCharacterEndings
 #define SoloEndingBattleDisp_Init GradoNative_SoloEndingBattleDisp_Init
@@ -26,16 +33,26 @@ void GradoNative_StartPairedEndingBattleDisplay(struct CharacterEndingEnt *, str
 #define PairedEndingBattleDisp_Init GradoNative_PairedEndingBattleDisp_Init
 #define gProcScr_EndingBattleDisplay_Paired GradoNative_gProcScr_EndingBattleDisplay_Paired
 #define StartPairedEndingBattleDisplay GradoNative_StartPairedEndingBattleDisplay
+#define EndingBattleInitText GradoNative_EndingBattleInitText
+#define gProcScr_EndingBattleDisplay_Text GradoNative_gProcScr_EndingBattleDisplay_Text
+#define StartEndingBattleText GradoNative_StartEndingBattleText
+#define EndEndingBattleText GradoNative_EndEndingBattleText
 #include "../../../src/ending_details.c"
 #undef gCharacterEndings_Eirika
 #undef gCharacterEndings_Ephraim
 #undef gCharacterEndingsByRoute
 #undef gCharacterEndingTitleLut
+#undef gCharacterEndingDefeatLut
 #undef GetPidTitleTextId
+#undef GetPidDefeatType
+#undef GetPidDefeatedEndingString
 #undef CharacterEnding_Init
+#undef CharacterEnding_0
 #undef DoesUnitHavePairedEnding
 #undef LoadNextCharacterEnding
 #undef CharacterEnding_StartBattleDisplay
+#undef CharacterEnding_StartBattleDisplayText
+#undef CharacterEnding_End
 #undef gProcScr_CharacterEndings
 #undef StartCharacterEndings
 #undef SoloEndingBattleDisp_Init
@@ -44,6 +61,13 @@ void GradoNative_StartPairedEndingBattleDisplay(struct CharacterEndingEnt *, str
 #undef PairedEndingBattleDisp_Init
 #undef gProcScr_EndingBattleDisplay_Paired
 #undef StartPairedEndingBattleDisplay
+#undef EndingBattleInitText
+#undef gProcScr_EndingBattleDisplay_Text
+#undef StartEndingBattleText
+#undef EndEndingBattleText
+
+/* Include production Grado rules AFTER #undef so no GradoNative_* macro aliases them. */
+#include "../include/grado_ending_rules.h"
 
 struct CharacterEndingEnt CONST_DATA gCharacterEndings_Eirika[] =
 {
@@ -72,6 +96,11 @@ struct EndingTitleEnt CONST_DATA gCharacterEndingTitleLut[] =
     GRADO_ENDING_TITLE_LUT_ENTRIES,
 };
 
+struct EndingDefeatEnt CONST_DATA gCharacterEndingDefeatLut[] =
+{
+    GRADO_ENDING_DEFEAT_LUT_ENTRIES,
+};
+
 int GetPidTitleTextId(int pid)
 {
     struct EndingTitleEnt * ent;
@@ -85,6 +114,99 @@ int GetPidTitleTextId(int pid)
     }
 
     return 0;
+}
+
+int GetPidDefeatType(int pid)
+{
+    return GradoEnding_GetPidDefeatType(gCharacterEndingDefeatLut, pid);
+}
+
+char * GetPidDefeatedEndingString(int pid)
+{
+    struct UnitUsageStats * bwl;
+    int defeatDetails;
+    char * str = gpDefeatedEndingLocString;
+    int type = GetPidDefeatType(pid);
+
+    bwl = GetPidStats(pid);
+    defeatDetails = SetDefeatDetails(bwl->deathLoc, bwl->deathSkirm);
+
+    switch (type)
+    {
+        case DEFEAT_DIED:
+        {
+            int epitaphId = GradoEnding_GetPermadeathEpitaphTextId(pid);
+            str = PrepareUnitDefeatLocationString(MSG_7D1, defeatDetails, MSG_022, str);
+            if (epitaphId != 0)
+            {
+                const char * epitaph = GetStringFromIndex(epitaphId);
+                if (epitaph != NULL && epitaph[0] != '\0')
+                {
+                    str = AppendCharacter(CHFE_L_NL, str);
+                    AppendString(epitaph, str);
+                }
+            }
+            break;
+        }
+
+        case DEFEAT_WOUNDED_REMAINED:
+            PrepareUnitDefeatLocationString(MSG_7D3, defeatDetails, MSG_7D4, str);
+            break;
+
+        case DEFEAT_TYPE_5:
+            return NULL;
+    }
+
+    return gpDefeatedEndingLocString;
+}
+
+void EndingBattleInitText(struct EndingBattleTextProc * proc)
+{
+    int i;
+
+    proc->text = gpCharacterEndingTexts;
+
+    proc->defaultPauseDelay = 4;
+    proc->pauseTimer = 4;
+
+    Text_SetCursor(proc->text, 0);
+    Text_SetColor(proc->text, TEXT_COLOR_SYSTEM_WHITE);
+
+    for (i = 0; i < 5; i++)
+    {
+        int y = TILEMAP_INDEX(0, 6 + i * 2);
+
+        ClearText(gpCharacterEndingTexts + i);
+        PutText(gpCharacterEndingTexts + i, gBG0TilemapBuffer + 2 + y);
+    }
+
+    BG_EnableSyncByMask(BG0_SYNC_BIT);
+
+    proc->str = GradoEnding_ResolveDisplayedText(
+        proc->pCharacterEnding, proc->unitA, proc->unitB);
+}
+
+struct ProcCmd CONST_DATA gProcScr_EndingBattleDisplay_Text[] =
+{
+    PROC_YIELD,
+
+    PROC_CALL(EndingBattleInitText),
+    PROC_REPEAT(EndingBattleText_Loop),
+
+    PROC_END,
+};
+
+void StartEndingBattleText(struct CharacterEndingEnt * pairingEnt, struct Unit * unitA, struct Unit * unitB, struct CharacterEndingProc * parent)
+{
+    struct EndingBattleTextProc * proc = Proc_StartBlocking(gProcScr_EndingBattleDisplay_Text, parent);
+    proc->pCharacterEnding = pairingEnt;
+    proc->unitA = unitA;
+    proc->unitB = unitB;
+}
+
+void EndEndingBattleText(void)
+{
+    Proc_EndEach(gProcScr_EndingBattleDisplay_Text);
 }
 
 void SoloEndingBattleDisp_Init(struct EndingBattleDisplayProc * proc)
@@ -130,7 +252,7 @@ void SoloEndingBattleDisp_Init(struct EndingBattleDisplayProc * proc)
         FACE_DISP_KIND(FACE_96x80) | FACE_DISP_HLAYER(4) | FACE_DISP_BLEND
     );
 
-    if (proc->units[0]->state & US_DEAD)
+    if ((proc->units[0]->state & US_DEAD) && !GradoEnding_IsUnitCoreRetired(proc->units[0]))
     {
         ArchivePalette(0x16);
         WriteFadedPaletteFromArchive(0xc0, 0xc0, 0xc0, 0x400000);
@@ -255,6 +377,20 @@ void StartPairedEndingBattleDisplay(struct CharacterEndingEnt * endingEnt, struc
     proc->pCharacterEnding = endingEnt;
 }
 
+void CharacterEnding_0(void)
+{
+    BG_Fill(gBG0TilemapBuffer, 0);
+    BG_Fill(gBG1TilemapBuffer, 0);
+    BG_Fill(gBG2TilemapBuffer, 0);
+
+    ResetDialogueScreen();
+
+    EndEndingBattleText();
+    SetupCharacterEndingBg();
+
+    BG_EnableSyncByMask(BG0_SYNC_BIT | BG1_SYNC_BIT | BG2_SYNC_BIT);
+}
+
 void CharacterEnding_StartBattleDisplay(struct CharacterEndingProc * proc)
 {
     switch (proc->pCharacterEnding->type)
@@ -267,6 +403,24 @@ void CharacterEnding_StartBattleDisplay(struct CharacterEndingProc * proc)
             StartPairedEndingBattleDisplay(proc->pCharacterEnding, proc->unitA, proc->unitB, proc);
             break;
     }
+}
+
+void CharacterEnding_StartBattleDisplayText(struct CharacterEndingProc * proc)
+{
+    StartEndingBattleText(proc->pCharacterEnding, proc->unitA, proc->unitB, proc);
+}
+
+void CharacterEnding_End(void)
+{
+    SetupBackgrounds(NULL);
+    ResetDialogueScreen();
+    EndEndingBattleText();
+
+    SetBlendDarken(0x10);
+    SetBlendTargetA(1, 1, 1, 1, 1);
+    SetBlendTargetB(0, 0, 0, 0, 0);
+
+    SetDispEnable(1, 1, 1, 1, 1);
 }
 
 void CharacterEnding_Init(struct CharacterEndingProc * proc)
