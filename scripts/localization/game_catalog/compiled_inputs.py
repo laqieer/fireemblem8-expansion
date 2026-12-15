@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 38
+OBSERVATION_SCHEMA_VERSION = 39
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -6377,11 +6377,42 @@ def _parse_tree_original(
                 return _apply_c_int_casts(int(cleaned_v, 0), l_c)
             return None
 
-        # Track (pos, handle_key, alloc_px_or_none) from InitText/InitTextDb and
-        # (pos, handle_key, kind, val) from Text_SetCursor/Text_Skip/ClearText.
+        # Track (pos, handle_key, alloc_px_or_none) from InitText/InitTextDb/InitSpriteText and
+        # (pos, handle_key, kind, val_or_none) from ClearText/SpriteText_Clear/Text_SetCursor/
+        # Text_SetParams/Text_Skip and prior cursor-advancing Text draw calls (4926215766/5821/5865).
+        _TEXT_DRAW_ADVANCE_FNS = frozenset((
+            "Text_DrawString",
+            "Text_AppendString",
+            "Text_DrawNumber",
+            "Text_DrawNumberOrSpace",
+            "Text_DrawNumberOrBlank",
+            "Text_DrawCharacter",
+            "Text_DrawStringASCII",
+            "Text_DrawCharacterAscii",
+            "Text_InsertDrawString",
+            "Text_InsertDrawNumberOrBlank",
+            "PutDrawText",
+        ))
+        def _is_null_text_handle(expr_txt: str) -> bool:
+            norm = _norm_text_handle(expr_txt)
+            if norm in ("NULL", "nullptr", "0", "0B", "0b", "0u", "0U", "0l", "0L", "0ul", "0UL"):
+                return True
+            parsed = _parse_int_lit_simple(expr_txt)
+            return parsed == 0
+
         text_alloc_events: list[tuple[int, str, int | None]] = []
-        text_cursor_events: list[tuple[int, str, str, int]] = []
-        for th_m in re.finditer(r"\b(InitText|InitTextDb|Text_SetCursor|Text_Skip|ClearText)\s*\(", masked_block):
+        text_cursor_events: list[tuple[int, str, str, int | None]] = []
+        _TEXT_EVENT_RE = re.compile(
+            r"\b("
+            r"InitText|InitTextDb|InitSpriteText|ClearText|SpriteText_Clear|"
+            r"Text_SetCursor|Text_SetParams|Text_Skip|"
+            r"Text_DrawString|Text_AppendString|Text_DrawNumber|Text_DrawNumberOrSpace|"
+            r"Text_DrawNumberOrBlank|Text_DrawCharacter|Text_DrawStringASCII|"
+            r"Text_DrawCharacterAscii|Text_InsertDrawString|Text_InsertDrawNumberOrBlank|"
+            r"PutDrawText"
+            r")\s*\("
+        )
+        for th_m in _TEXT_EVENT_RE.finditer(masked_block):
             th_fn = th_m.group(1)
             th_open = th_m.end() - 1
             th_close = _matching_paren(block, th_open)
@@ -6390,29 +6421,37 @@ def _parse_tree_original(
             th_args = _split_top_level(block[th_open + 1 : th_close], ",")
             if not th_args:
                 continue
+            if th_fn == "PutDrawText" and _is_null_text_handle(th_args[0]):
+                continue
             hkey = _norm_text_handle(th_args[0])
             if not hkey:
                 continue
             if th_fn in ("InitText", "InitTextDb") and len(th_args) >= 2:
                 tw = _parse_int_lit_simple(th_args[1])
                 text_alloc_events.append((th_m.start(), hkey, tw * 8 if tw is not None else None))
-            elif th_fn == "ClearText":
+            elif th_fn == "InitSpriteText":
+                text_alloc_events.append((th_m.start(), hkey, None))
+            elif th_fn in ("ClearText", "SpriteText_Clear"):
                 text_cursor_events.append((th_m.start(), hkey, "set", 0))
-            elif th_fn == "Text_SetCursor" and len(th_args) >= 2:
+            elif th_fn in ("Text_SetCursor", "Text_SetParams") and len(th_args) >= 2:
                 cx = _parse_int_lit_simple(th_args[1])
-                if cx is not None:
-                    text_cursor_events.append((th_m.start(), hkey, "set", cx))
+                text_cursor_events.append((th_m.start(), hkey, "set" if cx is not None else "unknown", cx))
             elif th_fn == "Text_Skip" and len(th_args) >= 2:
                 dx = _parse_int_lit_simple(th_args[1])
-                if dx is not None:
-                    text_cursor_events.append((th_m.start(), hkey, "add", dx))
+                text_cursor_events.append((th_m.start(), hkey, "add" if dx is not None else "unknown", dx))
+            elif th_fn in _TEXT_DRAW_ADVANCE_FNS:
+                text_cursor_events.append((th_m.start(), hkey, "draw", None))
 
-        def _is_null_text_handle(expr_txt: str) -> bool:
-            norm = _norm_text_handle(expr_txt)
-            if norm in ("NULL", "nullptr", "0", "0B", "0b", "0u", "0U", "0l", "0L", "0ul", "0UL"):
-                return True
-            parsed = _parse_int_lit_simple(expr_txt)
-            return parsed == 0
+        def _parse_centered_pos_width(expr_txt: str) -> int | None:
+            """Recognize GetStringTextCenteredPos(width, str) where rendered text fits within width."""
+            cleaned = expr_txt.strip()
+            m_cp = re.match(r"^GetStringTextCenteredPos\s*\((.*)\)$", cleaned, re.DOTALL)
+            if not m_cp:
+                return None
+            cp_args = _split_top_level(m_cp.group(1), ",")
+            if len(cp_args) >= 1:
+                return _parse_int_lit_simple(cp_args[0])
+            return None
 
         def _is_disjoint_if_else(ev_pos: int, target_pos: int) -> bool:
             """Return True when ev_pos is inside a closed `if (...) { ... }` block whose `else` encloses target_pos."""
@@ -6462,14 +6501,22 @@ def _parse_tree_original(
                     return False
             return True
 
+        # Sentinel returned by _enclosing_call_pixel_cap when a tracked Text handle
+        # has an unproven cursor position (non-literal cursor/skip or prior draw without reset).
+        _UNKNOWN_TEXT_CURSOR_SENTINEL = -2000000
+
         def _resolve_handle_capacity(
             hkey: str,
             enc_pos: int,
             *,
-            explicit_x: int | None,
+            explicit_x_expr: str | None,
             has_explicit_x: bool,
         ) -> int | None:
+            explicit_x = _parse_int_lit_simple(explicit_x_expr) if (has_explicit_x and explicit_x_expr is not None) else None
+            centered_w = _parse_centered_pos_width(explicit_x_expr) if (has_explicit_x and explicit_x is None and explicit_x_expr is not None) else None
             if has_explicit_x and explicit_x is not None and explicit_x < 0:
+                return -1
+            if has_explicit_x and centered_w is not None and centered_w < 0:
                 return -1
             reaching_allocs: list[tuple[int, int | None]] = []
             for apos, ahkey, apx in text_alloc_events:
@@ -6489,32 +6536,53 @@ def _parse_tree_original(
                 if apx <= 0:
                     return -1
                 if has_explicit_x:
-                    cursor_x = explicit_x if explicit_x is not None else 0
+                    if explicit_x is not None:
+                        rem = apx - explicit_x
+                    elif centered_w is not None:
+                        if centered_w > apx:
+                            return -1
+                        rem = min(apx, centered_w)
+                    else:
+                        return _UNKNOWN_TEXT_CURSOR_SENTINEL
                 else:
                     cursor_x = 0
+                    cursor_unknown = False
                     for cpos, chkey, ckind, cval in text_cursor_events:
                         if not (apos <= cpos < enc_pos) or chkey != hkey:
                             continue
                         if _is_disjoint_if_else(cpos, enc_pos):
                             continue
-                        if cval < 0:
-                            return -1
-                        if ckind == "set":
+                        if ckind == "set" and cval is not None:
+                            if cval < 0:
+                                return -1
                             if _event_dominates(cpos, enc_pos):
                                 cursor_x = cval
+                                cursor_unknown = False
                             else:
                                 cursor_x = max(cursor_x, cval)
-                        else:
+                        elif ckind == "add" and cval is not None:
+                            if cval < 0:
+                                return -1
                             cursor_x += cval
-                rem = apx - cursor_x
+                        else:
+                            # Non-literal Text_SetCursor/Text_SetParams/Text_Skip or prior
+                            # cursor-advancing draw call leaves remaining capacity unproven (4926215766/5865).
+                            cursor_unknown = True
+                    if cursor_unknown:
+                        return _UNKNOWN_TEXT_CURSOR_SENTINEL
+                    rem = apx - cursor_x
                 if worst_rem is None or rem < worst_rem:
                     worst_rem = rem
             return worst_rem
 
         def _enclosing_call_pixel_cap(enc_fn: str, enc_pos: int, enc_args: Sequence[str]) -> int | None:
             if enc_fn == "PutDrawText" and len(enc_args) >= 5:
-                x_val = _parse_int_lit_simple(enc_args[3])
+                x_expr = enc_args[3]
+                x_val = _parse_int_lit_simple(x_expr)
+                centered_w = _parse_centered_pos_width(x_expr) if x_val is None else None
                 if x_val is not None and x_val < 0:
+                    return -1
+                if centered_w is not None and centered_w < 0:
                     return -1
                 if _is_null_text_handle(enc_args[0]):
                     tw = _parse_int_lit_simple(enc_args[4])
@@ -6522,13 +6590,17 @@ def _parse_tree_original(
                         return None
                     if tw <= 0:
                         return -1
-                    x_off = x_val if x_val is not None else 0
-                    return tw * 8 - x_off
+                    alloc_px = tw * 8
+                    if x_val is not None:
+                        return alloc_px - x_val
+                    if centered_w is not None:
+                        return -1 if centered_w > alloc_px else min(alloc_px, centered_w)
+                    return _UNKNOWN_TEXT_CURSOR_SENTINEL
                 hkey = _norm_text_handle(enc_args[0])
                 if not hkey:
                     return None
                 return _resolve_handle_capacity(
-                    hkey, enc_pos, explicit_x=x_val, has_explicit_x=True
+                    hkey, enc_pos, explicit_x_expr=x_expr, has_explicit_x=True
                 )
             if enc_fn not in ("Text_DrawString", "Text_InsertDrawString", "Text_AppendString") or not enc_args:
                 return None
@@ -6536,12 +6608,11 @@ def _parse_tree_original(
             if not hkey:
                 return None
             if enc_fn == "Text_InsertDrawString" and len(enc_args) >= 2:
-                x_val = _parse_int_lit_simple(enc_args[1])
                 return _resolve_handle_capacity(
-                    hkey, enc_pos, explicit_x=x_val, has_explicit_x=True
+                    hkey, enc_pos, explicit_x_expr=enc_args[1], has_explicit_x=True
                 )
             return _resolve_handle_capacity(
-                hkey, enc_pos, explicit_x=None, has_explicit_x=False
+                hkey, enc_pos, explicit_x_expr=None, has_explicit_x=False
             )
 
         enclosing_getstring_spans: list[tuple[int, int, str, str, int | None]] = []
@@ -9250,6 +9321,11 @@ def extract_renderer_observations(
                         f"{enc_label}({fn}) single-line system consumer in {src}"
                     )
                     if isinstance(enc_px_i, int):
+                        if enc_px_i <= -2000000:
+                            raise CompiledInputError(
+                                f"{src}: {caller} -> {enc_label}({fn}) has unproven Text cursor/remaining "
+                                f"capacity (unresolved cursor/skip or prior draw without reset) for message ID 0x{tid:04X}"
+                            )
                         if enc_px_i < 0:
                             raise CompiledInputError(
                                 f"{src}: {caller} -> {enc_label}({fn}) has out-of-range Text allocation/cursor "

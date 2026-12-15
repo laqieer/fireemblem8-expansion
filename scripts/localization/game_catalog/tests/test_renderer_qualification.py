@@ -4876,6 +4876,49 @@ class RendererQualificationTests(unittest.TestCase):
                         ctx, target_count=16, return_renderer_observations=True
                     )
 
+            # PR #531 Round-39 regressions:
+            # (a) Text_SetParams updates Text.x cursor bound (4926215821)
+            # (b) Proven cursor resets (ClearText, literal Text_SetCursor/Text_SetParams, Text_InsertDrawString)
+            #     allow subsequent draws after an earlier draw (4926215865)
+            # (c) Unresolved cursor/skip or prior draw without reset fails closed (4926215766, 4926215865)
+            src_a.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawSetParamsAndResets(void) {\n"
+                "    struct Text th;\n"
+                "    InitText(&th, 4);\n"
+                "    Text_SetParams(&th, 24, 0);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "    ClearText(&th);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(2));\n"
+                "    Text_SetCursor(&th, 8);\n"
+                "    Text_DrawString(&th, GetStringFromIndex(3));\n"
+                "    Text_InsertDrawString(&th, 12, 0, GetStringFromIndex(4));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_r39 = validate_compiled_references(
+                ctx, target_count=16, return_renderer_observations=True
+            )
+            self.assertEqual(robs_r39["direct_system_widths"].get(1), 8)
+            self.assertEqual(robs_r39["direct_system_widths"].get(2), 32)
+            self.assertEqual(robs_r39["direct_system_widths"].get(3), 24)
+            self.assertEqual(robs_r39["direct_system_widths"].get(4), 20)
+
+            for unproven_body in (
+                "void UnkSetCursor(int x) { struct Text th; InitText(&th, 4); Text_SetCursor(&th, x); Text_DrawString(&th, GetStringFromIndex(1)); }\n",
+                "void UnkSkip(int x) { struct Text th; InitText(&th, 4); Text_Skip(&th, x); Text_DrawString(&th, GetStringFromIndex(1)); }\n",
+                "void UnkSetParams(int x) { struct Text th; InitText(&th, 4); Text_SetParams(&th, x, 0); Text_DrawString(&th, GetStringFromIndex(1)); }\n",
+                "void TwoDrawsNoReset(void) { struct Text th; InitText(&th, 4); Text_DrawString(&th, GetStringFromIndex(1)); Text_DrawString(&th, GetStringFromIndex(2)); }\n",
+            ):
+                src_a.write_text(
+                    '#include "global.h"\n#include "fontgrp.h"\n' + unproven_body,
+                    encoding="ascii",
+                )
+                with self.assertRaisesRegex(CompiledInputError, "unproven Text cursor/remaining capacity"):
+                    validate_compiled_references(
+                        ctx, target_count=16, return_renderer_observations=True
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()
