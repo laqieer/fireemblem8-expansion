@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 28
+OBSERVATION_SCHEMA_VERSION = 29
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -4021,6 +4021,8 @@ def _parse_tree_original(
     unconditional_slot_c_functions: set[str] = set()
     indirect_call_functions: set[str] = set()
     callback_table_refs: dict[str, list[tuple[str, str]]] = {}
+    message_getters: dict[str, dict[str, Any]] = {}
+    getter_call_refs: list[dict[str, Any]] = []
     valid_map = valid_struct_fields or {}
     excluded_map = excluded_struct_fields or {}
     nested_types = member_struct_types or {}
@@ -4741,6 +4743,48 @@ def _parse_tree_original(
                         ref_entry["helpbox_item_unresolved"] = helpbox_item_unresolved
                     array_call_refs.append(ref_entry)
                 else:
+                    # Capture direct getter-function calls passed to message consumers
+                    # (e.g. ParsePrepMenuDescTexts(Prep_GetActiveMenuItemTextId()),
+                    # StartHelpBoxExt_Unk(..., SaveCompatMenu_GetDiagnosticMsgId(...)),
+                    # PutSioText(SioMenu_GetItemHelpText(...), ...)).
+                    callee_m = re.match(r"^([A-Za-z_]\w*)\s*\(", operand)
+                    if callee_m is not None:
+                        callee_name = callee_m.group(1)
+                        c_open = callee_m.end() - 1
+                        c_close = _matching_paren(operand, c_open)
+                        if (
+                            callee_name not in _C_CALL_KEYWORDS
+                            and c_close == len(operand) - 1
+                            and not any_unresolved_cast
+                        ):
+                            gref: dict[str, Any] = {
+                                "caller": caller_fn,
+                                "function": func_name,
+                                "arg_index": arg_index,
+                                "callee": callee_name,
+                                "is_shop": is_shop,
+                            }
+                            if all_casts:
+                                gref["casts"] = all_casts
+                            if in_subtitle_help:
+                                gref["is_subtitle"] = True
+                            if enclosing_renderers:
+                                gref["enclosing_renderers"] = enclosing_renderers
+                                gref["enclosing_renderer"] = enclosing_renderer
+                                gref["enclosing_function"] = enclosing_fn
+                            if cg_viewport_px is not None:
+                                gref["viewport_px"] = cg_viewport_px
+                            if cg_viewport_unresolved is not None:
+                                gref["viewport_unresolved"] = cg_viewport_unresolved
+                            if cg_auto_size:
+                                gref["cg_auto_size"] = True
+                            if helpbox_items is not None:
+                                gref["helpbox_items"] = helpbox_items
+                                gref["helpbox_item"] = helpbox_items[0]
+                            if helpbox_item_unresolved is not None:
+                                gref["helpbox_item_unresolved"] = helpbox_item_unresolved
+                            getter_call_refs.append(gref)
+                            return
                     # Detect unsupported arithmetic/bitwise expressions over finite integer tables
                     # (e.g. `ids[i] * 2`) so validation fails closed instead of silently skipping.
                     bracket_depth = 0
@@ -4970,6 +5014,85 @@ def _parse_tree_original(
 
             _collect_slotc_vals(sc_raw)
 
+        # 2c. Capture finite message-ID getter return values (integer literals & observed
+        #     integer-array subscripts) for interprocedural message-consumer resolution.
+        fn_ret_literals: set[int] = set()
+        fn_ret_arrays: list[dict[str, Any]] = []
+        seen_ret_arrays: set[str] = set()
+
+        def _collect_getter_return(
+            expr: str,
+            ret_pos: int,
+            outer_casts: Sequence[Sequence[Any]] = (),
+            outer_unres: bool = False,
+        ) -> None:
+            cleaned_ret = re.sub(r"^<retval>\s*=\s*", "", expr.strip())
+            op, l_casts, unres = _strip_tree_casts_checked(
+                cleaned_ret,
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            all_c = list(outer_casts) + l_casts
+            any_unres = outer_unres or unres
+            tern = _split_top_level_ternary(op)
+            if tern is not None:
+                _collect_getter_return(tern[0], ret_pos, all_c, any_unres)
+                _collect_getter_return(tern[1], ret_pos, all_c, any_unres)
+                return
+            if any_unres:
+                return
+            if _INT_LITERAL_RE.fullmatch(op):
+                val = _apply_c_int_casts(int(op, 0), all_c)
+                if val >= 0:
+                    fn_ret_literals.add(val)
+                return
+            arr_p = _parse_full_array_operand(
+                op,
+                plain_char_signed=plain_char_signed,
+                typedef_int_specs=typedef_int_specs,
+            )
+            if arr_p is not None:
+                sym, delta, _norm_idx, b_casts, b_unres = arr_p
+                if b_unres:
+                    return
+                local_key, _ = _resolve_local_array(ret_pos, sym)
+                eff_c = list(all_c)
+                if (
+                    eff_c
+                    and b_casts
+                    and delta != 0
+                    and b_casts[0][0] < 32
+                    and b_casts[0][1] is False
+                ):
+                    eff_c.append(b_casts[0])
+                arec: dict[str, Any] = {
+                    "symbol": sym,
+                    "local_key": local_key,
+                    "offset_delta": delta,
+                }
+                if b_casts:
+                    arec["base_casts"] = b_casts
+                if eff_c:
+                    arec["casts"] = eff_c
+                sig = json.dumps(arec, sort_keys=True)
+                if sig not in seen_ret_arrays:
+                    seen_ret_arrays.add(sig)
+                    fn_ret_arrays.append(arec)
+
+        for ret_m in re.finditer(r"\breturn\b\s*([^;{}]+);", masked_block):
+            ret_pos = ret_m.start()
+            ret_line_start = masked_block.rfind("\n", 0, ret_pos) + 1
+            if masked_block[ret_line_start:ret_pos].lstrip().startswith(";;"):
+                continue
+            ret_expr = block[ret_m.start(1) : ret_m.end(1)].strip()
+            if ret_expr:
+                _collect_getter_return(ret_expr, ret_pos)
+        if fn_ret_literals or fn_ret_arrays:
+            message_getters[caller_fn] = {
+                "literals": sorted(fn_ret_literals),
+                "arrays": fn_ret_arrays,
+            }
+
     # Deduplicate local_fields preserving order (GCC prints declarations twice in -tree-original).
     dedup_local: list[dict[str, Any]] = []
     seen_local: set[tuple[str, str, str, int]] = set()
@@ -5006,6 +5129,8 @@ def _parse_tree_original(
         sorted(unconditional_slot_c_functions),
         sorted(indirect_call_functions),
         callback_table_refs,
+        message_getters,
+        getter_call_refs,
     )
 
 
@@ -5153,6 +5278,8 @@ def observe_compile_unit(
             unconditional_slot_c_functions,
             indirect_call_functions,
             callback_table_refs,
+            message_getters,
+            getter_call_refs,
         ) = _parse_tree_original(
             dump_text,
             valid_struct_fields=valid_struct_fields,
@@ -5169,6 +5296,12 @@ def observe_compile_unit(
         referenced_arrays = (
             {ref["symbol"] for ref in array_call_refs}
             | {rec["symbol"] for rec in event_slot_c_calls if rec.get("symbol")}
+            | {
+                a["symbol"]
+                for g in message_getters.values()
+                for a in g.get("arrays", ())
+                if a.get("symbol")
+            }
             | _GLOBAL_TRACKED_ARRAYS
         )
 
@@ -5677,6 +5810,8 @@ def observe_compile_unit(
         "direct_calls": direct_calls,
         "shop_calls": shop_calls,
         "array_call_refs": array_call_refs,
+        "message_getters": message_getters,
+        "getter_call_refs": getter_call_refs,
         "integer_arrays": integer_arrays,
         "local_integer_arrays": local_integer_arrays,
         "unresolved_local_arrays": unresolved_local_arrays,
@@ -6439,8 +6574,10 @@ def extract_renderer_observations(
             if cg_auto_size:
                 direct_cg_auto_size.add(tid)
 
-    # First collect ItemData attributes by item index.
+    # First collect ItemData attributes by item index and finite message-ID getters by linkage.
     item_attrs_by_index: dict[int, int] = {}
+    unit_getters_by_idx: list[dict[str, tuple[Mapping[str, Any], Mapping[str, Any]]]] = []
+    global_getters: dict[str, tuple[Mapping[str, Any], Mapping[str, Any]]] = {}
     for obs in observations:
         for item in obs.get("retained_fields", ()):
             if item.get("struct") == "ItemData" and item.get("field") == "descTextId":
@@ -6448,8 +6585,17 @@ def extract_renderer_observations(
                 attrs = item.get("item_attributes")
                 if isinstance(idx, int) and isinstance(attrs, int):
                     item_attrs_by_index[idx] = attrs
+        local_defined = set(obs.get("local_defined_functions", ()))
+        global_defined = set(obs.get("global_defined_functions", ()))
+        has_linkage = bool(local_defined or global_defined)
+        u_map: dict[str, tuple[Mapping[str, Any], Mapping[str, Any]]] = {}
+        for gname, gspec in obs.get("message_getters", {}).items():
+            u_map[gname] = (obs, gspec)
+            if (not has_linkage) or (gname in global_defined) or (gname not in local_defined):
+                global_getters[gname] = (obs, gspec)
+        unit_getters_by_idx.append(u_map)
 
-    for obs in observations:
+    for obs_idx, obs in enumerate(observations):
         src = obs["selected_source"]
         unit_arrays = obs.get("integer_arrays", {})
         local_arrays = obs.get("local_integer_arrays", {})
@@ -6584,6 +6730,7 @@ def extract_renderer_observations(
                         eff_val,
                         src,
                         arg_index=ref.get("arg_index"),
+                        caller=caller,
                         viewport_px=ref.get("viewport_px"),
                         viewport_unresolved=ref.get("viewport_unresolved"),
                         cg_auto_size=bool(ref.get("cg_auto_size", False)),
@@ -6594,6 +6741,87 @@ def extract_renderer_observations(
                         enclosing_renderer=ref.get("enclosing_renderer"),
                         enclosing_function=ref.get("enclosing_function"),
                         enclosing_renderers=ref.get("enclosing_renderers"),
+                    )
+
+        for gref in obs.get("getter_call_refs", ()):
+            callee = gref["callee"]
+            fn = gref["function"]
+            caller = gref.get("caller")
+            outer_casts = gref.get("casts", ())
+            g_entry = unit_getters_by_idx[obs_idx].get(callee) or global_getters.get(callee)
+            if g_entry is None:
+                continue
+            g_obs, g_spec = g_entry
+            g_src = g_obs["selected_source"]
+            g_unit_arrays = g_obs.get("integer_arrays", {})
+            g_local_arrays = g_obs.get("local_integer_arrays", {})
+            resolved_vals: list[int] = [
+                _apply_c_int_casts(int(v), outer_casts)
+                for v in g_spec.get("literals", ())
+            ]
+            for aref in g_spec.get("arrays", ()):
+                asym = aref["symbol"]
+                alocal = aref.get("local_key")
+                adelta = int(aref.get("offset_delta", 0))
+                ab_casts = aref.get("base_casts", ())
+                ao_casts = list(aref.get("casts", ())) + list(outer_casts)
+                if alocal is not None and alocal in g_local_arrays:
+                    avals = g_local_arrays[alocal]
+                elif asym in g_unit_arrays:
+                    agkey = f"<global>::{asym}"
+                    is_ext = asym in g_obs.get("global_integer_arrays", {})
+                    extra = (
+                        global_const_writes.get(asym, ())
+                        if is_ext
+                        else g_local_arrays.get(agkey, ())
+                    )
+                    avals = list(g_unit_arrays[asym]) + [v for v in extra if v not in g_unit_arrays[asym]]
+                elif asym in global_arrays:
+                    base_vals = global_arrays[asym]
+                    avals = list(base_vals) + [v for v in global_const_writes.get(asym, ()) if v not in base_vals]
+                elif f"<global>::{asym}" in g_local_arrays:
+                    avals = [0] + [v for v in g_local_arrays[f"<global>::{asym}"] if v != 0]
+                else:
+                    avals = None
+                if avals is None:
+                    continue
+                for raw_v in avals:
+                    if raw_v < 0:
+                        continue
+                    eff_v = _apply_c_int_casts(
+                        _apply_c_int_casts(raw_v, ab_casts) + adelta, ao_casts
+                    )
+                    resolved_vals.append(eff_v)
+            if gref.get("is_shop"):
+                _, offset_table_name = WRAPPER_OFFSET_CALLS[fn]
+                offsets = _resolve_renderer_shop_offsets(obs, offset_table_name)
+                for base_v in resolved_vals:
+                    for offset in offsets:
+                        tid = base_v + offset
+                        if 0 <= tid < target_count:
+                            direct_talk.setdefault(tid, set()).add(
+                                f"shop talk getter {callee} consumer in {src}"
+                            )
+            else:
+                for eff_v in resolved_vals:
+                    if eff_v <= 0:
+                        continue
+                    _record_renderer_call(
+                        fn,
+                        eff_v,
+                        f"{src} via {callee} ({g_src})",
+                        arg_index=gref.get("arg_index"),
+                        caller=caller,
+                        viewport_px=gref.get("viewport_px"),
+                        viewport_unresolved=gref.get("viewport_unresolved"),
+                        cg_auto_size=bool(gref.get("cg_auto_size", False)),
+                        helpbox_item=gref.get("helpbox_item"),
+                        helpbox_items=gref.get("helpbox_items"),
+                        helpbox_item_unresolved=gref.get("helpbox_item_unresolved"),
+                        is_subtitle=bool(gref.get("is_subtitle", False)),
+                        enclosing_renderer=gref.get("enclosing_renderer"),
+                        enclosing_function=gref.get("enclosing_function"),
+                        enclosing_renderers=gref.get("enclosing_renderers"),
                     )
 
         for call in obs.get("shop_calls", ()):

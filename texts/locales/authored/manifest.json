@@ -358,32 +358,32 @@
       "shards": [
         {
           "path": "texts/locales/authored/shards/audit_corrections.ja.json",
-          "sha256": "dbc8ebb294159eddddb209be837e9008f125c5ec786543a26e241b6c0b7016ea",
+          "sha256": "bc48c72e92251a66ddb789ea685e229a8430e18df978ded5d2d75a71a1b69e11",
           "target_count": 40
         },
         {
           "path": "texts/locales/authored/shards/event_expansion.ja.json",
-          "sha256": "1be36b6bd7c1a479645b16e6d81fe2e77793992bfebe5a6ed13023353ae2af39",
+          "sha256": "116a5eec675fec60de27b3ef894b2d0c4f3ce5827631a2a10c4ed3c4bc8325c1",
           "target_count": 46
         },
         {
           "path": "texts/locales/authored/shards/existing_expansion.ja.json",
-          "sha256": "f5217dc8dc6948ed9aa39f1925e973b79ad3f91dd9871381e05cf27566cb9917",
+          "sha256": "fae1cb24844835e40bc96e1d05507ea339e5718736cb67359571620dc2839d98",
           "target_count": 3
         },
         {
           "path": "texts/locales/authored/shards/help_shop.ja.json",
-          "sha256": "a8397a9147f6c0f69670cb9a6e9be5448d5548d1982c695bc9a119b65d74a27a",
+          "sha256": "15f9c665d088c2ed6d0189e75418f43833293dfc9b4526bcacec1b9845c2ccf9",
           "target_count": 81
         },
         {
           "path": "texts/locales/authored/shards/menu.ja.json",
-          "sha256": "aea38ea5c7f97b4d189088f3b584d91f61bb9c66c03acdded4dbb846bc933785",
+          "sha256": "745cfd16a8b293e31fa638ff6d997308635c07eb6d44f6f0a0613314adde7d8c",
           "target_count": 132
         },
         {
           "path": "texts/locales/authored/shards/semantic_corrections.ja.json",
-          "sha256": "18971fdd6d4ac0fcd4ee0e287891e8d01457ffb2ce804dbe1c7d270807e72ace",
+          "sha256": "a698978b890fc1b2e4999b0565c729dd9ea54796b6251ae4370e7a048f9a4060",
           "target_count": 27
         }
       ]
@@ -393,32 +393,32 @@
       "shards": [
         {
           "path": "texts/locales/authored/shards/audit_corrections.zh-Hans.json",
-          "sha256": "6fdf527e9349be430259008f974c272b8231da6bd743d74767d2820a29b9ec7c",
+          "sha256": "ab731df17a98823dcd35a5842770a78ef6834ce0dd9b2b6076061f0ccdc95e1a",
           "target_count": 40
         },
         {
           "path": "texts/locales/authored/shards/event_expansion.zh-Hans.json",
-          "sha256": "3c511a7ff2ba2d28a85e11825c0eb3550d0b56f465ff97cb4568dbd5d07eec74",
+          "sha256": "8854970f703e3163c8f458c3a631b44f16ae31a0162f5af5a473806b8d51108f",
           "target_count": 46
         },
         {
           "path": "texts/locales/authored/shards/existing_expansion.zh-Hans.json",
-          "sha256": "52a05046a2ca55fe26fbd11d38997a809fcd202ed51efffdc2378db0009e0580",
+          "sha256": "3d4d536828dc03a1e1031667ae9e5f17a57dd72a2a1964a11c9285ac2e20b47e",
           "target_count": 3
         },
         {
           "path": "texts/locales/authored/shards/help_shop.zh-Hans.json",
-          "sha256": "f0801373d37a21f1296dde91de3c014d7997f36a9caafa21f59e49ac91b323cd",
+          "sha256": "c9d935d579cea873933f9333f99f87d384b657f5d01c36205cc447d0b1f45010",
           "target_count": 81
         },
         {
           "path": "texts/locales/authored/shards/menu.zh-Hans.json",
-          "sha256": "3b1093d4defdd2402002bad8e11b6751d9353e971cb0b9fef683499a710e07c3",
+          "sha256": "c327086e98fee6cda8eb0b848f6cd380bdb13b7ab6952ab428b75bc71593718d",
           "target_count": 132
         },
         {
           "path": "texts/locales/authored/shards/semantic_corrections.zh-Hans.json",
-          "sha256": "1feaf0785e6809c8d1ec2b5ac6c72468bede21f5ec1519b168d3293a6ff6bdde",
+          "sha256": "38dfc033155862c23f604d055a762fd6767da459320e440b6f0e5ce66b9401da",
           "target_count": 27
         }
       ]
@@ -429,6 +429,6 @@
   "source_queue": {
     "path": "texts/locales/mapping/authored_translation_queue.json",
     "revision": "e6435a8e2f444f0e16cab21713fe052b543d2e6e",
-    "sha256": "ffdff913a552076928d5cb06634ed75d8983b65c05bb4ecec9aa2b610ffe6ad6"
+    "sha256": "dc5700b3dbdaac8f4b2071e7bc57094fc6924455ebb99209b757d5690553dd6e"
   }
 }
