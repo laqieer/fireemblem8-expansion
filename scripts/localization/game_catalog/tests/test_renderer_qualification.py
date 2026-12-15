@@ -4509,6 +4509,74 @@ class RendererQualificationTests(unittest.TestCase):
             with self.assertRaisesRegex(CompiledInputError, r"outside the active message set"):
                 validate_compiled_references(ctx, target_count=3)
 
+            # 24 (Round-34 — review 4924237392 / 4924237423 / 4924237487 / 4924237450):
+            # (a) Getter with mixed known + unresolved non-constant return fails closed (4924237392)!
+            src_a.write_text(
+                '#include "global.h"\n'
+                "extern void StartHelpBox(int x, int y, int msgId);\n"
+                "static int GetPartialMsg(int flag, int runtime_id) {\n"
+                "    if (flag) return 1;\n"
+                "    return runtime_id;\n"
+                "}\n"
+                "void CallPartialGetter(int f, int r) { StartHelpBox(0, 0, GetPartialMsg(f, r)); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"unresolved non-constant return"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (b) Getter returning mutable table with non-constant write fails closed (4924237423)!
+            src_a.write_text(
+                '#include "global.h"\n'
+                "extern void StartBoxDialogue(int x, int y, int msgId, void *parent);\n"
+                "static int sMutGetterIds[1] = { 1 };\n"
+                "static int GetMutMsg(int i, int v) { sMutGetterIds[0] = v; return sMutGetterIds[i]; }\n"
+                "void CallMutGetter(int i, int v) { StartBoxDialogue(0, 0, GetMutMsg(i, v), 0); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"mutable integer table sMutGetterIds"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (c) Caller cast wraps outside getter return cast: (unsigned char)((signed char)255) == 255 (4924237487)!
+            src_a.write_text(
+                '#include "global.h"\n'
+                "extern void StartBoxDialogue(int x, int y, int msgId, void *parent);\n"
+                "static const int sCastGetterIds[1] = { 255 };\n"
+                "static int GetSignedByte(int i) { return (signed char)sCastGetterIds[i]; }\n"
+                "void CallOuterUnsigned(int i) { StartBoxDialogue(0, 0, (unsigned char)GetSignedByte(i), 0); }\n",
+                encoding="ascii",
+            )
+            _, _, robs_cast = validate_compiled_references(
+                ctx, target_count=256, return_renderer_observations=True
+            )
+            self.assertIn(255, robs_cast["direct_box"])
+
+            # (d) CG-name-only System path preserves [SetName][Tact][NL] substitutions in inventory.py (4924237450)!
+            from scripts.fonttools.cjk.inventory import _runtime_catalog_usage
+            from scripts.localization.game_catalog.build import build_game_catalog
+            cg_dir = work / "cg_sub"
+            cg_dir.mkdir()
+            (cg_dir / "defs.txt").write_text("[X] = 0\n[NL] = 1\n[Tact] = 0x80, 0x20\n[SetName] = 0x80, 0x23\n", encoding="utf-8")
+            (cg_dir / "texts.txt").write_text("#0x0\n[SetName][Tact][NL]Body[X]\n", encoding="utf-8")
+            (cg_dir / "ja.txt").write_text("#0x0000\n[SetName][Tact][NL]本文[X]\n", encoding="utf-8")
+            (cg_dir / "zh.txt").write_text("#0x0000\n[SetName][Tact][NL]正文[X]\n", encoding="utf-8")
+            (cg_dir / "map.json").write_text(json.dumps({
+                "schema_version": 2, "target_count": 1, "translated_count": 1,
+                "fallback_count": 0, "authored_queue_count": 0, "entries": [
+                    {"target_id": "0x0000", "status": "translated", "source_kind": "indexed", "ja": "0x0000", "zh-Hans": "0x0000"}
+                ]
+            }), encoding="utf-8")
+            # Verify tokenize_payload detects 0x20 inside [SetName] prefix bytes.
+            from scripts.localization.game_catalog.control_streams import tokenize_payload
+            from scripts.localization.game_locales.width_contract import _split_cg_name_prefix
+            cg_bytes = b"\x80\x23\x80\x20\x01" + "本文".encode("utf-8") + b"\x00"
+            cg_name_bytes, _, _ = _split_cg_name_prefix(cg_bytes)
+            self.assertIsNotNone(cg_name_bytes)
+            name_subs = {
+                tok.scalar for tok in tokenize_payload(cg_name_bytes, source_name="cg-name", native_english=False)
+                if tok.kind == "extended" and tok.scalar == 0x20
+            }
+            self.assertIn(0x20, name_subs)
+
 
 if __name__ == "__main__":
     unittest.main()

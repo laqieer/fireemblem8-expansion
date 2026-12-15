@@ -45,7 +45,7 @@ class CompileContext(TypedDict):
     units: list[CompileUnit]
 
 
-OBSERVATION_SCHEMA_VERSION = 32
+OBSERVATION_SCHEMA_VERSION = 33
 OBSERVATION_KIND = "fe8-selected-text-unit-observation"
 EVENT_SLOT_QUEUE_COUNT = 30  # include/event.h: EVENT_SLOT_QUEUE_COUNT = 0x1E
 _SLOT_C_TAG = "__slot_c__"
@@ -4779,7 +4779,7 @@ def _parse_tree_original(
                     is_const_decl,
                 )
             tm = _LOCAL_TYPEDEF_ARRAY_DECL_RE.match(text_line)
-            if tm:
+            if tm and tm.group("type") not in _C_KEYWORDS:
                 vname = tm.group("name")
                 aspec = int_arr_vars_map.get((caller_fn, vname))
                 if aspec is not None:
@@ -6238,6 +6238,7 @@ def _parse_tree_original(
         fn_ret_literals: set[int] = set()
         fn_ret_arrays: list[dict[str, Any]] = []
         seen_ret_arrays: set[str] = set()
+        fn_has_unresolved_return = False
 
         def _collect_getter_return(
             expr: str,
@@ -6245,6 +6246,7 @@ def _parse_tree_original(
             outer_casts: Sequence[Sequence[Any]] = (),
             outer_unres: bool = False,
         ) -> None:
+            nonlocal fn_has_unresolved_return
             cleaned_ret = re.sub(r"^<retval>\s*=\s*", "", expr.strip())
             op, l_casts, unres = _strip_tree_casts_checked(
                 cleaned_ret,
@@ -6259,6 +6261,7 @@ def _parse_tree_original(
                 _collect_getter_return(tern[1], ret_pos, all_c, any_unres)
                 return
             if any_unres:
+                fn_has_unresolved_return = True
                 return
             if _INT_LITERAL_RE.fullmatch(op):
                 val = _apply_c_int_casts(int(op, 0), all_c)
@@ -6272,8 +6275,8 @@ def _parse_tree_original(
             if arr_p is not None:
                 sym, delta, _norm_idx, b_casts, b_unres = arr_p
                 if b_unres:
+                    fn_has_unresolved_return = True
                     return
-                local_key, _ = _resolve_local_array(ret_pos, sym)
                 eff_c = list(all_c)
                 if (
                     eff_c
@@ -6283,19 +6286,41 @@ def _parse_tree_original(
                     and b_casts[0][1] is False
                 ):
                     eff_c.append(b_casts[0])
-                arec: dict[str, Any] = {
-                    "symbol": sym,
-                    "local_key": local_key,
-                    "offset_delta": delta,
-                }
-                if b_casts:
-                    arec["base_casts"] = b_casts
-                if eff_c:
-                    arec["casts"] = eff_c
-                sig = json.dumps(arec, sort_keys=True)
-                if sig not in seen_ret_arrays:
-                    seen_ret_arrays.add(sig)
-                    fn_ret_arrays.append(arec)
+                for t_sym, local_key, _mp, _is_d in _expand_table_sym(sym, ret_pos):
+                    arec: dict[str, Any] = {
+                        "symbol": t_sym,
+                        "local_key": local_key,
+                        "offset_delta": delta,
+                    }
+                    if b_casts:
+                        arec["base_casts"] = b_casts
+                    if eff_c:
+                        arec["casts"] = eff_c
+                    sig = json.dumps(arec, sort_keys=True)
+                    if sig not in seen_ret_arrays:
+                        seen_ret_arrays.add(sig)
+                        fn_ret_arrays.append(arec)
+                return
+            # Recognize validated retained struct-field returns (e.g. `return ent->titleTextId;`
+            # in GetPidTitleTextId or `return (ptr + (sizetype)...)->helpTextId;` in GetLATeamListHelpTextId):
+            # their underlying struct tables are already exhaustively validated via retained_fields.
+            fm_ret = re.search(r"(?:\.|->)\s*([A-Za-z_]\w*)\s*$", op)
+            if fm_ret and fm_ret.group(1) in MESSAGE_FIELD_NAMES and _split_top_level_additive_offset(op) is None:
+                # Ensure no top-level binary operator wraps the member access itself (e.g. `p->mid * 2`).
+                before_member = op[: fm_ret.start()]
+                depth = 0
+                has_outer_op = False
+                for ch in before_member:
+                    if ch in "([":
+                        depth += 1
+                    elif ch in ")]":
+                        depth = max(0, depth - 1)
+                    elif depth == 0 and ch in "+-*/%&|^":
+                        has_outer_op = True
+                        break
+                if not has_outer_op:
+                    return
+            fn_has_unresolved_return = True
 
         for ret_m in re.finditer(r"\breturn\b\s*([^;{}]+);", masked_block):
             ret_pos = ret_m.start()
@@ -6306,10 +6331,13 @@ def _parse_tree_original(
             if ret_expr:
                 _collect_getter_return(ret_expr, ret_pos)
         if fn_ret_literals or fn_ret_arrays:
-            message_getters[caller_fn] = {
+            g_entry: dict[str, Any] = {
                 "literals": sorted(fn_ret_literals),
                 "arrays": fn_ret_arrays,
             }
+            if fn_has_unresolved_return:
+                g_entry["has_unresolved_return"] = True
+            message_getters[caller_fn] = g_entry
 
     # Deduplicate local_fields preserving order (GCC prints declarations twice in -tree-original).
     dedup_local: list[dict[str, Any]] = []
@@ -7638,16 +7666,27 @@ def _resolve_getter_call_values(
     global_getters: Mapping[str, tuple[Mapping[str, Any], Mapping[str, Any]]],
     global_arrays: Mapping[str, Any],
     global_const_writes: Mapping[str, Sequence[int]],
+    global_nonconst_writes: frozenset[str] | set[str] = frozenset(),
+    global_incbin_arrays_map: Mapping[str, str] = (),
 ) -> tuple[str, list[int]] | None:
     callee = gref["callee"]
+    fn = gref["function"]
     outer_casts = gref.get("casts", ())
     g_entry = unit_getters_by_idx[obs_idx].get(callee) or global_getters.get(callee)
     if g_entry is None:
         return None
     g_obs, g_spec = g_entry
     g_src = g_obs["selected_source"]
+    if g_spec.get("has_unresolved_return"):
+        raise CompiledInputError(
+            f"{g_src}: getter {callee} passed to {fn} has an unresolved non-constant return "
+            "and cannot be admitted as a complete finite set"
+        )
     g_unit_arrays = g_obs.get("integer_arrays", {})
     g_local_arrays = g_obs.get("local_integer_arrays", {})
+    g_unresolved_locals = set(g_obs.get("unresolved_local_arrays", ()))
+    g_unit_incbin = set(g_obs.get("incbin_stubbed_arrays", ()))
+    incbin_map = dict(global_incbin_arrays_map) if global_incbin_arrays_map else {}
     resolved_vals: list[int] = [
         _apply_c_int_casts(int(v), outer_casts)
         for v in g_spec.get("literals", ())
@@ -7657,22 +7696,55 @@ def _resolve_getter_call_values(
         alocal = aref.get("local_key")
         adelta = int(aref.get("offset_delta", 0))
         ab_casts = aref.get("base_casts", ())
-        ao_casts = list(aref.get("casts", ())) + list(outer_casts)
+        # Cast lists are outermost-first (_apply_c_int_casts applies reversed(casts)),
+        # so caller casts wrap outside the getter's return casts (4924237487).
+        ao_casts = list(outer_casts) + list(aref.get("casts", ()))
         if alocal is not None and alocal in g_local_arrays:
             avals = g_local_arrays[alocal]
+        elif alocal is not None and alocal in g_unresolved_locals:
+            raise CompiledInputError(
+                f"{g_src}: finite automatic array {asym} returned by getter {callee} "
+                f"passed to {fn} has an unresolved non-constant initializer or write"
+            )
+        elif asym in g_unit_incbin:
+            raise CompiledInputError(
+                f"{g_src}: INCBIN-backed message table {asym} returned by getter {callee} "
+                f"passed to {fn} cannot be validated through stubbed observation"
+            )
         elif asym in g_unit_arrays:
             agkey = f"<global>::{asym}"
             is_ext = asym in g_obs.get("global_integer_arrays", {})
+            if agkey in g_unresolved_locals or (is_ext and asym in global_nonconst_writes):
+                raise CompiledInputError(
+                    f"{g_src}: mutable integer table {asym} returned by getter {callee} "
+                    f"passed to {fn} has an unresolved non-constant write or escape"
+                )
             extra = (
                 global_const_writes.get(asym, ())
                 if is_ext
                 else g_local_arrays.get(agkey, ())
             )
             avals = list(g_unit_arrays[asym]) + [v for v in extra if v not in g_unit_arrays[asym]]
+        elif asym in incbin_map:
+            raise CompiledInputError(
+                f"{g_src}: cross-unit INCBIN-backed message table {asym} (from "
+                f"{incbin_map[asym]}) returned by getter {callee} passed to {fn} "
+                "cannot be validated through stubbed observation"
+            )
         elif asym in global_arrays:
+            if asym in global_nonconst_writes:
+                raise CompiledInputError(
+                    f"{g_src}: mutable integer table {asym} returned by getter {callee} "
+                    f"passed to {fn} has an unresolved non-constant write or escape"
+                )
             raw_g = global_arrays[asym]
             base_vals = raw_g[1] if isinstance(raw_g, tuple) else raw_g
             avals = list(base_vals) + [v for v in global_const_writes.get(asym, ()) if v not in base_vals]
+        elif f"<global>::{asym}" in g_unresolved_locals:
+            raise CompiledInputError(
+                f"{g_src}: mutable integer table {asym} returned by getter {callee} "
+                f"passed to {fn} has an unresolved non-constant write or escape"
+            )
         elif f"<global>::{asym}" in g_local_arrays:
             avals = [0] + [v for v in g_local_arrays[f"<global>::{asym}"] if v != 0]
         else:
@@ -7721,12 +7793,19 @@ def extract_renderer_observations(
     """Derive renderer surface, description, and direct talk/box/cg/subtitle sets from compiled observations."""
     global_arrays: dict[str, list[int]] = {}
     global_const_writes: dict[str, list[int]] = {}
+    global_nonconst_writes: set[str] = set()
+    global_mutable_syms: set[str] = set()
+    global_incbin_arrays_map: dict[str, str] = {}
     for obs in observations:
         obs_unit_arrays = obs.get("integer_arrays", {})
         obs_global_arrays = obs.get("global_integer_arrays", {})
         obs_static_syms = set(obs.get("static_written_symbols", ()))
         for sym, vals in obs_global_arrays.items():
             global_arrays[sym] = list(vals)
+        for sym in obs.get("mutable_global_arrays", ()):
+            global_mutable_syms.add(sym)
+        for sym in obs.get("global_incbin_arrays", ()):
+            global_incbin_arrays_map[sym] = obs["selected_source"]
         for gkey, gvals in obs.get("local_integer_arrays", {}).items():
             if gkey.startswith("<global>::"):
                 gsym = gkey[len("<global>::"):]
@@ -7739,6 +7818,18 @@ def extract_renderer_observations(
                 for val in gvals:
                     if val not in bucket:
                         bucket.append(val)
+        for ukey in obs.get("unresolved_local_arrays", ()):
+            if ukey.startswith("<global>::"):
+                gsym = ukey[len("<global>::"):]
+                if gsym in obs_static_syms or (
+                    gsym in obs_unit_arrays and gsym not in obs_global_arrays
+                ):
+                    continue
+                global_nonconst_writes.add(gsym)
+    for obs in observations:
+        for esym in obs.get("escaped_globals", ()):
+            if esym in global_mutable_syms:
+                global_nonconst_writes.add(esym)
 
     global_fn_def_obs: dict[str, Mapping[str, Any]] = {}
     for _obs in observations:
@@ -8123,6 +8214,8 @@ def extract_renderer_observations(
                 global_getters=global_getters,
                 global_arrays=global_arrays,
                 global_const_writes=global_const_writes,
+                global_nonconst_writes=global_nonconst_writes,
+                global_incbin_arrays_map=global_incbin_arrays_map,
             )
             if resolved is None:
                 continue
@@ -8708,6 +8801,8 @@ def validate_compiled_references(
                 global_getters=global_getters,
                 global_arrays=global_arrays,
                 global_const_writes=global_const_writes,
+                global_nonconst_writes=global_nonconst_writes,
+                global_incbin_arrays_map=global_incbin_arrays_map,
             )
             if resolved is None:
                 continue
@@ -9042,6 +9137,8 @@ def validate_compiled_references(
                 global_getters=global_getters,
                 global_arrays=global_arrays,
                 global_const_writes=global_const_writes,
+                global_nonconst_writes=global_nonconst_writes,
+                global_incbin_arrays_map=global_incbin_arrays_map,
             )
             if resolved is None:
                 continue

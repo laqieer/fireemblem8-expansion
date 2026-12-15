@@ -400,6 +400,16 @@ def _runtime_catalog_usage(
                 item.style == "system" for item in requirements
             ):
                 # Only the [SetName]...[NL] prefix draws in System font (src/cgtext.c:CgText_DrawNameBox).
+                cg_name_sub_ops = {
+                    tok.scalar
+                    for tok in tokenize_payload(
+                        cg_name_bytes,
+                        source_name=f"{locale} 0x{entry.target_id:04X} ([SetName])",
+                        native_english=False,
+                    )
+                    if tok.kind == "extended" and tok.scalar in (0x12, 0x13, 0x14, 0x15, 0x20, 0x22)
+                }
+                style_substitutions["system"].update(cg_name_sub_ops)
                 strings["system"].append(cg_name_bytes.rstrip(b"\x00").decode("utf-8", errors="ignore"))
                 continue
             strings[style].append(entry.source_text)
