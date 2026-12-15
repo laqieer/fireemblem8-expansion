@@ -60,6 +60,10 @@ JA_MESSAGES = (
     b"\x10\x00\x01\x80\x20Z\x00",
     None,
     b"bad bound\x00",
+    b"E" * 1023 + b"\x00",
+    b"L" * 1024 + b"\x00",
+    b"\x80\x20" + b"T" * 1023 + b"\x00",
+    "猫".encode("utf-8") + b"\x80\x20Z\x00",
 )
 
 ENGLISH_MESSAGES = (
@@ -91,6 +95,10 @@ ENGLISH_MESSAGES = (
     b"English twenty-five\x00",
     b"\x80\x01\x00fallback\x00",
     b"English twenty-seven\x00",
+    b"E" * 1023 + b"\x00",
+    b"L" * 1024 + b"\x00",
+    b"\x80\x20" + b"T" * 1023 + b"\x00",
+    b"Cat\x80\x20Z\x00",
 )
 
 

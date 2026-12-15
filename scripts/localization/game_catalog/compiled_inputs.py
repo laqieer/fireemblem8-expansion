@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from bisect import bisect_right
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 import hashlib
 import json
@@ -163,7 +164,7 @@ _PTR_DECL_TAIL_RE = re.compile(r"^\*+\s*[A-Za-z_)]")
 _SUBSCRIPT_SYM_RE = re.compile(r"([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)\s*\[")
 _LEADING_ELSE_RE = re.compile(r"^\s*else\b")
 _LEADING_LBRACE_RE = re.compile(r"^\s*\{")
-_DOM_COND_PREFIX_RE = re.compile(r"\b(?:if|else|for|while|do|switch)\b|\?|&&|\|\|")
+_DOM_COND_PREFIX_RE = re.compile(r"\b(?:if|else|for|while|do|switch|sizeof)\b|\?|&&|\|\|")
 _DOM_LABEL_RE = re.compile(r"(?:^|[;{}]\s*)(?:<[^>]+>|[A-Za-z_]\w*)\s*:(?!:)", re.MULTILINE)
 _DOM_CASE_DEFAULT_RE = re.compile(r"\b(?:case|default)\b")
 _DOM_BREAK_EXIT_RE = re.compile(r"\b(?:break|return|goto)\b")
@@ -503,9 +504,21 @@ _SPECIAL_TRANSFORM_CALLS = frozenset((
 _SPECIAL_TRANSFORM_CALL_ARGS: frozenset[tuple[str, int]] = frozenset((
     ("SetPrepScreenMenuItem", 4),
 ))
-# String-taking native consumers that run StringInsertSpecialPrefixIfNeeded/ByCtrl on
-# the decoded string returned by GetStringFromIndex* (src/fontgrp.c:717, 4928256078).
+# String-taking and direct active-cache native transform consumers (src/fontgrp.c:717, src/msg.c:1322,1540,1561):
+# - GetStringTextBox / StringInsertSpecialPrefixIfNeeded: transform into buffer3 (0x356) / 0x400 when
+#   substitution controls are present (bypassing for substitution-free overflow text).
+# - StringInsertSpecialPrefixByCtrl: ALWAYS copies/transforms into buffer2 (0x555) / buffer3 (0x356) / 0x400
+#   even without substitution controls.
+# - StrInsertTact: ALWAYS copies/transforms into buffer4/buffer5 (0x100) / 0x400 even without [Tact].
 _STRING_TRANSFORM_CONSUMERS_RE = re.compile(r"(?<!\.)(?<!->)\b(GetStringTextBox)\s*\(")
+_CACHE_TRANSFORM_CONSUMERS_RE = re.compile(
+    r"(?<!\.)(?<!->)\b("
+    r"GetStringTextBox"
+    r"|StringInsertSpecialPrefixIfNeeded"
+    r"|StringInsertSpecialPrefixByCtrl"
+    r"|StrInsertTact"
+    r")\s*\("
+)
 _MSG_CACHE_WRITE_RE = re.compile(r"(?<!\.)(?<!->)\b(GetStringFromIndex)\s*\(")
 # StartCgText / EventText_StartCgTextMsg call StringInsertSpecialPrefixByCtrl only when DoesStringContainTact() succeeds (src/cgtext.c:608,671).
 _CONDITIONAL_SPECIAL_TRANSFORM_CALLS = frozenset(("StartCgText", "EventText_StartCgTextMsg"))
@@ -612,16 +625,150 @@ def _is_member_qualified_callee(text: str, pos: int) -> bool:
     return text[idx] == ">" and idx >= 1 and text[idx - 1] == "-"
 
 
+_CONTROL_OR_NONVAR_PREFIX_RE = re.compile(
+    r"^\s*(?:typedef|return|if|else|while|for|switch|case|default|goto|do)\b"
+)
+_EXTERN_FUNC_DECL_RE = re.compile(
+    r"^\s*extern\s+(?:(?!\(\s*\*).)*?\b([A-Za-z_]\w*)\s*\([^;]*\)\s*;\s*$"
+)
+_DECL_NONCALL_PREFIX_RE = re.compile(r"^\s*(?:extern|typedef)\b")
+_TRAILING_QUAL_STAR_RE = re.compile(
+    r"(?:\s*(?:\*|\b(?:const|volatile|restrict)\b))+\s*$"
+)
+_LEADING_QUAL_STAR_RE = re.compile(
+    r"^(?:\*|\b(?:const|volatile|restrict)\b|\s)+"
+)
+_FNPTR_PAREN_STAR_RE = re.compile(r"\(\s*\*")
+_TRAILING_IDENT_RE = re.compile(r"\b([A-Za-z_]\w*)\s*$")
+_PLAIN_IDENT_RE = re.compile(r"[A-Za-z_]\w*")
+_LABEL_OR_CASE_RE = re.compile(
+    r"(?:^|[;{}])\s*(?:[A-Za-z_]\w*|case\b[^:]*|default)\s*:"
+)
+_LOCAL_SCALAR_DECL_RE = re.compile(
+    r"^\s*(?:const\s+|volatile\s+|register\s+|static\s+|unsigned\s+|signed\s+)*"
+    r"(?:int|short|long|char|s8|u8|s16|u16|s32|u32|int8_t|uint8_t|int16_t|uint16_t|int32_t|uint32_t|size_t|ssize_t)\s+"
+    r"([A-Za-z_]\w*)\b"
+)
+_LOCAL_STRUCT_INIT_RE = re.compile(
+    r"\b(?:struct|union)\s+([A-Za-z_]\w*)\s+(?:(?:const|volatile|restrict)\s+)*([A-Za-z_][\w.]*)\s*((?:\[[^\]]*\]\s*)*)=\s*\{"
+)
+_BARE_NONCALL_IDENT_RE = re.compile(r"(?<![.\w>])\b([A-Za-z_]\w*)\b(?!\s*\()")
+
+
+def _extract_local_fnptr_decl_name(line: str) -> str | None:
+    """Extract the variable name from a local function-pointer declaration line.
+
+    Supports both GCC `-fdump-tree-original` syntax (`char * (*<T2d0>) (int) name = cb;`,
+    `char * (*MsgFn) (int) * name[2] = ...;`) and raw C declarator syntax
+    (`char *(*name)(int) = cb;`, `char *(*(*name)(int))(int) = 0;`).
+    """
+    stripped = line.strip()
+    if (
+        not stripped
+        or stripped.startswith((";;", "#", "{", "}", "("))
+        or _CONTROL_OR_NONVAR_PREFIX_RE.match(stripped)
+        or not _FNPTR_PAREN_STAR_RE.search(stripped)
+    ):
+        return None
+    lhs = stripped
+    depth = 0
+    bdepth = 0
+    for idx, ch in enumerate(stripped):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth = max(0, depth - 1)
+        elif ch == "[":
+            bdepth += 1
+        elif ch == "]":
+            bdepth = max(0, bdepth - 1)
+        elif ch == "=" and depth == 0 and bdepth == 0:
+            if idx + 1 < len(stripped) and stripped[idx + 1] == "=":
+                return None
+            if idx > 0 and stripped[idx - 1] in "!<>+-*/%&|^":
+                return None
+            lhs = stripped[:idx].rstrip()
+            break
+    else:
+        if not lhs.endswith(";"):
+            return None
+        lhs = lhs[:-1].rstrip()
+    if not lhs:
+        return None
+
+    # Form 1 (GCC -fdump-tree-original): `<type> (*<Txxx>|*Typedef) (<params>) [*|qual]* <name>[dims]*`
+    if not lhs.endswith(")"):
+        tail = lhs
+        while tail.endswith("]"):
+            lb = tail.rfind("[")
+            if lb < 0:
+                break
+            tail = tail[:lb].rstrip()
+        m_name = _TRAILING_IDENT_RE.search(tail)
+        if m_name is not None:
+            vname = m_name.group(1)
+            before_name = tail[: m_name.start()].rstrip()
+            before_q = _TRAILING_QUAL_STAR_RE.sub("", before_name)
+            if (
+                before_q.endswith(")")
+                and vname not in _C_KEYWORDS
+                and _FNPTR_PAREN_STAR_RE.search(before_q)
+            ):
+                return vname
+
+    # Form 2 (raw C declarator syntax): `<ret-type> (*[qual]* <name>[dims]*) (<params>)`
+    if lhs.endswith(")"):
+        first_lp = lhs.find("(")
+        if first_lp <= 0:
+            return None
+        prefix = lhs[:first_lp].strip()
+        if not prefix or not (prefix[0].isalpha() or prefix[0] == "_"):
+            return None
+        cur = lhs[first_lp:]
+        while cur.startswith("("):
+            close_p = _matching_paren(cur, 0)
+            if close_p is None:
+                return None
+            inner = cur[1:close_p].strip()
+            after = cur[close_p + 1 :].strip()
+            while after.startswith("["):
+                rb = after.find("]")
+                if rb < 0:
+                    return None
+                after = after[rb + 1 :].strip()
+            if not after.startswith("(") or not inner.startswith("*"):
+                return None
+            inner = _LEADING_QUAL_STAR_RE.sub("", inner)
+            while inner.endswith("]"):
+                lb = inner.rfind("[")
+                if lb < 0:
+                    break
+                inner = inner[:lb].rstrip()
+            if _PLAIN_IDENT_RE.fullmatch(inner) and inner not in _C_KEYWORDS:
+                return inner
+            if "(" in inner:
+                cur = inner[inner.find("(") :]
+            else:
+                return None
+    return None
+
+
 def _iter_engine_call_matches(
-    pattern: re.Pattern[str], block: str, masked_block: str
+    pattern: re.Pattern[str],
+    block: str,
+    masked_block: str,
+    *,
+    is_shadowed: Any = None,
 ):
-    """Yield `(match, open_idx, close_idx)` for unqualified engine calls in a tree-original block."""
+    """Yield `(match, open_idx, close_idx)` for unqualified, unshadowed engine calls in a tree-original block."""
     for match in pattern.finditer(masked_block):
         if _is_member_qualified_callee(masked_block, match.start()):
             continue
         line_start = masked_block.rfind("\n", 0, match.start()) + 1
         prefix = masked_block[line_start : match.start()]
-        if prefix.lstrip().startswith(";;"):
+        if prefix.lstrip().startswith(";;") or _DECL_NONCALL_PREFIX_RE.match(prefix):
+            continue
+        if is_shadowed is not None and is_shadowed(match.start(), match.group(1)):
             continue
         open_idx = match.end() - 1
         close_idx = _matching_paren(block, open_idx)
@@ -2984,7 +3131,7 @@ def _decode_eventscr_ir(
             if target_id is not None:
                 cont += 1
         elif cmd == 0x1E:  # EV_CMD_DISPLAYFACE
-            fid = arg0
+            fid: int | None = arg0
             if fid == 0xFFFF:
                 if slot2 == _WIDENED_SLOT:
                     raise CompiledInputError(
@@ -2998,11 +3145,18 @@ def _decode_eventscr_ir(
                             f"unreconstructable queue mutation ({slot2[1] or '<unknown>'})"
                         )
                 if isinstance(slot2, int):
+                    # Event1E_ resolves gEventSlots[2] into `s16 evArgument` only once (src/eventscr.c:1270-1271).
                     fid = slot2 & 0xFFFF
-            if fid in (0xFFFF, 0xFFFE, 0xFFFD):
+                else:
+                    # Unknown / uninitialized slot 2 stays dynamic; distinct from a resolved 0xFFFF.
+                    fid = None
+            if fid is None or fid in (0xFFFE, 0xFFFD):
+                # Unknown dynamic slot, or post-resolution ClearFace (-2) / EndTalk (-3) sentinel.
                 portraits.add(("DISPLAYFACE", sub, -1))
             else:
-                portraits.add(("DISPLAYFACE", sub, fid))
+                # Event1E_ stores `gUnk_36.str[2] = evArgument; gUnk_36.str[3] = 1;`, so
+                # TalkLoadFace consumes `(u8)evArgument` (src/eventscr.c:1282, src/scene.c:1237-1244).
+                portraits.add(("DISPLAYFACE", sub, fid & 0xFF))
         elif cmd == 0x3A:  # EV_CMD_DISPLAYPOPUP
             if sub in (0, 1):
                 kind = "NOTIFY" if sub == 0 else "BROWNBOXTEXT"
@@ -4055,7 +4209,13 @@ def _build_dwarf_struct_field_map(
     dict[str, list[tuple[str, tuple[str, bool] | None]]],
     dict[tuple[str | None, str], list[str]],
     dict[tuple[str, str], list[str]],
+    dict[tuple[str, str], tuple[int, bool]],
     dict[str, str],
+    dict[tuple[str, str], bool],
+    dict[tuple[str, str], tuple[int | None, ...]],
+    dict[tuple[str, str], int | None],
+    set[str],
+    dict[str, list[tuple[str, str, tuple[int | None, ...]]]],
 ]:
     """Return DWARF DIE-keyed struct maps plus scoped tag/variable resolvers.
 
@@ -4085,6 +4245,10 @@ def _build_dwarf_struct_field_map(
     valid: dict[str, set[str]] = {}
     excluded: dict[str, set[str]] = {}
     member_struct_types: dict[tuple[str, str], tuple[str, bool]] = {}
+    member_struct_dims: dict[tuple[str, str], tuple[int | None, ...]] = {}
+    member_msg_array_counts: dict[tuple[str, str], int | None] = {}
+    union_types: set[str] = set()
+    anon_struct_members: dict[str, list[tuple[str, str, tuple[int | None, ...]]]] = {}
     ordered_members: dict[str, list[tuple[str, tuple[str, bool] | None]]] = {}
     scoped_tag_types: dict[tuple[str | None, str], list[str]] = {}
     local_var_types: dict[tuple[str, str], list[str]] = {}
@@ -4096,18 +4260,46 @@ def _build_dwarf_struct_field_map(
         if val not in bucket:
             bucket.append(val)
 
+    def _array_dims_and_elem_type(
+        type_off: int | None,
+    ) -> tuple[int | None, tuple[int | None, ...]]:
+        cur_off = type_off
+        dims: list[int | None] = []
+        seen: set[int] = set()
+        while cur_off is not None and cur_off not in seen:
+            seen.add(cur_off)
+            cur_die, _ = _unwrap_type(dies, cur_off)
+            if cur_die is None or cur_die["tag"] != "DW_TAG_array_type":
+                break
+            sub_dims = [
+                _subrange_count(dies[c_off])
+                for c_off in cur_die["children"]
+                if dies[c_off]["tag"] == "DW_TAG_subrange_type"
+            ]
+            if sub_dims:
+                dims.extend(sub_dims)
+            else:
+                dims.append(None)
+            cur_off = _die_ref(cur_die, "DW_AT_type")
+        return cur_off, tuple(dims)
+
     def _int_array_elem_spec(type_off: int | None) -> tuple[int, bool] | None:
         cur_die, _ = _unwrap_type(dies, type_off)
         if cur_die is None or cur_die["tag"] != "DW_TAG_array_type":
             return None
-        elem_off = _die_ref(cur_die, "DW_AT_type")
-        while True:
-            edie, _ = _unwrap_type(dies, elem_off)
-            if edie is not None and edie["tag"] == "DW_TAG_array_type":
-                elem_off = _die_ref(edie, "DW_AT_type")
-            else:
-                break
+        elem_off, _ = _array_dims_and_elem_type(type_off)
         return _scalar_int_spec(dies, elem_off)
+
+    def _nested_struct_info_with_dims(
+        type_off: int | None,
+    ) -> tuple[str, tuple[int | None, ...]] | None:
+        elem_off, dims = _array_dims_and_elem_type(type_off)
+        cur_die, _ = _unwrap_type(dies, elem_off)
+        if cur_die is not None and cur_die["tag"] in (
+            "DW_TAG_structure_type", "DW_TAG_union_type"
+        ):
+            return (_die_type_key(cur_die), dims)
+        return None
 
     def _nested_struct_info(
         type_off: int | None, *, follow_pointers: bool = False
@@ -4169,22 +4361,42 @@ def _build_dwarf_struct_field_map(
         if not die["children"] and "DW_AT_declaration" in die["attrs"]:
             continue
         tkey = _die_type_key(die)
+        if tag == "DW_TAG_union_type":
+            union_types.add(tkey)
         sname = _die_name(dies, die)
         if sname:
             display_names[tkey] = sname
             sub = _enclosing_subprogram(die_off)
             _add_unique(scoped_tag_types, (sub, sname), tkey)
         members_list: list[tuple[str, tuple[str, bool] | None]] = []
+        anon_idx = 0
         for child_off in die["children"]:
             child = dies[child_off]
             if child["tag"] != "DW_TAG_member":
                 continue
             mname = _die_name(dies, child)
-            if not mname:
-                continue
             mtype = _die_ref(child, "DW_AT_type")
-            nested_info = _nested_struct_info(mtype)
+            if not mname:
+                anon_with_dims = _nested_struct_info_with_dims(mtype)
+                if anon_with_dims is not None:
+                    anon_key = f"<anon:{anon_idx}>"
+                    anon_idx += 1
+                    anon_tkey, anon_dims = anon_with_dims
+                    members_list.append((anon_key, (anon_tkey, bool(anon_dims))))
+                    member_struct_dims[(tkey, anon_key)] = anon_dims
+                    anon_struct_members.setdefault(tkey, []).append(
+                        (anon_key, anon_tkey, anon_dims)
+                    )
+                continue
+            nested_with_dims = _nested_struct_info_with_dims(mtype)
+            nested_info = (
+                (nested_with_dims[0], bool(nested_with_dims[1]))
+                if nested_with_dims is not None
+                else None
+            )
             members_list.append((mname, nested_info))
+            if nested_with_dims is not None:
+                member_struct_dims[(tkey, mname)] = nested_with_dims[1]
             chain_info = nested_info or _nested_struct_info(mtype, follow_pointers=True)
             if chain_info is not None:
                 member_struct_types[(tkey, mname)] = chain_info
@@ -4198,17 +4410,19 @@ def _build_dwarf_struct_field_map(
                     and mdie["tag"] == "DW_TAG_array_type"
                     and not any(t in _EXCLUDED_TYPEDEFS for t in mtypedefs)
                 ):
-                    eoff = _die_ref(mdie, "DW_AT_type")
-                    while True:
-                        edie, _ = _unwrap_type(dies, eoff)
-                        if edie is not None and edie["tag"] == "DW_TAG_array_type":
-                            eoff = _die_ref(edie, "DW_AT_type")
-                        else:
-                            break
+                    eoff, m_arr_dims = _array_dims_and_elem_type(mtype)
                     espec = _scalar_int_spec(dies, eoff)
                     is_valid = espec is not None and espec[0] >= 1
                     if is_valid and espec is not None:
                         member_byte_signed[(tkey, mname)] = bool(espec[1])
+                        if m_arr_dims and all(d is not None for d in m_arr_dims):
+                            total_cnt = 1
+                            for d in m_arr_dims:
+                                assert d is not None
+                                total_cnt *= d
+                            member_msg_array_counts[(tkey, mname)] = total_cnt
+                        else:
+                            member_msg_array_counts[(tkey, mname)] = None
             if is_valid:
                 valid.setdefault(tkey, set()).add(mname)
             else:
@@ -4226,6 +4440,10 @@ def _build_dwarf_struct_field_map(
         local_int_array_vars,
         display_names,
         member_byte_signed,
+        member_struct_dims,
+        member_msg_array_counts,
+        union_types,
+        anon_struct_members,
     )
 
 
@@ -4278,6 +4496,29 @@ def _extract_brace_int_values(body: str) -> list[int] | None:
     return values
 
 
+_ARR_RANGE_DESIG_RE = re.compile(
+    r"^\[\s*([^\].]+?)\s*\.\.\.\s*([^\]]+)\s*\]\s*=\s*(.*)$", re.DOTALL
+)
+_ARR_SINGLE_DESIG_RE = re.compile(r"^\[\s*([^\]]+)\s*\]\s*=\s*(.*)$", re.DOTALL)
+_FIELD_DESIG_RE = re.compile(r"^\.([A-Za-z_][\w.]*)\s*=\s*(.*)$", re.DOTALL)
+_GCC_ANON_FIELD_RE = re.compile(r"^D\.\d+$")
+
+
+def _parse_declared_array_dims(dims_text: str) -> tuple[int | None, ...]:
+    """Return per-dimension declared integer bounds (or None for unsized/nonconst) from C '[N]...'."""
+    raw_dims = re.findall(r"\[([^\]]*)\]", dims_text)
+    if not raw_dims:
+        return ()
+    dims: list[int | None] = []
+    for dim_expr in raw_dims:
+        cleaned = dim_expr.strip()
+        if re.fullmatch(r"(?:0[xX][0-9A-Fa-f]+|\d+)[uUlL]*", cleaned):
+            dims.append(int(re.sub(r"[uUlL]+$", "", cleaned), 0))
+        else:
+            dims.append(None)
+    return tuple(dims)
+
+
 def _walk_struct_initializer(
     body: str,
     *,
@@ -4289,22 +4530,35 @@ def _walk_struct_initializer(
     ordered_members: Mapping[str, list[tuple[str, tuple[str, bool] | None]]],
     out_fields: list[dict[str, Any]],
     is_array_of_struct: bool = False,
+    array_dims: Sequence[int | None] | None = None,
+    member_struct_dims: Mapping[tuple[str, str], tuple[int | None, ...]] | None = None,
+    member_msg_array_counts: Mapping[tuple[str, str], int | None] | None = None,
+    union_types: frozenset[str] | set[str] | None = None,
+    anon_struct_members: Mapping[str, Sequence[tuple[str, str, tuple[int | None, ...]]]] | None = None,
     display_names: Mapping[str, str] | None = None,
     member_byte_signed: Mapping[tuple[str, str], bool] | None = None,
     plain_char_signed: bool = False,
     on_field_expr: Any = None,
+    _visited_zero_types: frozenset[str] = frozenset(),
 ) -> None:
-    """Recursively walk a C brace initializer resolving each nested field's declaring type."""
+    """Recursively walk a C brace initializer, including compiler-implied zeros for omitted members/elements."""
     inner = body.strip()
     if inner.startswith("{") and inner.endswith("}"):
         inner = inner[1:-1].strip()
-    if not inner:
-        return
     struct_label = (
         (display_names or {}).get(struct_name, struct_name)
         if struct_name is not None
         else "<local>"
     )
+    dims: tuple[int | None, ...] = (
+        tuple(array_dims)
+        if array_dims is not None
+        else ((None,) if is_array_of_struct else ())
+    )
+
+    def _parse_desig_int(raw_idx: str) -> int | None:
+        cl = _strip_tree_casts(raw_idx)
+        return int(cl, 0) if _INT_LITERAL_RE.fullmatch(cl) else None
 
     def _emit_scalar_field_expr(label: str, field_name: str, expr_text: str) -> None:
         if on_field_expr is not None:
@@ -4334,8 +4588,253 @@ def _walk_struct_initializer(
                 "unresolved_mutation": expr_text.strip(),
             })
 
-    if struct_label == "PopupInstruction" and not is_array_of_struct:
-        # Decode local struct PopupInstruction { .opcode = POPUP_OP_MSG (6), .data = msgId }.
+    def _emit_zero_msg_array_omitted(
+        s_label: str,
+        fname: str,
+        total_count: int | None,
+        explicit_indices: set[int],
+    ) -> None:
+        if total_count is not None:
+            if total_count <= 0:
+                return
+            if total_count <= 64:
+                for idx in range(total_count):
+                    if idx not in explicit_indices:
+                        _emit_scalar_field_expr(s_label, f"{fname}[{idx}]", "0")
+            else:
+                in_bounds = {i for i in explicit_indices if 0 <= i < total_count}
+                if len(in_bounds) < total_count:
+                    first_missing = 0
+                    while first_missing in in_bounds:
+                        first_missing += 1
+                    _emit_scalar_field_expr(s_label, f"{fname}[{first_missing}]", "0")
+        elif explicit_indices:
+            inferred = max(explicit_indices) + 1
+            for idx in range(min(inferred, 64)):
+                if idx not in explicit_indices:
+                    _emit_scalar_field_expr(s_label, f"{fname}[{idx}]", "0")
+
+    def _emit_zero_struct(skey: str | None, visited: frozenset[str]) -> None:
+        if skey is None or skey in visited:
+            return
+        s_label = (display_names or {}).get(skey, skey)
+        if s_label == "PopupInstruction":
+            # Zero-initialized PopupInstruction has opcode == 0 (POPUP_OP_END != POPUP_OP_MSG).
+            return
+        next_visited = visited | {skey}
+        for mname, child_info in ordered_members.get(skey, ()):
+            if child_info is not None:
+                child_struct, child_is_arr = child_info
+                child_dims = (member_struct_dims or {}).get(
+                    (skey, mname), ((None,) if child_is_arr else ())
+                )
+                _emit_zero_aggregate(child_struct, child_dims, next_visited)
+                continue
+            if mname in MESSAGE_FIELD_NAMES and _struct_type_accepts_field(
+                skey, mname, valid_map, excluded_map, ordered_members
+            ):
+                if (
+                    member_msg_array_counts is not None
+                    and (skey, mname) in member_msg_array_counts
+                ):
+                    _emit_zero_msg_array_omitted(
+                        s_label, mname, member_msg_array_counts[(skey, mname)], set()
+                    )
+                else:
+                    _emit_scalar_field_expr(s_label, mname, "0")
+
+    def _emit_zero_aggregate(
+        skey: str | None,
+        agg_dims: Sequence[int | None],
+        visited: frozenset[str],
+    ) -> None:
+        if agg_dims:
+            if all(d is not None and d > 0 for d in agg_dims):
+                _emit_zero_struct(skey, visited)
+            return
+        _emit_zero_struct(skey, visited)
+
+    def _collect_nested_leaf_exprs(brace_text: str, out_exprs: list[str]) -> None:
+        sub = brace_text.strip()
+        if sub.startswith("{") and sub.endswith("}"):
+            sub = sub[1:-1].strip()
+        for raw_el in _split_top_level(sub, ","):
+            el = raw_el.strip()
+            if not el:
+                continue
+            rm = _ARR_RANGE_DESIG_RE.match(el)
+            if rm:
+                el = rm.group(3).strip()
+            else:
+                sm = _ARR_SINGLE_DESIG_RE.match(el)
+                if sm:
+                    el = sm.group(2).strip()
+            if el.startswith("{") and el.endswith("}"):
+                _collect_nested_leaf_exprs(el, out_exprs)
+            else:
+                out_exprs.append(el)
+
+    def _walk_msg_array_init(
+        s_label: str,
+        fname: str,
+        brace_rhs: str,
+        total_count: int | None,
+    ) -> None:
+        elem_inner = brace_rhs[1:-1].strip()
+        if not elem_inner:
+            _emit_zero_msg_array_omitted(s_label, fname, total_count, set())
+            return
+        raw_items = [el.strip() for el in _split_top_level(elem_inner, ",") if el.strip()]
+        has_nested_brace = False
+        for el in raw_items:
+            val_part = el
+            rm = _ARR_RANGE_DESIG_RE.match(el)
+            if rm:
+                val_part = rm.group(3).strip()
+            else:
+                sm = _ARR_SINGLE_DESIG_RE.match(el)
+                if sm:
+                    val_part = sm.group(2).strip()
+            if val_part.startswith("{") and val_part.endswith("}"):
+                has_nested_brace = True
+                break
+        if has_nested_brace:
+            arr_vals = _extract_brace_int_values(brace_rhs)
+            if arr_vals is not None:
+                for idx, val in enumerate(arr_vals):
+                    out_fields.append({
+                        "symbol": f"<local:{vname}>",
+                        "struct": s_label,
+                        "field": f"{fname}[{idx}]",
+                        "value": val,
+                    })
+                _emit_zero_msg_array_omitted(
+                    s_label, fname, total_count, set(range(len(arr_vals)))
+                )
+            else:
+                leaves: list[str] = []
+                _collect_nested_leaf_exprs(brace_rhs, leaves)
+                for idx, leaf in enumerate(leaves):
+                    _emit_scalar_field_expr(s_label, f"{fname}[{idx}]", leaf)
+                _emit_zero_msg_array_omitted(
+                    s_label, fname, total_count, set(range(len(leaves)))
+                )
+            return
+        explicit_indices: set[int] = set()
+        next_i = 0
+        for el in raw_items:
+            rm = _ARR_RANGE_DESIG_RE.match(el)
+            if rm:
+                lo = _parse_desig_int(rm.group(1))
+                hi = _parse_desig_int(rm.group(2))
+                val_expr = rm.group(3).strip()
+                if lo is not None and hi is not None and hi >= lo:
+                    if hi - lo < 64:
+                        for idx_v in range(lo, hi + 1):
+                            explicit_indices.add(idx_v)
+                            _emit_scalar_field_expr(s_label, f"{fname}[{idx_v}]", val_expr)
+                    else:
+                        explicit_indices.update(range(lo, hi + 1))
+                        _emit_scalar_field_expr(s_label, f"{fname}[{lo}]", val_expr)
+                    next_i = hi + 1
+                else:
+                    explicit_indices.add(next_i)
+                    _emit_scalar_field_expr(s_label, f"{fname}[{next_i}]", val_expr)
+                    next_i += 1
+                continue
+            sm = _ARR_SINGLE_DESIG_RE.match(el)
+            if sm:
+                idx_v = _parse_desig_int(sm.group(1))
+                if idx_v is None:
+                    idx_v = next_i
+                val_expr = sm.group(2).strip()
+                explicit_indices.add(idx_v)
+                _emit_scalar_field_expr(s_label, f"{fname}[{idx_v}]", val_expr)
+                next_i = idx_v + 1
+                continue
+            explicit_indices.add(next_i)
+            _emit_scalar_field_expr(s_label, f"{fname}[{next_i}]", el)
+            next_i += 1
+        _emit_zero_msg_array_omitted(s_label, fname, total_count, explicit_indices)
+
+    def _recurse(sub_body: str, sub_struct: str | None, sub_dims: Sequence[int | None]) -> None:
+        _walk_struct_initializer(
+            sub_body,
+            struct_name=sub_struct,
+            vname=vname,
+            valid_map=valid_map,
+            excluded_map=excluded_map,
+            member_struct_types=member_struct_types,
+            ordered_members=ordered_members,
+            out_fields=out_fields,
+            is_array_of_struct=bool(sub_dims),
+            array_dims=tuple(sub_dims),
+            member_struct_dims=member_struct_dims,
+            member_msg_array_counts=member_msg_array_counts,
+            union_types=union_types,
+            anon_struct_members=anon_struct_members,
+            display_names=display_names,
+            member_byte_signed=member_byte_signed,
+            plain_char_signed=plain_char_signed,
+            on_field_expr=on_field_expr,
+            _visited_zero_types=_visited_zero_types,
+        )
+
+    # Array of structs/unions (1D or multi-dimensional).
+    if dims:
+        outer_dim = dims[0]
+        rest_dims = dims[1:]
+        initialized_indices: set[int] = set()
+        next_idx = 0
+        for raw_item in _split_top_level(inner, ","):
+            item = raw_item.strip()
+            if not item:
+                continue
+            rm = _ARR_RANGE_DESIG_RE.match(item)
+            if rm:
+                lo = _parse_desig_int(rm.group(1))
+                hi = _parse_desig_int(rm.group(2))
+                val_item = rm.group(3).strip()
+                if lo is not None and hi is not None and hi >= lo:
+                    initialized_indices.update(range(lo, hi + 1))
+                    next_idx = hi + 1
+                else:
+                    initialized_indices.add(next_idx)
+                    next_idx += 1
+            else:
+                sm = _ARR_SINGLE_DESIG_RE.match(item)
+                if sm:
+                    idx_v = _parse_desig_int(sm.group(1))
+                    if idx_v is None:
+                        idx_v = next_idx
+                    val_item = sm.group(2).strip()
+                    initialized_indices.add(idx_v)
+                    next_idx = idx_v + 1
+                else:
+                    val_item = item
+                    initialized_indices.add(next_idx)
+                    next_idx += 1
+            if val_item.startswith("{") and val_item.endswith("}"):
+                _recurse(val_item, struct_name, rest_dims)
+            else:
+                _recurse("{" + val_item + "}", struct_name, rest_dims)
+        has_omitted = False
+        if outer_dim is not None:
+            if outer_dim > 0:
+                in_bounds = {i for i in initialized_indices if 0 <= i < outer_dim}
+                has_omitted = len(in_bounds) < outer_dim
+        elif initialized_indices:
+            inferred = max(initialized_indices) + 1
+            in_bounds = {i for i in initialized_indices if 0 <= i < inferred}
+            has_omitted = len(in_bounds) < inferred
+        if has_omitted:
+            _emit_zero_aggregate(struct_name, rest_dims, _visited_zero_types)
+        return
+
+    # Single struct or union.
+    if struct_label == "PopupInstruction":
+        # Decode local struct PopupInstruction { .opcode = POPUP_OP_MSG (6), .data = msgId },
+        # including compiler-implied .data == 0 when .opcode == 6 omits .data.
         pop_op: int | None = None
         pop_data_expr: str | None = None
         pos_i = 0
@@ -4343,7 +4842,7 @@ def _walk_struct_initializer(
             it = raw_item.strip()
             if not it:
                 continue
-            fm = re.match(r"^\.([A-Za-z_]\w*)\s*=\s*(.*)$", it, re.DOTALL)
+            fm = _FIELD_DESIG_RE.match(it)
             if fm:
                 fn, val_s = fm.group(1), fm.group(2).strip()
                 if fn == "opcode":
@@ -4360,210 +4859,214 @@ def _walk_struct_initializer(
                 elif pos_i == 1:
                     pop_data_expr = it
                 pos_i += 1
-        if pop_op == _POPUP_OP_MSG and pop_data_expr is not None:
-            _emit_scalar_field_expr("PopupInstruction", "data", pop_data_expr)
+        if pop_op == _POPUP_OP_MSG:
+            _emit_scalar_field_expr(
+                "PopupInstruction",
+                "data",
+                pop_data_expr if pop_data_expr is not None else "0",
+            )
         return
+
     members = ordered_members.get(struct_name, []) if struct_name is not None else []
+    member_by_name = {mname: minfo for mname, minfo in members}
+
+    if struct_label == "MenuItemDef" and inner:
+        # Match ELF _collect_struct_fields: skip expansion-UI MenuItemDef entries whose
+        # onDraw callback interprets nameMsgId/helpMsgId as ExpansionMsgId.
+        on_draw_idx = next(
+            (i for i, (mname, _) in enumerate(members) if mname == "onDraw"), None
+        )
+        on_draw_expr: str | None = None
+        chk_pos = 0
+        for raw_item in _split_top_level(inner, ","):
+            it = raw_item.strip()
+            if not it:
+                continue
+            fm = _FIELD_DESIG_RE.match(it)
+            if fm:
+                fn, val_s = fm.group(1), fm.group(2).strip()
+                for idx, (mname, _) in enumerate(members):
+                    if mname == fn:
+                        chk_pos = idx + 1
+                        break
+                if fn == "onDraw":
+                    on_draw_expr = val_s
+            else:
+                if on_draw_idx is not None and chk_pos == on_draw_idx:
+                    on_draw_expr = it
+                chk_pos += 1
+        if on_draw_expr is not None:
+            cleaned_cb = _strip_tree_casts(on_draw_expr).strip()
+            while cleaned_cb.startswith("(") and cleaned_cb.endswith(")"):
+                cleaned_cb = cleaned_cb[1:-1].strip()
+            if cleaned_cb.startswith("&"):
+                cleaned_cb = cleaned_cb[1:].strip()
+            if cleaned_cb in _EXPANSION_MENU_DRAW_FUNCS:
+                return
+
+    def _handle_member_value(
+        fname: str,
+        rhs: str,
+        child_info: tuple[str, bool] | None,
+    ) -> None:
+        if rhs.startswith("{") and rhs.endswith("}"):
+            if child_info is not None:
+                child_struct, child_is_arr = child_info
+                child_dims = (
+                    (member_struct_dims or {}).get(
+                        (struct_name, fname), ((None,) if child_is_arr else ())
+                    )
+                    if struct_name is not None
+                    else ((None,) if child_is_arr else ())
+                )
+                _recurse(rhs, child_struct, child_dims)
+            elif fname in MESSAGE_FIELD_NAMES and _struct_type_accepts_field(
+                struct_name, fname, valid_map, excluded_map, ordered_members
+            ):
+                total_cnt = (
+                    (member_msg_array_counts or {}).get((struct_name, fname))
+                    if struct_name is not None
+                    else None
+                )
+                _walk_msg_array_init(struct_label, fname, rhs, total_cnt)
+            return
+        if child_info is not None:
+            child_struct, child_is_arr = child_info
+            child_dims = (
+                (member_struct_dims or {}).get(
+                    (struct_name, fname), ((None,) if child_is_arr else ())
+                )
+                if struct_name is not None
+                else ((None,) if child_is_arr else ())
+            )
+            _recurse("{" + rhs + "}", child_struct, child_dims)
+            return
+        if (
+            rhs.startswith('"')
+            and rhs.endswith('"')
+            and len(rhs) >= 2
+            and fname in MESSAGE_FIELD_NAMES
+            and _struct_type_accepts_field(
+                struct_name, fname, valid_map, excluded_map, ordered_members
+            )
+        ):
+            elem_signed = (
+                member_byte_signed.get((struct_name, fname), plain_char_signed)
+                if (member_byte_signed is not None and struct_name is not None)
+                else plain_char_signed
+            )
+            decoded = _decode_c_byte_string(rhs, signed=elem_signed)
+            for idx, val in enumerate(decoded):
+                out_fields.append({
+                    "symbol": f"<local:{vname}>",
+                    "struct": struct_label,
+                    "field": f"{fname}[{idx}]",
+                    "value": val,
+                })
+            total_cnt = (
+                (member_msg_array_counts or {}).get((struct_name, fname))
+                if struct_name is not None
+                else None
+            )
+            if total_cnt is not None:
+                _emit_zero_msg_array_omitted(
+                    struct_label, fname, total_cnt, set(range(len(decoded)))
+                )
+            else:
+                _emit_scalar_field_expr(struct_label, f"{fname}[{len(decoded)}]", "0")
+            return
+        if fname in MESSAGE_FIELD_NAMES and _struct_type_accepts_field(
+            struct_name, fname, valid_map, excluded_map, ordered_members
+        ):
+            _emit_scalar_field_expr(struct_label, fname, rhs)
+
+    initialized_members: set[str] = set()
     pos_idx = 0
     for raw_item in _split_top_level(inner, ","):
         item = raw_item.strip()
         if not item:
             continue
-        # Array element designator: "[0] = { ... }"
-        arr_desig = re.match(r"^\[[^\]]+\]\s*=\s*(.*)$", item, re.DOTALL)
-        if arr_desig:
-            item = arr_desig.group(1).strip()
-            if item.startswith("{") and item.endswith("}"):
-                _walk_struct_initializer(
-                    item,
-                    struct_name=struct_name,
-                    vname=vname,
-                    valid_map=valid_map,
-                    excluded_map=excluded_map,
-                    member_struct_types=member_struct_types,
-                    ordered_members=ordered_members,
-                    out_fields=out_fields,
-                    is_array_of_struct=False,
-                    display_names=display_names,
-                    member_byte_signed=member_byte_signed,
-                    plain_char_signed=plain_char_signed,
-                    on_field_expr=on_field_expr,
-                )
-            continue
 
-        # Designated struct field: ".field = value"
-        field_match = re.match(r"^\.([A-Za-z_]\w*)\s*=\s*(.*)$", item, re.DOTALL)
+        field_match = _FIELD_DESIG_RE.match(item)
         if field_match:
             fname = field_match.group(1)
             rhs = field_match.group(2).strip()
-            # Advance positional index past designated member
+            if _GCC_ANON_FIELD_RE.fullmatch(fname) and struct_name is not None:
+                anon_entries = (anon_struct_members or {}).get(struct_name, ())
+                if anon_entries:
+                    matched_anons = list(anon_entries)
+                    if len(anon_entries) > 1 and rhs.startswith("{") and rhs.endswith("}"):
+                        rhs_fields = {
+                            m.group(1)
+                            for part in _split_top_level(rhs[1:-1], ",")
+                            for m in [_FIELD_DESIG_RE.match(part.strip())]
+                            if m is not None
+                        }
+                        if rhs_fields:
+                            narrowed = [
+                                ent
+                                for ent in anon_entries
+                                if rhs_fields.issubset(
+                                    {mn for mn, _ in ordered_members.get(ent[1], ())}
+                                )
+                            ]
+                            if narrowed:
+                                matched_anons = narrowed
+                    for anon_key, anon_tkey, anon_dims in matched_anons:
+                        initialized_members.add(anon_key)
+                        _recurse(rhs, anon_tkey, anon_dims)
+                continue
+            initialized_members.add(fname)
             for idx, (mname, _) in enumerate(members):
                 if mname == fname:
                     pos_idx = idx + 1
                     break
-            if rhs.startswith("{") and rhs.endswith("}"):
+            if struct_name is not None and struct_name in ordered_members:
+                child_info = member_by_name.get(fname)
+            else:
                 child_info = (
                     member_struct_types.get((struct_name, fname))
                     if struct_name is not None
                     else None
                 )
-                if child_info is not None:
-                    child_struct, child_is_arr = child_info
-                    _walk_struct_initializer(
-                        rhs,
-                        struct_name=child_struct,
-                        vname=vname,
-                        valid_map=valid_map,
-                        excluded_map=excluded_map,
-                        member_struct_types=member_struct_types,
-                        ordered_members=ordered_members,
-                        out_fields=out_fields,
-                        is_array_of_struct=child_is_arr,
-                        display_names=display_names,
-                        member_byte_signed=member_byte_signed,
-                        plain_char_signed=plain_char_signed,
-                        on_field_expr=on_field_expr,
-                    )
-                elif fname in MESSAGE_FIELD_NAMES and _struct_type_accepts_field(
-                    struct_name, fname, valid_map, excluded_map, ordered_members
-                ):
-                    arr_vals = _extract_brace_int_values(rhs)
-                    if arr_vals is not None:
-                        for idx, val in enumerate(arr_vals):
-                            out_fields.append({
-                                "symbol": f"<local:{vname}>",
-                                "struct": struct_label,
-                                "field": f"{fname}[{idx}]",
-                                "value": val,
-                            })
-                    else:
-                        elem_inner = rhs[1:-1].strip()
-                        for idx, raw_el in enumerate(_split_top_level(elem_inner, ",")):
-                            el = raw_el.strip()
-                            if not el:
-                                continue
-                            el_d = re.match(r"^\[[^\]]+\]\s*=\s*(.*)$", el, re.DOTALL)
-                            if el_d:
-                                el = el_d.group(1).strip()
-                            _emit_scalar_field_expr(struct_label, f"{fname}[{idx}]", el)
-                continue
-            if (
-                rhs.startswith('"')
-                and rhs.endswith('"')
-                and len(rhs) >= 2
-                and fname in MESSAGE_FIELD_NAMES
-                and _struct_type_accepts_field(
-                    struct_name, fname, valid_map, excluded_map, ordered_members
-                )
-            ):
-                elem_signed = (
-                    member_byte_signed.get((struct_name, fname), plain_char_signed)
-                    if (member_byte_signed is not None and struct_name is not None)
-                    else plain_char_signed
-                )
-                for idx, val in enumerate(_decode_c_byte_string(rhs, signed=elem_signed)):
-                    out_fields.append({
-                        "symbol": f"<local:{vname}>",
-                        "struct": struct_label,
-                        "field": f"{fname}[{idx}]",
-                        "value": val,
-                    })
-                continue
-            if fname in MESSAGE_FIELD_NAMES and _struct_type_accepts_field(
-                struct_name, fname, valid_map, excluded_map, ordered_members
-            ):
-                _emit_scalar_field_expr(struct_label, fname, rhs)
-            continue
-
-        # Positional element
-        if is_array_of_struct and item.startswith("{") and item.endswith("}"):
-            _walk_struct_initializer(
-                item,
-                struct_name=struct_name,
-                vname=vname,
-                valid_map=valid_map,
-                excluded_map=excluded_map,
-                member_struct_types=member_struct_types,
-                ordered_members=ordered_members,
-                out_fields=out_fields,
-                is_array_of_struct=False,
-                display_names=display_names,
-                member_byte_signed=member_byte_signed,
-                plain_char_signed=plain_char_signed,
-                on_field_expr=on_field_expr,
-            )
+            _handle_member_value(fname, rhs, child_info)
             continue
 
         if pos_idx < len(members):
             fname, child_info = members[pos_idx]
             pos_idx += 1
-            if item.startswith("{") and item.endswith("}"):
+            initialized_members.add(fname)
+            _handle_member_value(fname, item, child_info)
+
+    # Emit compiler-implied zeros for omitted retained members (C aggregate zero-initialization).
+    if struct_name is not None and members:
+        is_union = bool(union_types and struct_name in union_types)
+        if not is_union or not initialized_members:
+            next_visited = _visited_zero_types | {struct_name}
+            for mname, child_info in members:
+                if mname in initialized_members:
+                    continue
                 if child_info is not None:
                     child_struct, child_is_arr = child_info
-                    _walk_struct_initializer(
-                        item,
-                        struct_name=child_struct,
-                        vname=vname,
-                        valid_map=valid_map,
-                        excluded_map=excluded_map,
-                        member_struct_types=member_struct_types,
-                        ordered_members=ordered_members,
-                        out_fields=out_fields,
-                        is_array_of_struct=child_is_arr,
-                        display_names=display_names,
-                        member_byte_signed=member_byte_signed,
-                        plain_char_signed=plain_char_signed,
-                        on_field_expr=on_field_expr,
+                    child_dims = (member_struct_dims or {}).get(
+                        (struct_name, mname), ((None,) if child_is_arr else ())
                     )
-                elif fname in MESSAGE_FIELD_NAMES and _struct_type_accepts_field(
-                    struct_name, fname, valid_map, excluded_map, ordered_members
+                    _emit_zero_aggregate(child_struct, child_dims, next_visited)
+                elif mname in MESSAGE_FIELD_NAMES and _struct_type_accepts_field(
+                    struct_name, mname, valid_map, excluded_map, ordered_members
                 ):
-                    arr_vals = _extract_brace_int_values(item)
-                    if arr_vals is not None:
-                        for idx, val in enumerate(arr_vals):
-                            out_fields.append({
-                                "symbol": f"<local:{vname}>",
-                                "struct": struct_label,
-                                "field": f"{fname}[{idx}]",
-                                "value": val,
-                            })
+                    if (
+                        member_msg_array_counts is not None
+                        and (struct_name, mname) in member_msg_array_counts
+                    ):
+                        _emit_zero_msg_array_omitted(
+                            struct_label,
+                            mname,
+                            member_msg_array_counts[(struct_name, mname)],
+                            set(),
+                        )
                     else:
-                        elem_inner = item[1:-1].strip()
-                        for idx, raw_el in enumerate(_split_top_level(elem_inner, ",")):
-                            el = raw_el.strip()
-                            if not el:
-                                continue
-                            el_d = re.match(r"^\[[^\]]+\]\s*=\s*(.*)$", el, re.DOTALL)
-                            if el_d:
-                                el = el_d.group(1).strip()
-                            _emit_scalar_field_expr(struct_label, f"{fname}[{idx}]", el)
-                continue
-            if (
-                item.startswith('"')
-                and item.endswith('"')
-                and len(item) >= 2
-                and fname in MESSAGE_FIELD_NAMES
-                and _struct_type_accepts_field(
-                    struct_name, fname, valid_map, excluded_map, ordered_members
-                )
-            ):
-                elem_signed = (
-                    member_byte_signed.get((struct_name, fname), plain_char_signed)
-                    if (member_byte_signed is not None and struct_name is not None)
-                    else plain_char_signed
-                )
-                for idx, val in enumerate(_decode_c_byte_string(item, signed=elem_signed)):
-                    out_fields.append({
-                        "symbol": f"<local:{vname}>",
-                        "struct": struct_label,
-                        "field": f"{fname}[{idx}]",
-                        "value": val,
-                    })
-                continue
-            if fname in MESSAGE_FIELD_NAMES and _struct_type_accepts_field(
-                struct_name, fname, valid_map, excluded_map, ordered_members
-            ):
-                _emit_scalar_field_expr(struct_label, fname, item)
+                        _emit_scalar_field_expr(struct_label, mname, "0")
 
 
 _LOCAL_INT_ARRAY_DECL_RE = re.compile(
@@ -4709,6 +5212,73 @@ def _enclosing_scopes(scopes: Sequence[tuple[int, int]], pos: int) -> list[tuple
     return [span for span in scopes if span[0] <= pos <= span[1]]
 
 
+def _compute_full_expr_spans(masked_block: str) -> tuple[list[int], list[int]]:
+    """Return parallel (starts, ends) of top-level full-expression spans in a GCC tree-original block.
+
+    Splits only at top-level statement-block `{`/`}` and `;` (excluding GCC `a;, b` comma-operator
+    separators, parenthesized/bracketed subexpressions, GNU statement expressions inside calls,
+    and aggregate brace initializers) so nested calls and unsequenced sibling arguments share one
+    full-expression span.
+    """
+    starts: list[int] = []
+    ends: list[int] = []
+    n = len(masked_block)
+    paren_depth = 0
+    bracket_depth = 0
+    init_brace_depth = 0
+    cur_start = 0
+    last_nonws = ""
+    i = 0
+    while i < n:
+        ch = masked_block[i]
+        if ch == "(":
+            paren_depth += 1
+        elif ch == ")":
+            if paren_depth > 0:
+                paren_depth -= 1
+        elif ch == "[":
+            bracket_depth += 1
+        elif ch == "]":
+            if bracket_depth > 0:
+                bracket_depth -= 1
+        elif ch == "{":
+            if (
+                paren_depth > 0
+                or bracket_depth > 0
+                or init_brace_depth > 0
+                or last_nonws in ("=", ",", "(")
+            ):
+                init_brace_depth += 1
+            else:
+                if cur_start < i:
+                    starts.append(cur_start)
+                    ends.append(i)
+                cur_start = i + 1
+        elif ch == "}":
+            if init_brace_depth > 0:
+                init_brace_depth -= 1
+            elif paren_depth == 0 and bracket_depth == 0:
+                if cur_start < i:
+                    starts.append(cur_start)
+                    ends.append(i)
+                cur_start = i + 1
+        elif ch == ";" and paren_depth == 0 and bracket_depth == 0 and init_brace_depth == 0:
+            j = i + 1
+            while j < n and masked_block[j].isspace():
+                j += 1
+            if j >= n or masked_block[j] != ",":
+                starts.append(cur_start)
+                ends.append(i + 1)
+                cur_start = i + 1
+        if not ch.isspace():
+            last_nonws = ch
+        i += 1
+    if cur_start < n:
+        starts.append(cur_start)
+        ends.append(n)
+    return starts, ends
+
+
 _INTERVENING_CALL_RE = re.compile(
     r"\b(?!(?:if|else|for|while|switch|return|sizeof)\b)[A-Za-z_]\w*\s*\("
     r"|\]\s*\("
@@ -4804,11 +5374,6 @@ def _dominating_excluded_sentinels(
     tracked_idents = {sym} | set(re.findall(r"\b[A-Za-z_]\w*\b", norm_index))
     # If the address of the table or any index variable is taken anywhere in the function
     # (e.g. `int *p = &i; ... *p = 1;`), alias writes can mutate it between guard and call.
-    escaped_ident_re = re.compile(
-        r"&\s*(?:\(\s*)*\b(?:"
-        + "|".join(re.escape(ident) for ident in sorted(tracked_idents))
-        + r")\b"
-    )
     if _has_unary_addr_of(block, tracked_idents):
         return []
     write_re = re.compile(
@@ -4857,9 +5422,7 @@ def _dominating_excluded_sentinels(
         stmts = [s.strip() for s in body.split(";") if s.strip()]
         return bool(stmts) and bool(re.match(r"^return\b", stmts[-1]))
 
-    label_re = re.compile(
-        r"(?:^|[;{}])\s*(?:[A-Za-z_]\w*|case\b[^:]*|default)\s*:"
-    )
+    label_re = _LABEL_OR_CASE_RE
     # Any intervening direct or indirect call between a guard and the consumer can mutate
     # file-scope/aliased tables or indices (e.g. `Mutate();`, `callbacks[j]();`, `(*fp)();`, 4925498712).
     call_re = _INTERVENING_CALL_RE
@@ -4951,7 +5514,7 @@ def _dominating_scalar_excluded_sentinels(
         rf"(?:(?<![.>\w])\b{re.escape(var_name)}\b\s*(?:=(?!=)|[+\-*/%&|^]=|\+\+|--))"
         rf"|(?:(?:\+\+|--)\s*\b{re.escape(var_name)}\b)"
     )
-    label_re = re.compile(r"(?:^|[;{}])\s*(?:[A-Za-z_]\w*|case\b[^:]*|default)\s*:")
+    label_re = _LABEL_OR_CASE_RE
     call_re = _INTERVENING_CALL_RE
     decl_scopes_map = ident_decl_scopes or {}
     call_scope_set = set(enclosing_call_scopes)
@@ -5174,9 +5737,15 @@ def _parse_tree_original(
     plain_char_signed: bool = False,
     typedef_int_specs: Mapping[Any, tuple[int, bool] | None] | None = None,
     member_byte_signed: Mapping[tuple[str, str], bool] | None = None,
+    member_struct_dims: Mapping[tuple[str, str], tuple[int | None, ...]] | None = None,
+    member_msg_array_counts: Mapping[tuple[str, str], int | None] | None = None,
+    union_types: frozenset[str] | set[str] | None = None,
+    anon_struct_members: Mapping[str, Sequence[tuple[str, str, tuple[int | None, ...]]]] | None = None,
     dwarf_ptr_elem_specs: Mapping[tuple[str | None, str], tuple[int, bool] | None] | None = None,
     dwarf_arr_elem_specs: Mapping[tuple[str | None, str], tuple[int, bool] | None] | None = None,
     func_param_names: Mapping[str, set[str]] | None = None,
+    file_scope_var_names: frozenset[str] | set[str] | None = None,
+    func_return_struct_types: Mapping[str, str] | None = None,
 ) -> tuple[
     list[dict[str, Any]],
     list[dict[str, Any]],
@@ -5256,11 +5825,9 @@ def _parse_tree_original(
 
     # Split into function blocks so calls and local automatic arrays/structs keep
     # exact function-local and lexical-scope identity.
-    _local_scalar_decl_re = re.compile(
-        r"^\s*(?:const\s+|volatile\s+|register\s+|static\s+|unsigned\s+|signed\s+)*"
-        r"(?:int|short|long|char|s8|u8|s16|u16|s32|u32|int8_t|uint8_t|int16_t|uint16_t|int32_t|uint32_t|size_t|ssize_t)\s+"
-        r"([A-Za-z_]\w*)\b"
-    )
+    _local_scalar_decl_re = _LOCAL_SCALAR_DECL_RE
+    file_scope_vars = frozenset(file_scope_var_names or ())
+    func_ret_structs = func_return_struct_types or {}
     all_typedef_specs = typedef_int_specs or {}
     is_scoped_typedefs = any(isinstance(k, tuple) for k in all_typedef_specs)
 
@@ -5328,7 +5895,14 @@ def _parse_tree_original(
                         filtered_pairs.append(("", t_sym))
                 callback_table_refs[caller_fn] = filtered_pairs
         scopes = _compute_lexical_scopes(block)
+        full_expr_starts, full_expr_ends = _compute_full_expr_spans(masked_block)
         default_scope = (0, len(block))
+
+        def _full_expr_span_at(pos: int) -> tuple[int, int]:
+            idx = bisect_right(full_expr_starts, pos) - 1
+            if 0 <= idx < len(full_expr_starts) and full_expr_starts[idx] <= pos < full_expr_ends[idx]:
+                return (full_expr_starts[idx], full_expr_ends[idx])
+            return (pos, pos + 1)
 
         def _innermost_scope(pos: int) -> tuple[int, int]:
             enc = _enclosing_scopes(scopes, pos)
@@ -5340,8 +5914,17 @@ def _parse_tree_original(
         scope_struct_types: dict[tuple[tuple[int, int], str], list[str]] = {}
         scope_array_keys: dict[tuple[tuple[int, int], str], str] = {}
         ident_decl_scopes: dict[str, list[tuple[int, int]]] = {}
+        scope_var_decl_pos: dict[tuple[tuple[int, int], str], int] = {}
+        scope_extern_func_decls: dict[tuple[tuple[int, int], str], int] = {}
+
+        def _record_local_var_binding(s_span: tuple[int, int], name: str, decl_pos: int) -> None:
+            prev = scope_var_decl_pos.get((s_span, name))
+            if prev is None or decl_pos > prev:
+                scope_var_decl_pos[(s_span, name)] = decl_pos
+
         for _fp_name in (func_param_names or {}).get(caller_fn, ()):
             ident_decl_scopes.setdefault(_fp_name, []).append(default_scope)
+            scope_var_decl_pos[(default_scope, _fp_name)] = 0
         declared_local_array_keys: set[str] = set()
         declared_local_array_names: set[str] = set()
         mutable_local_array_keys: set[str] = set()
@@ -5353,12 +5936,7 @@ def _parse_tree_original(
         # to their exact DWARF DIEs instead of merging across sibling scopes.
         struct_decl_scopes_by_var: dict[tuple[str, str], list[tuple[int, int]]] = {}
         struct_decl_matches = list(_LOCAL_DECL_STRUCT_RE.finditer(masked_block))
-        struct_init_matches = list(
-            re.finditer(
-                r"\b(?:struct|union)\s+([A-Za-z_]\w*)\s+(?:(?:const|volatile|restrict)\s+)*([A-Za-z_][\w.]*)\s*(?:\[[^\]]*\]\s*)*=\s*\{",
-                masked_block,
-            )
-        )
+        struct_init_matches = list(_LOCAL_STRUCT_INIT_RE.finditer(masked_block))
         for decl in struct_decl_matches:
             s_span = _innermost_scope(decl.start())
             sname, vname = decl.group(1), decl.group(3)
@@ -5386,18 +5964,20 @@ def _parse_tree_original(
             sname, vname = decl.group(1), decl.group(3)
             scope_struct_types[(s_span, vname)] = _scoped_dwarf_type_keys(s_span, vname, sname)
             ident_decl_scopes.setdefault(vname, []).append(s_span)
+            _record_local_var_binding(s_span, vname, decl.start())
 
         # Register local struct initializer variable types and spans up front; walk
         # their field expressions after Pass 1a-1c so local arrays, pointer aliases,
         # and scalar table temporaries are already bound.
         seen_init_spans: set[tuple[int, int]] = set()
-        pending_struct_inits: list[tuple[int, str, list[str], str, bool]] = []
+        pending_struct_inits: list[tuple[int, str, list[str], str, tuple[int | None, ...]]] = []
         for init_decl in struct_init_matches:
-            sname, vname = init_decl.group(1), init_decl.group(2)
+            sname, vname, dims_text = init_decl.group(1), init_decl.group(2), init_decl.group(3)
             s_span = _innermost_scope(init_decl.start())
             tkeys = _scoped_dwarf_type_keys(s_span, vname, sname)
             scope_struct_types[(s_span, vname)] = tkeys
             ident_decl_scopes.setdefault(vname, []).append(s_span)
+            _record_local_var_binding(s_span, vname, init_decl.start())
             brace_start = init_decl.end() - 1
             brace_end = _matching_brace(block, brace_start)
             if brace_end is None:
@@ -5406,9 +5986,9 @@ def _parse_tree_original(
             if span in seen_init_spans:
                 continue
             seen_init_spans.add(span)
-            is_arr = "[" in init_decl.group(0)
+            arr_dims = _parse_declared_array_dims(dims_text)
             pending_struct_inits.append(
-                (init_decl.start(), vname, tkeys or [sname], block[brace_start : brace_end + 1], is_arr)
+                (init_decl.start(), vname, tkeys or [sname], block[brace_start : brace_end + 1], arr_dims)
             )
 
         def _match_local_int_array_decl(
@@ -5480,6 +6060,7 @@ def _parse_tree_original(
                 local_arr_elem_specs[key] = elem_spec
                 ident_decl_scopes.setdefault(vname, []).append(s_span)
                 scope_decl_spans.setdefault(vname, set()).add(s_span)
+                _record_local_var_binding(s_span, vname, offset)
                 declared_local_array_keys.add(key)
                 declared_local_array_names.add(vname)
                 if not is_const_decl:
@@ -5503,36 +6084,73 @@ def _parse_tree_original(
                         vals = list(vals) + [0]
                     local_integer_arrays[key] = vals
             elif not masked_text.lstrip().startswith(";;"):
-                pm_decl = _PTR_DECL_ANY_RE.match(masked_text)
-                if pm_decl and pm_decl.group("name") not in _C_KEYWORDS:
-                    pvar = pm_decl.group("name")
-                    ident_decl_scopes.setdefault(pvar, []).append(s_span)
-                    scope_decl_spans.setdefault(pvar, set()).add(s_span)
-                    pspec = _parse_c_pointer_elem_spec(
-                        pm_decl.group("ptype"),
-                        plain_char_signed=plain_char_signed,
-                        typedef_int_specs=typedef_int_specs,
-                    )
-                    scope_ptr_elem_specs[(s_span, pvar)] = pspec
+                ext_fn_decl = _EXTERN_FUNC_DECL_RE.match(masked_text)
+                if ext_fn_decl and ext_fn_decl.group(1) not in _C_KEYWORDS:
+                    ext_fn_name = ext_fn_decl.group(1)
+                    prev_ext = scope_extern_func_decls.get((s_span, ext_fn_name))
+                    if prev_ext is None or offset < prev_ext:
+                        scope_extern_func_decls[(s_span, ext_fn_name)] = offset
                 else:
-                    scalar_decl = _local_scalar_decl_re.match(masked_text)
-                    if scalar_decl:
-                        vname = scalar_decl.group(1)
-                        ident_decl_scopes.setdefault(vname, []).append(s_span)
-                        scope_decl_spans.setdefault(vname, set()).add(s_span)
+                    fnptr_var = _extract_local_fnptr_decl_name(masked_text)
+                    if fnptr_var is not None:
+                        ident_decl_scopes.setdefault(fnptr_var, []).append(s_span)
+                        scope_decl_spans.setdefault(fnptr_var, set()).add(s_span)
+                        _record_local_var_binding(s_span, fnptr_var, offset)
                     else:
-                        sm_decl = _SCALAR_DECL_ANY_RE.match(masked_text)
-                        if (
-                            sm_decl
-                            and "*" not in masked_text.split("=", 1)[0]
-                            and "[" not in masked_text.split("=", 1)[0]
-                            and sm_decl.group("name") not in _C_KEYWORDS
-                            and not masked_text.lstrip().startswith(("return ", "goto ", "case "))
-                        ):
-                            vname = sm_decl.group("name")
-                            ident_decl_scopes.setdefault(vname, []).append(s_span)
-                            scope_decl_spans.setdefault(vname, set()).add(s_span)
+                        pm_decl = _PTR_DECL_ANY_RE.match(masked_text)
+                        if pm_decl and pm_decl.group("name") not in _C_KEYWORDS:
+                            pvar = pm_decl.group("name")
+                            ident_decl_scopes.setdefault(pvar, []).append(s_span)
+                            scope_decl_spans.setdefault(pvar, set()).add(s_span)
+                            _record_local_var_binding(s_span, pvar, offset)
+                            pspec = _parse_c_pointer_elem_spec(
+                                pm_decl.group("ptype"),
+                                plain_char_signed=plain_char_signed,
+                                typedef_int_specs=typedef_int_specs,
+                            )
+                            scope_ptr_elem_specs[(s_span, pvar)] = pspec
+                        else:
+                            scalar_decl = _local_scalar_decl_re.match(masked_text)
+                            if scalar_decl:
+                                vname = scalar_decl.group(1)
+                                ident_decl_scopes.setdefault(vname, []).append(s_span)
+                                scope_decl_spans.setdefault(vname, set()).add(s_span)
+                                _record_local_var_binding(s_span, vname, offset)
+                            else:
+                                sm_decl = _SCALAR_DECL_ANY_RE.match(masked_text)
+                                if (
+                                    sm_decl
+                                    and "*" not in masked_text.split("=", 1)[0]
+                                    and "[" not in masked_text.split("=", 1)[0]
+                                    and sm_decl.group("name") not in _C_KEYWORDS
+                                    and not masked_text.lstrip().startswith(
+                                        ("return ", "goto ", "case ", "extern ", "typedef ")
+                                    )
+                                ):
+                                    vname = sm_decl.group("name")
+                                    ident_decl_scopes.setdefault(vname, []).append(s_span)
+                                    scope_decl_spans.setdefault(vname, set()).add(s_span)
+                                    _record_local_var_binding(s_span, vname, offset)
             offset += len(raw_line)
+
+        def _is_callee_shadowed(pos: int, name: str) -> bool:
+            """Return True iff `name` at `pos` lexically binds to a parameter, local, or file-scope variable."""
+            for enc in _enclosing_scopes(scopes, pos):
+                ext_pos = scope_extern_func_decls.get((enc, name))
+                var_pos = scope_var_decl_pos.get((enc, name))
+                ext_active = ext_pos is not None and pos >= ext_pos
+                var_active = var_pos is not None and pos >= var_pos
+                if ext_active and not var_active:
+                    return False
+                if var_active and not ext_active:
+                    return True
+                if ext_active and var_active:
+                    return var_pos > ext_pos
+            if (default_scope, name) in scope_var_decl_pos:
+                return True
+            if name in file_scope_vars:
+                return True
+            return False
 
         def _resolve_ident_key(pos: int, name: str) -> tuple[tuple[int, int], str]:
             """Resolve variable `name` at `pos` to its innermost enclosing lexical declaration scope (4924688618)."""
@@ -5994,12 +6612,8 @@ def _parse_tree_original(
             tgt_sc = _enclosing_scopes(scopes, target_pos)
             if len(ev_sc) > len(tgt_sc) or ev_sc != tgt_sc[len(tgt_sc) - len(ev_sc) :]:
                 return False
-            stmt_sep = max(
-                masked_block.rfind(";", 0, ev_pos),
-                masked_block.rfind("{", 0, ev_pos),
-                masked_block.rfind("}", 0, ev_pos),
-            )
-            prefix = masked_block[stmt_sep + 1 : ev_pos]
+            ev_stmt_start = _full_expr_span_at(ev_pos)[0]
+            prefix = masked_block[ev_stmt_start:ev_pos]
             if _DOM_COND_PREFIX_RE.search(prefix):
                 return False
             between = masked_block[ev_pos:target_pos]
@@ -6029,12 +6643,22 @@ def _parse_tree_original(
             """Return True iff a write at def_pos reaches use_pos without being dominantly overwritten (4927398582, 4927675199, 4928492151)."""
             kills = scalar_all_assign_positions.get(vkey, ()) if vkey is not None else ()
             preserved = scalar_preserve_assign_positions.get(vkey, ()) if vkey is not None else ()
-            if def_pos < use_pos and not _scalar_is_disjoint_if_else(def_pos, use_pos):
+            def_stmt = _full_expr_span_at(def_pos)
+            use_stmt = _full_expr_span_at(use_pos)
+            if def_stmt == use_stmt:
+                if def_pos != use_pos and not _scalar_is_disjoint_if_else(def_pos, use_pos):
+                    return True
+            elif def_stmt[1] <= use_stmt[0] and not _scalar_is_disjoint_if_else(def_pos, use_pos):
                 killed_forward = False
                 for k_pos in kills:
                     if k_pos in preserved:
                         continue
-                    if def_pos < k_pos < use_pos and _scalar_event_dominates(k_pos, use_pos):
+                    k_stmt = _full_expr_span_at(k_pos)
+                    if (
+                        def_stmt[1] <= k_stmt[0]
+                        and k_stmt[1] <= use_stmt[0]
+                        and _scalar_event_dominates(k_pos, use_pos)
+                    ):
                         # Forward path is killed unless a loop carries def_pos around k_pos back to use_pos.
                         if all(
                             ls <= k_pos < use_pos
@@ -6051,7 +6675,9 @@ def _parse_tree_original(
                     # between loop header and use_pos on every iteration.
                     killed_back = any(
                         k_pos not in preserved
-                        and l_start <= k_pos < use_pos
+                        and l_start <= k_pos
+                        and k_pos != def_pos
+                        and _full_expr_span_at(k_pos)[1] <= use_stmt[0]
                         and _scalar_event_dominates(k_pos, use_pos)
                         for k_pos in kills
                     )
@@ -6969,7 +7595,7 @@ def _parse_tree_original(
             rhs_no_arrow = raw_expr.replace("->", " ")
             has_arith = bool(re.search(r"[+\-*/%&|^~<>!=]", rhs_no_arrow))
             if has_arith and not _is_clean_message_field_access(operand):
-                for _gid_m in re.finditer(r"(?<![.\w>])\b([A-Za-z_]\w*)\b(?!\s*\()", operand):
+                for _gid_m in _BARE_NONCALL_IDENT_RE.finditer(operand):
                     _gs = _gid_m.group(1)
                     if _gs not in _C_KEYWORDS and _gs not in ident_decl_scopes:
                         field_table_refs.append({
@@ -6994,7 +7620,7 @@ def _parse_tree_original(
 
         # Walk local struct brace initializers now that local arrays, ptr_aliases, and
         # scalar_table_origins are populated (4924412739).
-        for init_pos, vname, tkeys, brace_body, is_arr in pending_struct_inits:
+        for init_pos, vname, tkeys, brace_body, arr_dims in pending_struct_inits:
             owner_key = _local_owner_id(vname, init_pos)
             for tkey in tkeys:
                 _walk_struct_initializer(
@@ -7006,7 +7632,12 @@ def _parse_tree_original(
                     member_struct_types=nested_types,
                     ordered_members=ordered_map,
                     out_fields=local_fields,
-                    is_array_of_struct=is_arr,
+                    is_array_of_struct=bool(arr_dims),
+                    array_dims=arr_dims,
+                    member_struct_dims=member_struct_dims,
+                    member_msg_array_counts=member_msg_array_counts,
+                    union_types=union_types,
+                    anon_struct_members=anon_struct_members,
                     display_names=disp_map,
                     member_byte_signed=member_byte_signed,
                     plain_char_signed=plain_char_signed,
@@ -8542,47 +9173,101 @@ def _parse_tree_original(
                     ))
 
 
-        # Collect spans of string-taking special-transform consumers (GetStringTextBox, 4928256078)
-        # AND every GetStringFromIndex(...) write to the active message cache (src/fontgrp.c:719-722, 4928492228),
-        # excluding member-qualified callbacks (`.fn` / `->fn`, 4932541732) consistently across all scans.
-        string_transform_spans: list[tuple[int, int, int]] = [
-            (st_m.start(), st_open, st_close)
+        # Collect spans of direct active-cache / string-taking transform consumers
+        # (GetStringTextBox, StringInsertSpecialPrefixIfNeeded, StringInsertSpecialPrefixByCtrl,
+        # StrInsertTact) AND every unshadowed GetStringFromIndex(...) cache write, consistently
+        # resolving lexical shadowing and member qualification across all three scans.
+        cache_transform_spans: list[tuple[str, int, int, int]] = [
+            (st_m.group(1), st_m.start(), st_open, st_close)
             for st_m, st_open, st_close in _iter_engine_call_matches(
-                _STRING_TRANSFORM_CONSUMERS_RE, block, masked_block
+                _CACHE_TRANSFORM_CONSUMERS_RE,
+                block,
+                masked_block,
+                is_shadowed=_is_callee_shadowed,
             )
         ]
+        string_transform_spans: list[tuple[int, int, int]] = [
+            (c_start, c_open, c_close)
+            for c_name, c_start, c_open, c_close in cache_transform_spans
+            if c_name == "GetStringTextBox"
+        ]
 
-        msg_cache_write_positions: list[int] = (
+        msg_cache_writes: list[tuple[int, int, int, tuple[int, int]]] = (
             [
-                cw_m.start()
-                for cw_m, _cw_open, _cw_close in _iter_engine_call_matches(
-                    _MSG_CACHE_WRITE_RE, block, masked_block
+                (cw_m.start(), cw_open, cw_close, _full_expr_span_at(cw_m.start()))
+                for cw_m, cw_open, cw_close in _iter_engine_call_matches(
+                    _MSG_CACHE_WRITE_RE,
+                    block,
+                    masked_block,
+                    is_shadowed=_is_callee_shadowed,
                 )
             ]
-            if string_transform_spans
+            if cache_transform_spans
             else []
         )
 
-        def _msg_cache_write_reaches(write_pos: int, consumer_pos: int) -> bool:
-            """Return True iff GetStringFromIndex at write_pos can supply the active cache at consumer_pos (4928492228)."""
-            if write_pos < consumer_pos and not _scalar_is_disjoint_if_else(write_pos, consumer_pos):
+        def _cache_write_kills_before_consumer(
+            k_start: int,
+            k_close: int,
+            k_stmt: tuple[int, int],
+            c_start: int,
+            c_open: int,
+            c_close: int,
+            c_stmt: tuple[int, int],
+        ) -> bool:
+            if k_stmt[1] <= c_stmt[0]:
+                return _scalar_event_dominates(k_start, c_start)
+            if c_open < k_start and k_close < c_close:
+                return _scalar_event_dominates(k_start, c_close)
+            return False
+
+        def _msg_cache_write_reaches(
+            w_start: int,
+            w_open: int,
+            w_close: int,
+            c_start: int,
+            c_open: int,
+            c_close: int,
+        ) -> bool:
+            """Return True iff GetStringFromIndex at (w_start..w_close) can supply the active cache at consumer (c_start..c_close) (4928492228, 4934377724)."""
+            if c_open < w_start and w_close < c_close:
+                return True
+            w_stmt = _full_expr_span_at(w_start)
+            c_stmt = _full_expr_span_at(c_start)
+            if w_stmt == c_stmt:
+                # Within the same full expression (e.g. unsequenced sibling arguments), retain the
+                # write unless the consumer strictly executes inside the write's own arguments.
+                if not (w_open < c_start and c_close < w_close):
+                    return True
+            elif w_stmt[1] <= c_stmt[0] and not _scalar_is_disjoint_if_else(w_start, c_start):
                 killed_fwd = False
-                for k_pos in msg_cache_write_positions:
-                    if write_pos < k_pos < consumer_pos and _scalar_event_dominates(k_pos, consumer_pos):
+                for k_start, _k_open, k_close, k_stmt in msg_cache_writes:
+                    # Only a write in a strictly later full expression can kill writes from w_stmt
+                    # (never let nested argument calls or unsequenced siblings kill each other).
+                    if (
+                        w_stmt[1] <= k_stmt[0]
+                        and _cache_write_kills_before_consumer(
+                            k_start, k_close, k_stmt, c_start, c_open, c_close, c_stmt
+                        )
+                    ):
                         if all(
-                            ls <= k_pos < consumer_pos
+                            ls <= k_start < c_close
                             for ls, le in scalar_loop_intervals
-                            if ls <= write_pos <= le and ls <= consumer_pos <= le
+                            if ls <= w_start <= le and ls <= c_start <= le
                         ):
                             killed_fwd = True
                             break
                 if not killed_fwd:
                     return True
             for ls, le in scalar_loop_intervals:
-                if ls <= consumer_pos <= le and ls <= write_pos <= le:
+                if ls <= c_start <= le and ls <= w_start <= le:
                     killed_back = any(
-                        ls <= k_pos < consumer_pos and _scalar_event_dominates(k_pos, consumer_pos)
-                        for k_pos in msg_cache_write_positions
+                        ls <= k_start
+                        and k_start != w_start
+                        and _cache_write_kills_before_consumer(
+                            k_start, k_close, k_stmt, c_start, c_open, c_close, c_stmt
+                        )
+                        for k_start, _k_open, k_close, k_stmt in msg_cache_writes
                     )
                     if not killed_back:
                         return True
@@ -8615,11 +9300,14 @@ def _parse_tree_original(
                 _prior_cache_str_vars.append((_pcm.start(), _pc_am.group(1)))
 
         # 2. Inspect direct text/shop calls within this function block (scanning masked_block
-        #    so quoted string literals never match as calls and excluding member-qualified
-        #    callbacks), binding each array operand, integer cast conversion, and sentinel
-        #    guard to its exact lexical declaration.
+        #    so quoted string literals never match as calls and excluding member-qualified or
+        #    lexically shadowed callbacks), binding each array operand, integer cast conversion,
+        #    and sentinel guard to its exact lexical declaration.
         for match, open_idx, close_idx in _iter_engine_call_matches(
-            _CALL_NAME_RE, block, masked_block
+            _CALL_NAME_RE,
+            block,
+            masked_block,
+            is_shadowed=_is_callee_shadowed,
         ):
             func_name = match.group(1)
             arg_body = block[open_idx + 1 : close_idx]
@@ -8928,14 +9616,23 @@ def _parse_tree_original(
             enclosing_renderer = enclosing_renderers[0][1] if enclosing_renderers else None
             in_subtitle_help = any(r[1] == "subtitle" for r in enclosing_renderers)
             call_reaches_string_transform = False
-            if func_name == "GetStringFromIndex" and string_transform_spans:
-                # GetStringTextBox ignores its parameter and transforms the active sMsgString
-                # cache written by the reaching GetStringFromIndex call (src/fontgrp.c:719-722, 4928492228).
-                if any(
-                    (s_open < call_pos < s_close) or _msg_cache_write_reaches(call_pos, s_close)
-                    for _s_start, s_open, s_close in string_transform_spans
-                ):
-                    call_reaches_string_transform = True
+            call_reaches_unconditional_special = False
+            call_reaches_tact_transform = False
+            if func_name == "GetStringFromIndex" and cache_transform_spans:
+                # GetStringTextBox, StringInsertSpecialPrefixIfNeeded, StringInsertSpecialPrefixByCtrl,
+                # and StrInsertTact transform the active sMsgString cache written by the reaching
+                # GetStringFromIndex call (src/fontgrp.c:719-722, src/msg.c:1322,1540,1561).
+                for c_name, c_start, c_open, c_close in cache_transform_spans:
+                    if _msg_cache_write_reaches(
+                        call_pos, open_idx, close_idx, c_start, c_open, c_close
+                    ):
+                        if c_name in ("GetStringTextBox", "StringInsertSpecialPrefixIfNeeded"):
+                            call_reaches_string_transform = True
+                        elif c_name == "StringInsertSpecialPrefixByCtrl":
+                            call_reaches_string_transform = True
+                            call_reaches_unconditional_special = True
+                        elif c_name == "StrInsertTact":
+                            call_reaches_tact_transform = True
             elif func_name in (
                 "GetStringFromIndexInBuffer",
                 "GetStringFromIndexInBufferWithLimit",
@@ -8944,12 +9641,8 @@ def _parse_tree_original(
                     call_reaches_string_transform = True
                 else:
                     tracked_str_vars: list[str] = []
-                    st_sep = max(
-                        masked_block.rfind(";", 0, call_pos),
-                        masked_block.rfind("{", 0, call_pos),
-                        masked_block.rfind("}", 0, call_pos),
-                    )
-                    st_lhs = masked_block[st_sep + 1 : call_pos]
+                    call_stmt = _full_expr_span_at(call_pos)
+                    st_lhs = masked_block[call_stmt[0] : call_pos]
                     st_am = re.search(r"\b([A-Za-z_]\w*)\s*=\s*(?:\([^)]*\)\s*)*$", st_lhs)
                     if st_am is not None and st_am.group(1) not in ("return", "case"):
                         tracked_str_vars.append(st_am.group(1))
@@ -8960,18 +9653,40 @@ def _parse_tree_original(
                             typedef_int_specs=typedef_int_specs,
                         )
                         mb = re.fullmatch(r"&\s*([A-Za-z_]\w*)\s*(?:\[\s*0\s*\])?", bc)
-                        bvar = mb.group(1) if mb else (bc if re.fullmatch(r"[A-Za-z_]\w*", bc) else None)
+                        bvar = mb.group(1) if mb else (bc if _PLAIN_IDENT_RE.fullmatch(bc) else None)
                         if bvar and bvar not in _C_KEYWORDS and bvar not in tracked_str_vars:
                             tracked_str_vars.append(bvar)
                     for tv in tracked_str_vars:
                         tv_re = re.compile(rf"(?<![.\w>])\b{re.escape(tv)}\b(?!\s*(?:\.|->|\())")
-                        for _s_start, s_open, s_close in string_transform_spans:
-                            if close_idx < s_open and not _scalar_is_disjoint_if_else(call_pos, s_open):
-                                if tv_re.search(masked_block[s_open + 1 : s_close]):
-                                    call_reaches_string_transform = True
-                                    break
+                        for s_start, s_open, s_close in string_transform_spans:
+                            s_stmt = _full_expr_span_at(s_start)
+                            reaches_str = (
+                                (
+                                    s_stmt == call_stmt
+                                    and not (open_idx < s_start and s_close < close_idx)
+                                )
+                                or (
+                                    call_stmt[1] <= s_stmt[0]
+                                    and not _scalar_is_disjoint_if_else(call_pos, s_start)
+                                )
+                                or any(
+                                    ls <= call_pos <= le and ls <= s_start <= le
+                                    for ls, le in scalar_loop_intervals
+                                )
+                            )
+                            if reaches_str and tv_re.search(masked_block[s_open + 1 : s_close]):
+                                call_reaches_string_transform = True
+                                break
                         if call_reaches_string_transform:
                             break
+
+            def _apply_call_transform_flags(entry: dict[str, Any]) -> None:
+                if call_reaches_string_transform:
+                    entry["special_transform"] = True
+                if call_reaches_unconditional_special:
+                    entry["unconditional_special_transform"] = True
+                if call_reaches_tact_transform:
+                    entry["tact_transform"] = True
 
             def _inspect_operand(
                 arg_index: int,
@@ -9060,8 +9775,7 @@ def _parse_tree_original(
                             call_entry["helpbox_item"] = helpbox_items[0]
                         if helpbox_item_unresolved is not None:
                             call_entry["helpbox_item_unresolved"] = helpbox_item_unresolved
-                        if call_reaches_string_transform:
-                            call_entry["special_transform"] = True
+                        _apply_call_transform_flags(call_entry)
                         direct_calls.append(call_entry)
                     return
                 arr_parsed = _parse_full_array_operand(
@@ -9147,8 +9861,7 @@ def _parse_tree_original(
                             ref_entry["helpbox_item"] = helpbox_items[0]
                         if helpbox_item_unresolved is not None:
                             ref_entry["helpbox_item_unresolved"] = helpbox_item_unresolved
-                        if call_reaches_string_transform:
-                            ref_entry["special_transform"] = True
+                        _apply_call_transform_flags(ref_entry)
                         array_call_refs.append(ref_entry)
                 else:
                     # Capture direct getter-function calls passed to message consumers
@@ -9193,6 +9906,7 @@ def _parse_tree_original(
                                 gref["helpbox_item"] = helpbox_items[0]
                             if helpbox_item_unresolved is not None:
                                 gref["helpbox_item_unresolved"] = helpbox_item_unresolved
+                            _apply_call_transform_flags(gref)
                             getter_call_refs.append(gref)
                             return
                     # Preserve finite-table provenance through scalar temporaries (`id = sIds[i]; fn(id)`),
@@ -9284,8 +9998,7 @@ def _parse_tree_original(
                                     ref_entry["casts"] = c_outer
                                 if c_guards:
                                     ref_entry["guarded_sentinels"] = c_guards
-                            if call_reaches_string_transform:
-                                ref_entry["special_transform"] = True
+                            _apply_call_transform_flags(ref_entry)
                             array_call_refs.append(ref_entry)
                         # Validate literal-backed scalars both standalone and alongside table provenance (4924688499, 4924891033, 4925050908, 4927398582).
                         if not r_tbls and (r_mut or r_unres or r_taint):
@@ -9344,8 +10057,7 @@ def _parse_tree_original(
                                     sc_call_entry["helpbox_item"] = helpbox_items[0]
                                 if helpbox_item_unresolved is not None:
                                     sc_call_entry["helpbox_item_unresolved"] = helpbox_item_unresolved
-                                if call_reaches_string_transform:
-                                    sc_call_entry["special_transform"] = True
+                                _apply_call_transform_flags(sc_call_entry)
                                 direct_calls.append(sc_call_entry)
                         # Also emit any reaching cross-unit scalar global origins on the same local (4930248293).
                         for sg_sym, sg_delta, sg_bc, sg_oc, sg_unres, sg_raw in [
@@ -9392,8 +10104,7 @@ def _parse_tree_original(
                                 sg_c_ref["helpbox_item"] = helpbox_items[0]
                             if helpbox_item_unresolved is not None:
                                 sg_c_ref["helpbox_item_unresolved"] = helpbox_item_unresolved
-                            if call_reaches_string_transform:
-                                sg_c_ref["special_transform"] = True
+                            _apply_call_transform_flags(sg_c_ref)
                             array_call_refs.append(sg_c_ref)
                         return
                     if s_vkey is not None:
@@ -9451,8 +10162,7 @@ def _parse_tree_original(
                                     sg_c_ref2["helpbox_item"] = helpbox_items[0]
                                 if helpbox_item_unresolved is not None:
                                     sg_c_ref2["helpbox_item_unresolved"] = helpbox_item_unresolved
-                                if call_reaches_string_transform:
-                                    sg_c_ref2["special_transform"] = True
+                                _apply_call_transform_flags(sg_c_ref2)
                                 array_call_refs.append(sg_c_ref2)
                             reaching_mf_chk = [
                                 mf for (sp, mf) in scalar_msg_field_events.get(s_vkey, ())
@@ -9500,8 +10210,7 @@ def _parse_tree_original(
                                     mf_ref["provenance_only"] = True
                                 if eff_mf_casts:
                                     mf_ref["casts"] = eff_mf_casts
-                                if call_reaches_string_transform:
-                                    mf_ref["special_transform"] = True
+                                _apply_call_transform_flags(mf_ref)
                                 array_call_refs.append(mf_ref)
                             return
                     # Observe file-scope/extern scalar integer globals (e.g. `GetStringFromIndex(gMid_Lv)`
@@ -9546,8 +10255,7 @@ def _parse_tree_original(
                             sg_ref["helpbox_item"] = helpbox_items[0]
                         if helpbox_item_unresolved is not None:
                             sg_ref["helpbox_item_unresolved"] = helpbox_item_unresolved
-                        if call_reaches_string_transform:
-                            sg_ref["special_transform"] = True
+                        _apply_call_transform_flags(sg_ref)
                         array_call_refs.append(sg_ref)
                         return
                     # Detect unsupported arithmetic/bitwise expressions over finite integer tables
@@ -9570,7 +10278,7 @@ def _parse_tree_original(
                         r"[+\-*/%&|^~<>]", operand.replace("->", " ")
                     ):
                         seen_unres_sg: set[str] = set()
-                        for _sg_m in re.finditer(r"(?<![.\w>])\b([A-Za-z_]\w*)\b(?!\s*\()", operand):
+                        for _sg_m in _BARE_NONCALL_IDENT_RE.finditer(operand):
                             _sgs = _sg_m.group(1)
                             if (
                                 _sgs not in _C_KEYWORDS
@@ -9597,7 +10305,13 @@ def _parse_tree_original(
                         has_narrow_direct = any(c[0] < 32 for c in all_casts)
                         m_shop_f = re.search(r"(?:\.|->)\s*([A-Za-z_]\w*)\s*$", operand.strip())
                         if m_shop_f is not None:
-                            sf_base_m = re.match(r"^\s*(?:&\s*|\*\s*)*([A-Za-z_]\w*)\b", operand.strip())
+                            op_stripped = operand.strip()
+                            while True:
+                                cm_sf = _LEADING_CAST_RE.match(op_stripped)
+                                if cm_sf is None:
+                                    break
+                                op_stripped = op_stripped[cm_sf.end() :].lstrip()
+                            sf_base_m = re.match(r"^\s*(?:\(\s*|&\s*|\*\s*)*([A-Za-z_]\w*)\b", op_stripped)
                             sf_owner: str | None = None
                             sf_struct: str | None = None
                             if sf_base_m is not None:
@@ -9605,6 +10319,11 @@ def _parse_tree_original(
                                 sls = _resolve_local_struct(call_pos, sbv)
                                 if sls:
                                     sf_struct = disp_map.get(sls[0], sls[0])
+                                elif (
+                                    op_stripped[sf_base_m.end() :].lstrip().startswith("(")
+                                    and sbv in func_ret_structs
+                                ):
+                                    sf_struct = func_ret_structs[sbv]
                                 if "->" not in operand:
                                     sf_owner = _local_owner_sym(sbv, call_pos)
                             shop_f_ref: dict[str, Any] = {
@@ -9621,8 +10340,7 @@ def _parse_tree_original(
                                 shop_f_ref["provenance_only"] = True
                             if all_casts:
                                 shop_f_ref["casts"] = list(all_casts)
-                            if call_reaches_string_transform:
-                                shop_f_ref["special_transform"] = True
+                            _apply_call_transform_flags(shop_f_ref)
                             array_call_refs.append(shop_f_ref)
                         return
                     # Strip bracketed subscripts (`arr[i]`) and function-call argument
@@ -10199,16 +10917,44 @@ def observe_compile_unit(
             local_int_array_vars,
             display_names,
             member_byte_signed,
+            member_struct_dims,
+            member_msg_array_counts,
+            union_types,
+            anon_struct_members,
         ) = _build_dwarf_struct_field_map(dies)
 
         plain_char_signed = _detect_plain_char_signed(dies, unit.get("argv", ()))
         typedef_int_specs = _collect_dwarf_int_typedefs(dies)
         dwarf_ptr_elem_specs, dwarf_arr_elem_specs = _collect_dwarf_elem_specs(dies)
         func_param_names: dict[str, set[str]] = {}
+        file_scope_var_names: set[str] = set()
+        func_return_struct_types: dict[str, str] = {}
         for die in dies.values():
             if die["tag"] == "DW_TAG_subprogram":
                 fn_nm = _die_name(dies, die)
                 if not fn_nm:
+                    continue
+                ret_ref = _die_type_ref(dies, die)
+                seen_rt: set[int] = set()
+                while ret_ref is not None and ret_ref not in seen_rt and ret_ref in dies:
+                    seen_rt.add(ret_ref)
+                    rd = dies[ret_ref]
+                    if rd["tag"] in ("DW_TAG_structure_type", "DW_TAG_union_type"):
+                        rname = _die_name(dies, rd)
+                        if rname:
+                            func_return_struct_types[fn_nm] = rname
+                        break
+                    if rd["tag"] in (
+                        "DW_TAG_pointer_type",
+                        "DW_TAG_const_type",
+                        "DW_TAG_volatile_type",
+                        "DW_TAG_restrict_type",
+                        "DW_TAG_typedef",
+                    ):
+                        ret_ref = _die_type_ref(dies, rd)
+                    else:
+                        break
+                if "DW_AT_declaration" in die["attrs"]:
                     continue
                 for c_off in die.get("children", ()):
                     cd = dies.get(c_off)
@@ -10216,6 +10962,10 @@ def observe_compile_unit(
                         p_nm = _die_name(dies, cd)
                         if p_nm:
                             func_param_names.setdefault(fn_nm, set()).add(p_nm)
+            elif die["tag"] == "DW_TAG_variable" and die["depth"] == 1:
+                v_nm = _die_name(dies, die)
+                if v_nm:
+                    file_scope_var_names.add(v_nm)
         dump_text = dump_path.read_text(encoding="utf-8", errors="replace") if dump_path.is_file() else ""
         (
             direct_calls,
@@ -10254,9 +11004,15 @@ def observe_compile_unit(
             plain_char_signed=plain_char_signed,
             typedef_int_specs=typedef_int_specs,
             member_byte_signed=member_byte_signed,
+            member_struct_dims=member_struct_dims,
+            member_msg_array_counts=member_msg_array_counts,
+            union_types=union_types,
+            anon_struct_members=anon_struct_members,
             dwarf_ptr_elem_specs=dwarf_ptr_elem_specs,
             dwarf_arr_elem_specs=dwarf_arr_elem_specs,
             func_param_names=func_param_names,
+            file_scope_var_names=file_scope_var_names,
+            func_return_struct_types=func_return_struct_types,
         )
         referenced_arrays = (
             {ref["symbol"] for ref in array_call_refs}
@@ -11267,16 +12023,21 @@ def _load_unit_observation(
 
 
 def _observe_compile_unit_task(
-    task: tuple[CompileUnit, Path, str | None, Path | None, bool],
-) -> dict[str, Any]:
-    unit, root, linker, generated_catalog_dir, refresh_use_pre = task
-    return observe_compile_unit(
+    task: tuple[int, CompileUnit, str, str | None, str | None, bool],
+) -> tuple[int, dict[str, Any]]:
+    index, unit, source_root_str, linker, generated_catalog_dir_str, use_preprocessed = task
+    observation = observe_compile_unit(
         unit,
-        source_root=root,
+        source_root=Path(source_root_str),
         linker=linker,
-        generated_catalog_dir=generated_catalog_dir,
-        use_preprocessed=refresh_use_pre,
+        generated_catalog_dir=(
+            Path(generated_catalog_dir_str)
+            if generated_catalog_dir_str is not None
+            else None
+        ),
+        use_preprocessed=use_preprocessed,
     )
+    return index, observation
 
 
 def collect_compiled_observations(
@@ -11323,8 +12084,12 @@ def collect_compiled_observations(
             pending.append((index, unit, refresh_use_pre))
 
     if pending:
-        workers = max_workers or min(8, os.cpu_count() or 1, len(pending))
-        if workers <= 1:
+        compile_unit_workers = (
+            max(1, min(max_workers, len(pending)))
+            if max_workers is not None
+            else min(len(pending), max(1, os.cpu_count() or 1))
+        )
+        if compile_unit_workers <= 1:
             for index, unit, refresh_use_pre in pending:
                 results[index] = observe_compile_unit(
                     unit,
@@ -11335,25 +12100,30 @@ def collect_compiled_observations(
                 )
         else:
             tasks = [
-                (unit, root, context["linker"], generated_catalog_dir, refresh_use_pre)
-                for _index, unit, refresh_use_pre in pending
+                (
+                    index,
+                    unit,
+                    str(root),
+                    context["linker"],
+                    str(generated_catalog_dir) if generated_catalog_dir is not None else None,
+                    refresh_use_pre,
+                )
+                for index, unit, refresh_use_pre in pending
             ]
             try:
-                with ProcessPoolExecutor(max_workers=workers) as executor:
-                    futures = [
-                        (pending[i][0], executor.submit(_observe_compile_unit_task, task))
-                        for i, task in enumerate(tasks)
-                    ]
-                    for index, future in futures:
-                        results[index] = future.result()
+                with ProcessPoolExecutor(max_workers=compile_unit_workers) as executor:
+                    for index, observation in executor.map(_observe_compile_unit_task, tasks):
+                        results[index] = observation
             except (OSError, PermissionError):
-                with ThreadPoolExecutor(max_workers=workers) as executor:
-                    futures = [
-                        (pending[i][0], executor.submit(_observe_compile_unit_task, task))
-                        for i, task in enumerate(tasks)
-                    ]
-                    for index, future in futures:
-                        results[index] = future.result()
+                for index, unit, refresh_use_pre in pending:
+                    if results[index] is None:
+                        results[index] = observe_compile_unit(
+                            unit,
+                            source_root=root,
+                            linker=context["linker"],
+                            generated_catalog_dir=generated_catalog_dir,
+                            use_preprocessed=refresh_use_pre,
+                        )
 
     return context, [obs for obs in results if obs is not None]
 
@@ -14276,7 +15046,9 @@ def validate_compiled_references(
     item_article_kinds: dict[int, str] = {}
     character_name_targets: set[int] = set()
     special_transform_targets: set[int] = set()
+    unconditional_special_transform_targets: set[int] = set()
     conditional_special_transform_targets: set[int] = set()
+    tact_transform_targets: set[int] = set()
     for obs_idx, obs in enumerate(observations):
         unit_arrays = obs["integer_arrays"]
         local_arrays = obs.get("local_integer_arrays", {})
@@ -14285,21 +15057,34 @@ def validate_compiled_references(
                 continue
             fn = call["function"]
             arg_idx = call.get("arg_index")
-            if call.get("special_transform") or fn in _SPECIAL_TRANSFORM_CALLS or (fn, arg_idx) in _SPECIAL_TRANSFORM_CALL_ARGS:
+            if call.get("unconditional_special_transform"):
+                unconditional_special_transform_targets.add(call["value"])
+                special_transform_targets.add(call["value"])
+            elif (
+                call.get("special_transform")
+                or fn in _SPECIAL_TRANSFORM_CALLS
+                or (fn, arg_idx) in _SPECIAL_TRANSFORM_CALL_ARGS
+            ):
                 special_transform_targets.add(call["value"])
             elif fn in _CONDITIONAL_SPECIAL_TRANSFORM_CALLS:
                 conditional_special_transform_targets.add(call["value"])
+            if call.get("tact_transform"):
+                tact_transform_targets.add(call["value"])
         for ref in obs["array_call_refs"]:
             if ref.get("unresolved_expr"):
                 continue
             fn = ref["function"]
             arg_idx = ref.get("arg_index")
-            is_uncond = (
-                bool(ref.get("special_transform"))
+            is_uncond_special = bool(ref.get("unconditional_special_transform"))
+            is_special = (
+                is_uncond_special
+                or bool(ref.get("special_transform"))
                 or fn in _SPECIAL_TRANSFORM_CALLS
                 or (fn, arg_idx) in _SPECIAL_TRANSFORM_CALL_ARGS
             )
-            if not is_uncond and fn not in _CONDITIONAL_SPECIAL_TRANSFORM_CALLS:
+            is_cond_special = (not is_special) and (fn in _CONDITIONAL_SPECIAL_TRANSFORM_CALLS)
+            is_tact = bool(ref.get("tact_transform"))
+            if not (is_special or is_cond_special or is_tact):
                 continue
             sym = ref["symbol"]
             caller = ref.get("caller")
@@ -14331,11 +15116,6 @@ def validate_compiled_references(
                 values = [0] + [v for v in local_arrays[f"<global>::{sym}"] if v != 0]
             else:
                 values = None
-            dest = (
-                special_transform_targets
-                if is_uncond
-                else conditional_special_transform_targets
-            )
             if values is not None:
                 for raw_val in values:
                     if raw_val in guarded:
@@ -14344,7 +15124,14 @@ def validate_compiled_references(
                         _apply_c_int_casts(raw_val, base_casts) + delta, outer_casts
                     )
                     if 0 <= eff < target_count:
-                        dest.add(eff)
+                        if is_special:
+                            special_transform_targets.add(eff)
+                        if is_uncond_special:
+                            unconditional_special_transform_targets.add(eff)
+                        if is_cond_special:
+                            conditional_special_transform_targets.add(eff)
+                        if is_tact:
+                            tact_transform_targets.add(eff)
         for gref in obs.get("getter_call_refs", ()):
             fn = gref["function"]
             arg_idx = gref.get("arg_index")
@@ -14378,20 +15165,27 @@ def validate_compiled_references(
                         if 0 <= tid < target_count:
                             special_transform_targets.add(tid)
                 continue
-            is_uncond = (
-                fn in _SPECIAL_TRANSFORM_CALLS
+            g_uncond_special = bool(gref.get("unconditional_special_transform"))
+            g_special = (
+                g_uncond_special
+                or bool(gref.get("special_transform"))
+                or fn in _SPECIAL_TRANSFORM_CALLS
                 or (fn, arg_idx) in _SPECIAL_TRANSFORM_CALL_ARGS
             )
-            if not is_uncond and fn not in _CONDITIONAL_SPECIAL_TRANSFORM_CALLS:
+            g_cond_special = (not g_special) and (fn in _CONDITIONAL_SPECIAL_TRANSFORM_CALLS)
+            g_tact = bool(gref.get("tact_transform"))
+            if not (g_special or g_cond_special or g_tact):
                 continue
-            dest = (
-                special_transform_targets
-                if is_uncond
-                else conditional_special_transform_targets
-            )
             for eff in resolved_vals:
                 if 0 <= eff < target_count:
-                    dest.add(eff)
+                    if g_special:
+                        special_transform_targets.add(eff)
+                    if g_uncond_special:
+                        unconditional_special_transform_targets.add(eff)
+                    if g_cond_special:
+                        conditional_special_transform_targets.add(eff)
+                    if g_tact:
+                        tact_transform_targets.add(eff)
         for item in obs["retained_fields"]:
             if _is_overridden_weak_retained_field(obs_idx, item):
                 continue
@@ -14532,7 +15326,9 @@ def validate_compiled_references(
         },
         "character_name_targets": sorted(character_name_targets),
         "special_transform_targets": sorted(special_transform_targets),
+        "unconditional_special_transform_targets": sorted(unconditional_special_transform_targets),
         "conditional_special_transform_targets": sorted(conditional_special_transform_targets),
+        "tact_transform_targets": sorted(tact_transform_targets),
     }
     if return_renderer_observations:
         return continuations, summary, extract_renderer_observations(
