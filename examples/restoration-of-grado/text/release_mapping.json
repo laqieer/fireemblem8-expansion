@@ -10516,6 +10516,196 @@
         "rationale": "Typed Restoration of Grado narrative segment SCN-CHFINAL-END-RECKONING.",
         "confidence": "explicit"
       }
+    },
+    {
+      "target_id": "0x0F7F",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NAME-PHANTOM-VALTER"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH17.md#UI-NAME-PHANTOM-VALTER",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NAME_PHANTOM_VALTER",
+        "source_key": "UI-NAME-PHANTOM-VALTER",
+        "subsystem": "ui_name",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NAME-PHANTOM-VALTER.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0F80",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NAME-PHANTOM-SELENA"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH17.md#UI-NAME-PHANTOM-SELENA",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NAME_PHANTOM_SELENA",
+        "source_key": "UI-NAME-PHANTOM-SELENA",
+        "subsystem": "ui_name",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NAME-PHANTOM-SELENA.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0F81",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NAME-PHANTOM-CAELLACH"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH17.md#UI-NAME-PHANTOM-CAELLACH",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NAME_PHANTOM_CAELLACH",
+        "source_key": "UI-NAME-PHANTOM-CAELLACH",
+        "subsystem": "ui_name",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NAME-PHANTOM-CAELLACH.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0F82",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NAME-PHANTOM-RIEV"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH17.md#UI-NAME-PHANTOM-RIEV",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NAME_PHANTOM_RIEV",
+        "source_key": "UI-NAME-PHANTOM-RIEV",
+        "subsystem": "ui_name",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NAME-PHANTOM-RIEV.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0F83",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-NAME-PHANTOM-GLEN"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH17.md#UI-NAME-PHANTOM-GLEN",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_NAME_PHANTOM_GLEN",
+        "source_key": "UI-NAME-PHANTOM-GLEN",
+        "subsystem": "ui_name",
+        "rationale": "Typed Restoration of Grado narrative segment UI-NAME-PHANTOM-GLEN.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0F84",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-DESC-PHANTOM-VALTER"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH17.md#UI-DESC-PHANTOM-VALTER",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_DESC_PHANTOM_VALTER",
+        "source_key": "UI-DESC-PHANTOM-VALTER",
+        "subsystem": "ui_desc",
+        "rationale": "Typed Restoration of Grado narrative segment UI-DESC-PHANTOM-VALTER.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0F85",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-DESC-PHANTOM-SELENA"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH17.md#UI-DESC-PHANTOM-SELENA",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_DESC_PHANTOM_SELENA",
+        "source_key": "UI-DESC-PHANTOM-SELENA",
+        "subsystem": "ui_desc",
+        "rationale": "Typed Restoration of Grado narrative segment UI-DESC-PHANTOM-SELENA.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0F86",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-DESC-PHANTOM-CAELLACH"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH17.md#UI-DESC-PHANTOM-CAELLACH",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_DESC_PHANTOM_CAELLACH",
+        "source_key": "UI-DESC-PHANTOM-CAELLACH",
+        "subsystem": "ui_desc",
+        "rationale": "Typed Restoration of Grado narrative segment UI-DESC-PHANTOM-CAELLACH.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0F87",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-DESC-PHANTOM-RIEV"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH17.md#UI-DESC-PHANTOM-RIEV",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_DESC_PHANTOM_RIEV",
+        "source_key": "UI-DESC-PHANTOM-RIEV",
+        "subsystem": "ui_desc",
+        "rationale": "Typed Restoration of Grado narrative segment UI-DESC-PHANTOM-RIEV.",
+        "confidence": "explicit"
+      }
+    },
+    {
+      "target_id": "0x0F88",
+      "state": "verified",
+      "source": {
+        "kind": "authored",
+        "translation_key": "UI-DESC-PHANTOM-GLEN"
+      },
+      "verification": {
+        "method": "grado-typed-narrative-bindings",
+        "evidence": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH17.md#UI-DESC-PHANTOM-GLEN",
+        "evidence_kind": "project-narrative-binding",
+        "source_table": "examples/restoration-of-grado/text/bindings.json",
+        "source_symbol": "GRADO_MSG_UI_DESC_PHANTOM_GLEN",
+        "source_key": "UI-DESC-PHANTOM-GLEN",
+        "subsystem": "ui_desc",
+        "rationale": "Typed Restoration of Grado narrative segment UI-DESC-PHANTOM-GLEN.",
+        "confidence": "explicit"
+      }
     }
   ]
 }

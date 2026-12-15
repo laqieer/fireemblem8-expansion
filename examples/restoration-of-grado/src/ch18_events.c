@@ -159,10 +159,16 @@ int GradoCh18_IsCh18xUnlocked(void)
     return (GradoState_ReadSymbol(GRADO_FLAG_CH18X_OPEN, GRADO_CHAPTER_CH18, &open) == GRADO_STATE_VALUE_VALID && open != 0) ? 1 : 0;
 }
 
+void GradoCh18_QueryShrineUnlock(void)
+{
+    gEventSlots[EVT_SLOT_C] = (u32)GradoCh18_IsCh18xUnlocked();
+}
+
 void GradoCh18_RecordClear(void)
 {
     u16 existing = GRADO_DIR_UNSET, cleared = 0, duesRet = 0;
     int del = GradoCh18_CountAliveDelegates();
+    enum GradoStateSymbol tone;
     struct Unit * rod = GetUnitFromCharId(GRADO_CHAR_RODERICH);
     struct Unit * lund = GetUnitFromCharId(GRADO_CHAR_LUND);
 
@@ -189,11 +195,12 @@ void GradoCh18_RecordClear(void)
     if (del == 0)
         GradoState_WriteSymbol(GRADO_FLAG_CH18_DELEGATE_COLLAPSE, GRADO_CHAPTER_CH18, 1);
 
-    /* Compute transition tone (SMOOTH=1 / MIXED=2 / CONFLICT=3) via alias symbols */
-    GradoState_WriteSymbol(
-        (duesRet == 0 && del >= 3) ? GRADO_FLAG_CH18_TRANSITION_SMOOTH
-            : (del == 0 ? GRADO_FLAG_CH18_TRANSITION_CONFLICT : GRADO_FLAG_CH18_TRANSITION_MIXED),
-        GRADO_CHAPTER_CH18, 1);
+    /* Record transition tone (SMOOTH=1 / MIXED=2 / CONFLICT=3) via typed setter */
+    tone = (duesRet == 0 && del >= 3)
+        ? GRADO_FLAG_CH18_TRANSITION_SMOOTH
+        : (del == 0 ? GRADO_FLAG_CH18_TRANSITION_CONFLICT : GRADO_FLAG_CH18_TRANSITION_MIXED);
+    if (GradoState_RecordTransition(tone, GRADO_CHAPTER_CH18) != GRADO_STATE_VALUE_VALID)
+        return;
 
     if (GradoState_ReadSymbol(GRADO_STATE_DIRECTION, GRADO_CHAPTER_CH18, &existing) != GRADO_STATE_VALUE_VALID
         || existing == GRADO_DIR_UNSET)
@@ -308,6 +315,8 @@ static CONST_DATA EventScr EventScr_GradoCh18_Ending[] = {
     CALL(EventScr_GradoCh18_FourWayPrompt)
     ASMC(GradoCh18_RecordClear)
     TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18_END_01) TEXTEND REMA
+    /* TEXTEND runs Event1D_WaitForLockTalk and overwrites EVT_SLOT_C; re-query immediately before BEQ. */
+    ASMC(GradoCh18_QueryShrineUnlock)
     BEQ(0x30, EVT_SLOT_C, EVT_SLOT_0)
     MNC2(GRADO_CHAPTER_CH18X)
     GOTO(0x31)

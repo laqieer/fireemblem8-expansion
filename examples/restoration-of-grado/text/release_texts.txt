@@ -1660,3 +1660,33 @@ The Dream is sealed. Under treaty,[NL]Grado rebuilds with neighbors.[A][X]
 
 ## GRADO_MSG_SCN_CHFINAL_END_RECKONING
 The Dream is sealed. Open records[NL]guide a republic of truth.[A][X]
+
+## GRADO_MSG_UI_NAME_PHANTOM_VALTER
+Valter[X]
+
+## GRADO_MSG_UI_NAME_PHANTOM_SELENA
+Selena[X]
+
+## GRADO_MSG_UI_NAME_PHANTOM_CAELLACH
+Caellach[X]
+
+## GRADO_MSG_UI_NAME_PHANTOM_RIEV
+Riev[X]
+
+## GRADO_MSG_UI_NAME_PHANTOM_GLEN
+Glen[X]
+
+## GRADO_MSG_UI_DESC_PHANTOM_VALTER
+A distorted phantom of the Moonstone,[NL]one of Grado's fallen generals.[X]
+
+## GRADO_MSG_UI_DESC_PHANTOM_SELENA
+A distorted phantom of the Fluorspar,[NL]one of Grado's fallen generals.[X]
+
+## GRADO_MSG_UI_DESC_PHANTOM_CAELLACH
+A distorted phantom of the Tiger Eye,[NL]one of Grado's fallen generals.[X]
+
+## GRADO_MSG_UI_DESC_PHANTOM_RIEV
+A distorted phantom of the Blood Beryl,[NL]one of Grado's fallen generals.[X]
+
+## GRADO_MSG_UI_DESC_PHANTOM_GLEN
+A distorted phantom of the Sunstone,[NL]Cormag's fallen elder brother.[X]

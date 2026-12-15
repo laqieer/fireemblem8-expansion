@@ -95,15 +95,27 @@ void GradoCh18x_RecordResponse(int idx)
         GRADO_FLAG_CH18X_PHANTOM_SW,
         GRADO_FLAG_CH18X_PHANTOM_SE,
     };
+    u16 already = 0;
+
     gEventSlots[EVT_SLOT_C] = 0;
     if (idx < 0 || idx >= 5)
         return;
-    if (gActiveUnit != NULL && UNIT_FACTION(gActiveUnit) != FACTION_BLUE)
+    if (gActiveUnit == NULL || UNIT_FACTION(gActiveUnit) != FACTION_BLUE)
+        return;
+    if (GradoState_ReadSymbol(kResp[idx], GRADO_CHAPTER_CH18X, &already) == GRADO_STATE_VALUE_VALID && already != 0)
         return;
     GradoState_WriteSymbol(kResp[idx], GRADO_CHAPTER_CH18X, 1);
     GradoState_WriteSymbol(kPh[idx], GRADO_CHAPTER_CH18X, 1);
     GradoCh18x_SyncMemoryCounter();
     gEventSlots[EVT_SLOT_C] = 1;
+}
+
+static void GradoCh18x_CheckAllMemoriesCollected(void)
+{
+    u16 total = 0;
+    gEventSlots[EVT_SLOT_C] =
+        (GradoState_ReadSymbol(GRADO_FLAG_CH18X_MEMORY, GRADO_CHAPTER_CH18X, &total) == GRADO_STATE_VALUE_VALID
+         && total >= 5) ? 1 : 0;
 }
 
 void GradoCh18x_OpenChest(void)
@@ -146,11 +158,49 @@ static CONST_DATA EventScr EventScr_GradoCh18x_Opening[] = {
     EVBIT_T(7) ENDA
 };
 
-static CONST_DATA EventScr EventScr_GradoCh18x_Mem0[] = { ASMC(GradoCh18x_Resp0) BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18X_RESP_AMELIA)  TEXTEND REMA LABEL(0x1) EVBIT_T(7) ENDA };
-static CONST_DATA EventScr EventScr_GradoCh18x_Mem1[] = { ASMC(GradoCh18x_Resp1) BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18X_RESP_DUESSEL) TEXTEND REMA LABEL(0x1) EVBIT_T(7) ENDA };
-static CONST_DATA EventScr EventScr_GradoCh18x_Mem2[] = { ASMC(GradoCh18x_Resp2) BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18X_RESP_KNOLL)   TEXTEND REMA LABEL(0x1) EVBIT_T(7) ENDA };
-static CONST_DATA EventScr EventScr_GradoCh18x_Mem3[] = { ASMC(GradoCh18x_Resp3) BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18X_RESP_CORMAG)  TEXTEND REMA LABEL(0x1) EVBIT_T(7) ENDA };
-static CONST_DATA EventScr EventScr_GradoCh18x_Mem4[] = { ASMC(GradoCh18x_Resp4) BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0) TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18X_RESP_NATASHA) TEXTEND REMA LABEL(0x1) EVBIT_T(7) ENDA };
+static CONST_DATA EventScr EventScr_GradoCh18x_Ending[] = {
+    MUSC(SONG_VICTORY)
+    ASMC(GradoCh18x_RecordClear)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18X_END_01) TEXTEND REMA
+    MNC2(GRADO_CHAPTER_CHFINAL)
+    ENDA
+};
+
+static CONST_DATA EventScr EventScr_GradoCh18x_Mem0[] = {
+    ASMC(GradoCh18x_Resp0) BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18X_RESP_AMELIA) TEXTEND REMA
+    ASMC(GradoCh18x_CheckAllMemoriesCollected) BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    CALL(EventScr_GradoCh18x_Ending)
+LABEL(0x1) EVBIT_T(7) ENDA
+};
+static CONST_DATA EventScr EventScr_GradoCh18x_Mem1[] = {
+    ASMC(GradoCh18x_Resp1) BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18X_RESP_DUESSEL) TEXTEND REMA
+    ASMC(GradoCh18x_CheckAllMemoriesCollected) BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    CALL(EventScr_GradoCh18x_Ending)
+LABEL(0x1) EVBIT_T(7) ENDA
+};
+static CONST_DATA EventScr EventScr_GradoCh18x_Mem2[] = {
+    ASMC(GradoCh18x_Resp2) BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18X_RESP_KNOLL) TEXTEND REMA
+    ASMC(GradoCh18x_CheckAllMemoriesCollected) BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    CALL(EventScr_GradoCh18x_Ending)
+LABEL(0x1) EVBIT_T(7) ENDA
+};
+static CONST_DATA EventScr EventScr_GradoCh18x_Mem3[] = {
+    ASMC(GradoCh18x_Resp3) BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18X_RESP_CORMAG) TEXTEND REMA
+    ASMC(GradoCh18x_CheckAllMemoriesCollected) BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    CALL(EventScr_GradoCh18x_Ending)
+LABEL(0x1) EVBIT_T(7) ENDA
+};
+static CONST_DATA EventScr EventScr_GradoCh18x_Mem4[] = {
+    ASMC(GradoCh18x_Resp4) BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18X_RESP_NATASHA) TEXTEND REMA
+    ASMC(GradoCh18x_CheckAllMemoriesCollected) BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    CALL(EventScr_GradoCh18x_Ending)
+LABEL(0x1) EVBIT_T(7) ENDA
+};
 
 CONST_DATA EventScr EventScr_GradoCh18x_Chest[] = {
     TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18X_CHEST) TEXTEND REMA
@@ -161,14 +211,6 @@ CONST_DATA EventScr EventScr_GradoCh18x_Chest[] = {
 };
 
 static CONST_DATA EventScr EventScr_GradoCh18x_Warn[] = { ASMC(GradoCh18x_RecordCollapseWarn) EVBIT_T(7) ENDA };
-
-static CONST_DATA EventScr EventScr_GradoCh18x_Ending[] = {
-    MUSC(SONG_VICTORY)
-    ASMC(GradoCh18x_RecordClear)
-    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH18X_END_01) TEXTEND REMA
-    MNC2(GRADO_CHAPTER_CHFINAL)
-    ENDA
-};
 
 static CONST_DATA EventListScr sGradoCh18xTurnEvents[] = {
     TURN(0, EventScr_GradoCh18x_Warn, 6, 0, FACTION_BLUE)
@@ -181,12 +223,14 @@ static CONST_DATA EventListScr sGradoCh18xLocationEvents[] = {
     END_MAIN
 };
 static CONST_DATA EventListScr sGradoCh18xMiscEvents[] = {
-    AREA(EVFLAG_TMP(20), EventScr_GradoCh18x_Mem0, 9,  2, 9,  2)
-    AREA(EVFLAG_TMP(21), EventScr_GradoCh18x_Mem1, 4,  3, 4,  3)
-    AREA(EVFLAG_TMP(22), EventScr_GradoCh18x_Mem2, 13, 3, 13, 3)
-    AREA(EVFLAG_TMP(23), EventScr_GradoCh18x_Mem3, 4,  9, 4,  9)
-    AREA(EVFLAG_TMP(24), EventScr_GradoCh18x_Mem4, 13, 9, 13, 9)
-    DefeatAll(EventScr_GradoCh18x_Ending)
+    /* Repeatable AREA(0, ...) so enemy actions on memory tiles never consume one-shot triggers;
+     * blue faction + per-memory recorded flag are enforced inside GradoCh18x_RecordResponse, and
+     * early completion fires only after all 5 memories are collected (Turn 9 timed exit fallback). */
+    AREA(0, EventScr_GradoCh18x_Mem0, 9,  2, 9,  2)
+    AREA(0, EventScr_GradoCh18x_Mem1, 4,  3, 4,  3)
+    AREA(0, EventScr_GradoCh18x_Mem2, 13, 3, 13, 3)
+    AREA(0, EventScr_GradoCh18x_Mem3, 4,  9, 4,  9)
+    AREA(0, EventScr_GradoCh18x_Mem4, 13, 9, 13, 9)
     CauseGameOverIfLordDies
     END_MAIN
 };

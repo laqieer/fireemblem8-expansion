@@ -7,7 +7,7 @@
 #include "helpbox.h"
 #include "constants/msg.h"
 
-const struct CharacterData gGradoNarrativeCharacters[38] = {
+const struct CharacterData gGradoNarrativeCharacters[43] = {
     [0] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_AMELIA },
     [1] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_DUESSEL },
     [2] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_NATASHA },
@@ -44,8 +44,13 @@ const struct CharacterData gGradoNarrativeCharacters[38] = {
     [33] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_LUND, .descTextId = GRADO_MSG_UI_DESC_CHAR_LUND },
     [34] = { .nameTextId = GRADO_MSG_UI_NAME_BOSS_CH15_HOLK, .descTextId = GRADO_MSG_UI_DESC_BOSS_CH15_HOLK },
     [35] = { .nameTextId = GRADO_MSG_UI_NAME_BOSS_DREAM, .descTextId = GRADO_MSG_UI_DESC_BOSS_DREAM },
-    [36] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_AMELIA, .descTextId = GRADO_MSG_UI_DESC_ENEMY_CH00_RAIDER },
-    [37] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_AMELIA, .descTextId = GRADO_MSG_UI_DESC_NPC_CH04_CIV },
+    [36] = { .nameTextId = GRADO_MSG_UI_NAME_PHANTOM_VALTER, .descTextId = GRADO_MSG_UI_DESC_PHANTOM_VALTER },
+    [37] = { .nameTextId = GRADO_MSG_UI_NAME_PHANTOM_SELENA, .descTextId = GRADO_MSG_UI_DESC_PHANTOM_SELENA },
+    [38] = { .nameTextId = GRADO_MSG_UI_NAME_PHANTOM_CAELLACH, .descTextId = GRADO_MSG_UI_DESC_PHANTOM_CAELLACH },
+    [39] = { .nameTextId = GRADO_MSG_UI_NAME_PHANTOM_RIEV, .descTextId = GRADO_MSG_UI_DESC_PHANTOM_RIEV },
+    [40] = { .nameTextId = GRADO_MSG_UI_NAME_PHANTOM_GLEN, .descTextId = GRADO_MSG_UI_DESC_PHANTOM_GLEN },
+    [41] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_AMELIA, .descTextId = GRADO_MSG_UI_DESC_ENEMY_CH00_RAIDER },
+    [42] = { .nameTextId = GRADO_MSG_UI_NAME_CHAR_AMELIA, .descTextId = GRADO_MSG_UI_DESC_NPC_CH04_CIV },
 };
 
 CONST_DATA EventScr EventScr_GRADO_MSG_SCN_CH00_OPEN_01[] = {

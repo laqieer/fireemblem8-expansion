@@ -556,6 +556,16 @@
     "SCN-CHFINAL-END-CENTRAL": "帝国の夢は封じられた。中央の[NL]下でグラドは夜明けへ歩む。[A][X]",
     "SCN-CHFINAL-END-AUTONOMY": "帝国の夢は封じられた。自治の[NL]町々が過去を背負い再建する。[A][X]",
     "SCN-CHFINAL-END-FOREIGN": "帝国の夢は封じられた。隣国の[NL]協約の下で再建を進める。[A][X]",
-    "SCN-CHFINAL-END-RECKONING": "帝国の夢は封じられた。記録を[NL]開き真相と法の国を築く。[A][X]"
+    "SCN-CHFINAL-END-RECKONING": "帝国の夢は封じられた。記録を[NL]開き真相と法の国を築く。[A][X]",
+    "UI-NAME-PHANTOM-VALTER": "ヴァルター[X]",
+    "UI-NAME-PHANTOM-SELENA": "セライナ[X]",
+    "UI-NAME-PHANTOM-CAELLACH": "ケセルダ[X]",
+    "UI-NAME-PHANTOM-RIEV": "アーヴ[X]",
+    "UI-NAME-PHANTOM-GLEN": "グレン[X]",
+    "UI-DESC-PHANTOM-VALTER": "帝国六将『月長石』の歪んだ幻影。[NL]皇陵を守るかつての残響。[X]",
+    "UI-DESC-PHANTOM-SELENA": "帝国六将『蛍石』の歪んだ幻影。[NL]皇陵を守るかつての残響。[X]",
+    "UI-DESC-PHANTOM-CAELLACH": "帝国六将『虎目石』の歪んだ幻影。[NL]皇陵を守るかつての残響。[X]",
+    "UI-DESC-PHANTOM-RIEV": "帝国六将『血碧石』の歪んだ幻影。[NL]皇陵を守るかつての残響。[X]",
+    "UI-DESC-PHANTOM-GLEN": "帝国六将『日長石』の歪んだ幻影。[NL]クーガーの亡き兄の残響。[X]"
   }
 }

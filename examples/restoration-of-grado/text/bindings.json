@@ -1204,9 +1204,89 @@
       "graphic_carrier": false,
       "note": "M4 CH-12 short UI resource.",
       "msg_id": "0x01F5"
+    },
+    {
+      "segment_id": "UI-NAME-PHANTOM-VALTER",
+      "owner": "CH-17",
+      "surface": "character_name_40",
+      "graphic_carrier": false,
+      "note": "M6 CH-17 fallen-general phantom name.",
+      "msg_id": "0x022A"
+    },
+    {
+      "segment_id": "UI-NAME-PHANTOM-SELENA",
+      "owner": "CH-17",
+      "surface": "character_name_40",
+      "graphic_carrier": false,
+      "note": "M6 CH-17 fallen-general phantom name.",
+      "msg_id": "0x022B"
+    },
+    {
+      "segment_id": "UI-NAME-PHANTOM-CAELLACH",
+      "owner": "CH-17",
+      "surface": "character_name_40",
+      "graphic_carrier": false,
+      "note": "M6 CH-17 fallen-general phantom name.",
+      "msg_id": "0x022C"
+    },
+    {
+      "segment_id": "UI-NAME-PHANTOM-RIEV",
+      "owner": "CH-17",
+      "surface": "character_name_40",
+      "graphic_carrier": false,
+      "note": "M6 CH-17 fallen-general phantom name.",
+      "msg_id": "0x022D"
+    },
+    {
+      "segment_id": "UI-NAME-PHANTOM-GLEN",
+      "owner": "CH-17",
+      "surface": "character_name_40",
+      "graphic_carrier": false,
+      "note": "M6 CH-17 fallen-general phantom name.",
+      "msg_id": "0x022E"
+    },
+    {
+      "segment_id": "UI-DESC-PHANTOM-VALTER",
+      "owner": "CH-17",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "M6 CH-17 fallen-general phantom description.",
+      "msg_id": "0x022F"
+    },
+    {
+      "segment_id": "UI-DESC-PHANTOM-SELENA",
+      "owner": "CH-17",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "M6 CH-17 fallen-general phantom description.",
+      "msg_id": "0x0230"
+    },
+    {
+      "segment_id": "UI-DESC-PHANTOM-CAELLACH",
+      "owner": "CH-17",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "M6 CH-17 fallen-general phantom description.",
+      "msg_id": "0x0231"
+    },
+    {
+      "segment_id": "UI-DESC-PHANTOM-RIEV",
+      "owner": "CH-17",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "M6 CH-17 fallen-general phantom description.",
+      "msg_id": "0x0232"
+    },
+    {
+      "segment_id": "UI-DESC-PHANTOM-GLEN",
+      "owner": "CH-17",
+      "surface": "character_desc_192",
+      "graphic_carrier": false,
+      "note": "M6 CH-17 fallen-general phantom description.",
+      "msg_id": "0x0233"
     }
   ],
-  "target_count": 554,
+  "target_count": 564,
   "segments": [
     {
       "segment_id": "UI-TITLE-CH-00",
@@ -10137,6 +10217,166 @@
       ],
       "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH_FINAL.md#SCN-CHFINAL-END-RECKONING",
       "lqa_status": "ai-lqa-accepted"
+    },
+    {
+      "segment_id": "UI-NAME-PHANTOM-VALTER",
+      "kind": "ui_name",
+      "chapter": "CH-17",
+      "msg_id": "0x022A",
+      "macro": "GRADO_MSG_UI_NAME_PHANTOM_VALTER",
+      "renderer": "character_name_40",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH17.md#UI-NAME-PHANTOM-VALTER",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_name_40"
+    },
+    {
+      "segment_id": "UI-NAME-PHANTOM-SELENA",
+      "kind": "ui_name",
+      "chapter": "CH-17",
+      "msg_id": "0x022B",
+      "macro": "GRADO_MSG_UI_NAME_PHANTOM_SELENA",
+      "renderer": "character_name_40",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH17.md#UI-NAME-PHANTOM-SELENA",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_name_40"
+    },
+    {
+      "segment_id": "UI-NAME-PHANTOM-CAELLACH",
+      "kind": "ui_name",
+      "chapter": "CH-17",
+      "msg_id": "0x022C",
+      "macro": "GRADO_MSG_UI_NAME_PHANTOM_CAELLACH",
+      "renderer": "character_name_40",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH17.md#UI-NAME-PHANTOM-CAELLACH",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_name_40"
+    },
+    {
+      "segment_id": "UI-NAME-PHANTOM-RIEV",
+      "kind": "ui_name",
+      "chapter": "CH-17",
+      "msg_id": "0x022D",
+      "macro": "GRADO_MSG_UI_NAME_PHANTOM_RIEV",
+      "renderer": "character_name_40",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH17.md#UI-NAME-PHANTOM-RIEV",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_name_40"
+    },
+    {
+      "segment_id": "UI-NAME-PHANTOM-GLEN",
+      "kind": "ui_name",
+      "chapter": "CH-17",
+      "msg_id": "0x022E",
+      "macro": "GRADO_MSG_UI_NAME_PHANTOM_GLEN",
+      "renderer": "character_name_40",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH17.md#UI-NAME-PHANTOM-GLEN",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_name_40"
+    },
+    {
+      "segment_id": "UI-DESC-PHANTOM-VALTER",
+      "kind": "ui_desc",
+      "chapter": "CH-17",
+      "msg_id": "0x022F",
+      "macro": "GRADO_MSG_UI_DESC_PHANTOM_VALTER",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH17.md#UI-DESC-PHANTOM-VALTER",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "UI-DESC-PHANTOM-SELENA",
+      "kind": "ui_desc",
+      "chapter": "CH-17",
+      "msg_id": "0x0230",
+      "macro": "GRADO_MSG_UI_DESC_PHANTOM_SELENA",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH17.md#UI-DESC-PHANTOM-SELENA",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "UI-DESC-PHANTOM-CAELLACH",
+      "kind": "ui_desc",
+      "chapter": "CH-17",
+      "msg_id": "0x0231",
+      "macro": "GRADO_MSG_UI_DESC_PHANTOM_CAELLACH",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH17.md#UI-DESC-PHANTOM-CAELLACH",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "UI-DESC-PHANTOM-RIEV",
+      "kind": "ui_desc",
+      "chapter": "CH-17",
+      "msg_id": "0x0232",
+      "macro": "GRADO_MSG_UI_DESC_PHANTOM_RIEV",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH17.md#UI-DESC-PHANTOM-RIEV",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
+    },
+    {
+      "segment_id": "UI-DESC-PHANTOM-GLEN",
+      "kind": "ui_desc",
+      "chapter": "CH-17",
+      "msg_id": "0x0233",
+      "macro": "GRADO_MSG_UI_DESC_PHANTOM_GLEN",
+      "renderer": "box_dialogue_192",
+      "continuations": 0,
+      "condition": null,
+      "speakers": [
+        "SYSTEM"
+      ],
+      "source_ref": "laqieer/Restoration_of_Grado-Design@7dbecc6c13:docs/04_chapters/CH17.md#UI-DESC-PHANTOM-GLEN",
+      "lqa_status": "ai-lqa-accepted",
+      "short_ui_surface": "character_desc_192"
     }
   ]
 }

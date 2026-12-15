@@ -3,7 +3,7 @@
   "kind": "grado-narrative-locale-catalog",
   "locale": "zh-Hans",
   "lqa_status": "ai-lqa-accepted",
-  "segment_count": 553,
+  "segment_count": 563,
   "strings": {
     "UI-TITLE-CH-00": "帝国的葬礼[X]",
     "UI-TITLE-CH-02": "没有皇帝的帝国[X]",
@@ -557,6 +557,16 @@
     "SCN-CHFINAL-END-CENTRAL": "帝国之梦已封。中央政体[NL]带领古拉德走向新晨。[A][X]",
     "SCN-CHFINAL-END-AUTONOMY": "帝国之梦已封。自治城镇[NL]背负过往并肩重建。[A][X]",
     "SCN-CHFINAL-END-FOREIGN": "帝国之梦已封。邻国协约[NL]下古拉德在合作中复苏。[A][X]",
-    "SCN-CHFINAL-END-RECKONING": "帝国之梦已封。公开档案[NL]后古拉德迈向真相法治。[A][X]"
+    "SCN-CHFINAL-END-RECKONING": "帝国之梦已封。公开档案[NL]后古拉德迈向真相法治。[A][X]",
+    "UI-NAME-PHANTOM-VALTER": "瓦尔特[X]",
+    "UI-NAME-PHANTOM-SELENA": "塞莱娜[X]",
+    "UI-NAME-PHANTOM-CAELLACH": "凯瑟达[X]",
+    "UI-NAME-PHANTOM-RIEV": "阿维[X]",
+    "UI-NAME-PHANTOM-GLEN": "格伦[X]",
+    "UI-DESC-PHANTOM-VALTER": "帝国六将『月长石』的扭曲幻影。[NL]守卫皇陵的旧日残响。[X]",
+    "UI-DESC-PHANTOM-SELENA": "帝国六将『萤石』的扭曲幻影。[NL]守卫皇陵的旧日残响。[X]",
+    "UI-DESC-PHANTOM-CAELLACH": "帝国六将『虎眼石』的扭曲幻影。[NL]守卫皇陵的旧日残响。[X]",
+    "UI-DESC-PHANTOM-RIEV": "帝国六将『血碧石』的扭曲幻影。[NL]守卫皇陵的旧日残响。[X]",
+    "UI-DESC-PHANTOM-GLEN": "帝国六将『日长石』的扭曲幻影。[NL]科玛古已故兄长的残响。[X]"
   }
 }

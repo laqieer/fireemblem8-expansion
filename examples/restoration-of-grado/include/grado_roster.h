@@ -542,6 +542,7 @@ void GradoCh18_ApplyDirectionChoice(u16 choice);
 void GradoCh18_SelectPendingDir(u16 choice);
 int GradoCh18_ConfirmPendingDir(int confirmed);
 int GradoCh18_IsCh18xUnlocked(void);
+void GradoCh18_QueryShrineUnlock(void);
 void GradoCh18_RecordClear(void);
 
 void GradoCh18x_InitOpeningState(void);

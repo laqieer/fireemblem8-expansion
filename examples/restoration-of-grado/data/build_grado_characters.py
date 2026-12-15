@@ -522,7 +522,82 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     holk["baseRanks"] = {"ITYPE_AXE": "WPN_EXP_A", "ITYPE_BOW": "WPN_EXP_C"}
     holk["attributes"] = ["CA_BOSS"]
 
-    # 8. M6 (CH17..CH-FINAL) BOSS-DREAM (authorized baseline HP72/Pow24/Skl20/Spd18/Lck0/Def22/Res22/Con20) + NPC identities.
+    # 8. M6 (CH17..CH-FINAL) five fallen-general phantoms, BOSS-DREAM (authorized baseline HP72/Pow24/Skl20/Spd18/Lck0/Def22/Res22/Con20), & NPC identities.
+    phantom_valter = by_id["CHARACTER_ORSON_CH5X"]
+    phantom_valter["nameTextId"] = msg_ids["UI-NAME-PHANTOM-VALTER"]
+    phantom_valter["descTextId"] = msg_ids["UI-DESC-PHANTOM-VALTER"]
+    phantom_valter["defaultClass"] = "CLASS_WYVERN_KNIGHT"
+    phantom_valter["portrait"] = 147  # portrait_Wyvern_Knight_card (non-colliding)
+    phantom_valter["miniPortrait"] = 4
+    phantom_valter["affinity"] = "UNIT_AFFIN_ICE"
+    phantom_valter["baseLevel"] = 13
+    phantom_valter["base"] = _personal_base(
+        {"hp": 45, "pow": 19, "skl": 17, "spd": 17, "lck": 3, "def": 13, "res": 12, "con": 11},
+        cls_bases["CLASS_WYVERN_KNIGHT"],
+    )
+    phantom_valter["baseRanks"] = {"ITYPE_LANCE": "WPN_EXP_A"}
+    phantom_valter["attributes"] = ["CA_BOSS"]
+
+    phantom_selena = by_id["CHARACTER_SELENA"]
+    phantom_selena["nameTextId"] = msg_ids["UI-NAME-PHANTOM-SELENA"]
+    phantom_selena["descTextId"] = msg_ids["UI-DESC-PHANTOM-SELENA"]
+    phantom_selena["defaultClass"] = "CLASS_MAGE_KNIGHT_F"
+    phantom_selena["portrait"] = 149  # portrait_Mage_Knight_card (non-colliding; slot 63 is Elna)
+    phantom_selena["miniPortrait"] = 4
+    phantom_selena["affinity"] = "UNIT_AFFIN_THUNDER"
+    phantom_selena["baseLevel"] = 13
+    phantom_selena["base"] = _personal_base(
+        {"hp": 38, "pow": 14, "skl": 13, "spd": 16, "lck": 10, "def": 11, "res": 17, "con": 6},
+        cls_bases["CLASS_MAGE_KNIGHT_F"],
+    )
+    phantom_selena["baseRanks"] = {"ITYPE_ANIMA": "WPN_EXP_A", "ITYPE_STAFF": "WPN_EXP_B"}
+    phantom_selena["attributes"] = ["CA_FEMALE", "CA_BOSS"]
+
+    phantom_caellach = by_id["CHARACTER_ORSON"]
+    phantom_caellach["nameTextId"] = msg_ids["UI-NAME-PHANTOM-CAELLACH"]
+    phantom_caellach["descTextId"] = msg_ids["UI-DESC-PHANTOM-CAELLACH"]
+    phantom_caellach["defaultClass"] = "CLASS_HERO"
+    phantom_caellach["portrait"] = 145  # portrait_Hero_card (non-colliding)
+    phantom_caellach["miniPortrait"] = 4
+    phantom_caellach["affinity"] = "UNIT_AFFIN_THUNDER"
+    phantom_caellach["baseLevel"] = 13
+    phantom_caellach["base"] = _personal_base(
+        {"hp": 47, "pow": 19, "skl": 14, "spd": 13, "lck": 14, "def": 15, "res": 13, "con": 13},
+        cls_bases["CLASS_HERO"],
+    )
+    phantom_caellach["baseRanks"] = {"ITYPE_SWORD": "WPN_EXP_A", "ITYPE_AXE": "WPN_EXP_A"}
+    phantom_caellach["attributes"] = ["CA_BOSS"]
+
+    phantom_riev = by_id["CHARACTER_MORVA"]
+    phantom_riev["nameTextId"] = msg_ids["UI-NAME-PHANTOM-RIEV"]
+    phantom_riev["descTextId"] = msg_ids["UI-DESC-PHANTOM-RIEV"]
+    phantom_riev["defaultClass"] = "CLASS_BISHOP"
+    phantom_riev["portrait"] = 123  # portrait_Bishop_card (non-colliding)
+    phantom_riev["miniPortrait"] = 4
+    phantom_riev["affinity"] = "UNIT_AFFIN_DARK"
+    phantom_riev["baseLevel"] = 13
+    phantom_riev["base"] = _personal_base(
+        {"hp": 49, "pow": 14, "skl": 21, "spd": 19, "lck": 9, "def": 16, "res": 18, "con": 7},
+        cls_bases["CLASS_BISHOP"],
+    )
+    phantom_riev["baseRanks"] = {"ITYPE_LIGHT": "WPN_EXP_A", "ITYPE_STAFF": "WPN_EXP_A"}
+    phantom_riev["attributes"] = ["CA_BOSS"]
+
+    phantom_glen = by_id["CHARACTER_GLEN"]
+    phantom_glen["nameTextId"] = msg_ids["UI-NAME-PHANTOM-GLEN"]
+    phantom_glen["descTextId"] = msg_ids["UI-DESC-PHANTOM-GLEN"]
+    phantom_glen["defaultClass"] = "CLASS_WYVERN_LORD"
+    phantom_glen["portrait"] = 137  # portrait_Wyvern_Lord_card (non-colliding; slot 75 is Holk)
+    phantom_glen["miniPortrait"] = 4
+    phantom_glen["affinity"] = "UNIT_AFFIN_WIND"
+    phantom_glen["baseLevel"] = 14
+    phantom_glen["base"] = _personal_base(
+        {"hp": 46, "pow": 20, "skl": 17, "spd": 13, "lck": 7, "def": 18, "res": 5, "con": 12},
+        cls_bases["CLASS_WYVERN_LORD"],
+    )
+    phantom_glen["baseRanks"] = {"ITYPE_LANCE": "WPN_EXP_A", "ITYPE_SWORD": "WPN_EXP_A"}
+    phantom_glen["attributes"] = ["CA_BOSS"]
+
     dream = by_id["CHARACTER_LYON_FINAL"]
     dream["nameTextId"] = msg_ids["UI-NAME-BOSS-DREAM"]
     dream["descTextId"] = msg_ids["UI-DESC-BOSS-DREAM"]
@@ -536,9 +611,17 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     dream["baseRanks"] = {"ITYPE_DARK": "WPN_EXP_S", "ITYPE_STAFF": "WPN_EXP_S"}
     dream["attributes"] = ["CA_BOSS"]
 
-    for npc_idx in (0xA9, 0xAC):
-        stock["characters"][npc_idx]["nameTextId"] = msg_ids["UI-NAME-NPC-CH04-CIVILIAN"]
-        stock["characters"][npc_idx]["descTextId"] = msg_ids["UI-DESC-NPC-CH04-CIV"]
+    delegate = by_cid[0xA9]
+    delegate["nameTextId"] = msg_ids["UI-NAME-NPC-CH04-CIVILIAN"]
+    delegate["descTextId"] = msg_ids["UI-DESC-NPC-CH04-CIV"]
+    delegate["miniPortrait"] = 5
+
+    med_npc = by_cid[0xAC]
+    med_npc["nameTextId"] = msg_ids["UI-NAME-NPC-CH04-CIVILIAN"]
+    med_npc["descTextId"] = msg_ids["UI-DESC-NPC-CH04-CIV"]
+    med_npc["defaultClass"] = "CLASS_BISHOP"
+    med_npc["miniPortrait"] = 2
+    med_npc["baseRanks"] = {"ITYPE_STAFF": "WPN_EXP_B"}
 
     return stock
 

@@ -3,7 +3,7 @@
   "kind": "grado-narrative-locale-catalog",
   "locale": "en",
   "lqa_status": "ai-lqa-accepted",
-  "segment_count": 553,
+  "segment_count": 563,
   "strings": {
     "UI-TITLE-CH-00": "Funeral of an Empire[X]",
     "UI-TITLE-CH-02": "An Empire Without an Emperor[X]",
@@ -557,6 +557,16 @@
     "SCN-CHFINAL-END-CENTRAL": "The Dream is sealed. A unified[NL]Grado shoulders its hard dawn.[A][X]",
     "SCN-CHFINAL-END-AUTONOMY": "The Dream is sealed. Free towns[NL]rebuild together in Grado.[A][X]",
     "SCN-CHFINAL-END-FOREIGN": "The Dream is sealed. Under treaty,[NL]Grado rebuilds with neighbors.[A][X]",
-    "SCN-CHFINAL-END-RECKONING": "The Dream is sealed. Open records[NL]guide a republic of truth.[A][X]"
+    "SCN-CHFINAL-END-RECKONING": "The Dream is sealed. Open records[NL]guide a republic of truth.[A][X]",
+    "UI-NAME-PHANTOM-VALTER": "Valter[X]",
+    "UI-NAME-PHANTOM-SELENA": "Selena[X]",
+    "UI-NAME-PHANTOM-CAELLACH": "Caellach[X]",
+    "UI-NAME-PHANTOM-RIEV": "Riev[X]",
+    "UI-NAME-PHANTOM-GLEN": "Glen[X]",
+    "UI-DESC-PHANTOM-VALTER": "A distorted phantom of the Moonstone,[NL]one of Grado's fallen generals.[X]",
+    "UI-DESC-PHANTOM-SELENA": "A distorted phantom of the Fluorspar,[NL]one of Grado's fallen generals.[X]",
+    "UI-DESC-PHANTOM-CAELLACH": "A distorted phantom of the Tiger Eye,[NL]one of Grado's fallen generals.[X]",
+    "UI-DESC-PHANTOM-RIEV": "A distorted phantom of the Blood Beryl,[NL]one of Grado's fallen generals.[X]",
+    "UI-DESC-PHANTOM-GLEN": "A distorted phantom of the Sunstone,[NL]Cormag's fallen elder brother.[X]"
   }
 }

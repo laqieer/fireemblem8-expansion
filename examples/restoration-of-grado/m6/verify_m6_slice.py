@@ -142,6 +142,20 @@ def check_portraits(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     return {"m6_portraits_verified": verified, "manifest_asset_count": len(manifest_ids)}
 
 
+M6_PHANTOM_SPECS: dict[str, tuple[str, str, str, int, dict[str, str]]] = {
+    "CHARACTER_ORSON_CH5X": ("UI-NAME-PHANTOM-VALTER",   "UI-DESC-PHANTOM-VALTER",   "CLASS_WYVERN_KNIGHT", 147, {"ITYPE_LANCE": "WPN_EXP_A"}),
+    "CHARACTER_SELENA":     ("UI-NAME-PHANTOM-SELENA",   "UI-DESC-PHANTOM-SELENA",   "CLASS_MAGE_KNIGHT_F", 149, {"ITYPE_ANIMA": "WPN_EXP_A", "ITYPE_STAFF": "WPN_EXP_B"}),
+    "CHARACTER_ORSON":      ("UI-NAME-PHANTOM-CAELLACH", "UI-DESC-PHANTOM-CAELLACH", "CLASS_HERO",          145, {"ITYPE_SWORD": "WPN_EXP_A", "ITYPE_AXE": "WPN_EXP_A"}),
+    "CHARACTER_MORVA":      ("UI-NAME-PHANTOM-RIEV",     "UI-DESC-PHANTOM-RIEV",     "CLASS_BISHOP",        123, {"ITYPE_LIGHT": "WPN_EXP_A", "ITYPE_STAFF": "WPN_EXP_A"}),
+    "CHARACTER_GLEN":       ("UI-NAME-PHANTOM-GLEN",     "UI-DESC-PHANTOM-GLEN",     "CLASS_WYVERN_LORD",   137, {"ITYPE_LANCE": "WPN_EXP_A", "ITYPE_SWORD": "WPN_EXP_A"}),
+}
+
+WPN_EXP_ORDER: dict[str, int] = {
+    "WPN_EXP_0": 0, "WPN_EXP_E": 1, "WPN_EXP_D": 31, "WPN_EXP_C": 71,
+    "WPN_EXP_B": 121, "WPN_EXP_A": 181, "WPN_EXP_S": 251,
+}
+
+
 def check_roster(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     spec = importlib.util.spec_from_file_location("build_grado_characters", repo_root / "examples/restoration-of-grado/data/build_grado_characters.py")
     assert spec and spec.loader
@@ -151,14 +165,87 @@ def check_roster(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     committed = json.loads((repo_root / "examples/restoration-of-grado/data/characters.json").read_text(encoding="utf-8"))
     if committed != expected:
         raise M6VerificationError("characters.json drifted from build_grado_characters.py")
+    msg_ids = mod._load_grado_msg_ids(repo_root)
     by_id = {r["character"]: r for r in committed["characters"] if "character" in r}
+    by_cid = {r["characterId"]: r for r in committed["characters"] if "characterId" in r}
     dream = by_id["CHARACTER_LYON_FINAL"]
     if dream["portrait"] != 76 or int(dream.get("descTextId", 0)) < 3414:
         raise M6VerificationError("CHARACTER_LYON_FINAL (BOSS-DREAM): portrait/descTextId mismatch")
-    for idx in (0xA9, 0xAC):
-        if int(committed["characters"][idx].get("nameTextId", 0)) < 3414:
-            raise M6VerificationError(f"NPC slot 0x{idx:02X} retained stock Enemy nameTextId")
-    return {"character_count": len(committed["characters"]), "boss_dream_portrait": 76}
+
+    # Verify all 5 CH-17 fallen-general phantoms have matching Grado identities,
+    # non-colliding portrait bindings (not Elna=63/Agitator=66/Weiss=67/Orson=68,69/NewLyon=72/Holk=75),
+    # and sufficient A-rank weapon ranks for their weapons.
+    forbidden_phantom_portraits = {63, 66, 67, 68, 69, 72, 75}
+    for char_key, (name_seg, desc_seg, exp_cls, exp_port, exp_ranks) in M6_PHANTOM_SPECS.items():
+        rec = by_id[char_key]
+        if rec.get("nameTextId") != msg_ids[name_seg] or rec.get("descTextId") != msg_ids[desc_seg]:
+            raise M6VerificationError(f"{char_key}: identity text mismatch ({rec.get('nameTextId')}/{rec.get('descTextId')})")
+        if rec.get("defaultClass") != exp_cls:
+            raise M6VerificationError(f"{char_key}: defaultClass {rec.get('defaultClass')} != {exp_cls}")
+        if rec.get("portrait") != exp_port or rec.get("portrait") in forbidden_phantom_portraits or rec.get("miniPortrait") != 4:
+            raise M6VerificationError(f"{char_key}: invalid or colliding portrait binding {rec.get('portrait')}/{rec.get('miniPortrait')}")
+        ranks = rec.get("baseRanks", {})
+        for wtype, min_rank in exp_ranks.items():
+            got = ranks.get(wtype, "WPN_EXP_0")
+            if WPN_EXP_ORDER.get(got, 0) < WPN_EXP_ORDER[min_rank]:
+                raise M6VerificationError(f"{char_key}: {wtype} rank {got} < {min_rank}")
+
+    # Look up raw NPC slots by characterId (1-based designator), NOT 0-based list index!
+    for cid in (0xA9, 0xAC):
+        rec = by_cid.get(cid)
+        if rec is None or int(rec.get("nameTextId", 0)) < 3414 or int(rec.get("descTextId", 0)) < 3414:
+            raise M6VerificationError(f"NPC characterId 0x{cid:02X} missing Grado identity")
+    # Medical Bishop NPC (0xAC) must have at least B staff rank so it can wield Physic!
+    med_staff = by_cid[0xAC].get("baseRanks", {}).get("ITYPE_STAFF", "WPN_EXP_0")
+    if WPN_EXP_ORDER.get(med_staff, 0) < WPN_EXP_ORDER["WPN_EXP_B"]:
+        raise M6VerificationError(f"NPC 0xAC staff rank {med_staff} < WPN_EXP_B (cannot wield Physic)")
+    # Guard against off-by-one indexing clobbering enemy squad slots 0xAA and 0xAD!
+    for enemy_cid in (0xAA, 0xAD):
+        erec = by_cid.get(enemy_cid)
+        if erec is None or int(erec.get("nameTextId", 0)) >= 3414:
+            raise M6VerificationError(f"Enemy characterId 0x{enemy_cid:02X} was clobbered by NPC indexing bug")
+
+    return {
+        "character_count": len(committed["characters"]),
+        "boss_dream_portrait": 76,
+        "phantoms_verified": sorted(M6_PHANTOM_SPECS.keys()),
+        "med_npc_staff_rank": med_staff,
+    }
+
+
+def _emit_host_roster_header(repo_root: Path, out_path: Path) -> None:
+    """Emit committed characters.json + classes.json ranks/identities for strict host C tests."""
+    chars = json.loads((repo_root / "examples/restoration-of-grado/data/characters.json").read_text(encoding="utf-8"))["characters"]
+    classes = json.loads((repo_root / "src/data/classes.json").read_text(encoding="utf-8"))["classes"]
+    lines = [
+        "/* Auto-generated by verify_m6_slice.py from committed characters.json + classes.json */",
+        "static void InitGradoHostRoster(struct CharacterData * chars, struct ClassData * classes)",
+        "{",
+    ]
+    for row in chars:
+        desig = row.get("character") if "character" in row else row.get("characterId")
+        if desig == 256:
+            continue
+        if "nameTextId" in row:
+            lines.append(f"    chars[{desig}].nameTextId = {int(row['nameTextId'])};")
+        if "descTextId" in row:
+            lines.append(f"    chars[{desig}].descTextId = {int(row['descTextId'])};")
+        if "portrait" in row:
+            lines.append(f"    chars[{desig}].portraitId = {int(row['portrait'])};")
+        if "miniPortrait" in row:
+            lines.append(f"    chars[{desig}].miniPortrait = {int(row['miniPortrait'])};")
+        for wtype, wexp in row.get("baseRanks", {}).items():
+            lines.append(f"    chars[{desig}].baseRanks[{wtype}] = {wexp};")
+    for row in classes:
+        cls = row.get("class")
+        if not cls or cls == "CLASS_NONE":
+            continue
+        if "defaultPortraitId" in row:
+            lines.append(f"    classes[{cls}].defaultPortraitId = {int(row['defaultPortraitId'])};")
+        for wtype, wexp in row.get("baseRanks", {}).items():
+            lines.append(f"    classes[{cls}].baseRanks[{wtype}] = {wexp};")
+    lines.append("}")
+    out_path.write_text("\n".join(lines) + "\n", encoding="ascii")
 
 
 def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
@@ -182,6 +269,7 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         fb = td / "fb"
         (fb / "src/data").mkdir(parents=True, exist_ok=True)
         (fb / "src/data/chapter_settings.h").write_text("struct ROMChapterData CONST_DATA gChapterDataTable[0x50] = {};\n", encoding="ascii")
+        _emit_host_roster_header(repo_root, fb / "grado_host_roster.h")
         bw = td / "bmsave_host.c"
         bw.write_text('#include "global.h"\n#include "bmunit.h"\n#undef UNIT_CHAR_ID\n#define UNIT_CHAR_ID(aUnit) (((aUnit) != NULL && (aUnit)->pCharacterData != NULL) ? (aUnit)->pCharacterData->number : 0)\n#include "src/bmsave.c"\n', encoding="ascii")
         common = [
