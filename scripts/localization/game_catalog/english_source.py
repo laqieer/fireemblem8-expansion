@@ -16,6 +16,7 @@ from .control_streams import ControlStreamError, tokenize_payload
 from .model import EnglishSourceEntry, GameCatalogError
 
 
+_PRODUCER_DEFINITION_RE = re.compile(r"\[(.*?)\] = (.+)")
 _DEFINITION_RE = re.compile(r"^\[([^\]]+)\]\s*=\s*(.+?)\s*$")
 _TOKEN_RE = re.compile(r"\[([^\[\]\r\n]+)\]")
 _HEADER_DIRECTIVE_RE = re.compile(
@@ -69,31 +70,54 @@ def _strip_comments(text: str, *, source_name: str) -> str:
 
 
 def load_english_definitions(path: Path) -> Dict[str, Tuple[int, ...]]:
-    text = _strip_comments(_strict_utf8_text(path), source_name=str(path))
-    definitions: Dict[str, Tuple[int, ...]] = {}
-    for line_number, line in enumerate(text.splitlines(), 1):
-        match = _DEFINITION_RE.match(line.strip())
-        if match is None:
-            continue
-        name = match.group(1)
-        if name in definitions:
-            raise GameCatalogError(
-                f"{path}:{line_number}: duplicate text definition {name!r}"
-            )
-        try:
-            values = tuple(
-                int(value.strip(), 0) for value in match.group(2).split(",")
-            )
-        except ValueError as error:
-            raise GameCatalogError(
-                f"{path}:{line_number}: invalid byte list for {name!r}"
-            ) from error
-        if not values or any(value < 0 or value > 0xFF for value in values):
-            raise GameCatalogError(
-                f"{path}:{line_number}: {name!r} must define one or more bytes"
-            )
-        definitions[name] = values
+    path = Path(path)
+    _strict_utf8_text(path)
+    try:
+        producer_definitions = textprocess.load_control_chars(path)
+    except (OSError, UnicodeError, ValueError) as error:
+        raise GameCatalogError(
+            f"{path}: native textprocess definition parse failed: {error}"
+        ) from error
 
+    definitions: Dict[str, Tuple[int, ...]] = {}
+    with path.open("r", encoding="utf-8") as stream:
+        for line_number, line in enumerate(stream, 1):
+            stripped = line.strip()
+            match = _PRODUCER_DEFINITION_RE.match(stripped)
+            if match is None:
+                if _DEFINITION_RE.match(stripped) is not None:
+                    raise GameCatalogError(
+                        f"{path}:{line_number}: unsupported text definition syntax "
+                        "(must match '[Name] = bytes' accepted by textprocess.py)"
+                    )
+                continue
+            name = match.group(1)
+            if not name or "[" in name or "]" in name:
+                raise GameCatalogError(
+                    f"{path}:{line_number}: invalid text definition name {name!r}"
+                )
+            if name in definitions:
+                raise GameCatalogError(
+                    f"{path}:{line_number}: duplicate text definition {name!r}"
+                )
+            try:
+                values = tuple(
+                    int(value.strip(), 0) for value in match.group(2).split(",")
+                )
+            except ValueError as error:
+                raise GameCatalogError(
+                    f"{path}:{line_number}: invalid byte list for {name!r}"
+                ) from error
+            if not values or any(value < 0 or value > 0xFF for value in values):
+                raise GameCatalogError(
+                    f"{path}:{line_number}: {name!r} must define one or more bytes"
+                )
+            definitions[name] = values
+
+    if definitions != producer_definitions:
+        raise GameCatalogError(
+            f"{path}: text definition parsing disagrees with native textprocess.py"
+        )
     if definitions.get("X") != (0,):
         raise GameCatalogError(f"{path}: [X] must be the standalone NUL byte")
     return definitions

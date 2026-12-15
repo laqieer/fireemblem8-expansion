@@ -329,6 +329,109 @@ class SelectedTextAdmissionHostTests(unittest.TestCase):
             self.assertIn("storage bound", bad2.stderr)
             self.assertEqual(output.read_bytes(), prior_bytes)
 
+    def test_english_definitions_match_native_textprocess_and_reject_block_comment_drift(self):
+        from scripts.localization.game_catalog.english_source import load_english_definitions
+        from scripts.texttools import textprocess
+
+        # Positive control: committed vanilla texts/textdefs.txt matches textprocess.load_control_chars exactly.
+        vanilla_defs = ROOT / "texts/textdefs.txt"
+        self.assertEqual(
+            load_english_definitions(vanilla_defs),
+            textprocess.load_control_chars(vanilla_defs),
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            files = _write_minimal_english_set(work, count=3)
+            base_defs = files["defs"].read_text(encoding="utf-8")
+            files["texts"].write_text(
+                "#0x0\n[Probe][X]\n## MSG_ONE\nOne[X]\n## MSG_002\nTwo[X]\n",
+                encoding="utf-8",
+            )
+
+            # (a) Exact 4932541914 regression: `[Probe] = 0x41` followed by a multiline block-commented
+            #     `[Probe] = 0x80, 0xFF` causes textprocess.load_control_chars to emit 80 FF 00;
+            #     admission MUST reject it instead of stripping the block comment and validating 41 00!
+            files["defs"].write_text(
+                base_defs
+                + "[Probe] = 0x41\n"
+                + "/*\n"
+                + "[Probe] = 0x80, 0xFF\n"
+                + "*/\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                textprocess.load_control_chars(files["defs"])["Probe"],
+                (0x80, 0xFF),
+            )
+            with self.assertRaisesRegex(GameCatalogError, "duplicate text definition"):
+                load_english_definitions(files["defs"])
+            with self.assertRaisesRegex(GameCatalogError, "duplicate text definition"):
+                admit_english_catalog(
+                    english_texts_path=files["texts"],
+                    english_definitions_path=files["defs"],
+                    target_header_path=files["header"],
+                    event_root_path=work,
+                )
+
+            # (b) Block-commented unsupported control with NO prior [Probe] definition:
+            #     load_english_definitions agrees with textprocess ((0x80, 0xFF)), so
+            #     admission rejects the unsupported control stream 80 FF 00!
+            files["defs"].write_text(
+                base_defs
+                + "/*\n"
+                + "[Probe] = 0x80, 0xFF\n"
+                + "*/\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                load_english_definitions(files["defs"])["Probe"],
+                (0x80, 0xFF),
+            )
+            with self.assertRaisesRegex(GameCatalogError, "unsupported"):
+                admit_english_catalog(
+                    english_texts_path=files["texts"],
+                    english_definitions_path=files["defs"],
+                    target_header_path=files["header"],
+                    event_root_path=work,
+                )
+
+            # (c) Trailing inline comments (which textprocess rejects with ValueError) and
+            #     non-canonical spacing (`[Probe]=0x41`, which textprocess ignores) MUST fail closed!
+            for bad_line in (
+                "[Probe] = 0x41 /* trailing comment */\n",
+                "[Probe] = 0x41 // trailing comment\n",
+                "[Probe]=0x41\n",
+                "[A] [Probe] = 0x41\n",
+            ):
+                with self.subTest(bad_line=bad_line.strip()):
+                    files["defs"].write_text(base_defs + bad_line, encoding="utf-8")
+                    with self.assertRaises(GameCatalogError):
+                        load_english_definitions(files["defs"])
+
+            # (d) Positive control: valid [Probe] = 0x41 with line comments and single-line
+            #     non-matching `/* [Probe] = 0x80, 0xFF */` matches textprocess.load_control_chars
+            #     (both resolve Probe=(0x41,)) and passes admission cleanly!
+            files["defs"].write_text(
+                base_defs
+                + "// valid comment\n"
+                + "# another comment\n"
+                + "[Probe] = 0x41\n"
+                + "/* [Probe] = 0x80, 0xFF */\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                load_english_definitions(files["defs"]),
+                textprocess.load_control_chars(files["defs"]),
+            )
+            self.assertEqual(load_english_definitions(files["defs"])["Probe"], (0x41,))
+            admit_english_catalog(
+                english_texts_path=files["texts"],
+                english_definitions_path=files["defs"],
+                target_header_path=files["header"],
+                event_root_path=work,
+            )
+
 
 @unittest.skipIf(host_only_enabled(), "explicit host-only lane excludes ARM compiler checks")
 class SelectedTextAdmissionNativeTests(unittest.TestCase):
@@ -5675,6 +5778,403 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                 encoding="ascii",
             )
             validate_compiled_references(ctx, target_count=3)
+
+    def test_round59_member_callbacks_and_elf_strong_weak_joins(self):
+        from scripts.localization.game_catalog.compiled_inputs import _parse_tree_original
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            cat_dir = work / "cat"
+            cat_dir.mkdir()
+            ev_dir = work / "events"
+            ev_dir.mkdir()
+            files = _write_minimal_english_set(cat_dir, count=3)
+
+            # === (1) 4932541732: Member-qualified callbacks excluded in ALL THREE call scans ===
+            cb_src = work / "member_cb.c"
+            cb_ctx = _write_context(
+                work / "ctx_cb.json",
+                [
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/member_cb.c",
+                        source_path=cb_src,
+                        object_path=work / "member_cb.o",
+                    ),
+                ],
+            )
+            # (1a) Exact repro: `GetStringFromIndex(1); ops.GetStringFromIndex(2); GetStringTextBox(NULL, w, h);`
+            #      and arrow-qualified `p->GetStringFromIndex(2)` MUST NOT overwrite tracked cache -> message 1
+            #      keeps its transform-capacity requirement AND fails admission when [Tact] overflows!
+            cb_src.write_text(
+                '#include "global.h"\n'
+                "struct Ops {\n"
+                "    char *(*GetStringFromIndex)(int);\n"
+                "    void (*GetStringTextBox)(const char *, int *, int *);\n"
+                "    void (*StartHelpBox)(int, int, int, void *);\n"
+                "    void (*StartShopDialogue)(int, void *);\n"
+                "};\n"
+                "char *GetStringFromIndex(int index);\n"
+                "void GetStringTextBox(const char *str, int *w, int *h);\n"
+                "void CheckMemberOverwrite(struct Ops ops, struct Ops *p, int *w, int *h) {\n"
+                "    GetStringFromIndex(1);\n"
+                "    ops.GetStringFromIndex(2);\n"
+                "    p->GetStringFromIndex(999);\n"
+                "    GetStringTextBox(0, w, h);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, cb_summary = validate_compiled_references(cb_ctx, target_count=3)
+            self.assertIn(1, cb_summary["special_transform_targets"])
+            self.assertNotIn(2, cb_summary["special_transform_targets"])
+            self.assertEqual(cb_summary["direct_call_count"], 1)
+
+            # End-to-end admission rejects overflowing [Tact] in message 1 despite ops.GetStringFromIndex(2):
+            files["texts"].write_text(
+                "#0x0\nZero[X]\n"
+                "## MSG_ONE\n[Tact]" + ("A" * 850) + "[X]\n"
+                "## MSG_002\nTwo[X]\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(GameCatalogError, "transform|overflow|capacity|0x356|854"):
+                admit_english_catalog(
+                    english_texts_path=files["texts"],
+                    english_definitions_path=files["defs"],
+                    target_header_path=files["header"],
+                    compile_context_path=cb_ctx,
+                    event_root_path=ev_dir,
+                )
+            # Positive control: short message 1 admits cleanly:
+            files["texts"].write_text(
+                "#0x0\nZero[X]\n"
+                "## MSG_ONE\n[Tact]Ok[X]\n"
+                "## MSG_002\nTwo[X]\n",
+                encoding="utf-8",
+            )
+            admit_english_catalog(
+                english_texts_path=files["texts"],
+                english_definitions_path=files["defs"],
+                target_header_path=files["header"],
+                compile_context_path=cb_ctx,
+                event_root_path=ev_dir,
+            )
+
+            # (1b) Direct-call & transform-consumer matchers MUST NOT falsely reject valid member callbacks
+            #      with out-of-range arguments or falsely mark message 1 as transform-consumed via ops.GetStringTextBox!
+            cb_src.write_text(
+                '#include "global.h"\n'
+                "struct Ops {\n"
+                "    char *(*GetStringFromIndex)(int);\n"
+                "    void (*GetStringTextBox)(const char *, int *, int *);\n"
+                "    void (*StartHelpBox)(int, int, int, void *);\n"
+                "    void (*StartShopDialogue)(int, void *);\n"
+                "};\n"
+                "char *GetStringFromIndex(int index);\n"
+                "void ValidCallbacksOnly(struct Ops ops, struct Ops *p, int *w, int *h, void *proc) {\n"
+                "    GetStringFromIndex(1);\n"
+                "    ops.GetStringFromIndex(999);\n"
+                "    p->GetStringFromIndex(999);\n"
+                "    ops.StartHelpBox(0, 0, 999, proc);\n"
+                "    p->StartHelpBox(0, 0, 999, proc);\n"
+                "    ops.StartShopDialogue(999, proc);\n"
+                "    p->StartShopDialogue(999, proc);\n"
+                "    ops.GetStringTextBox(0, w, h);\n"
+                "    p->GetStringTextBox(0, w, h);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, cb_only_summary = validate_compiled_references(cb_ctx, target_count=3)
+            self.assertEqual(cb_only_summary["direct_call_count"], 1)
+            self.assertEqual(cb_only_summary["shop_call_count"], 0)
+            self.assertNotIn(1, cb_only_summary["special_transform_targets"])
+
+            # (1c) Negative control: real unqualified GetStringFromIndex(2) DOES overwrite cache before GetStringTextBox:
+            cb_src.write_text(
+                '#include "global.h"\n'
+                "char *GetStringFromIndex(int index);\n"
+                "void GetStringTextBox(const char *str, int *w, int *h);\n"
+                "void RealOverwrite(int *w, int *h) {\n"
+                "    GetStringFromIndex(1);\n"
+                "    GetStringFromIndex(2);\n"
+                "    GetStringTextBox(0, w, h);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, real_ov_summary = validate_compiled_references(cb_ctx, target_count=3)
+            self.assertIn(2, real_ov_summary["special_transform_targets"])
+            self.assertNotIn(1, real_ov_summary["special_transform_targets"])
+
+            # (1d) Whitespace around `.` / `->` is also excluded while `a > GetStringFromIndex (1)` stays included:
+            ws_direct, ws_shop, *_ = _parse_tree_original(
+                ";; Function WsMemberCheck (null)\n"
+                ";; enabled by -tree-original\n"
+                "{\n"
+                "  GetStringFromIndex (1);\n"
+                "  ops . GetStringFromIndex (999);\n"
+                "  p -> GetStringFromIndex (999);\n"
+                "  ops . StartHelpBox (0, 0, 999, 0B);\n"
+                "  p -> StartShopDialogue (999, 0B);\n"
+                "  ops . GetStringTextBox (0B, w, h);\n"
+                "  p -> GetStringTextBox (0B, w, h);\n"
+                "  GetStringTextBox (0B, w, h);\n"
+                "  if (a > GetStringFromIndex (2))\n"
+                "    {\n"
+                "    }\n"
+                "}\n"
+            )
+            self.assertEqual([(c["function"], c["value"]) for c in ws_direct], [
+                ("GetStringFromIndex", 1),
+                ("GetStringFromIndex", 2),
+            ])
+            self.assertEqual(ws_shop, [])
+            self.assertTrue(ws_direct[0]["special_transform"])
+
+            # === (2) 4932541839: Order-independent ELF strong > weak resolution & ambiguity rejection ===
+            u_a = work / "elf_a.c"
+            u_b = work / "elf_b.c"
+            u_c = work / "elf_c.c"
+            unit_a = _unit_dict(
+                self.compiler, logical_source="src/elf_a.c", source_path=u_a, object_path=work / "elf_a.o"
+            )
+            unit_b = _unit_dict(
+                self.compiler, logical_source="src/elf_b.c", source_path=u_b, object_path=work / "elf_b.o"
+            )
+            unit_c = _unit_dict(
+                self.compiler, logical_source="src/elf_c.c", source_path=u_c, object_path=work / "elf_c.o"
+            )
+            ctx_abc = _write_context(work / "ctx_abc.json", [unit_a, unit_b, unit_c])
+            ctx_bac = _write_context(work / "ctx_bac.json", [unit_b, unit_a, unit_c])
+
+            # (2a) Array join: strong {99} + weak {1} + separate caller -> BOTH orders MUST fail!
+            u_a.write_text('#include "global.h"\nconst u16 gIds[1] = { 99 };\n', encoding="ascii")
+            u_b.write_text(
+                '#include "global.h"\n__attribute__((weak)) const u16 gIds[1] = { 1 };\n',
+                encoding="ascii",
+            )
+            u_c.write_text(
+                '#include "global.h"\n'
+                "extern const u16 gIds[1];\n"
+                "char *GetStringFromIndex(int index);\n"
+                "void CallArr(int i) { GetStringFromIndex(gIds[i]); }\n",
+                encoding="ascii",
+            )
+            for label, ctx_p in (("strong-then-weak", ctx_abc), ("weak-then-strong", ctx_bac)):
+                with self.subTest(case="array-strong99-weak1", order=label):
+                    with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                        validate_compiled_references(ctx_p, target_count=3)
+
+            # Same-TU caller inside the weak unit itself MUST also see the strong {99} override!
+            u_b.write_text(
+                '#include "global.h"\n'
+                "__attribute__((weak)) const u16 gIds[1] = { 1 };\n"
+                "char *GetStringFromIndex(int index);\n"
+                "void CallWeakOwnArr(int i) { GetStringFromIndex(gIds[i]); }\n",
+                encoding="ascii",
+            )
+            u_c.write_text('#include "global.h"\nvoid DummyC(void) {}\n', encoding="ascii")
+            for label, ctx_p in (("strong-then-weak", ctx_abc), ("weak-then-strong", ctx_bac)):
+                with self.subTest(case="array-caller-in-weak-tu", order=label):
+                    with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                        validate_compiled_references(ctx_p, target_count=3)
+
+            # Flip values: strong {1} beats weak {99} -> BOTH orders MUST pass!
+            u_a.write_text('#include "global.h"\nconst u16 gIds[1] = { 1 };\n', encoding="ascii")
+            u_b.write_text(
+                '#include "global.h"\n__attribute__((weak)) const u16 gIds[1] = { 99 };\n',
+                encoding="ascii",
+            )
+            u_c.write_text(
+                '#include "global.h"\n'
+                "extern const u16 gIds[1];\n"
+                "char *GetStringFromIndex(int index);\n"
+                "void CallArrOk(int i) { GetStringFromIndex(gIds[i]); }\n",
+                encoding="ascii",
+            )
+            for label, ctx_p in (("strong-then-weak", ctx_abc), ("weak-then-strong", ctx_bac)):
+                with self.subTest(case="array-strong1-weak99", order=label):
+                    validate_compiled_references(ctx_p, target_count=3)
+
+            # Ambiguous array ownership: two weak defs (no strong) OR two strong defs -> BOTH orders fail!
+            for kind, decl_a, decl_b in (
+                (
+                    "two-weak",
+                    "__attribute__((weak)) const u16 gIds[1] = { 1 };",
+                    "__attribute__((weak)) const u16 gIds[1] = { 2 };",
+                ),
+                (
+                    "two-strong",
+                    "const u16 gIds[1] = { 1 };",
+                    "const u16 gIds[1] = { 99 };",
+                ),
+            ):
+                u_a.write_text(f'#include "global.h"\n{decl_a}\n', encoding="ascii")
+                u_b.write_text(f'#include "global.h"\n{decl_b}\n', encoding="ascii")
+                for label, ctx_p in (("ab", ctx_abc), ("ba", ctx_bac)):
+                    with self.subTest(case=f"array-ambiguous-{kind}", order=label):
+                        with self.assertRaisesRegex(CompiledInputError, "ambiguous"):
+                            validate_compiled_references(ctx_p, target_count=3)
+
+            # (2b) Scalar join: strong 99 + weak 1 -> BOTH orders fail; strong 1 + weak 99 -> BOTH pass;
+            #      two weak or two strong -> BOTH fail with ambiguous!
+            u_a.write_text('#include "global.h"\nconst int gMid = 99;\n', encoding="ascii")
+            u_b.write_text('#include "global.h"\n__attribute__((weak)) const int gMid = 1;\n', encoding="ascii")
+            u_c.write_text(
+                '#include "global.h"\n'
+                "extern const int gMid;\n"
+                "char *GetStringFromIndex(int index);\n"
+                "void CallScalar(void) { GetStringFromIndex(gMid); }\n",
+                encoding="ascii",
+            )
+            for label, ctx_p in (("strong-then-weak", ctx_abc), ("weak-then-strong", ctx_bac)):
+                with self.subTest(case="scalar-strong99-weak1", order=label):
+                    with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                        validate_compiled_references(ctx_p, target_count=3)
+
+            u_a.write_text('#include "global.h"\nconst int gMid = 1;\n', encoding="ascii")
+            u_b.write_text('#include "global.h"\n__attribute__((weak)) const int gMid = 99;\n', encoding="ascii")
+            for label, ctx_p in (("strong-then-weak", ctx_abc), ("weak-then-strong", ctx_bac)):
+                with self.subTest(case="scalar-strong1-weak99", order=label):
+                    validate_compiled_references(ctx_p, target_count=3)
+
+            u_a.write_text('#include "global.h"\n__attribute__((weak)) const int gMid = 1;\n', encoding="ascii")
+            u_b.write_text('#include "global.h"\n__attribute__((weak)) const int gMid = 2;\n', encoding="ascii")
+            for label, ctx_p in (("ab", ctx_abc), ("ba", ctx_bac)):
+                with self.subTest(case="scalar-ambiguous-two-weak", order=label):
+                    with self.assertRaisesRegex(CompiledInputError, "ambiguous"):
+                        validate_compiled_references(ctx_p, target_count=3)
+
+            # (2c) Function join (`StartShopDialogue`): strong wrapper with offset {99} beats weak wrapper
+            #      with offset {0} in BOTH orders (for both separate caller and weak-TU caller);
+            #      flipping offsets passes in BOTH orders; duplicate weak/strong fails as ambiguous!
+            u_a.write_text(
+                '#include "global.h"\n'
+                "static const u8 gShopDialogueOffsetLut[1] = { 99 };\n"
+                "void StartShopDialogue(int base, void *proc) { (void)base; (void)proc; (void)gShopDialogueOffsetLut[0]; }\n",
+                encoding="ascii",
+            )
+            u_b.write_text(
+                '#include "global.h"\n'
+                "static const u8 gShopDialogueOffsetLut[1] = { 0 };\n"
+                "__attribute__((weak)) void StartShopDialogue(int base, void *proc) { (void)base; (void)proc; (void)gShopDialogueOffsetLut[0]; }\n"
+                "void CallFromWeakShopTu(void *proc) { StartShopDialogue(0, proc); }\n",
+                encoding="ascii",
+            )
+            u_c.write_text(
+                '#include "global.h"\n'
+                "void StartShopDialogue(int base, void *proc);\n"
+                "void CallShopExt(void *proc) { StartShopDialogue(0, proc); }\n",
+                encoding="ascii",
+            )
+            for label, ctx_p in (("strong-then-weak", ctx_abc), ("weak-then-strong", ctx_bac)):
+                with self.subTest(case="func-strong99-weak0", order=label):
+                    with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                        validate_compiled_references(ctx_p, target_count=3)
+
+            u_a.write_text(
+                '#include "global.h"\n'
+                "static const u8 gShopDialogueOffsetLut[1] = { 0 };\n"
+                "void StartShopDialogue(int base, void *proc) { (void)base; (void)proc; (void)gShopDialogueOffsetLut[0]; }\n",
+                encoding="ascii",
+            )
+            u_b.write_text(
+                '#include "global.h"\n'
+                "static const u8 gShopDialogueOffsetLut[1] = { 99 };\n"
+                "__attribute__((weak)) void StartShopDialogue(int base, void *proc) { (void)base; (void)proc; (void)gShopDialogueOffsetLut[0]; }\n",
+                encoding="ascii",
+            )
+            for label, ctx_p in (("strong-then-weak", ctx_abc), ("weak-then-strong", ctx_bac)):
+                with self.subTest(case="func-strong0-weak99", order=label):
+                    validate_compiled_references(ctx_p, target_count=3)
+
+            u_a.write_text(
+                '#include "global.h"\n'
+                "static const u8 gShopDialogueOffsetLut[1] = { 0 };\n"
+                "__attribute__((weak)) void StartShopDialogue(int base, void *proc) { (void)base; (void)proc; (void)gShopDialogueOffsetLut[0]; }\n",
+                encoding="ascii",
+            )
+            u_b.write_text(
+                '#include "global.h"\n'
+                "static const u8 gShopDialogueOffsetLut[1] = { 1 };\n"
+                "__attribute__((weak)) void StartShopDialogue(int base, void *proc) { (void)base; (void)proc; (void)gShopDialogueOffsetLut[0]; }\n",
+                encoding="ascii",
+            )
+            for label, ctx_p in (("ab", ctx_abc), ("ba", ctx_bac)):
+                with self.subTest(case="func-ambiguous-two-weak", order=label):
+                    with self.assertRaisesRegex(CompiledInputError, "ambiguous"):
+                        validate_compiled_references(ctx_p, target_count=3)
+
+            # (2d) Event join (`EventScr`): strong TEXTSHOW(99) beats weak TEXTSHOW(1) in BOTH orders;
+            #      strong TEXTSHOW(1) beats weak TEXTSHOW(99) in BOTH orders; weak-TU caller calling overridden
+            #      weak helper replays against strong winner; ambiguous two-weak or two-strong fails closed!
+            ev_hdr = '#include "global.h"\n#include "event.h"\n#include "eventscript.h"\n#include "EAstdlib.h"\n'
+            u_a.write_text(
+                ev_hdr + "const EventScr gEvHelper[] = { TEXTSHOW(99) REMA ENDA };\n",
+                encoding="ascii",
+            )
+            u_b.write_text(
+                ev_hdr + "__attribute__((weak)) const EventScr gEvHelper[] = { TEXTSHOW(1) REMA ENDA };\n",
+                encoding="ascii",
+            )
+            u_c.write_text(
+                ev_hdr
+                + "extern const EventScr gEvHelper[];\n"
+                + "const EventScr gEvCaller[] = { CALL(gEvHelper) ENDA };\n",
+                encoding="ascii",
+            )
+            for label, ctx_p in (("strong-then-weak", ctx_abc), ("weak-then-strong", ctx_bac)):
+                with self.subTest(case="event-strong99-weak1", order=label):
+                    with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                        validate_compiled_references(ctx_p, target_count=3)
+
+            # Flip: strong TEXTSHOW(1) overrides weak TEXTSHOW(99) -> BOTH orders pass!
+            u_a.write_text(
+                ev_hdr + "const EventScr gEvHelper[] = { TEXTSHOW(1) REMA ENDA };\n",
+                encoding="ascii",
+            )
+            u_b.write_text(
+                ev_hdr + "__attribute__((weak)) const EventScr gEvHelper[] = { TEXTSHOW(99) REMA ENDA };\n",
+                encoding="ascii",
+            )
+            for label, ctx_p in (("strong-then-weak", ctx_abc), ("weak-then-strong", ctx_bac)):
+                with self.subTest(case="event-strong1-weak99", order=label):
+                    validate_compiled_references(ctx_p, target_count=3)
+
+            # Same-TU caller in weak unit passing SVAL(2, 99) to weak no-op overridden by strong TEXTSHOW(-1):
+            u_a.write_text(
+                ev_hdr + "const EventScr gEvHelper[] = { TEXTSHOW(0xFFFF) REMA ENDA };\n",
+                encoding="ascii",
+            )
+            u_b.write_text(
+                ev_hdr
+                + "__attribute__((weak)) const EventScr gEvHelper[] = { ENDA };\n"
+                + "const EventScr gEvWeakTuCaller[] = { SVAL(2, 99) CALL(gEvHelper) ENDA };\n",
+                encoding="ascii",
+            )
+            u_c.write_text('#include "global.h"\nvoid DummyEvC(void) {}\n', encoding="ascii")
+            for label, ctx_p in (("strong-then-weak", ctx_abc), ("weak-then-strong", ctx_bac)):
+                with self.subTest(case="event-caller-in-weak-tu", order=label):
+                    with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                        validate_compiled_references(ctx_p, target_count=3)
+
+            # Ambiguous EventScr ownership: two weak defs (no strong) OR two strong defs -> BOTH orders fail!
+            for kind, decl_a, decl_b in (
+                (
+                    "two-weak",
+                    "__attribute__((weak)) const EventScr gEvHelper[] = { TEXTSHOW(1) REMA ENDA };",
+                    "__attribute__((weak)) const EventScr gEvHelper[] = { TEXTSHOW(2) REMA ENDA };",
+                ),
+                (
+                    "two-strong",
+                    "const EventScr gEvHelper[] = { TEXTSHOW(1) REMA ENDA };",
+                    "const EventScr gEvHelper[] = { TEXTSHOW(2) REMA ENDA };",
+                ),
+            ):
+                u_a.write_text(ev_hdr + decl_a + "\n", encoding="ascii")
+                u_b.write_text(ev_hdr + decl_b + "\n", encoding="ascii")
+                for label, ctx_p in (("ab", ctx_abc), ("ba", ctx_bac)):
+                    with self.subTest(case=f"event-ambiguous-{kind}", order=label):
+                        with self.assertRaisesRegex(CompiledInputError, "ambiguous"):
+                            validate_compiled_references(ctx_p, target_count=3)
 
 
 if __name__ == "__main__":
