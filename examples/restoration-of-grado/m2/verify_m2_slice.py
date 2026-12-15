@@ -103,61 +103,182 @@ def _decode_mar(mar_path: Path, json_path: Path, exp_w: int, exp_h: int) -> list
     return grid
 
 
+def _extract_unit_coords(c_source: str) -> list[tuple[str, int, int]]:
+    """Extract all (array_name, xPosition, yPosition) from struct UnitDefinition initializers
+    and runtime-populated UnitDefinition wave assignments, independent of field order or radix."""
+    stripped = re.sub(r"/\*.*?\*/", " ", c_source, flags=re.DOTALL)
+    stripped = re.sub(r"//[^\n]*", " ", stripped)
+    out: list[tuple[str, int, int]] = []
+    arr_re = re.compile(r"struct\s+UnitDefinition\s+(\w+)\s*\[\s*\]\s*=\s*\{")
+    x_re = re.compile(r"\.xPosition\s*=\s*(-?(?:0[xX][0-9a-fA-F]+|\d+))")
+    y_re = re.compile(r"\.yPosition\s*=\s*(-?(?:0[xX][0-9a-fA-F]+|\d+))")
+    for m_arr in arr_re.finditer(stripped):
+        cur_arr = m_arr.group(1)
+        idx = m_arr.end()
+        depth = 1
+        entry_start: int | None = None
+        while idx < len(stripped) and depth > 0:
+            ch = stripped[idx]
+            if ch == "{":
+                if depth == 1:
+                    entry_start = idx + 1
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 1 and entry_start is not None:
+                    entry_body = stripped[entry_start:idx]
+                    xm = x_re.search(entry_body)
+                    ym = y_re.search(entry_body)
+                    if xm is not None or ym is not None:
+                        if xm is None or ym is None:
+                            raise M2VerificationError(
+                                f"{cur_arr}: UnitDefinition entry missing xPosition or yPosition"
+                            )
+                        out.append((cur_arr, int(xm.group(1), 0), int(ym.group(1), 0)))
+                    entry_start = None
+            idx += 1
+
+    # Also capture procedural UnitDefinition wave assignments (e.g. wave[n].xPosition = ...; wave[n].yPosition = ...;).
+    dyn_re = re.compile(
+        r"(\w+)\s*\[\s*[^\]]+\s*\]\.xPosition\s*=\s*(-?(?:0[xX][0-9a-fA-F]+|\d+))\s*;\s*"
+        r"\1\s*\[\s*[^\]]+\s*\]\.yPosition\s*=\s*(-?(?:0[xX][0-9a-fA-F]+|\d+))\s*;"
+    )
+    for m_dyn in dyn_re.finditer(stripped):
+        out.append((f"{m_dyn.group(1)}[dynamic]", int(m_dyn.group(2), 0), int(m_dyn.group(3), 0)))
+    return out
+
+
 def check_maps(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
-    """Verify CH01 (17x12), CH03 (17x13), CH04 (18x13) maps & interactive terrain tiles."""
+    """Verify CH01 (17x12), CH03 (17x13), CH04 (18x13) maps, every real UnitDefinition spawn,
+    interactive landmarks, and infantry BFS reachability against TileConfiguration1."""
     terrains = _load_terrain_constants(repo_root)
     tc1 = _load_tileconfig1_terrains(repo_root)
     impassable = {
-        terrains["TERRAIN_NONE"],
-        terrains["TERRAIN_WALL_REGULAR"],
-        terrains["TERRAIN_WALL_DAMAGED"],
-        terrains["TERRAIN_CLIFF"],
-        terrains["TERRAIN_SEA"],
-        terrains["TERRAIN_LAKE"],
+        terrains[k]
+        for k in (
+            "TERRAIN_NONE",
+            "TERRAIN_THICKET",
+            "TERRAIN_MOUNTAIN",
+            "TERRAIN_PEAK",
+            "TERRAIN_FENCE_REGULAR",
+            "TERRAIN_WALL_REGULAR",
+            "TERRAIN_WALL_DAMAGED",
+            "TERRAIN_DOOR",
+            "TERRAIN_ROOF",
+            "TERRAIN_CLIFF",
+            "TERRAIN_SEA",
+            "TERRAIN_LAKE",
+            "TERRAIN_FENCE_32",
+            "TERRAIN_BRACE",
+            "TERRAIN_MAST",
+        )
     }
 
     layout_dir = repo_root / "graphics/map/layout/grado"
-    cp_git = subprocess.run(
-        ["git", "ls-files", "graphics/map/layout/grado/*.bin"],
-        cwd=repo_root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    stray_bins = [ln.strip() for ln in cp_git.stdout.splitlines() if ln.strip()]
-    if stray_bins:
-        raise M2VerificationError(f"forbidden committed .bin map artifact(s): {stray_bins}")
+    stray_bins: list[str] = []
+    if (repo_root / ".git").exists():
+        cp_git = subprocess.run(
+            ["git", "ls-files", "graphics/map/layout/grado/*.bin"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        stray_bins = [ln.strip() for ln in cp_git.stdout.splitlines() if ln.strip()]
+        if stray_bins:
+            raise M2VerificationError(f"forbidden committed .bin map artifact(s): {stray_bins}")
 
-    # CH-01 (17x12): Village 1 at (5,4), Village 2 at (11,7), Amelia/Duessel/Natasha/Garr spawns.
+    def _bfs_reachable(w: int, h: int, grid: list[list[int]], start: tuple[int, int]) -> set[tuple[int, int]]:
+        sx, sy = start
+        if not (0 <= sx < w and 0 <= sy < h) or tc1[grid[sy][sx]] in impassable:
+            return set()
+        seen = {(sx, sy)}
+        q = [(sx, sy)]
+        while q:
+            cx, cy = q.pop(0)
+            for nx, ny in ((cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)):
+                if 0 <= nx < w and 0 <= ny < h and (nx, ny) not in seen:
+                    if tc1[grid[ny][nx]] not in impassable:
+                        seen.add((nx, ny))
+                        q.append((nx, ny))
+        return seen
+
+    def _validate_chapter(
+        label: str, w: int, h: int, grid: list[list[int]], src_path: Path
+    ) -> dict[str, Any]:
+        coords = _extract_unit_coords(src_path.read_text(encoding="utf-8"))
+        if not coords:
+            raise M2VerificationError(f"{label}: no UnitDefinition coordinates found in {src_path}")
+        by_arr: dict[str, list[tuple[int, int]]] = {}
+        for arr_name, x, y in coords:
+            if not (0 <= x < w and 0 <= y < h):
+                raise M2VerificationError(f"{label} {arr_name}: out-of-bounds spawn ({x},{y}) for {w}x{h}")
+            tid = tc1[grid[y][x]]
+            if tid in impassable:
+                raise M2VerificationError(
+                    f"{label} {arr_name}: spawn ({x},{y}) lands on impassable terrain 0x{tid:02X}"
+                )
+            by_arr.setdefault(arr_name, []).append((x, y))
+        for arr_name, pts in by_arr.items():
+            if not arr_name.endswith("[dynamic]") and len(pts) != len(set(pts)):
+                raise M2VerificationError(f"{label} {arr_name}: duplicate unit coordinates in {pts}")
+        return {"width": w, "height": h, "unit_definitions_checked": len(coords), "arrays": len(by_arr)}
+
+    src_dir = repo_root / "examples/restoration-of-grado/src"
+
+    # CH-01 (17x12): validate every real spawn + villages (5,4)/(11,7) + reachability from Amelia (2,2).
     ch01 = _decode_mar(layout_dir / "CH01.mar", layout_dir / "CH01.json", 17, 12)
+    r01 = _validate_chapter("CH01", 17, 12, ch01, src_dir / "ch01_events.c")
     for x, y, label in [(5, 4, "V1"), (11, 7, "V2")]:
         tid = tc1[ch01[y][x]]
         if tid not in (terrains["TERRAIN_VILLAGE_REGULAR"], terrains["TERRAIN_VILLAGE_CLOSED"], terrains["TERRAIN_HOUSE"]):
             raise M2VerificationError(f"CH01 {label} ({x},{y}) terrain=0x{tid:02X} is not village/house")
-    for x, y, label in [(1, 6, "Amelia"), (2, 5, "Duessel"), (1, 5, "Natasha"), (14, 2, "Garr")]:
-        if tc1[ch01[y][x]] in impassable:
-            raise M2VerificationError(f"CH01 {label} ({x},{y}) sits on impassable terrain 0x{tc1[ch01[y][x]]:02X}")
+    ch01_reach = _bfs_reachable(17, 12, ch01, (2, 2))
+    for lbl, pt in (("V1", (5, 4)), ("V2", (11, 7)), ("Boss Garr", (15, 4))):
+        if pt not in ch01_reach:
+            raise M2VerificationError(f"CH01 Amelia (2,2) cannot traverse to {lbl} {pt}")
 
-    # CH-03 (17x13): Banner capture (8,2), Amelia/Cormag/Kahn/Baldric spawns.
+    # CH-03 (17x13): validate every real spawn + Banner (8,2) + reachability from Amelia (7,10).
     ch03 = _decode_mar(layout_dir / "CH03.mar", layout_dir / "CH03.json", 17, 13)
-    for x, y, label in [(1, 7, "Amelia"), (2, 8, "Cormag"), (7, 8, "Kahn"), (8, 2, "Banner"), (13, 3, "Baldric")]:
-        if tc1[ch03[y][x]] in impassable:
-            raise M2VerificationError(f"CH03 {label} ({x},{y}) sits on impassable terrain 0x{tc1[ch03[y][x]]:02X}")
+    r03 = _validate_chapter("CH03", 17, 13, ch03, src_dir / "ch03_events.c")
+    if tc1[ch03[2][8]] in impassable:
+        raise M2VerificationError(f"CH03 Banner (8,2) sits on impassable terrain 0x{tc1[ch03[2][8]]:02X}")
+    ch03_reach = _bfs_reachable(17, 13, ch03, (7, 10))
+    for lbl, pt in (("Banner", (8, 2)), ("Kahn", (3, 2)), ("Baldric", (8, 1))):
+        if pt not in ch03_reach:
+            raise M2VerificationError(f"CH03 Amelia (7,10) cannot traverse to {lbl} {pt}")
 
-    # CH-04 (18x13): Escape zone (0,3..5), Village (9,5), House (5,10), Chest (14,3), Rein & Hagen.
+    # CH-04 (18x13): validate every real spawn + Escape (0,3..5), Village (9,5), House (5,10), Chest (14,3).
     ch04 = _decode_mar(layout_dir / "CH04.mar", layout_dir / "CH04.json", 18, 13)
+    r04 = _validate_chapter("CH04", 18, 13, ch04, src_dir / "ch04_events.c")
     for y in (3, 4, 5):
         if tc1[ch04[y][0]] in impassable:
             raise M2VerificationError(f"CH04 escape tile (0,{y}) is impassable")
-    for x, y, label in [(9, 5, "Village"), (5, 10, "House"), (14, 3, "Chest"), (3, 6, "Amelia"), (15, 6, "Hagen")]:
-        if tc1[ch04[y][x]] in impassable:
-            raise M2VerificationError(f"CH04 {label} ({x},{y}) sits on impassable terrain 0x{tc1[ch04[y][x]]:02X}")
+    if tc1[ch04[5][9]] != terrains["TERRAIN_VILLAGE_REGULAR"]:
+        raise M2VerificationError(f"CH04 Village (9,5) terrain=0x{tc1[ch04[5][9]]:02X} != TERRAIN_VILLAGE_REGULAR")
+    if tc1[ch04[10][5]] != terrains["TERRAIN_HOUSE"]:
+        raise M2VerificationError(f"CH04 House (5,10) terrain=0x{tc1[ch04[10][5]]:02X} != TERRAIN_HOUSE")
+    if tc1[ch04[3][14]] != terrains["TERRAIN_CHEST_FULL"]:
+        raise M2VerificationError(f"CH04 Chest (14,3) terrain=0x{tc1[ch04[3][14]]:02X} != TERRAIN_CHEST_FULL")
+    ch04_reach = _bfs_reachable(18, 13, ch04, (2, 4))
+    for lbl, pt in (
+        ("Escape (0,3)", (0, 3)),
+        ("Escape (0,4)", (0, 4)),
+        ("Escape (0,5)", (0, 5)),
+        ("Village", (9, 5)),
+        ("House", (5, 10)),
+        ("Chest", (14, 3)),
+        ("Rein", (13, 8)),
+        ("Boss Hagen", (9, 1)),
+    ):
+        if pt not in ch04_reach:
+            raise M2VerificationError(f"CH04 Amelia (2,4) cannot traverse to {lbl} {pt}")
 
     return {
-        "ch01": {"width": 17, "height": 12, "villages": [[5, 4], [11, 7]]},
-        "ch03": {"width": 17, "height": 13, "banner": [8, 2]},
-        "ch04": {"width": 18, "height": 13, "escape_tiles": [[0, 3], [0, 4], [0, 5]]},
-        "stray_bins": [],
+        "ch01": {**r01, "villages": [[5, 4], [11, 7]]},
+        "ch03": {**r03, "banner": [8, 2]},
+        "ch04": {**r04, "escape_tiles": [[0, 3], [0, 4], [0, 5]]},
+        "stray_bins": stray_bins,
     }
 
 
@@ -304,7 +425,7 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         fallback_inc = td / "fallback_inc"
         (fallback_inc / "src/data").mkdir(parents=True, exist_ok=True)
         (fallback_inc / "src/data/chapter_settings.h").write_text(
-            "const struct ROMChapterData gChapterDataTable[0x50] = {\n"
+            "struct ROMChapterData CONST_DATA gChapterDataTable[0x50] = {\n"
             "    [0] = { .chapTitleId = 0 },\n"
             "    [1] = { .chapTitleId = 1 },\n"
             "    [2] = { .chapTitleId = 2 },\n"
@@ -362,6 +483,31 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             encoding="ascii",
         )
 
+        # On 64-bit host, EventListScr is 64-bit while upstream eventinfo.c EvCheck05 uses 32-bit
+        # struct fields; rename only the definition of GetAvailableTileEventCommand so intra-TU calls
+        # from IsThereClosedChestAt/StartAvailableChestTileEvent route through --wrap=GetAvailableTileEventCommand.
+        eventinfo_host = td / "eventinfo_host.c"
+        eventinfo_src = (repo_root / "src/eventinfo.c").read_text(encoding="utf-8")
+        eventinfo_patched, n_rep = re.subn(
+            r"\bint\s+GetAvailableTileEventCommand\s*\(\s*s8\s+x\s*,\s*s8\s+y\s*\)\s*\{",
+            "int GradoHostUnused_GetAvailableTileEventCommand(s8 x, s8 y) {",
+            eventinfo_src,
+            count=1,
+        )
+        if n_rep != 1:
+            raise M2VerificationError("failed to patch host eventinfo wrapper")
+        eventinfo_host.write_text(eventinfo_patched, encoding="utf-8")
+        native_flags_host = td / "native_flags_host.c"
+        native_flags_src = (repo_root / "examples/restoration-of-grado/src/native_flags.c").read_text(encoding="utf-8")
+        native_flags_patched = native_flags_src.replace(
+            '#include "../../../src/eventinfo.c"',
+            f'#include "{eventinfo_host}"',
+        ).replace(
+            '#include "../include/',
+            f'#include "{repo_root / "examples/restoration-of-grado/include"}/',
+        )
+        native_flags_host.write_text(native_flags_patched, encoding="utf-8")
+
         sources = [
             ("harness", repo_root / "examples/restoration-of-grado/m2/test_m2_early_campaign.c"),
             ("ch00", repo_root / "examples/restoration-of-grado/src/ch00_events.c"),
@@ -376,9 +522,11 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             ("native_save_load", repo_root / "examples/restoration-of-grado/src/native_save_load.c"),
             ("bmsave", bmsave_wrapper),
             ("bmsave_lib", repo_root / "src/bmsave-lib.c"),
-            ("native_flags", repo_root / "examples/restoration-of-grado/src/native_flags.c"),
+            ("native_flags", native_flags_host),
             ("bmdifficulty", repo_root / "examples/restoration-of-grado/providers/bmdifficulty.c"),
             ("bmmenu", repo_root / "examples/restoration-of-grado/providers/bmmenu.c"),
+            ("cp_data", repo_root / "examples/restoration-of-grado/providers/cp_data.c"),
+            ("cp_perform", repo_root / "examples/restoration-of-grado/providers/cp_perform.c"),
             ("chapterdata", repo_root / "examples/restoration-of-grado/providers/chapterdata.c"),
             ("chapter_title", repo_root / "examples/restoration-of-grado/providers/chapter_title.c"),
             ("battlequotes", repo_root / "examples/restoration-of-grado/providers/data_battlequotes.c"),
@@ -426,15 +574,46 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         return json.loads(cp_r.stdout.strip())
 
 
+def _run_m2_scenario(
+    gba_playtest: Any,
+    rom_path: Path,
+    resolver: Any,
+    base_dir: Path,
+    name: str,
+    *,
+    sram_in: Path,
+    sram_out: Path | None = None,
+) -> dict[str, dict[str, int]]:
+    sp = base_dir / f"scenarios/{name}.json"
+    fp = base_dir / f"fingerprints/{name}.json"
+    scen = gba_playtest.load_scenario(sp, symbol_resolver=resolver)
+    expected = json.loads(fp.read_text(encoding="utf-8"))
+    actual = gba_playtest.capture(rom_path, scen, sram_image=sram_in, sram_output=sram_out)
+    diffs = gba_playtest.compare_fingerprints(expected, actual, policy="behavior")
+    if diffs:
+        raise M2VerificationError(f"M2 target-ROM scenario {name} mismatch: {'; '.join(diffs[:5])}")
+    return {
+        c["name"]: {pr["address"].lower(): int(pr["value"], 0) for pr in c["probes"]}
+        for c in actual["checkpoints"]
+    }
+
+
 def check_m2_emulator(
     rom_path: Path,
     elf_path: Path,
     *,
     repo_root: Path = REPO_ROOT,
 ) -> dict[str, Any]:
-    """Run live zero-SRAM-patch ARM7TDMI libmGBA progression from blank SRAM:
-    CH-00 -> EventScr_GradoCh00_Ending -> CH-01 Intro localized title VRAM ->
-    EventScr_GradoCh01_Opening (17x12 map, Amelia/Duessel/Natasha/Garr, zero skirmish trap!).
+    """Run complete zero-SRAM-patch ARM7TDMI libmGBA campaign progression from blank SRAM:
+      1. CH-00 -> CH-01 Intro localized title VRAM + 17x12 map + Village 2 Reva recruitment +
+         CH-01 Rout -> CH-02 Prep Save;
+      2. CH-02 Drus defeat + Seize (14,1) -> CH-03 Intro localized title VRAM + 17x13 map -> CH-03 Prep Save;
+      3. CH-03 Cormag Command Banner capture (8,2) -> Faction Switch (WYVERN_KEPT=3) +
+         Baldric withdrawal (BALDRIC_GONE=1) -> Target Suspend -> Cold-boot Resume -> CH-03 Rout (+1500G) ->
+         CH-04 Intro localized title VRAM + 18x13 map -> CH-04 Prep Save;
+      4. CH-04 non-Amelia blue escapes + autonomous Green AI_B_0C civilian western escape via
+         gGreenAiEscapePoints[CHAPTER_L_4] & AiEscapeAction (GRADO_FACT_CIV_01=1) ->
+         Target Suspend -> Cold-boot Resume -> Amelia Escape -> CH-05 (CHAPTER_L_5 == 6, CH00..CH04 cleared!).
     """
     playtest_dir = repo_root / "tools/gba-playtest"
     if str(playtest_dir) not in sys.path:
@@ -446,79 +625,142 @@ def check_m2_emulator(
         raise M2VerificationError(f"missing ROM or ELF: {rom_path} / {elf_path}")
 
     resolver = probe_bindings.ElfSymbolResolver(elf_path)
+    m1_dir = repo_root / "examples/restoration-of-grado/m1"
+    m2_dir = repo_root / "examples/restoration-of-grado/m2"
 
     with tempfile.TemporaryDirectory(prefix="grado-m2-emu-") as td_str:
         td = Path(td_str)
         blank_sram = td / "blank.sav"
         blank_sram.write_bytes(b"\xFF" * 0x8000)
 
-        m1_ch00_clear = repo_root / "examples/restoration-of-grado/m1/scenarios/grado-m1-ch00-clear-to-ch02-prep.json"
-        if not m1_ch00_clear.is_file():
-            raise M2VerificationError(f"missing M1 CH-00 clear input template: {m1_ch00_clear}")
-        raw_scen = json.loads(m1_ch00_clear.read_text(encoding="utf-8"))
-        intro_cp = next(c for c in raw_scen["checkpoints"] if "intro" in c["name"])
-        final_cp = raw_scen["checkpoints"][-1]
-        m2_scen_doc = dict(raw_scen)
-        m2_scen_doc["name"] = "grado-m2-ch00-to-ch01-live"
-        m2_scen_doc["checkpoints"] = [
-                {
-                    "name": "ch01_intro_grado_title",
-                    "frame": intro_cp["frame"],
-                    "framebuffer": True,
-                    "probes": [
-                        {"address": "gPlaySt+0x0E", "size": 1},     # chapterIndex == CHAPTER_L_1 (1)
-                        {"address": "0x0300525C", "size": 4},       # GRADO_FLAG_CH00_CLEAR bit (0x10)
-                        {"address": "0x06005000", "size": 4},       # Tile 0 col 0 MUST be blank (0)
-                        {"address": "0x06005110", "size": 4},       # Localized Grado CH-01 title pixels (!= 0)
-                        {"address": "0x06005190", "size": 4},       # Localized Grado CH-01 title pixels (!= 0)
-                    ],
-                },
-                {
-                    "name": "ch01_active",
-                    "frame": final_cp["frame"],
-                    "framebuffer": True,
-                    "probes": [
-                        {"address": "gPlaySt+0x0E", "size": 1},     # chapterIndex == 1
-                        {"address": "gBmMapSize", "size": 4},       # (17, 12)
-                        {"address": "gUnitArrayBlue+0x08", "size": 1},  # Amelia level
-                        {"address": "gUnitArrayRed+0x08", "size": 1},   # CH-01 enemy level
-                    ],
-                },
-            ]
-        scen_path = td / "ch00_to_ch01.json"
-        scen_path.write_text(json.dumps(m2_scen_doc), encoding="utf-8")
-        scen = gba_playtest.load_scenario(scen_path, symbol_resolver=resolver)
-        cap = gba_playtest.capture(rom_path, scen, sram_image=blank_sram)
-        by_cp = {
-            c["name"]: {pr["address"].lower(): int(pr["value"], 0) for pr in c["probes"]}
-            for c in cap["checkpoints"]
-        }
-        intro = by_cp["ch01_intro_grado_title"]
-        active = by_cp["ch01_active"]
-        ch_idx = active["gplayst+0x0e"]
-        map_sz = active["gbmmapsize"]
-        map_w = map_sz & 0xFFFF
-        map_h = (map_sz >> 16) & 0xFFFF
-        if intro["gplayst+0x0e"] != 1 or ch_idx != 1:
-            raise M2VerificationError(
-                f"CH-00 clear landed on chapter intro={intro['gplayst+0x0e']} active={ch_idx} (expected CHAPTER_L_1 == 1)"
-            )
-        if intro["0x06005000"] != 0 or intro["0x06005110"] == 0 or intro["0x06005190"] == 0:
-            raise M2VerificationError(
-                f"CH-01 Grado title VRAM invalid: tile0=0x{intro['0x06005000']:08X} "
-                f"w1=0x{intro['0x06005110']:08X} w2=0x{intro['0x06005190']:08X}"
-            )
-        if (map_w, map_h) != (17, 12):
-            raise M2VerificationError(f"CH-01 live map size {(map_w, map_h)} != (17, 12)")
+        # 1. Blank SRAM -> CH-00 -> CH-01 (Reva + Rout) -> CH-02 Prep Save
+        ch02_prep_sav = td / "ch02_prep.sav"
+        cp_01 = _run_m2_scenario(
+            gba_playtest, rom_path, resolver, m1_dir,
+            "grado-m1-ch00-clear-to-ch02-prep", sram_in=blank_sram, sram_out=ch02_prep_sav,
+        )
+        ch01_intro = cp_01["ch01_intro_grado_title"]
+        ch01_reva = cp_01["ch01_reva_recruited"]
+        ch01_map_w = ch01_intro["gbmmapsize"] & 0xFFFF
+        ch01_map_h = (ch01_intro["gbmmapsize"] >> 16) & 0xFFFF
+        if (
+            ch01_intro["gplayst+0x0e"] != 1
+            or (ch01_map_w, ch01_map_h) != (17, 12)
+            or ch01_intro["0x06005000"] != 0
+            or ch01_intro["0x06005110"] == 0
+            or ch01_intro["0x06005190"] == 0
+            or ch01_reva["gplayst+0x08"] != 500
+            or ch01_reva["gunitarrayblue+0xe0"] != 2
+        ):
+            raise M2VerificationError("CH-01 live title VRAM / 17x12 map / Reva recruitment check failed")
+
+        # 2. CH-02 Seize -> CH-03 Intro VRAM -> CH-03 Prep Save
+        ch02_sus_sav = td / "ch02_sus.sav"
+        _run_m2_scenario(
+            gba_playtest, rom_path, resolver, m1_dir,
+            "grado-m1-ch02-seize-ending-suspend", sram_in=ch02_prep_sav, sram_out=ch02_sus_sav,
+        )
+        ch03_prep_sav = td / "ch03_prep.sav"
+        cp_02 = _run_m2_scenario(
+            gba_playtest, rom_path, resolver, m1_dir,
+            "grado-m1-ch02-seize-ending-resume", sram_in=ch02_sus_sav, sram_out=ch03_prep_sav,
+        )
+        ch03_intro = cp_02["ch03_intro_grado_title"]
+        if (
+            ch03_intro["gplayst+0x0e"] != 3
+            or ch03_intro["0x06005000"] != 0
+            or ch03_intro["0x06005110"] == 0
+        ):
+            raise M2VerificationError("CH-03 live title VRAM check failed")
+
+        # 3. CH-03 Banner Capture -> Faction Switch + Baldric Withdrawal -> Suspend -> Resume -> CH-04 Prep Save
+        ch03_sus_sav = td / "ch03_sus.sav"
+        cp_03s = _run_m2_scenario(
+            gba_playtest, rom_path, resolver, m2_dir,
+            "grado-m2-ch03-play-suspend", sram_in=ch03_prep_sav, sram_out=ch03_sus_sav,
+        )
+        c3_t1 = cp_03s["ch03_turn1_active"]
+        c3_ban = cp_03s["ch03_banner_faction_baldric_withdrawn"]
+        if (
+            c3_t1["gbmmapsize"] != ((13 << 16) | 17)
+            or ((c3_ban["0x0300525a"] >> 1) & 3) != 3  # WYVERN_KEPT == 3
+            or (c3_ban["0x03005266"] & 0x10) != 0x10   # CH03_OMEN == 1
+            or (c3_ban["0x03005267"] & 0x40) != 0x40   # BALDRIC_GONE == 1
+        ):
+            raise M2VerificationError("CH-03 live Banner capture / Faction Switch / Baldric withdrawal failed")
+
+        ch04_prep_sav = td / "ch04_prep.sav"
+        cp_03r = _run_m2_scenario(
+            gba_playtest, rom_path, resolver, m2_dir,
+            "grado-m2-ch03-resume-to-ch04-prep", sram_in=ch03_sus_sav, sram_out=ch04_prep_sav,
+        )
+        c3_res = cp_03r["ch03_resumed"]
+        ch04_intro = cp_03r["ch04_intro_grado_title"]
+        if (
+            c3_res["gplayst+0x0e"] != 3
+            or ((c3_res["0x0300525a"] >> 1) & 3) != 3
+            or (c3_res["0x03005267"] & 0x40) != 0x40
+            or ch04_intro["gplayst+0x0e"] != 4
+            or ch04_intro["gplayst+0x08"] != 3500
+            or (ch04_intro["0x0300525c"] & 0xF0) != 0xF0
+            or ch04_intro["0x06005000"] != 0
+            or ch04_intro["0x06005110"] == 0
+        ):
+            raise M2VerificationError("CH-03 Resume / Clear -> CH-04 Intro VRAM check failed")
+
+        # 4. CH-04 Live Green AI_B_0C Civilian Escape -> Suspend -> Resume -> Amelia Escape -> CH-05!
+        ch04_sus_sav = td / "ch04_sus.sav"
+        cp_04s = _run_m2_scenario(
+            gba_playtest, rom_path, resolver, m2_dir,
+            "grado-m2-ch04-play-suspend", sram_in=ch04_prep_sav, sram_out=ch04_sus_sav,
+        )
+        c4_t1 = cp_04s["ch04_turn1_active"]
+        c4_esc = cp_04s["ch04_after_green_ai_escape"]
+        if (
+            c4_t1["gbmmapsize"] != ((13 << 16) | 18)
+            or (c4_esc["0x0300525a"] & 0x08) != 0x08   # GRADO_FACT_CIV_01 == 1 via native AiEscapeAction!
+            or (c4_esc["gunitarrayblue+0x54"] & 0x00010001) != 0x00010001  # US_BIT16 | US_HIDDEN preserved!
+        ):
+            raise M2VerificationError("CH-04 live Green AI escape or blue escape tile clearing failed")
+
+        cp_04r = _run_m2_scenario(
+            gba_playtest, rom_path, resolver, m2_dir,
+            "grado-m2-ch04-resume-to-ch05", sram_in=ch04_sus_sav,
+        )
+        c4_res = cp_04r["ch04_resumed"]
+        c4_clr = cp_04r["ch04_cleared_to_ch05"]
+        if (
+            c4_res["gplayst+0x0e"] != 4
+            or (c4_res["0x0300525a"] & 0x08) != 0x08
+            or c4_clr["gplayst+0x0e"] != 6             # CHAPTER_L_5 == 6!
+            or (c4_clr["0x0300525c"] & 0x01F0) != 0x01F0  # CH-00..CH-04 ALL CLEARED!
+            or (c4_clr["0x03005267"] & 0x40) != 0x40
+        ):
+            raise M2VerificationError("CH-04 Resume -> Escape Victory -> CH-05 check failed")
 
         return {
             "status": "ok",
-            "live_chapter_index": ch_idx,
-            "live_map_size": [map_w, map_h],
-            "ch01_title_vram_words": [f"0x{intro['0x06005110']:08X}", f"0x{intro['0x06005190']:08X}"],
-            "ch00_clear_word": f"0x{intro['0x0300525c']:08X}",
-            "amelia_level": active["gunitarrayblue+0x08"],
-            "ch01_enemy0_level": active["gunitarrayred+0x08"],
+            "live_chain": "blank_sram -> CH-00 -> CH-01 -> CH-02 -> CH-03 -> CH-04 -> CH-05",
+            "ch01": {
+                "map_size": [ch01_map_w, ch01_map_h],
+                "title_vram": [f"0x{ch01_intro['0x06005110']:08X}", f"0x{ch01_intro['0x06005190']:08X}"],
+                "reva_level": ch01_reva["gunitarrayblue+0xe0"],
+            },
+            "ch03": {
+                "map_size": [17, 13],
+                "title_vram": f"0x{ch03_intro['0x06005110']:08X}",
+                "wyvern_kept": (c3_ban["0x0300525a"] >> 1) & 3,
+                "baldric_gone": 1,
+                "suspend_resume_verified": True,
+            },
+            "ch04": {
+                "map_size": [18, 13],
+                "title_vram": f"0x{ch04_intro['0x06005110']:08X}",
+                "green_ai_civ01_evacuated": 1,
+                "suspend_resume_verified": True,
+                "next_chapter_index": c4_clr["gplayst+0x0e"],
+                "all_five_clear_mask": f"0x{c4_clr['0x0300525c']:04X}",
+            },
         }
 
 

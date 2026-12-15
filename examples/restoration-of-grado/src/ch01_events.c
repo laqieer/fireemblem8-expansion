@@ -651,10 +651,12 @@ void GradoCh01_CheckBossDamagedAggro(void)
     }
 
     /* Trigger X6 Residue Omen once when any blue unit enters Manhattan distance <= 2 of X6. */
-    if (!CheckFlag(EVFLAG_TMP(16)))
+    if (!CheckFlag(EVFLAG_TMP(16))
+        && gActiveUnit != NULL
+        && UNIT_FACTION(gActiveUnit) == FACTION_BLUE)
     {
         residue = GetUnitFromCharId(GRADO_CHAR_CH01_RESIDUE_SOLDIER);
-        if (residue != NULL && (residue->state & US_DEAD) == 0 && gActiveUnit != NULL)
+        if (residue != NULL && (residue->state & US_DEAD) == 0)
         {
             int dx = gActiveUnit->xPos - residue->xPos;
             int dy = gActiveUnit->yPos - residue->yPos;
@@ -881,6 +883,10 @@ static CONST_DATA EventListScr sGradoCh01MiscEvents[] = {
     END_MAIN
 };
 
+static CONST_DATA EventListScr sGradoCh01EmptyEvents[] = {
+    END_MAIN
+};
+
 static CONST_DATA u8 sGradoCh01Traps[] = { 0 };
 
 CONST_DATA struct ChapterEventGroup gGradoCh01Events = {
@@ -888,9 +894,9 @@ CONST_DATA struct ChapterEventGroup gGradoCh01Events = {
     .characterBasedEvents = sGradoCh01CharacterEvents,
     .locationBasedEvents = sGradoCh01LocationEvents,
     .miscBasedEvents = sGradoCh01MiscEvents,
-    .specialEventsWhenUnitSelected = NULL,
-    .specialEventsWhenDestSelected = NULL,
-    .specialEventsAfterUnitMoved = NULL,
+    .specialEventsWhenUnitSelected = sGradoCh01EmptyEvents,
+    .specialEventsWhenDestSelected = sGradoCh01EmptyEvents,
+    .specialEventsAfterUnitMoved = sGradoCh01EmptyEvents,
     .tutorialEvents = NULL,
     .traps = sGradoCh01Traps,
     .extraTrapsInHard = sGradoCh01Traps,

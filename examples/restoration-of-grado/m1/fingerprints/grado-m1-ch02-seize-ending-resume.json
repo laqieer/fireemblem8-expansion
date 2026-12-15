@@ -7,7 +7,7 @@
         {
           "address": "gPlaySt+0x08",
           "size": 4,
-          "value": "0x000005dc"
+          "value": "0x000007d0"
         },
         {
           "address": "gPlaySt+0x0E",
@@ -22,7 +22,7 @@
         {
           "address": "gUnitArrayBlue+0x58",
           "size": 4,
-          "value": "0x29290a04"
+          "value": "0x2a2a0a04"
         },
         {
           "address": "gUnitArrayRed+0x178",
@@ -42,12 +42,12 @@
         {
           "address": "0x0300525c",
           "size": 1,
-          "value": "0x10"
+          "value": "0x30"
         },
         {
           "address": "0x03005266",
           "size": 1,
-          "value": "0x08"
+          "value": "0x0c"
         },
         {
           "address": "0x03005268",
@@ -57,13 +57,13 @@
       ]
     },
     {
-      "frame": 35342,
+      "frame": 39312,
       "name": "t8_duessel_on_dais_before_seize",
       "probes": [
         {
           "address": "gPlaySt+0x08",
           "size": 4,
-          "value": "0x000005dc"
+          "value": "0x000007d0"
         },
         {
           "address": "gPlaySt+0x0E",
@@ -73,12 +73,12 @@
         {
           "address": "gPlaySt+0x10",
           "size": 2,
-          "value": "0x0008"
+          "value": "0x0009"
         },
         {
           "address": "gUnitArrayBlue+0x58",
           "size": 4,
-          "value": "0x292a010e"
+          "value": "0x162a010e"
         },
         {
           "address": "gUnitArrayRed+0x178",
@@ -98,12 +98,12 @@
         {
           "address": "0x0300525c",
           "size": 1,
-          "value": "0x10"
+          "value": "0x30"
         },
         {
           "address": "0x03005266",
           "size": 1,
-          "value": "0x08"
+          "value": "0x0c"
         },
         {
           "address": "0x03005268",
@@ -113,13 +113,49 @@
       ]
     },
     {
-      "frame": 40647,
+      "frame": 39527,
+      "name": "ch03_intro_grado_title",
+      "probes": [
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1,
+          "value": "0x03"
+        },
+        {
+          "address": "0x0300525c",
+          "size": 1,
+          "value": "0x70"
+        },
+        {
+          "address": "0x06005000",
+          "size": 4,
+          "value": "0x00000000"
+        },
+        {
+          "address": "0x06005110",
+          "size": 4,
+          "value": "0x8888effe"
+        },
+        {
+          "address": "0x06005150",
+          "size": 4,
+          "value": "0x8888effe"
+        }
+      ]
+    },
+    {
+      "frame": 40252,
       "name": "ch02_ending_cleared_to_ch03",
       "probes": [
         {
+          "address": "gBmMapSize",
+          "size": 4,
+          "value": "0x000d0011"
+        },
+        {
           "address": "gPlaySt+0x08",
           "size": 4,
-          "value": "0x000005dc"
+          "value": "0x000007d0"
         },
         {
           "address": "gPlaySt+0x0E",
@@ -127,19 +163,9 @@
           "value": "0x03"
         },
         {
-          "address": "gPlaySt+0x10",
-          "size": 2,
-          "value": "0x0001"
-        },
-        {
-          "address": "gUnitArrayBlue+0x58",
-          "size": 4,
-          "value": "0x2a2a01ff"
-        },
-        {
-          "address": "gUnitArrayRed+0x178",
-          "size": 4,
-          "value": "0x1414060e"
+          "address": "gPlaySt+0x14",
+          "size": 1,
+          "value": "0x10"
         },
         {
           "address": "0x03005252",
@@ -154,12 +180,12 @@
         {
           "address": "0x0300525c",
           "size": 1,
-          "value": "0x50"
+          "value": "0x70"
         },
         {
           "address": "0x03005266",
           "size": 1,
-          "value": "0x08"
+          "value": "0x0c"
         },
         {
           "address": "0x03005268",

@@ -221,30 +221,38 @@ class GradoM1VerticalSliceTests(unittest.TestCase):
                 for cp in data["checkpoints"]
             }
 
-        # 1. CH-00 clear -> CH-02 Intro Grado title VRAM + CH-02 Prep (1500G + Reva + Omen)
+        # 1. CH-00 -> CH-01 (title VRAM + Reva) -> CH-02 Intro Grado title VRAM + CH-02 Prep (2000G + Reva + Omen)
+        ch01_intro = loaded["grado-m1-ch00-clear-to-ch02-prep"]["ch01_intro_grado_title"]
+        ch01_reva = loaded["grado-m1-ch00-clear-to-ch02-prep"]["ch01_reva_recruited"]
         intro = loaded["grado-m1-ch00-clear-to-ch02-prep"]["ch02_intro_grado_title"]
         prep_ent = loaded["grado-m1-ch00-clear-to-ch02-prep"]["ch02_prep_entered"]
+        self.assertEqual(ch01_intro["gplayst+0x0e"], 1)
+        self.assertEqual(ch01_intro["gbmmapsize"], (12 << 16) | 17)
+        self.assertEqual(ch01_intro["0x06005000"], 0)
+        self.assertNotEqual(ch01_intro["0x06005110"], 0)
+        self.assertEqual(ch01_reva["gplayst+0x08"], 500)
+        self.assertEqual(ch01_reva["gunitarrayblue+0xe0"], 2)
         self.assertEqual(intro["gplayst+0x0e"], 2)
-        self.assertEqual(intro["0x0300525c"] & 0x10, 0x10)
+        self.assertEqual(intro["0x0300525c"] & 0x30, 0x30)
         self.assertEqual(intro["0x0300525f"] & 0x04, 0x04)
         self.assertEqual(intro["0x06005000"], 0)
         self.assertNotEqual(intro["0x060050d0"], 0)
-        self.assertEqual(prep_ent["gplayst+0x08"], 1500)
+        self.assertEqual(prep_ent["gplayst+0x08"], 2000)
         self.assertEqual(prep_ent["gplayst+0x14"] & 0x10, 0x10)
-        self.assertEqual(prep_ent["0x0300525c"] & 0x10, 0x10)
+        self.assertEqual(prep_ent["0x0300525c"] & 0x30, 0x30)
         self.assertEqual(prep_ent["0x0300525f"] & 0x04, 0x04)
         self.assertGreaterEqual(prep_ent["gunitarrayblue+0x08"], 1)
         self.assertGreaterEqual(prep_ent["gunitarrayblue+0x50"], 8)
         self.assertGreaterEqual(prep_ent["gunitarrayblue+0x98"], 1)
         self.assertEqual(prep_ent["gunitarrayblue+0xe0"], 2)
 
-        # 2. Cold-boot Prep reload keeps 1500G (no double grant!) & preserves CH00 clear/omen flags + title VRAM
+        # 2. Cold-boot Prep reload keeps 2000G (no double grant!) & preserves CH00/CH01 clear flags + title VRAM
         sm_vram = loaded["grado-m1-ch02-prep-reload-idempotent"]["savemenu_grado_title_vram"]
         pr_ok = loaded["grado-m1-ch02-prep-reload-idempotent"]["after_prep_reload_no_double_gold"]
         self.assertEqual(sm_vram["0x06016800"], 0)
         self.assertEqual(sm_vram["0x060168d0"], intro["0x060050d0"])
-        self.assertEqual(pr_ok["gplayst+0x08"], 1500)
-        self.assertEqual(pr_ok["0x0300525c"] & 0x10, 0x10)
+        self.assertEqual(pr_ok["gplayst+0x08"], 2000)
+        self.assertEqual(pr_ok["0x0300525c"] & 0x30, 0x30)
         self.assertEqual(pr_ok["0x0300525f"] & 0x04, 0x04)
         self.assertEqual(pr_ok["0x03005270"] & 0x2000, 0x2000)
 

@@ -3,17 +3,25 @@
 #include "bmunit.h"
 #include "eventinfo.h"
 #include "constants/chapters.h"
+#include "constants/event-flags.h"
 #include "../include/grado_campaign_state.h"
 #include "../include/grado_roster.h"
 #include "../include/grado_state_internal.h"
 
+extern CONST_DATA EventScr EventScr_GradoCh04_OpenChest[] __attribute__((weak));
+void GradoNative_StartAvailableTileEvent(s8 x, s8 y);
+
 #define ResetPermanentFlags GradoNative_ResetPermanentFlags
 #define IsCharacterForceDeployed_ GradoNative_IsCharacterForceDeployed_
 #define DisplayDefeatTalkForPid GradoNative_DisplayDefeatTalkForPid
+#define StartAvailableTileEvent GradoNative_StartAvailableTileEvent
+#define StartAvailableChestTileEvent GradoNative_StartAvailableChestTileEvent
 #include "../../../src/eventinfo.c"
 #undef ResetPermanentFlags
 #undef IsCharacterForceDeployed_
 #undef DisplayDefeatTalkForPid
+#undef StartAvailableTileEvent
+#undef StartAvailableChestTileEvent
 
 void ResetPermanentFlags(void)
 {
@@ -74,4 +82,33 @@ void DisplayDefeatTalkForPid(u8 pid)
         GradoState_WriteSymbol(GRADO_STATE_RETREAT_KNOLL, gPlaySt.chapterIndex, 1);
     else if (pid == GRADO_CHAR_CORMAG)
         GradoState_WriteSymbol(GRADO_STATE_RETREAT_CORMAG, gPlaySt.chapterIndex, 1);
+    else if (pid == GRADO_CHAR_BALDRIC && gPlaySt.chapterIndex == CHAPTER_L_3)
+        GradoState_WriteSymbol(GRADO_FLAG_CH03_BALDRIC_GONE, CHAPTER_L_3, 1);
+}
+
+void StartAvailableTileEvent(s8 x, s8 y)
+{
+    const EventScr * ch04ChestScr = EventScr_GradoCh04_OpenChest;
+
+    if (gPlaySt.chapterIndex == CHAPTER_L_4
+        && x == 14
+        && y == 3
+        && GetBattleMapKind() != BATTLEMAP_KIND_SKIRMISH
+        && ch04ChestScr != NULL
+        && !CheckFlag(EVFLAG_TMP(27)))
+    {
+        ClearActiveEventRegistry();
+        SetFlag(EVFLAG_TMP(27));
+        RegisterEventActivation((u32)(uintptr_t)ch04ChestScr, EVFLAG_TMP(27));
+        CallEvent((const u16 *)ch04ChestScr, EV_EXEC_CUTSCENE);
+        return;
+    }
+
+    GradoNative_StartAvailableTileEvent(x, y);
+}
+
+void StartAvailableChestTileEvent(s8 x, s8 y)
+{
+    if (IsThereClosedChestAt(x, y))
+        StartAvailableTileEvent(x, y);
 }

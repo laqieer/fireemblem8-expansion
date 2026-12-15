@@ -388,7 +388,7 @@ def check_native_c_suite(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         fallback_inc = td / "fallback_inc"
         (fallback_inc / "src/data").mkdir(parents=True, exist_ok=True)
         (fallback_inc / "src/data/chapter_settings.h").write_text(
-            'const struct ROMChapterData gChapterDataTable[0x50] = {\n'
+            'struct ROMChapterData CONST_DATA gChapterDataTable[0x50] = {\n'
             '    [0] = { .chapTitleId = 0 },\n'
             '    [2] = { .chapTitleId = 2 },\n'
             '};\n',
@@ -557,31 +557,40 @@ def check_ch02_emulator(
         blank = td / "blank.sav"
         blank.write_bytes(b"\xFF" * 0x8000)
 
-        # 1. Real CH-00 clear from blank SRAM -> EventScr_GradoCh00_Ending -> CH-02 Prep Save!
+        # 1. Real CH-00 -> CH-01 (Reva recruitment + Rout) -> CH-02 Prep Save from blank SRAM!
         prep_sav = td / "ch02_prep_real.sav"
         cp_c0 = _run_and_compare_scenario(
             gba_playtest, rom_path, resolver, m1_dir,
             "grado-m1-ch00-clear-to-ch02-prep", sram_in=blank, sram_out=prep_sav,
         )
+        ch01_intro = cp_c0["ch01_intro_grado_title"]
+        ch01_reva = cp_c0["ch01_reva_recruited"]
         intro = cp_c0["ch02_intro_grado_title"]
         prep_ent = cp_c0["ch02_prep_entered"]
         if (
-            intro["gplayst+0x0e"] != 2
-            or (intro["0x0300525c"] & 0x10) != 0x10
+            ch01_intro["gplayst+0x0e"] != 1
+            or ch01_intro["gbmmapsize"] != ((12 << 16) | 17)
+            or (ch01_intro["0x0300525c"] & 0x10) != 0x10
+            or ch01_intro["0x06005000"] != 0
+            or ch01_intro["0x06005110"] == 0
+            or ch01_reva["gplayst+0x08"] != 500
+            or ch01_reva["gunitarrayblue+0xe0"] != 2
+            or intro["gplayst+0x0e"] != 2
+            or (intro["0x0300525c"] & 0x30) != 0x30
             or (intro["0x0300525f"] & 0x04) != 0x04
             or intro["0x06005000"] != 0
             or intro["0x060050d0"] == 0
-            or prep_ent["gplayst+0x08"] != 1500
+            or prep_ent["gplayst+0x08"] != 2000
             or (prep_ent["gplayst+0x14"] & 0x10) != 0x10
-            or (prep_ent["0x0300525c"] & 0x10) != 0x10
+            or (prep_ent["0x0300525c"] & 0x30) != 0x30
             or (prep_ent["0x0300525f"] & 0x04) != 0x04
             or (prep_ent["0x03005270"] & 0x2000) != 0x2000
             or prep_ent["gunitarrayblue+0x08"] == 0
             or prep_ent["gunitarrayblue+0x50"] == 0
             or prep_ent["gunitarrayblue+0x98"] == 0
-            or prep_ent["gunitarrayblue+0xe0"] == 0
+            or prep_ent["gunitarrayblue+0xe0"] != 2
         ):
-            raise M1VerificationError("CH-00 -> CH-02 Prep transition or Grado title VRAM check failed")
+            raise M1VerificationError("CH-00 -> CH-01 -> CH-02 Prep transition or Grado title VRAM check failed")
 
         # 2. Cold-boot reload of CH-02 Prep Save -> SaveMenu Grado title VRAM + no 1,500G double-grant!
         cp_pr = _run_and_compare_scenario(
@@ -594,9 +603,9 @@ def check_ch02_emulator(
             sm_vram["0x06016800"] != 0
             or sm_vram["0x060168d0"] != intro["0x060050d0"]
             or pr_ok["gplayst+0x0e"] != 2
-            or pr_ok["gplayst+0x08"] != 1500
+            or pr_ok["gplayst+0x08"] != 2000
             or (pr_ok["gplayst+0x14"] & 0x10) != 0x10
-            or (pr_ok["0x0300525c"] & 0x10) != 0x10
+            or (pr_ok["0x0300525c"] & 0x30) != 0x30
             or (pr_ok["0x0300525f"] & 0x04) != 0x04
             or (pr_ok["0x03005270"] & 0x2000) != 0x2000
             or pr_ok["gbmst+0x14"] != 5
@@ -658,7 +667,7 @@ def check_ch02_emulator(
         if (
             cp_rr["gplayst+0x0e"] != 2
             or cp_rr["gplayst+0x10"] != 4
-            or cp_rr["gplayst+0x08"] != 1500
+            or cp_rr["gplayst+0x08"] != 2000
             or ((cp_rr["0x03005254"] >> 6) & 3) != 1
             or ((cp_rr["0x03005259"] >> 7) & 1) != 1
             or (cp_rr["gunitarrayblue+0x9c"] & 0x4) != 0x4
@@ -680,14 +689,14 @@ def check_ch02_emulator(
         if (
             ((sz_dais["gunitarrayred+0x178"] >> 24) & 0xFF) != 0
             or sz_end["gplayst+0x0e"] != 3
-            or (sz_end["0x0300525c"] & 0x50) != 0x50
+            or (sz_end["0x0300525c"] & 0x70) != 0x70
         ):
             raise M1VerificationError("CH-02 Seize victory / EventScr_GradoCh02_Ending check failed")
 
     return {
         "status": "ok",
-        "ch00_clear_to_ch02_prep_gold": 1500,
-        "prep_reload_gold": 1500,
+        "ch00_clear_to_ch02_prep_gold": 2000,
+        "prep_reload_gold": 2000,
         "title_vram_matches_intro_and_savemenu": True,
         "retire_suspend_resume": {"turn": 4, "legitimacy": 1, "natasha_retired": 1},
         "seize_ending_next_chapter": 3,

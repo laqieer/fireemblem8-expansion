@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -29,11 +31,85 @@ class GradoM2EarlyCampaignTests(unittest.TestCase):
         report = mod.check_maps(ROOT)
         self.assertEqual(report["ch01"]["width"], 17)
         self.assertEqual(report["ch01"]["height"], 12)
+        self.assertGreaterEqual(report["ch01"]["unit_definitions_checked"], 39)
         self.assertEqual(report["ch03"]["width"], 17)
         self.assertEqual(report["ch03"]["height"], 13)
+        self.assertGreaterEqual(report["ch03"]["unit_definitions_checked"], 30)
         self.assertEqual(report["ch04"]["width"], 18)
         self.assertEqual(report["ch04"]["height"], 13)
+        self.assertGreaterEqual(report["ch04"]["unit_definitions_checked"], 45)
         self.assertEqual(report["stray_bins"], [])
+
+    def test_m2_maps_negative_control_rejects_impassable_spawn(self) -> None:
+        mod = _load_verify_m2()
+        ch01_src = (ROOT / "examples/restoration-of-grado/src/ch01_events.c").read_text(encoding="utf-8")
+        # Move Amelia's real CH-01 spawn (2,2) onto CH01.mar impassable thicket (4,1)
+        # using reordered yPosition-before-xPosition and hex literals (4934564724).
+        bad_src, replaced = re.subn(
+            r"\.xPosition\s*=\s*2\s*,\s*\.yPosition\s*=\s*2",
+            ".yPosition = 0x1, .xPosition = 0x4",
+            ch01_src,
+            count=1,
+        )
+        self.assertEqual(replaced, 1)
+        with tempfile.TemporaryDirectory(prefix="grado-m2-badmap-") as td_str:
+            td = Path(td_str)
+            (td / "include").symlink_to(ROOT / "include")
+            gmap = td / "graphics/map"
+            gmap.mkdir(parents=True)
+            (gmap / "TileConfiguration1.S").symlink_to(ROOT / "graphics/map/TileConfiguration1.S")
+            (gmap / "layout").symlink_to(ROOT / "graphics/map/layout")
+            src_dir = td / "examples/restoration-of-grado/src"
+            src_dir.mkdir(parents=True)
+            (src_dir / "ch01_events.c").write_text(bad_src, encoding="utf-8")
+            (src_dir / "ch03_events.c").symlink_to(ROOT / "examples/restoration-of-grado/src/ch03_events.c")
+            (src_dir / "ch04_events.c").symlink_to(ROOT / "examples/restoration-of-grado/src/ch04_events.c")
+            with self.assertRaisesRegex(mod.M2VerificationError, "impassable terrain"):
+                mod.check_maps(td)
+            # Also verify an out-of-bounds spawn is rejected.
+            oob_src, replaced_oob = re.subn(
+                r"\.xPosition\s*=\s*2\s*,\s*\.yPosition\s*=\s*2",
+                ".xPosition = 99, .yPosition = 2",
+                ch01_src,
+                count=1,
+            )
+            self.assertEqual(replaced_oob, 1)
+            (src_dir / "ch01_events.c").write_text(oob_src, encoding="utf-8")
+            with self.assertRaisesRegex(mod.M2VerificationError, "out-of-bounds"):
+                mod.check_maps(td)
+
+    def test_cp_perform_provider_binds_overridden_escape_action(self) -> None:
+        arm_gcc = shutil.which("arm-none-eabi-gcc")
+        arm_readelf = shutil.which("arm-none-eabi-readelf")
+        if not arm_gcc or not arm_readelf:
+            self.skipTest("arm-none-eabi-gcc / readelf unavailable on host-only runner")
+        with tempfile.TemporaryDirectory(prefix="grado-m2-cpperf-") as td_str:
+            obj = Path(td_str) / "cp_perform.o"
+            subprocess.check_call(
+                [
+                    arm_gcc,
+                    "-mcpu=arm7tdmi",
+                    "-mthumb",
+                    "-mthumb-interwork",
+                    "-std=gnu11",
+                    "-fgnu89-inline",
+                    "-ffreestanding",
+                    "-DMODERN=1",
+                    "-DNONMATCHING=1",
+                    "-DBUGFIX=1",
+                    "-I",
+                    str(ROOT / "include"),
+                    "-I",
+                    str(ROOT),
+                    "-c",
+                    str(ROOT / "examples/restoration-of-grado/providers/cp_perform.c"),
+                    "-o",
+                    str(obj),
+                ]
+            )
+            relocs = subprocess.check_output([arm_readelf, "-rW", str(obj)], text=True)
+            self.assertRegex(relocs, r"R_ARM_ABS32\s+[0-9a-fA-F]+\s+AiEscapeAction\b")
+            self.assertNotRegex(relocs, r"R_ARM_ABS32\s+[0-9a-fA-F]+\s+GradoNative_AiEscapeAction\b")
 
     def test_m2_six_authored_portraits_and_trns_negative_control(self) -> None:
         mod = _load_verify_m2()
@@ -91,12 +167,75 @@ class GradoM2EarlyCampaignTests(unittest.TestCase):
             ],
         )
 
+    def test_m2_live_emulator_baselines_cover_ch03_ch04_suspend_resume_and_omit_rom_pointers(self) -> None:
+        m2_dir = ROOT / "examples/restoration-of-grado/m2"
+        scen_dir = m2_dir / "scenarios"
+        fp_dir = m2_dir / "fingerprints"
+        required = (
+            "grado-m2-ch03-play-suspend",
+            "grado-m2-ch03-resume-to-ch04-prep",
+            "grado-m2-ch04-play-suspend",
+            "grado-m2-ch04-resume-to-ch05",
+        )
+        loaded: dict[str, dict[str, dict[str, int]]] = {}
+        for name in required:
+            self.assertTrue((scen_dir / f"{name}.json").is_file(), f"missing M2 scenario: {name}")
+            fp = fp_dir / f"{name}.json"
+            self.assertTrue(fp.is_file(), f"missing M2 baseline: {name}")
+            data = json.loads(fp.read_text(encoding="utf-8"))
+            self.assertNotIn("rom", data, "M2 behavior baselines must omit ROM identity metadata")
+            for cp in data.get("checkpoints", []):
+                for pr in cp.get("probes", []):
+                    val = int(pr["value"], 0)
+                    self.assertFalse(
+                        0x08000000 <= val < 0x0A000000,
+                        f"{fp.name} checkpoint {cp['name']} probe {pr['address']} pins ROM pointer {pr['value']}",
+                    )
+            loaded[name] = {
+                cp["name"]: {p["address"].lower(): int(p["value"], 0) for p in cp["probes"]}
+                for cp in data["checkpoints"]
+            }
+
+        c3_ban = loaded["grado-m2-ch03-play-suspend"]["ch03_banner_faction_baldric_withdrawn"]
+        self.assertEqual((c3_ban["0x0300525a"] >> 1) & 3, 3)
+        self.assertEqual(c3_ban["0x03005266"] & 0x10, 0x10)
+        self.assertEqual(c3_ban["0x03005267"] & 0x40, 0x40)
+
+        c3_res = loaded["grado-m2-ch03-resume-to-ch04-prep"]["ch03_resumed"]
+        c4_intro = loaded["grado-m2-ch03-resume-to-ch04-prep"]["ch04_intro_grado_title"]
+        self.assertEqual(c3_res["gplayst+0x0e"], 3)
+        self.assertEqual(c3_res["0x03005267"] & 0x40, 0x40)
+        self.assertEqual(c4_intro["gplayst+0x0e"], 4)
+        self.assertEqual(c4_intro["0x06005000"], 0)
+        self.assertNotEqual(c4_intro["0x06005110"], 0)
+
+        c4_esc = loaded["grado-m2-ch04-play-suspend"]["ch04_after_green_ai_escape"]
+        self.assertEqual(c4_esc["0x0300525a"] & 0x08, 0x08)
+
+        c4_clr = loaded["grado-m2-ch04-resume-to-ch05"]["ch04_cleared_to_ch05"]
+        self.assertEqual(c4_clr["gplayst+0x0e"], 6)
+        self.assertEqual(c4_clr["0x0300525c"] & 0x01F0, 0x01F0)
+
     def test_m2_providers_remain_isolated_behind_project_mk(self) -> None:
         proj_mk = (ROOT / "examples/restoration-of-grado/project.mk").read_text(encoding="utf-8")
-        for src_name in ("ch01_events.c", "ch03_events.c", "ch04_events.c"):
+        for src_name in (
+            "ch01_events.c",
+            "ch03_events.c",
+            "ch04_events.c",
+            "src/bmunit.c=examples/restoration-of-grado/providers/bmunit.c",
+            "src/cp_data.c=examples/restoration-of-grado/providers/cp_data.c",
+            "src/cp_perform.c=examples/restoration-of-grado/providers/cp_perform.c",
+        ):
             self.assertIn(src_name, proj_mk)
         modern_mk = (ROOT / "modern.mk").read_text(encoding="utf-8")
-        for src_name in ("ch01_events.c", "ch03_events.c", "ch04_events.c"):
+        for src_name in (
+            "ch01_events.c",
+            "ch03_events.c",
+            "ch04_events.c",
+            "providers/bmunit.c",
+            "providers/cp_data.c",
+            "providers/cp_perform.c",
+        ):
             self.assertNotIn(src_name, modern_mk)
 
 

@@ -86,6 +86,8 @@ extern CONST_DATA struct ChapterEventGroup gGradoCh03Events;
 extern CONST_DATA struct ChapterEventGroup gGradoCh04Events;
 extern CONST_DATA EventScr EventScr_GradoCh00_GameOverAmelia[];
 extern CONST_DATA EventScr EventScr_GradoCh02_GameOverAmelia[];
+extern CONST_DATA EventScr EventScr_GradoCh03_BaldricWithdraw[];
+extern CONST_DATA EventScr EventScr_GradoCh04_OpenChest[];
 
 /* Typed C hooks shared by event scripts and native M1 tests. */
 void Grado_LoadUnitsSafe(const struct UnitDefinition * defs);
@@ -140,6 +142,7 @@ void GradoCh03_InitOpeningState(void);
 void GradoCh03_EnforcePreRetreat(void);
 void GradoCh03_RecordReinforceWarn(void);
 void GradoCh03_RecordOmenFlag(void);
+void GradoCh03_CanActiveBlueCaptureBanner(void);
 int GradoCh03_ApplyFactionSwitch(void);
 void GradoCh03_WithdrawBaldric(void);
 void GradoCh03_CheckBaldricWithdraw(void);

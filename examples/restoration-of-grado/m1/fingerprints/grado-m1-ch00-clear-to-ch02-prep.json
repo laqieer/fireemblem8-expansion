@@ -2,6 +2,73 @@
   "checkpoints": [
     {
       "frame": 26100,
+      "name": "ch01_intro_grado_title",
+      "probes": [
+        {
+          "address": "gBmMapSize",
+          "size": 4,
+          "value": "0x000c0011"
+        },
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1,
+          "value": "0x01"
+        },
+        {
+          "address": "0x0300525c",
+          "size": 1,
+          "value": "0x10"
+        },
+        {
+          "address": "0x0300525f",
+          "size": 1,
+          "value": "0x04"
+        },
+        {
+          "address": "0x06005000",
+          "size": 4,
+          "value": "0x00000000"
+        },
+        {
+          "address": "0x06005110",
+          "size": 4,
+          "value": "0x61160000"
+        },
+        {
+          "address": "0x06005190",
+          "size": 4,
+          "value": "0x00616000"
+        }
+      ]
+    },
+    {
+      "frame": 45215,
+      "name": "ch01_reva_recruited",
+      "probes": [
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x000001f4"
+        },
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1,
+          "value": "0x01"
+        },
+        {
+          "address": "gUnitArrayBlue+0xE0",
+          "size": 1,
+          "value": "0x02"
+        },
+        {
+          "address": "0x03005266",
+          "size": 1,
+          "value": "0x04"
+        }
+      ]
+    },
+    {
+      "frame": 49951,
       "name": "ch02_intro_grado_title",
       "probes": [
         {
@@ -12,7 +79,7 @@
         {
           "address": "0x0300525c",
           "size": 1,
-          "value": "0x10"
+          "value": "0x30"
         },
         {
           "address": "0x0300525f",
@@ -47,13 +114,13 @@
       ]
     },
     {
-      "frame": 26680,
+      "frame": 50291,
       "name": "ch02_prep_entered",
       "probes": [
         {
           "address": "gPlaySt+0x08",
           "size": 4,
-          "value": "0x000005dc"
+          "value": "0x000007d0"
         },
         {
           "address": "gPlaySt+0x0E",
@@ -73,7 +140,7 @@
         {
           "address": "gUnitArrayBlue+0x50",
           "size": 1,
-          "value": "0x08"
+          "value": "0x09"
         },
         {
           "address": "gUnitArrayBlue+0x98",
@@ -88,7 +155,7 @@
         {
           "address": "0x0300525c",
           "size": 1,
-          "value": "0x10"
+          "value": "0x30"
         },
         {
           "address": "0x0300525f",
@@ -103,13 +170,13 @@
       ]
     },
     {
-      "frame": 27058,
+      "frame": 50676,
       "name": "ch02_prep_saved",
       "probes": [
         {
           "address": "gPlaySt+0x08",
           "size": 4,
-          "value": "0x000005dc"
+          "value": "0x000007d0"
         },
         {
           "address": "gPlaySt+0x0E",

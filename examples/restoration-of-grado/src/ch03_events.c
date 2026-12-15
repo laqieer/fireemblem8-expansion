@@ -387,7 +387,7 @@ static const struct UnitDefinition sGradoCh03HardExtraHoldout[] = {
         .allegiance = FACTION_ID_RED,
         .level = 7,
         .autolevel = TRUE,
-        .xPosition = 6,
+        .xPosition = 7,
         .yPosition = 1,
         .items = { ITEM_LANCE_STEEL },
         .ai = { AI_A_00, AI_B_00, 0, 0 },
@@ -463,6 +463,19 @@ void GradoCh03_RecordOmenFlag(void)
     GradoState_WriteSymbol(GRADO_FLAG_CH03_OMEN, CHAPTER_L_3, 1);
 }
 
+void GradoCh03_CanActiveBlueCaptureBanner(void)
+{
+    if (gActiveUnit != NULL
+        && UNIT_FACTION(gActiveUnit) == FACTION_BLUE
+        && !CheckFlag(EVFLAG_TMP(21)))
+    {
+        SetFlag(EVFLAG_TMP(21));
+        gEventSlots[EVT_SLOT_C] = 1;
+        return;
+    }
+    gEventSlots[EVT_SLOT_C] = 0;
+}
+
 /*
  * Batch faction flip for the wavering wyvern squad {X3, X4, Kahn}.
  *   - Idempotent: repeat calls do NOT double-count GRADO_FLAG_CH03_WYVERN_KEPT.
@@ -523,11 +536,31 @@ void GradoCh03_WithdrawBaldric(void)
 {
     struct Unit * baldric = GetUnitFromCharId(GRADO_CHAR_BALDRIC);
 
-    if (baldric != NULL)
+    /* During a battle defeat event, leave pCharacterData intact until
+     * BattleApplyGameStateUpdates/KillUnitOnCombatDeath finishes cleanup. */
+    if (baldric != NULL && !BattleEventEngineExists())
         ClearUnit(baldric);
     SetFlag(EVFLAG_TMP(19));
     GradoState_WriteSymbol(GRADO_FLAG_CH03_BALDRIC_GONE, CHAPTER_L_3, 1);
 }
+
+static void GradoCh03_SlotCBaldricNeedsWithdraw(void)
+{
+    gEventSlots[EVT_SLOT_C] = CheckFlag(EVFLAG_TMP(19)) ? 0 : 1;
+}
+
+CONST_DATA EventScr EventScr_GradoCh03_BaldricWithdraw[] = {
+    EVBIT_MODIFY(0x3)
+    ASMC(GradoCh03_SlotCBaldricNeedsWithdraw)
+    BEQ(0x0, EVT_SLOT_C, EVT_SLOT_0)
+    TEXTSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH03_BALDRIC_WITHDRAW)
+    TEXTEND
+    REMA
+    ASMC(GradoCh03_WithdrawBaldric)
+LABEL(0x0)
+    ENDA
+};
 
 void GradoCh03_CheckBaldricWithdraw(void)
 {
@@ -696,6 +729,8 @@ static CONST_DATA EventScr EventScr_GradoCh03_TalkKahn[] = {
 };
 
 static CONST_DATA EventScr EventScr_GradoCh03_CaptureBanner[] = {
+    ASMC(GradoCh03_CanActiveBlueCaptureBanner)
+    BEQ(0x2, EVT_SLOT_C, EVT_SLOT_0)
     ASMC(GradoCh03_RecordOmenFlag)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH03_OMEN_BANNER)
@@ -791,10 +826,14 @@ static CONST_DATA EventListScr sGradoCh03LocationEvents[] = {
 };
 
 static CONST_DATA EventListScr sGradoCh03MiscEvents[] = {
-    AREA(EVFLAG_TMP(21), EventScr_GradoCh03_CaptureBanner, 8, 2, 8, 2)
+    AREA(0, EventScr_GradoCh03_CaptureBanner, 8, 2, 8, 2)
     DefeatAll(EventScr_GradoCh03_Ending)
     AFEV(0, EventScr_GradoCh03_PostAction, 0)
     CauseGameOverIfLordDies
+    END_MAIN
+};
+
+static CONST_DATA EventListScr sGradoCh03EmptyEvents[] = {
     END_MAIN
 };
 
@@ -805,9 +844,9 @@ CONST_DATA struct ChapterEventGroup gGradoCh03Events = {
     .characterBasedEvents = sGradoCh03CharacterEvents,
     .locationBasedEvents = sGradoCh03LocationEvents,
     .miscBasedEvents = sGradoCh03MiscEvents,
-    .specialEventsWhenUnitSelected = NULL,
-    .specialEventsWhenDestSelected = NULL,
-    .specialEventsAfterUnitMoved = NULL,
+    .specialEventsWhenUnitSelected = sGradoCh03EmptyEvents,
+    .specialEventsWhenDestSelected = sGradoCh03EmptyEvents,
+    .specialEventsAfterUnitMoved = sGradoCh03EmptyEvents,
     .tutorialEvents = NULL,
     .traps = sGradoCh03Traps,
     .extraTrapsInHard = sGradoCh03Traps,

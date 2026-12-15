@@ -221,12 +221,14 @@ void GradoCh04_OpenChest(void)
 
     if (GradoState_ReadSymbol(GRADO_FLAG_CH04_CHEST, CHAPTER_L_4, &opened)
         == GRADO_STATE_VALUE_VALID && opened != 0)
+    {
+        gEventSlots[EVT_SLOT_C] = 0;
         return;
+    }
 
     gPlaySt.partyGoldAmount += 800;
-    if (gActiveUnit != NULL)
-        UnitAddItem(gActiveUnit, MakeNewItem(ITEM_LOCKPICK));
     GradoState_WriteSymbol(GRADO_FLAG_CH04_CHEST, CHAPTER_L_4, 1);
+    gEventSlots[EVT_SLOT_C] = 1;
 }
 
 void GradoCh04_RecordOmenFlag(void)
@@ -255,7 +257,13 @@ void GradoCh04_CheckBossProximityAggro(void)
 {
     int dx, dy;
 
-    if (!CheckFlag(EVFLAG_TMP(15)) && gActiveUnit != NULL)
+    if (gActiveUnit == NULL || UNIT_FACTION(gActiveUnit) != FACTION_BLUE)
+    {
+        gEventSlots[EVT_SLOT_C] = 0;
+        return;
+    }
+
+    if (!CheckFlag(EVFLAG_TMP(15)))
     {
         dx = gActiveUnit->xPos - 9;
         dy = gActiveUnit->yPos - 1;
@@ -266,7 +274,7 @@ void GradoCh04_CheckBossProximityAggro(void)
     }
 
     /* Check adjacency to tainted cellar (11,2) for GRADO_FLAG_CH04_OMEN. */
-    if (!CheckFlag(EVFLAG_TMP(16)) && gActiveUnit != NULL)
+    if (!CheckFlag(EVFLAG_TMP(16)))
     {
         dx = gActiveUnit->xPos - 11;
         dy = gActiveUnit->yPos - 2;
@@ -516,12 +524,16 @@ static CONST_DATA EventScr EventScr_GradoCh04_VisitHouse[] = {
     ENDA
 };
 
-static CONST_DATA EventScr EventScr_GradoCh04_OpenChest[] = {
+CONST_DATA EventScr EventScr_GradoCh04_OpenChest[] = {
     ASMC(GradoCh04_OpenChest)
+    BEQ(0x0, EVT_SLOT_C, EVT_SLOT_0)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH04_CHEST)
     TEXTEND
     REMA
+    SVAL(EVT_SLOT_3, ITEM_LOCKPICK)
+    GIVEITEMTO(CHAR_EVT_ACTIVE_UNIT)
+LABEL(0x0)
     EVBIT_T(7)
     ENDA
 };
@@ -641,6 +653,10 @@ static CONST_DATA EventListScr sGradoCh04MiscEvents[] = {
     END_MAIN
 };
 
+static CONST_DATA EventListScr sGradoCh04EmptyEvents[] = {
+    END_MAIN
+};
+
 static CONST_DATA u8 sGradoCh04Traps[] = { 0 };
 
 CONST_DATA struct ChapterEventGroup gGradoCh04Events = {
@@ -648,9 +664,9 @@ CONST_DATA struct ChapterEventGroup gGradoCh04Events = {
     .characterBasedEvents = sGradoCh04CharacterEvents,
     .locationBasedEvents = sGradoCh04LocationEvents,
     .miscBasedEvents = sGradoCh04MiscEvents,
-    .specialEventsWhenUnitSelected = NULL,
-    .specialEventsWhenDestSelected = NULL,
-    .specialEventsAfterUnitMoved = NULL,
+    .specialEventsWhenUnitSelected = sGradoCh04EmptyEvents,
+    .specialEventsWhenDestSelected = sGradoCh04EmptyEvents,
+    .specialEventsAfterUnitMoved = sGradoCh04EmptyEvents,
     .tutorialEvents = NULL,
     .traps = sGradoCh04Traps,
     .extraTrapsInHard = sGradoCh04Traps,

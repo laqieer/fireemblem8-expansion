@@ -625,6 +625,11 @@ void EventEngine_CreateBattle(const u16 * events)
     sLastBattleEvent = events;
 }
 
+int BattleEventEngineExists(void)
+{
+    return 0;
+}
+
 int GetUnitItemSlot(struct Unit * unit, int itemIndex)
 {
     (void)unit;
