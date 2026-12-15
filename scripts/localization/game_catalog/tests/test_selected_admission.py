@@ -4070,6 +4070,110 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             self.assertIn(1, model["special_transform_targets"])
             self.assertIn(2, model["special_transform_targets"])
 
+            # 34 (Round-39 — review 6344983010):
+            # (a) Stubbed INCBIN sizeof(blob) fails closed instead of admitting fabricated extent 1 (4924688417):
+            unit_inc_sz = _unit_dict(
+                self.compiler,
+                logical_source="src/probe_r15.c",
+                source_path=src,
+                object_path=work / "probe_r15.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            unit_inc_sz["preprocessor_argv"] = ["dummy-preproc"]
+            ctx_inc_sz = _write_context(work / "ctx_inc_sz.json", [unit_inc_sz])
+            src.write_text(
+                '#include "global.h"\n'
+                'const u8 gBlob99[] = INCBIN_U8("99-byte.bin");\n'
+                "void UseSizeofBlob(void) { GetStringFromIndex(sizeof(gBlob99)); }\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "sizeof/alignof over stubbed INCBIN"):
+                validate_compiled_references(ctx_inc_sz, target_count=3)
+
+            # (b) Pointer-alias reinterpretation (const u16[] -> const signed char *) fails closed (4924688470):
+            src.write_text(
+                '#include "global.h"\n'
+                "static const u16 sWide[1] = { 255 };\n"
+                "void ReinterpPtr(void) {\n"
+                "    const signed char *p = (const signed char *)sWide;\n"
+                "    GetStringFromIndex(p[0]);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "reinterpreted pointer alias"):
+                validate_compiled_references(ctx, target_count=256)
+
+            # (c) Plain scalar reassignment validates literal 99 AND fails closed on runtime overwrite (4924688499):
+            src.write_text(
+                '#include "global.h"\n'
+                "static const u16 sOne[1] = { 1 };\n"
+                "void ReassignLit(int i) {\n"
+                "    int id = sOne[i];\n"
+                "    id = 99;\n"
+                "    GetStringFromIndex(id);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=3)
+
+            src.write_text(
+                '#include "global.h"\n'
+                "static const u16 sOne[1] = { 1 };\n"
+                "void ReassignDyn(int i, int dyn) {\n"
+                "    int id = sOne[i];\n"
+                "    id = dyn;\n"
+                "    GetStringFromIndex(id);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "reassigned scalar"):
+                validate_compiled_references(ctx, target_count=3)
+
+            # (d) Successive scalar casts compose outermost-first (unsigned char -> signed char yields -1) (4924688538):
+            src.write_text(
+                '#include "global.h"\n'
+                "static const u16 sCast255[1] = { 255 };\n"
+                "void ChainCast(int i) {\n"
+                "    unsigned char a = sCast255[i];\n"
+                "    signed char b = a;\n"
+                "    GetStringFromIndex(b);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=256)
+
+            # (e) Sentinel guard on transformed scalar (`id = ids[i] + 1; if (id == 99) return;`)
+            #     does NOT exempt raw 99 (which becomes 100) (4924688569):
+            src.write_text(
+                '#include "global.h"\n'
+                "static const u16 sOffIds[2] = { 98, 99 };\n"
+                "void GuardTransformed(int i) {\n"
+                "    int id = sOffIds[i] + 1;\n"
+                "    if (id == 99) return;\n"
+                "    GetStringFromIndex(id);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "outside the active message set"):
+                validate_compiled_references(ctx, target_count=100)
+
+            # (f) Sibling lexical scopes do NOT leak scalar or pointer provenance (4924688618):
+            src.write_text(
+                '#include "global.h"\n'
+                "static const u16 sBad99[1] = { 99 };\n"
+                "static const u16 sGood1[1] = { 1 };\n"
+                "void SiblingScopes(int i) {\n"
+                "    { int id = sBad99[i]; (void)id; }\n"
+                "    { int id = sGood1[i]; GetStringFromIndex(id); }\n"
+                "    { const u16 *p = sBad99; (void)p; }\n"
+                "    { const u16 *p = sGood1; GetStringFromIndex(p[i]); }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            validate_compiled_references(ctx, target_count=3)
+
 
 if __name__ == "__main__":
     unittest.main()
