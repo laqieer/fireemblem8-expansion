@@ -1756,6 +1756,11 @@ def build_game_catalog(
                 if renderer_observations is not None
                 else standalone_surface_targets
             ),
+            compiled_surface_allocations=(
+                renderer_observations.get("surface_allocations")
+                if renderer_observations is not None
+                else None
+            ),
             font_metrics=font_metrics,
             native_english=False,
         )
@@ -2437,6 +2442,11 @@ def admit_english_catalog(
                 renderer_observations["surface_targets"]
                 if renderer_observations is not None
                 else standalone_surface_targets
+            ),
+            compiled_surface_allocations=(
+                renderer_observations.get("surface_allocations")
+                if renderer_observations is not None
+                else None
             ),
             font_metrics=font_metrics,
             native_english=True,

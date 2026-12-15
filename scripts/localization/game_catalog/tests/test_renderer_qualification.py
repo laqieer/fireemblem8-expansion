@@ -6976,6 +6976,592 @@ class RendererQualificationTests(unittest.TestCase):
                     ctx_1, target_count=6, return_renderer_observations=True
                 )
 
+    def test_pr531_review_6357936189_member_aliases_null_putdrawtext_and_compiled_surface_contract(self):
+        """PR #531 review 6357936189: member-expression Text* alias resolution (4934909855), PutDrawText(NULL, ...) unresolved tile_width fail-closed (4934909934), and compiler-selected surface admission without _source_contract raw-source anchors (4934910024)."""
+        from unittest.mock import patch
+
+        from scripts.localization.game_catalog.build import (
+            admit_english_catalog,
+            build_game_catalog,
+        )
+        from scripts.localization.game_catalog.compiled_inputs import (
+            CompiledInputError,
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.model import GameCatalogError
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+            _write_minimal_english_set,
+        )
+        from scripts.localization.game_locales import fixed_width_labels as _fwl
+        from scripts.localization.game_locales.width_contract import (
+            TextWidthContractError,
+            WidthMetrics,
+            apply_width_contract,
+            load_width_registry,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if compiler is None:
+            self.skipTest("arm-none-eabi-gcc is required for compiled renderer observations")
+        registry = load_width_registry(ROOT / "texts/locales/mapping/text_width_contexts.json")
+        m_6px = WidthMetrics(
+            locale="en",
+            style="system",
+            ascii_widths={c: 6 for c in range(0x20, 0x7F)},
+            cjk_widths={},
+            native_english=True,
+        )
+
+        def _apply_robs(robs: dict, payloads: Sequence[bytes]) -> None:
+            with patch(
+                "scripts.localization.game_locales.width_contract.load_width_metrics",
+                return_value=m_6px,
+            ):
+                apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=tuple(payloads),
+                    registry=registry,
+                    event_root=None,
+                    compiled_models=(),
+                    compiled_direct_system=robs["direct_system"],
+                    compiled_direct_system_widths=robs["direct_system_widths"],
+                    compiled_direct_system_strlen_ids=robs["direct_system_strlen_ids"],
+                    compiled_direct_ascii_constraints=robs["direct_ascii_constraints"],
+                    compiled_direct_text_constraints=robs["direct_text_constraints"],
+                    compiled_direct_system_max_lines=robs["direct_system_max_lines"],
+                    compiled_direct_single_line_system=robs["direct_single_line_system"],
+                    compiled_direct_talk=robs["direct_talk"],
+                    compiled_direct_talk_single_line=robs["direct_talk_single_line"],
+                    compiled_direct_talk_single_line_widths=robs["direct_talk_single_line_widths"],
+                    compiled_direct_box=robs["direct_box"],
+                    compiled_direct_helpbox=robs["direct_helpbox"],
+                    compiled_direct_cg=robs["direct_cg"],
+                    compiled_direct_cg_widths=robs["direct_cg_widths"],
+                    compiled_direct_cg_auto_size=robs["direct_cg_auto_size"],
+                    compiled_direct_cg_heights=robs["direct_cg_heights"],
+                    compiled_direct_subtitle=robs["direct_subtitle"],
+                    compiled_ending_targets=robs["ending_targets"],
+                    compiled_ending_title_targets=robs["ending_title_targets"],
+                    compiled_ending_body_targets=robs["ending_body_targets"],
+                    compiled_helpbox_max_lines=robs["helpbox_max_lines"],
+                    fixed_label_ids=frozenset(),
+                    description_target_ids=frozenset(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    rewrite=False,
+                    native_english=True,
+                )
+
+        (ROOT / "build").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="fe8-r6357936189-", dir=ROOT / "build") as tmp:
+            work = Path(tmp)
+            src = work / "unit.c"
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/unit.c",
+                        source_path=src,
+                        object_path=work / "unit.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                ],
+            )
+            ev_dir = work / "events"
+            ev_dir.mkdir()
+            cat_dir = work / "cat"
+            cat_dir.mkdir()
+            en_files = _write_minimal_english_set(cat_dir, count=4)
+
+            # === 1. Finding 4934909855: Member-expression Text* pointer alias resolution ===
+            # (1a) Exact repro vs equivalent direct-spelling control: `&p->text` == `&h.text` (8px)!
+            for label, draw_expr in (
+                ("member-alias", "&p->text"),
+                ("direct-spelling", "&h.text"),
+                ("explicit-addr-arrow", "&(&h)->text"),
+                ("deref-dot", "&(*p).text"),
+                ("zero-sub-dot", "&p[0].text"),
+            ):
+                with self.subTest(case=f"member-alias-equiv-{label}"):
+                    src.write_text(
+                        '#include "global.h"\n#include "fontgrp.h"\n'
+                        "struct Holder { struct Text text; };\n"
+                        "void DrawViaAlias(void) {\n"
+                        "    struct Holder h;\n"
+                        "    struct Holder *p = &h;\n"
+                        "    InitText(&h.text, 1);\n"
+                        f"    Text_DrawString({draw_expr}, GetStringFromIndex(1));\n"
+                        "}\n",
+                        encoding="ascii",
+                    )
+                    _, _, robs = validate_compiled_references(
+                        ctx, target_count=4, return_renderer_observations=True
+                    )
+                    self.assertEqual(robs["direct_system_widths"].get(1), 8)
+                    with self.assertRaisesRegex(TextWidthContractError, r"12px.*8px"):
+                        _apply_robs(robs, (b"\x00", b"AA\x00", b"B\x00", b"C\x00"))
+                    _apply_robs(robs, (b"\x00", b"A\x00", b"B\x00", b"C\x00"))
+
+            # (1b) Reverse direction: InitText(&p->text, 1); Text_DrawString(&h.text, ...); -> 8px!
+            src.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "struct Holder { struct Text text; };\n"
+                "void DrawReverse(void) {\n"
+                "    struct Holder h;\n"
+                "    struct Holder *p = &h;\n"
+                "    InitText(&p->text, 1);\n"
+                "    Text_DrawString(&h.text, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_rev = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_rev["direct_system_widths"].get(1), 8)
+            with self.assertRaisesRegex(TextWidthContractError, r"12px.*8px"):
+                _apply_robs(robs_rev, (b"\x00", b"AA\x00", b"B\x00", b"C\x00"))
+            _apply_robs(robs_rev, (b"\x00", b"A\x00", b"B\x00", b"C\x00"))
+
+            # (1c) Member identity preserved: `&p->a` gets 8px while `&p->b` gets 40px!
+            src.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "struct PairHolder { struct Text a; struct Text b; };\n"
+                "void DrawDistinctMembers(void) {\n"
+                "    struct PairHolder h;\n"
+                "    struct PairHolder *p = &h;\n"
+                "    InitText(&h.a, 1);\n"
+                "    InitText(&h.b, 5);\n"
+                "    Text_DrawString(&p->a, GetStringFromIndex(1));\n"
+                "    Text_DrawString(&p->b, GetStringFromIndex(2));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_mem = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_mem["direct_system_widths"].get(1), 8)
+            self.assertEqual(robs_mem["direct_system_widths"].get(2), 40)
+            _apply_robs(robs_mem, (b"\x00", b"A\x00", b"BBBBBB\x00", b"C\x00"))
+            with self.assertRaisesRegex(TextWidthContractError, r"12px.*8px"):
+                _apply_robs(robs_mem, (b"\x00", b"AA\x00", b"BBBBBB\x00", b"C\x00"))
+            with self.assertRaisesRegex(TextWidthContractError, r"42px.*40px"):
+                _apply_robs(robs_mem, (b"\x00", b"A\x00", b"BBBBBBB\x00", b"C\x00"))
+
+            # (1d) Reassigned pointer & conditional alias respect reaching definitions!
+            src.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "struct Holder { struct Text text; };\n"
+                "void DrawReassigned(void) {\n"
+                "    struct Holder h1, h2;\n"
+                "    struct Holder *p = &h1;\n"
+                "    InitText(&h1.text, 1);\n"
+                "    InitText(&h2.text, 5);\n"
+                "    Text_DrawString(&p->text, GetStringFromIndex(1));\n"
+                "    p = &h2;\n"
+                "    Text_DrawString(&p->text, GetStringFromIndex(2));\n"
+                "}\n"
+                "void DrawConditional(int cond) {\n"
+                "    struct Holder h1, h2;\n"
+                "    struct Holder *p = &h2;\n"
+                "    InitText(&h1.text, 1);\n"
+                "    InitText(&h2.text, 5);\n"
+                "    if (cond)\n"
+                "        p = &h1;\n"
+                "    Text_DrawString(&p->text, GetStringFromIndex(3));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_reas = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_reas["direct_system_widths"].get(1), 8)
+            self.assertEqual(robs_reas["direct_system_widths"].get(2), 40)
+            self.assertEqual(robs_reas["direct_system_widths"].get(3), 8)
+
+            # (1e) Nested member (`&ip->text`), saved pointer (`t = &p->text; p = &h2;`),
+            #      struct-array offset (`&p[1].text`), and cursor tracking across `&p->text` & `&h.text`!
+            src.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "struct Inner { struct Text text; };\n"
+                "struct Outer { struct Inner inner; struct Text t; };\n"
+                "void DrawNestedAndArray(void) {\n"
+                "    struct Outer arr[2];\n"
+                "    struct Outer *p = arr;\n"
+                "    struct Inner *ip = &p->inner;\n"
+                "    struct Text *saved = &p->t;\n"
+                "    InitText(&arr[0].inner.text, 1);\n"
+                "    InitText(&arr[0].t, 1);\n"
+                "    InitText(&arr[1].inner.text, 2);\n"
+                "    InitText(&arr[1].t, 3);\n"
+                "    Text_SetCursor(&p->t, 4);\n"
+                "    Text_DrawString(&p[1].inner.text, GetStringFromIndex(3));\n"
+                "    p = &arr[1];\n"
+                "    Text_DrawString(&ip->text, GetStringFromIndex(1));\n"
+                "    Text_DrawString(saved, GetStringFromIndex(2));\n"
+                "    Text_DrawString(&p->t, GetStringFromIndex(0));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_nest = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_nest["direct_system_widths"].get(1), 8)
+            self.assertEqual(robs_nest["direct_system_widths"].get(2), 4)
+            self.assertEqual(robs_nest["direct_system_widths"].get(3), 16)
+            self.assertEqual(robs_nest["direct_system_widths"].get(0), 24)
+
+            # (1f) May-alias InitText on ternary pointer MUST NOT kill an earlier smaller allocation,
+            #      and adversarial unproven aliases (p++, &p, dynamic &p[idx].text) MUST fail closed!
+            src.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "struct Holder { struct Text text; };\n"
+                "void DrawMayAliasInit(int cond) {\n"
+                "    struct Holder h1, h2;\n"
+                "    struct Holder *p = cond ? &h1 : &h2;\n"
+                "    InitText(&h1.text, 1);\n"
+                "    InitText(&p->text, 5);\n"
+                "    Text_DrawString(&h1.text, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_may = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_may["direct_system_widths"].get(1), 8)
+
+            for label, body in (
+                (
+                    "mutated-ptr",
+                    "    struct Holder arr[2];\n"
+                    "    struct Holder *p = arr;\n"
+                    "    InitText(&arr[0].text, 1);\n"
+                    "    p++;\n"
+                    "    Text_DrawString(&p->text, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "addr-taken-ptr",
+                    "    struct Holder h;\n"
+                    "    struct Holder *p = &h;\n"
+                    "    InitText(&h.text, 1);\n"
+                    "    MutateHolderPtr(&p);\n"
+                    "    Text_DrawString(&p->text, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "dynamic-offset-ptr",
+                    "    struct Holder arr[2];\n"
+                    "    struct Holder *p = arr;\n"
+                    "    InitText(&arr[0].text, 1);\n"
+                    "    Text_DrawString(&p[idx].text, GetStringFromIndex(1));\n",
+                ),
+            ):
+                with self.subTest(case=f"unproven-alias-{label}"):
+                    src.write_text(
+                        '#include "global.h"\n#include "fontgrp.h"\n'
+                        "struct Holder { struct Text text; };\n"
+                        "void MutateHolderPtr(struct Holder **pp);\n"
+                        "void DrawUnproven(int idx) {\n"
+                        "    (void)idx;\n"
+                        + body
+                        + "}\n",
+                        encoding="ascii",
+                    )
+                    with self.assertRaisesRegex(CompiledInputError, r"unresolved Text allocation width"):
+                        validate_compiled_references(
+                            ctx, target_count=4, return_renderer_observations=True
+                        )
+
+            # === 2. Finding 4934909934: PutDrawText(NULL, ...) unresolved tile_width fails closed ===
+            # (2a) Unresolved parameter `tiles` in direct PutDrawText(NULL, ...), aliased `p = NULL`,
+            #      and inline ternary `cond ? &th : NULL` -> ALL FAIL CLOSED!
+            for label, call_block in (
+                (
+                    "direct-null",
+                    "    PutDrawText(NULL, tm, 0, 0, tiles, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "aliased-null",
+                    "    struct Text *p = NULL;\n"
+                    "    PutDrawText(p, tm, 0, 0, tiles, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "ternary-null-branch",
+                    "    struct Text th;\n"
+                    "    struct Text *p = tiles ? &th : NULL;\n"
+                    "    InitText(&th, 5);\n"
+                    "    PutDrawText(p, tm, 0, 0, tiles, GetStringFromIndex(1));\n",
+                ),
+                (
+                    "inline-ternary-null",
+                    "    struct Text th;\n"
+                    "    InitText(&th, 5);\n"
+                    "    PutDrawText(tiles ? &th : NULL, tm, 0, 0, tiles, GetStringFromIndex(1));\n",
+                ),
+            ):
+                with self.subTest(case=f"putdrawtext-null-unresolved-{label}"):
+                    src.write_text(
+                        '#include "global.h"\n#include "fontgrp.h"\n'
+                        "void DrawNullDyn(u16 *tm, int tiles) {\n"
+                        + call_block
+                        + "}\n",
+                        encoding="ascii",
+                    )
+                    with self.assertRaisesRegex(CompiledInputError, r"unresolved Text allocation width"):
+                        validate_compiled_references(
+                            ctx, target_count=4, return_renderer_observations=True
+                        )
+
+            # (2b) Constant PutDrawText(NULL, ..., 1, ...) and aliased NULL enforce 8px!
+            src.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawNullConst(u16 *tm) {\n"
+                "    struct Text *p = NULL;\n"
+                "    PutDrawText(NULL, tm, 0, 0, 1, GetStringFromIndex(1));\n"
+                "    PutDrawText(p, tm, 0, 0, 1, GetStringFromIndex(2));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            _, _, robs_null_c = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            self.assertEqual(robs_null_c["direct_system_widths"].get(1), 8)
+            self.assertEqual(robs_null_c["direct_system_widths"].get(2), 8)
+            with self.assertRaisesRegex(TextWidthContractError, r"12px.*8px"):
+                _apply_robs(robs_null_c, (b"\x00", b"AA\x00", b"A\x00", b"C\x00"))
+            _apply_robs(robs_null_c, (b"\x00", b"A\x00", b"A\x00", b"C\x00"))
+
+            # === 3. Finding 4934910024: Compiler-selected admission skips _source_contract() ===
+            # (3a) Formatting-only whitespace change `InitText( &gUnitlistscreen_2[i], 5 );` breaks raw
+            #      `_source_contract()`, yet MUST PASS compiler-selected EN/qps admission while STILL
+            #      failing when the allocation changes from `5` (40px) to `1` (8px)!
+            en_files["texts"].write_text(
+                "#0x0\nZero[X]\n"
+                "## MSG_ONE\nEirika[X]\n"
+                "## MSG_002\nTwo[X]\n"
+                "## MSG_003\nThree[X]\n",
+                encoding="utf-8",
+            )
+            # First prove raw `_source_contract` WOULD reject the formatting-only change on a copy of unitlistscreen.c.
+            reformatted_ul = (ROOT / "src/unitlistscreen.c").read_text(encoding="utf-8").replace(
+                "InitText(&gUnitlistscreen_2[i], 5);",
+                "InitText( &gUnitlistscreen_2[i], 5 );",
+                1,
+            )
+            self.assertIn("InitText( &gUnitlistscreen_2[i], 5 );", reformatted_ul)
+            fake_root = work / "fake_repo"
+            (fake_root / "src").mkdir(parents=True)
+            (fake_root / "src/unitlistscreen.c").write_text(reformatted_ul, encoding="utf-8")
+            with self.assertRaisesRegex(_fwl.FixedWidthLabelError, r"expected one character_name_40 allocation"):
+                _fwl._source_contract(fake_root)
+
+            # Now prove compiler-selected EN admission NEVER invokes `_source_contract()` and validates
+            # the real compiled allocations for BOTH `UnitList_SetupDisplay` and direct `InitText( &th, ... )`:
+            # - Formatting-only `InitText( &gUnitlistscreen_2[i], 5 );` + `InitText( &th, 5 );` -> PASSES!
+            # - Behavior-changing `InitText( &gUnitlistscreen_2[i], 1 );` with "Eirika" (>8px) -> FAILS!
+            # - Behavior-changing `InitText( &th, 1 );` with "Eirika" (>8px) -> FAILS!
+            surf_hdr = (
+                '#include "global.h"\n#include "fontgrp.h"\n#include "bmunit.h"\n'
+                "struct Text gUnitlistscreen_2[7];\n"
+                "const struct CharacterData gTestChars[1] = { { .nameTextId = 1 } };\n"
+            )
+            src.write_text(
+                surf_hdr
+                + "void UnitList_SetupDisplay(void) {\n"
+                + "    int i;\n"
+                + "    for (i = 0; i < 7; i++)\n"
+                + "        InitText( &gUnitlistscreen_2[i], 5 );\n"
+                + "}\n"
+                + "void DrawFormatted(void) {\n"
+                + "    struct Text th;\n"
+                + "    InitText( &th, 5 );\n"
+                + "    Text_DrawString(&th, GetStringFromIndex(2));\n"
+                + "}\n",
+                encoding="ascii",
+            )
+            with patch.object(
+                _fwl,
+                "_source_contract",
+                side_effect=AssertionError("_source_contract must not run with compiled observations"),
+            ):
+                en_report = admit_english_catalog(
+                    english_texts_path=en_files["texts"],
+                    english_definitions_path=en_files["defs"],
+                    target_header_path=en_files["header"],
+                    compile_context_path=ctx,
+                    event_root_path=ev_dir,
+                )
+            self.assertEqual(
+                en_report["fixed_width_labels"]["source_contract"]["character_name_40"]["allocation_pixels"],
+                40,
+            )
+
+            # Behavior-changing reduction of `UnitList_SetupDisplay` from 5 tiles (40px) to 1 tile (8px):
+            src.write_text(
+                surf_hdr
+                + "void UnitList_SetupDisplay(void) {\n"
+                + "    int i;\n"
+                + "    for (i = 0; i < 7; i++)\n"
+                + "        InitText( &gUnitlistscreen_2[i], 1 );\n"
+                + "}\n",
+                encoding="ascii",
+            )
+            with patch.object(
+                _fwl,
+                "_source_contract",
+                side_effect=AssertionError("_source_contract must not run with compiled observations"),
+            ):
+                with self.assertRaisesRegex(GameCatalogError, r"character_name_40/0x0001.*exceeds 8px"):
+                    admit_english_catalog(
+                        english_texts_path=en_files["texts"],
+                        english_definitions_path=en_files["defs"],
+                        target_header_path=en_files["header"],
+                        compile_context_path=ctx,
+                        event_root_path=ev_dir,
+                    )
+
+            # Behavior-changing reduction of direct `InitText( &th, 1 );` with >8px string "Eirika":
+            src.write_text(
+                '#include "global.h"\n#include "fontgrp.h"\n'
+                "void DrawShrunk(void) {\n"
+                "    struct Text th;\n"
+                "    InitText( &th, 1 );\n"
+                "    Text_DrawString(&th, GetStringFromIndex(1));\n"
+                "}\n",
+                encoding="ascii",
+            )
+            with patch.object(
+                _fwl,
+                "_source_contract",
+                side_effect=AssertionError("_source_contract must not run with compiled observations"),
+            ):
+                with self.assertRaisesRegex(GameCatalogError, r"exceeding 8px"):
+                    admit_english_catalog(
+                        english_texts_path=en_files["texts"],
+                        english_definitions_path=en_files["defs"],
+                        target_header_path=en_files["header"],
+                        compile_context_path=ctx,
+                        event_root_path=ev_dir,
+                    )
+
+            # Unresolved allocation in `UnitList_SetupDisplay` AND CJK resolver maxPixels > compiled alloc fail closed!
+            src.write_text(
+                surf_hdr
+                + "void UnitList_SetupDisplay(int tiles) {\n"
+                + "    int i;\n"
+                + "    for (i = 0; i < 7; i++)\n"
+                + "        InitText( &gUnitlistscreen_2[i], tiles );\n"
+                + "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"unresolved.*character_name_40"):
+                validate_compiled_references(ctx, target_count=4, return_renderer_observations=True)
+
+            src.write_text(
+                surf_hdr
+                + "char *GetCharacterDisplayNameForWidth(const struct CharacterData *ch, int maxPixels);\n"
+                + "void UnitList_SetupDisplay(void) {\n"
+                + "    InitText(&gUnitlistscreen_2[0], 1);\n"
+                + "}\n"
+                + "void UnitList_PutRow(void) {\n"
+                + "    (void)GetCharacterDisplayNameForWidth(&gTestChars[0], 40);\n"
+                + "}\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"GetCharacterDisplayNameForWidth.*40.*exceeding compiled character_name_40 allocation \(8px\)"):
+                validate_compiled_references(ctx, target_count=4, return_renderer_observations=True)
+
+            # Also verify `build_game_catalog` (localized/qps profile) skips `_source_contract()`
+            # when `compile_context_path` is provided and enforces compiled surface allocations!
+            fix_dir = work / "fix_qps"
+            fix = _write_minimal_fixture(
+                fix_dir,
+                en_texts=[
+                    ("MSG_000", "Zero[X]"),
+                    ("MSG_001", "Eirika[X]"),
+                    ("MSG_002", "Two[X]"),
+                    ("MSG_003", "Three[X]"),
+                ],
+                ja_texts=["Zero", "Eirika", "Two", "Three"],
+            )
+            cat_font_metrics = {
+                "inputs": {"source": "test"},
+                "ascii": {
+                    "system": {c: 6 for c in range(0x20, 0x80)},
+                    "talk": {c: 6 for c in range(0x20, 0x80)},
+                },
+                "localized": {"ja": {"system": {}, "talk": {}}},
+            }
+            src.write_text(
+                surf_hdr
+                + "void UnitList_SetupDisplay(void) {\n"
+                + "    int i;\n"
+                + "    for (i = 0; i < 7; i++)\n"
+                + "        InitText( &gUnitlistscreen_2[i], 5 );\n"
+                + "}\n",
+                encoding="ascii",
+            )
+            with patch.object(
+                _fwl,
+                "_source_contract",
+                side_effect=AssertionError("_source_contract must not run with compiled observations"),
+            ):
+                built = build_game_catalog(
+                    enabled_locales=("ja",),
+                    english_texts_path=fix["texts"],
+                    english_definitions_path=fix["defs"],
+                    ja_indexed_path=fix["ja_indexed"],
+                    ja_raw_path=fix["ja_raw"],
+                    zh_indexed_path=fix["zh_indexed"],
+                    zh_raw_path=fix["zh_raw"],
+                    mapping_path=fix["mapping"],
+                    target_header_path=fix["header"],
+                    fixed_width_aliases_path=fix["aliases"],
+                    compile_context_path=ctx,
+                    event_root_path=fix["events"],
+                    font_metrics=cat_font_metrics,
+                    ja_raw_expected_repository=None,
+                    ja_raw_expected_revision=None,
+                )
+            self.assertEqual(
+                built.report["fixed_width_labels"]["source_contract"]["character_name_40"]["allocation_pixels"],
+                40,
+            )
+            src.write_text(
+                surf_hdr
+                + "void UnitList_SetupDisplay(void) {\n"
+                + "    int i;\n"
+                + "    for (i = 0; i < 7; i++)\n"
+                + "        InitText( &gUnitlistscreen_2[i], 1 );\n"
+                + "}\n",
+                encoding="ascii",
+            )
+            with patch.object(
+                _fwl,
+                "_source_contract",
+                side_effect=AssertionError("_source_contract must not run with compiled observations"),
+            ):
+                with self.assertRaisesRegex(GameCatalogError, r"character_name_40/0x0001.*exceeds 8px"):
+                    build_game_catalog(
+                        enabled_locales=("ja",),
+                        english_texts_path=fix["texts"],
+                        english_definitions_path=fix["defs"],
+                        ja_indexed_path=fix["ja_indexed"],
+                        ja_raw_path=fix["ja_raw"],
+                        zh_indexed_path=fix["zh_indexed"],
+                        zh_raw_path=fix["zh_raw"],
+                        mapping_path=fix["mapping"],
+                        target_header_path=fix["header"],
+                        fixed_width_aliases_path=fix["aliases"],
+                        compile_context_path=ctx,
+                        event_root_path=fix["events"],
+                        font_metrics=cat_font_metrics,
+                        ja_raw_expected_repository=None,
+                        ja_raw_expected_revision=None,
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()
