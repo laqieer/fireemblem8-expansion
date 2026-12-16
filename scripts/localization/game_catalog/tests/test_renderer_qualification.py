@@ -11302,6 +11302,526 @@ class RendererQualificationTests(unittest.TestCase):
                 (0x22, 0x41, 0x42),
             )
 
+    def test_review_6371671385_box_clear_rows_config_and_opcodes(self):
+        """PR #531 Review 6371671385 finding 4946242477: BoxDialogue_ClearTextLines clears 5
+        rows whenever (config & 0x10) && !(config & 0x20) regardless of (config & 1), and
+        [2NL] (0x02) calls BoxDialogue_ClearTextLines whenever (config & 0x10) != 0 and the
+        next byte is not [X]. Preserve config-dependent clear requirements and reject every
+        opcode that clears past initialized rows."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            TextWidthContractError,
+            apply_width_contract,
+            load_width_registry,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if not compiler:
+            self.skipTest("arm-none-eabi-gcc not available")
+
+        ascii_w = {code: 8 for code in range(0x20, 0x7F)}
+        synth_fonts = {
+            "ascii": {"system": ascii_w, "talk": ascii_w},
+            "localized": {"ja": {"system": {ord("あ"): 12}, "talk": {ord("あ"): 12}}},
+            "inputs": {"source": "test"},
+        }
+        registry = load_width_registry()
+
+        with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
+            work = Path(tmp)
+            src = work / "box_clear_cfg.c"
+            src.write_text(
+                '#include "global.h"\n'
+                '#include "helpbox.h"\n'
+                "void Box0311(void) { StartBoxDialogue(0, 0, 1, 0); SetDialogueBoxConfig(0x0311); }\n"
+                "void Box0511(void) { StartBoxDialogue(0, 0, 2, 0); SetDialogueBoxConfig(0x0511); }\n"
+                "void Box0331(void) { StartBoxDialogue(0, 0, 3, 0); SetDialogueBoxConfig(0x0331); }\n"
+                "void Box0301(void) { StartBoxDialogue(0, 0, 4, 0); SetDialogueBoxConfig(0x0301); }\n"
+                "void Box0231(void) { StartBoxDialogue(0, 0, 5, 0); SetDialogueBoxConfig(0x0231); }\n"
+                "void Box0201(void) { StartBoxDialogue(0, 0, 6, 0); SetDialogueBoxConfig(0x0201); }\n"
+                "void BoxMulti(int yellow) {\n"
+                "    StartBoxDialogue(0, 0, 7, 0);\n"
+                "    if (yellow) { SetDialogueBoxConfig(0x0010); }\n"
+                "}\n",
+                encoding="ascii",
+            )
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/box_clear_cfg.c",
+                        source_path=src,
+                        object_path=work / "box_clear_cfg.o",
+                        extra_flags=("-O0", "-g2"),
+                    )
+                ],
+            )
+            _, _, robs = validate_compiled_references(
+                ctx, target_count=8, return_renderer_observations=True
+            )
+            self.assertEqual(
+                robs["direct_box_configs"],
+                {
+                    1: ((3, 5, 5),),
+                    2: ((5, 5, 5),),
+                    3: ((3, 3, 3),),
+                    4: ((3, 3, 0),),
+                    5: ((2, 3, 3),),
+                    6: ((2, 3, 0),),
+                    7: ((3, 3, 0), (5, 5, 5)),
+                },
+            )
+            self.assertEqual(
+                robs["direct_box_max_rows"],
+                {1: 3, 2: 5, 3: 3, 4: 3, 5: 2, 6: 2, 7: 3},
+            )
+
+            def _apply_all(payloads, *, native_english=False):
+                return apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=tuple(payloads),
+                    fallback_payloads=(b"\x00",) * 8,
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system={},
+                    compiled_direct_talk={},
+                    compiled_direct_box=robs["direct_box"],
+                    compiled_direct_box_max_rows=robs["direct_box_max_rows"],
+                    compiled_direct_box_configs=robs["direct_box_configs"],
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg={},
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_fonts,
+                    rewrite=False,
+                    native_english=native_english,
+                )
+
+            # Baseline valid payloads:
+            # - msg 1 (0x0311: 3 init, 5 clear) allows 3-row plain text and trailing [2NL][X]
+            # - msgs 2 (0x0511), 3 (0x0331), 4 (0x0301), 7 ({0x0000, 0x0010}) admit [FastPrint] & [2NL]
+            # - msg 6 (0x0201: 2 init, no 0x10) admits [2NL] (scrolls)
+            base_fast = [
+                b"\x00",
+                b"A\x01B\x01C\x00",  # msg 1 (0x0311)
+                b"A\x13B\x00",        # msg 2 (0x0511)
+                b"A\x13B\x00",        # msg 3 (0x0331)
+                b"A\x13B\x00",        # msg 4 (0x0301)
+                b"A\x01B\x00",        # msg 5 (0x0231)
+                b"A\x02B\x00",        # msg 6 (0x0201: [2NL] scrolls, no ClearTextLines)
+                b"A\x13B\x00",        # msg 7 ({0x0000, 0x0010}: no phantom (3,5,5))
+            ]
+            _apply_all(base_fast)
+
+            base_2nl = list(base_fast)
+            base_2nl[1] = b"A\x02\x00"  # trailing [2NL][X] does not call ClearTextLines
+            base_2nl[2] = b"A\x02B\x00"
+            base_2nl[3] = b"A\x02B\x00"
+            base_2nl[4] = b"A\x02B\x00"
+            base_2nl[7] = b"A\x02B\x00"
+            _apply_all(base_2nl)
+
+            # 0x0311 (msg 1) MUST reject [NormalPrint] (0x12), [FastPrint] (0x13),
+            # [CloseSpeechFast] (0x14), and non-trailing [2NL] (0x02)!
+            for label, bad_payload in (
+                ("0311_NormalPrint", b"A\x12B\x00"),
+                ("0311_FastPrint", b"A\x13B\x00"),
+                ("0311_CloseSpeechFast", b"A\x14B\x00"),
+                ("0311_2NL", b"A\x02B\x00"),
+                ("0311_2NL_NL", b"A\x02\x01B\x00"),
+            ):
+                with self.subTest(reject=label):
+                    cand = list(base_fast)
+                    cand[1] = bad_payload
+                    with self.assertRaisesRegex(
+                        TextWidthContractError,
+                        r"0x0001.*clears texts\[0\.\.4\], exceeding 3-row initialized capacity",
+                    ):
+                        _apply_all(cand)
+
+            # 0x0231 (msg 5: 2 init, 3 clear, [2NL] clears) rejects BOTH [FastPrint] and [2NL]!
+            for label, bad_payload in (
+                ("0231_FastPrint", b"A\x13B\x00"),
+                ("0231_2NL", b"A\x02B\x00"),
+            ):
+                with self.subTest(reject=label):
+                    cand = list(base_fast)
+                    cand[5] = bad_payload
+                    with self.assertRaisesRegex(
+                        TextWidthContractError,
+                        r"0x0005.*clears texts\[0\.\.2\], exceeding 2-row initialized capacity",
+                    ):
+                        _apply_all(cand)
+
+            # 0x0201 (msg 6: 2 init, 3 clear, [2NL] scrolls) rejects [FastPrint]!
+            cand_0201 = list(base_fast)
+            cand_0201[6] = b"A\x13B\x00"
+            with self.assertRaisesRegex(
+                TextWidthContractError,
+                r"0x0006.*clears texts\[0\.\.2\], exceeding 2-row initialized capacity",
+            ):
+                _apply_all(cand_0201)
+
+            # End-to-end build_game_catalog & admit_english_catalog propagate direct_box_configs!
+            fix_bad = _write_minimal_fixture(
+                work / "e2e_0311_bad",
+                en_texts=[
+                    ("MSG_000", "[X]"),
+                    ("MSG_001", "A[FastPrint]B[X]"),
+                    ("MSG_002", "A[FastPrint]B[X]"),
+                    ("MSG_003", "A[FastPrint]B[X]"),
+                    ("MSG_004", "A[FastPrint]B[X]"),
+                    ("MSG_005", "A[NL]B[X]"),
+                    ("MSG_006", "A[2NL]B[X]"),
+                    ("MSG_007", "A[2NL]B[X]"),
+                ],
+                ja_texts=[
+                    "あ",
+                    "A[CTRL:0013]B",
+                    "A[CTRL:0013]B",
+                    "A[CTRL:0013]B",
+                    "A[CTRL:0013]B",
+                    "A[CTRL:0001]B",
+                    "A[CTRL:0002]B",
+                    "A[CTRL:0002]B",
+                ],
+            )
+            fix_bad["defs"].write_text(
+                fix_bad["defs"].read_text(encoding="utf-8") + "[FastPrint] = 0x13\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(
+                GameCatalogError,
+                r"0x0001.*clears texts\[0\.\.4\], exceeding 3-row initialized capacity",
+            ):
+                build_game_catalog(
+                    enabled_locales=("ja",),
+                    english_texts_path=fix_bad["texts"],
+                    english_definitions_path=fix_bad["defs"],
+                    ja_indexed_path=fix_bad["ja_indexed"],
+                    ja_raw_path=fix_bad["ja_raw"],
+                    zh_indexed_path=fix_bad["zh_indexed"],
+                    zh_raw_path=fix_bad["zh_raw"],
+                    mapping_path=fix_bad["mapping"],
+                    eu_mapping_path=fix_bad["eu_mapping"],
+                    target_header_path=fix_bad["header"],
+                    authored_paths={},
+                    fixed_width_aliases_path=fix_bad["aliases"],
+                    event_root_path=fix_bad["events"],
+                    compile_context_path=ctx,
+                    observations_dir=work / "obs_0311",
+                    font_metrics=synth_fonts,
+                )
+            with self.assertRaisesRegex(
+                GameCatalogError,
+                r"0x0001.*clears texts\[0\.\.4\], exceeding 3-row initialized capacity",
+            ):
+                admit_english_catalog(
+                    english_texts_path=fix_bad["texts"],
+                    english_definitions_path=fix_bad["defs"],
+                    target_header_path=fix_bad["header"],
+                    fixed_width_aliases_path=fix_bad["aliases"],
+                    event_root_path=fix_bad["events"],
+                    compile_context_path=ctx,
+                    observations_dir=work / "obs_0311",
+                    font_metrics=synth_fonts,
+                )
+            # Positive e2e control: once MSG_001 avoids ClearTextLines, 0x0511/0x0331/0x0301
+            # admit [FastPrint] and [2NL] cleanly in both build_game_catalog and admit_english_catalog!
+            fix_ok = _write_minimal_fixture(
+                work / "e2e_0311_ok",
+                en_texts=[
+                    ("MSG_000", "[X]"),
+                    ("MSG_001", "A[NL]B[NL]C[X]"),
+                    ("MSG_002", "A[FastPrint]B[2NL]C[X]"),
+                    ("MSG_003", "A[FastPrint]B[2NL]C[X]"),
+                    ("MSG_004", "A[FastPrint]B[2NL]C[X]"),
+                    ("MSG_005", "A[NL]B[X]"),
+                    ("MSG_006", "A[2NL]B[X]"),
+                    ("MSG_007", "A[FastPrint]B[2NL]C[X]"),
+                ],
+                ja_texts=[
+                    "あ",
+                    "A[CTRL:0001]B[CTRL:0001]C",
+                    "A[CTRL:0013]B[CTRL:0002]C",
+                    "A[CTRL:0013]B[CTRL:0002]C",
+                    "A[CTRL:0013]B[CTRL:0002]C",
+                    "A[CTRL:0001]B",
+                    "A[CTRL:0002]B",
+                    "A[CTRL:0013]B[CTRL:0002]C",
+                ],
+            )
+            fix_ok["defs"].write_text(
+                fix_ok["defs"].read_text(encoding="utf-8") + "[FastPrint] = 0x13\n",
+                encoding="utf-8",
+            )
+            build_game_catalog(
+                enabled_locales=("ja",),
+                english_texts_path=fix_ok["texts"],
+                english_definitions_path=fix_ok["defs"],
+                ja_indexed_path=fix_ok["ja_indexed"],
+                ja_raw_path=fix_ok["ja_raw"],
+                zh_indexed_path=fix_ok["zh_indexed"],
+                zh_raw_path=fix_ok["zh_raw"],
+                mapping_path=fix_ok["mapping"],
+                eu_mapping_path=fix_ok["eu_mapping"],
+                target_header_path=fix_ok["header"],
+                authored_paths={},
+                fixed_width_aliases_path=fix_ok["aliases"],
+                event_root_path=fix_ok["events"],
+                compile_context_path=ctx,
+                observations_dir=work / "obs_0311",
+                font_metrics=synth_fonts,
+            )
+            admit_english_catalog(
+                english_texts_path=fix_ok["texts"],
+                english_definitions_path=fix_ok["defs"],
+                target_header_path=fix_ok["header"],
+                fixed_width_aliases_path=fix_ok["aliases"],
+                event_root_path=fix_ok["events"],
+                compile_context_path=ctx,
+                observations_dir=work / "obs_0311",
+                font_metrics=synth_fonts,
+            )
+
+    def test_review_6371671385_box_before_pass_excludes_terminated_paths(self):
+        """PR #531 Review 6371671385 finding 4946242609: reaching BoxDialogue config states
+        at StartBoxDialogueDrawText (and wrapper callers) exclude writes from paths that
+        return or jump past the draw, while retaining writes from paths that fall through
+        or escape back to the draw."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            TextWidthContractError,
+            apply_width_contract,
+            load_width_registry,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if not compiler:
+            self.skipTest("arm-none-eabi-gcc not available")
+
+        ascii_w = {code: 8 for code in range(0x20, 0x7F)}
+        synth_fonts = {
+            "ascii": {"system": ascii_w, "talk": ascii_w},
+            "localized": {},
+        }
+        registry = load_width_registry()
+
+        with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
+            work = Path(tmp)
+            src = work / "box_term_paths.c"
+            src.write_text(
+                '#include "global.h"\n'
+                '#include "helpbox.h"\n'
+                "void DrawEarlyReturn(int flag) {\n"
+                "    SetDialogueBoxConfig(0x0301);\n"
+                "    if (flag) {\n"
+                "        SetDialogueBoxConfig(0x0101);\n"
+                "        return;\n"
+                "    }\n"
+                "    StartBoxDialogueDrawText(1, 0, 0);\n"
+                "}\n"
+                "void DrawMovedAfterCond(int flag) {\n"
+                "    if (flag) {\n"
+                "        SetDialogueBoxConfig(0x0101);\n"
+                "        return;\n"
+                "    }\n"
+                "    SetDialogueBoxConfig(0x0301);\n"
+                "    StartBoxDialogueDrawText(2, 0, 0);\n"
+                "}\n"
+                "void DrawNoReturnNegCtrl(int flag) {\n"
+                "    SetDialogueBoxConfig(0x0301);\n"
+                "    if (flag) {\n"
+                "        SetDialogueBoxConfig(0x0101);\n"
+                "    }\n"
+                "    StartBoxDialogueDrawText(3, 0, 0);\n"
+                "}\n"
+                "void DrawGotoOut(int flag) {\n"
+                "    SetDialogueBoxConfig(0x0301);\n"
+                "    if (flag) {\n"
+                "        SetDialogueBoxConfig(0x0101);\n"
+                "        goto done;\n"
+                "    }\n"
+                "    StartBoxDialogueDrawText(4, 0, 0);\n"
+                "done:\n"
+                "    return;\n"
+                "}\n"
+                "void DrawSwitchReturn(int k) {\n"
+                "    SetDialogueBoxConfig(0x0301);\n"
+                "    switch (k) {\n"
+                "    case 0:\n"
+                "        SetDialogueBoxConfig(0x0101);\n"
+                "        return;\n"
+                "    case 1:\n"
+                "        SetDialogueBoxConfig(0x0301);\n"
+                "        break;\n"
+                "    }\n"
+                "    StartBoxDialogueDrawText(5, 0, 0);\n"
+                "}\n"
+                "void DrawGotoEscapeSound(int flag, int c) {\n"
+                "    SetDialogueBoxConfig(0x0301);\n"
+                "    if (flag) {\n"
+                "        SetDialogueBoxConfig(0x0101);\n"
+                "        if (c) goto draw;\n"
+                "        return;\n"
+                "    }\n"
+                "draw:\n"
+                "    StartBoxDialogueDrawText(6, 0, 0);\n"
+                "}\n"
+                "static void DrawWrapper(void) {\n"
+                "    StartBoxDialogueDrawText(7, 0, 0);\n"
+                "}\n"
+                "void CallerEarlyReturnWrapper(int flag) {\n"
+                "    SetDialogueBoxConfig(0x0511);\n"
+                "    if (flag) {\n"
+                "        SetDialogueBoxConfig(0x0101);\n"
+                "        return;\n"
+                "    }\n"
+                "    DrawWrapper();\n"
+                "}\n"
+                "void DrawIfElseReturn(int flag) {\n"
+                "    if (flag) {\n"
+                "        SetDialogueBoxConfig(0x0101);\n"
+                "        return;\n"
+                "    } else {\n"
+                "        SetDialogueBoxConfig(0x0301);\n"
+                "    }\n"
+                "    StartBoxDialogueDrawText(8, 0, 0);\n"
+                "}\n"
+                "void DrawLoopReturnAfter(int n, int c) {\n"
+                "    SetDialogueBoxConfig(0x0301);\n"
+                "    while (n-- > 0) {\n"
+                "        StartBoxDialogueDrawText(9, 0, 0);\n"
+                "        if (c) {\n"
+                "            SetDialogueBoxConfig(0x0101);\n"
+                "            return;\n"
+                "        }\n"
+                "    }\n"
+                "}\n"
+                "void DrawEarlyReturnDynUnreachable(int flag, u16 dyn) {\n"
+                "    SetDialogueBoxConfig(0x0301);\n"
+                "    if (flag) {\n"
+                "        SetDialogueBoxConfig(dyn);\n"
+                "        return;\n"
+                "    }\n"
+                "    StartBoxDialogueDrawText(10, 0, 0);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/box_term_paths.c",
+                        source_path=src,
+                        object_path=work / "box_term_paths.o",
+                        extra_flags=("-O0", "-g2"),
+                    )
+                ],
+            )
+            _, _, robs = validate_compiled_references(
+                ctx, target_count=11, return_renderer_observations=True
+            )
+            # Early return (msg 1) matches moved setter (msg 2) identically!
+            self.assertEqual(robs["direct_box_configs"][1], ((3, 3, 0),))
+            self.assertEqual(robs["direct_box_configs"][2], robs["direct_box_configs"][1])
+            self.assertEqual(
+                robs["direct_box_max_rows"],
+                {
+                    1: 3,   # returning branch excluded -> only 0x0301
+                    2: 3,   # setter moved after conditional -> identical
+                    3: 1,   # negative control without return -> {0x0101, 0x0301}
+                    4: 3,   # goto past draw excluded -> only 0x0301
+                    5: 3,   # returning switch case excluded -> only 0x0301
+                    6: 1,   # goto escaping returning branch STILL reaches draw!
+                    7: 5,   # wrapper caller returning branch excluded -> only 0x0511
+                    8: 3,   # if returns, else sets 0x0301 -> only 0x0301
+                    9: 3,   # returning branch after draw in loop does not loop back
+                    10: 3,  # dynamic config only on returning path excluded
+                },
+            )
+            self.assertEqual(robs["direct_box_configs"][3], ((1, 3, 0), (3, 3, 0)))
+            self.assertEqual(robs["direct_box_configs"][7], ((5, 5, 5),))
+
+            def _apply_boxes(payloads):
+                return apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=tuple(payloads),
+                    fallback_payloads=(b"\x00",) * 11,
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system={},
+                    compiled_direct_talk={},
+                    compiled_direct_box=robs["direct_box"],
+                    compiled_direct_box_max_rows=robs["direct_box_max_rows"],
+                    compiled_direct_box_configs=robs["direct_box_configs"],
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg={},
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_fonts,
+                    rewrite=False,
+                    native_english=False,
+                )
+
+            three_line = b"A\x01B\x01C\x00"
+            five_line = b"A\x01B\x01C\x01D\x01E\x00"
+            ok_payloads = [
+                b"\x00",
+                three_line,  # msg 1: early return -> 3 rows ADMITTED!
+                three_line,  # msg 2: moved setter -> 3 rows ADMITTED!
+                b"A\x00",    # msg 3: no return -> 1 row only
+                three_line,  # msg 4: goto out -> 3 rows ADMITTED!
+                three_line,  # msg 5: switch return -> 3 rows ADMITTED!
+                b"A\x00",    # msg 6: goto escape -> 1 row only
+                five_line,   # msg 7: wrapper caller early return -> 5 rows ADMITTED!
+                three_line,  # msg 8: if-return/else-0301 -> 3 rows ADMITTED!
+                three_line,  # msg 9: loop return after draw -> 3 rows ADMITTED!
+                three_line,  # msg 10: dyn only on return path -> 3 rows ADMITTED!
+            ]
+            _apply_boxes(ok_payloads)
+
+            # Negative controls: msg 3 (no return) and msg 6 (goto escape) MUST reject 3 lines!
+            for neg_id in (3, 6):
+                with self.subTest(reject_3line_msg=neg_id):
+                    bad = list(ok_payloads)
+                    bad[neg_id] = three_line
+                    with self.assertRaisesRegex(
+                        TextWidthContractError,
+                        rf"0x{neg_id:04X}.*exceeding 1-row initialized capacity",
+                    ):
+                        _apply_boxes(bad)
+
 
 if __name__ == "__main__":
     unittest.main()

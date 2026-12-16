@@ -1999,6 +1999,11 @@ def build_game_catalog(
             if renderer_observations is not None
             else None
         )
+        compiled_direct_box_configs = (
+            renderer_observations.get("direct_box_configs")
+            if renderer_observations is not None
+            else None
+        )
         compiled_direct_helpbox = (
             renderer_observations["direct_helpbox"]
             if renderer_observations is not None
@@ -2097,6 +2102,7 @@ def build_game_catalog(
             compiled_choice_pairs=compiled_choice_pairs,
             compiled_direct_box=compiled_direct_box,
             compiled_direct_box_max_rows=compiled_direct_box_max_rows,
+            compiled_direct_box_configs=compiled_direct_box_configs,
             compiled_direct_helpbox=compiled_direct_helpbox,
             compiled_direct_cg=compiled_direct_cg,
             compiled_direct_cg_widths=compiled_direct_cg_widths,
@@ -2141,6 +2147,7 @@ def build_game_catalog(
                 compiled_choice_pairs=compiled_choice_pairs,
                 compiled_direct_box=compiled_direct_box,
                 compiled_direct_box_max_rows=compiled_direct_box_max_rows,
+                compiled_direct_box_configs=compiled_direct_box_configs,
                 compiled_direct_helpbox=compiled_direct_helpbox,
                 compiled_direct_cg=compiled_direct_cg,
                 compiled_direct_cg_widths=compiled_direct_cg_widths,
@@ -2711,6 +2718,11 @@ def admit_english_catalog(
             ),
             compiled_direct_box_max_rows=(
                 renderer_observations.get("direct_box_max_rows")
+                if renderer_observations is not None
+                else None
+            ),
+            compiled_direct_box_configs=(
+                renderer_observations.get("direct_box_configs")
                 if renderer_observations is not None
                 else None
             ),

@@ -126,6 +126,8 @@ class RendererRequirement:
     dynamic_allocs: Tuple[
         Tuple[str, Tuple[str, ...], int, int, int, Tuple[str, ...], int], ...
     ] = ()
+    box_clear_rows: int | None = None
+    box_nl2_clear_rows: int | None = None
 
 
 def _tokenize_payload(
@@ -2452,6 +2454,9 @@ def _validate_box_dialogue_rows(
     tokens: Sequence[StreamToken],
     *,
     max_rows: int,
+    clear_rows: int | None = None,
+    nl2_clear_rows: int | None = None,
+    native_english: bool = False,
     source_name: str,
 ) -> None:
     """Validate BoxDialogue initialized-row capacity and page/scroll transitions (src/helpbox.c).
@@ -2460,18 +2465,24 @@ def _validate_box_dialogue_rows(
       - 3 rows for ordinary StartBoxDialogue/StartBoxDialogueExt and event modes 4/5
       - 5 rows for yellow tutorial boxes (config & 0x10 and not config & 0x20, event mode 3)
       - (config >> 8) rows when (config & 1) != 0 (bounded by the 5-slot texts[] array)
-    DrawBoxDialogueText measures hInner via GetBoxDialogueSize and StartBoxDialogueDrawText
-    sets proc->unk_55 = min(5, max(0, hInner // 16)). BoxDialogueInterpreter_Main scrolls on
-    [NL] only when unk_55 == current_line + 1; otherwise current_line++ advances into the next
-    texts[] slot. [NL2] (0x02) consumes an optional [NL] and clears/scrolls current_line to 0
-    without changing unk_55. [0x12..0x14] consume an optional [NL], clear texts[0..2] (or [0..4]),
-    reset current_line = 0, and recompute unk_55 via GetBoxDialogueSize -> u8 unk_57 -> ResizeBox.
+    BoxDialogue_ClearTextLines (src/helpbox.c:1758-1768) does NOT inspect (config & 1): it
+    always clears texts[0..2] (3 rows) and clears texts[0..4] (5 rows) whenever (config & 0x10)
+    is set and (config & 0x20) is clear. DrawBoxDialogueText measures hInner via
+    GetBoxDialogueSize and StartBoxDialogueDrawText sets proc->unk_55 = min(5, max(0, hInner // 16)).
+    BoxDialogueInterpreter_Main scrolls on [NL] only when unk_55 == current_line + 1; otherwise
+    current_line++ advances into the next texts[] slot. [NL2] (0x02) consumes an optional [NL]
+    and, when not followed by [X], either calls BoxDialogue_ClearTextLines (when config & 0x10)
+    or scrolls current_line to 0 without changing unk_55. [0x12..0x14] (and non-UTF-8 0x80
+    fallthrough) consume an optional [NL], call BoxDialogue_ClearTextLines (clearing clear_rows
+    slots), reset current_line = 0, and recompute unk_55 via GetBoxDialogueSize -> u8 unk_57 -> ResizeBox.
     """
     if max_rows < 0 or max_rows > 5:
         raise TextWidthContractError(
             f"{source_name}: BoxDialogue initialized row capacity {max_rows} is outside "
             "valid 5-slot gBoxDialogueConf.texts range 0..5"
         )
+    eff_clear_rows = 3 if clear_rows is None else int(clear_rows)
+    eff_nl2_clear_rows = 0 if nl2_clear_rows is None else int(nl2_clear_rows)
 
     def _start_page(start_idx: int, *, is_resize: bool) -> int:
         page_h = _measure_box_dialogue_page_height(tokens, start_idx)
@@ -2500,11 +2511,10 @@ def _validate_box_dialogue_rows(
             if ctrl == 0x00:  # [X]
                 break
             if ctrl in (0x12, 0x13, 0x14):  # [NormalPrint] / [FastPrint] / [CloseSpeechFast]
-                if max_rows < 3:
-                    # BoxDialogue_ClearTextLines unconditionally clears texts[0..2].
+                if max_rows < eff_clear_rows:
                     raise TextWidthContractError(
-                        f"{source_name}: BoxDialogue opcode 0x{ctrl:02X} clears texts[0..2], "
-                        f"exceeding {max_rows}-row initialized capacity"
+                        f"{source_name}: BoxDialogue opcode 0x{ctrl:02X} clears "
+                        f"texts[0..{eff_clear_rows - 1}], exceeding {max_rows}-row initialized capacity"
                     )
                 idx += 1
                 if idx < count and tokens[idx].kind == "control" and tokens[idx].control == 0x01:
@@ -2537,7 +2547,13 @@ def _validate_box_dialogue_rows(
                     tokens[idx].kind == "control" and tokens[idx].control == 0x00
                 ):
                     break
-                if current_line >= max_rows or unk_55 > max_rows:
+                if eff_nl2_clear_rows > 0:
+                    if max_rows < eff_nl2_clear_rows:
+                        raise TextWidthContractError(
+                            f"{source_name}: BoxDialogue [2NL] clears "
+                            f"texts[0..{eff_nl2_clear_rows - 1}], exceeding {max_rows}-row initialized capacity"
+                        )
+                elif current_line >= max_rows or unk_55 > max_rows:
                     raise TextWidthContractError(
                         f"{source_name}: BoxDialogue [2NL] page clear touches row "
                         f"{max(current_line + 1, unk_55)}, exceeding "
@@ -2565,12 +2581,28 @@ def _validate_box_dialogue_rows(
             idx += 1
             continue
         if tok.kind == "extended":
-            if _is_substitution_token(tok) and current_line >= max_rows:
-                raise TextWidthContractError(
-                    f"{source_name}: BoxDialogue substitution renders on row "
-                    f"{current_line + 1} (texts[{current_line}]), exceeding "
-                    f"{max_rows}-row initialized capacity"
-                )
+            if _is_substitution_token(tok):
+                if current_line >= max_rows:
+                    raise TextWidthContractError(
+                        f"{source_name}: BoxDialogue substitution renders on row "
+                        f"{current_line + 1} (texts[{current_line}]), exceeding "
+                        f"{max_rows}-row initialized capacity"
+                    )
+            elif native_english and tok.scalar not in (0x04, 0x21, 0x25):
+                # Under #ifndef FE8_TEXT_UTF8_ENABLED (src/helpbox.c:1866-1925), any
+                # non-substitution 0x80 opcode other than 0x04/0x21/0x25 falls through to
+                # case 0x12..0x14 and calls BoxDialogue_ClearTextLines + ResizeBox.
+                if max_rows < eff_clear_rows:
+                    raise TextWidthContractError(
+                        f"{source_name}: BoxDialogue extended opcode 0x80 0x{tok.scalar or 0:02X} "
+                        f"clears texts[0..{eff_clear_rows - 1}], exceeding {max_rows}-row initialized capacity"
+                    )
+                idx += 1
+                if idx < count and tokens[idx].kind == "control" and tokens[idx].control == 0x01:
+                    idx += 1
+                current_line = 0
+                unk_55 = _start_page(idx, is_resize=True)
+                continue
             idx += 1
             continue
         if current_line >= max_rows:
@@ -2594,6 +2626,8 @@ def validate_payload_width(
     strict_ascii_glyphs: bool = False,
     cg_box_height: int | None = None,
     bytewise_ascii: bool = False,
+    box_clear_rows: int | None = None,
+    box_nl2_clear_rows: int | None = None,
 ) -> Dict[str, int]:
     """Reject any control-delimited rendered line exceeding its VWF or row limit."""
 
@@ -2744,6 +2778,9 @@ def validate_payload_width(
         _validate_box_dialogue_rows(
             tokens,
             max_rows=max_lines,
+            clear_rows=box_clear_rows,
+            nl2_clear_rows=box_nl2_clear_rows,
+            native_english=metrics.is_native_english,
             source_name=source_name,
         )
 
@@ -3182,6 +3219,7 @@ def classify_targets(
     compiled_direct_talk_single_line_widths: Mapping[int, int] | None = None,
     compiled_direct_box: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_box_max_rows: Mapping[int, int] | None = None,
+    compiled_direct_box_configs: Mapping[int, Sequence[Tuple[int, int, int]]] | None = None,
     compiled_direct_helpbox: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg_widths: Mapping[int, int] | None = None,
@@ -3222,6 +3260,8 @@ def classify_targets(
                     Tuple[str, Tuple[str, ...], int, int, int, Tuple[str, ...], int],
                     ...,
                 ],
+                int | None,
+                int | None,
             ],
             set[str],
         ],
@@ -3292,6 +3332,8 @@ def classify_targets(
         strlen_sized: bool = False,
         bytewise_ascii: bool = False,
         dynamic_allocs: Sequence[Any] = (),
+        box_clear_rows: int | None = None,
+        box_nl2_clear_rows: int | None = None,
     ) -> None:
         if target not in uses:
             raise TextWidthContractError(
@@ -3310,6 +3352,8 @@ def classify_targets(
             strlen_sized,
             bytewise_ascii,
             _norm_dynamic_allocs(dynamic_allocs) if dynamic_allocs else (),
+            box_clear_rows,
+            box_nl2_clear_rows,
         )
         uses[target].setdefault(key, set()).add(source)
 
@@ -3455,15 +3499,23 @@ def classify_targets(
             source = f"event mode {model.text_mode.value}: {model.start_kind}@{rel_src}"
             if model.text_mode.value >= 3:
                 # src/eventscr.c:Event1B_TEXTSHOW: mode 3 (TUTORIAL_BOX) sets flags=0x10 (5 rows
-                # in InitBoxDialogue), whereas mode 4 (SOLO_BOX, flags=0) and mode 5 (BOX_TYPE5,
-                # flags=0x10|0x20) initialize only 3 rows (texts[0..2]).
-                box_rows = 5 if model.text_mode.value == 3 else 3
+                # initialized, 5 clear rows, [2NL] clears), mode 4 (SOLO_BOX, flags=0) sets 3 rows
+                # (3 clear rows, [2NL] scrolls), and mode 5 (BOX_TYPE5, flags=0x10|0x20) sets 3 rows
+                # (3 clear rows, [2NL] clears).
+                if model.text_mode.value == 3:
+                    box_rows, box_clear_rows, box_nl2_clear_rows = 5, 5, 5
+                elif model.text_mode.value == 5:
+                    box_rows, box_clear_rows, box_nl2_clear_rows = 3, 3, 3
+                else:
+                    box_rows, box_clear_rows, box_nl2_clear_rows = 3, 3, 0
                 add(
                     target_id,
                     registry.box_context,
                     TextRenderer.BOX,
                     source,
                     max_lines=box_rows,
+                    box_clear_rows=box_clear_rows,
+                    box_nl2_clear_rows=box_nl2_clear_rows,
                 )
                 add(
                     target_id,
@@ -3651,24 +3703,35 @@ def classify_targets(
 
     if compiled_direct_box is not None:
         box_row_caps = compiled_direct_box_max_rows or {}
-        box_items = [
-            (tid, reason, box_row_caps.get(tid, 3))
-            for tid, reasons in compiled_direct_box.items()
-            if tid in uses
-            for reason in reasons
-        ]
+        box_cfg_map = compiled_direct_box_configs or {}
+        box_items: list[tuple[int, str, int, int, int]] = []
+        for tid, reasons in compiled_direct_box.items():
+            if tid not in uses:
+                continue
+            cfgs = box_cfg_map.get(tid)
+            if cfgs:
+                eff_cfgs = tuple((int(c[0]), int(c[1]), int(c[2])) for c in cfgs)
+            else:
+                eff_cfgs = ((box_row_caps.get(tid, 3), 3, 0),)
+            for reason in reasons:
+                for init_rows, clr_rows, nl2_clr_rows in eff_cfgs:
+                    box_items.append((tid, reason, init_rows, clr_rows, nl2_clr_rows))
     else:
         box_items = [
-            (tid, reason, 5 if "tutorial-box" in reason else 3)
+            (tid, reason, 5, 5, 5)
+            if "tutorial-box" in reason
+            else (tid, reason, 3, 3, 0)
             for tid, reason in _direct_box_target_ids(repo_root, target_count).items()
         ]
-    for target_id, reason, box_rows in box_items:
+    for target_id, reason, box_rows, box_clear_rows, box_nl2_clear_rows in box_items:
         add(
             target_id,
             registry.box_context,
             TextRenderer.BOX,
             reason,
             max_lines=box_rows,
+            box_clear_rows=box_clear_rows,
+            box_nl2_clear_rows=box_nl2_clear_rows,
         )
         add(
             target_id,
@@ -3792,6 +3855,8 @@ def classify_targets(
                 strlen_sized,
                 bytewise_ascii,
                 dynamic_allocs,
+                box_clear_rows,
+                box_nl2_clear_rows,
             )
             for (
                 context,
@@ -3806,6 +3871,8 @@ def classify_targets(
                 strlen_sized,
                 bytewise_ascii,
                 dynamic_allocs,
+                box_clear_rows,
+                box_nl2_clear_rows,
             ), sources in sorted(
                 requirements.items(),
                 key=lambda kv: (
@@ -3821,6 +3888,8 @@ def classify_targets(
                     kv[0][9],
                     kv[0][10],
                     kv[0][11],
+                    -1 if kv[0][12] is None else kv[0][12],
+                    -1 if kv[0][13] is None else kv[0][13],
                 ),
             )
         )
@@ -3855,6 +3924,7 @@ def apply_width_contract(
     compiled_choice_pairs: Sequence[Tuple[int, int]] | None = None,
     compiled_direct_box: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_box_max_rows: Mapping[int, int] | None = None,
+    compiled_direct_box_configs: Mapping[int, Sequence[Tuple[int, int, int]]] | None = None,
     compiled_direct_helpbox: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg: Mapping[int, Tuple[str, ...]] | None = None,
     compiled_direct_cg_widths: Mapping[int, int] | None = None,
@@ -3906,6 +3976,7 @@ def apply_width_contract(
         compiled_direct_talk_single_line_widths=compiled_direct_talk_single_line_widths,
         compiled_direct_box=compiled_direct_box,
         compiled_direct_box_max_rows=compiled_direct_box_max_rows,
+        compiled_direct_box_configs=compiled_direct_box_configs,
         compiled_direct_helpbox=compiled_direct_helpbox,
         compiled_direct_cg=compiled_direct_cg,
         compiled_direct_cg_widths=compiled_direct_cg_widths,
@@ -4472,6 +4543,8 @@ def apply_width_contract(
                 strict_ascii_glyphs=item.strict_ascii_glyphs,
                 cg_box_height=item.cg_box_height,
                 bytewise_ascii=item.bytewise_ascii,
+                box_clear_rows=None if item.measure_only else item.box_clear_rows,
+                box_nl2_clear_rows=None if item.measure_only else item.box_nl2_clear_rows,
             )
             observations.append({
                 "context": item.context,
