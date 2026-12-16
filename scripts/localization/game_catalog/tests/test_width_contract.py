@@ -110,8 +110,8 @@ class WidthContractTests(unittest.TestCase):
     def test_multiline_wrap_tokenizes_input_once_linearly(self):
         from scripts.localization.game_locales import width_contract as wc
 
-        # 20 authored lines x 24 CJK chars (~288px each -> wraps multiple times per line)
-        line = ("日" * 24).encode("utf-8")
+        # 20 authored lines x 36 CJK chars (288px each -> wraps twice per line at 120px)
+        line = ("日" * 36).encode("utf-8")
         payload = b"\x01".join([line] * 20) + b"\x00"
         calls = 0
         total_bytes = 0
