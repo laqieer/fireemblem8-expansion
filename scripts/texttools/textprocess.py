@@ -295,12 +295,14 @@ def text_to_u16_array(text, control_chars, encoding_method, *, source_name=None,
         raise TextControlError(f"{source_name}: {error}") from error
 
 def parse_source_messages(
-    file_path, index=0, include_stack=(), *, strict_directives=False
+    file_path, index=0, include_stack=(), *, strict_directives=False, visited_files=None
 ):
     resolved = os.path.realpath(file_path)
     if resolved in include_stack:
         chain = " -> ".join((*include_stack, resolved))
         raise ValueError(f"text include cycle: {chain}")
+    if visited_files is not None:
+        visited_files.add(resolved)
     include_stack = (*include_stack, resolved)
 
     messages = []
@@ -361,6 +363,7 @@ def parse_source_messages(
                     current_index,
                     include_stack,
                     strict_directives=strict_directives,
+                    visited_files=visited_files,
                 )
             )
             current_index = messages[-1].idx + 1 if messages else current_index

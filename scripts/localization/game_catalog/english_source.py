@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from pathlib import Path
 from typing import Dict, List, Mapping, Sequence, Tuple
@@ -295,16 +296,48 @@ def load_native_english_source_entries(
     return tuple(by_id[target_id] for target_id in range(target_count))
 
 
+_ENGLISH_SOURCE_CACHE: Dict[
+    Tuple[str, str, int],
+    Tuple[Tuple[Tuple[str, str], ...], Tuple[EnglishSourceEntry, ...]],
+] = {}
+
+
+def _sha256_file(path: Path) -> str | None:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
 def load_english_source_entries(
     texts_path: Path,
     definitions_path: Path,
     *,
     target_count: int,
 ) -> Tuple[EnglishSourceEntry, ...]:
+    cache_key = (
+        str(Path(texts_path).resolve()),
+        str(Path(definitions_path).resolve()),
+        target_count,
+    )
+    cached = _ENGLISH_SOURCE_CACHE.get(cache_key)
+    if cached is not None:
+        dep_hashes, entries = cached
+        if all(_sha256_file(Path(p)) == digest for p, digest in dep_hashes):
+            return entries
+
     definitions = load_english_definitions(definitions_path)
+    source_files: set[str] = {
+        str(Path(texts_path).resolve()),
+        str(Path(definitions_path).resolve()),
+    }
     try:
         parsed = textprocess.order_messages(
-            textprocess.parse_source_messages(texts_path, strict_directives=True),
+            textprocess.parse_source_messages(
+                texts_path,
+                strict_directives=True,
+                visited_files=source_files,
+            ),
             str(texts_path),
         )
     except (OSError, UnicodeError, ValueError) as error:
@@ -312,6 +345,7 @@ def load_english_source_entries(
 
     by_id: Dict[int, EnglishSourceEntry] = {}
     for message in parsed:
+        source_files.add(str(Path(message.file_path).resolve()))
         source_name = (
             f"{message.file_path}:{message.line_number}: "
             f"message 0x{message.idx:04X}"
@@ -344,8 +378,19 @@ def load_english_source_entries(
             f"{texts_path}: English source IDs do not match target range: "
             + "; ".join(detail)
         )
-
-    return tuple(by_id[target_id] for target_id in range(target_count))
+    result = tuple(by_id[target_id] for target_id in range(target_count))
+    dep_hashes_list: list[Tuple[str, str]] = []
+    for fpath in sorted(source_files):
+        digest = _sha256_file(Path(fpath))
+        if digest is None:
+            dep_hashes_list = []
+            break
+        dep_hashes_list.append((fpath, digest))
+    if dep_hashes_list:
+        if len(_ENGLISH_SOURCE_CACHE) >= 8:
+            _ENGLISH_SOURCE_CACHE.clear()
+        _ENGLISH_SOURCE_CACHE[cache_key] = (tuple(dep_hashes_list), result)
+    return result
 
 
 def _header_allocations(
