@@ -57,7 +57,7 @@ extern s8 CanUnitUsePromotionItem(struct Unit * unit, int item);
 extern u8 ArmoryCommandUsability(const struct MenuItemDef * def, int number);
 extern u8 VendorCommandUsability(const struct MenuItemDef * def, int number);
 extern u32 GetBattleMapKind(void);
-extern bool Grado_TryDispatchScriptedChest(s8 x, s8 y);
+extern bool __real_Grado_TryDispatchScriptedChest(s8 x, s8 y);
 extern void __real_UnitApplyBonusLevels(struct Unit * unit, int levelCount);
 extern int __real_NextRN_100(void);
 extern int __real_NextRN_N(int max);
@@ -136,6 +136,17 @@ struct ExecTrace
 
 static int sDispatchCallEvent = 0;
 static struct ExecTrace * sActiveExecTrace = NULL;
+static int sCallEventCount = 0;
+static const u16 * sLastCalledEvent = NULL;
+static int sVanillaChestOpeningCalls = 0;
+static int sRealScriptedChestDispatches = 0;
+static int sSuppressChestDispatch = 0;
+static u8 sSuppressChestDispatchCh = 0xFF;
+static s8 sSuppressChestDispatchX = -1;
+static s8 sSuppressChestDispatchY = -1;
+static u8 sOverrideLocEventsChapter = 0xFF;
+static const EventListScr * sOverrideLocEvents = NULL;
+static int sTestSelectTargetCount = 0;
 
 /* Metrics emitted as structured JSON */
 static int sAnchorsVerified = 0;
@@ -177,10 +188,21 @@ static int sNoGrindStripGoldNegFailed = 0;
 static int sNoGrindUnkillableNegFailed = 0;
 static int sNoGrindUnkillableCombatExp = -1;
 static int sNoGrindStripWeaponsNegFailed = 0;
+static int sNoGrindChestsOpened = 0;
+static int sNoGrindLockpickUsesConsumed = 0;
+static int sNoGrindChestKeyUsesConsumed = 0;
+static u32 sNoGrindChestKeyGoldSpent = 0;
+static int sNoGrindCh04SeparateRouteVerified = 0;
+static int sChestMissingRegistrationNegControlsVerified = 0;
+static int sNoGrindNoKeyOpenerNegControlsVerified = 0;
+static int sNoGrindStripKeysNegFailed = 0;
+static int sNoGrindStripKeysChestsOpened = -1;
+static u32 sNoGrindStripKeysGoldLost = 0;
 static const char * sNoGrindStripHealingReason = "";
 static const char * sNoGrindStripGoldReason = "";
 static const char * sNoGrindUnkillableReason = "";
 static const char * sNoGrindStripWeaponsReason = "";
+static const char * sNoGrindStripKeysReason = "";
 static u32 sNeutralCh18Gold = 0;
 static u32 sNeutralFinalGold = 0;
 static u32 sMandatoryOnlyFinalGold = 0;
@@ -377,9 +399,77 @@ void StartArmoryScreenOrphaned(struct Unit * u, u16 * l) { (void)u; (void)l; }
 void StartVendorScreenOrphaned(struct Unit * u, u16 * l) { (void)u; (void)l; }
 void StartSecretShopScreenOrphaned(struct Unit * u, u16 * l) { (void)u; (void)l; }
 static void RunEventScr(const EventScr * scr, struct ExecTrace * tr);
+static int SimConvoyAddItem(u16 item, int simFlags);
+
+static const EventListScr * TestGetChapterLocationEvents(u8 ch)
+{
+    const struct ChapterEventGroup * grp;
+    if (sOverrideLocEvents != NULL && ch == sOverrideLocEventsChapter)
+        return sOverrideLocEvents;
+    grp = GetChapterEventDataPointer(ch);
+    return (grp != NULL) ? grp->locationBasedEvents : NULL;
+}
+
+static int BuildFilteredLocationEventsWithoutChest(
+    u8 ch, s8 omitX, s8 omitY, EventListScr * outBuf, int maxWords)
+{
+    const EventListScr * src = GetChapterEventDataPointer(ch)->locationBasedEvents;
+    int pos = 0;
+    int omitted = 0;
+
+    EXPECT(src != NULL && outBuf != NULL && maxWords >= 4);
+    while ((src[0] & 0xFFFFu) != EVT_LIST_CMD_END)
+    {
+        u16 cmd = (u16)(src[0] & 0xFFFFu);
+        int skip = 0;
+        if (cmd == EVT_LIST_CMD_LOCA || cmd == EVT_LIST_CMD_VILL || cmd == EVT_LIST_CMD_CHES)
+        {
+            u32 xy = (u32)src[2];
+            s8 ex = (s8)(xy & 0xFFu);
+            s8 ey = (s8)((xy >> 8) & 0xFFu);
+            u8 tcmd = (u8)((xy >> 16) & 0xFFu);
+            if (tcmd == TILE_COMMAND_CHEST && ex == omitX && ey == omitY)
+            {
+                skip = 1;
+                omitted++;
+            }
+        }
+        if (!skip)
+        {
+            EXPECT(pos + 3 < maxWords);
+            outBuf[pos + 0] = src[0];
+            outBuf[pos + 1] = src[1];
+            outBuf[pos + 2] = src[2];
+            pos += 3;
+        }
+        src += 3;
+    }
+    outBuf[pos] = 0;
+    return omitted;
+}
+
+bool __wrap_Grado_TryDispatchScriptedChest(s8 x, s8 y)
+{
+    if (sSuppressChestDispatch
+        && gPlaySt.chapterIndex == sSuppressChestDispatchCh
+        && x == sSuppressChestDispatchX
+        && y == sSuppressChestDispatchY)
+    {
+        return FALSE;
+    }
+    if (__real_Grado_TryDispatchScriptedChest(x, y))
+    {
+        sRealScriptedChestDispatches++;
+        return TRUE;
+    }
+    return FALSE;
+}
+
 void CallEvent(const u16 * ev, u8 t)
 {
     (void)t;
+    sCallEventCount++;
+    sLastCalledEvent = ev;
     if (sDispatchCallEvent && ev != NULL)
         RunEventScr((const EventScr *)ev, sActiveExecTrace);
 }
@@ -389,7 +479,64 @@ s8 GetEventTriggerState(u16 eid) { return CheckFlag(eid) ? 1 : 0; }
 void SetCursorMapPosition(int x, int y) { gBmSt.playerCursor.x = (s16)x; gBmSt.playerCursor.y = (s16)y; }
 int GetMapChangeIdAt(int x, int y) { (void)x; (void)y; return -1; }
 void CallTileChangeEvent(u16 id) { (void)id; }
-void CallChestOpeningEvent(u16 id, u16 item) { (void)id; (void)item; }
+void CallChestOpeningEvent(u16 id, u16 item)
+{
+    (void)id;
+    (void)item;
+    sVanillaChestOpeningCalls++;
+}
+
+/* Faithful 64-bit host counterpart to src/eventinfo.c::StartAvailableTileEvent:
+ * handles vanilla TILE_COMMAND_CHEST strictly via CallChestOpeningEvent (NEVER CallEvent on
+ * EventScr bytecode) so an unregistered scripted chest falls back to vanilla chest handling
+ * and cannot execute its EventScr reward script. */
+void GradoNative_StartAvailableTileEvent(s8 x, s8 y)
+{
+    const EventListScr * p = TestGetChapterLocationEvents(gPlaySt.chapterIndex);
+
+    if (p == NULL || GetBattleMapKind() == BATTLEMAP_KIND_SKIRMISH)
+        return;
+
+    while ((p[0] & 0xFFFFu) != EVT_LIST_CMD_END)
+    {
+        u16 cmd = (u16)(p[0] & 0xFFFFu);
+        u16 flag = (u16)((p[0] >> 16) & 0xFFFFu);
+        if (cmd == EVT_LIST_CMD_LOCA || cmd == EVT_LIST_CMD_VILL || cmd == EVT_LIST_CMD_CHES
+            || cmd == EVT_LIST_CMD_DOOR || cmd == EVT_LIST_CMD_SHOP)
+        {
+            u32 xy = (u32)p[2];
+            s8 ex = (s8)(xy & 0xFFu);
+            s8 ey = (s8)((xy >> 8) & 0xFFu);
+            u8 tcmd = (u8)((xy >> 16) & 0xFFu);
+            if (ex == x && ey == y && (flag == 0 || !CheckFlag(flag)))
+            {
+                if (tcmd == TILE_COMMAND_CHEST)
+                {
+                    u16 givenItem = (cmd == EVT_LIST_CMD_CHES) ? (u16)(p[1] & 0xFFFFu) : 0u;
+                    CallChestOpeningEvent((u16)GetMapChangeIdAt(x, y), givenItem);
+                    if (flag != 0)
+                        SetFlag(flag);
+                }
+                else if (tcmd == TILE_COMMAND_VISIT || tcmd == TILE_COMMAND_SEIZE)
+                {
+                    if (flag != 0)
+                        SetFlag(flag);
+                    if (p[1] != 0 && p[1] != EVENT_NOSCRIPT)
+                        CallEvent((const u16 *)(uintptr_t)p[1], EV_EXEC_CUTSCENE);
+                }
+                else if (tcmd == TILE_COMMAND_DOOR || tcmd == TILE_COMMAND_BRIDGE)
+                {
+                    if (flag != 0)
+                        SetFlag(flag);
+                    if (p[1] != 0 && p[1] != EVENT_NOSCRIPT)
+                        CallEvent((const u16 *)(uintptr_t)p[1], EV_EXEC_CUTSCENE);
+                }
+                return;
+            }
+        }
+        p += 3;
+    }
+}
 u32 GetGameClock(void) { return (u32)sTestGameClock; }
 int Div(int a, int b) { return b != 0 ? (a / b) : 0; }
 void CpuSet(const void * s, void * d, u32 m)
@@ -428,9 +575,9 @@ void CallBattleQuoteEventInBattle(u16 m) { (void)m; }
 void EventEngine_CreateBattle(const u16 * ev) { (void)ev; }
 int BattleEventEngineExists(void) { return 0; }
 void CopyToPaletteBuffer(const void * s, int b, int sz) { (void)s; (void)b; (void)sz; }
-void InitTargets(int x, int y) { (void)x; (void)y; }
-void AddTarget(int x, int y, int u, int t) { (void)x; (void)y; (void)u; (void)t; }
-int GetSelectTargetCount(void) { return 0; }
+void InitTargets(int x, int y) { (void)x; (void)y; sTestSelectTargetCount = 0; }
+void AddTarget(int x, int y, int u, int t) { (void)x; (void)y; (void)u; (void)t; sTestSelectTargetCount++; }
+int GetSelectTargetCount(void) { return sTestSelectTargetCount; }
 void BmMapFill(u8 ** map, int value) { (void)map; (void)value; }
 void MakeTargetListForAdjacentHeal(struct Unit * u) { (void)u; }
 void MakeTargetListForRangedHeal(struct Unit * u) { (void)u; }
@@ -448,7 +595,17 @@ void MakeTargetListForMine(struct Unit * u) { (void)u; }
 void MakeTargetListForLightRune(struct Unit * u) { (void)u; }
 void MakeTargetListForDanceRing(struct Unit * u) { (void)u; }
 void MakeTargetListForDoorAndBridges(struct Unit * u, int t) { (void)u; (void)t; }
-void MakeTargetListForPick(struct Unit * u) { (void)u; }
+void MakeTargetListForPick(struct Unit * u)
+{
+    InitTargets(u ? u->xPos : 0, u ? u->yPos : 0);
+    if (u != NULL && u->xPos >= 0 && u->xPos < gBmMapSize.x
+        && u->yPos >= 0 && u->yPos < gBmMapSize.y
+        && gBmMapTerrain[u->yPos][u->xPos] == TERRAIN_CHEST_FULL
+        && IsThereClosedChestAt(u->xPos, u->yPos))
+    {
+        AddTarget(u->xPos, u->yPos, TERRAIN_CHEST_FULL, 0);
+    }
+}
 void FillWarpRangeMap(struct Unit * u, struct Unit * t) { (void)u; (void)t; }
 s8 EnsureCameraOntoPosition(ProcPtr p, int x, int y) { (void)p; (void)x; (void)y; return 0; }
 void HideMoveRangeGraphics(void) {}
@@ -638,11 +795,13 @@ static void RunEventScr(const EventScr * scr, struct ExecTrace * tr)
         {
             s16 pid = (s16)arg0;
             u16 itemId = (u16)gEventSlots[EVT_SLOT_3];
+            u16 newItem = (u16)MakeNewItem(itemId);
             struct Unit * target = (pid == (s16)CHAR_EVT_ACTIVE_UNIT)
                 ? gActiveUnit
                 : GetUnitFromCharId((int)pid);
             EXPECT(target != NULL);
-            EXPECT(UnitAddItem(target, MakeNewItem(itemId)) == TRUE);
+            if (UnitAddItem(target, newItem) == FALSE)
+                EXPECT(SimConvoyAddItem(newItem, 0) == 1);
             if (tr != NULL && tr->itemsGivenCount < 32)
                 tr->itemsGiven[tr->itemsGivenCount++] = itemId;
             p += words;
@@ -2778,6 +2937,7 @@ static int FindChapterIndex(u8 ch)
 #define SIM_FLAG_STRIP_GOLD       (1 << 1)
 #define SIM_FLAG_UNKILLABLE_ENEMY (1 << 2)
 #define SIM_FLAG_STRIP_WEAPONS    (1 << 3)
+#define SIM_FLAG_STRIP_KEYS       (1 << 4)
 
 struct NoGrindSimReport
 {
@@ -2807,6 +2967,17 @@ struct NoGrindSimReport
     int shopPurchasesFailed;
     int ch08KrahlFoughtBeforeClear;
     int ch08PostClearRewardsDeferred;
+    int chestsOpened;
+    int chestsBlockedNoOpener;
+    int chestsUnregisteredFallback;
+    int lockpickUsesConsumed;
+    int lockpickUsesRemaining;
+    int reinLockpickUsesRemaining;
+    int chestKeyUsesConsumed;
+    int roguePicksExecuted;
+    u32 chestKeyGoldSpent;
+    int chestPromoItemsAcquired;
+    int ch04SeparateRouteVerified;
 };
 
 static int SimIsPromoItemId(u16 itemId)
@@ -2828,6 +2999,12 @@ static int SimIsHealStaffId(u16 itemId)
          || itemId == ITEM_STAFF_PHYSIC);
 }
 
+static int SimIsKeyItemId(u16 itemId)
+{
+    return (itemId == ITEM_LOCKPICK || itemId == ITEM_CHESTKEY
+         || itemId == ITEM_CHESTKEY_BUNDLE);
+}
+
 static int SimIsAllowedItem(u16 item, int simFlags)
 {
     u16 id = GetItemIndex(item);
@@ -2841,6 +3018,8 @@ static int SimIsAllowedItem(u16 item, int simFlags)
     if ((simFlags & SIM_FLAG_STRIP_HEALING) && ((attr & IA_STAFF) || SimIsMedicineItemId(id)))
         return 0;
     if ((simFlags & SIM_FLAG_STRIP_WEAPONS) && (attr & IA_WEAPON))
+        return 0;
+    if ((simFlags & SIM_FLAG_STRIP_KEYS) && SimIsKeyItemId(id))
         return 0;
     return 1;
 }
@@ -2887,8 +3066,13 @@ static int SimConvoyConsumeItemId(u16 itemId)
 static void SimStripAllBlueRestrictedItems(int simFlags)
 {
     int i, slot;
-    if (!(simFlags & (SIM_FLAG_STRIP_HEALING | SIM_FLAG_STRIP_WEAPONS)))
+    if (!(simFlags & (SIM_FLAG_STRIP_HEALING | SIM_FLAG_STRIP_WEAPONS | SIM_FLAG_STRIP_KEYS)))
         return;
+    for (i = 0; i < 200; i++)
+    {
+        if (sTestConvoyItems[i] != 0 && !SimIsAllowedItem(sTestConvoyItems[i], simFlags))
+            sTestConvoyItems[i] = 0;
+    }
     for (i = FACTION_BLUE + 1; i < FACTION_GREEN; i++)
     {
         struct Unit * u = GetUnit(i);
@@ -2905,7 +3089,7 @@ static void SimStripAllBlueRestrictedItems(int simFlags)
 
 static int SimCountTotalUsesByKind(int kind)
 {
-    /* kind: 0 = weapons, 1 = staves, 2 = medicines */
+    /* kind: 0 = weapons, 1 = staves, 2 = medicines, 3 = lockpicks */
     int i, slot, sum = 0;
     for (i = 0; i < 200; i++)
     {
@@ -2917,6 +3101,8 @@ static int SimCountTotalUsesByKind(int kind)
         else if (kind == 1 && (GetItemAttributes(it) & IA_STAFF))
             sum += GetItemUses(it);
         else if (kind == 2 && SimIsMedicineItemId(id))
+            sum += GetItemUses(it);
+        else if (kind == 3 && id == ITEM_LOCKPICK)
             sum += GetItemUses(it);
     }
     for (i = FACTION_BLUE + 1; i < FACTION_GREEN; i++)
@@ -2934,6 +3120,8 @@ static int SimCountTotalUsesByKind(int kind)
             else if (kind == 1 && (GetItemAttributes(it) & IA_STAFF))
                 sum += GetItemUses(it);
             else if (kind == 2 && SimIsMedicineItemId(id))
+                sum += GetItemUses(it);
+            else if (kind == 3 && id == ITEM_LOCKPICK)
                 sum += GetItemUses(it);
         }
     }
@@ -3035,14 +3223,25 @@ static int SimStashNonCoreSpareItemsToConvoy(int simFlags, int includeBenchedInP
             || cid == GRADO_CHAR_SALEH || cid == GRADO_CHAR_TANA
             || cid == GRADO_CHAR_LARACHEL || cid == GRADO_CHAR_DOZLA)
             continue;
-        for (slot = 1; slot < UNIT_ITEM_COUNT; slot++)
         {
-            if (u->items[slot] != 0)
+            int keptReinLockpick = 0;
+            for (slot = 1; slot < UNIT_ITEM_COUNT; slot++)
             {
-                if (SimConvoyAddItem(u->items[slot], simFlags))
+                if (u->items[slot] != 0)
                 {
-                    u->items[slot] = 0;
-                    moved++;
+                    /* Keep Rein's primary working Lockpick in-hand so durability decrements
+                     * visibly across chapters; stash spare Lockpicks and other items in convoy. */
+                    if (cid == GRADO_CHAR_REIN && !keptReinLockpick
+                        && GetItemIndex(u->items[slot]) == ITEM_LOCKPICK)
+                    {
+                        keptReinLockpick = 1;
+                        continue;
+                    }
+                    if (SimConvoyAddItem(u->items[slot], simFlags))
+                    {
+                        u->items[slot] = 0;
+                        moved++;
+                    }
                 }
             }
         }
@@ -3051,9 +3250,44 @@ static int SimStashNonCoreSpareItemsToConvoy(int simFlags, int includeBenchedInP
     return moved;
 }
 
+static int SimCountUnitItemId(const struct Unit * u, u16 itemId)
+{
+    int slot, cnt = 0;
+    if (u == NULL) return 0;
+    for (slot = 0; slot < UNIT_ITEM_COUNT; slot++)
+        if (GetItemIndex(u->items[slot]) == itemId && GetItemUses(u->items[slot]) > 0)
+            cnt++;
+    return cnt;
+}
+
+static int SimCountMandatoryChests(u8 ch)
+{
+    const EventListScr * ev = TestGetChapterLocationEvents(ch);
+    int cnt = 0;
+    if (ev == NULL)
+        return 0;
+    while ((ev[0] & 0xFFFFu) != EVT_LIST_CMD_END)
+    {
+        u16 cmd = (u16)(ev[0] & 0xFFFFu);
+        if (cmd == EVT_LIST_CMD_LOCA || cmd == EVT_LIST_CMD_VILL || cmd == EVT_LIST_CMD_CHES)
+        {
+            u32 xy = (u32)ev[2];
+            s8 cx = (s8)(xy & 0xFFu);
+            s8 cy = (s8)((xy >> 8) & 0xFFu);
+            u8 tcmd = (u8)((xy >> 16) & 0xFFu);
+            if (tcmd == TILE_COMMAND_CHEST && !(ch == GRADO_CHAPTER_CH05 && cx == 8 && cy == 2))
+                cnt++;
+        }
+        ev += 3;
+    }
+    return cnt;
+}
+
 /* Select a legal deployment-bounded squad of at most chapterDeployCap units from the
  * persistent blue roster, mark all non-deployed units US_NOT_DEPLOYED, and position
- * deployed units on the chapter's real sGradoCh*DeploySlots coordinates. */
+ * deployed units on the chapter's real sGradoCh*DeploySlots coordinates.
+ * On chest chapters (except CH-14, where all 10 core units deploy and CH-14's Armory
+ * supplies a purchased ITEM_CHESTKEY), prioritize a recruited Thief/Rogue within cap. */
 static void SimSelectAndPositionDeployment(
     u8 ch, const struct ChapterEventGroup * grp, struct NoGrindSimReport * out)
 {
@@ -3071,6 +3305,7 @@ static void SimSelectAndPositionDeployment(
     int livingBlue = 0;
     int selectedCount = 0;
     int preBattleDeployedCount = 0;
+    int wantThiefDeploy = (SimCountMandatoryChests(ch) > 0 && ch != GRADO_CHAPTER_CH14) ? 1 : 0;
     int i, p;
 
     EXPECT(grp != NULL && grp->playerUnitsInNormal != NULL);
@@ -3089,7 +3324,44 @@ static void SimSelectAndPositionDeployment(
         livingBlue++;
     }
 
-    /* Deploy Amelia (slot 0) + core fighters/healers strictly up to chapterDeployCap */
+    /* Slot 0: force-deployed leader Amelia */
+    {
+        struct Unit * am = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        if (am != NULL && UNIT_FACTION(am) == FACTION_BLUE
+            && !(am->state & (US_UNAVAILABLE & ~US_NOT_DEPLOYED))
+            && (am->state & US_NOT_DEPLOYED) && selectedCount < chapterDeployCap)
+        {
+            am->state &= ~US_NOT_DEPLOYED;
+            am->xPos = deploySlots[selectedCount].xPosition;
+            am->yPos = deploySlots[selectedCount].yPosition;
+            selectedCount++;
+        }
+    }
+
+    /* On chest chapters (CH-05/08/10/12/15/16/17), legally deploy an available Thief/Rogue
+     * within the chapter's real deploy cap (CH-04 recruits Rein in-map; CH-14 uses Armory Chest Key). */
+    if (wantThiefDeploy && selectedCount < chapterDeployCap)
+    {
+        static const u8 kThiefOrder[2] = { GRADO_CHAR_REIN, GRADO_CHAR_COLM };
+        int t;
+        for (t = 0; t < 2; t++)
+        {
+            struct Unit * th = GetUnitFromCharId(kThiefOrder[t]);
+            if (th != NULL && th->pCharacterData != NULL && UNIT_FACTION(th) == FACTION_BLUE
+                && !(th->state & (US_UNAVAILABLE & ~US_NOT_DEPLOYED))
+                && (th->state & US_NOT_DEPLOYED)
+                && ((UNIT_CATTRIBUTES(th) & CA_THIEF) || th->pClassData->number == CLASS_ROGUE))
+            {
+                th->state &= ~US_NOT_DEPLOYED;
+                th->xPos = deploySlots[selectedCount].xPosition;
+                th->yPos = deploySlots[selectedCount].yPosition;
+                selectedCount++;
+                break;
+            }
+        }
+    }
+
+    /* Deploy core fighters/healers strictly up to chapterDeployCap */
     for (p = 0; p < 26 && selectedCount < chapterDeployCap; p++)
     {
         struct Unit * u = GetUnitFromCharId(kDeployPriority[p]);
@@ -3134,43 +3406,390 @@ static void SimSelectAndPositionDeployment(
         out->ch09PreBattleDeployed = preBattleDeployedCount;
 }
 
-/* Execute a GIVEITEMTO EventScr without clobbering Amelia's real persistent 5-slot inventory:
- * capture newly awarded items into real convoy sTestConvoyItems! */
-static void SimCaptureEventScrItems(const EventScr * scr, int viaChestDispatch, s8 cx, s8 cy, int simFlags)
+/* Execute a non-chest GIVEITEMTO EventScr (village/area/ending reward) on Amelia's real
+ * inventory without saving/restoring her existing slots; newly awarded items route to Supply. */
+static void SimRunRewardEventScr(const EventScr * scr, int simFlags)
 {
     struct Unit * amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
-    u16 savedItems[UNIT_ITEM_COUNT];
     struct ExecTrace tr;
-    int slot;
+    int slotsBefore, slot;
 
-    EXPECT(amelia != NULL);
-    for (slot = 0; slot < UNIT_ITEM_COUNT; slot++)
-    {
-        savedItems[slot] = amelia->items[slot];
-        amelia->items[slot] = 0;
-    }
+    EXPECT(amelia != NULL && scr != NULL);
+    slotsBefore = GetUnitItemCount(amelia);
     gActiveUnit = amelia;
     memset(&tr, 0, sizeof(tr));
-    if (viaChestDispatch)
-    {
-        sDispatchCallEvent = 1;
-        sActiveExecTrace = &tr;
-        if (!Grado_TryDispatchScriptedChest(cx, cy))
-        {
-            if (scr != NULL) RunEventScr(scr, &tr);
-        }
-        sDispatchCallEvent = 0;
-        sActiveExecTrace = NULL;
-    }
-    else if (scr != NULL)
-    {
-        RunEventScr(scr, &tr);
-    }
-    for (slot = 0; slot < UNIT_ITEM_COUNT; slot++)
+    RunEventScr(scr, &tr);
+    for (slot = slotsBefore; slot < UNIT_ITEM_COUNT; slot++)
     {
         if (amelia->items[slot] != 0)
+        {
             SimConvoyAddItem(amelia->items[slot], simFlags);
-        amelia->items[slot] = savedItems[slot];
+            amelia->items[slot] = 0;
+        }
+    }
+    UnitRemoveInvalidItems(amelia);
+    SimStripAllBlueRestrictedItems(simFlags);
+}
+
+/* Locate an open shop in chapter `ch` selling `itemId`, verified through REAL production
+ * ArmoryCommandUsability / VendorCommandUsability on deployed `buyer`. */
+static const u16 * SimFindOpenChapterShopSellingItem(u8 ch, u16 itemId, struct Unit * buyer)
+{
+    const EventListScr * ev = TestGetChapterLocationEvents(ch);
+    s8 savedX, savedY;
+    struct Unit * savedActive;
+
+    if (ev == NULL || !SimIsUnitActiveOnMap(buyer))
+        return NULL;
+
+    savedX = buyer->xPos;
+    savedY = buyer->yPos;
+    savedActive = gActiveUnit;
+
+    while ((ev[0] & 0xFFFFu) != EVT_LIST_CMD_END)
+    {
+        u16 cmd = (u16)(ev[0] & 0xFFFFu);
+        if (cmd == EVT_LIST_CMD_SHOP)
+        {
+            const u16 * list = (const u16 *)(uintptr_t)ev[1];
+            u32 xy = (u32)ev[2];
+            s8 sx = (s8)(xy & 0xFFu);
+            s8 sy = (s8)((xy >> 8) & 0xFFu);
+            u8 stype = (u8)((xy >> 16) & 0xFFu);
+            if (ShopContainsItem(list, itemId))
+            {
+                u8 avail = MENU_NOTSHOWN;
+                buyer->xPos = sx;
+                buyer->yPos = sy;
+                gActiveUnit = buyer;
+                if (stype == TILE_COMMAND_ARMORY)
+                    avail = ArmoryCommandUsability(NULL, 0);
+                else if (stype == TILE_COMMAND_VENDOR)
+                    avail = VendorCommandUsability(NULL, 0);
+                if (avail == MENU_ENABLED)
+                {
+                    buyer->xPos = savedX;
+                    buyer->yPos = savedY;
+                    gActiveUnit = savedActive;
+                    return list;
+                }
+            }
+        }
+        ev += 3;
+    }
+
+    buyer->xPos = savedX;
+    buyer->yPos = savedY;
+    gActiveUnit = savedActive;
+    return NULL;
+}
+
+/* Select an eligible DEPLOYED opener for chest (cx, cy) using REAL production FE8 predicates:
+ *   1. Deployed CLASS_ROGUE passing PickCommandUsability (free Pick)
+ *   2. Deployed unit passing ChestCommandUsability (CA_THIEF + ITEM_LOCKPICK, or any unit +
+ *      ITEM_CHESTKEY / ITEM_CHESTKEY_BUNDLE)
+ *   3. Legal withdrawal of ITEM_LOCKPICK (for deployed CA_THIEF) or ITEM_CHESTKEY/_BUNDLE
+ *      (for deployed unit) from Supply/Convoy, re-verified via ChestCommandUsability
+ *   4. Legal purchase of ITEM_CHESTKEY from an open shop in this chapter (deducting real
+ *      partyGoldAmount and recording goldSpent/chestKeyGoldSpent), re-verified via ChestCommandUsability. */
+static int SimSelectDeployedChestOpener(
+    u8 ch, s8 cx, s8 cy, int simFlags, struct NoGrindSimReport * out,
+    struct Unit ** outOpener, int * outUseRoguePick)
+{
+    int i, ci;
+    struct Unit * fallbackUnit = NULL;
+
+    *outOpener = NULL;
+    *outUseRoguePick = 0;
+
+    if (cx < 0 || cx >= gBmMapSize.x || cy < 0 || cy >= gBmMapSize.y)
+        return 0;
+    if (gBmMapTerrain[cy][cx] != TERRAIN_CHEST_FULL || !IsThereClosedChestAt(cx, cy))
+        return 0;
+
+    /* Pass 1: Deployed CLASS_ROGUE passing real PickCommandUsability */
+    for (i = FACTION_BLUE + 1; i < FACTION_GREEN; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        s8 ox, oy;
+        u8 avail;
+        if (!SimIsUnitActiveOnMap(u))
+            continue;
+        if (fallbackUnit == NULL)
+            fallbackUnit = u;
+        ox = u->xPos; oy = u->yPos;
+        u->xPos = cx; u->yPos = cy;
+        gActiveUnit = u;
+        avail = PickCommandUsability(NULL, 0);
+        u->xPos = ox; u->yPos = oy;
+        if (avail == MENU_ENABLED)
+        {
+            *outOpener = u;
+            *outUseRoguePick = 1;
+            return 1;
+        }
+    }
+
+    /* Pass 2: Deployed unit already carrying a usable Lockpick (if CA_THIEF) or Chest Key */
+    for (i = FACTION_BLUE + 1; i < FACTION_GREEN; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        s8 ox, oy;
+        u8 avail;
+        if (!SimIsUnitActiveOnMap(u))
+            continue;
+        ox = u->xPos; oy = u->yPos;
+        u->xPos = cx; u->yPos = cy;
+        gActiveUnit = u;
+        avail = ChestCommandUsability(NULL, 0);
+        u->xPos = ox; u->yPos = oy;
+        if (avail == MENU_ENABLED && GetUnitKeyItemSlotForTerrain(u, TERRAIN_CHEST_FULL) >= 0)
+        {
+            *outOpener = u;
+            return 1;
+        }
+    }
+
+    /* Pass 3: Deployed CA_THIEF withdraws ITEM_LOCKPICK from Supply/Convoy */
+    for (ci = 0; ci < 200; ci++)
+    {
+        if (GetItemIndex(sTestConvoyItems[ci]) == ITEM_LOCKPICK && GetItemUses(sTestConvoyItems[ci]) > 0)
+        {
+            for (i = FACTION_BLUE + 1; i < FACTION_GREEN; i++)
+            {
+                struct Unit * u = GetUnit(i);
+                s8 ox, oy;
+                u8 avail;
+                if (!SimIsUnitActiveOnMap(u) || !(UNIT_CATTRIBUTES(u) & CA_THIEF))
+                    continue;
+                SimMoveConvoyItemToUnit(u, ci);
+                ox = u->xPos; oy = u->yPos;
+                u->xPos = cx; u->yPos = cy;
+                gActiveUnit = u;
+                avail = ChestCommandUsability(NULL, 0);
+                u->xPos = ox; u->yPos = oy;
+                if (avail == MENU_ENABLED)
+                {
+                    *outOpener = u;
+                    return 1;
+                }
+            }
+            break;
+        }
+    }
+
+    /* Pass 4: Deployed unit withdraws ITEM_CHESTKEY / ITEM_CHESTKEY_BUNDLE from Supply/Convoy */
+    if (fallbackUnit != NULL)
+    {
+        for (ci = 0; ci < 200; ci++)
+        {
+            u16 id = GetItemIndex(sTestConvoyItems[ci]);
+            if ((id == ITEM_CHESTKEY || id == ITEM_CHESTKEY_BUNDLE) && GetItemUses(sTestConvoyItems[ci]) > 0)
+            {
+                s8 ox = fallbackUnit->xPos, oy = fallbackUnit->yPos;
+                u8 avail;
+                SimMoveConvoyItemToUnit(fallbackUnit, ci);
+                fallbackUnit->xPos = cx; fallbackUnit->yPos = cy;
+                gActiveUnit = fallbackUnit;
+                avail = ChestCommandUsability(NULL, 0);
+                fallbackUnit->xPos = ox; fallbackUnit->yPos = oy;
+                if (avail == MENU_ENABLED)
+                {
+                    *outOpener = fallbackUnit;
+                    return 1;
+                }
+            }
+        }
+    }
+
+    /* Pass 5: Legally purchase ITEM_CHESTKEY from an open chapter shop using pre-clear gold */
+    if (fallbackUnit != NULL && !(simFlags & SIM_FLAG_STRIP_KEYS))
+    {
+        const u16 * shop = SimFindOpenChapterShopSellingItem(ch, ITEM_CHESTKEY, fallbackUnit);
+        if (shop != NULL)
+        {
+            u32 spentBefore = out->goldSpent;
+            if (SimBuyFromShopToConvoy(shop, ITEM_CHESTKEY, out, simFlags))
+            {
+                out->chestKeyGoldSpent += (out->goldSpent - spentBefore);
+                for (ci = 0; ci < 200; ci++)
+                {
+                    if (GetItemIndex(sTestConvoyItems[ci]) == ITEM_CHESTKEY
+                        && GetItemUses(sTestConvoyItems[ci]) > 0)
+                    {
+                        s8 ox = fallbackUnit->xPos, oy = fallbackUnit->yPos;
+                        u8 avail;
+                        SimMoveConvoyItemToUnit(fallbackUnit, ci);
+                        fallbackUnit->xPos = cx; fallbackUnit->yPos = cy;
+                        gActiveUnit = fallbackUnit;
+                        avail = ChestCommandUsability(NULL, 0);
+                        fallbackUnit->xPos = ox; fallbackUnit->yPos = oy;
+                        EXPECT(avail == MENU_ENABLED);
+                        *outOpener = fallbackUnit;
+                        return 1;
+                    }
+                }
+            }
+        }
+    }
+
+    return 0;
+}
+
+/* Open a single chest strictly via a legal deployed opener, permanent durability consumption
+ * via real UnitUpdateUsedItem (GetItemAfterUse + UnitRemoveInvalidItems), and real production
+ * StartAvailableChestTileEvent(cx, cy) — with NO unregistered-chest EventScr fallback! */
+static int SimTryOpenChestAt(u8 ch, s8 cx, s8 cy, int simFlags, struct NoGrindSimReport * out)
+{
+    struct Unit * opener = NULL;
+    int useRoguePick = 0;
+    struct ExecTrace tr;
+    int slotsBefore, slot;
+    int realDispatchesBefore, callCountBefore;
+    u16 keyId = 0;
+
+    if (!SimSelectDeployedChestOpener(ch, cx, cy, simFlags, out, &opener, &useRoguePick))
+    {
+        out->chestsBlockedNoOpener++;
+        return 0;
+    }
+
+    EXPECT(SimIsUnitActiveOnMap(opener));
+    opener->xPos = cx;
+    opener->yPos = cy;
+    gActiveUnit = opener;
+
+    if (useRoguePick)
+    {
+        EXPECT(PickCommandUsability(NULL, 0) == MENU_ENABLED);
+        out->roguePicksExecuted++;
+    }
+    else
+    {
+        int keySlot, usesBefore, countBefore;
+        EXPECT(ChestCommandUsability(NULL, 0) == MENU_ENABLED);
+        keySlot = GetUnitKeyItemSlotForTerrain(opener, TERRAIN_CHEST_FULL);
+        EXPECT(keySlot >= 0);
+        keyId = GetItemIndex(opener->items[keySlot]);
+        usesBefore = GetItemUses(opener->items[keySlot]);
+        countBefore = SimCountUnitItemId(opener, keyId);
+        EXPECT(usesBefore > 0);
+
+        /* Permanently consume 1 durability on opener's REAL inventory (never restored!). */
+        UnitUpdateUsedItem(opener, keySlot);
+
+        if (usesBefore == 1)
+            EXPECT(SimCountUnitItemId(opener, keyId) == countBefore - 1);
+        else
+            EXPECT(GetItemIndex(opener->items[keySlot]) == keyId
+                && GetItemUses(opener->items[keySlot]) == usesBefore - 1);
+
+        if (keyId == ITEM_LOCKPICK)
+            out->lockpickUsesConsumed++;
+        else
+            out->chestKeyUsesConsumed++;
+    }
+
+    /* Dispatch strictly through REAL production StartAvailableChestTileEvent(cx, cy).
+     * Never falls back to directly executing an EventScr if chest registration is missing! */
+    slotsBefore = GetUnitItemCount(opener);
+    realDispatchesBefore = sRealScriptedChestDispatches;
+    callCountBefore = sCallEventCount;
+    memset(&tr, 0, sizeof(tr));
+    sDispatchCallEvent = 1;
+    sActiveExecTrace = &tr;
+    StartAvailableChestTileEvent(cx, cy);
+    sDispatchCallEvent = 0;
+    sActiveExecTrace = NULL;
+
+    /* If StartAvailableChestTileEvent did not dispatch a scripted chest EventScr (e.g., missing
+     * Grado_TryDispatchScriptedChest registration fell through to vanilla CallChestOpeningEvent),
+     * record the missing registration and do NOT count the chest as opened! */
+    if (sCallEventCount == callCountBefore)
+    {
+        out->chestsUnregisteredFallback++;
+        return 0;
+    }
+
+    /* Preserve CH-04's separate production route in native_flags.c (NOT grado_chest_dispatch.c). */
+    if (ch == CHAPTER_L_4 && cx == 14 && cy == 3)
+    {
+        EXPECT(sRealScriptedChestDispatches == realDispatchesBefore);
+        EXPECT(sCallEventCount > callCountBefore);
+        EXPECT(sLastCalledEvent == (const u16 *)EventScr_GradoCh04_OpenChest);
+        out->ch04SeparateRouteVerified = 1;
+    }
+
+    /* Route newly granted chest items from opener's added slot(s) to Supply without touching
+     * opener's existing inventory or reverting the consumed Lockpick/Chest Key durability! */
+    for (slot = slotsBefore; slot < UNIT_ITEM_COUNT; slot++)
+    {
+        u16 item = opener->items[slot];
+        u16 id = GetItemIndex(item);
+        if (id == 0)
+            continue;
+        if (!SimIsAllowedItem(item, simFlags))
+        {
+            opener->items[slot] = 0;
+        }
+        else
+        {
+            if (SimIsPromoItemId(id))
+                out->chestPromoItemsAcquired++;
+            /* Stash non-key chest loot (and CH-04's spare second Lockpick) in Supply */
+            if (SimConvoyAddItem(item, simFlags))
+                opener->items[slot] = 0;
+        }
+    }
+    UnitRemoveInvalidItems(opener);
+
+    /* If opener held 5 items and GIVEITEMTO overflowed directly into convoy, count & filter it */
+    if (slotsBefore == UNIT_ITEM_COUNT && tr.itemsGivenCount > 0)
+    {
+        int g;
+        for (g = 0; g < tr.itemsGivenCount; g++)
+        {
+            if (SimIsPromoItemId(tr.itemsGiven[g]))
+                out->chestPromoItemsAcquired++;
+        }
+        for (slot = 0; slot < 200; slot++)
+        {
+            if (sTestConvoyItems[slot] != 0 && !SimIsAllowedItem(sTestConvoyItems[slot], simFlags))
+                sTestConvoyItems[slot] = 0;
+        }
+    }
+
+    out->chestsOpened++;
+    return 1;
+}
+
+static void SimOpenChapterChests(u8 ch, int simFlags, struct NoGrindSimReport * out)
+{
+    const EventListScr * ev = TestGetChapterLocationEvents(ch);
+    if (ev == NULL)
+        return;
+    while ((ev[0] & 0xFFFFu) != EVT_LIST_CMD_END)
+    {
+        u16 cmd = (u16)(ev[0] & 0xFFFFu);
+        if (cmd == EVT_LIST_CMD_LOCA || cmd == EVT_LIST_CMD_VILL || cmd == EVT_LIST_CMD_CHES)
+        {
+            u32 xy = (u32)ev[2];
+            s8 cx = (s8)(xy & 0xFFu);
+            s8 cy = (s8)((xy >> 8) & 0xFFu);
+            u8 tcmd = (u8)((xy >> 16) & 0xFFu);
+            if (tcmd == TILE_COMMAND_CHEST)
+            {
+                /* On the mandatory-only path, skip optional CH-05 Lyon's Box chest (8,2)
+                 * that unlocks optional gaiden CH-05X. */
+                if (ch == GRADO_CHAPTER_CH05 && cx == 8 && cy == 2)
+                {
+                    ev += 3;
+                    continue;
+                }
+                SimTryOpenChestAt(ch, cx, cy, simFlags, out);
+            }
+        }
+        ev += 3;
     }
 }
 
@@ -3336,6 +3955,7 @@ static void SimChapterPhase2_InMapAcquireAndShop(u8 ch, int simFlags, struct NoG
     const struct ChapterEventGroup * grp = GetChapterEventDataPointer(ch);
     const EventListScr * ev;
     u32 goldBefore = gPlaySt.partyGoldAmount;
+    u32 spentBefore = out->goldSpent;
 
     /* 2a. In-map Talk recruitments & villages/houses/in-map choices */
     switch (ch)
@@ -3369,7 +3989,6 @@ static void SimChapterPhase2_InMapAcquireAndShop(u8 ch, int simFlags, struct NoG
         case GRADO_CHAPTER_CH08:
             GradoCh08_RecruitHalric();
             GradoCh08_VisitVillage();
-            GradoCh08_OpenChest();
             break;
         case GRADO_CHAPTER_CH09:
             GradoCh09_RecruitElna();
@@ -3392,37 +4011,30 @@ static void SimChapterPhase2_InMapAcquireAndShop(u8 ch, int simFlags, struct NoG
             break;
     }
 
-    /* 2b. Scripted in-map chests (TILE_COMMAND_CHEST) & CH-06 South Village (Mend) & CH-09 RetakeDepot (Restore) */
-    if (grp != NULL && grp->locationBasedEvents != NULL)
+    /* Enforce restricted-item / zero-gold controls on newly recruited Phase 2a allies
+     * BEFORE Phase 2b attempts any chest opening or Chest Key shop purchase! */
+    SimStripAllBlueRestrictedItems(simFlags);
+    if (simFlags & SIM_FLAG_STRIP_GOLD)
+        gPlaySt.partyGoldAmount = 0;
+
+    /* 2b. Scripted in-map chests (TILE_COMMAND_CHEST via legal deployed opener +
+     *     StartAvailableChestTileEvent) & CH-06 South Village (Mend) & CH-09 RetakeDepot (Restore) */
+    SimOpenChapterChests(ch, simFlags, out);
+
+    ev = TestGetChapterLocationEvents(ch);
+    if (ch == GRADO_CHAPTER_CH06 && ev != NULL)
     {
-        ev = grp->locationBasedEvents;
-        while (ev[0] != 0)
+        while ((ev[0] & 0xFFFFu) != EVT_LIST_CMD_END)
         {
             u16 cmd = (u16)(ev[0] & 0xFFFFu);
             if (cmd == EVT_LIST_CMD_LOCA || cmd == EVT_LIST_CMD_VILL)
             {
                 u32 xy = (u32)ev[2];
-                s8 cx = (s8)(xy & 0xFFu);
-                s8 cy = (s8)((xy >> 8) & 0xFFu);
                 u8 tcmd = (u8)((xy >> 16) & 0xFFu);
-                if (tcmd == TILE_COMMAND_CHEST)
-                {
-                    /* On the mandatory-only path, skip optional CH-05 Lyon's Box chest (8,2)
-                     * that unlocks optional gaiden CH-05X. */
-                    if (ch == GRADO_CHAPTER_CH05 && cx == 8 && cy == 2)
-                    {
-                        ev += 3;
-                        continue;
-                    }
-                    {
-                        const EventScr * scr = (const EventScr *)(uintptr_t)ev[1];
-                        SimCaptureEventScrItems(scr, 1, cx, cy, simFlags);
-                    }
-                }
-                else if (ch == GRADO_CHAPTER_CH06 && tcmd == TILE_COMMAND_VISIT)
+                if (tcmd == TILE_COMMAND_VISIT)
                 {
                     const EventScr * scr = (const EventScr *)(uintptr_t)ev[1];
-                    SimCaptureEventScrItems(scr, 0, cx, cy, simFlags);
+                    SimRunRewardEventScr(scr, simFlags);
                 }
             }
             ev += 3;
@@ -3437,7 +4049,7 @@ static void SimChapterPhase2_InMapAcquireAndShop(u8 ch, int simFlags, struct NoG
             if (cmd == EVT_LIST_CMD_AREA)
             {
                 const EventScr * scr = (const EventScr *)(uintptr_t)ev[1];
-                SimCaptureEventScrItems(scr, 0, 0, 0, simFlags);
+                SimRunRewardEventScr(scr, simFlags);
             }
             ev += 3;
         }
@@ -3450,8 +4062,12 @@ static void SimChapterPhase2_InMapAcquireAndShop(u8 ch, int simFlags, struct NoG
 
     if (simFlags & SIM_FLAG_STRIP_GOLD)
         gPlaySt.partyGoldAmount = 0;
-    else if (gPlaySt.partyGoldAmount > goldBefore)
-        out->goldEarned += (gPlaySt.partyGoldAmount - goldBefore);
+    else
+    {
+        u32 spentDuringAcquire = out->goldSpent - spentBefore;
+        if (gPlaySt.partyGoldAmount + spentDuringAcquire > goldBefore)
+            out->goldEarned += (gPlaySt.partyGoldAmount + spentDuringAcquire - goldBefore);
+    }
 
     /* Explicit CH-08 phase-separation invariant:
      * BEFORE Phase 3 combat & Phase 4 clear, Krahl MUST still be alive on the map,
@@ -4112,7 +4728,7 @@ static void SimChapterPhase4_PostClearAndCleanup(u8 ch, int simFlags, struct NoG
             int saltMenu[2] = { 1, 0 }; /* CONCEDE + Confirm YES */
             int sealsBefore = SimConvoyCountItemId(ITEM_MASTERSEAL);
             QueueMenus(saltMenu, 2);
-            SimCaptureEventScrItems(gGradoCh08Events.endingSceneEvents, 0, 0, 0, simFlags);
+            SimRunRewardEventScr(gGradoCh08Events.endingSceneEvents, simFlags);
             if (simFlags == 0)
             {
                 EXPECT(gPlaySt.partyGoldAmount == goldBefore + 2000u);
@@ -4371,9 +4987,16 @@ static void SimulateMandatoryNoGrindPath(int simFlags, struct NoGrindSimReport *
     out->totalExp = out->combatExp + out->staffExp;
     out->weaponUsesRemaining = SimCountTotalUsesByKind(0);
     out->staffUsesRemaining  = SimCountTotalUsesByKind(1);
+    out->lockpickUsesRemaining = SimCountTotalUsesByKind(3);
+    {
+        struct Unit * reinEnd = GetUnitFromCharId(GRADO_CHAR_REIN);
+        int lpSlot = (reinEnd != NULL) ? GetUnitItemSlot(reinEnd, ITEM_LOCKPICK) : -1;
+        out->reinLockpickUsesRemaining = (lpSlot >= 0) ? GetItemUses(reinEnd->items[lpSlot]) : 0;
+    }
     out->goldRemaining = gPlaySt.partyGoldAmount;
     if (out->anchorsReached == 8 && out->weaponUsesRemaining > 0 && out->staffUsesRemaining > 0
-        && out->shopPurchasesFailed == 0)
+        && out->shopPurchasesFailed == 0 && out->chestsBlockedNoOpener == 0
+        && out->chestsUnregisteredFallback == 0)
     {
         out->ok = 1;
     }
@@ -4382,15 +5005,21 @@ static void SimulateMandatoryNoGrindPath(int simFlags, struct NoGrindSimReport *
         out->ok = 0;
         if (out->shopPurchasesFailed > 0)
             out->failReason = "insufficient_gold";
+        else if (firstMissedAnchor != NULL)
+            out->failReason = firstMissedAnchor;
+        else if (out->chestsUnregisteredFallback > 0)
+            out->failReason = "chest_registration_missing";
+        else if (out->chestsBlockedNoOpener > 0)
+            out->failReason = "chest_opener_or_key_missing";
         else
-            out->failReason = firstMissedAnchor ? firstMissedAnchor : "supply_or_anchor_unmet";
+            out->failReason = "supply_or_anchor_unmet";
     }
 }
 
 static void RunTestNoGrindPolicyAndExpBudget(void)
 {
     int i;
-    struct NoGrindSimReport simNorm, simNoHeal, simNoGold, simUnkillable, simNoWeapons;
+    struct NoGrindSimReport simNorm, simNoHeal, simNoGold, simUnkillable, simNoWeapons, simNoKeys;
 
     /* 1. Exact MNC2(dest) / MNC4 destination validation across ALL 22 chapters (Finding 1 / 4945614953) */
     for (i = 0; i < 22; i++)
@@ -4672,6 +5301,14 @@ static void RunTestNoGrindPolicyAndExpBudget(void)
     EXPECT(simNorm.weaponUsesConsumed > 0 && simNorm.weaponUsesRemaining > 0 && simNorm.staffUsesRemaining > 0);
     EXPECT(simNorm.goldEarned == sMandatoryOnlyFinalGold);
     EXPECT(simNorm.goldSpent > 0 && simNorm.goldRemaining == simNorm.goldEarned - simNorm.goldSpent);
+    EXPECT(simNorm.chestsOpened == 15 && simNorm.chestsBlockedNoOpener == 0
+        && simNorm.chestsUnregisteredFallback == 0);
+    EXPECT(simNorm.lockpickUsesConsumed == 14);
+    EXPECT(simNorm.reinLockpickUsesRemaining == 1); /* Rein's real 15-use Lockpick dropped 15 -> 1 */
+    EXPECT(simNorm.lockpickUsesRemaining == 31);    /* 45 acquired (Rein+CH04+Colm) - 14 consumed = 31 */
+    EXPECT(simNorm.chestKeyUsesConsumed == 1 && simNorm.chestKeyGoldSpent == 300u);
+    EXPECT(simNorm.chestPromoItemsAcquired == 5);
+    EXPECT(simNorm.ch04SeparateRouteVerified == 1);
 
     sMandatoryEnemyCount              = simNorm.enemiesDefeated;
     sMandatoryBossCount               = simNorm.bossesDefeated;
@@ -4692,7 +5329,201 @@ static void RunTestNoGrindPolicyAndExpBudget(void)
     sNoGrindHpDrainHitsObserved       = simNorm.hpDrainHitsObserved;
     sCh08KrahlFoughtBeforeClear       = simNorm.ch08KrahlFoughtBeforeClear;
     sCh08PostClearRewardsDeferred     = simNorm.ch08PostClearRewardsDeferred;
-    sNoGrindSimPassed             = 1;
+    sNoGrindChestsOpened              = simNorm.chestsOpened;
+    sNoGrindLockpickUsesConsumed      = simNorm.lockpickUsesConsumed;
+    sNoGrindChestKeyUsesConsumed      = simNorm.chestKeyUsesConsumed;
+    sNoGrindChestKeyGoldSpent         = simNorm.chestKeyGoldSpent;
+    sNoGrindCh04SeparateRouteVerified = simNorm.ch04SeparateRouteVerified;
+    sNoGrindSimPassed                 = 1;
+
+    /* Focused negative controls for Review 6371464802 Finding 1 (4946076062) on the no-grind
+     * chest collector: removing CH-12 (15,2)'s registration (either from Grado_TryDispatchScriptedChest
+     * while LOCA remains, OR from a filtered locationBasedEvents) MUST fail to credit ITEM_MASTERSEAL! */
+    {
+        static const struct UnitDefinition kTestReinCh12[] = {
+            {
+                .charIndex = GRADO_CHAR_REIN,
+                .classIndex = CLASS_THIEF,
+                .allegiance = FACTION_ID_BLUE,
+                .level = 5,
+                .xPosition = 8,
+                .yPosition = 9,
+                .items = { ITEM_SWORD_IRON, ITEM_LOCKPICK },
+            },
+            { 0 },
+        };
+        EventListScr filteredCh12Loc[32];
+        struct NoGrindSimReport repMiss;
+        struct Unit * rein;
+
+        /* (a) Missing Grado_TryDispatchScriptedChest registration for CH-12 (15,2) while LOCA remains */
+        ResetWorld(GRADO_CHAPTER_CH12, 0, 1);
+        GradoCh12_InitOpeningState();
+        LoadUnits(kTestReinCh12);
+        rein = GetUnitFromCharId(GRADO_CHAR_REIN);
+        EXPECT(rein != NULL && SimIsUnitActiveOnMap(rein));
+        memset(&repMiss, 0, sizeof(repMiss));
+        sVanillaChestOpeningCalls = 0;
+        sSuppressChestDispatch = 1;
+        sSuppressChestDispatchCh = GRADO_CHAPTER_CH12;
+        sSuppressChestDispatchX = 15;
+        sSuppressChestDispatchY = 2;
+        SimOpenChapterChests(GRADO_CHAPTER_CH12, 0, &repMiss);
+        sSuppressChestDispatch = 0;
+        EXPECT(sVanillaChestOpeningCalls == 1);
+        EXPECT(repMiss.chestsOpened == 2 && repMiss.chestsUnregisteredFallback == 1);
+        EXPECT(SimConvoyCountItemId(ITEM_ELYSIANWHIP) == 1);
+        EXPECT(gPlaySt.partyGoldAmount == 1500u);
+        EXPECT(SimConvoyCountItemId(ITEM_MASTERSEAL) == 0);
+        EXPECT(SimCountUnitItemId(rein, ITEM_MASTERSEAL) == 0);
+
+        /* Full 20-chapter no-grind simulation with CH-12 (15,2) dispatcher registration removed
+         * MUST fail (chest_registration_missing) and credit only 4/5 chest promo items! */
+        sVanillaChestOpeningCalls = 0;
+        sSuppressChestDispatch = 1;
+        sSuppressChestDispatchCh = GRADO_CHAPTER_CH12;
+        sSuppressChestDispatchX = 15;
+        sSuppressChestDispatchY = 2;
+        SimulateMandatoryNoGrindPath(0, &repMiss);
+        sSuppressChestDispatch = 0;
+        EXPECT(repMiss.ok == 0);
+        EXPECT(repMiss.chestsUnregisteredFallback == 1 && repMiss.chestsOpened == 14);
+        EXPECT(repMiss.chestPromoItemsAcquired == 4);
+        EXPECT(sVanillaChestOpeningCalls == 1);
+
+        /* (b) Missing LOCA registration via filtered locationBasedEvents omitting CH-12 (15,2) */
+        ResetWorld(GRADO_CHAPTER_CH12, 0, 1);
+        GradoCh12_InitOpeningState();
+        LoadUnits(kTestReinCh12);
+        rein = GetUnitFromCharId(GRADO_CHAR_REIN);
+        EXPECT(rein != NULL && SimIsUnitActiveOnMap(rein));
+        EXPECT(BuildFilteredLocationEventsWithoutChest(GRADO_CHAPTER_CH12, 15, 2, filteredCh12Loc, 32) == 1);
+        sOverrideLocEventsChapter = GRADO_CHAPTER_CH12;
+        sOverrideLocEvents = filteredCh12Loc;
+
+        rein->xPos = 15; rein->yPos = 2;
+        gActiveUnit = rein;
+        EXPECT(IsThereClosedChestAt(15, 2) == false);
+        EXPECT(CanUnitUseChestKeyItem(rein) == FALSE);
+        EXPECT(ChestCommandUsability(NULL, 0) == MENU_NOTSHOWN);
+
+        memset(&repMiss, 0, sizeof(repMiss));
+        EXPECT(SimTryOpenChestAt(GRADO_CHAPTER_CH12, 15, 2, 0, &repMiss) == 0);
+        EXPECT(GetItemUses(rein->items[1]) == 15); /* key untouched because chest refused */
+        SimOpenChapterChests(GRADO_CHAPTER_CH12, 0, &repMiss);
+        EXPECT(repMiss.chestsOpened == 2);
+        EXPECT(SimConvoyCountItemId(ITEM_ELYSIANWHIP) == 1);
+        EXPECT(gPlaySt.partyGoldAmount == 1500u);
+        EXPECT(SimConvoyCountItemId(ITEM_MASTERSEAL) == 0);
+        EXPECT(SimCountUnitItemId(rein, ITEM_MASTERSEAL) == 0);
+
+        /* Full 20-chapter no-grind simulation against filtered CH-12 locationBasedEvents
+         * MUST NOT credit CH-12's Master Seal (chestsOpened 15->14, chestPromoItems 5->4)! */
+        SimulateMandatoryNoGrindPath(0, &repMiss);
+        sOverrideLocEvents = NULL;
+        sOverrideLocEventsChapter = 0xFF;
+        EXPECT(repMiss.chestsOpened == 14 && repMiss.chestPromoItemsAcquired == 4);
+    }
+
+    /* Focused negative & positive controls for Review 6371464802 Finding 2 (4946076157):
+     * legal deployed opener, production ChestCommandUsability / PickCommandUsability predicates,
+     * key/lockpick consumption without save/restore, and shop Chest Key purchase cost! */
+    {
+        static const struct UnitDefinition kTestReinCh12[] = {
+            {
+                .charIndex = GRADO_CHAR_REIN,
+                .classIndex = CLASS_THIEF,
+                .allegiance = FACTION_ID_BLUE,
+                .level = 10,
+                .xPosition = 8,
+                .yPosition = 9,
+                .items = { ITEM_SWORD_IRON, ITEM_LOCKPICK },
+            },
+            { 0 },
+        };
+        struct NoGrindSimReport repKey;
+        struct Unit * amelia;
+        struct Unit * rein;
+
+        /* (a) Deployed CLASS_THIEF with 0 Lockpicks & 0 Chest Keys -> blocked on both Master Seal & Gold */
+        ResetWorld(GRADO_CHAPTER_CH12, 0, 1);
+        GradoCh12_InitOpeningState();
+        LoadUnits(kTestReinCh12);
+        rein = GetUnitFromCharId(GRADO_CHAR_REIN);
+        EXPECT(rein != NULL);
+        rein->items[1] = 0; /* remove Lockpick */
+        UnitRemoveInvalidItems(rein);
+        rein->xPos = 15; rein->yPos = 2;
+        gActiveUnit = rein;
+        EXPECT(ChestCommandUsability(NULL, 0) == MENU_NOTSHOWN);
+        EXPECT(PickCommandUsability(NULL, 0) == MENU_NOTSHOWN);
+        memset(&repKey, 0, sizeof(repKey));
+        SimOpenChapterChests(GRADO_CHAPTER_CH12, 0, &repKey);
+        EXPECT(repKey.chestsOpened == 0 && repKey.chestsBlockedNoOpener == 3);
+        EXPECT(SimConvoyCountItemId(ITEM_MASTERSEAL) == 0);
+        EXPECT(gPlaySt.partyGoldAmount == 0u);
+
+        /* (b) Benched Thief WITH Lockpick + deployed non-Thief (Amelia) WITH Lockpick -> STILL blocked! */
+        ResetWorld(GRADO_CHAPTER_CH12, 0, 1);
+        GradoCh12_InitOpeningState();
+        LoadUnits(kTestReinCh12);
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        rein   = GetUnitFromCharId(GRADO_CHAR_REIN);
+        EXPECT(amelia != NULL && rein != NULL);
+        rein->state |= US_NOT_DEPLOYED; /* bench Thief */
+        UnitClearInventory(amelia);
+        EXPECT(UnitAddItem(amelia, MakeNewItem(ITEM_LOCKPICK)) == TRUE);
+        amelia->xPos = 15; amelia->yPos = 2;
+        gActiveUnit = amelia;
+        EXPECT(GetUnitKeyItemSlotForTerrain(amelia, TERRAIN_CHEST_FULL) < 0);
+        EXPECT(ChestCommandUsability(NULL, 0) == MENU_NOTSHOWN);
+        memset(&repKey, 0, sizeof(repKey));
+        SimOpenChapterChests(GRADO_CHAPTER_CH12, 0, &repKey);
+        EXPECT(repKey.chestsOpened == 0 && repKey.chestsBlockedNoOpener == 3);
+        EXPECT(SimConvoyCountItemId(ITEM_MASTERSEAL) == 0);
+        EXPECT(gPlaySt.partyGoldAmount == 0u);
+
+        /* (c) CH-14 Armory Chest Key purchase: 299G (< 300G) blocks chest; 300G buys & consumes key! */
+        ResetWorld(GRADO_CHAPTER_CH14, 0, 1);
+        GradoCh14_InitOpeningState();
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        EXPECT(amelia != NULL);
+        gPlaySt.partyGoldAmount = 299u;
+        memset(&repKey, 0, sizeof(repKey));
+        EXPECT(SimTryOpenChestAt(GRADO_CHAPTER_CH14, 15, 2, 0, &repKey) == 0);
+        EXPECT(repKey.chestsOpened == 0 && repKey.chestsBlockedNoOpener == 1);
+        EXPECT(gPlaySt.partyGoldAmount == 299u);
+        EXPECT(SimConvoyCountItemId(ITEM_OCEANSEAL) == 0);
+
+        gPlaySt.partyGoldAmount = 300u;
+        memset(&repKey, 0, sizeof(repKey));
+        EXPECT(SimTryOpenChestAt(GRADO_CHAPTER_CH14, 15, 2, 0, &repKey) == 1);
+        EXPECT(repKey.chestsOpened == 1 && repKey.chestKeyUsesConsumed == 1);
+        EXPECT(repKey.goldSpent == 300u && repKey.chestKeyGoldSpent == 300u);
+        EXPECT(gPlaySt.partyGoldAmount == 0u);
+        EXPECT(SimCountUnitItemId(amelia, ITEM_CHESTKEY) == 0); /* permanently consumed, never restored */
+        EXPECT(SimConvoyCountItemId(ITEM_OCEANSEAL) == 1);
+
+        /* (d) Promoted CLASS_ROGUE passes real PickCommandUsability with 0 keys; unpromoted Thief does NOT */
+        ResetWorld(GRADO_CHAPTER_CH12, 0, 1);
+        GradoCh12_InitOpeningState();
+        LoadUnits(kTestReinCh12);
+        rein = GetUnitFromCharId(GRADO_CHAR_REIN);
+        EXPECT(rein != NULL);
+        UnitClearInventory(rein);
+        rein->xPos = 15; rein->yPos = 2;
+        gActiveUnit = rein;
+        EXPECT(PickCommandUsability(NULL, 0) == MENU_NOTSHOWN);
+        EXPECT(gPromoJidLut[CLASS_THIEF][1] == CLASS_ROGUE);
+        ApplyUnitPromotion(rein, CLASS_ROGUE);
+        EXPECT(PickCommandUsability(NULL, 0) == MENU_ENABLED);
+        memset(&repKey, 0, sizeof(repKey));
+        EXPECT(SimTryOpenChestAt(GRADO_CHAPTER_CH12, 15, 2, 0, &repKey) == 1);
+        EXPECT(repKey.roguePicksExecuted == 1 && repKey.lockpickUsesConsumed == 0 && repKey.chestKeyUsesConsumed == 0);
+        EXPECT(SimConvoyCountItemId(ITEM_MASTERSEAL) == 1);
+
+        sNoGrindNoKeyOpenerNegControlsVerified = 1;
+    }
 
     /* Negative control 1: Stripping healing supplies MUST cause the simulation to fail on lethal HP! */
     SimulateMandatoryNoGrindPath(SIM_FLAG_STRIP_HEALING, &simNoHeal);
@@ -4735,6 +5566,21 @@ static void RunTestNoGrindPolicyAndExpBudget(void)
     EXPECT(simNoWeapons.combatExp == 0 && simNoWeapons.enemiesDefeated == 0);
     sNoGrindStripWeaponsNegFailed = 1;
     sNoGrindStripWeaponsReason = simNoWeapons.failReason;
+
+    /* Negative control 5 (Review 6371464802 Finding 2): Stripping all Lockpicks & Chest Keys across
+     * the full 20-chapter mandatory campaign MUST block all 15 chests, forfeit all 12,000G chest gold
+     * and all 5 chest promotion items, and fail resource-budget qualification! */
+    SimulateMandatoryNoGrindPath(SIM_FLAG_STRIP_KEYS, &simNoKeys);
+    EXPECT(simNoKeys.ok == 0);
+    EXPECT(simNoKeys.chestsOpened == 0);
+    EXPECT(simNoKeys.chestsBlockedNoOpener == 15);
+    EXPECT(simNoKeys.chestPromoItemsAcquired == 0);
+    EXPECT(simNoKeys.goldEarned == sMandatoryOnlyFinalGold - 12000u);
+    EXPECT(simNoKeys.failReason != NULL);
+    sNoGrindStripKeysNegFailed = 1;
+    sNoGrindStripKeysChestsOpened = simNoKeys.chestsOpened;
+    sNoGrindStripKeysGoldLost = sMandatoryOnlyFinalGold - simNoKeys.goldEarned;
+    sNoGrindStripKeysReason = simNoKeys.failReason;
 }
 
 /* =========================================================================
@@ -4744,18 +5590,17 @@ static void RunTestNoGrindPolicyAndExpBudget(void)
  * ========================================================================= */
 int __wrap_GetAvailableTileEventCommand(s8 x, s8 y)
 {
-    const struct ChapterEventGroup * grp = GetChapterEventDataPointer(gPlaySt.chapterIndex);
-    const EventListScr * p;
+    const EventListScr * p = TestGetChapterLocationEvents(gPlaySt.chapterIndex);
 
-    if (grp == NULL || grp->locationBasedEvents == NULL)
+    if (p == NULL || GetBattleMapKind() == BATTLEMAP_KIND_SKIRMISH)
         return TILE_COMMAND_NONE;
 
-    p = grp->locationBasedEvents;
-    while (p[0] != 0)
+    while ((p[0] & 0xFFFFu) != EVT_LIST_CMD_END)
     {
         u16 cmd = (u16)(p[0] & 0xFFFFu);
         u16 flag = (u16)((p[0] >> 16) & 0xFFFFu);
-        if (cmd == EVT_LIST_CMD_LOCA || cmd == EVT_LIST_CMD_VILL || cmd == EVT_LIST_CMD_SHOP)
+        if (cmd == EVT_LIST_CMD_LOCA || cmd == EVT_LIST_CMD_VILL
+            || cmd == EVT_LIST_CMD_CHES || cmd == EVT_LIST_CMD_SHOP)
         {
             u32 xy = (u32)p[2];
             int ex = (int)(xy & 0xFFu);
@@ -5054,35 +5899,60 @@ static void RunTestPromotions(void)
     }
 
     /* ---------------------------------------------------------------------
-     * Finding 3 (4944328238): Dynamically execute EVERY free promotion-item
-     * source across ALL 22 chapters through real inventory acquisition:
+     * Dynamically execute EVERY free promotion-item source across ALL 22
+     * chapters through real inventory acquisition:
      *   (a) Enemy-held drops (US_DROP_ITEM + real GetUnitLastItem -> UnitAddItem)
-     *   (b) Every scripted TILE_COMMAND_CHEST via real Grado_TryDispatchScriptedChest
-     *       -> CallEvent -> EventScr GIVEITEMTO -> real UnitAddItem
+     *   (b) Every TILE_COMMAND_CHEST via REAL StartAvailableChestTileEvent
+     *       (preserving CH-04's separate native_flags.c route, with ZERO fallback!)
      *   (c) Ending-scene EventScr GIVEITEMTO (CH-08 Tax Post Master Seal)
-     * Derive sFreePromoItemsCount strictly from observed acquired items (NEVER hardcoded!),
-     * and run a missing-reward negative control proving a dropped chest Master Seal fails!
+     * Derive sFreePromoItemsCount strictly from observed acquired items, and verify
+     * BOTH missing-registration negative controls on CH-12 (15,2):
+     *   - Missing Grado_TryDispatchScriptedChest registration (LOCA still present)
+     *   - Missing LOCA registration (filtered locationBasedEvents)
+     * BOTH MUST fail promotion-supply qualification!
      * --------------------------------------------------------------------- */
     {
         int observedCounts[7];
-        int missingCounts[7];
-        int chIdx;
+        int missingDispatchCounts[7];
+        int missingLocaCounts[7];
+        EventListScr filteredCh12Loc[32];
+        int ch04RouteObserved = 0;
+        int runKind;
 
-        /* Helper lambda-style logic via local static helpers below */
         memset(observedCounts, 0, sizeof(observedCounts));
-        memset(missingCounts, 0, sizeof(missingCounts));
+        memset(missingDispatchCounts, 0, sizeof(missingDispatchCounts));
+        memset(missingLocaCounts, 0, sizeof(missingLocaCounts));
+        EXPECT(BuildFilteredLocationEventsWithoutChest(GRADO_CHAPTER_CH12, 15, 2, filteredCh12Loc, 32) == 1);
 
-        for (chIdx = 0; chIdx < 22; chIdx++)
+        for (runKind = 0; runKind < 3; runKind++)
         {
-            u8 ch = kChapters[chIdx].ch;
-            const struct ChapterEventGroup * grp = GetChapterEventDataPointer(ch);
-            struct Unit * amelia;
-            const EventListScr * ev;
-            int runKind;
+            int * targetCounts = (runKind == 0) ? observedCounts
+                : (runKind == 1) ? missingDispatchCounts : missingLocaCounts;
+            int chIdx;
 
-            for (runKind = 0; runKind < 2; runKind++)
+            sVanillaChestOpeningCalls = 0;
+            if (runKind == 1)
             {
-                int * targetCounts = (runKind == 0) ? observedCounts : missingCounts;
+                /* Missing Grado_TryDispatchScriptedChest registration while LOCA remains present */
+                sSuppressChestDispatch = 1;
+                sSuppressChestDispatchCh = GRADO_CHAPTER_CH12;
+                sSuppressChestDispatchX = 15;
+                sSuppressChestDispatchY = 2;
+            }
+            else if (runKind == 2)
+            {
+                /* Missing LOCA registration via filtered CH-12 locationBasedEvents */
+                sOverrideLocEventsChapter = GRADO_CHAPTER_CH12;
+                sOverrideLocEvents = filteredCh12Loc;
+            }
+
+            for (chIdx = 0; chIdx < 22; chIdx++)
+            {
+                u8 ch = kChapters[chIdx].ch;
+                const struct ChapterEventGroup * grp = GetChapterEventDataPointer(ch);
+                const EventListScr * locEv = TestGetChapterLocationEvents(ch);
+                struct Unit * amelia;
+
                 ResetWorld(ch, 0, 1);
                 kChapters[chIdx].initFn();
                 amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
@@ -5110,15 +5980,15 @@ static void RunTestPromotions(void)
                     }
                 }
 
-                /* (b) Execute EVERY scripted chest in locationBasedEvents via REAL
-                 * Grado_TryDispatchScriptedChest -> CallEvent -> RunEventScr GIVEITEMTO! */
-                if (grp != NULL && grp->locationBasedEvents != NULL)
+                /* (b) Execute EVERY chest in locationBasedEvents strictly via REAL
+                 * StartAvailableChestTileEvent(cx, cy) — ZERO unregistered fallback! */
+                if (locEv != NULL)
                 {
-                    ev = grp->locationBasedEvents;
-                    while (ev[0] != 0)
+                    const EventListScr * ev = locEv;
+                    while ((ev[0] & 0xFFFFu) != EVT_LIST_CMD_END)
                     {
                         u16 cmd = (u16)(ev[0] & 0xFFFFu);
-                        if (cmd == EVT_LIST_CMD_LOCA)
+                        if (cmd == EVT_LIST_CMD_LOCA || cmd == EVT_LIST_CMD_VILL || cmd == EVT_LIST_CMD_CHES)
                         {
                             u32 xy = (u32)ev[2];
                             s8 cx = (s8)(xy & 0xFFu);
@@ -5126,34 +5996,33 @@ static void RunTestPromotions(void)
                             u8 tcmd = (u8)((xy >> 16) & 0xFFu);
                             if (tcmd == TILE_COMMAND_CHEST)
                             {
-                                /* Negative control (runKind==1): omit CH-12 Master Seal chest (15,2)! */
-                                if (runKind == 1 && ch == GRADO_CHAPTER_CH12 && cx == 15 && cy == 2)
-                                {
-                                    ev += 3;
-                                    continue;
-                                }
-                                {
-                                    struct ExecTrace trChest;
-                                    int slot;
-                                    memset(&trChest, 0, sizeof(trChest));
-                                    UnitClearInventory(amelia);
-                                    sDispatchCallEvent = 1;
-                                    sActiveExecTrace = &trChest;
-                                    if (!Grado_TryDispatchScriptedChest(cx, cy))
-                                    {
-                                        const EventScr * scr = (const EventScr *)(uintptr_t)ev[1];
-                                        if (scr != NULL) RunEventScr(scr, &trChest);
-                                    }
-                                    sDispatchCallEvent = 0;
-                                    sActiveExecTrace = NULL;
+                                struct ExecTrace trChest;
+                                int slot;
+                                int realDispBefore = sRealScriptedChestDispatches;
+                                memset(&trChest, 0, sizeof(trChest));
+                                UnitClearInventory(amelia);
+                                amelia->xPos = cx;
+                                amelia->yPos = cy;
+                                gActiveUnit = amelia;
+                                sDispatchCallEvent = 1;
+                                sActiveExecTrace = &trChest;
+                                StartAvailableChestTileEvent(cx, cy);
+                                sDispatchCallEvent = 0;
+                                sActiveExecTrace = NULL;
 
-                                    for (slot = 0; slot < UNIT_ITEM_COUNT; slot++)
-                                    {
-                                        u16 gotId = GetItemIndex(amelia->items[slot]);
-                                        for (p = 0; p < 7; p++)
-                                            if (gotId == kAllPromoItems[p])
-                                                targetCounts[p]++;
-                                    }
+                                if (runKind == 0 && ch == CHAPTER_L_4 && cx == 14 && cy == 3)
+                                {
+                                    EXPECT(sRealScriptedChestDispatches == realDispBefore);
+                                    EXPECT(GetItemIndex(amelia->items[0]) == ITEM_LOCKPICK);
+                                    ch04RouteObserved = 1;
+                                }
+
+                                for (slot = 0; slot < UNIT_ITEM_COUNT; slot++)
+                                {
+                                    u16 gotId = GetItemIndex(amelia->items[slot]);
+                                    for (p = 0; p < 7; p++)
+                                        if (gotId == kAllPromoItems[p])
+                                            targetCounts[p]++;
                                 }
                             }
                         }
@@ -5180,34 +6049,54 @@ static void RunTestPromotions(void)
                     }
                 }
             }
+
+            if (runKind == 1)
+            {
+                EXPECT(sVanillaChestOpeningCalls == 1);
+                sSuppressChestDispatch = 0;
+            }
+            else if (runKind == 2)
+            {
+                sOverrideLocEvents = NULL;
+                sOverrideLocEventsChapter = 0xFF;
+            }
         }
+
+        EXPECT(ch04RouteObserved == 1);
 
         /* Compute dynamically observed total & qualify supply (all 7 types >=1, Master Seals >=3, total >=9) */
         {
             static const int kMinRequired[7] = { 1, 1, 1, 1, 1, 1, 3 };
-            int obsTotal = 0, missTotal = 0;
-            int obsQualified = 1, missQualified = 1;
+            int obsTotal = 0, missDispTotal = 0, missLocaTotal = 0;
+            int obsQualified = 1, missDispQualified = 1, missLocaQualified = 1;
             for (p = 0; p < 7; p++)
             {
                 sObservedFreePromoByType[p] = observedCounts[p];
-                obsTotal += observedCounts[p];
-                missTotal += missingCounts[p];
-                if (observedCounts[p] < kMinRequired[p]) obsQualified = 0;
-                if (missingCounts[p] < kMinRequired[p])  missQualified = 0;
+                obsTotal      += observedCounts[p];
+                missDispTotal += missingDispatchCounts[p];
+                missLocaTotal += missingLocaCounts[p];
+                if (observedCounts[p]        < kMinRequired[p]) obsQualified = 0;
+                if (missingDispatchCounts[p] < kMinRequired[p]) missDispQualified = 0;
+                if (missingLocaCounts[p]     < kMinRequired[p]) missLocaQualified = 0;
             }
-            if (obsTotal < 9)  obsQualified = 0;
-            if (missTotal < 9) missQualified = 0;
+            if (obsTotal < 9)      obsQualified = 0;
+            if (missDispTotal < 9) missDispQualified = 0;
+            if (missLocaTotal < 9) missLocaQualified = 0;
 
             sFreePromoItemsCount = obsTotal;
             EXPECT(obsQualified == 1);
             EXPECT(sFreePromoItemsCount == 9);
             EXPECT(sObservedFreePromoByType[6] == 3); /* 3 free Master Seals: CH-08, CH-12, CH-17 */
 
-            /* Missing-reward negative control: dropping CH-12 Master Seal chest MUST fail qualification! */
-            EXPECT(missTotal == obsTotal - 1);
-            EXPECT(missingCounts[6] == observedCounts[6] - 1);
-            EXPECT(missQualified == 0);
+            /* BOTH missing-registration negative controls MUST drop Master Seal 3->2 and fail qualification! */
+            EXPECT(missDispTotal == obsTotal - 1);
+            EXPECT(missingDispatchCounts[6] == observedCounts[6] - 1);
+            EXPECT(missDispQualified == 0);
+            EXPECT(missLocaTotal == obsTotal - 1);
+            EXPECT(missingLocaCounts[6] == observedCounts[6] - 1);
+            EXPECT(missLocaQualified == 0);
             sMissingPromoRewardNegFailed = 1;
+            sChestMissingRegistrationNegControlsVerified = 1;
         }
     }
 }
@@ -5282,6 +6171,17 @@ int main(void)
         "  \"no_grind_unkillable_combat_exp\": %d,\n"
         "  \"no_grind_strip_weapons_neg_control_failed\": %s,\n"
         "  \"no_grind_strip_weapons_fail_reason\": \"%s\",\n"
+        "  \"no_grind_chests_opened\": %d,\n"
+        "  \"no_grind_lockpick_uses_consumed\": %d,\n"
+        "  \"no_grind_chest_key_uses_consumed\": %d,\n"
+        "  \"no_grind_chest_key_gold_spent\": %u,\n"
+        "  \"no_grind_ch04_separate_route_verified\": %s,\n"
+        "  \"chest_missing_registration_neg_controls_verified\": %s,\n"
+        "  \"no_grind_no_key_opener_neg_controls_verified\": %s,\n"
+        "  \"no_grind_strip_keys_neg_control_failed\": %s,\n"
+        "  \"no_grind_strip_keys_chests_opened\": %d,\n"
+        "  \"no_grind_strip_keys_gold_lost\": %u,\n"
+        "  \"no_grind_strip_keys_fail_reason\": \"%s\",\n"
         "  \"neutral_ch18_gold\": %u,\n"
         "  \"neutral_final_gold\": %u,\n"
         "  \"mandatory_only_final_gold\": %u,\n"
@@ -5336,6 +6236,17 @@ int main(void)
         sNoGrindUnkillableCombatExp,
         sNoGrindStripWeaponsNegFailed ? "true" : "false",
         sNoGrindStripWeaponsReason,
+        sNoGrindChestsOpened,
+        sNoGrindLockpickUsesConsumed,
+        sNoGrindChestKeyUsesConsumed,
+        sNoGrindChestKeyGoldSpent,
+        sNoGrindCh04SeparateRouteVerified ? "true" : "false",
+        sChestMissingRegistrationNegControlsVerified ? "true" : "false",
+        sNoGrindNoKeyOpenerNegControlsVerified ? "true" : "false",
+        sNoGrindStripKeysNegFailed ? "true" : "false",
+        sNoGrindStripKeysChestsOpened,
+        sNoGrindStripKeysGoldLost,
+        sNoGrindStripKeysReason,
         sNeutralCh18Gold,
         sNeutralFinalGold,
         sMandatoryOnlyFinalGold,

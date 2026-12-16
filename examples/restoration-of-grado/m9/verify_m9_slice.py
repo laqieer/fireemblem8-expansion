@@ -588,6 +588,53 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             "-include", str(inc_dir / "constants/msg.h"),
         ]
 
+        # On 64-bit host, EventListScr is 64-bit while upstream eventinfo.c EvCheck05 uses 32-bit
+        # struct fields; rename GetAvailableTileEventCommand and StartAvailableTileEvent definitions
+        # inside eventinfo_host.c (and the weak Grado_TryDispatchScriptedChest stub inside
+        # native_flags_host.c) so production native_flags.c::StartAvailableChestTileEvent routes
+        # intra-TU IsThereClosedChestAt, Grado_TryDispatchScriptedChest, and vanilla chest fallback
+        # cleanly through our 64-bit-safe host wrappers without touching production C sources.
+        eventinfo_host = td / "eventinfo_host.c"
+        eventinfo_src = (repo_root / "src/eventinfo.c").read_text(encoding="utf-8")
+        eventinfo_patched, n_rep_get = re.subn(
+            r"\bint\s+GetAvailableTileEventCommand\s*\(\s*s8\s+x\s*,\s*s8\s+y\s*\)\s*\{",
+            "int GradoHostUnused_GetAvailableTileEventCommand(s8 x, s8 y) {",
+            eventinfo_src,
+            count=1,
+        )
+        eventinfo_patched, n_rep_start = re.subn(
+            r"\bvoid\s+StartAvailableTileEvent\s*\(\s*s8\s+x\s*,\s*s8\s+y\s*\)\s*\{",
+            "void GradoHostUnused_StartAvailableTileEvent(s8 x, s8 y) {",
+            eventinfo_patched,
+            count=1,
+        )
+        if n_rep_get != 1 or n_rep_start != 1:
+            raise M9VerificationError(
+                f"failed to patch host eventinfo wrapper (get={n_rep_get}, start={n_rep_start})"
+            )
+        eventinfo_host.write_text(eventinfo_patched, encoding="utf-8")
+
+        native_flags_host = td / "native_flags_host.c"
+        native_flags_src = (repo_root / "examples/restoration-of-grado/src/native_flags.c").read_text(
+            encoding="utf-8"
+        )
+        native_flags_patched = native_flags_src.replace(
+            '#include "../../../src/eventinfo.c"',
+            f'#include "{eventinfo_host}"',
+        ).replace(
+            '#include "../include/',
+            f'#include "{repo_root / "examples/restoration-of-grado/include"}/',
+        )
+        native_flags_patched, n_rep_weak = re.subn(
+            r"\bbool\s+Grado_TryDispatchScriptedChest\s*\(\s*s8\s+x\s*,\s*s8\s+y\s*\)",
+            "bool GradoHostUnused_WeakTryDispatchScriptedChest(s8 x, s8 y)",
+            native_flags_patched,
+            count=1,
+        )
+        if n_rep_weak != 1:
+            raise M9VerificationError("failed to patch host native_flags weak chest dispatch stub")
+        native_flags_host.write_text(native_flags_patched, encoding="utf-8")
+
         sources = [
             repo_root / "examples/restoration-of-grado/m9/test_m9_economy_difficulty.c",
             *[
@@ -601,7 +648,7 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             repo_root / "examples/restoration-of-grado/src/values.c",
             repo_root / "examples/restoration-of-grado/src/campaign_state.c",
             repo_root / "examples/restoration-of-grado/src/lifecycle.c",
-            repo_root / "examples/restoration-of-grado/src/native_flags.c",
+            native_flags_host,
             repo_root / "examples/restoration-of-grado/src/grado_chest_dispatch.c",
             repo_root / "examples/restoration-of-grado/providers/chapterdata.c",
             repo_root / "examples/restoration-of-grado/providers/bmdifficulty.c",
@@ -645,6 +692,7 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             common + objs + [
                 "-Wl,--gc-sections",
                 "-Wl,--wrap=GetAvailableTileEventCommand",
+                "-Wl,--wrap=Grado_TryDispatchScriptedChest",
                 "-Wl,--wrap=UnitApplyBonusLevels",
                 "-Wl,--wrap=NextRN_100",
                 "-Wl,--wrap=NextRN_N",
@@ -698,6 +746,16 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             or res.get("no_grind_strip_gold_neg_control_failed") is not True
             or res.get("no_grind_unkillable_neg_control_failed") is not True
             or res.get("no_grind_strip_weapons_neg_control_failed") is not True
+            or res.get("no_grind_chests_opened") != 15
+            or res.get("no_grind_lockpick_uses_consumed") != 14
+            or res.get("no_grind_chest_key_uses_consumed") != 1
+            or res.get("no_grind_chest_key_gold_spent") != 300
+            or res.get("no_grind_ch04_separate_route_verified") is not True
+            or res.get("chest_missing_registration_neg_controls_verified") is not True
+            or res.get("no_grind_no_key_opener_neg_controls_verified") is not True
+            or res.get("no_grind_strip_keys_neg_control_failed") is not True
+            or res.get("no_grind_strip_keys_chests_opened") != 0
+            or res.get("no_grind_strip_keys_gold_lost") != 12000
             or res.get("shops_verified") != 7
             or res.get("promotable_roster_verified") != 20
             or res.get("free_promotion_items") != 9
