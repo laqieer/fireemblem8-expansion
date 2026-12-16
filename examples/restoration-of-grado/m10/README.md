@@ -18,9 +18,9 @@ live ARM7TDMI `libmGBA` execution.
 
 ## Cross-Chapter Integration Defects Found & Resolved in M10
 
-Running the continuous 22-chapter integrated qualification exposed three real
-cross-chapter production integration defects (all fixed in production code; `0`
-open Alpha blockers remain):
+Running the continuous 22-chapter integrated qualification (including continuous
+live-ARM7TDMI target-ROM execution) exposed four real cross-chapter production
+integration defects (all fixed in production code; `0` open Alpha blockers remain):
 
 1. **`M10-DEFECT-001` — Late-Campaign Chapter Title Misclassification (`providers/chapter_title.c`):**
    - **Defect:** `GetChapterTitleWM` retained a stale M4 chapter cap (`<= GRADO_CHAPTER_CH12`),
@@ -49,16 +49,48 @@ open Alpha blockers remain):
      all 8 late-campaign chapters.
    - **Fix:** Populated `.internalName` (`"GRADO_CH13".."GRADO_CHFINAL"`),
      `.mapEventDataId`, and `.gmapEventId` matching `src/data/chapter_settings.json`.
+4. **`M10-DEFECT-004` — Missing `return` in `Make6C_PromotionMain` Corrupting `gPlaySt` on Live Promotion (`src/classchg-main.c`):**
+   - **Defect:** Exposed directly by the continuous 22-chapter live-ARM7TDMI campaign
+     when Lv.10 `CLASS_RECRUIT` Amelia triggered automatic trainee promotion on
+     `CH-18X` Prep Screen. `Make6C_PromotionMain` called `Proc_StartBlocking(ProcScr_PromoMain, proc)`
+     without `return`; under modern `arm-none-eabi-gcc -O2`, `MakePromotionScreen`
+     inlined the undefined return value as `NULL`, dropping `child->pid` and
+     `child->terrain`, causing `InitMainMiniAnim` to decompress `banim_data[-1].script`
+     (`0xFFFFFFFF`) into `gBanimScrLeft` and overwrite `gPlaySt` across EWRAM.
+   - **Fix:** Added explicit `return Proc_StartBlocking(ProcScr_PromoMain, proc);`
+     in `src/classchg-main.c`. Verified live on ARM7TDMI as Amelia completes trainee
+     promotion and finishes `CH-18X -> CH-FINAL -> MNC4 -> StartCharacterEndings`.
 
-## Integrated Alpha Qualification Matrix (All 22 Chapters)
+## Continuous Target-ROM Live ARM7TDMI Campaign Chains (`libmGBA`)
 
-Freshly produced by executing the single continuous 22-chapter C state machine
-(`examples/restoration-of-grado/m10/test_m10_playable_alpha.c`) linked against
-all 22 production `ch*_events.c`, state/lifecycle/save (`src/bmsave.c`), flags,
-chest dispatch, providers (`chapterdata`, `chapter_title`, `bmdifficulty`,
-`bmmenu`, `worldmap_path`, `data_battlequotes`, `data_event_trigger`,
-`ending_details`), `src/bmreliance.c`, `src/bmitem.c`, `src/bmtrick.c`, and
-generated tables:
+Primary campaign qualification evidence is produced by executing the real built
+32 MiB `primary` ROM on headless ARM7TDMI `libmGBA`
+(`examples/restoration-of-grado/m10/m10_live_campaign_driver.c` via
+`verify_m10_slice.py check-m10-emulator` / `check-m10-continuous`) in **one
+continuous emulator session per path** booted from clean blank SRAM (New Game ->
+`CH-00`, **zero** manual `gPlaySt.chapterIndex` overwrites, real in-game
+`PlayerPhase` / Unit Action Menu / live ARM7TDMI combat / `Seize` / `Chest` /
+`Visit` / `AREA` triggers, real `EventScr` / `MNC2` / `MNC4` dispatch, and real
+Post-Chapter Save Menu SRAM continuity across every chapter):
+
+| Live Target-ROM Chain | Session | `chapterIndex` Overwrites | Observed Chapter Sequence | Optional Unlocks | Direction & Ending | Live SRAM Continuity | Elapsed Frames / Wall |
+| --- | --- | ---: | --- | --- | --- | --- | --- |
+| **Path A (Full 22-Chapter)** | Single continuous `mCore` from blank SRAM | `0` | `0 -> 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8 -> 9 -> 10 -> 11 -> 12 -> 13 -> 14 -> 15 -> 16 -> 17 -> 18 -> 19 -> 20 -> 21` | `CH-05` Chest `(8,2)` -> `CH-05X`; `CH-17` Village `(10,2)` -> `CH-18X` | `CENTRAL` -> `MNC4` -> Credits -> `StartCharacterEndings` (valid solo `idx=44`, aligned in `44..69`) | `PASS` (all 22 chapters saved to `GameSaveBlock[0]`) | `40,070` frames (~19s) |
+| **Path B (20-Chapter Main-Only)** | Single continuous `mCore` from blank SRAM | `0` | `0 -> 1 -> 2 -> 3 -> 4 -> 5 -> 7 -> 8 -> 9 -> 10 -> 11 -> 12 -> 13 -> 14 -> 15 -> 16 -> 17 -> 18 -> 19 -> 21` | `CH-05X` skipped (`0`); `CH-18X` skipped (`0`) | `RECKONING` -> `MNC4` -> Credits -> `StartCharacterEndings` (valid solo `idx=44`, aligned in `44..69`) | `PASS` (all 20 chapters saved to `GameSaveBlock[0]`) | `36,172` frames (~18s) |
+
+## Complementary Host-Linked Native C Matrix (All 22 Chapters)
+
+Complementary deep state, economy, BWL SRAM (`src/bmsave-bwl.c`), registered
+village tile-closure (`TileConfiguration1`), defeat-talk (`DisplayDefeatTalkForPid`),
+4-axis retreat matrix, 44-support, and 74-ending-table verification is executed
+by `examples/restoration-of-grado/m10/test_m10_playable_alpha.c` linked against
+all 22 production `ch*_events.c`, state/lifecycle/save (`src/bmsave.c`,
+`src/bmsave-bwl.c`), flags, chest dispatch, providers (`chapterdata`,
+`chapter_title`, `bmdifficulty`, `bmmenu`, `worldmap_path`, `data_battlequotes`,
+`data_event_trigger`, `ending_details`), `src/bmreliance.c`, `src/bmitem.c`,
+`src/bmtrick.c`, and generated tables (this host-linked C harness complements
+the continuous live-ARM7TDMI target-ROM chains above and is not the sole
+campaign proof):
 
 | Chapter | Index | `internalName` | Main | Retreat | State | `MNC2` Next | Cumulative Gold (Path A) | Blue Roster | SRAM Save/Load | `GetChapterTitleWM` | MapChanges |
 | --- | ---: | --- | --- | --- | --- | ---: | ---: | ---: | --- | ---: | --- |
@@ -114,8 +146,11 @@ make expansion-modern-rom FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=r
 # Run complete integrated assets/catalog, 22-chapter native C, and profile/budget checks
 python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-all
 
-# Run live ARM7TDMI libmGBA target-ROM Alpha qualification (16 live scenarios incl. carried-forward SRAM chains)
+# Run live ARM7TDMI libmGBA target-ROM Alpha qualification (continuous 22-ch & 20-ch chains + checkpoints)
 python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-m10-emulator
+
+# Run standalone continuous 22-ch Path A & 20-ch Path B live ARM7TDMI target-ROM chains
+python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-m10-continuous
 
 # Run M10 unittest suite
 python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playable_alpha -v
@@ -130,9 +165,9 @@ python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playa
 - **Exact steps:**
   1. Build both `primary` (32 MiB) and `reference` (16 MiB) release ROMs.
   2. Run `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-assets` to validate all 22 chapter maps & 204 class-aware terrain-walkable deploy coordinates (including the `CH02.tmx` tile layer via `tmx-safe-v1`, per-chapter `TileConfiguration*.S`, and `src/data/movecost.json`), 27 authored portrait packages, 1,003 trilingual segments (`en`, `ja`, `zh-Hans`) with 0 English leakage and 0 missing CJK glyphs, 44 reciprocal support pairs (132 scenes), 74 ending scenes (`4 + 26 + 44`), 7 reserved support IDs absent, and 3,009 native C render probes.
-  3. Run `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native` to compile and run the continuous 22-chapter native C qualification (`Path A` full 22-chapter run, `Path B` 20-chapter optional-skipped + 4-axis retreat + ordinary permadeath matrix, `Path C` all 4 parallel directions + full support/ending tables), dispatching all 50 chapter clears strictly through registered production event triggers (`AFEV` defeat-boss/rout/phantom, `Seize`, `AREA` escape/memories, `TURN` survival) with engine-driven `MNC2`/`MNC4` transitions and unmet-condition negative controls.
+  3. Run `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native` to compile and run the complementary host-linked C qualification (`Path A` 22-chapter full run with all 12 registered village closures validated against `TileConfiguration1` + `.mar` open-village tiles and wrong/null/unchanged-tile negative controls, `Path B` 20-chapter optional-skipped + 4-axis retreat + production `src/bmsave-bwl.c` SRAM BWL roundtrip/RAM-wipe/corruption negative control + `DisplayDefeatTalkForPid(GRADO_CHAR_AMELIA)` Game Over routing, `Path C` all 4 parallel directions + full support/ending tables).
   4. Run `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-budgets` to verify Make configuration across all 5 Grado profiles + `default`, byte-for-byte ELF-to-ROM `PT_LOAD` binding, strict `gGradoCompiledSaveCompatEpoch` ROM reads, and exact linked ELF/ROM budgets on built `primary` and `reference` artifacts.
-  5. Run `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-m10-emulator` to execute all 16 live ARM7TDMI `libmGBA` Alpha scenarios on the built 32 MiB `primary` ROM, including unmodified carried-forward Post-Chapter SRAM chains (`CH-05 -> CH-05X -> CH-06`, `CH-18 -> CH-18X -> CH-FINAL -> MNC4 -> paired CharacterEndings`, and optional-skipped `CH-18 -> CH-FINAL -> MNC4 -> solo CharacterEndings`).
+  5. Run `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-m10-emulator` to execute BOTH single-session continuous live-ARM7TDMI target-ROM campaigns (22-chapter Path A and 20-chapter Path B from clean blank SRAM with 0 `chapterIndex` overwrites and live Post-Chapter SRAM continuity) PLUS all 16 focused live ARM7TDMI `libmGBA` scenarios on the built 32 MiB `primary` ROM (trilingual CH-00 New Game, carried-forward SRAM `CH-05 -> CH-05X -> CH-06`, `CH-08` Vendor, `CH-15` Chest, `CH-16` title, `CH-18 -> CH-18X -> CH-FINAL -> MNC4 -> paired CharacterEndings`, optional-skipped `CH-18 -> CH-FINAL -> MNC4 -> aligned solo CharacterEndings` in range `44..69`, and trilingual CH-FINAL rendering).
   6. Run `python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playable_alpha -v`.
 - **Observable expected results:**
   - **`TEST-CH00-MAIN`:** Live New Game boot enters `CH-00` Turn 1 (`0G`, `16x12` map, Amelia/Duessel/Natasha loaded) in `en`, `ja`, and `zh-Hans`; continuous native Path A starts cleanly at `CH-00` and transitions via `MNC2` across all 22 chapters.
@@ -142,11 +177,14 @@ python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playa
   - **Alpha boundary declaration:** Every verifier JSON output explicitly reports `"release_qualification_status": "alpha-only-not-distributable"` and enumerates remaining Beta (`#339`), RC (`#340`), and Release (`#341`) criteria.
 - **Negative controls:**
   - Invalid 5th national direction (`5`) is rejected by `GradoCh18_ApplyDirectionChoice(5)` (no 5th/true ending).
-  - Amelia defeat triggers Game Over (`EventScr_GradoCh00_GameOverAmelia`), whereas all 4 core retreats (`Duessel`, `Natasha`, `Knoll`, `Cormag`) and ordinary ally permadeaths (`Odo`, `Rein`, `L'Arachel`) never trigger Game Over or softlock.
+  - Amelia defeat routed through production `DisplayDefeatTalkForPid(GRADO_CHAR_AMELIA)` (with event execution enabled across `gDefeatTalkList` wildcard `0xFF`, `CH-00`, and `CH-01`) sets `EVFLAG_GAMEOVER` and triggers Game Over, whereas non-lord (`GRADO_CHAR_ODO`), unlisted PID (`0xFE`), all 4 core retreats (`Duessel`, `Natasha`, `Knoll`, `Cormag`), and ordinary ally permadeaths (`Odo`, `Rein`, `L'Arachel`) never trigger Game Over or softlock.
+  - Production `src/bmsave-bwl.c` SRAM BWL zeroing negative control proves that wiping SRAM `pidStats` and reloading via `ReadPidStats` loses Odo/Rein/L'Arachel death locations and death-chapter titles.
+  - Village-closure `MapChange` validator negative controls prove that `NULL` `.data`, unchanged open-village tiles (`0x0DA0`), zero no-op tiles (`0x0000`), and wrong terrain tiles (`0x0004` chest / `0x0050` cliff) are all rejected.
+  - Character-ending pointer validation (`validate_character_ending_pointer`) rejects `NULL`, misaligned pointers, paired indices (`0..43`) when expecting solo, the `CHARACTER_ENDING_NONE` sentinel at index `70`, and out-of-table pointers, requiring exact aligned entries in `44..69` for solo fallbacks.
   - Retired Cormag blocks Falk recruitment in `CH-07`; dead Rein disqualifies the `Rein x Reva` A-rank paired card; retired Duessel disqualifies `Amelia x Duessel` live on ARM7TDMI (`RECKONING` solo fallback `idx=44`).
   - Missing built `primary`/`reference` ROM or ELF, mismatched ROM/ELF `PT_LOAD` pairs, missing/wrong-size/out-of-bounds/mismatched `gGradoCompiledSaveCompatEpoch`, unmet chapter victory conditions, and impassable deploy tiles (e.g. foot unit on `TileConfiguration1` cliff `0x0050` or `CH02.tmx` `TileConfiguration5` wall) all fail closed; `FE8_PROJECT=default` and `FE8_PROJECT_PROFILE=reference` exclude all Grado gameplay chapters and providers.
 - **Dependencies & conflicts:** Stacked on M9 (`#337`). Uses only project-scoped Grado providers under `examples/restoration-of-grado/`; preserves Grado schema v1 (`EXPANSION_SAVE_COMPAT_EPOCH=256`) and leaves `FE8_PROJECT=default` untouched.
-- **Automation mapping:** Automated end-to-end by `examples/restoration-of-grado/m10/verify_m10_slice.py`, `examples/restoration-of-grado/m10/test_m10_playable_alpha.c`, and `scripts/localization/game_catalog/tests/test_grado_m10_playable_alpha.py`.
+- **Automation mapping:** Automated end-to-end by `examples/restoration-of-grado/m10/verify_m10_slice.py`, `examples/restoration-of-grado/m10/m10_live_campaign_driver.c`, `examples/restoration-of-grado/m10/test_m10_playable_alpha.c`, and `scripts/localization/game_catalog/tests/test_grado_m10_playable_alpha.py`.
 - **Known limitations & open Beta / RC / Release exclusions:**
   - **M11 Beta (`#339`):** Full Beta QA regression across all 3 difficulties and edge-case combat/AI/UI paths, human native-speaker LQA across `en`/`ja`/`zh-Hans` (`TEST-I18N-LQA`), and human subjective visual, portrait, audio, UX, and pacing review remain open.
   - **M12 Release Candidate (`#340`):** Full 4-profile built-ROM RC freeze (`primary`, `en-backup`, `ja-backup`, `zh-Hans-backup`) and real GBA hardware / flashcart / multi-emulator soak testing remain open.

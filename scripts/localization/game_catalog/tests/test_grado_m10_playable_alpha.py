@@ -93,7 +93,7 @@ class GradoM10PlayableAlphaTests(unittest.TestCase):
         self.assertEqual(res["status"], "ok")
         self.assertEqual(res["release_qualification_status"], "alpha-only-not-distributable")
         self.assertEqual(res["open_alpha_blockers"], 0)
-        self.assertGreaterEqual(len(res["integration_defects_resolved"]), 3)
+        self.assertGreaterEqual(len(res["integration_defects_resolved"]), 4)
         self.assertIn("M11_Beta_QA_and_LQA (#339)", res["remaining_for_beta_rc_publish"])
         self.assertIn("M12_Release_Candidate (#340)", res["remaining_for_beta_rc_publish"])
         self.assertIn("M13_Release_and_Packaging (#341)", res["remaining_for_beta_rc_publish"])
@@ -111,6 +111,8 @@ class GradoM10PlayableAlphaTests(unittest.TestCase):
         self.assertEqual(pa["final_gold"], 42300)
         self.assertEqual(pa["shops_verified"], 7)
         self.assertEqual(pa["scripted_chests_verified"], 19)
+        self.assertEqual(pa["villages_closed_via_event"], 12)
+        self.assertGreaterEqual(pa["village_closure_neg_controls_passed"], 5)
         self.assertEqual(pa["paired_ending_cards"], 2)
         self.assertEqual(pa["solo_ending_cards"], 22)
 
@@ -124,7 +126,11 @@ class GradoM10PlayableAlphaTests(unittest.TestCase):
         self.assertEqual(pb["retreat_overlays_emitted"], 4)
         self.assertTrue(pb["paired_card_disqualified_on_death"])
         self.assertEqual(pb["ordinary_permadeath_epitaphs_verified"], 3)
+        self.assertTrue(pb["bwl_sram_roundtrip_verified"])
+        self.assertTrue(pb["bwl_sram_zero_neg_control"])
         self.assertTrue(pb["amelia_gameover_neg_control"])
+        self.assertTrue(pb["amelia_gameover_via_defeat_talk"])
+        self.assertTrue(pb["defeat_talk_non_lord_neg_control"])
 
         pc = res["path_c_four_directions"]
         self.assertEqual(pc["directions_verified"], 4)
@@ -147,6 +153,64 @@ class GradoM10PlayableAlphaTests(unittest.TestCase):
 
         for tid in ("TEST-CH00-MAIN", "TEST-CHFINAL-MAIN", "TEST-SUPPORT-ALL", "TEST-END-ALL", "TEST-ECONOMY"):
             self.assertIn(tid, res["tests"])
+
+    def test_m10_negative_control_character_ending_pointer_bounds(self) -> None:
+        """Finding 5 negative controls: validate_character_ending_pointer must reject
+        NULL, misaligned pointers, paired indices (0..43) when expecting solo, the
+        CHARACTER_ENDING_NONE sentinel at index 70, and below/above-table pointers."""
+        base = 0x089A065C
+        stride = self.verifier.CHAR_ENDING_ENT_STRIDE
+        self.assertEqual(stride, 8)
+
+        # Valid boundaries
+        self.assertEqual(
+            self.verifier.validate_character_ending_pointer(base + 0 * stride, base, expect_kind="paired"),
+            0,
+        )
+        self.assertEqual(
+            self.verifier.validate_character_ending_pointer(base + 43 * stride, base, expect_kind="paired"),
+            43,
+        )
+        self.assertEqual(
+            self.verifier.validate_character_ending_pointer(base + 44 * stride, base, expect_kind="solo"),
+            44,
+        )
+        self.assertEqual(
+            self.verifier.validate_character_ending_pointer(base + 69 * stride, base, expect_kind="solo"),
+            69,
+        )
+
+        # NULL pointer rejected
+        with self.assertRaisesRegex(self.verifier.M10VerificationError, "NULL"):
+            self.verifier.validate_character_ending_pointer(0, base, expect_kind="solo")
+
+        # Paired indices (0..43) rejected when solo expected
+        for paired_idx in (0, 21, 43):
+            with self.assertRaisesRegex(self.verifier.M10VerificationError, "expected solo ending index in 44..69"):
+                self.verifier.validate_character_ending_pointer(base + paired_idx * stride, base, expect_kind="solo")
+
+        # Solo index rejected when paired expected
+        with self.assertRaisesRegex(self.verifier.M10VerificationError, "expected paired ending index in 0..43"):
+            self.verifier.validate_character_ending_pointer(base + 44 * stride, base, expect_kind="paired")
+
+        # Misaligned pointers rejected
+        for mis in (1, 2, 4, 7):
+            with self.assertRaisesRegex(self.verifier.M10VerificationError, "misaligned"):
+                self.verifier.validate_character_ending_pointer(base + 44 * stride + mis, base, expect_kind="solo")
+
+        # CHARACTER_ENDING_NONE sentinel at index 70 rejected
+        with self.assertRaisesRegex(self.verifier.M10VerificationError, "CHARACTER_ENDING_NONE sentinel"):
+            self.verifier.validate_character_ending_pointer(base + 70 * stride, base, expect_kind="solo")
+        with self.assertRaisesRegex(self.verifier.M10VerificationError, "CHARACTER_ENDING_NONE sentinel"):
+            self.verifier.validate_character_ending_pointer(base + 70 * stride, base, expect_kind="any")
+
+        # Below-table and out-of-table pointers rejected
+        with self.assertRaisesRegex(self.verifier.M10VerificationError, "below table base"):
+            self.verifier.validate_character_ending_pointer(base - stride, base, expect_kind="solo")
+        with self.assertRaisesRegex(self.verifier.M10VerificationError, "out of table bounds"):
+            self.verifier.validate_character_ending_pointer(base + 71 * stride, base, expect_kind="solo")
+        with self.assertRaisesRegex(self.verifier.M10VerificationError, "out of table bounds"):
+            self.verifier.validate_character_ending_pointer(base + 500 * stride, base, expect_kind="solo")
 
     def test_m10_negative_controls_missing_artifacts_fail_closed(self) -> None:
         with self.verifier._m10_tempdir(REPO_ROOT, "grado-m10-neg-") as tmp:
@@ -365,10 +429,53 @@ class GradoM10PlayableAlphaTests(unittest.TestCase):
         self.assertFalse(s3d["RECKONING"]["ch18x_clear_carried"])
         self.assertTrue(s3d["RECKONING"]["mnc4_complete"])
         self.assertFalse(s3d["RECKONING"]["paired_card_active"])
+        self.assertGreaterEqual(s3d["RECKONING"]["ending_entry_index"], 44)
+        self.assertLessEqual(s3d["RECKONING"]["ending_entry_index"], 69)
         for loc in ("en", "ja", "zh-Hans"):
             self.assertTrue(res["stage3_endgame_trilingual"][loc]["box_dialogue_active"])
             self.assertTrue(res["stage3_endgame_trilingual"][loc]["mnc4_complete"])
             self.assertTrue(res["stage3_endgame_trilingual"][loc]["credits_active"])
+
+        # Stage 4: True continuous single-session live ARM7TDMI target-ROM campaign chains
+        s4 = res["stage4_continuous_target_rom_campaigns"]
+        pa_live = s4["path_a_22ch"]
+        self.assertTrue(pa_live["single_continuous_session"])
+        self.assertEqual(pa_live["chapter_index_overwrites"], 0)
+        self.assertEqual(pa_live["chapters_cleared"], 22)
+        self.assertEqual(pa_live["chapter_sequence"], list(range(22)))
+        self.assertTrue(pa_live["sram_continuity_verified"])
+        self.assertTrue(pa_live["mnc4_complete"])
+        self.assertTrue(pa_live["credits_seen"])
+        self.assertTrue(pa_live["character_endings_active"])
+        self.assertGreaterEqual(pa_live["ending_entry_index"], 44)
+        self.assertLessEqual(pa_live["ending_entry_index"], 69)
+        self.assertEqual(pa_live["flags"]["ch05x_open"], 1)
+        self.assertEqual(pa_live["flags"]["ch05x_clear"], 1)
+        self.assertEqual(pa_live["flags"]["ch18x_open"], 1)
+        self.assertEqual(pa_live["flags"]["ch18x_clear"], 1)
+        self.assertEqual(pa_live["flags"]["final_sealed"], 1)
+        self.assertEqual(pa_live["flags"]["direction_onehot"], 0x1)
+
+        pb_live = s4["path_b_20ch"]
+        self.assertTrue(pb_live["single_continuous_session"])
+        self.assertEqual(pb_live["chapter_index_overwrites"], 0)
+        self.assertEqual(pb_live["chapters_cleared"], 20)
+        self.assertEqual(
+            pb_live["chapter_sequence"],
+            [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21],
+        )
+        self.assertTrue(pb_live["sram_continuity_verified"])
+        self.assertTrue(pb_live["mnc4_complete"])
+        self.assertTrue(pb_live["credits_seen"])
+        self.assertTrue(pb_live["character_endings_active"])
+        self.assertGreaterEqual(pb_live["ending_entry_index"], 44)
+        self.assertLessEqual(pb_live["ending_entry_index"], 69)
+        self.assertEqual(pb_live["flags"]["ch05x_open"], 0)
+        self.assertEqual(pb_live["flags"]["ch05x_clear"], 0)
+        self.assertEqual(pb_live["flags"]["ch18x_open"], 0)
+        self.assertEqual(pb_live["flags"]["ch18x_clear"], 0)
+        self.assertEqual(pb_live["flags"]["final_sealed"], 1)
+        self.assertEqual(pb_live["flags"]["direction_onehot"], 0x8)
 
 
 if __name__ == "__main__":

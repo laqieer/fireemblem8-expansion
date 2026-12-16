@@ -8,25 +8,30 @@ complete 22-chapter Restoration of Grado build without relabeling partial milest
     (en / ja / zh-Hans), 0 missing #326 CJK glyphs, 0 untranslated English leakage
     in ja/zh-Hans, 44/44 reciprocal support chains (132 scenes), 74/74 ending scenes
     (4 + 26 + 44), 7 reserved support IDs absent, and 3,009+ native C render probes.
-  - check_m10_native: compiles & links test_m10_playable_alpha.c against ALL real
-    integrated production C sources (22 ch*_events.c, state/values/campaign/lifecycle,
-    bmsave, native_flags, chest dispatch, providers/*, bmreliance, bmitem, bmtrick,
-    generated tables) and executes Path A (continuous 22-chapter full run), Path B
-    (continuous 20-chapter optional-skipped + 4-axis core retreat + ordinary permadeath),
-    and Path C (all 4 parallel directions + no 5th ending + 44 supports + 74 endings).
+  - check_m10_native: complementary host-linked C verification compiling & linking
+    test_m10_playable_alpha.c against ALL real integrated production C sources (22
+    ch*_events.c, state/values/campaign/lifecycle, bmsave + bmsave-bwl, native_flags,
+    chest dispatch, providers/*, bmreliance, bmitem, bmtrick, generated tables) for
+    deep state/economy/support/BWL-SRAM/village-closure/defeat-talk/ending-table
+    audits (complementary to, not a replacement for, continuous target-ROM chains).
   - check_m10_profiles_and_budgets: evaluates all 5 Grado Make profiles (primary,
     en-backup, ja-backup, zh-Hans-backup, reference) + default isolation, and inspects
     the real built primary (32 MiB) & reference (16 MiB) ROM/ELF artifacts for exact
     ROM/floating/upper-bank/EWRAM/IWRAM/stack budgets, save epoch 256, and MSG_COUNT.
-  - check_m10_emulator: live ARM7TDMI libmGBA Alpha integration run on the freshly
-    built 32 MiB primary release ROM exercising:
+  - check_m10_emulator: live ARM7TDMI libmGBA target-ROM Alpha qualification on the
+    freshly built 32 MiB primary release ROM exercising:
       1. TEST-CH00-MAIN: real New Game boot -> CH-00 opening + active squad + trilingual
-      2. Mid-campaign checkpoints: CH-05 -> CH-05X gaiden transition, CH-08 shop/state,
-         CH-15 Vendor/chest map-change, and CH-16 localized title (regression-checking
-         GetChapterTitleWM against vanilla 0x4C Narube River!)
-      3. TEST-CHFINAL-MAIN + TEST-SUPPORT-ALL + TEST-END-ALL: live CH-18 -> CH-18X ->
-         CH-FINAL -> MNC4 -> StartCharacterEndings across CENTRAL (A-rank paired card)
-         & RECKONING (Duessel retired -> solo fallback) + trilingual (en/ja/zh-Hans)!
+      2. Mid-campaign checkpoints: CH-05 -> CH-05X -> CH-06 carried SRAM, CH-08 shop,
+         CH-15 chest MapChange, and CH-16 localized title (M10-DEFECT-001)
+      3. TEST-CHFINAL-MAIN + TEST-SUPPORT-ALL + TEST-END-ALL: carried-SRAM endgame
+         chains across CENTRAL (paired card 0..43) & RECKONING (solo fallback 44..69)
+         + trilingual (en/ja/zh-Hans)
+      4. TRUE CONTINUOUS TARGET-ROM LIVE-ARM7TDMI CAMPAIGN CHAINS (single continuous
+         emulator session from clean blank SRAM with 0 chapterIndex overwrites):
+           - Path A: full 22-chapter optional-included campaign (CH-00..CH-05 ->
+             CH-05X -> CH-06..CH-18 -> CH-18X -> CH-FINAL -> MNC4 + CharacterEndings)
+           - Path B: 20-chapter main-only campaign (CH-00..CH-05 -> CH-06..CH-18 ->
+             CH-FINAL -> MNC4 + CharacterEndings, skipping CH-05X & CH-18X)
 """
 
 from __future__ import annotations
@@ -57,6 +62,27 @@ DEFAULT_REFERENCE_ROM = Path("build/projects/restoration-of-grado/reference/rele
 DEFAULT_REFERENCE_ELF = Path("build/projects/restoration-of-grado/reference/release/aapcs/fireemblem8.elf")
 
 _M10_EMU_CONFIG_FAST = (3 << 5) | (1 << 7) | (1 << 17) | (1 << 21)
+
+CHAR_ENDING_ENT_STRIDE = 8        # sizeof(struct CharacterEndingEnt) on ARM32 AAPCS
+CHAR_ENDING_PAIRED_COUNT = 44     # indices 0..43 (44 paired endings)
+CHAR_ENDING_SOLO_START = 44       # indices 44..69 (26 solo endings)
+CHAR_ENDING_SOLO_END = 69
+CHAR_ENDING_SENTINEL_INDEX = 70   # CHARACTER_ENDING_NONE sentinel
+
+_VILLAGE_MAR_COORDS: tuple[tuple[int, str, int, int], ...] = (
+    (1,  "CH01", 5,  4),
+    (1,  "CH01", 11, 7),
+    (4,  "CH04", 9,  5),
+    (5,  "CH05", 3,  2),
+    (7,  "CH06", 5,  2),
+    (7,  "CH06", 13, 10),
+    (9,  "CH08", 8,  10),
+    (10, "CH09", 2,  3),
+    (14, "CH13", 2,  2),
+    (15, "CH14", 2,  10),
+    (18, "CH17", 10, 2),
+    (19, "CH18", 16, 10),
+)
 
 RELEASE_QUALIFICATION_STATUS = "alpha-only-not-distributable"
 REMAINING_FOR_BETA_RC_PUBLISH: dict[str, list[str]] = {
@@ -115,6 +141,19 @@ INTEGRATION_DEFECTS_RESOLVED: list[dict[str, str]] = [
             "Populated .internalName ('GRADO_CH13'..'GRADO_CHFINAL'), .mapEventDataId, and .gmapEventId "
             "matching src/data/chapter_settings.json for all 8 chapters."
         ),
+    },
+    {
+        "id": "M10-DEFECT-004",
+        "file": "src/classchg-main.c",
+        "summary": (
+            "Make6C_PromotionMain omitted a return statement on its Proc_StartBlocking(ProcScr_PromoMain, proc) "
+            "call. Under modern arm-none-eabi-gcc -O2, MakePromotionScreen inlined Make6C_PromotionMain, "
+            "folded the undefined return value to NULL, and dropped child->pid/child->terrain writes — causing "
+            "Amelia's Lv.10 trainee promotion during continuous target-ROM play to pass animId=-1 to "
+            "InitMainMiniAnim, decompress banim_data[-1].script (0xFFFFFFFF) into gBanimScrLeft, and "
+            "corrupt gPlaySt across EWRAM."
+        ),
+        "fix": "Returned Proc_StartBlocking(ProcScr_PromoMain, proc) explicitly in Make6C_PromotionMain.",
     },
 ]
 
@@ -670,6 +709,34 @@ def check_m10_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             '#include "data_supports.c"\n#include "data_characters.c"\n',
             encoding="ascii",
         )
+        terrain_by_name, _ = _load_terrain_constants(repo_root)
+        tc1_bytes = _load_tileconfig_terrains(repo_root, 1, terrain_by_name)
+        village_rows: list[str] = []
+        layout_dir = repo_root / "graphics/map/layout/grado"
+        for v_ch, v_map, vx, vy in _VILLAGE_MAR_COORDS:
+            vmj = json.loads((layout_dir / f"{v_map}.json").read_text(encoding="utf-8"))
+            vw, vh = int(vmj["width"]), int(vmj["height"])
+            vraw = (layout_dir / f"{v_map}.mar").read_bytes()
+            if len(vraw) != vw * vh * 2 or not (0 <= vx < vw and 0 <= vy < vh):
+                raise M10VerificationError(f"invalid village coordinate ({vx},{vy}) in {v_map}.mar")
+            v_mar = struct.unpack_from("<H", vraw, (vy * vw + vx) * 2)[0]
+            v_base = v_mar >> 3
+            village_rows.append(f"    {{ {v_ch}, {vx}, {vy}, 0x{v_base:04X}u }}")
+        tc1_lines = [
+            "static const u8 kGradoTileConfig1Terrains[1024] = {",
+            *[
+                "    " + ", ".join(str(b) for b in tc1_bytes[i : i + 16]) + ","
+                for i in range(0, 1024, 16)
+            ],
+            "};",
+            "struct GradoVillageMarTile { u8 chapterIndex; s8 x; s8 y; u16 baseTile; };",
+            "static const struct GradoVillageMarTile kGradoVillageMarTiles[] = {",
+            ",\n".join(village_rows),
+            "};",
+            f"static const int kGradoVillageMarTileCount = {len(village_rows)};",
+            "",
+        ]
+        (inc_dir / "grado_m10_tileconfig1.inc").write_text("\n".join(tc1_lines), encoding="ascii")
         host_prelude = inc_dir / "grado_m10_host_prelude.h"
         host_prelude.write_text(
             '#include "global.h"\n#undef CONST_DATA\n#define CONST_DATA\n',
@@ -693,6 +760,15 @@ def check_m10_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             '#undef UNIT_CHAR_ID\n'
             '#define UNIT_CHAR_ID(aUnit) (((aUnit) != NULL && (aUnit)->pCharacterData != NULL) ? (aUnit)->pCharacterData->number : 0)\n'
             '#include "src/bmsave.c"\n',
+            encoding="ascii",
+        )
+        bwl_w = td / "bmsave_bwl_host.c"
+        bwl_w.write_text(
+            '#include "global.h"\n'
+            '#include "bmunit.h"\n'
+            '#undef UNIT_CHAR_ID\n'
+            '#define UNIT_CHAR_ID(aUnit) (((aUnit) != NULL && (aUnit)->pCharacterData != NULL) ? (aUnit)->pCharacterData->number : 0)\n'
+            '#include "src/bmsave-bwl.c"\n',
             encoding="ascii",
         )
 
@@ -753,6 +829,7 @@ def check_m10_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             repo_root / "examples/restoration-of-grado/src/lifecycle.c",
             repo_root / "examples/restoration-of-grado/src/native_save_load.c",
             bw,
+            bwl_w,
             repo_root / "src/bmsave-lib.c",
             repo_root / "examples/restoration-of-grado/src/native_flags.c",
             repo_root / "examples/restoration-of-grado/src/grado_chest_dispatch.c",
@@ -824,8 +901,14 @@ def check_m10_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             or res["path_a_full_22_chapters"]["playable_roster_recruited"] != 26
             or res["path_a_full_22_chapters"]["ch18_gold"] != 40800
             or res["path_a_full_22_chapters"]["final_gold"] != 42300
+            or res["path_a_full_22_chapters"].get("villages_closed_via_event") != 12
+            or res["path_a_full_22_chapters"].get("village_closure_neg_controls_passed", 0) < 5
             or res["path_b_20_chapters_retreat_matrix"]["chapters_cleared"] != 20
             or res["path_b_20_chapters_retreat_matrix"]["final_gold"] != 39800
+            or not res["path_b_20_chapters_retreat_matrix"].get("bwl_sram_roundtrip_verified")
+            or not res["path_b_20_chapters_retreat_matrix"].get("bwl_sram_zero_neg_control")
+            or not res["path_b_20_chapters_retreat_matrix"].get("amelia_gameover_via_defeat_talk")
+            or not res["path_b_20_chapters_retreat_matrix"].get("defeat_talk_non_lord_neg_control")
             or res["path_c_four_directions"]["directions_verified"] != 4
             or res.get("production_trigger_clears") != 50
             or res.get("trigger_negative_controls_passed", 0) < 55
@@ -1293,6 +1376,253 @@ def _emu_new_game_ch00_frames() -> list[dict[str, Any]]:
         {"start": 2270, "end": 2276, "keys": ["START"]},
         {"start": 2410, "end": 2416, "keys": ["START"]},
     ]
+
+
+def validate_character_ending_pointer(
+    ending_ptr: int,
+    table_base: int,
+    *,
+    expect_kind: str,
+    stride: int = CHAR_ENDING_ENT_STRIDE,
+    label: str = "CharacterEndings",
+) -> int:
+    """Validate that a live gProcScr_CharacterEndings pCharacterEnding pointer is non-NULL,
+    aligned to sizeof(struct CharacterEndingEnt), strictly inside gCharacterEndings_Eirika
+    (excluding the CHARACTER_ENDING_NONE sentinel at index 70), and in the expected entry range:
+      - 'paired': indices 0..43 (44 paired endings)
+      - 'solo':   indices 44..69 (26 solo endings)
+      - 'any':    indices 0..69 (any valid non-sentinel ending entry)
+    """
+    if expect_kind not in ("paired", "solo", "any"):
+        raise ValueError(f"unsupported expect_kind: {expect_kind!r}")
+    if stride <= 0 or table_base <= 0:
+        raise M10VerificationError(f"{label}: invalid table_base=0x{table_base:08X} or stride={stride}")
+    if ending_ptr == 0:
+        raise M10VerificationError(f"{label}: ending pointer is NULL (0x00000000)")
+    offset = ending_ptr - table_base
+    if offset < 0:
+        raise M10VerificationError(
+            f"{label}: ending pointer 0x{ending_ptr:08X} is below table base 0x{table_base:08X}"
+        )
+    if offset % stride != 0:
+        raise M10VerificationError(
+            f"{label}: ending pointer 0x{ending_ptr:08X} is misaligned "
+            f"(offset {offset} not divisible by stride {stride})"
+        )
+    idx = offset // stride
+    if idx == CHAR_ENDING_SENTINEL_INDEX:
+        raise M10VerificationError(
+            f"{label}: ending pointer 0x{ending_ptr:08X} points at CHARACTER_ENDING_NONE sentinel (idx={idx})"
+        )
+    if idx > CHAR_ENDING_SOLO_END:
+        raise M10VerificationError(
+            f"{label}: ending pointer 0x{ending_ptr:08X} is out of table bounds "
+            f"(idx={idx} > max valid idx {CHAR_ENDING_SOLO_END})"
+        )
+    if expect_kind == "paired" and not (0 <= idx < CHAR_ENDING_PAIRED_COUNT):
+        raise M10VerificationError(
+            f"{label}: expected paired ending index in 0..{CHAR_ENDING_PAIRED_COUNT - 1}, got idx={idx}"
+        )
+    if expect_kind == "solo" and not (CHAR_ENDING_SOLO_START <= idx <= CHAR_ENDING_SOLO_END):
+        raise M10VerificationError(
+            f"{label}: expected solo ending index in {CHAR_ENDING_SOLO_START}..{CHAR_ENDING_SOLO_END}, got idx={idx}"
+        )
+    return idx
+
+
+_CONTINUOUS_DRIVER_SYMS: tuple[str, ...] = (
+    "gPlaySt",
+    "gBmSt",
+    "gBmMapSize",
+    "gBmMapUnit",
+    "gBmMapTerrain",
+    "gUnitArrayBlue",
+    "gUnitArrayRed",
+    "gUnitArrayGreen",
+    "gPermanentFlagBits",
+    "gChapterFlagBits",
+    "sProcArray",
+    "gProcScr_PlayerPhase",
+    "PlayerPhase_MainIdle",
+    "PlayerPhase_RangeDisplayIdle",
+    "ProcScr_StdEventEngine",
+    "ProcScr_BattleEventEngine",
+    "sProc_Menu",
+    "gUnitActionMenuDef",
+    "gUnitActionMenuItems",
+    "sGradoCh18DirMenuDef",
+    "ProcScr_AtMenu",
+    "ProcScr_SaveMenu",
+    "ProcScr_NewGameDifficultySelect",
+    "gProcScr_SaveMenuPostChapter",
+    "gProcScr_TargetSelection",
+    "gProcScr_BKSEL",
+    "ProcScr_EndingCredits",
+    "gProcScr_CharacterEndings",
+    "gCharacterEndings_Eirika",
+    "gProcScr_TitleScreen",
+    "ProcScr_OpAnim",
+    "gProcScr_ChapterIntro",
+)
+
+EXPECTED_CONTINUOUS_PATH_A_SEQ = list(range(22))
+EXPECTED_CONTINUOUS_PATH_B_SEQ = [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21]
+
+
+def check_m10_continuous_emulator_chains(
+    rom_path: Path | None = None,
+    elf_path: Path | None = None,
+    *,
+    repo_root: Path = REPO_ROOT,
+    verify_binding: bool = True,
+) -> dict[str, Any]:
+    """Run BOTH true continuous single-session live-ARM7TDMI libmGBA target-ROM campaign
+    chains from clean blank SRAM (New Game -> CH-00 -> ... -> CH-FINAL -> MNC4 ->
+    StartCharacterEndings) with ZERO manual gPlaySt.chapterIndex overwrites:
+      - path_a_22ch: full 22-chapter optional-included chain (CH-00..CH-05 -> CH-05X ->
+                     CH-06..CH-18 -> CH-18X -> CH-FINAL -> CENTRAL Ending + CharacterEndings)
+      - path_b_20ch: 20-chapter main-only chain (CH-00..CH-05 -> CH-06..CH-18 ->
+                     CH-FINAL -> RECKONING Ending + CharacterEndings, skipping CH-05X & CH-18X)
+    """
+    repo_root = repo_root.resolve()
+    rom_p = (rom_path if rom_path is not None else repo_root / DEFAULT_PRIMARY_ROM).resolve()
+    elf_p = (elf_path if elf_path is not None else repo_root / DEFAULT_PRIMARY_ELF).resolve()
+    if not rom_p.is_file() or not elf_p.is_file():
+        raise M10VerificationError(f"missing built primary ROM or ELF: {rom_p} / {elf_p}")
+
+    if verify_binding:
+        m0b = _load_py("grado_m0b_qualify", "examples/restoration-of-grado/m0b/qualify_m0b.py", repo_root)
+        try:
+            m0b.verify_elf_rom_binding(
+                rom_p,
+                elf_p,
+                label=rom_p.name,
+                work_dir=_m10_work_dir(repo_root),
+            )
+        except m0b.M0bQualificationError as exc:
+            raise M10VerificationError(str(exc)) from exc
+
+    playtest_dir = repo_root / "tools/gba-playtest"
+    if str(playtest_dir) not in sys.path:
+        sys.path.insert(0, str(playtest_dir))
+    import gba_playtest  # type: ignore[import-not-found]
+    import probe_bindings  # type: ignore[import-not-found]
+
+    resolver = probe_bindings.ElfSymbolResolver(elf_p)
+    char_endings_table_addr = resolver("gCharacterEndings_Eirika")[0]
+    driver_src = repo_root / "examples/restoration-of-grado/m10/m10_live_campaign_driver.c"
+    if not driver_src.is_file():
+        raise M10VerificationError(f"missing live campaign driver source: {driver_src}")
+
+    with _m10_tempdir(repo_root, "grado_m10_cont_") as td_str:
+        td = Path(td_str)
+        driver_bin = td / "m10_live_campaign_driver"
+        cmd = gba_playtest._compiler_command(driver_src, driver_bin)
+        cp_c = subprocess.run(cmd, cwd=repo_root, capture_output=True, text=True, check=False)
+        if cp_c.returncode != 0:
+            raise M10VerificationError(
+                f"failed to compile m10_live_campaign_driver.c:\n{cp_c.stderr or cp_c.stdout}"
+            )
+
+        syms_path = td / "syms.map"
+        sym_table = probe_bindings._read_elf_symbol_table(elf_p)
+        syms_lines: list[str] = []
+        for name in _CONTINUOUS_DRIVER_SYMS:
+            found = probe_bindings._find_elf_symbol(sym_table, name)
+            if found is None:
+                raise M10VerificationError(f"missing ELF symbol {name} in {elf_p}")
+            syms_lines.append(f"{name}=0x{found[0]:08x}")
+        syms_path.write_text("\n".join(syms_lines) + "\n", encoding="ascii")
+
+        blank_sram = td / "clean_newgame.sav"
+        blank_sram.write_bytes(_build_grado_m10_sram(repo_root, None, locale_id=0))
+
+        out: dict[str, Any] = {}
+        for mode_arg, key, expect_seq, exp_flags, exp_dir_name in (
+            (
+                "path_a",
+                "path_a_22ch",
+                EXPECTED_CONTINUOUS_PATH_A_SEQ,
+                {"ch05x_open": 1, "ch05x_clear": 1, "ch18x_open": 1, "ch18x_clear": 1, "final_sealed": 1, "direction_onehot": 0x1},
+                "CENTRAL",
+            ),
+            (
+                "path_b",
+                "path_b_20ch",
+                EXPECTED_CONTINUOUS_PATH_B_SEQ,
+                {"ch05x_open": 0, "ch05x_clear": 0, "ch18x_open": 0, "ch18x_clear": 0, "final_sealed": 1, "direction_onehot": 0x8},
+                "RECKONING",
+            ),
+        ):
+            sram_out = td / f"{key}_final.sav"
+            cp_r = subprocess.run(
+                [
+                    str(driver_bin),
+                    "--rom", str(rom_p),
+                    "--mode", mode_arg,
+                    "--sram-in", str(blank_sram),
+                    "--sram-out", str(sram_out),
+                    "--syms", str(syms_path),
+                ],
+                cwd=repo_root,
+                capture_output=True,
+                text=True,
+                timeout=180,
+                check=False,
+            )
+            if cp_r.returncode != 0:
+                raise M10VerificationError(
+                    f"M10 continuous target-ROM {key} failed (exit {cp_r.returncode}):\n"
+                    f"{cp_r.stderr or cp_r.stdout}"
+                )
+            rec = json.loads(cp_r.stdout.strip())
+            if (
+                not rec.get("single_continuous_session")
+                or rec.get("chapter_index_overwrites") != 0
+                or rec.get("chapter_sequence") != expect_seq
+                or rec.get("chapters_cleared") != len(expect_seq)
+                or not rec.get("mnc4_complete")
+                or not rec.get("credits_seen")
+                or not rec.get("character_endings_active")
+            ):
+                raise M10VerificationError(f"M10 continuous {key} contract mismatch: {rec}")
+
+            flags = rec.get("flags", {})
+            for fk, fv in exp_flags.items():
+                if flags.get(fk) != fv:
+                    raise M10VerificationError(
+                        f"M10 continuous {key} flag {fk}={flags.get(fk)} != expected {fv}"
+                    )
+
+            # Verify live SRAM continuity across every post-chapter save:
+            # chapter N+1 entered with SRAM game0 chapter == chapter_sequence[step] (for step >= 1)!
+            ch_rows = rec.get("chapters", [])
+            if len(ch_rows) != len(expect_seq):
+                raise M10VerificationError(f"M10 continuous {key}: expected {len(expect_seq)} chapter rows")
+            for idx_step, row in enumerate(ch_rows):
+                if row["chapter_index"] != expect_seq[idx_step]:
+                    raise M10VerificationError(f"M10 continuous {key}: row {idx_step} mismatch {row}")
+                if idx_step >= 1 and row["sram_game0_chapter"] != expect_seq[idx_step]:
+                    raise M10VerificationError(
+                        f"M10 continuous {key}: live SRAM continuity broken at step {idx_step}: "
+                        f"sram_game0_chapter={row['sram_game0_chapter']} != expected {expect_seq[idx_step]}"
+                    )
+
+            # Verify live CharacterEndings pointer strictly via validate_character_ending_pointer!
+            # Fresh continuous campaign has no A-rank supports raised -> MUST hit valid solo range 44..69!
+            ent_ptr = int(rec["ending_entry_ptr"], 16)
+            ent_idx = validate_character_ending_pointer(
+                ent_ptr,
+                char_endings_table_addr,
+                expect_kind="solo",
+                label=f"M10 continuous {key}",
+            )
+            rec["ending_entry_index"] = ent_idx
+            rec["committed_direction"] = exp_dir_name
+            rec["sram_continuity_verified"] = True
+            out[key] = rec
+
+        return out
 
 
 def check_m10_emulator(
@@ -1813,9 +2143,12 @@ def check_m10_emulator(
         ):
             raise M10VerificationError(f"M10 Stage 3 Chain 2c CENTRAL carried-SRAM CH-FINAL failed: pm={pm_cen} ce={ce_slot}")
         cen_ent_ptr = ce_cp[f"sprocarray+0x{ce_slot * 0x6c + 0x30:x}"]
-        cen_ent_idx = (cen_ent_ptr - char_endings_table_addr) // 8
-        if not (0 <= cen_ent_idx < 44):
-            raise M10VerificationError(f"M10 Stage 3 Chain 2c CENTRAL expected paired card (<44), got idx={cen_ent_idx}")
+        cen_ent_idx = validate_character_ending_pointer(
+            cen_ent_ptr,
+            char_endings_table_addr,
+            expect_kind="paired",
+            label="M10 Stage 3 Chain 2c CENTRAL",
+        )
         endgame_results["CENTRAL"] = {
             "carried_from_sram": True,
             "ch18x_clear_carried": True,
@@ -1901,9 +2234,12 @@ def check_m10_emulator(
         ):
             raise M10VerificationError(f"M10 Stage 3 Chain 3b RECKONING carried-SRAM CH-FINAL failed: pm={pm_rec} ce={ce_slot}")
         rec_ent_ptr = ce_cp[f"sprocarray+0x{ce_slot * 0x6c + 0x30:x}"]
-        rec_ent_idx = (rec_ent_ptr - char_endings_table_addr) // 8
-        if 0 <= rec_ent_idx < 44:
-            raise M10VerificationError(f"M10 Stage 3 Chain 3b RECKONING expected solo fallback (>=44), got idx={rec_ent_idx}")
+        rec_ent_idx = validate_character_ending_pointer(
+            rec_ent_ptr,
+            char_endings_table_addr,
+            expect_kind="solo",
+            label="M10 Stage 3 Chain 3b RECKONING",
+        )
         endgame_results["RECKONING"] = {
             "carried_from_sram": True,
             "ch18x_clear_carried": False,
@@ -1978,6 +2314,13 @@ def check_m10_emulator(
                 "credits_active": True,
             }
 
+        continuous_chains = check_m10_continuous_emulator_chains(
+            rom_p,
+            elf_p,
+            repo_root=repo_root,
+            verify_binding=False,
+        )
+
         return {
             "status": "ok",
             "release_qualification_status": RELEASE_QUALIFICATION_STATUS,
@@ -1987,6 +2330,7 @@ def check_m10_emulator(
             "stage3_endgame_transitions": endgame_chain,
             "stage3_endgame_directions_and_supports": endgame_results,
             "stage3_endgame_trilingual": trilingual_end,
+            "stage4_continuous_target_rom_campaigns": continuous_chains,
             "remaining_for_beta_rc_publish": REMAINING_FOR_BETA_RC_PUBLISH,
         }
 
@@ -2009,6 +2353,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_emu = sub.add_parser("check-m10-emulator")
     p_emu.add_argument("--rom", type=Path, default=None)
     p_emu.add_argument("--elf", type=Path, default=None)
+    p_cont = sub.add_parser("check-m10-continuous")
+    p_cont.add_argument("--rom", type=Path, default=None)
+    p_cont.add_argument("--elf", type=Path, default=None)
     args = parser.parse_args(argv)
     try:
         if args.cmd == "check-assets":
@@ -2019,6 +2366,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             res = check_m10_profiles_and_budgets()
         elif args.cmd == "check-m10-emulator":
             res = check_m10_emulator(args.rom, args.elf)
+        elif args.cmd == "check-m10-continuous":
+            res = check_m10_continuous_emulator_chains(args.rom, args.elf)
         else:
             res = check_all()
     except M10VerificationError as exc:

@@ -47,6 +47,8 @@
 
 /* Real generated Grado support & character tables (26 playable owners, 44 pairs). */
 #include "grado_m10_generated_tables.inc"
+/* Real TileConfiguration1 terrain table + decoded .mar open-village base tiles. */
+#include "grado_m10_tileconfig1.inc"
 
 /* Production symbols from linked Grado providers and FE8 core sources */
 extern struct CharacterEndingEnt CONST_DATA gCharacterEndings_Eirika[];
@@ -129,7 +131,6 @@ const u8 gWMMonsterSpawnLocations[WM_MON_LOC_MAX] = {
 const u8 gWMMonsterSpawnsSize = WM_MON_LOC_MAX;
 const struct GMapNodeData gWMNodeData[0x40] = { { 0 } };
 
-static struct UnitUsageStats sHostBwlStats[0x100];
 static u8 sTestBmMapUnitRows[20][20];
 static u8 * sTestBmMapUnitPtrs[20];
 u8 ** gBmMapUnit = sTestBmMapUnitPtrs;
@@ -158,6 +159,11 @@ static int sLastMnc2Chapter = -1;
 static int sMnc4Reached = 0;
 static int sProductionTriggerClears = 0;
 static int sTriggerNegControlsPassed = 0;
+static int sPathAVillagesClosedViaEvent = 0;
+static int sVillageClosureNegControlsPassed = 0;
+static int sBwlSramRoundtripVerified = 0;
+static int sBwlSramZeroNegControl = 0;
+static int sDefeatTalkNonLordNegControl = 0;
 static u32 sEvBits = 0u;
 static int sForcedTileCmd = 0;
 
@@ -481,7 +487,6 @@ void UnitRemoveItem(struct Unit * u, int slot) { if (u != NULL && slot >= 0 && s
 int GetConvoyItemSlot(int item) { (void)item; return -1; }
 u16 * GetConvoyItemArray(void) { return sTestConvoyItems; }
 bool8 HasConvoyAccess(void) { return TRUE; }
-struct UnitUsageStats * GetPidStats(u8 pid) { return &sHostBwlStats[pid]; }
 const char * GetWorldMapNodeName(u32 nodeId) { (void)nodeId; return GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_00); }
 void Text_SetCursor(struct Text * text, int x) { (void)text; (void)x; }
 void Text_SetColor(struct Text * text, int c) { (void)text; (void)c; }
@@ -553,8 +558,13 @@ void StartVendorScreenOrphaned(struct Unit * u, u16 * l) { (void)u; (void)l; }
 void StartSecretShopScreenOrphaned(struct Unit * u, u16 * l) { (void)u; (void)l; }
 void SetEventId_08083D80(int eid) { SetFlag(eid); }
 void StartBattleTalk(u16 m) { (void)m; }
-void CallBattleQuoteEventInBattle(u16 m) { (void)m; }
-void EventEngine_CreateBattle(const u16 * ev) { (void)ev; }
+static void RecordBattleQuoteText(u16 m);
+void CallBattleQuoteEventInBattle(u16 m) { RecordBattleQuoteText(m); }
+void EventEngine_CreateBattle(const u16 * ev)
+{
+    if (sAutoExecCalledEvent && ev != NULL)
+        CallEvent(ev, EV_EXEC_CUTSCENE);
+}
 void ExpansionBgm_Start(int s, struct MusicPlayerInfo * p) { (void)s; (void)p; }
 void PlaySoundEffect(int id) { (void)id; }
 void SetBlendConfig(u16 e, u8 a, u8 b, u8 y) { (void)e; (void)a; (void)b; (void)y; }
@@ -562,8 +572,32 @@ bool IsUnitMagicSealed(struct Unit * u) { (void)u; return FALSE; }
 s8 GetEventTriggerState(u16 eid) { return CheckFlag(eid) ? 1 : 0; }
 void SetCursorMapPosition(int x, int y) { gBmSt.playerCursor.x = (s16)x; gBmSt.playerCursor.y = (s16)y; }
 int Div(int a, int b) { return b != 0 ? (a / b) : 0; }
-void CpuSet(const void * s, void * d, u32 m) { (void)s; (void)d; (void)m; }
-void CpuFastSet(const void * s, void * d, u32 m) { (void)s; (void)d; (void)m; }
+void CpuSet(const void * s, void * d, u32 m)
+{
+    u32 count = m & 0x1FFFFFu;
+    u32 i;
+    if (s == NULL || d == NULL || count == 0)
+        return;
+    if (m & CPU_SET_32BIT)
+    {
+        const u32 * src = (const u32 *)s;
+        u32 * dst = (u32 *)d;
+        if (m & CPU_SET_SRC_FIXED)
+            for (i = 0; i < count; i++) dst[i] = *src;
+        else
+            for (i = 0; i < count; i++) dst[i] = src[i];
+    }
+    else
+    {
+        const u16 * src = (const u16 *)s;
+        u16 * dst = (u16 *)d;
+        if (m & CPU_SET_SRC_FIXED)
+            for (i = 0; i < count; i++) dst[i] = *src;
+        else
+            for (i = 0; i < count; i++) dst[i] = src[i];
+    }
+}
+void CpuFastSet(const void * s, void * d, u32 m) { CpuSet(s, d, m | CPU_SET_32BIT); }
 void Decompress(void const * s, void * d) { (void)s; (void)d; }
 int BattleEventEngineExists(void) { return 0; }
 void CopyToPaletteBuffer(const void * s, int b, int sz) { (void)s; (void)b; (void)sz; }
@@ -585,6 +619,72 @@ int __wrap_GetAvailableTileEventCommand(s8 x, s8 y)
     return __real_GetAvailableTileEventCommand(x, y);
 }
 
+static u8 ResolveTileConfig1Terrain(u16 baseTile)
+{
+    u32 idx = (u32)(baseTile >> 2);
+    EXPECT(idx < 1024u);
+    return kGradoTileConfig1Terrains[idx];
+}
+
+static u16 LookupChapterMarVillageBaseTile(u8 ch, s8 x, s8 y)
+{
+    int i;
+    for (i = 0; i < kGradoVillageMarTileCount; i++)
+    {
+        if (kGradoVillageMarTiles[i].chapterIndex == ch
+            && kGradoVillageMarTiles[i].x == x
+            && kGradoVillageMarTiles[i].y == y)
+            return kGradoVillageMarTiles[i].baseTile;
+    }
+    FailTest("missing .mar base tile entry for village coordinate", __LINE__);
+    return 0;
+}
+
+static int ApplyMapChangeEntryToGrid(const struct MapChange * mc)
+{
+    const u16 * tileIt;
+    int dy, dx;
+
+    if (mc == NULL || mc->data == NULL || mc->xSize == 0 || mc->ySize == 0)
+        return 0;
+
+    tileIt = (const u16 *)mc->data;
+    for (dy = 0; dy < mc->ySize; dy++)
+    {
+        for (dx = 0; dx < mc->xSize; dx++)
+        {
+            u16 tv = *tileIt++;
+            int tx = mc->xOrigin + dx;
+            int ty = mc->yOrigin + dy;
+            if (tv != 0 && tx >= 0 && ty >= 0 && tx < 20 && ty < 20)
+            {
+                sTestBmMapBaseTileRows[ty][tx] = tv;
+                sTestBmMapTerrainRows[ty][tx] = ResolveTileConfig1Terrain(tv);
+            }
+        }
+    }
+    return 1;
+}
+
+static int ApplyAndValidateTileMapChange(const struct MapChange * mc, u16 initialTile, s8 x, s8 y, u8 expectTerrain)
+{
+    if (mc == NULL || mc->data == NULL)
+        return 0;
+    if (x < mc->xOrigin || y < mc->yOrigin
+        || x >= mc->xOrigin + mc->xSize || y >= mc->yOrigin + mc->ySize)
+        return 0;
+
+    sTestBmMapBaseTileRows[y][x] = initialTile;
+    sTestBmMapTerrainRows[y][x] = ResolveTileConfig1Terrain(initialTile);
+    if (!ApplyMapChangeEntryToGrid(mc))
+        return 0;
+    if (sTestBmMapBaseTileRows[y][x] == 0 || sTestBmMapBaseTileRows[y][x] == initialTile)
+        return 0;
+    if (sTestBmMapTerrainRows[y][x] != expectTerrain)
+        return 0;
+    return 1;
+}
+
 void CallTileChangeEvent(u16 id)
 {
     const struct MapChange * mc = (const struct MapChange *)GetChapterMapChangesPointer(gPlaySt.chapterIndex);
@@ -593,23 +693,9 @@ void CallTileChangeEvent(u16 id)
     EXPECT(mc != NULL);
     while (mc->id >= 0)
     {
-        if ((u16)mc->id == id && mc->data != NULL)
+        if ((u16)mc->id == id)
         {
-            const u16 * tileIt = (const u16 *)mc->data;
-            int dy, dx;
-            for (dy = 0; dy < mc->ySize; dy++)
-                for (dx = 0; dx < mc->xSize; dx++)
-                {
-                    u16 tv = *tileIt++;
-                    if (tv != 0 && mc->yOrigin + dy < 20 && mc->xOrigin + dx < 20)
-                    {
-                        sTestBmMapBaseTileRows[mc->yOrigin + dy][mc->xOrigin + dx] = tv;
-                        if (tv == 0x0004u)
-                            sTestBmMapTerrainRows[mc->yOrigin + dy][mc->xOrigin + dx] = TERRAIN_CHEST_EMPTY;
-                        else if (tv == 0x0080u)
-                            sTestBmMapTerrainRows[mc->yOrigin + dy][mc->xOrigin + dx] = TERRAIN_VILLAGE_CLOSED;
-                    }
-                }
+            EXPECT(ApplyMapChangeEntryToGrid(mc) == 1);
             return;
         }
         mc++;
@@ -643,12 +729,10 @@ u16 CountAvailableBlueUnits(void)
 }
 
 int StringCompare(const char * a, const char * b) { return strcmp(a, b) == 0; }
+u32 GetPartyGoldAmount(void) { return gPlaySt.partyGoldAmount; }
+void SetPartyGoldAmount(s32 amt) { gPlaySt.partyGoldAmount = (u32)amt; }
 u32 GetGameClock(void) { return (u32)sTestGameClock; }
 void SetGameTime(int v) { sTestGameClock = v; }
-void WritePidStats(void * d) { (void)d; }
-void ReadPidStats(void * s) { (void)s; }
-void WriteChapterStats(void * d) { (void)d; }
-void ReadChapterStats(const void * s) { (void)s; }
 void WriteWorldMapStuff(void * d, void * s) { (void)d; (void)s; }
 void ReadWorldMapStuff(const void * s, void * d) { (void)s; (void)d; }
 void StoreGMMonsterRnState(void * d) { (void)d; }
@@ -707,6 +791,12 @@ struct ExecTrace
 };
 
 static struct ExecTrace * sActiveTrace = NULL;
+
+static void RecordBattleQuoteText(u16 m)
+{
+    if (sActiveTrace != NULL && sActiveTrace->textCount < 96)
+        sActiveTrace->textShown[sActiveTrace->textCount++] = m;
+}
 
 static void RunEventScr(const EventScr * scr, struct ExecTrace * tr);
 
@@ -943,7 +1033,8 @@ static void ResetCampaignStart(void)
     memset(gPermanentFlagBits, 0, sizeof(gPermanentFlagBits));
     memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
     memset(&gGMData, 0, sizeof(gGMData));
-    memset(sHostBwlStats, 0, sizeof(sHostBwlStats));
+    ClearPidStats();
+    memset(gChapterStats, 0, sizeof(gChapterStats));
     memset(sTestConvoyItems, 0, sizeof(sTestConvoyItems));
     gActiveUnit = NULL;
     sMenuQueueLen = 0;
@@ -1024,10 +1115,13 @@ static int SaveAndReloadBetweenChapters(u8 expectedNextChapter)
     memcpy(savedPerm, gPermanentFlagBits, sizeof(savedPerm));
     WriteGameSave(SAVE_ID_GAME0);
 
-    /* Wipe live RAM to prove everything truly reloads from SRAM */
+    /* Wipe live RAM (including production BWL gPidStatsData & gChapterStats!)
+     * to prove everything — including death locations — truly reloads from SRAM */
     memset(&gPlaySt, 0, sizeof(gPlaySt));
     memset(gPermanentFlagBits, 0, sizeof(gPermanentFlagBits));
     memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+    memset(gPidStatsData, 0, sizeof(gPidStatsData));
+    memset(gChapterStats, 0, sizeof(gChapterStats));
     InitUnits();
 
     memset(&diag, 0, sizeof(diag));
@@ -1064,6 +1158,8 @@ static int SaveAndReloadAfterMnc4(u8 expectedFinalChapter)
     memset(&gPlaySt, 0, sizeof(gPlaySt));
     memset(gPermanentFlagBits, 0, sizeof(gPermanentFlagBits));
     memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+    memset(gPidStatsData, 0, sizeof(gPidStatsData));
+    memset(gChapterStats, 0, sizeof(gChapterStats));
     InitUnits();
 
     memset(&diag, 0, sizeof(diag));
@@ -1188,11 +1284,28 @@ static int HostDispatchEventList(const EventListScr * list, s8 tileX, s8 tileY, 
                 {
                     if (tileMode == 2)
                         return (int)tileCmd;
-                    if (tileCmd == TILE_COMMAND_SEIZE)
+                    if (tileMode == 1 && tileCmd == TILE_COMMAND_SEIZE)
                     {
                         SetFlag(entFlag);
                         if (p[1] != 0 && (intptr_t)p[1] != EVENT_NOSCRIPT)
                             CallEvent((const u16 *)(uintptr_t)p[1], EV_EXEC_CUTSCENE);
+                        return 1;
+                    }
+                    if (tileMode == 3 && cmdId == EVT_LIST_CMD_VILL && tileCmd == TILE_COMMAND_VISIT)
+                    {
+                        int mcId;
+                        EXPECT(gActiveUnit != NULL && gActiveUnit->pCharacterData != NULL);
+                        gBmMapUnit[y][x] = gActiveUnit->pCharacterData->number;
+                        ClearActiveEventRegistry();
+                        SetFlag(entFlag);
+                        RegisterEventActivation((u32)(uintptr_t)p[1], entFlag);
+                        EXPECT(p[1] != 0 && (intptr_t)p[1] != EVENT_NOSCRIPT);
+                        CallEvent((const u16 *)(uintptr_t)p[1], EV_EXEC_CUTSCENE);
+                        /* Mirrors src/eventinfo.c:EvCheck06_VILL (givenMoney = 3) ->
+                         * StartAvailableTileEvent's CallTileChangeEvent(GetMapChangeIdAt(x, y)) */
+                        mcId = GetMapChangeIdAt(x, y);
+                        EXPECT(mcId >= 0);
+                        CallTileChangeEvent((u16)mcId);
                         return 1;
                     }
                     return 0;
@@ -1216,6 +1329,13 @@ static void HostStartAvailableSeizeEvent(s8 x, s8 y)
     const struct ChapterEventGroup * grp = GetChapterEventDataPointer(gPlaySt.chapterIndex);
     EXPECT(grp != NULL);
     HostDispatchEventList(grp->locationBasedEvents, x, y, 1);
+}
+
+static int HostStartAvailableVillageEvent(s8 x, s8 y)
+{
+    const struct ChapterEventGroup * grp = GetChapterEventDataPointer(gPlaySt.chapterIndex);
+    EXPECT(grp != NULL);
+    return HostDispatchEventList(grp->locationBasedEvents, x, y, 3);
 }
 
 static void HostRunWaitEvents(void)
@@ -1609,14 +1729,80 @@ static int VerifyChapterSurface(u8 ch, const char * expectInternalName,
     for (i = 0; i < chestCount; i++)
     {
         int cid = GetMapChangeIdAt(chests[i][0], chests[i][1]);
-        EXPECT(cid >= 0);
+        const struct MapChange * mc = GetMapChange(cid);
+        EXPECT(cid >= 0 && mc != NULL && mc->data != NULL);
+        EXPECT(ApplyAndValidateTileMapChange(mc, 0x0084u, (s8)chests[i][0], (s8)chests[i][1], TERRAIN_CHEST_EMPTY) == 1);
     }
     for (i = 0; i < villageCount; i++)
     {
         int cid = GetMapChangeIdAt(villages[i][0], villages[i][1]);
-        EXPECT(cid >= 0);
+        const struct MapChange * mc = GetMapChange(cid);
+        u16 openTile = LookupChapterMarVillageBaseTile(ch, (s8)villages[i][0], (s8)villages[i][1]);
+        EXPECT(ResolveTileConfig1Terrain(openTile) == TERRAIN_VILLAGE_REGULAR);
+        EXPECT(HostGetAvailableTileEventCommand((s8)villages[i][0], (s8)villages[i][1]) == TILE_COMMAND_VISIT);
+        EXPECT(cid >= 0 && mc != NULL && mc->data != NULL);
+        EXPECT(ApplyAndValidateTileMapChange(mc, openTile, (s8)villages[i][0], (s8)villages[i][1], TERRAIN_VILLAGE_CLOSED) == 1);
     }
     return 1;
+}
+
+/* Negative controls proving ApplyAndValidateTileMapChange rejects broken village MapChanges:
+ * NULL data pointer, unchanged/open-village tile (0x0DA0), no-op zero tile (0x0000), and
+ * wrong terrain tiles (empty chest 0x0004, cliff 0x0050) — while accepting valid 0x0080. */
+static void VerifyVillageClosureNegativeControls(void)
+{
+    static const u16 kOpenVillageTile[1] = { 0x0DA0u };
+    static const u16 kZeroTile[1]        = { 0x0000u };
+    static const u16 kWrongChestTile[1]  = { 0x0004u };
+    static const u16 kWrongCliffTile[1]  = { 0x0050u };
+    static const u16 kValidClosedTile[1] = { 0x0080u };
+
+    const struct MapChange mcNull      = { .id = 0, .xOrigin = 5, .yOrigin = 4, .xSize = 1, .ySize = 1, .data = NULL };
+    const struct MapChange mcUnchanged = { .id = 0, .xOrigin = 5, .yOrigin = 4, .xSize = 1, .ySize = 1, .data = kOpenVillageTile };
+    const struct MapChange mcZero      = { .id = 0, .xOrigin = 5, .yOrigin = 4, .xSize = 1, .ySize = 1, .data = kZeroTile };
+    const struct MapChange mcChest     = { .id = 0, .xOrigin = 5, .yOrigin = 4, .xSize = 1, .ySize = 1, .data = kWrongChestTile };
+    const struct MapChange mcCliff     = { .id = 0, .xOrigin = 5, .yOrigin = 4, .xSize = 1, .ySize = 1, .data = kWrongCliffTile };
+    const struct MapChange mcValid     = { .id = 0, .xOrigin = 5, .yOrigin = 4, .xSize = 1, .ySize = 1, .data = kValidClosedTile };
+
+    EXPECT(ApplyAndValidateTileMapChange(&mcNull,      0x0DA0u, 5, 4, TERRAIN_VILLAGE_CLOSED) == 0);
+    sVillageClosureNegControlsPassed++;
+    EXPECT(ApplyAndValidateTileMapChange(&mcUnchanged, 0x0DA0u, 5, 4, TERRAIN_VILLAGE_CLOSED) == 0);
+    sVillageClosureNegControlsPassed++;
+    EXPECT(ApplyAndValidateTileMapChange(&mcZero,      0x0DA0u, 5, 4, TERRAIN_VILLAGE_CLOSED) == 0);
+    sVillageClosureNegControlsPassed++;
+    EXPECT(ApplyAndValidateTileMapChange(&mcChest,     0x0DA0u, 5, 4, TERRAIN_VILLAGE_CLOSED) == 0);
+    sVillageClosureNegControlsPassed++;
+    EXPECT(ApplyAndValidateTileMapChange(&mcCliff,     0x0DA0u, 5, 4, TERRAIN_VILLAGE_CLOSED) == 0);
+    sVillageClosureNegControlsPassed++;
+    EXPECT(ApplyAndValidateTileMapChange(&mcValid,     0x0DA0u, 5, 4, TERRAIN_VILLAGE_CLOSED) == 1);
+}
+
+/* Dispatch a real registered village event and assert the base tile changes from the chapter's
+ * decoded .mar open-village tile to a closed-village tile (TERRAIN_VILLAGE_CLOSED in TileConfiguration1). */
+static void VisitRegisteredVillageReal(s8 x, s8 y)
+{
+    u8 ch = gPlaySt.chapterIndex;
+    u16 openTile = LookupChapterMarVillageBaseTile(ch, x, y);
+    int beforeChanges = sTileChangeCallCount;
+
+    EXPECT(gActiveUnit != NULL && gActiveUnit->pCharacterData != NULL);
+    EXPECT(HostGetAvailableTileEventCommand(x, y) == TILE_COMMAND_VISIT);
+    sTestBmMapBaseTileRows[y][x] = openTile;
+    sTestBmMapTerrainRows[y][x] = ResolveTileConfig1Terrain(openTile);
+    EXPECT(sTestBmMapTerrainRows[y][x] == TERRAIN_VILLAGE_REGULAR);
+
+    sAutoExecCalledEvent = 1;
+    if (ch == CHAPTER_L_1 || ch == CHAPTER_L_4)
+        StartAvailableTileEvent(x, y);
+    else
+        EXPECT(HostStartAvailableVillageEvent(x, y) == 1);
+    sAutoExecCalledEvent = 0;
+
+    EXPECT(sTileChangeCallCount == beforeChanges + 1);
+    EXPECT(sTestBmMapBaseTileRows[y][x] != 0);
+    EXPECT(sTestBmMapBaseTileRows[y][x] != openTile);
+    EXPECT(sTestBmMapTerrainRows[y][x] == TERRAIN_VILLAGE_CLOSED);
+    sPathAVillagesClosedViaEvent++;
 }
 
 /* Dispatch a real scripted chest via StartAvailableChestTileEvent -> grado_chest_dispatch.c ->
@@ -1633,6 +1819,7 @@ static void OpenScriptedChestReal(s8 x, s8 y)
         StartAvailableChestTileEvent(x, y);
     sAutoExecCalledEvent = 0;
     EXPECT(sTileChangeCallCount == beforeChanges + 1);
+    EXPECT(sTestBmMapBaseTileRows[y][x] != 0x0084u);
     EXPECT(sTestBmMapTerrainRows[y][x] == TERRAIN_CHEST_EMPTY);
 }
 
@@ -1658,23 +1845,36 @@ static void RaiseSupportToA(u8 pidA, u8 pidB)
 
 static void SimulateCoreRetreat(u8 pid)
 {
+    struct ExecTrace defeatTr;
     struct Unit * u = GetUnitFromCharId(pid);
     EXPECT(u != NULL);
+    BeginTrace(&defeatTr);
     DisplayDefeatTalkForPid(pid);
+    EndTrace();
     u->state |= (US_DEAD | US_HIDDEN | US_NOT_DEPLOYED);
+    EXPECT(defeatTr.gameOverHit == 0);
     EXPECT(CheckFlag(EVFLAG_GAMEOVER) == 0);
     EXPECT(sGameOverEventCalled == 0);
 }
 
 static void SimulateOrdinaryPermadeath(u8 pid, u8 deathCh)
 {
+    struct ExecTrace defeatTr;
     struct Unit * u = GetUnitFromCharId(pid);
+    struct UnitUsageStats * bwl;
     EXPECT(u != NULL);
+    EXPECT(gPlaySt.chapterIndex == deathCh);
     EXPECT(GetPidDefeatType(pid) == DEFEAT_DIED);
+    BeginTrace(&defeatTr);
     DisplayDefeatTalkForPid(pid);
+    EndTrace();
     u->state |= (US_DEAD | US_HIDDEN | US_NOT_DEPLOYED);
-    sHostBwlStats[pid].deathLoc = deathCh;
-    sHostBwlStats[pid].deathSkirm = 0;
+    PidStatsRecordDefeatInfo(pid, 0, DEFEAT_CAUSE_COMBAT);
+    bwl = GetPidStats(pid);
+    EXPECT(bwl != NULL);
+    EXPECT(bwl->deathLoc == deathCh);
+    EXPECT(bwl->deathSkirm == 0);
+    EXPECT(defeatTr.gameOverHit == 0);
     EXPECT(CheckFlag(EVFLAG_GAMEOVER) == 0);
     EXPECT(sGameOverEventCalled == 0);
 }
@@ -1796,6 +1996,7 @@ static void RunPathA_Full22Chapters(void)
     int i;
 
     ResetCampaignStart();
+    VerifyVillageClosureNegativeControls();
 
     /* --- CH-00 (idx 0) --- */
     {
@@ -1825,8 +2026,8 @@ static void RunPathA_Full22Chapters(void)
         GradoCh01_InitOpeningState();
         amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
         gActiveUnit = amelia;
-        GradoCh01_VisitVillage1();
-        GradoCh01_VisitVillage2(); /* Recruits Reva! */
+        VisitRegisteredVillageReal(5, 4);
+        VisitRegisteredVillageReal(11, 7); /* Recruits Reva & closes village via StartAvailableTileEvent! */
         EXPECT(GetUnitFromCharId(GRADO_CHAR_REVA) != NULL);
         TriggerDefeatAllClear(&tr);
         EXPECT(tr.mnc2Target == CHAPTER_L_2);
@@ -1890,7 +2091,7 @@ static void RunPathA_Full22Chapters(void)
         gActiveUnit = amelia;
         GradoCh04_RecruitRein();
         EXPECT(GetUnitFromCharId(GRADO_CHAR_REIN) != NULL);
-        GradoCh04_VisitVillage();
+        VisitRegisteredVillageReal(9, 5);
         GradoCh04_VisitHouse();
         OpenScriptedChestReal(14, 3);
         sPathAChestsVerified++;
@@ -1914,7 +2115,7 @@ static void RunPathA_Full22Chapters(void)
         gActiveUnit = amelia;
         GradoCh05_RecruitVera();
         EXPECT(GetUnitFromCharId(GRADO_CHAR_VERA) != NULL);
-        GradoCh05_VisitSteward();
+        VisitRegisteredVillageReal(3, 2);
         OpenScriptedChestReal(8, 2);   /* Lyon Box -> unlocks CH-05X! */
         OpenScriptedChestReal(13, 1);  /* Elfire */
         OpenScriptedChestReal(13, 10); /* +1,500G */
@@ -1962,8 +2163,8 @@ static void RunPathA_Full22Chapters(void)
         EXPECT(VendorCommandUsability(NULL, 0) == MENU_ENABLED);
         sForcedTileCmd = 0;
         sPathAShopsVerified++;
-        GradoCh06_VisitNorthVillage();
-        GradoCh06_VisitSouthVillage();
+        VisitRegisteredVillageReal(5, 2);
+        VisitRegisteredVillageReal(13, 10);
         QueueMenus(menuRenais, 2);
         TriggerSeizeClear(17, 6, &tr);
         EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH07);
@@ -2008,7 +2209,7 @@ static void RunPathA_Full22Chapters(void)
         EXPECT(VendorCommandUsability(NULL, 0) == MENU_ENABLED);
         sForcedTileCmd = 0;
         sPathAShopsVerified++;
-        GradoCh08_VisitVillage();
+        VisitRegisteredVillageReal(8, 10);
         OpenScriptedChestReal(16, 3);
         sPathAChestsVerified++;
         QueueMenus(menuSalt, 2);
@@ -2036,7 +2237,7 @@ static void RunPathA_Full22Chapters(void)
         EXPECT(VendorCommandUsability(NULL, 0) == MENU_ENABLED);
         sForcedTileCmd = 0;
         sPathAShopsVerified++;
-        GradoCh09_VisitVillage();
+        VisitRegisteredVillageReal(2, 3);
         GradoCh09_RetakeDepot();
         TriggerTurnSurvivalClear(8, &tr);
         EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH10);
@@ -2124,7 +2325,8 @@ static void RunPathA_Full22Chapters(void)
         VerifyChapterSurface(GRADO_CHAPTER_CH13, "GRADO_CH13", NULL, 0, v13, 1, &wmId);
         GradoCh13_InitOpeningState();
         EXPECT(GetUnitFromCharId(GRADO_CHAR_TANA) != NULL);
-        GradoCh13_VisitVillage();
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        VisitRegisteredVillageReal(2, 2);
         QueueMenus(menuWyv, 2);
         TriggerDefeatAllClear(&tr);
         EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH14);
@@ -2146,7 +2348,7 @@ static void RunPathA_Full22Chapters(void)
         EXPECT(ArmoryCommandUsability(NULL, 0) == MENU_ENABLED);
         sForcedTileCmd = 0;
         sPathAShopsVerified++;
-        GradoCh14_VisitVillage();
+        VisitRegisteredVillageReal(2, 10);
         OpenScriptedChestReal(15, 2);
         sPathAChestsVerified++;
         QueueMenus(menuVil, 2);
@@ -2228,7 +2430,7 @@ static void RunPathA_Full22Chapters(void)
         EXPECT(wmId == GRADO_CHAPTER_CH17); /* Regression check: NOT vanilla 0x4D Neleras Peak! */
         GradoCh17_InitOpeningState();
         gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
-        GradoCh17_ReadPrayerStele();
+        VisitRegisteredVillageReal(10, 2);
         OpenScriptedChestReal(3, 2);
         OpenScriptedChestReal(16, 2);
         OpenScriptedChestReal(16, 11);
@@ -2246,7 +2448,8 @@ static void RunPathA_Full22Chapters(void)
         int wmId = 0;
         VerifyChapterSurface(GRADO_CHAPTER_CH18, "GRADO_CH18", NULL, 0, v18, 1, &wmId);
         GradoCh18_InitOpeningState();
-        GradoCh18_FreeElwin();
+        gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        VisitRegisteredVillageReal(16, 10);
         EXPECT(GradoCh18_CaptureRoderich() == 1);
         EXPECT(GradoCh18_TryLundFailedEscape() == 1);
         QueueMenus(menuDir, 2);
@@ -2316,6 +2519,8 @@ static void RunPathA_Full22Chapters(void)
         EXPECT(sPathAFinalGold == 42300u);
         EXPECT(sPathAShopsVerified == 7);
         EXPECT(sPathAChestsVerified == 19); /* CH-04 (1) + 18 in grado_chest_dispatch.c = 19 total scripted chests */
+        EXPECT(sPathAVillagesClosedViaEvent == 12); /* All 12 villages closed through registered village event + TileConfiguration1 */
+        EXPECT(sVillageClosureNegControlsPassed >= 5);
         EXPECT(SaveAndReloadAfterMnc4(GRADO_CHAPTER_CHFINAL));
         sChReports[21] = (struct ChapterAlphaReport){ "CH-FINAL", 21, "GRADO_CHFINAL", 1, 0, 1, -1, gPlaySt.partyGoldAmount, CountBlueUnitsAll(), 1, wmId, 1 };
     }
@@ -2601,8 +2806,41 @@ static void RunPathB_20ChaptersRetreatMatrix(void)
     sPathBFinalGold = gPlaySt.partyGoldAmount;
     EXPECT(sPathBFinalGold == 39800u);
 
+    /* Verify production BWL SRAM serialization & RAM-wipe reload preserved every
+     * ordinary-permadeath death location across 20 chapters of inter-chapter saves! */
+    EXPECT(SaveAndReloadAfterMnc4(GRADO_CHAPTER_CHFINAL));
+    {
+        static const struct { u8 pid; u8 expectDeathCh; } kDead3[3] = {
+            { GRADO_CHAR_ODO,      CHAPTER_L_4        },
+            { GRADO_CHAR_REIN,     GRADO_CHAPTER_CH06 },
+            { GRADO_CHAR_LARACHEL, GRADO_CHAPTER_CH16 },
+        };
+        int k;
+        for (k = 0; k < 3; k++)
+        {
+            struct UnitUsageStats * bwl = GetPidStats(kDead3[k].pid);
+            char expectedChTitle[256];
+            char expectedEp[512];
+            const char * endingStr;
+            EXPECT(bwl != NULL);
+            EXPECT(bwl->deathLoc == kDead3[k].expectDeathCh);
+            EXPECT(bwl->deathSkirm == 0);
+            DecodeMsgDataHuffmanInto(
+                GetROMChapterStruct(kDead3[k].expectDeathCh)->chapTitleTextId,
+                expectedChTitle, sizeof(expectedChTitle));
+            DecodeMsgDataHuffmanInto(
+                GradoEnding_GetPermadeathEpitaphTextId(kDead3[k].pid),
+                expectedEp, sizeof(expectedEp));
+            endingStr = GetPidDefeatedEndingString(kDead3[k].pid);
+            EXPECT(endingStr != NULL);
+            EXPECT(strstr(endingStr, expectedChTitle) != NULL);
+            EXPECT(strstr(endingStr, expectedEp) != NULL);
+        }
+        sBwlSramRoundtripVerified = 1;
+    }
+
     /* Rein died -> ReinxReva A-rank paired ending MUST be disqualified (paired == 0), and
-     * Odo, Rein, L'Arachel MUST all emit their permadeath epitaphs! */
+     * Odo, Rein, L'Arachel MUST all emit their permadeath epitaphs & death locations! */
     RunCharacterEndingsAudit(&paired, &solo, &deadEp);
     EXPECT(paired == 0);
     EXPECT(deadEp == 3);
@@ -2612,11 +2850,94 @@ static void RunPathB_20ChaptersRetreatMatrix(void)
     sPathBChaptersCleared++;
     EXPECT(sPathBChaptersCleared == 20);
 
-    /* Negative control: Amelia defeat MUST trigger Game Over! */
-    memset(&tr, 0, sizeof(tr)); tr.mnc2Target = -1;
-    RunEventScr(EventScr_GradoCh00_GameOverAmelia, &tr);
-    EXPECT(tr.gameOverHit == 1 || CheckFlag(EVFLAG_GAMEOVER) == 1);
-    sPathBAmeliaGameOverNegControl = 1;
+    /* Negative control (Finding 2): zeroing the serialized BWL region in SRAM and
+     * wiping RAM before ReadPidStats MUST lose all recorded death locations & chapter titles! */
+    {
+        static const struct { u8 pid; u8 expectDeathCh; } kDead3[3] = {
+            { GRADO_CHAR_ODO,      CHAPTER_L_4        },
+            { GRADO_CHAR_REIN,     GRADO_CHAPTER_CH06 },
+            { GRADO_CHAR_LARACHEL, GRADO_CHAPTER_CH16 },
+        };
+        int k;
+        memset(gSram->gameSaveBlocks[SAVE_ID_GAME0].pidStats, 0,
+               sizeof(gSram->gameSaveBlocks[SAVE_ID_GAME0].pidStats));
+        memset(gPidStatsData, 0, sizeof(gPidStatsData));
+        ReadPidStats(gSram->gameSaveBlocks[SAVE_ID_GAME0].pidStats);
+        for (k = 0; k < 3; k++)
+        {
+            struct UnitUsageStats * bwl = GetPidStats(kDead3[k].pid);
+            char expectedChTitle[256];
+            const char * endingStr;
+            EXPECT(bwl != NULL);
+            EXPECT(bwl->deathLoc == 0);
+            EXPECT(bwl->deathLoc != kDead3[k].expectDeathCh);
+            DecodeMsgDataHuffmanInto(
+                GetROMChapterStruct(kDead3[k].expectDeathCh)->chapTitleTextId,
+                expectedChTitle, sizeof(expectedChTitle));
+            endingStr = GetPidDefeatedEndingString(kDead3[k].pid);
+            EXPECT(endingStr != NULL);
+            EXPECT(strstr(endingStr, expectedChTitle) == NULL);
+        }
+        sBwlSramZeroNegControl = 1;
+    }
+
+    /* Negative control (Finding 4): Defeat Amelia through production DisplayDefeatTalkForPid
+     * with event execution enabled (matching retreat controls), verifying gDefeatTalkList
+     * lookup, event execution, EVFLAG_GAMEOVER, and Wait-event ForceGameOver routing — plus
+     * verifying non-lord and unlisted PIDs do NOT trigger Game Over! */
+    {
+        /* (a) Wildcard chapter=0xFF entry on CH-FINAL (.event = EventScr_GradoCh00_GameOverAmelia) */
+        ClearFlag(EVFLAG_GAMEOVER);
+        sGameOverEventCalled = 0;
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CHFINAL;
+        BeginTrace(&tr);
+        DisplayDefeatTalkForPid(GRADO_CHAR_AMELIA);
+        EndTrace();
+        EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_CH00_GAMEOVER_AMELIA_PART1) == 1);
+        EXPECT(CheckFlag(EVFLAG_GAMEOVER) == 1);
+        BeginTrace(&tr);
+        HostRunWaitEvents();
+        EndTrace();
+        EXPECT(sGameOverEventCalled == 1);
+
+        /* (b) Chapter-specific .event entry on CH-00 */
+        ClearFlag(EVFLAG_GAMEOVER);
+        sGameOverEventCalled = 0;
+        gPlaySt.chapterIndex = CHAPTER_L_PROLOGUE;
+        BeginTrace(&tr);
+        DisplayDefeatTalkForPid(GRADO_CHAR_AMELIA);
+        EndTrace();
+        EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_CH00_GAMEOVER_AMELIA_PART1) == 1);
+        EXPECT(CheckFlag(EVFLAG_GAMEOVER) == 1);
+
+        /* (c) Chapter-specific .msg entry on CH-01 (flag = EVFLAG_GAMEOVER via SetPidDefeatedFlag) */
+        ClearFlag(EVFLAG_GAMEOVER);
+        sGameOverEventCalled = 0;
+        gPlaySt.chapterIndex = CHAPTER_L_1;
+        BeginTrace(&tr);
+        DisplayDefeatTalkForPid(GRADO_CHAR_AMELIA);
+        EndTrace();
+        EXPECT(CountTextShown(&tr, GRADO_MSG_SCN_CH01_GAMEOVER_AMELIA) == 1);
+        EXPECT(CheckFlag(EVFLAG_GAMEOVER) == 1);
+        sPathBAmeliaGameOverNegControl = 1;
+
+        /* (d) Negative controls: non-lord unit (Odo) and missing PID (0xFE) must NOT trigger Game Over */
+        ClearFlag(EVFLAG_GAMEOVER);
+        sGameOverEventCalled = 0;
+        gPlaySt.chapterIndex = GRADO_CHAPTER_CHFINAL;
+        BeginTrace(&tr);
+        DisplayDefeatTalkForPid(GRADO_CHAR_ODO);
+        EndTrace();
+        EXPECT(CheckFlag(EVFLAG_GAMEOVER) == 0);
+        EXPECT(sGameOverEventCalled == 0);
+
+        BeginTrace(&tr);
+        DisplayDefeatTalkForPid(0xFE);
+        EndTrace();
+        EXPECT(CheckFlag(EVFLAG_GAMEOVER) == 0);
+        EXPECT(sGameOverEventCalled == 0);
+        sDefeatTalkNonLordNegControl = 1;
+    }
 }
 
 /* =========================================================================
@@ -2762,6 +3083,8 @@ int main(void)
     printf("    \"final_gold\": %u,\n", (unsigned)sPathAFinalGold);
     printf("    \"shops_verified\": %d,\n", sPathAShopsVerified);
     printf("    \"scripted_chests_verified\": %d,\n", sPathAChestsVerified);
+    printf("    \"villages_closed_via_event\": %d,\n", sPathAVillagesClosedViaEvent);
+    printf("    \"village_closure_neg_controls_passed\": %d,\n", sVillageClosureNegControlsPassed);
     printf("    \"ending_overlays_verified\": %d,\n", sPathAEndingOverlays);
     printf("    \"paired_ending_cards\": %d,\n", sPathAPairedCards);
     printf("    \"solo_ending_cards\": %d\n", sPathASoloCards);
@@ -2776,7 +3099,11 @@ int main(void)
     printf("    \"retreat_overlays_emitted\": %d,\n", sPathBRetreatOverlays);
     printf("    \"paired_card_disqualified_on_death\": %s,\n", sPathBPairedDisqualified ? "true" : "false");
     printf("    \"ordinary_permadeath_epitaphs_verified\": %d,\n", sPathBDeadEpitaphs);
-    printf("    \"amelia_gameover_neg_control\": %s\n", sPathBAmeliaGameOverNegControl ? "true" : "false");
+    printf("    \"bwl_sram_roundtrip_verified\": %s,\n", sBwlSramRoundtripVerified ? "true" : "false");
+    printf("    \"bwl_sram_zero_neg_control\": %s,\n", sBwlSramZeroNegControl ? "true" : "false");
+    printf("    \"amelia_gameover_neg_control\": %s,\n", sPathBAmeliaGameOverNegControl ? "true" : "false");
+    printf("    \"amelia_gameover_via_defeat_talk\": %s,\n", sPathBAmeliaGameOverNegControl ? "true" : "false");
+    printf("    \"defeat_talk_non_lord_neg_control\": %s\n", sDefeatTalkNonLordNegControl ? "true" : "false");
     printf("  },\n");
     printf("  \"path_c_four_directions\": {\n");
     printf("    \"directions_verified\": %d,\n", sPathCDirectionsVerified);
