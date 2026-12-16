@@ -187,8 +187,11 @@ ARM7TDMI `libmGBA`:
 | Inject `.gba` file into staged package | `TEST-COPYRIGHT-PACKAGING` | Rejected (`forbidden artifact extension`) |
 | Inject `.bios` file into staged package | `TEST-COPYRIGHT-PACKAGING` | Rejected (`forbidden artifact extension`) |
 | Inject secret token into `README.md` (with updated `SHA256SUMS.txt`) | `TEST-COPYRIGHT-PACKAGING` | Rejected (`forbidden content (github_pat_classic)`) |
+| Older or mismatched embedded `build_commit` in target ROM | `TEST-COPYRIGHT-PACKAGING` | Rejected before BPS creation (`embedded build_commit=... does not match package git_commit`) |
+| Cleared `manifest.embedded_metadata` (`{}`) or unrelated `manifest.git_commit` (with updated `SHA256SUMS.txt`) | `TEST-COPYRIGHT-PACKAGING` | Rejected during package audit (`manifest.embedded_metadata` / `build_commit` mismatch vs reconstructed ROM) |
+| Missing primary ELF when live boot verification is enabled (`check-packaging` default) | `TEST-COPYRIGHT-PACKAGING` | Fails closed (`missing primary ELF required for patched ROM live boot verification`) |
 | Stage `.gba` (GBA header magic) & `.bps` in disposable Git repo | `TEST-COPYRIGHT-PACKAGING` | `scripts/artifact_guard.py --index` exits `1` with extension + magic findings |
-| 1-byte ROM drift across builds / `PT_LOAD` ROM tamper | Reproducible Build | Rejected (`reproducible build mismatch` / `PT_LOAD section ... disagrees with ELF`) |
+| 1-byte ROM drift across builds / `PT_LOAD` ROM tamper / stale default build vs `--two-fresh-roots` in `check-all` | Reproducible Build | Rejected (`reproducible build mismatch` / `PT_LOAD section ... disagrees with ELF` / `check-all ROM hash mismatch`) |
 | Mutated `gGradoCompiledSaveCompatEpoch` in ROM bytes | `TEST-SAVE-COMPAT` | Rejected (`gGradoCompiledSaveCompatEpoch=2 != expected 256`) |
 | Out-of-epoch (`2`) & corrupt multi-bit (`166+167`) SRAM on patched ROM | `TEST-SAVE-COMPAT` | Rejected live on ARM7TDMI (`observed_live_gold == 0`) |
 | Missing primary/reference ROM or ELF | All contracts | Fails closed (`M12VerificationError`) |
