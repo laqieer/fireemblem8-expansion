@@ -713,6 +713,7 @@ struct ExecTrace
 {
     int textShownCount;
     int textSkippedCount;
+    int asmc2SkippedCount;
     int evbitLocksEntered;
     int evbitLocksCleared;
     int skipBlockedByLock;
@@ -1025,6 +1026,14 @@ static void RunEventScrWithProc(const EventScr * scr, struct ExecTrace * tr, str
         {
             void (*fn)(ProcPtr) = (void (*)(ProcPtr))(uintptr_t)p[1];
             EXPECT(fn != NULL);
+            /* Mirror production src/eventscr.c::Event0D_AsmCall exactly:
+             * subcommand 1 (ASMC2 / EvtAsmCallEnableSkip) is suppressed while EVENT_IS_SKIPPING(evProc). */
+            if (sub == 0x1 && EVENT_IS_SKIPPING(evProc))
+            {
+                tr->asmc2SkippedCount++;
+                p += words;
+                continue;
+            }
             /* Simulate player holding A_BUTTON as the choice/confirm ASMC opens a menu so
              * real src/uimenu.c::StartMenuCore (newKeys = 0) + ProcessMenuSelectInput is
              * always exercised against held-A carry-over! */
@@ -1316,7 +1325,20 @@ static int sSkipChaptersVerified = 0;
 static int sSkipChoiceLocksVerified = 0;
 static int sSkipTotalTextSkipped = 0;
 static int sSkipTotalBlockedSteps = 0;
+static int sSkipAsmc2NegControlPassed = 0;
 static u32 sSkipMandatoryEndingGold = 0;
+
+static int CheckSkipSafeEndingCleared(int ch, enum GradoStateSymbol clearFlag, const struct ExecTrace * tr)
+{
+    u16 val = 0;
+    if (tr->noSkipLocked != 0)
+        return 0;
+    if (GradoState_ReadSymbol(clearFlag, (unsigned int)ch, &val) != GRADO_STATE_VALUE_VALID || val != 1)
+        return 0;
+    if (ch < GRADO_CHAPTER_CHFINAL)
+        return (tr->mnc2Target == ch + 1) ? 1 : 0;
+    return (tr->hitCredits == 1) ? 1 : 0;
+}
 
 static void RunSuite1_SkipSafeAll22Chapters(void)
 {
@@ -1449,18 +1471,12 @@ static void RunSuite1_SkipSafeAll22Chapters(void)
         tr.mnc2Target = -1;
         tr.startSkipArmed = 1;
         RunEventScrEx(eg->endingSceneEvents, &tr);
-        EXPECT(tr.noSkipLocked == 0);
+        EXPECT(tr.asmc2SkippedCount == 0);
         sSkipTotalTextSkipped += tr.textSkippedCount;
         sSkipTotalBlockedSteps += tr.skipBlockedByLock;
 
-        /* Verify clear flag ALWAYS persisted even under START-skip! */
-        EXPECT(GradoState_ReadSymbol(kClearFlags[ch], (unsigned int)ch, &val) == GRADO_STATE_VALUE_VALID && val == 1);
-
-        /* Verify MNC2 / MNC4 transition preserved under START-skip! */
-        if (ch < GRADO_CHAPTER_CHFINAL)
-            EXPECT(tr.mnc2Target == ch + 1);
-        else
-            EXPECT(tr.hitCredits == 1);
+        /* Verify clear flag & MNC2/MNC4 transition ALWAYS persisted even under START-skip! */
+        EXPECT(CheckSkipSafeEndingCleared(ch, kClearFlags[ch], &tr) == 1);
 
         /* Verify EVERY irreversible choice ending locked EVBIT_MODIFY(0x1) across menu + confirm! */
         if (ch == GRADO_CHAPTER_CH06 || ch == GRADO_CHAPTER_CH08
@@ -1500,6 +1516,76 @@ static void RunSuite1_SkipSafeAll22Chapters(void)
     EXPECT(sSkipMandatoryEndingGold >= 15000u);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_FINAL_ENDING, GRADO_CHAPTER_CHFINAL, &val) == GRADO_STATE_VALUE_VALID
            && val == GRADO_DIR_CENTRAL);
+
+    /* Negative control: mutate production CH-03 mandatory clear/reward ASMC(GradoCh03_RecordClear)
+     * from subcommand 0 (ASMC) to subcommand 1 (ASMC2 / EvtAsmCallEnableSkip).
+     * Mirroring src/eventscr.c::Event0D_AsmCall:
+     *  - Without START-skip, ASMC2 still executes (sets clear flag + awards +1500G).
+     *  - Under active START-skip, Event0D_AsmCall suppresses subcommand 1 so clear flag & reward
+     *    are omitted even though MNC2 still advances — and CheckSkipSafeEndingCleared catches it! */
+    {
+        const EventScr * orig = GetChapterEventDataPointer(CHAPTER_L_3)->endingSceneEvents;
+        EventScr mutated[256];
+        int len = 0;
+        int mutatedCount = 0;
+        u32 goldBefore;
+
+        EXPECT(orig != NULL);
+        while (len < 250)
+        {
+            u16 w0 = (u16)(orig[len] & 0xFFFFu);
+            u8 op = (u8)(w0 >> 8);
+            u8 sz = (u8)((w0 >> 4) & 0xF);
+            u8 sub = (u8)(w0 & 0xF);
+            int words = (sz >= 2) ? (sz / 2) : 1;
+            int wi;
+            EXPECT(sz != 0 && len + words < 256);
+            for (wi = 0; wi < words; wi++)
+                mutated[len + wi] = orig[len + wi];
+            if (op == EV_CMD_ASMC && orig[len + 1] == (EventScr)(uintptr_t)GradoCh03_RecordClear)
+            {
+                EXPECT(sub == 0x0);
+                mutated[len] = (mutated[len] & ~(EventScr)0xFu) | (EventScr)0x1u;
+                mutatedCount++;
+            }
+            len += words;
+            if (op == EV_CMD_END && (sub == EVSUBCMD_ENDA || sub == EVSUBCMD_ENDB))
+                break;
+        }
+        EXPECT(mutatedCount == 1);
+
+        /* Non-skipping control: ASMC2 executes normally when EVENT_IS_SKIPPING is false. */
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = CHAPTER_L_3;
+        ClearNonBlueUnits();
+        memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+        goldBefore = gPlaySt.partyGoldAmount;
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        tr.startSkipArmed = 0;
+        RunEventScrEx(mutated, &tr);
+        EXPECT(tr.asmc2SkippedCount == 0);
+        EXPECT(CheckSkipSafeEndingCleared(CHAPTER_L_3, GRADO_FLAG_CH03_CLEAR, &tr) == 1);
+        EXPECT(gPlaySt.partyGoldAmount == goldBefore + 1500u);
+
+        /* Active START-skip negative control: ASMC2 is suppressed, omitting both clear flag & +1500G! */
+        ResetCampaignStart();
+        gPlaySt.chapterIndex = CHAPTER_L_3;
+        ClearNonBlueUnits();
+        memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+        goldBefore = gPlaySt.partyGoldAmount;
+        memset(&tr, 0, sizeof(tr));
+        tr.mnc2Target = -1;
+        tr.startSkipArmed = 1;
+        RunEventScrEx(mutated, &tr);
+        EXPECT(tr.asmc2SkippedCount == 1);
+        EXPECT(tr.mnc2Target == CHAPTER_L_4);
+        EXPECT(CheckSkipSafeEndingCleared(CHAPTER_L_3, GRADO_FLAG_CH03_CLEAR, &tr) == 0);
+        EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH03_CLEAR, CHAPTER_L_3, &val) == GRADO_STATE_VALUE_VALID && val == 0);
+        EXPECT(gPlaySt.partyGoldAmount == goldBefore);
+        sSkipAsmc2NegControlPassed = 1;
+    }
+    EXPECT(sSkipAsmc2NegControlPassed == 1);
 }
 
 /* =========================================================================
@@ -2394,6 +2480,7 @@ int main(void)
     printf("    \"fresh_a_confirmations_accepted\": %d,\n", sMenuFreshAConfirmedCount);
     printf("    \"b_blocked_on_primary_choice\": %d,\n", sMenuBBlockedCount);
     printf("    \"b_cancelled_on_confirm_loop\": %d,\n", sMenuBCancelledCount);
+    printf("    \"asmc2_skip_negative_control_passed\": %s,\n", sSkipAsmc2NegControlPassed ? "true" : "false");
     printf("    \"mandatory_ending_gold_preserved\": %u\n", (unsigned)sSkipMandatoryEndingGold);
     printf("  },\n");
     printf("  \"save_compat\": {\n");

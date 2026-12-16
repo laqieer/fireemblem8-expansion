@@ -1842,6 +1842,7 @@ def check_m11_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             or res["skip_safe"]["fresh_a_confirmations_accepted"] < 21
             or res["skip_safe"]["b_blocked_on_primary_choice"] < 1
             or res["skip_safe"]["b_cancelled_on_confirm_loop"] < 1
+            or not res["skip_safe"].get("asmc2_skip_negative_control_passed")
             or res["save_compat"]["compiled_epoch"] != 256
             or res["save_compat"]["checks_passed"] != 7
             or not res["softlock_and_difficulty"].get("cleared_via_production_victory_triggers")
@@ -1890,14 +1891,15 @@ def _verify_profile_rom_identity(
     repo_root: Path,
     prof: str,
     rom_path: Path,
-    elf_path: Path,
-    objcopy: str,
+    elf_path: Path | None,
+    objcopy: str | None,
     build_dir: Path,
     *,
     expected_build_commit: str | None = None,
 ) -> tuple[bytes, dict[str, Any]]:
-    """Verify exact GBA ROM header, embedded ExpansionMetadata (INCLUDING exact candidate
-    build_commit matching HEAD!), and bytewise ELF-to-ROM PT_LOAD binding."""
+    """Verify exact GBA ROM header, embedded ExpansionMetadata (INCLUDING release
+    configuration, profile fingerprint, and exact candidate build_commit matching HEAD!),
+    and bytewise ELF-to-ROM PT_LOAD binding when elf_path is supplied/expected."""
     spec = PROFILE_ARTIFACT_SPECS[prof]
     ident = load_identity(
         repo_root / "config.mk",
@@ -1928,7 +1930,16 @@ def _verify_profile_rom_identity(
             f"profile {prof}: ROM header/metadata check failed: {err}"
         ) from err
 
-    rom_bytes = _verify_elf_matches_rom(rom_path, elf_path, objcopy, f"profile {prof}", build_dir)
+    if elf_path is not None:
+        if not elf_path.is_file():
+            raise M11VerificationError(f"profile {prof}: missing ELF: {elf_path}")
+        if not objcopy:
+            raise M11VerificationError(
+                f"profile {prof}: arm-none-eabi-objcopy is required for ELF-to-ROM binding"
+            )
+        rom_bytes = _verify_elf_matches_rom(rom_path, elf_path, objcopy, f"profile {prof}", build_dir)
+    else:
+        rom_bytes = rom_path.read_bytes()
     embedded_meta = parse_expansion_metadata(rom_bytes)
     return rom_bytes, embedded_meta
 
@@ -2280,6 +2291,34 @@ def _run_libmgba_perf_scene(
     }
 
 
+def _validate_ch00_perf_result(
+    r0: Mapping[str, Any],
+    *,
+    min_completed_main_loops: int = 220,
+) -> tuple[int, int]:
+    """Require CH-00 qualification to reach actual Turn 1 gameplay
+    (gPlaySt.chapterIndex == 0 AND gPlaySt.chapterTurnNumber == 1) with real
+    completed main loops — rejecting title/menu runs where chapterIndex is 0
+    and chapterTurnNumber remains 0 while OnMain still updates prevVCount."""
+    probes_t1 = r0.get("probes_t1")
+    if not isinstance(probes_t1, Sequence) or isinstance(probes_t1, (str, bytes)) or len(probes_t1) < 3:
+        raise M11VerificationError(f"TEST-PERF CH-00 missing required gPlaySt probes: {probes_t1!r}")
+    chapter_index = int(probes_t1[1])
+    chapter_turn = int(probes_t1[2])
+    completed_main_loops = int(r0.get("completed_main_loops", 0))
+    if chapter_index != 0 or chapter_turn != 1:
+        raise M11VerificationError(
+            f"TEST-PERF CH-00 did not reach CH-00 Turn 1 "
+            f"(chapterIndex={chapter_index}, chapterTurnNumber={chapter_turn}; expected 0, 1)"
+        )
+    if completed_main_loops < min_completed_main_loops:
+        raise M11VerificationError(
+            f"TEST-PERF CH-00 insufficient completed_main_loops={completed_main_loops} "
+            f"(expected >= {min_completed_main_loops})"
+        )
+    return chapter_index, chapter_turn
+
+
 def _perf_window_summary(r: Mapping[str, Any], frames_emulated: int) -> dict[str, Any]:
     return {
         "frames_emulated": frames_emulated,
@@ -2437,10 +2476,10 @@ def check_m11_emulator_perf_and_save(
             max_consecutive_missed_frames=2,
             iwram_sp_usr=m0b.IWRAM_SP_USR,
         )
-        if r0["probes_t1"][1] != 0:
-            raise M11VerificationError(f"TEST-PERF CH-00 unexpected chapter index: {r0['probes_t1'][1]}")
+        ch00_idx, ch00_turn = _validate_ch00_perf_result(r0, min_completed_main_loops=220)
         perf_results["CH-00"] = {
-            "chapter_index": 0,
+            "chapter_index": ch00_idx,
+            "turn": ch00_turn,
             "frames_emulated": 2790,
             "window_frames": r0["window_frames"],
             "vblank_clock_delta": r0["vblank_clock_delta"],
@@ -3337,15 +3376,72 @@ def capture_handoff_evidence(
     repo_root: Path = REPO_ROOT,
     *,
     primary_rom: Path | None = None,
+    primary_elf: Path | None = None,
     reference_rom: Path | None = None,
+    reference_elf: Path | None = None,
+    expected_build_commit: str | None = None,
 ) -> dict[str, Any]:
-    """Hash non-instrumented primary (positive) and reference (control) ROMs and render
-    deterministic 240x160 libmGBA PNG screenshots into caller-specified out_dir (never committed)."""
+    """Validate and hash non-instrumented primary (positive) and reference (control) ROMs
+    against their expected release profile, candidate commit, and ELF PT_LOAD binding,
+    reject identical paths or identical content hashes, and render deterministic 240x160
+    libmGBA PNG screenshots into caller-specified out_dir (never committed)."""
     repo_root = repo_root.resolve()
     p_rom = (primary_rom if primary_rom is not None else repo_root / PROFILE_ARTIFACT_SPECS["primary"]["rom"]).resolve()
     r_rom = (reference_rom if reference_rom is not None else repo_root / PROFILE_ARTIFACT_SPECS["reference"]["rom"]).resolve()
     if not p_rom.is_file() or not r_rom.is_file():
         raise M11VerificationError(f"missing non-instrumented primary or reference ROM: {p_rom} / {r_rom}")
+
+    if p_rom == r_rom:
+        raise M11VerificationError(
+            f"positive and control ROMs must not resolve to the same path: {p_rom}"
+        )
+
+    p_sha256 = _sha256_file(p_rom)
+    r_sha256 = _sha256_file(r_rom)
+    if p_sha256 == r_sha256:
+        raise M11VerificationError(
+            f"positive and control ROMs must not have identical content SHA-256 ({p_sha256}): "
+            f"{p_rom} vs {r_rom}"
+        )
+
+    if primary_elf is not None:
+        p_elf: Path | None = primary_elf.resolve()
+    elif primary_rom is None:
+        p_elf = (repo_root / PROFILE_ARTIFACT_SPECS["primary"]["elf"]).resolve()
+    else:
+        cand_p_elf = p_rom.with_suffix(".elf")
+        p_elf = cand_p_elf if cand_p_elf.is_file() else None
+
+    if reference_elf is not None:
+        r_elf: Path | None = reference_elf.resolve()
+    elif reference_rom is None:
+        r_elf = (repo_root / PROFILE_ARTIFACT_SPECS["reference"]["elf"]).resolve()
+    else:
+        cand_r_elf = r_rom.with_suffix(".elf")
+        r_elf = cand_r_elf if cand_r_elf.is_file() else None
+
+    objcopy = shutil.which("arm-none-eabi-objcopy") or shutil.which("objcopy")
+    build_dir = repo_root / "build"
+    build_dir.mkdir(parents=True, exist_ok=True)
+
+    _, p_meta = _verify_profile_rom_identity(
+        repo_root,
+        "primary",
+        p_rom,
+        p_elf,
+        objcopy,
+        build_dir,
+        expected_build_commit=expected_build_commit,
+    )
+    _, r_meta = _verify_profile_rom_identity(
+        repo_root,
+        "reference",
+        r_rom,
+        r_elf,
+        objcopy,
+        build_dir,
+        expected_build_commit=expected_build_commit,
+    )
 
     cc = shutil.which("gcc") or shutil.which("cc")
     if not cc:
@@ -3355,8 +3451,6 @@ def capture_handoff_evidence(
     out_dir.mkdir(parents=True, exist_ok=True)
     m10 = _load_py("grado_m10_m11_shot", "examples/restoration-of-grado/m10/verify_m10_slice.py", repo_root)
 
-    build_dir = repo_root / "build"
-    build_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="grado_m11_shot_", dir=build_dir) as td_str:
         td = Path(td_str)
         src_c = td / "shot.c"
@@ -3451,9 +3545,17 @@ def capture_handoff_evidence(
         "case_id": "TC-GRADO-M11-001",
         "issue": "#339",
         "positive_artifact_path": str(p_rom.relative_to(repo_root)) if p_rom.is_relative_to(repo_root) else str(p_rom),
-        "positive_artifact_sha256": _sha256_file(p_rom),
+        "positive_artifact_sha256": p_sha256,
+        "positive_artifact_profile": "primary",
+        "positive_artifact_config_preset": p_meta["config_preset"],
+        "positive_artifact_build_commit": p_meta["build_commit"],
+        "positive_elf_rom_binding_verified": p_elf is not None,
         "control_artifact_path": str(r_rom.relative_to(repo_root)) if r_rom.is_relative_to(repo_root) else str(r_rom),
-        "control_artifact_sha256": _sha256_file(r_rom),
+        "control_artifact_sha256": r_sha256,
+        "control_artifact_profile": "reference",
+        "control_artifact_config_preset": r_meta["config_preset"],
+        "control_artifact_build_commit": r_meta["build_commit"],
+        "control_elf_rom_binding_verified": r_elf is not None,
         "lqa_authority": LQA_AUTHORITY_STATEMENT,
         "screenshots": shots,
         "manual_testing_handoff": MANUAL_TESTING_HANDOFF_BOUNDARY,
@@ -3473,8 +3575,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     sub.add_parser("check-emulator", help="Run live ARM7TDMI libmGBA TEST-PERF & SRAM TEST-SAVE-COMPAT")
     p_all = sub.add_parser("check-all", help="Run all M11 Beta qualification checks")
     p_all.add_argument("--review-record", type=Path, default=None, help="Override path to lqa_review_record.json")
-    p_shot = sub.add_parser("capture-handoff-evidence", help="Hash non-instrumented ROMs & capture deterministic PNG screenshots")
+    p_shot = sub.add_parser("capture-handoff-evidence", help="Validate & hash non-instrumented ROMs & capture deterministic PNG screenshots")
     p_shot.add_argument("--out-dir", type=Path, required=True, help="Output directory (outside git tracking) for PNGs & manifest")
+    p_shot.add_argument("--primary-rom", type=Path, default=None, help="Override path to non-instrumented primary (positive) ROM")
+    p_shot.add_argument("--primary-elf", type=Path, default=None, help="Override path to primary ELF for PT_LOAD binding")
+    p_shot.add_argument("--reference-rom", type=Path, default=None, help="Override path to non-instrumented reference (control) ROM")
+    p_shot.add_argument("--reference-elf", type=Path, default=None, help="Override path to reference ELF for PT_LOAD binding")
+    p_shot.add_argument("--expected-build-commit", type=str, default=None, help="Override expected candidate git commit SHA")
     args = parser.parse_args(argv)
 
     if args.cmd == "check-lqa":
@@ -3494,7 +3601,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             "emulator_negative_controls": check_m11_emulator_negative_controls(REPO_ROOT),
         }
     elif args.cmd == "capture-handoff-evidence":
-        out = capture_handoff_evidence(args.out_dir, REPO_ROOT)
+        out = capture_handoff_evidence(
+            args.out_dir,
+            REPO_ROOT,
+            primary_rom=args.primary_rom,
+            primary_elf=args.primary_elf,
+            reference_rom=args.reference_rom,
+            reference_elf=args.reference_elf,
+            expected_build_commit=args.expected_build_commit,
+        )
     else:
         out = {
             "status": "ok",

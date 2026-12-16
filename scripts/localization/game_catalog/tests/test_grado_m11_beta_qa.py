@@ -135,6 +135,7 @@ class GradoM11BetaQualificationTests(unittest.TestCase):
         self.assertGreaterEqual(res["skip_safe"]["fresh_a_confirmations_accepted"], 21)
         self.assertGreaterEqual(res["skip_safe"]["b_blocked_on_primary_choice"], 1)
         self.assertGreaterEqual(res["skip_safe"]["b_cancelled_on_confirm_loop"], 1)
+        self.assertTrue(res["skip_safe"]["asmc2_skip_negative_control_passed"])
         self.assertEqual(res["save_compat"]["compiled_epoch"], 256)
         self.assertEqual(res["save_compat"]["schema_version"], 1)
         self.assertEqual(res["save_compat"]["checks_passed"], 7)
@@ -154,6 +155,39 @@ class GradoM11BetaQualificationTests(unittest.TestCase):
         self.assertTrue(res["map_changes"]["all_zero_tile_array_rejected"])
         self.assertEqual(res["map_changes"]["negative_controls_passed"], 22)
 
+    def test_m11_ch00_perf_rejects_title_screen_turn_zero(self) -> None:
+        # Positive control: actual CH-00 Turn 1 gameplay with real completed main loops passes.
+        self.assertEqual(
+            self.verifier._validate_ch00_perf_result(
+                {"probes_t1": [0, 0, 1, 0, 0], "completed_main_loops": 240}
+            ),
+            (0, 1),
+        )
+        # Negative control: stuck on title/menu (chapterIndex == 0, chapterTurnNumber == 0)
+        # while OnMain still updates prevVCount MUST be rejected!
+        with self.assertRaisesRegex(
+            self.verifier.M11VerificationError,
+            r"chapterIndex=0, chapterTurnNumber=0",
+        ):
+            self.verifier._validate_ch00_perf_result(
+                {"probes_t1": [0, 0, 0, 0, 0], "completed_main_loops": 240}
+            )
+        # Negative control: wrong chapter index or stalled main loops MUST also be rejected.
+        with self.assertRaisesRegex(
+            self.verifier.M11VerificationError,
+            r"chapterIndex=1, chapterTurnNumber=1",
+        ):
+            self.verifier._validate_ch00_perf_result(
+                {"probes_t1": [0, 1, 1, 0, 0], "completed_main_loops": 240}
+            )
+        with self.assertRaisesRegex(
+            self.verifier.M11VerificationError,
+            r"completed_main_loops=0",
+        ):
+            self.verifier._validate_ch00_perf_result(
+                {"probes_t1": [0, 0, 1, 0, 0], "completed_main_loops": 0}
+            )
+
     def test_m11_negative_controls_missing_artifacts_fail_closed(self) -> None:
         build_dir = REPO_ROOT / "build"
         build_dir.mkdir(parents=True, exist_ok=True)
@@ -169,6 +203,19 @@ class GradoM11BetaQualificationTests(unittest.TestCase):
                     REPO_ROOT,
                     primary_rom=fake / "no.gba",
                     primary_elf=fake / "no.elf",
+                )
+            # Standalone handoff capture rejects missing, identical-path, and identical-content ROMs fail-closed!
+            rom_a = fake / "rom_a.gba"
+            rom_b = fake / "rom_b.gba"
+            rom_a.write_bytes(b"FAKE-ROM-CONTENT")
+            rom_b.write_bytes(b"FAKE-ROM-CONTENT")
+            with self.assertRaisesRegex(self.verifier.M11VerificationError, "must not resolve to the same path"):
+                self.verifier.capture_handoff_evidence(
+                    fake / "out_same", REPO_ROOT, primary_rom=rom_a, reference_rom=rom_a
+                )
+            with self.assertRaisesRegex(self.verifier.M11VerificationError, "identical content SHA-256"):
+                self.verifier.capture_handoff_evidence(
+                    fake / "out_copy", REPO_ROOT, primary_rom=rom_a, reference_rom=rom_b
                 )
 
     def test_m11_all_five_profiles_parity_budgets_and_live_locale_selector(self) -> None:
@@ -233,6 +280,8 @@ class GradoM11BetaQualificationTests(unittest.TestCase):
         self.assertEqual(res["main_loop_measurement_method"], "per-frame-gBmSt.prevVCount-sentinel-overwrite")
         self.assertFalse(res["manual_testing_handoff"]["human_native_review_claimed"])
         self.assertFalse(res["manual_testing_handoff"]["physical_hardware_verified_by_agent"])
+        self.assertEqual(res["dense_scene_perf"]["CH-00"]["chapter_index"], 0)
+        self.assertEqual(res["dense_scene_perf"]["CH-00"]["turn"], 1)
         for ch_name in ("CH-00", "CH-04", "CH-13", "CH-16", "CH-17", "CH-FINAL"):
             row = res["dense_scene_perf"][ch_name]
             self.assertEqual(row["stalls"], 0)
@@ -300,15 +349,176 @@ class GradoM11BetaQualificationTests(unittest.TestCase):
         build_dir = REPO_ROOT / "build"
         build_dir.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="grado-m11-handoff-", dir=build_dir) as tmp:
-            man = self.verifier.capture_handoff_evidence(pathlib.Path(tmp), REPO_ROOT)
+            tmp_p = pathlib.Path(tmp)
+            out_ok = tmp_p / "ok"
+            man = self.verifier.capture_handoff_evidence(out_ok, REPO_ROOT)
             self.assertEqual(man["case_id"], "TC-GRADO-M11-001")
             self.assertEqual(len(man["positive_artifact_sha256"]), 64)
             self.assertEqual(len(man["control_artifact_sha256"]), 64)
+            self.assertNotEqual(man["positive_artifact_sha256"], man["control_artifact_sha256"])
+            self.assertEqual(man["positive_artifact_profile"], "primary")
+            self.assertEqual(man["positive_artifact_config_preset"], "release")
+            self.assertEqual(man["positive_artifact_build_commit"], expected_head)
+            self.assertTrue(man["positive_elf_rom_binding_verified"])
+            self.assertEqual(man["control_artifact_profile"], "reference")
+            self.assertEqual(man["control_artifact_config_preset"], "release")
+            self.assertEqual(man["control_artifact_build_commit"], expected_head)
+            self.assertTrue(man["control_elf_rom_binding_verified"])
             self.assertEqual(len(man["screenshots"]), 7)
             for shot in man["screenshots"]:
                 p = pathlib.Path(shot["file"])
                 self.assertTrue(p.is_file())
                 self.assertTrue(p.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
+
+            # Standalone handoff capture negative controls against real built ROMs/ELFs:
+            # 1) identical resolved path (direct + symlink), 2) identical-content copied ROM,
+            # 3) stale-commit ROM (positive & control + CLI), 4) wrong-profile ROM (positive & control),
+            # 5) non-release config_preset ROM, 6) mismatched ELF-to-ROM pair!
+            p_rom = (REPO_ROOT / self.verifier.PROFILE_ARTIFACT_SPECS["primary"]["rom"]).resolve()
+            p_elf = (REPO_ROOT / self.verifier.PROFILE_ARTIFACT_SPECS["primary"]["elf"]).resolve()
+            r_rom = (REPO_ROOT / self.verifier.PROFILE_ARTIFACT_SPECS["reference"]["rom"]).resolve()
+            r_elf = (REPO_ROOT / self.verifier.PROFILE_ARTIFACT_SPECS["reference"]["elf"]).resolve()
+            eb_rom = (REPO_ROOT / self.verifier.PROFILE_ARTIFACT_SPECS["en-backup"]["rom"]).resolve()
+            eb_elf = (REPO_ROOT / self.verifier.PROFILE_ARTIFACT_SPECS["en-backup"]["elf"]).resolve()
+
+            # (1) Identical resolved path (direct and via symlink)
+            sym_p = tmp_p / "primary_link.gba"
+            sym_p.symlink_to(p_rom)
+            for bad_out, pos_arg, ctrl_arg in (
+                (tmp_p / "neg_same_path", p_rom, p_rom),
+                (tmp_p / "neg_symlink_path", p_rom, sym_p),
+            ):
+                with self.assertRaisesRegex(self.verifier.M11VerificationError, "must not resolve to the same path"):
+                    self.verifier.capture_handoff_evidence(
+                        bad_out, REPO_ROOT, primary_rom=pos_arg, reference_rom=ctrl_arg
+                    )
+                self.assertFalse((bad_out / "handoff_manifest.json").exists())
+
+            # (2) Identical-content copied ROM (different path, identical SHA-256)
+            copied_p = tmp_p / "copied_primary.gba"
+            copied_p.write_bytes(p_rom.read_bytes())
+            neg_copy_out = tmp_p / "neg_copied_rom"
+            with self.assertRaisesRegex(self.verifier.M11VerificationError, "identical content SHA-256"):
+                self.verifier.capture_handoff_evidence(
+                    neg_copy_out, REPO_ROOT, primary_rom=p_rom, reference_rom=copied_p
+                )
+            self.assertFalse((neg_copy_out / "handoff_manifest.json").exists())
+
+            # (3) Stale-commit ROM (both positive primary and control reference, plus standalone CLI!)
+            def _make_stale_pair(src_rom: pathlib.Path, src_elf: pathlib.Path, stem: str) -> tuple[pathlib.Path, pathlib.Path]:
+                rom_b = src_rom.read_bytes()
+                elf_b = src_elf.read_bytes()
+                moff = self.verifier.find_expansion_metadata(rom_b)
+                meta = self.verifier.parse_expansion_metadata(rom_b, moff)
+                msize = self.verifier.EXPANSION_METADATA_STRUCT.size
+                mblob = rom_b[moff : moff + msize]
+                cur_c = meta["build_commit"]
+                stale_c = ("0" if not cur_c.startswith("0") else "1") + ("a" * (len(cur_c) - 1))
+                self.assertEqual(mblob.count(cur_c.encode("ascii")), 1)
+                stale_blob = mblob.replace(cur_c.encode("ascii"), stale_c.encode("ascii"), 1)
+                eoff = elf_b.find(mblob)
+                self.assertGreaterEqual(eoff, 0)
+                r_ba = bytearray(rom_b)
+                r_ba[moff : moff + msize] = stale_blob
+                e_ba = bytearray(elf_b)
+                e_ba[eoff : eoff + msize] = stale_blob
+                out_r = tmp_p / f"{stem}.gba"
+                out_e = tmp_p / f"{stem}.elf"
+                out_r.write_bytes(bytes(r_ba))
+                out_e.write_bytes(bytes(e_ba))
+                return out_r, out_e
+
+            stale_p_rom, stale_p_elf = _make_stale_pair(p_rom, p_elf, "stale_primary")
+            stale_r_rom, stale_r_elf = _make_stale_pair(r_rom, r_elf, "stale_reference")
+            neg_stale_p_out = tmp_p / "neg_stale_p"
+            with self.assertRaisesRegex(self.verifier.M11VerificationError, "'build_commit'"):
+                self.verifier.capture_handoff_evidence(
+                    neg_stale_p_out, REPO_ROOT,
+                    primary_rom=stale_p_rom, primary_elf=stale_p_elf,
+                    reference_rom=r_rom, reference_elf=r_elf,
+                )
+            self.assertFalse((neg_stale_p_out / "handoff_manifest.json").exists())
+
+            neg_stale_r_out = tmp_p / "neg_stale_r"
+            with self.assertRaisesRegex(self.verifier.M11VerificationError, "'build_commit'"):
+                self.verifier.capture_handoff_evidence(
+                    neg_stale_r_out, REPO_ROOT,
+                    primary_rom=p_rom, primary_elf=p_elf,
+                    reference_rom=stale_r_rom, reference_elf=stale_r_elf,
+                )
+            self.assertFalse((neg_stale_r_out / "handoff_manifest.json").exists())
+
+            # Standalone CLI invocation with stale primary ROM MUST exit non-zero and emit no manifest!
+            neg_cli_out = tmp_p / "neg_cli_stale"
+            cp_cli = subprocess.run(
+                [
+                    sys.executable,
+                    str(REPO_ROOT / "examples/restoration-of-grado/m11/verify_m11_slice.py"),
+                    "capture-handoff-evidence",
+                    "--out-dir", str(neg_cli_out),
+                    "--primary-rom", str(stale_p_rom),
+                    "--primary-elf", str(stale_p_elf),
+                    "--reference-rom", str(r_rom),
+                    "--reference-elf", str(r_elf),
+                ],
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(cp_cli.returncode, 0)
+            self.assertIn("'build_commit'", cp_cli.stderr + cp_cli.stdout)
+            self.assertFalse((neg_cli_out / "handoff_manifest.json").exists())
+
+            # (4) Wrong-profile ROM (en-backup supplied as primary or as reference)
+            neg_wp_pos = tmp_p / "neg_wrong_profile_pos"
+            with self.assertRaisesRegex(self.verifier.M11VerificationError, "profile primary: ROM header/metadata check failed"):
+                self.verifier.capture_handoff_evidence(
+                    neg_wp_pos, REPO_ROOT,
+                    primary_rom=eb_rom, primary_elf=eb_elf,
+                    reference_rom=r_rom, reference_elf=r_elf,
+                )
+            self.assertFalse((neg_wp_pos / "handoff_manifest.json").exists())
+
+            neg_wp_ctrl = tmp_p / "neg_wrong_profile_ctrl"
+            with self.assertRaisesRegex(self.verifier.M11VerificationError, "profile reference: ROM header/metadata check failed"):
+                self.verifier.capture_handoff_evidence(
+                    neg_wp_ctrl, REPO_ROOT,
+                    primary_rom=p_rom, primary_elf=p_elf,
+                    reference_rom=eb_rom, reference_elf=eb_elf,
+                )
+            self.assertFalse((neg_wp_ctrl / "handoff_manifest.json").exists())
+
+            # (5) Non-release config_preset ROM
+            p_bytes = p_rom.read_bytes()
+            moff = self.verifier.find_expansion_metadata(p_bytes)
+            msize = self.verifier.EXPANSION_METADATA_STRUCT.size
+            mblob = p_bytes[moff : moff + msize]
+            self.assertEqual(mblob.count(b"release\x00"), 1)
+            debug_ba = bytearray(p_bytes)
+            debug_ba[moff : moff + msize] = mblob.replace(b"release\x00", b"debug\x00\x00\x00", 1)
+            debug_rom = tmp_p / "debug_primary.gba"
+            debug_rom.write_bytes(bytes(debug_ba))
+            neg_dbg_out = tmp_p / "neg_debug_cfg"
+            with self.assertRaisesRegex(self.verifier.M11VerificationError, "'config_preset'"):
+                self.verifier.capture_handoff_evidence(
+                    neg_dbg_out, REPO_ROOT, primary_rom=debug_rom, reference_rom=r_rom, reference_elf=r_elf
+                )
+            self.assertFalse((neg_dbg_out / "handoff_manifest.json").exists())
+
+            # (6) Mismatched ELF-to-ROM pair (1-byte code mutation passing header check)
+            mut_ba = bytearray(p_bytes)
+            mut_ba[0x200] ^= 0xFF
+            mut_rom = tmp_p / "mutated_primary.gba"
+            mut_rom.write_bytes(bytes(mut_ba))
+            neg_elf_out = tmp_p / "neg_elf_mismatch"
+            with self.assertRaisesRegex(self.verifier.M11VerificationError, "do not match ELF"):
+                self.verifier.capture_handoff_evidence(
+                    neg_elf_out, REPO_ROOT,
+                    primary_rom=mut_rom, primary_elf=p_elf,
+                    reference_rom=r_rom, reference_elf=r_elf,
+                )
+            self.assertFalse((neg_elf_out / "handoff_manifest.json").exists())
 
 
 if __name__ == "__main__":
