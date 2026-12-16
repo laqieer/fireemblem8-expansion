@@ -73,7 +73,7 @@ class RendererConstraint:
     sources: tuple[str, ...] = ()
 
 
-OBSERVATION_SCHEMA_VERSION = 60
+OBSERVATION_SCHEMA_VERSION = 61
 # Native struct Text.x is u8 (include/fontgrp.h); drawing past x=255 wraps modulo 256.
 _TEXT_CURSOR_MAX = 255
 
@@ -141,11 +141,58 @@ _SAFE_NON_SLOT_C_RUNTIME_SYMBOLS: frozenset[str] = frozenset((
     "CallARM_FillTileRect", "CallARM_PushToSecondaryOAM", "CallARM_PushToPrimaryOAM",
     "CallARM_DecompText", "CallARM_DecompTextBounded", "CallARM_Func5",
     "m4aSongNumStart", "m4aSongNumStop", "m4aMPlayAllStop", "m4aMPlayFadeOut",
-    "memset", "memcpy", "memmove", "memcmp", "strlen", "strcpy", "strncpy", "strcmp", "strncmp",
+    "TrackStop",
+    "memset", "memcpy", "__builtin_memcpy", "memmove", "memcmp",
+    "strlen", "strcpy", "strncpy", "strcmp", "strncmp",
     "__aeabi_idiv", "__aeabi_uidiv", "__aeabi_idivmod", "__aeabi_uidivmod",
     "__aeabi_memcpy", "__aeabi_memset", "__aeabi_memclr",
     "__aeabi_memcpy4", "__aeabi_memset4", "__aeabi_memclr4",
 ))
+# Canonical stock C wrapper primitives whose ONLY non-provable step is a fixed
+# internal ROM/IRAM function-pointer dispatch. Selected definitions match ONLY
+# when they come from the unmodified canonical source path with global linkage
+# (never TU-local helpers shadowing a primitive name), have no direct Slot-C or
+# queue mutations, and all other callees are still resolved and traversed.
+_STOCK_C_RUNTIME_PRIMITIVE_DISPATCHES: Mapping[tuple[str, str], frozenset[str]] = {
+    ("src/bmlib.c", "Decompress"): frozenset(("func_lut",)),
+    ("src/ramfunc.c", "CallARM_DecompTextBounded"): frozenset(("ramFn",)),
+    ("src/ramfunc.c", "CallARM_DecompText"): frozenset(("DecodeStringRAMFunc",)),
+    ("src/ramfunc.c", "DrawGlyphRam"): frozenset(("gUnk_67",)),
+    ("src/ramfunc.c", "CallARM_PushToSecondaryOAM"): frozenset(("gUnk_66",)),
+    ("src/ramfunc.c", "CallARM_PushToPrimaryOAM"): frozenset(("gUnk_69",)),
+    ("src/ramfunc.c", "CallARM_Func5"): frozenset(("gUnk_70",)),
+}
+# Stock TU-internal helper in src/ramfunc.c whose BoundedDecodeRamFn local-var
+# declaration triggers _INDIRECT_CALL_RE in -fdump-tree-original while only
+# calling __builtin_memcpy.
+_STOCK_C_INTERNAL_HELPER_DISPATCHES: Mapping[tuple[str, str], frozenset[str]] = {
+    ("src/ramfunc.c", "ReadBoundedDecodeRamSlot"): frozenset(),
+}
+
+
+def _stock_c_primitive_dispatches(
+    obs: Mapping[str, Any],
+    fn_name: str,
+    *,
+    is_global: bool,
+) -> frozenset[str] | None:
+    """Return exempted internal dispatch callees iff (obs, fn_name) is a canonical stock C wrapper."""
+    selected = obs.get("selected_source")
+    logical = obs.get("logical_source")
+    if not isinstance(selected, str):
+        return None
+    canonical = logical if isinstance(logical, str) else selected
+    table = (
+        _STOCK_C_RUNTIME_PRIMITIVE_DISPATCHES
+        if is_global
+        else _STOCK_C_INTERNAL_HELPER_DISPATCHES
+    )
+    dispatches = table.get((canonical, fn_name))
+    if dispatches is None:
+        return None
+    if obs.get("selected_source_is_canonical") is True or selected == canonical:
+        return dispatches
+    return None
 _QUEUE_API_RE = re.compile(r"\b(?:gEventSlotQueue|SlotQueuePush|SlotQueuePop)\b")
 _EVENT_SLOTS_REF_RE = re.compile(
     r"\bgEventSlots\b(?:\s*\[\s*(0[xX][0-9A-Fa-f]+|\d+)\s*\])?"
@@ -194,19 +241,21 @@ def _is_lvalue_prefix(prefix: str) -> bool:
     )
 
 
-def _classify_event_slot_mutations(masked_block: str) -> tuple[bool, bool, bool, bool, bool]:
+def _classify_event_slot_mutations(
+    masked_block: str,
+) -> tuple[bool, bool, bool, bool, bool, bool, bool]:
     """Classify a function body's queue/Slot-C mutation behavior conservatively.
 
-    Returns (mutates_queue, mutates_slot_c, mutates_raw_slot_c, unconditional_slot_c, has_indirect).
+    Returns (mutates_queue, mutates_slot_c, mutates_raw_slot_c, unconditional_slot_c,
+    has_indirect, direct_mutates_queue, direct_mutates_slot_c).
     Pure rvalue reads (e.g. `unsigned x = gEventSlots[12];`, `flag && gEventSlots[12]`,
     `mask & gEventSlots[12]`) are NOT treated as writes; any store, increment/decrement,
     or unary address escape (`u32 *s = gEventSlots;`, `&gEventSlots[...]`) is classified conservatively.
     """
     has_indirect = bool(_INDIRECT_CALL_RE.search(masked_block))
-    mut_queue = has_indirect or bool(_QUEUE_API_RE.search(masked_block))
+    direct_mut_queue = bool(_QUEUE_API_RE.search(masked_block))
     has_set_slot_c = bool(re.search(r"\bSetEventSlotC\b", masked_block))
     mut_raw_slot_c = False
-    mut_slot_c = has_indirect or has_set_slot_c
     n_blk = len(masked_block)
     for m in _EVENT_SLOTS_REF_RE.finditer(masked_block):
         lit_idx = m.group(1)
@@ -217,10 +266,9 @@ def _classify_event_slot_mutations(masked_block: str) -> tuple[bool, bool, bool,
                 continue
             idx_val = int(lit_idx, 0)
             if idx_val == 0xC:
-                mut_slot_c = True
                 mut_raw_slot_c = True
             elif idx_val == 0xD:
-                mut_queue = True
+                direct_mut_queue = True
         else:
             tail = masked_block[m.end() :]
             ws_len = len(tail) - len(tail.lstrip())
@@ -246,15 +294,25 @@ def _classify_event_slot_mutations(masked_block: str) -> tuple[bool, bool, bool,
                 if not is_write:
                     continue
             # Bare `gEventSlots` (address escape) or write to non-literal subscript `gEventSlots[i] = ...`.
-            mut_queue = True
-            mut_slot_c = True
+            direct_mut_queue = True
             mut_raw_slot_c = True
+    direct_mut_slot_c = has_set_slot_c or mut_raw_slot_c
+    mut_queue = has_indirect or direct_mut_queue
+    mut_slot_c = has_indirect or direct_mut_slot_c
     uncond_slot_c = False
     if has_set_slot_c and not mut_raw_slot_c and not has_indirect:
         set_m = re.search(r"\bSetEventSlotC\b", masked_block)
         if set_m is not None and not _BRANCH_OR_EXIT_RE.search(masked_block[: set_m.start()]):
             uncond_slot_c = True
-    return mut_queue, mut_slot_c, mut_raw_slot_c, uncond_slot_c, has_indirect
+    return (
+        mut_queue,
+        mut_slot_c,
+        mut_raw_slot_c,
+        uncond_slot_c,
+        has_indirect,
+        direct_mut_queue,
+        direct_mut_slot_c,
+    )
 _CALLBACK_TABLE_DISPATCH_RE = re.compile(
     r"\b(StartMenu|StartMenuExt|StartMenuAdjusted|StartOrphanMenu|StartOrphanMenuAdjusted|"
     r"Proc_Start|Proc_StartBlocking)\s*\(\s*(?:\([^)]*\)\s*)*&?\s*([A-Za-z_]\w*)"
@@ -7062,6 +7120,8 @@ def _parse_tree_original(
     queue_mutating_functions: set[str] = set()
     slot_c_mutating_functions: set[str] = set()
     raw_slot_c_mutating_functions: set[str] = set()
+    direct_queue_mutating_functions: set[str] = set()
+    direct_slot_c_mutating_functions: set[str] = set()
     unconditional_slot_c_functions: set[str] = set()
     indirect_call_functions: set[str] = set()
     callback_table_refs: dict[str, list[tuple[str, str]]] = {}
@@ -7458,13 +7518,25 @@ def _parse_tree_original(
             })
             if callees:
                 function_calls[caller_fn] = callees
-            mut_q, mut_sc, mut_raw_sc, uncond_sc, has_ind = _classify_event_slot_mutations(masked_block)
+            (
+                mut_q,
+                mut_sc,
+                mut_raw_sc,
+                uncond_sc,
+                has_ind,
+                direct_mut_q,
+                direct_mut_sc,
+            ) = _classify_event_slot_mutations(masked_block)
             if mut_q:
                 queue_mutating_functions.add(caller_fn)
             if mut_sc:
                 slot_c_mutating_functions.add(caller_fn)
             if mut_raw_sc:
                 raw_slot_c_mutating_functions.add(caller_fn)
+            if direct_mut_q:
+                direct_queue_mutating_functions.add(caller_fn)
+            if direct_mut_sc:
+                direct_slot_c_mutating_functions.add(caller_fn)
             if uncond_sc:
                 unconditional_slot_c_functions.add(caller_fn)
             if has_ind:
@@ -15026,6 +15098,8 @@ def _parse_tree_original(
         func_cg_summaries,
         get_item_data_tables,
         get_item_data_unresolved,
+        sorted(direct_queue_mutating_functions),
+        sorted(direct_slot_c_mutating_functions),
     )
 
 
@@ -15369,6 +15443,8 @@ def observe_compile_unit(
             func_cg_summaries,
             get_item_data_tables,
             get_item_data_unresolved,
+            direct_queue_mutating_functions,
+            direct_slot_c_mutating_functions,
         ) = _parse_tree_original(
             dump_text,
             valid_struct_fields=valid_struct_fields,
@@ -16246,6 +16322,9 @@ def observe_compile_unit(
         "kind": OBSERVATION_KIND,
         "logical_source": unit["logical_source"],
         "selected_source": unit["selected_source"],
+        "selected_source_is_canonical": (
+            selected_source_file.resolve() == (source_root / unit["logical_source"]).resolve()
+        ),
         "compiler_input": unit["compiler_input"],
         "compiler_argv": list(unit["compiler_argv"]),
         "preprocessor_argv": list(unit["preprocessor_argv"]),
@@ -16282,6 +16361,8 @@ def observe_compile_unit(
         "queue_mutating_functions": queue_mutating_functions,
         "slot_c_mutating_functions": slot_c_mutating_functions,
         "raw_slot_c_mutating_functions": raw_slot_c_mutating_functions,
+        "direct_queue_mutating_functions": direct_queue_mutating_functions,
+        "direct_slot_c_mutating_functions": direct_slot_c_mutating_functions,
         "unconditional_slot_c_functions": unconditional_slot_c_functions,
         "indirect_call_functions": indirect_call_functions,
         "defined_functions": sorted(defined_functions),
@@ -17553,21 +17634,26 @@ def _build_slot_c_callback_resolver(
         for oi, obs in enumerate(observations)
     }
 
-    def _collect_reachable_recs(start_nodes: Sequence[tuple[int, str]]) -> list[tuple[int, Mapping[str, Any]]]:
+    def _collect_reachable_recs(
+        start_nodes: Sequence[tuple[int, str, bool]],
+    ) -> list[tuple[int, Mapping[str, Any]]]:
         visited_fns: set[tuple[int, str]] = set()
-        queue_fns: list[tuple[int, str]] = list(start_nodes)
+        queue_fns: list[tuple[int, str, bool]] = list(start_nodes)
         collected: list[tuple[int, Mapping[str, Any]]] = []
         while queue_fns:
-            cur_oi, cur_fn = queue_fns.pop()
+            cur_oi, cur_fn, cur_is_global = queue_fns.pop()
             if (cur_oi, cur_fn) in visited_fns:
                 continue
             visited_fns.add((cur_oi, cur_fn))
+            stock_dispatches = _stock_c_primitive_dispatches(
+                observations[cur_oi], cur_fn, is_global=cur_is_global
+            )
             if cur_fn in unit_raw_slot_c_mutators[cur_oi]:
                 raise CompiledInputError(
                     f"{observations[cur_oi]['selected_source']}: callback {cur_fn} writes "
                     "gEventSlots[0xC] directly without SetEventSlotC and cannot be statically admitted"
                 )
-            if cur_fn in unit_indirect_callers[cur_oi]:
+            if stock_dispatches is None and cur_fn in unit_indirect_callers[cur_oi]:
                 raise CompiledInputError(
                     f"{observations[cur_oi]['selected_source']}: callback {cur_fn} performs "
                     "an indirect call that may overwrite EVT_SLOT_C and cannot be statically admitted"
@@ -17575,11 +17661,11 @@ def _build_slot_c_callback_resolver(
             collected.extend(recs_by_unit_fn.get((cur_oi, cur_fn), ()))
             callees = observations[cur_oi].get("function_calls", {}).get(cur_fn, ())
             for callee in callees:
-                if callee in _SAFE_NON_SLOT_C_RUNTIME_SYMBOLS:
+                if stock_dispatches is not None and callee in stock_dispatches:
                     continue
                 if callee in unit_local_fns[cur_oi]:
                     if (cur_oi, callee) not in visited_fns:
-                        queue_fns.append((cur_oi, callee))
+                        queue_fns.append((cur_oi, callee, False))
                 elif callee in elf.ambiguous_global_functions:
                     raise CompiledInputError(
                         f"{observations[cur_oi]['selected_source']}: "
@@ -17587,11 +17673,14 @@ def _build_slot_c_callback_resolver(
                     )
                 elif callee in unit_global_fns[cur_oi]:
                     if (cur_oi, callee) not in visited_fns:
-                        queue_fns.append((cur_oi, callee))
+                        queue_fns.append((cur_oi, callee, True))
                 elif callee in global_fn_def_units:
                     for g_oi in global_fn_def_units[callee]:
                         if (g_oi, callee) not in visited_fns:
-                            queue_fns.append((g_oi, callee))
+                            queue_fns.append((g_oi, callee, True))
+                elif callee in _SAFE_NON_SLOT_C_RUNTIME_SYMBOLS:
+                    # Uncompiled BIOS/assembly/libc primitive with no selected C definition.
+                    continue
                 else:
                     raise CompiledInputError(
                         f"{observations[cur_oi]['selected_source']}: callback {cur_fn} calls "
@@ -17613,11 +17702,13 @@ def _build_slot_c_callback_resolver(
             return []
         selected: list[tuple[int, Mapping[str, Any]]] | None = None
         if asmc:
-            if asmc in unit_local_fns[consumer_obs_idx] or asmc in unit_global_fns[consumer_obs_idx]:
-                selected = _collect_reachable_recs([(consumer_obs_idx, asmc)])
+            if asmc in unit_local_fns[consumer_obs_idx]:
+                selected = _collect_reachable_recs([(consumer_obs_idx, asmc, False)])
+            elif asmc in unit_global_fns[consumer_obs_idx]:
+                selected = _collect_reachable_recs([(consumer_obs_idx, asmc, True)])
             elif asmc in global_fn_def_units:
                 g_units = global_fn_def_units[asmc]
-                selected = _collect_reachable_recs([(oi, asmc) for oi in g_units])
+                selected = _collect_reachable_recs([(oi, asmc, True) for oi in g_units])
             elif asmc in recs_by_fn_fallback:
                 selected = recs_by_fn_fallback[asmc]
             elif asmc in legacy_fn_def_units:
@@ -20000,10 +20091,16 @@ def _build_asmc_safe_checker(
         if mutating_field == "queue_mutating_functions"
         else _SAFE_NON_SLOT_C_PURE_RUNTIME_SYMBOLS
     )
+    direct_mutating_field = (
+        "direct_queue_mutating_functions"
+        if mutating_field == "queue_mutating_functions"
+        else "direct_slot_c_mutating_functions"
+    )
     unit_local_fns: dict[int, set[str]] = {}
     unit_global_fns: dict[int, set[str]] = {}
     global_fn_units: dict[str, list[int]] = {}
     unit_mutators: dict[int, set[str]] = {}
+    unit_direct_mutators: dict[int, set[str]] = {}
     for oi, obs in enumerate(observations):
         l_fns = set(obs.get("local_defined_functions", ()))
         g_fns = {
@@ -20016,7 +20113,9 @@ def _build_asmc_safe_checker(
         unit_global_fns[oi] = g_fns
         for fn in g_fns:
             global_fn_units.setdefault(fn, []).append(oi)
-        unit_mutators[oi] = set(obs.get(mutating_field, ()))
+        mutators = set(obs.get(mutating_field, ()))
+        unit_mutators[oi] = mutators
+        unit_direct_mutators[oi] = set(obs.get(direct_mutating_field, mutators))
     cache: dict[tuple[int, str], bool] = {}
 
     def _is_safe(consumer_oi: int, fn_name: str | None) -> bool:
@@ -20026,35 +20125,55 @@ def _build_asmc_safe_checker(
         cached = cache.get(key)
         if cached is not None:
             return cached
-        if fn_name in unit_local_fns[consumer_oi] or fn_name in unit_global_fns[consumer_oi]:
-            starts = [(consumer_oi, fn_name)]
+        if fn_name in unit_local_fns[consumer_oi]:
+            starts = [(consumer_oi, fn_name, False)]
+        elif fn_name in elf.ambiguous_global_functions:
+            cache[key] = False
+            return False
+        elif fn_name in unit_global_fns[consumer_oi]:
+            starts = [(consumer_oi, fn_name, True)]
         elif fn_name in global_fn_units:
-            starts = [(oi, fn_name) for oi in global_fn_units[fn_name]]
+            starts = [(oi, fn_name, True) for oi in global_fn_units[fn_name]]
         else:
             cache[key] = False
             return False
         visited: set[tuple[int, str]] = set()
         stack = list(starts)
         while stack:
-            cur_oi, cur_fn = stack.pop()
+            cur_oi, cur_fn, cur_is_global = stack.pop()
             if (cur_oi, cur_fn) in visited:
                 continue
             visited.add((cur_oi, cur_fn))
-            if cur_fn in unit_mutators[cur_oi]:
+            stock_dispatches = _stock_c_primitive_dispatches(
+                observations[cur_oi], cur_fn, is_global=cur_is_global
+            )
+            if stock_dispatches is not None:
+                if cur_fn in unit_direct_mutators[cur_oi]:
+                    cache[key] = False
+                    return False
+            elif cur_fn in unit_mutators[cur_oi]:
                 cache[key] = False
                 return False
             for callee in observations[cur_oi].get("function_calls", {}).get(cur_fn, ()):
-                if callee in safe_runtime_callees:
-                    # Proven BIOS/assembly/libc primitive (e.g. CpuSet/memcpy); any
-                    # caller passing gEventSlotQueue/gEventSlots is already flagged in cur_fn.
+                if stock_dispatches is not None and callee in stock_dispatches:
                     continue
-                if callee in unit_local_fns[cur_oi] or callee in unit_global_fns[cur_oi]:
+                if callee in unit_local_fns[cur_oi]:
                     if (cur_oi, callee) not in visited:
-                        stack.append((cur_oi, callee))
+                        stack.append((cur_oi, callee, False))
+                elif callee in elf.ambiguous_global_functions:
+                    cache[key] = False
+                    return False
+                elif callee in unit_global_fns[cur_oi]:
+                    if (cur_oi, callee) not in visited:
+                        stack.append((cur_oi, callee, True))
                 elif callee in global_fn_units:
                     for g_oi in global_fn_units[callee]:
                         if (g_oi, callee) not in visited:
-                            stack.append((g_oi, callee))
+                            stack.append((g_oi, callee, True))
+                elif callee in safe_runtime_callees:
+                    # Proven BIOS/assembly/libc primitive with no selected C definition; any
+                    # caller passing gEventSlotQueue/gEventSlots is already flagged in cur_fn.
+                    continue
                 else:
                     # Unknown/uncompiled callee cannot be proven non-mutating.
                     cache[key] = False

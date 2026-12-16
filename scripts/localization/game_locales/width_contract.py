@@ -480,6 +480,22 @@ class SubstitutionBounds:
     item_scalars: Tuple[int, ...] = ()
     char_scalars: Tuple[int, ...] = ()
     number_scalars: Tuple[int, ...] = ()
+    item_px_by_renderer: Tuple[Tuple[TextRenderer, int], ...] = ()
+    char_px_by_renderer: Tuple[Tuple[TextRenderer, int], ...] = ()
+
+    def item_width_for(self, renderer: TextRenderer | None) -> int:
+        if renderer is not None and self.item_px_by_renderer:
+            for bound_renderer, width in self.item_px_by_renderer:
+                if bound_renderer == renderer:
+                    return width
+        return self.item_px
+
+    def char_width_for(self, renderer: TextRenderer | None) -> int:
+        if renderer is not None and self.char_px_by_renderer:
+            for bound_renderer, width in self.char_px_by_renderer:
+                if bound_renderer == renderer:
+                    return width
+        return self.char_px
 
 
 _TACTICIAN_GRID_RE = re.compile(
@@ -605,6 +621,7 @@ def compute_substitution_bounds(
     character_name_ids: Iterable[int] = (),
     item_name_ids: Iterable[int] = (),
     enabled_locales: Iterable[str] | None = None,
+    renderer: TextRenderer | None = None,
 ) -> SubstitutionBounds:
     """Compute bounded worst-case pixel widths and required glyphs for [Tact]/[Item]/[Char*]/[G]."""
     # SetTalkNumber(int) accepts negative values and NumberToStringAscii prepends '-' (4925751604).
@@ -648,7 +665,7 @@ def compute_substitution_bounds(
     for s in tact_grid:
         blen = len(chr(s).encode("utf-8"))
         try:
-            w = _scalar_width(s, metrics)
+            w = _scalar_width(s, metrics, renderer=renderer)
         except TextWidthContractError:
             if s not in own_tact_set:
                 # Cross-locale CJK [Tact] glyphs absent from this locale's font face fall back
@@ -675,10 +692,13 @@ def compute_substitution_bounds(
     tact_px = dp[_TACTICIAN_NAME_MAX_BYTES]
     tact_scalars = tuple(sorted(set(permitted_ascii_tact) | own_tact_set | extra_fallback_scalars))
 
-    def _measure_name_set(ids: Iterable[int]) -> Tuple[int, Tuple[int, ...]]:
+    def _measure_name_set(
+        ids: Iterable[int],
+    ) -> Tuple[int, Tuple[int, ...], Tuple[Tuple[TextRenderer, int], ...]]:
         if target_payloads is None:
-            return 0, ()
+            return 0, (), ()
         max_px = 0
+        max_px_by_renderer: dict[TextRenderer, int] = {r: 0 for r in TextRenderer}
         scalars_seen: set[int] = set()
         for tid in ids:
             if not (0 <= tid < len(target_payloads)):
@@ -692,23 +712,51 @@ def compute_substitution_bounds(
                 native_english=metrics.is_native_english,
             )
             px = 0
+            px_by_renderer: dict[TextRenderer, int] = {r: 0 for r in TextRenderer}
             for tok in toks:
                 if _visible_scalar(tok):
                     assert tok.scalar is not None
                     scalars_seen.add(tok.scalar)
-                    try:
-                        px += _scalar_width(tok.scalar, metrics)
-                    except TextWidthContractError:
-                        # Defer missing-glyph failure until an actual [Item]/[Char] token is validated.
-                        pass
+                    if metrics.is_native_english and tok.scalar == LEGACY_SJIS_SPACE_SCALAR:
+                        # Native English [TAB] (0x81 0x40) is a 6px space only in Talk;
+                        # Box/CG/HelpBox/Text/Subtitle render its two raw ASCII bytes.
+                        try:
+                            px += _scalar_width(tok.scalar, metrics, renderer=renderer)
+                        except TextWidthContractError:
+                            # Defer missing-glyph failure until an actual [Item]/[Char] token is validated.
+                            pass
+                        for r in TextRenderer:
+                            try:
+                                px_by_renderer[r] += _scalar_width(tok.scalar, metrics, renderer=r)
+                            except TextWidthContractError:
+                                pass
+                    else:
+                        try:
+                            w = _scalar_width(tok.scalar, metrics)
+                        except TextWidthContractError:
+                            # Defer missing-glyph failure until an actual [Item]/[Char] token is validated.
+                            pass
+                        else:
+                            px += w
+                            for r in TextRenderer:
+                                px_by_renderer[r] += w
                 elif tok.kind == "extended" and tok.scalar == 0x20:
                     px += tact_px
+                    for r in TextRenderer:
+                        px_by_renderer[r] += tact_px
             if px > max_px:
                 max_px = px
-        return max_px, tuple(sorted(scalars_seen))
+            for r in TextRenderer:
+                if px_by_renderer[r] > max_px_by_renderer[r]:
+                    max_px_by_renderer[r] = px_by_renderer[r]
+        return (
+            max_px,
+            tuple(sorted(scalars_seen)),
+            tuple((r, max_px_by_renderer[r]) for r in TextRenderer),
+        )
 
-    char_px, char_scalars = _measure_name_set(character_name_ids)
-    item_px, item_scalars = _measure_name_set(item_name_ids)
+    char_px, char_scalars, char_px_by_renderer = _measure_name_set(character_name_ids)
+    item_px, item_scalars, item_px_by_renderer = _measure_name_set(item_name_ids)
     return SubstitutionBounds(
         tact_px=tact_px,
         item_px=item_px,
@@ -718,6 +766,8 @@ def compute_substitution_bounds(
         item_scalars=item_scalars,
         char_scalars=char_scalars,
         number_scalars=number_scalars,
+        item_px_by_renderer=item_px_by_renderer,
+        char_px_by_renderer=char_px_by_renderer,
     )
 
 
@@ -727,6 +777,7 @@ def _substitution_advance(
     metrics: WidthMetrics,
     bounds: SubstitutionBounds | None,
     source_name: str,
+    renderer: TextRenderer | None = None,
 ) -> int:
     """Return worst-case pixel width for rendered substitution tokens and verify replacement glyphs."""
     if token.kind != "extended" or token.scalar is None:
@@ -740,28 +791,28 @@ def _substitution_advance(
     if token.scalar == 0x20:  # [Tact]
         for s in bounds.tact_scalars:
             try:
-                _scalar_width(s, metrics)
+                _scalar_width(s, metrics, renderer=renderer)
             except TextWidthContractError as error:
                 raise TextWidthContractError(f"{source_name} ([Tact] replacement): {error}") from error
         return bounds.tact_px
     if token.scalar == 0x22:  # [Item]
         for s in bounds.item_scalars:
             try:
-                _scalar_width(s, metrics)
+                _scalar_width(s, metrics, renderer=renderer)
             except TextWidthContractError as error:
                 raise TextWidthContractError(f"{source_name} ([Item] replacement): {error}") from error
-        return bounds.item_px
+        return bounds.item_width_for(renderer)
     if token.scalar in (0x12, 0x13, 0x14, 0x15):  # [Char0..3]
         for s in bounds.char_scalars:
             try:
-                _scalar_width(s, metrics)
+                _scalar_width(s, metrics, renderer=renderer)
             except TextWidthContractError as error:
                 raise TextWidthContractError(f"{source_name} ([Char] replacement): {error}") from error
-        return bounds.char_px
+        return bounds.char_width_for(renderer)
     if token.scalar == 0x05:  # [G]
         for s in bounds.number_scalars:
             try:
-                _scalar_width(s, metrics)
+                _scalar_width(s, metrics, renderer=renderer)
             except TextWidthContractError as error:
                 raise TextWidthContractError(f"{source_name} ([G] replacement): {error}") from error
         return bounds.number_px
@@ -1130,6 +1181,7 @@ def insert_safe_line_breaks(
                 metrics=metrics,
                 bounds=substitution_bounds,
                 source_name=source_name,
+                renderer=renderer,
             )
             previous_visible = token
         else:
@@ -1253,6 +1305,7 @@ def _insert_safe_talk_line_breaks(
                 metrics=metrics,
                 bounds=substitution_bounds,
                 source_name=source_name,
+                renderer=TextRenderer.TALK,
             )
             can_be_empty = _talk_substitution_can_be_empty(token)
             next_states = {}
@@ -1426,6 +1479,7 @@ def _validate_talk_token_widths(
                 metrics=metrics,
                 bounds=substitution_bounds,
                 source_name=source_name,
+                renderer=TextRenderer.TALK,
             )
             can_be_empty = _talk_substitution_can_be_empty(token)
             next_states = {}
@@ -2012,6 +2066,7 @@ def validate_token_widths(
                 metrics=metrics,
                 bounds=substitution_bounds,
                 source_name=source_name,
+                renderer=renderer,
             )
             width += sub_px
             if renderer == TextRenderer.SUBTITLE and sub_px > 0:
@@ -3742,7 +3797,7 @@ def apply_width_contract(
                             ),
                             default=0,
                         )
-                        return 0, dyn_sub.item_px + art_max
+                        return 0, dyn_sub.item_width_for(TextRenderer.TEXT) + art_max
                     raise TextWidthContractError(
                         f"{dyn_source}: unsupported dynamic Text allocation term {term!r}"
                     )

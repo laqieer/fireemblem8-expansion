@@ -899,6 +899,209 @@ class WidthContractTests(unittest.TestCase):
                 text_c=self_sub_dyn,
             )
 
+    def test_native_english_tab_in_replacement_names_is_renderer_specific(self):
+        """PR #531 Review 6366198650 finding 4941896865: [TAB] inside [Item]/[Char*] uses renderer-specific widths."""
+        from scripts.localization.game_locales.width_contract import (
+            apply_width_contract,
+            compute_substitution_bounds,
+            load_width_registry,
+        )
+
+        # Native English font with 8px glyphs for ASCII + 0x81 and 0x40 ([TAB] = 0x81, 0x40).
+        ascii_8 = {code: 8 for code in range(0x20, 0x7F)}
+        ascii_8[0x81] = 8
+        en_talk = WidthMetrics(
+            locale="en",
+            style="talk",
+            ascii_widths=ascii_8,
+            cjk_widths={},
+            native_english=True,
+        )
+        # Target 1 = item name "[TAB]", target 2 = char name "[TAB]".
+        tab_name = b"\x81\x40\x00"
+        # 23 * 8px = 184px prefix + [Item] (0x80 0x22) / [Char0..3] (0x80 0x12..0x15):
+        # - Talk: 184 + 6 = 190px (fits 240px and even 192px)
+        # - Box/CG/HelpBox: 184 + (8 + 8) = 200px (exceeds 192px!)
+        prefix_184 = b"A" * 23
+        item_msg = prefix_184 + b"\x80\x22\x00"
+        char0_msg = prefix_184 + b"\x80\x12\x00"
+        char3_msg = prefix_184 + b"\x80\x15\x00"
+        payloads = (b"\x00", tab_name, tab_name, item_msg, char0_msg, char3_msg)
+
+        # 1. Explicit renderer argument and renderer-keyed lookup on compute_substitution_bounds.
+        bounds_default = compute_substitution_bounds(
+            ROOT,
+            metrics=en_talk,
+            target_payloads=payloads,
+            character_name_ids=(2,),
+            item_name_ids=(1,),
+        )
+        bounds_talk = compute_substitution_bounds(
+            ROOT,
+            metrics=en_talk,
+            target_payloads=payloads,
+            character_name_ids=(2,),
+            item_name_ids=(1,),
+            renderer=TextRenderer.TALK,
+        )
+        bounds_box = compute_substitution_bounds(
+            ROOT,
+            metrics=en_talk,
+            target_payloads=payloads,
+            character_name_ids=(2,),
+            item_name_ids=(1,),
+            renderer=TextRenderer.BOX,
+        )
+        self.assertEqual(bounds_talk.item_px, 6)
+        self.assertEqual(bounds_talk.char_px, 6)
+        self.assertEqual(bounds_box.item_px, 16)
+        self.assertEqual(bounds_box.char_px, 16)
+        self.assertEqual(bounds_default.item_width_for(TextRenderer.TALK), 6)
+        self.assertEqual(bounds_default.char_width_for(TextRenderer.TALK), 6)
+        for non_talk in (
+            TextRenderer.BOX,
+            TextRenderer.BOX_MEASURE,
+            TextRenderer.CG,
+            TextRenderer.CG_MEASURE,
+            TextRenderer.HELPBOX,
+            TextRenderer.TEXT,
+            TextRenderer.SUBTITLE,
+        ):
+            self.assertEqual(bounds_default.item_width_for(non_talk), 16)
+            self.assertEqual(bounds_default.char_width_for(non_talk), 16)
+
+        # 2. Direct validate_payload_width: Talk passes at 190px; Box/CG/HelpBox reject at 200px > 192px.
+        for label, msg in (("item", item_msg), ("char0", char0_msg), ("char3", char3_msg)):
+            with self.subTest(case="direct-talk-pass", kind=label):
+                st_talk = validate_payload_width(
+                    msg,
+                    metrics=en_talk,
+                    max_pixels=240,
+                    source_name=f"talk-{label}",
+                    renderer=TextRenderer.TALK,
+                    substitution_bounds=bounds_default,
+                )
+                self.assertEqual(st_talk["max_line_width"], 190)
+            for non_talk in (
+                TextRenderer.BOX,
+                TextRenderer.BOX_MEASURE,
+                TextRenderer.CG,
+                TextRenderer.CG_MEASURE,
+                TextRenderer.HELPBOX,
+            ):
+                with self.subTest(case="direct-non-talk-fail", kind=label, renderer=non_talk.value):
+                    with self.assertRaisesRegex(TextWidthContractError, r"200px, exceeding 192px"):
+                        validate_payload_width(
+                            msg,
+                            metrics=en_talk,
+                            max_pixels=192,
+                            source_name=f"{non_talk.value}-{label}",
+                            renderer=non_talk,
+                            substitution_bounds=bounds_default,
+                        )
+                    st_ok = validate_payload_width(
+                        msg,
+                        metrics=en_talk,
+                        max_pixels=200,
+                        source_name=f"{non_talk.value}-{label}-200",
+                        renderer=non_talk,
+                        substitution_bounds=bounds_default,
+                    )
+                    self.assertEqual(st_ok["max_line_width"], 200)
+
+        # 3. End-to-end apply_width_contract(native_english=True): Talk passes (190px <= 240px),
+        #    while Box, CG, and HelpBox fail (200px > 192px) for both [Item] and [Char0].
+        registry = load_width_registry(ROOT / "texts/locales/mapping/text_width_contexts.json")
+        font_metrics = {
+            "ascii": {"system": ascii_8, "talk": ascii_8},
+            "localized": {},
+        }
+
+        def _apply_native(
+            *,
+            direct_talk=None,
+            direct_box=None,
+            direct_cg=None,
+            direct_cg_widths=None,
+            direct_helpbox=None,
+        ):
+            return apply_width_contract(
+                repo_root=ROOT,
+                locale="en",
+                target_payloads=payloads,
+                registry=registry,
+                font_metrics=font_metrics,
+                event_root=None,
+                compiled_models=(),
+                compiled_direct_system={},
+                compiled_direct_talk=direct_talk or {},
+                compiled_direct_box=direct_box or {},
+                compiled_direct_helpbox=direct_helpbox or {},
+                compiled_direct_cg=direct_cg or {},
+                compiled_direct_cg_widths=direct_cg_widths or {},
+                compiled_direct_subtitle={},
+                compiled_ending_targets=frozenset(),
+                fixed_label_ids=frozenset((1, 2)),
+                description_target_ids=frozenset(),
+                character_name_targets=(2,),
+                item_name_targets=(1,),
+                rewrite=False,
+                native_english=True,
+            )
+
+        _, rep_talk = _apply_native(
+            direct_talk={3: ("talk-item",), 4: ("talk-char0",), 5: ("talk-char3",)}
+        )
+        self.assertEqual(rep_talk["records"][3]["max_line_width"], 190)
+        self.assertEqual(rep_talk["records"][4]["max_line_width"], 190)
+        self.assertEqual(rep_talk["records"][5]["max_line_width"], 190)
+
+        for tid, label in ((3, "item"), (4, "char0"), (5, "char3")):
+            for kw_name, extra in (
+                ("direct_box", {}),
+                ("direct_cg", {"direct_cg_widths": {tid: 192}}),
+                ("direct_helpbox", {}),
+            ):
+                with self.subTest(case="apply-non-talk-fail", kind=label, surface=kw_name):
+                    with self.assertRaisesRegex(TextWidthContractError, r"200px, exceeding 192px"):
+                        _apply_native(**{kw_name: {tid: (f"{kw_name}-{label}",)}, **extra})
+
+        # 4. Native font lacking 0x81: Talk still accepts [TAB] inside [Item]/[Char*] at 6px,
+        #    while Box/CG/HelpBox reject the missing U+0081 glyph (matching direct [TAB] behavior).
+        ascii_no_81 = {code: 8 for code in range(0x20, 0x7F)}
+        en_no_81 = WidthMetrics(
+            locale="en",
+            style="talk",
+            ascii_widths=ascii_no_81,
+            cjk_widths={},
+            native_english=True,
+        )
+        bounds_no_81 = compute_substitution_bounds(
+            ROOT,
+            metrics=en_no_81,
+            target_payloads=payloads,
+            character_name_ids=(2,),
+            item_name_ids=(1,),
+        )
+        st_talk_no_81 = validate_payload_width(
+            item_msg,
+            metrics=en_no_81,
+            max_pixels=240,
+            source_name="talk-no-81",
+            renderer=TextRenderer.TALK,
+            substitution_bounds=bounds_no_81,
+        )
+        self.assertEqual(st_talk_no_81["max_line_width"], 190)
+        with self.assertRaisesRegex(TextWidthContractError, r"U\+0081.*absent"):
+            validate_payload_width(
+                item_msg,
+                metrics=en_no_81,
+                max_pixels=240,
+                source_name="box-no-81",
+                renderer=TextRenderer.BOX,
+                substitution_bounds=bounds_no_81,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

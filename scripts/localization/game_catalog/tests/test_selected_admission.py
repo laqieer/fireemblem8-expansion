@@ -8342,6 +8342,396 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                     )
                     self.assertIn(1, robs["direct_talk"])
 
+    def test_pr531_review_6366198650_local_primitive_shadow_mutations(self):
+        """PR #531 Review 6366198650 finding 4941896817: resolve selected definitions before primitive exemptions."""
+        (ROOT / "build").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="fe8-r6366198650-", dir=ROOT / "build") as tmp:
+            work = Path(tmp)
+            u_ev = work / "ev_shadow.c"
+            u_other = work / "other_shadow.c"
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/ev_shadow.c",
+                        source_path=u_ev,
+                        object_path=work / "ev_shadow.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/other_shadow.c",
+                        source_path=u_other,
+                        object_path=work / "other_shadow.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                ],
+            )
+            ev_hdr = (
+                '#include "global.h"\n'
+                '#include "event.h"\n'
+                '#include "eventscript.h"\n'
+                '#include "EAstdlib.h"\n'
+            )
+            u_other.write_text('#include "global.h"\nvoid DummyOther6366(void) {}\n', encoding="ascii")
+
+            # (1a) Local `static void Decompress` writing gEventSlots[0xC] directly after SVAL(EVT_SLOT_C, 1):
+            #      MUST invalidate stale 1 in _build_asmc_safe_checker AND reject raw Slot-C write in
+            #      _build_slot_c_callback_resolver instead of exempting "Decompress"!
+            u_ev.write_text(
+                ev_hdr
+                + "static void Decompress(void) { gEventSlots[0xC] = 2; }\n"
+                + "static void HelperCallsLocalDecompress(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    Decompress();\n"
+                + "}\n"
+                + "CONST_DATA EventScr gEvLocalDecompressRawSlotC[] = {\n"
+                + "    SVAL(EVT_SLOT_C, 1)\n"
+                + "    ASMC(HelperCallsLocalDecompress)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(
+                CompiledInputError,
+                r"Decompress writes gEventSlots\[0xC\] directly without SetEventSlotC",
+            ):
+                validate_compiled_references(ctx, target_count=4, return_renderer_observations=True)
+
+            # (1b) Slot-C callback combining SetEventSlotC(1) with local `static void Decompress`
+            #      that writes gEventSlots[0xC] = 2 directly: _build_slot_c_callback_resolver MUST
+            #      traverse local Decompress and fail closed instead of skipping it!
+            u_ev.write_text(
+                ev_hdr
+                + "static void Decompress(void) { gEventSlots[0xC] = 2; }\n"
+                + "static void SlotCCbCallsLocalDecompress(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    SetEventSlotC(1);\n"
+                + "    Decompress();\n"
+                + "}\n"
+                + "CONST_DATA EventScr gEvSlotCCbLocalDecompress[] = {\n"
+                + "    ASMC(SlotCCbCallsLocalDecompress)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(
+                CompiledInputError,
+                r"Decompress writes gEventSlots\[0xC\] directly without SetEventSlotC",
+            ):
+                validate_compiled_references(ctx, target_count=4, return_renderer_observations=True)
+
+            # (1c) Local `static void Decompress` calling SetEventSlotC(2) after SVAL(EVT_SLOT_C, 1):
+            #      MUST qualify target 2 (NOT preserve stale 1 only) and reject out-of-range 99!
+            u_ev.write_text(
+                ev_hdr
+                + "static void Decompress(void) { SetEventSlotC(2); }\n"
+                + "static void HelperCallsLocalDecompressSet(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    Decompress();\n"
+                + "}\n"
+                + "CONST_DATA EventScr gEvLocalDecompressSetSlotC[] = {\n"
+                + "    SVAL(EVT_SLOT_C, 1)\n"
+                + "    ASMC(HelperCallsLocalDecompressSet)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+            conts, _, robs = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            self.assertIn(2, conts)
+            self.assertIn(2, robs["direct_talk"])
+
+            u_ev.write_text(
+                ev_hdr
+                + "static void Decompress(void) { SetEventSlotC(99); }\n"
+                + "static void HelperCallsLocalDecompressSetBad(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    Decompress();\n"
+                + "}\n"
+                + "CONST_DATA EventScr gEvLocalDecompressSetSlotCBad[] = {\n"
+                + "    SVAL(EVT_SLOT_C, 1)\n"
+                + "    ASMC(HelperCallsLocalDecompressSetBad)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, r"99|0x0063"):
+                validate_compiled_references(ctx, target_count=4, return_renderer_observations=True)
+
+            # (1d) Local `static void Decompress` mutating gEventSlotQueue between SENQUEUE1 and SDEQUEUE:
+            #      MUST NOT preserve stale queued 1; MUST fail closed with unreconstructable queue mutation!
+            u_ev.write_text(
+                ev_hdr
+                + "static void Decompress(void) { SlotQueuePush(99); }\n"
+                + "static void HelperCallsLocalDecompressQueue(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    Decompress();\n"
+                + "}\n"
+                + "CONST_DATA EventScr gEvLocalDecompressQueue[] = {\n"
+                + "    SVAL(EVT_SLOT_D, 0)\n"
+                + "    SVAL(EVT_SLOT_1, 1)\n"
+                + "    SENQUEUE1\n"
+                + "    ASMC(HelperCallsLocalDecompressQueue)\n"
+                + "    SDEQUEUE(EVT_SLOT_2)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(CompiledInputError, "unreconstructable queue mutation"):
+                validate_compiled_references(ctx, target_count=4)
+
+            # (1e) Non-stock global `void Decompress` in another TU writing gEventSlots[0xC] directly:
+            #      MUST also resolve and reject!
+            u_other.write_text(
+                ev_hdr + "void Decompress(const void *src, void *dst) { (void)src; (void)dst; gEventSlots[0xC] = 2; }\n",
+                encoding="ascii",
+            )
+            u_ev.write_text(
+                ev_hdr
+                + '#include "bmlib.h"\n'
+                + "static void HelperCallsGlobalDecompress(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    Decompress((const void *)0, (void *)0);\n"
+                + "}\n"
+                + "CONST_DATA EventScr gEvGlobalCustomDecompress[] = {\n"
+                + "    SVAL(EVT_SLOT_C, 1)\n"
+                + "    ASMC(HelperCallsGlobalDecompress)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+            with self.assertRaisesRegex(
+                CompiledInputError,
+                r"Decompress writes gEventSlots\[0xC\] directly without SetEventSlotC",
+            ):
+                validate_compiled_references(ctx, target_count=4, return_renderer_observations=True)
+
+            # (1f) Positive control: real stock src/bmlib.c:Decompress preserves Slot-C and queue
+            #      AND is admitted inside a SetEventSlotC callback, while a local non-mutating
+            #      `static void Decompress(void) {}` also passes!
+            ctx_stock = _write_context(
+                work / "ctx_stock.json",
+                [
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/ev_shadow.c",
+                        source_path=u_ev,
+                        object_path=work / "ev_shadow.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/bmlib.c",
+                        source_path=ROOT / "src/bmlib.c",
+                        object_path=work / "bmlib.o",
+                    ),
+                ],
+            )
+            u_ev.write_text(
+                ev_hdr
+                + '#include "bmlib.h"\n'
+                + "static void SafeStockDecompressCb(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    Decompress((const void *)0, (void *)0);\n"
+                + "}\n"
+                + "static void SafeStockDecompressSlotCCb(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    Decompress((const void *)0, (void *)0);\n"
+                + "    SetEventSlotC(3);\n"
+                + "}\n"
+                + "CONST_DATA EventScr gEvStockDecompressSlotC[] = {\n"
+                + "    SVAL(EVT_SLOT_C, 1)\n"
+                + "    ASMC(SafeStockDecompressCb)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n"
+                + "CONST_DATA EventScr gEvStockDecompressQueue[] = {\n"
+                + "    SVAL(EVT_SLOT_D, 0)\n"
+                + "    SVAL(EVT_SLOT_1, 2)\n"
+                + "    SENQUEUE1\n"
+                + "    ASMC(SafeStockDecompressCb)\n"
+                + "    SDEQUEUE(EVT_SLOT_2)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n"
+                + "CONST_DATA EventScr gEvStockDecompressCbProducer[] = {\n"
+                + "    ASMC(SafeStockDecompressSlotCCb)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+            conts_s, _, robs_s = validate_compiled_references(
+                ctx_stock, target_count=4, return_renderer_observations=True
+            )
+            self.assertIn(1, conts_s)
+            self.assertIn(2, conts_s)
+            self.assertIn(3, conts_s)
+            self.assertIn(3, robs_s["direct_talk"])
+
+            # (1g) Local non-mutating `static void Decompress(void) {}` preserves Slot-C and queue.
+            u_other.write_text('#include "global.h"\nvoid DummyOther6366(void) {}\n', encoding="ascii")
+            u_ev.write_text(
+                ev_hdr
+                + "static void Decompress(void) {}\n"
+                + "static void SafeLocalDecompressCb(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    Decompress();\n"
+                + "}\n"
+                + "CONST_DATA EventScr gEvLocalNoopDecompressSlotC[] = {\n"
+                + "    SVAL(EVT_SLOT_C, 1)\n"
+                + "    ASMC(SafeLocalDecompressCb)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n"
+                + "CONST_DATA EventScr gEvLocalNoopDecompressQueue[] = {\n"
+                + "    SVAL(EVT_SLOT_D, 0)\n"
+                + "    SVAL(EVT_SLOT_1, 2)\n"
+                + "    SENQUEUE1\n"
+                + "    ASMC(SafeLocalDecompressCb)\n"
+                + "    SDEQUEUE(EVT_SLOT_2)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+            conts_ln, _, _ = validate_compiled_references(
+                ctx, target_count=4, return_renderer_observations=True
+            )
+            self.assertIn(1, conts_ln)
+            self.assertIn(2, conts_ln)
+
+            # (1h) Overridden logical_source="src/bmlib.c" pointing to a non-canonical file
+            #      whose global Decompress writes gEventSlots[0xC] MUST NOT get stock exemption!
+            u_bmlib_ov = work / "bmlib_override.c"
+            u_bmlib_ov.write_text(
+                ev_hdr
+                + "void Decompress(const void *src, void *dst) { (void)src; (void)dst; gEventSlots[0xC] = 2; }\n",
+                encoding="ascii",
+            )
+            u_ev.write_text(
+                ev_hdr
+                + '#include "bmlib.h"\n'
+                + "static void HelperCallsOverriddenBmlib(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    Decompress((const void *)0, (void *)0);\n"
+                + "}\n"
+                + "CONST_DATA EventScr gEvOverriddenBmlib[] = {\n"
+                + "    SVAL(EVT_SLOT_C, 1)\n"
+                + "    ASMC(HelperCallsOverriddenBmlib)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+            ctx_ov = _write_context(
+                work / "ctx_ov.json",
+                [
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/ev_shadow.c",
+                        source_path=u_ev,
+                        object_path=work / "ev_shadow.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                    _unit_dict(
+                        self.compiler,
+                        logical_source="src/bmlib.c",
+                        source_path=u_bmlib_ov,
+                        object_path=work / "bmlib_ov.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                ],
+            )
+            with self.assertRaisesRegex(
+                CompiledInputError,
+                r"Decompress writes gEventSlots\[0xC\] directly without SetEventSlotC",
+            ):
+                validate_compiled_references(ctx_ov, target_count=4, return_renderer_observations=True)
+
+            # (1i) Direct observation check: even canonical src/bmlib.c:Decompress fails closed
+            #      if its observation records direct Slot-C or direct queue mutations!
+            from scripts.localization.game_catalog.compiled_inputs import (
+                _build_asmc_safe_checker,
+                _build_slot_c_callback_resolver,
+            )
+
+            caller_obs = {
+                "logical_source": "src/caller.c",
+                "selected_source": "src/caller.c",
+                "local_defined_functions": ["MyCb"],
+                "global_defined_functions": [],
+                "function_calls": {"MyCb": ["Decompress"]},
+                "event_slot_c_calls": [{"caller": "MyCb", "value": 1}],
+            }
+            mut_bmlib_obs = {
+                "logical_source": "src/bmlib.c",
+                "selected_source": "src/bmlib.c",
+                "selected_source_is_canonical": True,
+                "local_defined_functions": [],
+                "global_defined_functions": ["Decompress"],
+                "function_calls": {"Decompress": ["func_lut"]},
+                "indirect_call_functions": ["Decompress"],
+                "queue_mutating_functions": ["Decompress"],
+                "slot_c_mutating_functions": ["Decompress"],
+                "direct_queue_mutating_functions": ["Decompress"],
+                "direct_slot_c_mutating_functions": ["Decompress"],
+                "raw_slot_c_mutating_functions": ["Decompress"],
+            }
+            q_chk = _build_asmc_safe_checker(
+                [caller_obs, mut_bmlib_obs], mutating_field="queue_mutating_functions"
+            )
+            sc_chk = _build_asmc_safe_checker(
+                [caller_obs, mut_bmlib_obs], mutating_field="slot_c_mutating_functions"
+            )
+            self.assertFalse(q_chk(0, "MyCb"))
+            self.assertFalse(sc_chk(0, "MyCb"))
+            cb_res = _build_slot_c_callback_resolver([caller_obs, mut_bmlib_obs])
+            with self.assertRaisesRegex(CompiledInputError, r"writes gEventSlots\[0xC\] directly"):
+                cb_res(0, "MyCb")
+
 
 if __name__ == "__main__":
     unittest.main()
