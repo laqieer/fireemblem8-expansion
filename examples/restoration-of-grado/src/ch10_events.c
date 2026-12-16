@@ -147,14 +147,19 @@ void GradoCh10_ApplyTruthChoice(u16 choice)
 void GradoCh10_RecordClear(void)
 {
     u16 existing = GRADO_TRUTH_UNSET;
+    u16 alreadyClear = 0;
 
     if (!CheckFlag(EVFLAG_TMP(19)))
         GradoCh10_WithdrawWeiss();
     if (GradoState_ReadSymbol(GRADO_STATE_TRUTH, GRADO_CHAPTER_CH10, &existing)
         != GRADO_STATE_VALUE_VALID || existing == GRADO_TRUTH_UNSET)
         GradoCh10_ApplyTruthChoice(GRADO_TRUTH_LIMITED);
-    gPlaySt.partyGoldAmount += 500;
-    GradoState_WriteSymbol(GRADO_FLAG_CH10_CLEAR, GRADO_CHAPTER_CH10, 1);
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH10_CLEAR, GRADO_CHAPTER_CH10, &alreadyClear)
+        != GRADO_STATE_VALUE_VALID || alreadyClear == 0)
+    {
+        gPlaySt.partyGoldAmount += 500;
+        GradoState_WriteSymbol(GRADO_FLAG_CH10_CLEAR, GRADO_CHAPTER_CH10, 1);
+    }
 }
 
 void GradoCh10_SelectPendingTruth(u16 choice)
@@ -206,6 +211,9 @@ static CONST_DATA struct MenuDef sGradoCh10ConfirmMenuDef = { .rect = { 10, 6, 1
 static void GradoCh10_EnsureDisplayVisible(void) { SetDispEnable(1, 1, 1, 1, 1); SetBlendConfig(0, 0, 0, 0); }
 static void GradoCh10_StartTruthMenu(ProcPtr proc) { sGradoCh10PendingTruth = GRADO_TRUTH_UNSET; StartMenu(&sGradoCh10TruthMenuDef, proc); }
 static void GradoCh10_StartConfirmMenu(ProcPtr proc) { StartMenu(&sGradoCh10ConfirmMenuDef, proc); }
+static void GradoCh10_SlotCAliveWitnesses(void) { gEventSlots[EVT_SLOT_C] = (u32)GradoCh10_CountAliveWitnesses(); }
+static void GradoCh10_SlotCPendingTruth(void) { gEventSlots[EVT_SLOT_C] = sGradoCh10PendingTruth; }
+static void GradoCh10_ForceSealedCollapse(void) { GradoCh10_ApplyTruthChoice(GRADO_TRUTH_SEALED); }
 static void GradoCh10_ReadCommittedTruth(void)
 {
     u16 cur = GRADO_TRUTH_LIMITED;
@@ -258,15 +266,49 @@ static CONST_DATA EventScr EventScr_GradoCh10_Turn4Phantom[] = {
 
 static CONST_DATA EventScr EventScr_GradoCh10_Ending[] = {
     MUSC(SONG_VICTORY)
-    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH10_CHOICE_TRUTH_PROMPT) TEXTEND REMA
+    ASMC(GradoCh10_SlotCAliveWitnesses)
+    BNE(0x14, EVT_SLOT_C, EVT_SLOT_0)
+    /* All 3 witnesses lost: skip the 3-way choice menu and explicitly commit forced SEALED. */
+    EVBIT_MODIFY(0x1)
     EVBIT_F(2)
-    ASMC(GradoCh10_EnsureDisplayVisible)
+    CHECK_EVBIT(8)
+    BEQ(0x16, EVT_SLOT_C, EVT_SLOT_0)
     FADU(16)
+LABEL(0x16)
+    ASMC(GradoCh10_EnsureDisplayVisible)
+    ASMC(GradoCh10_ForceSealedCollapse)
+    EVBIT_MODIFY(0x0)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH10_CHOICE_TRUTH_SEALED) TEXTEND REMA
+    GOTO(0x3)
+LABEL(0x14)
+    TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH10_CHOICE_TRUTH_PROMPT) TEXTEND REMA
+    /* Lock no-skip (EVBIT_MODIFY(0x1)) across choice, confirmation text, and Yes/No loop (ch02 pattern). */
+    EVBIT_MODIFY(0x1)
+    EVBIT_F(2)
+    CHECK_EVBIT(8)
+    BEQ(0x11, EVT_SLOT_C, EVT_SLOT_0)
+    FADU(16)
+LABEL(0x11)
+    ASMC(GradoCh10_EnsureDisplayVisible)
 LABEL(0x10)
     ASMC(GradoCh10_StartTruthMenu)
+    ASMC(GradoCh10_SlotCPendingTruth)
+    SVAL(EVT_SLOT_1, GRADO_TRUTH_FULL)
+    BNE(0x12, EVT_SLOT_C, EVT_SLOT_1)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_CHOICE_CH10_TRUTH_FULL_CONFIRM) TEXTEND REMA
+    GOTO(0x13)
+LABEL(0x12)
+    SVAL(EVT_SLOT_1, GRADO_TRUTH_SEALED)
+    BNE(0x15, EVT_SLOT_C, EVT_SLOT_1)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_CHOICE_CH10_TRUTH_SEALED_CONFIRM) TEXTEND REMA
+    GOTO(0x13)
+LABEL(0x15)
+    TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_CHOICE_CH10_TRUTH_LIMITED_CONFIRM) TEXTEND REMA
+LABEL(0x13)
     ASMC(GradoCh10_StartConfirmMenu)
     BEQ(0x10, EVT_SLOT_C, EVT_SLOT_0)
     ASMC(GradoCh10_ReadCommittedTruth)
+    EVBIT_MODIFY(0x0)
     SVAL(EVT_SLOT_1, GRADO_TRUTH_FULL)
     BNE(0x1, EVT_SLOT_C, EVT_SLOT_1)
     TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH10_CHOICE_TRUTH_FULL) TEXTEND REMA

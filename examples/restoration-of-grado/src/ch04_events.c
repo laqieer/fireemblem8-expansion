@@ -44,17 +44,6 @@ extern CONST_DATA EventListScr EventScr_CommonPrep[];
  *   - Easy/Normal/Hard finite R1 (chasm (17,6), T3/T5/T7) & R2 (granary (9,0), T4)
  */
 
-static int GradoCh04_IsEasyMode(void)
-{
-    return ((gPlaySt.chapterStateBits & PLAY_FLAG_HARD) == 0
-        && (gPlaySt.chapterStateBits & PLAY_FLAG_TUTORIAL) != 0);
-}
-
-static int GradoCh04_IsHardMode(void)
-{
-    return (gPlaySt.chapterStateBits & PLAY_FLAG_HARD) != 0;
-}
-
 static const struct UnitDefinition sGradoCh04PlayerDeploySlots[] = {
     { .charIndex = GRADO_CHAR_AMELIA,  .classIndex = CLASS_RECRUIT,      .allegiance = FACTION_ID_BLUE, .level = 1, .xPosition = 2, .yPosition = 4, .items = { ITEM_LANCE_IRON, ITEM_VULNERARY } },
     { .charIndex = GRADO_CHAR_DUESSEL, .classIndex = CLASS_GREAT_KNIGHT, .allegiance = FACTION_ID_BLUE, .level = 8, .xPosition = 3, .yPosition = 4, .items = { ITEM_LANCE_STEEL, ITEM_AXE_STEEL, ITEM_VULNERARY } },
@@ -100,13 +89,13 @@ static const struct UnitDefinition sGradoCh04EnemiesNormal[] = {
 };
 
 static const struct UnitDefinition sGradoCh04EnemiesEasy[] = {
-    { .charIndex = GRADO_CHAR_CH04_GUARD_TROOP,   .classIndex = CLASS_FIGHTER,   .allegiance = FACTION_ID_RED, .level = 4, .xPosition = 8,  .yPosition = 2, .items = { ITEM_AXE_IRON }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_CH04_GUARD_TROOP,   .classIndex = CLASS_MERCENARY, .allegiance = FACTION_ID_RED, .level = 4, .xPosition = 10, .yPosition = 2, .itemDrop = TRUE, .items = { ITEM_SWORD_IRON, ITEM_VULNERARY }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_CH04_GUARD_TROOP,   .classIndex = CLASS_SOLDIER,   .allegiance = FACTION_ID_RED, .level = 3, .xPosition = 8,  .yPosition = 1, .items = { ITEM_LANCE_IRON }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
-    { .charIndex = GRADO_CHAR_CH04_CHASM_MONSTER, .classIndex = CLASS_REVENANT,  .allegiance = FACTION_ID_RED, .level = 3, .xPosition = 16, .yPosition = 4, .items = { ITEM_MONSTER_ROTTENCLW }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_CH04_CHASM_MONSTER, .classIndex = CLASS_REVENANT,  .allegiance = FACTION_ID_RED, .level = 4, .xPosition = 15, .yPosition = 6, .items = { ITEM_MONSTER_ROTTENCLW }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_CH04_CHASM_MONSTER, .classIndex = CLASS_BAEL,      .allegiance = FACTION_ID_RED, .level = 4, .xPosition = 16, .yPosition = 8, .items = { ITEM_MONSTER_SHARPCLAW }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
-    { .charIndex = GRADO_CHAR_CH04_GUARD_TROOP,   .classIndex = CLASS_ARCHER,    .allegiance = FACTION_ID_RED, .level = 4, .xPosition = 10, .yPosition = 1, .items = { ITEM_BOW_IRON }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH04_GUARD_TROOP,   .classIndex = CLASS_FIGHTER,   .allegiance = FACTION_ID_RED, .level = 4, .autolevel = TRUE, .xPosition = 8,  .yPosition = 2, .items = { ITEM_AXE_IRON }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH04_GUARD_TROOP,   .classIndex = CLASS_MERCENARY, .allegiance = FACTION_ID_RED, .level = 4, .autolevel = TRUE, .xPosition = 10, .yPosition = 2, .itemDrop = TRUE, .items = { ITEM_SWORD_IRON, ITEM_VULNERARY }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH04_GUARD_TROOP,   .classIndex = CLASS_SOLDIER,   .allegiance = FACTION_ID_RED, .level = 3, .autolevel = TRUE, .xPosition = 8,  .yPosition = 1, .items = { ITEM_LANCE_IRON }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH04_CHASM_MONSTER, .classIndex = CLASS_REVENANT,  .allegiance = FACTION_ID_RED, .level = 3, .autolevel = TRUE, .xPosition = 16, .yPosition = 4, .items = { ITEM_MONSTER_ROTTENCLW }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH04_CHASM_MONSTER, .classIndex = CLASS_REVENANT,  .allegiance = FACTION_ID_RED, .level = 4, .autolevel = TRUE, .xPosition = 15, .yPosition = 6, .items = { ITEM_MONSTER_ROTTENCLW }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH04_CHASM_MONSTER, .classIndex = CLASS_BAEL,      .allegiance = FACTION_ID_RED, .level = 4, .autolevel = TRUE, .xPosition = 16, .yPosition = 8, .items = { ITEM_MONSTER_SHARPCLAW }, .ai = { AI_A_00, AI_B_00, 0, 0 } },
+    { .charIndex = GRADO_CHAR_CH04_GUARD_TROOP,   .classIndex = CLASS_ARCHER,    .allegiance = FACTION_ID_RED, .level = 4, .autolevel = TRUE, .xPosition = 10, .yPosition = 1, .items = { ITEM_BOW_IRON }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
     { .charIndex = GRADO_CHAR_BOSS_CH04_HAGEN,    .classIndex = CLASS_FIGHTER,   .allegiance = FACTION_ID_RED, .level = 8, .xPosition = 9, .yPosition = 1, .itemDrop = TRUE, .items = { ITEM_AXE_STEEL, ITEM_VULNERARY }, .ai = { AI_A_03, AI_B_03, 0, 0 } },
     { 0 },
 };
@@ -175,7 +164,7 @@ void GradoCh04_InitOpeningState(void)
         LoadUnits(sGradoCh04NpcUnits);
 
     if (GetUnitFromCharId(GRADO_CHAR_BOSS_CH04_HAGEN) == NULL)
-        LoadUnits(GradoCh04_IsEasyMode() ? sGradoCh04EnemiesEasy : sGradoCh04EnemiesNormal);
+        Grado_LoadEnemyUnits(Grado_IsEasyMode() ? sGradoCh04EnemiesEasy : sGradoCh04EnemiesNormal);
 
     gPlaySt.xCursor = 2;
     gPlaySt.yCursor = 4;
@@ -221,12 +210,14 @@ void GradoCh04_OpenChest(void)
 
     if (GradoState_ReadSymbol(GRADO_FLAG_CH04_CHEST, CHAPTER_L_4, &opened)
         == GRADO_STATE_VALUE_VALID && opened != 0)
+    {
+        gEventSlots[EVT_SLOT_C] = 0;
         return;
+    }
 
     gPlaySt.partyGoldAmount += 800;
-    if (gActiveUnit != NULL)
-        UnitAddItem(gActiveUnit, MakeNewItem(ITEM_LOCKPICK));
     GradoState_WriteSymbol(GRADO_FLAG_CH04_CHEST, CHAPTER_L_4, 1);
+    gEventSlots[EVT_SLOT_C] = 1;
 }
 
 void GradoCh04_RecordOmenFlag(void)
@@ -243,10 +234,15 @@ void GradoCh04_SwitchBossToAggro(void)
 {
     struct Unit * boss = GetUnitFromCharId(GRADO_CHAR_BOSS_CH04_HAGEN);
 
-    if (boss != NULL && (boss->state & US_DEAD) == 0)
+    if (boss != NULL && (boss->state & (US_DEAD | US_NOT_DEPLOYED)) == 0 && boss->curHP > 0)
     {
         boss->ai1 = AI_A_00;
         boss->ai2 = AI_B_00;
+        gEventSlots[EVT_SLOT_C] = 1;
+    }
+    else
+    {
+        gEventSlots[EVT_SLOT_C] = 0;
     }
     SetFlag(EVFLAG_TMP(15));
 }
@@ -255,7 +251,13 @@ void GradoCh04_CheckBossProximityAggro(void)
 {
     int dx, dy;
 
-    if (!CheckFlag(EVFLAG_TMP(15)) && gActiveUnit != NULL)
+    if (gActiveUnit == NULL || UNIT_FACTION(gActiveUnit) != FACTION_BLUE)
+    {
+        gEventSlots[EVT_SLOT_C] = 0;
+        return;
+    }
+
+    if (!CheckFlag(EVFLAG_TMP(15)))
     {
         dx = gActiveUnit->xPos - 9;
         dy = gActiveUnit->yPos - 1;
@@ -266,7 +268,7 @@ void GradoCh04_CheckBossProximityAggro(void)
     }
 
     /* Check adjacency to tainted cellar (11,2) for GRADO_FLAG_CH04_OMEN. */
-    if (!CheckFlag(EVFLAG_TMP(16)) && gActiveUnit != NULL)
+    if (!CheckFlag(EVFLAG_TMP(16)))
     {
         dx = gActiveUnit->xPos - 11;
         dy = gActiveUnit->yPos - 2;
@@ -306,6 +308,21 @@ int GradoCh04_EvacuateCivilianByPid(u8 pid)
         return 0;
 
     GradoState_RecordRescue(factSym);
+    return 1;
+}
+
+/*
+ * Record an autonomous AI_ACTION_ESCAPE civilian evacuation and queue the
+ * EVAC_SAFE tutorial notice via EVFLAG_TMP(29) so post-action AREA handling
+ * displays it once even after GradoNative_AiEscapeAction clears
+ * gActiveUnit->pCharacterData.
+ */
+int GradoCh04_RecordAutonomousCivilianEscape(u8 pid)
+{
+    if (!GradoCh04_EvacuateCivilianByPid(pid))
+        return 0;
+
+    SetFlag(EVFLAG_TMP(29));
     return 1;
 }
 
@@ -368,6 +385,9 @@ int GradoCh04_ProcessEscapeTileUnit(struct Unit * unit)
                     rescued->state &= ~US_RESCUED;
                     rescued->state |= (US_HIDDEN | US_NOT_DEPLOYED | US_BIT16);
                     rescued->rescue = 0;
+                    if (rescued->pCharacterData != NULL
+                        && rescued->pCharacterData->number == GRADO_CHAR_AMELIA)
+                        SetFlag(EVFLAG_TMP(28));
                 }
             }
             unit->state &= ~US_RESCUING;
@@ -375,17 +395,41 @@ int GradoCh04_ProcessEscapeTileUnit(struct Unit * unit)
         }
 
         unit->state |= (US_HIDDEN | US_NOT_DEPLOYED | US_BIT16);
+        if (unit->pCharacterData != NULL
+            && unit->pCharacterData->number == GRADO_CHAR_AMELIA)
+            SetFlag(EVFLAG_TMP(28));
         return 1;
     }
 
     return 0;
 }
 
+int GradoCh04_IsEvacuationComplete(void)
+{
+    struct Unit * amelia;
+
+    if (gPlaySt.chapterIndex != CHAPTER_L_4
+        || GetBattleMapKind() == BATTLEMAP_KIND_SKIRMISH)
+        return 0;
+
+    if (CheckFlag(EVFLAG_GAMEOVER) || CheckFlag(EVFLAG_WIN))
+        return 0;
+
+    amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    if (amelia == NULL
+        || (amelia->state & US_DEAD) != 0
+        || (amelia->state & US_BIT16) == 0
+        || !CheckFlag(EVFLAG_TMP(28)))
+        return 0;
+
+    return (GradoCh04_CountRemainingBlueUnits() == 0) ? 1 : 0;
+}
+
 void GradoCh04_SpawnReinforceWave1(int turnNumber)
 {
     int flag = 0;
 
-    if (GradoCh04_IsEasyMode())
+    if (Grado_IsEasyMode())
     {
         if (turnNumber != 4)
             return;
@@ -402,16 +446,16 @@ void GradoCh04_SpawnReinforceWave1(int turnNumber)
     if (CheckFlag(flag))
         return;
 
-    Grado_LoadUnitsSafe(GradoCh04_IsHardMode() ? sGradoCh04R1Hard : sGradoCh04R1Normal);
+    Grado_LoadUnitsSafe(Grado_IsHardMode() ? sGradoCh04R1Hard : sGradoCh04R1Normal);
     SetFlag(flag);
 }
 
 void GradoCh04_SpawnReinforceWave2(void)
 {
-    if (GradoCh04_IsEasyMode() || CheckFlag(EVFLAG_TMP(25)))
+    if (Grado_IsEasyMode() || CheckFlag(EVFLAG_TMP(25)))
         return;
 
-    Grado_LoadUnitsSafe(GradoCh04_IsHardMode() ? sGradoCh04R2Hard : sGradoCh04R2Normal);
+    Grado_LoadUnitsSafe(Grado_IsHardMode() ? sGradoCh04R2Hard : sGradoCh04R2Normal);
     SetFlag(EVFLAG_TMP(25));
 }
 
@@ -427,6 +471,7 @@ void GradoCh04_RecordClear(void)
             u->state &= ~(US_HIDDEN | US_NOT_DEPLOYED | US_BIT16);
     }
 
+    SetFlag(EVFLAG_WIN);
     GradoState_WriteSymbol(GRADO_FLAG_CH04_CLEAR, CHAPTER_L_4, 1);
     gGMData.nodes[NODE_ZAHA_WOODS].state = GM_NODE_STATE_VALID;
     gGMData.nodes[NODE_SERAFEW].state = GM_NODE_STATE_VALID | GM_NODE_STATE_CLEARED;
@@ -449,13 +494,38 @@ static void GradoCh04_SlotCEvacTier(void)
         gEventSlots[EVT_SLOT_C] = 0;
 }
 
+/*
+ * Slot C contract for EventScr_GradoCh04_EscapeTile:
+ *   0 = no escape OR unladen/non-civilian blue escape while allies remain (no notice)
+ *   1 = civilian evacuation count increased while allies remain (show EVAC_SAFE notice)
+ *   2 = final player unit exited (trigger EventScr_GradoCh04_Ending)
+ */
 static void GradoCh04_HandleEscapeTileActive(void)
 {
-    int escaped = GradoCh04_ProcessEscapeTileUnit(gActiveUnit);
+    u16 evacBefore = 0;
+    u16 evacAfter = 0;
+    int escaped;
+    int pendingNotice = CheckFlag(EVFLAG_TMP(29)) ? 1 : 0;
+
+    if (pendingNotice)
+        ClearFlag(EVFLAG_TMP(29));
+
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH04_EVAC_COUNT, CHAPTER_L_4, &evacBefore)
+        != GRADO_STATE_VALUE_VALID)
+        evacBefore = 0;
+
+    escaped = GradoCh04_ProcessEscapeTileUnit(gActiveUnit);
+
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH04_EVAC_COUNT, CHAPTER_L_4, &evacAfter)
+        != GRADO_STATE_VALUE_VALID)
+        evacAfter = evacBefore;
+
     if (escaped && GradoCh04_CountRemainingBlueUnits() == 0)
         gEventSlots[EVT_SLOT_C] = 2; /* All player units escaped -> trigger ending! */
+    else if (evacAfter > evacBefore || pendingNotice)
+        gEventSlots[EVT_SLOT_C] = 1; /* Civilian evacuated -> show notice! */
     else
-        gEventSlots[EVT_SLOT_C] = escaped ? 1 : 0;
+        gEventSlots[EVT_SLOT_C] = 0; /* Unladen blue escape (allies remain) or no escape */
 }
 
 static void GradoCh04_SpawnT3(void) { GradoCh04_SpawnReinforceWave1(3); }
@@ -496,7 +566,7 @@ static CONST_DATA EventScr EventScr_GradoCh04_TalkRein[] = {
     ENDA
 };
 
-static CONST_DATA EventScr EventScr_GradoCh04_VisitVillage[] = {
+CONST_DATA EventScr EventScr_GradoCh04_VisitVillage[] = {
     ASMC(GradoCh04_VisitVillage)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH04_VISIT_VILLAGE)
@@ -516,12 +586,16 @@ static CONST_DATA EventScr EventScr_GradoCh04_VisitHouse[] = {
     ENDA
 };
 
-static CONST_DATA EventScr EventScr_GradoCh04_OpenChest[] = {
+CONST_DATA EventScr EventScr_GradoCh04_OpenChest[] = {
     ASMC(GradoCh04_OpenChest)
+    BEQ(0x0, EVT_SLOT_C, EVT_SLOT_0)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH04_CHEST)
     TEXTEND
     REMA
+    SVAL(EVT_SLOT_3, ITEM_LOCKPICK)
+    GIVEITEMTO(CHAR_EVT_ACTIVE_UNIT)
+LABEL(0x0)
     EVBIT_T(7)
     ENDA
 };
@@ -539,10 +613,12 @@ static CONST_DATA EventScr EventScr_GradoCh04_Turn2Warn[] = {
 static CONST_DATA EventScr EventScr_GradoCh04_Turn3BossAndR1[] = {
     ASMC(GradoCh04_SpawnT3)
     ASMC(GradoCh04_SwitchBossToAggro)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH04_BOSS_AGGRO)
     TEXTEND
     REMA
+LABEL(0x1)
     EVBIT_T(7)
     ENDA
 };
@@ -641,6 +717,10 @@ static CONST_DATA EventListScr sGradoCh04MiscEvents[] = {
     END_MAIN
 };
 
+static CONST_DATA EventListScr sGradoCh04EmptyEvents[] = {
+    END_MAIN
+};
+
 static CONST_DATA u8 sGradoCh04Traps[] = { 0 };
 
 CONST_DATA struct ChapterEventGroup gGradoCh04Events = {
@@ -648,9 +728,9 @@ CONST_DATA struct ChapterEventGroup gGradoCh04Events = {
     .characterBasedEvents = sGradoCh04CharacterEvents,
     .locationBasedEvents = sGradoCh04LocationEvents,
     .miscBasedEvents = sGradoCh04MiscEvents,
-    .specialEventsWhenUnitSelected = NULL,
-    .specialEventsWhenDestSelected = NULL,
-    .specialEventsAfterUnitMoved = NULL,
+    .specialEventsWhenUnitSelected = sGradoCh04EmptyEvents,
+    .specialEventsWhenDestSelected = sGradoCh04EmptyEvents,
+    .specialEventsAfterUnitMoved = sGradoCh04EmptyEvents,
     .tutorialEvents = NULL,
     .traps = sGradoCh04Traps,
     .extraTrapsInHard = sGradoCh04Traps,

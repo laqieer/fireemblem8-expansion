@@ -325,63 +325,71 @@ void UnitChangeFaction(struct Unit * unit, int faction)
 /* Mirrors real src/bmunit.c::LoadUnit + UnitLoadStatsFromChracter + UnitAutolevelWExp:
  * copies class baseRanks overridden by non-zero character baseRanks, instantiates items via
  * real MakeNewItem, and autolevels weapon ranks ONLY when uDef->autolevel is TRUE. */
+struct Unit * LoadUnit(const struct UnitDefinition * d)
+{
+    int faction, k;
+    struct Unit * u;
+    if (d == NULL || d->charIndex == 0)
+        return NULL;
+    faction = (d->allegiance == FACTION_ID_BLUE) ? FACTION_BLUE : (d->allegiance == FACTION_ID_GREEN) ? FACTION_GREEN : FACTION_RED;
+    u = (faction == FACTION_BLUE) ? GetUnitFromCharId(d->charIndex) : NULL;
+    if (u == NULL) u = AllocUnitForFaction(faction);
+    EXPECT(u != NULL);
+    u->pCharacterData = &sTestCharData[d->charIndex];
+    u->pClassData = &sTestClassData[d->classIndex];
+    u->level = d->level;
+    u->maxHP = 28;
+    u->curHP = 28;
+    u->pow = 10;
+    u->skl = 10;
+    u->spd = 10;
+    u->def = 8;
+    u->res = 6;
+    u->lck = 5;
+    u->xPos = d->xPosition;
+    u->yPos = d->yPosition;
+    u->ai1 = d->ai[0];
+    u->ai2 = d->ai[1];
+    for (k = 0; k < 8; k++)
+    {
+        u->ranks[k] = u->pClassData->baseRanks[k];
+        if (u->pCharacterData->baseRanks[k] != 0)
+            u->ranks[k] = u->pCharacterData->baseRanks[k];
+    }
+    for (k = 0; k < UNIT_ITEM_COUNT; k++)
+        u->items[k] = 0;
+    for (k = 0; k < 4 && d->items[k] != 0; k++)
+        u->items[k] = (u16)MakeNewItem(d->items[k]);
+    if (d->autolevel)
+    {
+        for (k = 0; k < UNIT_ITEM_COUNT && u->items[k] != 0; k++)
+        {
+            int item = u->items[k];
+            int wType;
+            if (!(GetItemAttributes(item) & IA_REQUIRES_WEXP))
+                continue;
+            if ((GetItemAttributes(item) & IA_WEAPON) && CanUnitUseWeapon(u, item))
+                continue;
+            if ((GetItemAttributes(item) & IA_STAFF) && CanUnitUseStaff(u, item))
+                continue;
+            if (GetItemAttributes(item) & IA_LOCK_ANY)
+                continue;
+            wType = GetItemType(item);
+            if (u->ranks[wType] != 0)
+                u->ranks[wType] = (u8)GetItemRequiredExp(item);
+        }
+    }
+    u->state &= ~(US_DEAD | US_NOT_DEPLOYED | US_UNAVAILABLE);
+    return u;
+}
+
 int LoadUnits(const struct UnitDefinition * defs)
 {
     int idx = 0;
     if (defs == NULL) return 0;
     while (defs[idx].charIndex != 0)
     {
-        const struct UnitDefinition * d = &defs[idx];
-        int faction = (d->allegiance == FACTION_ID_BLUE) ? FACTION_BLUE : (d->allegiance == FACTION_ID_GREEN) ? FACTION_GREEN : FACTION_RED;
-        struct Unit * u = (faction == FACTION_BLUE) ? GetUnitFromCharId(d->charIndex) : NULL;
-        int k;
-        if (u == NULL) u = AllocUnitForFaction(faction);
-        EXPECT(u != NULL);
-        u->pCharacterData = &sTestCharData[d->charIndex];
-        u->pClassData = &sTestClassData[d->classIndex];
-        u->level = d->level;
-        u->maxHP = 28;
-        u->curHP = 28;
-        u->pow = 10;
-        u->skl = 10;
-        u->spd = 10;
-        u->def = 8;
-        u->res = 6;
-        u->lck = 5;
-        u->xPos = d->xPosition;
-        u->yPos = d->yPosition;
-        u->ai1 = d->ai[0];
-        u->ai2 = d->ai[1];
-        for (k = 0; k < 8; k++)
-        {
-            u->ranks[k] = u->pClassData->baseRanks[k];
-            if (u->pCharacterData->baseRanks[k] != 0)
-                u->ranks[k] = u->pCharacterData->baseRanks[k];
-        }
-        for (k = 0; k < UNIT_ITEM_COUNT; k++)
-            u->items[k] = 0;
-        for (k = 0; k < 4 && d->items[k] != 0; k++)
-            u->items[k] = (u16)MakeNewItem(d->items[k]);
-        if (d->autolevel)
-        {
-            for (k = 0; k < UNIT_ITEM_COUNT && u->items[k] != 0; k++)
-            {
-                int item = u->items[k];
-                int wType;
-                if (!(GetItemAttributes(item) & IA_REQUIRES_WEXP))
-                    continue;
-                if ((GetItemAttributes(item) & IA_WEAPON) && CanUnitUseWeapon(u, item))
-                    continue;
-                if ((GetItemAttributes(item) & IA_STAFF) && CanUnitUseStaff(u, item))
-                    continue;
-                if (GetItemAttributes(item) & IA_LOCK_ANY)
-                    continue;
-                wType = GetItemType(item);
-                if (u->ranks[wType] != 0)
-                    u->ranks[wType] = (u8)GetItemRequiredExp(item);
-            }
-        }
-        u->state &= ~(US_DEAD | US_NOT_DEPLOYED | US_UNAVAILABLE);
+        LoadUnit(&defs[idx]);
         idx++;
     }
     return idx;
@@ -849,6 +857,9 @@ int GetStringTextCenteredPos(int x, const char * s) { (void)x; (void)s; return 8
 void Text_InsertDrawString(struct Text * th, int x, int c, const char * s) { (void)th; (void)x; (void)c; (void)s; }
 void InitTextFont(struct Font * f, void * d, int c, int t) { memset(f, 0, sizeof(*f)); f->vramDest = d; f->chr_counter = (u16)c; f->tileref = (u16)t; }
 void SetTextFont(struct Font * f) { gActiveFont = f; }
+u16 gPaletteBuffer[0x200];
+s8 sModifiedPalette;
+int BattleEventEngineExists(void) { return 0; }
 void CopyToPaletteBuffer(const void * s, int b, int sz) { (void)s; (void)b; (void)sz; }
 struct ActiveEventRegistry gActiveEventRegistry;
 void RefreshAllies(void) {}

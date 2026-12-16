@@ -50,6 +50,22 @@ u8 VisitCommandUsability(const struct MenuItemDef * def, int number)
         return MENU_ENABLED;
     }
 
+    /* CH-09 Relief Station (13,3) sits on a Vendor tile in CH09.mar; allow native
+     * Visit once to secure the station (+500G + GRADO_FLAG_CH09_SHOP_OPEN=1), after
+     * which VendorCommandUsability unlocks supplies on the same tile. */
+    if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH09
+        && gActiveUnit != NULL
+        && gActiveUnit->pClassData->number != CLASS_PHANTOM
+        && (gActiveUnit->state & US_HAS_MOVED) == 0
+        && gActiveUnit->xPos == 13
+        && gActiveUnit->yPos == 3
+        && GetAvailableTileEventCommand(13, 3) == TILE_COMMAND_VISIT)
+    {
+        if (IsUnitMagicSealed(gActiveUnit))
+            return MENU_DISABLED;
+        return MENU_ENABLED;
+    }
+
     return GradoNative_VisitCommandUsability(def, number);
 }
 
@@ -73,6 +89,10 @@ u8 UnitActionMenu_CanSeize(const struct MenuItemDef * def, int number)
 
 u8 VendorCommandUsability(const struct MenuItemDef * def, int number)
 {
+    /* CH-09 Relief Station Vendor (13,3) stays closed until secured via Visit (+500G). */
+    if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH09 && !GradoCh09_IsShopOpen())
+        return MENU_NOTSHOWN;
+
     /* CH-15 Rausten Temple Vendor (4,2) closes when CHOICE-RAUSTEN MED == REFUSE clears GRADO_FLAG_CH15_SHOP_OPEN. */
     if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH15 && !GradoCh15_IsShopOpen())
         return MENU_NOTSHOWN;

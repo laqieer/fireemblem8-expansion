@@ -392,6 +392,9 @@ Mourners bearing the coffins at[NL]Grado's delayed imperial funeral.[X]
 ## GRADO_MSG_UI_DESC_ENEMY_CH00_RAIDER
 A masked soldier clinging to[NL]the late emperor's old imperial flag.[X]
 
+## GRADO_MSG_SCN_CH02_RETREAT_DUESSEL_INGRID_ABSENT
+[OpenFarLeft][LoadFace][FID_Duessel]In this battle, of all battles...[NL]The commanding hand falters first...[A][NL2]Amelia, give the orders for me.[....][NL]Fewer will listen...[A][NL2]But you must not stop.[A][OpenMidLeft][LoadFace][FID_Amelia]General! I'll hold the line.[....][NL]I won't let the orders stop here.[A][X]
+
 ## GRADO_MSG_UI_TITLE_CH_01
 A Recruit Returns[X]
 
@@ -894,7 +897,7 @@ Ballistae overlook the highland[NL]camp of Glen's former wyvern guard.[A][X]
 [OpenMidLeft][LoadFace][FID_Cormag]Falk, fly under our banner again.[NL]Grado still needs your wings.[A][OpenRight][LoadFace][FID_GradoFalk]If Glen's brother leads the wing,[NL]my lance is yours.[A][X]
 
 ## GRADO_MSG_SCN_CH07_TALK_FALK_FAIL
-[OpenRight][LoadFace][FID_GradoFalk]Where is Cormag? Without Glen's[NL]blood, I take no orders here.[A][OpenMidLeft][LoadFace][FID_Amelia]He couldn't take the field...[NL]I'm sorry we couldn't reach you.[A][X]
+[OpenRight][LoadFace][FID_GradoFalk]Only Cormag can reason with us.[NL]Bring Glen's brother to speak.[A][OpenMidLeft][LoadFace][FID_Amelia]Understood. I will have Cormag[NL]come speak with you himself.[A][X]
 
 ## GRADO_MSG_SCN_CH07_OMEN_GLORY
 At the command tent, a resonance[NL]hums with hollow martial glory.[A][X]
@@ -980,6 +983,24 @@ Local Autonomy granted: Salt Road[NL]towns govern their own trade.[A][X]
 ## GRADO_MSG_SCN_M3_DEATH_HALRIC
 [OpenLeft][LoadFace][FID_GradoHalric]Keep the road open... for the[NL]townsfolk...[A][X]
 
+## GRADO_MSG_SCN_CH06_CHOICE_RENAIS_PROMPT_NO_FRANZ
+The waystation is held, though[NL]Franz fell on the road.[A][NL2]Grado must still decide what[NL]terms to offer Renais.[A][X]
+
+## GRADO_MSG_SCN_CH07_OPEN_01_TALK_CORMAG_RETIRED
+[OpenMidLeft][LoadFace][FID_Amelia]Cormag is retired. Without him, Oran[NL]will not stand down, nor Falk join.[A][NL2]Watch the ballistae and break[NL]Delvin's command line directly![A][X]
+
+## GRADO_MSG_SCN_CH08_CHOICE_SALTROAD_PROMPT_NO_HALRIC
+The customs post is ours, though[NL]Halric fell before victory.[A][NL2]Merchants and workers still await[NL]Grado's Salt Road decree.[A][X]
+
+## GRADO_MSG_SCN_CH07_TALK_FALK_FAIL_CORMAG_RETIRED
+[OpenRight][LoadFace][FID_GradoFalk]Where is Cormag? Without Glen's[NL]blood, I take no orders here.[A][OpenMidLeft][LoadFace][FID_Amelia]He couldn't take the field...[NL]I'm sorry we couldn't reach you.[A][X]
+
+## GRADO_MSG_UI_NAME_NPC_CH08_CONVOY
+Convoy[X]
+
+## GRADO_MSG_UI_DESC_NPC_CH08_CONVOY
+A grain-and-salt supply convoy[NL]bound for Grado's inland towns.[X]
+
 ## GRADO_MSG_UI_TITLE_CH_09
 Ch.9: The White Tents[X]
 
@@ -1032,37 +1053,37 @@ A false resonance phantom mimicking[NL]Prince Lyon and summoning shades.[X]
 Full Public[X]
 
 ## GRADO_MSG_CHOICE_CH10_TRUTH_FULL_CONFIRM
-Release every wartime record[NL]and accept full responsibility?[X]
+Release every wartime record[NL]and accept full responsibility?[A][X]
 
 ## GRADO_MSG_CHOICE_CH10_TRUTH_LIMITED_LABEL
 Limited Truth[X]
 
 ## GRADO_MSG_CHOICE_CH10_TRUTH_LIMITED_CONFIRM
-Publish core facts while keeping[NL]volatile military names sealed?[X]
+Publish core facts while keeping[NL]volatile military names sealed?[A][X]
 
 ## GRADO_MSG_CHOICE_CH10_TRUTH_SEALED_LABEL
 Seal Records[X]
 
 ## GRADO_MSG_CHOICE_CH10_TRUTH_SEALED_CONFIRM
-Seal the Dark Stone testimony[NL]to prevent immediate unrest?[X]
+Seal the Dark Stone testimony[NL]to prevent immediate unrest?[A][X]
 
 ## GRADO_MSG_CHOICE_CH11_RATION_CAPITAL_LABEL
 Feed Capital[X]
 
 ## GRADO_MSG_CHOICE_CH11_RATION_CAPITAL_CONFIRM
-Direct winter grain to the capital[NL]at the expense of outer towns?[X]
+Direct winter grain to the capital[NL]at the expense of outer towns?[A][X]
 
 ## GRADO_MSG_CHOICE_CH11_RATION_FRONTIER_LABEL
 Feed Frontier[X]
 
 ## GRADO_MSG_CHOICE_CH11_RATION_FRONTIER_CONFIRM
-Send grain first to starving outer[NL]regions and tighten capital rations?[X]
+Send grain first to starving outer[NL]regions and tighten capital rations?[A][X]
 
 ## GRADO_MSG_CHOICE_CH11_RATION_EVEN_LABEL
 Split Evenly[X]
 
 ## GRADO_MSG_CHOICE_CH11_RATION_EVEN_CONFIRM
-Divide the surviving grain evenly[NL]across both capital and frontier?[X]
+Divide the surviving grain evenly[NL]across both capital and frontier?[A][X]
 
 ## GRADO_MSG_SCN_CH09_OPEN_01_NARRATION
 Riots erupt outside the white[NL]medical tents as looters eye[A][NL2]the medicine depot.[A][X]
@@ -1198,6 +1219,15 @@ Recovered 1,500 gold from the[NL]southeastern ruin vault.[A][X]
 
 ## GRADO_MSG_SCN_M4_DEATH_ELNA
 [OpenLeft][LoadFace][FID_GradoElna]Sister Natasha... please tend the[NL]rest of the patients for me...[A][X]
+
+## GRADO_MSG_UI_NAME_NPC_CH09_DOCTOR
+Doctor[X]
+
+## GRADO_MSG_UI_NAME_NPC_CH10_WITNESS
+Witness[X]
+
+## GRADO_MSG_UI_NAME_NPC_CH11_WAGON
+Wagon[X]
 
 ## GRADO_MSG_UI_TITLE_CH_13
 Wyverns No Longer Invade[X]

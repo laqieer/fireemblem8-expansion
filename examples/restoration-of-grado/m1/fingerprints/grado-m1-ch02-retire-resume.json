@@ -7,7 +7,7 @@
         {
           "address": "gPlaySt+0x08",
           "size": 4,
-          "value": "0x000005dc"
+          "value": "0x000007d0"
         },
         {
           "address": "gPlaySt+0x0E",
@@ -47,7 +47,7 @@
         {
           "address": "0x0300525c",
           "size": 1,
-          "value": "0x10"
+          "value": "0x30"
         },
         {
           "address": "0x03005268",

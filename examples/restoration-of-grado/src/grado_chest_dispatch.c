@@ -1,7 +1,10 @@
 #include "global.h"
 
+#include "bm.h"
+#include "bmtrick.h"
 #include "event.h"
 #include "eventinfo.h"
+#include "worldmap.h"
 #include "constants/event-flags.h"
 #include "../include/grado_roster.h"
 
@@ -10,6 +13,9 @@ bool Grado_TryDispatchScriptedChest(s8 x, s8 y)
 {
     const EventScr * scripted = NULL;
     u16 flag = 0;
+
+    if (GetBattleMapKind() == BATTLEMAP_KIND_SKIRMISH)
+        return false;
 
     if (gPlaySt.chapterIndex == GRADO_CHAPTER_CH05)
     {
@@ -55,7 +61,10 @@ bool Grado_TryDispatchScriptedChest(s8 x, s8 y)
 
     if (!CheckFlag(flag))
     {
+        int cid = GetMapChangeIdAt(x, y);
         SetFlag(flag);
+        if (cid >= 0)
+            CallTileChangeEvent((u16)cid);
         CallEvent((const u16 *)scripted, EV_EXEC_CUTSCENE);
     }
     return true;

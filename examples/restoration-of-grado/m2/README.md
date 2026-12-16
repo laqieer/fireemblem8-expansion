@@ -43,11 +43,12 @@ framework builds or archival `fireemblem8.gba` lanes.
   - Duessel, Natasha, Knoll, and Cormag all retire without Game Over across
     `CH-00..CH-04`, persisting `GRADO_STATE_RETREAT_*` across real SRAM save/load;
     only Amelia triggers `EVFLAG_GAMEOVER`.
-  - Trilingual (`en`, `ja`, `zh-Hans`) catalog expanded to **213** AI-LQA-accepted
-    segments (`target_count=214`, `release_target_count=3627`), including localized
-    chapter titles (`titleId 0..4`) and project-authored character descriptions
-    (`descTextId >= 3414`) for all remapped M1+M2 characters, zero missing glyphs,
-    and zero pixel-width overflows (`639/639` native render probes green).
+  - Trilingual (`en`, `ja`, `zh-Hans`) catalog expanded to **214** segments
+    (`target_count=215`, `release_target_count=3628`), including localized
+    chapter titles (`titleId 0..4`), the CH-02 Duessel Ingrid-absent retreat
+    branch, and project-authored character descriptions (`descTextId >= 3414`)
+    for all remapped M1+M2 characters, zero missing glyphs, and zero pixel-width
+    overflows (`642/642` native render probes green).
 
 ## Dependencies and Conflicts
 
@@ -86,7 +87,7 @@ framework builds or archival `fireemblem8.gba` lanes.
   - Native C suite passes all five contracts (`TEST-CH01-MAIN`, `TEST-CH03-MAIN`,
     `TEST-CH04-MAIN`, `TEST-RETREAT-ALL`, `TEST-SOFTLOCK`) including real
     `bmsave.c` SRAM persistence of 4-axis retirements and `GRADO_FLAG_CH04_EVAC_COUNT`.
-  - Release ROM links 3,627 admitted trilingual targets (`fallback=0`,
+  - Release ROM links 3,628 admitted trilingual targets (`fallback=0`,
     `unresolved=0`) into a valid 32 MiB GBA ROM (`GRADO RESTOR`).
   - Live `libmGBA` run clears CH-00 organically from blank SRAM into `CHAPTER_L_1`
     with non-blank localized Grado CH-01 title pixels in BG0 VRAM (`0x06005000 == 0`,
