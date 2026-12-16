@@ -17147,7 +17147,7 @@ class _ResolvedElfProgram:
     def effective_unit_defined_fns(
         self, observations: Sequence[Mapping[str, Any]]
     ) -> list[tuple[str, frozenset[str]]]:
-        """Return per-unit defined functions excluding overridden weak external definitions."""
+        """Return per-unit defined functions excluding overridden weak or ambiguous external definitions."""
         result: list[tuple[str, frozenset[str]]] = []
         for oi, obs in enumerate(observations):
             local_fns = set(obs.get("local_defined_functions", ()))
@@ -17156,7 +17156,8 @@ class _ResolvedElfProgram:
                 eff_fns = local_fns | {
                     gfn
                     for gfn in global_fns
-                    if not self.is_overridden_weak_function(oi, obs, gfn)
+                    if gfn not in self.ambiguous_global_functions
+                    and not self.is_overridden_weak_function(oi, obs, gfn)
                 }
             else:
                 eff_fns = set(obs.get("defined_functions", ()))
@@ -17436,7 +17437,8 @@ def _build_slot_c_callback_resolver(
         g_fns = {
             fn
             for fn in obs.get("global_defined_functions", ())
-            if not elf.is_overridden_weak_function(obs_idx, obs, fn)
+            if fn not in elf.ambiguous_global_functions
+            and not elf.is_overridden_weak_function(obs_idx, obs, fn)
         }
         unit_local_fns[obs_idx] = l_fns
         unit_global_fns[obs_idx] = g_fns
@@ -17575,7 +17577,15 @@ def _build_slot_c_callback_resolver(
             for callee in callees:
                 if callee in _SAFE_NON_SLOT_C_RUNTIME_SYMBOLS:
                     continue
-                if callee in unit_local_fns[cur_oi] or callee in unit_global_fns[cur_oi]:
+                if callee in unit_local_fns[cur_oi]:
+                    if (cur_oi, callee) not in visited_fns:
+                        queue_fns.append((cur_oi, callee))
+                elif callee in elf.ambiguous_global_functions:
+                    raise CompiledInputError(
+                        f"{observations[cur_oi]['selected_source']}: "
+                        f"{elf.ambiguous_global_functions[callee]} (called from callback {cur_fn})"
+                    )
+                elif callee in unit_global_fns[cur_oi]:
                     if (cur_oi, callee) not in visited_fns:
                         queue_fns.append((cur_oi, callee))
                 elif callee in global_fn_def_units:
@@ -17590,6 +17600,15 @@ def _build_slot_c_callback_resolver(
         return collected
 
     def _resolve(consumer_obs_idx: int, asmc: str | None) -> list[tuple[str, int]]:
+        if (
+            asmc
+            and asmc not in unit_local_fns[consumer_obs_idx]
+            and asmc in elf.ambiguous_global_functions
+        ):
+            raise CompiledInputError(
+                f"{observations[consumer_obs_idx]['selected_source']}: "
+                f"{elf.ambiguous_global_functions[asmc]} (called as event Slot-C callback {asmc})"
+            )
         if not all_recs and not any(unit_raw_slot_c_mutators.values()):
             return []
         selected: list[tuple[int, Mapping[str, Any]]] | None = None
@@ -19972,8 +19991,10 @@ def _build_asmc_safe_checker(
     observations: Sequence[Mapping[str, Any]],
     *,
     mutating_field: str,
+    elf_program: _ResolvedElfProgram | None = None,
 ):
     """Return (consumer_obs_idx, fn_name) -> True iff fn_name is proven free of `mutating_field`."""
+    elf = elf_program if elf_program is not None else _resolve_program_elf_symbols(observations)
     safe_runtime_callees = (
         _SAFE_NON_QUEUE_RUNTIME_SYMBOLS
         if mutating_field == "queue_mutating_functions"
@@ -19985,7 +20006,12 @@ def _build_asmc_safe_checker(
     unit_mutators: dict[int, set[str]] = {}
     for oi, obs in enumerate(observations):
         l_fns = set(obs.get("local_defined_functions", ()))
-        g_fns = set(obs.get("global_defined_functions", ()))
+        g_fns = {
+            fn
+            for fn in obs.get("global_defined_functions", ())
+            if fn not in elf.ambiguous_global_functions
+            and not elf.is_overridden_weak_function(oi, obs, fn)
+        }
         unit_local_fns[oi] = l_fns
         unit_global_fns[oi] = g_fns
         for fn in g_fns:
@@ -20154,8 +20180,12 @@ def validate_compiled_references(
                 f"is overridden by incompatible strong definition in {elf_sym_winner[_ov_sym][1]}"
             )
 
-    asmc_queue_safe = _build_asmc_safe_checker(observations, mutating_field="queue_mutating_functions")
-    asmc_slot_c_safe = _build_asmc_safe_checker(observations, mutating_field="slot_c_mutating_functions")
+    asmc_queue_safe = _build_asmc_safe_checker(
+        observations, mutating_field="queue_mutating_functions", elf_program=elf_program
+    )
+    asmc_slot_c_safe = _build_asmc_safe_checker(
+        observations, mutating_field="slot_c_mutating_functions", elf_program=elf_program
+    )
     unit_uncond_slot_c = {
         oi: set(obs.get("unconditional_slot_c_functions", ()))
         for oi, obs in enumerate(observations)
@@ -20165,12 +20195,17 @@ def validate_compiled_references(
         for oi, obs in enumerate(observations)
     }
     unit_global_fns_u = {
-        oi: set(obs.get("global_defined_functions", ()))
+        oi: {
+            fn
+            for fn in obs.get("global_defined_functions", ())
+            if fn not in ambiguous_global_functions
+            and not _is_overridden_weak_function(oi, obs, fn)
+        }
         for oi, obs in enumerate(observations)
     }
     global_uncond_slot_c_units: dict[str, list[int]] = {}
-    for oi, obs in enumerate(observations):
-        for fn in obs.get("global_defined_functions", ()):
+    for oi, g_fns in unit_global_fns_u.items():
+        for fn in g_fns:
             global_uncond_slot_c_units.setdefault(fn, []).append(oi)
 
     def asmc_slot_c_uncond(consumer_oi: int, fn_name: str | None) -> bool:

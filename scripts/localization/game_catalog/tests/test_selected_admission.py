@@ -7997,6 +7997,351 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                         [],
                     )
 
+    def test_pr531_review_6364777985_weak_asmc_safe_and_unconditional_overrides(self):
+        """PR #531 Review 6364777985: ELF winner resolution for ASMC safe checkers (4940727347) and unconditional Slot-C callback indexes (4940727404)."""
+        (ROOT / "build").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="fe8-r6364777985-", dir=ROOT / "build") as td:
+            work = Path(td)
+            u_strong = work / "strong_unit.c"
+            u_weak = work / "weak_unit.c"
+            u_ext = work / "ext_unit.c"
+            unit_s = _unit_dict(
+                self.compiler,
+                logical_source="src/strong_unit.c",
+                source_path=u_strong,
+                object_path=work / "strong_unit.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            unit_w = _unit_dict(
+                self.compiler,
+                logical_source="src/weak_unit.c",
+                source_path=u_weak,
+                object_path=work / "weak_unit.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            unit_e = _unit_dict(
+                self.compiler,
+                logical_source="src/ext_unit.c",
+                source_path=u_ext,
+                object_path=work / "ext_unit.o",
+                extra_flags=("-O0", "-g2"),
+            )
+            ctx_sw = _write_context(work / "ctx_sw.json", [unit_s, unit_w, unit_e])
+            ctx_ws = _write_context(work / "ctx_ws.json", [unit_w, unit_s, unit_e])
+
+            ev_hdr = (
+                '#include "global.h"\n'
+                '#include "event.h"\n'
+                '#include "eventscript.h"\n'
+                '#include "EAstdlib.h"\n'
+            )
+
+            # === (1) Finding 4940727347: Weak no-op ASMC callback & transitive callee overridden
+            #         by strong Slot-C or queue mutator in another TU ===
+            # (1a) Weak no-op defined in the event's OWN source file overridden by strong SetEventSlotC(99):
+            #      MUST NOT accept the weak no-op as safe; MUST reject 99 in both observation orders!
+            u_strong.write_text(
+                ev_hdr + "void WeakNoopCb(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(99); }\n",
+                encoding="ascii",
+            )
+            u_weak.write_text(
+                ev_hdr
+                + "__attribute__((weak)) void WeakNoopCb(struct EventEngineProc *proc) { (void)proc; }\n"
+                + "CONST_DATA EventScr gEvWeakSlotC[] = {\n"
+                + "    SVAL(EVT_SLOT_C, 1)\n"
+                + "    ASMC(WeakNoopCb)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+            u_ext.write_text('#include "global.h"\nvoid DummyExtR60(void) {}\n', encoding="ascii")
+            for label, ctx_p in (("strong-then-weak", ctx_sw), ("weak-then-strong", ctx_ws)):
+                with self.subTest(case="slotc-weak-noop-overridden-by-strong-99", order=label):
+                    with self.assertRaisesRegex(CompiledInputError, r"99|0x0063"):
+                        validate_compiled_references(ctx_p, target_count=4, return_renderer_observations=True)
+
+            # (1b) Valid strong SetEventSlotC(2) overriding weak no-op after SVAL(EVT_SLOT_C, 1):
+            #      MUST qualify 2 in continuations + direct_talk (NOT falsely keep stale 1 only)!
+            u_strong.write_text(
+                ev_hdr + "void WeakNoopCb(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(2); }\n",
+                encoding="ascii",
+            )
+            for label, ctx_p in (("strong-then-weak", ctx_sw), ("weak-then-strong", ctx_ws)):
+                with self.subTest(case="slotc-weak-noop-overridden-by-strong-2", order=label):
+                    conts, _, robs = validate_compiled_references(
+                        ctx_p, target_count=4, return_renderer_observations=True
+                    )
+                    self.assertIn(2, conts)
+                    self.assertNotIn(1, conts)
+                    self.assertIn(2, robs["direct_talk"])
+                    self.assertNotIn(1, robs["direct_talk"])
+
+            # (1c) Transitive callee: static entry calls weak no-op helper in same TU, overridden by
+            #      strong SetEventSlotC(99) / SetEventSlotC(2) in another TU!
+            u_strong.write_text(
+                ev_hdr + "void WeakHelperCb(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(99); }\n",
+                encoding="ascii",
+            )
+            u_weak.write_text(
+                ev_hdr
+                + "__attribute__((weak)) void WeakHelperCb(struct EventEngineProc *proc) { (void)proc; }\n"
+                + "static void StaticEntryCb(struct EventEngineProc *proc) { WeakHelperCb(proc); }\n"
+                + "CONST_DATA EventScr gEvWeakTransitiveSlotC[] = {\n"
+                + "    SVAL(EVT_SLOT_C, 1)\n"
+                + "    ASMC(StaticEntryCb)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+            for label, ctx_p in (("strong-then-weak", ctx_sw), ("weak-then-strong", ctx_ws)):
+                with self.subTest(case="slotc-transitive-weak-noop-strong-99", order=label):
+                    with self.assertRaisesRegex(CompiledInputError, r"99|0x0063"):
+                        validate_compiled_references(ctx_p, target_count=4, return_renderer_observations=True)
+
+            u_strong.write_text(
+                ev_hdr + "void WeakHelperCb(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(2); }\n",
+                encoding="ascii",
+            )
+            for label, ctx_p in (("strong-then-weak", ctx_sw), ("weak-then-strong", ctx_ws)):
+                with self.subTest(case="slotc-transitive-weak-noop-strong-2", order=label):
+                    _, _, robs = validate_compiled_references(
+                        ctx_p, target_count=4, return_renderer_observations=True
+                    )
+                    self.assertIn(2, robs["direct_talk"])
+
+            # (1d) Weak no-op (both direct callback and transitive callee) overridden by strong queue mutator:
+            #      MUST NOT preserve stale queued 1; MUST fail closed with unreconstructable queue mutation!
+            for q_case, weak_defs, asmc_sym, strong_def in (
+                (
+                    "queue-direct-weak-noop-strong-mutator",
+                    "__attribute__((weak)) void WeakQueueCb(struct EventEngineProc *proc) { (void)proc; }\n",
+                    "WeakQueueCb",
+                    "void WeakQueueCb(struct EventEngineProc *proc) { (void)proc; SlotQueuePush(99); }\n",
+                ),
+                (
+                    "queue-transitive-weak-noop-strong-mutator",
+                    "__attribute__((weak)) void WeakQueueHelper(struct EventEngineProc *proc) { (void)proc; }\n"
+                    "static void StaticQueueEntry(struct EventEngineProc *proc) { WeakQueueHelper(proc); }\n",
+                    "StaticQueueEntry",
+                    "void WeakQueueHelper(struct EventEngineProc *proc) { (void)proc; SlotQueuePush(99); }\n",
+                ),
+            ):
+                u_strong.write_text(ev_hdr + strong_def, encoding="ascii")
+                u_weak.write_text(
+                    ev_hdr
+                    + weak_defs
+                    + "CONST_DATA EventScr gEvWeakQueue[] = {\n"
+                    + "    SVAL(EVT_SLOT_D, 0)\n"
+                    + "    SVAL(EVT_SLOT_1, 1)\n"
+                    + "    SENQUEUE1\n"
+                    + f"    ASMC({asmc_sym})\n"
+                    + "    SDEQUEUE(EVT_SLOT_2)\n"
+                    + "    TEXTSHOW(0xFFFF)\n"
+                    + "    TEXTEND\n"
+                    + "    REMA\n"
+                    + "    ENDA\n"
+                    + "};\n",
+                    encoding="ascii",
+                )
+                for label, ctx_p in (("strong-then-weak", ctx_sw), ("weak-then-strong", ctx_ws)):
+                    with self.subTest(case=q_case, order=label):
+                        with self.assertRaisesRegex(CompiledInputError, "unreconstructable queue mutation"):
+                            validate_compiled_references(ctx_p, target_count=4)
+
+            # (1e) Positive control: strong no-op overrides weak Slot-C & queue mutator -> preserves 1 & 2!
+            u_strong.write_text(
+                ev_hdr + "void StrongSafeCb(struct EventEngineProc *proc) { (void)proc; }\n",
+                encoding="ascii",
+            )
+            u_weak.write_text(
+                ev_hdr
+                + "__attribute__((weak)) void StrongSafeCb(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    SetEventSlotC(99);\n"
+                + "    SlotQueuePush(99);\n"
+                + "}\n"
+                + "CONST_DATA EventScr gEvStrongSafeQueue[] = {\n"
+                + "    SVAL(EVT_SLOT_D, 0)\n"
+                + "    SVAL(EVT_SLOT_1, 1)\n"
+                + "    SENQUEUE1\n"
+                + "    ASMC(StrongSafeCb)\n"
+                + "    SDEQUEUE(EVT_SLOT_2)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n"
+                + "CONST_DATA EventScr gEvStrongSafeSlotC[] = {\n"
+                + "    SVAL(EVT_SLOT_C, 2)\n"
+                + "    ASMC(StrongSafeCb)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+            for label, ctx_p in (("strong-then-weak", ctx_sw), ("weak-then-strong", ctx_ws)):
+                with self.subTest(case="strong-noop-beats-weak-mutator", order=label):
+                    conts, _, robs = validate_compiled_references(
+                        ctx_p, target_count=4, return_renderer_observations=True
+                    )
+                    self.assertIn(1, conts)
+                    self.assertIn(2, conts)
+                    self.assertNotIn(99, conts)
+                    self.assertNotIn(99, robs["direct_talk"])
+
+            # === (2) Finding 4940727404: Weak unconditional Slot-C setter overridden by strong
+            #         conditional Slot-C setter ===
+            # (2a) Event in the weak TU AND event in a separate TU: incoming Slot-C 99 survives
+            #      when strong conditional setter skips SetEventSlotC -> MUST reject 99 in both orders!
+            u_strong.write_text(
+                ev_hdr
+                + "extern volatile int gFlagR60;\n"
+                + "void MaybeSetSlotC(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    if (gFlagR60) SetEventSlotC(1);\n"
+                + "}\n",
+                encoding="ascii",
+            )
+            u_weak.write_text(
+                ev_hdr
+                + "__attribute__((weak)) void MaybeSetSlotC(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    SetEventSlotC(1);\n"
+                + "}\n"
+                + "CONST_DATA EventScr gEvWeakUncondSameTu[] = {\n"
+                + "    SVAL(EVT_SLOT_C, 99)\n"
+                + "    ASMC(MaybeSetSlotC)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+            u_ext.write_text('#include "global.h"\nvoid DummyExtR60(void) {}\n', encoding="ascii")
+            for label, ctx_p in (("strong-then-weak", ctx_sw), ("weak-then-strong", ctx_ws)):
+                with self.subTest(case="uncond-weak-overridden-by-strong-cond-same-tu-99", order=label):
+                    with self.assertRaisesRegex(CompiledInputError, r"99|0x0063"):
+                        validate_compiled_references(ctx_p, target_count=4, return_renderer_observations=True)
+
+            # (2b) Valid incoming Slot-C (both concrete SVAL 2 and prior ASMC SetPrior3 -> 3) with
+            #      weak unconditional setter overridden by strong conditional setter: BOTH incoming
+            #      targets AND callback's 1 MUST be qualified (for same-TU and external-TU events)!
+            u_weak.write_text(
+                ev_hdr
+                + "static void SetPrior3(struct EventEngineProc *proc) { (void)proc; SetEventSlotC(3); }\n"
+                + "__attribute__((weak)) void MaybeSetSlotC(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    SetEventSlotC(1);\n"
+                + "}\n"
+                + "CONST_DATA EventScr gEvWeakUncondSameTuValid[] = {\n"
+                + "    SVAL(EVT_SLOT_C, 2)\n"
+                + "    ASMC(MaybeSetSlotC)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n"
+                + "CONST_DATA EventScr gEvWeakUncondSameTuPriorAsmc[] = {\n"
+                + "    ASMC(SetPrior3)\n"
+                + "    ASMC(MaybeSetSlotC)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+            u_ext.write_text(
+                ev_hdr
+                + "extern void MaybeSetSlotC(struct EventEngineProc *proc);\n"
+                + "CONST_DATA EventScr gEvWeakUncondExtTuValid[] = {\n"
+                + "    SVAL(EVT_SLOT_C, 2)\n"
+                + "    ASMC(MaybeSetSlotC)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+            for label, ctx_p in (("strong-then-weak", ctx_sw), ("weak-then-strong", ctx_ws)):
+                with self.subTest(case="uncond-weak-overridden-by-strong-cond-qualifies-both", order=label):
+                    conts, _, robs = validate_compiled_references(
+                        ctx_p, target_count=4, return_renderer_observations=True
+                    )
+                    self.assertIn(1, conts)
+                    self.assertIn(2, conts)
+                    self.assertIn(3, conts)
+                    self.assertIn(1, robs["direct_talk"])
+                    self.assertIn(3, robs["direct_talk"])
+
+            # (2c) Ambiguous two-weak callbacks (no strong override) fail closed in both orders!
+            u_strong.write_text(
+                ev_hdr
+                + "extern volatile int gFlagR60;\n"
+                + "__attribute__((weak)) void MaybeSetSlotC(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    if (gFlagR60) SetEventSlotC(2);\n"
+                + "}\n",
+                encoding="ascii",
+            )
+            u_ext.write_text('#include "global.h"\nvoid DummyExtR60(void) {}\n', encoding="ascii")
+            for label, ctx_p in (("ab", ctx_sw), ("ba", ctx_ws)):
+                with self.subTest(case="uncond-ambiguous-two-weak", order=label):
+                    with self.assertRaisesRegex(CompiledInputError, "ambiguous"):
+                        validate_compiled_references(ctx_p, target_count=4, return_renderer_observations=True)
+
+            # (2d) Positive control: strong unconditional SetEventSlotC(1) overriding weak conditional
+            #      setter overwrites incoming 99 and admits cleanly in both orders!
+            u_strong.write_text(
+                ev_hdr
+                + "void MaybeSetSlotC(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    SetEventSlotC(1);\n"
+                + "}\n",
+                encoding="ascii",
+            )
+            u_weak.write_text(
+                ev_hdr
+                + "extern volatile int gFlagR60;\n"
+                + "__attribute__((weak)) void MaybeSetSlotC(struct EventEngineProc *proc) {\n"
+                + "    (void)proc;\n"
+                + "    if (gFlagR60) SetEventSlotC(1);\n"
+                + "}\n"
+                + "CONST_DATA EventScr gEvStrongUncondWins[] = {\n"
+                + "    SVAL(EVT_SLOT_C, 99)\n"
+                + "    ASMC(MaybeSetSlotC)\n"
+                + "    SADD(EVT_SLOT_2, EVT_SLOT_C, EVT_SLOT_0)\n"
+                + "    TEXTSHOW(0xFFFF)\n"
+                + "    TEXTEND\n"
+                + "    REMA\n"
+                + "    ENDA\n"
+                + "};\n",
+                encoding="ascii",
+            )
+            for label, ctx_p in (("strong-then-weak", ctx_sw), ("weak-then-strong", ctx_ws)):
+                with self.subTest(case="strong-uncond-beats-weak-cond", order=label):
+                    _, _, robs = validate_compiled_references(
+                        ctx_p, target_count=4, return_renderer_observations=True
+                    )
+                    self.assertIn(1, robs["direct_talk"])
+
 
 if __name__ == "__main__":
     unittest.main()

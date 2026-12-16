@@ -22,6 +22,7 @@ FEBUILDER_REPOSITORY ?= https://github.com/laqieer/FEBuilderGBA
 FEBUILDER_EVIDENCE_COMMAND ?= FEBuilderGBA.CLI --build-font-library
 FEHRR_ROOT ?= ../FEHRR
 
+.DEFAULT_GOAL := cjk-fonts-check
 .NOTPARALLEL:
 
 .PHONY: cjk-fonts-prepare-observations

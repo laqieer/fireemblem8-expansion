@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 import shutil
 import struct
 import subprocess
@@ -296,8 +297,9 @@ class CjkFontTests(unittest.TestCase):
         if compiler is None:
             self.skipTest("arm-none-eabi-gcc is required for compiled CJK inventory observation")
 
-        # 1. Verify normal cjk_fonts.mk producer/check targets wire --compile-context and
-        #    expansion-modern-text-observations without depending on measured catalogs.
+        # 1. Verify normal cjk_fonts.mk producer/check targets (and bare default goal) wire
+        #    --compile-context and expansion-modern-text-observations without measured catalogs.
+        plans: dict[str, str] = {}
         for target in ("cjk-fonts-generate-inventory", "cjk-fonts-check"):
             plan = subprocess.run(
                 ["make", "-f", "cjk_fonts.mk", "-n", target],
@@ -306,10 +308,25 @@ class CjkFontTests(unittest.TestCase):
                 capture_output=True,
                 text=True,
             ).stdout
+            plans[target] = plan
             self.assertIn("expansion-modern-text-observations", plan, target)
             self.assertIn("--compile-context", plan, target)
             self.assertIn("EXPANSION_ENABLED_LOCALES=en", plan, target)
             self.assertNotIn("game_localization_catalog", plan, target)
+
+        default_plan = subprocess.run(
+            ["make", "-f", "cjk_fonts.mk", "-n"],
+            cwd=ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        self.assertIn("expansion-modern-text-observations", default_plan)
+        self.assertIn("-m scripts.fonttools.cjk check", default_plan)
+        self.assertIn("--compile-context", default_plan)
+        self.assertNotIn("game_localization_catalog", default_plan)
+        _norm_pid = lambda text: re.sub(r'--invoker-pid "\d+"', '--invoker-pid "<PID>"', text)
+        self.assertEqual(_norm_pid(default_plan), _norm_pid(plans["cjk-fonts-check"]))
 
         # 2. Verify active symbolic TEXTSHOW(MSG_LINE) is included in the Talk glyph corpus
         #    while an inactive #if 0 tutorial literal is excluded when compiled observations
