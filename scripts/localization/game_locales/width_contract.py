@@ -519,8 +519,16 @@ class SubstitutionBounds:
     item_scalars: Tuple[int, ...] = ()
     char_scalars: Tuple[int, ...] = ()
     number_scalars: Tuple[int, ...] = ()
+    tact_px_by_renderer: Tuple[Tuple[TextRenderer, int], ...] = ()
     item_px_by_renderer: Tuple[Tuple[TextRenderer, int], ...] = ()
     char_px_by_renderer: Tuple[Tuple[TextRenderer, int], ...] = ()
+
+    def tact_width_for(self, renderer: TextRenderer | None) -> int:
+        if renderer is not None and self.tact_px_by_renderer:
+            for bound_renderer, width in self.tact_px_by_renderer:
+                if bound_renderer == renderer:
+                    return width
+        return self.tact_px
 
     def item_width_for(self, renderer: TextRenderer | None) -> int:
         if renderer is not None and self.item_px_by_renderer:
@@ -591,25 +599,18 @@ def _split_cg_name_prefix(
     )
 
 
-def _tactician_grid_scalars(
+def _tactician_cjk_grid_scalars(
     repo_root: Path,
-    locale: str,
-    *,
-    enabled_locales: Iterable[str] | None = None,
+    cjk_locales: Iterable[str],
 ) -> Tuple[int, ...]:
-    if locale not in ("ja", "zh-Hans"):
-        return tuple(range(0x20, 0x7F))
+    """Read reachable CJK tactician grid scalars from src/sio_tactician.c for enabled CJK locales."""
+    cjk_sources = tuple(sorted({loc for loc in cjk_locales if loc in ("ja", "zh-Hans")}))
+    if not cjk_sources:
+        return ()
     tact_path = repo_root / "src/sio_tactician.c"
     if not tact_path.is_file():
         return ()
     source = tact_path.read_text(encoding="utf-8")
-    # In multi-locale CJK builds, gPlaySt.playerName persists across runtime locale
-    # switches, so any enabled CJK locale's name-entry grid is a reachable [Tact] input.
-    cjk_sources = (
-        tuple(sorted({loc for loc in enabled_locales if loc in ("ja", "zh-Hans")} | {locale}))
-        if enabled_locales is not None
-        else (locale,)
-    )
     prefixes = tuple(
         "sTacticianGridJa" if loc == "ja" else "sTacticianGridZhHans"
         for loc in cjk_sources
@@ -622,6 +623,24 @@ def _tactician_grid_scalars(
             for ch in chunk:
                 scalars.add(ord(ch))
     return tuple(sorted(scalars))
+
+
+def _tactician_grid_scalars(
+    repo_root: Path,
+    locale: str,
+    *,
+    enabled_locales: Iterable[str] | None = None,
+) -> Tuple[int, ...]:
+    if locale not in ("ja", "zh-Hans"):
+        return tuple(range(0x20, 0x7F))
+    # In multi-locale CJK builds, gPlaySt.playerName persists across runtime locale
+    # switches, so any enabled CJK locale's name-entry grid is a reachable [Tact] input.
+    cjk_sources = (
+        tuple(sorted({loc for loc in enabled_locales if loc in ("ja", "zh-Hans")} | {locale}))
+        if enabled_locales is not None
+        else (locale,)
+    )
+    return _tactician_cjk_grid_scalars(repo_root, cjk_sources)
 
 
 _DEFAULT_PERMITTED_ASCII_TACT_SCALARS: Tuple[int, ...] = tuple(
@@ -678,57 +697,81 @@ def compute_substitution_bounds(
         (metrics.ascii_widths[s] for s in permitted_ascii_tact if s in metrics.ascii_widths),
         default=0,
     )
-    enabled_set = set(enabled_locales) if enabled_locales is not None else {metrics.locale}
-    cjk_enabled = bool(enabled_set & {"ja", "zh-Hans"})
+    enabled_set = (
+        (set(enabled_locales) | {metrics.locale})
+        if enabled_locales is not None
+        else {metrics.locale}
+    )
     own_tact_grid = _tactician_grid_scalars(
         repo_root, metrics.locale, enabled_locales=(metrics.locale,)
     )
-    tact_grid = _tactician_grid_scalars(
-        repo_root, metrics.locale, enabled_locales=enabled_locales
-    )
     own_tact_set = set(own_tact_grid)
-    max_grid_by_utf8_len: dict[int, int] = {}
+    reachable_cjk_grid = _tactician_cjk_grid_scalars(repo_root, enabled_set)
     extra_fallback_scalars: set[int] = set()
-    if metrics.locale not in ("ja", "zh-Hans") and cjk_enabled:
-        # Cross-locale [Tact] switching from JA/zh-Hans into EN/EU preserves UTF-8 CJK
-        # bytes in gPlaySt.playerName; EN/EU render unsupported glyphs via '?' fallback
-        # (src/fontgrp.c:Text_DrawCharacterAscii / GetStringTextLenASCII / Text_DrawLocalizedScalar).
-        extra_fallback_scalars.add(0x3F)
-        if 0x3F in metrics.ascii_widths:
-            q_w = metrics.ascii_widths[0x3F]
-            # Bytewise EN draws 1 '?' per UTF-8 byte; localized EU draws 1 '?' per 3-byte scalar.
-            if metrics.locale == "en":
-                max_ascii_tact = max(max_ascii_tact, q_w)
-            else:
-                max_grid_by_utf8_len[3] = max(max_grid_by_utf8_len.get(3, 0), q_w)
-    for s in tact_grid:
-        blen = len(chr(s).encode("utf-8"))
-        try:
-            w = _scalar_width(s, metrics, renderer=renderer)
-        except TextWidthContractError:
-            if s not in own_tact_set:
-                # Cross-locale CJK [Tact] glyphs absent from this locale's font face fall back
-                # to '?' at runtime (src/fontgrp.c:Text_GetLocalizedScalarWidth / Text_DrawLocalizedScalar).
-                extra_fallback_scalars.add(0x3F)
-                if 0x3F in metrics.ascii_widths:
-                    q_w = metrics.ascii_widths[0x3F]
-                    if q_w > max_grid_by_utf8_len.get(blen, 0):
-                        max_grid_by_utf8_len[blen] = q_w
-            continue
-        if w > max_grid_by_utf8_len.get(blen, 0):
-            max_grid_by_utf8_len[blen] = w
-    if max_ascii_tact > max_grid_by_utf8_len.get(1, 0):
-        max_grid_by_utf8_len[1] = max_ascii_tact
 
-    # Exact byte-budget knapsack over TACTICIAN_NAME_MAX_BYTES = 10 for mixed UTF-8/ASCII names.
-    dp = [0] * (_TACTICIAN_NAME_MAX_BYTES + 1)
-    for b in range(1, _TACTICIAN_NAME_MAX_BYTES + 1):
-        best = dp[b - 1]
-        for blen, w in max_grid_by_utf8_len.items():
-            if blen <= b and dp[b - blen] + w > best:
-                best = dp[b - blen] + w
-        dp[b] = best
-    tact_px = dp[_TACTICIAN_NAME_MAX_BYTES]
+    def _en_byte_width(byte_val: int) -> int:
+        if byte_val in metrics.ascii_widths:
+            return metrics.ascii_widths[byte_val]
+        extra_fallback_scalars.add(0x3F)
+        return metrics.ascii_widths.get(0x3F, 0)
+
+    def _compute_tact_px(target_renderer: TextRenderer | None) -> int:
+        max_by_blen: dict[int, int] = {}
+        if max_ascii_tact > 0:
+            max_by_blen[1] = max_ascii_tact
+        for s in reachable_cjk_grid:
+            encoded = chr(s).encode("utf-8")
+            blen = len(encoded)
+            if metrics.locale == "en":
+                # English never enables Text_UsesLocalizedFont(); Text_DrawCharacterAscii /
+                # Text_DrawStringASCII / GetStringTextLenASCII index gActiveFont->glyphs[b]
+                # per UTF-8 byte (falling back to '?' only when that byte slot is NULL),
+                # with U+3000 (E3 80 80) handled atomically as 16px under UTF-8.
+                if not metrics.is_native_english and encoded == b"\xE3\x80\x80":
+                    w = 16
+                elif (
+                    not metrics.is_native_english
+                    and target_renderer
+                    in (TextRenderer.BOX_MEASURE, TextRenderer.CG_MEASURE)
+                ):
+                    # GetBoxDialogueSize / GetCgTextBoxDimensions advance via TextUtf8_Next
+                    # across the full scalar while GetCharTextLenASCII measures only byte 0.
+                    w = _en_byte_width(encoded[0])
+                else:
+                    w = sum(_en_byte_width(b) for b in encoded)
+            else:
+                try:
+                    w = _scalar_width(s, metrics, renderer=target_renderer)
+                except TextWidthContractError:
+                    if s not in own_tact_set:
+                        # Cross-locale CJK [Tact] glyphs absent from this locale's font face fall back
+                        # to '?' at runtime (src/fontgrp.c:Text_GetLocalizedScalarWidth / Text_DrawLocalizedScalar).
+                        extra_fallback_scalars.add(0x3F)
+                        if 0x3F in metrics.ascii_widths:
+                            q_w = metrics.ascii_widths[0x3F]
+                            if q_w > max_by_blen.get(blen, 0):
+                                max_by_blen[blen] = q_w
+                    continue
+            if w > max_by_blen.get(blen, 0):
+                max_by_blen[blen] = w
+
+        # Exact byte-budget knapsack over TACTICIAN_NAME_MAX_BYTES = 10 for mixed UTF-8/ASCII names.
+        dp = [0] * (_TACTICIAN_NAME_MAX_BYTES + 1)
+        for b in range(1, _TACTICIAN_NAME_MAX_BYTES + 1):
+            best = dp[b - 1]
+            for blen, w in max_by_blen.items():
+                if blen <= b and dp[b - blen] + w > best:
+                    best = dp[b - blen] + w
+            dp[b] = best
+        return dp[_TACTICIAN_NAME_MAX_BYTES]
+
+    tact_px_map: dict[TextRenderer, int] = {r: _compute_tact_px(r) for r in TextRenderer}
+    tact_px = (
+        tact_px_map[renderer]
+        if renderer is not None
+        else max(tact_px_map.values(), default=_compute_tact_px(None))
+    )
+    tact_px_by_renderer = tuple((r, tact_px_map[r]) for r in TextRenderer)
     tact_scalars = tuple(sorted(set(permitted_ascii_tact) | own_tact_set | extra_fallback_scalars))
 
     def _measure_name_set(
@@ -782,7 +825,7 @@ def compute_substitution_bounds(
                 elif tok.kind == "extended" and tok.scalar == 0x20:
                     px += tact_px
                     for r in TextRenderer:
-                        px_by_renderer[r] += tact_px
+                        px_by_renderer[r] += tact_px_map[r]
             if px > max_px:
                 max_px = px
             for r in TextRenderer:
@@ -805,6 +848,7 @@ def compute_substitution_bounds(
         item_scalars=item_scalars,
         char_scalars=char_scalars,
         number_scalars=number_scalars,
+        tact_px_by_renderer=tact_px_by_renderer,
         item_px_by_renderer=item_px_by_renderer,
         char_px_by_renderer=char_px_by_renderer,
     )
@@ -833,7 +877,7 @@ def _substitution_advance(
                 _scalar_width(s, metrics, renderer=renderer)
             except TextWidthContractError as error:
                 raise TextWidthContractError(f"{source_name} ([Tact] replacement): {error}") from error
-        return bounds.tact_px
+        return bounds.tact_width_for(renderer)
     if token.scalar == 0x22:  # [Item]
         for s in bounds.item_scalars:
             try:

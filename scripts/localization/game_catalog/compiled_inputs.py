@@ -73,7 +73,7 @@ class RendererConstraint:
     sources: tuple[str, ...] = ()
 
 
-OBSERVATION_SCHEMA_VERSION = 64
+OBSERVATION_SCHEMA_VERSION = 65
 # Native struct Text.x is u8 (include/fontgrp.h); drawing past x=255 wraps modulo 256.
 _TEXT_CURSOR_MAX = 255
 
@@ -153,7 +153,7 @@ _SAFE_NON_SLOT_C_RUNTIME_SYMBOLS: frozenset[str] = frozenset((
     "Decompress", "DrawGlyphRam",
     "CpuSet", "CpuFastSet", "LZ77UnCompWram", "LZ77UnCompVram", "HuffUnComp",
     "RLUnCompWram", "RLUnCompVram", "SoftReset", "RegisterRamReset", "VBlankIntrWait",
-    "Div", "DivArm", "Sqrt", "ArcTan", "ArcTan2", "BgAffineSet", "ObjAffineSet",
+    "Div", "DivArm", "DivRem", "Sqrt", "ArcTan", "ArcTan2", "BgAffineSet", "ObjAffineSet",
     "BitUnPack", "SoundBiasReset", "SoundBiasSet",
     "CallARM_FillTileRect", "CallARM_PushToSecondaryOAM", "CallARM_PushToPrimaryOAM",
     "CallARM_DecompText", "CallARM_DecompTextBounded", "CallARM_Func5",
@@ -1336,6 +1336,28 @@ _BOX_START_CALL_RE = re.compile(
     r"\b(StartBoxDialogue|StartBoxDialogueExt|EventText_StartBoxDialogueMsg)\s*\("
 )
 _BOX_RETURN_RE = re.compile(r"\breturn\b")
+_BOX_GOTO_RE = re.compile(r"\bgoto\s+(<[^>]+>|[A-Za-z_]\w*)\s*;")
+_BOX_LABEL_RE = re.compile(
+    r"(?:^|[;{}])\s*(<[^>]+>|[A-Za-z_]\w*)\s*:(?!:)", re.MULTILINE
+)
+_BOX_PRIMITIVE_CALLS: frozenset[str] = frozenset((
+    "SetDialogueBoxConfig",
+    "StartBoxDialogue",
+    "StartBoxDialogueExt",
+    "EventText_StartBoxDialogueMsg",
+))
+_BOX_SAFE_NOOP_PRIMITIVES: frozenset[str] = frozenset((
+    "GetDialogueBoxConfig",
+    "IsBoxDialogueActive",
+    "BoxDialogueShouldAnimateText",
+    "StartBoxDialogueDrawText",
+))
+_BOX_CONF_UNK42_RE = re.compile(
+    r"(?:(?:\(\s*&\s*gBoxDialogueConf\s*\)\s*->)|(?:\bgBoxDialogueConf\s*\.))\s*unk_42\b"
+)
+_BOX_CONF_WHOLE_WRITE_RE = re.compile(r"\bgBoxDialogueConf\b(?!\s*\.)\s*=(?!=)")
+_BOX_CONF_ADDR_RE = re.compile(r"&\s*\(*\s*gBoxDialogueConf\b")
+_BOX_SUBSCRIPT_CALL_RE = re.compile(r"\]\s*\(")
 
 
 def _box_config_row_capacity(config: int) -> int | None:
@@ -1351,185 +1373,372 @@ def _box_config_row_capacity(config: int) -> int | None:
     return rows
 
 
-def _parse_box_call_row_capacity(
-    func_name: str,
-    raw_args: Sequence[str],
-    call_pos: int,
-    call_enclosing: tuple[tuple[int, int], ...],
-    masked_block: str,
-    box_config_calls: Sequence[
-        tuple[int, tuple[tuple[int, int], ...], str, list[int] | None]
-    ],
-    box_start_positions: Sequence[tuple[int, tuple[tuple[int, int], ...]]],
-    box_return_positions: Sequence[tuple[int, tuple[tuple[int, int], ...]]],
-    eval_finite_int_expr: Any,
-) -> tuple[int | None, str | None]:
-    """Return (max_rows, unresolved) for BoxDialogue consumers (src/helpbox.c:InitBoxDialogue)."""
-
-    def _caps_for_values(
-        vals: Sequence[int] | None, expr_text: str, *, allow_event_center_bit: bool = False
-    ) -> tuple[list[int] | None, str | None]:
-        if not vals:
-            return None, expr_text or "<missing config>"
-        caps: list[int] = []
-        for raw_v in vals:
-            candidates = [raw_v]
-            if allow_event_center_bit and (raw_v & 1):
-                candidates.append(raw_v | 0x0100)
-            for cand in candidates:
-                cap = _box_config_row_capacity(cand)
-                if cap is None:
-                    return None, (
-                        f"{expr_text} (exceeds 5-slot gBoxDialogueConf.texts capacity)"
-                    )
+def _box_caps_for_values(
+    vals: Sequence[int] | None,
+    expr_text: str,
+    *,
+    allow_event_center_bit: bool = False,
+) -> tuple[list[int] | None, str | None]:
+    """Convert evaluated BoxDialogue config values to valid row capacities (0..5) or an error."""
+    if not vals:
+        return None, expr_text or "<missing config>"
+    caps: list[int] = []
+    for raw_v in vals:
+        candidates = [raw_v]
+        if allow_event_center_bit and (raw_v & 1):
+            candidates.append(raw_v | 0x0100)
+        for cand in candidates:
+            cap = _box_config_row_capacity(cand)
+            if cap is None:
+                return None, (
+                    f"{expr_text} (exceeds 5-slot gBoxDialogueConf.texts capacity)"
+                )
+            if cap not in caps:
                 caps.append(cap)
-        return caps, None
+    return sorted(caps), None
 
-    if func_name == "EventText_StartBoxDialogueMsg":
-        if len(raw_args) > 2:
-            flags_expr = raw_args[2].strip()
-            flags_vals = eval_finite_int_expr(flags_expr, use_pos=call_pos)
-            caps, unres = _caps_for_values(
-                flags_vals, flags_expr, allow_event_center_bit=True
-            )
-            if unres is not None or caps is None:
-                return None, unres
-        else:
-            caps = [3]
-    else:
-        # StartBoxDialogue and StartBoxDialogueExt reset gBoxDialogueConf.unk_42 = 0 (3 rows);
-        # StartBoxDialogueDrawText uses the active BoxDialogueConf (default 3 rows).
-        caps = [3]
 
-    if not box_config_calls:
-        return min(caps), None
+def _is_ancestor_scope(
+    ancestor: Sequence[Any],
+    descendant: Sequence[Any],
+) -> bool:
+    """Return True when `ancestor` equals or encloses `descendant` (innermost-first)."""
+    if not ancestor:
+        return True
+    return len(descendant) >= len(ancestor) and tuple(
+        descendant[-len(ancestor) :]
+    ) == tuple(ancestor)
 
-    def _is_ancestor_scope(
-        ancestor: Sequence[tuple[int, int]],
-        descendant: Sequence[tuple[int, int]],
-    ) -> bool:
-        """Return True when `ancestor` equals or encloses `descendant` (innermost-first)."""
-        if not ancestor:
+
+def _is_chained_else_between(
+    masked_block: str, earlier_end: int, later_start: int
+) -> bool:
+    """Return True when `earlier_end..later_start` is strictly an `else [if (...) { ... } else ...]` chain."""
+    pos = earlier_end + 1
+    while pos < later_start:
+        while pos < later_start and masked_block[pos].isspace():
+            pos += 1
+        if not re.match(r"else\b", masked_block[pos:later_start]):
+            return False
+        pos += 4
+        while pos < later_start and masked_block[pos].isspace():
+            pos += 1
+        if pos == later_start:
             return True
-        return len(descendant) >= len(ancestor) and tuple(
-            descendant[-len(ancestor) :]
-        ) == tuple(ancestor)
+        if re.match(r"if\b", masked_block[pos:later_start]):
+            pos += 2
+            while pos < later_start and masked_block[pos].isspace():
+                pos += 1
+            if pos >= later_start or masked_block[pos] != "(":
+                return False
+            close_p = _match_close_paren(masked_block, pos)
+            if close_p < 0 or close_p >= later_start:
+                return False
+            pos = close_p + 1
+            while pos < later_start and masked_block[pos].isspace():
+                pos += 1
+            if pos == later_start:
+                return True
+            if masked_block[pos] != "{":
+                return False
+            close_b = _matching_brace(masked_block, pos)
+            if close_b is None or close_b >= later_start:
+                return False
+            pos = close_b + 1
+            continue
+        return False
+    return False
 
-    def _is_mutually_exclusive_else(
-        earlier_scopes: Sequence[tuple[int, int]],
-        later_scopes: Sequence[tuple[int, int]],
-    ) -> bool:
-        """Return True when `later_scopes` begins an `else` branch paired with `earlier_scopes`."""
-        e = tuple(earlier_scopes)
-        l = tuple(later_scopes)
-        common = 0
-        while (
-            common < len(e)
-            and common < len(l)
-            and e[len(e) - 1 - common] == l[len(l) - 1 - common]
-        ):
-            common += 1
-        if common == len(e) or common == len(l):
-            return False
-        earlier_block = e[len(e) - 1 - common]
-        later_block = l[len(l) - 1 - common]
-        if earlier_block[1] >= later_block[0]:
-            return False
-        between = masked_block[earlier_block[1] + 1 : later_block[0]].strip()
-        return bool(re.match(r"^else\b", between))
 
-    def _has_unbraced_cond_before(start_pos: int, target_pos: int) -> bool:
-        return bool(
-            re.search(
-                r"\b(?:if|else|while|for)\b[^;{}]*$",
-                masked_block[start_pos:target_pos],
-            )
+def _is_mutually_exclusive_else_ids(
+    earlier_scopes: Sequence[int],
+    later_scopes: Sequence[int],
+    else_pairs: set[tuple[int, int]] | frozenset[tuple[int, int]],
+) -> bool:
+    """Return True when `later_scopes` enters an `else` branch paired with `earlier_scopes`."""
+    if not else_pairs:
+        return False
+    e = tuple(earlier_scopes)
+    l = tuple(later_scopes)
+    common = 0
+    while (
+        common < len(e)
+        and common < len(l)
+        and e[len(e) - 1 - common] == l[len(l) - 1 - common]
+    ):
+        common += 1
+    if common == len(e) or common == len(l):
+        return False
+    return (e[len(e) - 1 - common], l[len(l) - 1 - common]) in else_pairs
+
+
+def _has_unbraced_cond_before(
+    masked_block: str, start_pos: int, target_pos: int
+) -> bool:
+    return bool(
+        re.search(
+            r"\b(?:if|else|while|for)\b[^;{}]*$",
+            masked_block[start_pos:target_pos],
         )
+    )
 
-    if func_name == "StartBoxDialogueDrawText":
-        # DrawText runs after InitBoxDialogue, so inspect any prior SetDialogueBoxConfig in caller.
-        prior_caps = list(caps)
-        for cfg_pos, cfg_scopes, raw_cfg, cfg_vals in box_config_calls:
-            if cfg_pos >= call_pos:
-                break
-            if _is_mutually_exclusive_else(cfg_scopes, call_enclosing):
+
+def _extract_box_steps_from_events(
+    events: Sequence[Sequence[Any]],
+    else_pairs: set[tuple[int, int]] | frozenset[tuple[int, int]],
+    *,
+    start_idx: int,
+    start_scopes: Sequence[int],
+    mode: str,
+    block_on_box_start: bool,
+) -> tuple[list[list[Any]], bool]:
+    """Derive ordered BoxDialogue config timeline steps and `reaches_exit` from encoded events.
+
+    Event encodings (sorted by C execution order):
+      ["set" | "box_start", caps_or_None, unresolved_or_None, scope_ids, flags]
+      ["call" | "fnptr_targets" | "fnptr_ref" | "fnptr_bundle" | "indirect", payload, scope_ids, flags]
+      ["goto" | "label", label_name, scope_ids, flags]
+      ["return", scope_ids, flags]
+      ["box_draw", scope_ids, flags]  (temporary marker for StartBoxDialogueDrawText)
+    Flags bitmask:
+      1 = preceded by unbraced control condition (`if/else/while/for`)
+      2 = `break/continue` or computed `goto *` appeared since previous event
+      4 = label / `case` / `default` appeared since previous event
+      8 = `goto/case/default` appeared since previous event
+    """
+    s_scopes = tuple(start_scopes)
+    steps: list[list[Any]] = []
+    if mode == "before":
+        for j in range(0, start_idx):
+            ev = events[j]
+            ev_kind = ev[0]
+            if ev_kind in ("return", "box_draw", "goto", "label"):
                 continue
-            new_caps, unres = _caps_for_values(cfg_vals, raw_cfg)
-            if unres is not None or new_caps is None:
-                return None, unres
-            unbraced_cfg = _has_unbraced_cond_before(0, cfg_pos)
-            has_branch_between = bool(
-                re.search(r"\b(?:goto|case|default)\b", masked_block[cfg_pos:call_pos])
+            ev_scopes = tuple(ev[-2])
+            ev_flags = int(ev[-1])
+            if _is_mutually_exclusive_else_ids(ev_scopes, s_scopes, else_pairs):
+                continue
+            unbraced_ev = bool(ev_flags & 1)
+            has_branch_between = any(
+                (int(events[m][-1]) & 8) or events[m][0] in ("goto", "label")
+                for m in range(j + 1, start_idx + 1)
             )
-            if (
-                _is_ancestor_scope(cfg_scopes, call_enclosing)
-                and not unbraced_cfg
+            is_uncond = (
+                _is_ancestor_scope(ev_scopes, s_scopes)
+                and not unbraced_ev
                 and not has_branch_between
-            ):
-                prior_caps = list(new_caps)
+            )
+            if ev_kind in ("set", "box_start"):
+                steps.append(["set", ev[1], ev[2], is_uncond])
             else:
-                prior_caps.extend(new_caps)
-        return min(prior_caps), None
+                steps.append([ev_kind, ev[1], is_uncond])
+        return steps, False
 
-    # StartBoxDialogue / StartBoxDialogueExt / EventText_StartBoxDialogueMsg start
-    # gProcScr_BoxDialogue with PROC_SLEEP(0), so a following SetDialogueBoxConfig() before
-    # returning (as in EventText_StartBoxDialogueMsg itself) sets the config used by InitBoxDialogue.
-    for cfg_pos, cfg_scopes, raw_cfg, cfg_vals in box_config_calls:
-        if cfg_pos <= call_pos:
+    label_index: dict[str, int] = {
+        str(ev[1]): idx for idx, ev in enumerate(events) if ev[0] == "label"
+    }
+    reaches_exit = True
+    may_skip = False
+    pending_cond_targets: set[int] = set()
+    killed_scopes: list[tuple[int, ...]] = []
+    j = start_idx + 1
+    n_events = len(events)
+    while j < n_events:
+        ev = events[j]
+        ev_kind = ev[0]
+        ev_scopes = tuple(ev[-2])
+        ev_flags = int(ev[-1])
+        if j in pending_cond_targets:
+            pending_cond_targets.discard(j)
+            may_skip = True
+            killed_scopes.clear()
+        if ev_kind == "label":
+            killed_scopes.clear()
+            j += 1
             continue
-        if _is_mutually_exclusive_else(call_enclosing, cfg_scopes):
+        if ev_flags & 4:
+            killed_scopes.clear()
+        if _is_mutually_exclusive_else_ids(s_scopes, ev_scopes, else_pairs):
+            j += 1
             continue
-        is_same = tuple(cfg_scopes) == tuple(call_enclosing)
-        is_outer_continuation = (
-            len(cfg_scopes) < len(call_enclosing)
-            and _is_ancestor_scope(cfg_scopes, call_enclosing)
+        if any(_is_ancestor_scope(ks, ev_scopes) for ks in killed_scopes):
+            j += 1
+            continue
+        if ev_flags & 2:
+            may_skip = True
+        is_same = ev_scopes == s_scopes
+        is_outer_cont = len(ev_scopes) < len(s_scopes) and _is_ancestor_scope(
+            ev_scopes, s_scopes
         )
-        # Check intervening returns and box starts: unconditional ones block reachability,
-        # while conditional ones (nested or unbraced) mean cfg_pos may be skipped on an
-        # early-exit path, so we must preserve the pre-cfg minimum rather than overwriting.
-        blocked = False
-        may_skip_cfg = False
-        for r_pos, r_scopes in box_return_positions:
-            if not (call_pos < r_pos < cfg_pos):
-                continue
-            if _is_mutually_exclusive_else(call_enclosing, r_scopes):
-                continue
-            if _is_ancestor_scope(r_scopes, call_enclosing) and not _has_unbraced_cond_before(
-                call_pos, r_pos
-            ):
-                blocked = True
-                break
-            may_skip_cfg = True
-        if blocked:
+        is_uncond_here = (is_same or is_outer_cont) and not (ev_flags & 1)
+        if ev_kind == "box_draw":
+            j += 1
             continue
-        for s_pos, s_scopes in box_start_positions:
-            if not (call_pos < s_pos < cfg_pos):
+        if ev_kind == "goto":
+            tgt_idx = label_index.get(str(ev[1]))
+            if is_uncond_here and tgt_idx is not None and tgt_idx > j:
+                earlier_pending = [
+                    k for k in pending_cond_targets if j < k < tgt_idx
+                ]
+                if earlier_pending:
+                    pending_cond_targets.add(tgt_idx)
+                    may_skip = True
+                    j = min(earlier_pending)
+                else:
+                    j = tgt_idx
                 continue
-            if _is_mutually_exclusive_else(call_enclosing, s_scopes):
-                continue
-            if (
-                _is_ancestor_scope(s_scopes, call_enclosing)
-                or _is_ancestor_scope(s_scopes, cfg_scopes)
-            ) and not _has_unbraced_cond_before(call_pos, s_pos):
-                blocked = True
-                break
-            may_skip_cfg = True
-        if blocked:
+            if not (ev_flags & 1):
+                killed_scopes.append(ev_scopes)
+            may_skip = True
+            if tgt_idx is not None and tgt_idx > j:
+                pending_cond_targets.add(tgt_idx)
+            j += 1
             continue
-        if re.search(
-            r"\b(?:goto|break|continue)\b", masked_block[call_pos:cfg_pos]
-        ):
-            may_skip_cfg = True
-        new_caps, unres = _caps_for_values(cfg_vals, raw_cfg)
-        if unres is not None or new_caps is None:
-            return None, unres
-        unbraced_cond = _has_unbraced_cond_before(call_pos, cfg_pos)
-        if (is_same or is_outer_continuation) and not unbraced_cond and not may_skip_cfg:
-            caps = list(new_caps)
+        if ev_kind == "return":
+            if is_uncond_here:
+                later_pending = [k for k in pending_cond_targets if k > j]
+                if later_pending:
+                    may_skip = True
+                    j = min(later_pending)
+                    continue
+                break
+            if not (ev_flags & 1):
+                killed_scopes.append(ev_scopes)
+            may_skip = True
+            j += 1
+            continue
+        if block_on_box_start and ev_kind == "box_start":
+            if is_uncond_here:
+                if not may_skip:
+                    reaches_exit = False
+                later_pending = [k for k in pending_cond_targets if k > j]
+                if later_pending:
+                    may_skip = True
+                    j = min(later_pending)
+                    continue
+                break
+            if not (ev_flags & 1):
+                killed_scopes.append(ev_scopes)
+            may_skip = True
+            j += 1
+            continue
+        is_uncond = is_uncond_here and not may_skip
+        if ev_kind in ("set", "box_start"):
+            steps.append(["set", ev[1], ev[2], is_uncond])
         else:
-            caps.extend(new_caps)
+            steps.append([ev_kind, ev[1], is_uncond])
+        j += 1
+    return steps, reaches_exit
 
+
+def _eval_direct_box_steps(
+    init_caps: Sequence[int] | None,
+    init_unresolved: str | None,
+    steps: Sequence[Sequence[Any]],
+) -> tuple[int | None, str | None]:
+    """Compute intra-procedural fallback (max_rows, unresolved) from direct `set` steps only."""
+    if init_unresolved is not None or not init_caps:
+        return None, init_unresolved
+    caps = list(init_caps)
+    for step in steps:
+        if step[0] != "set":
+            continue
+        s_caps, s_unres, is_uncond = step[1], step[2], bool(step[3])
+        if s_unres is not None or not s_caps:
+            return None, s_unres
+        if is_uncond:
+            caps = list(s_caps)
+        else:
+            caps.extend(s_caps)
     return min(caps), None
+
+
+def _collect_direct_box_conf_writes(
+    caller_fn: str,
+    block: str,
+    masked_block: str,
+    fn_body_open: int,
+    eval_finite_int_expr: Any,
+) -> list[tuple[int, int, list[int] | None, str | None]]:
+    """Return `(pos, end_pos, caps, unresolved)` for direct `gBoxDialogueConf.unk_42` mutations."""
+    if caller_fn == "SetDialogueBoxConfig" or "gBoxDialogueConf" not in masked_block:
+        return []
+    found: list[tuple[int, int, list[int] | None, str | None]] = []
+    seen_spans: set[tuple[int, int]] = set()
+    unk42_match_spans: list[tuple[int, int]] = []
+    for m in _BOX_CONF_UNK42_RE.finditer(masked_block):
+        pos = m.start()
+        if fn_body_open != -1 and pos <= fn_body_open:
+            continue
+        ls = masked_block.rfind("\n", 0, pos) + 1
+        if masked_block[ls:pos].lstrip().startswith((";;", "#")):
+            continue
+        unk42_match_spans.append((pos, m.end()))
+        before = masked_block[:pos].rstrip()
+        after = masked_block[m.end() :].lstrip()
+        after_ws = len(masked_block[m.end() :]) - len(after)
+        op_start = m.end() + after_ws
+        if before.endswith(("++", "--")):
+            span = (pos, m.end())
+            if span not in seen_spans:
+                seen_spans.add(span)
+                found.append((pos, m.end(), None, "direct gBoxDialogueConf.unk_42 mutation"))
+            continue
+        if after.startswith(("++", "--")):
+            span = (pos, op_start + 2)
+            if span not in seen_spans:
+                seen_spans.add(span)
+                found.append((pos, op_start + 2, None, "direct gBoxDialogueConf.unk_42 mutation"))
+            continue
+        am = _TEXT_ASSIGN_OP_RE.match(after)
+        if am is None:
+            continue
+        op = am.group(1)
+        if op == "=":
+            rhs_info = _extract_assign_rhs(masked_block, block, op_start + 1)
+            if rhs_info is None:
+                found.append((pos, op_start + 1, None, "direct gBoxDialogueConf.unk_42 mutation"))
+                continue
+            rhs, rhs_end = rhs_info
+            vals = eval_finite_int_expr(rhs, use_pos=pos)
+            caps, unres = _box_caps_for_values(vals, rhs)
+            span = (pos, rhs_end)
+            if span not in seen_spans:
+                seen_spans.add(span)
+                found.append((pos, rhs_end, caps, unres))
+        else:
+            span = (pos, op_start + len(op))
+            if span not in seen_spans:
+                seen_spans.add(span)
+                found.append((pos, op_start + len(op), None, "direct gBoxDialogueConf.unk_42 mutation"))
+
+    for wm in _BOX_CONF_WHOLE_WRITE_RE.finditer(masked_block):
+        pos = wm.start()
+        if fn_body_open != -1 and pos <= fn_body_open:
+            continue
+        ls = masked_block.rfind("\n", 0, pos) + 1
+        if masked_block[ls:pos].lstrip().startswith((";;", "#")):
+            continue
+        found.append((pos, wm.end(), None, "direct gBoxDialogueConf struct write"))
+
+    for am in _BOX_CONF_ADDR_RE.finditer(masked_block):
+        pos = am.start()
+        if fn_body_open != -1 and pos <= fn_body_open:
+            continue
+        if not _is_unary_amp_at(masked_block, pos):
+            continue
+        ls = masked_block.rfind("\n", 0, pos) + 1
+        if masked_block[ls:pos].lstrip().startswith((";;", "#")):
+            continue
+        # Ignore `(&gBoxDialogueConf)->unk_42` already inspected above as a read or write.
+        if any(u_s <= pos < u_e for u_s, u_e in unk42_match_spans):
+            continue
+        tail = masked_block[am.end() :].lstrip()
+        # Safe non-unk_42 member addresses used by stock src/helpbox.c (&gBoxDialogueConf.font / .texts / .unk_40).
+        if re.match(r"^\.\s*(?:font|texts|unk_40)\b", tail):
+            continue
+        found.append((pos, am.end(), None, "gBoxDialogueConf address escape"))
+    return found
 
 
 def _is_proccmd_array_type(dies: Mapping[int, dict[str, Any]], type_off: int) -> bool:
@@ -7988,6 +8197,7 @@ def _parse_tree_original(
     func_font_summaries: dict[str, dict[str, Any]] = {}
     font_initializer_behaviors: dict[str, str] = {}
     func_cg_summaries: dict[str, dict[str, Any]] = {}
+    func_box_config_summaries: dict[str, dict[str, Any]] = {}
     func_blocks_parsed: list[tuple[str, str, set[str]]] = []
     per_fn_local_fnptr_res: dict[str, dict[str, tuple[list[str], list[list[Any]]]]] = {}
     global_scalar_writes_by_fn: list[tuple[str, str, str]] = []
@@ -10736,6 +10946,12 @@ def _parse_tree_original(
                 unresolved_local_arrays.add(f"<scalar_global>::{_m_vn}")
                 global_scalar_mutated_or_escaped.add(_m_vn)
 
+        _fp_static_arrs: dict[str, str] = {}
+        _fp_scalar_inits: dict[str, list[str]] = {}
+        _fp_ambig: set[str] = set()
+        _fp_decl_lines: set[int] = set()
+        _resolved_static_arrs: dict[str, list[str]] = {}
+        _resolved_local_fnptrs: dict[str, tuple[list[str], list[list[Any]]]] = {}
         if caller_fn != "<anon>":
             for _sap, (_ssc, _svname), _srhs in scalar_assign_stmts:
                 if _svname not in ident_decl_scopes and _svname not in _C_KEYWORDS:
@@ -14705,11 +14921,45 @@ def _parse_tree_original(
         #    so quoted string literals never match as calls and excluding member-qualified or
         #    lexically shadowed callbacks), binding each array operand, integer cast conversion,
         #    and sentinel guard to its exact lexical declaration.
-        box_config_calls: list[
-            tuple[int, tuple[tuple[int, int], ...], str, list[int] | None]
-        ] = []
-        box_start_positions: list[tuple[int, tuple[tuple[int, int], ...]]] = []
-        box_return_positions: list[tuple[int, tuple[tuple[int, int], ...]]] = []
+        _box_scope_id: dict[tuple[int, int], int] = {
+            sp: idx for idx, sp in enumerate(scopes)
+        }
+
+        def _box_enc_ids(pos: int) -> tuple[int, ...]:
+            return tuple(_box_scope_id[sp] for sp in _enclosing_scopes(scopes, pos))
+
+        _box_root_scopes: list[int] = []
+        if scopes:
+            _cur_sp = scopes[-1]
+            _box_root_scopes = [_box_scope_id[_cur_sp]]
+            while True:
+                _inner_txt_start = _cur_sp[0] + 1
+                while (
+                    _inner_txt_start < _cur_sp[1]
+                    and masked_block[_inner_txt_start].isspace()
+                ):
+                    _inner_txt_start += 1
+                if (
+                    _inner_txt_start >= _cur_sp[1]
+                    or masked_block[_inner_txt_start] != "{"
+                ):
+                    break
+                _inner_end = _matching_brace(masked_block, _inner_txt_start)
+                if _inner_end is None or _inner_end >= _cur_sp[1]:
+                    break
+                if masked_block[_inner_end + 1 : _cur_sp[1]].strip():
+                    break
+                _child_sp = (_inner_txt_start, _inner_end)
+                if _child_sp not in _box_scope_id:
+                    break
+                _box_root_scopes.insert(0, _box_scope_id[_child_sp])
+                _cur_sp = _child_sp
+
+        # Collect all BoxDialogue-relevant events in this function sorted by C execution
+        # order (closing paren / statement end), so argument sub-calls precede their
+        # enclosing call and `return Helper();` orders `Helper()` before `return`.
+        # Tuple: (close_pos, start_pos, sub_order, scope_ids, kind, payload)
+        _box_raw_events: list[tuple[int, int, int, tuple[int, ...], str, Any]] = []
         if "SetDialogueBoxConfig" in masked_block:
             for cfg_m, cfg_open, cfg_close in _iter_engine_call_matches(
                 _BOX_CONFIG_CALL_RE,
@@ -14724,28 +14974,419 @@ def _parse_tree_original(
                     if raw_cfg_arg
                     else None
                 )
-                box_config_calls.append(
-                    (
-                        cfg_m.start(),
-                        _enclosing_scopes(scopes, cfg_m.start()),
-                        raw_cfg_arg,
-                        cfg_vals,
-                    )
-                )
-            if box_config_calls:
-                for st_m, _so, _sc in _iter_engine_call_matches(
-                    _BOX_START_CALL_RE,
-                    block,
-                    masked_block,
-                    is_shadowed=_is_callee_shadowed,
-                ):
-                    box_start_positions.append(
-                        (st_m.start(), _enclosing_scopes(scopes, st_m.start()))
-                    )
-                for ret_m in _BOX_RETURN_RE.finditer(masked_block):
-                    box_return_positions.append(
-                        (ret_m.start(), _enclosing_scopes(scopes, ret_m.start()))
-                    )
+                c_caps, c_unres = _box_caps_for_values(cfg_vals, raw_cfg_arg)
+                _box_raw_events.append((
+                    cfg_close,
+                    cfg_m.start(),
+                    0,
+                    _box_enc_ids(cfg_m.start()),
+                    "set",
+                    (c_caps, c_unres),
+                ))
+        for _dw_pos, _dw_end, _dw_caps, _dw_unres in _collect_direct_box_conf_writes(
+            caller_fn, block, masked_block, _fn_body_open, _eval_finite_int_expr
+        ):
+            _box_raw_events.append((
+                _dw_end,
+                _dw_pos,
+                0,
+                _box_enc_ids(_dw_pos),
+                "set",
+                (_dw_caps, _dw_unres),
+            ))
+        if (
+            "StartBoxDialogue" in masked_block
+            or "EventText_StartBoxDialogueMsg" in masked_block
+        ):
+            for st_m, st_open, st_close in _iter_engine_call_matches(
+                _BOX_START_CALL_RE,
+                block,
+                masked_block,
+                is_shadowed=_is_callee_shadowed,
+            ):
+                st_fn = st_m.group(1)
+                if st_fn == "EventText_StartBoxDialogueMsg":
+                    st_parts = _split_top_level(block[st_open + 1 : st_close], ",")
+                    st_args: list[str] = []
+                    for _sp in st_parts:
+                        if st_args and st_args[-1].rstrip().endswith(";"):
+                            st_args[-1] = _sp
+                        else:
+                            st_args.append(_sp)
+                    if len(st_args) > 2:
+                        st_flags_expr = st_args[2].strip()
+                        st_flags_vals = _eval_finite_int_expr(
+                            st_flags_expr, use_pos=st_m.start()
+                        )
+                        st_caps, st_unres = _box_caps_for_values(
+                            st_flags_vals, st_flags_expr, allow_event_center_bit=True
+                        )
+                    else:
+                        st_caps, st_unres = [3], None
+                else:
+                    st_caps, st_unres = [3], None
+                _box_raw_events.append((
+                    st_close,
+                    st_m.start(),
+                    0,
+                    _box_enc_ids(st_m.start()),
+                    "box_start",
+                    (st_caps, st_unres),
+                ))
+        if "StartBoxDialogueDrawText" in masked_block:
+            for dr_m, _dr_open, dr_close in _iter_engine_call_matches(
+                re.compile(r"\b(StartBoxDialogueDrawText)\s*\("),
+                block,
+                masked_block,
+                is_shadowed=_is_callee_shadowed,
+            ):
+                _box_raw_events.append((
+                    dr_close,
+                    dr_m.start(),
+                    0,
+                    _box_enc_ids(dr_m.start()),
+                    "box_draw",
+                    None,
+                ))
+        for _ret_m in _BOX_RETURN_RE.finditer(masked_block):
+            if _fn_body_open != -1 and _ret_m.start() <= _fn_body_open:
+                continue
+            _r_ls = masked_block.rfind("\n", 0, _ret_m.start()) + 1
+            if masked_block[_r_ls : _ret_m.start()].lstrip().startswith((";;", "#")):
+                continue
+            _r_semi = masked_block.find(";", _ret_m.end())
+            _r_close = _r_semi if _r_semi != -1 else _ret_m.end()
+            _box_raw_events.append((
+                _r_close,
+                _ret_m.start(),
+                2,
+                _box_enc_ids(_ret_m.start()),
+                "return",
+                None,
+            ))
+        for _gt_m in _BOX_GOTO_RE.finditer(masked_block):
+            if _fn_body_open != -1 and _gt_m.start() <= _fn_body_open:
+                continue
+            _g_ls = masked_block.rfind("\n", 0, _gt_m.start()) + 1
+            if masked_block[_g_ls : _gt_m.start()].lstrip().startswith((";;", "#")):
+                continue
+            _box_raw_events.append((
+                _gt_m.end(),
+                _gt_m.start(),
+                2,
+                _box_enc_ids(_gt_m.start()),
+                "goto",
+                _gt_m.group(1),
+            ))
+        for _lb_m in _BOX_LABEL_RE.finditer(masked_block):
+            _lb_pos = _lb_m.start(1)
+            if _fn_body_open != -1 and _lb_pos <= _fn_body_open:
+                continue
+            _lb_name = _lb_m.group(1)
+            if _lb_name in ("case", "default") or _lb_name in _C_KEYWORDS:
+                continue
+            _lb_ls = masked_block.rfind("\n", 0, _lb_pos) + 1
+            if masked_block[_lb_ls:_lb_pos].lstrip().startswith((";;", "#")):
+                continue
+            _box_raw_events.append((
+                _lb_m.end(),
+                _lb_pos,
+                0,
+                _box_enc_ids(_lb_pos),
+                "label",
+                _lb_name,
+            ))
+        for _bcw in re.finditer(r"\b([A-Za-z_]\w*)\s*\(", masked_block):
+            if _fn_body_open != -1 and _bcw.start() <= _fn_body_open:
+                continue
+            _bcw_name = _bcw.group(1)
+            if _bcw_name in _C_KEYWORDS:
+                continue
+            _bcw_ls = masked_block.rfind("\n", 0, _bcw.start()) + 1
+            _bcw_pre = masked_block[_bcw_ls : _bcw.start()]
+            if (
+                _bcw_ls == 0
+                or _bcw_pre.lstrip().startswith((";;", "#"))
+                or _DECL_NONCALL_PREFIX_RE.match(_bcw_pre)
+                or (_bcw_ls in _fp_decl_lines and "=" not in _bcw_pre)
+            ):
+                continue
+            _bcw_open = _bcw.end() - 1
+            _bcw_close = _match_close_paren(masked_block, _bcw_open)
+            if _bcw_close < 0:
+                _bcw_close = _bcw_open
+            if _is_member_qualified_callee(masked_block, _bcw.start()):
+                if _bcw_name in ("drawGlyph", "get_draw_dest"):
+                    continue
+                _box_raw_events.append((
+                    _bcw_close,
+                    _bcw.start(),
+                    1,
+                    _box_enc_ids(_bcw.start()),
+                    "indirect",
+                    f".{_bcw_name}",
+                ))
+                continue
+            _bcw_is_loc = (
+                _is_local_var_shadowed(_bcw.start(), _bcw_name)
+                or _bcw_name in _fp_static_arrs
+                or _bcw_name in _fp_scalar_inits
+                or _bcw_name in _fp_ambig
+            )
+            if _bcw_is_loc:
+                if _bcw_name in _resolved_static_arrs:
+                    _box_raw_events.append((
+                        _bcw_close,
+                        _bcw.start(),
+                        1,
+                        _box_enc_ids(_bcw.start()),
+                        "fnptr_targets",
+                        list(_resolved_static_arrs[_bcw_name]),
+                    ))
+                elif _bcw_name in _resolved_local_fnptrs:
+                    _b_dsyms, _b_drefs = _resolved_local_fnptrs[_bcw_name]
+                    if _b_dsyms and not _b_drefs:
+                        _box_raw_events.append((
+                            _bcw_close,
+                            _bcw.start(),
+                            1,
+                            _box_enc_ids(_bcw.start()),
+                            "fnptr_targets",
+                            list(_b_dsyms),
+                        ))
+                    elif _b_drefs and not _b_dsyms and len(_b_drefs) == 1:
+                        _box_raw_events.append((
+                            _bcw_close,
+                            _bcw.start(),
+                            1,
+                            _box_enc_ids(_bcw.start()),
+                            "fnptr_ref",
+                            list(_b_drefs[0]),
+                        ))
+                    else:
+                        _box_raw_events.append((
+                            _bcw_close,
+                            _bcw.start(),
+                            1,
+                            _box_enc_ids(_bcw.start()),
+                            "fnptr_bundle",
+                            [list(_b_dsyms), [list(_r) for _r in _b_drefs]],
+                        ))
+                else:
+                    _box_raw_events.append((
+                        _bcw_close,
+                        _bcw.start(),
+                        1,
+                        _box_enc_ids(_bcw.start()),
+                        "indirect",
+                        _bcw_name,
+                    ))
+                continue
+            if (
+                _bcw_name in _BOX_PRIMITIVE_CALLS
+                or _bcw_name in _BOX_SAFE_NOOP_PRIMITIVES
+            ):
+                continue
+            if _bcw_name in file_scope_vars and _bcw_name not in tu_defined_functions:
+                _box_raw_events.append((
+                    _bcw_close,
+                    _bcw.start(),
+                    1,
+                    _box_enc_ids(_bcw.start()),
+                    "fnptr_ref",
+                    ["global_fnptr", _bcw_name],
+                ))
+            else:
+                _box_raw_events.append((
+                    _bcw_close,
+                    _bcw.start(),
+                    1,
+                    _box_enc_ids(_bcw.start()),
+                    "call",
+                    _bcw_name,
+                ))
+        for _bm_ind in _PARENS_DEREF_CALL_RE.finditer(masked_block):
+            if _fn_body_open != -1 and _bm_ind.start() <= _fn_body_open:
+                continue
+            _ind_pclose = _match_close_paren(masked_block, _bm_ind.end() - 1)
+            if _ind_pclose < 0:
+                continue
+            _ind_ls = masked_block.rfind("\n", 0, _bm_ind.start()) + 1
+            _ind_before = masked_block[_ind_ls : _bm_ind.start()]
+            if _ind_before.lstrip().startswith((";;", "#")):
+                continue
+            _ind_after = masked_block[_ind_pclose + 1 :].lstrip()
+            if (
+                _ind_after
+                and (_ind_after[0].isalpha() or _ind_after[0] == "_")
+                and not _STMT_KW_BEFORE_FNPTR_RE.search(_ind_before)
+                and _DECL_BEFORE_FNPTR_RE.match(_ind_before)
+            ):
+                continue
+            if _ind_after.startswith(")"):
+                _cd = 0
+                _oc = -1
+                for _ci in range(len(_ind_before) - 1, -1, -1):
+                    if _ind_before[_ci] == ")":
+                        _cd += 1
+                    elif _ind_before[_ci] == "(":
+                        if _cd == 0:
+                            _oc = _ci
+                            break
+                        _cd -= 1
+                if _oc >= 0:
+                    _cr = _ind_before[_oc + 1 :].strip()
+                    if _cr and _CAST_TYPE_BEFORE_FNPTR_RE.match(_cr):
+                        continue
+            _box_raw_events.append((
+                _ind_pclose,
+                _bm_ind.start(),
+                1,
+                _box_enc_ids(_bm_ind.start()),
+                "indirect",
+                "(*fnptr)",
+            ))
+        for _bm_unk in _UNKNOWN_TREE_CALL_RE.finditer(masked_block):
+            if _fn_body_open != -1 and _bm_unk.start() <= _fn_body_open:
+                continue
+            _u_open = _bm_unk.end() - 1
+            _u_close = _match_close_paren(masked_block, _u_open)
+            _box_raw_events.append((
+                _u_close if _u_close >= 0 else _u_open,
+                _bm_unk.start(),
+                1,
+                _box_enc_ids(_bm_unk.start()),
+                "indirect",
+                "<<<unknown>>>",
+            ))
+        for _bm_sub in _BOX_SUBSCRIPT_CALL_RE.finditer(masked_block):
+            if _fn_body_open != -1 and _bm_sub.start() <= _fn_body_open:
+                continue
+            _s_ls = masked_block.rfind("\n", 0, _bm_sub.start()) + 1
+            _s_pre = masked_block[_s_ls : _bm_sub.start()]
+            if (
+                _s_pre.lstrip().startswith((";;", "#"))
+                or _DECL_NONCALL_PREFIX_RE.match(_s_pre)
+                or (_s_ls in _fp_decl_lines and "=" not in _s_pre)
+            ):
+                continue
+            _s_open = _bm_sub.end() - 1
+            _s_close = _match_close_paren(masked_block, _s_open)
+            # Walk back across `[...]` to check for a resolved static fnptr array.
+            _sb_depth = 0
+            _sb_start = -1
+            for _si in range(_bm_sub.start(), -1, -1):
+                if masked_block[_si] == "]":
+                    _sb_depth += 1
+                elif masked_block[_si] == "[":
+                    _sb_depth -= 1
+                    if _sb_depth == 0:
+                        _sb_start = _si
+                        break
+            _arr_m = (
+                re.search(r"\b([A-Za-z_]\w*)\s*$", masked_block[_s_ls:_sb_start])
+                if _sb_start > _s_ls
+                else None
+            )
+            _arr_nm = _arr_m.group(1) if _arr_m is not None else None
+            _ev_start = _arr_m.start(1) + _s_ls if _arr_m is not None else _bm_sub.start()
+            if _arr_nm and _arr_nm in _resolved_static_arrs:
+                _box_raw_events.append((
+                    _s_close if _s_close >= 0 else _s_open,
+                    _ev_start,
+                    1,
+                    _box_enc_ids(_ev_start),
+                    "fnptr_targets",
+                    list(_resolved_static_arrs[_arr_nm]),
+                ))
+            else:
+                _box_raw_events.append((
+                    _s_close if _s_close >= 0 else _s_open,
+                    _ev_start,
+                    1,
+                    _box_enc_ids(_ev_start),
+                    "indirect",
+                    f"{_arr_nm}[]" if _arr_nm else "array_fnptr",
+                ))
+
+        _box_raw_events.sort(key=lambda item: (item[0], item[2], item[1]))
+        _box_encoded_events: list[list[Any]] = []
+        _box_site_event_idx: dict[tuple[str, int], int] = {}
+        _box_used_scope_ids: set[int] = set(_box_root_scopes)
+        for _ev_i, (_ev_close, _ev_start, _ev_ord, _ev_sids, _ev_kind, _ev_pay) in enumerate(
+            _box_raw_events
+        ):
+            _box_used_scope_ids.update(_ev_sids)
+            _prev_end = (
+                _box_raw_events[_ev_i - 1][0]
+                if _ev_i > 0
+                else (_fn_body_open if _fn_body_open != -1 else 0)
+            )
+            _between = (
+                masked_block[_prev_end:_ev_start]
+                if 0 <= _prev_end <= _ev_start
+                else ""
+            )
+            _eflags = 0
+            if _has_unbraced_cond_before(masked_block, 0, _ev_start):
+                _eflags |= 1
+            if _between and re.search(r"\b(?:break|continue)\b|\bgoto\s*\*", _between):
+                _eflags |= 2
+            if _between and _LABEL_OR_CASE_RE.search(_between):
+                _eflags |= 4
+            if _between and re.search(r"\b(?:goto|case|default)\b", _between):
+                _eflags |= 8
+            if _ev_kind in ("set", "box_start"):
+                _box_encoded_events.append([
+                    _ev_kind, _ev_pay[0], _ev_pay[1], list(_ev_sids), _eflags
+                ])
+            elif _ev_kind in ("return", "box_draw"):
+                _box_encoded_events.append([_ev_kind, list(_ev_sids), _eflags])
+            else:
+                _box_encoded_events.append([
+                    _ev_kind, _ev_pay, list(_ev_sids), _eflags
+                ])
+            if _ev_kind in ("box_start", "box_draw"):
+                _box_site_event_idx[(_ev_kind, _ev_start)] = _ev_i
+
+        _box_else_pairs: list[list[int]] = []
+        _box_else_pairs_set: set[tuple[int, int]] = set()
+        if len(_box_used_scope_ids) >= 2:
+            _used_sorted = sorted(_box_used_scope_ids, key=lambda sid: scopes[sid][0])
+            for _i_a, _sid_a in enumerate(_used_sorted):
+                _sp_a = scopes[_sid_a]
+                for _sid_b in _used_sorted[_i_a + 1 :]:
+                    _sp_b = scopes[_sid_b]
+                    if _sp_a[1] < _sp_b[0] and _is_chained_else_between(
+                        masked_block, _sp_a[1], _sp_b[0]
+                    ):
+                        _box_else_pairs.append([_sid_a, _sid_b])
+                        _box_else_pairs_set.add((_sid_a, _sid_b))
+
+        if caller_fn != "<anon>" and any(
+            ev[0] not in ("return", "box_draw", "goto", "label")
+            for ev in _box_encoded_events
+        ):
+            _persisted_box_events: list[list[Any]] = []
+            _carry_flags = 0
+            for _pev in _box_encoded_events:
+                if _pev[0] == "box_draw":
+                    _carry_flags |= int(_pev[-1]) & 0xE
+                    continue
+                if _carry_flags:
+                    _pev_copy = list(_pev)
+                    _pev_copy[-1] = int(_pev_copy[-1]) | _carry_flags
+                    _persisted_box_events.append(_pev_copy)
+                    _carry_flags = 0
+                else:
+                    _persisted_box_events.append(_pev)
+            _box_sum: dict[str, Any] = {
+                "root_scopes": _box_root_scopes,
+                "events": _persisted_box_events,
+            }
+            if _box_else_pairs:
+                _box_sum["else_pairs"] = _box_else_pairs
+            func_box_config_summaries[caller_fn] = _box_sum
 
         for match, open_idx, close_idx in _iter_engine_call_matches(
             _CALL_NAME_RE,
@@ -14770,6 +15411,7 @@ def _parse_tree_original(
             cg_call_context: dict[str, Any] | None = None
             box_max_rows: int | None = None
             box_config_unresolved: str | None = None
+            box_config_timeline: dict[str, Any] | None = None
             helpbox_items: list[int] | None = None
             helpbox_item_unresolved: str | None = None
             call_pos = match.start()
@@ -14785,17 +15427,55 @@ def _parse_tree_original(
                 "EventText_StartBoxDialogueMsg",
                 "StartBoxDialogueDrawText",
             ):
-                box_max_rows, box_config_unresolved = _parse_box_call_row_capacity(
-                    func_name,
-                    raw_args,
-                    call_pos,
-                    call_enclosing,
-                    masked_block,
-                    box_config_calls,
-                    box_start_positions,
-                    box_return_positions,
-                    _eval_finite_int_expr,
+                if func_name == "EventText_StartBoxDialogueMsg" and len(raw_args) > 2:
+                    _b_flags_expr = raw_args[2].strip()
+                    _b_flags_vals = _eval_finite_int_expr(_b_flags_expr, use_pos=call_pos)
+                    _b_init_caps, _b_init_unres = _box_caps_for_values(
+                        _b_flags_vals, _b_flags_expr, allow_event_center_bit=True
+                    )
+                else:
+                    _b_init_caps, _b_init_unres = [3], None
+                _b_mode = "before" if func_name == "StartBoxDialogueDrawText" else "after"
+                _b_site_kind = "box_draw" if _b_mode == "before" else "box_start"
+                _b_ev_idx = _box_site_event_idx.get((_b_site_kind, call_pos))
+                if _b_ev_idx is not None:
+                    _b_steps, _b_reaches_exit = _extract_box_steps_from_events(
+                        _box_encoded_events,
+                        _box_else_pairs_set,
+                        start_idx=_b_ev_idx,
+                        start_scopes=_box_enc_ids(call_pos),
+                        mode=_b_mode,
+                        block_on_box_start=(_b_mode == "after"),
+                    )
+                    for _b_ls, _b_le in loop_intervals:
+                        if not (_b_ls <= call_pos <= _b_le):
+                            continue
+                        for _lj, (_lc, _lp, _lo, _lsc, _lk, _lpay) in enumerate(_box_raw_events):
+                            if _lk in ("return", "box_draw", "box_start", "goto", "label"):
+                                continue
+                            if _b_mode == "after" and not (_b_ls <= _lp < call_pos):
+                                continue
+                            if _b_mode == "before" and not (close_idx < _lp <= _b_le):
+                                continue
+                            _lstep = (
+                                ["set", _lpay[0], _lpay[1], False]
+                                if _lk == "set"
+                                else [_lk, _lpay, False]
+                            )
+                            if _lstep not in _b_steps:
+                                _b_steps.append(_lstep)
+                else:
+                    _b_steps, _b_reaches_exit = [], (_b_mode == "after")
+                box_max_rows, box_config_unresolved = _eval_direct_box_steps(
+                    _b_init_caps, _b_init_unres, _b_steps
                 )
+                box_config_timeline = {
+                    "mode": _b_mode,
+                    "init_caps": _b_init_caps,
+                    "init_unresolved": _b_init_unres,
+                    "steps": _b_steps,
+                    "reaches_exit": _b_reaches_exit,
+                }
             elif func_name == "StartHelpBoxTextInit" and len(raw_args) > 0:
                 item_vals = _eval_finite_int_expr(raw_args[0])
                 if item_vals:
@@ -15113,6 +15793,9 @@ def _parse_tree_original(
                     entry["box_max_rows"] = box_max_rows
                 if box_config_unresolved is not None and "box_config_unresolved" not in entry:
                     entry["box_config_unresolved"] = box_config_unresolved
+                if box_config_timeline is not None and "box_config_timeline" not in entry:
+                    entry["box_config_timeline"] = box_config_timeline
+                    entry.setdefault("caller", caller_fn)
 
             def _inspect_operand(
                 arg_index: int,
@@ -16402,6 +17085,7 @@ def _parse_tree_original(
         iram_clean_buffer_writers,
         iram_slot_targets,
         font_initializer_behaviors,
+        func_box_config_summaries,
     )
 
 
@@ -16751,6 +17435,7 @@ def observe_compile_unit(
             iram_clean_buffer_writers,
             iram_slot_targets,
             font_initializer_behaviors,
+            func_box_config_summaries,
         ) = _parse_tree_original(
             dump_text,
             valid_struct_fields=valid_struct_fields,
@@ -17726,6 +18411,7 @@ def observe_compile_unit(
         "func_font_summaries": func_font_summaries,
         "font_initializer_behaviors": font_initializer_behaviors,
         "func_cg_summaries": func_cg_summaries,
+        "func_box_config_summaries": func_box_config_summaries,
         "cg_proc_scripts": cg_proc_scripts,
         "referenced_local_functions": sorted(referenced_local_functions),
         "referenced_global_functions": sorted(referenced_global_functions),
@@ -20684,6 +21370,455 @@ def extract_renderer_observations(
             if isinstance(p_h, int) and p_h >= 0:
                 prev_h = direct_cg_heights.get(tid)
                 direct_cg_heights[tid] = p_h if prev_h is None else min(prev_h, p_h)
+    # Interprocedural BoxDialogue configuration propagation (src/helpbox.c:SetDialogueBoxConfig,
+    # gBoxDialogueConf.unk_42, finding 4944497368):
+    #   1. Bottom-up monotone fixed point: compute each selected function's exit effect
+    #      `(caps, preserves_entry, unresolved)` across same-TU and cross-TU helpers,
+    #      respecting static vs global linkage, weak overrides, ambiguous globals,
+    #      function-pointer dispatches, direct gBoxDialogueConf.unk_42 writes, and cycles.
+    #   2. Site timeline + caller-continuation / caller-prefix evaluation: propagate both
+    #      callee effects after StartBoxDialogue* (or before StartBoxDialogueDrawText) and
+    #      caller effects around wrappers before choosing row capacity, failing closed on
+    #      any unresolved/invalid config or unproven indirect/external helper.
+    _box_unit_local_fns: dict[int, set[str]] = {}
+    _box_unit_global_fns: dict[int, set[str]] = {}
+    _box_global_fn_def_units: dict[str, list[int]] = {}
+    _box_defined_fns: set[tuple[int | None, str]] = set()
+    _box_summaries: dict[tuple[int | None, str], list[tuple[int, Mapping[str, Any]]]] = {}
+    for _oi_b, _obs_b in enumerate(observations):
+        _loc_b = set(_obs_b.get("local_defined_functions", ()))
+        _glob_b = {
+            _fn_b
+            for _fn_b in _obs_b.get("global_defined_functions", ())
+            if not elf.is_overridden_weak_function(_oi_b, _obs_b, _fn_b)
+        }
+        _box_unit_local_fns[_oi_b] = _loc_b
+        _box_unit_global_fns[_oi_b] = _glob_b
+        for _fn_b in _loc_b:
+            _box_defined_fns.add((_oi_b, _fn_b))
+        for _fn_b in _glob_b:
+            _box_defined_fns.add((None, _fn_b))
+            _box_global_fn_def_units.setdefault(_fn_b, []).append(_oi_b)
+        for _fn_b, _bsum in _obs_b.get("func_box_config_summaries", {}).items():
+            if elf.is_overridden_weak_function(_oi_b, _obs_b, _fn_b):
+                continue
+            _fk_b = _fn_key(_oi_b, _fn_b)
+            _box_defined_fns.add(_fk_b)
+            _box_summaries.setdefault(_fk_b, []).append((_oi_b, _bsum))
+
+    _box_resolved_global_fnptrs, _box_expand_fnptr_refs = _build_program_fnptr_resolver(
+        observations,
+        elf,
+        _box_unit_local_fns,
+        _box_unit_global_fns,
+        _box_global_fn_def_units,
+    )
+
+    _BOX_PRIMITIVE_FNPTR_EFFECTS: Mapping[
+        tuple[int | None, str], tuple[frozenset[int], bool, str | None]
+    ] = {
+        (None, "SetDialogueBoxConfig"): (
+            frozenset(),
+            False,
+            "indirect call to SetDialogueBoxConfig with dynamic config",
+        ),
+        (None, "EventText_StartBoxDialogueMsg"): (
+            frozenset(),
+            False,
+            "indirect call to EventText_StartBoxDialogueMsg with dynamic config",
+        ),
+        (None, "StartBoxDialogue"): (frozenset((3,)), False, None),
+        (None, "StartBoxDialogueExt"): (frozenset((3,)), False, None),
+    }
+
+    _box_exit_effect: dict[
+        tuple[int | None, str], tuple[frozenset[int], bool, str | None]
+    ] = {}
+    for _fk_b in _box_defined_fns:
+        if _fk_b in _BOX_PRIMITIVE_FNPTR_EFFECTS:
+            _box_exit_effect[_fk_b] = _BOX_PRIMITIVE_FNPTR_EFFECTS[_fk_b]
+        elif _fk_b in _box_summaries:
+            _box_exit_effect[_fk_b] = (frozenset(), False, None)
+        else:
+            _box_exit_effect[_fk_b] = (frozenset(), True, None)
+    for _pfk, _peff in _BOX_PRIMITIVE_FNPTR_EFFECTS.items():
+        _box_exit_effect.setdefault(_pfk, _peff)
+
+    def _resolve_box_callee_effect(
+        oi: int,
+        callee_nm: str,
+        effect_map: Mapping[
+            tuple[int | None, str], tuple[frozenset[int], bool, str | None]
+        ],
+        *,
+        _seen_gfnptrs: frozenset[str] = frozenset(),
+    ) -> tuple[frozenset[int], bool, str | None]:
+        if callee_nm in _BOX_SAFE_NOOP_PRIMITIVES:
+            return (frozenset(), True, None)
+        is_unit_loc = callee_nm in _local_only_fns.get(oi, ())
+        if not is_unit_loc and callee_nm in elf.ambiguous_global_functions:
+            return (
+                frozenset(),
+                False,
+                f"ambiguous global helper {callee_nm!r}",
+            )
+        ck = (oi, callee_nm) if is_unit_loc else (None, callee_nm)
+        if ck in effect_map:
+            return effect_map[ck]
+        if not is_unit_loc and callee_nm in _box_resolved_global_fnptrs:
+            if callee_nm in _seen_gfnptrs:
+                return (frozenset(), True, None)
+            targets = _box_resolved_global_fnptrs[callee_nm]
+            if not targets:
+                return (
+                    frozenset(),
+                    False,
+                    f"unresolved global function pointer {callee_nm!r}",
+                )
+            caps_u: set[int] = set()
+            pres_u = False
+            unres_u: str | None = None
+            for t_oi, t_fn in targets:
+                tc, tp, tu = _resolve_box_callee_effect(
+                    t_oi,
+                    t_fn,
+                    effect_map,
+                    _seen_gfnptrs=_seen_gfnptrs | {callee_nm},
+                )
+                caps_u |= tc
+                pres_u = pres_u or tp
+                if unres_u is None and tu is not None:
+                    unres_u = tu
+            return (frozenset(caps_u), pres_u, unres_u)
+        if callee_nm in _SAFE_NON_SLOT_C_RUNTIME_SYMBOLS:
+            return (frozenset(), True, None)
+        return (
+            frozenset(),
+            False,
+            f"unresolved external helper {callee_nm!r} may mutate BoxDialogue config",
+        )
+
+    def _eval_box_steps(
+        oi: int,
+        steps: Sequence[Sequence[Any]],
+        init_caps: Iterable[int],
+        init_preserves: bool,
+        init_unresolved: str | None,
+        effect_map: Mapping[
+            tuple[int | None, str], tuple[frozenset[int], bool, str | None]
+        ],
+    ) -> tuple[frozenset[int], bool, str | None]:
+        cur_caps = set(init_caps)
+        cur_pres = bool(init_preserves)
+        cur_unres = init_unresolved
+        for step in steps:
+            skind = step[0]
+            if skind == "set":
+                s_caps, s_unres, is_uncond = step[1], step[2], bool(step[3])
+                if s_unres is not None or not s_caps:
+                    if cur_unres is None:
+                        cur_unres = s_unres or "<unresolved BoxDialogue config>"
+                elif is_uncond:
+                    cur_caps = set(s_caps)
+                    cur_pres = False
+                else:
+                    cur_caps.update(s_caps)
+                continue
+            if skind == "indirect":
+                desc = str(step[1])
+                if cur_unres is None:
+                    cur_unres = f"indirect call {desc!r} may mutate BoxDialogue config"
+                continue
+            is_uncond = bool(step[2])
+            if skind == "call":
+                g_caps, g_pres, g_unres = _resolve_box_callee_effect(
+                    oi, str(step[1]), effect_map
+                )
+            elif skind == "fnptr_targets":
+                t_names = list(step[1])
+                if not t_names:
+                    g_caps, g_pres, g_unres = (
+                        frozenset(),
+                        False,
+                        "empty function-pointer dispatch may mutate BoxDialogue config",
+                    )
+                else:
+                    caps_u: set[int] = set()
+                    pres_u = False
+                    unres_u: str | None = None
+                    for t_nm in t_names:
+                        tc, tp, tu = _resolve_box_callee_effect(
+                            oi, str(t_nm), effect_map
+                        )
+                        caps_u |= tc
+                        pres_u = pres_u or tp
+                        if unres_u is None and tu is not None:
+                            unres_u = tu
+                    g_caps, g_pres, g_unres = (frozenset(caps_u), pres_u, unres_u)
+            elif skind in ("fnptr_ref", "fnptr_bundle"):
+                if skind == "fnptr_ref":
+                    dsyms_b: list[str] = []
+                    drefs_b = [step[1]]
+                else:
+                    dsyms_b = [str(s) for s in step[1][0]]
+                    drefs_b = list(step[1][1])
+                resolved_pairs: list[tuple[int, str]] = [(oi, s) for s in dsyms_b]
+                failed_ref = False
+                if drefs_b:
+                    exp = _box_expand_fnptr_refs(oi, drefs_b)
+                    if exp is None:
+                        failed_ref = True
+                    else:
+                        resolved_pairs.extend(exp)
+                if failed_ref or not resolved_pairs:
+                    g_caps, g_pres, g_unres = (
+                        frozenset(),
+                        False,
+                        f"unresolved function-pointer dispatch {step[1]!r} may mutate BoxDialogue config",
+                    )
+                else:
+                    caps_u = set()
+                    pres_u = False
+                    unres_u = None
+                    for t_oi, t_nm in resolved_pairs:
+                        tc, tp, tu = _resolve_box_callee_effect(
+                            t_oi, t_nm, effect_map
+                        )
+                        caps_u |= tc
+                        pres_u = pres_u or tp
+                        if unres_u is None and tu is not None:
+                            unres_u = tu
+                    g_caps, g_pres, g_unres = (frozenset(caps_u), pres_u, unres_u)
+            else:
+                continue
+            if g_unres is not None:
+                if cur_unres is None:
+                    cur_unres = g_unres
+            elif is_uncond:
+                if g_pres:
+                    cur_caps.update(g_caps)
+                else:
+                    cur_caps = set(g_caps)
+                    cur_pres = False
+            else:
+                cur_caps.update(g_caps)
+        return (frozenset(cur_caps), cur_pres, cur_unres)
+
+    _box_summary_exit_steps: dict[
+        tuple[int, str], list[list[Any]]
+    ] = {}
+    for _fk_b, _entries_b in _box_summaries.items():
+        for _oi_b, _bsum in _entries_b:
+            _ep_set = {
+                (int(p[0]), int(p[1])) for p in _bsum.get("else_pairs", ())
+            }
+            _esteps, _ = _extract_box_steps_from_events(
+                _bsum.get("events", ()),
+                _ep_set,
+                start_idx=-1,
+                start_scopes=_bsum.get("root_scopes", ()),
+                mode="after",
+                block_on_box_start=False,
+            )
+            _box_summary_exit_steps[(_oi_b, _fk_b[1])] = _esteps
+
+    def _run_box_exit_fp() -> None:
+        changed = True
+        while changed:
+            changed = False
+            for fk_b, entries_b in _box_summaries.items():
+                if fk_b in _BOX_PRIMITIVE_FNPTR_EFFECTS:
+                    continue
+                old_caps, old_pres, old_unres = _box_exit_effect[fk_b]
+                new_caps = set(old_caps)
+                new_pres = old_pres
+                new_unres = old_unres
+                for oi_b, _bsum in entries_b:
+                    esteps = _box_summary_exit_steps[(oi_b, fk_b[1])]
+                    ec, ep, eu = _eval_box_steps(
+                        oi_b, esteps, (), True, None, _box_exit_effect
+                    )
+                    new_caps |= ec
+                    new_pres = new_pres or ep
+                    if new_unres is None and eu is not None:
+                        new_unres = eu
+                merged = (frozenset(new_caps), new_pres, new_unres)
+                if merged != (old_caps, old_pres, old_unres):
+                    _box_exit_effect[fk_b] = merged
+                    changed = True
+
+    _run_box_exit_fp()
+    _patched_empty_box_exit = False
+    for _fk_b, (_bc, _bp, _bu) in list(_box_exit_effect.items()):
+        if not _bc and not _bp and _bu is None:
+            _box_exit_effect[_fk_b] = (frozenset(), True, None)
+            _patched_empty_box_exit = True
+    if _patched_empty_box_exit:
+        _run_box_exit_fp()
+
+    # Index call sites in every selected summary so wrappers around StartBoxDialogue*
+    # (or StartBoxDialogueDrawText) also inherit caller-side config effects.
+    _box_caller_sites: dict[
+        tuple[int | None, str], list[tuple[int, tuple[int | None, str], int, Mapping[str, Any]]]
+    ] = {}
+    for _pfk, _pentries in _box_summaries.items():
+        for _poi, _psum in _pentries:
+            for _pev_i, _pev in enumerate(_psum.get("events", ())):
+                _pk = _pev[0]
+                _target_fks: list[tuple[int | None, str]] = []
+                if _pk == "call":
+                    _target_fks.append(_fn_key(_poi, str(_pev[1])))
+                elif _pk == "fnptr_targets":
+                    for _tnm in _pev[1]:
+                        _target_fks.append(_fn_key(_poi, str(_tnm)))
+                elif _pk == "fnptr_ref":
+                    _exp = _box_expand_fnptr_refs(_poi, [_pev[1]])
+                    if _exp:
+                        for _toi, _tnm in _exp:
+                            _target_fks.append(_fn_key(_toi, _tnm))
+                elif _pk == "fnptr_bundle":
+                    for _tnm in _pev[1][0]:
+                        _target_fks.append(_fn_key(_poi, str(_tnm)))
+                    if _pev[1][1]:
+                        _exp = _box_expand_fnptr_refs(_poi, _pev[1][1])
+                        if _exp:
+                            for _toi, _tnm in _exp:
+                                _target_fks.append(_fn_key(_toi, _tnm))
+                for _tfk in dict.fromkeys(_target_fks):
+                    _box_caller_sites.setdefault(_tfk, []).append(
+                        (_poi, _pfk, _pev_i, _psum)
+                    )
+
+    def _resolve_box_site_row_capacity(
+        oi: int | None,
+        caller_nm: str | None,
+        timeline: Mapping[str, Any] | None,
+        fallback_rows: int | None,
+        fallback_unres: str | None,
+    ) -> tuple[int, str | None]:
+        if timeline is None or oi is None:
+            if fallback_unres:
+                return 0, fallback_unres
+            return (3 if fallback_rows is None else int(fallback_rows)), None
+        init_unres = timeline.get("init_unresolved")
+        if init_unres is not None:
+            return 0, str(init_unres)
+        init_caps = timeline.get("init_caps") or [3]
+        b_mode = str(timeline.get("mode", "after"))
+        steps = timeline.get("steps", ())
+
+        if b_mode == "before":
+            loc_caps, loc_pres, loc_unres = _eval_box_steps(
+                oi, steps, (), True, None, _box_exit_effect
+            )
+            if loc_unres is not None:
+                return 0, loc_unres
+            if not loc_pres or not caller_nm:
+                eff_caps = set(loc_caps)
+                if loc_pres:
+                    eff_caps.update(init_caps)
+                return (min(eff_caps) if eff_caps else 3), None
+            caller_fk = _fn_key(oi, caller_nm)
+            all_pre_caps: set[int] = set(loc_caps)
+            visited_pre: set[tuple[int | None, str]] = {caller_fk}
+            queue_pre: list[tuple[int | None, str]] = [caller_fk]
+            any_reaches_root_default = False
+            while queue_pre:
+                cur_fk = queue_pre.pop()
+                sites = _box_caller_sites.get(cur_fk, ())
+                is_root_fn = (
+                    cur_fk[0] is None
+                    or cur_fk in _font_addr_taken_fns
+                    or not sites
+                )
+                if is_root_fn:
+                    any_reaches_root_default = True
+                for p_oi, p_fk, p_ev_i, p_sum in sites:
+                    p_events = p_sum.get("events", ())
+                    p_ep = {
+                        (int(p[0]), int(p[1])) for p in p_sum.get("else_pairs", ())
+                    }
+                    p_steps, _ = _extract_box_steps_from_events(
+                        p_events,
+                        p_ep,
+                        start_idx=p_ev_i,
+                        start_scopes=p_events[p_ev_i][-2],
+                        mode="before",
+                        block_on_box_start=False,
+                    )
+                    pc, pp, pu = _eval_box_steps(
+                        p_oi, p_steps, (), True, None, _box_exit_effect
+                    )
+                    if pu is not None:
+                        return 0, pu
+                    all_pre_caps |= pc
+                    if pp and p_fk not in visited_pre:
+                        visited_pre.add(p_fk)
+                        queue_pre.append(p_fk)
+            if any_reaches_root_default or not all_pre_caps:
+                all_pre_caps.update(init_caps)
+            return min(all_pre_caps), None
+
+        loc_caps, _loc_pres, loc_unres = _eval_box_steps(
+            oi, steps, init_caps, False, None, _box_exit_effect
+        )
+        if loc_unres is not None:
+            return 0, loc_unres
+        reaches_exit = bool(timeline.get("reaches_exit", True))
+        if not reaches_exit or not caller_nm:
+            if not loc_caps:
+                return 0, "<empty BoxDialogue row capacity>"
+            return min(loc_caps), None
+        caller_fk = _fn_key(oi, caller_nm)
+        all_post_caps: set[int] = set()
+        visited_post: set[tuple[tuple[int | None, str], frozenset[int]]] = set()
+        work_post: list[tuple[tuple[int | None, str], frozenset[int]]] = [
+            (caller_fk, loc_caps)
+        ]
+        while work_post:
+            cur_fk, cur_caps = work_post.pop()
+            st_key = (cur_fk, cur_caps)
+            if st_key in visited_post:
+                continue
+            visited_post.add(st_key)
+            sites = _box_caller_sites.get(cur_fk, ())
+            is_direct_entry = (
+                cur_fk[0] is None
+                or cur_fk in _font_addr_taken_fns
+                or not sites
+            )
+            if is_direct_entry:
+                all_post_caps |= cur_caps
+            for p_oi, p_fk, p_ev_i, p_sum in sites:
+                p_events = p_sum.get("events", ())
+                p_ep = {
+                    (int(p[0]), int(p[1])) for p in p_sum.get("else_pairs", ())
+                }
+                p_steps, p_reaches_exit = _extract_box_steps_from_events(
+                    p_events,
+                    p_ep,
+                    start_idx=p_ev_i,
+                    start_scopes=p_events[p_ev_i][-2],
+                    mode="after",
+                    block_on_box_start=True,
+                )
+                pc, _pp, pu = _eval_box_steps(
+                    p_oi, p_steps, cur_caps, False, None, _box_exit_effect
+                )
+                if pu is not None:
+                    return 0, pu
+                if p_reaches_exit:
+                    if (p_fk, pc) not in visited_post:
+                        work_post.append((p_fk, pc))
+                    else:
+                        all_post_caps |= pc
+                else:
+                    all_post_caps |= pc
+        final_caps = all_post_caps if all_post_caps else set(loc_caps)
+        if not final_caps:
+            return 0, "<empty BoxDialogue row capacity>"
+        return min(final_caps), None
+
     direct_single_line_system: dict[int, set[str]] = {}
     direct_talk: dict[int, set[str]] = {}
     direct_talk_single_line: dict[int, set[str]] = {}
@@ -20719,6 +21854,7 @@ def extract_renderer_observations(
         cg_context: Mapping[str, Any] | None = None,
         box_max_rows: int | None = None,
         box_config_unresolved: str | None = None,
+        box_config_timeline: Mapping[str, Any] | None = None,
         helpbox_item: int | None = None,
         helpbox_items: Sequence[int] | None = None,
         helpbox_item_unresolved: str | None = None,
@@ -20982,12 +22118,18 @@ def extract_renderer_observations(
             direct_talk.setdefault(tid, set()).add(f"{fn} consumer in {src}")
         elif family == "box":
             direct_box.setdefault(tid, set()).add(f"{fn} consumer in {src}")
-            if box_config_unresolved:
+            eff_box_rows, resolved_box_unres = _resolve_box_site_row_capacity(
+                obs_idx,
+                caller,
+                box_config_timeline,
+                box_max_rows,
+                box_config_unresolved,
+            )
+            if resolved_box_unres:
                 raise CompiledInputError(
                     f"{src}: {fn} target 0x{tid:04X} has unresolved or invalid "
-                    f"BoxDialogue config expression {box_config_unresolved!r}"
+                    f"BoxDialogue config expression {resolved_box_unres!r}"
                 )
-            eff_box_rows = 3 if box_max_rows is None else int(box_max_rows)
             prev_box_rows = direct_box_max_rows.get(tid)
             direct_box_max_rows[tid] = (
                 eff_box_rows
@@ -21329,6 +22471,7 @@ def extract_renderer_observations(
                 cg_context=call.get("cg_context"),
                 box_max_rows=call.get("box_max_rows"),
                 box_config_unresolved=call.get("box_config_unresolved"),
+                box_config_timeline=call.get("box_config_timeline"),
                 helpbox_item=call.get("helpbox_item"),
                 helpbox_items=call.get("helpbox_items"),
                 helpbox_item_unresolved=call.get("helpbox_item_unresolved"),
@@ -21416,6 +22559,7 @@ def extract_renderer_observations(
                         cg_context=ref.get("cg_context"),
                         box_max_rows=ref.get("box_max_rows"),
                         box_config_unresolved=ref.get("box_config_unresolved"),
+                        box_config_timeline=ref.get("box_config_timeline"),
                         helpbox_item=ref.get("helpbox_item"),
                         helpbox_items=ref.get("helpbox_items"),
                         helpbox_item_unresolved=ref.get("helpbox_item_unresolved"),
@@ -21483,6 +22627,7 @@ def extract_renderer_observations(
                         cg_context=gref.get("cg_context"),
                         box_max_rows=gref.get("box_max_rows"),
                         box_config_unresolved=gref.get("box_config_unresolved"),
+                        box_config_timeline=gref.get("box_config_timeline"),
                         helpbox_item=gref.get("helpbox_item"),
                         helpbox_items=gref.get("helpbox_items"),
                         helpbox_item_unresolved=gref.get("helpbox_item_unresolved"),

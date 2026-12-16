@@ -1410,6 +1410,173 @@ class WidthContractTests(unittest.TestCase):
                 direct_box={1: ("StartBoxDialogue consumer in test.c",)},
             )
 
+    def test_review_6369484572_english_tact_cross_locale_utf8_byte_glyph_bounds(self):
+        """PR #531 Review 6369484572 finding 4944497471: after switching from a CJK locale
+        to English, [Tact] uses each UTF-8 byte's indexed glyph when present (falling back
+        to '?' only when absent), so 1px ASCII + 16px 0xE3/0x81/0x82 bounds 10-byte
+        `あああA` to 145px and rejects an overflowing HelpBox."""
+        from scripts.localization.game_locales.width_contract import (
+            apply_width_contract,
+            compute_substitution_bounds,
+            load_width_registry,
+        )
+
+        # 1. Exact finding scenario: 1px ASCII + 16px for 0xE3/0x81/0x82 (`あ` = E3 81 82).
+        #    Valid 10-byte tactician name `あああA` renders at 3 * (16 + 16 + 16) + 1 = 145px.
+        wide_utf8_bytes = {code: 1 for code in range(0x20, 0x7F)}
+        wide_utf8_bytes.update({0xE3: 16, 0x81: 16, 0x82: 16})
+        en_utf8_talk = WidthMetrics(
+            locale="en",
+            style="talk",
+            ascii_widths=wide_utf8_bytes,
+            cjk_widths={},
+            native_english=False,
+        )
+        bounds_en_ja = compute_substitution_bounds(
+            ROOT,
+            metrics=en_utf8_talk,
+            enabled_locales=("en", "ja"),
+        )
+        self.assertEqual(bounds_en_ja.tact_px, 145)
+        for full_byte_renderer in (
+            TextRenderer.HELPBOX,
+            TextRenderer.BOX,
+            TextRenderer.TALK,
+            TextRenderer.CG,
+            TextRenderer.TEXT,
+            TextRenderer.SUBTITLE,
+        ):
+            self.assertEqual(bounds_en_ja.tact_width_for(full_byte_renderer), 145)
+        # UTF-8 GetBoxDialogueSize / GetCgTextBoxDimensions measure byte 0 per scalar: 3*16 + 1 = 49px.
+        self.assertEqual(bounds_en_ja.tact_width_for(TextRenderer.BOX_MEASURE), 49)
+        self.assertEqual(bounds_en_ja.tact_width_for(TextRenderer.CG_MEASURE), 49)
+
+        # Native English (non-UTF-8) BOX_MEASURE / CG_MEASURE step byte-by-byte: 145px.
+        en_native_talk = WidthMetrics(
+            locale="en",
+            style="talk",
+            ascii_widths=wide_utf8_bytes,
+            cjk_widths={},
+            native_english=True,
+        )
+        bounds_native_ja = compute_substitution_bounds(
+            ROOT,
+            metrics=en_native_talk,
+            enabled_locales=("en", "ja"),
+        )
+        self.assertEqual(bounds_native_ja.tact_width_for(TextRenderer.BOX_MEASURE), 145)
+        self.assertEqual(bounds_native_ja.tact_width_for(TextRenderer.CG_MEASURE), 145)
+
+        # HelpBox: 48px ASCII + 145px [Tact] = 193px > 192px MUST fail; 47px + 145px = 192px passes.
+        overflow_hb = (b"A" * 48) + b"\x80\x20\x00"
+        exact_hb = (b"A" * 47) + b"\x80\x20\x00"
+        st_exact = validate_payload_width(
+            exact_hb,
+            metrics=en_utf8_talk,
+            max_pixels=192,
+            source_name="en-hb-tact-exact",
+            renderer=TextRenderer.HELPBOX,
+            substitution_bounds=bounds_en_ja,
+        )
+        self.assertEqual(st_exact["max_line_width"], 192)
+        with self.assertRaisesRegex(TextWidthContractError, r"193px, exceeding 192px"):
+            validate_payload_width(
+                overflow_hb,
+                metrics=en_utf8_talk,
+                max_pixels=192,
+                source_name="en-hb-tact-overflow",
+                renderer=TextRenderer.HELPBOX,
+                substitution_bounds=bounds_en_ja,
+            )
+
+        # End-to-end apply_width_contract rejects overflowing HelpBox when JA is enabled,
+        # and accepts it when only EN is enabled (tact_px = 10px -> 58px <= 192px).
+        registry = load_width_registry(ROOT / "texts/locales/mapping/text_width_contexts.json")
+        font_metrics = {
+            "ascii": {"system": wide_utf8_bytes, "talk": wide_utf8_bytes},
+            "localized": {},
+        }
+
+        def _apply_hb(payload, *, enabled_locales):
+            return apply_width_contract(
+                repo_root=ROOT,
+                locale="en",
+                target_payloads=(b"\x00", payload),
+                registry=registry,
+                font_metrics=font_metrics,
+                event_root=None,
+                compiled_models=(),
+                compiled_direct_system={},
+                compiled_direct_talk={},
+                compiled_direct_box={},
+                compiled_direct_helpbox={1: ("StartHelpBox consumer in test.c",)},
+                compiled_direct_cg={},
+                compiled_direct_subtitle={},
+                compiled_ending_targets=frozenset(),
+                fixed_label_ids=frozenset(),
+                description_target_ids=frozenset(),
+                character_name_targets=(),
+                item_name_targets=(),
+                enabled_locales=enabled_locales,
+                rewrite=False,
+                native_english=False,
+            )
+
+        with self.assertRaisesRegex(TextWidthContractError, r"193px, exceeding 192px"):
+            _apply_hb(overflow_hb, enabled_locales=("en", "ja"))
+        _, rep_exact = _apply_hb(exact_hb, enabled_locales=("en", "ja"))
+        self.assertEqual(rep_exact["records"][1]["max_line_width"], 192)
+        _, rep_en_only = _apply_hb(overflow_hb, enabled_locales=("en",))
+        self.assertEqual(rep_en_only["records"][1]["max_line_width"], 58)
+
+        # 2. Partial byte table + '?' fallback:
+        #    - 0xE3=16, 0x81/0x82/0x83 absent ('?'=2), 0x86=12 -> `う` (E3 81 86) = 30px ->
+        #      `ううう?` = 3*30 + 2 = 92px (proving absent middle byte falls back to '?').
+        #    - 0xE3=16, 0x82=12, '?'=2 -> `も` (E3 82 82) = 40px -> `ももも?` = 3*40 + 2 = 122px.
+        partial_bytes = {code: (2 if code == 0x3F else 1) for code in range(0x20, 0x7F)}
+        partial_bytes.update({0xE3: 16, 0x86: 12})
+        en_partial = WidthMetrics(
+            locale="en",
+            style="talk",
+            ascii_widths=partial_bytes,
+            cjk_widths={},
+            native_english=False,
+        )
+        bounds_partial = compute_substitution_bounds(
+            ROOT, metrics=en_partial, enabled_locales=("en", "ja")
+        )
+        self.assertEqual(bounds_partial.tact_px, 92)
+        self.assertEqual(bounds_partial.tact_width_for(TextRenderer.HELPBOX), 92)
+
+        repeated_byte = {code: (2 if code == 0x3F else 1) for code in range(0x20, 0x7F)}
+        repeated_byte.update({0xE3: 16, 0x82: 12})
+        bounds_repeated = compute_substitution_bounds(
+            ROOT,
+            metrics=WidthMetrics(
+                locale="en",
+                style="talk",
+                ascii_widths=repeated_byte,
+                cjk_widths={},
+                native_english=False,
+            ),
+            enabled_locales=("en", "ja"),
+        )
+        self.assertEqual(bounds_repeated.tact_px, 122)
+
+        # 3. Localized EU (fr) decodes UTF-8 scalars via localized font / single '?' fallback,
+        #    NEVER indexing raw UTF-8 bytes 0xE3/0x81/0x82 in the ASCII table.
+        fr_metrics = WidthMetrics(
+            locale="fr",
+            style="talk",
+            ascii_widths=wide_utf8_bytes,
+            cjk_widths={},
+            native_english=False,
+        )
+        bounds_fr = compute_substitution_bounds(
+            ROOT, metrics=fr_metrics, enabled_locales=("en", "ja", "fr")
+        )
+        self.assertEqual(bounds_fr.tact_px, 10)  # 10 * 1px ASCII (3-byte fallback '?' is 1px <= 3*1)
+
 
 if __name__ == "__main__":
     unittest.main()

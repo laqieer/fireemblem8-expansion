@@ -10317,6 +10317,304 @@ class RendererQualificationTests(unittest.TestCase):
             self.assertEqual(rows[6], 2)  # nested prior setter before DrawText -> min(3, 2)
             self.assertEqual(rows[7], 5)  # unconditional 0x10 -> 5 rows
 
+    def test_review_6369484572_interprocedural_box_config_helper_effects(self):
+        """PR #531 Review 6369484572 finding 4944497368: propagate same-TU, cross-TU,
+        transitive, static-scoped, recursive, direct-field, and caller-continuation
+        BoxDialogue config effects before choosing row capacity, and fail closed on
+        unresolved/invalid helper effects."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            CompiledInputError,
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+        from scripts.localization.game_locales.width_contract import (
+            TextWidthContractError,
+            apply_width_contract,
+            load_width_registry,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if not compiler:
+            self.skipTest("arm-none-eabi-gcc not available")
+
+        ascii_w = {code: 8 for code in range(0x20, 0x7F)}
+        synth_fonts = {
+            "ascii": {"system": ascii_w, "talk": ascii_w},
+            "localized": {},
+        }
+        registry = load_width_registry()
+
+        with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
+            work = Path(tmp)
+            tu_b = work / "box_helpers_b.c"
+            tu_b.write_text(
+                '#include "global.h"\n'
+                '#include "helpbox.h"\n'
+                "static void InnerTwo(void) { SetDialogueBoxConfig(0x0201); }\n"
+                "void OuterTwo(void) { InnerTwo(); }\n"
+                "static void SameNameHelper(void) { SetDialogueBoxConfig(0x0201); }\n"
+                "void BoxStaticB(void) {\n"
+                "    StartBoxDialogue(0, 0, 4, 0);\n"
+                "    SameNameHelper();\n"
+                "}\n"
+                "void MaybeFiveHelper(int flag) {\n"
+                "    if (flag) { SetDialogueBoxConfig(0x0010); }\n"
+                "}\n"
+                "void AlwaysFiveHelper(void) {\n"
+                "    SetDialogueBoxConfig(0x0010);\n"
+                "}\n"
+                "void RecTwoHelper(int n) {\n"
+                "    if (n <= 0) return;\n"
+                "    SetDialogueBoxConfig(0x0201);\n"
+                "    RecTwoHelper(n - 1);\n"
+                "}\n"
+                "void DirectFieldTwoHelper(void) {\n"
+                "    gBoxDialogueConf.unk_42 = 0x0201;\n"
+                "}\n"
+                "void NoopBoxHelper(void) {\n"
+                "    volatile int x = 1;\n"
+                "    (void)x;\n"
+                "}\n",
+                encoding="ascii",
+            )
+            tu_a = work / "box_helpers_a.c"
+            tu_a.write_text(
+                '#include "global.h"\n'
+                '#include "helpbox.h"\n'
+                "extern void OuterTwo(void);\n"
+                "extern void MaybeFiveHelper(int flag);\n"
+                "extern void AlwaysFiveHelper(void);\n"
+                "extern void RecTwoHelper(int n);\n"
+                "extern void DirectFieldTwoHelper(void);\n"
+                "extern void NoopBoxHelper(void);\n"
+                "static void LocalTwo(void) { SetDialogueBoxConfig(0x0201); }\n"
+                "static void SameNameHelper(void) { SetDialogueBoxConfig(0x0010); }\n"
+                "void BoxSameTuTwo(void) {\n"
+                "    StartBoxDialogue(0, 0, 1, 0);\n"
+                "    LocalTwo();\n"
+                "}\n"
+                "void BoxCrossTuTwo(void) {\n"
+                "    StartBoxDialogue(0, 0, 2, 0);\n"
+                "    OuterTwo();\n"
+                "}\n"
+                "void BoxStaticA(void) {\n"
+                "    StartBoxDialogue(0, 0, 3, 0);\n"
+                "    SameNameHelper();\n"
+                "}\n"
+                "void BoxCondFive(int f) {\n"
+                "    StartBoxDialogue(0, 0, 5, 0);\n"
+                "    MaybeFiveHelper(f);\n"
+                "}\n"
+                "void BoxUncondFive(void) {\n"
+                "    StartBoxDialogue(0, 0, 6, 0);\n"
+                "    AlwaysFiveHelper();\n"
+                "}\n"
+                "void BoxRecTwo(int n) {\n"
+                "    StartBoxDialogue(0, 0, 7, 0);\n"
+                "    RecTwoHelper(n);\n"
+                "}\n"
+                "void BoxDirectFieldTwo(void) {\n"
+                "    StartBoxDialogue(0, 0, 8, 0);\n"
+                "    DirectFieldTwoHelper();\n"
+                "}\n"
+                "static void WrappedStartBox(void) {\n"
+                "    StartBoxDialogue(0, 0, 9, 0);\n"
+                "}\n"
+                "void BoxCallerPostConfig(void) {\n"
+                "    WrappedStartBox();\n"
+                "    OuterTwo();\n"
+                "}\n"
+                "void BoxDrawTextHelperBefore(void) {\n"
+                "    OuterTwo();\n"
+                "    StartBoxDialogueDrawText(10, 0, 0);\n"
+                "}\n"
+                "void BoxHarmlessHelper(void) {\n"
+                "    StartBoxDialogue(0, 0, 11, 0);\n"
+                "    NoopBoxHelper();\n"
+                "}\n"
+                "void BoxSwitchBreakIsolation(int k) {\n"
+                "    switch (k) {\n"
+                "    case 0:\n"
+                "        StartBoxDialogue(0, 0, 12, 0);\n"
+                "        break;\n"
+                "    case 1:\n"
+                "        SetDialogueBoxConfig(0x0201);\n"
+                "        break;\n"
+                "    }\n"
+                "}\n"
+                "void BoxCondGotoTargetBeforeSkip(int flag) {\n"
+                "    StartBoxDialogue(0, 0, 13, 0);\n"
+                "    if (flag) {\n"
+                "        goto narrow;\n"
+                "    }\n"
+                "    goto done;\n"
+                "narrow:\n"
+                "    SetDialogueBoxConfig(0x0201);\n"
+                "done:\n"
+                "    return;\n"
+                "}\n",
+                encoding="ascii",
+            )
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/box_helpers_a.c",
+                        source_path=tu_a,
+                        object_path=work / "box_helpers_a.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/box_helpers_b.c",
+                        source_path=tu_b,
+                        object_path=work / "box_helpers_b.o",
+                        extra_flags=("-O0", "-g2"),
+                    ),
+                ],
+            )
+            _, _, robs = validate_compiled_references(
+                ctx, target_count=14, return_renderer_observations=True
+            )
+            self.assertEqual(
+                robs["direct_box_max_rows"],
+                {
+                    1: 2,   # same-TU helper -> 2 rows
+                    2: 2,   # cross-TU transitive helper -> 2 rows
+                    3: 5,   # TU-A static SameNameHelper -> 5 rows
+                    4: 2,   # TU-B static SameNameHelper -> 2 rows
+                    5: 3,   # conditional 5-row helper -> min(3, 5) = 3 rows
+                    6: 5,   # unconditional 5-row helper -> 5 rows
+                    7: 2,   # recursive 2-row helper -> 2 rows
+                    8: 2,   # direct gBoxDialogueConf.unk_42 = 0x0201 -> 2 rows
+                    9: 2,   # caller continuation after wrapper -> 2 rows
+                    10: 2,  # prior helper before StartBoxDialogueDrawText -> 2 rows
+                    11: 3,  # harmless helper -> 3 rows
+                    12: 3,  # switch case break isolates sibling case setter -> 3 rows
+                    13: 2,  # conditional goto reaches intervening narrow label -> 2 rows
+                },
+            )
+
+            # End-to-end width contract: 3-row payload rejected for both same-TU (msg 1)
+            # and cross-TU (msg 2) 2-row helpers, while 2-row payload passes.
+            base_payloads = [b"\x00"] + [b"A\x01B\x00"] * 13
+
+            def _run_contract(payloads):
+                return apply_width_contract(
+                    repo_root=ROOT,
+                    locale="en",
+                    target_payloads=tuple(payloads),
+                    fallback_payloads=(b"\x00",) * 14,
+                    registry=registry,
+                    compiled_models={},
+                    compiled_direct_system={},
+                    compiled_direct_talk={},
+                    compiled_direct_box=robs["direct_box"],
+                    compiled_direct_box_max_rows=robs["direct_box_max_rows"],
+                    compiled_direct_helpbox={},
+                    compiled_direct_cg={},
+                    compiled_direct_subtitle={},
+                    compiled_ending_targets=(),
+                    compiled_ending_title_targets=(),
+                    compiled_ending_body_targets=(),
+                    compiled_helpbox_max_lines={},
+                    fixed_label_ids=(),
+                    description_target_ids=(),
+                    character_name_targets=(),
+                    item_name_targets=(),
+                    font_metrics=synth_fonts,
+                    rewrite=False,
+                    native_english=True,
+                )
+
+            _run_contract(base_payloads)
+            for msg_id in (1, 2, 4, 7, 8, 9, 10):
+                with self.subTest(reject_3row_msg=msg_id):
+                    bad = list(base_payloads)
+                    bad[msg_id] = b"A\x01B\x01C\x00"
+                    with self.assertRaisesRegex(
+                        TextWidthContractError,
+                        rf"0x{msg_id:04X}.*exceeding 2-row initialized capacity",
+                    ):
+                        _run_contract(bad)
+
+            # Negative controls: dynamic helper setter, >5-row helper setter, compound
+            # direct gBoxDialogueConf.unk_42 write, unproven indirect call, and unresolved
+            # external helper all fail closed rather than defaulting to 3 rows.
+            for bad_name, helper_c, caller_c in (
+                (
+                    "helper_dynamic_arg",
+                    "void DynCfg(u16 c) { SetDialogueBoxConfig(c); }\n",
+                    "extern void DynCfg(u16 c);\n"
+                    "void CallDyn(u16 c) { StartBoxDialogue(0, 0, 1, 0); DynCfg(c); }\n",
+                ),
+                (
+                    "helper_oob6",
+                    "void SixCfg(void) { SetDialogueBoxConfig(0x0601); }\n",
+                    "extern void SixCfg(void);\n"
+                    "void CallSix(void) { StartBoxDialogue(0, 0, 1, 0); SixCfg(); }\n",
+                ),
+                (
+                    "helper_direct_field_or",
+                    "void MutCfg(u16 c) { gBoxDialogueConf.unk_42 |= c; }\n",
+                    "extern void MutCfg(u16 c);\n"
+                    "void CallMut(u16 c) { StartBoxDialogue(0, 0, 1, 0); MutCfg(c); }\n",
+                ),
+                (
+                    "indirect_call_after_start",
+                    "",
+                    "void CallInd(void (*cb)(void)) { StartBoxDialogue(0, 0, 1, 0); cb(); }\n",
+                ),
+                (
+                    "unresolved_external_helper",
+                    "",
+                    "extern void UnknownBoxHelper(void);\n"
+                    "void CallExt(void) { StartBoxDialogue(0, 0, 1, 0); UnknownBoxHelper(); }\n",
+                ),
+            ):
+                with self.subTest(bad_helper=bad_name):
+                    units = []
+                    if helper_c:
+                        hsrc = work / f"bad_h_{bad_name}.c"
+                        hsrc.write_text(
+                            '#include "global.h"\n#include "helpbox.h"\n' + helper_c,
+                            encoding="ascii",
+                        )
+                        units.append(
+                            _unit_dict(
+                                compiler,
+                                logical_source=f"src/bad_h_{bad_name}.c",
+                                source_path=hsrc,
+                                object_path=work / f"bad_h_{bad_name}.o",
+                                extra_flags=("-O0", "-g2"),
+                            )
+                        )
+                    csrc = work / f"bad_c_{bad_name}.c"
+                    csrc.write_text(
+                        '#include "global.h"\n#include "helpbox.h"\n' + caller_c,
+                        encoding="ascii",
+                    )
+                    units.append(
+                        _unit_dict(
+                            compiler,
+                            logical_source=f"src/bad_c_{bad_name}.c",
+                            source_path=csrc,
+                            object_path=work / f"bad_c_{bad_name}.o",
+                            extra_flags=("-O0", "-g2"),
+                        )
+                    )
+                    bctx = _write_context(work / f"bad_{bad_name}.json", units)
+                    with self.assertRaisesRegex(
+                        CompiledInputError, r"unresolved or invalid BoxDialogue config"
+                    ):
+                        validate_compiled_references(
+                            bctx, target_count=3, return_renderer_observations=True
+                        )
+
 
 if __name__ == "__main__":
     unittest.main()
