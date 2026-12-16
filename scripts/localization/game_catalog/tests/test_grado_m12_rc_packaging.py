@@ -8,6 +8,8 @@ import io
 import json
 import os
 import pathlib
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -99,6 +101,7 @@ class GradoM12RcPackagingTests(unittest.TestCase):
             "readme_unrelated_tamper",
             "debug_rom_copied_to_manifest",
             "wrong_config_fingerprint_copied_to_manifest",
+            "bps_nonempty_metadata",
         ):
             self.assertIn(key, neg)
             self.assertTrue(neg[key])
@@ -238,13 +241,32 @@ class GradoM12RcPackagingTests(unittest.TestCase):
         dirs = emu["four_directions_chfinal_endings"]
         self.assertEqual(set(dirs.keys()), {"CENTRAL", "AUTONOMY", "FOREIGN", "RECKONING"})
         self.assertTrue(dirs["CENTRAL"]["paired_card_active"])
+        self.assertEqual(dirs["CENTRAL"]["ending_entry_index"], 0)
         for solo_dir in ("AUTONOMY", "FOREIGN", "RECKONING"):
             self.assertTrue(dirs[solo_dir]["mnc4_complete"])
             self.assertTrue(dirs[solo_dir]["character_endings_active"])
             self.assertFalse(dirs[solo_dir]["paired_card_active"])
+            self.assertEqual(dirs[solo_dir]["ending_entry_index"], 44)
 
         self.assertTrue(emu["live_sram_save_compat"]["out_of_epoch2_fail_closed"]["rejected"])
         self.assertTrue(emu["live_sram_save_compat"]["corrupt_multibit_direction_fail_closed"]["rejected"])
+
+        perf = res["test_perf"]
+        self.assertEqual(perf["status"], "ok")
+        self.assertEqual(perf["contract"], "TEST-PERF")
+        self.assertEqual(perf["rom_sha256"], res["patched_rom_sha256"])
+        self.assertTrue(perf["elf_rom_binding_verified"])
+        scenes = perf["dense_scene_perf"]
+        for ch_label in ("CH-00", "CH-04", "CH-13", "CH-16", "CH-17", "CH-FINAL"):
+            self.assertIn(ch_label, scenes)
+            self.assertGreater(scenes[ch_label]["completed_main_loops"], 0)
+            self.assertGreaterEqual(scenes[ch_label]["observed_stack_headroom_bytes"], 1024)
+            self.assertEqual(scenes[ch_label]["stalls"], 0)
+        for heavy_ch in ("CH-04", "CH-13", "CH-16", "CH-17"):
+            heavy = scenes[heavy_ch]["heavy_workload_phase"]
+            self.assertGreaterEqual(heavy["completed_main_loops"], 2700)
+            self.assertGreaterEqual(heavy["observed_stack_headroom_bytes"], 1024)
+            self.assertEqual(heavy["stalls"], 0)
 
         chain = res["m0b_to_m11_qualification_chain"]
         self.assertEqual(chain["milestone_test_suites_present"], 13)
@@ -403,8 +425,10 @@ class GradoM12RcPackagingTests(unittest.TestCase):
                     boot_patched_rom=True,
                 )
 
-            with self.assertRaisesRegex(self.verifier.M12VerificationError, "missing primary ELF"):
-                self.verifier.main(
+            out_buf = io.StringIO()
+            err_buf = io.StringIO()
+            with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
+                rc = self.verifier.main(
                     [
                         "check-packaging",
                         "--primary-rom",
@@ -413,10 +437,47 @@ class GradoM12RcPackagingTests(unittest.TestCase):
                         str(missing_elf),
                     ]
                 )
+            self.assertEqual(rc, 1)
+            self.assertEqual(out_buf.getvalue(), "")
+            self.assertRegex(err_buf.getvalue(), r"^ERROR: .*missing primary ELF")
+            self.assertNotIn("Traceback", err_buf.getvalue())
 
     def test_m12_check_all_binds_rom_hashes_to_reproducible_build(self) -> None:
         repro_sha = "1" * 64
         stale_sha = "2" * 64
+
+        def _make_test_perf(sha: str, status: str = "ok") -> dict[str, object]:
+            heavy_phase = {
+                "completed_main_loops": 2900,
+                "observed_stack_headroom_bytes": 3800,
+                "stalls": 0,
+            }
+            idle_phase = {
+                "completed_main_loops": 238,
+                "observed_stack_headroom_bytes": 4100,
+                "stalls": 0,
+            }
+            scenes: dict[str, object] = {
+                "CH-00": dict(idle_phase),
+                "CH-FINAL": {
+                    "completed_main_loops": 1550,
+                    "observed_stack_headroom_bytes": 3600,
+                    "stalls": 0,
+                },
+            }
+            for ch_label in ("CH-04", "CH-13", "CH-16", "CH-17"):
+                scenes[ch_label] = {
+                    **heavy_phase,
+                    "idle_cursor_baseline": dict(idle_phase),
+                    "heavy_workload_phase": dict(heavy_phase),
+                }
+            return {
+                "status": status,
+                "contract": "TEST-PERF",
+                "rom_sha256": sha,
+                "elf_rom_binding_verified": True,
+                "dense_scene_perf": scenes,
+            }
 
         repro = {
             "status": "ok",
@@ -438,6 +499,7 @@ class GradoM12RcPackagingTests(unittest.TestCase):
         regression_ok = {
             "status": "ok",
             "patched_rom_sha256": repro_sha,
+            "test_perf": _make_test_perf(repro_sha),
         }
 
         bound = self.verifier.verify_m12_cross_check_rom_hashes(
@@ -445,6 +507,39 @@ class GradoM12RcPackagingTests(unittest.TestCase):
         )
         self.assertTrue(bound["all_equal"])
         self.assertEqual(bound["bound_rom_sha256"], repro_sha)
+        self.assertEqual(bound["regression_suite_test_perf_rom_sha256"], repro_sha)
+
+        with self.assertRaisesRegex(self.verifier.M12VerificationError, "missing test_perf evidence"):
+            self.verifier.verify_m12_cross_check_rom_hashes(
+                repro,
+                packaging_ok,
+                capacity_ok,
+                {"status": "ok", "patched_rom_sha256": repro_sha},
+            )
+
+        with self.assertRaisesRegex(self.verifier.M12VerificationError, r"test_perf\.status"):
+            self.verifier.verify_m12_cross_check_rom_hashes(
+                repro,
+                packaging_ok,
+                capacity_ok,
+                {
+                    "status": "ok",
+                    "patched_rom_sha256": repro_sha,
+                    "test_perf": _make_test_perf(repro_sha, status="failed"),
+                },
+            )
+
+        with self.assertRaisesRegex(self.verifier.M12VerificationError, r"test_perf\.rom_sha256"):
+            self.verifier.verify_m12_cross_check_rom_hashes(
+                repro,
+                packaging_ok,
+                capacity_ok,
+                {
+                    "status": "ok",
+                    "patched_rom_sha256": repro_sha,
+                    "test_perf": _make_test_perf(stale_sha),
+                },
+            )
 
         with self.assertRaisesRegex(self.verifier.M12VerificationError, "copyright_packaging="):
             self.verifier.verify_m12_cross_check_rom_hashes(
@@ -800,6 +895,7 @@ class GradoM12RcPackagingTests(unittest.TestCase):
                                 boot_patched_rom=False,
                             )
                         msg = str(ctx.exception)
+                        self.assertIsNone(ctx.exception.__cause__)
                         self.assertNotIn("private-workstation-secret-dir", msg)
                         self.assertNotIn("RAW-SECRET-CORRUPT-BYTES", msg)
                         self.assertNotIn(str(bad_path), msg)
@@ -809,10 +905,10 @@ class GradoM12RcPackagingTests(unittest.TestCase):
                         ):
                             self.verifier.check_m12_all(REPO_ROOT, explicit_base_rom=bad_path)
 
-                        with self.assertRaisesRegex(
-                            self.verifier.M12VerificationError, expected_regex
-                        ):
-                            self.verifier.main(
+                        out_buf = io.StringIO()
+                        err_buf = io.StringIO()
+                        with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
+                            rc = self.verifier.main(
                                 [
                                     "check-packaging",
                                     "--primary-rom",
@@ -822,6 +918,188 @@ class GradoM12RcPackagingTests(unittest.TestCase):
                                     "--skip-live-boot",
                                 ]
                             )
+                        self.assertEqual(rc, 1)
+                        self.assertEqual(out_buf.getvalue(), "")
+                        err_txt = err_buf.getvalue()
+                        self.assertRegex(err_txt, r"^ERROR: .*" + expected_regex)
+                        self.assertNotIn("Traceback", err_txt)
+                        self.assertNotIn("private-workstation-secret-dir", err_txt)
+                        self.assertNotIn("RAW-SECRET-CORRUPT-BYTES", err_txt)
+                        self.assertNotIn(str(bad_path), err_txt)
+
+    def test_m12_package_audit_rejects_nonempty_bps_metadata(self) -> None:
+        head_commit = self.verifier._git_head_sha(REPO_ROOT)
+        p_rom = REPO_ROOT / self.verifier.PRIMARY_ROM_REL
+        target_bytes = (
+            self.verifier._with_embedded_build_commit(p_rom.read_bytes(), head_commit)
+            if p_rom.is_file()
+            else self.verifier._make_synthetic_primary_target(REPO_ROOT, head_commit)
+        )
+        syn_base, syn_contract = self.verifier.make_synthetic_fe8u_base()
+
+        build_dir = REPO_ROOT / "build"
+        build_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="grado-m12-bps-meta-", dir=build_dir) as tmp:
+            pkg_dir = pathlib.Path(tmp) / "rc-pkg"
+            manifest = self.verifier.stage_m12_rc_package(
+                syn_base,
+                target_bytes,
+                pkg_dir,
+                repo_root=REPO_ROOT,
+                contract=syn_contract,
+                base_mode="synthetic-16m-ci-control",
+                commit=head_commit,
+            )
+
+            # Craft a valid BPS patch with nonempty metadata whose target bytes are unchanged!
+            meta_patch = bps_patch.create_patch(
+                syn_base, target_bytes, metadata=b"secret=123 /private/path"
+            )
+            self.assertEqual(bps_patch.apply_patch(syn_base, meta_patch), target_bytes)
+
+            meta_patch_sha = patch_release.sha256(meta_patch)
+            crafted_manifest = {
+                **manifest,
+                "patch_size_bytes": len(meta_patch),
+                "patch_sha256": meta_patch_sha,
+            }
+            (pkg_dir / self.verifier.RC_PATCH_FILENAME).write_bytes(meta_patch)
+            (pkg_dir / "manifest.json").write_bytes(patch_release.canonical_json(crafted_manifest))
+            (pkg_dir / "README.md").write_bytes(
+                self.verifier._render_rc_readme(
+                    commit=head_commit,
+                    base_sha256=patch_release.sha256(syn_base),
+                    patch_sha256=meta_patch_sha,
+                    target_sha256=manifest["target_rom_sha256"],
+                    base_mode="synthetic-16m-ci-control",
+                )
+            )
+            (pkg_dir / "SHA256SUMS.txt").write_bytes(self.verifier._format_sha256sums(pkg_dir))
+
+            with self.assertRaisesRegex(
+                self.verifier.M12VerificationError, r"nonempty BPS metadata rejected"
+            ):
+                self.verifier.verify_m12_rc_package(
+                    syn_base, pkg_dir, repo_root=REPO_ROOT, contract=syn_contract
+                )
+
+    def test_m12_character_ending_pointer_validation_negative_controls(self) -> None:
+        table_base = 0x08B50000
+        ent_size = self.verifier.CHARACTER_ENDING_ENT_SIZE
+
+        # Exact expected entries pass (0 = Amelia/Duessel paired, 44 = Amelia solo)
+        self.assertEqual(
+            self.verifier._verify_character_ending_card_pointer(
+                table_base + 0 * ent_size, table_base, expected_index=0, direction="CENTRAL"
+            ),
+            0,
+        )
+        self.assertEqual(
+            self.verifier._verify_character_ending_card_pointer(
+                table_base + 44 * ent_size, table_base, expected_index=44, direction="AUTONOMY"
+            ),
+            44,
+        )
+
+        # NULL pointer rejected for both paired and solo directions
+        for expected_idx in (0, 44):
+            with self.assertRaisesRegex(self.verifier.M12VerificationError, "NULL"):
+                self.verifier._verify_character_ending_card_pointer(
+                    0, table_base, expected_index=expected_idx, direction="NEG"
+                )
+
+        # Misaligned pointers and pointers before table_base rejected
+        for bad_ptr in (table_base + 1, table_base + 4, table_base + 44 * ent_size + 2, table_base - ent_size):
+            with self.assertRaisesRegex(self.verifier.M12VerificationError, "misaligned"):
+                self.verifier._verify_character_ending_card_pointer(
+                    bad_ptr, table_base, expected_index=44, direction="NEG"
+                )
+
+        # CHARACTER_ENDING_NONE sentinel (index 70) rejected for both paired and solo expectations
+        for expected_idx in (0, 44):
+            with self.assertRaisesRegex(
+                self.verifier.M12VerificationError, "CHARACTER_ENDING_NONE sentinel"
+            ):
+                self.verifier._verify_character_ending_card_pointer(
+                    table_base + 70 * ent_size, table_base, expected_index=expected_idx, direction="NEG"
+                )
+
+        # Out-of-bounds index beyond sentinel rejected
+        with self.assertRaisesRegex(self.verifier.M12VerificationError, "out of table bounds"):
+            self.verifier._verify_character_ending_card_pointer(
+                table_base + 71 * ent_size, table_base, expected_index=44, direction="NEG"
+            )
+
+        # Wrong card indices rejected
+        for got_idx, expected_idx in ((0, 44), (44, 0), (45, 44), (1, 0)):
+            with self.assertRaisesRegex(
+                self.verifier.M12VerificationError, "unexpected character-ending card index"
+            ):
+                self.verifier._verify_character_ending_card_pointer(
+                    table_base + got_idx * ent_size,
+                    table_base,
+                    expected_index=expected_idx,
+                    direction="NEG",
+                )
+
+    def test_m12_cli_base_rom_errors_sanitize_stderr_without_traceback(self) -> None:
+        verifier_script = str(REPO_ROOT / "examples/restoration-of-grado/m12/verify_m12_slice.py")
+        missing_path = "/tmp/secret-private-dir-4946876406/missing.gba"
+
+        for subcmd in (
+            ["check-packaging", "--base-rom", missing_path, "--skip-live-boot"],
+            ["check-all", "--base-rom", missing_path],
+        ):
+            with self.subTest(cmd=subcmd[0], case="missing"):
+                cp = subprocess.run(
+                    [sys.executable, verifier_script, *subcmd],
+                    cwd=REPO_ROOT,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(cp.returncode, 1)
+                self.assertEqual(cp.stdout, "")
+                self.assertTrue(cp.stderr.startswith("ERROR: "), cp.stderr)
+                self.assertIn("missing or unreadable", cp.stderr)
+                self.assertNotIn("Traceback", cp.stderr)
+                self.assertNotIn("secret-private-dir-4946876406", cp.stdout)
+                self.assertNotIn("secret-private-dir-4946876406", cp.stderr)
+
+        if hasattr(os, "geteuid") and os.geteuid() != 0:
+            build_dir = REPO_ROOT / "build"
+            build_dir.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix="grado-m12-cli-unreadable-", dir=build_dir) as tmp:
+                priv_dir = pathlib.Path(tmp) / "secret-private-dir-4946876406"
+                priv_dir.mkdir()
+                unreadable_file = priv_dir / "unreadable_fe8u.gba"
+                with open(unreadable_file, "wb") as fh:
+                    fh.truncate(patch_release.FE8U_REV0.size)
+                os.chmod(unreadable_file, 0)
+                try:
+                    cp = subprocess.run(
+                        [
+                            sys.executable,
+                            verifier_script,
+                            "check-packaging",
+                            "--base-rom",
+                            str(unreadable_file),
+                            "--skip-live-boot",
+                        ],
+                        cwd=REPO_ROOT,
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                finally:
+                    os.chmod(unreadable_file, 0o600)
+                self.assertEqual(cp.returncode, 1)
+                self.assertEqual(cp.stdout, "")
+                self.assertTrue(cp.stderr.startswith("ERROR: "), cp.stderr)
+                self.assertIn("could not be read", cp.stderr)
+                self.assertNotIn("Traceback", cp.stderr)
+                self.assertNotIn("secret-private-dir-4946876406", cp.stdout)
+                self.assertNotIn("secret-private-dir-4946876406", cp.stderr)
 
     def test_m12_require_artifacts_env_blocks_silent_skips(self) -> None:
         with mock.patch.dict(os.environ, {"GRADO_M12_REQUIRE_ARTIFACTS": "1"}, clear=False):

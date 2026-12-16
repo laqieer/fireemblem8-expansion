@@ -193,6 +193,14 @@ ARM7TDMI `libmGBA`:
   (`32,800G`); out-of-epoch (`compat_epoch = 2`, `22,222G`) and corrupt
   multi-bit `STATE-DIRECTION` (`flags 166 + 167`, `33,333G`) both fail closed
   with `observed_live_gold == 0`.
+- **Live Patched-ROM `TEST-PERF` (M11 Dense-Scene VBlank & Stack Watermark):**
+  Reuses M11's live ARM7TDMI `libmGBA` `TEST-PERF` verifier directly against the
+  BPS-roundtripped `primary` ROM and ELF (`CH-00`, `CH-04`, `CH-13`, `CH-16`,
+  `CH-17`, and `CH-FINAL` idle + heavy reinforcement/AI/evacuation/quake
+  workloads), verifying `completed_main_loops`, zero VBlank stalls, and live
+  4-byte `0xA55AA55A` IWRAM stack canary + SP headroom (`>= 1,024 B`) bound to
+  the exact roundtripped primary ROM SHA-256 before `check-regression` or
+  `check-all` succeeds.
 - **M0B–M11 Zero-Regression Cross-Validation:** All 13 prior Grado milestone
   test modules present and green; live re-checks confirm M11 `TEST-I18N-LQA`
   (`3,009` strings, `S1=0/S2=0`), M11 `TEST-TEXT-CJK-GLYPHS` (`0` missing
@@ -213,9 +221,12 @@ ARM7TDMI `libmGBA`:
 | Inject `.gba` file into staged package | `TEST-COPYRIGHT-PACKAGING` | Rejected (`forbidden artifact extension`) |
 | Inject `.bios` file into staged package | `TEST-COPYRIGHT-PACKAGING` | Rejected (`forbidden artifact extension`) |
 | Inject secret token into `README.md` (with updated `SHA256SUMS.txt`) | `TEST-COPYRIGHT-PACKAGING` | Rejected (`forbidden content (github_pat_classic)`) |
+| Embed nonempty BPS metadata (`create_patch(..., metadata=...)`) with refreshed `manifest.json`, `README.md`, and `SHA256SUMS.txt` | `TEST-COPYRIGHT-PACKAGING` | Rejected immediately during BPS1 header parse (`nonempty BPS metadata rejected`) |
+| Character-ending pointer is `NULL`, misaligned, `CHARACTER_ENDING_NONE` sentinel (`70`), or wrong card index | `TEST-REGRESSION-SUITE` | Rejected (`_verify_character_ending_card_pointer` enforces exact index `0` paired / `44` solo) |
+| Missing, failed, or stale-SHA `test_perf` evidence in `check-all` | `TEST-PERF` / `TEST-REGRESSION-SUITE` | Rejected (`verify_m12_cross_check_rom_hashes` requires live `TEST-PERF` bound to exact primary ROM SHA-256) |
 | Replace `README.md` with empty or unrelated text (with updated `SHA256SUMS.txt`) | `TEST-COPYRIGHT-PACKAGING` | Rejected (`staged README.md does not match deterministic RC package README renderer`) |
 | Debug ROM or wrong `config_fingerprint` ROM whose metadata is copied verbatim into `manifest.embedded_metadata` (with matching `README.md` & `SHA256SUMS.txt`) | `TEST-COPYRIGHT-PACKAGING` | Rejected independently of manifest by both `stage_m12_rc_package` (even with `expected_metadata=None`) and standalone `verify_m12_rc_package` |
-| Explicit `--base-rom` pointing to missing, wrong-size/corrupted, or wrong-revision 16 MiB image | `TEST-COPYRIGHT-PACKAGING` | Immediately raises sanitized `M12VerificationError` (no path/byte leak, no silent fallback to discovery or synthetic-only `ok`) |
+| Explicit `--base-rom` pointing to missing, unreadable, wrong-size/corrupted, or wrong-revision 16 MiB image | `TEST-COPYRIGHT-PACKAGING` | Immediately raises unchained sanitized `M12VerificationError` (`from None`) and CLI exits `1` with `ERROR: ...` only on stderr (no traceback, no path/byte leak, no fallback) |
 | `check-all` without a real clean FE8U rev-0 base ROM | `TEST-COPYRIGHT-PACKAGING` | Synthetic CI control passes (`synthetic_ci_control.passed == true`), but RC qualification stays blocked (`rc_qualified: false`, `status: "pending_real_fe8u_base"`, `hold_reasons: ["missing_clean_fe8u_base_rom"]`, CLI exit `2`) |
 | Older or mismatched embedded `build_commit` in target ROM | `TEST-COPYRIGHT-PACKAGING` | Rejected before BPS creation (`embedded build_commit=... does not match package git_commit`) |
 | Cleared `manifest.embedded_metadata` (`{}`) or unrelated `manifest.git_commit` (with updated `SHA256SUMS.txt`) | `TEST-COPYRIGHT-PACKAGING` | Rejected during package audit (`manifest.embedded_metadata` / `build_commit` mismatch vs reconstructed ROM) |

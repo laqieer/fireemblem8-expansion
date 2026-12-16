@@ -91,6 +91,23 @@ RC_SAVE_COMPAT_EPOCH = 256
 RC_EXPECTED_MSG_COUNT = 4417
 RC_ROM_TITLE = "GRADO RESTOR"
 
+CHARACTER_ENDING_ENT_SIZE = 8
+CHARACTER_ENDING_PAIRED_COUNT = 44
+CHARACTER_ENDING_TOTAL_CARDS = 70  # 44 paired (0..43) + 26 solo (44..69); index 70 is CHARACTER_ENDING_NONE sentinel
+CHARACTER_ENDING_AMELIA_DUESSEL_PAIRED_INDEX = 0
+CHARACTER_ENDING_AMELIA_SOLO_INDEX = 44
+
+REQUIRED_TEST_PERF_CHAPTERS: tuple[str, ...] = (
+    "CH-00",
+    "CH-04",
+    "CH-13",
+    "CH-16",
+    "CH-17",
+    "CH-FINAL",
+)
+HEAVY_WORKLOAD_PERF_CHAPTERS: tuple[str, ...] = ("CH-04", "CH-13", "CH-16", "CH-17")
+MIN_TEST_PERF_STACK_HEADROOM_BYTES = 1024
+
 RC_RELEASE_QUALIFICATION_STATUS = "rc-automated-qualified-pending-beta-manual-hardware-av-ux"
 RC_PENDING_REAL_BASE_STATUS = "pending-real-fe8u-base-rom-roundtrip"
 
@@ -573,8 +590,8 @@ def _load_explicit_real_fe8u_base(explicit_base: Path) -> bytes:
     NEVER logs, prints, or echoes the caller's filesystem path or raw ROM bytes."""
     try:
         st = explicit_base.lstat()
-    except OSError as err:
-        raise M12VerificationError("explicit --base-rom is missing or unreadable") from err
+    except OSError:
+        raise M12VerificationError("explicit --base-rom is missing or unreadable") from None
     if stat.S_ISLNK(st.st_mode):
         raise M12VerificationError("explicit --base-rom must be a regular file (symlinks rejected)")
     if not stat.S_ISREG(st.st_mode):
@@ -586,8 +603,8 @@ def _load_explicit_real_fe8u_base(explicit_base: Path) -> bytes:
         )
     try:
         data = explicit_base.read_bytes()
-    except OSError as err:
-        raise M12VerificationError("explicit --base-rom could not be read") from err
+    except OSError:
+        raise M12VerificationError("explicit --base-rom could not be read") from None
     if len(data) != patch_release.FE8U_REV0.size:
         raise M12VerificationError(
             f"explicit --base-rom size mismatch: got {len(data)} bytes, "
@@ -595,7 +612,7 @@ def _load_explicit_real_fe8u_base(explicit_base: Path) -> bytes:
         )
     try:
         patch_release.validate_base(data, patch_release.FE8U_REV0)
-    except patch_release.PatchReleaseError as err:
+    except patch_release.PatchReleaseError:
         rev_note = ""
         expected_id = (
             patch_release.BASE_TITLE.encode("ascii")
@@ -610,7 +627,7 @@ def _load_explicit_real_fe8u_base(explicit_base: Path) -> bytes:
         raise M12VerificationError(
             f"explicit --base-rom failed FE8U rev-0 validation{rev_note}: "
             "SHA-256/header contract mismatch"
-        ) from err
+        ) from None
     return data
 
 
@@ -951,6 +968,25 @@ def stage_m12_rc_package(
     return manifest
 
 
+def _verify_bps_header_has_no_metadata(patch_bytes: bytes) -> tuple[int, int]:
+    """Parse the BPS1 header (magic, source_size, target_size, metadata_size VLQs matching
+    scripts/modernize/bps_patch.py) and immediately reject nonempty BPS metadata."""
+    if len(patch_bytes) < len(bps_patch.MAGIC) + 12 or patch_bytes[: len(bps_patch.MAGIC)] != bps_patch.MAGIC:
+        raise M12VerificationError("TEST-COPYRIGHT-PACKAGING: patch missing BPS1 magic or truncated header")
+    offset = len(bps_patch.MAGIC)
+    try:
+        source_size, offset = bps_patch.decode_number(patch_bytes, offset)
+        target_size, offset = bps_patch.decode_number(patch_bytes, offset)
+        metadata_size, offset = bps_patch.decode_number(patch_bytes, offset)
+    except bps_patch.BpsError as err:
+        raise M12VerificationError(f"TEST-COPYRIGHT-PACKAGING: invalid BPS header VLQ: {err}") from err
+    if metadata_size != 0:
+        raise M12VerificationError(
+            f"TEST-COPYRIGHT-PACKAGING: nonempty BPS metadata rejected (metadata_size={metadata_size})"
+        )
+    return source_size, target_size
+
+
 def verify_m12_rc_package(
     base_bytes: bytes,
     package_dir: Path,
@@ -1086,10 +1122,9 @@ def verify_m12_rc_package(
     if manifest.get("base_rom_sha256") != verified_base_sha256 or manifest.get("base") != patch_release._base_record(base_bytes):
         raise M12VerificationError("TEST-COPYRIGHT-PACKAGING: manifest base record mismatch")
 
-    # Verify patch magic/digest and execute REAL bps_patch.apply_patch roundtrip!
+    # Verify BPS1 header, reject nonempty BPS metadata, verify digest, and execute REAL bps_patch.apply_patch roundtrip!
     patch_bytes = (package_dir / RC_PATCH_FILENAME).read_bytes()
-    if not patch_bytes.startswith(bps_patch.MAGIC):
-        raise M12VerificationError("TEST-COPYRIGHT-PACKAGING: patch missing BPS1 magic")
+    _verify_bps_header_has_no_metadata(patch_bytes)
     verified_patch_sha256 = patch_release.sha256(patch_bytes)
     if manifest.get("patch_size_bytes") != len(patch_bytes) or manifest.get("patch_sha256") != verified_patch_sha256:
         raise M12VerificationError("TEST-COPYRIGHT-PACKAGING: manifest patch digest/size mismatch")
@@ -1723,6 +1758,44 @@ def check_m12_patch_packaging_and_copyright(
             finally:
                 shutil.rmtree(pkg_audit_bad, ignore_errors=True)
 
+        # 10d. Negative Control 3i: Nonempty BPS metadata (even with unchanged target ROM bytes,
+        #      refreshed manifest digest/size, matching README.md, and updated SHA256SUMS.txt!) MUST fail!
+        pkg_bps_meta = td / "neg-bps-metadata"
+        shutil.copytree(pkg_dir, pkg_bps_meta)
+        try:
+            meta_patch = bps_patch.create_patch(
+                syn_base, target_bytes, metadata=b"secret=123 /private/path"
+            )
+            meta_patch_sha = patch_release.sha256(meta_patch)
+            meta_manifest = {
+                **manifest,
+                "patch_size_bytes": len(meta_patch),
+                "patch_sha256": meta_patch_sha,
+            }
+            (pkg_bps_meta / RC_PATCH_FILENAME).write_bytes(meta_patch)
+            (pkg_bps_meta / "manifest.json").write_bytes(patch_release.canonical_json(meta_manifest))
+            (pkg_bps_meta / "README.md").write_bytes(
+                _render_rc_readme(
+                    commit=commit,
+                    base_sha256=patch_release.sha256(syn_base),
+                    patch_sha256=meta_patch_sha,
+                    target_sha256=manifest["target_rom_sha256"],
+                    base_mode="synthetic-16m-ci-control",
+                    profile=RC_PROFILE_NAME,
+                    save_compat_epoch=RC_SAVE_COMPAT_EPOCH,
+                    msg_count=msg_count,
+                )
+            )
+            (pkg_bps_meta / "SHA256SUMS.txt").write_bytes(_format_sha256sums(pkg_bps_meta))
+            try:
+                verify_m12_rc_package(syn_base, pkg_bps_meta, repo_root=repo_root, contract=syn_contract)
+            except M12VerificationError as meta_err:
+                negative_controls["bps_nonempty_metadata"] = str(meta_err)
+            else:
+                raise M12VerificationError("negative control bps_nonempty_metadata unexpectedly passed!")
+        finally:
+            shutil.rmtree(pkg_bps_meta, ignore_errors=True)
+
         # 11. Negative Control 4: scripts/artifact_guard.py on HEAD + disposable git injection!
         art_guard_report = _verify_artifact_guard_negative_control(repo_root)
 
@@ -2050,6 +2123,108 @@ def check_m12_rom_space_and_save_compat(
 # =============================================================================
 # 4. TEST-REGRESSION-SUITE (Live Patched-ROM Full Regression + M0B-M11 Chain)
 # =============================================================================
+def _verify_character_ending_card_pointer(
+    ending_ptr: int,
+    table_base: int,
+    *,
+    expected_index: int,
+    direction: str = "",
+) -> int:
+    """Validate proc->pCharacterEnding is non-NULL, aligned to sizeof(struct CharacterEndingEnt)
+    from gCharacterEndings_Eirika, not the CHARACTER_ENDING_NONE sentinel (index 70), and
+    equals the exact expected card index (0 for Amelia/Duessel paired, 44 for Amelia solo)."""
+    ctx = f" {direction}" if direction else ""
+    if table_base <= 0:
+        raise M12VerificationError(
+            f"M12 patched-ROM{ctx}: invalid gCharacterEndings_Eirika base 0x{table_base:08X}"
+        )
+    if ending_ptr == 0:
+        raise M12VerificationError(f"M12 patched-ROM{ctx}: character-ending pointer is NULL")
+    delta = ending_ptr - table_base
+    if delta < 0 or (delta % CHARACTER_ENDING_ENT_SIZE) != 0:
+        raise M12VerificationError(
+            f"M12 patched-ROM{ctx}: character-ending pointer 0x{ending_ptr:08X} is misaligned "
+            f"relative to table base 0x{table_base:08X} (delta={delta}, entry_size={CHARACTER_ENDING_ENT_SIZE})"
+        )
+    ent_idx = delta // CHARACTER_ENDING_ENT_SIZE
+    if ent_idx == CHARACTER_ENDING_TOTAL_CARDS:
+        raise M12VerificationError(
+            f"M12 patched-ROM{ctx}: character-ending pointer reached CHARACTER_ENDING_NONE sentinel "
+            f"(index {ent_idx}, expected {expected_index})"
+        )
+    if not (0 <= ent_idx < CHARACTER_ENDING_TOTAL_CARDS):
+        raise M12VerificationError(
+            f"M12 patched-ROM{ctx}: character-ending index {ent_idx} out of table bounds "
+            f"[0, {CHARACTER_ENDING_TOTAL_CARDS}) (expected {expected_index})"
+        )
+    if ent_idx != expected_index:
+        raise M12VerificationError(
+            f"M12 patched-ROM{ctx}: unexpected character-ending card index {ent_idx}, "
+            f"expected {expected_index}"
+        )
+    return ent_idx
+
+
+def _validate_m12_test_perf_evidence(
+    test_perf: Any,
+    *,
+    expected_rom_sha256: str,
+    context: str,
+) -> str:
+    """Validate that live M11 TEST-PERF evidence passed on the exact expected primary ROM SHA-256."""
+    if not isinstance(test_perf, Mapping):
+        raise M12VerificationError(f"{context}: missing test_perf evidence")
+    if test_perf.get("status") != "ok":
+        raise M12VerificationError(
+            f"{context}: test_perf.status={test_perf.get('status')!r} != 'ok'"
+        )
+    perf_sha = test_perf.get("rom_sha256")
+    if not isinstance(perf_sha, str) or len(perf_sha) != 64 or any(c not in "0123456789abcdef" for c in perf_sha):
+        raise M12VerificationError(f"{context}: invalid or missing test_perf.rom_sha256: {perf_sha!r}")
+    if perf_sha != expected_rom_sha256:
+        raise M12VerificationError(
+            f"{context}: test_perf.rom_sha256={perf_sha} != expected {expected_rom_sha256}"
+        )
+    if test_perf.get("elf_rom_binding_verified") is not True:
+        raise M12VerificationError(f"{context}: test_perf.elf_rom_binding_verified is not True")
+
+    scenes = test_perf.get("dense_scene_perf")
+    if not isinstance(scenes, Mapping):
+        raise M12VerificationError(f"{context}: test_perf.dense_scene_perf missing")
+    for ch_label in REQUIRED_TEST_PERF_CHAPTERS:
+        sc = scenes.get(ch_label)
+        if not isinstance(sc, Mapping):
+            raise M12VerificationError(f"{context}: test_perf.dense_scene_perf missing chapter {ch_label}")
+        if (
+            not isinstance(sc.get("completed_main_loops"), int)
+            or sc["completed_main_loops"] <= 0
+            or not isinstance(sc.get("observed_stack_headroom_bytes"), int)
+            or sc["observed_stack_headroom_bytes"] < MIN_TEST_PERF_STACK_HEADROOM_BYTES
+            or sc.get("stalls") != 0
+        ):
+            raise M12VerificationError(
+                f"{context}: test_perf chapter {ch_label} failed VBlank/stack criteria: {sc}"
+            )
+        if ch_label in HEAVY_WORKLOAD_PERF_CHAPTERS:
+            heavy = sc.get("heavy_workload_phase")
+            idle = sc.get("idle_cursor_baseline")
+            if not isinstance(heavy, Mapping) or not isinstance(idle, Mapping):
+                raise M12VerificationError(
+                    f"{context}: test_perf chapter {ch_label} missing heavy_workload_phase or idle_cursor_baseline"
+                )
+            if (
+                not isinstance(heavy.get("completed_main_loops"), int)
+                or heavy["completed_main_loops"] <= 0
+                or not isinstance(heavy.get("observed_stack_headroom_bytes"), int)
+                or heavy["observed_stack_headroom_bytes"] < MIN_TEST_PERF_STACK_HEADROOM_BYTES
+                or heavy.get("stalls") != 0
+            ):
+                raise M12VerificationError(
+                    f"{context}: test_perf heavy workload {ch_label} failed VBlank/stack criteria: {heavy}"
+                )
+    return perf_sha
+
+
 def check_m12_regression_suite(
     repo_root: Path = REPO_ROOT,
     *,
@@ -2288,12 +2463,12 @@ def check_m12_regression_suite(
 
         four_directions: dict[str, Any] = {}
         dir_specs = (
-            ("CENTRAL",   166, 0x02, (172, 175, 247, 198), True),
-            ("AUTONOMY",  167, 0x04, (171, 173, 176, 199), False),
-            ("FOREIGN",   168, 0x08, (170, 174, 247, 177, 200), False),
-            ("RECKONING", 169, 0x10, (172, 175, 178, 180, 198), False),
+            ("CENTRAL",   166, 0x02, (172, 175, 247, 198), True,  CHARACTER_ENDING_AMELIA_DUESSEL_PAIRED_INDEX),
+            ("AUTONOMY",  167, 0x04, (171, 173, 176, 199), False, CHARACTER_ENDING_AMELIA_SOLO_INDEX),
+            ("FOREIGN",   168, 0x08, (170, 174, 247, 177, 200), False, CHARACTER_ENDING_AMELIA_SOLO_INDEX),
+            ("RECKONING", 169, 0x10, (172, 175, 178, 180, 198), False, CHARACTER_ENDING_AMELIA_SOLO_INDEX),
         )
-        for dname, dflag, dmask, xflags, expect_paired in dir_specs:
+        for dname, dflag, dmask, xflags, expect_paired, expected_card_idx in dir_specs:
             has_a = expect_paired or (dname == "AUTONOMY")
             sup_a = (241, 0, 0, 0, 0, 0, 0) if has_a else (0,) * 7
             s_fin = td / f"chfinal_{dname.lower()}.sav"
@@ -2340,14 +2515,21 @@ def check_m12_regression_suite(
                 or ce_cp is None
             ):
                 raise M12VerificationError(f"M12 patched-ROM direction {dname} failed: pm={pm} ce_slot={ce_slot}")
-            ent_idx = (ce_cp[f"sprocarray+0x{ce_slot * 0x6c + 0x30:x}"] - char_endings_table_addr) // 8
-            is_paired = 0 <= ent_idx < 44
+            ent_ptr = ce_cp[f"sprocarray+0x{ce_slot * 0x6c + 0x30:x}"]
+            ent_idx = _verify_character_ending_card_pointer(
+                ent_ptr,
+                char_endings_table_addr,
+                expected_index=expected_card_idx,
+                direction=dname,
+            )
+            is_paired = ent_idx < CHARACTER_ENDING_PAIRED_COUNT
             if is_paired != expect_paired:
                 raise M12VerificationError(f"M12 patched-ROM {dname}: expected paired={expect_paired}, got idx={ent_idx}")
             four_directions[dname] = {
                 "direction_mask": f"0x{dmask:02X}",
                 "mnc4_complete": True,
                 "character_endings_active": True,
+                "expected_ending_entry_index": expected_card_idx,
                 "ending_entry_index": ent_idx,
                 "paired_card_active": is_paired,
             }
@@ -2357,8 +2539,43 @@ def check_m12_regression_suite(
         # ------------------------------------------------------------------
         sram_compat = _run_live_sram_compat_on_rom(patched_rom_path, p_elf, repo_root)
 
+        # ------------------------------------------------------------------
+        # Stage 5: Live M11 TEST-PERF (dense-scene VBlank main-loop + IWRAM
+        #          stack watermark + CH-04/CH-13/CH-16/CH-17 heavy workloads)
+        #          directly on the BPS-roundtripped primary ROM!
+        # ------------------------------------------------------------------
+        patched_rom_sha256 = patch_release.sha256(patched_bytes)
+        m11 = _load_py("grado_m11_m12_reg", "examples/restoration-of-grado/m11/verify_m11_slice.py", repo_root)
+        try:
+            m11_perf = m11.check_m11_emulator_perf_and_save(
+                repo_root,
+                primary_rom=patched_rom_path,
+                primary_elf=p_elf,
+                include_backup_profiles=False,
+            )
+        except m11.M11VerificationError as err:
+            raise M12VerificationError(f"M12 patched-ROM TEST-PERF failed: {err}") from err
+
+        test_perf = {
+            "status": m11_perf.get("status"),
+            "contract": "TEST-PERF",
+            "rom_sha256": m11_perf.get("primary_rom_sha256"),
+            "build_commit": m11_perf.get("build_commit"),
+            "elf_rom_binding_verified": m11_perf.get("elf_rom_binding_verified"),
+            "stack_measurement_method": m11_perf.get("stack_measurement_method"),
+            "stack_measurement_bounds_note": m11_perf.get("stack_measurement_bounds_note"),
+            "main_loop_measurement_method": m11_perf.get("main_loop_measurement_method"),
+            "dense_scene_perf": m11_perf.get("dense_scene_perf"),
+            "live_target_rom_skip_safe": m11_perf.get("live_target_rom_skip_safe"),
+        }
+        _validate_m12_test_perf_evidence(
+            test_perf,
+            expected_rom_sha256=patched_rom_sha256,
+            context="M12 patched-ROM regression",
+        )
+
     # ------------------------------------------------------------------
-    # Stage 5: Cross-validate zero regressions across Grado M0B-M11 chain
+    # Stage 6: Cross-validate zero regressions across Grado M0B-M11 chain
     # ------------------------------------------------------------------
     milestone_chain: dict[str, Any] = {}
     if include_milestone_chain:
@@ -2367,11 +2584,12 @@ def check_m12_regression_suite(
         if missing_tests:
             raise M12VerificationError(f"missing prior milestone test modules: {missing_tests}")
 
-        m11 = _load_py("grado_m11_m12_reg", "examples/restoration-of-grado/m11/verify_m11_slice.py", repo_root)
         m9 = _load_py("grado_m9_m12_reg", "examples/restoration-of-grado/m9/verify_m9_slice.py", repo_root)
         m8 = _load_py("grado_m8_m12_reg", "examples/restoration-of-grado/m8/verify_m8_slice.py", repo_root)
 
         lqa = m11.check_m11_i18n_lqa(repo_root)
+        if lqa.get("status") != "ok" or not lqa.get("ai_lqa_acceptance", {}).get("is_current"):
+            raise M12VerificationError(f"M11 TEST-I18N-LQA acceptance not current/ok: {lqa}")
         glyphs = m11.check_m11_cjk_glyphs(repo_root)
         m11_nat = m11.check_m11_native(repo_root)
         m10_assets = m10.check_m10_integrated_assets_and_catalog(repo_root)
@@ -2381,9 +2599,10 @@ def check_m12_regression_suite(
         milestone_chain = {
             "milestone_test_suites_present": len(_EXPECTED_MILESTONE_TESTS),
             "m11_lqa": {
-                "strings_audited": lqa["localized_strings_audited"],
-                "open_s1_defects": lqa["open_s1_defects"],
-                "open_s2_defects": lqa["open_s2_defects"],
+                "strings_audited": lqa["automated_lqa_checks"]["localized_strings_checked"],
+                "open_s1_defects": lqa["ai_lqa_acceptance"]["open_s1_defects"],
+                "open_s2_defects": lqa["ai_lqa_acceptance"]["open_s2_defects"],
+                "ai_lqa_status": lqa["ai_lqa_acceptance"]["status"],
             },
             "m11_cjk_glyphs": {
                 "missing_glyphs": glyphs["missing_glyphs"],
@@ -2420,9 +2639,11 @@ def check_m12_regression_suite(
     return {
         "status": "ok",
         "contract": "TEST-REGRESSION-SUITE",
+        "contracts": ["TEST-REGRESSION-SUITE", "TEST-PERF"],
         "release_qualification_status": RC_RELEASE_QUALIFICATION_STATUS,
-        "patched_rom_sha256": patch_release.sha256(patched_bytes),
+        "patched_rom_sha256": patched_rom_sha256,
         "bps_patch_size_bytes": len(bps_bytes),
+        "test_perf": test_perf,
         "patched_rom_emulator_regression": {
             "ch00_trilingual": ch00_trilingual,
             "mid_campaign": mid_campaign,
@@ -2433,6 +2654,7 @@ def check_m12_regression_suite(
             },
             "four_directions_chfinal_endings": four_directions,
             "live_sram_save_compat": sram_compat,
+            "test_perf_rom_sha256": test_perf["rom_sha256"],
         },
         "m0b_to_m11_qualification_chain": milestone_chain,
         "beta_manual_criteria_status": BETA_MANUAL_CRITERIA_STATUS,
@@ -2522,6 +2744,12 @@ def verify_m12_cross_check_rom_hashes(
             "check-all ROM hash mismatch against reproducible build output: " + "; ".join(mismatches)
         )
 
+    test_perf_sha = _validate_m12_test_perf_evidence(
+        regression_suite.get("test_perf"),
+        expected_rom_sha256=repro_a,
+        context="check-all TEST-PERF binding",
+    )
+
     return {
         "bound_rom_sha256": repro_a,
         "reproducible_build_rom_a_sha256": repro_a,
@@ -2529,6 +2757,7 @@ def verify_m12_cross_check_rom_hashes(
         "copyright_packaging_target_rom_sha256": pkg_sha,
         "rom_space_and_save_compat_primary_rom_sha256": cap_sha,
         "regression_suite_patched_rom_sha256": reg_sha,
+        "regression_suite_test_perf_rom_sha256": test_perf_sha,
         "all_equal": True,
     }
 
@@ -2666,37 +2895,41 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     exit_code = 0
-    if args.cmd == "check-repro":
-        out = {
-            "reproducible_build": check_m12_reproducible_build(
+    try:
+        if args.cmd == "check-repro":
+            out = {
+                "reproducible_build": check_m12_reproducible_build(
+                    REPO_ROOT,
+                    rebuild_second_root=not args.two_fresh_roots,
+                    rebuild_two_fresh_roots=args.two_fresh_roots,
+                    jobs=args.jobs,
+                ),
+                "negative_controls": check_m12_reproducible_build_negative_controls(REPO_ROOT),
+            }
+        elif args.cmd == "check-packaging":
+            out = check_m12_patch_packaging_and_copyright(
                 REPO_ROOT,
-                rebuild_second_root=not args.two_fresh_roots,
-                rebuild_two_fresh_roots=args.two_fresh_roots,
+                primary_rom=args.primary_rom,
+                primary_elf=args.primary_elf,
+                explicit_base_rom=args.base_rom,
+                boot_patched_rom=not args.skip_live_boot,
+            )
+        elif args.cmd == "check-space-save":
+            out = check_m12_rom_space_and_save_compat(REPO_ROOT)
+        elif args.cmd == "check-regression":
+            out = check_m12_regression_suite(REPO_ROOT)
+        else:
+            out = check_m12_all(
+                REPO_ROOT,
+                two_fresh_roots=args.two_fresh_roots,
+                explicit_base_rom=args.base_rom,
                 jobs=args.jobs,
-            ),
-            "negative_controls": check_m12_reproducible_build_negative_controls(REPO_ROOT),
-        }
-    elif args.cmd == "check-packaging":
-        out = check_m12_patch_packaging_and_copyright(
-            REPO_ROOT,
-            primary_rom=args.primary_rom,
-            primary_elf=args.primary_elf,
-            explicit_base_rom=args.base_rom,
-            boot_patched_rom=not args.skip_live_boot,
-        )
-    elif args.cmd == "check-space-save":
-        out = check_m12_rom_space_and_save_compat(REPO_ROOT)
-    elif args.cmd == "check-regression":
-        out = check_m12_regression_suite(REPO_ROOT)
-    else:
-        out = check_m12_all(
-            REPO_ROOT,
-            two_fresh_roots=args.two_fresh_roots,
-            explicit_base_rom=args.base_rom,
-            jobs=args.jobs,
-        )
-        if not out.get("rc_qualified") and not args.allow_pending_real_base:
-            exit_code = 2
+            )
+            if not out.get("rc_qualified") and not args.allow_pending_real_base:
+                exit_code = 2
+    except M12VerificationError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
 
     print(json.dumps(out, indent=2, ensure_ascii=False))
     return exit_code
