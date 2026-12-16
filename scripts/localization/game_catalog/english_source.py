@@ -310,6 +310,11 @@ def _sha256_file(path: Path) -> str | None:
         return None
 
 
+def _preserved_abs_path(path: Path | str) -> str:
+    """Anchor relative paths to cwd without collapsing '..' or resolving symlinks."""
+    return os.path.join(os.getcwd(), os.fspath(path))
+
+
 def load_english_source_entries(
     texts_path: Path,
     definitions_path: Path,
@@ -317,8 +322,8 @@ def load_english_source_entries(
     target_count: int,
 ) -> Tuple[EnglishSourceEntry, ...]:
     cache_key = (
-        os.path.abspath(texts_path),
-        os.path.abspath(definitions_path),
+        _preserved_abs_path(texts_path),
+        _preserved_abs_path(definitions_path),
         target_count,
     )
     cached = _ENGLISH_SOURCE_CACHE.get(cache_key)
@@ -329,8 +334,8 @@ def load_english_source_entries(
 
     definitions = load_english_definitions(definitions_path)
     source_files: set[str] = {
-        os.path.abspath(texts_path),
-        os.path.abspath(definitions_path),
+        _preserved_abs_path(texts_path),
+        _preserved_abs_path(definitions_path),
     }
     try:
         parsed = textprocess.order_messages(
@@ -346,7 +351,7 @@ def load_english_source_entries(
 
     by_id: Dict[int, EnglishSourceEntry] = {}
     for message in parsed:
-        source_files.add(os.path.abspath(message.file_path))
+        source_files.add(_preserved_abs_path(message.file_path))
         source_name = (
             f"{message.file_path}:{message.line_number}: "
             f"message 0x{message.idx:04X}"

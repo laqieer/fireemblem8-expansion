@@ -8118,6 +8118,22 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
             res_new = load_english_source_entries(sym_main, defs, target_count=1)
             self.assertEqual(res_new[0].message_text.strip(), "NewText[X]")
 
+            # Symlink parent traversal (link/../part.txt where link -> real/sub)
+            # must track real/part.txt rather than lexically-collapsed <work>/part.txt.
+            real_dir = work / "real"
+            (real_dir / "sub").mkdir(parents=True)
+            real_part = real_dir / "part.txt"
+            real_part.write_text("#0x0\nRealV1[X]\n", encoding="utf-8")
+            (work / "part.txt").write_text("#0x0\nDecoy[X]\n", encoding="utf-8")
+            (work / "dirlink").symlink_to(real_dir / "sub")
+            dotdot_main = work / "dotdot_texts.txt"
+            dotdot_main.write_text('#include "dirlink/../part.txt"\n', encoding="utf-8")
+            r1 = load_english_source_entries(dotdot_main, defs, target_count=1)
+            self.assertEqual(r1[0].message_text.strip(), "RealV1[X]")
+            real_part.write_text("#0x0\nRealV2[X]\n", encoding="utf-8")
+            r2 = load_english_source_entries(dotdot_main, defs, target_count=1)
+            self.assertEqual(r2[0].message_text.strip(), "RealV2[X]")
+
 
 if __name__ == "__main__":
     unittest.main()
