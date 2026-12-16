@@ -18,30 +18,45 @@ completion-evidence verifier (`verify_m13_slice.py`) across
 > - **Authoritative Delivery Separation (`schema_valid_only` vs
 >   `--verify-authoritative`):** Offline completion-evidence checking validates
 >   schema only and reports `status: "schema_valid_only"`,
->   `publish_ready_for_closure: false`, and `authoritatively_verified: false`.
+>   `publish_ready_for_closure: false`, `authoritatively_verified: false`,
+>   `manual_handoff_verified: false`, and `worktree_cleanup_complete: false`.
 >   Closure readiness requires `--verify-authoritative` observing live
 >   `origin/master` + GitHub `refs/heads/master`, the exact successful
 >   automatic `push` `Build CI` run (`.github/workflows/build.yml`), passing
->   `make remote-completion-check`, and closed dependent issues `#316` and
->   `#328`–`#340`.
-> - **Production Package Qualification (`package_qualification_mode` &
->   `release_qualified`):** Verifying `--package-dir` requires `--base-rom` and
->   delegates directly to M12's `verify_m12_rc_package` (exact 5-file
->   allowlist, `NOTICES.md`, `README.md`, `SHA256SUMS.txt`, binary-magic/secret
->   scans, BPS roundtrip, embedded `ExpansionMetadata`, and
->   `build_commit == git_commit`). Synthetic fixtures (`synthetic_fixture`),
->   synthetic base ROMs, metadata-only `--manifest` checks (`metadata_only`),
->   unstaged/missing `--package-dir` runs (`none`), or packages whose commit
->   differs from `master_commit` stay explicitly non-release
->   (`release_qualified: false`, `publish_ready_for_closure: false`,
->   `status: "pending_production_package"`).
-> - **Validated Worktree Cleanup Disposition (`pending_worktree_cleanup`):**
->   Completion evidence requires a non-null validated `worktree_cleanup` report
->   with zero unapplied `eligible` targets; reports where every target is
->   `removed` (`apply`) or conservatively `retained` with explicit reasons are
->   accepted, while any unapplied `eligible` target in a `dry-run` report holds
->   completion.
-> - **Unresolved Manual Criteria Explicitly Held (`pending_manual_handoff`,
+>   `make remote-completion-check`, closed dependent issues `#316` and
+>   `#328`–`#340`, actual GitHub manual-handoff activation and owner-authored
+>   (`laqieer`) accepted completion comments, and live all-registered Git
+>   worktree reconciliation.
+> - **Production Package & Independently Qualified Target Binding
+>   (`--expected-target-rom`, `pending_qualified_target_binding`):** Verifying
+>   `--package-dir` requires `--base-rom` and delegates directly to M12's
+>   `verify_m12_rc_package` (exact 5-file allowlist, `NOTICES.md`, `README.md`,
+>   `SHA256SUMS.txt`, binary-magic/secret scans, BPS roundtrip, authoritative
+>   primary/release/AAPCS `ExpansionMetadata`, `build_commit == git_commit`,
+>   and exact bytewise comparison against `--expected-target-rom`). Supplying
+>   a valid production base ROM without `--expected-target-rom` never proves
+>   the reconstructed ROM is the qualified game and stays explicitly held
+>   (`expected_target_bound: false`, `release_qualified: false`,
+>   `publish_ready_for_closure: false`,
+>   `status: "pending_qualified_target_binding"`). Synthetic fixtures
+>   (`synthetic_fixture`), synthetic base ROMs, metadata-only `--manifest`
+>   checks (`metadata_only`), unstaged/missing `--package-dir` runs (`none`),
+>   or packages/targets whose embedded `build_commit` differs from
+>   `master_commit` stay explicitly non-release (`release_qualified: false`,
+>   `publish_ready_for_closure: false`, `status: "pending_production_package"`).
+> - **All-Registered Worktree Reconciliation (`pending_worktree_cleanup`):**
+>   Pre-merge checks use the bounded current-checkout (+ `master`) read-only
+>   `worktree_cleanup` planner (`status: "pending_master_merge"`). For
+>   authoritative post-merge completion (`--verify-authoritative`), the
+>   verifier enumerates **all** currently registered Git worktrees via
+>   `git worktree list --porcelain`, runs the read-only `worktree_cleanup`
+>   planner across every registered worktree with active/assigned paths
+>   preserved (`--preserve`), and reconciles every registered worktree against
+>   the submitted `worktree_cleanup` report — blocking completion
+>   (`status: "pending_worktree_cleanup"`, `publish_ready_for_closure: false`)
+>   if any registered worktree is omitted from the report, contradicts a
+>   claimed `removed` status, or is still freshly assessed as `eligible`.
+> - **Authoritatively Observed Owner Manual Handoff (`pending_manual_handoff`,
 >   `bypassed: false`, `recorded_by_owner: false`):**
 >   1. **Physical GBA hardware / flashcart verification** (`physical_gba_hardware`:
 >      real-hardware boot, 32 MiB cartridge address-space execution, SRAM
@@ -50,11 +65,17 @@ completion-evidence verifier (`verify_m13_slice.py`) across
 >      judgment** (`human_visual_audio_ux`: `visual`/`audio`/`ux` eligibility).
 >   Both are enforced directly against
 >   [`.github/manual-testing-handoff.json`](../../../.github/manual-testing-handoff.json)
->   (`waiting-for-manual-testing`) and hold `publish_ready_for_closure: false`
->   until `@laqieer` records `outcome: "accepted"` bound to exact
->   `commit == master_commit`, valid `case_id`, nonblank `actual_result`, and
->   an accepted same-repo GitHub `evidence_url` shape (bare issue/PR URLs are
->   rejected).
+>   (`waiting-for-manual-testing`). Caller-supplied JSON acceptance fields and
+>   syntactically valid URLs alone never clear the manual hold; clearing it
+>   requires `--verify-authoritative` observing BOTH (a) an existing GitHub
+>   completion comment authored by repository owner `laqieer` containing parsed
+>   `case_id`, `commit == master_commit`, `outcome: "accepted"`, and nonblank
+>   `actual_result`, AND (b) a distinct matching activation comment
+>   (`@laqieer`, `merge_hold: true`, `closure_hold: true`) on the same issue/PR
+>   matching `case_id` and `commit == master_commit`
+>   (`bind_to_activation_fields: ["case_id", "commit"]`). Non-owner comments,
+>   404/nonexistent evidence URLs, activation `case_id`/`commit` mismatches,
+>   and observed `outcome: "rejected"` comments keep the hold active.
 > - **Linguistic QA Provenance (`#534`):** Full-corpus `TEST-I18N-LQA`
 >   (`1,003 × 3 = 3,009` localized strings across `en`, `ja`, `zh-Hans`;
 >   `S1 = 0, S2 = 0`) is **`#534`-authorized independent AI linguistic
@@ -344,16 +365,19 @@ make remote-completion-check
 # Run M13 pre-merge / non-release checks (manifest fixture, registry, read-only worktree plan, honest pre-merge status)
 python3 examples/restoration-of-grado/m13/verify_m13_slice.py check-all
 
-# Verify a staged production RC package directory (requires legal FE8U rev-0 --base-rom; delegates to verify_m12_rc_package)
+# Verify a staged production RC package directory against legal FE8U rev-0 base ROM AND exact-master qualified primary ROM
 python3 examples/restoration-of-grado/m13/verify_m13_slice.py check-manifest \
   --package-dir /path/to/staged-rc-package \
-  --base-rom /path/to/legal-fe8u-rev0.gba
+  --base-rom /path/to/legal-fe8u-rev0.gba \
+  --expected-target-rom /path/to/exact-master-primary.gba
 
-# Run full authoritative post-merge release verification (requires clean pushed master, real package + FE8U base, accepted manual handoff, and zero unapplied eligible worktrees)
+# Run full authoritative post-merge release verification (requires clean pushed master, real package + FE8U base + qualified exact-master target ROM, owner-authored GitHub manual-handoff comments, and reconciled all-registered worktrees)
 python3 examples/restoration-of-grado/m13/verify_m13_slice.py check-all \
   --package-dir /path/to/staged-rc-package \
   --base-rom /path/to/legal-fe8u-rev0.gba \
+  --expected-target-rom /path/to/exact-master-primary.gba \
   --evidence /path/to/post-merge-evidence.json \
+  --preserve /absolute/active-agent-worktree \
   --verify-authoritative
 
 # Run M13 focused behavioral unit tests (positive + all fail-closed negative controls)
@@ -372,24 +396,24 @@ python3 -m unittest discover -s scripts/localization/game_catalog/tests -p 'test
 - **Supported profiles:** `FE8_PROJECT=restoration-of-grado` across all 5 declared profiles — `primary` (published 32 MiB trilingual `en`/`ja`/`zh-Hans`, default `en`, epoch `256`, `contingency_required=false`), `en-backup`, `ja-backup`, `zh-Hans-backup`, and `reference` (16 MiB isolation control); unselected default control `FE8_PROJECT=default`.
 - **Prerequisites & clean state:** Clean repository checkout with Python 3 and Git (Linux `/proc` for live `worktree_cleanup.py` mount/process inspection); optional built `primary` ROM and legal FE8U rev-0 `--base-rom` for full production `--package-dir` qualification (deterministic synthetic 16 MiB → 32 MiB `bps_patch` roundtrip executes automatically in host-only CI as an explicitly non-release `synthetic_fixture` check without commercial ROM files).
 - **Exact steps:**
-  1. Run `python3 examples/restoration-of-grado/m13/verify_m13_slice.py check-manifest` (or `--package-dir <dir> --base-rom <fe8u.gba>` for full M12 `verify_m12_rc_package` package-directory auditing) to validate all 5 package members, `NOTICES.md`, `README.md`, `SHA256SUMS.txt`, canonical `manifest.json`, bit-for-bit `bps_patch.apply_patch` roundtrip, embedded `ExpansionMetadata` + `build_commit == git_commit` binding, `save_compat_epoch == 256`, `contingency_required == false`, honest `beta_manual_criteria_status`, and zero restricted raw content via `scripts/artifact_guard.py --revision HEAD`.
+  1. Run `python3 examples/restoration-of-grado/m13/verify_m13_slice.py check-manifest` (or `--package-dir <dir> --base-rom <fe8u.gba> --expected-target-rom <primary.gba>` for full M12 `verify_m12_rc_package` package-directory auditing and exact bytewise target ROM binding) to validate all 5 package members, `NOTICES.md`, `README.md`, `SHA256SUMS.txt`, canonical `manifest.json`, bit-for-bit `bps_patch.apply_patch` roundtrip, authoritative primary/release/AAPCS `ExpansionMetadata` + `build_commit == git_commit` binding, `save_compat_epoch == 256`, `contingency_required == false`, honest `beta_manual_criteria_status`, and zero restricted raw content via `scripts/artifact_guard.py --revision HEAD`.
   2. Run `python3 examples/restoration-of-grado/m13/verify_m13_slice.py check-docs` to validate parsed `docs/test-cases/registry.json` (`M0A`..`M13` complete Grado sequence), parsed `docs/documentation-inventory.md`, all 5 profiles via `scripts/modernize/expansion_config.py`, real font/portrait provenance manifests (`graphics/fonts/grado/manifest.json` & `examples/restoration-of-grado/assets/manifest.json`), and `NOTICES.md` + `m13/README.md` structure without fabricated master SHAs or CI run IDs.
-  3. Run `python3 examples/restoration-of-grado/m13/verify_m13_slice.py check-worktree` to invoke `scripts/workflow_pilot/worktree_cleanup.py` strictly in read-only planning mode (`apply=False`) and validate `allocated_bytes`, retained `reasons`, active-workspace preservation, and absence of fabricated freed-byte totals.
-  4. Run `python3 examples/restoration-of-grado/m13/verify_m13_slice.py check-completion` (and `check-all`) to confirm honest pre-merge `pending_master_merge` reporting, offline `schema_valid_only` reporting without `--verify-authoritative`, or full authoritative release qualification via `--package-dir <dir> --base-rom <fe8u.gba> --evidence <path> --verify-authoritative`.
+  3. Run `python3 examples/restoration-of-grado/m13/verify_m13_slice.py check-worktree` to invoke `scripts/workflow_pilot/worktree_cleanup.py` strictly in read-only planning mode (`apply=False`) and validate `allocated_bytes`, retained `reasons`, active-workspace preservation, and absence of fabricated freed-byte totals (bounded current-checkout/+`master` for pre-merge checks; all registered worktrees via `git worktree list --porcelain` during authoritative post-merge completion).
+  4. Run `python3 examples/restoration-of-grado/m13/verify_m13_slice.py check-completion` (and `check-all`) to confirm honest pre-merge `pending_master_merge` reporting, offline `schema_valid_only` reporting without `--verify-authoritative`, or full authoritative release qualification via `--package-dir <dir> --base-rom <fe8u.gba> --expected-target-rom <primary.gba> --evidence <path> --preserve <active-path> --verify-authoritative`.
   5. Run `python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m13_publish -v`, `python3 scripts/check_docs.py --check`, `python3 scripts/artifact_guard.py --revision HEAD`, and `python3 -m unittest discover -s scripts/localization/game_catalog/tests -p 'test_grado_*.py' -v`.
 - **Observable expected results:**
-  - `check-manifest` passes with exact 64-hex SHA-256 identities, bit-for-bit BPS roundtrip, embedded metadata + `build_commit == git_commit` binding, `save_compat_epoch == 256`, `contingency_required == false`, explicit `package_qualification_mode` / `release_qualified`, and `0` `artifact_guard.py` findings on `HEAD`.
+  - `check-manifest` passes with exact 64-hex SHA-256 identities, bit-for-bit BPS roundtrip, authoritative primary/release/AAPCS embedded metadata + `build_commit == git_commit` binding, `save_compat_epoch == 256`, `contingency_required == false`, explicit `package_qualification_mode` / `expected_target_bound` / `release_qualified`, and `0` `artifact_guard.py` findings on `HEAD`.
   - `check-docs` confirms every Grado case from `M0A` through `TC-GRADO-M13-001` is registered and resolves cleanly, all 5 profiles resolve to epoch `256`, and `NOTICES.md` / `m13/README.md` match actual font (`7,829` glyphs: `7,806` FEHRR + `23` FEBuilderGBA fallback) and portrait (`31` packages: `4` aliases + `27` generated including `CHAR-ODO`, `CHAR-PERRIN`, `CHAR-RODERICH`, `CHAR-INGRID`) manifests.
   - `check-worktree` executes `worktree_cleanup.py` in `dry-run` mode only, retains active/coordinator workspaces with explicit reasons, and emits zero fabricated freed-byte totals.
-  - `check-completion` / `check-all` returns explicit `"status": "pending_master_merge"` pre-merge, `"schema_valid_only"` (`publish_ready_for_closure: false`) for offline caller JSON without authoritative observation, `"pending_worktree_cleanup"` while unapplied `eligible` worktrees remain, `"pending_manual_handoff"` until both `physical_gba_hardware` and `human_visual_audio_ux` carry accepted `.github/manual-testing-handoff.json` evidence bound to `master_commit`, `"pending_production_package"` (`release_qualified: false`) for synthetic/metadata-only/unstaged/wrong-commit packages, and `"status": "complete"` (`publish_ready_for_closure: true`, `release_qualified: true`, `authoritatively_verified: true`) **only** when every live authoritative, manual-handoff, worktree-cleanup, and production-package gate passes.
+  - `check-completion` / `check-all` returns explicit `"status": "pending_master_merge"` pre-merge, `"schema_valid_only"` (`publish_ready_for_closure: false`, `manual_handoff_verified: false`, `worktree_cleanup_complete: false`) for offline caller JSON without authoritative observation, `"pending_worktree_cleanup"` when any registered worktree is omitted from the report or freshly assessed as `eligible`, `"pending_manual_handoff"` until both `physical_gba_hardware` and `human_visual_audio_ux` have authoritatively observed `laqieer`-authored accepted completion comments matched to activation comments (`case_id` & `commit == master_commit`), `"pending_qualified_target_binding"` (`expected_target_bound: false`, `release_qualified: false`) when `--expected-target-rom` is omitted on a production package, `"pending_production_package"` (`release_qualified: false`) for synthetic/metadata-only/unstaged/wrong-commit packages, and `"status": "complete"` (`publish_ready_for_closure: true`, `release_qualified: true`, `expected_target_bound: true`, `authoritatively_verified: true`) **only** when every live authoritative delivery, owner manual-handoff comment, all-registered worktree reconciliation, and exact-master target-bound production-package gate passes.
 - **Negative controls:**
-  - `--package-dir` fails closed when `--base-rom` is missing, when a required file (`.bps`, `NOTICES.md`) is missing, or when an extra/restricted file (`extra.gba`) is present in the package directory.
+  - `--package-dir` fails closed when `--base-rom` is missing, when a required file (`.bps`, `NOTICES.md`) is missing, when an extra/restricted file (`extra.gba`) is present, or when `--expected-target-rom` bytes differ from the BPS-reconstructed ROM; a self-consistent production package with an unverified/invalid target ROM and omitted `--expected-target-rom` stays `release_qualified: false` (`pending_qualified_target_binding`).
   - Committing a restricted `.gba`/`.bps`/`.elf` binary in a temporary Git repo fails `check_m13_artifact_guard` (`M13VerificationError` via `scripts/artifact_guard.py`).
   - Corrupted BPS bytes, mismatched ROM/patch SHA-256, `save_compat_epoch != 256`, or `contingency_required == true` fails `verify_m13_release_manifest` loudly.
-  - Omitted or `null` `worktree_cleanup` fails loudly; a `dry-run` report with unapplied `eligible` worktrees stays held (`pending_worktree_cleanup`, `publish_ready_for_closure: false`); active, dirty, or ambiguous worktrees marked `eligible`/`removed` fail `validate_worktree_cleanup_plan` loudly.
-  - Caller-supplied post-merge JSON alone never returns `complete` or `publish_ready_for_closure: true` (returns `schema_valid_only`); mismatched authoritative `origin/master` SHA, non-green `Build CI` run, failed `make remote-completion-check`, or still-open dependent issue blocks completion (`pending_authoritative_delivery`).
-  - Unrecorded (`recorded_by_owner: false`), rejected (`outcome: "rejected"`), commit-mismatched, blank-result, or bare issue-URL `evidence_url` manual-handoff evidence holds completion (`pending_manual_handoff`, `publish_ready_for_closure: false`); `bypassed: true` or agent hardware claims fail loudly.
-  - Synthetic base ROMs, synthetic fixtures, metadata-only `--manifest` checks, missing `--package-dir`, and packages with `git_commit != master_commit` all keep `release_qualified: false` and `publish_ready_for_closure: false`.
+  - Omitted or `null` `worktree_cleanup` fails loudly; in authoritative mode, evidence JSON listing only the coordinator while another registered worktree exists is rejected (`pending_worktree_cleanup`), and any live registered worktree freshly assessed as `eligible` blocks completion even if omitted from the evidence JSON; active, dirty, or ambiguous worktrees marked `eligible`/`removed` fail `validate_worktree_cleanup_plan` loudly.
+  - Caller-supplied post-merge JSON alone never returns `complete`, `publish_ready_for_closure: true`, `manual_handoff_verified: true`, or `worktree_cleanup_complete: true` (returns `schema_valid_only`); mismatched authoritative `origin/master` SHA, non-green `Build CI` run, failed `make remote-completion-check`, or still-open dependent issue blocks completion (`pending_authoritative_delivery`).
+  - Unrecorded (`recorded_by_owner: false`), rejected (`outcome: "rejected"`), commit-mismatched, blank-result, or bare issue-URL `evidence_url` manual-handoff evidence holds completion (`pending_manual_handoff`, `publish_ready_for_closure: false`); in authoritative mode, non-owner (`author != "laqieer"`) completion comments, nonexistent/404 `evidence_url` comments, completion `case_id`/`commit` mismatching the activation comment, and observed `outcome: "rejected"` comments all keep the manual hold active; `bypassed: true` or agent hardware claims fail loudly.
+  - Synthetic base ROMs, synthetic fixtures, metadata-only `--manifest` checks, missing `--package-dir`, missing `--expected-target-rom`, and packages/targets with `git_commit != master_commit` or `build_commit != master_commit` all keep `release_qualified: false` and `publish_ready_for_closure: false`.
   - Missing/empty/placeholder retrospective sections or fabricated freed-byte fields (`freed_bytes` / `total_freed_bytes`) fail loudly.
 - **Dependencies & conflicts:** Stacked on M12 (`#340`), isolated under `examples/restoration-of-grado/` and tests/docs registries; reuses existing `examples/restoration-of-grado/m12/verify_m12_slice.py`, `scripts/modernize/bps_patch.py`, `scripts/modernize/patch_release.py`, `scripts/artifact_guard.py`, `scripts/check_docs.py`, and `scripts/workflow_pilot/worktree_cleanup.py` without altering `FE8_PROJECT=default` or CI workflows.
 - **Automation mapping:** Automated end-to-end by `examples/restoration-of-grado/m13/verify_m13_slice.py` and `scripts/localization/game_catalog/tests/test_grado_m13_publish.py`.

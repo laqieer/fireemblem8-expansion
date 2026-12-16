@@ -14,12 +14,15 @@ TEST-COPYRIGHT-PACKAGING and TEST-REGRESSION-SUITE:
        (requiring --base-rom, validating the exact 5-file allowlist, rejecting
        missing or extra/restricted files, checking NOTICES.md, README.md,
        SHA256SUMS.txt, canonical manifest.json, disguised binary/secret scans,
-       BPS roundtrip, and embedded ExpansionMetadata + build_commit ==
-       git_commit binding).
+       BPS roundtrip, authoritative primary/release/aapcs ExpansionMetadata,
+       embedded build_commit == git_commit binding, and exact bytewise equality
+       with an independently qualified exact-master --expected-target-rom).
      - Tracks package_qualification_mode (production_package,
-       synthetic_fixture, metadata_only, none) and release_qualified so
-       synthetic fixtures, synthetic base ROMs, metadata-only checks, and
-       unstaged local checks stay explicitly non-release.
+       synthetic_fixture, metadata_only, none), expected_target_bound, and
+       release_qualified so synthetic fixtures, synthetic base ROMs,
+       metadata-only checks, unstaged local checks, and production packages
+       omitting --expected-target-rom stay explicitly non-release
+       (pending_qualified_target_binding).
      - Enforces zero restricted raw content via scripts/artifact_guard.py.
 
   2. Player / Source-Build / Notices / Registry Structural Verification
@@ -47,32 +50,44 @@ TEST-COPYRIGHT-PACKAGING and TEST-REGRESSION-SUITE:
        and ambiguous workspaces, validating allocated_bytes & retained reasons,
        and rejecting any fabricated freed-byte totals or removal of active,
        dirty, or ambiguous worktrees.
-     - For post-merge release completion, requires a non-null validated
-       worktree_cleanup report with zero unapplied eligible targets (accepting
-       applied 'removed' rows and conservatively 'retained' rows with valid
-       reasons).
+     - For pre-merge checks, runs the bounded current-checkout (+ master)
+       planner (status: "pending_master_merge").
+     - For authoritative post-merge completion (--verify-authoritative),
+       enumerates ALL registered Git worktrees via `git worktree list
+       --porcelain`, runs the read-only planner across every registered
+       worktree with active/assigned paths preserved, and reconciles every
+       registered worktree against the submitted worktree_cleanup report —
+       blocking completion (pending_worktree_cleanup) if any registered
+       worktree is missing from the report or freshly assessed as eligible.
 
   4. Authoritative Delivery, Manual Handoff & Completion-Evidence Validator
      (observe_m13_authoritative_delivery, validate_m13_completion_evidence,
      build_pre_merge_completion_evidence, check_m13_all):
      - Separates offline schema validation (status: "schema_valid_only",
-       publish_ready_for_closure: False, authoritatively_verified: False) from
+       publish_ready_for_closure: False, authoritatively_verified: False,
+       manual_handoff_verified: False, worktree_cleanup_complete: False) from
        live authoritative delivery verification (--verify-authoritative:
        origin/master + GitHub refs/heads/master, exact automatic push Build CI
-       workflow run, make remote-completion-check, and closed dependent issues
-       #316 and #328-#340).
+       workflow run, make remote-completion-check, closed dependent issues
+       #316 and #328-#340, actual GitHub activation & owner-authored laqieer
+       accepted completion comments, and all-registered worktree reconciliation).
      - Loads .github/manual-testing-handoff.json and holds completion
        (status: "pending_manual_handoff", publish_ready_for_closure: False)
-       until both physical_gba_hardware and human_visual_audio_ux satisfy the
-       full accepted completion-comment contract bound to master_commit.
-     - Requires a qualified production package bound to master_commit before
+       until both physical_gba_hardware and human_visual_audio_ux have
+       authoritatively observed owner-authored (laqieer) accepted completion
+       comments bound to matching activation comments (case_id & commit ==
+       master_commit) on the same issue/PR.
+     - Requires a qualified production package bound byte-for-byte to an
+       independently qualified exact-master --expected-target-rom before
        check-all grants release_qualified=True and status=="complete".
 """
 
 from __future__ import annotations
 
 import argparse
+from datetime import datetime
 import importlib.util
+import inspect
 import json
 import os
 import re
@@ -379,6 +394,40 @@ def _is_synthetic_target_rom(rom_bytes: bytes) -> bool:
     return len(rom_bytes) >= end and rom_bytes[_SYNTHETIC_TARGET_MARKER_OFFSET:end] == _SYNTHETIC_TARGET_MARKER
 
 
+_GITHUB_ISSUE_COMMENT_URL_RE = re.compile(
+    r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/(issues|pull)/([1-9][0-9]*)#issuecomment-([1-9][0-9]*)$"
+)
+_GITHUB_PULL_REVIEW_COMMENT_URL_RE = re.compile(
+    r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)#discussion_r([1-9][0-9]*)$"
+)
+
+_HANDOFF_COMMENT_KEYS = frozenset(
+    {
+        "case_id",
+        "commit",
+        "outcome",
+        "actual_result",
+        "evidence_url",
+        "merge_hold",
+        "closure_hold",
+        "mention",
+        "positive_artifact_path",
+        "positive_artifact_sha256",
+        "control_artifact_path",
+        "control_artifact_sha256",
+        "environment",
+        "clean_state",
+        "expected",
+        "requested_judgment",
+    }
+)
+
+_COMMENT_KV_RE = re.compile(
+    r"^\s*(?:[-*+]\s+|\d+\.\s+)?(?:\*\*|__|`)?([a-z][a-z0-9_]*)(?::(?:\*\*|__|`)?|(?:\*\*|__|`)?\s*[:=])\s*(.+?)\s*$"
+)
+_FENCED_JSON_RE = re.compile(r"```(?:json)?\s*\n(.*?)\n```", re.DOTALL | re.IGNORECASE)
+
+
 def _load_manual_handoff_contract(repo_root: Path) -> dict[str, Any]:
     contract_path = repo_root / MANUAL_HANDOFF_CONTRACT_REL
     if not contract_path.is_file():
@@ -393,7 +442,10 @@ def _load_manual_handoff_contract(repo_root: Path) -> dict[str, Any]:
         )
     try:
         waiting_label = raw["activation"]["label"]
+        owner_login = raw["activation"]["assignee"]
+        activation_mention = raw["activation"]["comment"]["mention"]
         comp_comment = raw["completion"]["comment"]
+        bind_to_activation_fields = tuple(comp_comment["bind_to_activation_fields"])
         fields = comp_comment["fields"]
         case_id_re = re.compile(fields["case_id"]["pattern"])
         accepted_shapes = tuple(fields["evidence_url"]["accepted_shapes"])
@@ -401,6 +453,15 @@ def _load_manual_handoff_contract(repo_root: Path) -> dict[str, Any]:
         accepted_outcome = comp_comment["cleanup_allowed_outcome"]
     except (KeyError, TypeError, re.error) as err:
         raise M13VerificationError(f"malformed {MANUAL_HANDOFF_CONTRACT_REL}: {err}") from err
+    if not isinstance(owner_login, str) or not owner_login.strip():
+        raise M13VerificationError(f"{MANUAL_HANDOFF_CONTRACT_REL} missing non-empty activation.assignee")
+    if not isinstance(activation_mention, str) or not activation_mention.strip():
+        raise M13VerificationError(f"{MANUAL_HANDOFF_CONTRACT_REL} missing non-empty activation.comment.mention")
+    if not bind_to_activation_fields or not {"case_id", "commit"}.issubset(set(bind_to_activation_fields)):
+        raise M13VerificationError(
+            f"{MANUAL_HANDOFF_CONTRACT_REL} bind_to_activation_fields must include case_id and commit: "
+            f"{bind_to_activation_fields!r}"
+        )
     unknown_shapes = [s for s in accepted_shapes if s not in GITHUB_EVIDENCE_URL_PATTERNS]
     if unknown_shapes:
         raise M13VerificationError(
@@ -409,6 +470,9 @@ def _load_manual_handoff_contract(repo_root: Path) -> dict[str, Any]:
     return {
         "schema": raw["schema"],
         "waiting_label": waiting_label,
+        "owner_login": owner_login.strip(),
+        "activation_mention": activation_mention.strip(),
+        "bind_to_activation_fields": bind_to_activation_fields,
         "case_id_re": case_id_re,
         "accepted_shapes": accepted_shapes,
         "allowed_outcomes": allowed_outcomes,
@@ -424,6 +488,159 @@ def _match_github_evidence_url(value: Any, accepted_shapes: Sequence[str]) -> st
         if pat is not None and pat.fullmatch(value):
             return shape
     return None
+
+
+def _parse_github_comment_url(url: Any, *, expected_repo: str) -> dict[str, Any] | None:
+    if not isinstance(url, str):
+        return None
+    m_issue = _GITHUB_ISSUE_COMMENT_URL_RE.fullmatch(url)
+    if m_issue is not None:
+        repo_name, target_type, num_s, cid_s = m_issue.groups()
+        if repo_name != expected_repo:
+            return None
+        target_number = int(num_s)
+        comment_id = int(cid_s)
+        return {
+            "kind": "issue_comment",
+            "repo": repo_name,
+            "target_type": target_type,
+            "target_number": target_number,
+            "comment_id": comment_id,
+            "endpoint": f"repos/{repo_name}/issues/comments/{comment_id}",
+            "timeline_comments_endpoint": f"repos/{repo_name}/issues/{target_number}/comments",
+        }
+    m_rev = _GITHUB_PULL_REVIEW_COMMENT_URL_RE.fullmatch(url)
+    if m_rev is not None:
+        repo_name, num_s, cid_s = m_rev.groups()
+        if repo_name != expected_repo:
+            return None
+        target_number = int(num_s)
+        comment_id = int(cid_s)
+        return {
+            "kind": "pull_review_comment",
+            "repo": repo_name,
+            "target_type": "pull",
+            "target_number": target_number,
+            "comment_id": comment_id,
+            "endpoint": f"repos/{repo_name}/pulls/comments/{comment_id}",
+            "timeline_comments_endpoint": f"repos/{repo_name}/issues/{target_number}/comments",
+        }
+    return None
+
+
+def _strip_md_scalar(raw: str) -> str:
+    val = raw.strip()
+    changed = True
+    while changed and len(val) >= 2:
+        changed = False
+        for left, right in (("**", "**"), ("__", "__"), ("`", "`"), ('"', '"'), ("'", "'"), ("<", ">")):
+            if val.startswith(left) and val.endswith(right) and len(val) > len(left) + len(right):
+                inner = val[len(left) : len(val) - len(right)]
+                if left not in inner and right not in inner:
+                    val = inner.strip()
+                    changed = True
+                    break
+    return val
+
+
+def _normalize_comment_field(key: str, raw_val: Any) -> Any:
+    if key in ("merge_hold", "closure_hold"):
+        if type(raw_val) is bool:
+            return raw_val
+        if isinstance(raw_val, str):
+            low = _strip_md_scalar(raw_val).lower()
+            if low == "true":
+                return True
+            if low == "false":
+                return False
+        return raw_val
+    if isinstance(raw_val, str):
+        return _strip_md_scalar(raw_val)
+    return raw_val
+
+
+def _parse_handoff_comment_body(
+    body: Any,
+    *,
+    mention: str = "@laqieer",
+) -> tuple[dict[str, Any], list[str]]:
+    """Parse structured activation or completion fields from a GitHub comment body.
+
+    Supports raw JSON objects, fenced ```json blocks, and Markdown/plain `key: value` lines.
+    Ignores Markdown blockquotes (`> ...`) so quoted text cannot spoof fields, and rejects
+    conflicting duplicate declarations of the same handoff field."""
+    if not isinstance(body, str) or not body.strip():
+        return {}, ["comment body is empty"]
+
+    parsed: dict[str, Any] = {}
+    errors: list[str] = []
+
+    def _record(key: str, raw_val: Any) -> None:
+        if key not in _HANDOFF_COMMENT_KEYS:
+            return
+        val = _normalize_comment_field(key, raw_val)
+        if key in parsed and parsed[key] != val:
+            errors.append(f"conflicting duplicate field {key!r} in comment body")
+            return
+        parsed[key] = val
+
+    stripped = body.strip()
+    if stripped.startswith("{") and stripped.endswith("}"):
+        try:
+            obj = json.loads(stripped)
+            if isinstance(obj, Mapping):
+                for k, v in obj.items():
+                    if isinstance(k, str):
+                        _record(k, v)
+        except ValueError:
+            pass
+
+    for m_json in _FENCED_JSON_RE.finditer(body):
+        block = m_json.group(1).strip()
+        if not (block.startswith("{") and block.endswith("}")):
+            continue
+        try:
+            obj = json.loads(block)
+        except ValueError:
+            continue
+        if isinstance(obj, Mapping) and any(k in _HANDOFF_COMMENT_KEYS for k in obj):
+            for k, v in obj.items():
+                if isinstance(k, str):
+                    _record(k, v)
+
+    in_fence = False
+    non_blockquote_lines: list[str] = []
+    for raw_line in body.splitlines():
+        l_strip = raw_line.lstrip()
+        if l_strip.startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        if l_strip.startswith(">"):
+            continue
+        non_blockquote_lines.append(raw_line)
+        m_kv = _COMMENT_KV_RE.match(raw_line)
+        if m_kv is not None:
+            _record(m_kv.group(1), m_kv.group(2))
+
+    non_blockquote_text = "\n".join(non_blockquote_lines)
+    mention_pat = re.compile(rf"(?:^|[^A-Za-z0-9_-]){re.escape(mention)}(?=$|[^A-Za-z0-9_-])")
+    mention_present = (
+        parsed.get("mention") == mention
+        or mention_pat.search(non_blockquote_text) is not None
+    )
+    parsed["_mention_present"] = mention_present
+    return parsed, errors
+
+
+def _parse_iso_timestamp(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
 
 
 def _is_strict_int(value: Any) -> bool:
@@ -665,24 +882,46 @@ def check_m13_release_manifest(
     manifest_path: Path | None = None,
     package_dir: Path | None = None,
     base_rom_path: Path | None = None,
+    expected_target_rom_path: Path | None = None,
+    expected_target_bytes: bytes | None = None,
     base_contract: patch_release.BaseContract | None = None,
     revision: str = "HEAD",
     allow_synthetic_if_unbuilt: bool = True,
 ) -> dict[str, Any]:
     """Verify release manifest, full M12 RC package directory audit + BPS roundtrip,
-    and tracked artifact_guard on revision.
+    authoritative expected-target-ROM binding, and tracked artifact_guard on revision.
 
     When --package-dir is supplied, --base-rom is strictly required and verification
     delegates directly to M12's verify_m12_rc_package (full 5-file allowlist, NOTICES.md,
     README.md, SHA256SUMS.txt, content/magic/secret scans, BPS roundtrip, embedded
-    ExpansionMetadata & build_commit == git_commit binding).
+    ExpansionMetadata & build_commit == git_commit binding, plus exact bytewise equality
+    against --expected-target-rom / expected_target_bytes when provided) AND checks
+    authoritative primary/release/aapcs ExpansionMetadata against config.mk/project.mk.
 
     Explicitly tracks package_qualification_mode ('production_package',
-    'synthetic_fixture', 'metadata_only', 'none') and release_qualified so synthetic,
-    metadata-only, or unstaged checks never masquerade as a qualified production release."""
+    'synthetic_fixture', 'metadata_only', 'none'), expected_target_bound, and
+    release_qualified so synthetic fixtures, metadata-only checks, unstaged checks, and
+    production packages omitting --expected-target-rom never masquerade as a qualified
+    exact-master production release."""
     repo_root = repo_root.resolve()
     if package_dir is not None and manifest_path is not None:
         raise M13VerificationError("cannot specify both --package-dir and --manifest")
+    if expected_target_rom_path is not None and expected_target_bytes is not None:
+        raise M13VerificationError(
+            "cannot specify both expected_target_rom_path and expected_target_bytes"
+        )
+
+    resolved_expected_target_bytes: bytes | None = None
+    if expected_target_rom_path is not None:
+        target_p = Path(expected_target_rom_path)
+        if target_p.is_symlink() or not target_p.is_file():
+            raise M13VerificationError(
+                f"TEST-COPYRIGHT-PACKAGING: --expected-target-rom must be an existing regular file: "
+                f"{expected_target_rom_path}"
+            )
+        resolved_expected_target_bytes = target_p.read_bytes()
+    elif expected_target_bytes is not None:
+        resolved_expected_target_bytes = bytes(expected_target_bytes)
 
     art_guard = check_m13_artifact_guard(repo_root, revision=revision)
 
@@ -697,6 +936,11 @@ def check_m13_release_manifest(
                 f"TEST-COPYRIGHT-PACKAGING: --base-rom must be an existing regular file: {base_rom_path}"
             )
         base_bytes = base_p.read_bytes()
+        if resolved_expected_target_bytes is not None and len(resolved_expected_target_bytes) != PRIMARY_ROM_SIZE_BYTES:
+            raise M13VerificationError(
+                f"TEST-COPYRIGHT-PACKAGING: --expected-target-rom size "
+                f"{len(resolved_expected_target_bytes)} != {PRIMARY_ROM_SIZE_BYTES}"
+            )
         m12 = _load_m12_verifier(repo_root)
         contract, is_production_base = _resolve_package_base_contract(
             base_bytes, m12, explicit_contract=base_contract
@@ -707,9 +951,28 @@ def check_m13_release_manifest(
                 Path(package_dir),
                 repo_root=repo_root,
                 contract=contract,
+                expected_target_bytes=resolved_expected_target_bytes,
             )
         except m12.M12VerificationError as err:
             raise M13VerificationError(str(err)) from err
+
+        primary_ident = load_identity(
+            repo_root / "config.mk",
+            config_preset="release",
+            abi="aapcs",
+            rom_size=None,
+            repo_root=repo_root,
+            project="restoration-of-grado",
+            project_profile="primary",
+        ).to_dict()
+        primary_ident.pop("build_commit", None)
+        try:
+            vrh.verify_expansion_metadata(reconstructed, primary_ident)
+        except vrh.ExpansionMetadataError as err:
+            raise M13VerificationError(
+                f"TEST-COPYRIGHT-PACKAGING: reconstructed ROM failed authoritative primary/release/aapcs "
+                f"ExpansionMetadata check: {err}"
+            ) from err
 
         reconstructed_metadata = _normalize_embedded_metadata(
             vrh.parse_expansion_metadata(reconstructed)
@@ -724,19 +987,42 @@ def check_m13_release_manifest(
             and manifest.get("base_mode") == "fe8u-rev0"
             and not is_synthetic_target
         )
+        expected_target_bound = resolved_expected_target_bytes is not None
+        expected_target_sha256 = (
+            patch_release.sha256(resolved_expected_target_bytes) if expected_target_bound else None
+        )
+        expected_target_build_commit = (
+            reconstructed_metadata["build_commit"] if expected_target_bound else None
+        )
+        release_qualified = is_production_pkg and expected_target_bound
+        if release_qualified:
+            qualification_status = "qualified"
+        elif is_production_pkg and not expected_target_bound:
+            qualification_status = "pending_qualified_target_binding"
+        else:
+            qualification_status = "non_release"
         pkg_qual_mode = "production_package" if is_production_pkg else "synthetic_fixture"
         return {
             "status": "ok",
             "contract": "TEST-COPYRIGHT-PACKAGING",
             "source_mode": "staged-package-dir",
             "package_qualification_mode": pkg_qual_mode,
+            "qualification_status": qualification_status,
             "production_base_verified": is_production_base,
-            "release_qualified": is_production_pkg,
+            "expected_target_bound": expected_target_bound,
+            "expected_target_sha256": expected_target_sha256,
+            "expected_target_build_commit": expected_target_build_commit,
+            "release_qualified": release_qualified,
             "m12_package_audit_passed": True,
             "manifest_verification": verified,
             "reconstructed_metadata": reconstructed_metadata,
             "artifact_guard": art_guard,
         }
+
+    if resolved_expected_target_bytes is not None:
+        raise M13VerificationError(
+            "TEST-COPYRIGHT-PACKAGING: --expected-target-rom requires --package-dir for full BPS reconstruction binding"
+        )
 
     if manifest_path is not None:
         m_path = manifest_path.resolve()
@@ -752,7 +1038,11 @@ def check_m13_release_manifest(
             "contract": "TEST-COPYRIGHT-PACKAGING",
             "source_mode": "manifest-json",
             "package_qualification_mode": "metadata_only",
+            "qualification_status": "non_release",
             "production_base_verified": False,
+            "expected_target_bound": False,
+            "expected_target_sha256": None,
+            "expected_target_build_commit": None,
             "release_qualified": False,
             "m12_package_audit_passed": False,
             "manifest_verification": verified,
@@ -825,7 +1115,11 @@ def check_m13_release_manifest(
         "source_mode": source_mode,
         "using_real_built_primary_rom": using_real_rom,
         "package_qualification_mode": pkg_qual_mode,
+        "qualification_status": "non_release",
         "production_base_verified": is_production_base,
+        "expected_target_bound": False,
+        "expected_target_sha256": None,
+        "expected_target_build_commit": None,
         "release_qualified": False,
         "m12_package_audit_passed": True,
         "manifest_verification": verified,
@@ -1252,19 +1546,96 @@ def _validate_manual_testing_boundary(boundary: Any, *, label: str) -> None:
                 )
 
 
+def _validate_activation_candidate(
+    act: Any,
+    *,
+    comp_id: int,
+    comp_target: int,
+    comp_ts: datetime | None,
+    comp_fields: Mapping[str, Any],
+    master_commit: str,
+    contract: Mapping[str, Any],
+) -> tuple[bool, list[str]]:
+    """Return (is_activation_shaped, mismatch_reasons) for a candidate observed activation comment.
+    Empty mismatch_reasons means the candidate fully binds the completion comment."""
+    if not isinstance(act, Mapping):
+        return False, ["activation comment record is malformed"]
+    act_id = act.get("id")
+    if not _is_strict_int(act_id) or act_id <= 0:
+        return False, ["activation comment missing positive integer id"]
+    if act_id == comp_id:
+        return False, ["activation comment cannot be the same comment as completion comment"]
+    act_target = act.get("target_number")
+    if act_target != comp_target:
+        return False, [
+            f"activation comment target issue/PR #{act_target!r} != completion target #{comp_target}"
+        ]
+
+    act_fields, act_parse_errors = _parse_handoff_comment_body(
+        act.get("body"), mention=contract["activation_mention"]
+    )
+    is_activation_shaped = (
+        act_fields.get("_mention_present") is True
+        and act_fields.get("merge_hold") is True
+        and act_fields.get("closure_hold") is True
+    )
+    reasons: list[str] = []
+    if act_parse_errors:
+        reasons.extend(f"activation comment parse error: {e}" for e in act_parse_errors)
+    if act_fields.get("_mention_present") is not True:
+        reasons.append(f"activation comment missing required mention {contract['activation_mention']!r}")
+    if act_fields.get("merge_hold") is not True:
+        reasons.append("activation comment missing merge_hold=true")
+    if act_fields.get("closure_hold") is not True:
+        reasons.append("activation comment missing closure_hold=true")
+
+    act_ts = _parse_iso_timestamp(act.get("created_at"))
+    if act_ts is not None and comp_ts is not None and act_ts > comp_ts:
+        reasons.append("activation comment post-dates completion comment")
+
+    for bind_field in contract["bind_to_activation_fields"]:
+        act_val = act_fields.get(bind_field)
+        comp_val = comp_fields.get(bind_field)
+        if not isinstance(act_val, str) or not act_val.strip():
+            reasons.append(f"activation comment missing required binding field {bind_field!r}")
+            continue
+        if bind_field == "case_id" and contract["case_id_re"].fullmatch(act_val) is None:
+            reasons.append(f"activation comment case_id={act_val!r} does not match contract pattern")
+        if bind_field == "commit" and (
+            not _SHA1_RE.fullmatch(act_val) or _PLACEHOLDER_COMMIT_RE.fullmatch(act_val)
+        ):
+            reasons.append(f"activation comment commit={act_val!r} is not a valid 40-hex commit SHA")
+        if act_val != comp_val:
+            reasons.append(
+                f"activation comment {bind_field}={act_val!r} mismatches completion {bind_field}={comp_val!r}"
+            )
+        if bind_field == "commit" and act_val != master_commit:
+            reasons.append(
+                f"activation comment commit={act_val!r} mismatches master_commit={master_commit!r}"
+            )
+
+    return is_activation_shaped, reasons
+
+
 def _evaluate_manual_handoff(
     boundary: Mapping[str, Any],
     *,
     master_commit: str | None,
     repo_root: Path = REPO_ROOT,
     label: str = "manual_testing_boundary",
+    authoritative_observations: Mapping[str, Any] | None = None,
+    require_authoritative: bool = False,
 ) -> dict[str, Any]:
     """Evaluate manual_testing_boundary against .github/manual-testing-handoff.json for every
     required criterion (physical_gba_hardware and human_visual_audio_ux).
 
     Honesty violations (bypassed=True, false agent hardware/human-LQA claims) raise
-    M13VerificationError. Open/rejected/stale/incomplete manual handoff evidence returns
-    verified=False with explicit blockers so completion stays held in pending_manual_handoff."""
+    M13VerificationError. Schema checks validate caller-supplied fields, but manual_handoff
+    NEVER reports verified=True without authoritative GitHub observation of BOTH:
+      1. an existing owner-authored (laqieer) completion comment containing parsed case_id,
+         commit == master_commit, outcome == 'accepted', and nonblank actual_result; AND
+      2. a distinct matching activation comment on the same issue/PR bound on
+         bind_to_activation_fields (case_id, commit == master_commit)."""
     _validate_manual_testing_boundary(boundary, label=label)
     contract = _load_manual_handoff_contract(repo_root)
 
@@ -1275,69 +1646,81 @@ def _evaluate_manual_handoff(
             f"({contract['waiting_label']!r})"
         )
 
-    blockers: list[str] = []
+    schema_blockers: list[str] = []
+    auth_blockers: list[str] = []
     criteria_summary: dict[str, dict[str, Any]] = {}
     top_recorded = boundary["recorded_by_owner"]
     if not top_recorded:
-        blockers.append("recorded_by_owner is False (manual hardware and visual/audio/UX handoff still open)")
+        schema_blockers.append(
+            "recorded_by_owner is False (manual hardware and visual/audio/UX handoff still open)"
+        )
 
     criteria_map = boundary.get("criteria")
+    comment_shapes = ("repository_issue_comment", "repository_pull_comment", "repository_pull_review")
     if not isinstance(criteria_map, Mapping):
         for crit_name in REQUIRED_MANUAL_CRITERIA:
             criteria_summary[crit_name] = {
+                "schema_valid": False,
+                "authoritatively_verified": False,
                 "verified": False,
                 "recorded_by_owner": False,
                 "outcome": None,
                 "evidence_url_shape": None,
                 "blockers": ["missing criterion entry in manual_testing_boundary.criteria"],
             }
-            blockers.append(f"{crit_name}: missing criterion entry in manual_testing_boundary.criteria")
+            schema_blockers.append(f"{crit_name}: missing criterion entry in manual_testing_boundary.criteria")
     else:
         for crit_name in REQUIRED_MANUAL_CRITERIA:
             entry = criteria_map.get(crit_name)
             if not isinstance(entry, Mapping):
                 criteria_summary[crit_name] = {
+                    "schema_valid": False,
+                    "authoritatively_verified": False,
                     "verified": False,
                     "recorded_by_owner": False,
                     "outcome": None,
                     "evidence_url_shape": None,
                     "blockers": ["missing criterion entry"],
                 }
-                blockers.append(f"{crit_name}: missing criterion entry")
+                schema_blockers.append(f"{crit_name}: missing criterion entry")
                 continue
 
-            crit_blockers: list[str] = []
+            crit_schema_blockers: list[str] = []
             if entry.get("bypassed") is not False:
-                crit_blockers.append("bypassed must be explicitly False")
+                crit_schema_blockers.append("bypassed must be explicitly False")
 
             crit_recorded = entry.get("recorded_by_owner")
             if crit_recorded is not True:
-                crit_blockers.append("recorded_by_owner is not True")
+                crit_schema_blockers.append("recorded_by_owner is not True")
 
             case_id = entry.get("case_id")
             if not isinstance(case_id, str) or contract["case_id_re"].fullmatch(case_id) is None:
-                crit_blockers.append(f"case_id {case_id!r} does not match {MANUAL_HANDOFF_CONTRACT_REL} pattern")
+                crit_schema_blockers.append(
+                    f"case_id {case_id!r} does not match {MANUAL_HANDOFF_CONTRACT_REL} pattern"
+                )
 
             outcome = entry.get("outcome")
             if outcome != contract["accepted_outcome"]:
                 if outcome in contract["allowed_outcomes"]:
-                    crit_blockers.append(f"outcome is {outcome!r} (closure hold retained until 'accepted')")
+                    crit_schema_blockers.append(
+                        f"outcome is {outcome!r} (closure hold retained until 'accepted')"
+                    )
                 else:
-                    crit_blockers.append(
+                    crit_schema_blockers.append(
                         f"outcome is {outcome!r} (expected {contract['accepted_outcome']!r})"
                     )
 
             crit_commit = entry.get("commit")
             if master_commit is None:
-                crit_blockers.append("master_commit is not yet established")
+                crit_schema_blockers.append("master_commit is not yet established")
             elif (
                 not isinstance(crit_commit, str)
                 or not _SHA1_RE.fullmatch(crit_commit)
                 or _PLACEHOLDER_COMMIT_RE.fullmatch(crit_commit)
             ):
-                crit_blockers.append(f"commit {crit_commit!r} is not a valid 40-hex commit SHA")
+                crit_schema_blockers.append(f"commit {crit_commit!r} is not a valid 40-hex commit SHA")
             elif crit_commit != master_commit:
-                crit_blockers.append(
+                crit_schema_blockers.append(
                     f"commit {crit_commit!r} does not match master_commit {master_commit!r} "
                     "(changed head requires fresh handoff)"
                 )
@@ -1348,34 +1731,340 @@ def _evaluate_manual_handoff(
                 or not actual_result.strip()
                 or actual_result.strip().casefold() in PLACEHOLDER_TEXT_VALUES
             ):
-                crit_blockers.append("actual_result must be nonblank observation text")
+                crit_schema_blockers.append("actual_result must be nonblank observation text")
 
             ev_url = entry.get("evidence_url")
             ev_shape = _match_github_evidence_url(ev_url, contract["accepted_shapes"])
             if ev_shape is None:
-                crit_blockers.append(
+                crit_schema_blockers.append(
                     f"evidence_url {ev_url!r} does not match any accepted GitHub evidence URL shape "
                     f"in {MANUAL_HANDOFF_CONTRACT_REL}"
                 )
+            elif (
+                ev_shape == "repository_blob_at_commit"
+                and isinstance(crit_commit, str)
+                and f"/blob/{crit_commit}/" not in ev_url
+            ):
+                crit_schema_blockers.append("blob evidence_url commit does not match criterion commit")
 
+            comp_comment_url = entry.get("completion_comment_url")
+            if comp_comment_url is not None and _match_github_evidence_url(comp_comment_url, comment_shapes) is None:
+                crit_schema_blockers.append(
+                    f"completion_comment_url {comp_comment_url!r} is not an accepted GitHub comment URL"
+                )
+            act_comment_url = entry.get("activation_comment_url")
+            if act_comment_url is not None and _match_github_evidence_url(act_comment_url, comment_shapes) is None:
+                crit_schema_blockers.append(
+                    f"activation_comment_url {act_comment_url!r} is not an accepted GitHub comment URL"
+                )
+
+            crit_schema_valid = len(crit_schema_blockers) == 0 and top_recorded
+            crit_auth_blockers: list[str] = []
+            observed_comp_id: int | None = None
+            observed_comp_author: str | None = None
+            observed_act_id: int | None = None
+
+            if not require_authoritative:
+                crit_auth_blockers.append(
+                    "owner-authored completion and activation GitHub comments not authoritatively observed"
+                )
+            else:
+                if not isinstance(authoritative_observations, Mapping):
+                    crit_auth_blockers.append(
+                        "authoritative GitHub manual-handoff comment observations missing"
+                    )
+                else:
+                    obs_entry = authoritative_observations.get(crit_name)
+                    if not isinstance(obs_entry, Mapping):
+                        crit_auth_blockers.append(
+                            "missing authoritative GitHub comment observation for criterion"
+                        )
+                    else:
+                        obs_err = obs_entry.get("error")
+                        if isinstance(obs_err, str) and obs_err.strip():
+                            crit_auth_blockers.append(obs_err.strip())
+                        comp = obs_entry.get("completion_comment")
+                        if not isinstance(comp, Mapping):
+                            if not crit_auth_blockers:
+                                crit_auth_blockers.append(
+                                    "observed GitHub completion comment missing or could not be fetched"
+                                )
+                        else:
+                            comp_id = comp.get("id")
+                            comp_target = comp.get("target_number")
+                            observed_comp_id = comp_id if _is_strict_int(comp_id) else None
+                            if not _is_strict_int(comp_id) or comp_id <= 0:
+                                crit_auth_blockers.append("observed completion comment missing valid id")
+                            if not _is_strict_int(comp_target) or comp_target <= 0:
+                                crit_auth_blockers.append(
+                                    "observed completion comment missing valid issue/PR target_number"
+                                )
+                            expected_comp_url = comp_comment_url or ev_url
+                            expected_comp_parsed = _parse_github_comment_url(
+                                expected_comp_url,
+                                expected_repo=str(comp.get("repo") or "laqieer/fireemblem8-expansion"),
+                            )
+                            if expected_comp_parsed is not None:
+                                if comp_id != expected_comp_parsed["comment_id"]:
+                                    crit_auth_blockers.append(
+                                        f"observed completion comment id={comp_id!r} != URL comment id="
+                                        f"{expected_comp_parsed['comment_id']}"
+                                    )
+                                if comp_target != expected_comp_parsed["target_number"]:
+                                    crit_auth_blockers.append(
+                                        f"observed completion comment target #{comp_target!r} != URL target "
+                                        f"#{expected_comp_parsed['target_number']}"
+                                    )
+
+                            comp_author = comp.get("author")
+                            observed_comp_author = comp_author if isinstance(comp_author, str) else None
+                            if (
+                                not isinstance(comp_author, str)
+                                or comp_author.strip().lower() != contract["owner_login"].lower()
+                            ):
+                                crit_auth_blockers.append(
+                                    f"observed completion comment authored by {comp_author!r} "
+                                    f"(must be repository owner {contract['owner_login']!r})"
+                                )
+
+                            comp_fields, comp_parse_errors = _parse_handoff_comment_body(
+                                comp.get("body"), mention=contract["activation_mention"]
+                            )
+                            for pe in comp_parse_errors:
+                                crit_auth_blockers.append(f"observed completion comment parse error: {pe}")
+
+                            comp_case_id = comp_fields.get("case_id")
+                            if not isinstance(comp_case_id, str) or contract["case_id_re"].fullmatch(comp_case_id) is None:
+                                crit_auth_blockers.append(
+                                    f"observed completion comment missing valid case_id (got {comp_case_id!r})"
+                                )
+                            elif isinstance(case_id, str) and comp_case_id != case_id:
+                                crit_auth_blockers.append(
+                                    f"observed completion comment case_id={comp_case_id!r} != criterion case_id={case_id!r}"
+                                )
+
+                            comp_commit = comp_fields.get("commit")
+                            if (
+                                not isinstance(comp_commit, str)
+                                or not _SHA1_RE.fullmatch(comp_commit)
+                                or _PLACEHOLDER_COMMIT_RE.fullmatch(comp_commit)
+                            ):
+                                crit_auth_blockers.append(
+                                    f"observed completion comment missing valid 40-hex commit (got {comp_commit!r})"
+                                )
+                            elif master_commit is not None and comp_commit != master_commit:
+                                crit_auth_blockers.append(
+                                    f"observed completion comment commit={comp_commit!r} != master_commit={master_commit!r}"
+                                )
+
+                            comp_outcome = comp_fields.get("outcome")
+                            if comp_outcome != contract["accepted_outcome"]:
+                                if comp_outcome in contract["allowed_outcomes"]:
+                                    crit_auth_blockers.append(
+                                        f"observed completion comment outcome is {comp_outcome!r} "
+                                        "(closure hold retained until 'accepted')"
+                                    )
+                                else:
+                                    crit_auth_blockers.append(
+                                        f"observed completion comment outcome is {comp_outcome!r} "
+                                        f"(expected {contract['accepted_outcome']!r})"
+                                    )
+
+                            comp_actual = comp_fields.get("actual_result")
+                            if (
+                                not isinstance(comp_actual, str)
+                                or not comp_actual.strip()
+                                or comp_actual.strip().casefold() in PLACEHOLDER_TEXT_VALUES
+                            ):
+                                crit_auth_blockers.append(
+                                    "observed completion comment actual_result must be nonblank observation text"
+                                )
+
+                            comp_ev_url = comp_fields.get("evidence_url")
+                            separate_comp_url = comp_comment_url is not None and comp_comment_url != ev_url
+                            if separate_comp_url:
+                                if comp_ev_url != ev_url:
+                                    crit_auth_blockers.append(
+                                        f"observed completion comment evidence_url={comp_ev_url!r} != criterion evidence_url={ev_url!r}"
+                                    )
+                            elif comp_ev_url is not None:
+                                if _match_github_evidence_url(comp_ev_url, contract["accepted_shapes"]) is None:
+                                    crit_auth_blockers.append(
+                                        f"observed completion comment evidence_url={comp_ev_url!r} has unsupported shape"
+                                    )
+
+                            # Match observed completion comment against activation comment on the SAME issue/PR.
+                            act_err = obs_entry.get("activation_error")
+                            if isinstance(act_err, str) and act_err.strip():
+                                crit_auth_blockers.append(act_err.strip())
+                            elif (
+                                _is_strict_int(comp_id)
+                                and _is_strict_int(comp_target)
+                                and master_commit is not None
+                            ):
+                                comp_ts = _parse_iso_timestamp(comp.get("created_at"))
+                                explicit_act = obs_entry.get("activation_comment")
+                                timeline_comments = obs_entry.get("issue_comments")
+                                if explicit_act is not None:
+                                    _, act_reasons = _validate_activation_candidate(
+                                        explicit_act,
+                                        comp_id=comp_id,
+                                        comp_target=comp_target,
+                                        comp_ts=comp_ts,
+                                        comp_fields=comp_fields,
+                                        master_commit=master_commit,
+                                        contract=contract,
+                                    )
+                                    if act_reasons:
+                                        crit_auth_blockers.extend(act_reasons)
+                                    else:
+                                        observed_act_id = explicit_act.get("id")
+                                elif isinstance(timeline_comments, list):
+                                    matched_act: Mapping[str, Any] | None = None
+                                    near_misses: list[str] = []
+                                    for cand in timeline_comments:
+                                        if isinstance(cand, Mapping) and cand.get("id") == comp_id:
+                                            continue
+                                        is_act, cand_reasons = _validate_activation_candidate(
+                                            cand,
+                                            comp_id=comp_id,
+                                            comp_target=comp_target,
+                                            comp_ts=comp_ts,
+                                            comp_fields=comp_fields,
+                                            master_commit=master_commit,
+                                            contract=contract,
+                                        )
+                                        if not cand_reasons:
+                                            matched_act = cand
+                                            break
+                                        if is_act:
+                                            near_misses.extend(cand_reasons)
+                                    if matched_act is not None:
+                                        observed_act_id = matched_act.get("id")
+                                    elif near_misses:
+                                        crit_auth_blockers.append(
+                                            "no matching activation comment bound to completion on "
+                                            f"issue/PR #{comp_target}: " + "; ".join(near_misses[:4])
+                                        )
+                                    else:
+                                        crit_auth_blockers.append(
+                                            f"no matching activation comment found on issue/PR #{comp_target} "
+                                            f"for case_id={comp_case_id!r} and commit={master_commit!r}"
+                                        )
+                                else:
+                                    crit_auth_blockers.append(
+                                        "missing observed activation comment or issue timeline comments for completion binding"
+                                    )
+
+            crit_auth_verified = (
+                require_authoritative
+                and crit_schema_valid
+                and len(crit_auth_blockers) == 0
+            )
+            all_crit_blockers = crit_schema_blockers + crit_auth_blockers
             criteria_summary[crit_name] = {
-                "verified": len(crit_blockers) == 0 and top_recorded,
+                "schema_valid": crit_schema_valid,
+                "authoritatively_verified": crit_auth_verified,
+                "verified": crit_auth_verified,
                 "recorded_by_owner": crit_recorded is True,
                 "outcome": outcome,
                 "commit": crit_commit,
                 "evidence_url_shape": ev_shape,
-                "blockers": crit_blockers,
+                "observed_completion_comment_id": observed_comp_id,
+                "observed_completion_author": observed_comp_author,
+                "observed_activation_comment_id": observed_act_id,
+                "blockers": all_crit_blockers,
             }
-            blockers.extend(f"{crit_name}: {msg}" for msg in crit_blockers)
+            schema_blockers.extend(f"{crit_name}: {msg}" for msg in crit_schema_blockers)
+            auth_blockers.extend(f"{crit_name}: {msg}" for msg in crit_auth_blockers)
 
+    schema_valid = len(schema_blockers) == 0
+    authoritatively_verified = require_authoritative and schema_valid and len(auth_blockers) == 0
     return {
         "schema": contract["schema"],
         "waiting_label": contract["waiting_label"],
+        "owner_login": contract["owner_login"],
         "recorded_by_owner": top_recorded,
-        "verified": len(blockers) == 0,
+        "schema_valid": schema_valid,
+        "authoritatively_verified": authoritatively_verified,
+        "verified": authoritatively_verified,
         "criteria": criteria_summary,
-        "blockers": blockers,
+        "schema_blockers": schema_blockers,
+        "authoritative_blockers": auth_blockers,
+        "blockers": schema_blockers + auth_blockers,
     }
+
+
+def _fetch_github_comment(
+    api: worktree_cleanup.GitHub,
+    repo_name: str,
+    url: Any,
+    *,
+    role: str,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None, str | None]:
+    """Fetch and target-verify a single GitHub issue/PR/review comment via gh api."""
+    parsed = _parse_github_comment_url(url, expected_repo=repo_name)
+    if parsed is None:
+        return None, None, (
+            f"{role} URL {url!r} is not a GitHub comment URL for repository {repo_name!r}"
+        )
+    try:
+        obj = api.get(parsed["endpoint"])
+    except (worktree_cleanup.Retain, OSError, KeyError, TypeError, ValueError) as err:
+        return None, parsed, f"failed to fetch {role} comment {url!r}: {err}"
+
+    if not isinstance(obj, Mapping) or obj.get("id") != parsed["comment_id"]:
+        return None, parsed, f"{role} comment {url!r} response malformed or comment id mismatch"
+
+    target_num = parsed["target_number"]
+    comment_id = parsed["comment_id"]
+    if parsed["kind"] == "issue_comment":
+        expected_issue_url = f"https://api.github.com/repos/{repo_name}/issues/{target_num}"
+        expected_html_urls = {
+            f"https://github.com/{repo_name}/issues/{target_num}#issuecomment-{comment_id}",
+            f"https://github.com/{repo_name}/pull/{target_num}#issuecomment-{comment_id}",
+        }
+        issue_url = obj.get("issue_url")
+        html_url = obj.get("html_url")
+        if issue_url is None and html_url is None:
+            return None, parsed, f"{role} comment {url!r} response missing issue_url/html_url target binding"
+        if issue_url is not None and issue_url != expected_issue_url:
+            return None, parsed, (
+                f"{role} comment {url!r} belongs to {issue_url!r}, not expected {expected_issue_url!r}"
+            )
+        if html_url is not None and html_url not in expected_html_urls:
+            return None, parsed, (
+                f"{role} comment {url!r} html_url {html_url!r} does not match expected issue/PR #{target_num}"
+            )
+    else:
+        expected_pr_url = f"https://api.github.com/repos/{repo_name}/pulls/{target_num}"
+        expected_html_url = f"https://github.com/{repo_name}/pull/{target_num}#discussion_r{comment_id}"
+        pr_url = obj.get("pull_request_url")
+        html_url = obj.get("html_url")
+        if pr_url is None and html_url is None:
+            return None, parsed, f"{role} review comment {url!r} response missing pull_request_url/html_url"
+        if pr_url is not None and pr_url != expected_pr_url:
+            return None, parsed, (
+                f"{role} review comment {url!r} belongs to {pr_url!r}, not expected {expected_pr_url!r}"
+            )
+        if html_url is not None and html_url != expected_html_url:
+            return None, parsed, (
+                f"{role} review comment {url!r} html_url {html_url!r} does not match PR #{target_num}"
+            )
+
+    user_obj = obj.get("user")
+    author = user_obj.get("login") if isinstance(user_obj, Mapping) else None
+    record = {
+        "id": obj.get("id"),
+        "url": url,
+        "html_url": obj.get("html_url"),
+        "repo": repo_name,
+        "target_number": target_num,
+        "author": author,
+        "body": obj.get("body"),
+        "created_at": obj.get("created_at"),
+    }
+    return record, parsed, None
 
 
 def observe_m13_authoritative_delivery(
@@ -1383,13 +2072,17 @@ def observe_m13_authoritative_delivery(
     expected_master_commit: str,
     expected_build_run_id: int,
     *,
+    manual_testing_boundary: Mapping[str, Any] | None = None,
+    preserve_worktree_paths: Sequence[str | Path] = (),
     github_adapter: worktree_cleanup.GitHub | None = None,
 ) -> dict[str, Any]:
-    """Observe real local Git, GitHub API, and `make remote-completion-check` delivery state.
+    """Observe real local Git, GitHub API, manual-handoff comments, all-registered worktree
+    cleanup state, and `make remote-completion-check` delivery state.
 
     Reuses worktree_cleanup.Repository / worktree_cleanup.GitHub (gh api), `git rev-parse
-    origin/master`, and `make remote-completion-check` so closure readiness is never
-    granted from unverified caller-supplied JSON alone."""
+    origin/master`, `git worktree list --porcelain`, read-only `worktree_cleanup` across
+    all registered worktrees, and `make remote-completion-check` so closure readiness is
+    never granted from unverified caller-supplied JSON alone."""
     repo_root = repo_root.resolve()
     clean_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     errors: list[str] = []
@@ -1411,12 +2104,27 @@ def observe_m13_authoritative_delivery(
             f"git rev-parse refs/remotes/origin/master failed: {cp_origin.stderr.strip() or cp_origin.returncode}"
         )
 
-    # 2. Live GitHub refs/heads/master, Build CI run, and dependent issue states
+    # 2. Live GitHub refs/heads/master, Build CI run, dependent issues, manual comments & worktrees
     github_master_sha: str | None = None
     master_build_run: dict[str, Any] | None = None
     observed_issues: dict[str, dict[str, Any]] = {}
+    manual_handoff_observations: dict[str, dict[str, Any]] = {}
+    worktree_cleanup_observation: dict[str, Any] = {
+        "registered_worktrees": [],
+        "coordinator_path": str(repo_root),
+        "preserved_paths": [],
+        "live_plan": None,
+        "error": "not observed",
+    }
+
+    preserve_list: list[Path] = [repo_root]
+    for p in preserve_worktree_paths:
+        resolved_p = Path(p).resolve()
+        if resolved_p not in preserve_list:
+            preserve_list.append(resolved_p)
+
     try:
-        repo = worktree_cleanup.Repository(repo_root)
+        repo = worktree_cleanup.Repository(repo_root, preserve_list)
         api = github_adapter if github_adapter is not None else worktree_cleanup.GitHub(repo.root)
         prefix = f"repos/{repo.name}"
 
@@ -1466,8 +2174,118 @@ def observe_m13_authoritative_delivery(
                 }
             else:
                 errors.append(f"GitHub dependent issue {issue_label} response malformed")
+
+        # 2b. Observe actual GitHub completion & activation comments for each manual criterion
+        criteria_map = (
+            manual_testing_boundary.get("criteria")
+            if isinstance(manual_testing_boundary, Mapping)
+            else None
+        )
+        timeline_cache: dict[int, tuple[list[dict[str, Any]] | None, str | None]] = {}
+        for crit_name in REQUIRED_MANUAL_CRITERIA:
+            entry = criteria_map.get(crit_name) if isinstance(criteria_map, Mapping) else None
+            if not isinstance(entry, Mapping):
+                manual_handoff_observations[crit_name] = {
+                    "completion_comment": None,
+                    "activation_comment": None,
+                    "issue_comments": None,
+                    "error": "missing manual criterion entry to observe on GitHub",
+                }
+                continue
+            comp_url = entry.get("completion_comment_url") or entry.get("evidence_url")
+            comp_rec, comp_parsed, comp_err = _fetch_github_comment(
+                api, repo.name, comp_url, role="completion"
+            )
+            if comp_err is not None or comp_rec is None or comp_parsed is None:
+                manual_handoff_observations[crit_name] = {
+                    "completion_comment": None,
+                    "activation_comment": None,
+                    "issue_comments": None,
+                    "error": comp_err or "completion comment observation failed",
+                }
+                continue
+
+            act_url = entry.get("activation_comment_url")
+            if act_url is not None:
+                act_rec, act_parsed, act_err = _fetch_github_comment(
+                    api, repo.name, act_url, role="activation"
+                )
+                if act_err is None and act_parsed is not None and act_parsed["target_number"] != comp_parsed["target_number"]:
+                    act_err = (
+                        f"activation comment URL {act_url!r} targets issue/PR #{act_parsed['target_number']}, "
+                        f"not completion target #{comp_parsed['target_number']}"
+                    )
+                    act_rec = None
+                manual_handoff_observations[crit_name] = {
+                    "completion_comment": comp_rec,
+                    "activation_comment": act_rec,
+                    "activation_error": act_err,
+                    "issue_comments": None,
+                    "error": None,
+                }
+            else:
+                t_num = comp_parsed["target_number"]
+                if t_num not in timeline_cache:
+                    try:
+                        raw_comments = api.pages(comp_parsed["timeline_comments_endpoint"])
+                        norm_comments: list[dict[str, Any]] = []
+                        for item in raw_comments:
+                            if not isinstance(item, Mapping):
+                                continue
+                            u_obj = item.get("user")
+                            norm_comments.append(
+                                {
+                                    "id": item.get("id"),
+                                    "html_url": item.get("html_url"),
+                                    "repo": repo.name,
+                                    "target_number": t_num,
+                                    "author": u_obj.get("login") if isinstance(u_obj, Mapping) else None,
+                                    "body": item.get("body"),
+                                    "created_at": item.get("created_at"),
+                                }
+                            )
+                        timeline_cache[t_num] = (norm_comments, None)
+                    except (worktree_cleanup.Retain, OSError, KeyError, TypeError, ValueError) as err:
+                        timeline_cache[t_num] = (
+                            None,
+                            f"failed to fetch issue/PR #{t_num} comments for activation binding: {err}",
+                        )
+                t_comments, t_err = timeline_cache[t_num]
+                manual_handoff_observations[crit_name] = {
+                    "completion_comment": comp_rec,
+                    "activation_comment": None,
+                    "activation_error": t_err,
+                    "issue_comments": t_comments,
+                    "error": None,
+                }
+
+        # 2c. Enumerate ALL registered Git worktrees and run read-only worktree_cleanup planner
+        try:
+            all_inventory = worktree_cleanup.inventory(repo.root)
+            live_plan = check_m13_worktree_cleanup_plan(
+                repo.root,
+                preserve=preserve_list,
+                github_adapter=api,
+                all_registered=True,
+            )
+            worktree_cleanup_observation = {
+                "registered_worktrees": sorted(all_inventory.keys()),
+                "coordinator_path": str(repo.root),
+                "preserved_paths": sorted(str(p) for p in preserve_list),
+                "live_plan": live_plan,
+                "error": None,
+            }
+        except (worktree_cleanup.Retain, M13VerificationError, OSError) as err:
+            worktree_cleanup_observation = {
+                "registered_worktrees": [],
+                "coordinator_path": str(repo.root),
+                "preserved_paths": sorted(str(p) for p in preserve_list),
+                "live_plan": None,
+                "error": str(err),
+            }
     except (worktree_cleanup.Retain, OSError, KeyError, TypeError, ValueError) as err:
         errors.append(f"GitHub authoritative observation failed: {err}")
+        worktree_cleanup_observation["error"] = str(err)
 
     # 3. Repository's real `make remote-completion-check` gate
     try:
@@ -1507,6 +2325,8 @@ def observe_m13_authoritative_delivery(
         "master_build_run": master_build_run,
         "remote_completion_check": remote_completion_check,
         "dependent_issues": observed_issues,
+        "manual_handoff_observations": manual_handoff_observations,
+        "worktree_cleanup_observation": worktree_cleanup_observation,
         "errors": errors,
     }
 
@@ -1611,6 +2431,151 @@ def _evaluate_authoritative_observation(
     }
 
 
+def _reconcile_authoritative_worktree_cleanup(
+    submitted_plan: Mapping[str, Any],
+    wt_observation: Any,
+    *,
+    active_paths: Sequence[str | Path] = (),
+    dirty_or_ambiguous_paths: Sequence[str | Path] = (),
+) -> dict[str, Any]:
+    """Reconcile submitted worktree_cleanup report against ALL currently registered Git worktrees
+    assessed live via read-only worktree_cleanup with active/assigned paths preserved."""
+    blockers: list[str] = []
+    missing_from_report: list[str] = []
+    live_eligible_paths: list[str] = []
+    still_registered_removed: list[str] = []
+    unregistered_retained: list[str] = []
+    registered_sorted: list[str] = []
+    validated_live: dict[str, Any] | None = None
+
+    if not isinstance(wt_observation, Mapping):
+        blockers.append("authoritative all-registered worktree_cleanup observation missing")
+    else:
+        obs_err = wt_observation.get("error")
+        if isinstance(obs_err, str) and obs_err.strip():
+            blockers.append(f"authoritative worktree_cleanup observation failed: {obs_err.strip()}")
+
+        raw_registered = wt_observation.get("registered_worktrees")
+        if (
+            not isinstance(raw_registered, list)
+            or not raw_registered
+            or not all(isinstance(p, str) and p and Path(p).is_absolute() for p in raw_registered)
+            or len(set(raw_registered)) != len(raw_registered)
+        ):
+            blockers.append("authoritative registered_worktrees list missing or malformed")
+            registered_set: set[str] = set()
+        else:
+            registered_set = set(raw_registered)
+            registered_sorted = sorted(registered_set)
+
+        raw_live_plan = wt_observation.get("live_plan")
+        if not isinstance(raw_live_plan, Mapping):
+            blockers.append("authoritative live all-registered worktree_cleanup plan missing")
+        else:
+            try:
+                validated_live = validate_worktree_cleanup_plan(
+                    raw_live_plan,
+                    active_paths=active_paths,
+                    dirty_or_ambiguous_paths=dirty_or_ambiguous_paths,
+                    allow_apply_mode=False,
+                )
+            except M13VerificationError as err:
+                blockers.append(f"authoritative live worktree_cleanup plan invalid: {err}")
+
+        if validated_live is not None and registered_set:
+            live_by_path = {row["path"]: row for row in validated_live["results"]}
+            unassessed = sorted(registered_set - set(live_by_path))
+            extra_live = sorted(set(live_by_path) - registered_set)
+            if unassessed:
+                blockers.append(
+                    "live all-registered worktree_cleanup planner omitted registered worktree(s): "
+                    + ", ".join(unassessed)
+                )
+            if extra_live:
+                blockers.append(
+                    "live all-registered worktree_cleanup planner included unregistered path(s): "
+                    + ", ".join(extra_live)
+                )
+
+            for wpath in registered_sorted:
+                live_row = live_by_path.get(wpath)
+                if live_row is None:
+                    continue
+                if live_row["decision"] == "eligible":
+                    live_eligible_paths.append(wpath)
+                    blockers.append(
+                        f"live registered worktree {wpath} is freshly assessed as 'eligible' (cleanup unapplied)"
+                    )
+                elif live_row["decision"] != "retained":
+                    blockers.append(
+                        f"live registered worktree {wpath} has unexpected disposition {live_row['decision']!r}"
+                    )
+
+            submitted_by_path = {row["path"]: row for row in submitted_plan["results"]}
+            for wpath in registered_sorted:
+                sub_row = submitted_by_path.get(wpath)
+                if sub_row is None:
+                    missing_from_report.append(wpath)
+                    blockers.append(
+                        f"registered worktree {wpath} is missing from submitted worktree_cleanup report"
+                    )
+                elif sub_row["decision"] == "removed":
+                    still_registered_removed.append(wpath)
+                    blockers.append(
+                        f"worktree {wpath} marked 'removed' in submitted report is still registered in Git"
+                    )
+                elif sub_row["decision"] != "retained":
+                    blockers.append(
+                        f"registered worktree {wpath} has non-retained submitted decision {sub_row['decision']!r}"
+                    )
+
+            for wpath, sub_row in sorted(submitted_by_path.items()):
+                if sub_row["decision"] == "retained" and wpath not in registered_set:
+                    unregistered_retained.append(wpath)
+                    blockers.append(
+                        f"submitted 'retained' worktree {wpath} is not currently registered in Git"
+                    )
+
+    for sub_elig in submitted_plan.get("unapplied_eligible_paths", ()):
+        if sub_elig not in live_eligible_paths:
+            live_eligible_paths.append(sub_elig)
+        blockers.append(f"submitted worktree_cleanup report has unapplied 'eligible' target {sub_elig}")
+
+    return {
+        "verified": len(blockers) == 0,
+        "mode": "authoritative_all_registered",
+        "registered_worktrees": registered_sorted,
+        "live_plan": validated_live,
+        "missing_from_report": missing_from_report,
+        "live_eligible_worktrees": live_eligible_paths,
+        "still_registered_removed_worktrees": still_registered_removed,
+        "unregistered_retained_worktrees": unregistered_retained,
+        "blockers": blockers,
+    }
+
+
+def _invoke_delivery_observer(
+    observer_fn: Callable[..., Mapping[str, Any]],
+    repo_root: Path,
+    master_sha: str,
+    run_id: int,
+    *,
+    manual_testing_boundary: Mapping[str, Any],
+    preserve_worktree_paths: Sequence[str | Path],
+) -> Mapping[str, Any]:
+    kwargs: dict[str, Any] = {}
+    try:
+        params = inspect.signature(observer_fn).parameters
+        has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+        if has_var_kw or "manual_testing_boundary" in params:
+            kwargs["manual_testing_boundary"] = manual_testing_boundary
+        if has_var_kw or "preserve_worktree_paths" in params:
+            kwargs["preserve_worktree_paths"] = preserve_worktree_paths
+    except (TypeError, ValueError):
+        pass
+    return observer_fn(repo_root, master_sha, run_id, **kwargs)
+
+
 def _validate_retrospective(retro: Any) -> dict[str, int]:
     if not isinstance(retro, Mapping):
         raise M13VerificationError("completion evidence missing retrospective object")
@@ -1660,16 +2625,21 @@ def validate_m13_completion_evidence(
 ) -> dict[str, Any]:
     """Validate a structured M13 completion-evidence payload with strict fail-closed gates:
 
-      - Requires a non-null validated worktree_cleanup report (never omitted or null) and
-        blocks completion (status='pending_worktree_cleanup') while any dry-run entry remains
-        unapplied 'eligible' (reports with all rows 'removed' or conservatively 'retained'
-        with explicit reasons are accepted).
+      - Requires a non-null validated worktree_cleanup report (never omitted or null) and,
+        in authoritative post-merge mode, enumerates ALL registered Git worktrees via
+        `git worktree list --porcelain`, runs the read-only planner across every registered
+        worktree with active/assigned paths preserved, and reconciles every registered
+        worktree against the submitted report (blocking with 'pending_worktree_cleanup' if
+        any registered worktree is omitted or still freshly assessed as 'eligible').
       - Loads .github/manual-testing-handoff.json and blocks completion
-        (status='pending_manual_handoff') until both physical_gba_hardware and
-        human_visual_audio_ux carry owner-recorded accepted evidence bound to master_commit
-        with an accepted same-repo GitHub evidence URL shape.
+        (status='pending_manual_handoff') unless BOTH physical_gba_hardware and
+        human_visual_audio_ux are authoritatively backed by observed GitHub comments: an
+        owner-authored (laqieer) accepted completion comment (case_id, commit == master_commit,
+        outcome == 'accepted', nonblank actual_result) bound to a distinct matching activation
+        comment on the same issue/PR (case_id & commit == master_commit).
       - Separates offline schema validation (status='schema_valid_only',
-        publish_ready_for_closure=False, authoritatively_verified=False) from live
+        publish_ready_for_closure=False, authoritatively_verified=False,
+        manual_handoff_verified=False, worktree_cleanup_complete=False) from live
         authoritative delivery verification (verify_authoritative=True or injected
         delivery_observer), blocking completion (status='pending_authoritative_delivery') on
         any mismatched origin/master SHA, non-green Build CI run, failed remote-completion-check,
@@ -1718,7 +2688,7 @@ def validate_m13_completion_evidence(
         allow_apply_mode=not is_pre_merge,
     )
     unapplied_eligible = list(wt_validated["unapplied_eligible_paths"])
-    worktree_cleanup_complete = len(unapplied_eligible) == 0
+    worktree_cleanup_schema_complete = len(unapplied_eligible) == 0
 
     if is_pre_merge:
         if master_commit is not None:
@@ -1745,6 +2715,7 @@ def validate_m13_completion_evidence(
             payload["manual_testing_boundary"],
             master_commit=None,
             repo_root=repo_root,
+            require_authoritative=False,
         )
         return {
             "status": "pending_master_merge",
@@ -1760,7 +2731,14 @@ def validate_m13_completion_evidence(
             "manual_testing_recorded_by_owner": manual_eval["recorded_by_owner"],
             "manual_handoff_verified": False,
             "manual_handoff": manual_eval,
+            "worktree_cleanup_schema_valid": worktree_cleanup_schema_complete,
+            "worktree_cleanup_reconciled": False,
             "worktree_cleanup_complete": False,
+            "worktree_cleanup_reconciliation": {
+                "verified": False,
+                "mode": "pre_merge_bounded_only",
+                "blockers": ["candidate has not been merged to master"],
+            },
             "unapplied_eligible_worktrees": unapplied_eligible,
             "authoritative_delivery": {
                 "verified": False,
@@ -1773,7 +2751,7 @@ def validate_m13_completion_evidence(
                 "make remote-completion-check on clean pushed master",
                 "terminal closure of dependent issues #316 and #328-#340",
                 "owner-accepted .github/manual-testing-handoff.json evidence for physical GBA hardware and visual/audio/UX",
-                "coordinator post-merge eligible completed-worktree cleanup",
+                "coordinator post-merge all-registered completed-worktree cleanup and reconciliation",
             ],
         }
 
@@ -1801,56 +2779,114 @@ def validate_m13_completion_evidence(
             f"post-merge completion evidence has non-terminal dependent issues: {non_terminal_post}"
         )
 
-    # Gate 1: Worktree cleanup disposition (Finding 2)
-    pending_gates: list[str] = []
-    if not worktree_cleanup_complete:
-        pending_gates.append(
-            f"worktree_cleanup has {len(unapplied_eligible)} unapplied eligible target(s): "
-            + ", ".join(unapplied_eligible)
-        )
-
-    # Gate 2: Manual-testing handoff contract (.github/manual-testing-handoff.json) (Finding 4)
-    manual_eval = _evaluate_manual_handoff(
-        payload["manual_testing_boundary"],
-        master_commit=valid_master_sha,
-        repo_root=repo_root,
-    )
-    manual_handoff_verified = manual_eval["verified"]
-    if not manual_handoff_verified:
-        pending_gates.extend(f"manual_handoff: {b}" for b in manual_eval["blockers"])
-
-    # Gate 3: Authoritative delivery observation vs offline schema-only validation (Finding 3)
     authoritative_requested = verify_authoritative or delivery_observer is not None
+    pending_gates: list[str] = []
+
     if not authoritative_requested:
+        if not worktree_cleanup_schema_complete:
+            pending_gates.append(
+                f"worktree_cleanup has {len(unapplied_eligible)} unapplied eligible target(s): "
+                + ", ".join(unapplied_eligible)
+            )
+        wt_reconcile: dict[str, Any] = {
+            "verified": False,
+            "mode": "offline_schema_only",
+            "registered_worktrees": [],
+            "live_plan": None,
+            "missing_from_report": [],
+            "live_eligible_worktrees": list(unapplied_eligible),
+            "still_registered_removed_worktrees": [],
+            "unregistered_retained_worktrees": [],
+            "blockers": [
+                "offline schema validation only: all registered Git worktrees were not freshly assessed "
+                "or reconciled against worktree_cleanup"
+            ],
+        }
+        worktree_cleanup_complete = False
+
+        manual_eval = _evaluate_manual_handoff(
+            payload["manual_testing_boundary"],
+            master_commit=valid_master_sha,
+            repo_root=repo_root,
+            require_authoritative=False,
+        )
+        manual_schema_valid = manual_eval["schema_valid"]
+        manual_handoff_verified = False
+        if not manual_schema_valid:
+            pending_gates.extend(f"manual_handoff: {b}" for b in manual_eval["schema_blockers"])
+
         auth_eval: dict[str, Any] = {
             "verified": False,
             "mode": "offline_schema_only",
             "blockers": [
                 "offline schema validation only: caller-supplied JSON was not verified against "
-                "authoritative origin/master, Build CI, make remote-completion-check, and GitHub issues"
+                "authoritative origin/master, Build CI, make remote-completion-check, GitHub issues, "
+                "owner-authored manual-handoff comments, and all registered Git worktrees"
             ],
         }
+        delivery_verified = False
         authoritatively_verified = False
         pending_gates.extend(auth_eval["blockers"])
     else:
         observer_fn = delivery_observer if delivery_observer is not None else observe_m13_authoritative_delivery
-        raw_obs = observer_fn(repo_root, valid_master_sha, master_run_id)
+        raw_obs = _invoke_delivery_observer(
+            observer_fn,
+            repo_root,
+            valid_master_sha,
+            master_run_id,
+            manual_testing_boundary=payload["manual_testing_boundary"],
+            preserve_worktree_paths=active_worktree_paths,
+        )
         auth_eval = _evaluate_authoritative_observation(
             raw_obs,
             master_commit=valid_master_sha,
             master_build_run_id=master_run_id,
         )
-        authoritatively_verified = auth_eval["verified"]
-        if not authoritatively_verified:
+        delivery_verified = auth_eval["verified"]
+
+        wt_reconcile = _reconcile_authoritative_worktree_cleanup(
+            wt_validated,
+            raw_obs.get("worktree_cleanup_observation") if isinstance(raw_obs, Mapping) else None,
+            active_paths=active_worktree_paths,
+            dirty_or_ambiguous_paths=dirty_or_ambiguous_worktree_paths,
+        )
+        worktree_cleanup_complete = worktree_cleanup_schema_complete and wt_reconcile["verified"]
+        unapplied_eligible = sorted(set(unapplied_eligible) | set(wt_reconcile["live_eligible_worktrees"]))
+        if not worktree_cleanup_complete:
+            pending_gates.extend(f"worktree_cleanup: {b}" for b in wt_reconcile["blockers"])
+
+        manual_eval = _evaluate_manual_handoff(
+            payload["manual_testing_boundary"],
+            master_commit=valid_master_sha,
+            repo_root=repo_root,
+            authoritative_observations=(
+                raw_obs.get("manual_handoff_observations") if isinstance(raw_obs, Mapping) else None
+            ),
+            require_authoritative=True,
+        )
+        manual_schema_valid = manual_eval["schema_valid"]
+        manual_handoff_verified = manual_eval["verified"]
+        if not manual_handoff_verified:
+            pending_gates.extend(f"manual_handoff: {b}" for b in manual_eval["blockers"])
+
+        if not delivery_verified:
             pending_gates.extend(auth_eval["blockers"])
 
-    if not worktree_cleanup_complete:
+        authoritatively_verified = (
+            delivery_verified and worktree_cleanup_complete and manual_handoff_verified
+        )
+
+    if not worktree_cleanup_schema_complete:
         status = "pending_worktree_cleanup"
-    elif not manual_handoff_verified:
+    elif not manual_schema_valid:
         status = "pending_manual_handoff"
     elif not authoritative_requested:
         status = "schema_valid_only"
-    elif not authoritatively_verified:
+    elif not worktree_cleanup_complete:
+        status = "pending_worktree_cleanup"
+    elif not manual_handoff_verified:
+        status = "pending_manual_handoff"
+    elif not delivery_verified:
         status = "pending_authoritative_delivery"
     else:
         status = "complete"
@@ -1869,7 +2905,10 @@ def validate_m13_completion_evidence(
         "manual_testing_recorded_by_owner": manual_eval["recorded_by_owner"],
         "manual_handoff_verified": manual_handoff_verified,
         "manual_handoff": manual_eval,
+        "worktree_cleanup_schema_valid": worktree_cleanup_schema_complete,
+        "worktree_cleanup_reconciled": wt_reconcile["verified"],
         "worktree_cleanup_complete": worktree_cleanup_complete,
+        "worktree_cleanup_reconciliation": wt_reconcile,
         "unapplied_eligible_worktrees": unapplied_eligible,
         "authoritative_delivery": auth_eval,
         "pending_gates": pending_gates,
@@ -1914,44 +2953,81 @@ def check_m13_all(
     manifest_path: Path | None = None,
     package_dir: Path | None = None,
     base_rom_path: Path | None = None,
+    expected_target_rom_path: Path | None = None,
+    expected_target_bytes: bytes | None = None,
     base_contract: patch_release.BaseContract | None = None,
     evidence_path: Path | None = None,
+    preserve_worktree_paths: Sequence[str | Path] = (),
     verify_authoritative: bool = False,
-    delivery_observer: Callable[[Path, str, int], Mapping[str, Any]] | None = None,
+    delivery_observer: Callable[..., Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Run all four M13 release publication, doc/registry, read-only worktree-plan, and
-    completion-evidence checks, enforcing production package qualification and exact
-    master_commit binding before granting release_qualified=True / status='complete'."""
+    completion-evidence checks, enforcing production package qualification, exact bytewise
+    --expected-target-rom binding to the qualified exact-master artifact, owner-authored
+    manual-handoff comment observation, and all-registered worktree reconciliation before
+    granting release_qualified=True / status='complete'."""
     repo_root = repo_root.resolve()
     manifest_res = check_m13_release_manifest(
         repo_root,
         manifest_path=manifest_path,
         package_dir=package_dir,
         base_rom_path=base_rom_path,
+        expected_target_rom_path=expected_target_rom_path,
+        expected_target_bytes=expected_target_bytes,
         base_contract=base_contract,
     )
     docs_res = check_m13_release_docs_and_registry(repo_root)
-    wt_res = check_m13_worktree_cleanup_plan(repo_root)
+
+    preserved: list[Path] = []
+    for cand in (repo_root, Path.cwd().resolve(), *preserve_worktree_paths):
+        resolved = Path(cand).resolve()
+        if resolved not in preserved:
+            preserved.append(resolved)
 
     if evidence_path is not None:
         try:
             evidence_payload = json.loads(evidence_path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as err:
             raise M13VerificationError(f"failed to load completion evidence {evidence_path}: {err}") from err
+        stage = evidence_payload.get("stage") if isinstance(evidence_payload, Mapping) else None
+        is_pre_merge = isinstance(evidence_payload, Mapping) and (
+            stage == "pre_merge"
+            or (
+                stage is None
+                and evidence_payload.get("master_commit") is None
+                and evidence_payload.get("master_build_run_id") is None
+                and evidence_payload.get("remote_completion_check_passed") is False
+            )
+        )
+        authoritative_post_merge = (not is_pre_merge) and (
+            verify_authoritative or delivery_observer is not None
+        )
+        wt_res: dict[str, Any] | None = (
+            None
+            if authoritative_post_merge
+            else check_m13_worktree_cleanup_plan(repo_root, preserve=preserved, all_registered=False)
+        )
     else:
+        wt_res = check_m13_worktree_cleanup_plan(repo_root, preserve=preserved, all_registered=False)
         evidence_payload = build_pre_merge_completion_evidence(repo_root, worktree_plan=wt_res)
 
     completion_res = validate_m13_completion_evidence(
         evidence_payload,
         repo_root=repo_root,
-        active_worktree_paths=[repo_root, Path.cwd().resolve()],
+        active_worktree_paths=preserved,
         verify_authoritative=verify_authoritative,
         delivery_observer=delivery_observer,
     )
 
-    # Finding 5: Only a real --package-dir verified against production FE8U_REV0
-    # bound to the exact delivered master_commit qualifies as a release.
+    if wt_res is None:
+        reconcile = completion_res.get("worktree_cleanup_reconciliation") or {}
+        wt_res = reconcile.get("live_plan") or reconcile
+
+    # Only a real --package-dir verified against production FE8U_REV0 AND bound byte-for-byte
+    # to an independently qualified exact-master --expected-target-rom qualifies as a release.
     pkg_mode = manifest_res["package_qualification_mode"]
+    expected_target_bound = bool(manifest_res.get("expected_target_bound"))
+    expected_target_build_commit = manifest_res.get("expected_target_build_commit")
     pkg_reasons: list[str] = []
     m_ver = manifest_res["manifest_verification"]
     master_commit = completion_res.get("master_commit")
@@ -1964,11 +3040,18 @@ def check_m13_all(
         pkg_reasons.append("production FE8U rev-0 base ROM contract not verified")
     if not manifest_res.get("m12_package_audit_passed") or not m_ver.get("roundtrip_byte_exact"):
         pkg_reasons.append("full M12 RC package directory audit and BPS roundtrip not verified")
+    if not expected_target_bound:
+        pkg_reasons.append(
+            "reconstructed ROM bytes are not bound to an independently qualified exact-master --expected-target-rom artifact"
+        )
     if master_commit is None:
         pkg_reasons.append("master_commit pending merge; cannot bind package to delivered revision")
     else:
         if not completion_res["authoritatively_verified"]:
-            pkg_reasons.append("master_commit has not been authoritatively verified against origin/master and Build CI")
+            pkg_reasons.append(
+                "master_commit has not been authoritatively verified against origin/master, Build CI, "
+                "owner-authored manual-handoff comments, and all registered worktrees"
+            )
         if m_ver.get("git_commit") != master_commit:
             pkg_reasons.append(
                 f"package manifest git_commit ({m_ver.get('git_commit')!r}) != master_commit ({master_commit!r})"
@@ -1976,6 +3059,11 @@ def check_m13_all(
         if m_ver.get("embedded_build_commit") != master_commit:
             pkg_reasons.append(
                 f"reconstructed ROM embedded build_commit ({m_ver.get('embedded_build_commit')!r}) != "
+                f"master_commit ({master_commit!r})"
+            )
+        if expected_target_bound and expected_target_build_commit != master_commit:
+            pkg_reasons.append(
+                f"expected target ROM embedded build_commit ({expected_target_build_commit!r}) != "
                 f"master_commit ({master_commit!r})"
             )
 
@@ -1988,7 +3076,18 @@ def check_m13_all(
         overall_status = "complete"
         overall_publish_ready = True
     elif completion_res["status"] == "complete" and not release_qualified:
-        overall_status = "pending_production_package"
+        if (
+            pkg_mode == "production_package"
+            and manifest_res.get("production_base_verified")
+            and manifest_res.get("m12_package_audit_passed")
+            and m_ver.get("roundtrip_byte_exact")
+            and not expected_target_bound
+            and m_ver.get("git_commit") == master_commit
+            and m_ver.get("embedded_build_commit") == master_commit
+        ):
+            overall_status = "pending_qualified_target_binding"
+        else:
+            overall_status = "pending_production_package"
         overall_publish_ready = False
     else:
         overall_status = completion_res["status"]
@@ -1999,6 +3098,7 @@ def check_m13_all(
         "publish_ready_for_closure": overall_publish_ready,
         "authoritatively_verified": completion_res["authoritatively_verified"],
         "package_qualification_mode": pkg_mode,
+        "expected_target_bound": expected_target_bound,
         "release_qualified": release_qualified,
         "package_qualification_reasons": pkg_reasons,
         "pending_gates": combined_pending,
@@ -2022,6 +3122,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_man.add_argument("--manifest", type=Path, default=None, help="Existing manifest.json to validate (metadata-only, non-release)")
     p_man.add_argument("--package-dir", type=Path, default=None, help="Existing staged RC package directory (requires --base-rom)")
     p_man.add_argument("--base-rom", type=Path, default=None, help="Local legal FE8U rev-0 base ROM (required with --package-dir)")
+    p_man.add_argument(
+        "--expected-target-rom",
+        type=Path,
+        default=None,
+        help="Independently qualified exact-master primary 32 MiB ROM for bytewise target binding",
+    )
     p_man.add_argument("--revision", default="HEAD", help="Git revision to scan with scripts/artifact_guard.py")
 
     sub.add_parser("check-docs", help="Verify registry.json, documentation-inventory.md, 5 profiles, and NOTICES/README")
@@ -2034,20 +3140,38 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_comp = sub.add_parser("check-completion", help="Validate completion-evidence & retrospective payload")
     p_comp.add_argument("--evidence", type=Path, default=None, help="Completion-evidence JSON file (default: pre-merge)")
     p_comp.add_argument(
+        "--preserve",
+        action="append",
+        default=[],
+        help="Active/assigned worktree path to preserve during authoritative all-registered worktree reconciliation",
+    )
+    p_comp.add_argument(
         "--verify-authoritative",
         action="store_true",
-        help="Verify master commit, Build CI run, make remote-completion-check, and dependent issues authoritatively",
+        help="Verify master commit, Build CI run, remote-completion-check, dependent issues, owner manual comments, and all registered worktrees authoritatively",
     )
 
     p_all = sub.add_parser("check-all", help="Run all M13 publication and completion-evidence checks")
     p_all.add_argument("--manifest", type=Path, default=None)
     p_all.add_argument("--package-dir", type=Path, default=None)
     p_all.add_argument("--base-rom", type=Path, default=None)
+    p_all.add_argument(
+        "--expected-target-rom",
+        type=Path,
+        default=None,
+        help="Independently qualified exact-master primary 32 MiB ROM for bytewise target binding",
+    )
     p_all.add_argument("--evidence", type=Path, default=None)
+    p_all.add_argument(
+        "--preserve",
+        action="append",
+        default=[],
+        help="Active/assigned worktree path to preserve during authoritative all-registered worktree reconciliation",
+    )
     p_all.add_argument(
         "--verify-authoritative",
         action="store_true",
-        help="Verify master commit, Build CI run, make remote-completion-check, and dependent issues authoritatively",
+        help="Verify master commit, Build CI run, remote-completion-check, dependent issues, owner manual comments, and all registered worktrees authoritatively",
     )
 
     args = parser.parse_args(argv)
@@ -2058,6 +3182,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 manifest_path=args.manifest,
                 package_dir=args.package_dir,
                 base_rom_path=args.base_rom,
+                expected_target_rom_path=args.expected_target_rom,
                 revision=args.revision,
             )
         elif args.cmd == "check-docs":
@@ -2074,10 +3199,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 payload = json.loads(args.evidence.read_text(encoding="utf-8"))
             else:
                 payload = build_pre_merge_completion_evidence(REPO_ROOT)
+            preserved = [REPO_ROOT, Path.cwd().resolve(), *(Path(p).resolve() for p in args.preserve)]
             out = validate_m13_completion_evidence(
                 payload,
                 repo_root=REPO_ROOT,
-                active_worktree_paths=[REPO_ROOT, Path.cwd().resolve()],
+                active_worktree_paths=preserved,
                 verify_authoritative=args.verify_authoritative,
             )
         else:
@@ -2086,7 +3212,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 manifest_path=args.manifest,
                 package_dir=args.package_dir,
                 base_rom_path=args.base_rom,
+                expected_target_rom_path=args.expected_target_rom,
                 evidence_path=args.evidence,
+                preserve_worktree_paths=args.preserve,
                 verify_authoritative=args.verify_authoritative,
             )
     except (M13VerificationError, OSError, ValueError) as err:
