@@ -8,15 +8,34 @@ final automated regression suite across all four tester-facing M12 contracts:
 **`TEST-COPYRIGHT-PACKAGING`**, **`TEST-REGRESSION-SUITE`**,
 **`TEST-ROM-SPACE`**, and **`TEST-SAVE-COMPAT`**.
 
-> **Honest Beta Manual-Testing Boundary (Not Bypassed):**
-> - **Automated RC Qualification (`status: rc-automated-qualified-pending-beta-manual-hardware-av-ux`):**
+> **Honest Real-FE8U Qualification & Beta Manual-Testing Boundaries (Not Bypassed):**
+> - **Real FE8U Base-ROM Roundtrip Gate (`rc_qualified` vs `pending_real_fe8u_base`):**
+>   `verify_m12_slice.py check-all` reports `"rc_qualified": true` and
+>   `"status": "rc_qualified"` (`release_qualification_status: rc-automated-qualified-pending-beta-manual-hardware-av-ux`)
+>   **only** after an actual clean 16 MiB FE8U rev-0 base ROM roundtrip
+>   succeeds (`real_fe8u_base_package.tested == true` and
+>   `real_fe8u_base_package.status == "ok"`). When no clean FE8U rev-0 base ROM
+>   is available locally or in CI, `check-all` still executes the deterministic
+>   synthetic 16 MiB base control (`synthetic_ci_control.passed == true`) for
+>   host/CI coverage, but explicitly holds RC qualification with
+>   `"rc_qualified": false`, `"status": "pending_real_fe8u_base"`,
+>   `"hold_reasons": ["missing_clean_fe8u_base_rom"]`, and CLI exit code `2`
+>   (unless `--allow-pending-real-base` is passed solely for host inspection).
+>   An explicitly supplied `--base-rom` is validated fail-closed with a
+>   sanitized error (never falling back to automatic discovery or synthetic
+>   `status: ok`).
+> - **Automated Coverage:**
 >   Proves byte-for-byte deterministic builds across independent
->   `MODERN_BUILD_ROOT` directories, ELF-to-ROM `PT_LOAD` binding, BPS patch
->   creation and exact roundtrip via `scripts/modernize/bps_patch.py` and
->   `scripts/modernize/patch_release.py`, strict 5-file package allowlist &
->   copyright/secret/artifact guards, `TEST-ROM-SPACE`, `TEST-SAVE-COMPAT`
->   (epoch `256`), and full live ARM7TDMI `libmGBA` gameplay, 4-direction
->   ending, and SRAM regressions directly on the roundtripped patched ROM.
+>   `MODERN_BUILD_ROOT` directories, ELF-to-ROM `PT_LOAD` binding, independent
+>   release/AAPCS `ExpansionMetadata` identity verification (`config_preset == "release"`,
+>   `abi == "aapcs"`, authoritative `config_fingerprint`), BPS patch creation
+>   and exact roundtrip via `scripts/modernize/bps_patch.py` and
+>   `scripts/modernize/patch_release.py`, strict 5-file package allowlist,
+>   deterministic `README.md` rendering parity, copyright/secret/artifact
+>   guards, `TEST-ROM-SPACE`, `TEST-SAVE-COMPAT` (epoch `256`), and full live
+>   ARM7TDMI `libmGBA` gameplay, 4-direction ending, and SRAM regressions
+>   directly on the roundtripped patched ROM (wired into the artifact-producing
+>   `build` CI job with `GRADO_M12_REQUIRE_ARTIFACTS=1`).
 > - **Unresolved Beta Manual Criteria Explicitly Preserved:**
 >   1. **Physical GBA hardware / flashcart verification** (real-hardware boot,
 >      SRAM battery persistence, and real-hardware timing).
@@ -98,14 +117,21 @@ python3 -m scripts.modernize.bps_patch apply \
   --output /path/to/restoration-of-grado-primary.gba
 ```
 
-When a legal local FE8U rev-0 base ROM is supplied (`--base-rom` or
-`PATCH_BASE_ROM`, never logged or copied), `verify_m12_slice.py` tests the
-real FE8U base-ROM roundtrip in memory/temp staging. Automated unit tests and
-CI without `baserom.gba` always execute the exact same `bps_patch` /
+When a legal local FE8U rev-0 base ROM is supplied explicitly via
+`--base-rom`, `verify_m12_slice.py` validates that exact file fail-closed
+(exists, regular non-symlink file, exact 16 MiB size, exact FE8U rev-0
+SHA-256/header contract) and immediately raises a sanitized error if invalid,
+never falling back to automatic discovery or synthetic-only success. Silent
+fallback applies strictly to automatic discovery (`PATCH_BASE_ROM` /
+`baserom.gba`) when `--base-rom` is omitted. Automated unit tests and CI
+without `baserom.gba` always execute the exact same `bps_patch` /
 `patch_release` staging and byte-exact roundtrip deterministically against a
-synthetic 16 MiB FE8U-header base image (whose filler bytes differ across the
-ROM, yielding a `33,680,537`-byte synthetic-control `.bps` that reconstructs
-the `33,554,432`-byte `primary` ROM bit-for-bit).
+synthetic 16 MiB FE8U-header base image (`synthetic_ci_control.passed == true`,
+yielding a `33,680,537`-byte synthetic-control `.bps` that reconstructs the
+`33,554,432`-byte `primary` ROM bit-for-bit), while `check-all` honestly
+holds `"rc_qualified": false` (`"status": "pending_real_fe8u_base"`,
+`"hold_reasons": ["missing_clean_fe8u_base_rom"]`) until a real FE8U rev-0
+roundtrip succeeds (`"rc_qualified": true`, `"status": "rc_qualified"`).
 
 ## Measured Reproducibility, `TEST-ROM-SPACE` & `TEST-SAVE-COMPAT` Evidence
 
@@ -187,6 +213,10 @@ ARM7TDMI `libmGBA`:
 | Inject `.gba` file into staged package | `TEST-COPYRIGHT-PACKAGING` | Rejected (`forbidden artifact extension`) |
 | Inject `.bios` file into staged package | `TEST-COPYRIGHT-PACKAGING` | Rejected (`forbidden artifact extension`) |
 | Inject secret token into `README.md` (with updated `SHA256SUMS.txt`) | `TEST-COPYRIGHT-PACKAGING` | Rejected (`forbidden content (github_pat_classic)`) |
+| Replace `README.md` with empty or unrelated text (with updated `SHA256SUMS.txt`) | `TEST-COPYRIGHT-PACKAGING` | Rejected (`staged README.md does not match deterministic RC package README renderer`) |
+| Debug ROM or wrong `config_fingerprint` ROM whose metadata is copied verbatim into `manifest.embedded_metadata` (with matching `README.md` & `SHA256SUMS.txt`) | `TEST-COPYRIGHT-PACKAGING` | Rejected independently of manifest by both `stage_m12_rc_package` (even with `expected_metadata=None`) and standalone `verify_m12_rc_package` |
+| Explicit `--base-rom` pointing to missing, wrong-size/corrupted, or wrong-revision 16 MiB image | `TEST-COPYRIGHT-PACKAGING` | Immediately raises sanitized `M12VerificationError` (no path/byte leak, no silent fallback to discovery or synthetic-only `ok`) |
+| `check-all` without a real clean FE8U rev-0 base ROM | `TEST-COPYRIGHT-PACKAGING` | Synthetic CI control passes (`synthetic_ci_control.passed == true`), but RC qualification stays blocked (`rc_qualified: false`, `status: "pending_real_fe8u_base"`, `hold_reasons: ["missing_clean_fe8u_base_rom"]`, CLI exit `2`) |
 | Older or mismatched embedded `build_commit` in target ROM | `TEST-COPYRIGHT-PACKAGING` | Rejected before BPS creation (`embedded build_commit=... does not match package git_commit`) |
 | Cleared `manifest.embedded_metadata` (`{}`) or unrelated `manifest.git_commit` (with updated `SHA256SUMS.txt`) | `TEST-COPYRIGHT-PACKAGING` | Rejected during package audit (`manifest.embedded_metadata` / `build_commit` mismatch vs reconstructed ROM) |
 | Missing primary ELF when live boot verification is enabled (`check-packaging` default) | `TEST-COPYRIGHT-PACKAGING` | Fails closed (`missing primary ELF required for patched ROM live boot verification`) |
@@ -199,11 +229,14 @@ ARM7TDMI `libmGBA`:
 ## Verification Commands
 
 ```bash
-# Run complete M12 RC qualification checks (including two fresh MODERN_BUILD_ROOT builds)
-python3 examples/restoration-of-grado/m12/verify_m12_slice.py check-all --two-fresh-roots
+# Run complete M12 RC qualification checks (including two fresh MODERN_BUILD_ROOT builds;
+# supply --base-rom /path/to/legal-fe8u-rev0.gba for rc_qualified=true, or pass
+# --allow-pending-real-base for host-only synthetic inspection)
+python3 examples/restoration-of-grado/m12/verify_m12_slice.py check-all --two-fresh-roots --base-rom /path/to/legal-fe8u-rev0.gba
 
-# Run M12 unittest suite (runs live reproducibility, packaging, ROM-space, SRAM, and patched-ROM regression)
-python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m12_rc_packaging -v
+# Run M12 unittest suite (GRADO_M12_REQUIRE_ARTIFACTS=1 fails closed if ROM/ELF/libmGBA are missing;
+# executed in the artifact-producing `build` CI job)
+GRADO_M12_REQUIRE_ARTIFACTS=1 python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m12_rc_packaging -v
 
 # Run all Grado suites, patch-release workflow tests, doc checker, and tracked-artifact guard
 python3 -m unittest discover -s scripts/localization/game_catalog/tests -p 'test_grado_*.py' -v

@@ -2,15 +2,28 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
+import json
+import os
 import pathlib
 import tempfile
 import unittest
 from unittest import mock
 
-from scripts.modernize import patch_release
+from scripts.modernize import bps_patch, patch_release, verify_rom_header as vrh
+from scripts.modernize.expansion_config import load_identity
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[4]
+
+
+def _require_artifacts_enabled() -> bool:
+    return os.environ.get("GRADO_M12_REQUIRE_ARTIFACTS", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
 
 
 def _load_module(name: str, rel_path: str):
@@ -29,10 +42,20 @@ class GradoM12RcPackagingTests(unittest.TestCase):
             "examples/restoration-of-grado/m12/verify_m12_slice.py",
         )
 
+    def _require_or_skip_artifact(self, reason: str) -> None:
+        if _require_artifacts_enabled():
+            self.fail(f"GRADO_M12_REQUIRE_ARTIFACTS=1 requires built artifacts/libmGBA: {reason}")
+        self.skipTest(reason)
+
     def test_m12_patch_packaging_copyright_and_all_negative_controls(self) -> None:
         p_rom = REPO_ROOT / self.verifier.PRIMARY_ROM_REL
         p_elf = REPO_ROOT / self.verifier.PRIMARY_ELF_REL
         has_built = p_rom.is_file() and p_elf.is_file()
+        if not has_built and _require_artifacts_enabled():
+            self.fail(
+                "GRADO_M12_REQUIRE_ARTIFACTS=1 requires built primary ROM and ELF "
+                f"({self.verifier.PRIMARY_ROM_REL} / {self.verifier.PRIMARY_ELF_REL})"
+            )
 
         res = self.verifier.check_m12_patch_packaging_and_copyright(
             REPO_ROOT,
@@ -72,6 +95,10 @@ class GradoM12RcPackagingTests(unittest.TestCase):
             "stale_build_commit_target",
             "manifest_embedded_metadata_cleared",
             "manifest_git_commit_mismatch",
+            "readme_empty_tamper",
+            "readme_unrelated_tamper",
+            "debug_rom_copied_to_manifest",
+            "wrong_config_fingerprint_copied_to_manifest",
         ):
             self.assertIn(key, neg)
             self.assertTrue(neg[key])
@@ -124,7 +151,7 @@ class GradoM12RcPackagingTests(unittest.TestCase):
         p_rom = REPO_ROOT / self.verifier.PRIMARY_ROM_REL
         p_elf = REPO_ROOT / self.verifier.PRIMARY_ELF_REL
         if not (p_rom.is_file() and p_elf.is_file()):
-            self.skipTest("primary ROM/ELF not built")
+            self._require_or_skip_artifact("primary ROM/ELF not built")
 
         res = self.verifier.check_m12_reproducible_build(REPO_ROOT, rebuild_second_root=True)
         self.assertEqual(res["status"], "ok")
@@ -150,7 +177,7 @@ class GradoM12RcPackagingTests(unittest.TestCase):
             self.verifier.REFERENCE_ELF_REL,
         ):
             if not (REPO_ROOT / rel).is_file():
-                self.skipTest(f"required ROM/ELF not built: {rel}")
+                self._require_or_skip_artifact(f"required ROM/ELF not built: {rel}")
 
         res = self.verifier.check_m12_rom_space_and_save_compat(REPO_ROOT, run_live_sram_on_patched_rom=True)
         self.assertEqual(res["status"], "ok")
@@ -190,7 +217,7 @@ class GradoM12RcPackagingTests(unittest.TestCase):
         p_rom = REPO_ROOT / self.verifier.PRIMARY_ROM_REL
         p_elf = REPO_ROOT / self.verifier.PRIMARY_ELF_REL
         if not (p_rom.is_file() and p_elf.is_file()):
-            self.skipTest("primary ROM/ELF not built")
+            self._require_or_skip_artifact("primary ROM/ELF not built")
 
         res = self.verifier.check_m12_regression_suite(REPO_ROOT, include_milestone_chain=True)
         self.assertEqual(res["status"], "ok")
@@ -491,10 +518,320 @@ class GradoM12RcPackagingTests(unittest.TestCase):
             mock.patch.object(self.verifier, "check_m12_rom_space_and_save_compat", return_value=capacity_ok),
             mock.patch.object(self.verifier, "check_m12_regression_suite", return_value=regression_ok),
         ):
-            ok_out = self.verifier.check_m12_all(REPO_ROOT, two_fresh_roots=True)
-            self.assertEqual(ok_out["status"], "ok")
-            self.assertTrue(ok_out["rom_hash_binding"]["all_equal"])
-            self.assertEqual(ok_out["rom_hash_binding"]["bound_rom_sha256"], repro_sha)
+            pending_out = self.verifier.check_m12_all(REPO_ROOT, two_fresh_roots=True)
+            self.assertFalse(pending_out["rc_qualified"])
+            self.assertEqual(pending_out["status"], "pending_real_fe8u_base")
+            self.assertEqual(pending_out["hold_reasons"], ["missing_clean_fe8u_base_rom"])
+            self.assertEqual(
+                pending_out["release_qualification_status"],
+                self.verifier.RC_PENDING_REAL_BASE_STATUS,
+            )
+            self.assertTrue(pending_out["synthetic_ci_control"]["passed"])
+            self.assertTrue(pending_out["rom_hash_binding"]["all_equal"])
+            self.assertEqual(pending_out["rom_hash_binding"]["bound_rom_sha256"], repro_sha)
+
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc_pending = self.verifier.main(["check-all", "--two-fresh-roots"])
+            self.assertEqual(rc_pending, 2)
+            cli_pending = json.loads(buf.getvalue())
+            self.assertFalse(cli_pending["rc_qualified"])
+            self.assertEqual(cli_pending["status"], "pending_real_fe8u_base")
+
+        # Real FE8U tested=True with non-ok status MUST still block RC qualification!
+        packaging_real_not_ok = {
+            "status": "ok",
+            "synthetic_base_package": {"target_rom_sha256": repro_sha, "roundtrip_byte_exact": True},
+            "real_fe8u_base_package": {
+                "tested": True,
+                "status": "error",
+                "target_rom_sha256": repro_sha,
+            },
+        }
+        with (
+            mock.patch.object(self.verifier, "check_m12_reproducible_build", return_value=repro),
+            mock.patch.object(self.verifier, "check_m12_reproducible_build_negative_controls", return_value={}),
+            mock.patch.object(
+                self.verifier, "check_m12_patch_packaging_and_copyright", return_value=packaging_real_not_ok
+            ),
+            mock.patch.object(self.verifier, "check_m12_rom_space_and_save_compat", return_value=capacity_ok),
+            mock.patch.object(self.verifier, "check_m12_regression_suite", return_value=regression_ok),
+        ):
+            not_ok_out = self.verifier.check_m12_all(REPO_ROOT, two_fresh_roots=True)
+            self.assertFalse(not_ok_out["rc_qualified"])
+            self.assertEqual(not_ok_out["status"], "pending_real_fe8u_base")
+            self.assertEqual(not_ok_out["hold_reasons"], ["real_fe8u_base_roundtrip_not_ok"])
+
+        # Only tested=True AND status=="ok" qualifies RC!
+        packaging_real_ok = {
+            "status": "ok",
+            "synthetic_base_package": {"target_rom_sha256": repro_sha, "roundtrip_byte_exact": True},
+            "real_fe8u_base_package": {
+                "tested": True,
+                "status": "ok",
+                "target_rom_sha256": repro_sha,
+                "target_roundtrip_exact": True,
+            },
+        }
+        with (
+            mock.patch.object(self.verifier, "check_m12_reproducible_build", return_value=repro),
+            mock.patch.object(self.verifier, "check_m12_reproducible_build_negative_controls", return_value={}),
+            mock.patch.object(
+                self.verifier, "check_m12_patch_packaging_and_copyright", return_value=packaging_real_ok
+            ),
+            mock.patch.object(self.verifier, "check_m12_rom_space_and_save_compat", return_value=capacity_ok),
+            mock.patch.object(self.verifier, "check_m12_regression_suite", return_value=regression_ok),
+        ):
+            qual_out = self.verifier.check_m12_all(REPO_ROOT, two_fresh_roots=True)
+            self.assertTrue(qual_out["rc_qualified"])
+            self.assertEqual(qual_out["status"], "rc_qualified")
+            self.assertEqual(qual_out["hold_reasons"], [])
+            self.assertEqual(
+                qual_out["release_qualification_status"],
+                self.verifier.RC_RELEASE_QUALIFICATION_STATUS,
+            )
+            self.assertTrue(qual_out["synthetic_ci_control"]["passed"])
+
+            buf_ok = io.StringIO()
+            with contextlib.redirect_stdout(buf_ok):
+                rc_ok = self.verifier.main(["check-all", "--two-fresh-roots"])
+            self.assertEqual(rc_ok, 0)
+            cli_ok = json.loads(buf_ok.getvalue())
+            self.assertTrue(cli_ok["rc_qualified"])
+            self.assertEqual(cli_ok["status"], "rc_qualified")
+
+    def test_m12_rejects_debug_and_wrong_fingerprint_rom_copied_into_manifest(self) -> None:
+        head_commit = self.verifier._git_head_sha(REPO_ROOT)
+        p_rom = REPO_ROOT / self.verifier.PRIMARY_ROM_REL
+        release_target = (
+            self.verifier._with_embedded_build_commit(p_rom.read_bytes(), head_commit)
+            if p_rom.is_file()
+            else self.verifier._make_synthetic_primary_target(REPO_ROOT, head_commit)
+        )
+        syn_base, syn_contract = self.verifier.make_synthetic_fe8u_base()
+        auth_meta = self.verifier._authoritative_primary_release_metadata(REPO_ROOT, commit=head_commit)
+        debug_ident = load_identity(
+            REPO_ROOT / "config.mk",
+            config_preset="debug",
+            abi="aapcs",
+            rom_size=None,
+            repo_root=REPO_ROOT,
+            project="restoration-of-grado",
+            project_profile="primary",
+        )
+        wrong_fp = "0" * 16 if auth_meta["config_fingerprint"] != "0" * 16 else "f" * 16
+
+        cases = (
+            (
+                "debug_rom",
+                self.verifier._with_embedded_metadata_fields(
+                    release_target,
+                    config_preset="debug",
+                    config_fingerprint=debug_ident.config_fingerprint,
+                ),
+                r"config_preset|config_fingerprint",
+            ),
+            (
+                "wrong_fingerprint_rom",
+                self.verifier._with_embedded_metadata_fields(
+                    release_target,
+                    config_fingerprint=wrong_fp,
+                ),
+                r"config_fingerprint",
+            ),
+        )
+
+        build_dir = REPO_ROOT / "build"
+        build_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="grado-m12-cfg-id-", dir=build_dir) as tmp:
+            td = pathlib.Path(tmp)
+            valid_pkg = td / "valid-pkg"
+            base_manifest = self.verifier.stage_m12_rc_package(
+                syn_base,
+                release_target,
+                valid_pkg,
+                repo_root=REPO_ROOT,
+                contract=syn_contract,
+                base_mode="synthetic-16m-ci-control",
+                commit=head_commit,
+                expected_metadata=None,
+            )
+
+            for label, bad_target, expected_regex in cases:
+                with self.subTest(case=label):
+                    # 1. Staging with default expected_metadata=None MUST reject independently
+                    stage_dir = td / f"stage-{label}"
+                    with self.assertRaisesRegex(self.verifier.M12VerificationError, expected_regex):
+                        self.verifier.stage_m12_rc_package(
+                            syn_base,
+                            bad_target,
+                            stage_dir,
+                            repo_root=REPO_ROOT,
+                            contract=syn_contract,
+                            base_mode="synthetic-16m-ci-control",
+                            commit=head_commit,
+                            expected_metadata=None,
+                        )
+                    self.assertFalse(stage_dir.exists())
+
+                    # 2. Standalone verify_m12_rc_package MUST reject even when metadata is copied verbatim
+                    #    into manifest["embedded_metadata"] with matching rendered README and refreshed SHA256SUMS!
+                    audit_dir = td / f"audit-{label}"
+                    audit_dir.mkdir()
+                    bad_patch = bps_patch.create_patch(syn_base, bad_target)
+                    bad_patch_sha = patch_release.sha256(bad_patch)
+                    bad_target_sha = patch_release.sha256(bad_target)
+                    copied_meta = self.verifier._normalize_embedded_metadata(
+                        vrh.parse_expansion_metadata(bad_target)
+                    )
+                    crafted_manifest = {
+                        **base_manifest,
+                        "patch_size_bytes": len(bad_patch),
+                        "patch_sha256": bad_patch_sha,
+                        "target_rom_sha256": bad_target_sha,
+                        "embedded_metadata": copied_meta,
+                    }
+                    (audit_dir / self.verifier.RC_PATCH_FILENAME).write_bytes(bad_patch)
+                    (audit_dir / "manifest.json").write_bytes(patch_release.canonical_json(crafted_manifest))
+                    (audit_dir / "README.md").write_bytes(
+                        self.verifier._render_rc_readme(
+                            commit=head_commit,
+                            base_sha256=patch_release.sha256(syn_base),
+                            patch_sha256=bad_patch_sha,
+                            target_sha256=bad_target_sha,
+                            base_mode="synthetic-16m-ci-control",
+                        )
+                    )
+                    (audit_dir / "NOTICES.md").write_bytes((REPO_ROOT / self.verifier.NOTICES_REL).read_bytes())
+                    (audit_dir / "SHA256SUMS.txt").write_bytes(self.verifier._format_sha256sums(audit_dir))
+
+                    with self.assertRaisesRegex(self.verifier.M12VerificationError, expected_regex):
+                        self.verifier.verify_m12_rc_package(
+                            syn_base, audit_dir, repo_root=REPO_ROOT, contract=syn_contract
+                        )
+
+    def test_m12_package_audit_rejects_empty_or_unrelated_readme(self) -> None:
+        head_commit = self.verifier._git_head_sha(REPO_ROOT)
+        p_rom = REPO_ROOT / self.verifier.PRIMARY_ROM_REL
+        target_bytes = (
+            self.verifier._with_embedded_build_commit(p_rom.read_bytes(), head_commit)
+            if p_rom.is_file()
+            else self.verifier._make_synthetic_primary_target(REPO_ROOT, head_commit)
+        )
+        syn_base, syn_contract = self.verifier.make_synthetic_fe8u_base()
+
+        build_dir = REPO_ROOT / "build"
+        build_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="grado-m12-readme-", dir=build_dir) as tmp:
+            pkg_dir = pathlib.Path(tmp) / "rc-pkg"
+            self.verifier.stage_m12_rc_package(
+                syn_base,
+                target_bytes,
+                pkg_dir,
+                repo_root=REPO_ROOT,
+                contract=syn_contract,
+                base_mode="synthetic-16m-ci-control",
+                commit=head_commit,
+            )
+
+            for label, bad_bytes in (
+                ("empty", b""),
+                ("unrelated", b"# Unrelated Document\nNo patch or source-build instructions here.\n"),
+            ):
+                with self.subTest(readme=label):
+                    (pkg_dir / "README.md").write_bytes(bad_bytes)
+                    (pkg_dir / "SHA256SUMS.txt").write_bytes(self.verifier._format_sha256sums(pkg_dir))
+                    with self.assertRaisesRegex(
+                        self.verifier.M12VerificationError,
+                        r"README\.md does not match deterministic RC package README renderer",
+                    ):
+                        self.verifier.verify_m12_rc_package(
+                            syn_base, pkg_dir, repo_root=REPO_ROOT, contract=syn_contract
+                        )
+
+    def test_m12_explicit_base_rom_rejects_invalid_inputs_without_fallback(self) -> None:
+        head_commit = self.verifier._git_head_sha(REPO_ROOT)
+        build_dir = REPO_ROOT / "build"
+        build_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="grado-m12-base-neg-", dir=build_dir) as tmp:
+            secret_dir = pathlib.Path(tmp) / "private-workstation-secret-dir"
+            secret_dir.mkdir()
+
+            missing_path = secret_dir / "missing_fe8u.gba"
+            short_corrupt_path = secret_dir / "short_corrupt.gba"
+            short_corrupt_path.write_bytes(b"RAW-SECRET-CORRUPT-BYTES" * 16)
+
+            corrupt_16m_bytes = self.verifier.make_synthetic_fe8u_base()[0]
+            corrupt_16m_path = secret_dir / "corrupt_16m_rev0.gba"
+            corrupt_16m_path.write_bytes(corrupt_16m_bytes)
+
+            wrong_rev_bytes = bytearray(corrupt_16m_bytes)
+            wrong_rev_bytes[0xBC] = 1
+            wrong_rev_bytes[0xBD] = vrh.compute_checksum(bytes(wrong_rev_bytes))
+            wrong_rev_path = secret_dir / "fe8u_rev1.gba"
+            wrong_rev_path.write_bytes(bytes(wrong_rev_bytes))
+
+            p_rom = REPO_ROOT / self.verifier.PRIMARY_ROM_REL
+            if p_rom.is_file():
+                rom_arg = p_rom
+            else:
+                rom_arg = secret_dir / "target.gba"
+                rom_arg.write_bytes(self.verifier._make_synthetic_primary_target(REPO_ROOT, head_commit))
+
+            for label, bad_path, expected_regex in (
+                ("missing_file", missing_path, r"missing or unreadable"),
+                ("wrong_size_corrupt", short_corrupt_path, r"size mismatch"),
+                ("corrupt_16m_wrong_sha256", corrupt_16m_path, r"SHA-256/header contract mismatch"),
+                ("wrong_revision_16m", wrong_rev_path, r"wrong ROM revision 1"),
+            ):
+                with self.subTest(case=label):
+                    with mock.patch.object(
+                        self.verifier,
+                        "_discover_optional_real_fe8u_base",
+                        side_effect=AssertionError("automatic discovery must never run for explicit --base-rom"),
+                    ):
+                        with self.assertRaisesRegex(
+                            self.verifier.M12VerificationError, expected_regex
+                        ) as ctx:
+                            self.verifier.check_m12_patch_packaging_and_copyright(
+                                REPO_ROOT,
+                                primary_rom=rom_arg,
+                                explicit_base_rom=bad_path,
+                                boot_patched_rom=False,
+                            )
+                        msg = str(ctx.exception)
+                        self.assertNotIn("private-workstation-secret-dir", msg)
+                        self.assertNotIn("RAW-SECRET-CORRUPT-BYTES", msg)
+                        self.assertNotIn(str(bad_path), msg)
+
+                        with self.assertRaisesRegex(
+                            self.verifier.M12VerificationError, expected_regex
+                        ):
+                            self.verifier.check_m12_all(REPO_ROOT, explicit_base_rom=bad_path)
+
+                        with self.assertRaisesRegex(
+                            self.verifier.M12VerificationError, expected_regex
+                        ):
+                            self.verifier.main(
+                                [
+                                    "check-packaging",
+                                    "--primary-rom",
+                                    str(rom_arg),
+                                    "--base-rom",
+                                    str(bad_path),
+                                    "--skip-live-boot",
+                                ]
+                            )
+
+    def test_m12_require_artifacts_env_blocks_silent_skips(self) -> None:
+        with mock.patch.dict(os.environ, {"GRADO_M12_REQUIRE_ARTIFACTS": "1"}, clear=False):
+            self.assertTrue(_require_artifacts_enabled())
+            with self.assertRaises(AssertionError):
+                self._require_or_skip_artifact("simulated missing ROM")
+        with mock.patch.dict(os.environ, {"GRADO_M12_REQUIRE_ARTIFACTS": ""}, clear=False):
+            self.assertFalse(_require_artifacts_enabled())
+            with self.assertRaises(unittest.SkipTest):
+                self._require_or_skip_artifact("simulated missing ROM")
 
 
 if __name__ == "__main__":

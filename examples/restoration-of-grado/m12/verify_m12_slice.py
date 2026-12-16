@@ -45,6 +45,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -91,6 +92,7 @@ RC_EXPECTED_MSG_COUNT = 4417
 RC_ROM_TITLE = "GRADO RESTOR"
 
 RC_RELEASE_QUALIFICATION_STATUS = "rc-automated-qualified-pending-beta-manual-hardware-av-ux"
+RC_PENDING_REAL_BASE_STATUS = "pending-real-fe8u-base-rom-roundtrip"
 
 BETA_MANUAL_CRITERIA_STATUS: dict[str, Any] = {
     "handoff_schema": ".github/manual-testing-handoff.json",
@@ -566,12 +568,57 @@ def make_synthetic_fe8u_base(size: int = patch_release.BASE_ROM_SIZE) -> tuple[b
     return raw, contract
 
 
-def _discover_optional_real_fe8u_base(repo_root: Path, explicit_base: Path | None = None) -> bytes | None:
-    """Silently probe an optional local legal FE8U rev-0 base ROM in memory.
+def _load_explicit_real_fe8u_base(explicit_base: Path) -> bytes:
+    """Validate an explicitly selected --base-rom against FE8U rev-0 fail-closed.
+    NEVER logs, prints, or echoes the caller's filesystem path or raw ROM bytes."""
+    try:
+        st = explicit_base.lstat()
+    except OSError as err:
+        raise M12VerificationError("explicit --base-rom is missing or unreadable") from err
+    if stat.S_ISLNK(st.st_mode):
+        raise M12VerificationError("explicit --base-rom must be a regular file (symlinks rejected)")
+    if not stat.S_ISREG(st.st_mode):
+        raise M12VerificationError("explicit --base-rom is not a regular file")
+    if st.st_size != patch_release.FE8U_REV0.size:
+        raise M12VerificationError(
+            f"explicit --base-rom size mismatch: got {st.st_size} bytes, "
+            f"expected {patch_release.FE8U_REV0.size} bytes (clean 16 MiB FE8U rev-0)"
+        )
+    try:
+        data = explicit_base.read_bytes()
+    except OSError as err:
+        raise M12VerificationError("explicit --base-rom could not be read") from err
+    if len(data) != patch_release.FE8U_REV0.size:
+        raise M12VerificationError(
+            f"explicit --base-rom size mismatch: got {len(data)} bytes, "
+            f"expected {patch_release.FE8U_REV0.size} bytes (clean 16 MiB FE8U rev-0)"
+        )
+    try:
+        patch_release.validate_base(data, patch_release.FE8U_REV0)
+    except patch_release.PatchReleaseError as err:
+        rev_note = ""
+        expected_id = (
+            patch_release.BASE_TITLE.encode("ascii")
+            + patch_release.BASE_GAME_CODE.encode("ascii")
+            + patch_release.BASE_MAKER_CODE.encode("ascii")
+        )
+        if data[0xA0:0xB2] == expected_id and data[0xBC] != patch_release.FE8U_REV0.revision:
+            rev_note = (
+                f" (wrong ROM revision {data[0xBC]}; "
+                f"expected revision {patch_release.FE8U_REV0.revision})"
+            )
+        raise M12VerificationError(
+            f"explicit --base-rom failed FE8U rev-0 validation{rev_note}: "
+            "SHA-256/header contract mismatch"
+        ) from err
+    return data
+
+
+def _discover_optional_real_fe8u_base(repo_root: Path) -> bytes | None:
+    """Silently probe an optional local legal FE8U rev-0 base ROM in memory for
+    automatic discovery ONLY (never used when --base-rom is explicitly supplied).
     NEVER logs, prints, copies, or records the path, origin, or bytes of any real base ROM."""
     candidates: list[Path] = []
-    if explicit_base is not None:
-        candidates.append(explicit_base)
     env_base = os.environ.get("PATCH_BASE_ROM")
     if env_base:
         candidates.append(Path(env_base))
@@ -599,7 +646,21 @@ def _discover_optional_real_fe8u_base(repo_root: Path, explicit_base: Path | Non
     return None
 
 
-def _render_rc_readme(*, commit: str, patch_sha256: str, target_sha256: str, base_mode: str) -> bytes:
+def _expected_base_mode_for_contract(contract: patch_release.BaseContract) -> str:
+    return "fe8u-rev0" if contract == patch_release.FE8U_REV0 else "synthetic-16m-ci-control"
+
+
+def _render_rc_readme(
+    *,
+    commit: str,
+    base_sha256: str,
+    patch_sha256: str,
+    target_sha256: str,
+    base_mode: str,
+    profile: str = RC_PROFILE_NAME,
+    save_compat_epoch: int = RC_SAVE_COMPAT_EPOCH,
+    msg_count: int = RC_EXPECTED_MSG_COUNT,
+) -> bytes:
     base_desc = (
         "an independently obtained legal clean Fire Emblem: The Sacred Stones (USA) revision 0 (FE8U) image"
         if base_mode == "fe8u-rev0"
@@ -607,11 +668,12 @@ def _render_rc_readme(*, commit: str, patch_sha256: str, target_sha256: str, bas
     )
     text = (
         "# Restoration of Grado — Release-Candidate Patch Package (M12 / `#340`)\n\n"
-        f"- **Profile:** `{RC_PROFILE_NAME}` (single trilingual 32 MiB release ROM: `en`, `ja`, `zh-Hans`; default `en`)\n"
+        f"- **Profile:** `{profile}` (single trilingual 32 MiB release ROM: `en`, `ja`, `zh-Hans`; default `en`)\n"
         f"- **Git Commit:** `{commit}`\n"
-        f"- **Save Compatibility:** Grado schema v1, `EXPANSION_SAVE_COMPAT_EPOCH={RC_SAVE_COMPAT_EPOCH}`\n"
-        f"- **Message Catalog:** `{RC_EXPECTED_MSG_COUNT}` entries (`1,003` authored trilingual segments)\n"
+        f"- **Save Compatibility:** Grado schema v1, `EXPANSION_SAVE_COMPAT_EPOCH={save_compat_epoch}`\n"
+        f"- **Message Catalog:** `{msg_count}` entries (`1,003` authored trilingual segments)\n"
         f"- **Contingency Split Needed:** `false` (primary retains >13.5 MiB / 14.18 MB upper `.locale_data` & >248 KiB lower floating headroom)\n"
+        f"- **Base ROM SHA-256:** `{base_sha256}`\n"
         f"- **Patch SHA-256:** `{patch_sha256}`\n"
         f"- **Target ROM SHA-256:** `{target_sha256}`\n\n"
         "## Allowed Package Contents\n\n"
@@ -673,16 +735,69 @@ def _normalize_embedded_metadata(embedded: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _with_embedded_build_commit(rom_bytes: bytes, new_commit: str) -> bytes:
-    """Return a copy of rom_bytes with its embedded ExpansionMetadata.build_commit replaced."""
+_EXPANSION_METADATA_TEXT_FIELD_SIZES: Mapping[str, int] = {
+    "version_string": 16,
+    "build_commit": 41,
+    "config_fingerprint": 17,
+    "config_preset": 8,
+    "abi": 12,
+    "rom_title": 13,
+    "rom_game_code": 5,
+    "rom_maker_code": 3,
+}
+
+
+def _authoritative_primary_release_metadata(repo_root: Path, *, commit: str) -> dict[str, Any]:
+    """Compute the authoritative Grado primary release/AAPCS ExpansionMetadata identity
+    directly from config.mk and project selection, independent of any staged manifest."""
+    ident = load_identity(
+        repo_root / "config.mk",
+        config_preset="release",
+        abi="aapcs",
+        rom_size=None,
+        repo_root=repo_root,
+        project="restoration-of-grado",
+        project_profile=RC_PROFILE_NAME,
+    )
+    if (
+        ident.project != "restoration-of-grado"
+        or ident.project_profile != RC_PROFILE_NAME
+        or ident.config_preset != "release"
+        or ident.abi != "aapcs"
+        or ident.rom_size_bytes != RC_ROM_SIZE_BYTES
+        or list(ident.enabled_locales) != RC_LOCALES
+        or ident.default_locale != RC_DEFAULT_LOCALE
+        or ident.save_compat_epoch != RC_SAVE_COMPAT_EPOCH
+        or ident.rom_title != RC_ROM_TITLE
+    ):
+        raise M12VerificationError(
+            "authoritative Grado primary release/AAPCS identity failed profile invariants"
+        )
+    meta = ident.to_dict()
+    meta["build_commit"] = commit
+    return meta
+
+
+def _with_embedded_metadata_fields(rom_bytes: bytes, **updates: Any) -> bytes:
+    """Return a copy of rom_bytes with selected embedded ExpansionMetadata fields replaced."""
     meta_off = vrh.find_expansion_metadata(rom_bytes)
     raw = rom_bytes[meta_off : meta_off + vrh.EXPANSION_METADATA_STRUCT.size]
     fields = list(vrh.EXPANSION_METADATA_STRUCT.unpack(raw))
-    commit_idx = vrh.EXPANSION_METADATA_FIELDS.index("build_commit")
-    fields[commit_idx] = new_commit.encode("ascii").ljust(41, b"\x00")[:41]
+    for field_name, new_val in updates.items():
+        idx = vrh.EXPANSION_METADATA_FIELDS.index(field_name)
+        if field_name in _EXPANSION_METADATA_TEXT_FIELD_SIZES:
+            size = _EXPANSION_METADATA_TEXT_FIELD_SIZES[field_name]
+            fields[idx] = str(new_val).encode("ascii").ljust(size, b"\x00")[:size]
+        else:
+            fields[idx] = new_val
     out = bytearray(rom_bytes)
     out[meta_off : meta_off + vrh.EXPANSION_METADATA_STRUCT.size] = vrh.EXPANSION_METADATA_STRUCT.pack(*fields)
     return bytes(out)
+
+
+def _with_embedded_build_commit(rom_bytes: bytes, new_commit: str) -> bytes:
+    """Return a copy of rom_bytes with its embedded ExpansionMetadata.build_commit replaced."""
+    return _with_embedded_metadata_fields(rom_bytes, build_commit=new_commit)
 
 
 def stage_m12_rc_package(
@@ -712,6 +827,12 @@ def stage_m12_rc_package(
     if len(git_commit) != 40 or any(c not in "0123456789abcdef" for c in git_commit):
         raise M12VerificationError("invalid git_commit: expected 40-char lowercase hex SHA-1")
 
+    expected_base_mode = _expected_base_mode_for_contract(contract)
+    if base_mode != expected_base_mode:
+        raise M12VerificationError(
+            f"RC base_mode={base_mode!r} disagrees with base contract (expected {expected_base_mode!r})"
+        )
+
     try:
         patch_release.validate_base(base_bytes, contract)
     except patch_release.PatchReleaseError as err:
@@ -721,6 +842,9 @@ def stage_m12_rc_package(
         raise M12VerificationError(
             f"RC target ROM size mismatch: got {len(target_bytes)}, expected {RC_ROM_SIZE_BYTES}"
         )
+
+    # Compute the authoritative Grado primary release/AAPCS identity independently of caller input.
+    auth_meta = _authoritative_primary_release_metadata(repo_root, commit=git_commit)
 
     # Validate target GBA header and embedded ExpansionMetadata directly from target bytes!
     try:
@@ -740,6 +864,8 @@ def stage_m12_rc_package(
                 f"RC target embedded build_commit={embedded_commit!r} does not match "
                 f"package git_commit={git_commit!r}"
             )
+        # Always enforce the authoritative primary release/AAPCS identity even when expected_metadata is None.
+        vrh.verify_expansion_metadata(target_bytes, auth_meta)
         if expected_metadata is not None:
             if "build_commit" in expected_metadata and expected_metadata["build_commit"] != git_commit:
                 raise M12VerificationError(
@@ -799,9 +925,13 @@ def stage_m12_rc_package(
 
     readme_bytes = _render_rc_readme(
         commit=git_commit,
+        base_sha256=base_digest,
         patch_sha256=patch_digest,
         target_sha256=target_digest,
         base_mode=base_mode,
+        profile=RC_PROFILE_NAME,
+        save_compat_epoch=RC_SAVE_COMPAT_EPOCH,
+        msg_count=msg_count,
     )
 
     package_dir.mkdir(parents=True)
@@ -940,19 +1070,28 @@ def verify_m12_rc_package(
     ):
         raise M12VerificationError("TEST-COPYRIGHT-PACKAGING: manifest falsely bypasses Beta manual criteria")
 
+    expected_base_mode = _expected_base_mode_for_contract(contract)
+    if manifest.get("base_mode") != expected_base_mode:
+        raise M12VerificationError(
+            f"TEST-COPYRIGHT-PACKAGING: manifest.base_mode={manifest.get('base_mode')!r} "
+            f"!= expected {expected_base_mode!r}"
+        )
+
     # Validate base contract and base record in manifest
     try:
         patch_release.validate_base(base_bytes, contract)
     except patch_release.PatchReleaseError as err:
         raise M12VerificationError(f"TEST-COPYRIGHT-PACKAGING: base validation failed: {err}") from err
-    if manifest.get("base_rom_sha256") != patch_release.sha256(base_bytes) or manifest.get("base") != patch_release._base_record(base_bytes):
+    verified_base_sha256 = patch_release.sha256(base_bytes)
+    if manifest.get("base_rom_sha256") != verified_base_sha256 or manifest.get("base") != patch_release._base_record(base_bytes):
         raise M12VerificationError("TEST-COPYRIGHT-PACKAGING: manifest base record mismatch")
 
     # Verify patch magic/digest and execute REAL bps_patch.apply_patch roundtrip!
     patch_bytes = (package_dir / RC_PATCH_FILENAME).read_bytes()
     if not patch_bytes.startswith(bps_patch.MAGIC):
         raise M12VerificationError("TEST-COPYRIGHT-PACKAGING: patch missing BPS1 magic")
-    if manifest.get("patch_size_bytes") != len(patch_bytes) or manifest.get("patch_sha256") != patch_release.sha256(patch_bytes):
+    verified_patch_sha256 = patch_release.sha256(patch_bytes)
+    if manifest.get("patch_size_bytes") != len(patch_bytes) or manifest.get("patch_sha256") != verified_patch_sha256:
         raise M12VerificationError("TEST-COPYRIGHT-PACKAGING: manifest patch digest/size mismatch")
 
     try:
@@ -962,12 +1101,17 @@ def verify_m12_rc_package(
 
     if len(reconstructed) != RC_ROM_SIZE_BYTES:
         raise M12VerificationError(f"TEST-COPYRIGHT-PACKAGING: patched ROM size {len(reconstructed)} != {RC_ROM_SIZE_BYTES}")
-    if patch_release.sha256(reconstructed) != manifest.get("target_rom_sha256"):
+    verified_target_sha256 = patch_release.sha256(reconstructed)
+    if verified_target_sha256 != manifest.get("target_rom_sha256"):
         raise M12VerificationError("TEST-COPYRIGHT-PACKAGING: reconstructed ROM SHA-256 mismatch vs manifest")
     if expected_target_bytes is not None and reconstructed != expected_target_bytes:
         raise M12VerificationError("TEST-COPYRIGHT-PACKAGING: reconstructed ROM bytes != built primary ROM")
 
-    # Verify reconstructed ROM's GBA header and embedded ExpansionMetadata
+    # Verify reconstructed ROM's GBA header and authoritative release/AAPCS embedded ExpansionMetadata
+    # independently of manifest.embedded_metadata (rejecting debug ROMs or foreign config fingerprints
+    # even when copied verbatim into manifest.json!).
+    auth_meta = _authoritative_primary_release_metadata(repo_root, commit=commit_val)
+    auth_meta_no_commit = {k: v for k, v in auth_meta.items() if k != "build_commit"}
     try:
         hdr = patch_release._header(reconstructed)
         if (
@@ -978,7 +1122,7 @@ def verify_m12_rc_package(
             or hdr["checksum"] != hdr["computed_checksum"]
         ):
             raise M12VerificationError(f"TEST-COPYRIGHT-PACKAGING: reconstructed ROM header invalid: {hdr}")
-        emb = vrh.parse_expansion_metadata(reconstructed)
+        emb = vrh.verify_expansion_metadata(reconstructed, auth_meta_no_commit)
         if emb["rom_size_bytes"] != RC_ROM_SIZE_BYTES or emb["enabled_locale_mask"] != 0x07 or emb["default_locale_id"] != 0:
             raise M12VerificationError(f"TEST-COPYRIGHT-PACKAGING: reconstructed ROM metadata mismatch: {emb}")
     except (patch_release.PatchReleaseError, vrh.ExpansionMetadataError) as err:
@@ -995,6 +1139,23 @@ def verify_m12_rc_package(
         raise M12VerificationError(
             f"TEST-COPYRIGHT-PACKAGING: reconstructed ROM embedded build_commit="
             f"{reconstructed_metadata.get('build_commit')!r} does not match manifest.git_commit={commit_val!r}"
+        )
+
+    # Verify packaged README.md byte-for-byte against the deterministic renderer using verified identities!
+    expected_readme = _render_rc_readme(
+        commit=commit_val,
+        base_sha256=verified_base_sha256,
+        patch_sha256=verified_patch_sha256,
+        target_sha256=verified_target_sha256,
+        base_mode=expected_base_mode,
+        profile=RC_PROFILE_NAME,
+        save_compat_epoch=RC_SAVE_COMPAT_EPOCH,
+        msg_count=RC_EXPECTED_MSG_COUNT,
+    )
+    actual_readme = (package_dir / "README.md").read_bytes()
+    if actual_readme != expected_readme:
+        raise M12VerificationError(
+            "TEST-COPYRIGHT-PACKAGING: staged README.md does not match deterministic RC package README renderer"
         )
 
     return manifest, reconstructed
@@ -1220,6 +1381,13 @@ def check_m12_patch_packaging_and_copyright(
          - injecting .gba, .bios, or secret token into staged package fails loudly
          - injecting raw .gba/.bps into disposable git repo fails scripts/artifact_guard.py."""
     repo_root = repo_root.resolve()
+    # Explicit --base-rom MUST be validated fail-closed immediately; never fall back to
+    # automatic discovery or synthetic-only ok! Silent skip is strictly for automatic discovery.
+    if explicit_base_rom is not None:
+        real_base: bytes | None = _load_explicit_real_fe8u_base(explicit_base_rom)
+    else:
+        real_base = _discover_optional_real_fe8u_base(repo_root)
+
     commit = _git_head_sha(repo_root)
     p_rom = (primary_rom if primary_rom is not None else repo_root / PRIMARY_ROM_REL).resolve()
     p_elf = (primary_elf if primary_elf is not None else repo_root / PRIMARY_ELF_REL).resolve()
@@ -1244,24 +1412,18 @@ def check_m12_patch_packaging_and_copyright(
                 syms = m0b._read_elf_symbols(p_elf, nm, repo_root=repo_root)
                 msg_count = syms["gMsgTable"][1] // 4
 
-    ident = load_identity(
-        repo_root / "config.mk",
-        config_preset="release",
-        abi="aapcs",
-        rom_size=None,
-        repo_root=repo_root,
-        project="restoration-of-grado",
-        project_profile="primary",
-    )
-    exp_meta = ident.to_dict()
-    exp_meta["build_commit"] = commit
+    exp_meta = _authoritative_primary_release_metadata(repo_root, commit=commit)
 
     syn_base, syn_contract = make_synthetic_fe8u_base()
     build_dir = repo_root / "build"
     build_dir.mkdir(parents=True, exist_ok=True)
     negative_controls: dict[str, str] = {}
     boot_report: dict[str, Any] | None = None
-    real_base_report: dict[str, Any] = {"tested": False, "reason": "no local FE8U rev-0 base image present"}
+    real_base_report: dict[str, Any] = {
+        "tested": False,
+        "status": "not_tested",
+        "reason": "no local FE8U rev-0 base image present",
+    }
 
     with tempfile.TemporaryDirectory(prefix="grado_m12_pkg_", dir=build_dir) as td_str:
         td = Path(td_str)
@@ -1300,8 +1462,8 @@ def check_m12_patch_packaging_and_copyright(
             finally:
                 patched_path.unlink(missing_ok=True)
 
-        # 2. Optional real FE8U rev-0 base ROM roundtrip (never logs/copies/commits path or bytes!)
-        real_base = _discover_optional_real_fe8u_base(repo_root, explicit_base=explicit_base_rom)
+        # 2. Real FE8U rev-0 base ROM roundtrip (explicitly validated above or auto-discovered;
+        #    never logs/copies/commits path or bytes!)
         if real_base is not None:
             real_pkg_dir = td / "rc-package-fe8u"
             try:
@@ -1318,6 +1480,7 @@ def check_m12_patch_packaging_and_copyright(
                 )
                 real_base_report = {
                     "tested": True,
+                    "status": "ok",
                     "base_contract": "FE8U_REV0",
                     "patch_size_bytes": real_manifest["patch_size_bytes"],
                     "patch_sha256": real_manifest["patch_sha256"],
@@ -1454,6 +1617,111 @@ def check_m12_patch_packaging_and_copyright(
                 raise M12VerificationError("negative control manifest_git_commit_mismatch unexpectedly passed!")
         finally:
             shutil.rmtree(pkg_bad_commit, ignore_errors=True)
+
+        # 10b. Negative Control 3g: Empty or unrelated README.md (even with refreshed SHA256SUMS!) fails audit!
+        for neg_key, bad_readme in (
+            ("readme_empty_tamper", b""),
+            ("readme_unrelated_tamper", b"# Unrelated notes\nNo patch or build instructions.\n"),
+        ):
+            pkg_readme = td / f"neg-{neg_key}"
+            shutil.copytree(pkg_dir, pkg_readme)
+            try:
+                (pkg_readme / "README.md").write_bytes(bad_readme)
+                (pkg_readme / "SHA256SUMS.txt").write_bytes(_format_sha256sums(pkg_readme))
+                try:
+                    verify_m12_rc_package(syn_base, pkg_readme, repo_root=repo_root, contract=syn_contract)
+                except M12VerificationError as err:
+                    negative_controls[neg_key] = str(err)
+                else:
+                    raise M12VerificationError(f"negative control {neg_key} unexpectedly passed!")
+            finally:
+                shutil.rmtree(pkg_readme, ignore_errors=True)
+
+        # 10c. Negative Control 3h: Debug ROM / wrong config_fingerprint copied verbatim into manifest
+        #      (with matching README and refreshed SHA256SUMS!) MUST be rejected by BOTH staging
+        #      (even with expected_metadata=None) and standalone verify_m12_rc_package!
+        debug_ident = load_identity(
+            repo_root / "config.mk",
+            config_preset="debug",
+            abi="aapcs",
+            rom_size=None,
+            repo_root=repo_root,
+            project="restoration-of-grado",
+            project_profile=RC_PROFILE_NAME,
+        )
+        wrong_fp = "0" * 16 if exp_meta["config_fingerprint"] != "0" * 16 else "f" * 16
+        for neg_key, mutated_target in (
+            (
+                "debug_rom_copied_to_manifest",
+                _with_embedded_metadata_fields(
+                    target_bytes,
+                    config_preset="debug",
+                    config_fingerprint=debug_ident.config_fingerprint,
+                ),
+            ),
+            (
+                "wrong_config_fingerprint_copied_to_manifest",
+                _with_embedded_metadata_fields(target_bytes, config_fingerprint=wrong_fp),
+            ),
+        ):
+            pkg_stage_bad = td / f"neg-stage-{neg_key}"
+            stage_err_msg = ""
+            try:
+                stage_m12_rc_package(
+                    syn_base,
+                    mutated_target,
+                    pkg_stage_bad,
+                    repo_root=repo_root,
+                    contract=syn_contract,
+                    base_mode="synthetic-16m-ci-control",
+                    commit=commit,
+                    msg_count=msg_count,
+                    expected_metadata=None,
+                )
+            except M12VerificationError as stage_err:
+                if pkg_stage_bad.exists():
+                    raise M12VerificationError(f"negative control {neg_key} created staging dir!")
+                stage_err_msg = str(stage_err)
+            else:
+                raise M12VerificationError(f"stage_m12_rc_package unexpectedly accepted {neg_key}!")
+
+            pkg_audit_bad = td / f"neg-audit-{neg_key}"
+            shutil.copytree(pkg_dir, pkg_audit_bad)
+            try:
+                bad_patch = bps_patch.create_patch(syn_base, mutated_target)
+                bad_patch_sha = patch_release.sha256(bad_patch)
+                bad_target_sha = patch_release.sha256(mutated_target)
+                bad_emb = _normalize_embedded_metadata(vrh.parse_expansion_metadata(mutated_target))
+                bad_manifest = {
+                    **manifest,
+                    "patch_size_bytes": len(bad_patch),
+                    "patch_sha256": bad_patch_sha,
+                    "target_rom_sha256": bad_target_sha,
+                    "embedded_metadata": bad_emb,
+                }
+                (pkg_audit_bad / RC_PATCH_FILENAME).write_bytes(bad_patch)
+                (pkg_audit_bad / "manifest.json").write_bytes(patch_release.canonical_json(bad_manifest))
+                (pkg_audit_bad / "README.md").write_bytes(
+                    _render_rc_readme(
+                        commit=commit,
+                        base_sha256=patch_release.sha256(syn_base),
+                        patch_sha256=bad_patch_sha,
+                        target_sha256=bad_target_sha,
+                        base_mode="synthetic-16m-ci-control",
+                        profile=RC_PROFILE_NAME,
+                        save_compat_epoch=RC_SAVE_COMPAT_EPOCH,
+                        msg_count=msg_count,
+                    )
+                )
+                (pkg_audit_bad / "SHA256SUMS.txt").write_bytes(_format_sha256sums(pkg_audit_bad))
+                try:
+                    verify_m12_rc_package(syn_base, pkg_audit_bad, repo_root=repo_root, contract=syn_contract)
+                except M12VerificationError as audit_err:
+                    negative_controls[neg_key] = f"stage={stage_err_msg}; audit={audit_err}"
+                else:
+                    raise M12VerificationError(f"verify_m12_rc_package unexpectedly accepted {neg_key}!")
+            finally:
+                shutil.rmtree(pkg_audit_bad, ignore_errors=True)
 
         # 11. Negative Control 4: scripts/artifact_guard.py on HEAD + disposable git injection!
         art_guard_report = _verify_artifact_guard_negative_control(repo_root)
@@ -2276,8 +2544,13 @@ def check_m12_all(
     reference_rom: Path | None = None,
     reference_elf: Path | None = None,
 ) -> dict[str, Any]:
-    """Run all M12 RC qualification checks and require packaging, capacity, and regression
-    ROM SHA-256 hashes to match the reproducible build output before returning success."""
+    """Run all M12 RC qualification checks, bind every primary ROM SHA-256 to the
+    reproducible build output, and grant rc_qualified=True ONLY when a real clean
+    FE8U rev-0 patch roundtrip succeeded (never on synthetic-only host runs)."""
+    if explicit_base_rom is not None:
+        # Fail fast with a sanitized error before spending minutes rebuilding ROMs.
+        _load_explicit_real_fe8u_base(explicit_base_rom)
+
     repro = check_m12_reproducible_build(
         repo_root,
         rom_a=None if two_fresh_roots else primary_rom,
@@ -2312,9 +2585,44 @@ def check_m12_all(
     rom_hash_binding = verify_m12_cross_check_rom_hashes(
         repro, packaging, space_save, regression
     )
+
+    real_fe8u = packaging.get("real_fe8u_base_package")
+    real_fe8u_tested = isinstance(real_fe8u, Mapping) and real_fe8u.get("tested") is True
+    real_fe8u_ok = (
+        real_fe8u_tested
+        and real_fe8u.get("status") == "ok"
+        and real_fe8u.get("target_roundtrip_exact", True) is True
+    )
+    if real_fe8u_ok:
+        rc_qualified = True
+        overall_status = "rc_qualified"
+        release_qual_status = RC_RELEASE_QUALIFICATION_STATUS
+        hold_reasons: list[str] = []
+    else:
+        rc_qualified = False
+        overall_status = "pending_real_fe8u_base"
+        release_qual_status = RC_PENDING_REAL_BASE_STATUS
+        hold_reasons = (
+            ["missing_clean_fe8u_base_rom"]
+            if not real_fe8u_tested
+            else ["real_fe8u_base_roundtrip_not_ok"]
+        )
+
+    syn_pkg = packaging.get("synthetic_base_package")
+    synthetic_ci_control = {
+        "passed": True,
+        "target_rom_sha256": rom_hash_binding["copyright_packaging_target_rom_sha256"],
+        "roundtrip_byte_exact": bool(
+            isinstance(syn_pkg, Mapping) and syn_pkg.get("roundtrip_byte_exact", True)
+        ),
+    }
+
     return {
-        "status": "ok",
-        "release_qualification_status": RC_RELEASE_QUALIFICATION_STATUS,
+        "status": overall_status,
+        "rc_qualified": rc_qualified,
+        "hold_reasons": hold_reasons,
+        "release_qualification_status": release_qual_status,
+        "synthetic_ci_control": synthetic_ci_control,
         "rom_hash_binding": rom_hash_binding,
         "reproducible_build": repro,
         "reproducible_negative_controls": repro_neg,
@@ -2334,7 +2642,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_repro.add_argument("--jobs", type=int, default=None)
 
     p_pkg = sub.add_parser("check-packaging", help="Run TEST-COPYRIGHT-PACKAGING + BPS roundtrip + all negative controls")
-    p_pkg.add_argument("--base-rom", type=Path, default=None, help="Optional local legal FE8U rev-0 base ROM (never logged)")
+    p_pkg.add_argument("--base-rom", type=Path, default=None, help="Explicit local legal FE8U rev-0 base ROM (validated fail-closed; never logged)")
     p_pkg.add_argument("--primary-rom", type=Path, default=None, help="Override path to built primary ROM")
     p_pkg.add_argument("--primary-elf", type=Path, default=None, help="Override path to built primary ELF")
     p_pkg.add_argument(
@@ -2348,10 +2656,16 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     p_all = sub.add_parser("check-all", help="Run all M12 RC packaging and regression checks")
     p_all.add_argument("--two-fresh-roots", action="store_true")
-    p_all.add_argument("--base-rom", type=Path, default=None)
+    p_all.add_argument("--base-rom", type=Path, default=None, help="Explicit local legal FE8U rev-0 base ROM (validated fail-closed; never logged)")
     p_all.add_argument("--jobs", type=int, default=None)
+    p_all.add_argument(
+        "--allow-pending-real-base",
+        action="store_true",
+        help="Return exit code 0 when synthetic CI control passes without a clean FE8U rev-0 base ROM (still reports rc_qualified=false)",
+    )
 
     args = parser.parse_args(argv)
+    exit_code = 0
     if args.cmd == "check-repro":
         out = {
             "reproducible_build": check_m12_reproducible_build(
@@ -2381,9 +2695,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             explicit_base_rom=args.base_rom,
             jobs=args.jobs,
         )
+        if not out.get("rc_qualified") and not args.allow_pending_real_base:
+            exit_code = 2
 
     print(json.dumps(out, indent=2, ensure_ascii=False))
-    return 0
+    return exit_code
 
 
 if __name__ == "__main__":
