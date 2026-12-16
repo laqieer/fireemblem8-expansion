@@ -86,6 +86,22 @@ class GradoM9EconomyDifficultyTests(unittest.TestCase):
         self.assertTrue(res["no_grind_bench_exclusion_neg_verified"])
         self.assertTrue(res["no_grind_miss_control_verified"])
         self.assertTrue(res["no_grind_nosferatu_drain_control_verified"])
+        self.assertTrue(res["resource_budget_sim_passed"])
+        self.assertTrue(res["legal_turn_clearability_passed"])
+        self.assertEqual(res["legal_turn_chapters_cleared"], 20)
+        self.assertGreater(res["legal_turn_total_turns"], 0)
+        self.assertGreater(res["legal_turn_player_actions"], 0)
+        self.assertGreater(res["legal_turn_enemy_phase_actions"], 0)
+        self.assertGreater(res["legal_turn_enemy_phase_combats"], 0)
+        self.assertGreater(res["legal_turn_turn_events_fired"], 0)
+        self.assertTrue(res["legal_turn_ch16_fissures_opened"])
+        self.assertGreater(res["legal_turn_heals_executed"], 0)
+        self.assertGreater(res["legal_turn_chests_opened"], 0)
+        self.assertEqual(res["legal_turn_teleport_violations"], 0)
+        self.assertEqual(res["legal_turn_double_action_violations"], 0)
+        self.assertEqual(res["legal_turn_range_violations"], 0)
+        self.assertTrue(res["legal_turn_blocked_route_rejected"])
+        self.assertEqual(res["legal_turn_blocked_route_controls_verified"], 2)
         self.assertGreater(res["no_grind_combat_exp"], 0)
         self.assertGreater(res["no_grind_staff_exp"], 0)
         self.assertEqual(res["no_grind_exp_budget"], res["no_grind_combat_exp"] + res["no_grind_staff_exp"])
@@ -279,7 +295,7 @@ class GradoM9EconomyDifficultyTests(unittest.TestCase):
         with self.assertRaisesRegex(self.verifier.M9VerificationError, "Wait entry expected MENU_ENABLED"):
             check(disabled_wait_cap, **common_kw)
 
-        # Shop actually enabled in open menu MUST fail closed
+        # Shop actually enabled in open menu MUST fail closed (low slot and high slots >= 32!)
         open_shop_cap = dict(
             valid_open_cap,
             **{
@@ -290,6 +306,50 @@ class GradoM9EconomyDifficultyTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(self.verifier.M9VerificationError, "expected absent .* or MENU_NOTSHOWN"):
             check(open_shop_cap, **common_kw)
+
+        # Review 6372207114 Finding 1 (4946671789): capture & search ALL 64 Proc slots (src/proc.c:13)!
+        self.assertEqual(self.verifier.MAX_PROC_COUNT, 64)
+        probe_addrs = {p["address"].lower() for p in self.verifier._build_menu_proc_probes()}
+        for slot_idx in (0, 31, 32, 40, 63):
+            base = slot_idx * 0x6C
+            self.assertIn(f"sprocarray+0x{base:x}", probe_addrs)
+            self.assertIn(f"sprocarray+0x{base + 0x30:x}", probe_addrs)
+            self.assertIn(f"sprocarray+0x{base + 0x3d:x}", probe_addrs)
+
+        # High-index enabled-shop negative controls (slot 40 Vendor & slot 63 Armory with menu + Wait in low slots)
+        armory_def = 0x089E6BAC + 17 * 0x24
+        for slot_idx, target_def, label in (
+            (40, vendor_def, "CH-15 Vendor (high_slot_40)"),
+            (63, armory_def, "CH-02 Armory (high_slot_63)"),
+        ):
+            base = slot_idx * 0x6C
+            high_slot_enabled_cap = dict(
+                valid_open_cap,
+                **{
+                    f"sprocarray+0x{base:x}": menu_item_proc,
+                    f"sprocarray+0x{base + 0x30:x}": target_def,
+                    f"sprocarray+0x{base + 0x3d:x}": 1,
+                },
+            )
+            with self.assertRaisesRegex(self.verifier.M9VerificationError, "expected absent .* or MENU_NOTSHOWN"):
+                check(
+                    high_slot_enabled_cap,
+                    **dict(common_kw, shop_cmd=label, shop_def_addr=target_def),
+                )
+
+            # Confirm high-index slot is genuinely inspected (MENU_NOTSHOWN=3 returned, not None)
+            high_slot_notshown_cap = dict(
+                valid_open_cap,
+                **{
+                    f"sprocarray+0x{base:x}": menu_item_proc,
+                    f"sprocarray+0x{base + 0x30:x}": target_def,
+                    f"sprocarray+0x{base + 0x3d:x}": 3,
+                },
+            )
+            self.assertEqual(
+                check(high_slot_notshown_cap, **dict(common_kw, shop_cmd=label, shop_def_addr=target_def)),
+                3,
+            )
 
     def test_m9_target_rom_emulator_difficulty_shops_nogrind_and_promotions(self) -> None:
         rom_path = REPO_ROOT / self.verifier.DEFAULT_PRIMARY_ROM

@@ -432,11 +432,18 @@ def _generate_chapter_terrain_header(repo_root: Path, out_header: Path) -> None:
             f"    [{ch_idx}] = {{\n"
             f"        .width = {w},\n"
             f"        .height = {h},\n"
+            f"        .tileConfigId = {tc_id},\n"
             f"        .tiles = {{\n"
             + ",\n".join(rows_c)
             + "\n        },\n"
             f"    }},"
         )
+
+    def _fmt_lut(name: str, vals: list[int]) -> str:
+        lines = []
+        for off in range(0, len(vals), 32):
+            lines.append("    " + ", ".join(str(v) for v in vals[off : off + 32]) + ",")
+        return f"static const u8 {name}[{len(vals)}] = {{\n" + "\n".join(lines) + "\n};\n"
 
     out_header.write_text(
         "#ifndef GUARD_GRADO_M9_MAP_TERRAIN_H\n"
@@ -444,8 +451,13 @@ def _generate_chapter_terrain_header(repo_root: Path, out_header: Path) -> None:
         "struct GradoM9ChapterTerrain {\n"
         "    u8 width;\n"
         "    u8 height;\n"
+        "    u8 tileConfigId;\n"
         "    u8 tiles[20][20];\n"
         "};\n\n"
+        + _fmt_lut("gGradoM9TileConfig1TerrainLut", lut_by_tile_config_id[3])
+        + "\n"
+        + _fmt_lut("gGradoM9TileConfig5TerrainLut", lut_by_tile_config_id[62])
+        + "\n"
         "static const struct GradoM9ChapterTerrain gGradoM9ChapterTerrains[22] = {\n"
         + "\n".join(entries_c)
         + "\n};\n\n"
@@ -733,6 +745,22 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             or res.get("linear_transitions_verified") != 22
             or res.get("optional_branches_verified") != 4
             or res.get("mnc2_neg_controls_verified", 0) < 3
+            or res.get("resource_budget_sim_passed") is not True
+            or res.get("legal_turn_clearability_passed") is not True
+            or res.get("legal_turn_chapters_cleared") != 20
+            or res.get("legal_turn_total_turns", 0) <= 0
+            or res.get("legal_turn_player_actions", 0) <= 0
+            or res.get("legal_turn_enemy_phase_actions", 0) <= 0
+            or res.get("legal_turn_enemy_phase_combats", 0) <= 0
+            or res.get("legal_turn_turn_events_fired", 0) <= 0
+            or res.get("legal_turn_ch16_fissures_opened") is not True
+            or res.get("legal_turn_heals_executed", 0) <= 0
+            or res.get("legal_turn_chests_opened", 0) <= 0
+            or res.get("legal_turn_teleport_violations", -1) != 0
+            or res.get("legal_turn_double_action_violations", -1) != 0
+            or res.get("legal_turn_range_violations", -1) != 0
+            or res.get("legal_turn_blocked_route_rejected") is not True
+            or res.get("legal_turn_blocked_route_controls_verified", 0) < 2
             or res.get("no_grind_sim_passed") is not True
             or res.get("no_grind_anchor_bands_reached") != 8
             or res.get("no_grind_deploy_cap_chapters_enforced") != 20
@@ -960,11 +988,28 @@ def _validate_promo_use_availability(pname: str, use_avail: int | None, expect_u
             )
 
 
+MAX_PROC_COUNT = 64  # matches src/proc.c::MAX_PROC_COUNT
+
+
+def _build_menu_proc_probes(slots: int = MAX_PROC_COUNT) -> list[dict[str, Any]]:
+    """Build gba_playtest probes covering chapter/gold state and all Proc slots in sProcArray."""
+    probes: list[dict[str, Any]] = [
+        {"address": "gPlaySt+0x08", "size": 4},
+        {"address": "gPlaySt+0x0E", "size": 1},
+        {"address": "gPlaySt+0x14", "size": 1},
+    ]
+    for i in range(slots):
+        probes.append({"address": f"sProcArray+0x{i * 0x6C:X}", "size": 4})
+        probes.append({"address": f"sProcArray+0x{i * 0x6C + 0x30:X}", "size": 4})
+        probes.append({"address": f"sProcArray+0x{i * 0x6C + 0x3D:X}", "size": 1})
+    return probes
+
+
 def _probe_menu_def_avail(
     cp_map: dict[str, int],
     menu_item_proc_addr: int,
     target_def: int,
-    slots: int = 32,
+    slots: int = MAX_PROC_COUNT,
 ) -> int | None:
     for i in range(slots):
         if cp_map.get(f"sprocarray+0x{i * 0x6c:x}") == menu_item_proc_addr:
@@ -977,7 +1022,7 @@ def _has_open_unit_action_menu(
     cp_map: dict[str, int],
     menu_proc_addr: int,
     unit_action_menu_def_addr: int,
-    slots: int = 32,
+    slots: int = MAX_PROC_COUNT,
 ) -> bool:
     for i in range(slots):
         if cp_map.get(f"sprocarray+0x{i * 0x6c:x}") == menu_proc_addr:
@@ -995,7 +1040,7 @@ def _assert_open_unit_action_menu(
     unit_action_menu_def_addr: int,
     menu_item_proc_addr: int,
     wait_def_addr: int,
-    slots: int = 32,
+    slots: int = MAX_PROC_COUNT,
 ) -> None:
     """Confirm capture is on expected_chapter with an open Unit Action Menu containing Wait (MENU_ENABLED=1)."""
     obs_ch = capture.get("gplayst+0x0e")
@@ -1024,7 +1069,7 @@ def _assert_shop_absent_in_open_action_menu(
     menu_item_proc_addr: int,
     wait_def_addr: int,
     shop_def_addr: int,
-    slots: int = 32,
+    slots: int = MAX_PROC_COUNT,
 ) -> int | None:
     """Confirm the unit-action menu actually opened on expected_chapter before accepting shop absence."""
     _assert_open_unit_action_menu(
@@ -1098,21 +1143,13 @@ def check_m9_emulator(
             for c in cap["checkpoints"]
         }
 
-    def _menu_def_avail(cp_map: dict[str, int], target_def: int, slots: int = 32) -> int | None:
+    def _menu_def_avail(cp_map: dict[str, int], target_def: int, slots: int = MAX_PROC_COUNT) -> int | None:
         return _probe_menu_def_avail(cp_map, menu_item_proc_addr, target_def, slots=slots)
 
-    def _has_proc(cp_map: dict[str, int], proc_addr: int, slots: int = 32) -> bool:
+    def _has_proc(cp_map: dict[str, int], proc_addr: int, slots: int = MAX_PROC_COUNT) -> bool:
         return any(cp_map.get(f"sprocarray+0x{i * 0x6c:x}") == proc_addr for i in range(slots))
 
-    menu_probes = [
-        {"address": "gPlaySt+0x08", "size": 4},
-        {"address": "gPlaySt+0x0E", "size": 1},
-        {"address": "gPlaySt+0x14", "size": 1},
-    ]
-    for i in range(32):
-        menu_probes.append({"address": f"sProcArray+0x{i * 0x6C:X}", "size": 4})
-        menu_probes.append({"address": f"sProcArray+0x{i * 0x6C + 0x30:X}", "size": 4})
-        menu_probes.append({"address": f"sProcArray+0x{i * 0x6C + 0x3D:X}", "size": 1})
+    menu_probes = _build_menu_proc_probes(MAX_PROC_COUNT)
 
     red_probes = [
         {"address": "gPlaySt+0x0E", "size": 1},
