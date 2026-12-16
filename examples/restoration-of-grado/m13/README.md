@@ -19,14 +19,29 @@ completion-evidence verifier (`verify_m13_slice.py`) across
 >   `--verify-authoritative`):** Offline completion-evidence checking validates
 >   schema only and reports `status: "schema_valid_only"`,
 >   `publish_ready_for_closure: false`, `authoritatively_verified: false`,
->   `manual_handoff_verified: false`, and `worktree_cleanup_complete: false`.
->   Closure readiness requires `--verify-authoritative` observing live
->   `origin/master` + GitHub `refs/heads/master`, the exact successful
->   automatic `push` `Build CI` run (`.github/workflows/build.yml`), passing
->   `make remote-completion-check`, closed dependent issues `#316` and
->   `#328`–`#340`, actual GitHub manual-handoff activation and owner-authored
->   (`laqieer`) accepted completion comments, and live all-registered Git
->   worktree reconciliation.
+>   `published_artifact_verified: false`, `manual_handoff_verified: false`, and
+>   `worktree_cleanup_complete: false`. Closure readiness requires
+>   `--verify-authoritative` observing live `origin/master` + GitHub
+>   `refs/heads/master`, the exact successful automatic `push` `Build CI` run
+>   (`.github/workflows/build.yml`), passing `make remote-completion-check`,
+>   all 32 closed dependent issues (`#312`–`#340`, `#369`, `#374`, `#375`),
+>   complete GitHub manual-handoff activation and owner-authored (`laqieer`)
+>   accepted completion comments reconciled across the full chronological
+>   timeline, live all-registered Git worktree reconciliation, and an observed
+>   non-draft published Grado GitHub Release matching the verified package's
+>   manifest and patch SHA-256 identities.
+> - **Published Grado Release Binding (`pending_release_publication`):**
+>   The existing master CI patch publisher (`scripts/modernize/package_ci_patch.sh`)
+>   targets the framework ROM (`build/expansion-modern-all-locales-all-features/release/aapcs/fireemblem8.gba`),
+>   not Restoration of Grado. A local staged package alone never grants closure
+>   readiness: `--verify-authoritative` queries GitHub Releases
+>   (`repos/.../releases`) and holds at `status: "pending_release_publication"`
+>   (`published_artifact_verified: false`, `publish_ready_for_closure: false`)
+>   until a non-draft, non-prerelease GitHub Release at
+>   `target_commitish == master_commit` contains the exact 5 uploaded Grado
+>   assets (`.bps`, `manifest.json`, `SHA256SUMS.txt`, `NOTICES.md`,
+>   `README.md`) whose sizes and SHA-256 digests match the verified local M12
+>   package.
 > - **Production Package & Independently Qualified Target Binding
 >   (`--expected-target-rom`, `pending_qualified_target_binding`):** Verifying
 >   `--package-dir` requires `--base-rom` and delegates directly to M12's
@@ -55,7 +70,14 @@ completion-evidence verifier (`verify_m13_slice.py`) across
 >   the submitted `worktree_cleanup` report — blocking completion
 >   (`status: "pending_worktree_cleanup"`, `publish_ready_for_closure: false`)
 >   if any registered worktree is omitted from the report, contradicts a
->   claimed `removed` status, or is still freshly assessed as `eligible`.
+>   claimed `removed` status, or is still freshly assessed as `eligible`. Any
+>   caller-supplied `"removed"` row not bound to an actual live
+>   `worktree_cleanup.py --apply` execution observed in the same verification
+>   session is classified as `unverified_historical_removal` and blocks
+>   authoritative completion (absence from current inventory proves neither
+>   removal nor `allocated_bytes`); a live read-only assessment where every
+>   registered worktree is freshly confirmed `"retained"` with zero `"removed"`
+>   claims and zero `"eligible"` leftovers passes cleanly.
 > - **Authoritatively Observed Owner Manual Handoff (`pending_manual_handoff`,
 >   `bypassed: false`, `recorded_by_owner: false`):**
 >   1. **Physical GBA hardware / flashcart verification** (`physical_gba_hardware`:
@@ -67,15 +89,25 @@ completion-evidence verifier (`verify_m13_slice.py`) across
 >   [`.github/manual-testing-handoff.json`](../../../.github/manual-testing-handoff.json)
 >   (`waiting-for-manual-testing`). Caller-supplied JSON acceptance fields and
 >   syntactically valid URLs alone never clear the manual hold; clearing it
->   requires `--verify-authoritative` observing BOTH (a) an existing GitHub
+>   requires `--verify-authoritative` observing ALL of: (a) an existing GitHub
 >   completion comment authored by repository owner `laqieer` containing parsed
->   `case_id`, `commit == master_commit`, `outcome: "accepted"`, and nonblank
->   `actual_result`, AND (b) a distinct matching activation comment
->   (`@laqieer`, `merge_hold: true`, `closure_hold: true`) on the same issue/PR
->   matching `case_id` and `commit == master_commit`
->   (`bind_to_activation_fields: ["case_id", "commit"]`). Non-owner comments,
->   404/nonexistent evidence URLs, activation `case_id`/`commit` mismatches,
->   and observed `outcome: "rejected"` comments keep the hold active.
+>   `case_id`, `commit == master_commit`, `outcome: "accepted"`, nonblank
+>   `actual_result`, and a valid same-repo/attachment `evidence_url` directly
+>   inside the completion comment body; (b) a distinct preceding activation
+>   comment on the same issue/PR satisfying the **complete**
+>   `.github/manual-testing-handoff.json` activation schema (`@laqieer`,
+>   `case_id`, `commit == master_commit`, distinct normalized
+>   `positive_artifact_path`/`control_artifact_path` and distinct
+>   `positive_artifact_sha256`/`control_artifact_sha256`, `environment`,
+>   `clean_state`, numbered `steps`, `expected`, `requested_judgment`,
+>   `merge_hold: true`, `closure_hold: true`); AND (c) chronological
+>   reconciliation across all timeline comments on that issue/PR (including when
+>   an explicit activation URL is supplied) proving no subsequent owner
+>   `outcome: "rejected"` comment for `(case_id, commit)` overrode an earlier
+>   acceptance. Non-owner comments, 404/nonexistent URLs, omitted observed
+>   `evidence_url`, incomplete activations or identical positive/control artifact
+>   identities, activation `case_id`/`commit` mismatches, and later owner
+>   rejections all keep the hold active.
 > - **Linguistic QA Provenance (`#534`):** Full-corpus `TEST-I18N-LQA`
 >   (`1,003 × 3 = 3,009` localized strings across `en`, `ja`, `zh-Hans`;
 >   `S1 = 0, S2 = 0`) is **`#534`-authorized independent AI linguistic
@@ -263,7 +295,7 @@ owner autonomous-blocker authorization:
 
 | Stage | Issue(s) | Tester-Facing Case(s) | Scope & Evidence Doc |
 | --- | --- | --- | --- |
-| Foundation / M0A | `#312`, `#315`, `#316`, `#317`–`#324`, `#325`, `#326`, `#327`, `#369` | `TC-GRADO-ALLOCATION-001`, `TC-GRADO-GUIDE-001`, `TC-GRADO-STATE-VALUES-001`, `TC-GRADO-SAVE-COMPAT-001`, `TC-GRADO-SAVE-FLAGS-001`, `TC-GRADO-SAVE-PATHS-001`, `TC-GRADO-CHOICE-CHECKPOINTS-001`, `TC-GRADO-NARRATIVE-001`, `TC-GRADO-NATIVE-VISUALS-001`, `TC-GRADO-CJK-FONTS-001` | Reconciled contracts, 243-symbol native state/guide/save epoch `256`, trilingual source & bindings, `#325` native visuals & early portraits, `#326` FEHRR-first CJK fonts ([`../README.md`](../README.md), [`../assets/README.md`](../assets/README.md), [`../fonts/README.md`](../fonts/README.md), [`../text/README.md`](../text/README.md)) |
+| Foundation / M0A | `#312`, `#313`, `#314`, `#315`, `#316`, `#317`, `#318`, `#319`, `#320`, `#321`, `#322`, `#323`, `#324`, `#325`, `#326`, `#327`, `#369`, `#374`, `#375` | `TC-GRADO-ALLOCATION-001`, `TC-GRADO-GUIDE-001`, `TC-GRADO-STATE-VALUES-001`, `TC-GRADO-SAVE-COMPAT-001`, `TC-GRADO-SAVE-FLAGS-001`, `TC-GRADO-SAVE-PATHS-001`, `TC-GRADO-CHOICE-CHECKPOINTS-001`, `TC-GRADO-NARRATIVE-001`, `TC-GRADO-NATIVE-VISUALS-001`, `TC-GRADO-CJK-FONTS-001` | Reconciled contracts, framework project/message/renderer prerequisites (`#313`, `#314`, `#374`, `#375`), 243-symbol native state/guide/save epoch `256` (`#315`, `#327`, `#369`), trilingual source & bindings (`#316`, `#317`–`#324`), `#325` native visuals & early portraits, `#326` FEHRR-first CJK fonts ([`../README.md`](../README.md), [`../assets/README.md`](../assets/README.md), [`../fonts/README.md`](../fonts/README.md), [`../text/README.md`](../text/README.md)) |
 | M0B | `#328` | `TC-GRADO-M0B-001` | 4-profile builds, CJK render probe, resource budgets & save capacity ([`../m0b/README.md`](../m0b/README.md)) |
 | M1 | `#329` | `TC-GRADO-M1-001` | `CH-00` Prologue + `CH-02` Opening Politics & Choice vertical slice ([`../m1/README.md`](../m1/README.md)) |
 | M2 | `#330` | `TC-GRADO-M2-001` | Early campaign (`CH-01`, `CH-03`, `CH-04`), 4-axis retirement & soft-lock safety ([`../m2/README.md`](../m2/README.md)) |
@@ -294,8 +326,15 @@ remote repository — never assumed from local checks:
 - [ ] **Remote Completion Gate:** `make remote-completion-check` exits `0` on
   clean, pushed `master`.
 - [ ] **Dependent Issue Closure:** Verify terminal completion evidence across
-  `#316` and `#328`–`#340` before closing `#341` (and honor open manual-testing
-  handoff status on `#311`/`#534` unless explicitly recorded by `@laqieer`).
+  all 32 dependent issues (`#312`–`#340`, `#369`, `#374`, `#375`) before
+  closing `#341` (and honor open manual-testing handoff status on `#311`/`#534`
+  unless explicitly recorded by `@laqieer`).
+- [ ] **Published Grado GitHub Release:** Publish a non-draft, non-prerelease
+  GitHub Release targeting the exact `master_commit` containing the 5 Grado
+  package assets (`.bps`, `manifest.json`, `SHA256SUMS.txt`, `NOTICES.md`,
+  `README.md`) matching the verified local M12 package manifest and patch
+  SHA-256 (`scripts/modernize/package_ci_patch.sh` targets the framework ROM,
+  not Restoration of Grado).
 - [ ] **Completed-Worktree Planning & Cleanup:** Follow
   [`docs/workflow-pilot.md#completed-worktree-cleanup`](../../../docs/workflow-pilot.md#completed-worktree-cleanup)
   strictly through `python3 -m scripts.workflow_pilot.worktree_cleanup` — run
@@ -405,15 +444,15 @@ python3 -m unittest discover -s scripts/localization/game_catalog/tests -p 'test
   - `check-manifest` passes with exact 64-hex SHA-256 identities, bit-for-bit BPS roundtrip, authoritative primary/release/AAPCS embedded metadata + `build_commit == git_commit` binding, `save_compat_epoch == 256`, `contingency_required == false`, explicit `package_qualification_mode` / `expected_target_bound` / `release_qualified`, and `0` `artifact_guard.py` findings on `HEAD`.
   - `check-docs` confirms every Grado case from `M0A` through `TC-GRADO-M13-001` is registered and resolves cleanly, all 5 profiles resolve to epoch `256`, and `NOTICES.md` / `m13/README.md` match actual font (`7,829` glyphs: `7,806` FEHRR + `23` FEBuilderGBA fallback) and portrait (`31` packages: `4` aliases + `27` generated including `CHAR-ODO`, `CHAR-PERRIN`, `CHAR-RODERICH`, `CHAR-INGRID`) manifests.
   - `check-worktree` executes `worktree_cleanup.py` in `dry-run` mode only, retains active/coordinator workspaces with explicit reasons, and emits zero fabricated freed-byte totals.
-  - `check-completion` / `check-all` returns explicit `"status": "pending_master_merge"` pre-merge, `"schema_valid_only"` (`publish_ready_for_closure: false`, `manual_handoff_verified: false`, `worktree_cleanup_complete: false`) for offline caller JSON without authoritative observation, `"pending_worktree_cleanup"` when any registered worktree is omitted from the report or freshly assessed as `eligible`, `"pending_manual_handoff"` until both `physical_gba_hardware` and `human_visual_audio_ux` have authoritatively observed `laqieer`-authored accepted completion comments matched to activation comments (`case_id` & `commit == master_commit`), `"pending_qualified_target_binding"` (`expected_target_bound: false`, `release_qualified: false`) when `--expected-target-rom` is omitted on a production package, `"pending_production_package"` (`release_qualified: false`) for synthetic/metadata-only/unstaged/wrong-commit packages, and `"status": "complete"` (`publish_ready_for_closure: true`, `release_qualified: true`, `expected_target_bound: true`, `authoritatively_verified: true`) **only** when every live authoritative delivery, owner manual-handoff comment, all-registered worktree reconciliation, and exact-master target-bound production-package gate passes.
+  - `check-completion` / `check-all` returns explicit `"status": "pending_master_merge"` pre-merge, `"schema_valid_only"` (`publish_ready_for_closure: false`, `published_artifact_verified: false`, `manual_handoff_verified: false`, `worktree_cleanup_complete: false`) for offline caller JSON without authoritative observation, `"pending_worktree_cleanup"` when any registered worktree is omitted from the report, freshly assessed as `eligible`, or claims an unobserved `"removed"` row (`unverified_historical_removal`), `"pending_manual_handoff"` until both `physical_gba_hardware` and `human_visual_audio_ux` have authoritatively observed `laqieer`-authored accepted completion comments (with valid `evidence_url` inside the comment itself) matched to complete `.github/manual-testing-handoff.json` activation comments and reconciled chronologically across the full timeline with zero later owner rejections, `"pending_authoritative_delivery"` when `origin/master`, Build CI, `remote-completion-check`, or any of the 32 dependent issues (`#312`–`#340`, `#369`, `#374`, `#375`) is not green/closed, `"pending_qualified_target_binding"` (`expected_target_bound: false`, `release_qualified: false`) when `--expected-target-rom` is omitted on a production package, `"pending_production_package"` (`release_qualified: false`) for synthetic/metadata-only/unstaged/wrong-commit packages, `"pending_release_publication"` (`published_artifact_verified: false`, `publish_ready_for_closure: false`) when no non-draft published Grado GitHub Release at `target_commitish == master_commit` matches the verified package's 5 assets and SHA-256 digests, and `"status": "complete"` (`publish_ready_for_closure: true`, `published_artifact_verified: true`, `release_qualified: true`, `expected_target_bound: true`, `authoritatively_verified: true`) **only** when every gate passes.
 - **Negative controls:**
   - `--package-dir` fails closed when `--base-rom` is missing, when a required file (`.bps`, `NOTICES.md`) is missing, when an extra/restricted file (`extra.gba`) is present, or when `--expected-target-rom` bytes differ from the BPS-reconstructed ROM; a self-consistent production package with an unverified/invalid target ROM and omitted `--expected-target-rom` stays `release_qualified: false` (`pending_qualified_target_binding`).
   - Committing a restricted `.gba`/`.bps`/`.elf` binary in a temporary Git repo fails `check_m13_artifact_guard` (`M13VerificationError` via `scripts/artifact_guard.py`).
   - Corrupted BPS bytes, mismatched ROM/patch SHA-256, `save_compat_epoch != 256`, or `contingency_required == true` fails `verify_m13_release_manifest` loudly.
-  - Omitted or `null` `worktree_cleanup` fails loudly; in authoritative mode, evidence JSON listing only the coordinator while another registered worktree exists is rejected (`pending_worktree_cleanup`), and any live registered worktree freshly assessed as `eligible` blocks completion even if omitted from the evidence JSON; active, dirty, or ambiguous worktrees marked `eligible`/`removed` fail `validate_worktree_cleanup_plan` loudly.
-  - Caller-supplied post-merge JSON alone never returns `complete`, `publish_ready_for_closure: true`, `manual_handoff_verified: true`, or `worktree_cleanup_complete: true` (returns `schema_valid_only`); mismatched authoritative `origin/master` SHA, non-green `Build CI` run, failed `make remote-completion-check`, or still-open dependent issue blocks completion (`pending_authoritative_delivery`).
-  - Unrecorded (`recorded_by_owner: false`), rejected (`outcome: "rejected"`), commit-mismatched, blank-result, or bare issue-URL `evidence_url` manual-handoff evidence holds completion (`pending_manual_handoff`, `publish_ready_for_closure: false`); in authoritative mode, non-owner (`author != "laqieer"`) completion comments, nonexistent/404 `evidence_url` comments, completion `case_id`/`commit` mismatching the activation comment, and observed `outcome: "rejected"` comments all keep the manual hold active; `bypassed: true` or agent hardware claims fail loudly.
-  - Synthetic base ROMs, synthetic fixtures, metadata-only `--manifest` checks, missing `--package-dir`, missing `--expected-target-rom`, and packages/targets with `git_commit != master_commit` or `build_commit != master_commit` all keep `release_qualified: false` and `publish_ready_for_closure: false`.
+  - Omitted or `null` `worktree_cleanup` fails loudly; in authoritative mode, evidence JSON listing only the coordinator while another registered worktree exists is rejected (`pending_worktree_cleanup`), any live registered worktree freshly assessed as `eligible` blocks completion even if omitted from the evidence JSON, and any caller-supplied `"removed"` row not bound to a live `worktree_cleanup.py --apply` observation is rejected as `unverified_historical_removal`; active, dirty, or ambiguous worktrees marked `eligible`/`removed` fail `validate_worktree_cleanup_plan` loudly.
+  - Caller-supplied post-merge JSON alone never returns `complete`, `publish_ready_for_closure: true`, `published_artifact_verified: true`, `manual_handoff_verified: true`, or `worktree_cleanup_complete: true` (returns `schema_valid_only`); mismatched authoritative `origin/master` SHA, non-green `Build CI` run, failed `make remote-completion-check`, or any still-open foundational or milestone dependent issue (e.g. `#317`, `#325`, `#340`, `#375`) blocks completion (`pending_authoritative_delivery`).
+  - Unrecorded (`recorded_by_owner: false`), rejected (`outcome: "rejected"`), commit-mismatched, blank-result, or bare issue-URL `evidence_url` manual-handoff evidence holds completion (`pending_manual_handoff`, `publish_ready_for_closure: false`); in authoritative mode, incomplete activation comments (missing artifact identities, `environment`, `clean_state`, numbered `steps`, `expected`, or `requested_judgment`, or sharing identical positive/control artifact SHA-256/path), owner completion comments omitting `evidence_url`, non-owner (`author != "laqieer"`) completion comments, nonexistent/404 comment URLs, activation `case_id`/`commit` mismatches, and any later owner `"rejected"` comment on the same timeline (both automatic activation discovery and explicit activation URL) all keep the manual hold active; `bypassed: true` or agent hardware claims fail loudly.
+  - Synthetic base ROMs, synthetic fixtures, metadata-only `--manifest` checks, missing `--package-dir`, missing `--expected-target-rom`, and packages/targets with `git_commit != master_commit` or `build_commit != master_commit` keep `release_qualified: false` and `publish_ready_for_closure: false`; a locally staged target-bound production package with no observed published Grado GitHub Release, a draft release, a wrong `target_commitish`, or a release whose `.bps` patch or `manifest.json` SHA-256 differs from the verified package stays `published_artifact_verified: false` and `status: "pending_release_publication"`.
   - Missing/empty/placeholder retrospective sections or fabricated freed-byte fields (`freed_bytes` / `total_freed_bytes`) fail loudly.
 - **Dependencies & conflicts:** Stacked on M12 (`#340`), isolated under `examples/restoration-of-grado/` and tests/docs registries; reuses existing `examples/restoration-of-grado/m12/verify_m12_slice.py`, `scripts/modernize/bps_patch.py`, `scripts/modernize/patch_release.py`, `scripts/artifact_guard.py`, `scripts/check_docs.py`, and `scripts/workflow_pilot/worktree_cleanup.py` without altering `FE8_PROJECT=default` or CI workflows.
 - **Automation mapping:** Automated end-to-end by `examples/restoration-of-grado/m13/verify_m13_slice.py` and `scripts/localization/game_catalog/tests/test_grado_m13_publish.py`.
