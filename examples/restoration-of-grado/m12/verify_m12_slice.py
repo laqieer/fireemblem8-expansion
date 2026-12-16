@@ -666,6 +666,25 @@ def _scan_text_for_forbidden_content(name: str, text: str) -> None:
             )
 
 
+def _normalize_embedded_metadata(embedded: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        k: (v.hex() if isinstance(v, (bytes, bytearray)) else v)
+        for k, v in embedded.items()
+    }
+
+
+def _with_embedded_build_commit(rom_bytes: bytes, new_commit: str) -> bytes:
+    """Return a copy of rom_bytes with its embedded ExpansionMetadata.build_commit replaced."""
+    meta_off = vrh.find_expansion_metadata(rom_bytes)
+    raw = rom_bytes[meta_off : meta_off + vrh.EXPANSION_METADATA_STRUCT.size]
+    fields = list(vrh.EXPANSION_METADATA_STRUCT.unpack(raw))
+    commit_idx = vrh.EXPANSION_METADATA_FIELDS.index("build_commit")
+    fields[commit_idx] = new_commit.encode("ascii").ljust(41, b"\x00")[:41]
+    out = bytearray(rom_bytes)
+    out[meta_off : meta_off + vrh.EXPANSION_METADATA_STRUCT.size] = vrh.EXPANSION_METADATA_STRUCT.pack(*fields)
+    return bytes(out)
+
+
 def stage_m12_rc_package(
     base_bytes: bytes,
     target_bytes: bytes,
@@ -715,8 +734,19 @@ def stage_m12_rc_package(
         ):
             raise M12VerificationError(f"RC target GBA header mismatch: {hdr}")
         embedded = vrh.parse_expansion_metadata(target_bytes)
+        embedded_commit = embedded.get("build_commit")
+        if not isinstance(embedded_commit, str) or embedded_commit != git_commit:
+            raise M12VerificationError(
+                f"RC target embedded build_commit={embedded_commit!r} does not match "
+                f"package git_commit={git_commit!r}"
+            )
         if expected_metadata is not None:
-            vrh.verify_expansion_metadata(target_bytes, expected_metadata)
+            if "build_commit" in expected_metadata and expected_metadata["build_commit"] != git_commit:
+                raise M12VerificationError(
+                    f"RC expected_metadata build_commit={expected_metadata['build_commit']!r} "
+                    f"does not match package git_commit={git_commit!r}"
+                )
+            vrh.verify_expansion_metadata(target_bytes, {**expected_metadata, "build_commit": git_commit})
     except (patch_release.PatchReleaseError, vrh.ExpansionMetadataError) as err:
         raise M12VerificationError(f"RC target metadata check failed: {err}") from err
 
@@ -733,7 +763,7 @@ def stage_m12_rc_package(
     target_digest = patch_release.sha256(target_bytes)
     base_digest = patch_release.sha256(base_bytes)
 
-    embedded_json = {k: (v.hex() if isinstance(v, (bytes, bytearray)) else v) for k, v in embedded.items()}
+    embedded_json = _normalize_embedded_metadata(embedded)
     manifest: dict[str, Any] = {
         "schema_version": 1,
         "project": "restoration-of-grado",
@@ -887,6 +917,7 @@ def verify_m12_rc_package(
         "save_compat_epoch": RC_SAVE_COMPAT_EPOCH,
         "msg_count": RC_EXPECTED_MSG_COUNT,
         "contingency_required": False,
+        "target_rom_title": RC_ROM_TITLE,
         "patch_filename": RC_PATCH_FILENAME,
         "patch_producer": bps_patch.IDENTITY,
         "allowed_files": sorted(RC_ALLOWED_PACKAGE_FILES),
@@ -939,13 +970,32 @@ def verify_m12_rc_package(
     # Verify reconstructed ROM's GBA header and embedded ExpansionMetadata
     try:
         hdr = patch_release._header(reconstructed)
-        if hdr["title"] != RC_ROM_TITLE or hdr["checksum"] != hdr["computed_checksum"]:
+        if (
+            hdr["title"] != RC_ROM_TITLE
+            or hdr["game_code"] != patch_release.BASE_GAME_CODE
+            or hdr["maker_code"] != patch_release.BASE_MAKER_CODE
+            or hdr["fixed_byte"] != patch_release.BASE_FIXED_BYTE
+            or hdr["checksum"] != hdr["computed_checksum"]
+        ):
             raise M12VerificationError(f"TEST-COPYRIGHT-PACKAGING: reconstructed ROM header invalid: {hdr}")
         emb = vrh.parse_expansion_metadata(reconstructed)
         if emb["rom_size_bytes"] != RC_ROM_SIZE_BYTES or emb["enabled_locale_mask"] != 0x07 or emb["default_locale_id"] != 0:
             raise M12VerificationError(f"TEST-COPYRIGHT-PACKAGING: reconstructed ROM metadata mismatch: {emb}")
     except (patch_release.PatchReleaseError, vrh.ExpansionMetadataError) as err:
         raise M12VerificationError(f"TEST-COPYRIGHT-PACKAGING: reconstructed ROM verification failed: {err}") from err
+
+    reconstructed_metadata = _normalize_embedded_metadata(emb)
+    manifest_embedded = manifest.get("embedded_metadata")
+    if not isinstance(manifest_embedded, dict) or not manifest_embedded or manifest_embedded != reconstructed_metadata:
+        raise M12VerificationError(
+            "TEST-COPYRIGHT-PACKAGING: manifest.embedded_metadata missing, empty, or does not match "
+            "reconstructed ROM embedded metadata"
+        )
+    if reconstructed_metadata.get("build_commit") != commit_val:
+        raise M12VerificationError(
+            f"TEST-COPYRIGHT-PACKAGING: reconstructed ROM embedded build_commit="
+            f"{reconstructed_metadata.get('build_commit')!r} does not match manifest.git_commit={commit_val!r}"
+        )
 
     return manifest, reconstructed
 
@@ -1181,6 +1231,10 @@ def check_m12_patch_packaging_and_copyright(
         target_bytes = _make_synthetic_primary_target(repo_root, commit)
         msg_count = RC_EXPECTED_MSG_COUNT
     else:
+        if boot_patched_rom and not p_elf.is_file():
+            raise M12VerificationError(
+                f"missing primary ELF required for patched ROM live boot verification: {p_elf}"
+            )
         target_bytes = p_rom.read_bytes()
         msg_count = RC_EXPECTED_MSG_COUNT
         if p_elf.is_file():
@@ -1200,7 +1254,7 @@ def check_m12_patch_packaging_and_copyright(
         project_profile="primary",
     )
     exp_meta = ident.to_dict()
-    exp_meta.pop("build_commit", None)
+    exp_meta["build_commit"] = commit
 
     syn_base, syn_contract = make_synthetic_fe8u_base()
     build_dir = repo_root / "build"
@@ -1234,33 +1288,44 @@ def check_m12_patch_packaging_and_copyright(
         )
 
         # Live libmGBA boot of the BPS-roundtripped patched ROM!
-        if boot_patched_rom and using_real_rom and p_elf.is_file():
+        if boot_patched_rom and using_real_rom:
+            if not p_elf.is_file():
+                raise M12VerificationError(
+                    f"missing primary ELF required for patched ROM live boot verification: {p_elf}"
+                )
             patched_path = td / "roundtripped_primary.gba"
             patched_path.write_bytes(reconstructed_syn)
-            boot_report = _boot_patched_rom_smoke(patched_path, p_elf, repo_root)
+            try:
+                boot_report = _boot_patched_rom_smoke(patched_path, p_elf, repo_root)
+            finally:
+                patched_path.unlink(missing_ok=True)
 
         # 2. Optional real FE8U rev-0 base ROM roundtrip (never logs/copies/commits path or bytes!)
         real_base = _discover_optional_real_fe8u_base(repo_root, explicit_base=explicit_base_rom)
         if real_base is not None:
             real_pkg_dir = td / "rc-package-fe8u"
-            real_manifest = stage_m12_rc_package(
-                real_base,
-                target_bytes,
-                real_pkg_dir,
-                repo_root=repo_root,
-                contract=patch_release.FE8U_REV0,
-                base_mode="fe8u-rev0",
-                commit=commit,
-                msg_count=msg_count,
-                expected_metadata=exp_meta,
-            )
-            real_base_report = {
-                "tested": True,
-                "base_contract": "FE8U_REV0",
-                "patch_size_bytes": real_manifest["patch_size_bytes"],
-                "patch_sha256": real_manifest["patch_sha256"],
-                "target_roundtrip_exact": True,
-            }
+            try:
+                real_manifest = stage_m12_rc_package(
+                    real_base,
+                    target_bytes,
+                    real_pkg_dir,
+                    repo_root=repo_root,
+                    contract=patch_release.FE8U_REV0,
+                    base_mode="fe8u-rev0",
+                    commit=commit,
+                    msg_count=msg_count,
+                    expected_metadata=exp_meta,
+                )
+                real_base_report = {
+                    "tested": True,
+                    "base_contract": "FE8U_REV0",
+                    "patch_size_bytes": real_manifest["patch_size_bytes"],
+                    "patch_sha256": real_manifest["patch_sha256"],
+                    "target_rom_sha256": real_manifest["target_rom_sha256"],
+                    "target_roundtrip_exact": True,
+                }
+            finally:
+                shutil.rmtree(real_pkg_dir, ignore_errors=True)
 
         # 3. Negative Control 1: Corrupt 1 byte inside staged .bps -> CRC32 / roundtrip fails loudly!
         bps_bytes = (pkg_dir / RC_PATCH_FILENAME).read_bytes()
@@ -1286,45 +1351,111 @@ def check_m12_patch_packaging_and_copyright(
         # 5. Negative Control 3a: Injecting a .gba file into staged package fails loudly!
         pkg_gba = td / "neg-gba"
         shutil.copytree(pkg_dir, pkg_gba)
-        fake_rom = bytearray(0xC0)
-        fake_rom[4:20] = artifact_guard.GBA_LOGO_PREFIX
-        fake_rom[0xB2] = 0x96
-        (pkg_gba / "forbidden.gba").write_bytes(bytes(fake_rom))
         try:
-            verify_m12_rc_package(syn_base, pkg_gba, repo_root=repo_root, contract=syn_contract)
-        except M12VerificationError as err:
-            negative_controls["inject_gba_file"] = str(err)
-        else:
-            raise M12VerificationError("negative control inject_gba_file unexpectedly passed!")
+            fake_rom = bytearray(0xC0)
+            fake_rom[4:20] = artifact_guard.GBA_LOGO_PREFIX
+            fake_rom[0xB2] = 0x96
+            (pkg_gba / "forbidden.gba").write_bytes(bytes(fake_rom))
+            try:
+                verify_m12_rc_package(syn_base, pkg_gba, repo_root=repo_root, contract=syn_contract)
+            except M12VerificationError as err:
+                negative_controls["inject_gba_file"] = str(err)
+            else:
+                raise M12VerificationError("negative control inject_gba_file unexpectedly passed!")
+        finally:
+            shutil.rmtree(pkg_gba, ignore_errors=True)
 
         # 6. Negative Control 3b: Injecting a .bios file into staged package fails loudly!
         pkg_bios = td / "neg-bios"
         shutil.copytree(pkg_dir, pkg_bios)
-        (pkg_bios / "gba.bios").write_bytes(b"\x00" * 64)
         try:
-            verify_m12_rc_package(syn_base, pkg_bios, repo_root=repo_root, contract=syn_contract)
-        except M12VerificationError as err:
-            negative_controls["inject_bios_file"] = str(err)
-        else:
-            raise M12VerificationError("negative control inject_bios_file unexpectedly passed!")
+            (pkg_bios / "gba.bios").write_bytes(b"\x00" * 64)
+            try:
+                verify_m12_rc_package(syn_base, pkg_bios, repo_root=repo_root, contract=syn_contract)
+            except M12VerificationError as err:
+                negative_controls["inject_bios_file"] = str(err)
+            else:
+                raise M12VerificationError("negative control inject_bios_file unexpectedly passed!")
+        finally:
+            shutil.rmtree(pkg_bios, ignore_errors=True)
 
         # 7. Negative Control 3c: Injecting a secret token into README.md (even with updated SHA256SUMS!) fails loudly!
         pkg_sec = td / "neg-secret"
         shutil.copytree(pkg_dir, pkg_sec)
-        synth_token = "ghp_" + ("A1b2C3d4E5" * 4)
-        (pkg_sec / "README.md").write_text(
-            (pkg_sec / "README.md").read_text(encoding="utf-8") + f"\nLeaked: {synth_token}\n",
-            encoding="utf-8",
-        )
-        (pkg_sec / "SHA256SUMS.txt").write_bytes(_format_sha256sums(pkg_sec))
         try:
-            verify_m12_rc_package(syn_base, pkg_sec, repo_root=repo_root, contract=syn_contract)
-        except M12VerificationError as err:
-            negative_controls["inject_secret_token"] = str(err)
-        else:
-            raise M12VerificationError("negative control inject_secret_token unexpectedly passed!")
+            synth_token = "ghp_" + ("A1b2C3d4E5" * 4)
+            (pkg_sec / "README.md").write_text(
+                (pkg_sec / "README.md").read_text(encoding="utf-8") + f"\nLeaked: {synth_token}\n",
+                encoding="utf-8",
+            )
+            (pkg_sec / "SHA256SUMS.txt").write_bytes(_format_sha256sums(pkg_sec))
+            try:
+                verify_m12_rc_package(syn_base, pkg_sec, repo_root=repo_root, contract=syn_contract)
+            except M12VerificationError as err:
+                negative_controls["inject_secret_token"] = str(err)
+            else:
+                raise M12VerificationError("negative control inject_secret_token unexpectedly passed!")
+        finally:
+            shutil.rmtree(pkg_sec, ignore_errors=True)
 
-        # 8. Negative Control 4: scripts/artifact_guard.py on HEAD + disposable git injection!
+        # 8. Negative Control 3d: Older/mismatched embedded build_commit rejected before BPS creation!
+        stale_commit = "0" * 40 if commit != "0" * 40 else "1" * 40
+        stale_target = _with_embedded_build_commit(target_bytes, stale_commit)
+        pkg_stale = td / "neg-stale-commit"
+        try:
+            stage_m12_rc_package(
+                syn_base,
+                stale_target,
+                pkg_stale,
+                repo_root=repo_root,
+                contract=syn_contract,
+                base_mode="synthetic-16m-ci-control",
+                commit=commit,
+                msg_count=msg_count,
+                expected_metadata=exp_meta,
+            )
+        except M12VerificationError as err:
+            if pkg_stale.exists():
+                raise M12VerificationError("negative control stale_build_commit_target created staging dir!")
+            negative_controls["stale_build_commit_target"] = str(err)
+        else:
+            raise M12VerificationError("negative control stale_build_commit_target unexpectedly passed!")
+
+        # 9. Negative Control 3e: Clearing manifest.embedded_metadata (even with refreshed SHA256SUMS!) fails audit!
+        pkg_empty_meta = td / "neg-empty-embedded-meta"
+        shutil.copytree(pkg_dir, pkg_empty_meta)
+        try:
+            bad_manifest = dict(manifest)
+            bad_manifest["embedded_metadata"] = {}
+            (pkg_empty_meta / "manifest.json").write_bytes(patch_release.canonical_json(bad_manifest))
+            (pkg_empty_meta / "SHA256SUMS.txt").write_bytes(_format_sha256sums(pkg_empty_meta))
+            try:
+                verify_m12_rc_package(syn_base, pkg_empty_meta, repo_root=repo_root, contract=syn_contract)
+            except M12VerificationError as err:
+                negative_controls["manifest_embedded_metadata_cleared"] = str(err)
+            else:
+                raise M12VerificationError("negative control manifest_embedded_metadata_cleared unexpectedly passed!")
+        finally:
+            shutil.rmtree(pkg_empty_meta, ignore_errors=True)
+
+        # 10. Negative Control 3f: Unrelated valid manifest.git_commit (even with refreshed SHA256SUMS!) fails audit!
+        pkg_bad_commit = td / "neg-bad-manifest-commit"
+        shutil.copytree(pkg_dir, pkg_bad_commit)
+        try:
+            bad_manifest = dict(manifest)
+            bad_manifest["git_commit"] = stale_commit
+            (pkg_bad_commit / "manifest.json").write_bytes(patch_release.canonical_json(bad_manifest))
+            (pkg_bad_commit / "SHA256SUMS.txt").write_bytes(_format_sha256sums(pkg_bad_commit))
+            try:
+                verify_m12_rc_package(syn_base, pkg_bad_commit, repo_root=repo_root, contract=syn_contract)
+            except M12VerificationError as err:
+                negative_controls["manifest_git_commit_mismatch"] = str(err)
+            else:
+                raise M12VerificationError("negative control manifest_git_commit_mismatch unexpectedly passed!")
+        finally:
+            shutil.rmtree(pkg_bad_commit, ignore_errors=True)
+
+        # 11. Negative Control 4: scripts/artifact_guard.py on HEAD + disposable git injection!
         art_guard_report = _verify_artifact_guard_negative_control(repo_root)
 
     return {
@@ -2040,6 +2171,160 @@ def check_m12_regression_suite(
     }
 
 
+def verify_m12_cross_check_rom_hashes(
+    reproducible_build: Mapping[str, Any],
+    copyright_packaging: Mapping[str, Any],
+    rom_space_and_save_compat: Mapping[str, Any],
+    regression_suite: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Bind packaging, capacity, and regression primary ROM SHA-256 digests to the
+    reproducible build result so check-all fails closed if the packaged/tested ROM
+    diverges from the reproducible outputs (including under --two-fresh-roots)."""
+
+    def _require_sha256(value: Any, label: str) -> str:
+        if not isinstance(value, str) or len(value) != 64 or any(c not in "0123456789abcdef" for c in value):
+            raise M12VerificationError(f"check-all ROM hash binding: invalid or missing {label}: {value!r}")
+        return value
+
+    repro_a = _require_sha256(reproducible_build.get("rom_a_sha256"), "reproducible_build.rom_a_sha256")
+    repro_b = _require_sha256(reproducible_build.get("rom_b_sha256"), "reproducible_build.rom_b_sha256")
+    if repro_a != repro_b:
+        raise M12VerificationError(
+            f"check-all ROM hash binding: reproducible_build.rom_a_sha256={repro_a} != rom_b_sha256={repro_b}"
+        )
+
+    for pt_key in ("pt_load_binding_a", "pt_load_binding_b"):
+        pt = reproducible_build.get(pt_key)
+        if pt is not None:
+            pt_sha = _require_sha256(pt.get("rom_sha256"), f"reproducible_build.{pt_key}.rom_sha256")
+            if pt_sha != repro_a:
+                raise M12VerificationError(
+                    f"check-all ROM hash binding: reproducible_build.{pt_key}.rom_sha256={pt_sha} != {repro_a}"
+                )
+
+    syn_pkg = copyright_packaging.get("synthetic_base_package")
+    pkg_sha = _require_sha256(
+        syn_pkg.get("target_rom_sha256") if isinstance(syn_pkg, Mapping) else None,
+        "copyright_packaging.synthetic_base_package.target_rom_sha256",
+    )
+
+    primary_cap = rom_space_and_save_compat.get("primary")
+    cap_sha = _require_sha256(
+        primary_cap.get("rom_sha256") if isinstance(primary_cap, Mapping) else None,
+        "rom_space_and_save_compat.primary.rom_sha256",
+    )
+    if isinstance(primary_cap, Mapping) and primary_cap.get("pt_load_binding") is not None:
+        cap_pt_sha = _require_sha256(
+            primary_cap["pt_load_binding"].get("rom_sha256"),
+            "rom_space_and_save_compat.primary.pt_load_binding.rom_sha256",
+        )
+        if cap_pt_sha != cap_sha:
+            raise M12VerificationError(
+                f"check-all ROM hash binding: rom_space_and_save_compat.primary.pt_load_binding.rom_sha256="
+                f"{cap_pt_sha} != {cap_sha}"
+            )
+
+    reg_sha = _require_sha256(
+        regression_suite.get("patched_rom_sha256"),
+        "regression_suite.patched_rom_sha256",
+    )
+
+    mismatches: list[str] = []
+    for label, actual in (
+        ("copyright_packaging", pkg_sha),
+        ("rom_space_and_save_compat.primary", cap_sha),
+        ("regression_suite", reg_sha),
+    ):
+        if actual != repro_a:
+            mismatches.append(f"{label}={actual} != reproducible_build={repro_a}")
+
+    real_base_pkg = copyright_packaging.get("real_fe8u_base_package")
+    if isinstance(real_base_pkg, Mapping) and real_base_pkg.get("tested"):
+        real_pkg_sha = _require_sha256(
+            real_base_pkg.get("target_rom_sha256"),
+            "copyright_packaging.real_fe8u_base_package.target_rom_sha256",
+        )
+        if real_pkg_sha != repro_a:
+            mismatches.append(
+                f"copyright_packaging.real_fe8u_base_package={real_pkg_sha} != reproducible_build={repro_a}"
+            )
+
+    if mismatches:
+        raise M12VerificationError(
+            "check-all ROM hash mismatch against reproducible build output: " + "; ".join(mismatches)
+        )
+
+    return {
+        "bound_rom_sha256": repro_a,
+        "reproducible_build_rom_a_sha256": repro_a,
+        "reproducible_build_rom_b_sha256": repro_b,
+        "copyright_packaging_target_rom_sha256": pkg_sha,
+        "rom_space_and_save_compat_primary_rom_sha256": cap_sha,
+        "regression_suite_patched_rom_sha256": reg_sha,
+        "all_equal": True,
+    }
+
+
+def check_m12_all(
+    repo_root: Path = REPO_ROOT,
+    *,
+    two_fresh_roots: bool = False,
+    explicit_base_rom: Path | None = None,
+    jobs: int | None = None,
+    primary_rom: Path | None = None,
+    primary_elf: Path | None = None,
+    reference_rom: Path | None = None,
+    reference_elf: Path | None = None,
+) -> dict[str, Any]:
+    """Run all M12 RC qualification checks and require packaging, capacity, and regression
+    ROM SHA-256 hashes to match the reproducible build output before returning success."""
+    repro = check_m12_reproducible_build(
+        repo_root,
+        rom_a=None if two_fresh_roots else primary_rom,
+        elf_a=None if two_fresh_roots else primary_elf,
+        rebuild_second_root=not two_fresh_roots,
+        rebuild_two_fresh_roots=two_fresh_roots,
+        jobs=jobs,
+    )
+    repro_neg = check_m12_reproducible_build_negative_controls(
+        repo_root,
+        primary_rom=primary_rom,
+        primary_elf=primary_elf,
+    )
+    packaging = check_m12_patch_packaging_and_copyright(
+        repo_root,
+        primary_rom=primary_rom,
+        primary_elf=primary_elf,
+        explicit_base_rom=explicit_base_rom,
+    )
+    space_save = check_m12_rom_space_and_save_compat(
+        repo_root,
+        primary_rom=primary_rom,
+        primary_elf=primary_elf,
+        reference_rom=reference_rom,
+        reference_elf=reference_elf,
+    )
+    regression = check_m12_regression_suite(
+        repo_root,
+        primary_rom=primary_rom,
+        primary_elf=primary_elf,
+    )
+    rom_hash_binding = verify_m12_cross_check_rom_hashes(
+        repro, packaging, space_save, regression
+    )
+    return {
+        "status": "ok",
+        "release_qualification_status": RC_RELEASE_QUALIFICATION_STATUS,
+        "rom_hash_binding": rom_hash_binding,
+        "reproducible_build": repro,
+        "reproducible_negative_controls": repro_neg,
+        "copyright_packaging": packaging,
+        "rom_space_and_save_compat": space_save,
+        "regression_suite": regression,
+        "beta_manual_criteria_status": BETA_MANUAL_CRITERIA_STATUS,
+    }
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Restoration of Grado M12 (#340) RC Packaging & Regression Verifier")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -2050,6 +2335,13 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     p_pkg = sub.add_parser("check-packaging", help="Run TEST-COPYRIGHT-PACKAGING + BPS roundtrip + all negative controls")
     p_pkg.add_argument("--base-rom", type=Path, default=None, help="Optional local legal FE8U rev-0 base ROM (never logged)")
+    p_pkg.add_argument("--primary-rom", type=Path, default=None, help="Override path to built primary ROM")
+    p_pkg.add_argument("--primary-elf", type=Path, default=None, help="Override path to built primary ELF")
+    p_pkg.add_argument(
+        "--skip-live-boot",
+        action="store_true",
+        help="Explicitly skip live libmGBA boot verification of the patched ROM",
+    )
 
     sub.add_parser("check-space-save", help="Run TEST-ROM-SPACE + TEST-SAVE-COMPAT (ELF/PT_LOAD + live patched-ROM SRAM)")
     sub.add_parser("check-regression", help="Run TEST-REGRESSION-SUITE on patched primary ROM + M0B-M11 chain")
@@ -2071,27 +2363,24 @@ def main(argv: Sequence[str] | None = None) -> int:
             "negative_controls": check_m12_reproducible_build_negative_controls(REPO_ROOT),
         }
     elif args.cmd == "check-packaging":
-        out = check_m12_patch_packaging_and_copyright(REPO_ROOT, explicit_base_rom=args.base_rom)
+        out = check_m12_patch_packaging_and_copyright(
+            REPO_ROOT,
+            primary_rom=args.primary_rom,
+            primary_elf=args.primary_elf,
+            explicit_base_rom=args.base_rom,
+            boot_patched_rom=not args.skip_live_boot,
+        )
     elif args.cmd == "check-space-save":
         out = check_m12_rom_space_and_save_compat(REPO_ROOT)
     elif args.cmd == "check-regression":
         out = check_m12_regression_suite(REPO_ROOT)
     else:
-        out = {
-            "status": "ok",
-            "release_qualification_status": RC_RELEASE_QUALIFICATION_STATUS,
-            "reproducible_build": check_m12_reproducible_build(
-                REPO_ROOT,
-                rebuild_second_root=not args.two_fresh_roots,
-                rebuild_two_fresh_roots=args.two_fresh_roots,
-                jobs=args.jobs,
-            ),
-            "reproducible_negative_controls": check_m12_reproducible_build_negative_controls(REPO_ROOT),
-            "copyright_packaging": check_m12_patch_packaging_and_copyright(REPO_ROOT, explicit_base_rom=args.base_rom),
-            "rom_space_and_save_compat": check_m12_rom_space_and_save_compat(REPO_ROOT),
-            "regression_suite": check_m12_regression_suite(REPO_ROOT),
-            "beta_manual_criteria_status": BETA_MANUAL_CRITERIA_STATUS,
-        }
+        out = check_m12_all(
+            REPO_ROOT,
+            two_fresh_roots=args.two_fresh_roots,
+            explicit_base_rom=args.base_rom,
+            jobs=args.jobs,
+        )
 
     print(json.dumps(out, indent=2, ensure_ascii=False))
     return 0

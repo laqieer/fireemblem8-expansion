@@ -6,6 +6,9 @@ import importlib.util
 import pathlib
 import tempfile
 import unittest
+from unittest import mock
+
+from scripts.modernize import patch_release
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[4]
 
@@ -66,6 +69,9 @@ class GradoM12RcPackagingTests(unittest.TestCase):
             "inject_gba_file",
             "inject_bios_file",
             "inject_secret_token",
+            "stale_build_commit_target",
+            "manifest_embedded_metadata_cleared",
+            "manifest_git_commit_mismatch",
         ):
             self.assertIn(key, neg)
             self.assertTrue(neg[key])
@@ -234,6 +240,261 @@ class GradoM12RcPackagingTests(unittest.TestCase):
         self.assertFalse(bm["recorded_by_owner"])
         self.assertFalse(bm["human_native_lqa_claimed"])
         self.assertFalse(bm["physical_hardware_verified_by_agent"])
+
+    def test_m12_packaging_rejects_older_build_commit_rom(self) -> None:
+        head_commit = self.verifier._git_head_sha(REPO_ROOT)
+        older_commit = "0" * 40 if head_commit != "0" * 40 else "1" * 40
+        p_rom = REPO_ROOT / self.verifier.PRIMARY_ROM_REL
+        p_elf = REPO_ROOT / self.verifier.PRIMARY_ELF_REL
+        base_target = (
+            p_rom.read_bytes()
+            if p_rom.is_file()
+            else self.verifier._make_synthetic_primary_target(REPO_ROOT, head_commit)
+        )
+        older_target = self.verifier._with_embedded_build_commit(base_target, older_commit)
+        unknown_target = self.verifier._with_embedded_build_commit(base_target, "unknown")
+
+        build_dir = REPO_ROOT / "build"
+        build_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="grado-m12-older-commit-", dir=build_dir) as tmp:
+            td = pathlib.Path(tmp)
+            older_rom_path = td / "older_primary.gba"
+            older_rom_path.write_bytes(older_target)
+            unknown_rom_path = td / "unknown_primary.gba"
+            unknown_rom_path.write_bytes(unknown_target)
+
+            with self.assertRaisesRegex(self.verifier.M12VerificationError, "build_commit"):
+                self.verifier.check_m12_patch_packaging_and_copyright(
+                    REPO_ROOT,
+                    primary_rom=older_rom_path,
+                    primary_elf=p_elf if p_elf.is_file() else None,
+                    boot_patched_rom=p_elf.is_file(),
+                )
+
+            with self.assertRaisesRegex(self.verifier.M12VerificationError, "build_commit"):
+                self.verifier.check_m12_patch_packaging_and_copyright(
+                    REPO_ROOT,
+                    primary_rom=unknown_rom_path,
+                    primary_elf=p_elf if p_elf.is_file() else None,
+                    boot_patched_rom=False,
+                )
+
+            syn_base, syn_contract = self.verifier.make_synthetic_fe8u_base()
+            pkg_dir = td / "should-not-exist"
+            with self.assertRaisesRegex(self.verifier.M12VerificationError, "build_commit"):
+                self.verifier.stage_m12_rc_package(
+                    syn_base,
+                    older_target,
+                    pkg_dir,
+                    repo_root=REPO_ROOT,
+                    contract=syn_contract,
+                    base_mode="synthetic-16m-ci-control",
+                    commit=head_commit,
+                    expected_metadata=None,
+                )
+            self.assertFalse(pkg_dir.exists())
+
+    def test_m12_package_audit_binds_embedded_metadata_and_git_commit(self) -> None:
+        head_commit = self.verifier._git_head_sha(REPO_ROOT)
+        other_commit = "a" * 40 if head_commit != "a" * 40 else "b" * 40
+        p_rom = REPO_ROOT / self.verifier.PRIMARY_ROM_REL
+        target_bytes = (
+            self.verifier._with_embedded_build_commit(p_rom.read_bytes(), head_commit)
+            if p_rom.is_file()
+            else self.verifier._make_synthetic_primary_target(REPO_ROOT, head_commit)
+        )
+        syn_base, syn_contract = self.verifier.make_synthetic_fe8u_base()
+
+        build_dir = REPO_ROOT / "build"
+        build_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="grado-m12-audit-id-", dir=build_dir) as tmp:
+            pkg_dir = pathlib.Path(tmp) / "rc-pkg"
+            manifest = self.verifier.stage_m12_rc_package(
+                syn_base,
+                target_bytes,
+                pkg_dir,
+                repo_root=REPO_ROOT,
+                contract=syn_contract,
+                base_mode="synthetic-16m-ci-control",
+                commit=head_commit,
+            )
+
+            # (a) Replacing manifest["embedded_metadata"] with {} + refreshing SHA256SUMS MUST fail audit
+            empty_meta_manifest = dict(manifest)
+            empty_meta_manifest["embedded_metadata"] = {}
+            (pkg_dir / "manifest.json").write_bytes(patch_release.canonical_json(empty_meta_manifest))
+            (pkg_dir / "SHA256SUMS.txt").write_bytes(self.verifier._format_sha256sums(pkg_dir))
+            with self.assertRaisesRegex(self.verifier.M12VerificationError, r"manifest\.embedded_metadata"):
+                self.verifier.verify_m12_rc_package(
+                    syn_base, pkg_dir, repo_root=REPO_ROOT, contract=syn_contract
+                )
+
+            # (b) Replacing manifest["git_commit"] with an unrelated valid 40-hex SHA + refreshing SHA256SUMS MUST fail audit
+            bad_commit_manifest = dict(manifest)
+            bad_commit_manifest["git_commit"] = other_commit
+            (pkg_dir / "manifest.json").write_bytes(patch_release.canonical_json(bad_commit_manifest))
+            (pkg_dir / "SHA256SUMS.txt").write_bytes(self.verifier._format_sha256sums(pkg_dir))
+            with self.assertRaisesRegex(self.verifier.M12VerificationError, r"build_commit.*manifest\.git_commit"):
+                self.verifier.verify_m12_rc_package(
+                    syn_base, pkg_dir, repo_root=REPO_ROOT, contract=syn_contract
+                )
+
+            # (c) Replacing BOTH manifest["git_commit"] and manifest["embedded_metadata"]["build_commit"] MUST still fail audit
+            both_bad_manifest = dict(manifest)
+            both_bad_manifest["git_commit"] = other_commit
+            both_bad_manifest["embedded_metadata"] = {
+                **manifest["embedded_metadata"],
+                "build_commit": other_commit,
+            }
+            (pkg_dir / "manifest.json").write_bytes(patch_release.canonical_json(both_bad_manifest))
+            (pkg_dir / "SHA256SUMS.txt").write_bytes(self.verifier._format_sha256sums(pkg_dir))
+            with self.assertRaisesRegex(self.verifier.M12VerificationError, r"manifest\.embedded_metadata"):
+                self.verifier.verify_m12_rc_package(
+                    syn_base, pkg_dir, repo_root=REPO_ROOT, contract=syn_contract
+                )
+
+    def test_m12_packaging_rejects_missing_elf_when_live_boot_requested(self) -> None:
+        head_commit = self.verifier._git_head_sha(REPO_ROOT)
+        p_rom = REPO_ROOT / self.verifier.PRIMARY_ROM_REL
+
+        build_dir = REPO_ROOT / "build"
+        build_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="grado-m12-missing-elf-", dir=build_dir) as tmp:
+            td = pathlib.Path(tmp)
+            if p_rom.is_file():
+                rom_path = p_rom
+            else:
+                rom_path = td / "primary.gba"
+                rom_path.write_bytes(self.verifier._make_synthetic_primary_target(REPO_ROOT, head_commit))
+            missing_elf = td / "missing.elf"
+
+            with self.assertRaisesRegex(self.verifier.M12VerificationError, "missing primary ELF"):
+                self.verifier.check_m12_patch_packaging_and_copyright(
+                    REPO_ROOT,
+                    primary_rom=rom_path,
+                    primary_elf=missing_elf,
+                    boot_patched_rom=True,
+                )
+
+            with self.assertRaisesRegex(self.verifier.M12VerificationError, "missing primary ELF"):
+                self.verifier.main(
+                    [
+                        "check-packaging",
+                        "--primary-rom",
+                        str(rom_path),
+                        "--primary-elf",
+                        str(missing_elf),
+                    ]
+                )
+
+    def test_m12_check_all_binds_rom_hashes_to_reproducible_build(self) -> None:
+        repro_sha = "1" * 64
+        stale_sha = "2" * 64
+
+        repro = {
+            "status": "ok",
+            "mode": "two-independent-fresh-build-roots",
+            "rom_a_sha256": repro_sha,
+            "rom_b_sha256": repro_sha,
+            "pt_load_binding_a": {"rom_sha256": repro_sha},
+            "pt_load_binding_b": {"rom_sha256": repro_sha},
+        }
+        packaging_ok = {
+            "status": "ok",
+            "synthetic_base_package": {"target_rom_sha256": repro_sha},
+            "real_fe8u_base_package": {"tested": False},
+        }
+        capacity_ok = {
+            "status": "ok",
+            "primary": {"rom_sha256": repro_sha, "pt_load_binding": {"rom_sha256": repro_sha}},
+        }
+        regression_ok = {
+            "status": "ok",
+            "patched_rom_sha256": repro_sha,
+        }
+
+        bound = self.verifier.verify_m12_cross_check_rom_hashes(
+            repro, packaging_ok, capacity_ok, regression_ok
+        )
+        self.assertTrue(bound["all_equal"])
+        self.assertEqual(bound["bound_rom_sha256"], repro_sha)
+
+        with self.assertRaisesRegex(self.verifier.M12VerificationError, "copyright_packaging="):
+            self.verifier.verify_m12_cross_check_rom_hashes(
+                repro,
+                {
+                    "status": "ok",
+                    "synthetic_base_package": {"target_rom_sha256": stale_sha},
+                    "real_fe8u_base_package": {"tested": False},
+                },
+                capacity_ok,
+                regression_ok,
+            )
+
+        with self.assertRaisesRegex(self.verifier.M12VerificationError, "real_fe8u_base_package="):
+            self.verifier.verify_m12_cross_check_rom_hashes(
+                repro,
+                {
+                    "status": "ok",
+                    "synthetic_base_package": {"target_rom_sha256": repro_sha},
+                    "real_fe8u_base_package": {"tested": True, "target_rom_sha256": stale_sha},
+                },
+                capacity_ok,
+                regression_ok,
+            )
+
+        with self.assertRaisesRegex(self.verifier.M12VerificationError, r"rom_space_and_save_compat\.primary="):
+            self.verifier.verify_m12_cross_check_rom_hashes(
+                repro,
+                packaging_ok,
+                {"status": "ok", "primary": {"rom_sha256": stale_sha, "pt_load_binding": {"rom_sha256": stale_sha}}},
+                regression_ok,
+            )
+
+        with self.assertRaisesRegex(self.verifier.M12VerificationError, "regression_suite="):
+            self.verifier.verify_m12_cross_check_rom_hashes(
+                repro,
+                packaging_ok,
+                capacity_ok,
+                {"status": "ok", "patched_rom_sha256": stale_sha},
+            )
+
+        stale_packaging = {
+            "status": "ok",
+            "synthetic_base_package": {"target_rom_sha256": stale_sha},
+            "real_fe8u_base_package": {"tested": False},
+        }
+        stale_capacity = {
+            "status": "ok",
+            "primary": {"rom_sha256": stale_sha, "pt_load_binding": {"rom_sha256": stale_sha}},
+        }
+        stale_regression = {"status": "ok", "patched_rom_sha256": stale_sha}
+
+        with (
+            mock.patch.object(self.verifier, "check_m12_reproducible_build", return_value=repro),
+            mock.patch.object(self.verifier, "check_m12_reproducible_build_negative_controls", return_value={}),
+            mock.patch.object(self.verifier, "check_m12_patch_packaging_and_copyright", return_value=stale_packaging),
+            mock.patch.object(self.verifier, "check_m12_rom_space_and_save_compat", return_value=stale_capacity),
+            mock.patch.object(self.verifier, "check_m12_regression_suite", return_value=stale_regression),
+        ):
+            with self.assertRaises(self.verifier.M12VerificationError) as ctx:
+                self.verifier.check_m12_all(REPO_ROOT, two_fresh_roots=True)
+            msg = str(ctx.exception)
+            self.assertIn("copyright_packaging=", msg)
+            self.assertIn("rom_space_and_save_compat.primary=", msg)
+            self.assertIn("regression_suite=", msg)
+
+        with (
+            mock.patch.object(self.verifier, "check_m12_reproducible_build", return_value=repro),
+            mock.patch.object(self.verifier, "check_m12_reproducible_build_negative_controls", return_value={}),
+            mock.patch.object(self.verifier, "check_m12_patch_packaging_and_copyright", return_value=packaging_ok),
+            mock.patch.object(self.verifier, "check_m12_rom_space_and_save_compat", return_value=capacity_ok),
+            mock.patch.object(self.verifier, "check_m12_regression_suite", return_value=regression_ok),
+        ):
+            ok_out = self.verifier.check_m12_all(REPO_ROOT, two_fresh_roots=True)
+            self.assertEqual(ok_out["status"], "ok")
+            self.assertTrue(ok_out["rom_hash_binding"]["all_equal"])
+            self.assertEqual(ok_out["rom_hash_binding"]["bound_rom_sha256"], repro_sha)
 
 
 if __name__ == "__main__":
