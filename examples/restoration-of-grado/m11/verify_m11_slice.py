@@ -63,8 +63,11 @@ from scripts.localization.game_catalog.english_source import (
 )
 from scripts.modernize.expansion_config import load_identity
 from scripts.modernize.verify_rom_header import (
+    EXPANSION_METADATA_STRUCT,
     ExpansionMetadataError,
     RomHeaderError,
+    find_expansion_metadata,
+    parse_expansion_metadata,
     verify_rom_header,
 )
 from scripts.texttools.multilang_codec import build_catalog
@@ -415,6 +418,9 @@ static void silent_log(struct mLogger* l, int c, enum mLogLevel lv, const char* 
 
 struct Range { uint32_t s, e, k; };
 struct MemProbe { uint32_t addr; unsigned size; };
+struct UnitScanSpec { uint32_t addr; unsigned count; };
+struct UnitSnap { uint8_t valid; uint8_t x; uint8_t y; uint8_t hp; uint8_t ai1; uint8_t ai2; };
+struct TileProbeSpec { uint32_t ptr_addr; unsigned x; unsigned y; };
 
 struct PerfCtx {
     struct mCore* core;
@@ -486,6 +492,11 @@ int main(int argc, char** argv) {
     int nrange = 0;
     static struct MemProbe probes[64];
     int nprobe = 0;
+    uint32_t watch_faction_addr = 0;
+    static struct UnitScanSpec uscans[8];
+    int nuscan = 0;
+    static struct TileProbeSpec tprobes[16];
+    int ntprobe = 0;
 
     for (int i = 12; i < argc; ) {
         if (strcmp(argv[i], "--key") == 0 && i + 3 < argc && nrange < 512) {
@@ -499,6 +510,21 @@ int main(int argc, char** argv) {
             probes[nprobe].size = (unsigned)strtoul(argv[i + 2], NULL, 0);
             nprobe++;
             i += 3;
+        } else if (strcmp(argv[i], "--watch-faction") == 0 && i + 1 < argc) {
+            watch_faction_addr = (uint32_t)strtoul(argv[i + 1], NULL, 0);
+            i += 2;
+        } else if (strcmp(argv[i], "--unit-scan") == 0 && i + 2 < argc && nuscan < 8) {
+            uscans[nuscan].addr = (uint32_t)strtoul(argv[i + 1], NULL, 0);
+            uscans[nuscan].count = (unsigned)strtoul(argv[i + 2], NULL, 0);
+            if (uscans[nuscan].count > 64) uscans[nuscan].count = 64;
+            nuscan++;
+            i += 3;
+        } else if (strcmp(argv[i], "--tile-probe") == 0 && i + 3 < argc && ntprobe < 16) {
+            tprobes[ntprobe].ptr_addr = (uint32_t)strtoul(argv[i + 1], NULL, 0);
+            tprobes[ntprobe].x = (unsigned)strtoul(argv[i + 2], NULL, 0);
+            tprobes[ntprobe].y = (unsigned)strtoul(argv[i + 3], NULL, 0);
+            ntprobe++;
+            i += 4;
         } else {
             return 2;
         }
@@ -559,6 +585,13 @@ int main(int argc, char** argv) {
     uint32_t max_vcount = 0;
     uint32_t vals_t0[64] = {0};
     uint32_t vals_t1[64] = {0};
+    uint32_t factions_seen_mask = 0;
+    static struct UnitSnap usnap_t0[8][64];
+    static struct UnitSnap usnap_t1[8][64];
+    memset(usnap_t0, 0, sizeof(usnap_t0));
+    memset(usnap_t1, 0, sizeof(usnap_t1));
+    uint32_t tiles_t0[16] = {0};
+    uint32_t tiles_t1[16] = {0};
 
     for (uint32_t f = 0; f <= t1; f++) {
         uint32_t keys = 0;
@@ -607,8 +640,37 @@ int main(int argc, char** argv) {
             keys_t0 = ctx.keys_read_events;
             for (int p = 0; p < nprobe; p++)
                 vals_t0[p] = read_probe(core, probes[p].addr, probes[p].size);
+            if (watch_faction_addr != 0) {
+                uint8_t fac = (uint8_t)core->busRead8(core, watch_faction_addr);
+                factions_seen_mask |= (1u << ((fac >> 6) & 3u));
+            }
+            for (int s = 0; s < nuscan; s++) {
+                for (unsigned idx = 0; idx < uscans[s].count; idx++) {
+                    uint32_t ubase = uscans[s].addr + idx * 0x48u;
+                    uint32_t pchar = core->busRead32(core, ubase + 0x00u);
+                    uint32_t state = core->busRead32(core, ubase + 0x0Cu);
+                    usnap_t0[s][idx].valid = (pchar != 0 && (state & 0x0001000Cu) == 0) ? 1u : 0u;
+                    usnap_t0[s][idx].x = (uint8_t)core->busRead8(core, ubase + 0x10u);
+                    usnap_t0[s][idx].y = (uint8_t)core->busRead8(core, ubase + 0x11u);
+                    usnap_t0[s][idx].hp = (uint8_t)core->busRead8(core, ubase + 0x13u);
+                    usnap_t0[s][idx].ai1 = (uint8_t)core->busRead8(core, ubase + 0x42u);
+                    usnap_t0[s][idx].ai2 = (uint8_t)core->busRead8(core, ubase + 0x44u);
+                }
+            }
+            for (int tp = 0; tp < ntprobe; tp++) {
+                uint32_t table_ptr = core->busRead32(core, tprobes[tp].ptr_addr);
+                if (table_ptr >= 0x02000000u && table_ptr < 0x0203FF00u) {
+                    uint32_t row_ptr = core->busRead32(core, table_ptr + tprobes[tp].y * 4u);
+                    if (row_ptr >= 0x02000000u && row_ptr < 0x0203FF00u)
+                        tiles_t0[tp] = core->busRead16(core, row_ptr + tprobes[tp].x * 2u);
+                }
+            }
         }
         if (measure_this) {
+            if (watch_faction_addr != 0) {
+                uint8_t fac = (uint8_t)core->busRead8(core, watch_faction_addr);
+                factions_seen_mask |= (1u << ((fac >> 6) & 3u));
+            }
             uint16_t vc = (uint16_t)core->busRead16(core, prev_vcount_addr);
             if (vc != 0xFFFFu) {
                 completed_main_loops++;
@@ -625,6 +687,27 @@ int main(int argc, char** argv) {
             keys_t1 = ctx.keys_read_events;
             for (int p = 0; p < nprobe; p++)
                 vals_t1[p] = read_probe(core, probes[p].addr, probes[p].size);
+            for (int s = 0; s < nuscan; s++) {
+                for (unsigned idx = 0; idx < uscans[s].count; idx++) {
+                    uint32_t ubase = uscans[s].addr + idx * 0x48u;
+                    uint32_t pchar = core->busRead32(core, ubase + 0x00u);
+                    uint32_t state = core->busRead32(core, ubase + 0x0Cu);
+                    usnap_t1[s][idx].valid = (pchar != 0 && (state & 0x0001000Cu) == 0) ? 1u : 0u;
+                    usnap_t1[s][idx].x = (uint8_t)core->busRead8(core, ubase + 0x10u);
+                    usnap_t1[s][idx].y = (uint8_t)core->busRead8(core, ubase + 0x11u);
+                    usnap_t1[s][idx].hp = (uint8_t)core->busRead8(core, ubase + 0x13u);
+                    usnap_t1[s][idx].ai1 = (uint8_t)core->busRead8(core, ubase + 0x42u);
+                    usnap_t1[s][idx].ai2 = (uint8_t)core->busRead8(core, ubase + 0x44u);
+                }
+            }
+            for (int tp = 0; tp < ntprobe; tp++) {
+                uint32_t table_ptr = core->busRead32(core, tprobes[tp].ptr_addr);
+                if (table_ptr >= 0x02000000u && table_ptr < 0x0203FF00u) {
+                    uint32_t row_ptr = core->busRead32(core, table_ptr + tprobes[tp].y * 4u);
+                    if (row_ptr >= 0x02000000u && row_ptr < 0x0203FF00u)
+                        tiles_t1[tp] = core->busRead16(core, row_ptr + tprobes[tp].x * 2u);
+                }
+            }
         }
     }
 
@@ -656,6 +739,34 @@ int main(int argc, char** argv) {
     printf("  \"max_consecutive_missed_frames\": %u,\n", max_consec_missed);
     printf("  \"max_vcount_at_main_end\": %u,\n", max_vcount);
     printf("  \"main_loop_keys_read_delta\": %u,\n", keys_t1 - keys_t0);
+    printf("  \"factions_seen_mask\": %u,\n", factions_seen_mask);
+    printf("  \"unit_scans\": [");
+    for (int s = 0; s < nuscan; s++) {
+        unsigned alive0 = 0, alive1 = 0, spawned = 0, cleared = 0, moved = 0, hp_chg = 0, ai_chg = 0;
+        for (unsigned idx = 0; idx < uscans[s].count; idx++) {
+            if (usnap_t0[s][idx].valid) alive0++;
+            if (usnap_t1[s][idx].valid) alive1++;
+            if (!usnap_t0[s][idx].valid && usnap_t1[s][idx].valid) spawned++;
+            if (usnap_t0[s][idx].valid && !usnap_t1[s][idx].valid) cleared++;
+            if (usnap_t0[s][idx].valid && usnap_t1[s][idx].valid) {
+                if (usnap_t0[s][idx].x != usnap_t1[s][idx].x || usnap_t0[s][idx].y != usnap_t1[s][idx].y)
+                    moved++;
+                if (usnap_t0[s][idx].hp != usnap_t1[s][idx].hp)
+                    hp_chg++;
+                if (usnap_t0[s][idx].ai1 != usnap_t1[s][idx].ai1 || usnap_t0[s][idx].ai2 != usnap_t1[s][idx].ai2)
+                    ai_chg++;
+            }
+        }
+        printf("%s{\"alive_t0\": %u, \"alive_t1\": %u, \"spawned\": %u, \"cleared\": %u, \"moved\": %u, \"hp_changed\": %u, \"ai_changed\": %u}",
+               s ? ", " : "", alive0, alive1, spawned, cleared, moved, hp_chg, ai_chg);
+    }
+    printf("],\n");
+    printf("  \"tiles_t0\": [");
+    for (int tp = 0; tp < ntprobe; tp++) printf("%s%u", tp ? ", " : "", tiles_t0[tp]);
+    printf("],\n");
+    printf("  \"tiles_t1\": [");
+    for (int tp = 0; tp < ntprobe; tp++) printf("%s%u", tp ? ", " : "", tiles_t1[tp]);
+    printf("],\n");
     printf("  \"probes_t0\": [");
     for (int p = 0; p < nprobe; p++) printf("%s%u", p ? ", " : "", vals_t0[p]);
     printf("],\n");
@@ -974,13 +1085,17 @@ def check_m11_i18n_lqa(
         "release_providers": release_info,
     }
 
-    # 2. Candidate-bound #534 AI linguistic acceptance (tied strictly to reviewed_corpus_sha256!)
+    # 2. Candidate-bound #534 AI linguistic acceptance (tied strictly to reviewed_corpus_sha256
+    #    AND requiring open_s1_defects == 0 and open_s2_defects == 0 as strict non-bool ints!)
     actual_corpus_sha256 = _compute_lqa_corpus_sha256(bdoc, cats)
     review_rec: dict[str, Any] | None = None
     if rec_path.is_file():
         review_rec = json.loads(rec_path.read_text(encoding="utf-8"))
 
-    review_current = (
+    def _is_strict_zero_int(val: Any) -> bool:
+        return isinstance(val, int) and not isinstance(val, bool) and val == 0
+
+    review_matches_corpus = (
         isinstance(review_rec, dict)
         and review_rec.get("schema") == "fe8.grado.m11.ai-lqa-review-record.v1"
         and review_rec.get("authorization_issue") == "#534"
@@ -989,6 +1104,10 @@ def check_m11_i18n_lqa(
         and review_rec.get("segments_reviewed") == len(segs)
         and review_rec.get("localized_strings_reviewed") == len(segs) * 3
     )
+    raw_s1 = review_rec.get("open_s1_defects") if isinstance(review_rec, dict) else None
+    raw_s2 = review_rec.get("open_s2_defects") if isinstance(review_rec, dict) else None
+    defects_clear = _is_strict_zero_int(raw_s1) and _is_strict_zero_int(raw_s2)
+    review_current = review_matches_corpus and defects_clear
 
     if review_current and review_rec is not None:
         ai_lqa_acceptance: dict[str, Any] = {
@@ -1001,9 +1120,31 @@ def check_m11_i18n_lqa(
             "reviewed_corpus_sha256": review_rec["reviewed_corpus_sha256"],
             "actual_corpus_sha256": actual_corpus_sha256,
             "defects_fixed_in_m11": len(review_rec.get("defects_fixed_in_review", [])),
-            "open_s1_defects": int(review_rec["open_s1_defects"]),
-            "open_s2_defects": int(review_rec["open_s2_defects"]),
+            "open_s1_defects": 0,
+            "open_s2_defects": 0,
         }
+    elif review_matches_corpus and review_rec is not None:
+        ai_lqa_acceptance = {
+            "status": "blocked-open-defects",
+            "is_current": False,
+            "authorization_issue": review_rec["authorization_issue"],
+            "lqa_authority": (
+                "blocked-open-defects (#534 AI linguistic review record matches corpus digest "
+                "but records non-zero or invalid open_s1_defects/open_s2_defects blockers)"
+            ),
+            "human_native_review_claimed": bool(review_rec.get("human_native_review_claimed", False)),
+            "review_record": str(rec_path.relative_to(repo_root)) if rec_path.is_relative_to(repo_root) else str(rec_path),
+            "reviewed_corpus_sha256": review_rec["reviewed_corpus_sha256"],
+            "actual_corpus_sha256": actual_corpus_sha256,
+            "defects_fixed_in_m11": len(review_rec.get("defects_fixed_in_review", [])),
+            "open_s1_defects": raw_s1,
+            "open_s2_defects": raw_s2,
+        }
+        if require_current_review:
+            raise M11VerificationError(
+                f"TEST-I18N-LQA #534 AI linguistic acceptance blocked: open S1/S2 defects must both be 0 "
+                f"(open_s1_defects={raw_s1!r}, open_s2_defects={raw_s2!r})"
+            )
     else:
         ai_lqa_acceptance = {
             "status": "stale-review-required",
@@ -1030,7 +1171,7 @@ def check_m11_i18n_lqa(
             )
 
     return {
-        "status": "ok" if review_current else "review-required",
+        "status": "ok" if review_current else ("blocked-open-defects" if review_matches_corpus else "review-required"),
         "contract": "TEST-I18N-LQA",
         "automated_lqa_checks": automated_lqa_checks,
         "ai_lqa_acceptance": ai_lqa_acceptance,
@@ -1038,40 +1179,94 @@ def check_m11_i18n_lqa(
 
 
 def check_m11_i18n_lqa_negative_controls(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
-    """Prove automated TEST-I18N-LQA fails closed on English leakage, mismatched face ID,
-    and broken terminology, AND prove mutating a gameplay reward number invalidates
-    #534 ai_lqa_acceptance even when structural/glossary automated checks still pass!"""
+    """Prove:
+      1) Automated TEST-I18N-LQA fails closed on English leakage, mismatched face ID,
+         broken terminology, Japanese calques, and malformed control tokens WITH
+         require_current_review=False (decoupled from digest invalidation!).
+      2) Mutating a gameplay reward number preserves automated checks while failing strict
+         #534 corpus-digest acceptance.
+      3) Recording non-zero or invalid open_s1_defects / open_s2_defects with an otherwise
+         valid, current-digest review record is rejected by the acceptance predicate!"""
     repo_root = repo_root.resolve()
     src_tdir = repo_root / "examples/restoration-of-grado/text"
+    src_rec = repo_root / "examples/restoration-of-grado/m11/lqa_review_record.json"
     build_dir = repo_root / "build"
     build_dir.mkdir(parents=True, exist_ok=True)
     results: dict[str, Any] = {}
 
     cases = (
-        ("english_leakage_in_ja", "catalog.ja.json", "UI-TITLE-CH-00", "Funeral of an Empire[X]"),
+        (
+            "english_leakage_in_ja",
+            "catalog.ja.json",
+            "UI-TITLE-CH-00",
+            "Funeral of an Empire[X]",
+            ("untranslated English copy", "ascii_latin_leak"),
+        ),
         (
             "mismatched_face_id",
             "catalog.zh-Hans.json",
             "SCN-CH00-REINFORCE-WARN",
             "[OpenMidRight][LoadFace][FID_Amelia]陛下的护旗队，还伏在陵门里。[A][X]",
+            ("portrait ID 0x0019 is not bound by segment speakers", "undeclared face FID", "control/speaker parity mismatch"),
         ),
-        ("broken_terminology_zh_cormag", "catalog.zh-Hans.json", "UI-DESC-CHAR-FALK", "只愿追随库格归队的[NL]格伦旧部飞龙骑士。[X]"),
-        ("broken_terminology_ja_calque", "catalog.ja.json", "UI-OBJ-CH-06", "駅站へ到達[X]"),
+        (
+            "broken_terminology_zh_cormag",
+            "catalog.zh-Hans.json",
+            "UI-DESC-CHAR-FALK",
+            "只愿追随库格归队的[NL]格伦旧部飞龙骑士。[X]",
+            ("cormag_kuge_variant",),
+        ),
+        (
+            "broken_terminology_ja_calque",
+            "catalog.ja.json",
+            "UI-OBJ-CH-06",
+            "駅站へ到達[X]",
+            ("chinese_calque_ekizan",),
+        ),
+        (
+            "malformed_control_token",
+            "catalog.ja.json",
+            "SCN-CH00-REINFORCE-WARN",
+            "__INJECT_UNBALANCED_TOGGLE_SMILE__",
+            ("unbalanced [ToggleSmile]",),
+        ),
     )
-    for cname, fname, seg_id, bad_val in cases:
+    for cname, fname, seg_id, bad_val, expected_tokens in cases:
         with tempfile.TemporaryDirectory(prefix=f"grado_m11_lqaneg_{cname}_", dir=build_dir) as td_str:
             td = Path(td_str)
             for item in ("bindings.json", "catalog.en.json", "catalog.ja.json", "catalog.zh-Hans.json", "textdefs.txt"):
                 shutil.copy2(src_tdir / item, td / item)
-            doc = json.loads((td / fname).read_text(encoding="utf-8"))
-            doc["strings"][seg_id] = bad_val
-            (td / fname).write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            try:
-                check_m11_i18n_lqa(repo_root, text_dir=td, verify_release_providers=False)
-            except M11VerificationError as err:
-                results[cname] = str(err)[:160]
+            if bad_val == "__INJECT_UNBALANCED_TOGGLE_SMILE__":
+                for loc_fn in ("catalog.en.json", "catalog.ja.json", "catalog.zh-Hans.json"):
+                    ldoc = json.loads((td / loc_fn).read_text(encoding="utf-8"))
+                    ldoc["strings"][seg_id] = ldoc["strings"][seg_id].replace("[A][X]", "[ToggleSmile][A][X]", 1)
+                    (td / loc_fn).write_text(json.dumps(ldoc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             else:
-                raise M11VerificationError(f"negative control {cname} unexpectedly passed!")
+                doc = json.loads((td / fname).read_text(encoding="utf-8"))
+                doc["strings"][seg_id] = bad_val
+                (td / fname).write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            try:
+                # Decouple automated-defect detection from corpus-digest invalidation!
+                check_m11_i18n_lqa(
+                    repo_root,
+                    text_dir=td,
+                    verify_release_providers=False,
+                    require_current_review=False,
+                )
+            except M11VerificationError as err:
+                msg = str(err)
+                is_automated = (
+                    "automated regression found" in msg
+                    or "adapter validation failed" in msg
+                )
+                if not is_automated or not any(tok in msg for tok in expected_tokens):
+                    raise M11VerificationError(
+                        f"negative control {cname} failed for unexpected reason (expected automated "
+                        f"defect {expected_tokens}): {msg}"
+                    )
+                results[cname] = msg[:200]
+            else:
+                raise M11VerificationError(f"negative control {cname} unexpectedly passed with require_current_review=False!")
 
     # Semantic reward-mutation negative control (#534 honesty proof):
     # Mutating a gameplay reward number ("1000" -> "9000") preserves all structural,
@@ -1118,6 +1313,52 @@ def check_m11_i18n_lqa_negative_controls(repo_root: Path = REPO_ROOT) -> dict[st
             }
         else:
             raise M11VerificationError("mutated reward number unexpectedly passed strict check_m11_i18n_lqa!")
+
+    # Recorded S1/S2 blocker negative controls (exact matching corpus digest + ai-lqa-accepted status!):
+    base_rec = json.loads(src_rec.read_text(encoding="utf-8"))
+    blocker_cases = (
+        ("open_s1_blocker_rejected", {"open_s1_defects": 1, "open_s2_defects": 0}),
+        ("open_s2_blocker_rejected", {"open_s1_defects": 0, "open_s2_defects": 1}),
+        ("negative_s2_blocker_rejected", {"open_s1_defects": 0, "open_s2_defects": -1}),
+        ("bool_s1_blocker_rejected", {"open_s1_defects": False, "open_s2_defects": 0}),
+    )
+    with tempfile.TemporaryDirectory(prefix="grado_m11_lqaneg_blockers_", dir=build_dir) as td_str:
+        td = Path(td_str)
+        for bname, overrides in blocker_cases:
+            rec_copy = dict(base_rec)
+            rec_copy.update(overrides)
+            rec_p = td / f"{bname}.json"
+            rec_p.write_text(json.dumps(rec_copy, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+            non_strict = check_m11_i18n_lqa(
+                repo_root,
+                review_record_path=rec_p,
+                verify_release_providers=False,
+                require_current_review=False,
+            )
+            if (
+                non_strict["status"] != "blocked-open-defects"
+                or non_strict["ai_lqa_acceptance"]["status"] != "blocked-open-defects"
+                or non_strict["ai_lqa_acceptance"]["is_current"] is not False
+            ):
+                raise M11VerificationError(
+                    f"blocker negative control {bname} did not report blocked-open-defects: {non_strict}"
+                )
+
+            try:
+                check_m11_i18n_lqa(
+                    repo_root,
+                    review_record_path=rec_p,
+                    verify_release_providers=False,
+                    require_current_review=True,
+                )
+            except M11VerificationError as err:
+                msg = str(err)
+                if "open S1/S2 defects must both be 0" not in msg:
+                    raise M11VerificationError(f"blocker negative control {bname} failed for wrong reason: {msg}")
+                results[bname] = msg[:200]
+            else:
+                raise M11VerificationError(f"blocker negative control {bname} unexpectedly passed!")
 
     return results
 
@@ -1432,6 +1673,20 @@ def check_m11_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             encoding="ascii",
         )
 
+        # Rename only CallEvent's definition inside src/event.c so intra-TU calls from real
+        # CallTileChangeEvent route through -Wl,--wrap=CallEvent instead of pulling in worldmap cmd tables.
+        event_host = td / "event_host.c"
+        event_src = (repo_root / "src/event.c").read_text(encoding="utf-8")
+        event_patched, n_ev = re.subn(
+            r"\bvoid\s+CallEvent\s*\(\s*const\s+u16\s*\*\s*events\s*,\s*u8\s+execType\s*\)\s*\{",
+            "void Stock_CallEvent(const u16* events, u8 execType) {",
+            event_src,
+            count=1,
+        )
+        if n_ev != 1:
+            raise M11VerificationError("failed to prepare host event.c wrapper")
+        event_host.write_text(event_patched, encoding="utf-8")
+
         common = [
             cc,
             "-std=gnu11",
@@ -1503,8 +1758,9 @@ def check_m11_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             proc_host,
             repo_root / "src/uimenu.c",
             hardware_host,
-            repo_root / "src/event.c",
+            event_host,
             repo_root / "src/eventscr.c",
+            repo_root / "src/eventscr_utils.c",
             repo_root / "src/bmreliance.c",
             repo_root / "src/bmreliance-data.c",
             repo_root / "src/bmitem.c",
@@ -1551,10 +1807,9 @@ def check_m11_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
                 "-Wl,--gc-sections",
                 "-Wl,--wrap=SramOffsetToAddr",
                 "-Wl,--wrap=SramAddrToOffset",
-                "-Wl,--wrap=GetAvailableTileEventCommand",
+                "-Wl,--wrap=GetChapterMapChangesPointer",
                 "-Wl,--wrap=StartMenu",
                 "-Wl,--wrap=CallEvent",
-                "-Wl,--wrap=CallTileChangeEvent",
                 "-Wl,--wrap=CallGameOverEvent",
                 "-Wl,--wrap=CallBattleQuoteEventInBattle",
                 "-Wl,--wrap=EventEngine_CreateBattle",
@@ -1594,8 +1849,12 @@ def check_m11_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             or res["softlock_and_difficulty"]["blocked_objective_negative_controls_passed"] < 20
             or not res["softlock_and_difficulty"]["three_difficulty_monotonic"]
             or res["ai_switch"]["transitions_verified"] != 6
+            or not res["map_changes"].get("production_apply_map_changes_linked")
             or res["map_changes"]["chapters_checked"] != 22
-            or res["map_changes"]["entries_verified"] < 30
+            or res["map_changes"]["entries_verified"] < 36
+            or res["map_changes"]["nonzero_tiles_applied"] < 38
+            or res["map_changes"]["zero_tiles_preserved"] < 3
+            or not res["map_changes"].get("all_zero_tile_array_rejected")
         ):
             raise M11VerificationError(f"M11 native C results violated contract: {res}")
         return res
@@ -1627,15 +1886,64 @@ def _build_blank_epoch256_sram(repo_root: Path, *, explicit_locale: int | None =
     return bytes(make_image(hdr, bytearray(meta.pack())))
 
 
+def _verify_profile_rom_identity(
+    repo_root: Path,
+    prof: str,
+    rom_path: Path,
+    elf_path: Path,
+    objcopy: str,
+    build_dir: Path,
+    *,
+    expected_build_commit: str | None = None,
+) -> tuple[bytes, dict[str, Any]]:
+    """Verify exact GBA ROM header, embedded ExpansionMetadata (INCLUDING exact candidate
+    build_commit matching HEAD!), and bytewise ELF-to-ROM PT_LOAD binding."""
+    spec = PROFILE_ARTIFACT_SPECS[prof]
+    ident = load_identity(
+        repo_root / "config.mk",
+        config_preset="release",
+        abi="aapcs",
+        rom_size=None,
+        repo_root=repo_root,
+        project="restoration-of-grado",
+        project_profile=prof,
+    )
+    exp_meta = ident.to_dict()
+    if expected_build_commit is not None:
+        exp_meta["build_commit"] = expected_build_commit
+    if (repo_root / ".git").exists() and exp_meta.get("build_commit") == "unknown":
+        raise M11VerificationError(
+            f"profile {prof}: failed to resolve expected candidate git HEAD build_commit"
+        )
+    try:
+        hdr_kwargs: dict[str, Any] = {
+            "expected_size": spec["rom_bytes"],
+            "expected_metadata": exp_meta,
+        }
+        if spec["rom_title"] is not None:
+            hdr_kwargs["expected_title"] = spec["rom_title"]
+        verify_rom_header(rom_path, **hdr_kwargs)
+    except (RomHeaderError, ExpansionMetadataError) as err:
+        raise M11VerificationError(
+            f"profile {prof}: ROM header/metadata check failed: {err}"
+        ) from err
+
+    rom_bytes = _verify_elf_matches_rom(rom_path, elf_path, objcopy, f"profile {prof}", build_dir)
+    embedded_meta = parse_expansion_metadata(rom_bytes)
+    return rom_bytes, embedded_meta
+
+
 def check_m11_profile_parity_and_budgets(
     repo_root: Path = REPO_ROOT,
     *,
     profile_overrides: Mapping[str, tuple[Path, Path]] | None = None,
+    expected_build_commit: str | None = None,
 ) -> dict[str, Any]:
     """Verify all 4 built 32 MiB release profiles + 16 MiB reference control:
-    ROM headers & embedded ExpansionMetadata, bytewise ELF-to-ROM PT_LOAD binding,
-    gGradoCompiledSaveCompatEpoch==256, non-locale ELF symbol parity, MSG_COUNT,
-    ROM/EWRAM/IWRAM budgets, and live libmGBA boot + runtime locale selector parity."""
+    ROM headers & embedded ExpansionMetadata (including exact candidate build_commit!),
+    bytewise ELF-to-ROM PT_LOAD binding, gGradoCompiledSaveCompatEpoch==256, non-locale
+    ELF symbol parity, MSG_COUNT, ROM/EWRAM/IWRAM budgets, and live libmGBA boot +
+    runtime locale selector parity."""
     repo_root = repo_root.resolve()
     readelf = shutil.which("arm-none-eabi-readelf") or shutil.which("readelf")
     nm = shutil.which("arm-none-eabi-nm") or shutil.which("nm")
@@ -1650,7 +1958,6 @@ def check_m11_profile_parity_and_budgets(
     import gba_playtest  # type: ignore[import-not-found]
     import probe_bindings  # type: ignore[import-not-found]
 
-    config_mk = repo_root / "config.mk"
     build_dir = repo_root / "build"
     build_dir.mkdir(parents=True, exist_ok=True)
     blank_unset_sram = _build_blank_epoch256_sram(repo_root, explicit_locale=None)
@@ -1672,30 +1979,16 @@ def check_m11_profile_parity_and_budgets(
             if not rom_path.is_file() or not elf_path.is_file():
                 raise M11VerificationError(f"profile {prof}: missing built ROM or ELF: {rom_path} / {elf_path}")
 
-            ident = load_identity(
-                config_mk,
-                config_preset="release",
-                abi="aapcs",
-                rom_size=None,
-                repo_root=repo_root,
-                project="restoration-of-grado",
-                project_profile=prof,
+            # Verify exact header, candidate build_commit, and bytewise ELF-to-ROM PT_LOAD binding!
+            rom_bytes, embedded_meta = _verify_profile_rom_identity(
+                repo_root,
+                prof,
+                rom_path,
+                elf_path,
+                objcopy,
+                build_dir,
+                expected_build_commit=expected_build_commit,
             )
-            exp_meta = ident.to_dict()
-            exp_meta.pop("build_commit", None)
-            try:
-                hdr_kwargs: dict[str, Any] = {
-                    "expected_size": spec["rom_bytes"],
-                    "expected_metadata": exp_meta,
-                }
-                if spec["rom_title"] is not None:
-                    hdr_kwargs["expected_title"] = spec["rom_title"]
-                verify_rom_header(rom_path, **hdr_kwargs)
-            except (RomHeaderError, ExpansionMetadataError) as err:
-                raise M11VerificationError(f"profile {prof}: ROM header/metadata check failed: {err}") from err
-
-            # Bytewise bind the inspected ELF to the exact .gba ROM before trusting any ELF address or budget!
-            rom_bytes = _verify_elf_matches_rom(rom_path, elf_path, objcopy, f"profile {prof}", build_dir)
 
             sections = m0b._read_elf_sections(elf_path, readelf)
             syms = m0b._read_elf_symbols(elf_path, nm, repo_root=repo_root)
@@ -1816,6 +2109,7 @@ def check_m11_profile_parity_and_budgets(
             profile_reports[prof] = {
                 "rom": str(rom_path.relative_to(repo_root)) if rom_path.is_relative_to(repo_root) else str(rom_path),
                 "rom_sha256": _sha256_file(rom_path),
+                "build_commit": embedded_meta["build_commit"],
                 "elf_rom_binding_verified": True,
                 "rom_bytes": spec["rom_bytes"],
                 "save_compat_epoch": compiled_epoch,
@@ -1887,6 +2181,9 @@ def _run_libmgba_perf_scene(
     stall_main_frame: int = 0,
     inject_zero_stack_addr: int = 0,
     iwram_sp_usr: int = 0x03007F00,
+    watch_faction_addr: int = 0,
+    unit_scans: Sequence[tuple[int, int]] = (),
+    tile_probes: Sequence[tuple[int, int, int]] = (),
 ) -> dict[str, Any]:
     """Run one deterministic ARM7TDMI libmGBA scene and validate real completed main-loop
     iterations (gBmSt.prevVCount sentinel overwrite per frame, NOT VBlank gGameClock alone)
@@ -1905,6 +2202,12 @@ def _run_libmgba_perf_scene(
         str(stall_main_frame),
         hex(inject_zero_stack_addr),
     ]
+    if watch_faction_addr:
+        cmd.extend(["--watch-faction", hex(watch_faction_addr)])
+    for uaddr, ucnt in unit_scans:
+        cmd.extend(["--unit-scan", hex(uaddr), str(ucnt)])
+    for ptr_addr, tx, ty in tile_probes:
+        cmd.extend(["--tile-probe", hex(ptr_addr), str(tx), str(ty)])
     for addr, sz in probes:
         cmd.extend(["--probe", hex(addr), str(sz)])
     for fr in frames:
@@ -1946,6 +2249,12 @@ def _run_libmgba_perf_scene(
             f"min_sampled_sp=0x{raw['min_sampled_sp']:08X})"
         )
 
+    factions_seen: list[str] = []
+    fmask = int(raw.get("factions_seen_mask", 0))
+    for bit_idx, fname in ((0, "BLUE"), (1, "GREEN"), (2, "RED"), (3, "PURPLE")):
+        if fmask & (1 << bit_idx):
+            factions_seen.append(fname)
+
     return {
         "raw": raw,
         "observed_stack_used_bytes": observed_stack_used,
@@ -1962,8 +2271,33 @@ def _run_libmgba_perf_scene(
         "max_consecutive_missed_frames": raw["max_consecutive_missed_frames"],
         "max_vcount_at_main_end": raw["max_vcount_at_main_end"],
         "main_loop_keys_read_delta": raw["main_loop_keys_read_delta"],
+        "factions_seen": factions_seen,
+        "unit_scans": raw.get("unit_scans", []),
+        "tiles_t0": raw.get("tiles_t0", []),
+        "tiles_t1": raw.get("tiles_t1", []),
         "probes_t0": raw["probes_t0"],
         "probes_t1": raw["probes_t1"],
+    }
+
+
+def _perf_window_summary(r: Mapping[str, Any], frames_emulated: int) -> dict[str, Any]:
+    return {
+        "frames_emulated": frames_emulated,
+        "window_frames": r["window_frames"],
+        "vblank_clock_delta": r["vblank_clock_delta"],
+        "completed_main_loops": r["completed_main_loops"],
+        "missed_frame_deadlines": r["missed_frame_deadlines"],
+        "max_consecutive_missed_frames": r["max_consecutive_missed_frames"],
+        "max_vcount_at_main_end": r["max_vcount_at_main_end"],
+        "main_loop_keys_read_delta": r["main_loop_keys_read_delta"],
+        "canary_region": r["canary_region"],
+        "canary_words_inspected": r["canary_words_inspected"],
+        "lowest_canary_touched": r["lowest_canary_touched"],
+        "min_sampled_sp": r["min_sampled_sp"],
+        "sp_samples": r["sp_samples"],
+        "observed_stack_used_bytes": r["observed_stack_used_bytes"],
+        "observed_stack_headroom_bytes": r["observed_stack_headroom_bytes"],
+        "stalls": 0,
     }
 
 
@@ -1972,13 +2306,16 @@ def check_m11_emulator_perf_and_save(
     *,
     primary_rom: Path | None = None,
     primary_elf: Path | None = None,
+    expected_build_commit: str | None = None,
 ) -> dict[str, Any]:
     """Live ARM7TDMI libmGBA TEST-PERF across 6 dense chapters (CH-00, CH-04, CH-13,
-    CH-16, CH-17, CH-FINAL) measuring REAL completed main-loop iterations & missed frame
-    deadlines (gBmSt.prevVCount per-frame sentinel) plus full 4-byte IWRAM stack canary
-    & sampled User/System SP headroom, bytewise ELF-to-ROM binding, live ARM7TDMI
-    TEST-SKIP-SAFE (START during choice lock + held-A vs fresh-A confirm on CH-02 Turn 2),
-    live SRAM TEST-SAVE-COMPAT, and multi-profile default-locale runtime parity."""
+    CH-16, CH-17, CH-FINAL) measuring BOTH cursor-only idle baselines AND active heavy
+    production phases (live turn-end -> enemy/NPC AI, reinforcements, civilian escape AI,
+    CH-16 Turn 4 Strong Aftershock Quake + twin fissure tile changes + rockfall damage)
+    with real completed main-loop iterations (gBmSt.prevVCount) and full 4-byte IWRAM
+    stack canary + SP sampling, exact candidate build_commit + bytewise ELF-to-ROM
+    binding, live ARM7TDMI TEST-SKIP-SAFE, live SRAM TEST-SAVE-COMPAT, and multi-profile
+    default-locale runtime parity."""
     repo_root = repo_root.resolve()
     p_rom = (primary_rom if primary_rom is not None else repo_root / PROFILE_ARTIFACT_SPECS["primary"]["rom"]).resolve()
     p_elf = (primary_elf if primary_elf is not None else repo_root / PROFILE_ARTIFACT_SPECS["primary"]["elf"]).resolve()
@@ -1997,8 +2334,16 @@ def check_m11_emulator_perf_and_save(
     build_dir = repo_root / "build"
     build_dir.mkdir(parents=True, exist_ok=True)
 
-    # Bytewise bind inspected primary ELF to exact booted primary ROM before trusting any ELF symbol!
-    _verify_elf_matches_rom(p_rom, p_elf, objcopy, "primary", build_dir)
+    # Enforce exact candidate build_commit AND bytewise ELF-to-ROM binding on primary ROM/ELF!
+    _, p_meta = _verify_profile_rom_identity(
+        repo_root,
+        "primary",
+        p_rom,
+        p_elf,
+        objcopy,
+        build_dir,
+        expected_build_commit=expected_build_commit,
+    )
 
     m0b = _load_py("grado_m0b_m11_perf", "examples/restoration-of-grado/m0b/qualify_m0b.py", repo_root)
     m10 = _load_py("grado_m10_m11_perf", "examples/restoration-of-grado/m10/verify_m10_slice.py", repo_root)
@@ -2018,6 +2363,11 @@ def check_m11_emulator_perf_and_save(
     sproc_array_addr = p_syms["sProcArray"][0]
     menu_proc_addr = p_syms["sProc_Menu"][0]
     perm_flags_addr = p_syms["gPermanentFlagBits"][0]
+    chap_flags_addr = p_syms["gChapterFlagBits"][0]
+    unit_blue_addr = p_syms["gUnitArrayBlue"][0]
+    unit_red_addr = p_syms["gUnitArrayRed"][0]
+    unit_green_addr = p_syms["gUnitArrayGreen"][0]
+    base_tiles_ptr_addr = p_syms["gBmMapBaseTiles"][0]
 
     iwram_end = 0x03000000
     for sec in sections:
@@ -2046,12 +2396,18 @@ def check_m11_emulator_perf_and_save(
         {"address": "gPlaySt+0x14", "size": 1},
         {"address": "sCurrentLocale", "size": 1},
     ]
-    # Standard raw probes for _LIBMGBA_PERF_C: [gold, ch_idx, turn, statebits]
+    # Standard raw probes for _LIBMGBA_PERF_C: [gold, ch_idx, turn, statebits, chap_flags_u32]
     perf_mem_probes = [
         (gplayst_addr + 0x08, 4),
         (gplayst_addr + 0x0E, 1),
         (gplayst_addr + 0x10, 2),
         (gplayst_addr + 0x14, 1),
+        (chap_flags_addr, 4),
+    ]
+    dense_unit_scans = [
+        (unit_blue_addr, 62),
+        (unit_red_addr, 50),
+        (unit_green_addr, 20),
     ]
 
     perf_results: dict[str, Any] = {}
@@ -2103,119 +2459,355 @@ def check_m11_emulator_perf_and_save(
             "stalls": 0,
         }
 
-        # (2..5) Dense gameplay/reinforcement/evacuation/phantom chapters: CH-04, CH-13, CH-16, CH-17
+        # (2..5) Full-density gameplay/reinforcement/evacuation/quake/phantom chapters:
+        #        CH-04, CH-13, CH-16, CH-17!
+        #        For EVERY chapter we record:
+        #          (a) idle_cursor_baseline: 240-frame cursor movement baseline (strict <=2 missed consec.)
+        #          (b) heavy_workload_phase: live player turn-end via GBA Map Menu (A -> UP -> A) driving
+        #              real production enemy/NPC AI, reinforcement spawns, civilian escape AI, and CH-16's
+        #              Turn 4 Strong Aftershock Quake + twin fissure TILECHANGE(0x0/0x1) + rockfall!
+        iaxe = (45 << 8) | 0x1F
+        saxe = (30 << 8) | 0x20
+        isword = (46 << 8) | 0x01
+        ssword = (30 << 8) | 0x03
+        ibow = (45 << 8) | 0x2D
+        rotten_clw = (40 << 8) | 0xAD
+        sharp_claw = (30 << 8) | 0x8B
+        evil_eye = (30 << 8) | 0xB3
+        elfire = (30 << 8) | 0x3A
+        aura = (20 << 8) | 0x43
+        nosferatu = (20 << 8) | 0x47
+        killer_l = (30 << 8) | 0x1A
+        spear = (15 << 8) | 0x1D
         dense_specs = (
-            ("CH-04", 4, 5000, {
-                "turn": 3, "cx": 4, "cy": 5,
-                "blue": [
-                    m10._pack_suspend_unit(0x12, 0x35, 9, 4, 5, 34, 34, 14, 14, 14, 12, 10, 12, slance, vuln),
-                    m10._pack_suspend_unit(0x1D, 0x35, 11, 5, 5, 42, 42, 18, 16, 14, 18, 12, 10, slance, vuln),
-                    m10._pack_suspend_unit(0x1F, 0x21, 10, 5, 6, 38, 38, 16, 14, 14, 15, 8, 10, slance, vuln),
-                ],
-                "green": [
-                    m10._pack_suspend_unit(0xC6, 0x6D, 1, 7, 4, 18, 18, 0, 0, 4, 2, 2, 4, 0, ai1=6, ai2=12),
-                    m10._pack_suspend_unit(0xC7, 0x6D, 1, 8, 5, 18, 18, 0, 0, 4, 2, 2, 4, 0, ai1=6, ai2=12),
-                    m10._pack_suspend_unit(0xC8, 0x6D, 1, 8, 7, 18, 18, 0, 0, 4, 2, 2, 4, 0, ai1=6, ai2=12),
-                    m10._pack_suspend_unit(0xC9, 0x6C, 1, 8, 8, 18, 18, 0, 0, 4, 2, 2, 4, 0, ai1=6, ai2=12),
-                ],
-                "red": [
-                    m10._pack_suspend_unit(0x41, 0x3F, 6, 12, 4, 32, 32, 14, 10, 10, 10, 4, 0, ilance, ai1=3, ai2=3),
-                    m10._pack_suspend_unit(0x90, 0x52, 5, 13, 6, 28, 28, 12, 8, 8, 8, 2, 0, ilance, ai1=0, ai2=0),
-                    m10._pack_suspend_unit(0x90, 0x53, 5, 13, 8, 28, 28, 12, 8, 8, 8, 2, 0, ilance, ai1=0, ai2=0),
-                ],
-            }),
-            ("CH-13", 14, 26300, {
-                "turn": 4, "cx": 4, "cy": 6,
-                "blue": [
-                    m10._pack_suspend_unit(0x12, 0x08, 15, 4, 6, 46, 46, 20, 20, 20, 18, 14, 16, slance, vuln),
-                    m10._pack_suspend_unit(0x1F, 0x21, 15, 5, 6, 48, 48, 22, 18, 18, 20, 10, 12, slance, vuln),
-                    m10._pack_suspend_unit(0x28, 0x48, 14, 5, 7, 40, 40, 18, 20, 22, 14, 16, 18, slance, vuln),
-                ],
-                "green": [
-                    m10._pack_suspend_unit(0xA0, 0x6D, 1, 7, 6, 20, 20, 0, 0, 4, 2, 2, 4, 0, ai1=3, ai2=3),
-                ],
-                "red": [
-                    m10._pack_suspend_unit(0x45, 0x22, 10, 13, 4, 48, 48, 20, 16, 14, 18, 8, 0, slance, ai1=3, ai2=3),
-                    m10._pack_suspend_unit(0xA1, 0x5A, 10, 12, 7, 42, 42, 18, 14, 14, 14, 8, 0, slance, ai1=0, ai2=0),
-                    m10._pack_suspend_unit(0xA1, 0x5A, 10, 14, 8, 42, 42, 18, 14, 14, 14, 8, 0, slance, ai1=0, ai2=0),
-                ],
-            }),
-            ("CH-16", 17, 32800, {
-                "turn": 3, "cx": 4, "cy": 5,
-                "blue": [
-                    m10._pack_suspend_unit(0x12, 0x08, 17, 4, 5, 50, 50, 24, 22, 22, 20, 18, 18, slance, vuln),
-                    m10._pack_suspend_unit(0x1D, 0x35, 17, 5, 5, 54, 54, 24, 20, 18, 24, 16, 14, slance, vuln),
-                ],
-                "green": [
-                    m10._pack_suspend_unit(0xA7, 0x6D, 1, 6, 5, 22, 22, 0, 0, 4, 2, 2, 4, 0, ai1=3, ai2=3),
-                    m10._pack_suspend_unit(0xA7, 0x6C, 1, 6, 6, 22, 22, 0, 0, 4, 2, 2, 4, 0, ai1=3, ai2=3),
-                ],
-                "red": [
-                    m10._pack_suspend_unit(0x47, 0x0F, 12, 14, 5, 48, 48, 20, 18, 16, 16, 14, 0, slance, ai1=3, ai2=3),
-                    m10._pack_suspend_unit(0xA8, 0x5B, 11, 13, 8, 44, 44, 18, 14, 14, 16, 10, 0, slance, ai1=0, ai2=0),
-                ],
-            }),
-            ("CH-17", 18, 35800, {
-                "turn": 2, "cx": 5, "cy": 8,
-                "blue": [
-                    m10._pack_suspend_unit(0x12, 0x08, 18, 5, 8, 54, 54, 25, 24, 24, 22, 20, 20, slance, vuln),
-                    m10._pack_suspend_unit(0x1F, 0x21, 18, 6, 8, 52, 52, 24, 20, 20, 22, 12, 14, slance, vuln),
-                ],
-                "red": [
-                    m10._pack_suspend_unit(0x4A, 0x24, 12, 10, 5, 48, 48, 20, 18, 18, 16, 10, 0, slance, ai1=0, ai2=0),
-                    m10._pack_suspend_unit(0x52, 0x2A, 12, 12, 5, 44, 44, 20, 18, 16, 14, 18, 0, naglfar, ai1=0, ai2=0),
-                    m10._pack_suspend_unit(0x4E, 0x0F, 12, 10, 8, 50, 50, 22, 18, 16, 18, 12, 0, slance, ai1=0, ai2=0),
-                    m10._pack_suspend_unit(0x54, 0x2C, 12, 12, 8, 46, 46, 18, 18, 14, 14, 20, 0, naglfar, ai1=0, ai2=0),
-                    m10._pack_suspend_unit(0x53, 0x22, 12, 11, 4, 52, 52, 22, 20, 18, 20, 12, 0, slance, ai1=3, ai2=3),
-                    m10._pack_suspend_unit(0x55, 0x0B, 14, 11, 3, 56, 56, 22, 18, 14, 24, 14, 0, slance, ai1=3, ai2=3),
-                ],
-            }),
+            (
+                "CH-04", 4, 5000,
+                {
+                    "turn": 3, "cx": 1, "cy": 4,
+                    "blue": [
+                        # Exact CH-04 deploy roster: Amelia, Duessel, Cormag, Natasha, Knoll, Reva, Odo, Perrin
+                        m10._pack_suspend_unit(0x12, 0x47, 14, 2, 4, 48, 48, 20, 18, 18, 22, 16, 16, slance, vuln),
+                        m10._pack_suspend_unit(0x1D, 0x35, 14, 3, 4, 52, 52, 22, 18, 16, 24, 14, 14, slance, vuln),
+                        m10._pack_suspend_unit(0x0E, 0x1F, 13, 2, 5, 48, 48, 20, 16, 16, 20, 12, 12, slance, vuln),
+                        m10._pack_suspend_unit(0x0D, 0x4A, 12, 3, 5, 42, 42, 14, 14, 16, 18, 20, 16, vuln),
+                        m10._pack_suspend_unit(0x1F, 0x2D, 12, 2, 6, 44, 44, 18, 16, 16, 18, 18, 12, nosferatu, vuln),
+                        m10._pack_suspend_unit(0x07, 0x1A, 12, 3, 6, 44, 44, 16, 18, 18, 18, 14, 14, ibow, vuln),
+                        m10._pack_suspend_unit(0x03, 0x09, 12, 2, 7, 50, 50, 18, 14, 12, 24, 12, 12, slance, vuln),
+                        m10._pack_suspend_unit(0x10, 0x05, 12, 3, 7, 46, 46, 18, 16, 18, 18, 12, 14, slance, vuln),
+                    ],
+                    "green": [
+                        # Exact CH-04 CIV-01..04 (KLIMT/DARA/ISMAIRE/HAYDEN) with autonomous escape AI + Rein
+                        m10._pack_suspend_unit(0xC9, 0x70, 1, 7, 4, 30, 30, 0, 0, 8, 16, 16, 8, 0, ai1=6, ai2=12),
+                        m10._pack_suspend_unit(0xCA, 0x6F, 1, 11, 4, 30, 30, 0, 0, 8, 16, 16, 8, 0, ai1=6, ai2=12),
+                        m10._pack_suspend_unit(0xCB, 0x70, 1, 12, 6, 30, 30, 0, 0, 8, 16, 16, 8, 0, ai1=6, ai2=12),
+                        m10._pack_suspend_unit(0xC7, 0x6F, 1, 8, 8, 30, 30, 0, 0, 8, 16, 16, 8, 0, ai1=6, ai2=12),
+                        m10._pack_suspend_unit(0x0B, 0x0D, 6, 13, 8, 34, 34, 12, 14, 16, 14, 12, 10, isword, ai1=3, ai2=3),
+                    ],
+                    "red": [
+                        # Exact CH-04 Boss Hagen (CHARACTER_BAZBA=0x48, starts AI_B_03 -> switches to AI_B_00 on Turn 3!)
+                        m10._pack_suspend_unit(0x48, 0x3F, 9, 9, 1, 38, 38, 14, 10, 10, 12, 6, 0, saxe, ai1=3, ai2=3),
+                        m10._pack_suspend_unit(0x8F, 0x3F, 6, 8, 2, 32, 32, 12, 8, 8, 8, 4, 0, iaxe, ai1=0, ai2=0),
+                        m10._pack_suspend_unit(0x8F, 0x0F, 6, 10, 2, 32, 32, 12, 10, 10, 8, 4, 0, isword, ai1=0, ai2=0),
+                        m10._pack_suspend_unit(0x8F, 0x4E, 5, 8, 1, 30, 30, 10, 8, 8, 8, 4, 0, ilance, ai1=3, ai2=3),
+                        m10._pack_suspend_unit(0x8F, 0x19, 6, 10, 1, 30, 30, 10, 10, 8, 8, 4, 0, ibow, ai1=3, ai2=3),
+                        m10._pack_suspend_unit(0x90, 0x52, 5, 16, 4, 28, 28, 12, 8, 8, 8, 2, 0, rotten_clw, ai1=0, ai2=0),
+                        m10._pack_suspend_unit(0x90, 0x52, 6, 15, 6, 28, 28, 12, 8, 8, 8, 2, 0, rotten_clw, ai1=0, ai2=0),
+                        m10._pack_suspend_unit(0x90, 0x58, 6, 16, 8, 30, 30, 12, 8, 8, 8, 2, 0, sharp_claw, ai1=0, ai2=0),
+                        m10._pack_suspend_unit(0x90, 0x5F, 5, 14, 5, 28, 28, 12, 8, 8, 8, 6, 0, evil_eye, ai1=0, ai2=12),
+                    ],
+                },
+                {
+                    "workload_kind": "turn3-r1-reinforcements-hagen-aggro-enemy-and-civilian-escape-ai",
+                    "t1": 4400,
+                    "extra_keys": [{"start": t_s, "end": t_s + 5, "keys": ["A"]} for t_s in range(1600, 4250, 85)],
+                    "expected_end_turn": 4,
+                    "required_factions": ("RED", "GREEN"),
+                    "required_chap_flags": (15, 22),  # EVFLAG_TMP(15)=Hagen aggro, EVFLAG_TMP(22)=R1 wave spawned
+                    "min_red_spawned": 1,
+                    "min_red_moved": 4,
+                    "min_red_ai_changed": 1,
+                    "min_green_moved": 3,
+                    "min_blue_hp_changed": 0,
+                    "tile_probes": (),
+                    "expected_tiles_t1": (),
+                    "min_completed_main_loops": 2700,
+                    "max_consecutive_missed_frames": 30,
+                },
+            ),
+            (
+                "CH-13", 14, 26300,
+                {
+                    "turn": 4, "cx": 1, "cy": 9,
+                    "blue": [
+                        # Exact CH-13 deploy roster: Amelia, Cormag, Duessel, Natasha, Knoll, Tana, Falk, Elna
+                        m10._pack_suspend_unit(0x12, 0x47, 18, 3, 9, 54, 54, 24, 22, 22, 24, 18, 18, slance, vuln),
+                        m10._pack_suspend_unit(0x0E, 0x1F, 18, 4, 9, 56, 56, 24, 20, 20, 24, 14, 14, slance, vuln),
+                        m10._pack_suspend_unit(0x1D, 0x35, 18, 5, 9, 58, 58, 24, 20, 18, 26, 16, 14, slance, vuln),
+                        m10._pack_suspend_unit(0x0D, 0x4A, 16, 6, 9, 48, 48, 18, 18, 20, 20, 24, 18, vuln),
+                        m10._pack_suspend_unit(0x1F, 0x2D, 16, 3, 10, 50, 50, 22, 20, 20, 20, 22, 16, nosferatu, vuln),
+                        m10._pack_suspend_unit(0x22, 0x49, 16, 2, 8, 50, 50, 22, 22, 24, 20, 20, 20, slance, vuln),
+                        m10._pack_suspend_unit(0x11, 0x1F, 16, 4, 10, 52, 52, 22, 18, 18, 22, 14, 14, slance, vuln),
+                        m10._pack_suspend_unit(0x05, 0x4A, 15, 5, 10, 46, 46, 18, 18, 18, 20, 22, 18, vuln),
+                    ],
+                    "green": [
+                        m10._pack_suspend_unit(0xA0, 0x6D, 1, 8, 7, 36, 36, 0, 0, 8, 18, 18, 8, 0, ai1=3, ai2=3),
+                        m10._pack_suspend_unit(0xA0, 0x6E, 1, 9, 7, 36, 36, 0, 0, 8, 18, 18, 8, 0, ai1=3, ai2=3),
+                        m10._pack_suspend_unit(0xA0, 0x6F, 1, 10, 7, 36, 36, 0, 0, 8, 18, 18, 8, 0, ai1=3, ai2=3),
+                    ],
+                    "red": [
+                        # Exact CH-13 Baldric (CHARACTER_TIRADO=0x4D) + Old-Guard Wyverns (0x9F) + Gargoyles (0xA1)
+                        m10._pack_suspend_unit(0x4D, 0x21, 14, 14, 2, 52, 52, 20, 16, 16, 20, 10, 0, spear, ai1=3, ai2=3),
+                        m10._pack_suspend_unit(0x9F, 0x1F, 14, 8, 3, 44, 44, 18, 14, 14, 14, 8, 0, slance, ai1=0, ai2=0),
+                        m10._pack_suspend_unit(0x9F, 0x1F, 14, 10, 3, 44, 44, 18, 14, 14, 14, 8, 0, slance, ai1=0, ai2=0),
+                        m10._pack_suspend_unit(0xA1, 0x63, 13, 12, 4, 42, 42, 18, 14, 14, 14, 8, 0, slance, ai1=0, ai2=0),
+                        m10._pack_suspend_unit(0x9F, 0x1F, 13, 6, 3, 44, 44, 18, 14, 14, 14, 8, 0, slance, ai1=0, ai2=0),
+                        m10._pack_suspend_unit(0xA1, 0x63, 13, 7, 4, 42, 42, 18, 14, 14, 14, 8, 0, slance, ai1=0, ai2=0),
+                        m10._pack_suspend_unit(0xA1, 0x63, 13, 11, 4, 42, 42, 18, 14, 14, 14, 8, 0, slance, ai1=0, ai2=0),
+                        m10._pack_suspend_unit(0xA1, 0x63, 13, 13, 5, 42, 42, 18, 14, 14, 14, 8, 0, slance, ai1=0, ai2=0),
+                    ],
+                },
+                {
+                    "workload_kind": "turn4-ruin-surge-reinforcement-and-dense-wyvern-enemy-ai",
+                    "t1": 4400,
+                    "extra_keys": [{"start": t_s, "end": t_s + 5, "keys": ["A"]} for t_s in range(1600, 4250, 95)],
+                    "expected_end_turn": 5,
+                    "required_factions": ("RED", "GREEN"),
+                    "required_chap_flags": (24,),  # EVFLAG_TMP(24)=Turn 4 Ruin Surge reinforcement
+                    "min_red_spawned": 1,
+                    "min_red_moved": 4,
+                    "min_red_ai_changed": 0,
+                    "min_green_moved": 0,
+                    "min_blue_hp_changed": 0,
+                    "tile_probes": (),
+                    "expected_tiles_t1": (),
+                    "min_completed_main_loops": 2700,
+                    "max_consecutive_missed_frames": 30,
+                },
+            ),
+            (
+                "CH-16", 17, 32800,
+                {
+                    "turn": 3, "cx": 3, "cy": 6,
+                    "blue": [
+                        # Amelia (10,6) & Duessel (11,6) sit inside the (8..11, 4..9) aftershock rockfall zone!
+                        m10._pack_suspend_unit(0x12, 0x47, 19, 10, 6, 56, 56, 26, 24, 24, 26, 20, 20, slance, vuln),
+                        m10._pack_suspend_unit(0x1D, 0x35, 19, 11, 6, 58, 58, 26, 22, 20, 28, 18, 16, slance, vuln),
+                        m10._pack_suspend_unit(0x0E, 0x1F, 19, 12, 6, 56, 56, 26, 22, 22, 26, 16, 16, slance, vuln),
+                        m10._pack_suspend_unit(0x0D, 0x4A, 18, 11, 5, 50, 50, 20, 20, 22, 22, 26, 20, vuln),
+                        m10._pack_suspend_unit(0x1F, 0x2D, 18, 10, 5, 52, 52, 24, 22, 22, 22, 24, 18, nosferatu, vuln),
+                        m10._pack_suspend_unit(0x22, 0x49, 18, 12, 5, 52, 52, 24, 24, 26, 22, 22, 20, slance, vuln),
+                        m10._pack_suspend_unit(0x11, 0x1F, 18, 11, 7, 54, 54, 24, 20, 20, 24, 16, 16, slance, vuln),
+                        m10._pack_suspend_unit(0x05, 0x4A, 17, 12, 7, 48, 48, 20, 20, 20, 22, 24, 20, vuln),
+                    ],
+                    "green": [
+                        m10._pack_suspend_unit(0xA7, 0x6D, 1, 5, 4, 34, 34, 0, 0, 8, 16, 16, 8, 0, ai1=3, ai2=3),
+                        m10._pack_suspend_unit(0xA7, 0x6E, 1, 5, 6, 34, 34, 0, 0, 8, 16, 16, 8, 0, ai1=3, ai2=3),
+                        m10._pack_suspend_unit(0xA7, 0x6F, 1, 5, 8, 34, 34, 0, 0, 8, 16, 16, 8, 0, ai1=3, ai2=3),
+                    ],
+                    "red": [
+                        # Exact CH-16 Weiss (CHARACTER_CAELLACH=0x53) + Wight (0x56), Cyclops (0x5A), Gorgon (0x61)
+                        m10._pack_suspend_unit(0x53, 0x2F, 13, 17, 6, 50, 50, 20, 18, 16, 16, 20, 0, nosferatu, ai1=3, ai2=3),
+                        m10._pack_suspend_unit(0xA8, 0x56, 10, 14, 4, 46, 46, 18, 14, 14, 16, 10, 0, slance, ai1=0, ai2=0),
+                        m10._pack_suspend_unit(0xA8, 0x5A, 10, 14, 10, 52, 52, 20, 14, 14, 16, 8, 0, saxe, ai1=0, ai2=0),
+                        m10._pack_suspend_unit(0xA8, 0x61, 10, 16, 8, 44, 44, 18, 14, 14, 14, 16, 0, evil_eye, ai1=0, ai2=0),
+                        m10._pack_suspend_unit(0xA8, 0x56, 10, 15, 4, 46, 46, 18, 14, 14, 16, 10, 0, slance, ai1=0, ai2=0),
+                        m10._pack_suspend_unit(0xA8, 0x5A, 10, 15, 9, 52, 52, 20, 14, 14, 16, 8, 0, saxe, ai1=0, ai2=0),
+                    ],
+                },
+                {
+                    "workload_kind": "turn3-enemy-ai-to-turn4-aftershock-quake-fissure-tilechanges-and-rockfall",
+                    "t1": 4400,
+                    "extra_keys": [{"start": t_s, "end": t_s + 5, "keys": ["A"]} for t_s in range(1800, 4250, 90)],
+                    "expected_end_turn": 4,
+                    "required_factions": ("RED", "GREEN"),
+                    "required_chap_flags": (19,),  # EVFLAG_TMP(19)=GradoCh16_TriggerAftershock completed!
+                    "min_red_spawned": 0,
+                    "min_red_moved": 3,
+                    "min_red_ai_changed": 0,
+                    "min_green_moved": 0,
+                    "min_blue_hp_changed": 2,  # Rockfall -5 HP in (8..11, 4..9)!
+                    "tile_probes": ((base_tiles_ptr_addr, 8, 5), (base_tiles_ptr_addr, 8, 7)),
+                    "expected_tiles_t1": (0x0050, 0x0050),  # Twin fissure cliff tiles from TILECHANGE(0x0/0x1)!
+                    "min_completed_main_loops": 2700,
+                    "max_consecutive_missed_frames": 30,
+                },
+            ),
+            (
+                "CH-17", 18, 35800,
+                {
+                    "turn": 2, "cx": 6, "cy": 11,
+                    "blue": [
+                        # Exact CH-17 deploy roster (10 units)
+                        m10._pack_suspend_unit(0x12, 0x47, 20, 9, 11, 60, 60, 28, 26, 26, 28, 24, 24, slance, vuln),
+                        m10._pack_suspend_unit(0x1D, 0x35, 19, 10, 11, 60, 60, 26, 24, 22, 28, 20, 18, slance, vuln),
+                        m10._pack_suspend_unit(0x0E, 0x1F, 19, 8, 11, 58, 58, 26, 22, 22, 26, 18, 18, slance, vuln),
+                        m10._pack_suspend_unit(0x1F, 0x2D, 18, 11, 11, 54, 54, 24, 22, 22, 24, 24, 18, nosferatu, vuln),
+                        m10._pack_suspend_unit(0x0D, 0x4A, 18, 9, 12, 52, 52, 20, 20, 22, 24, 26, 20, vuln),
+                        m10._pack_suspend_unit(0x22, 0x49, 18, 10, 12, 54, 54, 24, 24, 26, 24, 24, 22, slance, vuln),
+                        m10._pack_suspend_unit(0x19, 0x4C, 16, 8, 12, 52, 52, 22, 22, 24, 22, 26, 22, vuln),
+                        m10._pack_suspend_unit(0x1A, 0x43, 16, 11, 12, 58, 58, 26, 20, 20, 24, 16, 16, saxe, vuln),
+                        m10._pack_suspend_unit(0x17, 0x27, 17, 9, 10, 54, 54, 24, 22, 22, 22, 24, 20, elfire, vuln),
+                        m10._pack_suspend_unit(0x14, 0x0F, 19, 7, 11, 56, 56, 24, 24, 24, 24, 18, 18, ssword, vuln),
+                    ],
+                    "red": [
+                        # Exact CH-17 Five Fallen-General Phantoms (Valter/Selena/Caellach/Riev/Glen) + Roderich!
+                        m10._pack_suspend_unit(0x42, 0x23, 13, 4, 5, 52, 52, 20, 18, 18, 18, 12, 0, killer_l, ai1=0, ai2=0),
+                        m10._pack_suspend_unit(0x44, 0x2A, 13, 15, 5, 48, 48, 20, 18, 16, 16, 20, 0, elfire, ai1=0, ai2=0),
+                        m10._pack_suspend_unit(0x6D, 0x11, 13, 5, 8, 52, 52, 22, 18, 16, 18, 14, 0, saxe, ai1=0, ai2=0),
+                        m10._pack_suspend_unit(0x41, 0x2B, 13, 14, 8, 48, 48, 18, 18, 14, 14, 20, 0, aura, ai1=0, ai2=0),
+                        m10._pack_suspend_unit(0x69, 0x21, 14, 10, 4, 54, 54, 22, 20, 18, 20, 14, 0, slance, ai1=3, ai2=3),
+                        m10._pack_suspend_unit(0x6B, 0x0B, 12, 10, 3, 56, 56, 22, 18, 14, 24, 14, 0, spear, ai1=3, ai2=3),
+                    ],
+                },
+                {
+                    "workload_kind": "turn2-dense-five-phantom-generals-and-roderich-enemy-ai",
+                    "t1": 4400,
+                    "extra_keys": [{"start": t_s, "end": t_s + 5, "keys": ["A"]} for t_s in range(1600, 4250, 95)],
+                    "expected_end_turn": 3,
+                    "required_factions": ("RED",),
+                    "required_chap_flags": (),
+                    "min_red_spawned": 0,
+                    "min_red_moved": 3,
+                    "min_red_ai_changed": 0,
+                    "min_green_moved": 0,
+                    "min_blue_hp_changed": 1,
+                    "tile_probes": (),
+                    "expected_tiles_t1": (),
+                    "min_completed_main_loops": 2700,
+                    "max_consecutive_missed_frames": 30,
+                },
+            ),
         )
-        for label, ch_idx, gold, sspec in dense_specs:
+        for label, ch_idx, gold, sspec, wspec in dense_specs:
             sp_sav = td / f"perf_{label.lower()}.sav"
             sp_sav.write_bytes(m10._build_grado_m10_sram(
                 repo_root, ch_idx, party_gold=gold, perm_flags=(166, 220), chap_flags=(2,), suspend_spec=sspec
             ))
-            frames = m10._emu_resume_frames() + [
+
+            # (a) Separate idle cursor-only baseline on the same full-density fixture
+            idle_frames = m10._emu_resume_frames() + [
                 {"start": 1400, "end": 1412, "keys": ["RIGHT"]},
                 {"start": 1430, "end": 1442, "keys": ["DOWN"]},
                 {"start": 1460, "end": 1472, "keys": ["LEFT"]},
                 {"start": 1490, "end": 1502, "keys": ["UP"]},
             ]
-            r = _run_libmgba_perf_scene(
+            r_idle = _run_libmgba_perf_scene(
                 perf_bin, p_rom, sp_sav,
-                label=label, t0=1400, t1=1640,
+                label=f"{label}-idle", t0=1400, t1=1640,
                 iwram_end=iwram_end, gclk_addr=gclk_addr,
                 prev_vcount_addr=prev_vcount_addr, gmain_cb_addr=gmain_cb_addr,
-                frames=frames,
+                frames=idle_frames,
                 probes=perf_mem_probes,
                 min_completed_main_loops=220,
                 max_consecutive_missed_frames=2,
                 iwram_sp_usr=m0b.IWRAM_SP_USR,
             )
-            if r["probes_t1"][1] != ch_idx or r["probes_t1"][0] != gold:
+            if r_idle["probes_t1"][1] != ch_idx or r_idle["probes_t1"][0] != gold:
                 raise M11VerificationError(
-                    f"TEST-PERF {label} state mismatch: ch={r['probes_t1'][1]} gold={r['probes_t1'][0]}"
+                    f"TEST-PERF {label} idle baseline state mismatch: ch={r_idle['probes_t1'][1]} gold={r_idle['probes_t1'][0]}"
                 )
+
+            # (b) Active heavy production workload phase: end Player Turn via live Map Menu (A -> UP -> A)
+            #     and step through the real Enemy/NPC AI, reinforcements, evacuation, or quake phase!
+            heavy_frames = m10._emu_resume_frames() + [
+                {"start": 1405, "end": 1410, "keys": ["A"]},    # open Map Menu on empty tile
+                {"start": 1440, "end": 1445, "keys": ["UP"]},   # wrap to End command
+                {"start": 1475, "end": 1480, "keys": ["A"]},    # confirm End Player Phase!
+            ] + list(wspec["extra_keys"])
+            r_heavy = _run_libmgba_perf_scene(
+                perf_bin, p_rom, sp_sav,
+                label=f"{label}-heavy", t0=1400, t1=wspec["t1"],
+                iwram_end=iwram_end, gclk_addr=gclk_addr,
+                prev_vcount_addr=prev_vcount_addr, gmain_cb_addr=gmain_cb_addr,
+                frames=heavy_frames,
+                probes=perf_mem_probes,
+                min_completed_main_loops=wspec["min_completed_main_loops"],
+                max_consecutive_missed_frames=wspec["max_consecutive_missed_frames"],
+                iwram_sp_usr=m0b.IWRAM_SP_USR,
+                watch_faction_addr=gplayst_addr + 0x0F,
+                unit_scans=dense_unit_scans,
+                tile_probes=wspec["tile_probes"],
+            )
+            start_turn = r_heavy["probes_t0"][2]
+            end_turn = r_heavy["probes_t1"][2]
+            chap_flags_t1 = r_heavy["probes_t1"][4]
+            blue_scan, red_scan, green_scan = r_heavy["unit_scans"]
+
+            if r_heavy["probes_t1"][1] != ch_idx or r_heavy["probes_t1"][0] != gold:
+                raise M11VerificationError(
+                    f"TEST-PERF {label} heavy state mismatch: ch={r_heavy['probes_t1'][1]} gold={r_heavy['probes_t1'][0]}"
+                )
+            if end_turn < wspec["expected_end_turn"]:
+                raise M11VerificationError(
+                    f"TEST-PERF {label} heavy workload did not complete turn advance "
+                    f"(start_turn={start_turn}, end_turn={end_turn}, expected>={wspec['expected_end_turn']}, "
+                    f"factions_seen={r_heavy['factions_seen']})"
+                )
+            for req_fac in wspec["required_factions"]:
+                if req_fac not in r_heavy["factions_seen"]:
+                    raise M11VerificationError(
+                        f"TEST-PERF {label} heavy workload never transitioned through {req_fac} phase "
+                        f"(factions_seen={r_heavy['factions_seen']})"
+                    )
+            for req_flag in wspec["required_chap_flags"]:
+                if not (chap_flags_t1 & (1 << (req_flag - 1))):
+                    raise M11VerificationError(
+                        f"TEST-PERF {label} heavy workload did not set expected chapter event flag "
+                        f"EVFLAG_TMP({req_flag}) (gChapterFlagBits=0x{chap_flags_t1:08X})"
+                    )
+            if red_scan["spawned"] < wspec["min_red_spawned"]:
+                raise M11VerificationError(
+                    f"TEST-PERF {label} expected >= {wspec['min_red_spawned']} red reinforcement spawns, got {red_scan}"
+                )
+            if red_scan["moved"] < wspec["min_red_moved"]:
+                raise M11VerificationError(
+                    f"TEST-PERF {label} expected >= {wspec['min_red_moved']} red enemy AI moves, got {red_scan}"
+                )
+            if red_scan["ai_changed"] < wspec["min_red_ai_changed"]:
+                raise M11VerificationError(
+                    f"TEST-PERF {label} expected >= {wspec['min_red_ai_changed']} red AI switch(es), got {red_scan}"
+                )
+            if green_scan["moved"] < wspec["min_green_moved"]:
+                raise M11VerificationError(
+                    f"TEST-PERF {label} expected >= {wspec['min_green_moved']} green civilian escape AI moves, got {green_scan}"
+                )
+            if blue_scan["hp_changed"] < wspec["min_blue_hp_changed"]:
+                raise M11VerificationError(
+                    f"TEST-PERF {label} expected >= {wspec['min_blue_hp_changed']} blue rockfall/combat HP change(s), got {blue_scan}"
+                )
+            if wspec["expected_tiles_t1"]:
+                if tuple(r_heavy["tiles_t1"]) != tuple(wspec["expected_tiles_t1"]):
+                    raise M11VerificationError(
+                        f"TEST-PERF {label} fissure TILECHANGE did not apply on live ROM: "
+                        f"tiles_t0={[hex(x) for x in r_heavy['tiles_t0']]}, "
+                        f"tiles_t1={[hex(x) for x in r_heavy['tiles_t1']]}, "
+                        f"expected={[hex(x) for x in wspec['expected_tiles_t1']]}"
+                    )
+
+            heavy_summary = _perf_window_summary(r_heavy, wspec["t1"])
+            heavy_summary["workload_kind"] = wspec["workload_kind"]
+            heavy_summary["workload_evidence"] = {
+                "start_turn": start_turn,
+                "end_turn": end_turn,
+                "factions_seen": r_heavy["factions_seen"],
+                "chapter_flags_t1_hex": f"0x{chap_flags_t1:08X}",
+                "verified_chapter_flags": list(wspec["required_chap_flags"]),
+                "blue_units": blue_scan,
+                "red_units": red_scan,
+                "green_units": green_scan,
+                "tiles_t0": [f"0x{x:04X}" for x in r_heavy["tiles_t0"]],
+                "tiles_t1": [f"0x{x:04X}" for x in r_heavy["tiles_t1"]],
+            }
+            idle_summary = _perf_window_summary(r_idle, 1640)
+
             perf_results[label] = {
                 "chapter_index": ch_idx,
                 "party_gold": gold,
-                "frames_emulated": 1640,
-                "window_frames": r["window_frames"],
-                "vblank_clock_delta": r["vblank_clock_delta"],
-                "completed_main_loops": r["completed_main_loops"],
-                "missed_frame_deadlines": r["missed_frame_deadlines"],
-                "max_consecutive_missed_frames": r["max_consecutive_missed_frames"],
-                "max_vcount_at_main_end": r["max_vcount_at_main_end"],
-                "main_loop_keys_read_delta": r["main_loop_keys_read_delta"],
-                "canary_region": r["canary_region"],
-                "canary_words_inspected": r["canary_words_inspected"],
-                "lowest_canary_touched": r["lowest_canary_touched"],
-                "min_sampled_sp": r["min_sampled_sp"],
-                "sp_samples": r["sp_samples"],
-                "observed_stack_used_bytes": r["observed_stack_used_bytes"],
-                "observed_stack_headroom_bytes": r["observed_stack_headroom_bytes"],
-                "stalls": 0,
+                "workload_kind": wspec["workload_kind"],
+                # Top-level metrics reflect the active heavy_workload_phase (strictly worse or equal to idle!)
+                **heavy_summary,
+                "idle_cursor_baseline": idle_summary,
+                "heavy_workload_phase": heavy_summary,
             }
 
         # (6) CH-FINAL full ending + MNC4 + StartCharacterEndings dense perf & stack check
@@ -2253,7 +2845,7 @@ def check_m11_emulator_perf_and_save(
             max_consecutive_missed_frames=6,  # ending/credits scene transitions allow brief fade-load frames
             iwram_sp_usr=m0b.IWRAM_SP_USR,
         )
-        ce_or_cred = any(v in (char_endings_addr, credits_addr) for v in r_fin["probes_t1"][4:])
+        ce_or_cred = any(v in (char_endings_addr, credits_addr) for v in r_fin["probes_t1"][5:])
         if (r_fin["probes_t0"][3] & 0x20) != 0x20 or not ce_or_cred:
             raise M11VerificationError(
                 f"TEST-PERF CH-FINAL failed: statebits=0x{r_fin['probes_t0'][3]:X} ce_or_cred={ce_or_cred}"
@@ -2434,7 +3026,15 @@ def check_m11_emulator_perf_and_save(
             elf_b = (repo_root / spec["elf"]).resolve()
             if not (rom_b.is_file() and elf_b.is_file()):
                 raise M11VerificationError(f"backup profile {prof} not built: {rom_b}")
-            _verify_elf_matches_rom(rom_b, elf_b, objcopy, f"backup-{prof}", build_dir)
+            _, b_meta = _verify_profile_rom_identity(
+                repo_root,
+                prof,
+                rom_b,
+                elf_b,
+                objcopy,
+                build_dir,
+                expected_build_commit=expected_build_commit,
+            )
             res_b = probe_bindings.ElfSymbolResolver(elf_b)
             b_syms = m0b._read_elf_symbols(elf_b, nm, repo_root=repo_root)
             bgclk_hex = f"0x{b_syms['gGameClock'][0]:08X}"
@@ -2469,6 +3069,7 @@ def check_m11_emulator_perf_and_save(
             locale_parity_live[prof] = {
                 "default_locale": spec["default_locale"],
                 "locale_id": loc_id,
+                "build_commit": b_meta["build_commit"],
                 "elf_rom_binding_verified": True,
                 "chapter_index": t1["gplayst+0x0e"],
                 "turn": t1["gplayst+0x10"],
@@ -2481,6 +3082,7 @@ def check_m11_emulator_perf_and_save(
         "status": "ok",
         "contracts": ["TEST-PERF", "TEST-SKIP-SAFE", "TEST-SAVE-COMPAT", "TEST-I18N-BUILD-PARITY"],
         "release_qualification_status": RELEASE_QUALIFICATION_STATUS,
+        "build_commit": p_meta["build_commit"],
         "elf_rom_binding_verified": True,
         "stack_measurement_method": "full-4byte-iwram-canary-0xA55AA55A-plus-per-frame-sp-sampling",
         "stack_measurement_bounds_note": _STACK_MEASUREMENT_BOUNDS_NOTE,
@@ -2498,11 +3100,14 @@ def check_m11_emulator_negative_controls(
     *,
     primary_rom: Path | None = None,
     primary_elf: Path | None = None,
+    expected_build_commit: str | None = None,
 ) -> dict[str, Any]:
     """Prove M11 emulator checks fail closed on:
       1) A frozen main loop whose VBlank interrupts (gGameClock) still advance 240/240 ticks!
       2) A zero-filled, non-32-byte-aligned stack frame breaching the 1,024-byte canary headroom!
-      3) A same-profile mismatched ROM/ELF pair (1-byte code diff passing verify_rom_header)!"""
+      3) A same-profile mismatched ROM/ELF pair (1-byte code diff passing verify_rom_header)!
+      4) A mutually matching, older same-profile ROM/ELF pair (passes ELF-to-ROM binding,
+         fails exact candidate build_commit verification in BOTH profile & emulator verifiers)!"""
     repo_root = repo_root.resolve()
     p_rom = (primary_rom if primary_rom is not None else repo_root / PROFILE_ARTIFACT_SPECS["primary"]["rom"]).resolve()
     p_elf = (primary_elf if primary_elf is not None else repo_root / PROFILE_ARTIFACT_SPECS["primary"]["elf"]).resolve()
@@ -2597,9 +3202,11 @@ def check_m11_emulator_negative_controls(
             raise M11VerificationError("zero-filled stack-frame negative control unexpectedly passed!")
 
         # Negative control 3: Same-profile ROM with 1 mutated code byte outside header 0xA0..0xBD
-        # passes verify_rom_header, yet MUST be rejected by ELF-to-ROM binding in BOTH verifiers!
+        # passes verify_rom_header (including exact build_commit!), yet MUST be rejected by
+        # ELF-to-ROM binding in BOTH verifiers!
         mutated_rom = td / "mutated_primary.gba"
-        mut_bytes = bytearray(p_rom.read_bytes())
+        orig_rom_bytes = p_rom.read_bytes()
+        mut_bytes = bytearray(orig_rom_bytes)
         mut_bytes[0x200] ^= 0xFF
         mutated_rom.write_bytes(bytes(mut_bytes))
 
@@ -2607,6 +3214,7 @@ def check_m11_emulator_negative_controls(
             check_m11_profile_parity_and_budgets(
                 repo_root,
                 profile_overrides={"primary": (mutated_rom, p_elf)},
+                expected_build_commit=expected_build_commit,
             )
         except M11VerificationError as err:
             if "do not match ELF" not in str(err):
@@ -2620,6 +3228,7 @@ def check_m11_emulator_negative_controls(
                 repo_root,
                 primary_rom=mutated_rom,
                 primary_elf=p_elf,
+                expected_build_commit=expected_build_commit,
             )
         except M11VerificationError as err:
             if "do not match ELF" not in str(err):
@@ -2631,6 +3240,90 @@ def check_m11_emulator_negative_controls(
         results["mismatched_same_profile_rom_elf_pair"] = {
             "profile_parity_error": prof_err,
             "emulator_perf_error": emu_err,
+        }
+
+        # Negative control 4: Mutually matching, OLDER same-profile ROM/ELF pair!
+        # Stamping an earlier commit SHA into BOTH the ROM and ELF ExpansionMetadata keeps
+        # GBA header checksum, profile fields, and bytewise ELF-to-ROM PT_LOAD binding 100%
+        # valid — proving ONLY exact candidate build_commit enforcement rejects stale builds!
+        cur_meta_off = find_expansion_metadata(orig_rom_bytes)
+        cur_meta = parse_expansion_metadata(orig_rom_bytes, cur_meta_off)
+        cur_commit = cur_meta["build_commit"]
+        older_commit = ""
+        cp_prev = subprocess.run(
+            ["git", "rev-parse", "HEAD~1"],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if cp_prev.returncode == 0 and re.fullmatch(r"[0-9a-fA-F]{40}", cp_prev.stdout.strip()):
+            older_commit = cp_prev.stdout.strip().lower()
+        if not older_commit or older_commit == cur_commit or len(older_commit) != len(cur_commit):
+            first_ch = "0" if not cur_commit.startswith("0") else "1"
+            older_commit = first_ch + ("a" * (len(cur_commit) - 1))
+
+        meta_size = EXPANSION_METADATA_STRUCT.size
+        cur_meta_blob = orig_rom_bytes[cur_meta_off : cur_meta_off + meta_size]
+        cur_commit_b = cur_commit.encode("ascii")
+        older_commit_b = older_commit.encode("ascii")
+        if cur_meta_blob.count(cur_commit_b) != 1:
+            raise M11VerificationError(
+                f"expected unique build_commit inside ExpansionMetadata blob, found {cur_meta_blob.count(cur_commit_b)}"
+            )
+        older_meta_blob = cur_meta_blob.replace(cur_commit_b, older_commit_b, 1)
+
+        orig_elf_bytes = p_elf.read_bytes()
+        elf_meta_off = orig_elf_bytes.find(cur_meta_blob)
+        if elf_meta_off < 0 or orig_elf_bytes.count(cur_meta_blob) != 1:
+            raise M11VerificationError(
+                f"expected unique ExpansionMetadata blob in ELF {p_elf}, found {orig_elf_bytes.count(cur_meta_blob)}"
+            )
+
+        older_rom = td / "older_matching_primary.gba"
+        older_elf = td / "older_matching_primary.elf"
+        older_rom_ba = bytearray(orig_rom_bytes)
+        older_rom_ba[cur_meta_off : cur_meta_off + meta_size] = older_meta_blob
+        older_rom.write_bytes(bytes(older_rom_ba))
+        older_elf_ba = bytearray(orig_elf_bytes)
+        older_elf_ba[elf_meta_off : elf_meta_off + meta_size] = older_meta_blob
+        older_elf.write_bytes(bytes(older_elf_ba))
+
+        # Prove the older ROM/ELF pair genuinely agrees bytewise BEFORE testing build_commit rejection!
+        _verify_elf_matches_rom(older_rom, older_elf, objcopy, "older-matching-precheck", build_dir)
+
+        try:
+            check_m11_profile_parity_and_budgets(
+                repo_root,
+                profile_overrides={"primary": (older_rom, older_elf)},
+                expected_build_commit=expected_build_commit,
+            )
+        except M11VerificationError as err:
+            if "'build_commit'" not in str(err) or older_commit not in str(err):
+                raise M11VerificationError(f"older ROM/ELF profile check failed for wrong reason: {err}")
+            older_prof_err = str(err)[:200]
+        else:
+            raise M11VerificationError("older matching ROM/ELF pair unexpectedly passed check_m11_profile_parity_and_budgets!")
+
+        try:
+            check_m11_emulator_perf_and_save(
+                repo_root,
+                primary_rom=older_rom,
+                primary_elf=older_elf,
+                expected_build_commit=expected_build_commit,
+            )
+        except M11VerificationError as err:
+            if "'build_commit'" not in str(err) or older_commit not in str(err):
+                raise M11VerificationError(f"older ROM/ELF emulator check failed for wrong reason: {err}")
+            older_emu_err = str(err)[:200]
+        else:
+            raise M11VerificationError("older matching ROM/ELF pair unexpectedly passed check_m11_emulator_perf_and_save!")
+
+        results["older_matching_same_profile_rom_elf_pair"] = {
+            "older_build_commit": older_commit,
+            "elf_rom_binding_succeeded": True,
+            "profile_parity_error": older_prof_err,
+            "emulator_perf_error": older_emu_err,
         }
 
     return results
@@ -2772,19 +3465,21 @@ def capture_handoff_evidence(
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Restoration of Grado M11 (#339) Beta Qualification Verifier")
     sub = parser.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("check-lqa", help="Run #534-authorized full-corpus TEST-I18N-LQA + negative controls")
+    p_lqa = sub.add_parser("check-lqa", help="Run #534-authorized full-corpus TEST-I18N-LQA + negative controls")
+    p_lqa.add_argument("--review-record", type=Path, default=None, help="Override path to lqa_review_record.json")
     sub.add_parser("check-glyphs", help="Run TEST-TEXT-CJK-GLYPHS + native render probes + negative control")
     sub.add_parser("check-native", help="Run native C Beta QA regressions (SKIP-SAFE, SAVE-COMPAT, SOFTLOCK, AI, MAPCHANGE)")
     sub.add_parser("check-profiles", help="Verify all 4 built release profiles + reference budgets & live locale selector")
     sub.add_parser("check-emulator", help="Run live ARM7TDMI libmGBA TEST-PERF & SRAM TEST-SAVE-COMPAT")
-    sub.add_parser("check-all", help="Run all M11 Beta qualification checks")
+    p_all = sub.add_parser("check-all", help="Run all M11 Beta qualification checks")
+    p_all.add_argument("--review-record", type=Path, default=None, help="Override path to lqa_review_record.json")
     p_shot = sub.add_parser("capture-handoff-evidence", help="Hash non-instrumented ROMs & capture deterministic PNG screenshots")
     p_shot.add_argument("--out-dir", type=Path, required=True, help="Output directory (outside git tracking) for PNGs & manifest")
     args = parser.parse_args(argv)
 
     if args.cmd == "check-lqa":
         out = {
-            "lqa": check_m11_i18n_lqa(REPO_ROOT),
+            "lqa": check_m11_i18n_lqa(REPO_ROOT, review_record_path=args.review_record),
             "negative_controls": check_m11_i18n_lqa_negative_controls(REPO_ROOT),
         }
     elif args.cmd == "check-glyphs":
@@ -2804,7 +3499,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         out = {
             "status": "ok",
             "release_qualification_status": RELEASE_QUALIFICATION_STATUS,
-            "lqa": check_m11_i18n_lqa(REPO_ROOT),
+            "lqa": check_m11_i18n_lqa(REPO_ROOT, review_record_path=args.review_record),
             "lqa_negative_controls": check_m11_i18n_lqa_negative_controls(REPO_ROOT),
             "cjk_glyphs": check_m11_cjk_glyphs(REPO_ROOT),
             "native_beta_qa": check_m11_native(REPO_ROOT),

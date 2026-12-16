@@ -70,10 +70,15 @@ extern const u32 * const gMsgHuffmanTableRoot;
 extern CONST_DATA struct ClassData gClassData[];
 extern CONST_DATA struct ItemData gItemData[];
 
-/* Real production handlers linked directly from src/event.c, src/eventscr.c, src/hardware.c, src/proc.c, src/uimenu.c */
+/* Real production handlers linked directly from src/event.c, src/eventscr.c, src/eventscr_utils.c,
+ * src/bmtrick.c, src/eventinfo.c (via native_flags.c), src/hardware.c, src/proc.c, src/uimenu.c */
 extern u8 Event02_EvBitAndIdMod(struct EventEngineProc * proc);
 extern u8 Event03_CheckEvBitOrId(struct EventEngineProc * proc);
 extern u8 Event10_ModifyEvBit(struct EventEngineProc * proc);
+extern u8 Event27_MapChange(struct EventEngineProc * proc);
+extern void TriggerMapChanges(u16 id, s8 flag, ProcPtr parent);
+extern bool IsMapChangeInBounds(const struct MapChange * mapChange);
+extern CONST_DATA EventListScr EventScr_TriggerQueuedTileChanges[];
 extern bool8 EventEngine_CanStartSkip(struct EventEngineProc * proc);
 extern void EventEngine_StartSkip(struct EventEngineProc * proc);
 extern void _UpdateKeyStatus(struct KeyStatusBuffer * keyStatus, s16 keys);
@@ -151,11 +156,10 @@ static const struct ClassData sEmptyClass = { 0 };
 static u16 sTestConvoyItems[200];
 static int sTestGameClock = 30300;
 static char sHostMsgBuf[2048];
-static int sTileChangeCallCount = 0;
-static int sLastTileChangeId = -1;
 static int sAutoExecCalledEvent = 0;
 static int sGameOverEventCalled = 0;
-static int sForcedTileCmd = 0;
+static const EventScr * sPendingTileChangeEvent = NULL;
+static const struct MapChange * sOverrideMapChanges = NULL;
 
 /* Real production MenuProc / EventEngineProc telemetry */
 static struct EventEngineProc * sActiveEvProc = NULL;
@@ -592,7 +596,10 @@ void __wrap_EventEngine_CreateBattle(const u16 * ev) { (void)ev; }
 void __wrap_CallMapSupportEvent(u16 m, u16 t) { (void)m; (void)t; }
 void __wrap_CallChestOpeningEvent(u16 id, u16 item) { (void)id; (void)item; }
 void __wrap_CallGameOverEvent(void) { sGameOverEventCalled++; SetFlag(EVFLAG_GAMEOVER); }
-void ExpansionBgm_Start(int s, struct MusicPlayerInfo * p) { (void)s; (void)p; }
+void ExpansionBgm_Start(int ctx, int song, int spd, struct MusicPlayerInfo * p)
+{
+    (void)ctx; (void)song; (void)spd; (void)p;
+}
 void m4aSongNumStart(u16 id) { (void)id; }
 void PlaySoundEffect(int id) { (void)id; }
 bool IsUnitMagicSealed(struct Unit * u) { (void)u; return FALSE; }
@@ -603,49 +610,25 @@ void CpuFastSet(const void * s, void * d, u32 m) { (void)s; (void)d; (void)m; }
 void Decompress(void const * s, void * d) { (void)s; (void)d; }
 void RefreshAllies(void) {}
 void RefreshTerrainBmMap(void) {}
+void RenderBmMapOnBg2(void) {}
+void RenderBmMap(void) {}
+void RefreshEntityBmMaps(void) {}
+void RefreshUnitSprites(void) {}
+void MakeNew6CBMXFADE2(s8 a, ProcPtr p) { (void)a; (void)p; }
+void RevertMapChange(int id) { (void)id; }
 int NextRN_100(void) { return 50; }
 CONST_DATA EventScr EventScr_GameOver[] = { ENDA };
 CONST_DATA EventListScr EventScr_CommonPrep[] = { ENDA };
 CONST_DATA EventListScr EventScr_SkirmishCommonEnd[] = { ENDA };
 
-int __real_GetAvailableTileEventCommand(s8 x, s8 y);
-int __wrap_GetAvailableTileEventCommand(s8 x, s8 y)
+/* Forward GetChapterMapChangesPointer straight to production chapterdata.c unless
+ * Suite 5's negative-control harness explicitly installs an adversarial MapChange table. */
+const void * __real_GetChapterMapChangesPointer(unsigned chIndex);
+const void * __wrap_GetChapterMapChangesPointer(unsigned chIndex)
 {
-    if (sForcedTileCmd != 0)
-        return sForcedTileCmd;
-    return __real_GetAvailableTileEventCommand(x, y);
-}
-
-void __wrap_CallTileChangeEvent(u16 id)
-{
-    const struct MapChange * mc = (const struct MapChange *)GetChapterMapChangesPointer(gPlaySt.chapterIndex);
-    sTileChangeCallCount++;
-    sLastTileChangeId = (int)id;
-    EXPECT(mc != NULL);
-    while (mc->id >= 0)
-    {
-        if ((u16)mc->id == id && mc->data != NULL)
-        {
-            const u16 * tileIt = (const u16 *)mc->data;
-            int dy, dx;
-            for (dy = 0; dy < mc->ySize; dy++)
-                for (dx = 0; dx < mc->xSize; dx++)
-                {
-                    u16 tv = *tileIt++;
-                    if (tv != 0 && mc->yOrigin + dy < 24 && mc->xOrigin + dx < 24)
-                    {
-                        sTestBmMapBaseTileRows[mc->yOrigin + dy][mc->xOrigin + dx] = tv;
-                        if (tv == 0x0004u)
-                            sTestBmMapTerrainRows[mc->yOrigin + dy][mc->xOrigin + dx] = TERRAIN_CHEST_EMPTY;
-                        else if (tv == 0x0080u)
-                            sTestBmMapTerrainRows[mc->yOrigin + dy][mc->xOrigin + dx] = TERRAIN_VILLAGE_CLOSED;
-                    }
-                }
-            return;
-        }
-        mc++;
-    }
-    FailTest("CallTileChangeEvent received invalid map change id", __LINE__);
+    if (sOverrideMapChanges != NULL)
+        return sOverrideMapChanges;
+    return __real_GetChapterMapChangesPointer(chIndex);
 }
 
 int AreAnyEnemyUnitDead(void)
@@ -744,10 +727,32 @@ struct ExecTrace
 static void RunEventScrWithProc(const EventScr * scr, struct ExecTrace * tr, struct EventEngineProc * evProc);
 static void RunEventScrEx(const EventScr * scr, struct ExecTrace * tr);
 
+static void FlushPendingTileChangeEvent(void)
+{
+    if (sPendingTileChangeEvent != NULL)
+    {
+        const EventScr * ev = sPendingTileChangeEvent;
+        struct ExecTrace tcTr;
+        sPendingTileChangeEvent = NULL;
+        memset(&tcTr, 0, sizeof(tcTr));
+        tcTr.mnc2Target = -1;
+        RunEventScrEx(ev, &tcTr);
+    }
+}
+
 void __wrap_CallEvent(const u16 * ev, u8 t)
 {
     (void)t;
     sTriggeredCallEvents++;
+    /* Real src/event.c::CallTileChangeEvent calls CallEvent(EventScr_TriggerQueuedTileChanges)
+     * BEFORE writing gEventSlots[0xD] = 1 and gEventSlotQueue[0] = tileChangeIndex (on GBA
+     * the started EventEngineProc runs on the next frame). Defer only that script until
+     * CallTileChangeEvent finishes populating the queue! */
+    if ((const EventListScr *)ev == EventScr_TriggerQueuedTileChanges)
+    {
+        sPendingTileChangeEvent = (const EventScr *)ev;
+        return;
+    }
     if (sAutoExecCalledEvent && ev != NULL)
     {
         const struct ChapterEventGroup * eg = GetChapterEventDataPointer(gPlaySt.chapterIndex);
@@ -1049,8 +1054,17 @@ static void RunEventScrWithProc(const EventScr * scr, struct ExecTrace * tr, str
         }
         else if (op == EV_CMD_TILE_CHANGE)
         {
-            if (sub == EVSUBCMD_TILECHANGE)
-                CallTileChangeEvent(arg0);
+            if ((s16)arg0 == -3)
+            {
+                /* Real src/eventscr.c::Event27_MapChange -> src/eventscr_utils.c::TriggerMapChanges
+                 * -> src/bmtrick.c::ApplyMapChangesById + EnableMapChange! */
+                EXPECT(Event27_MapChange(evProc) == EVC_ADVANCE_YIELD);
+            }
+            else if (sub == EVSUBCMD_TILECHANGE)
+            {
+                /* Direct TILECHANGE(id) runs real TriggerMapChanges -> ApplyMapChangesById + EnableMapChange. */
+                TriggerMapChanges(arg0, FALSE, evProc);
+            }
             p += words;
         }
         else if (op == EV_CMD_GIVEITEM)
@@ -1099,131 +1113,11 @@ static void RunEventScrEx(const EventScr * scr, struct ExecTrace * tr)
     Proc_End(evProc);
 }
 
-/* =========================================================================
- * Production EventListScr Victory-Trigger Dispatchers (64-bit host-safe decode
- * of compiled miscBasedEvents / locationBasedEvents matching src/eventinfo.c
- * and examples/restoration-of-grado/src/native_flags.c!)
- * ========================================================================= */
-static int HostDispatchMiscEvents(const EventListScr * p)
-{
-    int fired = 0;
-    int guard = 0;
-    while (p != NULL && guard++ < 128)
-    {
-        u16 cmdId = (u16)(p[0] & 0xFFFFu);
-        u16 entFlag = (u16)((p[0] >> 16) & 0xFFFFu);
-        if (cmdId == EVT_LIST_CMD_END)
-            break;
-
-        if (!CheckFlag(entFlag))
-        {
-            int matched = 0;
-            if (cmdId == EVT_LIST_CMD_FLAG)
-            {
-                u32 reqFlag = (u32)p[2];
-                if (reqFlag == 0u || reqFlag == 100u || CheckFlag((int)reqFlag) == 1)
-                    matched = 1;
-            }
-            else if (cmdId == EVT_LIST_CMD_AREA)
-            {
-                if (gActiveUnit != NULL)
-                {
-                    u32 arg = (u32)p[2];
-                    s8 x = gActiveUnit->xPos;
-                    s8 y = gActiveUnit->yPos;
-                    s8 x1 = (s8)(arg & 0xFFu);
-                    s8 y1 = (s8)((arg >> 8) & 0xFFu);
-                    s8 x2 = (s8)((arg >> 16) & 0xFFu);
-                    s8 y2 = (s8)((arg >> 24) & 0xFFu);
-                    if (((x1 <= x && x <= x2) || (x2 <= x && x <= x1))
-                        && ((y1 <= y && y <= y2) || (y2 <= y && y <= y1)))
-                        matched = 1;
-                }
-            }
-            else if (cmdId == EVT_LIST_CMD_E)
-            {
-                s8 (*condFn)(struct EventInfo *) = (s8 (*)(struct EventInfo *))(uintptr_t)p[2];
-                struct EventInfo ei;
-                memset(&ei, 0, sizeof(ei));
-                if (condFn != NULL && condFn(&ei) != 0)
-                    matched = 1;
-            }
-            else
-            {
-                fprintf(stderr, "M11 unsupported miscBasedEvents cmd 0x%04X\n", cmdId);
-                FailTest("unsupported miscBasedEvents cmd", __LINE__);
-            }
-
-            if (matched && p[1] != 0)
-            {
-                SetFlag(entFlag);
-                if ((intptr_t)p[1] != EVENT_NOSCRIPT)
-                    CallEvent((const u16 *)(uintptr_t)p[1], EV_EXEC_CUTSCENE);
-                fired++;
-            }
-        }
-        p += 3;
-    }
-    return fired;
-}
-
-static int HostRunWaitEvents(void)
-{
-    /* Mirror examples/restoration-of-grado/src/native_flags.c::RunWaitEvents verbatim! */
-    if (GradoCh04_IsEvacuationComplete())
-    {
-        SetFlag(EVFLAG_WIN);
-        CallEndEvent();
-        return 1;
-    }
-
-    if (AreAnyEnemyUnitDead() == 0)
-        SetFlag(EVFLAG_DEFEAT_ALL);
-    else
-        ClearFlag(EVFLAG_DEFEAT_ALL);
-
-    if (CheckFlag(EVFLAG_GAMEOVER) || CountAvailableBlueUnits() == 0)
-    {
-        CallGameOverEvent();
-        return 0;
-    }
-
-    return HostDispatchMiscEvents(GetChapterEventDataPointer(gPlaySt.chapterIndex)->miscBasedEvents);
-}
-
-static int HostTrySeize(s8 x, s8 y)
-{
-    const EventListScr * p = GetChapterEventDataPointer(gPlaySt.chapterIndex)->locationBasedEvents;
-    int guard = 0;
-
-    if (gActiveUnit == NULL || !CanUnitSeize(gActiveUnit))
-        return 0;
-
-    while (p != NULL && guard++ < 128)
-    {
-        u16 cmdId = (u16)(p[0] & 0xFFFFu);
-        u16 entFlag = (u16)((p[0] >> 16) & 0xFFFFu);
-        if (cmdId == EVT_LIST_CMD_END)
-            break;
-        if (!CheckFlag(entFlag) && cmdId == EVT_LIST_CMD_LOCA)
-        {
-            u32 arg = (u32)p[2];
-            s8 ex = (s8)(arg & 0xFFu);
-            s8 ey = (s8)((arg >> 8) & 0xFFu);
-            u16 tileCmd = (u16)((arg >> 16) & 0xFFFFu);
-            if (ex == x && ey == y && tileCmd == TILE_COMMAND_SEIZE && p[1] != 0)
-            {
-                SetFlag(entFlag);
-                if ((intptr_t)p[1] != EVENT_NOSCRIPT)
-                    CallEvent((const u16 *)(uintptr_t)p[1], EV_EXEC_CUTSCENE);
-                MaybeCallEndEvent();
-                return 1;
-            }
-        }
-        p += 3;
-    }
-    return 0;
-}
+/* Suite 3 routes all victory-trigger checks directly through REAL production
+ * examples/restoration-of-grado/src/native_flags.c + src/eventinfo.c
+ * (RunWaitEvents, SearchAvailableEvent, SearchNextAvailableEvent, StartEventFromInfo,
+ * GetAvailableTileEventCommand, StartAvailableTileEvent, MaybeCallEndEvent) — ZERO
+ * copied host dispatchers! */
 
 static void DefeatAllRedEnemies(void)
 {
@@ -1317,11 +1211,11 @@ static void ResetCampaignStart(void)
     sMenuQueuePos = 0;
     sMenusOpenedCount = 0;
     sMenusOpenedWhileNoSkip = 0;
-    sTileChangeCallCount = 0;
-    sLastTileChangeId = -1;
     sAutoExecCalledEvent = 0;
     sGameOverEventCalled = 0;
-    sForcedTileCmd = 0;
+    sPendingTileChangeEvent = NULL;
+    sOverrideMapChanges = NULL;
+    ClearTraps();
     ResetTriggeredEndTrace();
 
     for (y = 0; y < 24; y++)
@@ -1778,18 +1672,18 @@ static void ClearBossDefeatObjective(u8 bossPid, int expectedNextCh, int expectC
     EXPECT(amelia != NULL && boss != NULL);
     gActiveUnit = amelia;
 
-    /* Blocked-objective negative control: boss still alive -> WaitEvents MUST NOT clear! */
+    /* Blocked-objective negative control: boss still alive -> real RunWaitEvents MUST NOT clear! */
     ResetTriggeredEndTrace();
-    HostRunWaitEvents();
+    RunWaitEvents();
     AssertObjectiveBlocked();
 
-    /* Legal production victory trigger: defeat boss via DisplayDefeatTalkForPid (sets EVFLAG_DEFEAT_BOSS)
-     * -> RunWaitEvents fires miscBasedEvents DefeatBoss/AFEV -> Ending -> MNC2/MNC4! */
+    /* Legal production victory trigger: defeat boss via real DisplayDefeatTalkForPid (sets EVFLAG_DEFEAT_BOSS)
+     * -> real RunWaitEvents (native_flags.c -> eventinfo.c SearchAvailableEvent -> EvCheck01_AFEV) -> Ending! */
     DisplayDefeatTalkForPid(bossPid);
     EXPECT(CheckFlag(EVFLAG_DEFEAT_BOSS) == 1);
     boss->state |= US_DEAD;
     ResetTriggeredEndTrace();
-    HostRunWaitEvents();
+    RunWaitEvents();
     if (expectCredits)
         EXPECT(sTriggeredEndCredits == 1);
     else
@@ -1803,18 +1697,18 @@ static void ClearDefeatAllObjective(int expectedNextCh)
     EXPECT(amelia != NULL);
     gActiveUnit = amelia;
 
-    /* Blocked-objective negative control: red enemies still alive -> WaitEvents MUST NOT clear! */
+    /* Blocked-objective negative control: red enemies still alive -> real RunWaitEvents MUST NOT clear! */
     EXPECT(AreAnyEnemyUnitDead() == 1);
     ResetTriggeredEndTrace();
-    HostRunWaitEvents();
+    RunWaitEvents();
     AssertObjectiveBlocked();
 
-    /* Legal production victory trigger: defeat all enemies -> RunWaitEvents sets EVFLAG_DEFEAT_ALL
-     * -> fires miscBasedEvents DefeatAll -> Ending -> MNC2! */
+    /* Legal production victory trigger: defeat all enemies -> real RunWaitEvents sets EVFLAG_DEFEAT_ALL
+     * -> eventinfo.c SearchAvailableEvent -> EvCheck01_AFEV DefeatAll -> Ending -> MNC2! */
     DefeatAllRedEnemies();
     EXPECT(AreAnyEnemyUnitDead() == 0);
     ResetTriggeredEndTrace();
-    HostRunWaitEvents();
+    RunWaitEvents();
     EXPECT(sTriggeredEndMnc2 == expectedNextCh);
     EXPECT(CheckFlag(EVFLAG_WIN) == 1);
 }
@@ -1825,20 +1719,25 @@ static void ClearSeizeObjective(s8 seizeX, s8 seizeY, s8 blockedX, s8 blockedY, 
     EXPECT(amelia != NULL && CanUnitSeize(amelia) == 1);
     gActiveUnit = amelia;
 
-    /* Blocked-objective negative control: non-seize tile -> Seize & MaybeCallEndEvent MUST NOT clear! */
+    /* Blocked-objective negative control: non-seize tile -> real GetAvailableTileEventCommand &
+     * StartAvailableTileEvent & MaybeCallEndEvent MUST NOT clear! */
     amelia->xPos = blockedX;
     amelia->yPos = blockedY;
     ResetTriggeredEndTrace();
-    EXPECT(HostTrySeize(blockedX, blockedY) == 0);
+    EXPECT(GetAvailableTileEventCommand(blockedX, blockedY) != TILE_COMMAND_SEIZE);
+    StartAvailableTileEvent(blockedX, blockedY);
     MaybeCallEndEvent();
     AssertObjectiveBlocked();
 
-    /* Legal production victory trigger: Amelia seizes locationBasedEvents Seize(x, y) ->
-     * EVFLAG_WIN -> MaybeCallEndEvent -> CallEndEvent -> Ending -> MNC2! */
+    /* Legal production victory trigger: Amelia seizes via real GetAvailableTileEventCommand ->
+     * StartAvailableTileEvent (native_flags.c -> eventinfo.c SearchAvailableEvent -> EvCheck05_LOCA)
+     * -> EVFLAG_WIN -> MaybeCallEndEvent -> CallEndEvent -> Ending -> MNC2! */
     amelia->xPos = seizeX;
     amelia->yPos = seizeY;
     ResetTriggeredEndTrace();
-    EXPECT(HostTrySeize(seizeX, seizeY) == 1);
+    EXPECT(GetAvailableTileEventCommand(seizeX, seizeY) == TILE_COMMAND_SEIZE);
+    StartAvailableTileEvent(seizeX, seizeY);
+    MaybeCallEndEvent();
     EXPECT(sTriggeredEndMnc2 == expectedNextCh);
     EXPECT(CheckFlag(EVFLAG_WIN) == 1);
 }
@@ -1958,15 +1857,15 @@ static void RunSuite3_AdversarialSoftlockAndDifficulty(void)
     gActiveUnit = amelia;
     ResetTriggeredEndTrace();
     EXPECT(GradoCh04_IsEvacuationComplete() == 0);
-    HostRunWaitEvents();
+    RunWaitEvents();
     AssertObjectiveBlocked();
     /* Legal production victory trigger: Amelia (sole remaining blue unit) reaches escape tile (0,4)
-     * -> miscBasedEvents AREA(0, EventScr_GradoCh04_EscapeTile, 0, 3, 0, 5) -> Ending -> MNC2(CH05)! */
+     * -> real RunWaitEvents -> eventinfo.c SearchAvailableEvent -> EvCheck0B_AREA EscapeTile -> Ending -> MNC2(CH05)! */
     amelia->xPos = 0;
     amelia->yPos = 4;
     gActiveUnit = amelia;
     ResetTriggeredEndTrace();
-    HostRunWaitEvents();
+    RunWaitEvents();
     EXPECT(sTriggeredEndMnc2 == GRADO_CHAPTER_CH05);
     EXPECT(CheckFlag(EVFLAG_WIN) == 1);
     EXPECT((amelia->state & (US_DEAD | US_NOT_DEPLOYED | US_BIT16)) == 0); /* restored for CH-05! */
@@ -2053,19 +1952,23 @@ static void RunSuite3_AdversarialSoftlockAndDifficulty(void)
         amelia->yPos = 6;
         gActiveUnit = amelia;
         ResetTriggeredEndTrace();
-        EXPECT(HostTrySeize(18, 6) == 1); /* invokes TrySeizeDepot, which clears EVFLAG_WIN! */
+        EXPECT(GetAvailableTileEventCommand(18, 6) == TILE_COMMAND_SEIZE);
+        StartAvailableTileEvent(18, 6); /* invokes TrySeizeDepot, which clears EVFLAG_WIN! */
+        MaybeCallEndEvent();
         AssertObjectiveBlocked();
-        /* Legal production delivery trigger: wagon enters delivery AREA -> miscBasedEvents sets delivered! */
+        /* Legal production delivery trigger: wagon enters delivery AREA -> real RunWaitEvents sets delivered! */
         wagon->xPos = 18;
         wagon->yPos = 6;
         gActiveUnit = wagon;
-        HostRunWaitEvents();
+        RunWaitEvents();
         EXPECT(GradoCh11_IsGrainDelivered() == 1);
-        /* Now Amelia seizes depot (18,6) -> EVFLAG_WIN -> MaybeCallEndEvent -> Ending -> MNC2(CH12)! */
+        /* Now Amelia seizes depot (18,6) via real StartAvailableTileEvent + MaybeCallEndEvent -> Ending -> MNC2(CH12)! */
         QueueMenus(opt2, 2);
         gActiveUnit = amelia;
         ResetTriggeredEndTrace();
-        EXPECT(HostTrySeize(18, 6) == 1);
+        EXPECT(GetAvailableTileEventCommand(18, 6) == TILE_COMMAND_SEIZE);
+        StartAvailableTileEvent(18, 6);
+        MaybeCallEndEvent();
         EXPECT(sTriggeredEndMnc2 == GRADO_CHAPTER_CH12);
         EXPECT(CheckFlag(EVFLAG_WIN) == 1);
     }
@@ -2117,19 +2020,19 @@ static void RunSuite3_AdversarialSoftlockAndDifficulty(void)
         amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
         EXPECT(envoy != NULL && amelia != NULL);
         /* Blocked-objective negative control: defeating all enemies BEFORE envoy reaches temple
-         * MUST NOT clear CH-15 (EventScr_GradoCh15_DefeatAll clears EVFLAG_WIN)! */
+         * MUST NOT clear CH-15 (real RunWaitEvents -> EventScr_GradoCh15_DefeatAll clears EVFLAG_WIN)! */
         DefeatAllRedEnemies();
         gActiveUnit = amelia;
         ResetTriggeredEndTrace();
-        HostRunWaitEvents();
+        RunWaitEvents();
         AssertObjectiveBlocked();
-        /* Legal production trigger: envoy enters temple AREA(14..16, 4..6) -> miscBasedEvents records
-         * arrival -> next RunWaitEvents fires AFEV(0, EventScr_GradoCh15_DefeatAll, EVFLAG_DEFEAT_ALL) -> Ending! */
+        /* Legal production trigger: envoy enters temple AREA(14..16, 4..6) -> real RunWaitEvents fires
+         * EvCheck0B_AREA (records arrival) then SearchNextAvailableEvent -> EvCheck01_AFEV DefeatAll -> Ending! */
         envoy->xPos = 15;
         envoy->yPos = 5;
         gActiveUnit = envoy;
         ResetTriggeredEndTrace();
-        HostRunWaitEvents();
+        RunWaitEvents();
         EXPECT(sTriggeredEndMnc2 == GRADO_CHAPTER_CH16);
         /* With Natasha & Knoll retired, production contract records ABSENT flags & substitutes LIMITED / JOINT! */
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH15_MED_NATASHA_ABSENT, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == 1);
@@ -2188,8 +2091,11 @@ static void RunSuite3_AdversarialSoftlockAndDifficulty(void)
     EXPECT(sAdversarialMandatoryChapters == 20);
     EXPECT(sAdversarialBlockedNegControls >= 20);
 
-    /* 3.3 Explicit CH-04 partial-evacuation negative control: if a second deployed ally remains
-     *     when Amelia escapes via (0,4), CH-04 MUST NOT clear until ALL deployed blue units escape! */
+    /* 3.3 Explicit CH-04 partial-evacuation negative control AND native_flags.c::RunWaitEvents
+     *     override check:
+     *       (a) If a second deployed ally remains when Amelia escapes via (0,4), CH-04 MUST NOT clear!
+     *       (b) When the last remaining ally then retires after Amelia escaped, real native_flags.c::RunWaitEvents
+     *           takes the GradoCh04_IsEvacuationComplete() -> CallEndEvent() path instead of ForceGameOver()! */
     ResetCampaignStart();
     sAutoExecCalledEvent = 1;
     gPlaySt.chapterIndex = CHAPTER_L_4;
@@ -2200,9 +2106,28 @@ static void RunSuite3_AdversarialSoftlockAndDifficulty(void)
     amelia->yPos = 4;
     gActiveUnit = amelia;
     ResetTriggeredEndTrace();
-    HostRunWaitEvents();
+    RunWaitEvents();
     EXPECT(GradoCh04_IsEvacuationComplete() == 0);
     AssertObjectiveBlocked();
+    {
+        int bi;
+        for (bi = FACTION_BLUE + 1; bi < FACTION_GREEN; bi++)
+        {
+            struct Unit * bu = GetUnit(bi);
+            if (UNIT_IS_VALID(bu) && bu != amelia && (bu->state & US_UNAVAILABLE) == 0)
+            {
+                bu->state |= US_DEAD;
+            }
+        }
+        EXPECT(CountAvailableBlueUnits() == 0);
+        EXPECT(GradoCh04_IsEvacuationComplete() == 1);
+        ResetTriggeredEndTrace();
+        RunWaitEvents();
+        EXPECT(sGameOverEventCalled == 0);
+        EXPECT(CheckFlag(EVFLAG_GAMEOVER) == 0);
+        EXPECT(CheckFlag(EVFLAG_WIN) == 1);
+        EXPECT(sTriggeredEndMnc2 == GRADO_CHAPTER_CH05);
+    }
     sAutoExecCalledEvent = 0;
 
     /* 3.4 Explicit closed-shop check: active Natasha selecting MED=REFUSE closes CH-15 shop without softlock! */
@@ -2295,15 +2220,96 @@ static void RunSuite4_AiSwitchRegressions(void)
 
 /* =========================================================================
  * SUITE 5: TEST-MAPCHANGE (Exhaustive Walk of Every MapChange in CH-00..CH-FINAL
- *          via Real GetChapterMapChangesPointer + GetMapChangeIdAt!)
+ *          via Real CallTileChangeEvent -> EventScr_TriggerQueuedTileChanges ->
+ *          Event27_MapChange -> TriggerMapChanges -> ApplyMapChangesById!)
  * ========================================================================= */
 static int sMapChangeChaptersChecked = 0;
 static int sMapChangeEntriesVerified = 0;
 static int sMapChangeNegControls = 0;
+static int sMapChangeNonZeroTilesApplied = 0;
+static int sMapChangeZeroTilesPreserved = 0;
+static int sMapChangeAllZeroRejected = 0;
+
+static u16 HostMapSentinel(int x, int y)
+{
+    /* Distinct non-zero sentinel per (x, y) outside all real metatile IDs (0x0004/0x0050/0x0080/0x0DAC). */
+    return (u16)(0xBEE0u ^ ((u16)y << 5) ^ (u16)x);
+}
+
+static int ApplyAndVerifyMapChangeThroughProductionPath(
+    const struct MapChange * mc,
+    int * outNonZeroApplied,
+    int * outZeroPreserved)
+{
+    int x, y;
+    int nonZero = 0;
+    int zeroPreserved = 0;
+    const u16 * tileData = (const u16 *)mc->data;
+
+    ClearTraps();
+    memset(gEventSlots, 0, sizeof(gEventSlots));
+    memset(gEventSlotQueue, 0, sizeof(gEventSlotQueue));
+    sPendingTileChangeEvent = NULL;
+
+    for (y = 0; y < 24; y++)
+        for (x = 0; x < 24; x++)
+            sTestBmMapBaseTileRows[y][x] = HostMapSentinel(x, y);
+
+    /* Execute REAL production chain:
+     *   src/event.c::CallTileChangeEvent -> EventScr_TriggerQueuedTileChanges ->
+     *   src/eventscr.c::Event27_MapChange -> src/eventscr_utils.c::TriggerMapChanges ->
+     *   src/bmtrick.c::ApplyMapChangesById + EnableMapChange! */
+    CallTileChangeEvent((u16)mc->id);
+    EXPECT(sPendingTileChangeEvent != NULL);
+    EXPECT(gEventSlots[0xD] == 1u && gEventSlotQueue[0] == (u32)mc->id);
+    FlushPendingTileChangeEvent();
+    EXPECT(IsMapChangeEnabled(mc->id) == TRUE);
+
+    for (y = 0; y < 24; y++)
+    {
+        for (x = 0; x < 24; x++)
+        {
+            u16 actual = sTestBmMapBaseTileRows[y][x];
+            u16 sent = HostMapSentinel(x, y);
+            int inRect = (x >= mc->xOrigin && x < mc->xOrigin + mc->xSize
+                          && y >= mc->yOrigin && y < mc->yOrigin + mc->ySize);
+            if (inRect)
+            {
+                u16 expected = tileData[(y - mc->yOrigin) * mc->xSize + (x - mc->xOrigin)];
+                if (expected != 0)
+                {
+                    if (actual != expected)
+                        return 0;
+                    nonZero++;
+                }
+                else
+                {
+                    if (actual != sent)
+                        return 0;
+                    zeroPreserved++;
+                }
+            }
+            else
+            {
+                if (actual != sent)
+                    return 0;
+            }
+        }
+    }
+
+    if (outNonZeroApplied != NULL)
+        *outNonZeroApplied = nonZero;
+    if (outZeroPreserved != NULL)
+        *outZeroPreserved = zeroPreserved;
+
+    /* Reject any MapChange that fails to replace at least one non-zero base tile! */
+    return (nonZero >= 1) ? 1 : 0;
+}
 
 static void RunSuite5_ExhaustiveMapChanges(void)
 {
     int ch;
+    ResetCampaignStart();
     for (ch = 0; ch < 22; ch++)
     {
         const struct MapChange * mc;
@@ -2315,13 +2321,18 @@ static void RunSuite5_ExhaustiveMapChanges(void)
         while (mc->id >= 0)
         {
             int resolved;
+            int nz = 0, zp = 0;
             EXPECT(mc->id == expectedId);
             EXPECT(mc->data != NULL);
             EXPECT(mc->xSize >= 1 && mc->ySize >= 1);
-            EXPECT(mc->xOrigin < 24 && mc->yOrigin < 24);
+            EXPECT(IsMapChangeInBounds(mc));
+            EXPECT(GetMapChange(mc->id) == mc);
             resolved = GetMapChangeIdAt(mc->xOrigin, mc->yOrigin);
             EXPECT(resolved == mc->id);
-            CallTileChangeEvent((u16)mc->id);
+            EXPECT(ApplyAndVerifyMapChangeThroughProductionPath(mc, &nz, &zp) == 1);
+            EXPECT(nz >= 1);
+            sMapChangeNonZeroTilesApplied += nz;
+            sMapChangeZeroTilesPreserved += zp;
             expectedId++;
             sMapChangeEntriesVerified++;
             mc++;
@@ -2332,9 +2343,31 @@ static void RunSuite5_ExhaustiveMapChanges(void)
         sMapChangeNegControls++;
         sMapChangeChaptersChecked++;
     }
+
+    /* Negative control: all-zero replacement tile array run through the EXACT SAME
+     * production CallTileChangeEvent -> Event27_MapChange -> TriggerMapChanges ->
+     * ApplyMapChangesById path MUST leave all sentinels unchanged and be REJECTED! */
+    {
+        static const u16 sAllZeroTiles[4] = { 0, 0, 0, 0 };
+        static const struct MapChange sAllZeroMapChanges[] = {
+            { .id = 0, .xOrigin = 4, .yOrigin = 4, .xSize = 2, .ySize = 2, .data = sAllZeroTiles },
+            { .id = -1, .xOrigin = 0, .yOrigin = 0, .xSize = 0, .ySize = 0, .data = NULL },
+        };
+        int nz = -1, zp = -1;
+        gPlaySt.chapterIndex = CHAPTER_L_1;
+        sOverrideMapChanges = sAllZeroMapChanges;
+        EXPECT(ApplyAndVerifyMapChangeThroughProductionPath(&sAllZeroMapChanges[0], &nz, &zp) == 0);
+        EXPECT(nz == 0 && zp == 4);
+        sOverrideMapChanges = NULL;
+        sMapChangeAllZeroRejected = 1;
+    }
+
     EXPECT(sMapChangeChaptersChecked == 22);
-    EXPECT(sMapChangeEntriesVerified >= 30);
+    EXPECT(sMapChangeEntriesVerified >= 36);
+    EXPECT(sMapChangeNonZeroTilesApplied >= 38);
+    EXPECT(sMapChangeZeroTilesPreserved >= 3); /* CH-01 IDs 0,1 and CH-04 ID 0 preserve upper plains tile */
     EXPECT(sMapChangeNegControls == 22);
+    EXPECT(sMapChangeAllZeroRejected == 1);
 }
 
 int main(void)
@@ -2384,8 +2417,12 @@ int main(void)
     printf("    \"transitions_verified\": %d\n", sAiTransitionsVerified);
     printf("  },\n");
     printf("  \"map_changes\": {\n");
+    printf("    \"production_apply_map_changes_linked\": true,\n");
     printf("    \"chapters_checked\": %d,\n", sMapChangeChaptersChecked);
     printf("    \"entries_verified\": %d,\n", sMapChangeEntriesVerified);
+    printf("    \"nonzero_tiles_applied\": %d,\n", sMapChangeNonZeroTilesApplied);
+    printf("    \"zero_tiles_preserved\": %d,\n", sMapChangeZeroTilesPreserved);
+    printf("    \"all_zero_tile_array_rejected\": %s,\n", sMapChangeAllZeroRejected ? "true" : "false");
     printf("    \"negative_controls_passed\": %d\n", sMapChangeNegControls);
     printf("  }\n");
     printf("}\n");

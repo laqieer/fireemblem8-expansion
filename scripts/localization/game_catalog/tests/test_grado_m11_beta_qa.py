@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import pathlib
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -52,15 +55,54 @@ class GradoM11BetaQualificationTests(unittest.TestCase):
         self.assertEqual(acc["open_s2_defects"], 0)
 
         neg = self.verifier.check_m11_i18n_lqa_negative_controls(REPO_ROOT)
-        self.assertIn("english_leakage_in_ja", neg)
-        self.assertIn("mismatched_face_id", neg)
-        self.assertIn("broken_terminology_zh_cormag", neg)
-        self.assertIn("broken_terminology_ja_calque", neg)
+        for key in (
+            "english_leakage_in_ja",
+            "mismatched_face_id",
+            "broken_terminology_zh_cormag",
+            "broken_terminology_ja_calque",
+            "malformed_control_token",
+        ):
+            self.assertIn(key, neg)
+            self.assertNotIn("stale/review-required", neg[key])
         # Mutating a gameplay reward number preserves automated structural checks while invalidating #534 acceptance!
         rew = neg["mutated_reward_invalidates_ai_acceptance"]
         self.assertEqual(rew["automated_lqa_status"], "ok")
         self.assertEqual(rew["ai_lqa_status"], "stale-review-required")
         self.assertIn("stale/review-required", rew["strict_error"])
+        # Non-zero or invalid S1/S2 counts with current digest MUST fail the acceptance predicate!
+        for bkey in (
+            "open_s1_blocker_rejected",
+            "open_s2_blocker_rejected",
+            "negative_s2_blocker_rejected",
+            "bool_s1_blocker_rejected",
+        ):
+            self.assertIn("open S1/S2 defects must both be 0", neg[bkey])
+
+        # CLI entry point (check-lqa) negative control: current digest + ai-lqa-accepted with open S1/S2=1 MUST exit non-zero!
+        src_rec = json.loads((REPO_ROOT / "examples/restoration-of-grado/m11/lqa_review_record.json").read_text(encoding="utf-8"))
+        build_dir = REPO_ROOT / "build"
+        build_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="grado-m11-cli-blocker-", dir=build_dir) as tmp:
+            for field in ("open_s1_defects", "open_s2_defects"):
+                bad_rec = dict(src_rec)
+                bad_rec[field] = 1
+                bad_path = pathlib.Path(tmp) / f"bad_{field}.json"
+                bad_path.write_text(json.dumps(bad_rec, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                cp = subprocess.run(
+                    [
+                        sys.executable,
+                        str(REPO_ROOT / "examples/restoration-of-grado/m11/verify_m11_slice.py"),
+                        "check-lqa",
+                        "--review-record",
+                        str(bad_path),
+                    ],
+                    cwd=REPO_ROOT,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertNotEqual(cp.returncode, 0, f"CLI check-lqa unexpectedly succeeded with {field}=1")
+                self.assertIn("open S1/S2 defects must both be 0", cp.stderr + cp.stdout)
 
     def test_m11_cjk_glyphs_huffman_render_probes_and_negative_controls(self) -> None:
         res = self.verifier.check_m11_cjk_glyphs(REPO_ROOT)
@@ -104,8 +146,12 @@ class GradoM11BetaQualificationTests(unittest.TestCase):
         self.assertGreaterEqual(res["softlock_and_difficulty"]["adversarial_ending_cards_rendered"], 1)
         self.assertTrue(res["softlock_and_difficulty"]["three_difficulty_monotonic"])
         self.assertEqual(res["ai_switch"]["transitions_verified"], 6)
+        self.assertTrue(res["map_changes"]["production_apply_map_changes_linked"])
         self.assertEqual(res["map_changes"]["chapters_checked"], 22)
         self.assertGreaterEqual(res["map_changes"]["entries_verified"], 36)
+        self.assertGreaterEqual(res["map_changes"]["nonzero_tiles_applied"], 38)
+        self.assertGreaterEqual(res["map_changes"]["zero_tiles_preserved"], 3)
+        self.assertTrue(res["map_changes"]["all_zero_tile_array_rejected"])
         self.assertEqual(res["map_changes"]["negative_controls_passed"], 22)
 
     def test_m11_negative_controls_missing_artifacts_fail_closed(self) -> None:
@@ -130,6 +176,14 @@ class GradoM11BetaQualificationTests(unittest.TestCase):
             if not ((REPO_ROOT / spec["rom"]).is_file() and (REPO_ROOT / spec["elf"]).is_file()):
                 self.skipTest(f"profile {prof} ROM/ELF not built")
 
+        expected_head = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip().lower()
+
         res = self.verifier.check_m11_profile_parity_and_budgets(REPO_ROOT)
         self.assertEqual(res["status"], "ok")
         self.assertEqual(
@@ -138,6 +192,7 @@ class GradoM11BetaQualificationTests(unittest.TestCase):
         )
         for prof in ("primary", "en-backup", "ja-backup", "zh-Hans-backup"):
             pr = res["profiles"][prof]
+            self.assertEqual(pr["build_commit"], expected_head)
             self.assertTrue(pr["elf_rom_binding_verified"])
             self.assertEqual(pr["rom_bytes"], 32 * 1024 * 1024)
             self.assertEqual(pr["save_compat_epoch"], 256)
@@ -150,6 +205,7 @@ class GradoM11BetaQualificationTests(unittest.TestCase):
         self.assertTrue(res["profiles"]["zh-Hans-backup"]["runtime_locale_selector_active_on_unset_sram"])
         self.assertFalse(res["profiles"]["en-backup"]["runtime_locale_selector_active_on_unset_sram"])
         self.assertEqual(res["profiles"]["en-backup"]["upper_bank_used_bytes"], 0)
+        self.assertEqual(res["profiles"]["reference"]["build_commit"], expected_head)
         self.assertTrue(res["profiles"]["reference"]["elf_rom_binding_verified"])
         self.assertEqual(res["profiles"]["reference"]["rom_bytes"], 16 * 1024 * 1024)
 
@@ -158,8 +214,17 @@ class GradoM11BetaQualificationTests(unittest.TestCase):
             if not ((REPO_ROOT / spec["rom"]).is_file() and (REPO_ROOT / spec["elf"]).is_file()):
                 self.skipTest(f"profile {prof} ROM/ELF not built")
 
+        expected_head = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip().lower()
+
         res = self.verifier.check_m11_emulator_perf_and_save(REPO_ROOT)
         self.assertEqual(res["status"], "ok")
+        self.assertEqual(res["build_commit"], expected_head)
         self.assertTrue(res["elf_rom_binding_verified"])
         self.assertEqual(
             res["stack_measurement_method"],
@@ -175,6 +240,33 @@ class GradoM11BetaQualificationTests(unittest.TestCase):
             self.assertGreaterEqual(row["canary_words_inspected"], 500)
             self.assertGreater(row["sp_samples"], 1000)
             self.assertGreaterEqual(row["observed_stack_headroom_bytes"], 1024)
+        for ch_name in ("CH-04", "CH-13", "CH-16", "CH-17"):
+            row = res["dense_scene_perf"][ch_name]
+            idle = row["idle_cursor_baseline"]
+            heavy = row["heavy_workload_phase"]
+            ev = heavy["workload_evidence"]
+            self.assertGreaterEqual(idle["completed_main_loops"], 220)
+            self.assertLessEqual(idle["max_consecutive_missed_frames"], 2)
+            self.assertGreaterEqual(heavy["completed_main_loops"], 2700)
+            self.assertGreaterEqual(heavy["observed_stack_headroom_bytes"], 1024)
+            self.assertGreater(ev["end_turn"], ev["start_turn"])
+            self.assertIn("RED", ev["factions_seen"])
+            self.assertGreaterEqual(ev["red_units"]["moved"], 3)
+        ch04_ev = res["dense_scene_perf"]["CH-04"]["heavy_workload_phase"]["workload_evidence"]
+        self.assertIn("GREEN", ch04_ev["factions_seen"])
+        self.assertEqual(ch04_ev["verified_chapter_flags"], [15, 22])
+        self.assertGreaterEqual(ch04_ev["red_units"]["spawned"], 1)
+        self.assertGreaterEqual(ch04_ev["red_units"]["ai_changed"], 1)
+        self.assertGreaterEqual(ch04_ev["green_units"]["moved"], 3)
+        ch13_ev = res["dense_scene_perf"]["CH-13"]["heavy_workload_phase"]["workload_evidence"]
+        self.assertEqual(ch13_ev["verified_chapter_flags"], [24])
+        self.assertGreaterEqual(ch13_ev["red_units"]["spawned"], 1)
+        ch16_ev = res["dense_scene_perf"]["CH-16"]["heavy_workload_phase"]["workload_evidence"]
+        self.assertEqual(ch16_ev["verified_chapter_flags"], [19])
+        self.assertEqual(ch16_ev["tiles_t1"], ["0x0050", "0x0050"])
+        self.assertGreaterEqual(ch16_ev["blue_units"]["hp_changed"], 2)
+        ch17_ev = res["dense_scene_perf"]["CH-17"]["heavy_workload_phase"]["workload_evidence"]
+        self.assertGreaterEqual(ch17_ev["blue_units"]["hp_changed"], 1)
         # Live target-ROM ARM7TDMI TEST-SKIP-SAFE (START blocked + held-A rejected + fresh-A commits!)
         skip = res["live_target_rom_skip_safe"]
         self.assertTrue(skip["start_blocked_on_choice_menu"])
@@ -186,18 +278,23 @@ class GradoM11BetaQualificationTests(unittest.TestCase):
         self.assertTrue(res["live_sram_save_compat"]["out_of_epoch2_fail_closed"]["rejected"])
         self.assertTrue(res["live_sram_save_compat"]["corrupt_multibit_direction_fail_closed"]["rejected"])
         for prof in ("en-backup", "ja-backup", "zh-Hans-backup"):
+            self.assertEqual(res["backup_profiles_live_ch00"][prof]["build_commit"], expected_head)
             self.assertTrue(res["backup_profiles_live_ch00"][prof]["elf_rom_binding_verified"])
             self.assertEqual(res["backup_profiles_live_ch00"][prof]["chapter_index"], 0)
         self.assertFalse(res["backup_profiles_live_ch00"]["en-backup"]["multi_locale_catalog_compiled"])
 
         # Live emulator negative controls: frozen main loop w/ VBlank IRQs running, zero-filled stack frame,
-        # and same-profile mismatched ROM/ELF pair!
+        # same-profile mismatched ROM/ELF pair, AND mutually matching older same-profile ROM/ELF pair!
         neg = self.verifier.check_m11_emulator_negative_controls(REPO_ROOT)
         self.assertIn("completed_main_loops=0", neg["stalled_main_loop_with_vblank_irqs_running"])
         self.assertIn("vblank_clock_delta=240", neg["stalled_main_loop_with_vblank_irqs_running"])
         self.assertIn("IWRAM stack headroom breach", neg["zero_filled_stack_frame_canary_breach"])
         self.assertIn("do not match ELF", neg["mismatched_same_profile_rom_elf_pair"]["profile_parity_error"])
         self.assertIn("do not match ELF", neg["mismatched_same_profile_rom_elf_pair"]["emulator_perf_error"])
+        older = neg["older_matching_same_profile_rom_elf_pair"]
+        self.assertTrue(older["elf_rom_binding_succeeded"])
+        self.assertIn("'build_commit'", older["profile_parity_error"])
+        self.assertIn("'build_commit'", older["emulator_perf_error"])
 
         # Deterministic PNG screenshot & non-instrumented hash handoff helper in build-local temp dir
         build_dir = REPO_ROOT / "build"
