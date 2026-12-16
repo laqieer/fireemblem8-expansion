@@ -70,7 +70,16 @@ extern const u32 * const gMsgHuffmanTableRoot;
 extern CONST_DATA struct ClassData gClassData[];
 extern CONST_DATA struct ItemData gItemData[];
 
-/* Global engine RAM surfaces */
+/* Real production handlers linked directly from src/event.c, src/eventscr.c, src/hardware.c, src/proc.c, src/uimenu.c */
+extern u8 Event02_EvBitAndIdMod(struct EventEngineProc * proc);
+extern u8 Event03_CheckEvBitOrId(struct EventEngineProc * proc);
+extern u8 Event10_ModifyEvBit(struct EventEngineProc * proc);
+extern bool8 EventEngine_CanStartSkip(struct EventEngineProc * proc);
+extern void EventEngine_StartSkip(struct EventEngineProc * proc);
+extern void _UpdateKeyStatus(struct KeyStatusBuffer * keyStatus, s16 keys);
+extern void ResetKeyStatus(struct KeyStatusBuffer * keyStatus);
+
+/* Global engine RAM surfaces (gPaletteBuffer, gBG0..3TilemapBuffer, gKeyStatusPtr come from real src/hardware.c) */
 struct PlaySt gPlaySt;
 struct Unit gUnitArrayBlue[62];
 struct Unit gUnitArrayRed[50];
@@ -78,6 +87,10 @@ struct Unit gUnitArrayGreen[20];
 struct Unit gUnitArrayPurple[5];
 struct Unit * gActiveUnit = NULL;
 u32 gEventSlots[EVENT_SLOT_COUNT];
+u32 gEventSlotQueue[EVENT_SLOT_QUEUE_COUNT];
+u32 gEventSlotCounter = 0u;
+struct EnqueuedEventCall gEventCallQueue[16];
+struct ProcCmd gGenericProc[4];
 u8 gPermanentFlagBits[0x20];
 u8 gChapterFlagBits[0x10];
 struct ActionData gActionData;
@@ -87,9 +100,6 @@ struct BattleUnit gBattleTarget;
 CONST_DATA struct Unit * gUnitLookup[0x100] = { 0 };
 struct LCDControlBuffer gLCDControlBuffer;
 u8 gGenericBuffer[0x2000];
-u16 gBG0TilemapBuffer[32 * 32];
-u16 gBG1TilemapBuffer[32 * 32];
-u16 gBG2TilemapBuffer[32 * 32];
 struct GMapData gGMData;
 struct Struct030017A0 gDungeonState;
 struct ExtraMapInfo * gExtraMapInfo = NULL;
@@ -97,12 +107,18 @@ const void * gChapterDataAssetTable[0x100] = { 0 };
 struct Font * gActiveFont = NULL;
 struct Font gDefaultFont;
 ChapTitle chap_title_data[0x50];
-u16 gPaletteBuffer[0x200];
 s8 sModifiedPalette;
+u8 sModifiedBGs;
+u16 gKeyStatusIgnoredSt;
 struct ActiveEventRegistry gActiveEventRegistry;
-struct KeyStatusBuffer sKeyStatusBuffer;
-struct KeyStatusBuffer * gKeyStatusPtr = &sKeyStatusBuffer;
 u16 gUnknown_0202BCB0[0x100];
+
+/* Minimal proc script anchors required by real src/uimenu.c and src/event.c */
+CONST_DATA struct ProcCmd ProcScr_CamMove[] = { PROC_END };
+CONST_DATA struct ProcCmd ProcScr_MuDeathFade[] = { PROC_END };
+CONST_DATA struct ProcCmd gProcScr_TalkOpen[] = { PROC_END };
+static CONST_DATA struct ProcCmd sHostEvProcScr[] = { PROC_BLOCK, PROC_END };
+static CONST_DATA struct ProcCmd sHostEndingProbeScript[] = { PROC_LABEL(100), PROC_END };
 
 const u8 gWMMonsterSpawnLocations[WM_MON_LOC_MAX] = {
     [WM_MON_LOC_0] = WM_NODE_ZahaWoods,
@@ -134,21 +150,32 @@ static u8 sTestSram[CART_SRAM_SIZE];
 static const struct ClassData sEmptyClass = { 0 };
 static u16 sTestConvoyItems[200];
 static int sTestGameClock = 30300;
-static u32 sTestEventSlotCounter = 0u;
 static char sHostMsgBuf[2048];
-static int sLastProcGotoLabel = -1;
 static int sTileChangeCallCount = 0;
 static int sLastTileChangeId = -1;
 static int sAutoExecCalledEvent = 0;
 static int sGameOverEventCalled = 0;
-static u32 sEvBits = 0u;
 static int sForcedTileCmd = 0;
 
+/* Real production MenuProc / EventEngineProc telemetry */
+static struct EventEngineProc * sActiveEvProc = NULL;
+static struct MenuProc * sLastOpenedMenuProc = NULL;
 static int sMenuQueue[64];
 static int sMenuQueueLen = 0;
 static int sMenuQueuePos = 0;
 static int sMenusOpenedCount = 0;
 static int sMenusOpenedWhileNoSkip = 0;
+static int sMenuHeldARejectedCount = 0;
+static int sMenuStartBlockedCount = 0;
+static int sMenuFreshAConfirmedCount = 0;
+static int sMenuBBlockedCount = 0;
+static int sMenuBCancelledCount = 0;
+
+/* Production victory-trigger trace (Suite 3 adversarial clears) */
+static int sTriggeredEndMnc2 = -1;
+static int sTriggeredEndCredits = 0;
+static int sTriggeredCallEvents = 0;
+static int sTriggeredEndingCalls = 0;
 
 static void FailTest(const char * msg, int line)
 {
@@ -500,41 +527,58 @@ void SetTextFont(struct Font * f) { gActiveFont = f; }
 void DrawIcon(u16 * dst, int iconId, int pal) { (void)dst; (void)iconId; (void)pal; }
 void PutNumberOrBlank(u16 * dst, int color, int num) { (void)dst; (void)color; (void)num; }
 void PutSpecialChar(u16 * dst, int color, int id) { (void)dst; (void)color; (void)id; }
-void BG_Fill(void * bg, int val) { (void)bg; (void)val; }
-void BG_EnableSyncByMask(int bg) { (void)bg; }
-void Proc_Goto(ProcPtr proc, int label) { (void)proc; sLastProcGotoLabel = label; }
-void Proc_Break(ProcPtr p) { (void)p; }
-ProcPtr Proc_Start(const struct ProcCmd * s, ProcPtr p) { (void)s; (void)p; return NULL; }
-ProcPtr Proc_StartBlocking(const struct ProcCmd * s, ProcPtr p) { (void)s; (void)p; return NULL; }
-ProcPtr Proc_Find(const struct ProcCmd * s) { (void)s; return NULL; }
-void Proc_End(ProcPtr p) { (void)p; }
-void CallMapSupportEvent(u16 m, u16 t) { (void)m; (void)t; }
 void InitTargets(int x, int y) { (void)x; (void)y; }
 void AddTarget(int x, int y, int u, int t) { (void)x; (void)y; (void)u; (void)t; }
-u8 MenuAlwaysEnabled(const struct MenuItemDef * d, int n) { (void)d; (void)n; return MENU_ENABLED; }
 
-/* Track EV_STATE_NOSKIP active during StartMenu (for TEST-SKIP-SAFE choice lock proof!) */
-static int sInterpreterNoSkip = 0;
-
-struct MenuProc * StartMenu(const struct MenuDef * d, ProcPtr p)
+/* Minimal graphics/UI stubs required to link unmodified src/uimenu.c and src/event.c */
+int __wrap_BattleEventEngineExists(void) { return 0; }
+void LockGame(void) {}
+void UnlockGame(void) {}
+void StartGreenText(ProcPtr parent) { (void)parent; }
+void EndGreenText(void) {}
+void DrawUiFrame(u16 * tm, int x, int y, int w, int h, int tileref, int style)
 {
-    (void)p;
+    (void)tm; (void)x; (void)y; (void)w; (void)h; (void)tileref; (void)style;
+}
+void ClearUiFrame(u16 * tm, int x, int y, int w, int h)
+{
+    (void)tm; (void)x; (void)y; (void)w; (void)h;
+}
+void DrawUiItemHoverExt(int bg, int base, int x, int y, int w)
+{
+    (void)bg; (void)base; (void)x; (void)y; (void)w;
+}
+void ClearUiItemHoverExt(int bg, int base, int x, int y, int w)
+{
+    (void)bg; (void)base; (void)x; (void)y; (void)w;
+}
+void DisplayUiHand(int x, int y) { (void)x; (void)y; }
+void DisplayFrozenUiHand(int x, int y) { (void)x; (void)y; }
+void EndFaceById(int id) { (void)id; }
+void StartHelpBox(int x, int y, int msg) { (void)x; (void)y; (void)msg; }
+void CloseHelpBox(void) {}
+void LoadHelpBoxGfx(void * dest, int pal) { (void)dest; (void)pal; }
+int GetUiHandPrevDisplayX(void) { return 0; }
+int GetUiHandPrevDisplayY(void) { return 0; }
+bool8 IsBattleDeamonActive(void) { return FALSE; }
+bool GetZero(void) { return FALSE; }
+s8 WM_Exists(void) { return FALSE; }
+void StartLockingFadeToBlack(int speed, ProcPtr parent) { (void)speed; (void)parent; }
+void GMapScreen_OnWorldmapEventUpdate(void) {}
+void ForceScreenToBlack(void) {}
+
+/* Wrap real src/uimenu.c::StartMenu solely to record EV_STATE_NOSKIP & menu handle;
+ * all menu creation, newKeys=0 clearing, and input handling execute in real src/uimenu.c! */
+struct MenuProc * __real_StartMenu(const struct MenuDef * d, ProcPtr p);
+struct MenuProc * __wrap_StartMenu(const struct MenuDef * d, ProcPtr p)
+{
+    struct MenuProc * mp;
     sMenusOpenedCount++;
-    if (sInterpreterNoSkip)
+    if (sActiveEvProc != NULL && (sActiveEvProc->evStateBits & EV_STATE_NOSKIP) != 0)
         sMenusOpenedWhileNoSkip++;
-    if (d != NULL && sMenuQueuePos < sMenuQueueLen)
-    {
-        int act = sMenuQueue[sMenuQueuePos++];
-        if (act < 0)
-        {
-            if (d->onBPress != NULL) d->onBPress(NULL, NULL);
-        }
-        else if (d->menuItems[act].onSelected != NULL)
-        {
-            d->menuItems[act].onSelected(NULL, NULL);
-        }
-    }
-    return NULL;
+    mp = __real_StartMenu(d, p);
+    sLastOpenedMenuProc = mp;
+    return mp;
 }
 
 void StartArmoryScreen(struct Unit * u, u16 * l, ProcPtr p) { (void)u; (void)l; (void)p; }
@@ -543,25 +587,23 @@ void StartVendorScreenOrphaned(struct Unit * u, u16 * l) { (void)u; (void)l; }
 void StartSecretShopScreenOrphaned(struct Unit * u, u16 * l) { (void)u; (void)l; }
 void SetEventId_08083D80(int eid) { SetFlag(eid); }
 void StartBattleTalk(u16 m) { (void)m; }
-void CallBattleQuoteEventInBattle(u16 m) { (void)m; }
-void EventEngine_CreateBattle(const u16 * ev) { (void)ev; }
+void __wrap_CallBattleQuoteEventInBattle(u16 m) { (void)m; }
+void __wrap_EventEngine_CreateBattle(const u16 * ev) { (void)ev; }
+void __wrap_CallMapSupportEvent(u16 m, u16 t) { (void)m; (void)t; }
+void __wrap_CallChestOpeningEvent(u16 id, u16 item) { (void)id; (void)item; }
+void __wrap_CallGameOverEvent(void) { sGameOverEventCalled++; SetFlag(EVFLAG_GAMEOVER); }
 void ExpansionBgm_Start(int s, struct MusicPlayerInfo * p) { (void)s; (void)p; }
+void m4aSongNumStart(u16 id) { (void)id; }
 void PlaySoundEffect(int id) { (void)id; }
-void SetBlendConfig(u16 e, u8 a, u8 b, u8 y) { (void)e; (void)a; (void)b; (void)y; }
 bool IsUnitMagicSealed(struct Unit * u) { (void)u; return FALSE; }
-s8 GetEventTriggerState(u16 eid) { return CheckFlag(eid) ? 1 : 0; }
 void SetCursorMapPosition(int x, int y) { gBmSt.playerCursor.x = (s16)x; gBmSt.playerCursor.y = (s16)y; }
 int Div(int a, int b) { return b != 0 ? (a / b) : 0; }
 void CpuSet(const void * s, void * d, u32 m) { (void)s; (void)d; (void)m; }
 void CpuFastSet(const void * s, void * d, u32 m) { (void)s; (void)d; (void)m; }
 void Decompress(void const * s, void * d) { (void)s; (void)d; }
-int BattleEventEngineExists(void) { return 0; }
-void CopyToPaletteBuffer(const void * s, int b, int sz) { (void)s; (void)b; (void)sz; }
 void RefreshAllies(void) {}
 void RefreshTerrainBmMap(void) {}
 int NextRN_100(void) { return 50; }
-void CallChestOpeningEvent(u16 id, u16 item) { (void)id; (void)item; }
-void CallGameOverEvent(void) { sGameOverEventCalled++; SetFlag(EVFLAG_GAMEOVER); }
 CONST_DATA EventScr EventScr_GameOver[] = { ENDA };
 CONST_DATA EventListScr EventScr_CommonPrep[] = { ENDA };
 CONST_DATA EventListScr EventScr_SkirmishCommonEnd[] = { ENDA };
@@ -574,7 +616,7 @@ int __wrap_GetAvailableTileEventCommand(s8 x, s8 y)
     return __real_GetAvailableTileEventCommand(x, y);
 }
 
-void CallTileChangeEvent(u16 id)
+void __wrap_CallTileChangeEvent(u16 id)
 {
     const struct MapChange * mc = (const struct MapChange *)GetChapterMapChangesPointer(gPlaySt.chapterIndex);
     sTileChangeCallCount++;
@@ -644,10 +686,6 @@ void StoreGMMonsterRnState(void * d) { (void)d; }
 void LoadGMMonsterRnState(void * s) { (void)s; }
 void StoreRNStateToActionStruct(void) {}
 void LoadRNStateFromActionStruct(void) {}
-void GetForceDisabledMenuItems(u8 l[MENU_OVERRIDE_MAX]) { memset(l, 0, MENU_OVERRIDE_MAX); }
-void SetForceDisabledMenuItems(u8 l[MENU_OVERRIDE_MAX]) { (void)l; }
-u32 GetEventSlotCounter(void) { return sTestEventSlotCounter; }
-void SetEventSlotCounter(u32 v) { sTestEventSlotCounter = v; }
 void ExpansionUiPrefs_ApplySaved(void) {}
 
 static void Host_ReadSramFast(void const * s, void * d, u32 sz) { memcpy(d, s, sz); }
@@ -683,8 +721,10 @@ void * __wrap_SramOffsetToAddr(u16 o) { return (void *)(sTestSram + o); }
 u16 __wrap_SramAddrToOffset(void * a) { return (u16)((u8 *)a - sTestSram); }
 
 /* =========================================================================
- * Real EventScr Bytecode Interpreter with Exact Event10_ModifyEvBit
- * START-Skip Semantics (TEST-SKIP-SAFE)
+ * Production-Backed EventScr Driver (Real src/event.c EventEngine_CanStartSkip
+ * & EventEngine_StartSkip, Real src/eventscr.c Event10_ModifyEvBit /
+ * Event02_EvBitAndIdMod / Event03_CheckEvBitOrId, Real src/hardware.c
+ * _UpdateKeyStatus, Real src/proc.c Proc Scheduler, Real src/uimenu.c Menu!)
  * ========================================================================= */
 struct ExecTrace
 {
@@ -698,22 +738,130 @@ struct ExecTrace
     int gameOverHit;
     int itemsGiven;
     int startSkipArmed;
-    int skippingActive;
     int noSkipLocked;
 };
 
+static void RunEventScrWithProc(const EventScr * scr, struct ExecTrace * tr, struct EventEngineProc * evProc);
 static void RunEventScrEx(const EventScr * scr, struct ExecTrace * tr);
 
-void CallEvent(const u16 * ev, u8 t)
+void __wrap_CallEvent(const u16 * ev, u8 t)
 {
     (void)t;
+    sTriggeredCallEvents++;
     if (sAutoExecCalledEvent && ev != NULL)
     {
+        const struct ChapterEventGroup * eg = GetChapterEventDataPointer(gPlaySt.chapterIndex);
         struct ExecTrace subTr;
+        if (eg != NULL && (const EventScr *)ev == eg->endingSceneEvents)
+            sTriggeredEndingCalls++;
         memset(&subTr, 0, sizeof(subTr));
         subTr.mnc2Target = -1;
         RunEventScrEx((const EventScr *)ev, &subTr);
+        if (subTr.mnc2Target >= 0)
+            sTriggeredEndMnc2 = subTr.mnc2Target;
+        if (subTr.hitCredits)
+            sTriggeredEndCredits = 1;
     }
+}
+
+/* Drive an active real src/uimenu.c MenuProc through real _UpdateKeyStatus + Proc_Run:
+ *  1) Prove HELD A_BUTTON (carried over from prior dialogue/menu) does NOT prematurely confirm!
+ *  2) Prove fresh START_BUTTON while EV_STATE_NOSKIP is set does NOT skip or close the menu!
+ *  3) Execute queued menu action (-2: prove B blocked on choice menu & continue; -1: B-cancel
+ *     confirm menu; >=0: real DPAD_DOWN taps + release + fresh A_BUTTON confirmation!). */
+static void DriveActiveMenuWithRealKeys(struct EventEngineProc * evProc, struct ExecTrace * tr)
+{
+    struct MenuProc * mp = sLastOpenedMenuProc;
+    int frame;
+
+    EXPECT(mp != NULL);
+    EXPECT(evProc->proc_lockCnt > 0);
+
+    /* Step 1: Frame 0 after StartMenuCore (which cleared newKeys=0) — advance past PROC_SLEEP(0)
+     * into Menu_OnInit/Menu_OnIdle while player is STILL HOLDING A_BUTTON continuously! */
+    for (frame = 0; frame < 5; frame++)
+    {
+        _UpdateKeyStatus(gKeyStatusPtr, A_BUTTON);
+        EXPECT((gKeyStatusPtr->heldKeys & A_BUTTON) != 0);
+        EXPECT((gKeyStatusPtr->newKeys & A_BUTTON) == 0);
+        Proc_Run(gProcTreeRootArray[3]);
+        /* Menu MUST remain open — held A must NEVER confirm an irreversible choice! */
+        EXPECT(evProc->proc_lockCnt > 0);
+    }
+    sMenuHeldARejectedCount++;
+
+    /* Step 2: Release A, then press fresh START_BUTTON during the open choice menu! */
+    _UpdateKeyStatus(gKeyStatusPtr, 0);
+    Proc_Run(gProcTreeRootArray[3]);
+    _UpdateKeyStatus(gKeyStatusPtr, START_BUTTON);
+    EXPECT((gKeyStatusPtr->newKeys & START_BUTTON) != 0);
+    if ((evProc->evStateBits & EV_STATE_NOSKIP) != 0)
+    {
+        /* Mirror exact src/event.c::EventEngine_OnUpdate skip guard! */
+        EXPECT(EventEngine_CanStartSkip(evProc) == FALSE);
+        EXPECT((evProc->evStateBits & EV_STATE_SKIPPING) == 0);
+        tr->skipBlockedByLock++;
+    }
+    Proc_Run(gProcTreeRootArray[3]);
+    EXPECT(evProc->proc_lockCnt > 0);
+    sMenuStartBlockedCount++;
+
+    /* Step 3: Drive queued player input via real ProcessMenuDpadInput & ProcessMenuSelectInput! */
+    while (evProc->proc_lockCnt > 0)
+    {
+        int act, taps;
+        EXPECT(sMenuQueuePos < sMenuQueueLen);
+        act = sMenuQueue[sMenuQueuePos++];
+
+        if (act == -2)
+        {
+            /* Negative control: fresh B press on irreversible primary choice MUST be blocked! */
+            _UpdateKeyStatus(gKeyStatusPtr, 0);
+            Proc_Run(gProcTreeRootArray[3]);
+            _UpdateKeyStatus(gKeyStatusPtr, B_BUTTON);
+            EXPECT((gKeyStatusPtr->newKeys & B_BUTTON) != 0);
+            Proc_Run(gProcTreeRootArray[3]);
+            EXPECT(evProc->proc_lockCnt > 0);
+            sMenuBBlockedCount++;
+            continue;
+        }
+
+        if (act < 0)
+        {
+            /* Fresh B press on confirmation Yes/No cancels cleanly without committing! */
+            _UpdateKeyStatus(gKeyStatusPtr, 0);
+            Proc_Run(gProcTreeRootArray[3]);
+            _UpdateKeyStatus(gKeyStatusPtr, B_BUTTON);
+            EXPECT((gKeyStatusPtr->newKeys & B_BUTTON) != 0);
+            Proc_Run(gProcTreeRootArray[3]);
+            EXPECT(evProc->proc_lockCnt == 0);
+            sMenuBCancelledCount++;
+            break;
+        }
+
+        /* Navigate with real DPAD_DOWN taps to target item index */
+        _UpdateKeyStatus(gKeyStatusPtr, 0);
+        Proc_Run(gProcTreeRootArray[3]);
+        for (taps = 0; taps < act; taps++)
+        {
+            _UpdateKeyStatus(gKeyStatusPtr, DPAD_DOWN);
+            EXPECT((gKeyStatusPtr->newKeys & DPAD_DOWN) != 0);
+            Proc_Run(gProcTreeRootArray[3]);
+            _UpdateKeyStatus(gKeyStatusPtr, 0);
+            Proc_Run(gProcTreeRootArray[3]);
+        }
+        EXPECT((int)mp->itemCurrent == act);
+
+        /* Fresh A_BUTTON press confirms the selected item in real ProcessMenuSelectInput! */
+        _UpdateKeyStatus(gKeyStatusPtr, A_BUTTON);
+        EXPECT((gKeyStatusPtr->newKeys & A_BUTTON) != 0);
+        Proc_Run(gProcTreeRootArray[3]);
+        EXPECT(evProc->proc_lockCnt == 0);
+        sMenuFreshAConfirmedCount++;
+        /* Leave A_BUTTON held in gKeyStatusPtr so if the VERY NEXT ASMC opens a confirmation
+         * menu, it naturally tests held-A carry-over across choice -> confirm! */
+    }
+    sLastOpenedMenuProc = NULL;
 }
 
 static const EventScr * FindLabel(const EventScr * base, u16 labelId)
@@ -736,13 +884,13 @@ static const EventScr * FindLabel(const EventScr * base, u16 labelId)
     return NULL;
 }
 
-static void RunEventScrEx(const EventScr * scr, struct ExecTrace * tr)
+static void RunEventScrWithProc(const EventScr * scr, struct ExecTrace * tr, struct EventEngineProc * evProc)
 {
     const EventScr * base = scr;
     const EventScr * p = base;
     int steps = 0;
 
-    EXPECT(scr != NULL);
+    EXPECT(scr != NULL && evProc != NULL);
     while (steps++ < 2048)
     {
         u16 w0 = (u16)(p[0] & 0xFFFFu);
@@ -753,35 +901,40 @@ static void RunEventScrEx(const EventScr * scr, struct ExecTrace * tr)
         int words = (sz >= 2) ? (sz / 2) : 1;
         EXPECT(sz != 0);
 
-        /* Simulate player holding/pressing START on every step when startSkipArmed */
+        evProc->pEventCurrent = (const u16 *)p;
+
+        /* Exercise REAL production src/event.c::EventEngine_CanStartSkip & EventEngine_StartSkip
+         * driven by real src/hardware.c::_UpdateKeyStatus fresh START_BUTTON presses! */
         if (tr->startSkipArmed)
         {
-            if (tr->noSkipLocked)
+            _UpdateKeyStatus(gKeyStatusPtr, 0);
+            _UpdateKeyStatus(gKeyStatusPtr, START_BUTTON);
+            if (EventEngine_CanStartSkip(evProc) && (gKeyStatusPtr->newKeys & START_BUTTON))
+            {
+                EventEngine_StartSkip(evProc);
+            }
+            else if ((evProc->evStateBits & EV_STATE_NOSKIP) != 0)
+            {
+                EXPECT(EventEngine_CanStartSkip(evProc) == FALSE);
+                EXPECT((evProc->evStateBits & EV_STATE_SKIPPING) == 0);
                 tr->skipBlockedByLock++;
-            else
-                tr->skippingActive = 1;
+            }
         }
-        sInterpreterNoSkip = tr->noSkipLocked;
+        tr->noSkipLocked = ((evProc->evStateBits & EV_STATE_NOSKIP) != 0) ? 1 : 0;
 
         if (op == EV_CMD_END && (sub == EVSUBCMD_ENDA || sub == EVSUBCMD_ENDB))
             break;
         else if (op == EV_CMD_EVBITMODIFY)
         {
-            /* Exact src/eventscr.c:Event10_ModifyEvBit semantics */
-            if (tr->skippingActive && arg0 != 0)
-                tr->skippingActive = 0;
-            if (arg0 == 0)
-            {
-                if (tr->noSkipLocked)
-                    tr->evbitLocksCleared++;
-                tr->noSkipLocked = 0;
-            }
-            else if (arg0 == 1)
-            {
-                tr->noSkipLocked = 1;
+            int wasLocked = ((evProc->evStateBits & EV_STATE_NOSKIP) != 0) ? 1 : 0;
+            u8 rc = Event10_ModifyEvBit(evProc);
+            int nowLocked = ((evProc->evStateBits & EV_STATE_NOSKIP) != 0) ? 1 : 0;
+            EXPECT(rc == EVC_ADVANCE_CONTINUE);
+            if (!wasLocked && nowLocked)
                 tr->evbitLocksEntered++;
-            }
-            sInterpreterNoSkip = tr->noSkipLocked;
+            else if (wasLocked && !nowLocked)
+                tr->evbitLocksCleared++;
+            tr->noSkipLocked = nowLocked;
             p += words;
         }
         else if (op == EV_CMD_LABEL
@@ -810,26 +963,12 @@ static void RunEventScrEx(const EventScr * scr, struct ExecTrace * tr)
         }
         else if (op == EV_CMD_EVSET)
         {
-            if (sub == EVSUBCMD_ENUT)
-                SetFlag(arg0);
-            else if (sub == EVSUBCMD_ENUF)
-                ClearFlag(arg0);
-            else if (sub == EVSUBCMD_EVBIT_T && arg0 < 32)
-                sEvBits |= (1u << arg0);
-            else if (sub == EVSUBCMD_EVBIT_F && arg0 < 32)
-            {
-                sEvBits &= ~(1u << arg0);
-                if (arg0 == 2)
-                    tr->skippingActive = 0;
-            }
+            EXPECT(Event02_EvBitAndIdMod(evProc) == EVC_ADVANCE_CONTINUE);
             p += words;
         }
         else if (op == EV_CMD_EVCHECK)
         {
-            if (sub == EVSUBCMD_CHECK_EVENTID)
-                gEventSlots[EVT_SLOT_C] = CheckFlag(arg0) ? 1u : 0u;
-            else if (sub == EVSUBCMD_CHECK_EVBIT)
-                gEventSlots[EVT_SLOT_C] = (arg0 < 32 && (sEvBits & (1u << arg0))) ? 1u : 0u;
+            EXPECT(Event03_CheckEvBitOrId(evProc) == EVC_ADVANCE_CONTINUE);
             p += words;
         }
         else if (op == EV_CMD_SVAL)
@@ -849,7 +988,7 @@ static void RunEventScrEx(const EventScr * scr, struct ExecTrace * tr)
             }
             else
             {
-                RunEventScrEx(target, tr);
+                RunEventScrWithProc(target, tr, evProc);
             }
             p += words;
         }
@@ -881,12 +1020,19 @@ static void RunEventScrEx(const EventScr * scr, struct ExecTrace * tr)
         {
             void (*fn)(ProcPtr) = (void (*)(ProcPtr))(uintptr_t)p[1];
             EXPECT(fn != NULL);
-            fn(NULL);
+            /* Simulate player holding A_BUTTON as the choice/confirm ASMC opens a menu so
+             * real src/uimenu.c::StartMenuCore (newKeys = 0) + ProcessMenuSelectInput is
+             * always exercised against held-A carry-over! */
+            _UpdateKeyStatus(gKeyStatusPtr, A_BUTTON);
+            sLastOpenedMenuProc = NULL;
+            fn(evProc);
+            if (evProc->proc_lockCnt > 0)
+                DriveActiveMenuWithRealKeys(evProc, tr);
             p += words;
         }
         else if (op == EV_CMD_DISPLAYTEXT && sub == EVSUBCMD_TEXTSHOW)
         {
-            if (tr->skippingActive)
+            if (EVENT_IS_SKIPPING(evProc))
                 tr->textSkippedCount++;
             else
                 tr->textShownCount++;
@@ -931,8 +1077,171 @@ static void RunEventScrEx(const EventScr * scr, struct ExecTrace * tr)
             FailTest("unsupported EventScr opcode", __LINE__);
         }
     }
-    sInterpreterNoSkip = 0;
+    tr->noSkipLocked = ((evProc->evStateBits & EV_STATE_NOSKIP) != 0) ? 1 : 0;
     EXPECT(steps < 2048);
+}
+
+static void RunEventScrEx(const EventScr * scr, struct ExecTrace * tr)
+{
+    struct EventEngineProc * prev = sActiveEvProc;
+    struct EventEngineProc * evProc = (struct EventEngineProc *)Proc_Start(sHostEvProcScr, PROC_TREE_3);
+    EXPECT(evProc != NULL);
+    evProc->pCallback = NULL;
+    evProc->pEventStart = (const u16 *)scr;
+    evProc->pEventIdk = (const u16 *)scr;
+    evProc->pEventCurrent = (const u16 *)scr;
+    evProc->evStateBits = EV_STATE_0002;
+    evProc->execType = EV_EXEC_CUTSCENE;
+    evProc->chapterIndex = gPlaySt.chapterIndex;
+    sActiveEvProc = evProc;
+    RunEventScrWithProc(scr, tr, evProc);
+    sActiveEvProc = prev;
+    Proc_End(evProc);
+}
+
+/* =========================================================================
+ * Production EventListScr Victory-Trigger Dispatchers (64-bit host-safe decode
+ * of compiled miscBasedEvents / locationBasedEvents matching src/eventinfo.c
+ * and examples/restoration-of-grado/src/native_flags.c!)
+ * ========================================================================= */
+static int HostDispatchMiscEvents(const EventListScr * p)
+{
+    int fired = 0;
+    int guard = 0;
+    while (p != NULL && guard++ < 128)
+    {
+        u16 cmdId = (u16)(p[0] & 0xFFFFu);
+        u16 entFlag = (u16)((p[0] >> 16) & 0xFFFFu);
+        if (cmdId == EVT_LIST_CMD_END)
+            break;
+
+        if (!CheckFlag(entFlag))
+        {
+            int matched = 0;
+            if (cmdId == EVT_LIST_CMD_FLAG)
+            {
+                u32 reqFlag = (u32)p[2];
+                if (reqFlag == 0u || reqFlag == 100u || CheckFlag((int)reqFlag) == 1)
+                    matched = 1;
+            }
+            else if (cmdId == EVT_LIST_CMD_AREA)
+            {
+                if (gActiveUnit != NULL)
+                {
+                    u32 arg = (u32)p[2];
+                    s8 x = gActiveUnit->xPos;
+                    s8 y = gActiveUnit->yPos;
+                    s8 x1 = (s8)(arg & 0xFFu);
+                    s8 y1 = (s8)((arg >> 8) & 0xFFu);
+                    s8 x2 = (s8)((arg >> 16) & 0xFFu);
+                    s8 y2 = (s8)((arg >> 24) & 0xFFu);
+                    if (((x1 <= x && x <= x2) || (x2 <= x && x <= x1))
+                        && ((y1 <= y && y <= y2) || (y2 <= y && y <= y1)))
+                        matched = 1;
+                }
+            }
+            else if (cmdId == EVT_LIST_CMD_E)
+            {
+                s8 (*condFn)(struct EventInfo *) = (s8 (*)(struct EventInfo *))(uintptr_t)p[2];
+                struct EventInfo ei;
+                memset(&ei, 0, sizeof(ei));
+                if (condFn != NULL && condFn(&ei) != 0)
+                    matched = 1;
+            }
+            else
+            {
+                fprintf(stderr, "M11 unsupported miscBasedEvents cmd 0x%04X\n", cmdId);
+                FailTest("unsupported miscBasedEvents cmd", __LINE__);
+            }
+
+            if (matched && p[1] != 0)
+            {
+                SetFlag(entFlag);
+                if ((intptr_t)p[1] != EVENT_NOSCRIPT)
+                    CallEvent((const u16 *)(uintptr_t)p[1], EV_EXEC_CUTSCENE);
+                fired++;
+            }
+        }
+        p += 3;
+    }
+    return fired;
+}
+
+static int HostRunWaitEvents(void)
+{
+    /* Mirror examples/restoration-of-grado/src/native_flags.c::RunWaitEvents verbatim! */
+    if (GradoCh04_IsEvacuationComplete())
+    {
+        SetFlag(EVFLAG_WIN);
+        CallEndEvent();
+        return 1;
+    }
+
+    if (AreAnyEnemyUnitDead() == 0)
+        SetFlag(EVFLAG_DEFEAT_ALL);
+    else
+        ClearFlag(EVFLAG_DEFEAT_ALL);
+
+    if (CheckFlag(EVFLAG_GAMEOVER) || CountAvailableBlueUnits() == 0)
+    {
+        CallGameOverEvent();
+        return 0;
+    }
+
+    return HostDispatchMiscEvents(GetChapterEventDataPointer(gPlaySt.chapterIndex)->miscBasedEvents);
+}
+
+static int HostTrySeize(s8 x, s8 y)
+{
+    const EventListScr * p = GetChapterEventDataPointer(gPlaySt.chapterIndex)->locationBasedEvents;
+    int guard = 0;
+
+    if (gActiveUnit == NULL || !CanUnitSeize(gActiveUnit))
+        return 0;
+
+    while (p != NULL && guard++ < 128)
+    {
+        u16 cmdId = (u16)(p[0] & 0xFFFFu);
+        u16 entFlag = (u16)((p[0] >> 16) & 0xFFFFu);
+        if (cmdId == EVT_LIST_CMD_END)
+            break;
+        if (!CheckFlag(entFlag) && cmdId == EVT_LIST_CMD_LOCA)
+        {
+            u32 arg = (u32)p[2];
+            s8 ex = (s8)(arg & 0xFFu);
+            s8 ey = (s8)((arg >> 8) & 0xFFu);
+            u16 tileCmd = (u16)((arg >> 16) & 0xFFFFu);
+            if (ex == x && ey == y && tileCmd == TILE_COMMAND_SEIZE && p[1] != 0)
+            {
+                SetFlag(entFlag);
+                if ((intptr_t)p[1] != EVENT_NOSCRIPT)
+                    CallEvent((const u16 *)(uintptr_t)p[1], EV_EXEC_CUTSCENE);
+                MaybeCallEndEvent();
+                return 1;
+            }
+        }
+        p += 3;
+    }
+    return 0;
+}
+
+static void DefeatAllRedEnemies(void)
+{
+    int i;
+    for (i = FACTION_RED + 1; i < FACTION_PURPLE; i++)
+    {
+        struct Unit * u = GetUnit(i);
+        if (UNIT_IS_VALID(u) && !(u->state & US_DEAD))
+            u->state |= US_DEAD;
+    }
+}
+
+static void ResetTriggeredEndTrace(void)
+{
+    sTriggeredEndMnc2 = -1;
+    sTriggeredEndCredits = 0;
+    sTriggeredCallEvents = 0;
+    sTriggeredEndingCalls = 0;
 }
 
 static const EventScr * FindTurnEvent(u8 ch, u8 turn, u8 faction)
@@ -988,26 +1297,32 @@ static void ResetCampaignStart(void)
 {
     int y;
     ResetTestSram();
+    Proc_Init();
+    ResetKeyStatus(gKeyStatusPtr);
+    ResetMenuOverrides();
     memset(&gPlaySt, 0, sizeof(gPlaySt));
     memset(&gBmSt, 0, sizeof(gBmSt));
     memset(gEventSlots, 0, sizeof(gEventSlots));
+    memset(gEventSlotQueue, 0, sizeof(gEventSlotQueue));
+    gEventSlotCounter = 0u;
     memset(gPermanentFlagBits, 0, sizeof(gPermanentFlagBits));
     memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
     memset(&gGMData, 0, sizeof(gGMData));
     memset(sHostBwlStats, 0, sizeof(sHostBwlStats));
     memset(sTestConvoyItems, 0, sizeof(sTestConvoyItems));
     gActiveUnit = NULL;
+    sActiveEvProc = NULL;
+    sLastOpenedMenuProc = NULL;
     sMenuQueueLen = 0;
     sMenuQueuePos = 0;
     sMenusOpenedCount = 0;
     sMenusOpenedWhileNoSkip = 0;
-    sLastProcGotoLabel = -1;
     sTileChangeCallCount = 0;
     sLastTileChangeId = -1;
     sAutoExecCalledEvent = 0;
     sGameOverEventCalled = 0;
-    sEvBits = 0u;
     sForcedTileCmd = 0;
+    ResetTriggeredEndTrace();
 
     for (y = 0; y < 24; y++)
     {
@@ -1067,14 +1382,15 @@ static int RunCharacterEndingsCount(int * outPaired, int * outSolo)
     int paired = 0, solo = 0, safety = 0;
 
     memset(&proc, 0, sizeof(proc));
+    proc.proc_script = sHostEndingProbeScript;
     proc.pCharacterEnding = gCharacterEndingsByRoute[0];
     proc.pCharacterEndingBkp = gCharacterEndingsByRoute[0];
     for (;;)
     {
         EXPECT(safety++ < 128);
-        sLastProcGotoLabel = -1;
+        proc.proc_scrCur = NULL;
         LoadNextCharacterEnding(&proc);
-        if (sLastProcGotoLabel == 100)
+        if (proc.proc_scrCur == &sHostEndingProbeScript[0])
             break;
         memset(&textProc, 0, sizeof(textProc));
         textProc.pCharacterEnding = proc.pCharacterEnding;
@@ -1094,6 +1410,13 @@ static int RunCharacterEndingsCount(int * outPaired, int * outSolo)
 
 /* =========================================================================
  * SUITE 1: TEST-SKIP-SAFE (All 22 Chapters + All 10 Irreversible Choices!)
+ * Exercises REAL src/event.c (EventEngine_CanStartSkip / StartSkip), REAL
+ * src/eventscr.c (Event10_ModifyEvBit / Event02 / Event03), REAL src/hardware.c
+ * (_UpdateKeyStatus), and REAL src/uimenu.c (StartMenuCore newKeys=0, Menu_OnIdle,
+ * ProcessMenuDpadInput, ProcessMenuSelectInput) — testing START during choices,
+ * HELD A rejection, B-block on choice / B-cancel on confirm, and FRESH A confirm!
+ * (Direct endingSceneEvents calls here are scoped strictly to skip-safety &
+ * ending-transition coverage; Suite 3 tests legal production objective triggers.)
  * ========================================================================= */
 static int sSkipChaptersVerified = 0;
 static int sSkipChoiceLocksVerified = 0;
@@ -1113,6 +1436,9 @@ static void RunSuite1_SkipSafeAll22Chapters(void)
         GRADO_FLAG_CH17_CLEAR, GRADO_FLAG_CH18_CLEAR, GRADO_FLAG_CH18X_CLEAR,
         GRADO_FLAG_FINAL_CLEAR,
     };
+    /* CH-02 exercises B-block on choice (-2), select COUNCIL (1), B-cancel confirm (-1),
+     * re-select COUNCIL (1), fresh A confirm Yes (0)! */
+    const int kCh02FullInputSeq[5]  = { -2, 1, -1, 1, 0 };
     const int kChooseOpt1Confirm[2] = { 1, 0 }; /* 2nd choice + Yes */
     const int kChooseDualConfirm[4] = { 1, 0, 1, 0 }; /* Med LIMITED + Yes, Data JOINT + Yes */
     const int kChooseDirCentral[2]  = { 0, 0 }; /* CENTRAL + Yes */
@@ -1121,6 +1447,11 @@ static void RunSuite1_SkipSafeAll22Chapters(void)
     int ch;
 
     ResetCampaignStart();
+    sMenuHeldARejectedCount = 0;
+    sMenuStartBlockedCount = 0;
+    sMenuFreshAConfirmedCount = 0;
+    sMenuBBlockedCount = 0;
+    sMenuBCancelledCount = 0;
 
     for (ch = 0; ch < 22; ch++)
     {
@@ -1145,7 +1476,7 @@ static void RunSuite1_SkipSafeAll22Chapters(void)
         {
             const EventScr * t2 = FindTurnEvent(CHAPTER_L_2, 2, FACTION_BLUE);
             EXPECT(t2 != NULL);
-            QueueMenus(kChooseOpt1Confirm, 2);
+            QueueMenus(kCh02FullInputSeq, 5);
             memset(&tr, 0, sizeof(tr));
             tr.mnc2Target = -1;
             tr.startSkipArmed = 1;
@@ -1154,8 +1485,10 @@ static void RunSuite1_SkipSafeAll22Chapters(void)
             EXPECT(tr.evbitLocksCleared >= 1);
             EXPECT(tr.noSkipLocked == 0);
             EXPECT(tr.skipBlockedByLock > 0);
-            EXPECT(sMenusOpenedCount > menusBefore);
-            EXPECT(sMenusOpenedWhileNoSkip > lockedMenusBefore);
+            EXPECT(sMenusOpenedCount == menusBefore + 4); /* choice -> confirm(B-cancel) -> choice -> confirm(Yes) */
+            EXPECT(sMenusOpenedWhileNoSkip == lockedMenusBefore + 4);
+            EXPECT(sMenuBBlockedCount >= 1);
+            EXPECT(sMenuBCancelledCount >= 1);
             EXPECT(GradoState_ReadSymbol(GRADO_STATE_LEGITIMACY, CHAPTER_L_2, &val) == GRADO_STATE_VALUE_VALID
                    && val == GRADO_LEGITIMACY_COUNCIL);
             sSkipChoiceLocksVerified++;
@@ -1215,7 +1548,7 @@ static void RunSuite1_SkipSafeAll22Chapters(void)
                    && val == GRADO_DIR_CENTRAL);
         }
 
-        /* 3. Ending scene under active START-skip! */
+        /* 3. Ending-transition skip-safety check under active START-skip! */
         menusBefore = sMenusOpenedCount;
         lockedMenusBefore = sMenusOpenedWhileNoSkip;
         memset(&tr, 0, sizeof(tr));
@@ -1265,6 +1598,11 @@ static void RunSuite1_SkipSafeAll22Chapters(void)
     sSkipMandatoryEndingGold = gPlaySt.partyGoldAmount;
     EXPECT(sSkipChaptersVerified == 22);
     EXPECT(sSkipChoiceLocksVerified == 10);
+    EXPECT(sMenuHeldARejectedCount >= 22);
+    EXPECT(sMenuStartBlockedCount >= 22);
+    EXPECT(sMenuFreshAConfirmedCount >= 21);
+    EXPECT(sMenuBBlockedCount >= 1);
+    EXPECT(sMenuBCancelledCount >= 1);
     EXPECT(sSkipMandatoryEndingGold >= 15000u);
     EXPECT(GradoState_ReadSymbol(GRADO_FLAG_FINAL_ENDING, GRADO_CHAPTER_CHFINAL, &val) == GRADO_STATE_VALUE_VALID
            && val == GRADO_DIR_CENTRAL);
@@ -1417,15 +1755,98 @@ static void RunSuite2_SaveCompatMatrix(void)
 
 /* =========================================================================
  * SUITE 3: TEST-SOFTLOCK (Combined Worst-Case Adversarial Failure Run Across
- *          All 20 Mandatory Chapters + All 3 Difficulty Scaling Modes!)
+ *          All 20 Mandatory Chapters via Real Production Objective Triggers
+ *          + Blocked-Objective Negative Controls + 3-Difficulty Scaling!)
  * ========================================================================= */
 static int sAdversarialMandatoryChapters = 0;
+static int sAdversarialBlockedNegControls = 0;
 static int sAdversarialEndingCards = 0;
 static int sDifficultyMonotonicOk = 0;
+
+static void AssertObjectiveBlocked(void)
+{
+    EXPECT(CheckFlag(EVFLAG_WIN) == 0);
+    EXPECT(sTriggeredEndMnc2 == -1);
+    EXPECT(sTriggeredEndCredits == 0);
+    sAdversarialBlockedNegControls++;
+}
+
+static void ClearBossDefeatObjective(u8 bossPid, int expectedNextCh, int expectCredits)
+{
+    struct Unit * amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    struct Unit * boss = GetUnitFromCharId(bossPid);
+    EXPECT(amelia != NULL && boss != NULL);
+    gActiveUnit = amelia;
+
+    /* Blocked-objective negative control: boss still alive -> WaitEvents MUST NOT clear! */
+    ResetTriggeredEndTrace();
+    HostRunWaitEvents();
+    AssertObjectiveBlocked();
+
+    /* Legal production victory trigger: defeat boss via DisplayDefeatTalkForPid (sets EVFLAG_DEFEAT_BOSS)
+     * -> RunWaitEvents fires miscBasedEvents DefeatBoss/AFEV -> Ending -> MNC2/MNC4! */
+    DisplayDefeatTalkForPid(bossPid);
+    EXPECT(CheckFlag(EVFLAG_DEFEAT_BOSS) == 1);
+    boss->state |= US_DEAD;
+    ResetTriggeredEndTrace();
+    HostRunWaitEvents();
+    if (expectCredits)
+        EXPECT(sTriggeredEndCredits == 1);
+    else
+        EXPECT(sTriggeredEndMnc2 == expectedNextCh);
+    EXPECT(CheckFlag(EVFLAG_WIN) == 1);
+}
+
+static void ClearDefeatAllObjective(int expectedNextCh)
+{
+    struct Unit * amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    EXPECT(amelia != NULL);
+    gActiveUnit = amelia;
+
+    /* Blocked-objective negative control: red enemies still alive -> WaitEvents MUST NOT clear! */
+    EXPECT(AreAnyEnemyUnitDead() == 1);
+    ResetTriggeredEndTrace();
+    HostRunWaitEvents();
+    AssertObjectiveBlocked();
+
+    /* Legal production victory trigger: defeat all enemies -> RunWaitEvents sets EVFLAG_DEFEAT_ALL
+     * -> fires miscBasedEvents DefeatAll -> Ending -> MNC2! */
+    DefeatAllRedEnemies();
+    EXPECT(AreAnyEnemyUnitDead() == 0);
+    ResetTriggeredEndTrace();
+    HostRunWaitEvents();
+    EXPECT(sTriggeredEndMnc2 == expectedNextCh);
+    EXPECT(CheckFlag(EVFLAG_WIN) == 1);
+}
+
+static void ClearSeizeObjective(s8 seizeX, s8 seizeY, s8 blockedX, s8 blockedY, int expectedNextCh)
+{
+    struct Unit * amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    EXPECT(amelia != NULL && CanUnitSeize(amelia) == 1);
+    gActiveUnit = amelia;
+
+    /* Blocked-objective negative control: non-seize tile -> Seize & MaybeCallEndEvent MUST NOT clear! */
+    amelia->xPos = blockedX;
+    amelia->yPos = blockedY;
+    ResetTriggeredEndTrace();
+    EXPECT(HostTrySeize(blockedX, blockedY) == 0);
+    MaybeCallEndEvent();
+    AssertObjectiveBlocked();
+
+    /* Legal production victory trigger: Amelia seizes locationBasedEvents Seize(x, y) ->
+     * EVFLAG_WIN -> MaybeCallEndEvent -> CallEndEvent -> Ending -> MNC2! */
+    amelia->xPos = seizeX;
+    amelia->yPos = seizeY;
+    ResetTriggeredEndTrace();
+    EXPECT(HostTrySeize(seizeX, seizeY) == 1);
+    EXPECT(sTriggeredEndMnc2 == expectedNextCh);
+    EXPECT(CheckFlag(EVFLAG_WIN) == 1);
+}
 
 static void RunSuite3_AdversarialSoftlockAndDifficulty(void)
 {
     struct ExecTrace tr;
+    struct Unit * amelia;
     u16 val = 0;
     int paired = 0, solo = 0;
 
@@ -1464,80 +1885,102 @@ static void RunSuite3_AdversarialSoftlockAndDifficulty(void)
         sDifficultyMonotonicOk = 1;
     }
 
-    /* 3.2 Combined worst-case adversarial failure playthrough:
+    /* 3.2 Combined worst-case adversarial failure playthrough driven EXCLUSIVELY via
+     *     each chapter's legal production objective trigger (ZERO direct ending calls!):
      *   - Skip ALL optional recruits (Reva, Odo, Perrin, Rein, Vera, Falk, Halric, Elna, Artur)
      *   - Retire ALL 4 core axes immediately upon arrival (Duessel, Natasha, Knoll, Cormag)
      *   - Permadeath returning allies (Franz, Vanessa, Neimi, Colm, Gerik, Marisa, Tethys, Saleh, Ewan, Tana, L'Arachel, Dozla)
      *   - Open ZERO chests, visit ZERO optional villages, skip CH-05X & CH-18X
-     *   - Pick worst-case shop-closing / isolation choices (RENAIS=DECLINE, SALTROAD=SUPPRESS, MED=REFUSE)
+     *   - Pick worst-case shop-closing / isolation choices (RENAIS=DECLINE, SALTROAD=SUPPRESS)
      *   - Lose CH-00 cortege & all 4 CH-04 civilians
      *   -> MUST STILL clear every mandatory chapter through CH-FINAL -> MNC4 -> CharacterEndings with Amelia solo! */
     ResetCampaignStart();
     gPlaySt.chapterStateBits = PLAY_FLAG_HARD;
+    sAutoExecCalledEvent = 1;
 
-    /* CH-00: lose cortege, retire Duessel & Natasha immediately! */
+    /* CH-00 (DefeatBoss): lose cortege, retire Duessel & Natasha immediately, defeat BOSS-CH00-RAIDER! */
     gPlaySt.chapterIndex = CHAPTER_L_PROLOGUE;
     GradoCh00_InitOpeningState();
     ClearUnit(GetUnitFromCharId(GRADO_CHAR_CORTEGE));
     GradoCh00_CheckCortegeStatus();
     SimulateCoreRetreat(GRADO_CHAR_DUESSEL);
     SimulateCoreRetreat(GRADO_CHAR_NATASHA);
-    memset(&tr, 0, sizeof(tr)); tr.mnc2Target = -1;
-    RunEventScrEx(GetChapterEventDataPointer(CHAPTER_L_PROLOGUE)->endingSceneEvents, &tr);
-    EXPECT(tr.mnc2Target == CHAPTER_L_1);
+    ClearBossDefeatObjective(GRADO_CHAR_BOSS_CH00_RAIDER, CHAPTER_L_1, 0);
     sAdversarialMandatoryChapters++;
 
-    /* CH-01: skip both villages (no Reva!) */
+    /* CH-01 (DefeatAll): skip both villages (no Reva!), defeat all enemies! */
     gPlaySt.chapterIndex = CHAPTER_L_1;
     ClearNonBlueUnits(); memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
     GradoCh01_InitOpeningState();
     EXPECT(GetUnitFromCharId(GRADO_CHAR_REVA) == NULL);
-    memset(&tr, 0, sizeof(tr)); tr.mnc2Target = -1;
-    RunEventScrEx(GetChapterEventDataPointer(CHAPTER_L_1)->endingSceneEvents, &tr);
-    EXPECT(tr.mnc2Target == CHAPTER_L_2);
+    ClearDefeatAllObjective(CHAPTER_L_2);
     sAdversarialMandatoryChapters++;
 
-    /* CH-02: skip Odo/Perrin, LOCAL legitimacy (shop closed!), retire Knoll on join */
+    /* CH-02 (Seize(14,1)): skip Odo/Perrin, LOCAL legitimacy via Turn 2 prompt, Amelia seizes (14,1), retire Knoll! */
     gPlaySt.chapterIndex = CHAPTER_L_2;
     ClearNonBlueUnits(); memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
     GradoCh02_InitOpeningState();
-    GradoCh02_ApplyLegitimacyChoice(GRADO_LEGITIMACY_LOCAL);
-    memset(&tr, 0, sizeof(tr)); tr.mnc2Target = -1;
-    RunEventScrEx(GetChapterEventDataPointer(CHAPTER_L_2)->endingSceneEvents, &tr);
-    EXPECT(tr.mnc2Target == CHAPTER_L_3);
+    {
+        const int localMenu[2] = { 2, 0 }; /* LOCAL + Yes */
+        const EventScr * t2 = FindTurnEvent(CHAPTER_L_2, 2, FACTION_BLUE);
+        EXPECT(t2 != NULL);
+        QueueMenus(localMenu, 2);
+        memset(&tr, 0, sizeof(tr)); tr.mnc2Target = -1;
+        RunEventScrEx(t2, &tr);
+        EXPECT(GradoState_ReadSymbol(GRADO_STATE_LEGITIMACY, CHAPTER_L_2, &val) == GRADO_STATE_VALUE_VALID
+               && val == GRADO_LEGITIMACY_LOCAL);
+    }
+    ClearSeizeObjective(14, 1, 7, 10, CHAPTER_L_3);
     SimulateCoreRetreat(GRADO_CHAR_KNOLL);
     sAdversarialMandatoryChapters++;
 
-    /* CH-03: retire Cormag immediately! */
+    /* CH-03 (DefeatAll): retire Cormag immediately, defeat all enemies! */
     gPlaySt.chapterIndex = CHAPTER_L_3;
     ClearNonBlueUnits(); memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
     GradoCh03_InitOpeningState();
     SimulateCoreRetreat(GRADO_CHAR_CORMAG);
-    memset(&tr, 0, sizeof(tr)); tr.mnc2Target = -1;
-    RunEventScrEx(GetChapterEventDataPointer(CHAPTER_L_3)->endingSceneEvents, &tr);
-    EXPECT(tr.mnc2Target == CHAPTER_L_4);
+    ClearDefeatAllObjective(CHAPTER_L_4);
     sAdversarialMandatoryChapters++;
 
-    /* CH-04: skip Rein, lose all civilians, open zero chests */
+    /* CH-04 (Escape AREA(0,3..5) + GradoCh04_IsEvacuationComplete): skip Rein, lose all 4 civilians! */
     gPlaySt.chapterIndex = CHAPTER_L_4;
     ClearNonBlueUnits(); memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
     GradoCh04_InitOpeningState();
-    memset(&tr, 0, sizeof(tr)); tr.mnc2Target = -1;
-    RunEventScrEx(GetChapterEventDataPointer(CHAPTER_L_4)->endingSceneEvents, &tr);
-    EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH05);
+    ClearUnit(GetUnitFromCharId(GRADO_CHAR_CH04_CIV_01));
+    ClearUnit(GetUnitFromCharId(GRADO_CHAR_CH04_CIV_02));
+    ClearUnit(GetUnitFromCharId(GRADO_CHAR_CH04_CIV_03));
+    ClearUnit(GetUnitFromCharId(GRADO_CHAR_CH04_CIV_04));
+    amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    EXPECT(amelia != NULL);
+    /* Blocked-objective negative control: Amelia NOT on escape tile (0,3..5) -> MUST NOT clear! */
+    amelia->xPos = 2;
+    amelia->yPos = 4;
+    gActiveUnit = amelia;
+    ResetTriggeredEndTrace();
+    EXPECT(GradoCh04_IsEvacuationComplete() == 0);
+    HostRunWaitEvents();
+    AssertObjectiveBlocked();
+    /* Legal production victory trigger: Amelia (sole remaining blue unit) reaches escape tile (0,4)
+     * -> miscBasedEvents AREA(0, EventScr_GradoCh04_EscapeTile, 0, 3, 0, 5) -> Ending -> MNC2(CH05)! */
+    amelia->xPos = 0;
+    amelia->yPos = 4;
+    gActiveUnit = amelia;
+    ResetTriggeredEndTrace();
+    HostRunWaitEvents();
+    EXPECT(sTriggeredEndMnc2 == GRADO_CHAPTER_CH05);
+    EXPECT(CheckFlag(EVFLAG_WIN) == 1);
+    EXPECT((amelia->state & (US_DEAD | US_NOT_DEPLOYED | US_BIT16)) == 0); /* restored for CH-05! */
     sAdversarialMandatoryChapters++;
 
-    /* CH-05: skip Vera & Lyon's Box -> skips optional CH-05X straight to CH-06! */
+    /* CH-05 (Seize(15,5)): skip Vera & Lyon's Box -> skips optional CH-05X straight to CH-06! */
     gPlaySt.chapterIndex = GRADO_CHAPTER_CH05;
     ClearNonBlueUnits(); memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
     GradoCh05_InitOpeningState();
     EXPECT(GradoCh05_IsCh05xUnlocked() == 0);
-    memset(&tr, 0, sizeof(tr)); tr.mnc2Target = -1;
-    RunEventScrEx(GetChapterEventDataPointer(GRADO_CHAPTER_CH05)->endingSceneEvents, &tr);
-    EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH06);
+    ClearSeizeObjective(15, 5, 2, 2, GRADO_CHAPTER_CH06);
     sAdversarialMandatoryChapters++;
 
-    /* CH-06: permadeath all 4 Renais allies, RENAIS=DECLINE! */
+    /* CH-06 (Seize(17,6)): permadeath all 4 Renais allies, RENAIS=DECLINE! */
     gPlaySt.chapterIndex = GRADO_CHAPTER_CH06;
     ClearNonBlueUnits(); memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
     GradoCh06_InitOpeningState();
@@ -1548,24 +1991,20 @@ static void RunSuite3_AdversarialSoftlockAndDifficulty(void)
     {
         const int declineMenu[2] = { 2, 0 };
         QueueMenus(declineMenu, 2);
-        memset(&tr, 0, sizeof(tr)); tr.mnc2Target = -1;
-        RunEventScrEx(GetChapterEventDataPointer(GRADO_CHAPTER_CH06)->endingSceneEvents, &tr);
-        EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH07);
+        ClearSeizeObjective(17, 6, 2, 2, GRADO_CHAPTER_CH07);
     }
     sAdversarialMandatoryChapters++;
 
-    /* CH-07: Cormag retired -> Falk cannot be recruited, still clears to CH-08! */
+    /* CH-07 (DefeatBoss BOSS-CH07-DELVIN): Cormag retired -> Falk cannot be recruited, still clears! */
     gPlaySt.chapterIndex = GRADO_CHAPTER_CH07;
     ClearNonBlueUnits(); memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
     GradoCh07_InitOpeningState();
     gActiveUnit = GetUnitFromCharId(GRADO_CHAR_AMELIA);
     EXPECT(GradoCh07_TryRecruitFalk() == 0);
-    memset(&tr, 0, sizeof(tr)); tr.mnc2Target = -1;
-    RunEventScrEx(GetChapterEventDataPointer(GRADO_CHAPTER_CH07)->endingSceneEvents, &tr);
-    EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH08);
+    ClearBossDefeatObjective(GRADO_CHAR_BOSS_CH07_DELVIN, GRADO_CHAPTER_CH08, 0);
     sAdversarialMandatoryChapters++;
 
-    /* CH-08: skip Halric, permadeath Gerik/Marisa/Tethys, SALTROAD=SUPPRESS! */
+    /* CH-08 (Seize(13,4)): skip Halric, permadeath Gerik/Marisa/Tethys, SALTROAD=SUPPRESS! */
     gPlaySt.chapterIndex = GRADO_CHAPTER_CH08;
     ClearNonBlueUnits(); memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
     GradoCh08_InitOpeningState();
@@ -1575,58 +2014,99 @@ static void RunSuite3_AdversarialSoftlockAndDifficulty(void)
     {
         const int suppressMenu[2] = { 0, 0 };
         QueueMenus(suppressMenu, 2);
-        memset(&tr, 0, sizeof(tr)); tr.mnc2Target = -1;
-        RunEventScrEx(GetChapterEventDataPointer(GRADO_CHAPTER_CH08)->endingSceneEvents, &tr);
-        EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH09);
+        ClearSeizeObjective(13, 4, 2, 2, GRADO_CHAPTER_CH09);
     }
     sAdversarialMandatoryChapters++;
 
-    /* CH-09..CH-14: skip Elna/Artur, permadeath Saleh/Ewan/Tana, close shops */
-    {
-        const int m9to14[6] = {
-            GRADO_CHAPTER_CH09, GRADO_CHAPTER_CH10, GRADO_CHAPTER_CH11,
-            GRADO_CHAPTER_CH12, GRADO_CHAPTER_CH13, GRADO_CHAPTER_CH14,
-        };
-        int k;
-        for (k = 0; k < 6; k++)
-        {
-            u8 ch = (u8)m9to14[k];
-            const int opt2[2] = { 2, 0 };
-            gPlaySt.chapterIndex = ch;
-            ClearNonBlueUnits(); memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
-            memset(&tr, 0, sizeof(tr)); tr.mnc2Target = -1;
-            RunEventScrEx(GetChapterEventDataPointer(ch)->beginningSceneEvents, &tr);
-            if (ch == GRADO_CHAPTER_CH11)
-            {
-                struct Unit * wagon = GetUnitFromCharId(GRADO_CHAR_CH11_GRAIN_WAGON);
-                EXPECT(wagon != NULL);
-                wagon->xPos = 18;
-                wagon->yPos = 6;
-                gActiveUnit = wagon;
-                GradoCh11_CheckGrainDelivered();
-            }
-            else if (ch == GRADO_CHAPTER_CH12)
-            {
-                SimulateOrdinaryPermadeath(GRADO_CHAR_SALEH, ch);
-                SimulateOrdinaryPermadeath(GRADO_CHAR_EWAN, ch);
-            }
-            else if (ch == GRADO_CHAPTER_CH13)
-            {
-                SimulateOrdinaryPermadeath(GRADO_CHAR_TANA, ch);
-            }
-            if (ch == GRADO_CHAPTER_CH10 || ch == GRADO_CHAPTER_CH11
-                || ch == GRADO_CHAPTER_CH13 || ch == GRADO_CHAPTER_CH14)
-            {
-                QueueMenus(opt2, 2);
-            }
-            memset(&tr, 0, sizeof(tr)); tr.mnc2Target = -1;
-            RunEventScrEx(GetChapterEventDataPointer(ch)->endingSceneEvents, &tr);
-            EXPECT(tr.mnc2Target == ch + 1);
-            sAdversarialMandatoryChapters++;
-        }
-    }
+    /* CH-09 (DefeatAll): skip Elna! */
+    gPlaySt.chapterIndex = GRADO_CHAPTER_CH09;
+    ClearNonBlueUnits(); memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+    memset(&tr, 0, sizeof(tr)); tr.mnc2Target = -1;
+    RunEventScrEx(GetChapterEventDataPointer(GRADO_CHAPTER_CH09)->beginningSceneEvents, &tr);
+    ClearDefeatAllObjective(GRADO_CHAPTER_CH10);
+    sAdversarialMandatoryChapters++;
 
-    /* CH-15: Natasha & Knoll both retired (ABSENT flags set!), permadeath L'Arachel/Dozla, MED=REFUSE (shop closed!) */
+    /* CH-10 (DefeatAll): TRUTH=SEALED! */
+    gPlaySt.chapterIndex = GRADO_CHAPTER_CH10;
+    ClearNonBlueUnits(); memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+    memset(&tr, 0, sizeof(tr)); tr.mnc2Target = -1;
+    RunEventScrEx(GetChapterEventDataPointer(GRADO_CHAPTER_CH10)->beginningSceneEvents, &tr);
+    {
+        const int opt2[2] = { 2, 0 };
+        QueueMenus(opt2, 2);
+        ClearDefeatAllObjective(GRADO_CHAPTER_CH11);
+    }
+    sAdversarialMandatoryChapters++;
+
+    /* CH-11 (Delivery AREA + Seize_(18,6)): blocked seize before wagon arrives -> legal delivery + seize! */
+    gPlaySt.chapterIndex = GRADO_CHAPTER_CH11;
+    ClearNonBlueUnits(); memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+    memset(&tr, 0, sizeof(tr)); tr.mnc2Target = -1;
+    RunEventScrEx(GetChapterEventDataPointer(GRADO_CHAPTER_CH11)->beginningSceneEvents, &tr);
+    {
+        struct Unit * wagon = GetUnitFromCharId(GRADO_CHAR_CH11_GRAIN_WAGON);
+        const int opt2[2] = { 2, 0 };
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        EXPECT(wagon != NULL && amelia != NULL);
+        /* Blocked-objective negative control: Seize depot (18,6) BEFORE grain wagon arrives -> MUST NOT clear! */
+        amelia->xPos = 18;
+        amelia->yPos = 6;
+        gActiveUnit = amelia;
+        ResetTriggeredEndTrace();
+        EXPECT(HostTrySeize(18, 6) == 1); /* invokes TrySeizeDepot, which clears EVFLAG_WIN! */
+        AssertObjectiveBlocked();
+        /* Legal production delivery trigger: wagon enters delivery AREA -> miscBasedEvents sets delivered! */
+        wagon->xPos = 18;
+        wagon->yPos = 6;
+        gActiveUnit = wagon;
+        HostRunWaitEvents();
+        EXPECT(GradoCh11_IsGrainDelivered() == 1);
+        /* Now Amelia seizes depot (18,6) -> EVFLAG_WIN -> MaybeCallEndEvent -> Ending -> MNC2(CH12)! */
+        QueueMenus(opt2, 2);
+        gActiveUnit = amelia;
+        ResetTriggeredEndTrace();
+        EXPECT(HostTrySeize(18, 6) == 1);
+        EXPECT(sTriggeredEndMnc2 == GRADO_CHAPTER_CH12);
+        EXPECT(CheckFlag(EVFLAG_WIN) == 1);
+    }
+    sAdversarialMandatoryChapters++;
+
+    /* CH-12 (DefeatBoss BOSS-NEWLYON): permadeath Saleh & Ewan! */
+    gPlaySt.chapterIndex = GRADO_CHAPTER_CH12;
+    ClearNonBlueUnits(); memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+    memset(&tr, 0, sizeof(tr)); tr.mnc2Target = -1;
+    RunEventScrEx(GetChapterEventDataPointer(GRADO_CHAPTER_CH12)->beginningSceneEvents, &tr);
+    SimulateOrdinaryPermadeath(GRADO_CHAR_SALEH, GRADO_CHAPTER_CH12);
+    SimulateOrdinaryPermadeath(GRADO_CHAR_EWAN, GRADO_CHAPTER_CH12);
+    ClearBossDefeatObjective(GRADO_CHAR_BOSS_NEWLYON, GRADO_CHAPTER_CH13, 0);
+    sAdversarialMandatoryChapters++;
+
+    /* CH-13 (DefeatAll): permadeath Tana! */
+    gPlaySt.chapterIndex = GRADO_CHAPTER_CH13;
+    ClearNonBlueUnits(); memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+    memset(&tr, 0, sizeof(tr)); tr.mnc2Target = -1;
+    RunEventScrEx(GetChapterEventDataPointer(GRADO_CHAPTER_CH13)->beginningSceneEvents, &tr);
+    SimulateOrdinaryPermadeath(GRADO_CHAR_TANA, GRADO_CHAPTER_CH13);
+    {
+        const int opt2[2] = { 2, 0 };
+        QueueMenus(opt2, 2);
+        ClearDefeatAllObjective(GRADO_CHAPTER_CH14);
+    }
+    sAdversarialMandatoryChapters++;
+
+    /* CH-14 (Seize(16,2))! */
+    gPlaySt.chapterIndex = GRADO_CHAPTER_CH14;
+    ClearNonBlueUnits(); memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
+    memset(&tr, 0, sizeof(tr)); tr.mnc2Target = -1;
+    RunEventScrEx(GetChapterEventDataPointer(GRADO_CHAPTER_CH14)->beginningSceneEvents, &tr);
+    {
+        const int opt2[2] = { 2, 0 };
+        QueueMenus(opt2, 2);
+        ClearSeizeObjective(16, 2, 2, 2, GRADO_CHAPTER_CH15);
+    }
+    sAdversarialMandatoryChapters++;
+
+    /* CH-15 (Escort AREA(14..16, 4..6) + Seize(15,5) / DefeatAll gate): Natasha & Knoll retired! */
     gPlaySt.chapterIndex = GRADO_CHAPTER_CH15;
     ClearNonBlueUnits(); memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
     GradoCh15_InitOpeningState();
@@ -1634,16 +2114,23 @@ static void RunSuite3_AdversarialSoftlockAndDifficulty(void)
     SimulateOrdinaryPermadeath(GRADO_CHAR_DOZLA, GRADO_CHAPTER_CH15);
     {
         struct Unit * envoy = GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY);
-        const int refuseDual[4] = { 2, 0, 2, 0 }; /* MED=REFUSE, DATA=RETAIN */
-        EXPECT(envoy != NULL);
+        amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+        EXPECT(envoy != NULL && amelia != NULL);
+        /* Blocked-objective negative control: defeating all enemies BEFORE envoy reaches temple
+         * MUST NOT clear CH-15 (EventScr_GradoCh15_DefeatAll clears EVFLAG_WIN)! */
+        DefeatAllRedEnemies();
+        gActiveUnit = amelia;
+        ResetTriggeredEndTrace();
+        HostRunWaitEvents();
+        AssertObjectiveBlocked();
+        /* Legal production trigger: envoy enters temple AREA(14..16, 4..6) -> miscBasedEvents records
+         * arrival -> next RunWaitEvents fires AFEV(0, EventScr_GradoCh15_DefeatAll, EVFLAG_DEFEAT_ALL) -> Ending! */
         envoy->xPos = 15;
         envoy->yPos = 5;
         gActiveUnit = envoy;
-        GradoCh15_CheckTempleArrival();
-        QueueMenus(refuseDual, 4);
-        memset(&tr, 0, sizeof(tr)); tr.mnc2Target = -1;
-        RunEventScrEx(GetChapterEventDataPointer(GRADO_CHAPTER_CH15)->endingSceneEvents, &tr);
-        EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH16);
+        ResetTriggeredEndTrace();
+        HostRunWaitEvents();
+        EXPECT(sTriggeredEndMnc2 == GRADO_CHAPTER_CH16);
         /* With Natasha & Knoll retired, production contract records ABSENT flags & substitutes LIMITED / JOINT! */
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH15_MED_NATASHA_ABSENT, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == 1);
         EXPECT(GradoState_ReadSymbol(GRADO_FLAG_CH15_DATA_KNOLL_ABSENT, GRADO_CHAPTER_CH15, &val) == GRADO_STATE_VALUE_VALID && val == 1);
@@ -1652,23 +2139,21 @@ static void RunSuite3_AdversarialSoftlockAndDifficulty(void)
     }
     sAdversarialMandatoryChapters++;
 
-    /* CH-16, CH-17, CH-18 (skip CH-18X!), CH-FINAL -> MNC4 -> CharacterEndings! */
+    /* CH-16 (DefeatAll)! */
     gPlaySt.chapterIndex = GRADO_CHAPTER_CH16;
     ClearNonBlueUnits(); memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
     GradoCh16_InitOpeningState();
-    memset(&tr, 0, sizeof(tr)); tr.mnc2Target = -1;
-    RunEventScrEx(GetChapterEventDataPointer(GRADO_CHAPTER_CH16)->endingSceneEvents, &tr);
-    EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH17);
+    ClearDefeatAllObjective(GRADO_CHAPTER_CH17);
     sAdversarialMandatoryChapters++;
 
+    /* CH-17 (DefeatAll)! */
     gPlaySt.chapterIndex = GRADO_CHAPTER_CH17;
     ClearNonBlueUnits(); memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
     GradoCh17_InitOpeningState();
-    memset(&tr, 0, sizeof(tr)); tr.mnc2Target = -1;
-    RunEventScrEx(GetChapterEventDataPointer(GRADO_CHAPTER_CH17)->endingSceneEvents, &tr);
-    EXPECT(tr.mnc2Target == GRADO_CHAPTER_CH18);
+    ClearDefeatAllObjective(GRADO_CHAPTER_CH18);
     sAdversarialMandatoryChapters++;
 
+    /* CH-18 (DefeatAll): skip CH-18X, choose RECKONING! */
     gPlaySt.chapterIndex = GRADO_CHAPTER_CH18;
     ClearNonBlueUnits(); memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
     GradoCh18_InitOpeningState();
@@ -1677,28 +2162,50 @@ static void RunSuite3_AdversarialSoftlockAndDifficulty(void)
     {
         const int dirReckoning[2] = { 3, 0 }; /* RECKONING + Yes */
         QueueMenus(dirReckoning, 2);
-        memset(&tr, 0, sizeof(tr)); tr.mnc2Target = -1;
-        RunEventScrEx(GetChapterEventDataPointer(GRADO_CHAPTER_CH18)->endingSceneEvents, &tr);
-        EXPECT(tr.mnc2Target == GRADO_CHAPTER_CHFINAL); /* Skipped optional CH-18X! */
+        ClearDefeatAllObjective(GRADO_CHAPTER_CHFINAL); /* Skipped optional CH-18X! */
     }
     sAdversarialMandatoryChapters++;
 
+    /* CH-FINAL (AFEV(EVFLAG_WIN, EventScr_GradoChFinal_Ending, EVFLAG_DEFEAT_BOSS)):
+     * Blocked control with BOSS-DREAM alive, then legal clear via DisplayDefeatTalkForPid(BOSS-DREAM)
+     * -> EVFLAG_DEFEAT_BOSS -> miscBasedEvents AFEV -> EventScr_GradoChFinal_Ending -> MNC4! */
     gPlaySt.chapterIndex = GRADO_CHAPTER_CHFINAL;
     ClearNonBlueUnits(); memset(gChapterFlagBits, 0, sizeof(gChapterFlagBits));
     GradoChFinal_InitOpeningState();
-    memset(&tr, 0, sizeof(tr)); tr.mnc2Target = -1;
-    RunEventScrEx(GetChapterEventDataPointer(GRADO_CHAPTER_CHFINAL)->endingSceneEvents, &tr);
-    EXPECT(tr.hitCredits == 1);
+    ClearBossDefeatObjective(GRADO_CHAR_BOSS_DREAM, -1, 1);
     EXPECT(CheckFlag(EVFLAG_GAMEOVER) == 0);
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_FINAL_ELITE, GRADO_CHAPTER_CHFINAL, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_FINAL_CLEAR, GRADO_CHAPTER_CHFINAL, &val) == GRADO_STATE_VALUE_VALID && val == 1);
+    EXPECT(GradoState_ReadSymbol(GRADO_FLAG_FINAL_ENDING, GRADO_CHAPTER_CHFINAL, &val) == GRADO_STATE_VALUE_VALID && val == GRADO_DIR_RECKONING);
     sAdversarialMandatoryChapters++;
+
+    sAutoExecCalledEvent = 0;
 
     /* Confirm CharacterEndings runs cleanly with ZERO paired cards and valid solo/permadeath cards! */
     sAdversarialEndingCards = RunCharacterEndingsCount(&paired, &solo);
     EXPECT(paired == 0);
     EXPECT(solo >= 1);
     EXPECT(sAdversarialMandatoryChapters == 20);
+    EXPECT(sAdversarialBlockedNegControls >= 20);
 
-    /* 3.3 Explicit closed-shop check: active Natasha selecting MED=REFUSE closes CH-15 shop without softlock! */
+    /* 3.3 Explicit CH-04 partial-evacuation negative control: if a second deployed ally remains
+     *     when Amelia escapes via (0,4), CH-04 MUST NOT clear until ALL deployed blue units escape! */
+    ResetCampaignStart();
+    sAutoExecCalledEvent = 1;
+    gPlaySt.chapterIndex = CHAPTER_L_4;
+    GradoCh04_InitOpeningState();
+    amelia = GetUnitFromCharId(GRADO_CHAR_AMELIA);
+    EXPECT(amelia != NULL && GradoCh04_CountRemainingBlueUnits() > 1);
+    amelia->xPos = 0;
+    amelia->yPos = 4;
+    gActiveUnit = amelia;
+    ResetTriggeredEndTrace();
+    HostRunWaitEvents();
+    EXPECT(GradoCh04_IsEvacuationComplete() == 0);
+    AssertObjectiveBlocked();
+    sAutoExecCalledEvent = 0;
+
+    /* 3.4 Explicit closed-shop check: active Natasha selecting MED=REFUSE closes CH-15 shop without softlock! */
     ResetCampaignStart();
     gPlaySt.chapterIndex = GRADO_CHAPTER_CH15;
     GradoCh15_InitOpeningState();
@@ -1844,10 +2351,16 @@ int main(void)
     printf("  \"issue\": \"#339\",\n");
     printf("  \"tests\": [\"TEST-REGRESSION-SUITE\", \"TEST-SKIP-SAFE\", \"TEST-SAVE-COMPAT\", \"TEST-SOFTLOCK\", \"TEST-AI\", \"TEST-MAPCHANGE\"],\n");
     printf("  \"skip_safe\": {\n");
+    printf("    \"production_event_handlers_linked\": true,\n");
     printf("    \"chapters_verified\": %d,\n", sSkipChaptersVerified);
     printf("    \"irreversible_choice_locks_verified\": %d,\n", sSkipChoiceLocksVerified);
     printf("    \"text_boxes_skipped_safely\": %d,\n", sSkipTotalTextSkipped);
     printf("    \"start_skip_attempts_blocked_during_choices\": %d,\n", sSkipTotalBlockedSteps);
+    printf("    \"held_a_confirmations_rejected\": %d,\n", sMenuHeldARejectedCount);
+    printf("    \"start_blocked_during_open_menus\": %d,\n", sMenuStartBlockedCount);
+    printf("    \"fresh_a_confirmations_accepted\": %d,\n", sMenuFreshAConfirmedCount);
+    printf("    \"b_blocked_on_primary_choice\": %d,\n", sMenuBBlockedCount);
+    printf("    \"b_cancelled_on_confirm_loop\": %d,\n", sMenuBCancelledCount);
     printf("    \"mandatory_ending_gold_preserved\": %u\n", (unsigned)sSkipMandatoryEndingGold);
     printf("  },\n");
     printf("  \"save_compat\": {\n");
@@ -1861,7 +2374,9 @@ int main(void)
     printf("    \"missing_direction_reopen_verified\": true\n");
     printf("  },\n");
     printf("  \"softlock_and_difficulty\": {\n");
+    printf("    \"cleared_via_production_victory_triggers\": true,\n");
     printf("    \"adversarial_mandatory_chapters_cleared\": %d,\n", sAdversarialMandatoryChapters);
+    printf("    \"blocked_objective_negative_controls_passed\": %d,\n", sAdversarialBlockedNegControls);
     printf("    \"adversarial_ending_cards_rendered\": %d,\n", sAdversarialEndingCards);
     printf("    \"three_difficulty_monotonic\": %s\n", sDifficultyMonotonicOk ? "true" : "false");
     printf("  },\n");
