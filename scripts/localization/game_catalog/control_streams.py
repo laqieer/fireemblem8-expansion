@@ -7,6 +7,7 @@ import json
 import re
 from dataclasses import dataclass
 from enum import IntEnum
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
@@ -311,84 +312,79 @@ _COLOR_EXTENDED_CONTROLS = frozenset((0x00, 0x01, 0x02, 0x03))
 _NATIVE_ENGLISH_LEGACY_PRINTABLES = frozenset((0x93, 0x94, 0xE9))
 
 
-def tokenize_payload(
+class _RawTokenizeError(Exception):
+    """Internal source-name-agnostic tokenization error for caching."""
+
+
+@lru_cache(maxsize=16384)
+def _tokenize_payload_cached(
     payload: bytes,
-    *,
-    source_name: str,
-    native_english: bool = False,
-    strict_opcodes: bool = False,
+    native_english: bool,
+    strict_opcodes: bool,
 ) -> Tuple[StreamToken, ...]:
     """Tokenize one NUL-terminated UTF-8/control stream without over-reading."""
 
-    if not isinstance(payload, bytes) or not payload or payload[-1] != 0:
-        raise ControlStreamError(f"{source_name}: payload must end in one NUL")
+    if not payload or payload[-1] != 0:
+        raise _RawTokenizeError("payload must end in one NUL")
     tokens: List[StreamToken] = []
+    append = tokens.append
+    token_cls = StreamToken
     offset = 0
     limit = len(payload)
+    end_limit = limit - 1
+    strict_or_native = strict_opcodes or native_english
+    sjis_b0 = LEGACY_SJIS_SPACE_BYTES[0]
+    sjis_b1 = LEGACY_SJIS_SPACE_BYTES[1]
     while offset < limit:
         first = payload[offset]
         if first == 0:
-            if offset != limit - 1:
-                raise ControlStreamError(f"{source_name}: embedded NUL at byte {offset}")
-            tokens.append(StreamToken("end", offset, 1))
+            if offset != end_limit:
+                raise _RawTokenizeError(f"embedded NUL at byte {offset}")
+            append(token_cls("end", offset, 1))
             break
         if first < 0x20:
-            if (strict_opcodes or native_english) and first not in SUPPORTED_SINGLE_CONTROLS:
-                raise ControlStreamError(
-                    f"{source_name}: unsupported control opcode 0x{first:02X} at byte {offset}"
+            if strict_or_native and first not in SUPPORTED_SINGLE_CONTROLS:
+                raise _RawTokenizeError(
+                    f"unsupported control opcode 0x{first:02X} at byte {offset}"
                 )
             if first == 0x10:
-                if offset + 3 > limit - 1:
-                    raise ControlStreamError(
-                        f"{source_name}: truncated LoadFace at byte {offset}"
-                    )
+                if offset + 3 > end_limit:
+                    raise _RawTokenizeError(f"truncated LoadFace at byte {offset}")
                 argument = payload[offset + 1] | (payload[offset + 2] << 8)
-                tokens.append(
-                    StreamToken(
-                        "control", offset, 3, control=first, argument=argument
-                    )
-                )
+                append(token_cls("control", offset, 3, control=first, argument=argument))
                 offset += 3
                 continue
-            tokens.append(StreamToken("control", offset, 1, control=first))
+            append(token_cls("control", offset, 1, control=first))
             offset += 1
             continue
         if first < 0x80:
-            tokens.append(StreamToken("scalar", offset, 1, scalar=first))
+            append(token_cls("scalar", offset, 1, scalar=first))
             offset += 1
             continue
         if first == 0x80:
-            if offset + 2 > limit - 1:
-                raise ControlStreamError(
-                    f"{source_name}: truncated extended control at byte {offset}"
-                )
+            if offset + 2 > end_limit:
+                raise _RawTokenizeError(f"truncated extended control at byte {offset}")
             payload_byte = payload[offset + 1]
-            if (
-                (strict_opcodes or native_english)
-                and payload_byte not in SUPPORTED_EXTENDED_CONTROLS
-            ):
-                raise ControlStreamError(
-                    f"{source_name}: unsupported extended control 0x80 0x{payload_byte:02X} "
-                    f"at byte {offset}"
+            if strict_or_native and payload_byte not in SUPPORTED_EXTENDED_CONTROLS:
+                raise _RawTokenizeError(
+                    f"unsupported extended control 0x80 0x{payload_byte:02X} at byte {offset}"
                 )
             length = 3 if payload_byte <= 3 else 2
-            if offset + length > limit - 1:
-                raise ControlStreamError(
-                    f"{source_name}: truncated extended argument at byte {offset}"
-                )
+            if offset + length > end_limit:
+                raise _RawTokenizeError(f"truncated extended argument at byte {offset}")
             argument = payload[offset + 2] if length == 3 else None
             if (
-                (strict_opcodes or native_english)
+                strict_or_native
                 and payload_byte in _COLOR_EXTENDED_CONTROLS
                 and (argument is None or argument >= TEXT_COLOR_LUT_COUNT)
             ):
-                raise ControlStreamError(
-                    f"{source_name}: out-of-range color operand 0x{argument:02X} "
+                raise _RawTokenizeError(
+                    f"out-of-range color operand 0x{argument:02X} "
                     f"for extended control 0x80 0x{payload_byte:02X} at byte {offset} "
                     f"(valid range 0x00..0x{TEXT_COLOR_LUT_COUNT - 1:02X})"
                 )
-            tokens.append(
-                StreamToken(
+            append(
+                token_cls(
                     "extended",
                     offset,
                     length,
@@ -400,55 +396,88 @@ def tokenize_payload(
             offset += length
             continue
         if (
-            first == LEGACY_SJIS_SPACE_BYTES[0]
-            and offset + 2 <= limit - 1
-            and payload[offset + 1] == LEGACY_SJIS_SPACE_BYTES[1]
+            first == sjis_b0
+            and offset + 2 <= end_limit
+            and payload[offset + 1] == sjis_b1
         ):
-            tokens.append(
-                StreamToken(
-                    "scalar",
-                    offset,
-                    2,
-                    scalar=LEGACY_SJIS_SPACE_SCALAR,
-                )
-            )
+            append(token_cls("scalar", offset, 2, scalar=LEGACY_SJIS_SPACE_SCALAR))
             offset += 2
             continue
         if native_english:
             # Match TextUtf8_NextLegacy (src/text_utf8.c): consume remaining high bytes individually
             # so embedded 0x80 control sequences inside non-ASCII byte runs receive exact runtime checks.
-            tokens.append(StreamToken("scalar", offset, 1, scalar=first))
+            append(token_cls("scalar", offset, 1, scalar=first))
             offset += 1
             continue
 
+        if 0xE0 <= first <= 0xEF:
+            if offset + 3 > end_limit:
+                raise _RawTokenizeError(f"truncated UTF-8 scalar at byte {offset}")
+            b1 = payload[offset + 1]
+            b2 = payload[offset + 2]
+            if (
+                (b1 & 0xC0) != 0x80
+                or (b2 & 0xC0) != 0x80
+                or (first == 0xE0 and b1 < 0xA0)
+                or (first == 0xED and b1 >= 0xA0)
+            ):
+                raise _RawTokenizeError(f"invalid UTF-8 scalar at byte {offset}")
+            scalar = ((first & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F)
+            append(token_cls("scalar", offset, 3, scalar=scalar))
+            offset += 3
+            continue
         if 0xC2 <= first <= 0xDF:
-            length = 2
-        elif 0xE0 <= first <= 0xEF:
-            length = 3
-        elif 0xF0 <= first <= 0xF4:
-            length = 4
-        else:
-            raise ControlStreamError(
-                f"{source_name}: invalid UTF-8 lead byte 0x{first:02X} at {offset}"
+            if offset + 2 > end_limit:
+                raise _RawTokenizeError(f"truncated UTF-8 scalar at byte {offset}")
+            b1 = payload[offset + 1]
+            if (b1 & 0xC0) != 0x80:
+                raise _RawTokenizeError(f"invalid UTF-8 scalar at byte {offset}")
+            scalar = ((first & 0x1F) << 6) | (b1 & 0x3F)
+            append(token_cls("scalar", offset, 2, scalar=scalar))
+            offset += 2
+            continue
+        if 0xF0 <= first <= 0xF4:
+            if offset + 4 > end_limit:
+                raise _RawTokenizeError(f"truncated UTF-8 scalar at byte {offset}")
+            b1 = payload[offset + 1]
+            b2 = payload[offset + 2]
+            b3 = payload[offset + 3]
+            if (
+                (b1 & 0xC0) != 0x80
+                or (b2 & 0xC0) != 0x80
+                or (b3 & 0xC0) != 0x80
+                or (first == 0xF0 and b1 < 0x90)
+                or (first == 0xF4 and b1 >= 0x90)
+            ):
+                raise _RawTokenizeError(f"invalid UTF-8 scalar at byte {offset}")
+            scalar = (
+                ((first & 0x07) << 18)
+                | ((b1 & 0x3F) << 12)
+                | ((b2 & 0x3F) << 6)
+                | (b3 & 0x3F)
             )
-        if offset + length > limit - 1:
-            raise ControlStreamError(
-                f"{source_name}: truncated UTF-8 scalar at byte {offset}"
-            )
-        chunk = payload[offset : offset + length]
-        try:
-            decoded = chunk.decode("utf-8")
-        except UnicodeDecodeError as error:
-            raise ControlStreamError(
-                f"{source_name}: invalid UTF-8 scalar at byte {offset}"
-            ) from error
-        if len(decoded) != 1:
-            raise ControlStreamError(
-                f"{source_name}: UTF-8 token at byte {offset} is not one scalar"
-            )
-        tokens.append(StreamToken("scalar", offset, length, scalar=ord(decoded)))
-        offset += length
+            append(token_cls("scalar", offset, 4, scalar=scalar))
+            offset += 4
+            continue
+        raise _RawTokenizeError(f"invalid UTF-8 lead byte 0x{first:02X} at {offset}")
     return tuple(tokens)
+
+
+def tokenize_payload(
+    payload: bytes,
+    *,
+    source_name: str,
+    native_english: bool = False,
+    strict_opcodes: bool = False,
+) -> Tuple[StreamToken, ...]:
+    """Tokenize one NUL-terminated UTF-8/control stream without over-reading."""
+
+    if not isinstance(payload, bytes):
+        raise ControlStreamError(f"{source_name}: payload must end in one NUL")
+    try:
+        return _tokenize_payload_cached(payload, bool(native_english), bool(strict_opcodes))
+    except _RawTokenizeError as error:
+        raise ControlStreamError(f"{source_name}: {error}") from None
 
 
 ENGLISH_STORAGE_BYTES = 0x1000

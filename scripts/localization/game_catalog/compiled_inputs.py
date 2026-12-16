@@ -5,6 +5,7 @@ from __future__ import annotations
 from bisect import bisect_right
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -14,6 +15,7 @@ import shutil
 import struct
 import subprocess
 from tempfile import TemporaryDirectory
+import threading
 from typing import Any, Mapping, Sequence, TypedDict
 
 from .constants import OUTPUT_SOURCE_NAME
@@ -2258,7 +2260,10 @@ def _observation_preprocess_command(
     for argument in arguments:
         if argument in ("-MF", "-MQ", "-MT"):
             next(arguments, None)
-        elif argument in ("-MMD", "-MD", "-MP"):
+        elif (
+            argument in ("-MMD", "-MD", "-MP", "-g", "-g0", "-g1", "-g2", "-g3")
+            or argument.startswith(("-ggdb", "-gdwarf"))
+        ):
             continue
         else:
             command.append(argument)
@@ -17114,6 +17119,280 @@ def _resolve_dwarf_variable_location(
     return None
 
 
+_STEP2_OBSERVATION_KEY_TYPES: dict[str, type] = {
+    "direct_calls": list,
+    "shop_calls": list,
+    "array_call_refs": list,
+    "field_table_refs": list,
+    "message_getters": dict,
+    "getter_call_refs": list,
+    "integer_arrays": dict,
+    "local_integer_arrays": dict,
+    "unresolved_local_arrays": list,
+    "subtitle_help_targets": list,
+    "subtitle_help_calls": list,
+    "event_slot_c_targets": list,
+    "event_slot_c_calls": list,
+    "function_calls": dict,
+    "fnptr_call_refs": dict,
+    "fnptr_return_targets": dict,
+    "global_fnptr_writes": dict,
+    "iram_clean_buffers": list,
+    "iram_slot_targets": dict,
+    "elf_fnptr_data_inits": dict,
+    "func_font_summaries": dict,
+    "font_initializer_behaviors": dict,
+    "func_cg_summaries": dict,
+    "func_box_config_summaries": dict,
+    "cg_proc_scripts": list,
+    "referenced_local_functions": list,
+    "referenced_global_functions": list,
+    "address_taken_local_functions": list,
+    "address_taken_global_functions": list,
+    "get_item_data_tables": list,
+    "get_item_data_unresolved": bool,
+    "cache_overwrite_helper_calls": list,
+    "fixed_width_surface_allocations": dict,
+    "fixed_width_surface_resolvers": list,
+    "queue_mutating_functions": list,
+    "slot_c_mutating_functions": list,
+    "raw_slot_c_mutating_functions": list,
+    "unconditional_slot_c_functions": list,
+    "indirect_call_functions": list,
+    "defined_functions": list,
+    "local_defined_functions": list,
+    "global_defined_functions": list,
+    "global_symbol_bindings": dict,
+    "global_integer_arrays": dict,
+    "integer_scalars": dict,
+    "global_integer_scalars": dict,
+    "global_array_elem_specs": dict,
+    "global_array_buffer_specs": dict,
+    "mutable_global_arrays": list,
+    "mutable_global_scalars": list,
+    "escaped_globals": list,
+    "static_defined_symbols": list,
+    "data_escaped_globals": list,
+    "struct_scalar_edges": list,
+    "non_readonly_struct_holders": list,
+    "static_written_symbols": list,
+    "incbin_stubbed_arrays": list,
+    "global_incbin_stubbed_arrays": list,
+    "relocated_integer_arrays": list,
+    "global_relocated_integer_arrays": list,
+    "incbin_typed_consumers": list,
+    "retained_fields": list,
+    "event_messages": list,
+    "event_portraits": list,
+    "event_continuations": list,
+    "event_script_ir": dict,
+    "global_event_script_names": list,
+    "external_call_event_roots": list,
+    "local_non_call_referenced_events": list,
+    "external_non_call_referenced_events": list,
+}
+_STEP2_OBSERVATION_KEYS: frozenset[str] = frozenset(_STEP2_OBSERVATION_KEY_TYPES)
+
+
+def _step2_body_digest(step2: Mapping[str, Any]) -> str:
+    return hashlib.sha256(
+        json.dumps(step2, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+
+@lru_cache(maxsize=1)
+def _analyzer_sources_digest() -> str:
+    """Hash analyzer implementation files so any logic edit invalidates Step-2 cache entries."""
+    here = Path(__file__).resolve().parent
+    h = hashlib.sha256()
+    for rel in (
+        here / "compiled_inputs.py",
+        here / "control_streams.py",
+        here / "model.py",
+        here / "constants.py",
+        here.parent / "game_locales" / "coverage.py",
+    ):
+        h.update(rel.name.encode("utf-8"))
+        h.update(b"\0")
+        h.update(rel.read_bytes())
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def _resolve_step2_cache_dir(source_root: Path) -> Path | None:
+    env_val = os.environ.get("FE8_TEXTOBS_CACHE_DIR")
+    if env_val is not None:
+        stripped = env_val.strip()
+        if not stripped or stripped.lower() in ("0", "off", "false", "none"):
+            return None
+        return Path(stripped)
+    return source_root / "build" / ".textobs-step2-cache"
+
+
+def _executable_identity(token: str, *, source_root: Path) -> list[Any] | None:
+    candidate = Path(token)
+    if candidate.is_absolute() or os.sep in token or (os.altsep and os.altsep in token):
+        resolved = candidate if candidate.is_absolute() else (source_root / candidate)
+    else:
+        found = shutil.which(token)
+        if not found:
+            return None
+        resolved = Path(found)
+    try:
+        real = resolved.resolve(strict=True)
+        st = real.stat()
+    except OSError:
+        return None
+    identity: list[Any] = [str(real), st.st_size, st.st_mtime_ns]
+    if st.st_size <= 65536:
+        try:
+            identity.append(hashlib.sha256(real.read_bytes()).hexdigest())
+        except OSError:
+            return None
+    return identity
+
+
+def _compute_step2_cache_key(
+    *,
+    raw_preprocessed_bytes: bytes,
+    step2_cmd: Sequence[str],
+    pre_path: Path,
+    obj_path: Path,
+    dump_path: Path,
+    readelf: str,
+    logical_source: str,
+    source_root: Path,
+    char_sign_flags: Sequence[str],
+) -> str | None:
+    if not step2_cmd:
+        return None
+    cc_id = _executable_identity(step2_cmd[0], source_root=source_root)
+    readelf_id = _executable_identity(readelf, source_root=source_root)
+    if cc_id is None or readelf_id is None:
+        return None
+    pre_s, obj_s, dump_s = str(pre_path), str(obj_path), str(dump_path)
+    norm_cmd = [
+        arg.replace(pre_s, "<PRE>").replace(obj_s, "<OBJ>").replace(dump_s, "<DUMP>")
+        for arg in step2_cmd
+    ]
+    payload = {
+        "schema_version": OBSERVATION_SCHEMA_VERSION,
+        "analyzer_sha256": _analyzer_sources_digest(),
+        "source_root": str(source_root.resolve()),
+        "logical_source": logical_source,
+        "cc": cc_id,
+        "readelf": readelf_id,
+        "cmd": norm_cmd,
+        "char_sign_flags": list(char_sign_flags),
+        "preprocessed_sha256": hashlib.sha256(raw_preprocessed_bytes).hexdigest(),
+    }
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+
+def _load_step2_cache(cache_dir: Path, key: str) -> dict[str, Any] | None:
+    path = cache_dir / key[:2] / f"{key}.json"
+    if not path.is_file():
+        return None
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict):
+        return None
+    if doc.get("cache_key") != key or doc.get("schema_version") != OBSERVATION_SCHEMA_VERSION:
+        return None
+    step2 = doc.get("step2")
+    if not isinstance(step2, dict) or set(step2.keys()) != _STEP2_OBSERVATION_KEYS:
+        return None
+    for field_name, expected_type in _STEP2_OBSERVATION_KEY_TYPES.items():
+        if not isinstance(step2[field_name], expected_type):
+            return None
+    try:
+        actual_digest = _step2_body_digest(step2)
+    except (ValueError, TypeError):
+        return None
+    if doc.get("step2_sha256") != actual_digest:
+        return None
+    return step2
+
+
+def _store_step2_cache(cache_dir: Path, key: str, step2: Mapping[str, Any]) -> None:
+    shard = cache_dir / key[:2]
+    path = shard / f"{key}.json"
+    tmp = shard / f".{key}.{os.getpid()}.{threading.get_ident()}.tmp"
+    try:
+        shard.mkdir(parents=True, exist_ok=True)
+        step2_dict = dict(step2)
+        raw = json.dumps(
+            {
+                "cache_key": key,
+                "schema_version": OBSERVATION_SCHEMA_VERSION,
+                "step2_sha256": _step2_body_digest(step2_dict),
+                "step2": step2_dict,
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        tmp.write_bytes(raw)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _assemble_unit_observation(
+    *,
+    unit: CompileUnit,
+    source_root: Path,
+    source_override: Path | None,
+    use_preprocessed: bool,
+    step2: Mapping[str, Any],
+) -> dict[str, Any]:
+    effective_use_preprocessed = bool(use_preprocessed and unit["preprocessor_argv"])
+    selected_source_file = (
+        source_override
+        if source_override is not None
+        else (source_root / unit["selected_source"])
+    )
+    source_file = (
+        (source_root / unit["compiler_input"])
+        if effective_use_preprocessed
+        else selected_source_file
+    )
+    try:
+        selected_source_sha256 = hashlib.sha256(selected_source_file.read_bytes()).hexdigest()
+        source_sha256 = (
+            selected_source_sha256
+            if source_file == selected_source_file
+            else hashlib.sha256(source_file.read_bytes()).hexdigest()
+        )
+    except OSError as error:
+        raise CompiledInputError(
+            f"{unit['selected_source']}: cannot hash selected source {source_file}: {error}"
+        ) from error
+
+    result: dict[str, Any] = {
+        "schema_version": OBSERVATION_SCHEMA_VERSION,
+        "kind": OBSERVATION_KIND,
+        "logical_source": unit["logical_source"],
+        "selected_source": unit["selected_source"],
+        "compiler_input": unit["compiler_input"],
+        "compiler_argv": list(unit["compiler_argv"]),
+        "preprocessor_argv": list(unit["preprocessor_argv"]),
+        "use_preprocessed": effective_use_preprocessed,
+        "selected_source_sha256": selected_source_sha256,
+        "source_sha256": source_sha256,
+        "object": unit["object"],
+    }
+    result.update(step2)
+    return result
+
+
 def observe_compile_unit(
     unit: CompileUnit,
     *,
@@ -17169,16 +17448,52 @@ def observe_compile_unit(
                 f"{unit['selected_source']}: native observation preprocess failed:\n"
                 + preprocessed.stdout + preprocessed.stderr
             )
-        incbin_stubbed_symbols = _extract_and_strip_incbin_stubs(pre_path)
-
-        # Step 2: Compile the exact preprocessed stream at -O0 -g2 so static const
-        # tables/structs and DWARF types remain intact without altering #ifdef branches.
+        raw_preprocessed_bytes = pre_path.read_bytes()
         cmd = _observation_compile_preprocessed_command(
             unit,
             preprocessed_input=pre_path,
             object_output=obj_path,
             tree_dump_output=dump_path,
         )
+        char_sign_flags = [
+            flag for flag in unit.get("argv", ())
+            if flag in ("-fsigned-char", "-funsigned-char")
+        ]
+        cache_dir = _resolve_step2_cache_dir(source_root)
+        cache_key = (
+            _compute_step2_cache_key(
+                raw_preprocessed_bytes=raw_preprocessed_bytes,
+                step2_cmd=cmd,
+                pre_path=pre_path,
+                obj_path=obj_path,
+                dump_path=dump_path,
+                readelf=readelf,
+                logical_source=unit["logical_source"],
+                source_root=source_root,
+                char_sign_flags=char_sign_flags,
+            )
+            if cache_dir is not None
+            else None
+        )
+        step2_result: dict[str, Any] | None = (
+            _load_step2_cache(cache_dir, cache_key)
+            if (cache_dir is not None and cache_key is not None)
+            else None
+        )
+
+        if step2_result is not None:
+            return _assemble_unit_observation(
+                unit=unit,
+                source_root=source_root,
+                source_override=source_override,
+                use_preprocessed=use_preprocessed,
+                step2=step2_result,
+            )
+
+        incbin_stubbed_symbols = _extract_and_strip_incbin_stubs(pre_path)
+
+        # Step 2: Compile the exact preprocessed stream at -O0 -g2 so static const
+        # tables/structs and DWARF types remain intact without altering #ifdef branches.
         try:
             compiled = subprocess.run(
                 cmd,
@@ -18353,41 +18668,7 @@ def observe_compile_unit(
             and vals
         }
 
-    effective_use_preprocessed = bool(use_preprocessed and unit["preprocessor_argv"])
-    selected_source_file = (
-        source_override
-        if source_override is not None
-        else (source_root / unit["selected_source"])
-    )
-    source_file = (
-        (source_root / unit["compiler_input"])
-        if effective_use_preprocessed
-        else selected_source_file
-    )
-    try:
-        selected_source_sha256 = hashlib.sha256(selected_source_file.read_bytes()).hexdigest()
-        source_sha256 = (
-            selected_source_sha256
-            if source_file == selected_source_file
-            else hashlib.sha256(source_file.read_bytes()).hexdigest()
-        )
-    except OSError as error:
-        raise CompiledInputError(
-            f"{unit['selected_source']}: cannot hash selected source {source_file}: {error}"
-        ) from error
-
-    return {
-        "schema_version": OBSERVATION_SCHEMA_VERSION,
-        "kind": OBSERVATION_KIND,
-        "logical_source": unit["logical_source"],
-        "selected_source": unit["selected_source"],
-        "compiler_input": unit["compiler_input"],
-        "compiler_argv": list(unit["compiler_argv"]),
-        "preprocessor_argv": list(unit["preprocessor_argv"]),
-        "use_preprocessed": effective_use_preprocessed,
-        "selected_source_sha256": selected_source_sha256,
-        "source_sha256": source_sha256,
-        "object": unit["object"],
+    step2_computed: dict[str, Any] = {
         "direct_calls": direct_calls,
         "shop_calls": shop_calls,
         "array_call_refs": array_call_refs,
@@ -18463,6 +18744,16 @@ def observe_compile_unit(
         "local_non_call_referenced_events": sorted(local_non_call_referenced_events),
         "external_non_call_referenced_events": sorted(external_non_call_referenced_events),
     }
+    if cache_dir is not None and cache_key is not None:
+        _store_step2_cache(cache_dir, cache_key, step2_computed)
+
+    return _assemble_unit_observation(
+        unit=unit,
+        source_root=source_root,
+        source_override=source_override,
+        use_preprocessed=use_preprocessed,
+        step2=step2_computed,
+    )
 
 
 def write_unit_observation(

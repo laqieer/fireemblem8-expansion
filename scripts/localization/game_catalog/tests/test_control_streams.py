@@ -716,3 +716,26 @@ class FinalControlStreamTests(unittest.TestCase):
                 native_english=False,
             )
 
+    def test_cached_utf8_tokenizer_preserves_rfc3629_rejections_and_source_names(self):
+        # Valid 1/2/3/4-byte UTF-8 scalars decode identically.
+        sample = ("Aé漢😀").encode("utf-8") + b"\x00"
+        toks = tokenize_payload(sample, source_name="valid_utf8")
+        self.assertEqual(
+            [t.scalar for t in toks if t.kind == "scalar"],
+            [ord("A"), ord("é"), ord("漢"), ord("😀")],
+        )
+        # Cached errors preserve caller-specific source_name and reject overlong,
+        # UTF-16 surrogates, >U+10FFFF, invalid lead bytes, and truncated scalars.
+        bad_cases = (
+            (b"\xC0\xAF\x00", "invalid UTF-8 lead byte"),
+            (b"\xE0\x80\xAF\x00", "invalid UTF-8 scalar"),
+            (b"\xED\xA0\x80\x00", "invalid UTF-8 scalar"),
+            (b"\xF0\x80\x80\xAF\x00", "invalid UTF-8 scalar"),
+            (b"\xF4\x90\x80\x80\x00", "invalid UTF-8 scalar"),
+            (b"\xE4\xB8\x00", "truncated UTF-8 scalar"),
+        )
+        for bad, pattern in bad_cases:
+            for src_name in ("src_alpha", "src_beta"):
+                with self.assertRaisesRegex(ControlStreamError, f"{src_name}: .*{pattern}"):
+                    tokenize_payload(bad, source_name=src_name)
+
