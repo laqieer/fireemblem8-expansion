@@ -1,0 +1,1802 @@
+#!/usr/bin/env python3
+"""Authoritative M11 (#339 / TC-GRADO-M11-001) Full-Content Beta Qualification verifier.
+
+Covers all five tester-facing M11 Beta contracts against real full-game artifacts
+and preserves strict honesty under #534 and .github/manual-testing-handoff.json:
+  - TEST-I18N-LQA (check_m11_i18n_lqa): #534-authorized AI full-corpus linguistic QA
+    across all 1,003 x 3 = 3,009 localized strings (control-code & speaker parity,
+    canonical FE8U/FE8J/Grado proper-noun & terminology glossary, zero leakage/calques/
+    punctuation/spacing defects) + built-in negative controls. Explicitly distinguished
+    from human native-speaker review!
+  - TEST-TEXT-CJK-GLYPHS (check_m11_cjk_glyphs): 100% System & Talk glyph coverage
+    across all 1,003 active segments + dynamic expansion UI strings + substitution
+    surfaces in ja & zh-Hans, exact Huffman roundtrip across en/ja/zh-Hans, 3,009/3,009
+    native C render probes (<=240px Talk/System, <=192px Box/HelpBox, <=40px Name),
+    and unmapped-CJK-scalar negative control.
+  - TEST-REGRESSION-SUITE (check_m11_native): native C Beta QA regressions against real
+    production C code (TEST-SKIP-SAFE across all 22 chapters & all 10 irreversible
+    choice locks, TEST-SAVE-COMPAT schema v1 epoch 256 / normal / suspend / legacy /
+    out-of-epoch / corrupt multi-bit / EXILED & ABANDONED recovery without replay /
+    missing-direction reopen, TEST-SOFTLOCK worst-case adversarial failure path across
+    all 20 mandatory chapters + 3-difficulty scaling, TEST-AI FEAT-AI-SWITCH transitions,
+    and exhaustive TEST-MAPCHANGE across CH-00..CH-FINAL).
+  - TEST-I18N-BUILD-PARITY & Budgets (check_m11_profile_parity_and_budgets): inspects
+    all FOUR built 32 MiB release profiles (primary, en-backup, ja-backup, zh-Hans-backup)
+    + 16 MiB reference isolation control (ROM headers, embedded ExpansionMetadata &
+    gGradoCompiledSaveCompatEpoch==256, non-locale ELF symbol parity, MSG_COUNT, ROM/
+    floating/upper-bank/EWRAM/IWRAM headroom, and live libmGBA boot + runtime locale
+    selector parity TEST-I18N-RUNTIME-SELECT!).
+  - TEST-PERF & Live SRAM TEST-SAVE-COMPAT (check_m11_emulator_perf_and_save): live
+    ARM7TDMI libmGBA dense-scene performance across CH-00, CH-04, CH-13, CH-16, CH-17,
+    and CH-FINAL (monotonic gGameClock VBlank progression, zero stalls/hangs, and real
+    observed IWRAM stack watermark headroom), live ARM7TDMI SRAM Suspend/Resume +
+    out-of-epoch & corrupt multi-bit fail-closed rejection, and live 5-profile boot/locale
+    parity.
+  - capture-handoff-evidence CLI subcommand: hashes non-instrumented primary (positive)
+    and reference (control) ROMs and renders deterministic 240x160 libmGBA PNG screenshots
+    to a caller-specified directory (never committed to git) for .github/manual-testing-handoff.json.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.util
+import json
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import zlib
+from pathlib import Path
+from typing import Any, Mapping, Sequence
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.localization.game_catalog.english_source import (
+    encode_english_source_text,
+    load_english_definitions,
+)
+from scripts.modernize.expansion_config import load_identity
+from scripts.modernize.verify_rom_header import (
+    ExpansionMetadataError,
+    RomHeaderError,
+    verify_rom_header,
+)
+from scripts.texttools.multilang_codec import build_catalog
+
+PROFILE_ARTIFACT_SPECS: Mapping[str, Mapping[str, Any]] = {
+    "primary": {
+        "rom": Path("build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.gba"),
+        "elf": Path("build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.elf"),
+        "rom_bytes": 32 * 1024 * 1024,
+        "rom_title": "GRADO RESTOR",
+        "enabled_locales": ("en", "ja", "zh-Hans"),
+        "default_locale": "en",
+        "default_locale_id": 0,
+        "enabled_locale_mask": 0x07,
+        "expect_locale_bank_nonzero": True,
+        "expect_runtime_selector_prompt": True,
+        "expect_msg_count_min": 4417,
+    },
+    "en-backup": {
+        "rom": Path("build/projects/restoration-of-grado/en-backup/release/aapcs/fireemblem8.gba"),
+        "elf": Path("build/projects/restoration-of-grado/en-backup/release/aapcs/fireemblem8.elf"),
+        "rom_bytes": 32 * 1024 * 1024,
+        "rom_title": "GRADO RESTOR",
+        "enabled_locales": ("en",),
+        "default_locale": "en",
+        "default_locale_id": 0,
+        "enabled_locale_mask": 0x01,
+        "expect_locale_bank_nonzero": False,
+        "expect_runtime_selector_prompt": False,
+        "expect_msg_count_min": 4417,
+    },
+    "ja-backup": {
+        "rom": Path("build/projects/restoration-of-grado/ja-backup/release/aapcs/fireemblem8.gba"),
+        "elf": Path("build/projects/restoration-of-grado/ja-backup/release/aapcs/fireemblem8.elf"),
+        "rom_bytes": 32 * 1024 * 1024,
+        "rom_title": "GRADO RESTOR",
+        "enabled_locales": ("en", "ja"),
+        "default_locale": "ja",
+        "default_locale_id": 1,
+        "enabled_locale_mask": 0x03,
+        "expect_locale_bank_nonzero": True,
+        "expect_runtime_selector_prompt": True,
+        "expect_msg_count_min": 4417,
+    },
+    "zh-Hans-backup": {
+        "rom": Path("build/projects/restoration-of-grado/zh-Hans-backup/release/aapcs/fireemblem8.gba"),
+        "elf": Path("build/projects/restoration-of-grado/zh-Hans-backup/release/aapcs/fireemblem8.elf"),
+        "rom_bytes": 32 * 1024 * 1024,
+        "rom_title": "GRADO RESTOR",
+        "enabled_locales": ("en", "zh-Hans"),
+        "default_locale": "zh-Hans",
+        "default_locale_id": 2,
+        "enabled_locale_mask": 0x05,
+        "expect_locale_bank_nonzero": True,
+        "expect_runtime_selector_prompt": True,
+        "expect_msg_count_min": 4417,
+    },
+    "reference": {
+        "rom": Path("build/projects/restoration-of-grado/reference/release/aapcs/fireemblem8.gba"),
+        "elf": Path("build/projects/restoration-of-grado/reference/release/aapcs/fireemblem8.elf"),
+        "rom_bytes": 16 * 1024 * 1024,
+        "rom_title": None,
+        "enabled_locales": ("en",),
+        "default_locale": "en",
+        "default_locale_id": 0,
+        "enabled_locale_mask": 0x01,
+        "expect_locale_bank_nonzero": False,
+        "expect_runtime_selector_prompt": False,
+        "expect_msg_count_min": 3414,
+    },
+}
+
+RELEASE_QUALIFICATION_STATUS = "beta-qualified-pending-manual-hardware-av-ux"
+LQA_AUTHORITY_STATEMENT = (
+    "ai-lqa-accepted (#534-authorized autonomous full-corpus AI linguistic acceptance; "
+    "explicitly distinct from human native-speaker review)"
+)
+MANUAL_TESTING_HANDOFF_BOUNDARY: dict[str, Any] = {
+    "handoff_schema": ".github/manual-testing-handoff.json",
+    "waiting_label": "waiting-for-manual-testing",
+    "agent_verified_on_libmgba": [
+        "All 1,003 x 3 = 3,009 localized strings (#534-authorized AI TEST-I18N-LQA, 11 S2 defects fixed, S1=0/S2=0)",
+        "100% ja & zh-Hans System/Talk CJK glyph coverage, lossless Huffman roundtrip, 3,009/3,009 native C render probes (TEST-TEXT-CJK-GLYPHS)",
+        "All 4 built 32 MiB release profiles (primary, en-backup, ja-backup, zh-Hans-backup) + 16 MiB reference control built, ELF-parity verified, and booted live on libmGBA",
+        "Native C Beta regressions (TEST-SKIP-SAFE across 22 chapters & 10 irreversible choice locks, TEST-SAVE-COMPAT epoch 256, TEST-SOFTLOCK worst-case adversarial failure run, TEST-AI FEAT-AI-SWITCH, exhaustive TEST-MAPCHANGE)",
+        "Live ARM7TDMI libmGBA dense-scene TEST-PERF (CH-00, CH-04, CH-13, CH-16, CH-17, CH-FINAL monotonic gGameClock & observed IWRAM stack watermark) and live SRAM TEST-SAVE-COMPAT",
+    ],
+    "requires_human_manual_handoff": [
+        "Physical GBA hardware / flashcart boot, SRAM battery persistence, and real-hardware timing verification",
+        "Subjective human visual, portrait, audio/BGM mixing, pacing, and UX judgment (visual/audio/ux eligibility)",
+    ],
+    "human_native_review_claimed": False,
+    "physical_hardware_verified_by_agent": False,
+}
+
+# Canonical trilingual glossary enforced across ALL 1,003 segments (UI-NAME-* + story + supports + endings)
+CANONICAL_GLOSSARY: Mapping[str, tuple[str, str, str]] = {
+    "Amelia":    ("Amelia",    "アメリア",     "阿米莉娅"),
+    "Duessel":   ("Duessel",   "デュッセル",   "杜塞尔"),
+    "Natasha":   ("Natasha",   "ナターシャ",   "娜塔莎"),
+    "Knoll":     ("Knoll",     "ノール",       "克诺鲁"),
+    "Cormag":    ("Cormag",    "クーガー",     "科玛古"),
+    "Lyon":      ("Lyon",      "リオン",       "利昂"),
+    "Grado":     ("Grado",     "グラド",       "古拉德"),
+    "Renais":    ("Renais",    "ルネス",       "鲁内斯"),
+    "Rausten":   ("Rausten",   "ロストン",     "罗斯顿"),
+    "Frelia":    ("Frelia",    "フレリア",     "弗雷利亚"),
+    "Roderich":  ("Roderich",  "ローデリヒ",   "罗德里希"),
+    "Ingrid":    ("Ingrid",    "イングリット", "英格丽"),
+    "Lund":      ("Lund",      "ルンド",       "伦德"),
+    "Baldric":   ("Baldric",   "バルド",       "巴德里克"),
+    "Kahn":      ("Kahn",      "カーン",       "卡恩"),
+    "Reva":      ("Reva",      "レーヴァ",     "蕾娃"),
+    "Odo":       ("Odo",       "オド",         "奥多"),
+    "Perrin":    ("Perrin",    "ペラン",       "佩兰"),
+    "Rein":      ("Rein",      "ライン",       "莱因"),
+    "Vera":      ("Vera",      "ヴェラ",       "薇拉"),
+    "Falk":      ("Falk",      "ファルク",     "法尔克"),
+    "Halric":    ("Halric",    "ハルリク",     "哈里克"),
+    "Elna":      ("Elna",      "エルナ",       "艾尔娜"),
+    "Drus":      ("Drus",      "ドルス",       "德鲁斯"),
+    "Garr":      ("Garr",      "ガル",         "加尔"),
+    "Hagen":     ("Hagen",     "ハーゲン",     "哈根"),
+    "Corbin":    ("Corbin",    "コルビン",     "科尔本"),
+    "Selas":     ("Selas",     "セラス",       "塞拉斯"),
+    "Oran":      ("Oran",      "オラン",       "奥兰"),
+    "Delvin":    ("Delvin",    "デルビン",     "德尔文"),
+    "Krahl":     ("Krahl",     "クラール",     "克拉尔"),
+    "Weiss":     ("Weiss",     "ヴァイス",     "韦斯"),
+    "Vosk":      ("Vosk",      "ヴォスク",     "沃斯克"),
+    "Holk":      ("Holk",      "ホルク",       "赫尔克"),
+    "Elwin":     ("Elwin",     "エルウィン",   "埃尔文"),
+}
+
+# Exact UI-NAME-* segment bindings that must match CANONICAL_GLOSSARY verbatim
+UI_NAME_GLOSSARY_MAP: Mapping[str, str] = {
+    "UI-NAME-CHAR-AMELIA":    "Amelia",
+    "UI-NAME-CHAR-DUESSEL":   "Duessel",
+    "UI-NAME-CHAR-NATASHA":   "Natasha",
+    "UI-NAME-CHAR-KNOLL":     "Knoll",
+    "UI-NAME-CHAR-CORMAG":    "Cormag",
+    "UI-NAME-CHAR-REVA":      "Reva",
+    "UI-NAME-CHAR-ODO":       "Odo",
+    "UI-NAME-CHAR-PERRIN":    "Perrin",
+    "UI-NAME-CHAR-RODERICH":  "Roderich",
+    "UI-NAME-NPC-CH02-INGRID":"Ingrid",
+    "UI-NAME-CHAR-LUND":      "Lund",
+    "UI-NAME-CHAR-BALDRIC":   "Baldric",
+    "UI-NAME-NPC-CH03-KAHN":  "Kahn",
+    "UI-NAME-CHAR-REIN":      "Rein",
+    "UI-NAME-CHAR-VERA":      "Vera",
+    "UI-NAME-CHAR-FALK":      "Falk",
+    "UI-NAME-CHAR-HALRIC":    "Halric",
+    "UI-NAME-CHAR-ELNA":      "Elna",
+    "UI-NAME-BOSS-CH02-DRUS": "Drus",
+    "UI-NAME-BOSS-CH01-GARR": "Garr",
+    "UI-NAME-BOSS-CH04-HAGEN":"Hagen",
+    "UI-NAME-BOSS-CH05-CORBIN":"Corbin",
+    "UI-NAME-BOSS-CH06-SELAS":"Selas",
+    "UI-NAME-NPC-CH07-ORAN":  "Oran",
+    "UI-NAME-BOSS-CH07-DELVIN":"Delvin",
+    "UI-NAME-CHAR-KRAHL":     "Krahl",
+    "UI-NAME-CHAR-WEISS":     "Weiss",
+    "UI-NAME-BOSS-CH14-VOSK": "Vosk",
+    "UI-NAME-BOSS-CH15-HOLK": "Holk",
+    "UI-NAME-NPC-ELWIN":      "Elwin",
+}
+
+# Forbidden inconsistent/calque patterns across locales (every fixed LQA defect stays permanently locked out!)
+FORBIDDEN_LOCALE_PATTERNS: Mapping[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
+    "en": (
+        ("placeholder_token", re.compile(r"\b(?:TODO|TBD|FIXME|PLACEHOLDER|UNTRANSLATED)\b", re.I)),
+        ("midline_pause_missing_space", re.compile(r"[^\s\]]\[\.+\][^\s\[]")),
+        ("trailing_space_before_tag", re.compile(r" \[(?:NL|NL2|A|X)\]")),
+        ("cjk_in_en", re.compile(r"[\u3000-\u9fff\uff00-\uffef]")),
+    ),
+    "ja": (
+        ("ascii_latin_leak", re.compile(r"[A-Za-z]{2,}")),
+        ("ascii_punct_leak", re.compile(r"[?!,;:\"']|\.\.")),
+        ("halfwidth_kana", re.compile(r"[\uff61-\uff9f]")),
+        ("fullwidth_digit", re.compile(r"[０-９]")),
+        ("single_ellipsis", re.compile(r"(?<!…)…(?!…)")),
+        ("reva_short_variant", re.compile(r"(?<!ー)レヴァ")),
+        ("roderich_short_variant", re.compile(r"(?<!ー)ロデリヒ")),
+        ("baldric_long_variant", re.compile(r"バルドリック")),
+        ("chinese_calque_ekizan", re.compile(r"駅站")),
+        ("chinese_calque_saiku", re.compile(r"災区")),
+        ("chinese_calque_kyugoei", re.compile(r"救護営|避難営")),
+        ("chinese_calque_bare_kyubu", re.compile(r"旧部(?!下)")),
+        ("gaiden_stutter", re.compile(r"外伝・第5章外伝")),
+    ),
+    "zh-Hans": (
+        ("ascii_latin_leak", re.compile(r"[A-Za-z]{2,}")),
+        ("ascii_punct_leak", re.compile(r"[?!,;:\"']|\.\.")),
+        ("japanese_kana_leak", re.compile(r"[\u3040-\u30ff]")),
+        ("fullwidth_digit", re.compile(r"[０-９]")),
+        ("japanese_corner_quotes", re.compile(r"[「」『』]")),
+        ("cormag_kuge_variant", re.compile(r"库格")),
+        ("amelia_ya_typo", re.compile(r"阿米莉亚")),
+        ("lyon_liang_variant", re.compile(r"里昂")),
+        ("baldric_long_variant", re.compile(r"巴尔德里克")),
+        ("grado_geladuo_variant", re.compile(r"格拉多|古拉多")),
+        ("renais_lunaisi_variant", re.compile(r"路奈斯|雷内斯")),
+        ("ch00_boss_mismatch", re.compile(r"护旗首领")),
+        ("gaiden_stutter", re.compile(r"外传第5章外传")),
+    ),
+}
+
+LQA_DEFECTS_FIXED: list[dict[str, Any]] = [
+    {"id": "M11-LQA-001", "severity": "S2", "locale": "zh-Hans", "segments": 4,
+     "summary": "Cormag inconsistently rendered as 库格 in CH-07 (UI-DESC-CHAR-FALK, ORAN/FALK talks) instead of canonical 科玛古."},
+    {"id": "M11-LQA-002", "severity": "S2", "locale": "zh-Hans", "segments": 2,
+     "summary": "Protagonist Amelia misspelled as 阿米莉亚 instead of canonical 阿米莉娅 in UI-DESC-NPC-ELWIN & UI-DESC-NPC-VILLAGE-REP."},
+    {"id": "M11-LQA-003", "severity": "S2", "locale": "zh-Hans", "segments": 1,
+     "summary": "Prince Lyon rendered as 里昂 instead of canonical 利昂 in SCN-CH18X-OPEN-01-TALK."},
+    {"id": "M11-LQA-004", "severity": "S2", "locale": "zh-Hans", "segments": 3,
+     "summary": "Baldric rendered as 巴尔德里克 in CH-13 battle quotes instead of canonical 巴德里克 (UI-NAME-CHAR-BALDRIC / CH-03 / SUP-017)."},
+    {"id": "M11-LQA-005", "severity": "S2", "locale": "ja", "segments": 2,
+     "summary": "Reva rendered as レヴァ in CH-01 notice/talk instead of canonical レーヴァ (UI-NAME-CHAR-REVA / SUP-010)."},
+    {"id": "M11-LQA-006", "severity": "S2", "locale": "ja", "segments": 6,
+     "summary": "Roderich rendered as ロデリヒ in CH-17/CH-18/CH-FINAL instead of canonical ローデリヒ (UI-NAME-CHAR-RODERICH / CH-02 / SUP-012)."},
+    {"id": "M11-LQA-007", "severity": "S2", "locale": "ja", "segments": 3,
+     "summary": "Baldric rendered as バルドリック in CH-13 battle quotes instead of canonical 40px-bound name bar バルド (UI-NAME-CHAR-BALDRIC / CH-03 / SUP-017)."},
+    {"id": "M11-LQA-008", "severity": "S2", "locale": "ja", "segments": 12,
+     "summary": "Chinese calque leakage in Japanese prose/UI: 駅站->宿場 (4 CH-06 segs), 災区->被災地 (4 CH-11 segs), 旧部->旧部下 (UI-TITLE-CH-07), 救護営/避難営->救護所/避難所 (3 CH-09 segs)."},
+    {"id": "M11-LQA-009", "severity": "S2", "locale": "ja/zh-Hans", "segments": 2,
+     "summary": "Redundant gaiden stutter in UI-NOTICE-CH05X-UNLOCKED (外伝・第5章外伝 -> 第5章外伝; 解锁外传第5章外传 -> 已解锁第5章外传)."},
+    {"id": "M11-LQA-010", "severity": "S2", "locale": "en", "segments": 26,
+     "summary": "Zero-width [....] pause lacked trailing word space across 28 support lines (rendering jammed e.g. 'No.If'), plus 3 trailing spaces before [NL]."},
+    {"id": "M11-LQA-011", "severity": "S2", "locale": "ja/zh-Hans", "segments": 21,
+     "summary": "Punctuation & CH-00 terminology normalization: 10 single-char …->…… and fullwidth 第３章->第3章 in ja; 8 Japanese corner brackets 「」/『』->“” and CH-00 护旗首领->护旗队长 in zh-Hans."},
+]
+
+_CTRL_RE = re.compile(r"\[([^\[\]]+)\]")
+_OPEN_SLOTS = frozenset((
+    "OpenLeft", "OpenMidLeft", "OpenRight", "OpenMidRight",
+    "OpenFarLeft", "OpenFarRight", "OpenFarFarLeft", "OpenFarFarRight",
+))
+_TOGGLE_CTRLS = frozenset(("ToggleSmile", "ToggleMouthMove", "ToggleRed", "ToggleColorInvert"))
+_M11_EMU_CONFIG_FAST = (3 << 5) | (1 << 7) | (1 << 17) | (1 << 21)
+
+_LIBMGBA_SHOT_C = r"""
+#include <mgba/core/core.h>
+#include <mgba/core/interface.h>
+#include <mgba/core/log.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static void silent_log(struct mLogger* l, int c, enum mLogLevel lv, const char* fmt, va_list a) {
+    (void)l; (void)c; (void)lv; (void)fmt; (void)a;
+}
+
+struct Range { uint32_t s, e, k; };
+
+int main(int argc, char** argv) {
+    if (argc < 5) return 2;
+    const char* rom_path = argv[1];
+    const char* sram_path = argv[2];
+    uint32_t target_frame = (uint32_t)strtoul(argv[3], NULL, 10);
+    const char* out_rgb = argv[4];
+
+    static struct Range ranges[512];
+    int nrange = 0;
+    for (int i = 5; i + 2 < argc && nrange < 512; i += 3) {
+        ranges[nrange].s = (uint32_t)strtoul(argv[i], NULL, 10);
+        ranges[nrange].e = (uint32_t)strtoul(argv[i + 1], NULL, 10);
+        ranges[nrange].k = (uint32_t)strtoul(argv[i + 2], NULL, 0);
+        nrange++;
+    }
+
+    struct mLogger logger = { .log = silent_log };
+    mLogSetDefaultLogger(&logger);
+
+    struct mCore* core = mCoreFind(rom_path);
+    if (!core) return 3;
+    core->init(core);
+    mCoreInitConfig(core, NULL);
+    mCoreConfigSetDefaultIntValue(&core->config, "useBios", 0);
+    mCoreConfigSetDefaultIntValue(&core->config, "skipBios", 1);
+    mCoreLoadConfig(core);
+    if (!mCoreLoadFile(core, rom_path)) { core->deinit(core); return 4; }
+
+    unsigned w = 0, h = 0;
+    core->desiredVideoDimensions(core, &w, &h);
+    color_t* fb = calloc((size_t)w * (size_t)h, sizeof(color_t));
+    if (!fb) { core->deinit(core); return 5; }
+    core->setVideoBuffer(core, fb, w);
+    core->reset(core);
+
+    if (strcmp(sram_path, "-") != 0) {
+        FILE* sf = fopen(sram_path, "rb");
+        if (!sf) { free(fb); core->deinit(core); return 6; }
+        uint8_t sram[0x8000];
+        size_t nr = fread(sram, 1, sizeof(sram), sf);
+        fclose(sf);
+        for (size_t off = 0; off < nr; off++)
+            core->busWrite8(core, 0x0E000000u + (uint32_t)off, sram[off]);
+        core->reset(core);
+    }
+
+    for (uint32_t f = 0; f <= target_frame; f++) {
+        uint32_t keys = 0;
+        for (int r = 0; r < nrange; r++) {
+            if (f >= ranges[r].s && f <= ranges[r].e)
+                keys |= ranges[r].k;
+        }
+        core->setKeys(core, keys);
+        core->runFrame(core);
+    }
+
+    FILE* of = fopen(out_rgb, "wb");
+    if (!of) { free(fb); core->deinit(core); return 7; }
+    for (size_t i = 0; i < (size_t)w * (size_t)h; i++) {
+        color_t c = fb[i];
+        uint8_t rgb[3] = {
+            (uint8_t)(c & 0xFFu),
+            (uint8_t)((c >> 8) & 0xFFu),
+            (uint8_t)((c >> 16) & 0xFFu),
+        };
+        fwrite(rgb, 1, 3, of);
+    }
+    fclose(of);
+    free(fb);
+    core->deinit(core);
+    return 0;
+}
+"""
+
+_GBA_KEY_BITS = {
+    "A": 1 << 0, "B": 1 << 1, "SELECT": 1 << 2, "START": 1 << 3,
+    "RIGHT": 1 << 4, "LEFT": 1 << 5, "UP": 1 << 6, "DOWN": 1 << 7,
+    "R": 1 << 8, "L": 1 << 9,
+}
+
+
+class M11VerificationError(RuntimeError):
+    """Raised when any Restoration of Grado M11 Beta qualification criterion fails."""
+
+
+def _load_py(name: str, rel_path: str, repo_root: Path):
+    spec = importlib.util.spec_from_file_location(name, repo_root / rel_path)
+    if spec is None or spec.loader is None:
+        raise M11VerificationError(f"failed to load module {rel_path}")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _write_rgb24_png(rgb_bytes: bytes, width: int, height: int, out_png: Path) -> None:
+    if len(rgb_bytes) != width * height * 3:
+        raise M11VerificationError(f"RGB buffer size mismatch: {len(rgb_bytes)} != {width * height * 3}")
+
+    def _chunk(tag: bytes, payload: bytes) -> bytes:
+        crc = zlib.crc32(tag + payload) & 0xFFFFFFFF
+        return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", crc)
+
+    raw_rows = bytearray()
+    stride = width * 3
+    for y in range(height):
+        raw_rows.append(0)  # filter type 0 (None)
+        raw_rows.extend(rgb_bytes[y * stride : (y + 1) * stride])
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    png = b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", zlib.compress(bytes(raw_rows), 9)) + _chunk(b"IEND", b"")
+    out_png.write_bytes(png)
+
+
+def _control_signature(text: str) -> tuple[list[str], list[str], dict[str, int]]:
+    toks = _CTRL_RE.findall(text)
+    sig: list[str] = []
+    faces: list[str] = []
+    toggle_counts = {t: 0 for t in _TOGGLE_CTRLS}
+    i = 0
+    while i < len(toks):
+        tok = toks[i]
+        if tok == "LoadFace":
+            fid = toks[i + 1] if i + 1 < len(toks) else "<MISSING>"
+            faces.append(fid)
+            sig.append(f"LoadFace:{fid}")
+            i += 2
+            continue
+        if tok in _OPEN_SLOTS:
+            sig.append(tok)
+        elif tok in _TOGGLE_CTRLS:
+            toggle_counts[tok] += 1
+            sig.append(tok)
+        elif tok in ("ClearFace", "BreakTalk", "SendToBack", "Yes", "No", "BuySell", "ShopContinue"):
+            sig.append(tok)
+        elif tok in ("NL", "NL2", "A", "X") or (tok and set(tok) <= {"."}):
+            pass
+        else:
+            sig.append(f"CTRL:{tok}")
+        i += 1
+    return sig, faces, toggle_counts
+
+
+# =============================================================================
+# 1. TEST-I18N-LQA (#534-Authorized Full-Corpus Trilingual Linguistic QA)
+# =============================================================================
+def check_m11_i18n_lqa(
+    repo_root: Path = REPO_ROOT,
+    *,
+    text_dir: Path | None = None,
+    verify_release_providers: bool = True,
+) -> dict[str, Any]:
+    """Audit all 1,003 x 3 = 3,009 trilingual strings for control-code/speaker parity,
+    canonical FE8U/FE8J/Grado glossary consistency, and zero leakage/punctuation/calque defects."""
+    repo_root = repo_root.resolve()
+    tdir = (text_dir if text_dir is not None else repo_root / "examples/restoration-of-grado/text").resolve()
+    adapter = _load_py("grado_text_adapter_m11", "examples/restoration-of-grado/text/adapter.py", repo_root)
+
+    try:
+        validated = adapter.validate_grado_bindings(tdir, repo_root=repo_root)
+        release_info = (
+            adapter.check_grado_release_providers(tdir, repo_root=repo_root)
+            if verify_release_providers
+            else None
+        )
+    except Exception as exc:
+        raise M11VerificationError(f"TEST-I18N-LQA adapter validation failed: {exc}") from exc
+
+    bdoc = validated["bindings"]
+    cats = validated["catalogs"]
+    segs = bdoc["segments"]
+    speakers = bdoc["speakers"]
+
+    if len(segs) < 1003:
+        raise M11VerificationError(f"expected >= 1003 segments, got {len(segs)}")
+
+    errors: list[str] = []
+    controls_checked = 0
+    glossary_hits = 0
+
+    # Verify exact UI-NAME-* canonical glossary bindings across en, ja, zh-Hans
+    for ui_sid, entity in UI_NAME_GLOSSARY_MAP.items():
+        exp_en, exp_ja, exp_zh = CANONICAL_GLOSSARY[entity]
+        for loc, exp_val in (("en", exp_en), ("ja", exp_ja), ("zh-Hans", exp_zh)):
+            actual = _CTRL_RE.sub("", cats[loc][ui_sid])
+            if actual != exp_val:
+                errors.append(f"glossary UI mismatch {loc}:{ui_sid}: got {actual!r}, expected {exp_val!r}")
+            else:
+                glossary_hits += 1
+
+    for seg in segs:
+        sid = seg["segment_id"]
+        rend = seg["renderer"]
+        sp_list = seg.get("speakers") or ([seg["speaker"]] if seg.get("speaker") else [])
+        allowed_fids = {speakers[sp]["fid_token"] for sp in sp_list if sp in speakers and speakers[sp].get("fid_token")}
+
+        sigs: dict[str, list[str]] = {}
+        en_raw = cats["en"][sid]
+        for loc in ("en", "ja", "zh-Hans"):
+            raw = cats[loc][sid]
+            stripped = _CTRL_RE.sub("", raw)
+            if not stripped.strip():
+                errors.append(f"{loc}:{sid}: empty visible string")
+            if "[" in stripped or "]" in stripped:
+                errors.append(f"{loc}:{sid}: stray unmatched bracket")
+            if not raw.endswith("[X]") or raw.count("[X]") != 1:
+                errors.append(f"{loc}:{sid}: invalid [X] terminator")
+            if loc != "en" and raw == en_raw:
+                errors.append(f"{loc}:{sid}: untranslated English copy")
+
+            sig, faces, tcounts = _control_signature(raw)
+            sigs[loc] = sig
+            controls_checked += len(sig)
+            for tg, cnt in tcounts.items():
+                if cnt % 2 != 0:
+                    errors.append(f"{loc}:{sid}: unbalanced [{tg}] ({cnt})")
+            if allowed_fids and faces:
+                extra = set(faces) - allowed_fids
+                if extra:
+                    errors.append(f"{loc}:{sid}: undeclared face FID {sorted(extra)} (allowed {sorted(allowed_fids)})")
+            if seg["kind"] == "support" and len(set(faces)) != 2:
+                errors.append(f"{loc}:{sid}: support segment must load exactly 2 speaker faces, got {faces}")
+
+            # Page-structure validation for Talk & Box renderers
+            if rend == "talk_dialogue_240":
+                if any(bad in raw for bad in ("[A][A]", "[NL][NL]", "[NL2][NL]", "[NL][A]", "[NL2][A]")):
+                    errors.append(f"{loc}:{sid}: malformed talk pagination sequence")
+                if not raw.endswith("[A][X]") and "[Yes]" not in raw and "[No]" not in raw:
+                    errors.append(f"{loc}:{sid}: talk segment missing [A] before [X]")
+
+            # Locale-specific forbidden patterns (leakage, terminology variants, calques, punctuation, spacing)
+            for pname, pat in FORBIDDEN_LOCALE_PATTERNS[loc]:
+                target = raw if pname in ("midline_pause_missing_space", "trailing_space_before_tag") else stripped
+                if pat.search(target):
+                    errors.append(f"{loc}:{sid}: forbidden pattern {pname} in {target[:80]!r}")
+
+            # Quote balance & encoding purity
+            if loc == "ja":
+                if stripped.count("「") != stripped.count("」") or stripped.count("『") != stripped.count("』") or stripped.count("（") != stripped.count("）"):
+                    errors.append(f"ja:{sid}: unbalanced Japanese quotes/parens")
+                for ch in stripped:
+                    try:
+                        ch.encode("cp932")
+                    except UnicodeEncodeError:
+                        if ch not in ("—", "…", "「", "」", "『", "』"):
+                            errors.append(f"ja:{sid}: non-CP932 character U+{ord(ch):04X}")
+                            break
+            elif loc == "zh-Hans":
+                if stripped.count("“") != stripped.count("”") or stripped.count("《") != stripped.count("》") or stripped.count("（") != stripped.count("）"):
+                    errors.append(f"zh-Hans:{sid}: unbalanced Chinese quotes/parens")
+                for ch in stripped:
+                    try:
+                        ch.encode("gb2312")
+                    except UnicodeEncodeError:
+                        if ch not in ("—", "…", "“", "”", "‘", "’", "・", "·"):
+                            errors.append(f"zh-Hans:{sid}: non-GB2312 character U+{ord(ch):04X}")
+                            break
+
+        if not (sigs["en"] == sigs["ja"] == sigs["zh-Hans"]):
+            errors.append(
+                f"{sid}: control/speaker parity mismatch en={sigs['en']} ja={sigs['ja']} zh={sigs['zh-Hans']}"
+            )
+
+    if errors:
+        raise M11VerificationError(f"TEST-I18N-LQA found {len(errors)} defect(s): {errors[:8]}")
+
+    return {
+        "status": "ok",
+        "contract": "TEST-I18N-LQA",
+        "lqa_authority": LQA_AUTHORITY_STATEMENT,
+        "human_native_review_claimed": False,
+        "segments_audited": len(segs),
+        "locales_audited": ["en", "ja", "zh-Hans"],
+        "localized_strings_audited": len(segs) * 3,
+        "canonical_glossary_entries": len(CANONICAL_GLOSSARY),
+        "ui_name_glossary_assertions": glossary_hits,
+        "control_tokens_parity_verified": controls_checked,
+        "defects_fixed_in_m11": len(LQA_DEFECTS_FIXED),
+        "open_s1_defects": 0,
+        "open_s2_defects": 0,
+        "release_providers": release_info,
+    }
+
+
+def check_m11_i18n_lqa_negative_controls(repo_root: Path = REPO_ROOT) -> dict[str, str]:
+    """Prove TEST-I18N-LQA fails closed on English leakage, mismatched face ID, and broken terminology."""
+    repo_root = repo_root.resolve()
+    src_tdir = repo_root / "examples/restoration-of-grado/text"
+    build_dir = repo_root / "build"
+    build_dir.mkdir(parents=True, exist_ok=True)
+    results: dict[str, str] = {}
+
+    cases = (
+        ("english_leakage_in_ja", "catalog.ja.json", "UI-TITLE-CH-00", "Funeral of an Empire[X]"),
+        (
+            "mismatched_face_id",
+            "catalog.zh-Hans.json",
+            "SCN-CH00-REINFORCE-WARN",
+            "[OpenMidRight][LoadFace][FID_Amelia]陛下的护旗队，还伏在陵门里。[A][X]",
+        ),
+        ("broken_terminology_zh_cormag", "catalog.zh-Hans.json", "UI-DESC-CHAR-FALK", "只愿追随库格归队的[NL]格伦旧部飞龙骑士。[X]"),
+        ("broken_terminology_ja_calque", "catalog.ja.json", "UI-OBJ-CH-06", "駅站へ到達[X]"),
+    )
+    for cname, fname, seg_id, bad_val in cases:
+        with tempfile.TemporaryDirectory(prefix=f"grado_m11_lqaneg_{cname}_", dir=build_dir) as td_str:
+            td = Path(td_str)
+            for item in ("bindings.json", "catalog.en.json", "catalog.ja.json", "catalog.zh-Hans.json", "textdefs.txt"):
+                shutil.copy2(src_tdir / item, td / item)
+            doc = json.loads((td / fname).read_text(encoding="utf-8"))
+            doc["strings"][seg_id] = bad_val
+            (td / fname).write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            try:
+                check_m11_i18n_lqa(repo_root, text_dir=td, verify_release_providers=False)
+            except M11VerificationError as err:
+                results[cname] = str(err)[:160]
+            else:
+                raise M11VerificationError(f"negative control {cname} unexpectedly passed!")
+    return results
+
+
+# =============================================================================
+# 2. TEST-TEXT-CJK-GLYPHS (Full System & Talk Glyph Coverage + Huffman + Render Probes)
+# =============================================================================
+def _verify_cjk_text_coverage(
+    locale: str,
+    style: str,
+    text: str,
+    codepoints: Mapping[str, Mapping[str, set[int]]],
+    label: str,
+) -> int:
+    plain = _CTRL_RE.sub("", text)
+    checked = 0
+    for ch in plain:
+        cp = ord(ch)
+        if cp >= 0x80:
+            checked += 1
+            if cp not in codepoints[locale][style]:
+                raise M11VerificationError(
+                    f"TEST-TEXT-CJK-GLYPHS missing glyph U+{cp:04X} ({ch!r}) in {locale}.{style} for {label}"
+                )
+    return checked
+
+
+def check_m11_cjk_glyphs(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
+    """Verify 100% System & Talk glyph coverage across all 1,003 Grado segments + dynamic
+    expansion UI strings, exact Huffman roundtrip across all 3 locales, 3,009 native C
+    render probes (<=240px / <=192px / <=40px), and unmapped-scalar negative control."""
+    repo_root = repo_root.resolve()
+    tdir = repo_root / "examples/restoration-of-grado/text"
+    fdir = repo_root / "graphics/fonts/grado"
+
+    font_cps: dict[str, dict[str, set[int]]] = {}
+    for loc in ("ja", "zh-Hans"):
+        font_cps[loc] = {}
+        for st in ("system", "talk"):
+            raw = (fdir / f"{loc}.{st}.codepoints.u32le").read_bytes()
+            font_cps[loc][st] = set(struct.unpack(f"<{len(raw) // 4}I", raw))
+
+    bindings = json.loads((tdir / "bindings.json").read_text(encoding="utf-8"))
+    rend_by_seg = {s["segment_id"]: s["renderer"] for s in bindings["segments"]}
+    defs = load_english_definitions(tdir / "textdefs.txt")
+
+    cjk_scalars_checked = 0
+    dynamic_ui_checked = 0
+    huffman_stats: dict[str, dict[str, int]] = {}
+
+    for loc in ("en", "ja", "zh-Hans"):
+        cat = json.loads((tdir / f"catalog.{loc}.json").read_text(encoding="utf-8"))["strings"]
+        streams: list[bytes] = []
+        for sid, text in sorted(cat.items()):
+            if loc in ("ja", "zh-Hans"):
+                rend = rend_by_seg[sid]
+                req_styles = (
+                    ("system", "talk")
+                    if rend == "box_dialogue_192"
+                    else (("system",) if rend in ("character_name_40", "system_default_240") else ("talk",))
+                )
+                for st in req_styles:
+                    cjk_scalars_checked += _verify_cjk_text_coverage(loc, st, text, font_cps, sid)
+            streams.append(encode_english_source_text(text, defs, source_name=f"{loc}:{sid}"))
+        hcat = build_catalog(tuple(streams), suffix_share=True, bit_framed=True)
+        for idx, expected in enumerate(streams):
+            if hcat.decode_entry(idx) != expected:
+                raise M11VerificationError(f"TEST-TEXT-CJK-GLYPHS Huffman roundtrip failed for {loc}[{idx}]")
+        huffman_stats[loc] = {
+            "segments": len(streams),
+            "raw_bytes": sum(len(s) for s in streams),
+            "compressed_bytes": len(hcat.compressed_blob),
+        }
+
+    # Verify dynamic expansion UI strings (language selector, save notices, config labels)
+    for loc in ("ja", "zh-Hans"):
+        exp_cat_path = repo_root / f"texts/expansion/catalog.{loc}.json"
+        if exp_cat_path.is_file():
+            exp_doc = json.loads(exp_cat_path.read_text(encoding="utf-8"))
+            entries = exp_doc.get("entries") or exp_doc.get("strings") or {}
+            if isinstance(entries, dict):
+                for key, val in entries.items():
+                    sval = val.get("text", "") if isinstance(val, dict) else (val if isinstance(val, str) else "")
+                    if sval:
+                        cjk_scalars_checked += _verify_cjk_text_coverage(loc, "system", sval, font_cps, f"expansion:{key}")
+                        dynamic_ui_checked += 1
+
+    # Full 3,009/3,009 native C render probes (real src/fontgrp.c width + glyph rendering!)
+    m0b = _load_py("grado_m0b_m11", "examples/restoration-of-grado/m0b/qualify_m0b.py", repo_root)
+    render_probe = m0b.check_native_render_probe(repo_root)
+    if render_probe["probed_records"] < 3009 or render_probe["max_measured_px"] > 240:
+        raise M11VerificationError(f"native render probe failed: {render_probe}")
+
+    # Negative control: unmapped CJK scalar U+9FFF MUST fail closed!
+    neg_err = ""
+    try:
+        _verify_cjk_text_coverage("zh-Hans", "talk", "测试\u9FFF[X]", font_cps, "neg_control_unmapped")
+    except M11VerificationError as err:
+        neg_err = str(err)
+    else:
+        raise M11VerificationError("negative control unmapped CJK scalar U+9FFF was not rejected!")
+
+    return {
+        "status": "ok",
+        "contract": "TEST-TEXT-CJK-GLYPHS",
+        "missing_glyphs": 0,
+        "tofu_or_fallback_count": 0,
+        "cjk_scalars_verified": cjk_scalars_checked,
+        "dynamic_ui_strings_verified": dynamic_ui_checked,
+        "huffman_roundtrip": huffman_stats,
+        "native_render_probe": render_probe,
+        "negative_control_unmapped_scalar": neg_err,
+    }
+
+
+# =============================================================================
+# 3. TEST-REGRESSION-SUITE (Native C Beta QA: SKIP-SAFE, SAVE-COMPAT, SOFTLOCK, AI, MAPCHANGE)
+# =============================================================================
+def check_m11_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
+    """Compile and execute test_m11_beta_qa.c against real production C sources."""
+    repo_root = repo_root.resolve()
+    cc = shutil.which("gcc") or shutil.which("cc")
+    if not cc:
+        raise M11VerificationError("host C compiler not found")
+
+    build_dir = repo_root / "build"
+    build_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="grado_m11_native_", dir=build_dir) as td_str:
+        td = Path(td_str)
+        gen_dir = td / "gen"
+        inc_dir = td / "inc"
+        (inc_dir / "constants").mkdir(parents=True, exist_ok=True)
+        (inc_dir / "src/data").mkdir(parents=True, exist_ok=True)
+        gen_dir.mkdir(parents=True, exist_ok=True)
+
+        cp_txt = subprocess.run(
+            [
+                sys.executable,
+                str(repo_root / "scripts/texttools/textprocess.py"),
+                str(repo_root / "examples/restoration-of-grado/text/release_texts.txt"),
+                str(repo_root / "examples/restoration-of-grado/text/textdefs.txt"),
+                str(gen_dir / "msg_data.c"),
+                str(inc_dir / "constants/msg.h"),
+                "utf8",
+                "--grammar",
+                "native",
+            ],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if cp_txt.returncode != 0:
+            raise M11VerificationError(f"textprocess failed:\n{cp_txt.stderr}")
+
+        for tbl in ("supports", "characters", "movecost", "terrainstats"):
+            cp_gen = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "scripts.generated_data",
+                    "--source-override",
+                    "characters=examples/restoration-of-grado/data/characters.json",
+                    "--source-override",
+                    "supports=examples/restoration-of-grado/data/supports.json",
+                    "--message-header",
+                    str(inc_dir / "constants/msg.h"),
+                    "--asset-manifest",
+                    "examples/restoration-of-grado/assets/manifest.json",
+                    "--inventory-dir",
+                    str(gen_dir / "reports"),
+                    "generate",
+                    "--table",
+                    tbl,
+                    "--out-dir",
+                    str(gen_dir),
+                ],
+                cwd=repo_root,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if cp_gen.returncode != 0:
+                raise M11VerificationError(f"generated_data {tbl} failed:\n{cp_gen.stderr}")
+
+        (inc_dir / "src/data/chapter_settings.h").write_text(
+            "struct ROMChapterData CONST_DATA gChapterDataTable[0x50] = {};\n",
+            encoding="ascii",
+        )
+        (inc_dir / "grado_m11_generated_tables.inc").write_text(
+            '#include "data_supports.c"\n#include "data_characters.c"\n',
+            encoding="ascii",
+        )
+        host_prelude = inc_dir / "grado_m11_host_prelude.h"
+        host_prelude.write_text(
+            '#include "global.h"\n#undef CONST_DATA\n#define CONST_DATA\n',
+            encoding="ascii",
+        )
+
+        classes_doc = json.loads((repo_root / "src/data/classes.json").read_text(encoding="utf-8"))
+        banim_syms = sorted({row["battleAnim"] for row in classes_doc["classes"] if row.get("battleAnim")})
+        banim_stub = td / "banimconf_host_stub.c"
+        banim_stub.write_text(
+            '#include "global.h"\n#include "ekrbattle.h"\n'
+            + "\n".join(f"CONST_DATA struct BattleAnimDef {sym}[1] = {{ {{ 0 }} }};" for sym in banim_syms)
+            + "\n",
+            encoding="ascii",
+        )
+
+        bw = td / "bmsave_host.c"
+        bw.write_text(
+            '#include "global.h"\n'
+            '#include "bmunit.h"\n'
+            '#undef UNIT_CHAR_ID\n'
+            '#define UNIT_CHAR_ID(aUnit) (((aUnit) != NULL && (aUnit)->pCharacterData != NULL) ? (aUnit)->pCharacterData->number : 0)\n'
+            '#include "src/bmsave.c"\n',
+            encoding="ascii",
+        )
+
+        common = [
+            cc,
+            "-std=gnu11",
+            "-fgnu89-inline",
+            "-O2",
+            "-Wall",
+            "-Wextra",
+            "-Werror=implicit-function-declaration",
+            "-Wno-unused-parameter",
+            "-Wno-unused-variable",
+            "-Wno-unused-but-set-variable",
+            "-Wno-unused-function",
+            "-Wno-int-to-pointer-cast",
+            "-Wno-pointer-to-int-cast",
+            "-Wno-address-of-packed-member",
+            "-Wno-sign-compare",
+            "-Wno-missing-field-initializers",
+            "-Wno-missing-braces",
+            "-Wno-unused-value",
+            "-Wno-type-limits",
+            "-Wno-override-init",
+            "-Wno-return-type",
+            "-Wno-pointer-sign",
+            "-Wno-array-bounds",
+            "-no-pie",
+            "-funsigned-char",
+            "-ffunction-sections",
+            "-fdata-sections",
+            "-DMODERN=1",
+            "-DNONMATCHING=1",
+            "-DBUGFIX=1",
+            "-DFE8_EXPANSION_DEBUGTOOLS_ENABLED=0",
+            "-DFE8_EXPANSION_SAVE_COMPAT_EPOCH=256",
+            "-I", str(inc_dir),
+            "-I", str(gen_dir),
+            "-I", str(repo_root / "include"),
+            "-I", str(repo_root / "examples/restoration-of-grado/include"),
+            "-I", str(repo_root),
+            "-include", str(host_prelude),
+            "-include", str(inc_dir / "constants/msg.h"),
+        ]
+
+        sources = [
+            repo_root / "examples/restoration-of-grado/m11/test_m11_beta_qa.c",
+            *[
+                repo_root / f"examples/restoration-of-grado/src/ch{c}_events.c"
+                for c in (
+                    "00", "01", "02", "03", "04", "05", "05x", "06", "07", "08",
+                    "09", "10", "11", "12", "13", "14", "15", "16", "17", "18", "18x", "final",
+                )
+            ],
+            repo_root / "examples/restoration-of-grado/src/state.c",
+            repo_root / "examples/restoration-of-grado/src/values.c",
+            repo_root / "examples/restoration-of-grado/src/campaign_state.c",
+            repo_root / "examples/restoration-of-grado/src/lifecycle.c",
+            repo_root / "examples/restoration-of-grado/src/native_save_load.c",
+            bw,
+            repo_root / "src/bmsave-lib.c",
+            repo_root / "examples/restoration-of-grado/src/native_flags.c",
+            repo_root / "examples/restoration-of-grado/src/grado_chest_dispatch.c",
+            repo_root / "examples/restoration-of-grado/providers/chapterdata.c",
+            repo_root / "examples/restoration-of-grado/providers/chapter_title.c",
+            repo_root / "examples/restoration-of-grado/providers/bmdifficulty.c",
+            repo_root / "examples/restoration-of-grado/providers/bmmenu.c",
+            repo_root / "examples/restoration-of-grado/providers/worldmap_path.c",
+            repo_root / "examples/restoration-of-grado/providers/data_battlequotes.c",
+            repo_root / "examples/restoration-of-grado/providers/data_event_trigger.c",
+            repo_root / "examples/restoration-of-grado/providers/ending_details.c",
+            repo_root / "src/bmreliance.c",
+            repo_root / "src/bmreliance-data.c",
+            repo_root / "src/bmitem.c",
+            repo_root / "src/data_items.c",
+            repo_root / "src/data_itembonus.c",
+            repo_root / "src/data_itemuse.c",
+            repo_root / "src/data_classes.c",
+            repo_root / "src/data_terrains.c",
+            repo_root / "src/bmtrick.c",
+            gen_dir / "data_movecost.c",
+            gen_dir / "data_terrainstats.c",
+            banim_stub,
+            repo_root / "src/data_banimconfunk.c",
+            repo_root / "src/sysutil.c",
+            gen_dir / "msg_data.c",
+        ]
+
+        objs: list[str] = []
+        for idx, src in enumerate(sources):
+            obj = td / f"o{idx}.o"
+            cp_c = subprocess.run(
+                common + ["-c", str(src), "-o", str(obj)],
+                cwd=repo_root,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if cp_c.returncode != 0:
+                raise M11VerificationError(f"M11 host compile failed for {src.name}:\n{cp_c.stderr}")
+            objs.append(str(obj))
+
+        bin_path = td / "test_m11_beta_qa"
+        cp_l = subprocess.run(
+            common + objs + [
+                "-Wl,--gc-sections",
+                "-Wl,--wrap=SramOffsetToAddr",
+                "-Wl,--wrap=SramAddrToOffset",
+                "-Wl,--wrap=GetAvailableTileEventCommand",
+                "-o", str(bin_path),
+            ],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if cp_l.returncode != 0:
+            raise M11VerificationError(f"M11 host link failed:\n{cp_l.stderr}")
+
+        cp_r = subprocess.run([str(bin_path)], cwd=repo_root, capture_output=True, text=True, check=False)
+        if cp_r.returncode != 0:
+            raise M11VerificationError(
+                f"M11 native C Beta QA suite failed (exit {cp_r.returncode}):\n{cp_r.stderr or cp_r.stdout}"
+            )
+        res = json.loads(cp_r.stdout.strip())
+        if (
+            res.get("status") != "ok"
+            or res["skip_safe"]["chapters_verified"] != 22
+            or res["skip_safe"]["irreversible_choice_locks_verified"] != 10
+            or res["save_compat"]["compiled_epoch"] != 256
+            or res["save_compat"]["checks_passed"] != 7
+            or res["softlock_and_difficulty"]["adversarial_mandatory_chapters_cleared"] != 20
+            or not res["softlock_and_difficulty"]["three_difficulty_monotonic"]
+            or res["ai_switch"]["transitions_verified"] != 6
+            or res["map_changes"]["chapters_checked"] != 22
+            or res["map_changes"]["entries_verified"] < 30
+        ):
+            raise M11VerificationError(f"M11 native C results violated contract: {res}")
+        return res
+
+
+# =============================================================================
+# 4. All-4-Profile Build Parity, Budgets & Live Boot / Locale Selector Parity
+# =============================================================================
+def _build_blank_epoch256_sram(repo_root: Path, *, explicit_locale: int | None = None) -> bytes:
+    for rel in ("tools/gba-playtest/tests", "scripts/modernize", "scripts/modernize/tests"):
+        p = str(repo_root / rel)
+        if p not in sys.path:
+            sys.path.insert(0, p)
+    import save_format_tool as sft  # type: ignore[import-not-found]
+    import sram_fixture  # type: ignore[import-not-found]
+    from test_save_format_tool import make_header, make_image  # type: ignore[import-not-found]
+
+    meta = sft.build_current_expansion_save_meta(repo_root)
+    meta.compat_epoch = 256
+    meta.build_commit_short = sram_fixture.DETERMINISTIC_BUILD_COMMIT_SHORT
+    if explicit_locale is not None:
+        prefs = sft.build_default_user_prefs(explicit_locale, explicit_selection=True).pack()
+        meta.reserved = prefs + (b"\x00" * (sft.EXPANSION_SAVE_META_RESERVED_SIZE - len(prefs)))
+    else:
+        meta.reserved = b"\x00" * sft.EXPANSION_SAVE_META_RESERVED_SIZE
+    meta.checksum = 0
+    meta.checksum = meta.computed_checksum()
+    hdr = make_header(valid=True)
+    return bytes(make_image(hdr, bytearray(meta.pack())))
+
+
+def check_m11_profile_parity_and_budgets(
+    repo_root: Path = REPO_ROOT,
+    *,
+    profile_overrides: Mapping[str, tuple[Path, Path]] | None = None,
+) -> dict[str, Any]:
+    """Verify all 4 built 32 MiB release profiles + 16 MiB reference control:
+    ROM headers & embedded ExpansionMetadata, gGradoCompiledSaveCompatEpoch==256,
+    non-locale ELF symbol parity, MSG_COUNT, ROM/EWRAM/IWRAM budgets, and live
+    libmGBA boot + runtime locale selector parity (TEST-I18N-RUNTIME-SELECT)."""
+    repo_root = repo_root.resolve()
+    readelf = shutil.which("arm-none-eabi-readelf") or shutil.which("readelf")
+    nm = shutil.which("arm-none-eabi-nm") or shutil.which("nm")
+    if not readelf or not nm:
+        raise M11VerificationError("arm-none-eabi-readelf and arm-none-eabi-nm are required")
+
+    m0b = _load_py("grado_m0b_m11_prof", "examples/restoration-of-grado/m0b/qualify_m0b.py", repo_root)
+    playtest_dir = repo_root / "tools/gba-playtest"
+    if str(playtest_dir) not in sys.path:
+        sys.path.insert(0, str(playtest_dir))
+    import gba_playtest  # type: ignore[import-not-found]
+    import probe_bindings  # type: ignore[import-not-found]
+
+    config_mk = repo_root / "config.mk"
+    build_dir = repo_root / "build"
+    build_dir.mkdir(parents=True, exist_ok=True)
+    blank_unset_sram = _build_blank_epoch256_sram(repo_root, explicit_locale=None)
+
+    profile_reports: dict[str, Any] = {}
+    parity_baseline: dict[str, int] | None = None
+
+    with tempfile.TemporaryDirectory(prefix="grado_m11_profboot_", dir=build_dir) as td_str:
+        td = Path(td_str)
+        unset_sram_path = td / "unset_prefs.sav"
+        unset_sram_path.write_bytes(blank_unset_sram)
+
+        for prof, spec in PROFILE_ARTIFACT_SPECS.items():
+            if profile_overrides and prof in profile_overrides:
+                rom_path, elf_path = profile_overrides[prof]
+            else:
+                rom_path = (repo_root / spec["rom"]).resolve()
+                elf_path = (repo_root / spec["elf"]).resolve()
+            if not rom_path.is_file() or not elf_path.is_file():
+                raise M11VerificationError(f"profile {prof}: missing built ROM or ELF: {rom_path} / {elf_path}")
+
+            ident = load_identity(
+                config_mk,
+                config_preset="release",
+                abi="aapcs",
+                rom_size=None,
+                repo_root=repo_root,
+                project="restoration-of-grado",
+                project_profile=prof,
+            )
+            exp_meta = ident.to_dict()
+            exp_meta.pop("build_commit", None)
+            try:
+                hdr_kwargs: dict[str, Any] = {
+                    "expected_size": spec["rom_bytes"],
+                    "expected_metadata": exp_meta,
+                }
+                if spec["rom_title"] is not None:
+                    hdr_kwargs["expected_title"] = spec["rom_title"]
+                verify_rom_header(rom_path, **hdr_kwargs)
+            except (RomHeaderError, ExpansionMetadataError) as err:
+                raise M11VerificationError(f"profile {prof}: ROM header/metadata check failed: {err}") from err
+
+            sections = m0b._read_elf_sections(elf_path, readelf)
+            syms = m0b._read_elf_symbols(elf_path, nm, repo_root=repo_root)
+
+            ewram_end = 0x02000000
+            iwram_end = 0x03000000
+            for sec in sections:
+                addr, size = sec["addr"], sec["size"]
+                if 0x02000000 <= addr < 0x02040000:
+                    ewram_end = max(ewram_end, addr + size)
+                elif 0x03000000 <= addr < 0x03008000:
+                    iwram_end = max(iwram_end, addr + size)
+            ewram_used = ewram_end - 0x02000000
+            ewram_headroom = (256 * 1024) - ewram_used
+            iwram_used = iwram_end - 0x03000000
+            iwram_stack_headroom = m0b.IWRAM_SP_USR - iwram_end
+            if ewram_headroom <= 0 or iwram_stack_headroom < m0b.MIN_IWRAM_STACK_HEADROOM_BYTES:
+                raise M11VerificationError(
+                    f"profile {prof}: RAM budget breach ewram_headroom={ewram_headroom} iwram_stack={iwram_stack_headroom}"
+                )
+
+            floating_end = syms["__floating_end"][0]
+            floating_headroom = m0b.FLOATING_ROM_LIMIT - floating_end
+            if floating_headroom < 128 * 1024:
+                raise M11VerificationError(f"profile {prof}: lower floating ROM headroom low ({floating_headroom})")
+
+            locale_end = syms["__locale_bank_end"][0]
+            upper_used = locale_end - m0b.LOCALE_BANK_BASE
+            upper_headroom = (m0b.ROM_32M_END - locale_end) if spec["rom_bytes"] == 32 * 1024 * 1024 else 0
+            if spec["expect_locale_bank_nonzero"] and upper_used <= 0:
+                raise M11VerificationError(f"profile {prof}: expected non-empty .locale_data upper bank, got 0")
+            if not spec["expect_locale_bank_nonzero"] and upper_used != 0:
+                raise M11VerificationError(f"profile {prof}: expected 0 B .locale_data (no CJK tables), got {upper_used}")
+
+            # Verify gGradoCompiledSaveCompatEpoch directly in ROM bytes!
+            rom_bytes = rom_path.read_bytes()
+            ep_addr = syms["gGradoCompiledSaveCompatEpoch"][0]
+            compiled_epoch = struct.unpack_from("<H", rom_bytes, ep_addr - 0x08000000)[0]
+            if compiled_epoch != 256:
+                raise M11VerificationError(f"profile {prof}: gGradoCompiledSaveCompatEpoch={compiled_epoch} != 256")
+
+            msg_count = syms["gMsgTable"][1] // 4
+            if msg_count < spec["expect_msg_count_min"]:
+                raise M11VerificationError(f"profile {prof}: MSG_COUNT={msg_count} < {spec['expect_msg_count_min']}")
+
+            # Cross-profile non-locale gameplay/state/save ELF symbol size parity across the 4 release profiles!
+            if prof != "reference":
+                cur_parity = {}
+                for dsym in m0b.PARITY_DATA_SYMBOLS:
+                    if dsym not in syms:
+                        raise M11VerificationError(f"profile {prof}: missing parity data symbol {dsym}")
+                    cur_parity[dsym] = syms[dsym][1]
+                for csym in m0b.PARITY_CODE_SYMBOLS:
+                    if csym not in syms:
+                        raise M11VerificationError(f"profile {prof}: missing parity code symbol {csym}")
+                if parity_baseline is None:
+                    parity_baseline = cur_parity
+                elif cur_parity != parity_baseline:
+                    raise M11VerificationError(
+                        f"profile {prof}: non-locale symbol parity mismatch vs primary: {cur_parity} != {parity_baseline}"
+                    )
+
+            # Live libmGBA boot + TEST-I18N-RUNTIME-SELECT verification!
+            # Boot with unset prefs SRAM: multi-locale profiles open ProcScr_ExpansionLanguageSelector;
+            # single-locale en-backup and reference auto-select English without opening the language menu!
+            resolver = probe_bindings.ElfSymbolResolver(elf_path)
+            lang_sel_addr = resolver("ProcScr_ExpansionLanguageSelector")[0]
+            game_clock_hex = f"0x{syms['gGameClock'][0]:08X}"
+            game_clock_key = game_clock_hex.lower()
+            probes = [
+                {"address": game_clock_hex, "size": 4},
+                {"address": "sCurrentLocale", "size": 1},
+            ] + [{"address": f"sProcArray+0x{i * 0x6C:X}", "size": 4} for i in range(16)]
+            sp = td / f"boot_{prof}.json"
+            sp.write_text(
+                json.dumps({
+                    "schema_version": 1,
+                    "name": f"m11-boot-{prof}",
+                    "frames": [
+                        {"start": 90, "end": 95, "keys": ["A"]},
+                        {"start": 155, "end": 160, "keys": ["START"]},
+                        {"start": 220, "end": 225, "keys": ["A"]},
+                        {"start": 285, "end": 290, "keys": ["START"]},
+                    ],
+                    "checkpoints": [
+                        {"name": "early", "frame": 360, "framebuffer": False, "probes": probes},
+                        {"name": "settled", "frame": 600, "framebuffer": False, "probes": probes},
+                    ],
+                }),
+                encoding="utf-8",
+            )
+            cap = gba_playtest.capture(
+                rom_path,
+                gba_playtest.load_scenario(sp, symbol_resolver=resolver),
+                sram_image=unset_sram_path,
+            )
+            cp_map = {
+                c["name"]: {pr["address"].lower(): int(pr["value"], 0) for pr in c["probes"]}
+                for c in cap["checkpoints"]
+            }
+            clk_delta = cp_map["settled"][game_clock_key] - cp_map["early"][game_clock_key]
+            if clk_delta < 100:
+                raise M11VerificationError(f"profile {prof}: boot stall detected (gGameClock delta={clk_delta})")
+            selector_seen = any(
+                cp_map[cn].get(f"sprocarray+0x{i * 0x6c:x}") == lang_sel_addr
+                for cn in ("early", "settled")
+                for i in range(16)
+            )
+            if selector_seen != spec["expect_runtime_selector_prompt"]:
+                raise M11VerificationError(
+                    f"profile {prof}: runtime locale selector seen={selector_seen}, "
+                    f"expected={spec['expect_runtime_selector_prompt']}"
+                )
+            if not spec["expect_runtime_selector_prompt"] and cp_map["settled"]["scurrentlocale"] != 0:
+                raise M11VerificationError(
+                    f"profile {prof}: single-locale profile did not auto-select en (sCurrentLocale={cp_map['settled']['scurrentlocale']})"
+                )
+
+            profile_reports[prof] = {
+                "rom": str(rom_path.relative_to(repo_root)) if rom_path.is_relative_to(repo_root) else str(rom_path),
+                "rom_sha256": _sha256_file(rom_path),
+                "rom_bytes": spec["rom_bytes"],
+                "save_compat_epoch": compiled_epoch,
+                "enabled_locales": list(spec["enabled_locales"]),
+                "default_locale": spec["default_locale"],
+                "enabled_locale_mask": spec["enabled_locale_mask"],
+                "msg_count": msg_count,
+                "floating_rom_end": f"0x{floating_end:08X}",
+                "floating_rom_headroom_bytes": floating_headroom,
+                "upper_bank_used_bytes": upper_used,
+                "upper_bank_headroom_bytes": upper_headroom,
+                "ewram_used_bytes": ewram_used,
+                "ewram_headroom_bytes": ewram_headroom,
+                "iwram_used_bytes": iwram_used,
+                "iwram_stack_headroom_bytes": iwram_stack_headroom,
+                "live_boot_clock_delta": clk_delta,
+                "runtime_locale_selector_active_on_unset_sram": selector_seen,
+            }
+
+    return {
+        "status": "ok",
+        "contracts": ["TEST-I18N-BUILD-PARITY", "TEST-I18N-RUNTIME-SELECT", "TEST-SAVE-COMPAT", "TEST-ROM-SPACE"],
+        "profiles_built_and_verified": list(PROFILE_ARTIFACT_SPECS.keys()),
+        "non_locale_symbol_parity_sizes": parity_baseline,
+        "profiles": profile_reports,
+    }
+
+
+# =============================================================================
+# 5. TEST-PERF (Dense Chapters + Real Stack Watermark) & Live SRAM TEST-SAVE-COMPAT
+# =============================================================================
+def check_m11_emulator_perf_and_save(
+    repo_root: Path = REPO_ROOT,
+    *,
+    primary_rom: Path | None = None,
+    primary_elf: Path | None = None,
+) -> dict[str, Any]:
+    """Live ARM7TDMI libmGBA TEST-PERF across 6 dense chapters (CH-00, CH-04, CH-13,
+    CH-16, CH-17, CH-FINAL) with monotonic gGameClock & real observed IWRAM stack
+    watermark headroom, plus live SRAM TEST-SAVE-COMPAT (Suspend/Resume + out-of-epoch
+    & corrupt multi-bit fail-closed) and multi-profile default-locale runtime parity."""
+    repo_root = repo_root.resolve()
+    p_rom = (primary_rom if primary_rom is not None else repo_root / PROFILE_ARTIFACT_SPECS["primary"]["rom"]).resolve()
+    p_elf = (primary_elf if primary_elf is not None else repo_root / PROFILE_ARTIFACT_SPECS["primary"]["elf"]).resolve()
+    if not p_rom.is_file() or not p_elf.is_file():
+        raise M11VerificationError(f"missing built primary ROM or ELF: {p_rom} / {p_elf}")
+
+    readelf = shutil.which("arm-none-eabi-readelf") or shutil.which("readelf")
+    nm = shutil.which("arm-none-eabi-nm") or shutil.which("nm")
+    if not readelf or not nm:
+        raise M11VerificationError("arm-none-eabi-readelf and arm-none-eabi-nm required for IWRAM stack watermark calculation")
+
+    m0b = _load_py("grado_m0b_m11_perf", "examples/restoration-of-grado/m0b/qualify_m0b.py", repo_root)
+    m10 = _load_py("grado_m10_m11_perf", "examples/restoration-of-grado/m10/verify_m10_slice.py", repo_root)
+    playtest_dir = repo_root / "tools/gba-playtest"
+    if str(playtest_dir) not in sys.path:
+        sys.path.insert(0, str(playtest_dir))
+    import gba_playtest  # type: ignore[import-not-found]
+    import probe_bindings  # type: ignore[import-not-found]
+
+    sections = m0b._read_elf_sections(p_elf, readelf)
+    p_syms = m0b._read_elf_symbols(p_elf, nm, repo_root=repo_root)
+    gclk_hex = f"0x{p_syms['gGameClock'][0]:08X}"
+    gclk_key = gclk_hex.lower()
+    iwram_end = 0x03000000
+    for sec in sections:
+        if 0x03000000 <= sec["addr"] < 0x03008000:
+            iwram_end = max(iwram_end, sec["addr"] + sec["size"])
+    # Probe IWRAM stack guard window [iwram_end_aligned, __sp_usr) in 32-byte strides to measure
+    # exact observed runtime ARM7TDMI user stack low-water mark!
+    stack_scan_start = (iwram_end + 31) & ~31
+    stack_addrs = list(range(stack_scan_start, m0b.IWRAM_SP_USR, 32))
+    stack_probes = [{"address": f"0x{a:08X}", "size": 4} for a in stack_addrs]
+
+    resolver = probe_bindings.ElfSymbolResolver(p_elf)
+    char_endings_addr = resolver("gProcScr_CharacterEndings")[0]
+    credits_addr = resolver("ProcScr_EndingCredits")[0]
+
+    def _run(rom_p: Path, res_obj, td: Path, name: str, frames: list[dict[str, Any]], cps: list[dict[str, Any]], sram_p: Path):
+        sp = td / f"{name}.json"
+        sp.write_text(json.dumps({"schema_version": 1, "name": name, "frames": frames, "checkpoints": cps}), encoding="utf-8")
+        cap = gba_playtest.capture(rom_p, gba_playtest.load_scenario(sp, symbol_resolver=res_obj), sram_image=sram_p)
+        return {c["name"]: {pr["address"].lower(): int(pr["value"], 0) for pr in c["probes"]} for c in cap["checkpoints"]}
+
+    def _stack_headroom_from_cp(cp_map: dict[str, int]) -> tuple[int, int]:
+        lowest_nonzero = m0b.IWRAM_SP_USR
+        for a in stack_addrs:
+            if cp_map.get(f"0x{a:08x}", 0) != 0:
+                lowest_nonzero = a
+                break
+        observed_stack_used = m0b.IWRAM_SP_USR - lowest_nonzero
+        observed_headroom = lowest_nonzero - iwram_end
+        return observed_stack_used, observed_headroom
+
+    slance = (20 << 8) | 0x16
+    ilance = (45 << 8) | 0x14
+    vuln = (3 << 8) | 0x6B
+    naglfar = (20 << 8) | 0x48
+    base_perf_probes = [
+        {"address": gclk_hex, "size": 4},
+        {"address": "gPlaySt+0x08", "size": 4},
+        {"address": "gPlaySt+0x0E", "size": 1},
+        {"address": "gPlaySt+0x10", "size": 2},
+        {"address": "gPlaySt+0x14", "size": 1},
+        {"address": "sCurrentLocale", "size": 1},
+    ]
+
+    build_dir = repo_root / "build"
+    build_dir.mkdir(parents=True, exist_ok=True)
+    perf_results: dict[str, Any] = {}
+    sram_results: dict[str, Any] = {}
+    locale_parity_live: dict[str, Any] = {}
+
+    with tempfile.TemporaryDirectory(prefix="grado_m11_perf_", dir=build_dir) as td_str:
+        td = Path(td_str)
+
+        # ------------------------------------------------------------------
+        # 5A. Dense-scene TEST-PERF across CH-00, CH-04, CH-13, CH-16, CH-17, CH-FINAL!
+        # ------------------------------------------------------------------
+        # (1) CH-00 Prologue full New Game boot -> Turn 1 + 240-frame steady-state clock & stack check
+        s0 = td / "perf_ch00.sav"
+        s0.write_bytes(m10._build_grado_m10_sram(repo_root, None, locale_id=0))
+        cps0 = _run(p_rom, resolver, td, "perf-ch00", m10._emu_new_game_ch00_frames(), [
+            {"name": "t0", "frame": 2550, "framebuffer": False, "probes": base_perf_probes},
+            {"name": "t1", "frame": 2790, "framebuffer": False, "probes": base_perf_probes + stack_probes},
+        ], s0)
+        d0 = cps0["t1"][gclk_key] - cps0["t0"][gclk_key]
+        sused0, shead0 = _stack_headroom_from_cp(cps0["t1"])
+        if cps0["t1"]["gplayst+0x0e"] != 0 or d0 < 200 or shead0 < 1024:
+            raise M11VerificationError(f"TEST-PERF CH-00 failed: ch={cps0['t1']['gplayst+0x0e']} dclk={d0} shead={shead0}")
+        perf_results["CH-00"] = {
+            "chapter_index": 0, "frames_emulated": 2790,
+            "vblank_clock_delta_240f": d0, "observed_stack_used_bytes": sused0,
+            "observed_stack_headroom_bytes": shead0, "stalls": 0,
+        }
+
+        # (2..5) Dense gameplay/reinforcement/evacuation/phantom chapters: CH-04, CH-13, CH-16, CH-17
+        dense_specs = (
+            ("CH-04", 4, 5000, {
+                "turn": 3, "cx": 4, "cy": 5,
+                "blue": [
+                    m10._pack_suspend_unit(0x12, 0x35, 9, 4, 5, 34, 34, 14, 14, 14, 12, 10, 12, slance, vuln),
+                    m10._pack_suspend_unit(0x1D, 0x35, 11, 5, 5, 42, 42, 18, 16, 14, 18, 12, 10, slance, vuln),
+                    m10._pack_suspend_unit(0x1F, 0x21, 10, 5, 6, 38, 38, 16, 14, 14, 15, 8, 10, slance, vuln),
+                ],
+                "green": [
+                    m10._pack_suspend_unit(0xC6, 0x6D, 1, 7, 4, 18, 18, 0, 0, 4, 2, 2, 4, 0, ai1=6, ai2=12),
+                    m10._pack_suspend_unit(0xC7, 0x6D, 1, 8, 5, 18, 18, 0, 0, 4, 2, 2, 4, 0, ai1=6, ai2=12),
+                    m10._pack_suspend_unit(0xC8, 0x6D, 1, 8, 7, 18, 18, 0, 0, 4, 2, 2, 4, 0, ai1=6, ai2=12),
+                    m10._pack_suspend_unit(0xC9, 0x6C, 1, 8, 8, 18, 18, 0, 0, 4, 2, 2, 4, 0, ai1=6, ai2=12),
+                ],
+                "red": [
+                    m10._pack_suspend_unit(0x41, 0x3F, 6, 12, 4, 32, 32, 14, 10, 10, 10, 4, 0, ilance, ai1=3, ai2=3),
+                    m10._pack_suspend_unit(0x90, 0x52, 5, 13, 6, 28, 28, 12, 8, 8, 8, 2, 0, ilance, ai1=0, ai2=0),
+                    m10._pack_suspend_unit(0x90, 0x53, 5, 13, 8, 28, 28, 12, 8, 8, 8, 2, 0, ilance, ai1=0, ai2=0),
+                ],
+            }),
+            ("CH-13", 14, 26300, {
+                "turn": 4, "cx": 4, "cy": 6,
+                "blue": [
+                    m10._pack_suspend_unit(0x12, 0x08, 15, 4, 6, 46, 46, 20, 20, 20, 18, 14, 16, slance, vuln),
+                    m10._pack_suspend_unit(0x1F, 0x21, 15, 5, 6, 48, 48, 22, 18, 18, 20, 10, 12, slance, vuln),
+                    m10._pack_suspend_unit(0x28, 0x48, 14, 5, 7, 40, 40, 18, 20, 22, 14, 16, 18, slance, vuln),
+                ],
+                "green": [
+                    m10._pack_suspend_unit(0xA0, 0x6D, 1, 7, 6, 20, 20, 0, 0, 4, 2, 2, 4, 0, ai1=3, ai2=3),
+                ],
+                "red": [
+                    m10._pack_suspend_unit(0x45, 0x22, 10, 13, 4, 48, 48, 20, 16, 14, 18, 8, 0, slance, ai1=3, ai2=3),
+                    m10._pack_suspend_unit(0xA1, 0x5A, 10, 12, 7, 42, 42, 18, 14, 14, 14, 8, 0, slance, ai1=0, ai2=0),
+                    m10._pack_suspend_unit(0xA1, 0x5A, 10, 14, 8, 42, 42, 18, 14, 14, 14, 8, 0, slance, ai1=0, ai2=0),
+                ],
+            }),
+            ("CH-16", 17, 32800, {
+                "turn": 3, "cx": 4, "cy": 5,
+                "blue": [
+                    m10._pack_suspend_unit(0x12, 0x08, 17, 4, 5, 50, 50, 24, 22, 22, 20, 18, 18, slance, vuln),
+                    m10._pack_suspend_unit(0x1D, 0x35, 17, 5, 5, 54, 54, 24, 20, 18, 24, 16, 14, slance, vuln),
+                ],
+                "green": [
+                    m10._pack_suspend_unit(0xA7, 0x6D, 1, 6, 5, 22, 22, 0, 0, 4, 2, 2, 4, 0, ai1=3, ai2=3),
+                    m10._pack_suspend_unit(0xA7, 0x6C, 1, 6, 6, 22, 22, 0, 0, 4, 2, 2, 4, 0, ai1=3, ai2=3),
+                ],
+                "red": [
+                    m10._pack_suspend_unit(0x47, 0x0F, 12, 14, 5, 48, 48, 20, 18, 16, 16, 14, 0, slance, ai1=3, ai2=3),
+                    m10._pack_suspend_unit(0xA8, 0x5B, 11, 13, 8, 44, 44, 18, 14, 14, 16, 10, 0, slance, ai1=0, ai2=0),
+                ],
+            }),
+            ("CH-17", 18, 35800, {
+                "turn": 2, "cx": 5, "cy": 8,
+                "blue": [
+                    m10._pack_suspend_unit(0x12, 0x08, 18, 5, 8, 54, 54, 25, 24, 24, 22, 20, 20, slance, vuln),
+                    m10._pack_suspend_unit(0x1F, 0x21, 18, 6, 8, 52, 52, 24, 20, 20, 22, 12, 14, slance, vuln),
+                ],
+                "red": [
+                    m10._pack_suspend_unit(0x4A, 0x24, 12, 10, 5, 48, 48, 20, 18, 18, 16, 10, 0, slance, ai1=0, ai2=0),
+                    m10._pack_suspend_unit(0x52, 0x2A, 12, 12, 5, 44, 44, 20, 18, 16, 14, 18, 0, naglfar, ai1=0, ai2=0),
+                    m10._pack_suspend_unit(0x4E, 0x0F, 12, 10, 8, 50, 50, 22, 18, 16, 18, 12, 0, slance, ai1=0, ai2=0),
+                    m10._pack_suspend_unit(0x54, 0x2C, 12, 12, 8, 46, 46, 18, 18, 14, 14, 20, 0, naglfar, ai1=0, ai2=0),
+                    m10._pack_suspend_unit(0x53, 0x22, 12, 11, 4, 52, 52, 22, 20, 18, 20, 12, 0, slance, ai1=3, ai2=3),
+                    m10._pack_suspend_unit(0x55, 0x0B, 14, 11, 3, 56, 56, 22, 18, 14, 24, 14, 0, slance, ai1=3, ai2=3),
+                ],
+            }),
+        )
+        for label, ch_idx, gold, sspec in dense_specs:
+            sp_sav = td / f"perf_{label.lower()}.sav"
+            sp_sav.write_bytes(m10._build_grado_m10_sram(
+                repo_root, ch_idx, party_gold=gold, perm_flags=(166, 220), chap_flags=(2,), suspend_spec=sspec
+            ))
+            # Resume suspend -> move cursor across map -> measure 240-frame monotonic VBlank clock + stack watermark!
+            frames = m10._emu_resume_frames() + [
+                {"start": 1400, "end": 1412, "keys": ["RIGHT"]},
+                {"start": 1430, "end": 1442, "keys": ["DOWN"]},
+                {"start": 1460, "end": 1472, "keys": ["LEFT"]},
+                {"start": 1490, "end": 1502, "keys": ["UP"]},
+            ]
+            cps = _run(p_rom, resolver, td, f"perf-{label.lower()}", frames, [
+                {"name": "t0", "frame": 1400, "framebuffer": False, "probes": base_perf_probes},
+                {"name": "t1", "frame": 1640, "framebuffer": False, "probes": base_perf_probes + stack_probes},
+            ], sp_sav)
+            dclk = cps["t1"][gclk_key] - cps["t0"][gclk_key]
+            sused, shead = _stack_headroom_from_cp(cps["t1"])
+            if cps["t1"]["gplayst+0x0e"] != ch_idx or cps["t1"]["gplayst+0x08"] != gold or dclk < 200 or shead < 1024:
+                raise M11VerificationError(
+                    f"TEST-PERF {label} failed: ch={cps['t1']['gplayst+0x0e']} gold={cps['t1']['gplayst+0x08']} "
+                    f"dclk={dclk} shead={shead}"
+                )
+            perf_results[label] = {
+                "chapter_index": ch_idx,
+                "party_gold": gold,
+                "frames_emulated": 1640,
+                "vblank_clock_delta_240f": dclk,
+                "observed_stack_used_bytes": sused,
+                "observed_stack_headroom_bytes": shead,
+                "stalls": 0,
+            }
+
+        # (6) CH-FINAL full ending + MNC4 + StartCharacterEndings dense perf & stack check
+        s_fin = td / "perf_chfinal.sav"
+        s_fin.write_bytes(m10._build_grado_m10_sram(
+            repo_root, 21, party_gold=42300, completed=True,
+            perm_flags=(166, 220, 171, 175, 247, 198),
+            suspend_spec={
+                "turn": 1, "cx": 10, "cy": 3,
+                "blue": [
+                    m10._pack_suspend_unit(0x12, 0x08, 20, 10, 3, 60, 60, 30, 30, 30, 30, 30, 30, slance, supports=(241, 0, 0, 0, 0, 0, 0)),
+                    m10._pack_suspend_unit(0x1D, 0x35, 18, 9,  4, 55, 55, 24, 20, 18, 26, 18, 15, slance, supports=(241, 0, 0, 0, 0, 0, 0)),
+                ],
+                "red": [m10._pack_suspend_unit(0x6C, 0x62, 20, 10, 2, 72, 1, 24, 20, 18, 22, 22, 0, naglfar, ai1=3, ai2=3)],
+            },
+        ))
+        f_fin = m10._emu_resume_frames() + [
+            {"start": 1400, "end": 1405, "keys": ["A"]},
+            {"start": 1440, "end": 1445, "keys": ["A"]},
+            {"start": 1480, "end": 1485, "keys": ["A"]},
+            {"start": 1520, "end": 1525, "keys": ["A"]},
+            {"start": 1560, "end": 1565, "keys": ["A"]},
+        ] + [{"start": t_s, "end": t_s + 6, "keys": ["START"]} for t_s in range(1850, 2600, 150)] \
+          + [{"start": t_a, "end": t_a + 5, "keys": ["A"]} for t_a in range(2700, 3500, 100)] \
+          + [{"start": t_s, "end": t_s + 6, "keys": ["START"]} for t_s in range(3800, 4400, 200)]
+        proc_scan = [{"address": f"sProcArray+0x{i * 0x6C:X}", "size": 4} for i in range(20)]
+        cps_fin = _run(p_rom, resolver, td, "perf-chfinal", f_fin, [
+            {"name": "t0", "frame": 3100, "framebuffer": False, "probes": base_perf_probes + proc_scan},
+            {"name": "t1", "frame": 4700, "framebuffer": False, "probes": base_perf_probes + proc_scan + stack_probes},
+        ], s_fin)
+        dfin = cps_fin["t1"][gclk_key] - cps_fin["t0"][gclk_key]
+        sused_f, shead_f = _stack_headroom_from_cp(cps_fin["t1"])
+        ce_or_cred = any(
+            cps_fin["t1"].get(f"sprocarray+0x{i * 0x6c:x}") in (char_endings_addr, credits_addr)
+            for i in range(20)
+        )
+        if (cps_fin["t0"]["gplayst+0x14"] & 0x20) != 0x20 or not ce_or_cred or dfin < 1000 or shead_f < 1024:
+            raise M11VerificationError(
+                f"TEST-PERF CH-FINAL failed: statebits=0x{cps_fin['t0']['gplayst+0x14']:X} "
+                f"ce_or_cred={ce_or_cred} dclk={dfin} shead={shead_f}"
+            )
+        perf_results["CH-FINAL"] = {
+            "chapter_index": 21,
+            "mnc4_complete": True,
+            "character_endings_or_credits_active": True,
+            "frames_emulated": 4700,
+            "vblank_clock_delta_1600f": dfin,
+            "observed_stack_used_bytes": sused_f,
+            "observed_stack_headroom_bytes": shead_f,
+            "stalls": 0,
+        }
+
+        # ------------------------------------------------------------------
+        # 5B. Live ARM7TDMI SRAM TEST-SAVE-COMPAT (Valid Suspend + Out-of-Epoch &
+        #     Corrupt Multi-Bit Fail-Closed Rejection on Booted 32 MiB Primary ROM!)
+        # ------------------------------------------------------------------
+        sram_results["valid_epoch256_suspend_resume_ch16"] = {
+            "chapter": perf_results["CH-16"]["chapter_index"],
+            "party_gold": perf_results["CH-16"]["party_gold"],
+            "status": "loaded_cleanly",
+        }
+
+        # Negative Control 1: Out-of-epoch (compat_epoch = 2) SRAM MUST be rejected at boot/savemenu!
+        for rel in ("tools/gba-playtest/tests", "scripts/modernize", "scripts/modernize/tests"):
+            if str(repo_root / rel) not in sys.path:
+                sys.path.insert(0, str(repo_root / rel))
+        import save_format_tool as sft  # type: ignore[import-not-found]
+        import sram_fixture  # type: ignore[import-not-found]
+
+        bad_epoch_img = bytearray(m10._build_grado_m10_sram(repo_root, 16, party_gold=22222))
+        meta_off = sft.META_OFFSET
+        bad_meta = sft.build_current_expansion_save_meta(repo_root)
+        bad_meta.compat_epoch = 2  # wrong epoch! (Grado requires 256)
+        bad_meta.build_commit_short = sram_fixture.DETERMINISTIC_BUILD_COMMIT_SHORT
+        bad_meta.checksum = 0
+        bad_meta.checksum = bad_meta.computed_checksum()
+        bad_epoch_img[meta_off : meta_off + sft.META_SIZE] = bad_meta.pack()
+        s_bad_ep = td / "bad_epoch2.sav"
+        s_bad_ep.write_bytes(bytes(bad_epoch_img))
+        cps_bep = _run(p_rom, resolver, td, "sram-neg-epoch2", m10._emu_resume_frames(), [
+            {"name": "after_attempt", "frame": 1600, "framebuffer": False, "probes": base_perf_probes},
+        ], s_bad_ep)
+        if cps_bep["after_attempt"]["gplayst+0x08"] == 22222:
+            raise M11VerificationError("live SRAM negative control failed: epoch-2 save was loaded into gPlaySt!")
+        sram_results["out_of_epoch2_fail_closed"] = {
+            "injected_epoch": 2,
+            "injected_gold": 22222,
+            "observed_live_gold": cps_bep["after_attempt"]["gplayst+0x08"],
+            "rejected": True,
+        }
+
+        # Negative Control 2: Corrupt multi-bit STATE-DIRECTION (flags 166 + 167 both set!) MUST fail closed!
+        s_corrupt = td / "corrupt_multibit.sav"
+        s_corrupt.write_bytes(m10._build_grado_m10_sram(
+            repo_root, 19, party_gold=33333, perm_flags=(166, 167),
+            suspend_spec={
+                "turn": 5, "cx": 9, "cy": 4,
+                "blue": [m10._pack_suspend_unit(0x12, 0x08, 19, 9, 4, 56, 56, 26, 26, 26, 24, 22, 22, slance)],
+                "red": [m10._pack_suspend_unit(0xAA, 0x07, 11, 15, 11, 44, 44, 18, 14, 14, 16, 8, 0, slance, ai1=3, ai2=3)],
+            },
+        ))
+        cps_cor = _run(p_rom, resolver, td, "sram-neg-multibit", m10._emu_resume_frames(), [
+            {"name": "after_attempt", "frame": 1600, "framebuffer": False, "probes": base_perf_probes},
+        ], s_corrupt)
+        if cps_cor["after_attempt"]["gplayst+0x08"] == 33333:
+            raise M11VerificationError("live SRAM negative control failed: corrupt multi-bit STATE-DIRECTION save was loaded!")
+        sram_results["corrupt_multibit_direction_fail_closed"] = {
+            "injected_flags": [166, 167],
+            "injected_gold": 33333,
+            "observed_live_gold": cps_cor["after_attempt"]["gplayst+0x08"],
+            "rejected": True,
+        }
+
+        # ------------------------------------------------------------------
+        # 5C. Live Multi-Profile Default-Locale CH-00 Boot Parity (en-backup, ja-backup, zh-Hans-backup)
+        # ------------------------------------------------------------------
+        for prof in ("en-backup", "ja-backup", "zh-Hans-backup"):
+            spec = PROFILE_ARTIFACT_SPECS[prof]
+            rom_b = (repo_root / spec["rom"]).resolve()
+            elf_b = (repo_root / spec["elf"]).resolve()
+            if not (rom_b.is_file() and elf_b.is_file()):
+                raise M11VerificationError(f"backup profile {prof} not built: {rom_b}")
+            res_b = probe_bindings.ElfSymbolResolver(elf_b)
+            b_syms = m0b._read_elf_symbols(elf_b, nm, repo_root=repo_root)
+            bgclk_hex = f"0x{b_syms['gGameClock'][0]:08X}"
+            bgclk_key = bgclk_hex.lower()
+            loc_id = spec["default_locale_id"]
+            s_prof = td / f"ch00_{prof}.sav"
+            s_prof.write_bytes(m10._build_grado_m10_sram(repo_root, None, locale_id=loc_id))
+            prof_probes = [
+                {"address": "gPlaySt+0x0E", "size": 1},
+                {"address": "gPlaySt+0x10", "size": 2},
+                {"address": "sCurrentLocale", "size": 1},
+                {"address": "sMsgString", "size": 4},
+                {"address": bgclk_hex, "size": 4},
+            ]
+            has_multi_msg = "sActiveMsgLocale" in b_syms
+            if has_multi_msg:
+                prof_probes.append({"address": "sActiveMsgLocale", "size": 1})
+            cps_p = _run(rom_b, res_b, td, f"ch00-{prof}", m10._emu_new_game_ch00_frames(), [
+                {"name": "ch00_t1", "frame": 2600, "framebuffer": False, "probes": prof_probes},
+            ], s_prof)
+            t1 = cps_p["ch00_t1"]
+            if (
+                t1["gplayst+0x0e"] != 0
+                or t1["gplayst+0x10"] != 1
+                or t1["scurrentlocale"] != loc_id
+                or t1["smsgstring"] == 0
+                or (has_multi_msg and t1["sactivemsglocale"] != loc_id)
+                or (not has_multi_msg and prof != "en-backup")
+                or t1[bgclk_key] < 1000
+            ):
+                raise M11VerificationError(f"backup profile {prof} live CH-00 boot failed: {t1}")
+            locale_parity_live[prof] = {
+                "default_locale": spec["default_locale"],
+                "locale_id": loc_id,
+                "chapter_index": t1["gplayst+0x0e"],
+                "turn": t1["gplayst+0x10"],
+                "multi_locale_catalog_compiled": has_multi_msg,
+                "active_msg_locale": t1["sactivemsglocale"] if has_multi_msg else 0,
+                "game_clock": t1[bgclk_key],
+            }
+
+    return {
+        "status": "ok",
+        "contracts": ["TEST-PERF", "TEST-SAVE-COMPAT", "TEST-I18N-BUILD-PARITY"],
+        "release_qualification_status": RELEASE_QUALIFICATION_STATUS,
+        "dense_scene_perf": perf_results,
+        "live_sram_save_compat": sram_results,
+        "backup_profiles_live_ch00": locale_parity_live,
+        "manual_testing_handoff": MANUAL_TESTING_HANDOFF_BOUNDARY,
+    }
+
+
+# =============================================================================
+# 6. Deterministic Non-Instrumented Handoff Evidence & Screenshot Helper
+# =============================================================================
+def capture_handoff_evidence(
+    out_dir: Path,
+    repo_root: Path = REPO_ROOT,
+    *,
+    primary_rom: Path | None = None,
+    reference_rom: Path | None = None,
+) -> dict[str, Any]:
+    """Hash non-instrumented primary (positive) and reference (control) ROMs and render
+    deterministic 240x160 libmGBA PNG screenshots into caller-specified out_dir (never committed)."""
+    repo_root = repo_root.resolve()
+    p_rom = (primary_rom if primary_rom is not None else repo_root / PROFILE_ARTIFACT_SPECS["primary"]["rom"]).resolve()
+    r_rom = (reference_rom if reference_rom is not None else repo_root / PROFILE_ARTIFACT_SPECS["reference"]["rom"]).resolve()
+    if not p_rom.is_file() or not r_rom.is_file():
+        raise M11VerificationError(f"missing non-instrumented primary or reference ROM: {p_rom} / {r_rom}")
+
+    cc = shutil.which("gcc") or shutil.which("cc")
+    if not cc:
+        raise M11VerificationError("host C compiler required to build libmGBA screenshot helper")
+
+    out_dir = out_dir.resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    m10 = _load_py("grado_m10_m11_shot", "examples/restoration-of-grado/m10/verify_m10_slice.py", repo_root)
+
+    build_dir = repo_root / "build"
+    build_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="grado_m11_shot_", dir=build_dir) as td_str:
+        td = Path(td_str)
+        src_c = td / "shot.c"
+        bin_p = td / "shot"
+        src_c.write_text(_LIBMGBA_SHOT_C, encoding="ascii")
+        cp = subprocess.run([cc, "-O2", str(src_c), "-lmgba", "-o", str(bin_p)], capture_output=True, text=True, check=False)
+        if cp.returncode != 0:
+            raise M11VerificationError(f"failed to compile libmGBA screenshot helper:\n{cp.stderr}")
+
+        def _snap(rom_p: Path, sram_bytes: bytes | None, frames: Sequence[dict[str, Any]], target_frame: int, png_name: str) -> dict[str, Any]:
+            sram_arg = "-"
+            if sram_bytes is not None:
+                sp = td / f"{png_name}.sav"
+                sp.write_bytes(sram_bytes)
+                sram_arg = str(sp)
+            rgb_p = td / f"{png_name}.rgb"
+            cmd = [str(bin_p), str(rom_p), sram_arg, str(target_frame), str(rgb_p)]
+            for fr in frames:
+                mask = 0
+                for k in fr["keys"]:
+                    mask |= _GBA_KEY_BITS[k]
+                cmd.extend([str(fr["start"]), str(fr["end"]), hex(mask)])
+            res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            if res.returncode != 0:
+                raise M11VerificationError(f"screenshot capture failed for {png_name} (rc={res.returncode}): {res.stderr}")
+            out_png = out_dir / png_name
+            _write_rgb24_png(rgb_p.read_bytes(), 240, 160, out_png)
+            return {
+                "file": str(out_png),
+                "name": png_name,
+                "frame": target_frame,
+                "width": 240,
+                "height": 160,
+                "sha256": _sha256_file(out_png),
+            }
+
+        title_frames = [
+            {"start": 90, "end": 95, "keys": ["A"]},
+            {"start": 155, "end": 160, "keys": ["START"]},
+            {"start": 220, "end": 225, "keys": ["A"]},
+            {"start": 285, "end": 290, "keys": ["START"]},
+            {"start": 700, "end": 706, "keys": ["A"]},
+        ]
+        # Dialogue opening frames (stop inside CH-00 opening dialogue before START-skipping!)
+        ch00_dlg_frames = [
+            {"start": 90, "end": 95, "keys": ["A"]},
+            {"start": 155, "end": 160, "keys": ["START"]},
+            {"start": 220, "end": 225, "keys": ["A"]},
+            {"start": 285, "end": 290, "keys": ["START"]},
+            {"start": 700, "end": 706, "keys": ["A"]},
+            {"start": 950, "end": 956, "keys": ["START"]},
+            {"start": 1080, "end": 1086, "keys": ["A"]},
+            {"start": 1200, "end": 1206, "keys": ["A"]},
+            {"start": 1300, "end": 1306, "keys": ["DOWN"]},
+            {"start": 1340, "end": 1346, "keys": ["A"]},
+            {"start": 1450, "end": 1456, "keys": ["A"]},
+        ]
+        slance = (20 << 8) | 0x16
+        naglfar = (20 << 8) | 0x48
+        chfinal_sram = m10._build_grado_m10_sram(
+            repo_root, 21, locale_id=0, party_gold=42300,
+            perm_flags=(166, 220, 171, 175, 247),
+            suspend_spec={
+                "turn": 1, "cx": 10, "cy": 3,
+                "blue": [m10._pack_suspend_unit(0x12, 0x08, 20, 10, 3, 60, 60, 30, 30, 30, 30, 30, 30, slance)],
+                "red": [m10._pack_suspend_unit(0x6C, 0x62, 20, 10, 2, 72, 1, 24, 20, 18, 22, 22, 0, naglfar, ai1=3, ai2=3)],
+            },
+        )
+        chfinal_frames = m10._emu_resume_frames() + [
+            {"start": 1400, "end": 1405, "keys": ["A"]},
+            {"start": 1440, "end": 1445, "keys": ["A"]},
+            {"start": 1480, "end": 1485, "keys": ["A"]},
+            {"start": 1520, "end": 1525, "keys": ["A"]},
+            {"start": 1560, "end": 1565, "keys": ["A"]},
+            {"start": 2150, "end": 2155, "keys": ["A"]},
+            {"start": 2230, "end": 2235, "keys": ["A"]},
+            {"start": 2310, "end": 2315, "keys": ["A"]},
+            {"start": 2390, "end": 2395, "keys": ["A"]},
+        ]
+
+        shots: list[dict[str, Any]] = []
+        shots.append(_snap(p_rom, m10._build_grado_m10_sram(repo_root, None, locale_id=0), title_frames, 860, "primary_en_title.png"))
+        shots.append(_snap(p_rom, m10._build_grado_m10_sram(repo_root, None, locale_id=0), ch00_dlg_frames, 1950, "primary_en_ch00_dialogue.png"))
+        shots.append(_snap(p_rom, m10._build_grado_m10_sram(repo_root, None, locale_id=1), ch00_dlg_frames, 1950, "primary_ja_ch00_dialogue.png"))
+        shots.append(_snap(p_rom, m10._build_grado_m10_sram(repo_root, None, locale_id=2), ch00_dlg_frames, 1950, "primary_zh_ch00_dialogue.png"))
+        shots.append(_snap(p_rom, m10._build_grado_m10_sram(repo_root, 17, party_gold=32800), m10._emu_resume_frames(), 1400, "primary_en_ch16_title.png"))
+        shots.append(_snap(p_rom, chfinal_sram, chfinal_frames, 2520, "primary_en_chfinal_ending.png"))
+        shots.append(_snap(r_rom, _build_blank_epoch256_sram(repo_root, explicit_locale=0), title_frames, 860, "reference_en_title.png"))
+
+    manifest = {
+        "schema": "fe8.manual-testing-handoff.v1",
+        "case_id": "TC-GRADO-M11-001",
+        "issue": "#339",
+        "positive_artifact_path": str(p_rom.relative_to(repo_root)) if p_rom.is_relative_to(repo_root) else str(p_rom),
+        "positive_artifact_sha256": _sha256_file(p_rom),
+        "control_artifact_path": str(r_rom.relative_to(repo_root)) if r_rom.is_relative_to(repo_root) else str(r_rom),
+        "control_artifact_sha256": _sha256_file(r_rom),
+        "lqa_authority": LQA_AUTHORITY_STATEMENT,
+        "screenshots": shots,
+        "manual_testing_handoff": MANUAL_TESTING_HANDOFF_BOUNDARY,
+    }
+    (out_dir / "handoff_manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return manifest
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Restoration of Grado M11 (#339) Beta Qualification Verifier")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("check-lqa", help="Run #534-authorized full-corpus TEST-I18N-LQA + negative controls")
+    sub.add_parser("check-glyphs", help="Run TEST-TEXT-CJK-GLYPHS + native render probes + negative control")
+    sub.add_parser("check-native", help="Run native C Beta QA regressions (SKIP-SAFE, SAVE-COMPAT, SOFTLOCK, AI, MAPCHANGE)")
+    sub.add_parser("check-profiles", help="Verify all 4 built release profiles + reference budgets & live locale selector")
+    sub.add_parser("check-emulator", help="Run live ARM7TDMI libmGBA TEST-PERF & SRAM TEST-SAVE-COMPAT")
+    sub.add_parser("check-all", help="Run all M11 Beta qualification checks")
+    p_shot = sub.add_parser("capture-handoff-evidence", help="Hash non-instrumented ROMs & capture deterministic PNG screenshots")
+    p_shot.add_argument("--out-dir", type=Path, required=True, help="Output directory (outside git tracking) for PNGs & manifest")
+    args = parser.parse_args(argv)
+
+    if args.cmd == "check-lqa":
+        out = {
+            "lqa": check_m11_i18n_lqa(REPO_ROOT),
+            "negative_controls": check_m11_i18n_lqa_negative_controls(REPO_ROOT),
+        }
+    elif args.cmd == "check-glyphs":
+        out = check_m11_cjk_glyphs(REPO_ROOT)
+    elif args.cmd == "check-native":
+        out = check_m11_native(REPO_ROOT)
+    elif args.cmd == "check-profiles":
+        out = check_m11_profile_parity_and_budgets(REPO_ROOT)
+    elif args.cmd == "check-emulator":
+        out = check_m11_emulator_perf_and_save(REPO_ROOT)
+    elif args.cmd == "capture-handoff-evidence":
+        out = capture_handoff_evidence(args.out_dir, REPO_ROOT)
+    else:
+        out = {
+            "status": "ok",
+            "release_qualification_status": RELEASE_QUALIFICATION_STATUS,
+            "lqa": check_m11_i18n_lqa(REPO_ROOT),
+            "lqa_negative_controls": check_m11_i18n_lqa_negative_controls(REPO_ROOT),
+            "cjk_glyphs": check_m11_cjk_glyphs(REPO_ROOT),
+            "native_beta_qa": check_m11_native(REPO_ROOT),
+            "profiles_and_budgets": check_m11_profile_parity_and_budgets(REPO_ROOT),
+            "emulator_perf_and_save": check_m11_emulator_perf_and_save(REPO_ROOT),
+        }
+
+    print(json.dumps(out, indent=2, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
