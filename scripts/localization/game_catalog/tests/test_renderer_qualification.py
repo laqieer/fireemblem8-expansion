@@ -10228,6 +10228,95 @@ class RendererQualificationTests(unittest.TestCase):
                             bctx, target_count=3, return_renderer_observations=True
                         )
 
+    def test_review_6369111236_nested_box_setter_and_conditional_return(self):
+        """PR #531 Review 6369111236 (4944211088 & 4944211166): suffix-aware nested setters
+        and conditional early exits preserve the minimum reachable BoxDialogue row capacity."""
+        from scripts.localization.game_catalog.compiled_inputs import (
+            validate_compiled_references,
+        )
+        from scripts.localization.game_catalog.tests.test_selected_admission import (
+            _unit_dict,
+            _write_context,
+        )
+
+        compiler = shutil.which("arm-none-eabi-gcc")
+        if not compiler:
+            self.skipTest("arm-none-eabi-gcc not available")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            src = work / "box_cfg_flow.c"
+            src.write_text(
+                '#include "global.h"\n'
+                '#include "helpbox.h"\n'
+                "void NestedTwoRow(int flag) {\n"
+                "    StartBoxDialogue(0, 0, 1, 0);\n"
+                "    if (flag) {\n"
+                "        SetDialogueBoxConfig(0x0201);\n"
+                "    }\n"
+                "}\n"
+                "void CondReturnBraced(int stop) {\n"
+                "    StartBoxDialogue(0, 0, 2, 0);\n"
+                "    if (stop) {\n"
+                "        return;\n"
+                "    }\n"
+                "    SetDialogueBoxConfig(0x0010);\n"
+                "}\n"
+                "void CondReturnUnbraced(int stop) {\n"
+                "    StartBoxDialogue(0, 0, 3, 0);\n"
+                "    if (stop) return;\n"
+                "    SetDialogueBoxConfig(0x0010);\n"
+                "}\n"
+                "void CondReturnThenNarrow(int stop) {\n"
+                "    StartBoxDialogue(0, 0, 4, 0);\n"
+                "    if (stop) {\n"
+                "        return;\n"
+                "    }\n"
+                "    SetDialogueBoxConfig(0x0201);\n"
+                "}\n"
+                "void CondGotoSkip(int skip) {\n"
+                "    StartBoxDialogue(0, 0, 5, 0);\n"
+                "    if (skip) goto done;\n"
+                "    SetDialogueBoxConfig(0x0010);\n"
+                "done:\n"
+                "    return;\n"
+                "}\n"
+                "void DrawTextPriorNested(int flag) {\n"
+                "    if (flag) {\n"
+                "        SetDialogueBoxConfig(0x0201);\n"
+                "    }\n"
+                "    StartBoxDialogueDrawText(6, 0, 0);\n"
+                "}\n"
+                "void UncondFiveRow(void) {\n"
+                "    StartBoxDialogue(0, 0, 7, 0);\n"
+                "    SetDialogueBoxConfig(0x0010);\n"
+                "}\n",
+                encoding="ascii",
+            )
+            ctx = _write_context(
+                work / "ctx.json",
+                [
+                    _unit_dict(
+                        compiler,
+                        logical_source="src/box_cfg_flow.c",
+                        source_path=src,
+                        object_path=work / "box_cfg_flow.o",
+                        extra_flags=("-O0", "-g2"),
+                    )
+                ],
+            )
+            _, _, robs = validate_compiled_references(
+                ctx, target_count=8, return_renderer_observations=True
+            )
+            rows = robs["direct_box_max_rows"]
+            self.assertEqual(rows[1], 2)  # nested if { SetDialogueBoxConfig(0x0201) } -> min(3, 2)
+            self.assertEqual(rows[2], 3)  # braced if (stop) { return; } before 0x10 -> min(3, 5)
+            self.assertEqual(rows[3], 3)  # unbraced if (stop) return; before 0x10 -> min(3, 5)
+            self.assertEqual(rows[4], 2)  # conditional return before narrower 0x0201 -> min(3, 2)
+            self.assertEqual(rows[5], 3)  # conditional goto skipping 0x10 -> min(3, 5)
+            self.assertEqual(rows[6], 2)  # nested prior setter before DrawText -> min(3, 2)
+            self.assertEqual(rows[7], 5)  # unconditional 0x10 -> 5 rows
+
 
 if __name__ == "__main__":
     unittest.main()

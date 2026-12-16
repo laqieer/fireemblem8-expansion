@@ -73,7 +73,7 @@ class RendererConstraint:
     sources: tuple[str, ...] = ()
 
 
-OBSERVATION_SCHEMA_VERSION = 63
+OBSERVATION_SCHEMA_VERSION = 64
 # Native struct Text.x is u8 (include/fontgrp.h); drawing past x=255 wraps modulo 256.
 _TEXT_CURSOR_MAX = 255
 
@@ -1404,27 +1404,70 @@ def _parse_box_call_row_capacity(
     if not box_config_calls:
         return min(caps), None
 
+    def _is_ancestor_scope(
+        ancestor: Sequence[tuple[int, int]],
+        descendant: Sequence[tuple[int, int]],
+    ) -> bool:
+        """Return True when `ancestor` equals or encloses `descendant` (innermost-first)."""
+        if not ancestor:
+            return True
+        return len(descendant) >= len(ancestor) and tuple(
+            descendant[-len(ancestor) :]
+        ) == tuple(ancestor)
+
+    def _is_mutually_exclusive_else(
+        earlier_scopes: Sequence[tuple[int, int]],
+        later_scopes: Sequence[tuple[int, int]],
+    ) -> bool:
+        """Return True when `later_scopes` begins an `else` branch paired with `earlier_scopes`."""
+        e = tuple(earlier_scopes)
+        l = tuple(later_scopes)
+        common = 0
+        while (
+            common < len(e)
+            and common < len(l)
+            and e[len(e) - 1 - common] == l[len(l) - 1 - common]
+        ):
+            common += 1
+        if common == len(e) or common == len(l):
+            return False
+        earlier_block = e[len(e) - 1 - common]
+        later_block = l[len(l) - 1 - common]
+        if earlier_block[1] >= later_block[0]:
+            return False
+        between = masked_block[earlier_block[1] + 1 : later_block[0]].strip()
+        return bool(re.match(r"^else\b", between))
+
+    def _has_unbraced_cond_before(start_pos: int, target_pos: int) -> bool:
+        return bool(
+            re.search(
+                r"\b(?:if|else|while|for)\b[^;{}]*$",
+                masked_block[start_pos:target_pos],
+            )
+        )
+
     if func_name == "StartBoxDialogueDrawText":
         # DrawText runs after InitBoxDialogue, so inspect any prior SetDialogueBoxConfig in caller.
         prior_caps = list(caps)
         for cfg_pos, cfg_scopes, raw_cfg, cfg_vals in box_config_calls:
             if cfg_pos >= call_pos:
                 break
-            if cfg_scopes == call_enclosing or (
-                len(cfg_scopes) < len(call_enclosing)
-                and call_enclosing[: len(cfg_scopes)] == cfg_scopes
+            if _is_mutually_exclusive_else(cfg_scopes, call_enclosing):
+                continue
+            new_caps, unres = _caps_for_values(cfg_vals, raw_cfg)
+            if unres is not None or new_caps is None:
+                return None, unres
+            unbraced_cfg = _has_unbraced_cond_before(0, cfg_pos)
+            has_branch_between = bool(
+                re.search(r"\b(?:goto|case|default)\b", masked_block[cfg_pos:call_pos])
+            )
+            if (
+                _is_ancestor_scope(cfg_scopes, call_enclosing)
+                and not unbraced_cfg
+                and not has_branch_between
             ):
-                new_caps, unres = _caps_for_values(cfg_vals, raw_cfg)
-                if unres is not None or new_caps is None:
-                    return None, unres
-                prior_caps = new_caps
-            elif (
-                len(cfg_scopes) > len(call_enclosing)
-                and cfg_scopes[: len(call_enclosing)] == call_enclosing
-            ):
-                new_caps, unres = _caps_for_values(cfg_vals, raw_cfg)
-                if unres is not None or new_caps is None:
-                    return None, unres
+                prior_caps = list(new_caps)
+            else:
                 prior_caps.extend(new_caps)
         return min(prior_caps), None
 
@@ -1434,53 +1477,54 @@ def _parse_box_call_row_capacity(
     for cfg_pos, cfg_scopes, raw_cfg, cfg_vals in box_config_calls:
         if cfg_pos <= call_pos:
             continue
-        is_same_or_inner = (
-            len(cfg_scopes) >= len(call_enclosing)
-            and cfg_scopes[: len(call_enclosing)] == call_enclosing
-        )
+        if _is_mutually_exclusive_else(call_enclosing, cfg_scopes):
+            continue
+        is_same = tuple(cfg_scopes) == tuple(call_enclosing)
         is_outer_continuation = (
             len(cfg_scopes) < len(call_enclosing)
-            and call_enclosing[: len(cfg_scopes)] == cfg_scopes
+            and _is_ancestor_scope(cfg_scopes, call_enclosing)
         )
-        if not (is_same_or_inner or is_outer_continuation):
-            continue
-        # Stop if an intervening unconditional return or new BoxDialogue start breaks reachability.
+        # Check intervening returns and box starts: unconditional ones block reachability,
+        # while conditional ones (nested or unbraced) mean cfg_pos may be skipped on an
+        # early-exit path, so we must preserve the pre-cfg minimum rather than overwriting.
         blocked = False
+        may_skip_cfg = False
         for r_pos, r_scopes in box_return_positions:
-            if call_pos < r_pos < cfg_pos and (
-                r_scopes == call_enclosing
-                or (
-                    len(r_scopes) < len(call_enclosing)
-                    and call_enclosing[: len(r_scopes)] == r_scopes
-                )
+            if not (call_pos < r_pos < cfg_pos):
+                continue
+            if _is_mutually_exclusive_else(call_enclosing, r_scopes):
+                continue
+            if _is_ancestor_scope(r_scopes, call_enclosing) and not _has_unbraced_cond_before(
+                call_pos, r_pos
             ):
                 blocked = True
                 break
+            may_skip_cfg = True
         if blocked:
             continue
         for s_pos, s_scopes in box_start_positions:
-            if call_pos < s_pos < cfg_pos and (
-                s_scopes == call_enclosing
-                or (
-                    len(s_scopes) < len(call_enclosing)
-                    and call_enclosing[: len(s_scopes)] == s_scopes
-                )
-                or (
-                    len(s_scopes) <= len(cfg_scopes)
-                    and cfg_scopes[: len(s_scopes)] == s_scopes
-                )
-            ):
+            if not (call_pos < s_pos < cfg_pos):
+                continue
+            if _is_mutually_exclusive_else(call_enclosing, s_scopes):
+                continue
+            if (
+                _is_ancestor_scope(s_scopes, call_enclosing)
+                or _is_ancestor_scope(s_scopes, cfg_scopes)
+            ) and not _has_unbraced_cond_before(call_pos, s_pos):
                 blocked = True
                 break
+            may_skip_cfg = True
         if blocked:
             continue
+        if re.search(
+            r"\b(?:goto|break|continue)\b", masked_block[call_pos:cfg_pos]
+        ):
+            may_skip_cfg = True
         new_caps, unres = _caps_for_values(cfg_vals, raw_cfg)
         if unres is not None or new_caps is None:
             return None, unres
-        unbraced_cond = bool(
-            re.search(r"\b(?:if|else|while|for)\b[^;{}]*$", masked_block[call_pos:cfg_pos])
-        )
-        if (cfg_scopes == call_enclosing or is_outer_continuation) and not unbraced_cond:
+        unbraced_cond = _has_unbraced_cond_before(call_pos, cfg_pos)
+        if (is_same or is_outer_continuation) and not unbraced_cond and not may_skip_cfg:
             caps = list(new_caps)
         else:
             caps.extend(new_caps)
