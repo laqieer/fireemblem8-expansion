@@ -113,7 +113,7 @@ static void Grado_RunVillageVisit(s8 x, s8 y, const EventScr * scr, u16 flag, bo
     ClearActiveEventRegistry();
     if (closeVillage && flag != 0)
         SetFlag(flag);
-    RegisterEventActivation((u32)(uintptr_t)scr, closeVillage ? flag : 0);
+    RegisterEventActivation((uintptr_t)scr, closeVillage ? flag : 0);
     CallEvent((const u16 *)scr, EV_EXEC_CUTSCENE);
 
     if (closeVillage)
@@ -205,7 +205,7 @@ void StartAvailableTileEvent(s8 x, s8 y)
                 {
                     ClearActiveEventRegistry();
                     SetFlag(EVFLAG_TMP(27));
-                    RegisterEventActivation((u32)(uintptr_t)ch04ChestScr, EVFLAG_TMP(27));
+                    RegisterEventActivation((uintptr_t)ch04ChestScr, EVFLAG_TMP(27));
                     CallEvent((const u16 *)ch04ChestScr, EV_EXEC_CUTSCENE);
                     Grado_TriggerTileChangeAt(x, y);
                 }
