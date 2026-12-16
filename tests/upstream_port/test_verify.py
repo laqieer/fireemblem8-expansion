@@ -2558,8 +2558,8 @@ class VerifyCliCwdTests(unittest.TestCase):
                 self.assertEqual(
                     run_gates.call_args_list,
                     [
-                        mock.call(expected_root, jobs=2, dry_run=False),
-                        mock.call(expected_root, jobs=2, dry_run=True),
+                        mock.call(expected_root, jobs=4, dry_run=False),
+                        mock.call(expected_root, jobs=4, dry_run=True),
                     ],
                 )
 
