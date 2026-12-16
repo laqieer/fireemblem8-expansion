@@ -7969,20 +7969,20 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                     unit, source_root=ROOT, depfile_path=dep_cold, depfile_target=work / "cold.obs"
                 )
                 self.assertEqual(obs_cold, obs_off)
-                step1_files = list((cache_dir / "step1").rglob("*.json"))
-                step2_files = [
-                    p for p in cache_dir.rglob("*.json")
-                    if "step1" not in p.relative_to(cache_dir).parts
-                ]
-                self.assertEqual(len(step1_files), 1)
+                step2_files = list(cache_dir.rglob("*.json"))
                 self.assertEqual(len(step2_files), 1)
 
-                # Warm hit skips BOTH Step-1 gcc -E and Step-2 gcc -c while emitting depfile.
+                # Warm hit keeps Step-1 gcc -E live (fresh depfile) while skipping Step-2 gcc -c.
                 orig_run = ci.subprocess.run
-                seen_subprocs = []
+                seen_preprocess = []
+                seen_compile = []
 
                 def guard_run(cmd, *a, **kw):
-                    seen_subprocs.append(cmd)
+                    if isinstance(cmd, (list, tuple)):
+                        if "-E" in cmd:
+                            seen_preprocess.append(cmd)
+                        if "-c" in cmd:
+                            seen_compile.append(cmd)
                     return orig_run(cmd, *a, **kw)
 
                 ci.subprocess.run = guard_run
@@ -7993,13 +7993,13 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                     )
                 finally:
                     ci.subprocess.run = orig_run
-                self.assertEqual(seen_subprocs, [])
+                self.assertEqual(len(seen_preprocess), 1)
+                self.assertEqual(seen_compile, [])
                 self.assertEqual(obs_warm, obs_off)
                 self.assertTrue(dep_warm.is_file())
                 self.assertIn("local_val.h", dep_warm.read_text(encoding="utf-8"))
 
-                # 3a. Malformed-JSON Step-1 & Step-2 cache entries fail closed and recompute.
-                step1_files[0].write_text("{corrupt step1", encoding="utf-8")
+                # 3a. Malformed-JSON Step-2 cache entry fails closed and recomputes.
                 step2_files[0].write_text("{corrupt json", encoding="utf-8")
                 obs_repaired = ci.observe_compile_unit(unit, source_root=ROOT)
                 self.assertEqual(obs_repaired, obs_off)
@@ -8017,17 +8017,17 @@ class SelectedTextAdmissionNativeTests(unittest.TestCase):
                 obs_repaired_digest = ci.observe_compile_unit(unit, source_root=ROOT)
                 self.assertEqual(obs_repaired_digest, obs_off)
 
-                # 4. Header edit changes prereq SHA-256 -> guaranteed cache miss & updated call ID.
+                # 4. Header edit changes unit.i -> guaranteed cache miss & updated call ID.
                 hdr.write_text("#define TEST_MSG_ID 2\n", encoding="ascii")
                 obs_updated = ci.observe_compile_unit(unit, source_root=ROOT)
                 self.assertEqual(obs_updated["direct_calls"][0]["value"], 2)
 
-                # 5. Adding a shadowing header in an earlier -I directory invalidates Step-1 cache!
+                # 5. Adding a shadowing header in an earlier -I directory updates live unit.i!
                 (inc_early / "local_val.h").write_text("#define TEST_MSG_ID 3\n", encoding="ascii")
                 obs_shadowed = ci.observe_compile_unit(unit, source_root=ROOT)
                 self.assertEqual(obs_shadowed["direct_calls"][0]["value"], 3)
 
-                # 6. Non-standard -isystem outside /usr and compiler prefix bypasses Step-1 cache.
+                # 6. Editing a -isystem header updates live unit.i cleanly.
                 sys_inc = work / "custom_sys"
                 sys_inc.mkdir()
                 sys_hdr = sys_inc / "sys_val.h"

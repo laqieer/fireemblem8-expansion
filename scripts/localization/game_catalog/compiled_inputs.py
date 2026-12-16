@@ -9004,8 +9004,7 @@ def _executable_identity(token: str, *, source_root: Path) -> list[Any] | None:
 
 def _compute_step2_cache_key(
     *,
-    raw_preprocessed_bytes: bytes | None = None,
-    raw_preprocessed_sha256: str | None = None,
+    raw_preprocessed_bytes: bytes,
     step2_cmd: Sequence[str],
     pre_path: Path,
     obj_path: Path,
@@ -9021,11 +9020,6 @@ def _compute_step2_cache_key(
     readelf_id = _executable_identity(readelf, source_root=source_root)
     if cc_id is None or readelf_id is None:
         return None
-    pre_sha = (
-        raw_preprocessed_sha256
-        if raw_preprocessed_sha256 is not None
-        else hashlib.sha256(raw_preprocessed_bytes or b"").hexdigest()
-    )
     pre_s, obj_s, dump_s = str(pre_path), str(obj_path), str(dump_path)
     norm_cmd = [
         arg.replace(pre_s, "<PRE>").replace(obj_s, "<OBJ>").replace(dump_s, "<DUMP>")
@@ -9040,7 +9034,7 @@ def _compute_step2_cache_key(
         "readelf": readelf_id,
         "cmd": norm_cmd,
         "char_sign_flags": list(char_sign_flags),
-        "preprocessed_sha256": pre_sha,
+        "preprocessed_sha256": hashlib.sha256(raw_preprocessed_bytes).hexdigest(),
     }
     return hashlib.sha256(
         json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -9053,475 +9047,21 @@ def _load_step2_cache(cache_dir: Path, key: str) -> dict[str, Any] | None:
         return None
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(doc, dict):
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict):
+        return None
+    if doc.get("cache_key") != key or doc.get("schema_version") != OBSERVATION_SCHEMA_VERSION:
+        return None
+    step2 = doc.get("step2")
+    if not isinstance(step2, dict) or set(step2.keys()) != _STEP2_OBSERVATION_KEYS:
+        return None
+    for field_name, expected_type in _STEP2_OBSERVATION_KEY_TYPES.items():
+        if not isinstance(step2[field_name], expected_type):
             return None
-        if doc.get("cache_key") != key or doc.get("schema_version") != OBSERVATION_SCHEMA_VERSION:
-            return None
-        step2 = doc.get("step2")
-        if not isinstance(step2, dict) or set(step2.keys()) != _STEP2_OBSERVATION_KEYS:
-            return None
-        for field_name, expected_type in _STEP2_OBSERVATION_KEY_TYPES.items():
-            if not isinstance(step2[field_name], expected_type):
-                return None
-        if doc.get("step2_sha256") != _step2_body_digest(step2):
-            return None
-    except (OSError, ValueError, TypeError):
+    if doc.get("step2_sha256") != _step2_body_digest(step2):
         return None
     return step2
-
-
-_BATCH_FILE_SHA256: dict[Path, str | None] | None = None
-_BATCH_DIR_DIGEST: dict[Path, str] | None = None
-
-
-def _init_batch_io_cache() -> None:
-    global _BATCH_FILE_SHA256, _BATCH_DIR_DIGEST
-    _BATCH_FILE_SHA256 = {}
-    _BATCH_DIR_DIGEST = {}
-
-
-def _clear_batch_io_cache() -> None:
-    global _BATCH_FILE_SHA256, _BATCH_DIR_DIGEST
-    _BATCH_FILE_SHA256 = None
-    _BATCH_DIR_DIGEST = None
-
-
-def _file_sha256(path: Path) -> str | None:
-    cache = _BATCH_FILE_SHA256
-    if cache is not None and path in cache:
-        return cache[path]
-    try:
-        digest: str | None = (
-            hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
-        )
-    except OSError:
-        digest = None
-    if cache is not None:
-        cache[path] = digest
-    return digest
-
-
-def _dir_listing_digest(directory: Path) -> str:
-    cache = _BATCH_DIR_DIGEST
-    if cache is not None and directory in cache:
-        return cache[directory]
-    try:
-        entries = sorted(os.listdir(directory))
-        digest = hashlib.sha256(
-            "\0".join(entries).encode("utf-8", errors="surrogateescape")
-        ).hexdigest()
-    except OSError:
-        digest = "<missing>"
-    if cache is not None:
-        cache[directory] = digest
-    return digest
-
-
-def _is_safe_rel_subpath(rel_sub: str) -> bool:
-    if not rel_sub:
-        return True
-    p = Path(rel_sub)
-    return not p.is_absolute() and ".." not in p.parts
-
-
-_UNSUPPORTED_STEP1_FLAGS: frozenset[str] = frozenset((
-    "-I-",
-    "-nostdinc",
-    "-iprefix",
-    "-iwithprefix",
-    "-iwithprefixbefore",
-    "-isysroot",
-    "--sysroot",
-    "-imacros",
-    "-include",
-))
-
-
-def _normalize_step1_plan(
-    pre_cmd: Sequence[str],
-    *,
-    source_root: Path,
-    pre_path: Path,
-    logical_source: str,
-) -> tuple[str, list[Path], list[Path]] | None:
-    """Build a content-safe Step-1 key and include-directory lists from pre_cmd."""
-    if not pre_cmd:
-        return None
-    cc_id = _executable_identity(pre_cmd[0], source_root=source_root)
-    if cc_id is None:
-        return None
-    resolved_root = source_root.resolve()
-    build_root = resolved_root / "build"
-    cc_prefix = Path(cc_id[0]).resolve().parent.parent
-    pre_s = str(pre_path)
-
-    norm_cmd: list[str] = []
-    build_inc_dirs: list[Path] = []
-    static_inc_dirs: list[Path] = []
-    input_source_dir: Path | None = None
-
-    def register_inc_dir(raw_dir: str, *, is_system: bool = False) -> str | None:
-        p = Path(raw_dir)
-        abs_p = (p if p.is_absolute() else (resolved_root / p)).resolve()
-        if is_system:
-            # -MMD omits -isystem headers from the depfile; only cache standard
-            # toolchain/OS system include dirs outside source_root/build_root.
-            try:
-                abs_p.relative_to(resolved_root)
-                return None
-            except ValueError:
-                pass
-            allowed_sys = False
-            for sys_root in (Path("/usr"), cc_prefix):
-                try:
-                    abs_p.relative_to(sys_root)
-                    allowed_sys = True
-                    break
-                except ValueError:
-                    continue
-            if not allowed_sys:
-                return None
-        try:
-            abs_p.relative_to(build_root)
-            is_build_dir = True
-        except ValueError:
-            is_build_dir = False
-        if is_build_dir:
-            if abs_p not in build_inc_dirs:
-                build_inc_dirs.append(abs_p)
-            return f"<BUILD_INC_{build_inc_dirs.index(abs_p)}>"
-        if abs_p not in static_inc_dirs:
-            static_inc_dirs.append(abs_p)
-        return raw_dir
-
-    it = iter(pre_cmd)
-    for arg in it:
-        if arg in _UNSUPPORTED_STEP1_FLAGS or arg.startswith(
-            ("--sysroot=", "-isysroot", "-iprefix", "-iwithprefix")
-        ):
-            return None
-        if arg in ("-MF", "-MQ", "-MT"):
-            next(it, None)
-            continue
-        if arg in ("-MMD", "-MD", "-MP"):
-            continue
-        if arg == "-o":
-            out_arg = next(it, "")
-            norm_cmd.extend(["-o", "<PRE>" if out_arg == pre_s else out_arg])
-            continue
-        if arg == "-E":
-            src_arg = next(it, "")
-            norm_cmd.extend(["-E", src_arg])
-            if src_arg:
-                sp = Path(src_arg)
-                abs_sp = (sp if sp.is_absolute() else (resolved_root / sp)).resolve()
-                input_source_dir = abs_sp.parent
-            continue
-        if arg in ("-I", "-iquote", "-isystem", "-idirafter"):
-            dir_arg = next(it, "")
-            reg = register_inc_dir(dir_arg, is_system=(arg == "-isystem"))
-            if reg is None:
-                return None
-            norm_cmd.extend([arg, reg])
-            continue
-        if arg.startswith(("-I", "-iquote", "-isystem", "-idirafter")):
-            for pref in ("-idirafter", "-iquote", "-isystem", "-I"):
-                if arg.startswith(pref) and len(arg) > len(pref):
-                    reg = register_inc_dir(
-                        arg[len(pref):], is_system=(pref == "-isystem")
-                    )
-                    if reg is None:
-                        return None
-                    norm_cmd.append(pref + reg)
-                    break
-            continue
-        norm_cmd.append("<PRE>" if arg == pre_s else arg)
-
-    if input_source_dir is not None and input_source_dir not in static_inc_dirs:
-        try:
-            input_source_dir.relative_to(build_root)
-        except ValueError:
-            static_inc_dirs.append(input_source_dir)
-
-    payload = {
-        "schema_version": OBSERVATION_SCHEMA_VERSION,
-        "analyzer_sha256": _analyzer_sources_digest(),
-        "source_root": str(resolved_root),
-        "logical_source": logical_source,
-        "cc": cc_id,
-        "pre_cmd": norm_cmd,
-    }
-    key = hashlib.sha256(
-        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
-    return key, build_inc_dirs, static_inc_dirs
-
-
-def _resolve_checked_dir(
-    spec: Sequence[Any],
-    *,
-    build_inc_dirs: Sequence[Path],
-    source_root: Path,
-) -> Path | None:
-    if len(spec) != 2:
-        return None
-    kind, ref = spec[0], spec[1]
-    if kind == "build_inc":
-        if not isinstance(ref, int) or ref < 0 or ref >= len(build_inc_dirs):
-            return None
-        return build_inc_dirs[ref]
-    if kind == "static":
-        if not isinstance(ref, str):
-            return None
-        p = Path(ref)
-        return p if p.is_absolute() else (source_root / p)
-    return None
-
-
-def _write_cached_depfile(depfile_path: Path, depfile_target: Path, prereqs: Sequence[str]) -> None:
-    escaped_target = _escape_make_dep_token(str(depfile_target))
-    escaped_prereqs = [_escape_make_dep_token(p) for p in prereqs]
-    lines = [f"{escaped_target}: " + " ".join(escaped_prereqs)]
-    for p in escaped_prereqs[1:]:
-        lines.append(f"{p}:")
-    depfile_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = depfile_path.with_name(
-        f".{depfile_path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
-    )
-    tmp.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
-    os.replace(tmp, depfile_path)
-
-
-def _load_step1_and_step2_cache(
-    cache_dir: Path,
-    *,
-    step1_key: str,
-    build_inc_dirs: Sequence[Path],
-    source_root: Path,
-    step2_cmd: Sequence[str],
-    pre_path: Path,
-    obj_path: Path,
-    dump_path: Path,
-    readelf: str,
-    logical_source: str,
-    char_sign_flags: Sequence[str],
-    depfile_path: Path | None,
-    depfile_target: Path | None,
-) -> dict[str, Any] | None:
-    path = cache_dir / "step1" / step1_key[:2] / f"{step1_key}.json"
-    if not path.is_file():
-        return None
-    try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(doc, dict):
-            return None
-        if doc.get("step1_key") != step1_key or doc.get("schema_version") != OBSERVATION_SCHEMA_VERSION:
-            return None
-        body = doc.get("body")
-        if not isinstance(body, dict):
-            return None
-        if doc.get("step1_sha256") != _step2_body_digest(body):
-            return None
-        pre_sha = body.get("preprocessed_sha256")
-        checked_dirs = body.get("checked_dirs")
-        prereqs = body.get("prereqs")
-        if (
-            not isinstance(pre_sha, str)
-            or not isinstance(checked_dirs, list)
-            or not isinstance(prereqs, list)
-            or not prereqs
-        ):
-            return None
-    except (OSError, ValueError, TypeError):
-        return None
-
-    # 1. Verify every searched include directory (+ included subdirs) listing matches.
-    for entry in checked_dirs:
-        if not isinstance(entry, list) or len(entry) != 3:
-            return None
-        dir_spec, subdir, expected_digest = entry
-        if (
-            not isinstance(subdir, str)
-            or not isinstance(expected_digest, str)
-            or not _is_safe_rel_subpath(subdir)
-        ):
-            return None
-        base_dir = _resolve_checked_dir(
-            dir_spec, build_inc_dirs=build_inc_dirs, source_root=source_root
-        )
-        if base_dir is None:
-            return None
-        target_dir = base_dir if not subdir else (base_dir / subdir)
-        if _dir_listing_digest(target_dir) != expected_digest:
-            return None
-
-    # 2. Verify every exact prerequisite file from the -MMD depfile matches SHA-256.
-    resolved_prereq_tokens: list[str] = []
-    for entry in prereqs:
-        if not isinstance(entry, list) or len(entry) < 3:
-            return None
-        kind = entry[0]
-        if kind == "build_inc" and len(entry) == 4:
-            idx, rel_sub, expected_sha = entry[1], entry[2], entry[3]
-            if (
-                not isinstance(idx, int)
-                or idx < 0
-                or idx >= len(build_inc_dirs)
-                or not isinstance(rel_sub, str)
-                or not rel_sub
-                or not _is_safe_rel_subpath(rel_sub)
-                or not isinstance(expected_sha, str)
-            ):
-                return None
-            fpath = build_inc_dirs[idx] / rel_sub
-            token = str(fpath)
-        elif kind == "path" and len(entry) == 3:
-            raw_tok, expected_sha = entry[1], entry[2]
-            if not isinstance(raw_tok, str) or not isinstance(expected_sha, str):
-                return None
-            p = Path(raw_tok)
-            fpath = p if p.is_absolute() else (source_root / p)
-            token = raw_tok
-        else:
-            return None
-        actual_sha = _file_sha256(fpath)
-        if actual_sha is None or actual_sha != expected_sha:
-            return None
-        resolved_prereq_tokens.append(token)
-
-    # 3. Verify and load matching Step-2 entry keyed on exact preprocessed_sha256.
-    step2_key = _compute_step2_cache_key(
-        raw_preprocessed_sha256=pre_sha,
-        step2_cmd=step2_cmd,
-        pre_path=pre_path,
-        obj_path=obj_path,
-        dump_path=dump_path,
-        readelf=readelf,
-        logical_source=logical_source,
-        source_root=source_root,
-        char_sign_flags=char_sign_flags,
-    )
-    if step2_key is None:
-        return None
-    step2 = _load_step2_cache(cache_dir, step2_key)
-    if step2 is None:
-        return None
-    if depfile_path is not None:
-        _write_cached_depfile(
-            depfile_path,
-            depfile_target or pre_path,
-            resolved_prereq_tokens,
-        )
-    return step2
-
-
-def _store_step1_cache(
-    cache_dir: Path,
-    *,
-    step1_key: str,
-    raw_preprocessed_sha256: str,
-    depfile_path: Path,
-    build_inc_dirs: Sequence[Path],
-    static_inc_dirs: Sequence[Path],
-    source_root: Path,
-) -> None:
-    prereq_tokens = _parse_depfile_prereqs(depfile_path)
-    if not prereq_tokens:
-        return
-    resolved_root = source_root.resolve()
-    prereqs: list[list[Any]] = []
-    checked_subdirs: set[str] = {""}
-    extra_parent_dirs: set[Path] = set()
-    for tok in prereq_tokens:
-        p = Path(tok)
-        abs_p = (p if p.is_absolute() else (resolved_root / p)).resolve()
-        digest = _file_sha256(abs_p)
-        if digest is None:
-            return
-        matched_build_idx: int | None = None
-        matched_rel: str | None = None
-        for idx, bdir in enumerate(build_inc_dirs):
-            try:
-                rel = abs_p.relative_to(bdir)
-                matched_build_idx = idx
-                matched_rel = rel.as_posix()
-                parent_rel = rel.parent.as_posix()
-                if parent_rel and parent_rel != ".":
-                    checked_subdirs.add(parent_rel)
-                break
-            except ValueError:
-                continue
-        if matched_build_idx is not None and matched_rel is not None:
-            prereqs.append(["build_inc", matched_build_idx, matched_rel, digest])
-        else:
-            prereqs.append(["path", tok, digest])
-            under_static = False
-            for sdir in static_inc_dirs:
-                try:
-                    rel = abs_p.relative_to(sdir)
-                    under_static = True
-                    parent_rel = rel.parent.as_posix()
-                    if parent_rel and parent_rel != ".":
-                        checked_subdirs.add(parent_rel)
-                except ValueError:
-                    continue
-            if not under_static:
-                extra_parent_dirs.add(abs_p.parent)
-
-    checked_dirs: list[list[Any]] = []
-    seen_checked: set[tuple[str, Any, str]] = set()
-    sorted_subdirs = sorted(checked_subdirs)
-    for idx, bdir in enumerate(build_inc_dirs):
-        for sub in sorted_subdirs:
-            key_c = ("build_inc", idx, sub)
-            if key_c in seen_checked:
-                continue
-            seen_checked.add(key_c)
-            tdir = bdir if not sub else (bdir / sub)
-            checked_dirs.append([["build_inc", idx], sub, _dir_listing_digest(tdir)])
-    for sdir in static_inc_dirs:
-        for sub in sorted_subdirs:
-            key_c = ("static", str(sdir), sub)
-            if key_c in seen_checked:
-                continue
-            seen_checked.add(key_c)
-            tdir = sdir if not sub else (sdir / sub)
-            checked_dirs.append([["static", str(sdir)], sub, _dir_listing_digest(tdir)])
-    for pdir in sorted(extra_parent_dirs):
-        key_c = ("static", str(pdir), "")
-        if key_c in seen_checked:
-            continue
-        seen_checked.add(key_c)
-        checked_dirs.append([["static", str(pdir)], "", _dir_listing_digest(pdir)])
-
-    body = {
-        "preprocessed_sha256": raw_preprocessed_sha256,
-        "prereqs": prereqs,
-        "checked_dirs": checked_dirs,
-    }
-    shard = cache_dir / "step1" / step1_key[:2]
-    path = shard / f"{step1_key}.json"
-    tmp = shard / f".{step1_key}.{os.getpid()}.{threading.get_ident()}.tmp"
-    try:
-        shard.mkdir(parents=True, exist_ok=True)
-        raw = json.dumps(
-            {
-                "step1_key": step1_key,
-                "schema_version": OBSERVATION_SCHEMA_VERSION,
-                "step1_sha256": _step2_body_digest(body),
-                "body": body,
-            },
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode("utf-8")
-        tmp.write_bytes(raw)
-        os.replace(tmp, path)
-    except OSError:
-        try:
-            tmp.unlink(missing_ok=True)
-        except OSError:
-            pass
 
 
 def _store_step2_cache(cache_dir: Path, key: str, step2: Mapping[str, Any]) -> None:
@@ -9625,65 +9165,17 @@ def observe_compile_unit(
         pre_path = tmp / "unit.i"
         obj_path = tmp / "unit.o"
         dump_path = tmp / "unit.orig"
-        effective_depfile = depfile_path if depfile_path is not None else (tmp / "unit.d")
         # Step 1: Preprocess with the EXACT selected flags (preserving -O2/-Os,
         # __OPTIMIZE__, __OPTIMIZE_SIZE__, __NO_INLINE__, -DNDEBUG, etc.).
         pre_cmd = _observation_preprocess_command(
             unit,
             preprocessed_output=pre_path,
             source_override=source_override,
-            depfile_path=effective_depfile,
+            depfile_path=depfile_path,
             depfile_target=depfile_target,
             generated_catalog_dir=generated_catalog_dir,
             use_preprocessed=use_preprocessed,
         )
-        cmd = _observation_compile_preprocessed_command(
-            unit,
-            preprocessed_input=pre_path,
-            object_output=obj_path,
-            tree_dump_output=dump_path,
-        )
-        char_sign_flags = [
-            flag for flag in unit.get("argv", ())
-            if flag in ("-fsigned-char", "-funsigned-char")
-        ]
-        cache_dir = _resolve_step2_cache_dir(source_root)
-        step1_plan = (
-            _normalize_step1_plan(
-                pre_cmd,
-                source_root=source_root,
-                pre_path=pre_path,
-                logical_source=unit["logical_source"],
-            )
-            if cache_dir is not None
-            else None
-        )
-        if cache_dir is not None and step1_plan is not None:
-            s1_key, s1_build_incs, _s1_static_incs = step1_plan
-            step1_hit = _load_step1_and_step2_cache(
-                cache_dir,
-                step1_key=s1_key,
-                build_inc_dirs=s1_build_incs,
-                source_root=source_root,
-                step2_cmd=cmd,
-                pre_path=pre_path,
-                obj_path=obj_path,
-                dump_path=dump_path,
-                readelf=readelf,
-                logical_source=unit["logical_source"],
-                char_sign_flags=char_sign_flags,
-                depfile_path=depfile_path,
-                depfile_target=depfile_target,
-            )
-            if step1_hit is not None:
-                return _assemble_unit_observation(
-                    unit=unit,
-                    source_root=source_root,
-                    source_override=source_override,
-                    use_preprocessed=use_preprocessed,
-                    step2=step1_hit,
-                )
-
         try:
             preprocessed = subprocess.run(
                 pre_cmd,
@@ -9703,10 +9195,20 @@ def observe_compile_unit(
                 + preprocessed.stdout + preprocessed.stderr
             )
         raw_preprocessed_bytes = pre_path.read_bytes()
-        raw_preprocessed_sha256 = hashlib.sha256(raw_preprocessed_bytes).hexdigest()
+        cmd = _observation_compile_preprocessed_command(
+            unit,
+            preprocessed_input=pre_path,
+            object_output=obj_path,
+            tree_dump_output=dump_path,
+        )
+        char_sign_flags = [
+            flag for flag in unit.get("argv", ())
+            if flag in ("-fsigned-char", "-funsigned-char")
+        ]
+        cache_dir = _resolve_step2_cache_dir(source_root)
         cache_key = (
             _compute_step2_cache_key(
-                raw_preprocessed_sha256=raw_preprocessed_sha256,
+                raw_preprocessed_bytes=raw_preprocessed_bytes,
                 step2_cmd=cmd,
                 pre_path=pre_path,
                 obj_path=obj_path,
@@ -9726,16 +9228,6 @@ def observe_compile_unit(
         )
 
         if step2_result is not None:
-            if cache_dir is not None and step1_plan is not None:
-                _store_step1_cache(
-                    cache_dir,
-                    step1_key=step1_plan[0],
-                    raw_preprocessed_sha256=raw_preprocessed_sha256,
-                    depfile_path=effective_depfile,
-                    build_inc_dirs=step1_plan[1],
-                    static_inc_dirs=step1_plan[2],
-                    source_root=source_root,
-                )
             return _assemble_unit_observation(
                 unit=unit,
                 source_root=source_root,
@@ -10638,16 +10130,6 @@ def observe_compile_unit(
     }
     if cache_dir is not None and cache_key is not None:
         _store_step2_cache(cache_dir, cache_key, step2_computed)
-        if step1_plan is not None:
-            _store_step1_cache(
-                cache_dir,
-                step1_key=step1_plan[0],
-                raw_preprocessed_sha256=raw_preprocessed_sha256,
-                depfile_path=effective_depfile,
-                build_inc_dirs=step1_plan[1],
-                static_inc_dirs=step1_plan[2],
-                source_root=source_root,
-            )
 
     return _assemble_unit_observation(
         unit=unit,
@@ -10855,20 +10337,16 @@ def observe_all_units(
             else min(len(pending), max(1, os.cpu_count() or 1))
         )
         if compile_unit_workers <= 1:
-            _init_batch_io_cache()
-            try:
-                for _idx, unit, obs_path, dep_path, refresh_use_pre in pending:
-                    write_unit_observation(
-                        unit,
-                        source_root=root,
-                        output_path=obs_path,
-                        linker=context["linker"],
-                        depfile_path=dep_path,
-                        generated_catalog_dir=generated_catalog_dir,
-                        use_preprocessed=refresh_use_pre,
-                    )
-            finally:
-                _clear_batch_io_cache()
+            for _idx, unit, obs_path, dep_path, refresh_use_pre in pending:
+                write_unit_observation(
+                    unit,
+                    source_root=root,
+                    output_path=obs_path,
+                    linker=context["linker"],
+                    depfile_path=dep_path,
+                    generated_catalog_dir=generated_catalog_dir,
+                    use_preprocessed=refresh_use_pre,
+                )
         else:
             tasks = [
                 (
@@ -10885,28 +10363,21 @@ def observe_all_units(
             ]
             completed: set[int] = set()
             try:
-                with ProcessPoolExecutor(
-                    max_workers=compile_unit_workers,
-                    initializer=_init_batch_io_cache,
-                ) as executor:
+                with ProcessPoolExecutor(max_workers=compile_unit_workers) as executor:
                     for done_idx, _ in executor.map(_write_unit_observation_task, tasks):
                         completed.add(done_idx)
             except (OSError, PermissionError):
-                _init_batch_io_cache()
-                try:
-                    for index, unit, obs_path, dep_path, refresh_use_pre in pending:
-                        if index not in completed:
-                            write_unit_observation(
-                                unit,
-                                source_root=root,
-                                output_path=obs_path,
-                                linker=context["linker"],
-                                depfile_path=dep_path,
-                                generated_catalog_dir=generated_catalog_dir,
-                                use_preprocessed=refresh_use_pre,
-                            )
-                finally:
-                    _clear_batch_io_cache()
+                for index, unit, obs_path, dep_path, refresh_use_pre in pending:
+                    if index not in completed:
+                        write_unit_observation(
+                            unit,
+                            source_root=root,
+                            output_path=obs_path,
+                            linker=context["linker"],
+                            depfile_path=dep_path,
+                            generated_catalog_dir=generated_catalog_dir,
+                            use_preprocessed=refresh_use_pre,
+                        )
 
     if depfile_path is not None and stamp_path is not None:
         merged_prereqs: list[str] = []
