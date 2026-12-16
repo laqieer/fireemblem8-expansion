@@ -78,6 +78,9 @@ enum GradoStateValueResult GradoState_ReadResolutionFrom(
 enum GradoStateValueResult GradoState_RecordResolution(
     enum GradoStateSymbol symbol, unsigned int chapter);
 
+enum GradoStateValueResult GradoState_RecordTransition(
+    enum GradoStateSymbol symbol, unsigned int chapter);
+
 enum GradoStateLoadResult GradoState_PreflightSave(
     enum SaveCompatState compatibility,
     const struct ExpansionSaveMeta * meta,

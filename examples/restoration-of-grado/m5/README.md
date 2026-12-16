@@ -37,6 +37,11 @@ make expansion-modern-rom MODERN_CONFIG=release \
 # Run M5 maps, portraits, roster, and strict-linked native C suite (incl. 3x3 TEST-CHOICE-DUAL)
 python3 examples/restoration-of-grado/m5/verify_m5_slice.py check-all
 
+# Run live target-ROM libmGBA CH-13 native-loader equipability & CH-15 dual-choice skip/held-A/cancel/confirm scenarios
+python3 examples/restoration-of-grado/m5/verify_m5_slice.py check-m5-emulator \
+  --rom build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.gba \
+  --elf build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.elf
+
 # Run M5 unittest suite
 python3 -m unittest scripts/localization/game_catalog/tests/test_grado_m5_late_campaign.py -v
 ```
@@ -48,9 +53,9 @@ python3 -m unittest scripts/localization/game_catalog/tests/test_grado_m5_late_c
 - **Prerequisites & Clean Start:** Clean modern build and freshly initialized SRAM save slot.
 - **Steps:**
   1. Run `python3 examples/restoration-of-grado/m5/verify_m5_slice.py check-all` to verify all 4 M5 maps (`CH13..CH16`) + spawns, all 3 original 4-bit indexed PNG portraits (`vosk=73`, `lund=74`, `holk=75`), deterministic `characters.json`, and the strict-linked native C suite (`TEST-CH13-MAIN`, `TEST-CH14-MAIN`, `TEST-CH15-MAIN`, `TEST-CH16-MAIN`, `TEST-CHOICE-DUAL`, `TEST-CH-TITLES-0..17`).
-  2. Run `python3 examples/restoration-of-grado/text/adapter.py check-release` and the native C render probe to prove all 491 trilingual segments (`3,905` release slots) pass 1,473/1,473 native pixel render probes with zero locale leakage.
-  3. Build both `primary` (32 MiB) and `reference` (16 MiB) release ROMs and verify evaluated Make provider isolation.
-- **Expected Result:** Every spawn/landmark sits on passable terrain; all 44 manifest assets validate; all 9 `MED x DATA` combinations and both independent at-event absence substitutions pass without cross-contamination or post-choice rewrite; aftershock rockfall floors at 1 HP and reveals the Phantom City; both `primary` and `reference` ROMs link cleanly.
+  2. Run `python3 examples/restoration-of-grado/text/adapter.py check-release` and the native C render probe to prove all 497 trilingual segments (`3,911` release slots) pass 1,491/1,491 native pixel render probes with zero locale leakage.
+  3. Build both `primary` (32 MiB) and `reference` (16 MiB) release ROMs, verify evaluated Make provider isolation, and run `python3 examples/restoration-of-grado/m5/verify_m5_slice.py check-m5-emulator` on the built `primary` ROM and ELF in headless `libmGBA` to verify live CH-13 Baldric/Tana native-loader equipability and CH-15 dual-choice START-skip/held-A/B-block/cancel/confirm through real `src/event.c` and `src/uimenu.c`.
+- **Expected Result:** Every spawn/landmark sits on passable terrain; all 44 manifest assets validate; all 9 `MED x DATA` combinations, alive-but-unescorted CH-15 Turn-9 (8-turn)/DefeatAll arrival gates, occupied CH-13 surge placement, and CH-16 `ITEM_LANCE_BRIGHTLANCE` reward pass without cross-contamination or post-choice rewrite; aftershock rockfall floors at 1 HP and reveals the Phantom City; live `libmGBA` target-ROM scenarios match behavior fingerprints; both `primary` and `reference` ROMs link cleanly.
 - **Negative Control:** Non-Cormag fails old-guard persuasion without consuming Cormag's talk flag; non-blue units cannot seal CH-13 ruin or claim CH-16 armory; cancelling confirm menus leaves state untouched; later core-axis retirement never rewrites committed choices; `titleId 18` returns `FALSE`; evaluated `default` and `reference` Make profiles exclude all M5 sources.
 - **Dependencies / Conflicts / Save Compatibility:** Depends on `#332` (M4) through `#316`/`#374`/`#375`. No save-format bump beyond `EXPANSION_SAVE_COMPAT_EPOCH=256`.
 - **Automation Mapping:** Automated by `examples/restoration-of-grado/m5/verify_m5_slice.py` and `scripts/localization/game_catalog/tests/test_grado_m5_late_campaign.py`. Original GBA artwork and `TEST-I18N-LQA` acceptance are authorized autonomously under `#534`.

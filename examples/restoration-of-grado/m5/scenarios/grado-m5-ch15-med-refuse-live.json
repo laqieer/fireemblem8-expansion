@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "name": "grado-m5-ch15-med-refuse-live",
+  "frames": [
+    { "start": 90, "end": 95, "keys": ["A"] },
+    { "start": 155, "end": 160, "keys": ["START"] },
+    { "start": 220, "end": 225, "keys": ["A"] },
+    { "start": 285, "end": 290, "keys": ["START"] },
+    { "start": 700, "end": 705, "keys": ["A"] },
+    { "start": 950, "end": 955, "keys": ["START"] },
+    { "start": 1160, "end": 1165, "keys": ["A"] },
+    { "start": 1260, "end": 1265, "keys": ["A"] },
+    { "start": 2050, "end": 2055, "keys": ["START"] },
+    { "start": 2250, "end": 2255, "keys": ["START"] },
+    { "start": 2520, "end": 2525, "keys": ["LEFT"] },
+    { "start": 2560, "end": 2565, "keys": ["A"] },
+    { "start": 2600, "end": 2605, "keys": ["UP"] },
+    { "start": 2640, "end": 2645, "keys": ["A"] },
+    { "start": 3340, "end": 3359, "keys": ["A"] },
+    { "start": 3360, "end": 3365, "keys": ["A", "START"] },
+    { "start": 3366, "end": 3560, "keys": ["A"] },
+    { "start": 3620, "end": 3625, "keys": ["DOWN"] },
+    { "start": 3660, "end": 3665, "keys": ["DOWN"] },
+    { "start": 3700, "end": 3705, "keys": ["A"] },
+    { "start": 3830, "end": 3835, "keys": ["A"] },
+    { "start": 3950, "end": 3955, "keys": ["B"] },
+    { "start": 4070, "end": 4075, "keys": ["DOWN"] },
+    { "start": 4110, "end": 4115, "keys": ["DOWN"] },
+    { "start": 4150, "end": 4155, "keys": ["A"] },
+    { "start": 4280, "end": 4285, "keys": ["A"] },
+    { "start": 4400, "end": 4405, "keys": ["A"] },
+    { "start": 4570, "end": 4575, "keys": ["A"] },
+    { "start": 4710, "end": 4729, "keys": ["A"] },
+    { "start": 4730, "end": 4735, "keys": ["A", "START"] },
+    { "start": 4736, "end": 4930, "keys": ["A"] },
+    { "start": 5000, "end": 5005, "keys": ["A"] },
+    { "start": 5130, "end": 5135, "keys": ["A"] },
+    { "start": 5250, "end": 5255, "keys": ["A"] },
+    { "start": 5420, "end": 5425, "keys": ["A"] }
+  ],
+  "checkpoints": [
+    {
+      "name": "ch15_refuse_pending_shop_still_open",
+      "frame": 3790,
+      "framebuffer": false,
+      "probes": [
+        { "address": "gPlaySt+0x08", "size": 4 },
+        { "address": "sGradoCh15PendingMed", "size": 2 },
+        { "address": "0x03005257", "size": 1 },
+        { "address": "0x03005258", "size": 1 },
+        { "address": "0x03005270", "size": 2 }
+      ]
+    },
+    {
+      "name": "ch15_refuse_after_cancel_shop_still_open",
+      "frame": 4030,
+      "framebuffer": false,
+      "probes": [
+        { "address": "gPlaySt+0x08", "size": 4 },
+        { "address": "sGradoCh15PendingMed", "size": 2 },
+        { "address": "0x03005257", "size": 1 },
+        { "address": "0x03005258", "size": 1 },
+        { "address": "0x03005270", "size": 2 }
+      ]
+    },
+    {
+      "name": "ch15_refuse_confirmed_shop_closed",
+      "frame": 5520,
+      "framebuffer": false,
+      "probes": [
+        { "address": "gPlaySt+0x08", "size": 4 },
+        { "address": "sGradoCh15PendingMed", "size": 2 },
+        { "address": "sGradoCh15PendingData", "size": 2 },
+        { "address": "0x03005257", "size": 1 },
+        { "address": "0x03005258", "size": 1 },
+        { "address": "0x03005270", "size": 2 }
+      ]
+    }
+  ]
+}

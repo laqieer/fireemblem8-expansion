@@ -7,11 +7,13 @@ Verifies real M3 contracts (CH-05 / CH-05X / CH-06 / CH-07 / CH-08):
   2. All 9 new M3 authored original 4-bit indexed PNG portrait packages (tRNS,
      PLTE == .pal, manifest.json ownership).
   3. Deterministic characters.json roster & project-authored descTextId >= 3414
-     and zero inherited stock supportData on remapped M3 recruits.
+     and zero inherited stock supportData across all 256 character rows.
   4. Strict-linked native C suite (TEST-CH05-MAIN, TEST-CH05X-LOCKED/UNLOCKED,
      TEST-CH05X-MAIN, TEST-CH06-MAIN, TEST-CH07-MAIN, TEST-CH08-MAIN) against
      real ch00..ch08_events.c, native_flags.c, chapterdata.c, chapter_title.c,
-     data_battlequotes.c, bmsave.c, and #327 state.
+     data_battlequotes.c, bmsave.c, bmsave-gmap.c, worldmap_path.c,
+     worldmap_node_data.c, worldmap_screen2.c, bm.c, debugtools_selector.c,
+     and #327 state.
 """
 
 from __future__ import annotations
@@ -171,6 +173,7 @@ def check_roster(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     if committed != expected:
         raise M3VerificationError("characters.json drifted from build_grado_characters.py")
     by_id = {r["character"]: r for r in committed["characters"] if "character" in r}
+    by_cid = {r["characterId"]: r for r in committed["characters"] if "characterId" in r}
     for slug, (pid, cid) in M3_PORTRAIT_SPECS.items():
         if by_id[cid]["portrait"] != pid:
             raise M3VerificationError(f"{cid} ({slug}): portrait {by_id[cid]['portrait']} != {pid}")
@@ -186,7 +189,33 @@ def check_roster(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         expected_sd = grado_sup_owners.get(recruit_cid)
         if by_id[recruit_cid].get("supportData") != expected_sd:
             raise M3VerificationError(f"{recruit_cid}: unexpected supportData {by_id[recruit_cid].get('supportData')!r}")
-    return {"character_count": len(committed["characters"]), "m3_desc_and_portraits_verified": len(M3_PORTRAIT_SPECS)}
+    convoy = by_cid.get(0x97)
+    if convoy is None:
+        raise M3VerificationError("missing CH-08 convoy character row 0x97")
+    if int(convoy.get("nameTextId", 0)) < 3414:
+        raise M3VerificationError(
+            f"CH-08 convoy (0x97) retained stock nameTextId={convoy.get('nameTextId')!r}"
+        )
+    if int(convoy.get("descTextId", 0)) < 3414:
+        raise M3VerificationError(
+            f"CH-08 convoy (0x97) retained stock descTextId={convoy.get('descTextId')!r}"
+        )
+    unexpected_supports = [
+        row.get("character") or row.get("characterId")
+        for row in committed["characters"]
+        if row.get("supportData") != grado_sup_owners.get(row.get("character"))
+    ]
+    if unexpected_supports:
+        raise M3VerificationError(
+            f"unexpected supportData on {len(unexpected_supports)} character row(s): {unexpected_supports[:5]}"
+        )
+    return {
+        "character_count": len(committed["characters"]),
+        "m3_desc_and_portraits_verified": len(M3_PORTRAIT_SPECS),
+        "convoy_name_text_id": int(convoy["nameTextId"]),
+        "convoy_desc_text_id": int(convoy["descTextId"]),
+        "support_data_count": len(grado_sup_owners),
+    }
 
 
 def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
@@ -207,11 +236,33 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         )
         if cp_txt.returncode != 0:
             raise M3VerificationError(f"textprocess failed: {cp_txt.stderr}")
+        gen_loc = td / "gen_loc"
+        gen_loc.mkdir(parents=True, exist_ok=True)
+        cp_loc = subprocess.run(
+            [sys.executable, "-m", "scripts.localization.cli",
+             "generate", "--out-dir", str(gen_loc)],
+            cwd=repo_root, capture_output=True, text=True, check=False,
+        )
+        if cp_loc.returncode != 0:
+            raise M3VerificationError(f"localization header generate failed: {cp_loc.stderr or cp_loc.stdout}")
         fb = td / "fb"
         (fb / "src/data").mkdir(parents=True, exist_ok=True)
-        (fb / "src/data/chapter_settings.h").write_text("struct ROMChapterData CONST_DATA gChapterDataTable[0x50] = {};\n", encoding="ascii")
+        (fb / "src/data/chapter_settings.h").write_text(
+            "struct ROMChapterData CONST_DATA gChapterDataTable[0x50] = {};\n"
+            "const unsigned gChapterDataCount = 0x50;\n",
+            encoding="ascii",
+        )
         bw = td / "bmsave_host.c"
         bw.write_text('#include "global.h"\n#include "bmunit.h"\n#undef UNIT_CHAR_ID\n#define UNIT_CHAR_ID(aUnit) (((aUnit) != NULL && (aUnit)->pCharacterData != NULL) ? (aUnit)->pCharacterData->number : 0)\n#include "src/bmsave.c"\n', encoding="ascii")
+        dw = td / "debugtools_selector_host.c"
+        dw.write_text(
+            '#include "src/debugtools_selector.c"\n'
+            'int GradoHost_DebugToolsSelector_IsChapterAvailable(int chapterId)\n'
+            '{\n'
+            '    return DebugToolsSelector_IsChapterAvailable(chapterId);\n'
+            '}\n',
+            encoding="ascii",
+        )
         common = [
             cc, "-std=gnu11", "-fgnu89-inline", "-Wall", "-Wextra", "-Werror=implicit-function-declaration",
             "-Wno-unused-parameter", "-Wno-unused-variable", "-Wno-unused-function", "-Wno-int-to-pointer-cast",
@@ -221,6 +272,7 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             "-DMODERN=1", "-DNONMATCHING=1", "-DBUGFIX=1", "-DFE8_EXPANSION_DEBUGTOOLS_ENABLED=0",
             "-DFE8_EXPANSION_SAVE_COMPAT_EPOCH=256",
             "-I", str(gen_inc), "-include", str(gen_inc / "constants/msg.h"),
+            "-I", str(gen_loc),
             "-I", str(repo_root / "include"), "-I", str(repo_root), "-I", str(fb),
         ]
         sources = [
@@ -242,6 +294,18 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             repo_root / "examples/restoration-of-grado/src/native_save_load.c",
             bw,
             repo_root / "src/bmsave-lib.c",
+            repo_root / "src/bmsave-gmap.c",
+            repo_root / "src/bm.c",
+            repo_root / "src/bmarch.c",
+            repo_root / "src/bmtrap.c",
+            repo_root / "src/bmtrick.c",
+            repo_root / "src/uichapterstatus.c",
+            repo_root / "src/worldmap_node_data.c",
+            repo_root / "src/worldmap_shop_data.c",
+            repo_root / "src/worldmap_screen2.c",
+            repo_root / "src/worldmap_path.c",
+            repo_root / "src/worldmap_timemons.c",
+            dw,
             repo_root / "examples/restoration-of-grado/src/native_flags.c",
             repo_root / "examples/restoration-of-grado/src/grado_chest_dispatch.c",
             repo_root / "examples/restoration-of-grado/src/ch09_events.c",
@@ -256,6 +320,7 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             repo_root / "examples/restoration-of-grado/src/ch18_events.c",
             repo_root / "examples/restoration-of-grado/src/ch18x_events.c",
             repo_root / "examples/restoration-of-grado/src/chfinal_events.c",
+            repo_root / "examples/restoration-of-grado/providers/bmcontainer.c",
             repo_root / "examples/restoration-of-grado/providers/bmdifficulty.c",
             repo_root / "examples/restoration-of-grado/providers/bmmenu.c",
             repo_root / "examples/restoration-of-grado/providers/chapterdata.c",
@@ -263,12 +328,27 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             repo_root / "examples/restoration-of-grado/providers/data_battlequotes.c",
             repo_root / "examples/restoration-of-grado/providers/data_event_trigger.c",
         ]
+        objcopy = shutil.which("objcopy")
+        if not objcopy:
+            raise M3VerificationError("host objcopy not found")
         objs: list[str] = []
         for idx, src in enumerate(sources):
             obj = td / f"o{idx}.o"
-            cp_c = subprocess.run(common + ["-c", str(src), "-o", str(obj)], cwd=repo_root, capture_output=True, text=True, check=False)
+            extra = (
+                ["-UFE8_EXPANSION_DEBUGTOOLS_ENABLED", "-DFE8_EXPANSION_DEBUGTOOLS_ENABLED=1"]
+                if src == dw or src.name == "test_m3_mid_campaign.c"
+                else []
+            )
+            cp_c = subprocess.run(common + extra + ["-c", str(src), "-o", str(obj)], cwd=repo_root, capture_output=True, text=True, check=False)
             if cp_c.returncode != 0:
                 raise M3VerificationError(f"M3 host compile failed for {src.name}:\n{cp_c.stderr}")
+            if src.name == "native_flags.c":
+                cp_oc = subprocess.run(
+                    [objcopy, "--weaken-symbol=GetAvailableTileEventCommand", str(obj)],
+                    cwd=repo_root, capture_output=True, text=True, check=False,
+                )
+                if cp_oc.returncode != 0:
+                    raise M3VerificationError(f"M3 host objcopy failed:\n{cp_oc.stderr}")
             objs.append(str(obj))
         bin_path = td / "test_m3_mid_campaign"
         cp_l = subprocess.run(
@@ -283,17 +363,347 @@ def check_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         return json.loads(cp_r.stdout.strip())
 
 
+ALL_BLACK_FRAMEBUFFER_HASH = "fnv1a64-rgb24:2d9ab45bcfc84b25"
+
+
+def _set_perm_flag(buf: bytearray, flag_id: int) -> None:
+    bit = flag_id - 0x65
+    buf[bit // 8] |= 1 << (bit % 8)
+
+
+def _set_chap_flag(buf: bytearray, flag_id: int) -> None:
+    buf[flag_id // 8] |= 1 << (flag_id % 8)
+
+
+def _pack_story_wm(node_id: int) -> bytearray:
+    wm = bytearray(0x24)
+    for b in (2 * node_id, 2 * node_id + 1):
+        wm[b // 8] |= 1 << (b % 8)
+    struct.pack_into("<H", wm, 0x0C, 1 | (node_id << 1))
+    wm[0x1C] = 0x0E
+    return wm
+
+
+def build_m3_choice_suspend_sram(chapter_slug: str, repo_root: Path = REPO_ROOT) -> bytes:
+    """Build a deterministic, checksum-valid Grado epoch-256 Suspend+Backing SRAM image
+    for live ARM7TDMI target-ROM verification of CH-06 CHOICE-RENAIS or CH-08 CHOICE-SALTROAD.
+    Never committed as a binary; synthesized from exact ARM7TDMI SaveBlocks layout."""
+    for sub in ("tools/gba-playtest/tests", "scripts/modernize", "scripts/modernize/tests"):
+        p = str(repo_root / sub)
+        if p not in sys.path:
+            sys.path.insert(0, p)
+    import save_format_tool as sft  # type: ignore[import-not-found]
+    import sram_fixture as sf  # type: ignore[import-not-found]
+    from test_save_format_tool import make_header, make_image  # type: ignore[import-not-found]
+
+    if chapter_slug == "ch06":
+        chapter, node_id, x, y = 7, 6, 17, 6
+        perm_flags = [140, 201, 202, 203, 204, 205, 206]
+        chap_flags: list[int] = []
+        blue_units = [
+            (0x12, 0x47, 17, 6),  # Amelia on Seize waystation
+            (0x04, 0x05, 3, 5),   # Franz
+            (0x06, 0x48, 3, 7),   # Vanessa
+            (0x08, 0x1A, 1, 5),   # Neimi
+            (0x09, 0x0D, 1, 7),   # Colm
+        ]
+        red_units = [(0x93, 0x05, 7, 5)]
+        green_units: list[tuple[int, int, int, int]] = []
+    elif chapter_slug == "ch08":
+        chapter, node_id, x, y = 9, 8, 13, 4
+        perm_flags = [140, 143, 192, 201, 202, 203, 204, 205, 206, 208, 209]
+        chap_flags = [19]  # EVFLAG_TMP(19): Krahl already withdrew
+        blue_units = [(0x12, 0x47, 13, 4)]  # Amelia on Seize customs post
+        red_units = [(0x96, 0x3F, 6, 4)]
+        green_units = [
+            (0x0A, 0x3F, 8, 10),  # Halric alive
+            (0x97, 0x6D, 6, 11),  # Convoy wagon alive
+        ]
+    else:
+        raise M3VerificationError(f"unsupported M3 choice SRAM slug: {chapter_slug!r}")
+
+    gold = 1000
+    meta = sft.build_current_expansion_save_meta(repo_root)
+    meta.compat_epoch = 256
+    meta.build_commit_short = sf.DETERMINISTIC_BUILD_COMMIT_SHORT
+    meta.checksum = 0
+    meta.checksum = meta.computed_checksum()
+    header = make_header(valid=True)
+    image = bytearray(make_image(header, bytearray(meta.pack())))
+    image[0x62] = 0
+    image[0x63] = 1
+    image[0x60:0x62] = sft.checksum16(bytes(image[:0x50])).to_bytes(2, "little")
+
+    perm = bytearray(0x19)
+    _set_perm_flag(perm, 181)  # GRADO_INTERNAL_GUIDE_TRUTH
+    for f in perm_flags:
+        _set_perm_flag(perm, f)
+    chap = bytearray(7)
+    for f in chap_flags:
+        _set_chap_flag(chap, f)
+    wm = _pack_story_wm(node_id)
+
+    game = bytearray(0xDC8)
+    struct.pack_into("<I", game, 0x08, gold)
+    game[0x0C] = 0
+    game[0x0E] = chapter
+    game[0x10] = 1
+    game[0x18] = 1
+    game[0x1B] = 2  # CHAPTER_MODE_EIRIKA
+    game[0x20:0x25] = b"GRADO"
+    game[0x0D6C : 0x0D6C + 0x19] = perm
+    game[0x0D8C : 0x0D8C + 0x24] = wm
+    image[0x3FC4 : 0x3FC4 + 0xDC8] = game
+
+    sus = bytearray(0x1F78)
+    struct.pack_into("<I", sus, 0x08, gold)
+    sus[0x0C] = 0
+    sus[0x0E] = chapter
+    sus[0x0F] = 0  # FACTION_BLUE
+    struct.pack_into("<H", sus, 0x10, 1)
+    sus[0x12] = x
+    sus[0x13] = y
+    sus[0x18] = 1
+    sus[0x1B] = 2  # CHAPTER_MODE_EIRIKA
+    sus[0x20:0x25] = b"GRADO"
+    for idx, (pid, jid, ux, uy) in enumerate(blue_units):
+        off = 0x0084 + idx * 0x34
+        sf._write_debug_suspend_unit(
+            sus, off, pid=pid, jid=jid, level=8, x=ux, y=uy,
+            max_hp=30, pow_=12, skl=12, spd=12, def_=10, res=8, lck=10,
+        )
+        struct.pack_into("<H", sus, off + 0x08, 0x14 | (45 << 8))
+    for idx, (pid, jid, ux, uy) in enumerate(red_units):
+        off = 0x0B14 + idx * 0x34
+        sf._write_debug_suspend_unit(
+            sus, off, pid=pid, jid=jid, level=8, x=ux, y=uy,
+            max_hp=24, pow_=8, skl=8, spd=8, def_=6, res=4, lck=4,
+        )
+    for idx, (pid, jid, ux, uy) in enumerate(green_units):
+        off = 0x153C + idx * 0x34
+        sf._write_debug_suspend_unit(
+            sus, off, pid=pid, jid=jid, level=5, x=ux, y=uy,
+            max_hp=24, pow_=8, skl=8, spd=8, def_=6, res=4, lck=4,
+        )
+    sus[0x1F24 : 0x1F24 + 0x19] = perm
+    sus[0x1F3D : 0x1F3D + 7] = chap
+    sus[0x1F44 : 0x1F44 + 0x24] = wm
+    image[0x204C : 0x204C + 0x1F78] = sus
+
+    sf._write_debug_save_block_info(image, 0, kind=0, offset=0x3FC4, size=0xDC8)
+    sf._write_debug_save_block_info(image, 4, kind=1, offset=0x204C, size=0x1F78)
+    if sft.classify_image(bytes(image), 256) != sft.SAVE_COMPAT_CURRENT:
+        raise M3VerificationError(f"M3 {chapter_slug} suspend SRAM did not classify SAVE_COMPAT_CURRENT")
+    return bytes(image)
+
+
+def _assert_visible_menu_checkpoint(
+    name: str,
+    cp: dict[str, int],
+    fb: str,
+    *,
+    bg_off: str = "0x14c",
+) -> None:
+    if not fb or fb == ALL_BLACK_FRAMEBUFFER_HASH:
+        raise M3VerificationError(f"{name}: framebuffer missing or all-black ({fb!r})")
+    if (cp["0x03003080"] & 0x1300) != 0x1300 or cp["0x030030c6"] != 0:
+        raise M3VerificationError(
+            f"{name}: display not restored visibly (DISPCNT=0x{cp['0x03003080']:04X}, blendY={cp['0x030030c6']})"
+        )
+    if cp[f"gbg0tilemapbuffer+{bg_off}"] == 0 or cp[f"gbg1tilemapbuffer+{bg_off}"] == 0:
+        raise M3VerificationError(
+            f"{name}: menu tilemap not rendered at +{bg_off} "
+            f"(BG0=0x{cp[f'gbg0tilemapbuffer+{bg_off}']:08X}, "
+            f"BG1=0x{cp[f'gbg1tilemapbuffer+{bg_off}']:08X})"
+        )
+
+
+def check_m3_emulator(
+    rom_path: Path,
+    elf_path: Path,
+    *,
+    repo_root: Path = REPO_ROOT,
+) -> dict[str, Any]:
+    """Run live ARM7TDMI libmGBA target-ROM verification on the built 32 MiB primary ROM
+    proving real Proc scheduler, key scanning, StartMenu/RedrawMenu/Menu_OnIdle, and
+    Event10_ModifyEvBit(0x1) across BOTH CH-06 CHOICE-RENAIS and CH-08 CHOICE-SALTROAD:
+    START skip protection, held-A rejection on 3-way & confirm menus, B-blocked on 3-way
+    menu, B-cancel leaving state unset, and fresh-A confirmation + MNC2 transition."""
+    playtest_dir = repo_root / "tools/gba-playtest"
+    if str(playtest_dir) not in sys.path:
+        sys.path.insert(0, str(playtest_dir))
+    import gba_playtest  # type: ignore[import-not-found]
+    import probe_bindings  # type: ignore[import-not-found]
+
+    if not rom_path.is_file() or not elf_path.is_file():
+        raise M3VerificationError(f"missing ROM or ELF: {rom_path} / {elf_path}")
+
+    resolver = probe_bindings.ElfSymbolResolver(elf_path)
+    m3_dir = repo_root / "examples/restoration-of-grado/m3"
+
+    with tempfile.TemporaryDirectory(prefix="grado-m3-emu-") as td_str:
+        td = Path(td_str)
+
+        def run_scen(slug: str, scen_name: str) -> tuple[dict[str, dict[str, int]], dict[str, str]]:
+            sram_path = td / f"{slug}.sav"
+            sram_path.write_bytes(build_m3_choice_suspend_sram(slug, repo_root))
+            sp = m3_dir / f"scenarios/{scen_name}.json"
+            fp = m3_dir / f"fingerprints/{scen_name}.json"
+            scen = gba_playtest.load_scenario(sp, symbol_resolver=resolver)
+            expected = json.loads(fp.read_text(encoding="utf-8"))
+            actual = gba_playtest.capture(rom_path, scen, sram_image=sram_path)
+            diffs = gba_playtest.compare_fingerprints(expected, actual, policy="behavior")
+            if diffs:
+                raise M3VerificationError(
+                    f"M3 target-ROM scenario {scen_name} behavior mismatch: {'; '.join(diffs[:5])}"
+                )
+            probes_by_cp = {
+                c["name"]: {pr["address"].lower(): int(pr["value"], 0) for pr in c["probes"]}
+                for c in actual["checkpoints"]
+            }
+            fbs_by_cp = {c["name"]: str(c.get("framebuffer_hash", "")) for c in actual["checkpoints"]}
+            return probes_by_cp, fbs_by_cp
+
+        # 1. CH-06 CHOICE-RENAIS live ARM7TDMI verification
+        c6, fb6 = run_scen("ch06", "grado-m3-ch06-choice-renais")
+        r6 = c6["ch06_resumed_on_station"]
+        h6 = c6["ch06_held_a_start_no_commit"]
+        b6 = c6["ch06_b_blocked_on_choice"]
+        p6 = c6["ch06_pending_held_a_confirm_no_commit"]
+        x6 = c6["ch06_after_b_cancel_back"]
+        l6 = c6["ch06_pending_limited"]
+        f6 = c6["ch06_confirmed_limited_to_ch07"]
+        _assert_visible_menu_checkpoint("ch06_held_a_start_no_commit", h6, fb6["ch06_held_a_start_no_commit"])
+        _assert_visible_menu_checkpoint("ch06_b_blocked_on_choice", b6, fb6["ch06_b_blocked_on_choice"])
+        _assert_visible_menu_checkpoint(
+            "ch06_pending_held_a_confirm_no_commit",
+            p6,
+            fb6["ch06_pending_held_a_confirm_no_commit"],
+            bg_off="0x1d4",
+        )
+        _assert_visible_menu_checkpoint("ch06_after_b_cancel_back", x6, fb6["ch06_after_b_cancel_back"])
+        if (
+            r6["gplayst+0x0e"] != 7
+            or r6["gbmmapsize"] != 0x000C0013
+            or r6["gplayst+0x08"] != 1000
+            or h6["sgradoch06pendingrenais+0x00"] != 0
+            or ((h6["0x03005255"] >> 1) & 7) != 0
+            or h6["gplayst+0x08"] != 1000
+            or b6["sgradoch06pendingrenais+0x00"] != 0
+            or ((b6["0x03005255"] >> 1) & 7) != 0
+            or p6["sgradoch06pendingrenais+0x00"] != 1
+            or ((p6["0x03005255"] >> 1) & 7) != 0
+            or p6["gplayst+0x08"] != 1000
+            or (p6["0x03003080"] & 0x1300) != 0x1300
+            or p6["0x030030c6"] != 0
+            or x6["sgradoch06pendingrenais+0x00"] != 0
+            or ((x6["0x03005255"] >> 1) & 7) != 0
+            or x6["gplayst+0x08"] != 1000
+            or l6["sgradoch06pendingrenais+0x00"] != 2
+            or ((l6["0x03005255"] >> 1) & 7) != 0
+            or f6["gplayst+0x0e"] != 8
+            or f6["gbmmapsize"] != 0x000D0011
+            or f6["sgradoch06pendingrenais+0x00"] != 0
+            or ((f6["0x03005255"] >> 1) & 7) != 2
+            or f6["gplayst+0x08"] != 2000
+            or (f6["0x0300525d"] & 0x08) != 0x08
+            or (f6["0x03005268"] & 0x01) != 0x01
+        ):
+            raise M3VerificationError("CH-06 Renais live target-ROM semantic assertion failed")
+
+        # 2. CH-08 CHOICE-SALTROAD live ARM7TDMI verification
+        c8, fb8 = run_scen("ch08", "grado-m3-ch08-choice-saltroad")
+        r8 = c8["ch08_resumed_on_customs"]
+        h8 = c8["ch08_held_a_start_no_commit"]
+        b8 = c8["ch08_b_blocked_on_choice"]
+        p8 = c8["ch08_pending_held_a_confirm_no_commit"]
+        x8 = c8["ch08_after_b_cancel_back"]
+        a8 = c8["ch08_pending_autonomy"]
+        f8 = c8["ch08_confirmed_autonomy_to_ch09"]
+        _assert_visible_menu_checkpoint("ch08_held_a_start_no_commit", h8, fb8["ch08_held_a_start_no_commit"])
+        _assert_visible_menu_checkpoint("ch08_b_blocked_on_choice", b8, fb8["ch08_b_blocked_on_choice"])
+        _assert_visible_menu_checkpoint(
+            "ch08_pending_held_a_confirm_no_commit",
+            p8,
+            fb8["ch08_pending_held_a_confirm_no_commit"],
+            bg_off="0x1d4",
+        )
+        _assert_visible_menu_checkpoint("ch08_after_b_cancel_back", x8, fb8["ch08_after_b_cancel_back"])
+        if (
+            r8["gplayst+0x0e"] != 9
+            or r8["gbmmapsize"] != 0x000E0013
+            or r8["gplayst+0x08"] != 1000
+            or r8["gunitarrayblue+0x20"] != 0
+            or h8["sgradoch08pendingsaltroad+0x00"] != 0
+            or ((h8["0x03005255"] >> 4) & 7) != 0
+            or h8["gplayst+0x08"] != 3000
+            or (h8["gunitarrayblue+0x20"] & 0xFF) != 0x88
+            or b8["sgradoch08pendingsaltroad+0x00"] != 0
+            or ((b8["0x03005255"] >> 4) & 7) != 0
+            or p8["sgradoch08pendingsaltroad+0x00"] != 1
+            or ((p8["0x03005255"] >> 4) & 7) != 0
+            or (p8["0x03003080"] & 0x1300) != 0x1300
+            or p8["0x030030c6"] != 0
+            or x8["sgradoch08pendingsaltroad+0x00"] != 0
+            or ((x8["0x03005255"] >> 4) & 7) != 0
+            or a8["sgradoch08pendingsaltroad+0x00"] != 3
+            or ((a8["0x03005255"] >> 4) & 7) != 0
+            or f8["gplayst+0x0e"] != 10
+            or f8["sgradoch08pendingsaltroad+0x00"] != 0
+            or ((f8["0x03005255"] >> 4) & 7) != 4
+            or ((f8["0x03005255"] >> 1) & 7) != 2
+            or f8["gplayst+0x08"] != 3000
+            or (f8["gunitarrayblue+0x20"] & 0xFF) != 0x88
+            or (f8["0x0300525d"] & 0x20) != 0x20
+            or (f8["0x03005267"] & 0x80) != 0x80
+        ):
+            raise M3VerificationError("CH-08 Saltroad live target-ROM semantic assertion failed")
+
+    return {
+        "status": "ok",
+        "ch06_renais": {
+            "held_a_start_blocked": True,
+            "b_blocked_on_3way": True,
+            "confirm_held_a_blocked": True,
+            "b_cancel_left_unset": True,
+            "confirmed_onehot": 2,
+            "final_gold": 2000,
+            "envoy_safe": 1,
+            "next_chapter": 8,
+            "next_map_size": [17, 13],
+        },
+        "ch08_saltroad": {
+            "held_a_start_blocked": True,
+            "b_blocked_on_3way": True,
+            "confirm_held_a_blocked": True,
+            "b_cancel_left_unset": True,
+            "confirmed_onehot": 4,
+            "final_gold": 3000,
+            "master_seal_item_id": "0x88",
+            "convoy_safe": 1,
+            "next_chapter": 10,
+        },
+    }
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Restoration of Grado M3 (#331) mid-campaign verifier")
     sub = parser.add_subparsers(dest="cmd", required=True)
     for c in ("check-maps", "check-portraits", "check-roster", "check-native", "check-all"):
         sub.add_parser(c)
+    p_emu = sub.add_parser(
+        "check-m3-emulator",
+        help="Run live ARM7TDMI libmGBA target-ROM CHOICE-RENAIS & CHOICE-SALTROAD scenarios.",
+    )
+    p_emu.add_argument("--rom", type=Path, required=True)
+    p_emu.add_argument("--elf", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
         if args.cmd == "check-maps": res = check_maps()
         elif args.cmd == "check-portraits": res = check_portraits()
         elif args.cmd == "check-roster": res = check_roster()
         elif args.cmd == "check-native": res = check_native()
+        elif args.cmd == "check-m3-emulator": res = check_m3_emulator(args.rom, args.elf)
         else:
             res = {"maps": check_maps(), "portraits": check_portraits(), "roster": check_roster(), "native": check_native()}
     except M3VerificationError as exc:

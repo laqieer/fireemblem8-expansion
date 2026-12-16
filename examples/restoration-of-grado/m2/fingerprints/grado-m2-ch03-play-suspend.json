@@ -1,0 +1,89 @@
+{
+  "checkpoints": [
+    {
+      "frame": 1796,
+      "name": "ch03_turn1_active",
+      "probes": [
+        {
+          "address": "gBmMapSize",
+          "size": 4,
+          "value": "0x000d0011"
+        },
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1,
+          "value": "0x03"
+        },
+        {
+          "address": "gPlaySt+0x10",
+          "size": 2,
+          "value": "0x0001"
+        },
+        {
+          "address": "gUnitArrayBlue+0x08",
+          "size": 1,
+          "value": "0x01"
+        },
+        {
+          "address": "gUnitArrayBlue+0x50",
+          "size": 1,
+          "value": "0x09"
+        }
+      ]
+    },
+    {
+      "frame": 4347,
+      "name": "ch03_banner_faction_baldric_withdrawn",
+      "probes": [
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1,
+          "value": "0x03"
+        },
+        {
+          "address": "gPlaySt+0x10",
+          "size": 2,
+          "value": "0x0002"
+        },
+        {
+          "address": "0x0300525a",
+          "size": 1,
+          "value": "0x07"
+        },
+        {
+          "address": "0x03005266",
+          "size": 1,
+          "value": "0x1c"
+        },
+        {
+          "address": "0x03005267",
+          "size": 1,
+          "value": "0x40"
+        },
+        {
+          "address": "0x03005270",
+          "size": 4,
+          "value": "0x001400c0"
+        }
+      ]
+    },
+    {
+      "frame": 4724,
+      "name": "ch03_suspended",
+      "probes": [
+        {
+          "address": "0x0300525a",
+          "size": 1,
+          "value": "0x07"
+        },
+        {
+          "address": "0x03005267",
+          "size": 1,
+          "value": "0x40"
+        }
+      ]
+    }
+  ],
+  "format_version": 2,
+  "scenario": "grado-m2-ch03-play-suspend"
+}

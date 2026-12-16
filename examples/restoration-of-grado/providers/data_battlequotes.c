@@ -237,7 +237,8 @@ CONST_DATA struct DefeatTalkEnt gDefeatTalkList[] = {
         .route = CHAPTER_MODE_ANY,
         .chapter = CHAPTER_L_2,
         .flag = 0,
-        .msg = GRADO_MSG_SCN_CH02_RETREAT_DUESSEL,
+        .msg = 0,
+        .event = EventScr_GradoCh02_RetreatDuessel,
     },
     {
         .pid = GRADO_CHAR_DUESSEL,
@@ -250,6 +251,13 @@ CONST_DATA struct DefeatTalkEnt gDefeatTalkList[] = {
         .pid = GRADO_CHAR_DUESSEL,
         .route = CHAPTER_MODE_ANY,
         .chapter = CHAPTER_L_4,
+        .flag = 0,
+        .msg = GRADO_MSG_SCN_CH04_RETREAT_DUESSEL,
+    },
+    {
+        .pid = GRADO_CHAR_DUESSEL,
+        .route = CHAPTER_MODE_ANY,
+        .chapter = 0xFF,
         .flag = 0,
         .msg = GRADO_MSG_SCN_CH04_RETREAT_DUESSEL,
     },
@@ -289,6 +297,13 @@ CONST_DATA struct DefeatTalkEnt gDefeatTalkList[] = {
         .msg = GRADO_MSG_SCN_CH04_RETREAT_NATASHA,
     },
     {
+        .pid = GRADO_CHAR_NATASHA,
+        .route = CHAPTER_MODE_ANY,
+        .chapter = 0xFF,
+        .flag = 0,
+        .msg = GRADO_MSG_SCN_CH04_RETREAT_NATASHA,
+    },
+    {
         .pid = GRADO_CHAR_KNOLL,
         .route = CHAPTER_MODE_ANY,
         .chapter = CHAPTER_L_3,
@@ -303,6 +318,13 @@ CONST_DATA struct DefeatTalkEnt gDefeatTalkList[] = {
         .msg = GRADO_MSG_SCN_CH04_RETREAT_KNOLL,
     },
     {
+        .pid = GRADO_CHAR_KNOLL,
+        .route = CHAPTER_MODE_ANY,
+        .chapter = 0xFF,
+        .flag = 0,
+        .msg = GRADO_MSG_SCN_CH04_RETREAT_KNOLL,
+    },
+    {
         .pid = GRADO_CHAR_CORMAG,
         .route = CHAPTER_MODE_ANY,
         .chapter = CHAPTER_L_3,
@@ -313,6 +335,13 @@ CONST_DATA struct DefeatTalkEnt gDefeatTalkList[] = {
         .pid = GRADO_CHAR_CORMAG,
         .route = CHAPTER_MODE_ANY,
         .chapter = CHAPTER_L_4,
+        .flag = 0,
+        .msg = GRADO_MSG_SCN_CH04_RETREAT_CORMAG,
+    },
+    {
+        .pid = GRADO_CHAR_CORMAG,
+        .route = CHAPTER_MODE_ANY,
+        .chapter = 0xFF,
         .flag = 0,
         .msg = GRADO_MSG_SCN_CH04_RETREAT_CORMAG,
     },
@@ -382,6 +411,14 @@ CONST_DATA struct DefeatTalkEnt gDefeatTalkList[] = {
         .msg = GRADO_MSG_SCN_CH02_BATTLE_DRUS_PART3,
     },
     {
+        .pid = GRADO_CHAR_BALDRIC,
+        .route = CHAPTER_MODE_ANY,
+        .chapter = CHAPTER_L_3,
+        .flag = 0,
+        .msg = 0,
+        .event = EventScr_GradoCh03_BaldricWithdraw,
+    },
+    {
         .pid = GRADO_CHAR_BOSS_CH04_HAGEN,
         .route = CHAPTER_MODE_ANY,
         .chapter = CHAPTER_L_4,
@@ -408,6 +445,7 @@ CONST_DATA struct DefeatTalkEnt gDefeatTalkList[] = {
     { .pid = GRADO_CHAR_BALDRIC,          .route = CHAPTER_MODE_ANY, .chapter = GRADO_CHAPTER_CH13, .flag = EVFLAG_DEFEAT_BOSS, .msg = GRADO_MSG_SCN_CH13_BATTLE_BALDRIC_DEFEAT },
     { .pid = GRADO_CHAR_BOSS_CH14_VOSK,   .route = CHAPTER_MODE_ANY, .chapter = GRADO_CHAPTER_CH14, .flag = EVFLAG_DEFEAT_BOSS, .msg = GRADO_MSG_SCN_CH14_BATTLE_VOSK_DEFEAT },
     { .pid = GRADO_CHAR_BOSS_CH15_HOLK,   .route = CHAPTER_MODE_ANY, .chapter = GRADO_CHAPTER_CH15, .flag = EVFLAG_DEFEAT_BOSS, .msg = GRADO_MSG_SCN_CH15_BATTLE_HOLK_DEFEAT },
+    { .pid = GRADO_CHAR_CH15_ENVOY,       .route = CHAPTER_MODE_ANY, .chapter = GRADO_CHAPTER_CH15, .flag = EVFLAG_GAMEOVER,    .msg = 0, .event = EventScr_GradoCh15_GameOverEnvoy },
     { .pid = GRADO_CHAR_WEISS,            .route = CHAPTER_MODE_ANY, .chapter = GRADO_CHAPTER_CH16, .flag = EVFLAG_DEFEAT_BOSS, .msg = GRADO_MSG_SCN_CH16_BATTLE_WEISS_DEFEAT },
     /* M6 defeat entries: CH-17 Roderich wounded retreat, CH-18 Roderich/Lund final, CH-FINAL BOSS-DREAM seal. */
     { .pid = GRADO_CHAR_RODERICH,         .route = CHAPTER_MODE_ANY, .chapter = GRADO_CHAPTER_CH17, .flag = 0,                  .msg = 0, .event = EventScr_GradoCh17_RoderichWithdraw },

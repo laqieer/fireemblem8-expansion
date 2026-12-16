@@ -63,8 +63,22 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     msg_ids = _load_grado_msg_ids(repo_root)
     cls_bases = _load_class_bases(repo_root)
 
+    # Strip inherited stock FE8 supportData across all 256 rows until M7 (#335)
+    # authors complete reciprocal Grado support tables, preventing asymmetric
+    # UnitKill -> InitUnitsupports writes to other->supports[-1] (src/bmreliance.c).
+    for row in stock["characters"]:
+        row.pop("supportData", None)
+
     by_id = {row["character"]: row for row in stock["characters"] if "character" in row}
     by_cid = {row["characterId"]: row for row in stock["characters"] if "characterId" in row}
+
+    # Disable all inherited vanilla FE8 supports until Restoration of Grado's own
+    # authored support conversations (#322/#323) are wired: stock gSupportTalkList
+    # remains linked, so leaving supportData on either side (e.g. Reva=CHARACTER_ROSS
+    # or Amelia=CHARACTER_AMELIA) would either trigger vanilla Ross-Amelia (0x0CBF)
+    # or cause asymmetric supports[-1] writes in src/bmreliance.c.
+    for row in stock["characters"]:
+        row.pop("supportData", None)
 
     # 1. Core 5 (CH00/CH02 active: Amelia, Duessel, Natasha, Knoll).
     amelia = by_id["CHARACTER_AMELIA"]
@@ -281,25 +295,30 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     hagen = by_id["CHARACTER_BAZBA"]
     hagen["nameTextId"] = msg_ids["UI-NAME-BOSS-CH04-HAGEN"]
     hagen["descTextId"] = msg_ids["UI-DESC-BOSS-CH04-HAGEN"]
-    hagen["defaultClass"] = "CLASS_MERCENARY"
+    hagen["defaultClass"] = "CLASS_FIGHTER"
     hagen["portrait"] = 51
-    hagen["baseLevel"] = 8
+    hagen["baseLevel"] = 9
     hagen["base"] = _personal_base(
-        {"hp": 31, "pow": 11, "skl": 11, "spd": 11, "lck": 4, "def": 9, "res": 3, "con": 11},
-        cls_bases["CLASS_MERCENARY"],
+        {"hp": 36, "pow": 12, "skl": 7, "spd": 7, "lck": 3, "def": 5, "res": 1, "con": 15},
+        cls_bases["CLASS_FIGHTER"],
     )
-    hagen["baseRanks"] = {"ITYPE_SWORD": "WPN_EXP_C"}
+    hagen["baseRanks"] = {"ITYPE_AXE": "WPN_EXP_C"}
     hagen["attributes"] = ["CA_BOSS"]
 
-    for civ_key in ("CHARACTER_KLIMT", "CHARACTER_DARA", "CHARACTER_ISMAIRE", "CHARACTER_HAYDEN"):
+    for civ_key, civ_class in (
+        ("CHARACTER_KLIMT", "CLASS_CIVILIAN_F2"),
+        ("CHARACTER_DARA", "CLASS_CIVILIAN_M2"),
+        ("CHARACTER_ISMAIRE", "CLASS_CIVILIAN_F2"),
+        ("CHARACTER_HAYDEN", "CLASS_CIVILIAN_M2"),
+    ):
         civ = by_id[civ_key]
         civ["nameTextId"] = msg_ids["UI-NAME-NPC-CH04-CIVILIAN"]
         civ["descTextId"] = msg_ids["UI-DESC-NPC-CH04-CIV"]
-        civ["defaultClass"] = "CLASS_CIVILIAN_F2"
+        civ["defaultClass"] = civ_class
         civ["baseLevel"] = 1
         civ["base"] = _personal_base(
             {"hp": 16, "pow": 0, "skl": 0, "spd": 4, "lck": 5, "def": 1, "res": 1, "con": 5},
-            cls_bases["CLASS_CIVILIAN_F2"],
+            cls_bases[civ_class],
         )
 
     # 5. M3 (CH05 / CH05X / CH06 / CH07 / CH08) Recruits, Bosses, NPCs, & Krahl.
@@ -317,7 +336,6 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     vera["baseRanks"] = {"ITYPE_ANIMA": "WPN_EXP_D"}
     vera["growth"] = {"hp": 55, "pow": 50, "skl": 45, "spd": 45, "def": 20, "res": 45, "lck": 35}
     vera["attributes"] = ["CA_FEMALE"]
-    vera.pop("supportData", None)
 
     corbin = by_id["CHARACTER_NOVALA"]
     corbin["nameTextId"] = msg_ids["UI-NAME-BOSS-CH05-CORBIN"]
@@ -371,7 +389,6 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     )
     falk["baseRanks"] = {"ITYPE_LANCE": "WPN_EXP_C"}
     falk["growth"] = {"hp": 80, "pow": 50, "skl": 40, "spd": 40, "def": 40, "res": 15, "lck": 25}
-    falk.pop("supportData", None)
 
     oran = by_id["CHARACTER_AIAS"]
     oran["nameTextId"] = msg_ids["UI-NAME-NPC-CH07-ORAN"]
@@ -411,7 +428,6 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     )
     halric["baseRanks"] = {"ITYPE_AXE": "WPN_EXP_D"}
     halric["growth"] = {"hp": 85, "pow": 55, "skl": 35, "spd": 35, "def": 25, "res": 15, "lck": 25}
-    halric.pop("supportData", None)
 
     krahl = by_id["CHARACTER_GHEB"]
     krahl["nameTextId"] = msg_ids["UI-NAME-CHAR-KRAHL"]
@@ -522,7 +538,82 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     holk["baseRanks"] = {"ITYPE_AXE": "WPN_EXP_A", "ITYPE_BOW": "WPN_EXP_C"}
     holk["attributes"] = ["CA_BOSS"]
 
-    # 8. M6 (CH17..CH-FINAL) BOSS-DREAM (authorized baseline HP72/Pow24/Skl20/Spd18/Lck0/Def22/Res22/Con20) + NPC identities.
+    # 8. M6 (CH17..CH-FINAL) five fallen-general phantoms, BOSS-DREAM (authorized baseline HP72/Pow24/Skl20/Spd18/Lck0/Def22/Res22/Con20), & NPC identities.
+    phantom_valter = by_id["CHARACTER_ORSON_CH5X"]
+    phantom_valter["nameTextId"] = msg_ids["UI-NAME-PHANTOM-VALTER"]
+    phantom_valter["descTextId"] = msg_ids["UI-DESC-PHANTOM-VALTER"]
+    phantom_valter["defaultClass"] = "CLASS_WYVERN_KNIGHT"
+    phantom_valter["portrait"] = 147  # portrait_Wyvern_Knight_card (non-colliding)
+    phantom_valter["miniPortrait"] = 4
+    phantom_valter["affinity"] = "UNIT_AFFIN_ICE"
+    phantom_valter["baseLevel"] = 13
+    phantom_valter["base"] = _personal_base(
+        {"hp": 45, "pow": 19, "skl": 17, "spd": 17, "lck": 3, "def": 13, "res": 12, "con": 11},
+        cls_bases["CLASS_WYVERN_KNIGHT"],
+    )
+    phantom_valter["baseRanks"] = {"ITYPE_LANCE": "WPN_EXP_A"}
+    phantom_valter["attributes"] = ["CA_BOSS"]
+
+    phantom_selena = by_id["CHARACTER_SELENA"]
+    phantom_selena["nameTextId"] = msg_ids["UI-NAME-PHANTOM-SELENA"]
+    phantom_selena["descTextId"] = msg_ids["UI-DESC-PHANTOM-SELENA"]
+    phantom_selena["defaultClass"] = "CLASS_MAGE_KNIGHT_F"
+    phantom_selena["portrait"] = 149  # portrait_Mage_Knight_card (non-colliding; slot 63 is Elna)
+    phantom_selena["miniPortrait"] = 4
+    phantom_selena["affinity"] = "UNIT_AFFIN_THUNDER"
+    phantom_selena["baseLevel"] = 13
+    phantom_selena["base"] = _personal_base(
+        {"hp": 38, "pow": 14, "skl": 13, "spd": 16, "lck": 10, "def": 11, "res": 17, "con": 6},
+        cls_bases["CLASS_MAGE_KNIGHT_F"],
+    )
+    phantom_selena["baseRanks"] = {"ITYPE_ANIMA": "WPN_EXP_A", "ITYPE_STAFF": "WPN_EXP_B"}
+    phantom_selena["attributes"] = ["CA_FEMALE", "CA_BOSS"]
+
+    phantom_caellach = by_id["CHARACTER_ORSON"]
+    phantom_caellach["nameTextId"] = msg_ids["UI-NAME-PHANTOM-CAELLACH"]
+    phantom_caellach["descTextId"] = msg_ids["UI-DESC-PHANTOM-CAELLACH"]
+    phantom_caellach["defaultClass"] = "CLASS_HERO"
+    phantom_caellach["portrait"] = 145  # portrait_Hero_card (non-colliding)
+    phantom_caellach["miniPortrait"] = 4
+    phantom_caellach["affinity"] = "UNIT_AFFIN_THUNDER"
+    phantom_caellach["baseLevel"] = 13
+    phantom_caellach["base"] = _personal_base(
+        {"hp": 47, "pow": 19, "skl": 14, "spd": 13, "lck": 14, "def": 15, "res": 13, "con": 13},
+        cls_bases["CLASS_HERO"],
+    )
+    phantom_caellach["baseRanks"] = {"ITYPE_SWORD": "WPN_EXP_A", "ITYPE_AXE": "WPN_EXP_A"}
+    phantom_caellach["attributes"] = ["CA_BOSS"]
+
+    phantom_riev = by_id["CHARACTER_MORVA"]
+    phantom_riev["nameTextId"] = msg_ids["UI-NAME-PHANTOM-RIEV"]
+    phantom_riev["descTextId"] = msg_ids["UI-DESC-PHANTOM-RIEV"]
+    phantom_riev["defaultClass"] = "CLASS_BISHOP"
+    phantom_riev["portrait"] = 123  # portrait_Bishop_card (non-colliding)
+    phantom_riev["miniPortrait"] = 4
+    phantom_riev["affinity"] = "UNIT_AFFIN_DARK"
+    phantom_riev["baseLevel"] = 13
+    phantom_riev["base"] = _personal_base(
+        {"hp": 49, "pow": 14, "skl": 21, "spd": 19, "lck": 9, "def": 16, "res": 18, "con": 7},
+        cls_bases["CLASS_BISHOP"],
+    )
+    phantom_riev["baseRanks"] = {"ITYPE_LIGHT": "WPN_EXP_A", "ITYPE_STAFF": "WPN_EXP_A"}
+    phantom_riev["attributes"] = ["CA_BOSS"]
+
+    phantom_glen = by_id["CHARACTER_GLEN"]
+    phantom_glen["nameTextId"] = msg_ids["UI-NAME-PHANTOM-GLEN"]
+    phantom_glen["descTextId"] = msg_ids["UI-DESC-PHANTOM-GLEN"]
+    phantom_glen["defaultClass"] = "CLASS_WYVERN_LORD"
+    phantom_glen["portrait"] = 137  # portrait_Wyvern_Lord_card (non-colliding; slot 75 is Holk)
+    phantom_glen["miniPortrait"] = 4
+    phantom_glen["affinity"] = "UNIT_AFFIN_WIND"
+    phantom_glen["baseLevel"] = 14
+    phantom_glen["base"] = _personal_base(
+        {"hp": 46, "pow": 20, "skl": 17, "spd": 13, "lck": 7, "def": 18, "res": 5, "con": 12},
+        cls_bases["CLASS_WYVERN_LORD"],
+    )
+    phantom_glen["baseRanks"] = {"ITYPE_LANCE": "WPN_EXP_A", "ITYPE_SWORD": "WPN_EXP_A"}
+    phantom_glen["attributes"] = ["CA_BOSS"]
+
     dream = by_id["CHARACTER_LYON_FINAL"]
     dream["nameTextId"] = msg_ids["UI-NAME-BOSS-DREAM"]
     dream["descTextId"] = msg_ids["UI-DESC-BOSS-DREAM"]
@@ -536,9 +627,71 @@ def build_characters_document(repo_root: Path = REPO_ROOT) -> dict:
     dream["baseRanks"] = {"ITYPE_DARK": "WPN_EXP_S", "ITYPE_STAFF": "WPN_EXP_S"}
     dream["attributes"] = ["CA_BOSS"]
 
-    for npc_idx in (0xA9, 0xAC):
-        stock["characters"][npc_idx]["nameTextId"] = msg_ids["UI-NAME-NPC-CH04-CIVILIAN"]
-        stock["characters"][npc_idx]["descTextId"] = msg_ids["UI-DESC-NPC-CH04-CIV"]
+    delegate = by_cid[0xA9]
+    delegate["nameTextId"] = msg_ids["UI-NAME-NPC-CH04-CIVILIAN"]
+    delegate["descTextId"] = msg_ids["UI-DESC-NPC-CH04-CIV"]
+    delegate["miniPortrait"] = 5
+
+    med_npc = by_cid[0xAC]
+    med_npc["nameTextId"] = msg_ids["UI-NAME-NPC-CH04-CIVILIAN"]
+    med_npc["descTextId"] = msg_ids["UI-DESC-NPC-CH04-CIV"]
+    med_npc["defaultClass"] = "CLASS_BISHOP"
+    med_npc["miniPortrait"] = 2
+    med_npc["baseRanks"] = {"ITYPE_STAFF": "WPN_EXP_B"}
+
+    # M5 project-owned NPC identities (0xA0 Refugee, 0xA3 Elwin, 0xA4 Village Rep,
+    # 0xA5 Rausten Envoy, 0xA7 Evacuee) — replaces untouched stock "Enemy" (615) rows.
+    ch13_refugee = by_cid[0xA0]
+    ch13_refugee["nameTextId"] = msg_ids["UI-NAME-NPC-CH04-CIVILIAN"]
+    ch13_refugee["descTextId"] = msg_ids["UI-DESC-NPC-CH04-CIV"]
+    ch13_refugee["defaultClass"] = "CLASS_CIVILIAN_M1"
+    ch13_refugee["baseLevel"] = 1
+
+    elwin = by_cid[0xA3]
+    elwin["nameTextId"] = msg_ids["UI-NAME-NPC-ELWIN"]
+    elwin["descTextId"] = msg_ids["UI-DESC-NPC-ELWIN"]
+    elwin["defaultClass"] = "CLASS_CIVILIAN_M1"
+    elwin["baseLevel"] = 1
+
+    village_rep = by_cid[0xA4]
+    village_rep["nameTextId"] = msg_ids["UI-NAME-NPC-VILLAGE-REP"]
+    village_rep["descTextId"] = msg_ids["UI-DESC-NPC-VILLAGE-REP"]
+    village_rep["defaultClass"] = "CLASS_CIVILIAN_F1"
+    village_rep["baseLevel"] = 1
+    village_rep["attributes"] = ["CA_FEMALE"]
+
+    envoy = by_cid[0xA5]
+    envoy["nameTextId"] = msg_ids["UI-NAME-NPC-ENVOY"]
+    envoy["descTextId"] = msg_ids["UI-DESC-NPC-ENVOY"]
+    envoy["defaultClass"] = "CLASS_BISHOP"
+    envoy["baseLevel"] = 6
+    envoy["baseRanks"] = {"ITYPE_STAFF": "WPN_EXP_B", "ITYPE_LIGHT": "WPN_EXP_C"}
+
+    ch16_evacuee = by_cid[0xA7]
+    ch16_evacuee["nameTextId"] = msg_ids["UI-NAME-NPC-CH04-CIVILIAN"]
+    ch16_evacuee["descTextId"] = msg_ids["UI-DESC-NPC-CH04-CIV"]
+    ch16_evacuee["defaultClass"] = "CLASS_CIVILIAN_M1"
+    ch16_evacuee["baseLevel"] = 1
+
+    # M4 friendly objective NPCs (0x98 Doctor, 0x9A Witness, 0x9C Grain Wagon):
+    # replace inherited stock nameTextId=615 ("Enemy") and bandit miniPortrait.
+    for npc_cid, name_seg in (
+        (0x98, "UI-NAME-NPC-CH09-DOCTOR"),
+        (0x9A, "UI-NAME-NPC-CH10-WITNESS"),
+        (0x9C, "UI-NAME-NPC-CH11-WAGON"),
+    ):
+        npc_row = by_cid[npc_cid]
+        npc_row["nameTextId"] = msg_ids[name_seg]
+        npc_row["descTextId"] = msg_ids["UI-DESC-NPC-CH04-CIV"]
+        npc_row["defaultClass"] = "CLASS_CIVILIAN_M1"
+        npc_row["miniPortrait"] = 5
+
+    # CH-08 friendly supply convoy wagon (slot 0x97): replace stock "Enemy" nameTextId=615.
+    convoy = by_cid[0x97]
+    convoy["nameTextId"] = msg_ids["UI-NAME-NPC-CH08-CONVOY"]
+    convoy["descTextId"] = msg_ids["UI-DESC-NPC-CH08-CONVOY"]
+    convoy["defaultClass"] = "CLASS_CIVILIAN_M1"
+    convoy["miniPortrait"] = 5
 
     # 9. M7 (#335): bind authoritative SupportData_* strictly to the 26 playable
     # Grado characters and strip stale vanilla supportData from all other 230 rows.

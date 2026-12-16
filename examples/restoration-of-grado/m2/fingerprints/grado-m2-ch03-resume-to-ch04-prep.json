@@ -1,0 +1,109 @@
+{
+  "checkpoints": [
+    {
+      "frame": 1355,
+      "name": "ch03_resumed",
+      "probes": [
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1,
+          "value": "0x03"
+        },
+        {
+          "address": "gPlaySt+0x10",
+          "size": 2,
+          "value": "0x0002"
+        },
+        {
+          "address": "0x0300525a",
+          "size": 1,
+          "value": "0x07"
+        },
+        {
+          "address": "0x03005266",
+          "size": 1,
+          "value": "0x1c"
+        },
+        {
+          "address": "0x03005267",
+          "size": 1,
+          "value": "0x40"
+        },
+        {
+          "address": "0x03005270",
+          "size": 4,
+          "value": "0x001400c0"
+        }
+      ]
+    },
+    {
+      "frame": 8081,
+      "name": "ch04_intro_grado_title",
+      "probes": [
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x00000dac"
+        },
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1,
+          "value": "0x04"
+        },
+        {
+          "address": "0x0300525c",
+          "size": 1,
+          "value": "0xf0"
+        },
+        {
+          "address": "0x06005000",
+          "size": 4,
+          "value": "0x00000000"
+        },
+        {
+          "address": "0x06005110",
+          "size": 4,
+          "value": "0x60000000"
+        },
+        {
+          "address": "0x06005150",
+          "size": 4,
+          "value": "0x00006161"
+        }
+      ]
+    },
+    {
+      "frame": 8771,
+      "name": "ch04_prep_saved",
+      "probes": [
+        {
+          "address": "gBmMapSize",
+          "size": 4,
+          "value": "0x000d0012"
+        },
+        {
+          "address": "gPlaySt+0x08",
+          "size": 4,
+          "value": "0x00000dac"
+        },
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1,
+          "value": "0x04"
+        },
+        {
+          "address": "gPlaySt+0x14",
+          "size": 1,
+          "value": "0x10"
+        },
+        {
+          "address": "0x0300525c",
+          "size": 1,
+          "value": "0xf0"
+        }
+      ]
+    }
+  ],
+  "format_version": 2,
+  "scenario": "grado-m2-ch03-resume-to-ch04-prep"
+}

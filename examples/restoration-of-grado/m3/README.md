@@ -27,13 +27,21 @@ archival builds.
     three-way `CHOICE-RENAIS` (`FULL` +`2,000G`, `LIMITED` +`1,000G`, `DECLINE`
     `0G`) committed idempotently to `GRADO_STATE_RENAIS`.
   - **CH-07 (`GRADO_CHAPTER_CH07 = 8`, `CH07.mar`, 17×13):** Defeat-Boss
-    `BOSS-CH07-DELVIN` `(8,3)`; Cormag-only recruitment of `CHAR-FALK` `(10,8)`
-    (non-Cormag fails); Cormag–Oran `(6,8)` talk stands down the wavering wyvern
-    squadron (`GRADO_FLAG_CH07_GUARD_KEPT`); non-lethal `EventScr_GradoCh07_BaldricWithdraw`
-    bound in `gDefeatTalkList` preserves Baldric even on lethal combat hits.
+    `BOSS-CH07-DELVIN` `(8,3)` (ordered first in `sGradoCh07Enemies` so
+    `GetEnemyBossUnit()` targets Delvin ahead of Oran/Baldric); two
+    `ITEM_BALLISTA_REGULAR` trap emplacements at `(5,2)` and `(11,2)` for the
+    two `CLASS_ARCHER` emplacements (with empty `extraTrapsInHard` so Hard mode
+    never duplicates traps); Cormag-only recruitment of `CHAR-FALK` `(10,8)`
+    (neutral wrong-speaker refusal when Cormag is active, retired-Cormag refusal
+    when `GRADO_STATE_RETREAT_CORMAG != 0`); Cormag–Oran `(6,8)` talk stands
+    down the wavering wyvern squadron (`GRADO_FLAG_CH07_GUARD_KEPT`); non-lethal
+    `EventScr_GradoCh07_BaldricWithdraw` bound in `gDefeatTalkList` preserves
+    Baldric even on lethal combat hits.
   - **CH-08 (`GRADO_CHAPTER_CH08 = 9`, `CH08.mar`, 19×14):** Three-stronghold
-    Salt Road revolt; `CHAR-HALRIC` recruitment `(8,10)`; Village `800G`, Chest
-    `(16,3)` `1,000G`, Customs Treasury `2,000G` + Master Seal; non-lethal
+    Salt Road revolt; `CHAR-HALRIC` recruitment `(8,10)`; project-localized
+    friendly supply convoy wagon (`0x97`, `UI-NAME-NPC-CH08-CONVOY` /
+    `UI-DESC-NPC-CH08-CONVOY`); Village `800G`, Chest `(16,3)` `1,000G`,
+    Customs Treasury `2,000G` + Master Seal; non-lethal
     `EventScr_GradoCh08_KrahlWithdraw` bound in `gDefeatTalkList` preserves Krahl
     for `CH-11`; three-way `CHOICE-SALTROAD` (`SUPPRESS` / `CONCEDE` / `AUTONOMY`)
     committed idempotently to `GRADO_STATE_SALTROAD`.
@@ -41,12 +49,14 @@ archival builds.
   `vera=53`, `corbin=54`, `echo=55`, `selas=57`, `falk=58`, `oran=59`,
   `delvin=60`, `halric=61`, `krahl=62` — strict 128×112 4-bit indexed PNG with
   `tRNS` index-0 transparency and `PLTE == .pal` (`33` total manifest records).
-- **Trilingual localization (`en`/`ja`/`zh-Hans`):** Expanded to **326**
-  AI-LQA-accepted segments (`target_count=327`, `release_target_count=3740`, `0`
-  fallbacks, `0` unresolved, `978/978` native C render probes passing), localized
+- **Trilingual localization (`en`/`ja`/`zh-Hans`):** Expanded to **332**
+  AI-LQA-accepted segments (`target_count=333`, `release_target_count=3746`, `0`
+  fallbacks, `0` unresolved, `996/996` native C render probes passing), localized
   Grado titles for all 10 chapters (`titleId 0..9`), project-authored
-  `descTextId >= 3414` on all remapped M3 characters, and zero inherited stock
-  `supportData` on remapped original Grado recruits.
+  `descTextId >= 3414` on all remapped M3 characters and localized CH-08 convoy
+  name/description (`0x97`, `>= 3414`), and zero inherited stock
+  `supportData` across all 256 character rows (until M7 `#335` authors
+  reciprocal Grado support tables).
 
 ## Dependencies and Conflicts
 
@@ -69,26 +79,50 @@ archival builds.
   1. Run `python3 examples/restoration-of-grado/m3/verify_m3_slice.py check-all`.
   2. Run `python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m3_mid_campaign -v`.
   3. Build the M3 `primary` 32 MiB release ROM:
-     `make expansion-modern-rom MODERN_CONFIG=release FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary MODERN_BUILD_ROOT=build/m3 -j$(nproc)`.
-  4. Verify live ARM7TDMI boot & progression on the built M3 ROM via `verify_m2_slice.py check-m2-emulator`.
+     `make expansion-modern-rom MODERN_CONFIG=release FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=primary -j$(nproc)`.
+  4. Verify live ARM7TDMI boot & progression on the built M3 ROM via
+     `verify_m2_slice.py check-m2-emulator` and live CH-06 `CHOICE-RENAIS` +
+     CH-08 `CHOICE-SALTROAD` target-ROM scenarios (START skip protection, held
+     advance rejection, visible BG0/BG1 menus, B-cancel, fresh A confirmation)
+     via `verify_m3_slice.py check-m3-emulator`.
 - **Observable expected results:**
-  - All 5 M3 maps and all 48 parsed production `UnitDefinition` spawns + 24
-    landmarks validate on walkable `TileConfiguration1` terrain with zero tracked `.bin`.
+  - All 5 M3 maps and all 96 parsed production `UnitDefinition` spawns (full
+    9–10 slot walkable deployment tables + fallbacks + NPCs + enemies +
+    reinforcements) + 24 landmarks validate on walkable `TileConfiguration1`
+    terrain with zero tracked `.bin`.
   - All 9 M3 authored portraits pass 4-bit indexed PNG/`tRNS`/`PLTE == .pal`/manifest checks.
   - Strict-linked native C suite passes all 6 contracts (`TEST-CH05-MAIN`,
     `TEST-CH05X-LOCKED/UNLOCKED`, `TEST-CH05X-MAIN`, `TEST-CH06-MAIN`,
-    `TEST-CH07-MAIN`, `TEST-CH08-MAIN`) including real `StartAvailableTileEvent`
-    scripted chests, lethal Baldric/Krahl defeat events, and `bmsave.c` SRAM persistence.
-  - 32 MiB `primary` ROM admits all 3,740 trilingual targets (`fallback=0`,
-    `unresolved=0`) and boots cleanly in headless `libmGBA`.
-- **Negative controls:** Non-Cormag fails Falk recruitment; CH-05 clear without
-  Lyon's lockbox skips CH-05X (`EVT_SLOT_C == 0`); second Renais/Saltroad choice
-  call preserves first choice idempotently; unauthored `titleId == 10` returns
-  `FALSE`; `FE8_PROJECT=default` excludes all Grado M3 files.
+    `TEST-CH07-MAIN`, `TEST-CH08-MAIN`) executing real `EventScr` bytecode
+    (`ASMC`, `SVAL`, `GIVEITEMTO`, `MNC2`, `BEQ`/`BNE`), real `StartAvailableChestTileEvent`
+    and `StartAvailableTileEvent` scripted chests, casualty/retirement dialogue
+    branches (Franz dead, all envoys lost `ENVOY_SAFE == 0`, Cormag retired
+    CH-07 opening, Halric dead as NPC or after recruitment, CH-08 ending replay
+    one-shot gold + Master Seal), deferred post-combat Baldric/Krahl
+    withdrawals, and `bmsave.c` Normal + Suspend SRAM persistence.
+  - Live headless `libmGBA` execution on the exact 32 MiB `primary` release ROM
+    (`verify_m3_slice.py check-m3-emulator`) proves real ARM7TDMI `Proc`
+    scheduling, key scanning, `StartMenu`/`RedrawMenu`/`Menu_OnIdle`, and
+    `Event10_ModifyEvBit(0x1)` for both CH-06 `CHOICE-RENAIS` and CH-08
+    `CHOICE-SALTROAD`: `START` skip protection, held `A` rejection across both
+    3-way and Yes/No confirm menus, visible non-black BG0/BG1 menus, `B`
+    blocked on 3-way menus, `B` cancel on confirm menus leaving state/gold
+    unset, and fresh `A` confirmation transitioning to CH-07 / CH-09.
+  - Both `FE8_PROJECT_PROFILE=primary` (32 MiB, all 3,746 trilingual targets,
+    `fallback=0`, `unresolved=0`) and `FE8_PROJECT_PROFILE=reference` build and
+    link cleanly with M3 scripted-chest dispatch isolated from `reference`.
+- **Negative controls:** Non-Cormag fails Falk recruitment; all-envoys-lost
+  leaves `GRADO_FLAG_CH06_ENVOY_SAFE == 0` across Normal SRAM save/reload while
+  CH-06 clear succeeds; CH-08 full ending replay grants no duplicate gold or
+  Master Seal; CH-05 clear without Lyon's lockbox skips CH-05X (`EVT_SLOT_C == 0`);
+  second Renais/Saltroad choice call preserves first choice idempotently;
+  unauthored `titleId == 10` returns `FALSE`; `FE8_PROJECT=default` excludes all
+  Grado M3 files.
 - **Save compatibility & cleanup:** Grado schema v1 (`epoch 256`); all tests run
   in temporary directories leaving the checkout clean.
-- **Known limitations:** Full end-to-end live playthrough of CH-05..CH-08 in
-  `libmGBA` is verified incrementally via strict-linked native C execution against
-  real `ch05..ch08_events.c`, `native_flags.c`, `chapter_title.c`, and `bmsave.c`,
-  while live `libmGBA` verifies boot and organic early-campaign progression on
-  the exact 10-chapter M3 ROM.
+- **Known limitations:** Live `libmGBA` verifies boot, organic early-campaign
+  progression, and both CH-06 `CHOICE-RENAIS` & CH-08 `CHOICE-SALTROAD`
+  ending-menu interaction paths on the exact 32 MiB `primary` release ROM;
+  full multi-turn combat playthrough across CH-05..CH-08 is covered via
+  strict-linked native C execution against real `ch05..ch08_events.c`,
+  `native_flags.c`, `chapter_title.c`, and `bmsave.c`.

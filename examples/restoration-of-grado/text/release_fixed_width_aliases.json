@@ -1,0 +1,34 @@
+{
+  "aliases": {
+    "ja": {
+      "character_name_40": {
+        "0x0266": "ナルベ民"
+      },
+      "class_name_64": {},
+      "item_name_56": {
+        "0x03AD": "遠雷"
+      }
+    },
+    "zh-Hans": {
+      "character_name_40": {
+        "0x024E": "古拉残",
+        "0x0251": "卡尔奇兵",
+        "0x0261": "天马传令",
+        "0x0262": "弗雷利兵",
+        "0x0265": "鲁内斯民",
+        "0x0266": "纳露贝民",
+        "0x0268": "损坏墙壁"
+      },
+      "class_name_64": {},
+      "item_name_56": {}
+    }
+  },
+  "kind": "fe8u-fixed-width-display-aliases",
+  "policy": {
+    "aliases_are_surface_specific": true,
+    "canonical_catalog_payloads_unchanged": true,
+    "every_canonical_overflow_requires_alias": true,
+    "non_overflow_aliases_forbidden": true
+  },
+  "schema_version": 1
+}

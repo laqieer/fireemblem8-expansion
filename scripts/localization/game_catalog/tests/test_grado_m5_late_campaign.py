@@ -54,6 +54,7 @@ class TestGradoM5LateCampaign(unittest.TestCase):
         res = self.verifier.check_roster(REPO_ROOT)
         self.assertEqual(res["character_count"], 256)
         self.assertEqual(res["m5_desc_and_portraits_verified"], 3)
+        self.assertEqual(res["m5_npc_identities_verified"], 5)
 
     def test_m5_evaluated_make_profile_isolation(self) -> None:
         m5_files = {
@@ -72,6 +73,90 @@ class TestGradoM5LateCampaign(unittest.TestCase):
         self.assertEqual(res["status"], "ok")
         for expected in ("TEST-CH13-MAIN", "TEST-CH14-MAIN", "TEST-CH15-MAIN", "TEST-CH16-MAIN", "TEST-CHOICE-DUAL"):
             self.assertIn(expected, res["tests"])
+
+    def test_m5_target_rom_baselines_cover_skip_held_a_cancel_confirm_and_baldric_equipability(self) -> None:
+        import json
+
+        m5_dir = REPO_ROOT / "examples/restoration-of-grado/m5"
+        scen_dir = m5_dir / "scenarios"
+        fp_dir = m5_dir / "fingerprints"
+        required = (
+            "grado-m5-ch13-baldric-equipable-live",
+            "grado-m5-ch15-dual-choice-live",
+            "grado-m5-ch15-med-refuse-live",
+        )
+        loaded: dict[str, dict[str, dict[str, int]]] = {}
+        for name in required:
+            self.assertTrue((scen_dir / f"{name}.json").is_file(), f"missing M5 scenario: {name}")
+            fp_path = fp_dir / f"{name}.json"
+            self.assertTrue(fp_path.is_file(), f"missing M5 baseline: {name}")
+            data = json.loads(fp_path.read_text(encoding="utf-8"))
+            self.assertNotIn("rom", data, "behavior baselines must omit ROM identity metadata (#29)")
+            for cp in data.get("checkpoints", []):
+                for pr in cp.get("probes", []):
+                    val = int(pr["value"], 0)
+                    self.assertFalse(
+                        0x08000000 <= val < 0x0A000000,
+                        f"{fp_path.name} checkpoint {cp['name']} pins ROM pointer {pr['value']}",
+                    )
+            loaded[name] = {
+                cp["name"]: {p["address"].lower(): int(p["value"], 0) for p in cp["probes"]}
+                for cp in data["checkpoints"]
+            }
+
+        # CH-13 live native-loader equipability: ROM keeps WPN_EXP_C, live Baldric has WPN_EXP_B for Spear.
+        c13 = loaded["grado-m5-ch13-baldric-equipable-live"]["ch13_opening_loaded"]
+        self.assertEqual(c13["gplayst+0x0e"], 14)
+        self.assertEqual(c13["gcharacterdata+0x0f85"], 0x47)
+        self.assertEqual(c13["gunitarrayred+0xf6"] & 0xFF, 0x1D)
+        self.assertGreaterEqual(c13["gunitarrayred+0x101"], 0x79)
+        self.assertEqual(c13["gunitarrayblue+0x186"] & 0xFF, 0x17)
+        self.assertGreaterEqual(c13["gunitarrayblue+0x191"], 0xB5)
+        self.assertEqual(c13["gunitarraygreen+0x12"], 24)
+
+        # CH-15 live dual-choice: skip exposition, held-A, B-block, pending, B-cancel, fresh confirm on MED & DATA.
+        c15 = loaded["grado-m5-ch15-dual-choice-live"]
+        self.assertEqual(c15["ch15_med_held_a_no_commit"]["sgradoch15pendingmed"], 0)
+        self.assertEqual(c15["ch15_med_held_a_no_commit"]["gplayst+0x08"], 1000)
+        self.assertEqual(c15["ch15_med_pending_before_cancel"]["sgradoch15pendingmed"], 1)
+        self.assertEqual(c15["ch15_med_pending_before_cancel"]["gplayst+0x08"], 1000)
+        self.assertEqual(c15["ch15_med_after_cancel_back"]["sgradoch15pendingmed"], 0)
+        self.assertEqual(c15["ch15_med_after_cancel_back"]["gplayst+0x08"], 1000)
+        self.assertEqual(c15["ch15_med_confirmed_full"]["gplayst+0x08"], 2500)
+        self.assertEqual((c15["ch15_med_confirmed_full"]["0x03005257"] >> 3) & 7, 1)
+        self.assertEqual(c15["ch15_data_held_a_no_commit"]["sgradoch15pendingdata"], 0)
+        self.assertEqual(c15["ch15_data_pending_before_cancel"]["sgradoch15pendingdata"], 1)
+        self.assertEqual(c15["ch15_data_after_cancel_back"]["sgradoch15pendingdata"], 0)
+        d_ok = c15["ch15_data_confirmed_retain"]
+        w_ok = d_ok["0x03005257"] | (d_ok["0x03005258"] << 8)
+        self.assertEqual((w_ok >> 3) & 7, 1)
+        self.assertEqual((w_ok >> 6) & 7, 4)
+
+        # CH-15 live MED=REFUSE closes shop ONLY on fresh confirmation.
+        c15r = loaded["grado-m5-ch15-med-refuse-live"]
+        self.assertEqual((c15r["ch15_refuse_pending_shop_still_open"]["0x03005270"] >> 7) & 1, 1)
+        self.assertEqual((c15r["ch15_refuse_after_cancel_shop_still_open"]["0x03005270"] >> 7) & 1, 1)
+        self.assertEqual((c15r["ch15_refuse_confirmed_shop_closed"]["0x03005270"] >> 7) & 1, 0)
+        self.assertEqual(c15r["ch15_refuse_confirmed_shop_closed"]["gplayst+0x08"], 1000)
+
+    def test_m5_two_speaker_dialogues_activate_left_portrait_before_left_speaker_text(self) -> None:
+        import json
+        import re
+
+        text_dir = REPO_ROOT / "examples/restoration-of-grado/text"
+        left_first_ids = (
+            "SCN-CH13-OPEN-01-TALK",
+            "SCN-CH13-CHOICE-WYVERN-PROMPT",
+            "SCN-CH15-OPEN-01-TALK",
+            "SCN-CH15-CHOICE-MED-PROMPT",
+            "SCN-CH15-CHOICE-DATA-PROMPT",
+            "SCN-CH16-OPEN-01-TALK",
+        )
+        pat = re.compile(r"^\[OpenMidLeft\]\[LoadFace\]\[[^\]]+\]\[OpenMidRight\]\[LoadFace\]\[[^\]]+\]\[OpenMidLeft\]")
+        for loc in ("en", "ja", "zh-Hans"):
+            strings = json.loads((text_dir / f"catalog.{loc}.json").read_text(encoding="utf-8"))["strings"]
+            for seg_id in left_first_ids:
+                self.assertRegex(strings[seg_id], pat, f"{loc}:{seg_id} missing [OpenMidLeft] before left-speaker text")
 
 
 if __name__ == "__main__":

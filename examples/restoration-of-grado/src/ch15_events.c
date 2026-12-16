@@ -63,12 +63,73 @@ static const struct UnitDefinition sGradoCh15Enemies[] = {
 
 static const u16 sGradoCh15VendorItems[] = { ITEM_STAFF_MEND, ITEM_STAFF_PHYSIC, ITEM_STAFF_RESTORE, ITEM_ELIXIR, 0 };
 
+int GradoCh15_IsShopOpen(void)
+{
+    u16 open = 0;
+
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH15_SHOP_OPEN, GRADO_CHAPTER_CH15, &open)
+        == GRADO_STATE_VALUE_VALID && open != 0)
+        return TRUE;
+    return FALSE;
+}
+
+int GradoCh15_IsEnvoyAlive(void)
+{
+    struct Unit * envoy = GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY);
+
+    return (UNIT_IS_VALID(envoy) && (envoy->state & US_DEAD) == 0) ? TRUE : FALSE;
+}
+
+int GradoCh15_IsEnvoyAtTemple(void)
+{
+    struct Unit * envoy = GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY);
+
+    if (!UNIT_IS_VALID(envoy) || (envoy->state & US_DEAD) != 0)
+        return FALSE;
+    if (envoy->xPos >= 14 && envoy->xPos <= 16 && envoy->yPos >= 4 && envoy->yPos <= 6)
+        return TRUE;
+    if ((envoy->state & US_RESCUED) != 0 && envoy->rescue != 0)
+    {
+        struct Unit * carrier = GetUnit(envoy->rescue);
+        if (UNIT_IS_VALID(carrier) && (carrier->state & US_DEAD) == 0
+            && carrier->xPos >= 14 && carrier->xPos <= 16 && carrier->yPos >= 4 && carrier->yPos <= 6)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+int GradoCh15_HasEnvoyArrivedAtTemple(void)
+{
+    u16 safe = 0;
+
+    if (!GradoCh15_IsEnvoyAlive())
+        return FALSE;
+    if (GradoCh15_IsEnvoyAtTemple())
+        return TRUE;
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH15_ENVOY_SAFE, GRADO_CHAPTER_CH15, &safe)
+        == GRADO_STATE_VALUE_VALID && safe != 0)
+        return TRUE;
+    return FALSE;
+}
+
 void GradoCh15_InitOpeningState(void)
 {
+    u16 med = GRADO_RAUSTEN_MED_UNSET;
+
     if (GetUnitFromCharId(GRADO_CHAR_AMELIA) == NULL)
         LoadUnits(sGradoCh15FallbackPlayer);
     if (GetUnitFromCharId(GRADO_CHAR_LARACHEL) == NULL)
         Grado_LoadUnitsSafe(sGradoCh15RaustenJoin);
+    {
+        struct Unit * larachel = GetUnitFromCharId(GRADO_CHAR_LARACHEL);
+        if (UNIT_IS_VALID(larachel) && !(larachel->state & US_DEAD))
+        {
+            if (larachel->ranks[ITYPE_STAFF] < WPN_EXP_C)
+                larachel->ranks[ITYPE_STAFF] = WPN_EXP_C;
+            if (larachel->ranks[ITYPE_LIGHT] < WPN_EXP_C)
+                larachel->ranks[ITYPE_LIGHT] = WPN_EXP_C;
+        }
+    }
     if (GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY) == NULL)
     {
         Grado_LoadUnitsSafe(sGradoCh15Envoy);
@@ -76,11 +137,117 @@ void GradoCh15_InitOpeningState(void)
     }
     if (GetUnitFromCharId(GRADO_CHAR_BOSS_CH15_HOLK) == NULL)
         GradoM4_LoadEnemyUnits(sGradoCh15Enemies, GRADO_CHAPTER_CH15);
-    GradoState_WriteSymbol(GRADO_FLAG_CH15_SHOP_OPEN, GRADO_CHAPTER_CH15, 1);
+    if (GradoState_ReadSymbol(GRADO_STATE_RAUSTEN_MED, GRADO_CHAPTER_CH15, &med) != GRADO_STATE_VALUE_VALID
+        || med != GRADO_RAUSTEN_MED_REFUSE)
+        GradoState_WriteSymbol(GRADO_FLAG_CH15_SHOP_OPEN, GRADO_CHAPTER_CH15, 1);
 
     gPlaySt.xCursor = 2;
     gPlaySt.yCursor = 5;
     SetCursorMapPosition(2, 5);
+}
+
+/* Alive-only check used by mid-chapter negotiation (Turn 2 / Talk to envoy). */
+void GradoCh15_CheckEscortOutcome(void)
+{
+    if (!GradoCh15_IsEnvoyAlive())
+    {
+        ClearFlag(EVFLAG_WIN);
+        SetFlag(EVFLAG_GAMEOVER);
+        GradoState_WriteSymbol(GRADO_FLAG_CH15_ENVOY_SAFE, GRADO_CHAPTER_CH15, 0);
+        gEventSlots[EVT_SLOT_C] = 0;
+        return;
+    }
+    gEventSlots[EVT_SLOT_C] = 1;
+}
+
+/* Turn-9 (after 8 full turns) / ending escort gate: requires the envoy to be alive AND have reached the temple hall. */
+void GradoCh15_CheckEndingEscortArrived(void)
+{
+    if (!GradoCh15_HasEnvoyArrivedAtTemple())
+    {
+        ClearFlag(EVFLAG_WIN);
+        SetFlag(EVFLAG_GAMEOVER);
+        GradoState_WriteSymbol(GRADO_FLAG_CH15_ENVOY_SAFE, GRADO_CHAPTER_CH15, 0);
+        gEventSlots[EVT_SLOT_C] = 0;
+        return;
+    }
+    gEventSlots[EVT_SLOT_C] = 1;
+}
+
+/* DefeatAll escort gate:
+ *   - 2: envoy dead -> Game Over
+ *   - 0: envoy alive but unescorted -> keep chapter active until temple arrival or Turn 9 (8-turn deadline)
+ *   - 1: envoy alive and arrived at temple -> allow chapter victory */
+void GradoCh15_CheckDefeatAllEscort(void)
+{
+    if (!GradoCh15_IsEnvoyAlive())
+    {
+        ClearFlag(EVFLAG_WIN);
+        SetFlag(EVFLAG_GAMEOVER);
+        GradoState_WriteSymbol(GRADO_FLAG_CH15_ENVOY_SAFE, GRADO_CHAPTER_CH15, 0);
+        gEventSlots[EVT_SLOT_C] = 2;
+        return;
+    }
+    if (!GradoCh15_HasEnvoyArrivedAtTemple())
+    {
+        ClearFlag(EVFLAG_WIN);
+        gEventSlots[EVT_SLOT_C] = 0;
+        return;
+    }
+    gEventSlots[EVT_SLOT_C] = 1;
+}
+
+void GradoCh15_CheckPostAction(void)
+{
+    u16 arrived = 0;
+
+    gEventSlots[EVT_SLOT_C] = 0;
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH15_ENVOY_ARRIVE, GRADO_CHAPTER_CH15, &arrived)
+        == GRADO_STATE_VALUE_VALID && arrived != 0)
+    {
+        if (!GradoCh15_IsEnvoyAlive())
+        {
+            ClearFlag(EVFLAG_WIN);
+            SetFlag(EVFLAG_GAMEOVER);
+            GradoState_WriteSymbol(GRADO_FLAG_CH15_ENVOY_SAFE, GRADO_CHAPTER_CH15, 0);
+            gEventSlots[EVT_SLOT_C] = 1;
+        }
+    }
+}
+
+void GradoCh15_CheckTempleArrival(void)
+{
+    int envoyEntering = 0;
+
+    gEventSlots[EVT_SLOT_C] = 0;
+    if (!GradoCh15_IsEnvoyAlive())
+        return;
+    if (!UNIT_IS_VALID(gActiveUnit)
+        || gActiveUnit->xPos < 14 || gActiveUnit->xPos > 16
+        || gActiveUnit->yPos < 4 || gActiveUnit->yPos > 6)
+        return;
+
+    if (gActiveUnit->pCharacterData->number == GRADO_CHAR_CH15_ENVOY)
+    {
+        envoyEntering = 1;
+    }
+    else if (UNIT_FACTION(gActiveUnit) == FACTION_BLUE
+        && (gActiveUnit->state & US_RESCUING) != 0 && gActiveUnit->rescue != 0)
+    {
+        struct Unit * rescued = GetUnit(gActiveUnit->rescue);
+        if (UNIT_IS_VALID(rescued) && rescued->pCharacterData->number == GRADO_CHAR_CH15_ENVOY)
+            envoyEntering = 1;
+    }
+
+    if (envoyEntering)
+    {
+        GradoState_WriteSymbol(GRADO_FLAG_CH15_ENVOY_SAFE, GRADO_CHAPTER_CH15, 1);
+        if (!CheckFlag(EVFLAG_TMP(22)))
+        {
+            SetFlag(EVFLAG_TMP(22));
+            gEventSlots[EVT_SLOT_C] = 1;
+        }
+    }
 }
 
 void GradoCh15_OpenChestPhysic(void)
@@ -209,10 +376,17 @@ int GradoCh15_ConfirmPendingData(int confirmed)
 void GradoCh15_RecordClear(void)
 {
     u16 med = GRADO_RAUSTEN_MED_UNSET, data = GRADO_RAUSTEN_DATA_UNSET, cleared = 0;
-    struct Unit * envoy = GetUnitFromCharId(GRADO_CHAR_CH15_ENVOY);
 
-    if (envoy != NULL && !(envoy->state & US_DEAD))
-        GradoState_WriteSymbol(GRADO_FLAG_CH15_ENVOY_SAFE, GRADO_CHAPTER_CH15, 1);
+    /* Escort failure gate: never record SAFE/CLEAR unless the Rausten envoy is alive and reached the temple. */
+    if (!GradoCh15_HasEnvoyArrivedAtTemple())
+    {
+        ClearFlag(EVFLAG_WIN);
+        SetFlag(EVFLAG_GAMEOVER);
+        GradoState_WriteSymbol(GRADO_FLAG_CH15_ENVOY_SAFE, GRADO_CHAPTER_CH15, 0);
+        return;
+    }
+
+    GradoState_WriteSymbol(GRADO_FLAG_CH15_ENVOY_SAFE, GRADO_CHAPTER_CH15, 1);
 
     if (GradoState_ReadSymbol(GRADO_STATE_RAUSTEN_MED, GRADO_CHAPTER_CH15, &med) != GRADO_STATE_VALUE_VALID
         || med == GRADO_RAUSTEN_MED_UNSET)
@@ -278,6 +452,24 @@ static void GradoCh15_ReadPendingMed(void) { gEventSlots[EVT_SLOT_C] = sGradoCh1
 static void GradoCh15_ReadPendingData(void) { gEventSlots[EVT_SLOT_C] = sGradoCh15PendingData; }
 static void GradoCh15_ReadCommittedMed(void) { u16 v = GRADO_RAUSTEN_MED_LIMITED; GradoState_ReadSymbol(GRADO_STATE_RAUSTEN_MED, GRADO_CHAPTER_CH15, &v); gEventSlots[EVT_SLOT_C] = v; }
 static void GradoCh15_ReadCommittedData(void) { u16 v = GRADO_RAUSTEN_DATA_JOINT; GradoState_ReadSymbol(GRADO_STATE_RAUSTEN_DATA, GRADO_CHAPTER_CH15, &v); gEventSlots[EVT_SLOT_C] = v; }
+static void GradoCh15_CheckMedCommitted(void)
+{
+    u16 v = GRADO_RAUSTEN_MED_UNSET;
+    gEventSlots[EVT_SLOT_C] = (GradoState_ReadSymbol(GRADO_STATE_RAUSTEN_MED, GRADO_CHAPTER_CH15, &v) == GRADO_STATE_VALUE_VALID
+        && v != GRADO_RAUSTEN_MED_UNSET) ? 1u : 0u;
+}
+static void GradoCh15_CheckDataCommitted(void)
+{
+    u16 v = GRADO_RAUSTEN_DATA_UNSET;
+    gEventSlots[EVT_SLOT_C] = (GradoState_ReadSymbol(GRADO_STATE_RAUSTEN_DATA, GRADO_CHAPTER_CH15, &v) == GRADO_STATE_VALUE_VALID
+        && v != GRADO_RAUSTEN_DATA_UNSET) ? 1u : 0u;
+}
+
+CONST_DATA EventScr EventScr_GradoCh15_GameOverEnvoy[] = {
+    ENUF(EVFLAG_WIN)
+    ENUT(EVFLAG_GAMEOVER)
+    ENDA
+};
 
 static CONST_DATA EventScr EventScr_GradoCh15_Opening[] = {
     MUSC(SONG_SHADOW_OF_THE_ENEMY)
@@ -305,9 +497,14 @@ static CONST_DATA EventScr EventScr_GradoCh15_Turn4Omen[] = {
     EVBIT_T(7) ENDA
 };
 
-static CONST_DATA EventScr EventScr_GradoCh15_Ending[] = {
-    MUSC(SONG_VICTORY)
+/* Reusable idempotent dual-choice negotiation sequence:
+ * Can trigger mid-chapter (Talk to envoy / Turn 2 / Temple hall arrival) so REFUSE
+ * immediately closes the (4,2) temple Vendor during the active chapter, AND acts as
+ * an ending fallback if the chapter is cleared before mid-chapter negotiation runs. */
+CONST_DATA EventScr EventScr_GradoCh15_DualChoice[] = {
     /* Sub-choice 1: STATE-RAUSTEN-MED (Natasha leads; independent of Knoll) */
+    ASMC(GradoCh15_CheckMedCommitted)
+    BNE(0x1D, EVT_SLOT_C, EVT_SLOT_0)
     ASMC(GradoCh15_CheckNatRet)
     BNE(0x19, EVT_SLOT_C, EVT_SLOT_0)
     TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH15_CHOICE_MED_PROMPT) TEXTEND REMA
@@ -352,6 +549,8 @@ LABEL(0x1C)
 LABEL(0x1D)
 
     /* Sub-choice 2: STATE-RAUSTEN-DATA (Knoll leads; independent of Natasha) */
+    ASMC(GradoCh15_CheckDataCommitted)
+    BNE(0x2D, EVT_SLOT_C, EVT_SLOT_0)
     ASMC(GradoCh15_CheckKnollRet)
     BNE(0x29, EVT_SLOT_C, EVT_SLOT_0)
     TEXTSTART TEXTSHOW(GRADO_MSG_SCN_CH15_CHOICE_DATA_PROMPT) TEXTEND REMA
@@ -394,25 +593,100 @@ LABEL(0x2B)
 LABEL(0x2C)
     TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH15_CHOICE_DATA_JOINT) TEXTEND REMA
 LABEL(0x2D)
+    ENDA
+};
+
+CONST_DATA EventScr EventScr_GradoCh15_MidNegotiation[] = {
+    ASMC(GradoCh15_CheckEscortOutcome)
+    BNE(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    ENUF(EVFLAG_WIN)
+    ENUT(EVFLAG_GAMEOVER)
+    CALL(EventScr_GameOver)
+    GOTO(0xFF)
+LABEL(0x1)
+    CALL(EventScr_GradoCh15_DualChoice)
+    EVBIT_T(7)
+LABEL(0xFF)
+    ENDA
+};
+
+CONST_DATA EventScr EventScr_GradoCh15_TempleArrival[] = {
+    ASMC(GradoCh15_CheckTempleArrival)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    CALL(EventScr_GradoCh15_DualChoice)
+LABEL(0x1)
+    EVBIT_T(7)
+    ENDA
+};
+
+CONST_DATA EventScr EventScr_GradoCh15_PostAction[] = {
+    ASMC(GradoCh15_CheckPostAction)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    ENUF(EVFLAG_WIN)
+    ENUT(EVFLAG_GAMEOVER)
+    CALL(EventScr_GameOver)
+LABEL(0x1)
+    EVBIT_T(7)
+    ENDA
+};
+
+static CONST_DATA EventScr EventScr_GradoCh15_Ending[] = {
+    ASMC(GradoCh15_CheckEndingEscortArrived)
+    BNE(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    ENUF(EVFLAG_WIN)
+    ENUT(EVFLAG_GAMEOVER)
+    CALL(EventScr_GameOver)
+    GOTO(0xFF)
+LABEL(0x1)
+    MUSC(SONG_VICTORY)
+    CALL(EventScr_GradoCh15_DualChoice)
     ASMC(GradoCh15_RecordClear)
     TUTORIALTEXTBOXSTART TEXTSHOW(GRADO_MSG_SCN_CH15_END_01) TEXTEND REMA
     MNC2(GRADO_CHAPTER_CH16)
+LABEL(0xFF)
+    ENDA
+};
+
+CONST_DATA EventScr EventScr_GradoCh15_DefeatAll[] = {
+    ASMC(GradoCh15_CheckDefeatAllEscort)
+    SVAL(EVT_SLOT_1, 2)
+    BNE(0x1, EVT_SLOT_C, EVT_SLOT_1)
+    ENUF(EVFLAG_WIN)
+    ENUT(EVFLAG_GAMEOVER)
+    CALL(EventScr_GameOver)
+    GOTO(0xFF)
+LABEL(0x1)
+    SVAL(EVT_SLOT_1, 1)
+    BNE(0x2, EVT_SLOT_C, EVT_SLOT_1)
+    CALL(EventScr_GradoCh15_Ending)
+    GOTO(0xFF)
+LABEL(0x2)
+    EVBIT_T(7)
+LABEL(0xFF)
     ENDA
 };
 
 static CONST_DATA EventListScr sGradoCh15TurnEvents[] = {
+    TURN(EVFLAG_TMP(22), EventScr_GradoCh15_MidNegotiation, 2, 0, FACTION_BLUE)
     TURN(0, EventScr_GradoCh15_Turn4Omen, 4, 0, FACTION_BLUE)
-    TURN(0, EventScr_GradoCh15_Ending, 8, 0, FACTION_BLUE)
+    TURN(0, EventScr_GradoCh15_Ending, 9, 0, FACTION_BLUE)
+    END_MAIN
+};
+static CONST_DATA EventListScr sGradoCh15CharEvents[] = {
+    CHAR(EVFLAG_TMP(22), EventScr_GradoCh15_MidNegotiation, 0, GRADO_CHAR_CH15_ENVOY)
     END_MAIN
 };
 static CONST_DATA EventListScr sGradoCh15Empty[] = { END_MAIN };
 static CONST_DATA EventListScr sGradoCh15LocationEvents[] = {
+    Seize(15, 5)
     Vendor(sGradoCh15VendorItems, 4, 2)
     LOCA(EVFLAG_TMP(21), EventScr_GradoCh15_ChestPhysic, 14, 2, TILE_COMMAND_CHEST)
     END_MAIN
 };
 static CONST_DATA EventListScr sGradoCh15MiscEvents[] = {
-    DefeatAll(EventScr_GradoCh15_Ending)
+    AFEV(0, EventScr_GradoCh15_PostAction, 0)
+    AREA(0, EventScr_GradoCh15_TempleArrival, 14, 4, 16, 6)
+    AFEV(0, EventScr_GradoCh15_DefeatAll, EVFLAG_DEFEAT_ALL)
     CauseGameOverIfLordDies
     END_MAIN
 };
@@ -420,7 +694,7 @@ static CONST_DATA u8 sGradoCh15Traps[] = { 0 };
 
 CONST_DATA struct ChapterEventGroup gGradoCh15Events = {
     .turnBasedEvents = sGradoCh15TurnEvents,
-    .characterBasedEvents = sGradoCh15Empty,
+    .characterBasedEvents = sGradoCh15CharEvents,
     .locationBasedEvents = sGradoCh15LocationEvents,
     .miscBasedEvents = sGradoCh15MiscEvents,
     .specialEventsWhenUnitSelected = sGradoCh15Empty,

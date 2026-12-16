@@ -94,7 +94,7 @@ class GradoVisualAssetTests(unittest.TestCase):
                 self.assertTrue((ROOT / f"graphics/portrait/{components['pal']}.agbpal").is_file())
 
     def test_original_early_portrait_packages_generate_complete_valid_components(self):
-        """#325/#534: Four generated early portraits use 0-use slots, 32x4 2D tilesets, and non-overlapping 1-based anchors."""
+        """#325/#330/#534: All 10 generated Grado portraits use valid slots, 32x4 2D tilesets, and non-overlapping 1-based anchors."""
         import struct
 
         def _lz77_decompress(blob):
@@ -132,6 +132,12 @@ class GradoVisualAssetTests(unittest.TestCase):
             "perrin": (112, "GradoPerrin", "GRADO_PERRIN_PORTRAIT", [3, 1], [3, 3]),
             "roderich": (113, "GradoRoderich", "GRADO_RODERICH_PORTRAIT", [3, 1], [3, 3]),
             "ingrid": (108, "GradoIngrid", "GRADO_INGRID_PORTRAIT", [3, 2], [3, 4]),
+            "reva": (9, "GradoReva", "GRADO_REVA_PORTRAIT", [4, 2], [4, 4]),
+            "rein": (15, "GradoRein", "GRADO_REIN_PORTRAIT", [4, 2], [4, 4]),
+            "garr": (50, "GradoGarr", "GRADO_GARR_PORTRAIT", [3, 2], [3, 4]),
+            "hagen": (51, "GradoHagen", "GRADO_HAGEN_PORTRAIT", [3, 1], [3, 3]),
+            "kahn": (52, "GradoKahn", "GRADO_KAHN_PORTRAIT", [3, 2], [3, 4]),
+            "baldric": (56, "GradoBaldric", "GRADO_BALDRIC_PORTRAIT", [3, 1], [3, 3]),
         }
         (ROOT / "build").mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="grado-orig-portraits-", dir=ROOT / "build") as directory:
@@ -440,7 +446,7 @@ class GradoVisualAssetTests(unittest.TestCase):
     def test_map_derivatives_produce_native_configuration_indices(self):
         samples = {
             "CH00": ((0, 0, 1704), (2, 4, 1996), (4, 3, 2492), (14, 5, 2876), (12, 1, 1808)),
-            "CH02": ((0, 0, 2604), (7, 10, 2904), (4, 9, 3328), (14, 1, 2492), (7, 4, 3280)),
+            "CH02": ((0, 0, 2604), (7, 10, 2904), (4, 9, 3280), (14, 1, 2492), (7, 4, 3280)),
         }
         (ROOT / "build").mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="grado-native-maps-", dir=ROOT / "build") as directory:

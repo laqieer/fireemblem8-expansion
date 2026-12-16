@@ -44,17 +44,6 @@ extern CONST_DATA EventListScr EventScr_CommonPrep[];
  *   - 1,500g imperial stipend + 500g Civic House visit = 2,000g; Knoll auto-recruits at clear
  */
 
-static int GradoCh02_IsEasyMode(void)
-{
-    return ((gPlaySt.chapterStateBits & PLAY_FLAG_HARD) == 0
-        && (gPlaySt.chapterStateBits & PLAY_FLAG_TUTORIAL) != 0);
-}
-
-static int GradoCh02_IsHardMode(void)
-{
-    return (gPlaySt.chapterStateBits & PLAY_FLAG_HARD) != 0;
-}
-
 int GradoCh02_IsDuesselActive(void)
 {
     u16 retired = 0;
@@ -361,6 +350,7 @@ static const struct UnitDefinition sGradoCh02EnemyUnitsEasy[] = {
         .classIndex = CLASS_ARCHER,
         .allegiance = FACTION_ID_RED,
         .level = 3,
+        .autolevel = TRUE,
         .xPosition = 5,
         .yPosition = 6,
         .items = { ITEM_BOW_IRON },
@@ -371,6 +361,7 @@ static const struct UnitDefinition sGradoCh02EnemyUnitsEasy[] = {
         .classIndex = CLASS_THIEF,
         .allegiance = FACTION_ID_RED,
         .level = 2,
+        .autolevel = TRUE,
         .xPosition = 10,
         .yPosition = 6,
         .items = { ITEM_SWORD_IRON },
@@ -411,6 +402,7 @@ static const struct UnitDefinition sGradoCh02R1Single[] = {
         .classIndex = CLASS_BRIGAND,
         .allegiance = FACTION_ID_RED,
         .level = 4,
+        .autolevel = TRUE,
         .xPosition = 14,
         .yPosition = 11,
         .items = { ITEM_AXE_IRON },
@@ -425,6 +417,7 @@ static const struct UnitDefinition sGradoCh02R1Normal[] = {
         .classIndex = CLASS_BRIGAND,
         .allegiance = FACTION_ID_RED,
         .level = 4,
+        .autolevel = TRUE,
         .xPosition = 14,
         .yPosition = 11,
         .items = { ITEM_AXE_IRON },
@@ -435,6 +428,7 @@ static const struct UnitDefinition sGradoCh02R1Normal[] = {
         .classIndex = CLASS_BRIGAND,
         .allegiance = FACTION_ID_RED,
         .level = 4,
+        .autolevel = TRUE,
         .xPosition = 13,
         .yPosition = 11,
         .items = { ITEM_AXE_IRON },
@@ -487,6 +481,7 @@ static const struct UnitDefinition sGradoCh02R2Normal[] = {
         .classIndex = CLASS_BRIGAND,
         .allegiance = FACTION_ID_RED,
         .level = 4,
+        .autolevel = TRUE,
         .xPosition = 0,
         .yPosition = 10,
         .items = { ITEM_AXE_IRON },
@@ -497,6 +492,7 @@ static const struct UnitDefinition sGradoCh02R2Normal[] = {
         .classIndex = CLASS_BRIGAND,
         .allegiance = FACTION_ID_RED,
         .level = 4,
+        .autolevel = TRUE,
         .xPosition = 0,
         .yPosition = 11,
         .items = { ITEM_AXE_IRON },
@@ -609,8 +605,8 @@ void GradoCh02_InitOpeningState(void)
         LoadUnits(sGradoCh02NpcUnits);
     if (GetUnitFromCharId(GRADO_CHAR_BOSS_CH02_DRUS) == NULL)
     {
-        LoadUnits(sGradoCh02WaveringUnits);
-        LoadUnits(GradoCh02_IsEasyMode()
+        Grado_LoadEnemyUnits(sGradoCh02WaveringUnits);
+        Grado_LoadEnemyUnits(Grado_IsEasyMode()
             ? sGradoCh02EnemyUnitsEasy
             : sGradoCh02EnemyUnitsNormal);
     }
@@ -623,7 +619,7 @@ void GradoCh02_InitOpeningState(void)
 void GradoCh02_RecordRoderichSeenAndOmen(void)
 {
     if (GetUnitFromCharId(GRADO_CHAR_RODERICH) == NULL && !CheckFlag(EVFLAG_TMP(15)))
-        LoadUnits(sGradoCh02RoderichGroup);
+        Grado_LoadEnemyUnits(sGradoCh02RoderichGroup);
     GradoState_WriteSymbol(GRADO_FLAG_CH02_RODERICH_SEEN, CHAPTER_L_2, 1);
     GradoState_WriteSymbol(GRADO_FLAG_CH02_OMEN, CHAPTER_L_2, 1);
 }
@@ -783,9 +779,9 @@ void GradoCh02_SpawnReinforceWave1(void)
     if (GradoState_ReadSymbol(GRADO_STATE_LEGITIMACY, CHAPTER_L_2, &leg) != GRADO_STATE_VALUE_VALID)
         leg = GRADO_LEGITIMACY_COUNCIL;
 
-    if (leg == GRADO_LEGITIMACY_CENTRAL || GradoCh02_IsEasyMode())
+    if (leg == GRADO_LEGITIMACY_CENTRAL || Grado_IsEasyMode())
         Grado_LoadUnitsSafe(sGradoCh02R1Single);
-    else if (GradoCh02_IsHardMode())
+    else if (Grado_IsHardMode())
         Grado_LoadUnitsSafe(sGradoCh02R1Hard);
     else
         Grado_LoadUnitsSafe(sGradoCh02R1Normal);
@@ -803,14 +799,14 @@ void GradoCh02_SpawnReinforceWave2(int turnNumber)
 
     if (turnNumber != 4 && turnNumber != 5)
         return;
-    if (GradoCh02_IsEasyMode() && turnNumber == 5)
+    if (Grado_IsEasyMode() && turnNumber == 5)
         return;
 
     waveFlag = (turnNumber == 4) ? EVFLAG_TMP(17) : EVFLAG_TMP(18);
     if (CheckFlag(waveFlag))
         return;
 
-    if (GradoCh02_IsHardMode())
+    if (Grado_IsHardMode())
         Grado_LoadUnitsSafe(sGradoCh02R2Hard);
     else
         Grado_LoadUnitsSafe(sGradoCh02R2Normal);
@@ -1049,6 +1045,24 @@ static void GradoCh02_SlotCIngridAlive(void)
 {
     gEventSlots[EVT_SLOT_C] = GradoCh02_IsIngridAlive() ? 1 : 0;
 }
+
+CONST_DATA EventScr EventScr_GradoCh02_RetreatDuessel[] = {
+    EVBIT_MODIFY(0x3)
+    ASMC(GradoCh02_SlotCIngridAlive)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    TEXTSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH02_RETREAT_DUESSEL)
+    TEXTEND
+    REMA
+    GOTO(0x2)
+LABEL(0x1)
+    TEXTSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH02_RETREAT_DUESSEL_INGRID_ABSENT)
+    TEXTEND
+    REMA
+LABEL(0x2)
+    ENDA
+};
 
 static void GradoCh02_SlotCLegitimacy(void)
 {

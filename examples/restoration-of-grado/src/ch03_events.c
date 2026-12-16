@@ -41,17 +41,6 @@ extern CONST_DATA EventListScr EventScr_CommonPrep[];
  *   - 1,500G reorganization grant on chapter clear
  */
 
-static int GradoCh03_IsEasyMode(void)
-{
-    return ((gPlaySt.chapterStateBits & PLAY_FLAG_HARD) == 0
-        && (gPlaySt.chapterStateBits & PLAY_FLAG_TUTORIAL) != 0);
-}
-
-static int GradoCh03_IsHardMode(void)
-{
-    return (gPlaySt.chapterStateBits & PLAY_FLAG_HARD) != 0;
-}
-
 static int GradoCh03_IsCoreActive(u8 charId, enum GradoStateSymbol retreatSym)
 {
     u16 retired = 0;
@@ -326,6 +315,7 @@ static const struct UnitDefinition sGradoCh03HoldoutsEasy[] = {
         .classIndex = CLASS_WYVERN_RIDER,
         .allegiance = FACTION_ID_RED,
         .level = 4,
+        .autolevel = TRUE,
         .xPosition = 6,
         .yPosition = 3,
         .items = { ITEM_LANCE_IRON },
@@ -336,6 +326,7 @@ static const struct UnitDefinition sGradoCh03HoldoutsEasy[] = {
         .classIndex = CLASS_WYVERN_RIDER,
         .allegiance = FACTION_ID_RED,
         .level = 4,
+        .autolevel = TRUE,
         .xPosition = 10,
         .yPosition = 3,
         .items = { ITEM_LANCE_IRON },
@@ -346,6 +337,7 @@ static const struct UnitDefinition sGradoCh03HoldoutsEasy[] = {
         .classIndex = CLASS_ARCHER,
         .allegiance = FACTION_ID_RED,
         .level = 5,
+        .autolevel = TRUE,
         .xPosition = 11,
         .yPosition = 4,
         .itemDrop = TRUE,
@@ -387,7 +379,7 @@ static const struct UnitDefinition sGradoCh03HardExtraHoldout[] = {
         .allegiance = FACTION_ID_RED,
         .level = 7,
         .autolevel = TRUE,
-        .xPosition = 6,
+        .xPosition = 7,
         .yPosition = 1,
         .items = { ITEM_LANCE_STEEL },
         .ai = { AI_A_00, AI_B_00, 0, 0 },
@@ -437,9 +429,9 @@ void GradoCh03_InitOpeningState(void)
     if (GetUnitFromCharId(GRADO_CHAR_BALDRIC) == NULL
         && !CheckFlag(EVFLAG_TMP(19)))
     {
-        LoadUnits(sGradoCh03WaveringGroup);
-        LoadUnits(GradoCh03_IsEasyMode() ? sGradoCh03HoldoutsEasy : sGradoCh03HoldoutsNormal);
-        if (GradoCh03_IsHardMode())
+        Grado_LoadEnemyUnits(sGradoCh03WaveringGroup);
+        Grado_LoadEnemyUnits(Grado_IsEasyMode() ? sGradoCh03HoldoutsEasy : sGradoCh03HoldoutsNormal);
+        if (Grado_IsHardMode())
             Grado_LoadUnitsSafe(sGradoCh03HardExtraHoldout);
         if (GradoState_ReadSymbol(GRADO_STATE_LEGITIMACY, CHAPTER_L_3, &leg)
             == GRADO_STATE_VALUE_VALID && leg == GRADO_LEGITIMACY_LOCAL)
@@ -463,6 +455,38 @@ void GradoCh03_RecordOmenFlag(void)
     GradoState_WriteSymbol(GRADO_FLAG_CH03_OMEN, CHAPTER_L_3, 1);
 }
 
+void GradoCh03_CanActiveBlueCaptureBanner(void)
+{
+    if (gActiveUnit != NULL
+        && UNIT_FACTION(gActiveUnit) == FACTION_BLUE
+        && !CheckFlag(EVFLAG_TMP(21)))
+    {
+        SetFlag(EVFLAG_TMP(21));
+        gEventSlots[EVT_SLOT_C] = 1;
+        return;
+    }
+    gEventSlots[EVT_SLOT_C] = 0;
+}
+
+static int GradoCh03_IsBaldricActive(void)
+{
+    struct Unit * baldric;
+
+    if (CheckFlag(EVFLAG_TMP(19)))
+        return FALSE;
+
+    baldric = GetUnitFromCharId(GRADO_CHAR_BALDRIC);
+    if (baldric == NULL || (baldric->state & (US_DEAD | US_NOT_DEPLOYED)) != 0 || baldric->curHP <= 0)
+        return FALSE;
+
+    return TRUE;
+}
+
+static void GradoCh03_SlotCBaldricActive(void)
+{
+    gEventSlots[EVT_SLOT_C] = GradoCh03_IsBaldricActive() ? 1 : 0;
+}
+
 /*
  * Batch faction flip for the wavering wyvern squad {X3, X4, Kahn}.
  *   - Idempotent: repeat calls do NOT double-count GRADO_FLAG_CH03_WYVERN_KEPT.
@@ -470,12 +494,17 @@ void GradoCh03_RecordOmenFlag(void)
  *   - If Kahn is alive, converts surviving {X3, X4, Kahn} out of combat and writes exact
  *     cardinality (1..3) to GRADO_FLAG_CH03_WYVERN_KEPT, sets GRADO_FLAG_CH03_FACTION,
  *     and triggers Baldric's withdrawal condition (1).
+ *   - Slot outputs for event scripts:
+ *       EVT_SLOT_C = kept count (0..3, idempotent)
+ *       EVT_SLOT_7 = 1 if this call resolved the switch for the first time, 0 if already resolved
+ *       EVT_SLOT_8 = 1 if Baldric was still active on the map and withdrew during this call, 0 otherwise
  */
 int GradoCh03_ApplyFactionSwitch(void)
 {
     struct Unit * kahn;
     u16 alreadyFlipped = 0;
     u16 kept = 0;
+    int baldricWasActive;
     int i;
 
     if (GradoState_ReadSymbol(GRADO_FLAG_CH03_FACTION, CHAPTER_L_3, &alreadyFlipped)
@@ -485,18 +514,24 @@ int GradoCh03_ApplyFactionSwitch(void)
         if (GradoState_ReadSymbol(GRADO_FLAG_CH03_WYVERN_KEPT, CHAPTER_L_3, &prevKept)
             == GRADO_STATE_VALUE_VALID)
             kept = prevKept;
+        gEventSlots[EVT_SLOT_7] = 0;
+        gEventSlots[EVT_SLOT_8] = 0;
         gEventSlots[EVT_SLOT_C] = kept;
         return (int)kept;
     }
 
     kahn = GetUnitFromCharId(GRADO_CHAR_NPC_CH03_KAHN);
-    if (kahn == NULL || (kahn->state & US_DEAD) != 0)
+    if (kahn == NULL || (kahn->state & (US_DEAD | US_NOT_DEPLOYED)) != 0 || kahn->curHP <= 0)
     {
         GradoState_WriteSymbol(GRADO_FLAG_CH03_FACTION, CHAPTER_L_3, 1);
         GradoState_WriteSymbol(GRADO_FLAG_CH03_WYVERN_KEPT, CHAPTER_L_3, 0);
+        gEventSlots[EVT_SLOT_7] = 1;
+        gEventSlots[EVT_SLOT_8] = 0;
         gEventSlots[EVT_SLOT_C] = 0;
         return 0;
     }
+
+    baldricWasActive = GradoCh03_IsBaldricActive();
 
     for (i = FACTION_RED + 1; i < FACTION_PURPLE; i++)
     {
@@ -515,6 +550,8 @@ int GradoCh03_ApplyFactionSwitch(void)
     GradoState_WriteSymbol(GRADO_FLAG_CH03_FACTION, CHAPTER_L_3, 1);
     GradoState_WriteSymbol(GRADO_FLAG_CH03_WYVERN_KEPT, CHAPTER_L_3, kept);
     GradoCh03_WithdrawBaldric();
+    gEventSlots[EVT_SLOT_7] = 1;
+    gEventSlots[EVT_SLOT_8] = baldricWasActive ? 1 : 0;
     gEventSlots[EVT_SLOT_C] = kept;
     return (int)kept;
 }
@@ -523,25 +560,49 @@ void GradoCh03_WithdrawBaldric(void)
 {
     struct Unit * baldric = GetUnitFromCharId(GRADO_CHAR_BALDRIC);
 
-    if (baldric != NULL)
+    /* During a battle defeat event, leave pCharacterData intact until
+     * BattleApplyGameStateUpdates/KillUnitOnCombatDeath finishes cleanup. */
+    if (baldric != NULL && !BattleEventEngineExists())
         ClearUnit(baldric);
     SetFlag(EVFLAG_TMP(19));
     GradoState_WriteSymbol(GRADO_FLAG_CH03_BALDRIC_GONE, CHAPTER_L_3, 1);
 }
 
+static void GradoCh03_SlotCBaldricNeedsWithdraw(void)
+{
+    gEventSlots[EVT_SLOT_C] = CheckFlag(EVFLAG_TMP(19)) ? 0 : 1;
+}
+
+CONST_DATA EventScr EventScr_GradoCh03_BaldricWithdraw[] = {
+    EVBIT_MODIFY(0x3)
+    ASMC(GradoCh03_SlotCBaldricNeedsWithdraw)
+    BEQ(0x0, EVT_SLOT_C, EVT_SLOT_0)
+    TEXTSTART
+    TEXTSHOW(GRADO_MSG_SCN_CH03_BALDRIC_WITHDRAW)
+    TEXTEND
+    REMA
+    ASMC(GradoCh03_WithdrawBaldric)
+LABEL(0x0)
+    ENDA
+};
+
 void GradoCh03_CheckBaldricWithdraw(void)
 {
     struct Unit * baldric;
-    int threshold = GradoCh03_IsEasyMode() ? 14 : 10;
+    int threshold = Grado_IsEasyMode() ? 14 : 10;
 
     gEventSlots[EVT_SLOT_C] = 0;
     if (CheckFlag(EVFLAG_TMP(19)))
         return;
 
     baldric = GetUnitFromCharId(GRADO_CHAR_BALDRIC);
-    if (baldric == NULL || (baldric->state & US_DEAD) != 0
-        || baldric->curHP <= threshold
-        || gPlaySt.chapterTurnNumber >= 8)
+    if (baldric == NULL || (baldric->state & (US_DEAD | US_NOT_DEPLOYED)) != 0 || baldric->curHP <= 0)
+    {
+        GradoCh03_WithdrawBaldric();
+        return;
+    }
+
+    if (baldric->curHP <= threshold || gPlaySt.chapterTurnNumber >= 8)
     {
         GradoCh03_WithdrawBaldric();
         gEventSlots[EVT_SLOT_C] = 1;
@@ -556,7 +617,7 @@ void GradoCh03_SpawnReinforceWave(int turnNumber)
     struct UnitDefinition wave[4];
     int n = 0;
 
-    if (CheckFlag(EVFLAG_TMP(19)))
+    if (!GradoCh03_IsBaldricActive())
         return;
 
     if (turnNumber == 3)      { waveIdx = 0; waveFlag = EVFLAG_TMP(22); }
@@ -564,12 +625,12 @@ void GradoCh03_SpawnReinforceWave(int turnNumber)
     else if (turnNumber == 7) { waveIdx = 2; waveFlag = EVFLAG_TMP(24); }
     else return;
 
-    if (GradoCh03_IsEasyMode() && waveIdx > 0)
+    if (Grado_IsEasyMode() && waveIdx > 0)
         return;
     if (CheckFlag(waveFlag))
         return;
 
-    lvl = 5 + (GradoCh03_IsHardMode() ? (waveIdx * 2) : (GradoCh03_IsEasyMode() ? 0 : waveIdx));
+    lvl = 5 + (Grado_IsHardMode() ? (waveIdx * 2) : (Grado_IsEasyMode() ? 0 : waveIdx));
 
     CpuFill16(0, wave, sizeof(wave));
     wave[n].charIndex = GRADO_CHAR_CH03_HOLDOUT_WYVERN;
@@ -592,7 +653,7 @@ void GradoCh03_SpawnReinforceWave(int turnNumber)
     wave[n].items[0] = ITEM_LANCE_IRON;
     n++;
 
-    if (GradoCh03_IsHardMode())
+    if (Grado_IsHardMode())
     {
         wave[n].charIndex = GRADO_CHAR_CH03_CAMP_ARCHER;
         wave[n].classIndex = CLASS_ARCHER;
@@ -683,30 +744,37 @@ static CONST_DATA EventScr EventScr_GradoCh03_TalkKahn[] = {
     TEXTEND
     REMA
     ASMC(GradoCh03_ApplyFactionSwitch)
+    BEQ(0x1, EVT_SLOT_7, EVT_SLOT_0)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH03_FACTION_SWITCH_ALIVE)
     TEXTEND
     REMA
+    BEQ(0x1, EVT_SLOT_8, EVT_SLOT_0)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH03_BALDRIC_WITHDRAW)
     TEXTEND
     REMA
+LABEL(0x1)
     EVBIT_T(7)
     ENDA
 };
 
 static CONST_DATA EventScr EventScr_GradoCh03_CaptureBanner[] = {
+    ASMC(GradoCh03_CanActiveBlueCaptureBanner)
+    BEQ(0x2, EVT_SLOT_C, EVT_SLOT_0)
     ASMC(GradoCh03_RecordOmenFlag)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH03_OMEN_BANNER)
     TEXTEND
     REMA
     ASMC(GradoCh03_ApplyFactionSwitch)
+    BEQ(0x2, EVT_SLOT_7, EVT_SLOT_0)
     BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     TUTORIALTEXTBOXSTART
     TEXTSHOW(GRADO_MSG_SCN_CH03_FACTION_SWITCH_ALIVE)
     TEXTEND
     REMA
+    BEQ(0x2, EVT_SLOT_8, EVT_SLOT_0)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH03_BALDRIC_WITHDRAW)
     TEXTEND
@@ -723,11 +791,16 @@ LABEL(0x2)
 };
 
 static CONST_DATA EventScr EventScr_GradoCh03_Turn2Warn[] = {
+    CHECK_EVENTID(EVFLAG_TMP(19))
+    BNE(0x1, EVT_SLOT_C, EVT_SLOT_0)
+    ASMC(GradoCh03_SlotCBaldricActive)
+    BEQ(0x1, EVT_SLOT_C, EVT_SLOT_0)
     ASMC(GradoCh03_RecordReinforceWarn)
     TEXTSTART
     TEXTSHOW(GRADO_MSG_SCN_CH03_REINFORCE_WARN)
     TEXTEND
     REMA
+LABEL(0x1)
     EVBIT_T(7)
     ENDA
 };
@@ -791,10 +864,14 @@ static CONST_DATA EventListScr sGradoCh03LocationEvents[] = {
 };
 
 static CONST_DATA EventListScr sGradoCh03MiscEvents[] = {
-    AREA(EVFLAG_TMP(21), EventScr_GradoCh03_CaptureBanner, 8, 2, 8, 2)
+    AREA(0, EventScr_GradoCh03_CaptureBanner, 8, 2, 8, 2)
     DefeatAll(EventScr_GradoCh03_Ending)
     AFEV(0, EventScr_GradoCh03_PostAction, 0)
     CauseGameOverIfLordDies
+    END_MAIN
+};
+
+static CONST_DATA EventListScr sGradoCh03EmptyEvents[] = {
     END_MAIN
 };
 
@@ -805,9 +882,9 @@ CONST_DATA struct ChapterEventGroup gGradoCh03Events = {
     .characterBasedEvents = sGradoCh03CharacterEvents,
     .locationBasedEvents = sGradoCh03LocationEvents,
     .miscBasedEvents = sGradoCh03MiscEvents,
-    .specialEventsWhenUnitSelected = NULL,
-    .specialEventsWhenDestSelected = NULL,
-    .specialEventsAfterUnitMoved = NULL,
+    .specialEventsWhenUnitSelected = sGradoCh03EmptyEvents,
+    .specialEventsWhenDestSelected = sGradoCh03EmptyEvents,
+    .specialEventsAfterUnitMoved = sGradoCh03EmptyEvents,
     .tutorialEvents = NULL,
     .traps = sGradoCh03Traps,
     .extraTrapsInHard = sGradoCh03Traps,

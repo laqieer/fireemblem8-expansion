@@ -392,6 +392,9 @@ Mourners bearing the coffins at[NL]Grado's delayed imperial funeral.[X]
 ## GRADO_MSG_UI_DESC_ENEMY_CH00_RAIDER
 A masked soldier clinging to[NL]the late emperor's old imperial flag.[X]
 
+## GRADO_MSG_SCN_CH02_RETREAT_DUESSEL_INGRID_ABSENT
+[OpenFarLeft][LoadFace][FID_Duessel]In this battle, of all battles...[NL]The commanding hand falters first...[A][NL2]Amelia, give the orders for me.[....][NL]Fewer will listen...[A][NL2]But you must not stop.[A][OpenMidLeft][LoadFace][FID_Amelia]General! I'll hold the line.[....][NL]I won't let the orders stop here.[A][X]
+
 ## GRADO_MSG_UI_TITLE_CH_01
 A Recruit Returns[X]
 
@@ -894,7 +897,7 @@ Ballistae overlook the highland[NL]camp of Glen's former wyvern guard.[A][X]
 [OpenMidLeft][LoadFace][FID_Cormag]Falk, fly under our banner again.[NL]Grado still needs your wings.[A][OpenRight][LoadFace][FID_GradoFalk]If Glen's brother leads the wing,[NL]my lance is yours.[A][X]
 
 ## GRADO_MSG_SCN_CH07_TALK_FALK_FAIL
-[OpenRight][LoadFace][FID_GradoFalk]Where is Cormag? Without Glen's[NL]blood, I take no orders here.[A][OpenMidLeft][LoadFace][FID_Amelia]He couldn't take the field...[NL]I'm sorry we couldn't reach you.[A][X]
+[OpenRight][LoadFace][FID_GradoFalk]Only Cormag can reason with us.[NL]Bring Glen's brother to speak.[A][OpenMidLeft][LoadFace][FID_Amelia]Understood. I will have Cormag[NL]come speak with you himself.[A][X]
 
 ## GRADO_MSG_SCN_CH07_OMEN_GLORY
 At the command tent, a resonance[NL]hums with hollow martial glory.[A][X]
@@ -980,6 +983,24 @@ Local Autonomy granted: Salt Road[NL]towns govern their own trade.[A][X]
 ## GRADO_MSG_SCN_M3_DEATH_HALRIC
 [OpenLeft][LoadFace][FID_GradoHalric]Keep the road open... for the[NL]townsfolk...[A][X]
 
+## GRADO_MSG_SCN_CH06_CHOICE_RENAIS_PROMPT_NO_FRANZ
+The waystation is held, though[NL]Franz fell on the road.[A][NL2]Grado must still decide what[NL]terms to offer Renais.[A][X]
+
+## GRADO_MSG_SCN_CH07_OPEN_01_TALK_CORMAG_RETIRED
+[OpenMidLeft][LoadFace][FID_Amelia]Cormag is retired. Without him, Oran[NL]will not stand down, nor Falk join.[A][NL2]Watch the ballistae and break[NL]Delvin's command line directly![A][X]
+
+## GRADO_MSG_SCN_CH08_CHOICE_SALTROAD_PROMPT_NO_HALRIC
+The customs post is ours, though[NL]Halric fell before victory.[A][NL2]Merchants and workers still await[NL]Grado's Salt Road decree.[A][X]
+
+## GRADO_MSG_SCN_CH07_TALK_FALK_FAIL_CORMAG_RETIRED
+[OpenRight][LoadFace][FID_GradoFalk]Where is Cormag? Without Glen's[NL]blood, I take no orders here.[A][OpenMidLeft][LoadFace][FID_Amelia]He couldn't take the field...[NL]I'm sorry we couldn't reach you.[A][X]
+
+## GRADO_MSG_UI_NAME_NPC_CH08_CONVOY
+Convoy[X]
+
+## GRADO_MSG_UI_DESC_NPC_CH08_CONVOY
+A grain-and-salt supply convoy[NL]bound for Grado's inland towns.[X]
+
 ## GRADO_MSG_UI_TITLE_CH_09
 Ch.9: The White Tents[X]
 
@@ -1032,37 +1053,37 @@ A false resonance phantom mimicking[NL]Prince Lyon and summoning shades.[X]
 Full Public[X]
 
 ## GRADO_MSG_CHOICE_CH10_TRUTH_FULL_CONFIRM
-Release every wartime record[NL]and accept full responsibility?[X]
+Release every wartime record[NL]and accept full responsibility?[A][X]
 
 ## GRADO_MSG_CHOICE_CH10_TRUTH_LIMITED_LABEL
 Limited Truth[X]
 
 ## GRADO_MSG_CHOICE_CH10_TRUTH_LIMITED_CONFIRM
-Publish core facts while keeping[NL]volatile military names sealed?[X]
+Publish core facts while keeping[NL]volatile military names sealed?[A][X]
 
 ## GRADO_MSG_CHOICE_CH10_TRUTH_SEALED_LABEL
 Seal Records[X]
 
 ## GRADO_MSG_CHOICE_CH10_TRUTH_SEALED_CONFIRM
-Seal the Dark Stone testimony[NL]to prevent immediate unrest?[X]
+Seal the Dark Stone testimony[NL]to prevent immediate unrest?[A][X]
 
 ## GRADO_MSG_CHOICE_CH11_RATION_CAPITAL_LABEL
 Feed Capital[X]
 
 ## GRADO_MSG_CHOICE_CH11_RATION_CAPITAL_CONFIRM
-Direct winter grain to the capital[NL]at the expense of outer towns?[X]
+Direct winter grain to the capital[NL]at the expense of outer towns?[A][X]
 
 ## GRADO_MSG_CHOICE_CH11_RATION_FRONTIER_LABEL
 Feed Frontier[X]
 
 ## GRADO_MSG_CHOICE_CH11_RATION_FRONTIER_CONFIRM
-Send grain first to starving outer[NL]regions and tighten capital rations?[X]
+Send grain first to starving outer[NL]regions and tighten capital rations?[A][X]
 
 ## GRADO_MSG_CHOICE_CH11_RATION_EVEN_LABEL
 Split Evenly[X]
 
 ## GRADO_MSG_CHOICE_CH11_RATION_EVEN_CONFIRM
-Divide the surviving grain evenly[NL]across both capital and frontier?[X]
+Divide the surviving grain evenly[NL]across both capital and frontier?[A][X]
 
 ## GRADO_MSG_SCN_CH09_OPEN_01_NARRATION
 Riots erupt outside the white[NL]medical tents as looters eye[A][NL2]the medicine depot.[A][X]
@@ -1199,6 +1220,15 @@ Recovered 1,500 gold from the[NL]southeastern ruin vault.[A][X]
 ## GRADO_MSG_SCN_M4_DEATH_ELNA
 [OpenLeft][LoadFace][FID_GradoElna]Sister Natasha... please tend the[NL]rest of the patients for me...[A][X]
 
+## GRADO_MSG_UI_NAME_NPC_CH09_DOCTOR
+Doctor[X]
+
+## GRADO_MSG_UI_NAME_NPC_CH10_WITNESS
+Witness[X]
+
+## GRADO_MSG_UI_NAME_NPC_CH11_WAGON
+Wagon[X]
+
 ## GRADO_MSG_UI_TITLE_CH_13
 Wyverns No Longer Invade[X]
 
@@ -1281,7 +1311,7 @@ Retain in Grado[X]
 Quakes split the mountain pass.[NL]Wyverns circle trapped refugees.[A][X]
 
 ## GRADO_MSG_SCN_CH13_OPEN_01_TALK
-[OpenMidLeft][LoadFace][FID_Cormag][OpenMidRight][LoadFace][FID_Tana]Cormag: These wings flew for conquest[NL]too long. Today we lift the living.[A][NL][OpenMidRight]Tana: Frelia's skies lend you aid.[NL]Lead the way, Cormag![A][X]
+[OpenMidLeft][LoadFace][FID_Cormag][OpenMidRight][LoadFace][FID_Tana][OpenMidLeft]Cormag: These wings flew for conquest[NL]too long. Today we lift the living.[A][NL][OpenMidRight]Tana: Frelia's skies lend you aid.[NL]Lead the way, Cormag![A][X]
 
 ## GRADO_MSG_SCN_CH13_TANA_JOIN
 Tana swoops in from Frelia's ridge[NL]to aid the mountain rescue![A][X]
@@ -1308,7 +1338,7 @@ Dark resonance hums beneath the peak - [NL]a deeper quake is still coming.[A][X]
 [OpenMidRight][LoadFace][FID_GradoBaldric]Baldric: So the empire really is...[NL]finished... Fly on, Cormag...[A][X]
 
 ## GRADO_MSG_SCN_CH13_CHOICE_WYVERN_PROMPT
-[OpenMidLeft][LoadFace][FID_Cormag][OpenMidRight][LoadFace][FID_Amelia]Cormag: The riders look to us now.[NL]What purpose shall Grado's army serve?[A][X]
+[OpenMidLeft][LoadFace][FID_Cormag][OpenMidRight][LoadFace][FID_Amelia][OpenMidLeft]Cormag: The riders look to us now.[NL]What purpose shall Grado's army serve?[A][X]
 
 ## GRADO_MSG_SCN_CH13_CHOICE_WYVERN_SHIELD
 Grado's wyverns swear an oath as a[NL]civic shield for rescue and relief.[A][X]
@@ -1365,7 +1395,7 @@ From the east come Rausten's envoys,[NL]bearing medicine - and strict conditions
 Rausten's envoys face hostile militia.[NL]Escort them safely to the temple hall.[A][X]
 
 ## GRADO_MSG_SCN_CH15_OPEN_01_TALK
-[OpenMidLeft][LoadFace][FID_LArachel][OpenMidRight][LoadFace][FID_Dozla]L'Arachel: Fear not, good people of[NL]Grado! Aid arrives in radiant style![A][NL][OpenMidRight]Dozla: Gwahaha! Lead the way,[NL]Princess L'Arachel![A][X]
+[OpenMidLeft][LoadFace][FID_LArachel][OpenMidRight][LoadFace][FID_Dozla][OpenMidLeft]L'Arachel: Fear not, good people of[NL]Grado! Aid arrives in radiant style![A][NL][OpenMidRight]Dozla: Gwahaha! Lead the way,[NL]Princess L'Arachel![A][X]
 
 ## GRADO_MSG_SCN_CH15_CHEST
 Secured a Physic staff and 1,200 gold[NL]from the temple supply chest.[A][X]
@@ -1380,7 +1410,7 @@ Even sacred wards tremble - the southern[NL]faultline groans under dark pressure
 [OpenMidRight][LoadFace][FID_GradoHolk]Holk: Mark my words... aid always[NL]comes with chains...[A][X]
 
 ## GRADO_MSG_SCN_CH15_CHOICE_MED_PROMPT
-[OpenMidLeft][LoadFace][FID_Natasha][OpenMidRight][LoadFace][FID_Amelia]Natasha: First, we must set the terms[NL]for Rausten's clerics and medicine.[A][X]
+[OpenMidLeft][LoadFace][FID_Natasha][OpenMidRight][LoadFace][FID_Amelia][OpenMidLeft]Natasha: First, we must set the terms[NL]for Rausten's clerics and medicine.[A][X]
 
 ## GRADO_MSG_SCN_CH15_CHOICE_MED_FULL
 Grado accepts full Rausten medical aid[NL]and open temple supervision (+1,500G).[A][X]
@@ -1392,7 +1422,7 @@ Grado sets bounded medical terms,[NL]sharing supplies under local clinics.[A][X]
 Grado refuses foreign temple oversight;[NL]the temple depot closes its doors.[A][X]
 
 ## GRADO_MSG_SCN_CH15_CHOICE_DATA_PROMPT
-[OpenMidLeft][LoadFace][FID_Knoll][OpenMidRight][LoadFace][FID_Amelia]Knoll: Now the harder covenant - what[NL]becomes of Grado's dark-stone research?[A][X]
+[OpenMidLeft][LoadFace][FID_Knoll][OpenMidRight][LoadFace][FID_Amelia][OpenMidLeft]Knoll: Now the harder covenant - what[NL]becomes of Grado's dark-stone research?[A][X]
 
 ## GRADO_MSG_SCN_CH15_CHOICE_DATA_SURRENDER
 Grado surrenders the sealed research[NL]archives to Rausten's vaults.[A][X]
@@ -1410,7 +1440,7 @@ Before the ink dries, violent tremors[NL]rip open the southern borderlands.[A][X
 A massive aftershock tears three rifts[NL]in the south! Escort all evacuees west![A][X]
 
 ## GRADO_MSG_SCN_CH16_OPEN_01_TALK
-[OpenMidLeft][LoadFace][FID_Cormag][OpenMidRight][LoadFace][FID_Natasha]Cormag: Hold the western exits![NL]Get every family clear of the rockfall![A][NL][OpenMidRight]Natasha: Keep the injured moving![NL]No one gets left behind![A][X]
+[OpenMidLeft][LoadFace][FID_Cormag][OpenMidRight][LoadFace][FID_Natasha][OpenMidLeft]Cormag: Hold the western exits![NL]Get every family clear of the rockfall![A][NL][OpenMidRight]Natasha: Keep the injured moving![NL]No one gets left behind![A][X]
 
 ## GRADO_MSG_SCN_CH16_QUAKE_WARN
 Warning! The central fault is shifting - [NL]rockfall and fissures strike next turn![A][X]
@@ -1422,7 +1452,7 @@ Beyond the dust rises a phantom[NL]of the old Imperial Capital![A][X]
 Reclaimed the cracked imperial armory[NL]before Oathsworn looters stripped it.[A][X]
 
 ## GRADO_MSG_SCN_CH16_CHEST
-Salvaged a Slayer lance and 1,500 gold[NL]from the vault chest.[A][X]
+Salvaged a Bright Lance and 1,500 gold[NL]from the vault chest.[A][X]
 
 ## GRADO_MSG_SCN_CH16_EVAC_DONE
 An evacuee squad reaches the western[NL]ridge safely![A][X]
@@ -1474,6 +1504,24 @@ Confirm Joint Custody?[NL]Both nations share sealed archive keys.[A][X]
 
 ## GRADO_MSG_SCN_CH15_CHOICE_DATA_RETAIN_CONFIRM
 Confirm Retain in Grado?[NL]Grado keeps full control and all risk.[A][X]
+
+## GRADO_MSG_UI_NAME_NPC_ELWIN
+Elwin[X]
+
+## GRADO_MSG_UI_NAME_NPC_VILLAGE_REP
+Elder[X]
+
+## GRADO_MSG_UI_NAME_NPC_ENVOY
+Envoy[X]
+
+## GRADO_MSG_UI_DESC_NPC_ELWIN
+A youth from Amelia's home village[NL]caught in the restorationist raid.[X]
+
+## GRADO_MSG_UI_DESC_NPC_VILLAGE_REP
+A respected village elder speaking[NL]for Amelia's hometown council.[X]
+
+## GRADO_MSG_UI_DESC_NPC_ENVOY
+A Rausten clerical envoy carrying[NL]medical aid and treaty terms.[X]
 
 ## GRADO_MSG_UI_TITLE_CH_17
 The Last of the Six[X]
@@ -1660,6 +1708,63 @@ The Dream is sealed. Under treaty,[NL]Grado rebuilds with neighbors.[A][X]
 
 ## GRADO_MSG_SCN_CHFINAL_END_RECKONING
 The Dream is sealed. Open records[NL]guide a republic of truth.[A][X]
+
+## GRADO_MSG_UI_NAME_PHANTOM_VALTER
+Valter[X]
+
+## GRADO_MSG_UI_NAME_PHANTOM_SELENA
+Selena[X]
+
+## GRADO_MSG_UI_NAME_PHANTOM_CAELLACH
+Caellach[X]
+
+## GRADO_MSG_UI_NAME_PHANTOM_RIEV
+Riev[X]
+
+## GRADO_MSG_UI_NAME_PHANTOM_GLEN
+Glen[X]
+
+## GRADO_MSG_UI_DESC_PHANTOM_VALTER
+A distorted phantom of the Moonstone,[NL]one of Grado's fallen generals.[X]
+
+## GRADO_MSG_UI_DESC_PHANTOM_SELENA
+A distorted phantom of the Fluorspar,[NL]one of Grado's fallen generals.[X]
+
+## GRADO_MSG_UI_DESC_PHANTOM_CAELLACH
+A distorted phantom of the Tiger Eye,[NL]one of Grado's fallen generals.[X]
+
+## GRADO_MSG_UI_DESC_PHANTOM_RIEV
+A distorted phantom of the Blood Beryl,[NL]one of Grado's fallen generals.[X]
+
+## GRADO_MSG_UI_DESC_PHANTOM_GLEN
+A distorted phantom of the Sunstone,[NL]Cormag's fallen elder brother.[X]
+
+## GRADO_MSG_SCN_CH18_RODERICH_CAPTURE_PROMPT
+Subdue Roderich alive?[NL]Choose Yes to capture, No to fight.[A][X]
+
+## GRADO_MSG_SCN_CH18_RODERICH_CAPTURED
+Roderich is disarmed and held alive[NL]to answer before the Assembly.[A][X]
+
+## GRADO_MSG_SCN_CH18_RODERICH_CONTINUE
+Roderich raises his spear again.[NL]The clash in the hall continues![A][X]
+
+## GRADO_MSG_SCN_CH18_LUND_ABANDONED
+Exits are sealed after Elwin's plea![NL]Lund is abandoned by his backers![A][X]
+
+## GRADO_MSG_SCN_CH18_LUND_ESCAPED
+With the side gate unsealed, Lund[NL]slips away beyond the Assembly![A][X]
+
+## GRADO_MSG_SCN_CH18X_RESP_DUESSEL_ABSENT
+Duessel's old oath answers in his[NL]stead: Never burden the young.[A][X]
+
+## GRADO_MSG_SCN_CH18X_RESP_KNOLL_ABSENT
+Knoll's sealed notes answer in his[NL]stead: Keep the record of truth.[A][X]
+
+## GRADO_MSG_SCN_CH18X_RESP_CORMAG_ABSENT
+Cormag's carved crest answers in[NL]his stead: Wings exist to shield.[A][X]
+
+## GRADO_MSG_SCN_CH18X_RESP_NATASHA_ABSENT
+Natasha's written prayer answers[NL]in her stead: Name wounds to heal.[A][X]
 
 ## GRADO_MSG_SUP_001_C
 [OpenMidLeft][LoadFace][FID_Duessel][OpenMidRight][LoadFace][FID_Amelia][OpenMidLeft]Grip it an inch farther up.[....][NL]A longer reach is not always steadier.[A][OpenMidRight]Yes, General.[....][NL]And...my feet?[A][OpenMidLeft]Toes toward the enemy.[....][NL]Even if you fall, do not turn your back.[A][OpenMidRight]You explain much more[NL]than my instructor did.[A][OpenMidLeft]Your instructor only taught you[NL]how to survive.[....][A][NL2]I want you to know[NL]why you fight.[A][OpenMidRight]Why?[....][NL]Isn't "for Grado" enough?[A][OpenMidLeft]That one word, "Grado,"[NL]has crushed many soldiers.[A][NL2]First learn to ask:[NL]For whom do I wield this lance?[A][OpenMidRight]...For whom.[....][NL]I'll memorize that first.[A][OpenMidLeft]Do not memorize it.[....][NL]A recited answer is not your own.[A][OpenMidRight]Then I'll think it through.[....][NL]And take up the lance when I understand.[A][X]

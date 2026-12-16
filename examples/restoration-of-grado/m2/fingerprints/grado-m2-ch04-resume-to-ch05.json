@@ -1,0 +1,58 @@
+{
+  "checkpoints": [
+    {
+      "frame": 1355,
+      "name": "ch04_resumed",
+      "probes": [
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1,
+          "value": "0x04"
+        },
+        {
+          "address": "gPlaySt+0x10",
+          "size": 2,
+          "value": "0x0003"
+        },
+        {
+          "address": "0x0300525a",
+          "size": 1,
+          "value": "0x0f"
+        },
+        {
+          "address": "0x0300525c",
+          "size": 2,
+          "value": "0x00f0"
+        }
+      ]
+    },
+    {
+      "frame": 10324,
+      "name": "ch04_cleared_to_ch05",
+      "probes": [
+        {
+          "address": "gPlaySt+0x0E",
+          "size": 1,
+          "value": "0x06"
+        },
+        {
+          "address": "0x0300525a",
+          "size": 1,
+          "value": "0x0f"
+        },
+        {
+          "address": "0x0300525c",
+          "size": 2,
+          "value": "0x01f0"
+        },
+        {
+          "address": "0x03005267",
+          "size": 1,
+          "value": "0x40"
+        }
+      ]
+    }
+  ],
+  "format_version": 2,
+  "scenario": "grado-m2-ch04-resume-to-ch05"
+}
