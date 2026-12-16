@@ -3,18 +3,24 @@
 
 Verifies Restoration of Grado's final publication artifacts, release docs,
 test-case & documentation registries, read-only completed-worktree planning,
-and completion-evidence / delivery-retrospective schema across
+manual-testing handoff contract, authoritative delivery observations, and
+completion-evidence / delivery-retrospective schema across
 TEST-COPYRIGHT-PACKAGING and TEST-REGRESSION-SUITE:
 
-  1. Release Manifest & Patch-Identity Verification (verify_m13_release_manifest,
-     check_m13_release_manifest, check_m13_artifact_guard):
-     - Parses an M12/patch-release JSON manifest (or stages one live via
-       m12/verify_m12_slice.py + scripts/modernize/bps_patch.py +
-       scripts/modernize/patch_release.py), enforces exact 64-hex SHA-256
-       format, non-empty artifact identities, bit-for-bit BPS patch roundtrip,
-       save_compat_epoch == 256, contingency_required == False, honest
-       non-bypassed beta_manual_criteria_status, and zero restricted raw
-       content via scripts/artifact_guard.py --revision <rev>.
+  1. Release Manifest & Full Package Directory Verification
+     (verify_m13_release_manifest, check_m13_release_manifest,
+     check_m13_artifact_guard):
+     - Audits --package-dir directly through M12's verify_m12_rc_package
+       (requiring --base-rom, validating the exact 5-file allowlist, rejecting
+       missing or extra/restricted files, checking NOTICES.md, README.md,
+       SHA256SUMS.txt, canonical manifest.json, disguised binary/secret scans,
+       BPS roundtrip, and embedded ExpansionMetadata + build_commit ==
+       git_commit binding).
+     - Tracks package_qualification_mode (production_package,
+       synthetic_fixture, metadata_only, none) and release_qualified so
+       synthetic fixtures, synthetic base ROMs, metadata-only checks, and
+       unstaged local checks stay explicitly non-release.
+     - Enforces zero restricted raw content via scripts/artifact_guard.py.
 
   2. Player / Source-Build / Notices / Registry Structural Verification
      (check_m13_release_docs_and_registry):
@@ -34,23 +40,33 @@ TEST-COPYRIGHT-PACKAGING and TEST-REGRESSION-SUITE:
        provenance against NOTICES.md and m13/README.md, ensuring zero
        fabricated master commit SHAs or future CI run IDs appear.
 
-  3. Read-Only Completed-Worktree Cleanup Planner Integration
+  3. Completed-Worktree Cleanup Planner Integration
      (check_m13_worktree_cleanup_plan, validate_worktree_cleanup_plan):
      - Invokes scripts/workflow_pilot/worktree_cleanup.py strictly in
        read-only dry-run mode (apply=False), preserving all active/assigned
        and ambiguous workspaces, validating allocated_bytes & retained reasons,
        and rejecting any fabricated freed-byte totals or removal of active,
        dirty, or ambiguous worktrees.
+     - For post-merge release completion, requires a non-null validated
+       worktree_cleanup report with zero unapplied eligible targets (accepting
+       applied 'removed' rows and conservatively 'retained' rows with valid
+       reasons).
 
-  4. Completion-Evidence & Retrospective Validator
-     (validate_m13_completion_evidence, build_pre_merge_completion_evidence):
-     - Validates exact 40-hex master_commit, positive int master_build_run_id,
-       remote_completion_check_passed == True, all dependent issues #316 and
-       #328-#340 present with terminal status, populated retrospective
-       sections, honest non-bypassed manual hardware/UX boundary, and clean
-       worktree-cleanup evidence.
-     - Returns explicit status == "pending_master_merge" when evaluated
-       pre-merge rather than faking green!
+  4. Authoritative Delivery, Manual Handoff & Completion-Evidence Validator
+     (observe_m13_authoritative_delivery, validate_m13_completion_evidence,
+     build_pre_merge_completion_evidence, check_m13_all):
+     - Separates offline schema validation (status: "schema_valid_only",
+       publish_ready_for_closure: False, authoritatively_verified: False) from
+       live authoritative delivery verification (--verify-authoritative:
+       origin/master + GitHub refs/heads/master, exact automatic push Build CI
+       workflow run, make remote-completion-check, and closed dependent issues
+       #316 and #328-#340).
+     - Loads .github/manual-testing-handoff.json and holds completion
+       (status: "pending_manual_handoff", publish_ready_for_closure: False)
+       until both physical_gba_hardware and human_visual_audio_ux satisfy the
+       full accepted completion-comment contract bound to master_commit.
+     - Requires a qualified production package bound to master_commit before
+       check-all grants release_qualified=True and status=="complete".
 """
 
 from __future__ import annotations
@@ -64,14 +80,14 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts import check_docs
-from scripts.modernize import bps_patch, patch_release
+from scripts.modernize import bps_patch, patch_release, verify_rom_header as vrh
 from scripts.modernize.expansion_config import load_identity
 from scripts.workflow_pilot import worktree_cleanup
 
@@ -259,6 +275,46 @@ DEFAULT_DELIVERY_RETROSPECTIVE: dict[str, list[str]] = {
     ],
 }
 
+REQUIRED_MANUAL_CRITERIA: tuple[str, ...] = (
+    "physical_gba_hardware",
+    "human_visual_audio_ux",
+)
+
+MANUAL_HANDOFF_CONTRACT_REL = Path(".github/manual-testing-handoff.json")
+
+PACKAGE_QUALIFICATION_MODES = frozenset(
+    {"production_package", "synthetic_fixture", "metadata_only", "none"}
+)
+
+_SYNTHETIC_TARGET_MARKER_OFFSET = 0x01000000
+_SYNTHETIC_TARGET_MARKER = b"GRADO-M12-SYNTH!"
+
+# Exact GitHub evidence URL shapes declared by .github/manual-testing-handoff.json
+# (mirrors scripts/docs_check_tests/test_development_workflow_skill.py).
+GITHUB_EVIDENCE_URL_PATTERNS: dict[str, re.Pattern[str]] = {
+    "repository_issue_comment": re.compile(
+        r"^https://github\.com/laqieer/fireemblem8-expansion/issues/[1-9][0-9]*#issuecomment-[1-9][0-9]*$"
+    ),
+    "repository_pull_comment": re.compile(
+        r"^https://github\.com/laqieer/fireemblem8-expansion/pull/[1-9][0-9]*#issuecomment-[1-9][0-9]*$"
+    ),
+    "repository_pull_review": re.compile(
+        r"^https://github\.com/laqieer/fireemblem8-expansion/pull/[1-9][0-9]*#discussion_r[1-9][0-9]*$"
+    ),
+    "repository_actions_run": re.compile(
+        r"^https://github\.com/laqieer/fireemblem8-expansion/actions/runs/[1-9][0-9]*$"
+    ),
+    "repository_actions_artifact": re.compile(
+        r"^https://github\.com/laqieer/fireemblem8-expansion/actions/runs/[1-9][0-9]*/artifacts/[1-9][0-9]*$"
+    ),
+    "repository_blob_at_commit": re.compile(
+        r"^https://github\.com/laqieer/fireemblem8-expansion/blob/[0-9a-f]{40}/[^?#\s]+$"
+    ),
+    "github_user_attachment": re.compile(
+        r"^https://github\.com/user-attachments/assets/[0-9A-Za-z-]+$"
+    ),
+}
+
 M13_MANUAL_TESTING_BOUNDARY: dict[str, Any] = {
     "handoff_schema": ".github/manual-testing-handoff.json",
     "waiting_label": "waiting-for-manual-testing",
@@ -274,6 +330,26 @@ M13_MANUAL_TESTING_BOUNDARY: dict[str, Any] = {
         "Physical GBA hardware / flashcart boot, 32 MiB address-space execution, SRAM battery persistence, and real-hardware timing",
         "Subjective human visual, portrait, audio/BGM mixing, pacing, and UX judgment (visual/audio/ux eligibility)",
     ],
+    "criteria": {
+        "physical_gba_hardware": {
+            "case_id": M13_CASE_ID,
+            "bypassed": False,
+            "recorded_by_owner": False,
+            "commit": None,
+            "actual_result": "",
+            "evidence_url": None,
+            "outcome": None,
+        },
+        "human_visual_audio_ux": {
+            "case_id": M13_CASE_ID,
+            "bypassed": False,
+            "recorded_by_owner": False,
+            "commit": None,
+            "actual_result": "",
+            "evidence_url": None,
+            "outcome": None,
+        },
+    },
 }
 
 
@@ -289,6 +365,65 @@ def _load_m12_verifier(repo_root: Path):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def _normalize_embedded_metadata(embedded: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        k: (v.hex() if isinstance(v, (bytes, bytearray)) else v)
+        for k, v in embedded.items()
+    }
+
+
+def _is_synthetic_target_rom(rom_bytes: bytes) -> bool:
+    end = _SYNTHETIC_TARGET_MARKER_OFFSET + len(_SYNTHETIC_TARGET_MARKER)
+    return len(rom_bytes) >= end and rom_bytes[_SYNTHETIC_TARGET_MARKER_OFFSET:end] == _SYNTHETIC_TARGET_MARKER
+
+
+def _load_manual_handoff_contract(repo_root: Path) -> dict[str, Any]:
+    contract_path = repo_root / MANUAL_HANDOFF_CONTRACT_REL
+    if not contract_path.is_file():
+        raise M13VerificationError(f"missing manual-testing handoff contract: {contract_path}")
+    try:
+        raw = json.loads(contract_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as err:
+        raise M13VerificationError(f"failed to parse {MANUAL_HANDOFF_CONTRACT_REL}: {err}") from err
+    if not isinstance(raw, Mapping) or raw.get("schema") != "fe8.manual-testing-handoff.v1":
+        raise M13VerificationError(
+            f"unexpected schema in {MANUAL_HANDOFF_CONTRACT_REL}: {raw.get('schema') if isinstance(raw, Mapping) else raw!r}"
+        )
+    try:
+        waiting_label = raw["activation"]["label"]
+        comp_comment = raw["completion"]["comment"]
+        fields = comp_comment["fields"]
+        case_id_re = re.compile(fields["case_id"]["pattern"])
+        accepted_shapes = tuple(fields["evidence_url"]["accepted_shapes"])
+        allowed_outcomes = frozenset(fields["outcome"]["enum"])
+        accepted_outcome = comp_comment["cleanup_allowed_outcome"]
+    except (KeyError, TypeError, re.error) as err:
+        raise M13VerificationError(f"malformed {MANUAL_HANDOFF_CONTRACT_REL}: {err}") from err
+    unknown_shapes = [s for s in accepted_shapes if s not in GITHUB_EVIDENCE_URL_PATTERNS]
+    if unknown_shapes:
+        raise M13VerificationError(
+            f"{MANUAL_HANDOFF_CONTRACT_REL} declares unsupported evidence_url shapes: {unknown_shapes}"
+        )
+    return {
+        "schema": raw["schema"],
+        "waiting_label": waiting_label,
+        "case_id_re": case_id_re,
+        "accepted_shapes": accepted_shapes,
+        "allowed_outcomes": allowed_outcomes,
+        "accepted_outcome": accepted_outcome,
+    }
+
+
+def _match_github_evidence_url(value: Any, accepted_shapes: Sequence[str]) -> str | None:
+    if not isinstance(value, str):
+        return None
+    for shape in accepted_shapes:
+        pat = GITHUB_EVIDENCE_URL_PATTERNS.get(shape)
+        if pat is not None and pat.fullmatch(value):
+            return shape
+    return None
 
 
 def _is_strict_int(value: Any) -> bool:
@@ -446,6 +581,8 @@ def verify_m13_release_manifest(
     _validate_manual_testing_boundary(bm, label="manifest.beta_manual_criteria_status")
 
     roundtrip_verified = False
+    embedded_build_commit: str | None = None
+    reconstructed_metadata: dict[str, Any] | None = None
     if (base_bytes is None) != (patch_bytes is None):
         raise M13VerificationError("base_bytes and patch_bytes must be supplied together for BPS roundtrip")
     if base_bytes is not None and patch_bytes is not None:
@@ -468,6 +605,22 @@ def verify_m13_release_manifest(
             )
         if expected_target_bytes is not None and reconstructed != expected_target_bytes:
             raise M13VerificationError("reconstructed ROM bytes differ from expected_target_bytes")
+        try:
+            emb = vrh.parse_expansion_metadata(reconstructed)
+        except vrh.ExpansionMetadataError as err:
+            raise M13VerificationError(f"reconstructed ROM embedded metadata invalid: {err}") from err
+        reconstructed_metadata = _normalize_embedded_metadata(emb)
+        manifest_embedded = manifest.get("embedded_metadata")
+        if not isinstance(manifest_embedded, Mapping) or dict(manifest_embedded) != reconstructed_metadata:
+            raise M13VerificationError(
+                "manifest.embedded_metadata missing or disagrees with reconstructed ROM embedded metadata"
+            )
+        embedded_build_commit = reconstructed_metadata.get("build_commit")
+        if embedded_build_commit != git_commit:
+            raise M13VerificationError(
+                f"reconstructed ROM embedded build_commit={embedded_build_commit!r} "
+                f"disagrees with manifest.git_commit={git_commit!r}"
+            )
         roundtrip_verified = True
 
     return {
@@ -482,8 +635,28 @@ def verify_m13_release_manifest(
         "target_rom_sha256": target_sha,
         "base_rom_sha256": base_sha,
         "git_commit": git_commit,
+        "embedded_build_commit": embedded_build_commit,
         "roundtrip_byte_exact": roundtrip_verified,
     }
+
+
+def _resolve_package_base_contract(
+    base_bytes: bytes,
+    m12: Any,
+    *,
+    explicit_contract: patch_release.BaseContract | None = None,
+) -> tuple[patch_release.BaseContract, bool]:
+    """Return (BaseContract, is_production_fe8u_rev0_base) for package verification."""
+    prod_contract = patch_release.FE8U_REV0
+    if explicit_contract is not None:
+        return explicit_contract, explicit_contract == prod_contract
+    base_sha = patch_release.sha256(base_bytes)
+    if base_sha == prod_contract.sha256:
+        return prod_contract, True
+    syn_base, syn_contract = m12.make_synthetic_fe8u_base()
+    if base_sha == syn_contract.sha256 and base_bytes == syn_base:
+        return syn_contract, False
+    return prod_contract, False
 
 
 def check_m13_release_manifest(
@@ -492,35 +665,76 @@ def check_m13_release_manifest(
     manifest_path: Path | None = None,
     package_dir: Path | None = None,
     base_rom_path: Path | None = None,
+    base_contract: patch_release.BaseContract | None = None,
     revision: str = "HEAD",
     allow_synthetic_if_unbuilt: bool = True,
 ) -> dict[str, Any]:
-    """Verify release manifest, BPS patch-identity roundtrip, and tracked artifact_guard on revision."""
+    """Verify release manifest, full M12 RC package directory audit + BPS roundtrip,
+    and tracked artifact_guard on revision.
+
+    When --package-dir is supplied, --base-rom is strictly required and verification
+    delegates directly to M12's verify_m12_rc_package (full 5-file allowlist, NOTICES.md,
+    README.md, SHA256SUMS.txt, content/magic/secret scans, BPS roundtrip, embedded
+    ExpansionMetadata & build_commit == git_commit binding).
+
+    Explicitly tracks package_qualification_mode ('production_package',
+    'synthetic_fixture', 'metadata_only', 'none') and release_qualified so synthetic,
+    metadata-only, or unstaged checks never masquerade as a qualified production release."""
     repo_root = repo_root.resolve()
+    if package_dir is not None and manifest_path is not None:
+        raise M13VerificationError("cannot specify both --package-dir and --manifest")
+
     art_guard = check_m13_artifact_guard(repo_root, revision=revision)
 
     if package_dir is not None:
-        pkg = package_dir.resolve()
-        m_path = pkg / "manifest.json"
-        if not m_path.is_file():
-            raise M13VerificationError(f"missing manifest.json in package_dir: {pkg}")
+        if base_rom_path is None:
+            raise M13VerificationError(
+                "TEST-COPYRIGHT-PACKAGING: --base-rom is required when verifying --package-dir"
+            )
+        base_p = Path(base_rom_path)
+        if base_p.is_symlink() or not base_p.is_file():
+            raise M13VerificationError(
+                f"TEST-COPYRIGHT-PACKAGING: --base-rom must be an existing regular file: {base_rom_path}"
+            )
+        base_bytes = base_p.read_bytes()
+        m12 = _load_m12_verifier(repo_root)
+        contract, is_production_base = _resolve_package_base_contract(
+            base_bytes, m12, explicit_contract=base_contract
+        )
         try:
-            manifest = json.loads(m_path.read_text(encoding="utf-8"))
-        except ValueError as err:
-            raise M13VerificationError(f"malformed manifest.json in {pkg}: {err}") from err
-        base_b = base_rom_path.read_bytes() if base_rom_path is not None else None
-        patch_b = None
-        if base_b is not None:
-            p_name = manifest.get("patch_filename")
-            if not isinstance(p_name, str) or not (pkg / p_name).is_file():
-                raise M13VerificationError(f"missing patch file {p_name!r} in {pkg}")
-            patch_b = (pkg / p_name).read_bytes()
-        verified = verify_m13_release_manifest(manifest, base_bytes=base_b, patch_bytes=patch_b)
+            manifest, reconstructed = m12.verify_m12_rc_package(
+                base_bytes,
+                Path(package_dir),
+                repo_root=repo_root,
+                contract=contract,
+            )
+        except m12.M12VerificationError as err:
+            raise M13VerificationError(str(err)) from err
+
+        reconstructed_metadata = _normalize_embedded_metadata(
+            vrh.parse_expansion_metadata(reconstructed)
+        )
+        verified = verify_m13_release_manifest(manifest)
+        verified["roundtrip_byte_exact"] = True
+        verified["embedded_build_commit"] = reconstructed_metadata["build_commit"]
+
+        is_synthetic_target = _is_synthetic_target_rom(reconstructed)
+        is_production_pkg = (
+            is_production_base
+            and manifest.get("base_mode") == "fe8u-rev0"
+            and not is_synthetic_target
+        )
+        pkg_qual_mode = "production_package" if is_production_pkg else "synthetic_fixture"
         return {
             "status": "ok",
             "contract": "TEST-COPYRIGHT-PACKAGING",
             "source_mode": "staged-package-dir",
+            "package_qualification_mode": pkg_qual_mode,
+            "production_base_verified": is_production_base,
+            "release_qualified": is_production_pkg,
+            "m12_package_audit_passed": True,
             "manifest_verification": verified,
+            "reconstructed_metadata": reconstructed_metadata,
             "artifact_guard": art_guard,
         }
 
@@ -537,11 +751,16 @@ def check_m13_release_manifest(
             "status": "ok",
             "contract": "TEST-COPYRIGHT-PACKAGING",
             "source_mode": "manifest-json",
+            "package_qualification_mode": "metadata_only",
+            "production_base_verified": False,
+            "release_qualified": False,
+            "m12_package_audit_passed": False,
             "manifest_verification": verified,
             "artifact_guard": art_guard,
         }
 
     # Live staging & roundtrip via M12's real BPS/patch_release pipeline in a build-local scratch dir.
+    # Because no published --package-dir is being audited, this path is explicitly non-release.
     m12 = _load_m12_verifier(repo_root)
     p_rom = repo_root / m12.PRIMARY_ROM_REL
     commit = _git_head_sha(repo_root)
@@ -556,26 +775,37 @@ def check_m13_release_manifest(
         source_mode = "live-synthetic-primary-fixture"
 
     if base_rom_path is not None:
-        base_bytes = base_rom_path.read_bytes()
-        contract = patch_release.FE8U_REV0
-        base_mode = "fe8u-rev0"
+        base_p = Path(base_rom_path)
+        if base_p.is_symlink() or not base_p.is_file():
+            raise M13VerificationError(
+                f"TEST-COPYRIGHT-PACKAGING: --base-rom must be an existing regular file: {base_rom_path}"
+            )
+        base_bytes = base_p.read_bytes()
+        contract, is_production_base = _resolve_package_base_contract(
+            base_bytes, m12, explicit_contract=base_contract
+        )
+        base_mode = "fe8u-rev0" if is_production_base else "synthetic-16m-ci-control"
     else:
         base_bytes, contract = m12.make_synthetic_fe8u_base()
+        is_production_base = False
         base_mode = "synthetic-16m-ci-control"
 
     build_dir = repo_root / "build"
     build_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="grado_m13_manifest_", dir=build_dir) as td_str:
         pkg_dir = Path(td_str) / "rc-package"
-        manifest = m12.stage_m12_rc_package(
-            base_bytes,
-            target_bytes,
-            pkg_dir,
-            repo_root=repo_root,
-            contract=contract,
-            base_mode=base_mode,
-            commit=commit,
-        )
+        try:
+            manifest = m12.stage_m12_rc_package(
+                base_bytes,
+                target_bytes,
+                pkg_dir,
+                repo_root=repo_root,
+                contract=contract,
+                base_mode=base_mode,
+                commit=commit,
+            )
+        except m12.M12VerificationError as err:
+            raise M13VerificationError(str(err)) from err
         patch_bytes = (pkg_dir / manifest["patch_filename"]).read_bytes()
         verified = verify_m13_release_manifest(
             manifest,
@@ -584,11 +814,20 @@ def check_m13_release_manifest(
             expected_target_bytes=target_bytes,
         )
 
+    pkg_qual_mode = (
+        "none"
+        if (using_real_rom and is_production_base and not _is_synthetic_target_rom(target_bytes))
+        else "synthetic_fixture"
+    )
     return {
         "status": "ok",
         "contract": "TEST-COPYRIGHT-PACKAGING",
         "source_mode": source_mode,
         "using_real_built_primary_rom": using_real_rom,
+        "package_qualification_mode": pkg_qual_mode,
+        "production_base_verified": is_production_base,
+        "release_qualified": False,
+        "m12_package_audit_passed": True,
         "manifest_verification": verified,
         "artifact_guard": art_guard,
     }
@@ -840,8 +1079,12 @@ def validate_worktree_cleanup_plan(
     retained_count = 0
     eligible_count = 0
     removed_count = 0
+    unapplied_eligible_paths: list[str] = []
     observed_paths: set[str] = set()
-    allowed_decisions = {"retained", "eligible", "removed"} if allow_apply_mode else {"retained", "eligible"}
+    # Exact scripts/workflow_pilot/worktree_cleanup.py vocabulary:
+    # dry-run emits only {"retained", "eligible"}; apply revalidates every eligible
+    # row into either "removed" or "retained" (never leaving "eligible").
+    allowed_decisions = {"retained", "removed"} if mode == "apply" else {"retained", "eligible"}
 
     for idx, row in enumerate(results):
         if not isinstance(row, Mapping):
@@ -884,6 +1127,7 @@ def validate_worktree_cleanup_plan(
             if not _is_strict_int(alloc) or alloc < 0:
                 raise M13VerificationError(f"eligible worktree {wpath} missing observed non-negative allocated_bytes")
             eligible_count += 1
+            unapplied_eligible_paths.append(wpath)
         else:
             if not _is_strict_int(alloc) or alloc < 0:
                 raise M13VerificationError(f"removed worktree {wpath} missing observed non-negative allocated_bytes")
@@ -897,6 +1141,7 @@ def validate_worktree_cleanup_plan(
         "retained_count": retained_count,
         "eligible_count": eligible_count,
         "removed_count": removed_count,
+        "unapplied_eligible_paths": unapplied_eligible_paths,
         "fabricated_freed_bytes_present": False,
         "results": [
             {
@@ -963,9 +1208,12 @@ def check_m13_worktree_cleanup_plan(
 
 
 # =============================================================================
-# 4. Completion-Evidence & Delivery-Retrospective Validator
+# 4. Manual Handoff, Authoritative Delivery & Completion-Evidence Validator
 # =============================================================================
 def _validate_manual_testing_boundary(boundary: Any, *, label: str) -> None:
+    """Validate structural honesty invariants on a manual_testing_boundary object.
+    Fails closed (raises M13VerificationError) on any attempt to bypass manual criteria
+    or falsely claim agent physical-hardware or human native-speaker LQA verification."""
     if not isinstance(boundary, Mapping):
         raise M13VerificationError(f"{label} must be an object")
     if boundary.get("bypassed") is not False:
@@ -979,7 +1227,7 @@ def _validate_manual_testing_boundary(boundary: Any, *, label: str) -> None:
     recorded = boundary.get("recorded_by_owner")
     if type(recorded) is not bool:
         raise M13VerificationError(f"{label}.recorded_by_owner must be a boolean")
-    if boundary.get("handoff_schema") != ".github/manual-testing-handoff.json":
+    if boundary.get("handoff_schema") != MANUAL_HANDOFF_CONTRACT_REL.as_posix():
         raise M13VerificationError(f"{label}.handoff_schema mismatch: {boundary.get('handoff_schema')!r}")
     open_criteria = boundary.get("open_manual_criteria")
     if not recorded:
@@ -991,12 +1239,376 @@ def _validate_manual_testing_boundary(boundary: Any, *, label: str) -> None:
             raise M13VerificationError(
                 f"{label}.open_manual_criteria must explicitly list open hardware and human visual/audio/UX criteria"
             )
+    criteria = boundary.get("criteria")
+    if criteria is not None:
+        if not isinstance(criteria, Mapping):
+            raise M13VerificationError(f"{label}.criteria must be an object when provided")
+        for cname, centry in criteria.items():
+            if not isinstance(centry, Mapping):
+                raise M13VerificationError(f"{label}.criteria.{cname} must be an object")
+            if centry.get("bypassed") is True:
+                raise M13VerificationError(
+                    f"{label}.criteria.{cname}.bypassed must be False (manual criteria cannot be bypassed)"
+                )
+
+
+def _evaluate_manual_handoff(
+    boundary: Mapping[str, Any],
+    *,
+    master_commit: str | None,
+    repo_root: Path = REPO_ROOT,
+    label: str = "manual_testing_boundary",
+) -> dict[str, Any]:
+    """Evaluate manual_testing_boundary against .github/manual-testing-handoff.json for every
+    required criterion (physical_gba_hardware and human_visual_audio_ux).
+
+    Honesty violations (bypassed=True, false agent hardware/human-LQA claims) raise
+    M13VerificationError. Open/rejected/stale/incomplete manual handoff evidence returns
+    verified=False with explicit blockers so completion stays held in pending_manual_handoff."""
+    _validate_manual_testing_boundary(boundary, label=label)
+    contract = _load_manual_handoff_contract(repo_root)
+
+    waiting_label = boundary.get("waiting_label")
+    if waiting_label is not None and waiting_label != contract["waiting_label"]:
+        raise M13VerificationError(
+            f"{label}.waiting_label={waiting_label!r} does not match {MANUAL_HANDOFF_CONTRACT_REL} "
+            f"({contract['waiting_label']!r})"
+        )
+
+    blockers: list[str] = []
+    criteria_summary: dict[str, dict[str, Any]] = {}
+    top_recorded = boundary["recorded_by_owner"]
+    if not top_recorded:
+        blockers.append("recorded_by_owner is False (manual hardware and visual/audio/UX handoff still open)")
+
+    criteria_map = boundary.get("criteria")
+    if not isinstance(criteria_map, Mapping):
+        for crit_name in REQUIRED_MANUAL_CRITERIA:
+            criteria_summary[crit_name] = {
+                "verified": False,
+                "recorded_by_owner": False,
+                "outcome": None,
+                "evidence_url_shape": None,
+                "blockers": ["missing criterion entry in manual_testing_boundary.criteria"],
+            }
+            blockers.append(f"{crit_name}: missing criterion entry in manual_testing_boundary.criteria")
     else:
-        owner_ev = boundary.get("owner_evidence_url")
-        if not isinstance(owner_ev, str) or not owner_ev.startswith("https://github.com/"):
-            raise M13VerificationError(
-                f"{label}.recorded_by_owner=True requires a real GitHub owner_evidence_url"
+        for crit_name in REQUIRED_MANUAL_CRITERIA:
+            entry = criteria_map.get(crit_name)
+            if not isinstance(entry, Mapping):
+                criteria_summary[crit_name] = {
+                    "verified": False,
+                    "recorded_by_owner": False,
+                    "outcome": None,
+                    "evidence_url_shape": None,
+                    "blockers": ["missing criterion entry"],
+                }
+                blockers.append(f"{crit_name}: missing criterion entry")
+                continue
+
+            crit_blockers: list[str] = []
+            if entry.get("bypassed") is not False:
+                crit_blockers.append("bypassed must be explicitly False")
+
+            crit_recorded = entry.get("recorded_by_owner")
+            if crit_recorded is not True:
+                crit_blockers.append("recorded_by_owner is not True")
+
+            case_id = entry.get("case_id")
+            if not isinstance(case_id, str) or contract["case_id_re"].fullmatch(case_id) is None:
+                crit_blockers.append(f"case_id {case_id!r} does not match {MANUAL_HANDOFF_CONTRACT_REL} pattern")
+
+            outcome = entry.get("outcome")
+            if outcome != contract["accepted_outcome"]:
+                if outcome in contract["allowed_outcomes"]:
+                    crit_blockers.append(f"outcome is {outcome!r} (closure hold retained until 'accepted')")
+                else:
+                    crit_blockers.append(
+                        f"outcome is {outcome!r} (expected {contract['accepted_outcome']!r})"
+                    )
+
+            crit_commit = entry.get("commit")
+            if master_commit is None:
+                crit_blockers.append("master_commit is not yet established")
+            elif (
+                not isinstance(crit_commit, str)
+                or not _SHA1_RE.fullmatch(crit_commit)
+                or _PLACEHOLDER_COMMIT_RE.fullmatch(crit_commit)
+            ):
+                crit_blockers.append(f"commit {crit_commit!r} is not a valid 40-hex commit SHA")
+            elif crit_commit != master_commit:
+                crit_blockers.append(
+                    f"commit {crit_commit!r} does not match master_commit {master_commit!r} "
+                    "(changed head requires fresh handoff)"
+                )
+
+            actual_result = entry.get("actual_result")
+            if (
+                not isinstance(actual_result, str)
+                or not actual_result.strip()
+                or actual_result.strip().casefold() in PLACEHOLDER_TEXT_VALUES
+            ):
+                crit_blockers.append("actual_result must be nonblank observation text")
+
+            ev_url = entry.get("evidence_url")
+            ev_shape = _match_github_evidence_url(ev_url, contract["accepted_shapes"])
+            if ev_shape is None:
+                crit_blockers.append(
+                    f"evidence_url {ev_url!r} does not match any accepted GitHub evidence URL shape "
+                    f"in {MANUAL_HANDOFF_CONTRACT_REL}"
+                )
+
+            criteria_summary[crit_name] = {
+                "verified": len(crit_blockers) == 0 and top_recorded,
+                "recorded_by_owner": crit_recorded is True,
+                "outcome": outcome,
+                "commit": crit_commit,
+                "evidence_url_shape": ev_shape,
+                "blockers": crit_blockers,
+            }
+            blockers.extend(f"{crit_name}: {msg}" for msg in crit_blockers)
+
+    return {
+        "schema": contract["schema"],
+        "waiting_label": contract["waiting_label"],
+        "recorded_by_owner": top_recorded,
+        "verified": len(blockers) == 0,
+        "criteria": criteria_summary,
+        "blockers": blockers,
+    }
+
+
+def observe_m13_authoritative_delivery(
+    repo_root: Path,
+    expected_master_commit: str,
+    expected_build_run_id: int,
+    *,
+    github_adapter: worktree_cleanup.GitHub | None = None,
+) -> dict[str, Any]:
+    """Observe real local Git, GitHub API, and `make remote-completion-check` delivery state.
+
+    Reuses worktree_cleanup.Repository / worktree_cleanup.GitHub (gh api), `git rev-parse
+    origin/master`, and `make remote-completion-check` so closure readiness is never
+    granted from unverified caller-supplied JSON alone."""
+    repo_root = repo_root.resolve()
+    clean_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    errors: list[str] = []
+
+    # 1. Local origin/master SHA
+    origin_master_sha: str | None = None
+    cp_origin = subprocess.run(
+        ["git", "rev-parse", "--verify", "refs/remotes/origin/master"],
+        cwd=repo_root,
+        env=clean_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if cp_origin.returncode == 0:
+        origin_master_sha = cp_origin.stdout.strip()
+    else:
+        errors.append(
+            f"git rev-parse refs/remotes/origin/master failed: {cp_origin.stderr.strip() or cp_origin.returncode}"
+        )
+
+    # 2. Live GitHub refs/heads/master, Build CI run, and dependent issue states
+    github_master_sha: str | None = None
+    master_build_run: dict[str, Any] | None = None
+    observed_issues: dict[str, dict[str, Any]] = {}
+    try:
+        repo = worktree_cleanup.Repository(repo_root)
+        api = github_adapter if github_adapter is not None else worktree_cleanup.GitHub(repo.root)
+        prefix = f"repos/{repo.name}"
+
+        master_ref = api.get(f"{prefix}/git/ref/heads/master")
+        if (
+            isinstance(master_ref, Mapping)
+            and master_ref.get("ref") == "refs/heads/master"
+            and isinstance(master_ref.get("object"), Mapping)
+            and master_ref["object"].get("type") == "commit"
+        ):
+            github_master_sha = master_ref["object"].get("sha")
+        else:
+            errors.append("GitHub refs/heads/master response malformed")
+
+        run_obj = api.get(f"{prefix}/actions/runs/{expected_build_run_id}")
+        if isinstance(run_obj, Mapping):
+            run_repo = run_obj.get("repository")
+            if isinstance(run_repo, Mapping) and run_repo.get("full_name") not in (None, repo.name):
+                errors.append(
+                    f"GitHub Build CI run {expected_build_run_id} belongs to foreign repository "
+                    f"{run_repo.get('full_name')!r}"
+                )
+            master_build_run = {
+                "id": run_obj.get("id"),
+                "workflow_path": run_obj.get("path"),
+                "event": run_obj.get("event"),
+                "head_branch": run_obj.get("head_branch"),
+                "head_sha": run_obj.get("head_sha"),
+                "status": run_obj.get("status"),
+                "conclusion": run_obj.get("conclusion"),
+            }
+        else:
+            errors.append(f"GitHub Build CI run {expected_build_run_id} response malformed")
+
+        for issue_label in REQUIRED_DEPENDENT_ISSUES:
+            issue_num = int(issue_label.lstrip("#"))
+            issue_obj = api.get(f"{prefix}/issues/{issue_num}")
+            if (
+                isinstance(issue_obj, Mapping)
+                and "pull_request" not in issue_obj
+                and issue_obj.get("number") == issue_num
+            ):
+                observed_issues[issue_label] = {
+                    "number": issue_obj.get("number"),
+                    "state": str(issue_obj.get("state") or "").strip().lower(),
+                    "state_reason": issue_obj.get("state_reason"),
+                }
+            else:
+                errors.append(f"GitHub dependent issue {issue_label} response malformed")
+    except (worktree_cleanup.Retain, OSError, KeyError, TypeError, ValueError) as err:
+        errors.append(f"GitHub authoritative observation failed: {err}")
+
+    # 3. Repository's real `make remote-completion-check` gate
+    try:
+        cp_rcc = subprocess.run(
+            ["make", "remote-completion-check"],
+            cwd=repo_root,
+            env=clean_env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        rcc_detail = (cp_rcc.stdout.strip() or cp_rcc.stderr.strip())[:300]
+        checked_commit: str | None = None
+        if cp_rcc.returncode == 0:
+            m_sha = re.search(r"Remote completion gate passed:\s*([0-9a-f]{40})\b", cp_rcc.stdout)
+            checked_commit = m_sha.group(1) if m_sha else _git_head_sha(repo_root)
+        remote_completion_check = {
+            "command": "make remote-completion-check",
+            "passed": cp_rcc.returncode == 0,
+            "exit_code": cp_rcc.returncode,
+            "checked_commit": checked_commit,
+            "detail": rcc_detail,
+        }
+    except (OSError, subprocess.TimeoutExpired, M13VerificationError) as err:
+        remote_completion_check = {
+            "command": "make remote-completion-check",
+            "passed": False,
+            "exit_code": -1,
+            "checked_commit": None,
+            "detail": str(err)[:300],
+        }
+
+    return {
+        "origin_master_sha": origin_master_sha,
+        "github_master_sha": github_master_sha,
+        "master_build_run": master_build_run,
+        "remote_completion_check": remote_completion_check,
+        "dependent_issues": observed_issues,
+        "errors": errors,
+    }
+
+
+def _evaluate_authoritative_observation(
+    observation: Any,
+    *,
+    master_commit: str,
+    master_build_run_id: int,
+) -> dict[str, Any]:
+    """Compare an authoritative delivery observation against claimed master_commit,
+    master_build_run_id, remote-completion-check, and all required dependent issues."""
+    if not isinstance(observation, Mapping):
+        raise M13VerificationError("authoritative delivery observer must return a mapping")
+
+    blockers: list[str] = []
+    obs_errors = observation.get("errors")
+    if isinstance(obs_errors, list):
+        for err_msg in obs_errors:
+            if isinstance(err_msg, str) and err_msg.strip():
+                blockers.append(err_msg.strip())
+
+    origin_sha = observation.get("origin_master_sha")
+    if origin_sha != master_commit:
+        blockers.append(
+            f"authoritative origin/master SHA ({origin_sha!r}) does not match master_commit ({master_commit})"
+        )
+
+    github_sha = observation.get("github_master_sha")
+    if "github_master_sha" in observation and github_sha != master_commit:
+        blockers.append(
+            f"authoritative GitHub refs/heads/master SHA ({github_sha!r}) does not match master_commit ({master_commit})"
+        )
+
+    run = observation.get("master_build_run")
+    if not isinstance(run, Mapping):
+        blockers.append(f"authoritative Build CI run {master_build_run_id} observation missing")
+    else:
+        run_problems: list[str] = []
+        if run.get("id") != master_build_run_id:
+            run_problems.append(f"id={run.get('id')!r} != {master_build_run_id}")
+        if run.get("workflow_path") != worktree_cleanup.BUILD_PATH:
+            run_problems.append(f"workflow_path={run.get('workflow_path')!r} != {worktree_cleanup.BUILD_PATH!r}")
+        if run.get("event") != "push":
+            run_problems.append(f"event={run.get('event')!r} != 'push'")
+        if run.get("head_branch") != "master":
+            run_problems.append(f"head_branch={run.get('head_branch')!r} != 'master'")
+        if run.get("head_sha") != master_commit:
+            run_problems.append(f"head_sha={run.get('head_sha')!r} != {master_commit!r}")
+        if run.get("status") != "completed" or run.get("conclusion") != "success":
+            run_problems.append(f"status/conclusion={run.get('status')!r}/{run.get('conclusion')!r}")
+        if run_problems:
+            blockers.append(
+                f"authoritative Build CI run {master_build_run_id} not green on master: "
+                + ", ".join(run_problems)
             )
+
+    rcc = observation.get("remote_completion_check")
+    if not isinstance(rcc, Mapping) or rcc.get("passed") is not True or rcc.get("exit_code") != 0:
+        detail = rcc.get("detail") if isinstance(rcc, Mapping) else "missing observation"
+        code = rcc.get("exit_code") if isinstance(rcc, Mapping) else None
+        blockers.append(f"authoritative remote-completion-check failed (exit_code={code!r}): {detail}")
+    elif "checked_commit" in rcc and rcc["checked_commit"] is not None and rcc["checked_commit"] != master_commit:
+        blockers.append(
+            f"authoritative remote-completion-check verified commit {rcc['checked_commit']!r} != "
+            f"master_commit {master_commit!r}"
+        )
+
+    dep_obs = observation.get("dependent_issues")
+    closed_count = 0
+    if not isinstance(dep_obs, Mapping):
+        blockers.append("authoritative dependent_issues observation missing")
+    else:
+        for issue_label in REQUIRED_DEPENDENT_ISSUES:
+            raw_entry = dep_obs.get(issue_label)
+            if isinstance(raw_entry, str):
+                st = raw_entry.strip().lower()
+                reason = None
+            elif isinstance(raw_entry, Mapping):
+                st = str(raw_entry.get("state") or raw_entry.get("status") or "").strip().lower()
+                reason = raw_entry.get("state_reason")
+            else:
+                st = ""
+                reason = None
+            if st != "closed" or reason == "not_planned":
+                blockers.append(
+                    f"authoritative dependent issue {issue_label} is not closed/completed "
+                    f"(state={st!r}, state_reason={reason!r})"
+                )
+            else:
+                closed_count += 1
+
+    return {
+        "verified": len(blockers) == 0,
+        "mode": "authoritative_live",
+        "origin_master_sha": origin_sha,
+        "github_master_sha": github_sha,
+        "master_build_run": dict(run) if isinstance(run, Mapping) else None,
+        "remote_completion_check": dict(rcc) if isinstance(rcc, Mapping) else None,
+        "dependent_issues_closed": closed_count,
+        "blockers": blockers,
+    }
 
 
 def _validate_retrospective(retro: Any) -> dict[str, int]:
@@ -1040,32 +1652,41 @@ def _normalize_issue_status(issue_id: str, raw_entry: Any) -> str:
 def validate_m13_completion_evidence(
     payload: Mapping[str, Any],
     *,
+    repo_root: Path = REPO_ROOT,
     active_worktree_paths: Sequence[str | Path] = (),
     dirty_or_ambiguous_worktree_paths: Sequence[str | Path] = (),
+    verify_authoritative: bool = False,
+    delivery_observer: Callable[[Path, str, int], Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Validate a structured M13 completion-evidence payload.
+    """Validate a structured M13 completion-evidence payload with strict fail-closed gates:
 
-    Returns explicit {"status": "pending_master_merge", ...} when evaluated pre-merge
-    (master_commit is None, master_build_run_id is None, remote_completion_check_passed is False)
-    rather than faking green! Raises M13VerificationError on any fabricated/malformed field,
-    missing dependent issue, bypassed manual hardware/UX claim, missing retrospective section,
-    fabricated freed-byte total, or unsafe worktree-cleanup decision."""
+      - Requires a non-null validated worktree_cleanup report (never omitted or null) and
+        blocks completion (status='pending_worktree_cleanup') while any dry-run entry remains
+        unapplied 'eligible' (reports with all rows 'removed' or conservatively 'retained'
+        with explicit reasons are accepted).
+      - Loads .github/manual-testing-handoff.json and blocks completion
+        (status='pending_manual_handoff') until both physical_gba_hardware and
+        human_visual_audio_ux carry owner-recorded accepted evidence bound to master_commit
+        with an accepted same-repo GitHub evidence URL shape.
+      - Separates offline schema validation (status='schema_valid_only',
+        publish_ready_for_closure=False, authoritatively_verified=False) from live
+        authoritative delivery verification (verify_authoritative=True or injected
+        delivery_observer), blocking completion (status='pending_authoritative_delivery') on
+        any mismatched origin/master SHA, non-green Build CI run, failed remote-completion-check,
+        or still-open dependent issue.
+      - Returns status='pending_master_merge' when evaluated pre-merge."""
     if not isinstance(payload, Mapping):
         raise M13VerificationError("completion evidence payload must be a JSON object")
     _reject_fabricated_freed_bytes(payload, path_label="completion_evidence")
 
-    # Always validate retrospective, manual boundary, and worktree cleanup regardless of stage.
+    repo_root = repo_root.resolve()
     retro_counts = _validate_retrospective(payload.get("retrospective"))
     _validate_manual_testing_boundary(payload.get("manual_testing_boundary"), label="manual_testing_boundary")
 
     wt_section = payload.get("worktree_cleanup")
-    if wt_section is not None:
-        allow_apply = payload.get("stage") == "post_merge"
-        validate_worktree_cleanup_plan(
-            wt_section,
-            active_paths=active_worktree_paths,
-            dirty_or_ambiguous_paths=dirty_or_ambiguous_worktree_paths,
-            allow_apply_mode=allow_apply,
+    if wt_section is None:
+        raise M13VerificationError(
+            "completion evidence requires a validated non-null worktree_cleanup report"
         )
 
     dep_issues = payload.get("dependent_issues")
@@ -1090,6 +1711,15 @@ def validate_m13_completion_evidence(
         or (stage is None and master_commit is None and master_run_id is None and remote_check_passed is False)
     )
 
+    wt_validated = validate_worktree_cleanup_plan(
+        wt_section,
+        active_paths=active_worktree_paths,
+        dirty_or_ambiguous_paths=dirty_or_ambiguous_worktree_paths,
+        allow_apply_mode=not is_pre_merge,
+    )
+    unapplied_eligible = list(wt_validated["unapplied_eligible_paths"])
+    worktree_cleanup_complete = len(unapplied_eligible) == 0
+
     if is_pre_merge:
         if master_commit is not None:
             raise M13VerificationError(
@@ -1111,9 +1741,15 @@ def validate_m13_completion_evidence(
             if st not in TERMINAL_ISSUE_STATUSES:
                 non_terminal.append(issue)
 
+        manual_eval = _evaluate_manual_handoff(
+            payload["manual_testing_boundary"],
+            master_commit=None,
+            repo_root=repo_root,
+        )
         return {
             "status": "pending_master_merge",
             "publish_ready_for_closure": False,
+            "authoritatively_verified": False,
             "master_commit": None,
             "master_build_run_id": None,
             "remote_completion_check_passed": False,
@@ -1121,16 +1757,27 @@ def validate_m13_completion_evidence(
             "pending_dependent_issues": non_terminal,
             "retrospective_sections": retro_counts,
             "manual_testing_bypassed": False,
+            "manual_testing_recorded_by_owner": manual_eval["recorded_by_owner"],
+            "manual_handoff_verified": False,
+            "manual_handoff": manual_eval,
+            "worktree_cleanup_complete": False,
+            "unapplied_eligible_worktrees": unapplied_eligible,
+            "authoritative_delivery": {
+                "verified": False,
+                "mode": "pre_merge_not_applicable",
+                "blockers": ["candidate has not been merged to master"],
+            },
             "pending_gates": [
                 "merge candidate PR to master",
                 "automatic consolidated Build CI success on exact master commit",
                 "make remote-completion-check on clean pushed master",
                 "terminal closure of dependent issues #316 and #328-#340",
+                "owner-accepted .github/manual-testing-handoff.json evidence for physical GBA hardware and visual/audio/UX",
                 "coordinator post-merge eligible completed-worktree cleanup",
             ],
         }
 
-    # Post-merge complete validation: EVERY completion gate must hold strictly!
+    # Post-merge schema validation: fail closed on malformed or non-terminal JSON fields.
     if stage not in (None, "post_merge"):
         raise M13VerificationError(f"invalid completion evidence stage: {stage!r}")
 
@@ -1154,9 +1801,64 @@ def validate_m13_completion_evidence(
             f"post-merge completion evidence has non-terminal dependent issues: {non_terminal_post}"
         )
 
+    # Gate 1: Worktree cleanup disposition (Finding 2)
+    pending_gates: list[str] = []
+    if not worktree_cleanup_complete:
+        pending_gates.append(
+            f"worktree_cleanup has {len(unapplied_eligible)} unapplied eligible target(s): "
+            + ", ".join(unapplied_eligible)
+        )
+
+    # Gate 2: Manual-testing handoff contract (.github/manual-testing-handoff.json) (Finding 4)
+    manual_eval = _evaluate_manual_handoff(
+        payload["manual_testing_boundary"],
+        master_commit=valid_master_sha,
+        repo_root=repo_root,
+    )
+    manual_handoff_verified = manual_eval["verified"]
+    if not manual_handoff_verified:
+        pending_gates.extend(f"manual_handoff: {b}" for b in manual_eval["blockers"])
+
+    # Gate 3: Authoritative delivery observation vs offline schema-only validation (Finding 3)
+    authoritative_requested = verify_authoritative or delivery_observer is not None
+    if not authoritative_requested:
+        auth_eval: dict[str, Any] = {
+            "verified": False,
+            "mode": "offline_schema_only",
+            "blockers": [
+                "offline schema validation only: caller-supplied JSON was not verified against "
+                "authoritative origin/master, Build CI, make remote-completion-check, and GitHub issues"
+            ],
+        }
+        authoritatively_verified = False
+        pending_gates.extend(auth_eval["blockers"])
+    else:
+        observer_fn = delivery_observer if delivery_observer is not None else observe_m13_authoritative_delivery
+        raw_obs = observer_fn(repo_root, valid_master_sha, master_run_id)
+        auth_eval = _evaluate_authoritative_observation(
+            raw_obs,
+            master_commit=valid_master_sha,
+            master_build_run_id=master_run_id,
+        )
+        authoritatively_verified = auth_eval["verified"]
+        if not authoritatively_verified:
+            pending_gates.extend(auth_eval["blockers"])
+
+    if not worktree_cleanup_complete:
+        status = "pending_worktree_cleanup"
+    elif not manual_handoff_verified:
+        status = "pending_manual_handoff"
+    elif not authoritative_requested:
+        status = "schema_valid_only"
+    elif not authoritatively_verified:
+        status = "pending_authoritative_delivery"
+    else:
+        status = "complete"
+
     return {
-        "status": "complete",
-        "publish_ready_for_closure": True,
+        "status": status,
+        "publish_ready_for_closure": status == "complete",
+        "authoritatively_verified": authoritatively_verified,
         "master_commit": valid_master_sha,
         "master_build_run_id": master_run_id,
         "remote_completion_check_passed": True,
@@ -1164,7 +1866,13 @@ def validate_m13_completion_evidence(
         "pending_dependent_issues": [],
         "retrospective_sections": retro_counts,
         "manual_testing_bypassed": False,
-        "manual_testing_recorded_by_owner": payload["manual_testing_boundary"]["recorded_by_owner"],
+        "manual_testing_recorded_by_owner": manual_eval["recorded_by_owner"],
+        "manual_handoff_verified": manual_handoff_verified,
+        "manual_handoff": manual_eval,
+        "worktree_cleanup_complete": worktree_cleanup_complete,
+        "unapplied_eligible_worktrees": unapplied_eligible,
+        "authoritative_delivery": auth_eval,
+        "pending_gates": pending_gates,
     }
 
 
@@ -1206,16 +1914,21 @@ def check_m13_all(
     manifest_path: Path | None = None,
     package_dir: Path | None = None,
     base_rom_path: Path | None = None,
+    base_contract: patch_release.BaseContract | None = None,
     evidence_path: Path | None = None,
+    verify_authoritative: bool = False,
+    delivery_observer: Callable[[Path, str, int], Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Run all four M13 release publication, doc/registry, read-only worktree-plan, and
-    completion-evidence checks."""
+    completion-evidence checks, enforcing production package qualification and exact
+    master_commit binding before granting release_qualified=True / status='complete'."""
     repo_root = repo_root.resolve()
     manifest_res = check_m13_release_manifest(
         repo_root,
         manifest_path=manifest_path,
         package_dir=package_dir,
         base_rom_path=base_rom_path,
+        base_contract=base_contract,
     )
     docs_res = check_m13_release_docs_and_registry(repo_root)
     wt_res = check_m13_worktree_cleanup_plan(repo_root)
@@ -1230,10 +1943,65 @@ def check_m13_all(
 
     completion_res = validate_m13_completion_evidence(
         evidence_payload,
+        repo_root=repo_root,
         active_worktree_paths=[repo_root, Path.cwd().resolve()],
+        verify_authoritative=verify_authoritative,
+        delivery_observer=delivery_observer,
     )
+
+    # Finding 5: Only a real --package-dir verified against production FE8U_REV0
+    # bound to the exact delivered master_commit qualifies as a release.
+    pkg_mode = manifest_res["package_qualification_mode"]
+    pkg_reasons: list[str] = []
+    m_ver = manifest_res["manifest_verification"]
+    master_commit = completion_res.get("master_commit")
+
+    if pkg_mode != "production_package":
+        pkg_reasons.append(
+            f"non-release package_qualification_mode={pkg_mode!r} (production --package-dir + FE8U rev-0 --base-rom required)"
+        )
+    if not manifest_res.get("production_base_verified"):
+        pkg_reasons.append("production FE8U rev-0 base ROM contract not verified")
+    if not manifest_res.get("m12_package_audit_passed") or not m_ver.get("roundtrip_byte_exact"):
+        pkg_reasons.append("full M12 RC package directory audit and BPS roundtrip not verified")
+    if master_commit is None:
+        pkg_reasons.append("master_commit pending merge; cannot bind package to delivered revision")
+    else:
+        if not completion_res["authoritatively_verified"]:
+            pkg_reasons.append("master_commit has not been authoritatively verified against origin/master and Build CI")
+        if m_ver.get("git_commit") != master_commit:
+            pkg_reasons.append(
+                f"package manifest git_commit ({m_ver.get('git_commit')!r}) != master_commit ({master_commit!r})"
+            )
+        if m_ver.get("embedded_build_commit") != master_commit:
+            pkg_reasons.append(
+                f"reconstructed ROM embedded build_commit ({m_ver.get('embedded_build_commit')!r}) != "
+                f"master_commit ({master_commit!r})"
+            )
+
+    release_qualified = len(pkg_reasons) == 0
+    combined_pending = list(completion_res.get("pending_gates", []))
+    if not release_qualified:
+        combined_pending.extend(pkg_reasons)
+
+    if completion_res["status"] == "complete" and release_qualified:
+        overall_status = "complete"
+        overall_publish_ready = True
+    elif completion_res["status"] == "complete" and not release_qualified:
+        overall_status = "pending_production_package"
+        overall_publish_ready = False
+    else:
+        overall_status = completion_res["status"]
+        overall_publish_ready = False
+
     return {
-        "status": completion_res["status"],
+        "status": overall_status,
+        "publish_ready_for_closure": overall_publish_ready,
+        "authoritatively_verified": completion_res["authoritatively_verified"],
+        "package_qualification_mode": pkg_mode,
+        "release_qualified": release_qualified,
+        "package_qualification_reasons": pkg_reasons,
+        "pending_gates": combined_pending,
         "issue": M13_ISSUE,
         "case_id": M13_CASE_ID,
         "contracts": ["TEST-COPYRIGHT-PACKAGING", "TEST-REGRESSION-SUITE"],
@@ -1250,10 +2018,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_man = sub.add_parser("check-manifest", help="Verify release manifest, BPS roundtrip, and artifact_guard")
-    p_man.add_argument("--manifest", type=Path, default=None, help="Existing manifest.json to validate")
-    p_man.add_argument("--package-dir", type=Path, default=None, help="Existing staged RC package directory")
-    p_man.add_argument("--base-rom", type=Path, default=None, help="Optional local legal FE8U rev-0 base ROM")
+    p_man = sub.add_parser("check-manifest", help="Verify release manifest, full package dir audit, and artifact_guard")
+    p_man.add_argument("--manifest", type=Path, default=None, help="Existing manifest.json to validate (metadata-only, non-release)")
+    p_man.add_argument("--package-dir", type=Path, default=None, help="Existing staged RC package directory (requires --base-rom)")
+    p_man.add_argument("--base-rom", type=Path, default=None, help="Local legal FE8U rev-0 base ROM (required with --package-dir)")
     p_man.add_argument("--revision", default="HEAD", help="Git revision to scan with scripts/artifact_guard.py")
 
     sub.add_parser("check-docs", help="Verify registry.json, documentation-inventory.md, 5 profiles, and NOTICES/README")
@@ -1265,12 +2033,22 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     p_comp = sub.add_parser("check-completion", help="Validate completion-evidence & retrospective payload")
     p_comp.add_argument("--evidence", type=Path, default=None, help="Completion-evidence JSON file (default: pre-merge)")
+    p_comp.add_argument(
+        "--verify-authoritative",
+        action="store_true",
+        help="Verify master commit, Build CI run, make remote-completion-check, and dependent issues authoritatively",
+    )
 
     p_all = sub.add_parser("check-all", help="Run all M13 publication and completion-evidence checks")
     p_all.add_argument("--manifest", type=Path, default=None)
     p_all.add_argument("--package-dir", type=Path, default=None)
     p_all.add_argument("--base-rom", type=Path, default=None)
     p_all.add_argument("--evidence", type=Path, default=None)
+    p_all.add_argument(
+        "--verify-authoritative",
+        action="store_true",
+        help="Verify master commit, Build CI run, make remote-completion-check, and dependent issues authoritatively",
+    )
 
     args = parser.parse_args(argv)
     try:
@@ -1296,7 +2074,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 payload = json.loads(args.evidence.read_text(encoding="utf-8"))
             else:
                 payload = build_pre_merge_completion_evidence(REPO_ROOT)
-            out = validate_m13_completion_evidence(payload, active_worktree_paths=[REPO_ROOT, Path.cwd().resolve()])
+            out = validate_m13_completion_evidence(
+                payload,
+                repo_root=REPO_ROOT,
+                active_worktree_paths=[REPO_ROOT, Path.cwd().resolve()],
+                verify_authoritative=args.verify_authoritative,
+            )
         else:
             out = check_m13_all(
                 REPO_ROOT,
@@ -1304,6 +2087,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 package_dir=args.package_dir,
                 base_rom_path=args.base_rom,
                 evidence_path=args.evidence,
+                verify_authoritative=args.verify_authoritative,
             )
     except (M13VerificationError, OSError, ValueError) as err:
         print(f"error: {err}", file=sys.stderr)

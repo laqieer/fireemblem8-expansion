@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import importlib.util
+import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,7 +21,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts import artifact_guard
-from scripts.modernize import bps_patch
+from scripts.modernize import bps_patch, patch_release, verify_rom_header as vrh
 from scripts.workflow_pilot import worktree_cleanup as wc
 
 
@@ -137,22 +140,56 @@ class GradoM13PublishTests(unittest.TestCase):
             )
             cls.sample_patch = (pkg_dir / cls.sample_manifest["patch_filename"]).read_bytes()
 
-    def _valid_post_merge_evidence(self) -> dict:
+    def _valid_post_merge_evidence(
+        self,
+        *,
+        master_commit: str = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d",
+        master_build_run_id: int = 987654321,
+    ) -> dict:
         return {
             "schema_version": 1,
             "issue": "#341",
             "case_id": "TC-GRADO-M13-001",
             "stage": "post_merge",
-            "master_commit": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d",
-            "master_build_run_id": 987654321,
+            "master_commit": master_commit,
+            "master_build_run_id": master_build_run_id,
             "remote_completion_check_passed": True,
             "dependent_issues": {
                 issue: {"status": "closed"} for issue in self.verifier.REQUIRED_DEPENDENT_ISSUES
             },
             "retrospective": copy.deepcopy(self.verifier.DEFAULT_DELIVERY_RETROSPECTIVE),
-            "manual_testing_boundary": copy.deepcopy(self.verifier.M13_MANUAL_TESTING_BOUNDARY),
+            "manual_testing_boundary": {
+                "handoff_schema": ".github/manual-testing-handoff.json",
+                "waiting_label": "waiting-for-manual-testing",
+                "recorded_by_owner": True,
+                "bypassed": False,
+                "human_native_lqa_claimed": False,
+                "physical_hardware_verified_by_agent": False,
+                "lqa_authority": self.verifier.M13_MANUAL_TESTING_BOUNDARY["lqa_authority"],
+                "open_manual_criteria": [],
+                "criteria": {
+                    "physical_gba_hardware": {
+                        "case_id": "TC-GRADO-M13-001",
+                        "bypassed": False,
+                        "recorded_by_owner": True,
+                        "commit": master_commit,
+                        "actual_result": "Booted patched 32 MiB ROM on GBA SP + flashcart; verified SRAM persistence.",
+                        "evidence_url": "https://github.com/laqieer/fireemblem8-expansion/issues/341#issuecomment-123456789",
+                        "outcome": "accepted",
+                    },
+                    "human_visual_audio_ux": {
+                        "case_id": "TC-GRADO-M13-001",
+                        "bypassed": False,
+                        "recorded_by_owner": True,
+                        "commit": master_commit,
+                        "actual_result": "Reviewed trilingual portraits, CJK text boxes, BGM mixing, and pacing.",
+                        "evidence_url": "https://github.com/laqieer/fireemblem8-expansion/pull/555#issuecomment-987654321",
+                        "outcome": "accepted",
+                    },
+                },
+            },
             "worktree_cleanup": {
-                "mode": "dry-run",
+                "mode": "apply",
                 "repository": "laqieer/fireemblem8-expansion",
                 "results": [
                     {
@@ -163,13 +200,77 @@ class GradoM13PublishTests(unittest.TestCase):
                     },
                     {
                         "path": "/workspace/completed-m12",
-                        "decision": "eligible",
+                        "decision": "removed",
                         "reasons": [],
                         "allocated_bytes": 409600,
                     },
                 ],
             },
         }
+
+    def _passing_delivery_observer(self, overrides: dict | None = None):
+        def _observe(repo_root: pathlib.Path, master_sha: str, run_id: int) -> dict:
+            obs = {
+                "origin_master_sha": master_sha,
+                "github_master_sha": master_sha,
+                "master_build_run": {
+                    "id": run_id,
+                    "workflow_path": wc.BUILD_PATH,
+                    "event": "push",
+                    "head_branch": "master",
+                    "head_sha": master_sha,
+                    "status": "completed",
+                    "conclusion": "success",
+                },
+                "remote_completion_check": {
+                    "command": "make remote-completion-check",
+                    "passed": True,
+                    "exit_code": 0,
+                    "checked_commit": master_sha,
+                    "detail": f"Remote completion gate passed: {master_sha} (laqieer/fireemblem8-expansion)",
+                },
+                "dependent_issues": {
+                    issue: {"number": int(issue.lstrip("#")), "state": "closed", "state_reason": "completed"}
+                    for issue in self.verifier.REQUIRED_DEPENDENT_ISSUES
+                },
+                "errors": [],
+            }
+            if overrides:
+                for k, v in overrides.items():
+                    if isinstance(v, dict) and isinstance(obs.get(k), dict):
+                        obs[k] = {**obs[k], **v}
+                    else:
+                        obs[k] = v
+            return obs
+
+        return _observe
+
+    def _make_non_synthetic_base_and_target(self, commit: str) -> tuple[bytes, patch_release.BaseContract, bytes]:
+        """Build a distinct non-synthetic-marker 16 MiB base + 32 MiB target pair strictly in memory
+        to exercise the production_package path with a test-patched FE8U_REV0 contract."""
+        pattern = bytes((i * 53 + 91) & 0xFF for i in range(4096))
+        reps, rem = divmod(patch_release.BASE_ROM_SIZE, len(pattern))
+        buf = bytearray(pattern * reps + pattern[:rem])
+        buf[0x00:0x04] = b"\x2E\x00\x00\xEA"
+        buf[0x04:0x14] = artifact_guard.GBA_LOGO_PREFIX
+        buf[0xA0:0xAC] = patch_release.BASE_TITLE.encode("ascii")
+        buf[0xAC:0xB0] = patch_release.BASE_GAME_CODE.encode("ascii")
+        buf[0xB0:0xB2] = patch_release.BASE_MAKER_CODE.encode("ascii")
+        buf[0xB2] = patch_release.BASE_FIXED_BYTE
+        buf[0xB3:0xBC] = b"\x00" * 9
+        buf[0xBC] = patch_release.BASE_REVISION
+        buf[0xBD] = vrh.compute_checksum(bytes(buf))
+        base_bytes = bytes(buf)
+        base_contract = patch_release.BaseContract(
+            size=len(base_bytes),
+            sha256=patch_release.sha256(base_bytes),
+            sha1=hashlib.sha1(base_bytes).hexdigest(),
+            checksum=buf[0xBD],
+        )
+        # Target without the synthetic fixture marker at 0x01000000
+        target_buf = bytearray(self.m12._make_synthetic_primary_target(REPO_ROOT, commit))
+        target_buf[0x01000000:0x01000010] = b"GRADO-PROD-TEST!"
+        return base_bytes, base_contract, bytes(target_buf)
 
     # -------------------------------------------------------------------------
     # Positive Tests
@@ -346,19 +447,125 @@ class GradoM13PublishTests(unittest.TestCase):
         self.assertEqual(pre_res["dependent_issues_checked"], len(self.verifier.REQUIRED_DEPENDENT_ISSUES))
         self.assertGreaterEqual(len(pre_res["pending_gates"]), 3)
 
-        # Complete synthetic post-merge evidence fixture validates cleanly
+        # Complete post-merge evidence evaluated OFFLINE (caller JSON alone) MUST NEVER
+        # grant publish_ready_for_closure=True or status=="complete" — only schema_valid_only!
         post = self._valid_post_merge_evidence()
-        post_res = self.verifier.validate_m13_completion_evidence(
+        offline_res = self.verifier.validate_m13_completion_evidence(
             post,
             active_worktree_paths=["/workspace/coordinator"],
         )
+        self.assertEqual(offline_res["status"], "schema_valid_only")
+        self.assertFalse(offline_res["publish_ready_for_closure"])
+        self.assertFalse(offline_res["authoritatively_verified"])
+        self.assertTrue(offline_res["worktree_cleanup_complete"])
+        self.assertTrue(offline_res["manual_handoff_verified"])
+
+        # Complete post-merge evidence WITH authoritative delivery verification passes cleanly!
+        post_res = self.verifier.validate_m13_completion_evidence(
+            post,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer(),
+        )
         self.assertEqual(post_res["status"], "complete")
         self.assertTrue(post_res["publish_ready_for_closure"])
+        self.assertTrue(post_res["authoritatively_verified"])
+        self.assertTrue(post_res["worktree_cleanup_complete"])
+        self.assertTrue(post_res["manual_handoff_verified"])
         self.assertEqual(post_res["master_commit"], post["master_commit"])
         self.assertEqual(post_res["master_build_run_id"], 987654321)
         self.assertTrue(post_res["remote_completion_check_passed"])
         self.assertFalse(post_res["manual_testing_bypassed"])
         self.assertEqual(post_res["pending_dependent_issues"], [])
+
+        # Conservative dry-run worktree report where ALL targets are retained with valid reasons
+        # MUST remain acceptable for completion (zero unapplied eligible targets).
+        post_all_retained = self._valid_post_merge_evidence()
+        post_all_retained["worktree_cleanup"] = {
+            "mode": "dry-run",
+            "repository": "laqieer/fireemblem8-expansion",
+            "results": [
+                {
+                    "path": "/workspace/coordinator",
+                    "decision": "retained",
+                    "reasons": ["current, source, repository, home, or ancestor path is protected"],
+                    "allocated_bytes": None,
+                },
+                {
+                    "path": "/workspace/ambiguous-detached",
+                    "decision": "retained",
+                    "reasons": ["bare/detached/ambiguous worktree"],
+                    "allocated_bytes": None,
+                },
+            ],
+        }
+        retained_res = self.verifier.validate_m13_completion_evidence(
+            post_all_retained,
+            active_worktree_paths=["/workspace/coordinator"],
+            dirty_or_ambiguous_worktree_paths=["/workspace/ambiguous-detached"],
+            delivery_observer=self._passing_delivery_observer(),
+        )
+        self.assertEqual(retained_res["status"], "complete")
+        self.assertTrue(retained_res["publish_ready_for_closure"])
+        self.assertTrue(retained_res["worktree_cleanup_complete"])
+        self.assertEqual(retained_res["unapplied_eligible_worktrees"], [])
+
+    def test_m13_authoritative_delivery_observer_live_adapter_wiring(self) -> None:
+        master_sha = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d"
+        run_id = 987654321
+        repo_name = "laqieer/fireemblem8-expansion"
+
+        class _LiveObserverGitHub(wc.GitHub):
+            def __init__(self, root: pathlib.Path):
+                super().__init__(root)
+                self.seen_endpoints: list[str] = []
+
+            def request(self, endpoint: str):
+                self.seen_endpoints.append(endpoint)
+                if endpoint == f"repos/{repo_name}/git/ref/heads/master":
+                    return {"ref": "refs/heads/master", "object": {"type": "commit", "sha": master_sha}}
+                if endpoint == f"repos/{repo_name}/actions/runs/{run_id}":
+                    return {
+                        "id": run_id,
+                        "path": wc.BUILD_PATH,
+                        "event": "push",
+                        "head_branch": "master",
+                        "head_sha": master_sha,
+                        "status": "completed",
+                        "conclusion": "success",
+                        "repository": {"full_name": repo_name},
+                    }
+                prefix = f"repos/{repo_name}/issues/"
+                if endpoint.startswith(prefix):
+                    num = int(endpoint.removeprefix(prefix))
+                    return {"number": num, "state": "closed", "state_reason": "completed"}
+                raise AssertionError(f"unexpected endpoint: {endpoint}")
+
+        fake_api = _LiveObserverGitHub(REPO_ROOT)
+        real_run = subprocess.run
+
+        def _fake_run(cmd, **kwargs):
+            if cmd[:3] == ["git", "rev-parse", "--verify"] and "refs/remotes/origin/master" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, stdout=master_sha + "\n", stderr="")
+            if cmd == ["make", "remote-completion-check"]:
+                return subprocess.CompletedProcess(
+                    cmd,
+                    0,
+                    stdout=f"Remote completion gate passed: {master_sha} ({repo_name})\n",
+                    stderr="",
+                )
+            return real_run(cmd, **kwargs)
+
+        with patch.object(self.verifier.subprocess, "run", side_effect=_fake_run):
+            obs = self.verifier.observe_m13_authoritative_delivery(
+                REPO_ROOT, master_sha, run_id, github_adapter=fake_api
+            )
+        ev = self.verifier._evaluate_authoritative_observation(
+            obs, master_commit=master_sha, master_build_run_id=run_id
+        )
+        self.assertTrue(ev["verified"], ev)
+        self.assertEqual(ev["dependent_issues_closed"], len(self.verifier.REQUIRED_DEPENDENT_ISSUES))
+        self.assertIn(f"repos/{repo_name}/actions/runs/{run_id}", fake_api.seen_endpoints)
+        self.assertIn(f"repos/{repo_name}/issues/340", fake_api.seen_endpoints)
 
     # -------------------------------------------------------------------------
     # Negative Controls (All 5 Must Fail Closed With M13VerificationError)
@@ -540,6 +747,371 @@ class GradoM13PublishTests(unittest.TestCase):
             self.verifier.validate_worktree_cleanup_plan(
                 report_removed, dirty_or_ambiguous_paths=["/workspace/ambiguous-detached"]
             )
+
+    def test_negative_control_6_package_dir_full_m12_audit_and_required_base_rom(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="grado-m13-neg-pkg-", dir=self.build_dir) as td_str:
+            td = pathlib.Path(td_str)
+            base_file = td / "syn_base.bin"
+            base_file.write_bytes(self.syn_base)
+            pkg_dir = td / "rc-pkg"
+            self.m12.stage_m12_rc_package(
+                self.syn_base,
+                self.syn_target,
+                pkg_dir,
+                repo_root=REPO_ROOT,
+                contract=self.syn_contract,
+                base_mode="synthetic-16m-ci-control",
+                commit=self.commit,
+            )
+
+            # Positive sanity: full package audit via verify_m12_rc_package succeeds with matching base
+            ok_res = self.verifier.check_m13_release_manifest(
+                REPO_ROOT, package_dir=pkg_dir, base_rom_path=base_file
+            )
+            self.assertEqual(ok_res["status"], "ok")
+            self.assertTrue(ok_res["m12_package_audit_passed"])
+            self.assertTrue(ok_res["manifest_verification"]["roundtrip_byte_exact"])
+            self.assertEqual(ok_res["package_qualification_mode"], "synthetic_fixture")
+            self.assertFalse(ok_res["release_qualified"])
+
+            # 6a. Missing --base-rom (None or nonexistent path) MUST fail closed
+            with self.assertRaisesRegex(self.verifier.M13VerificationError, "--base-rom is required"):
+                self.verifier.check_m13_release_manifest(
+                    REPO_ROOT, package_dir=pkg_dir, base_rom_path=None
+                )
+            with self.assertRaisesRegex(self.verifier.M13VerificationError, "--base-rom must be an existing"):
+                self.verifier.check_m13_release_manifest(
+                    REPO_ROOT, package_dir=pkg_dir, base_rom_path=td / "missing_base.gba"
+                )
+
+            # 6b. Missing required .bps patch file fails verify_m12_rc_package audit
+            pkg_no_bps = td / "pkg-no-bps"
+            shutil.copytree(pkg_dir, pkg_no_bps)
+            (pkg_no_bps / self.sample_manifest["patch_filename"]).unlink()
+            with self.assertRaisesRegex(self.verifier.M13VerificationError, "allowlist mismatch.*missing"):
+                self.verifier.check_m13_release_manifest(
+                    REPO_ROOT, package_dir=pkg_no_bps, base_rom_path=base_file
+                )
+
+            # 6c. Missing required NOTICES.md fails verify_m12_rc_package audit
+            pkg_no_notices = td / "pkg-no-notices"
+            shutil.copytree(pkg_dir, pkg_no_notices)
+            (pkg_no_notices / "NOTICES.md").unlink()
+            with self.assertRaisesRegex(self.verifier.M13VerificationError, "allowlist mismatch.*NOTICES.md"):
+                self.verifier.check_m13_release_manifest(
+                    REPO_ROOT, package_dir=pkg_no_notices, base_rom_path=base_file
+                )
+
+            # 6d. Dropping an extra restricted file (extra.gba) into --package-dir fails loudly
+            pkg_extra_gba = td / "pkg-extra-gba"
+            shutil.copytree(pkg_dir, pkg_extra_gba)
+            (pkg_extra_gba / "extra.gba").write_bytes(b"FAKE-GBA-CONTENT")
+            with self.assertRaisesRegex(
+                self.verifier.M13VerificationError, "forbidden artifact extension.*extra.gba"
+            ):
+                self.verifier.check_m13_release_manifest(
+                    REPO_ROOT, package_dir=pkg_extra_gba, base_rom_path=base_file
+                )
+
+    def test_negative_control_7_worktree_cleanup_required_and_blocks_unapplied_eligible(self) -> None:
+        # 7a. Omitted worktree_cleanup raises M13VerificationError
+        ev_omitted = self._valid_post_merge_evidence()
+        del ev_omitted["worktree_cleanup"]
+        with self.assertRaisesRegex(self.verifier.M13VerificationError, "non-null worktree_cleanup"):
+            self.verifier.validate_m13_completion_evidence(
+                ev_omitted, delivery_observer=self._passing_delivery_observer()
+            )
+
+        # 7b. Null worktree_cleanup raises M13VerificationError
+        ev_null = self._valid_post_merge_evidence()
+        ev_null["worktree_cleanup"] = None
+        with self.assertRaisesRegex(self.verifier.M13VerificationError, "non-null worktree_cleanup"):
+            self.verifier.validate_m13_completion_evidence(
+                ev_null, delivery_observer=self._passing_delivery_observer()
+            )
+
+        # 7c. Dry-run report with an unapplied 'eligible' worktree MUST block completion
+        ev_dry_eligible = self._valid_post_merge_evidence()
+        ev_dry_eligible["worktree_cleanup"] = {
+            "mode": "dry-run",
+            "repository": "laqieer/fireemblem8-expansion",
+            "results": [
+                {
+                    "path": "/workspace/coordinator",
+                    "decision": "retained",
+                    "reasons": ["current, source, repository, home, or ancestor path is protected"],
+                    "allocated_bytes": None,
+                },
+                {
+                    "path": "/workspace/completed-m12",
+                    "decision": "eligible",
+                    "reasons": [],
+                    "allocated_bytes": 409600,
+                },
+            ],
+        }
+        blocked = self.verifier.validate_m13_completion_evidence(
+            ev_dry_eligible,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer(),
+        )
+        self.assertEqual(blocked["status"], "pending_worktree_cleanup")
+        self.assertFalse(blocked["publish_ready_for_closure"])
+        self.assertFalse(blocked["worktree_cleanup_complete"])
+        self.assertEqual(blocked["unapplied_eligible_worktrees"], ["/workspace/completed-m12"])
+
+        # 7d. Disallowed decision ('eligible' in apply mode, or non-vocabulary 'removable') fails schema
+        ev_bad_apply = self._valid_post_merge_evidence()
+        ev_bad_apply["worktree_cleanup"]["results"][1]["decision"] = "eligible"
+        with self.assertRaisesRegex(self.verifier.M13VerificationError, "disallowed decision 'eligible' in mode 'apply'"):
+            self.verifier.validate_m13_completion_evidence(ev_bad_apply)
+
+    def test_negative_control_8_authoritative_delivery_gates_block_completion(self) -> None:
+        post = self._valid_post_merge_evidence()
+
+        # 8a. Caller-supplied JSON alone NEVER returns complete or publish_ready_for_closure=True
+        offline = self.verifier.validate_m13_completion_evidence(
+            post, active_worktree_paths=["/workspace/coordinator"]
+        )
+        self.assertEqual(offline["status"], "schema_valid_only")
+        self.assertFalse(offline["publish_ready_for_closure"])
+        self.assertFalse(offline["authoritatively_verified"])
+
+        # 8b. Mismatched authoritative origin/master SHA blocks completion
+        wrong_sha = "9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c"
+        res_sha = self.verifier.validate_m13_completion_evidence(
+            post,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer({"origin_master_sha": wrong_sha}),
+        )
+        self.assertEqual(res_sha["status"], "pending_authoritative_delivery")
+        self.assertFalse(res_sha["publish_ready_for_closure"])
+        self.assertFalse(res_sha["authoritatively_verified"])
+        self.assertTrue(any("origin/master" in b for b in res_sha["authoritative_delivery"]["blockers"]))
+
+        # 8c. Non-green Build CI run blocks completion
+        res_ci = self.verifier.validate_m13_completion_evidence(
+            post,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer(
+                {"master_build_run": {"conclusion": "failure"}}
+            ),
+        )
+        self.assertEqual(res_ci["status"], "pending_authoritative_delivery")
+        self.assertFalse(res_ci["publish_ready_for_closure"])
+        self.assertFalse(res_ci["authoritatively_verified"])
+        self.assertTrue(any("Build CI" in b for b in res_ci["authoritative_delivery"]["blockers"]))
+
+        # 8d. Failed make remote-completion-check blocks completion
+        res_rcc = self.verifier.validate_m13_completion_evidence(
+            post,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer(
+                {"remote_completion_check": {"passed": False, "exit_code": 1, "detail": "dirty worktree"}}
+            ),
+        )
+        self.assertEqual(res_rcc["status"], "pending_authoritative_delivery")
+        self.assertFalse(res_rcc["publish_ready_for_closure"])
+        self.assertFalse(res_rcc["authoritatively_verified"])
+        self.assertTrue(any("remote-completion-check" in b for b in res_rcc["authoritative_delivery"]["blockers"]))
+
+        # 8e. Still-open dependent issue (#340) on GitHub blocks completion
+        res_issue = self.verifier.validate_m13_completion_evidence(
+            post,
+            active_worktree_paths=["/workspace/coordinator"],
+            delivery_observer=self._passing_delivery_observer(
+                {"dependent_issues": {"#340": {"number": 340, "state": "open", "state_reason": None}}}
+            ),
+        )
+        self.assertEqual(res_issue["status"], "pending_authoritative_delivery")
+        self.assertFalse(res_issue["publish_ready_for_closure"])
+        self.assertFalse(res_issue["authoritatively_verified"])
+        self.assertTrue(any("#340" in b for b in res_issue["authoritative_delivery"]["blockers"]))
+
+    def test_negative_control_9_manual_testing_handoff_contract_holds_completion(self) -> None:
+        obs = self._passing_delivery_observer()
+
+        # 9a. recorded_by_owner=False holds completion in pending_manual_handoff
+        ev_unrecorded = self._valid_post_merge_evidence()
+        ev_unrecorded["manual_testing_boundary"] = copy.deepcopy(self.verifier.M13_MANUAL_TESTING_BOUNDARY)
+        res_unrec = self.verifier.validate_m13_completion_evidence(
+            ev_unrecorded, active_worktree_paths=["/workspace/coordinator"], delivery_observer=obs
+        )
+        self.assertEqual(res_unrec["status"], "pending_manual_handoff")
+        self.assertFalse(res_unrec["publish_ready_for_closure"])
+        self.assertFalse(res_unrec["manual_handoff_verified"])
+
+        # 9b. outcome="rejected" retains closure hold in pending_manual_handoff
+        ev_rej = self._valid_post_merge_evidence()
+        ev_rej["manual_testing_boundary"]["criteria"]["physical_gba_hardware"]["outcome"] = "rejected"
+        res_rej = self.verifier.validate_m13_completion_evidence(
+            ev_rej, active_worktree_paths=["/workspace/coordinator"], delivery_observer=obs
+        )
+        self.assertEqual(res_rej["status"], "pending_manual_handoff")
+        self.assertFalse(res_rej["publish_ready_for_closure"])
+        self.assertFalse(res_rej["manual_handoff_verified"])
+        self.assertTrue(any("rejected" in b for b in res_rej["manual_handoff"]["blockers"]))
+
+        # 9c. Mismatched commit (stale handoff from an earlier commit) holds completion
+        ev_stale = self._valid_post_merge_evidence()
+        ev_stale["manual_testing_boundary"]["criteria"]["human_visual_audio_ux"]["commit"] = (
+            "fedcba9876543210fedcba9876543210fedcba98"
+        )
+        res_stale = self.verifier.validate_m13_completion_evidence(
+            ev_stale, active_worktree_paths=["/workspace/coordinator"], delivery_observer=obs
+        )
+        self.assertEqual(res_stale["status"], "pending_manual_handoff")
+        self.assertFalse(res_stale["publish_ready_for_closure"])
+        self.assertFalse(res_stale["manual_handoff_verified"])
+        self.assertTrue(any("does not match master_commit" in b for b in res_stale["manual_handoff"]["blockers"]))
+
+        # 9d. Bare issue URL (or bare PR URL) as evidence_url fails .github/manual-testing-handoff.json shapes
+        for bare_url in (
+            "https://github.com/laqieer/fireemblem8-expansion/issues/341",
+            "https://github.com/laqieer/fireemblem8-expansion/pull/555",
+            "https://github.com/other/repo/issues/341#issuecomment-123",
+        ):
+            ev_bare = self._valid_post_merge_evidence()
+            ev_bare["manual_testing_boundary"]["criteria"]["physical_gba_hardware"]["evidence_url"] = bare_url
+            res_bare = self.verifier.validate_m13_completion_evidence(
+                ev_bare, active_worktree_paths=["/workspace/coordinator"], delivery_observer=obs
+            )
+            self.assertEqual(res_bare["status"], "pending_manual_handoff", bare_url)
+            self.assertFalse(res_bare["publish_ready_for_closure"], bare_url)
+            self.assertFalse(res_bare["manual_handoff_verified"], bare_url)
+
+        # 9e. Empty/whitespace actual_result holds completion
+        ev_blank = self._valid_post_merge_evidence()
+        ev_blank["manual_testing_boundary"]["criteria"]["human_visual_audio_ux"]["actual_result"] = "   "
+        res_blank = self.verifier.validate_m13_completion_evidence(
+            ev_blank, active_worktree_paths=["/workspace/coordinator"], delivery_observer=obs
+        )
+        self.assertEqual(res_blank["status"], "pending_manual_handoff")
+        self.assertFalse(res_blank["publish_ready_for_closure"])
+        self.assertFalse(res_blank["manual_handoff_verified"])
+
+    def test_negative_control_10_non_release_modes_and_production_package_qualification(self) -> None:
+        master_sha = self.commit
+        other_sha = "2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e"
+        if other_sha == master_sha:
+            other_sha = "3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f"
+
+        prod_base, prod_contract, prod_target = self._make_non_synthetic_base_and_target(master_sha)
+        _, _, other_target = self._make_non_synthetic_base_and_target(other_sha)
+        obs = self._passing_delivery_observer()
+
+        with tempfile.TemporaryDirectory(prefix="grado-m13-qual-", dir=self.build_dir) as td_str:
+            td = pathlib.Path(td_str)
+            ev_path = td / "post_merge_evidence.json"
+            ev_path.write_text(
+                json.dumps(self._valid_post_merge_evidence(master_commit=master_sha)),
+                encoding="utf-8",
+            )
+
+            syn_base_file = td / "syn_base.bin"
+            syn_base_file.write_bytes(self.syn_base)
+            syn_pkg = td / "syn-pkg"
+            self.m12.stage_m12_rc_package(
+                self.syn_base,
+                self.syn_target,
+                syn_pkg,
+                repo_root=REPO_ROOT,
+                contract=self.syn_contract,
+                base_mode="synthetic-16m-ci-control",
+                commit=master_sha,
+            )
+
+            # 10a. Synthetic base ROM + staged package -> synthetic_fixture, release_qualified=False
+            res_syn_base = self.verifier.check_m13_all(
+                REPO_ROOT,
+                package_dir=syn_pkg,
+                base_rom_path=syn_base_file,
+                evidence_path=ev_path,
+                delivery_observer=obs,
+            )
+            self.assertEqual(res_syn_base["package_qualification_mode"], "synthetic_fixture")
+            self.assertFalse(res_syn_base["release_qualified"])
+            self.assertFalse(res_syn_base["publish_ready_for_closure"])
+            self.assertEqual(res_syn_base["status"], "pending_production_package")
+
+            # 10b. Default fixture mode (no --package-dir) -> release_qualified=False, NEVER complete
+            res_fixture = self.verifier.check_m13_all(
+                REPO_ROOT,
+                evidence_path=ev_path,
+                delivery_observer=obs,
+            )
+            self.assertIn(res_fixture["package_qualification_mode"], {"synthetic_fixture", "none"})
+            self.assertFalse(res_fixture["release_qualified"])
+            self.assertFalse(res_fixture["publish_ready_for_closure"])
+            self.assertEqual(res_fixture["status"], "pending_production_package")
+
+            # 10c. Metadata-only --manifest check -> metadata_only, release_qualified=False
+            res_meta = self.verifier.check_m13_all(
+                REPO_ROOT,
+                manifest_path=syn_pkg / "manifest.json",
+                evidence_path=ev_path,
+                delivery_observer=obs,
+            )
+            self.assertEqual(res_meta["package_qualification_mode"], "metadata_only")
+            self.assertFalse(res_meta["release_qualified"])
+            self.assertFalse(res_meta["publish_ready_for_closure"])
+            self.assertEqual(res_meta["status"], "pending_production_package")
+
+            # Stage real production-contract packages (one matching master_sha, one for other_sha)
+            prod_base_file = td / "prod_fe8u.bin"
+            prod_base_file.write_bytes(prod_base)
+            prod_pkg_ok = td / "prod-pkg-ok"
+            prod_pkg_wrong_commit = td / "prod-pkg-wrong-commit"
+            self.m12.stage_m12_rc_package(
+                prod_base,
+                prod_target,
+                prod_pkg_ok,
+                repo_root=REPO_ROOT,
+                contract=prod_contract,
+                base_mode="fe8u-rev0",
+                commit=master_sha,
+            )
+            self.m12.stage_m12_rc_package(
+                prod_base,
+                other_target,
+                prod_pkg_wrong_commit,
+                repo_root=REPO_ROOT,
+                contract=prod_contract,
+                base_mode="fe8u-rev0",
+                commit=other_sha,
+            )
+
+            with patch.object(patch_release, "FE8U_REV0", prod_contract):
+                # 10d. Production package whose git_commit != master_commit stays non-release!
+                res_wrong_commit = self.verifier.check_m13_all(
+                    REPO_ROOT,
+                    package_dir=prod_pkg_wrong_commit,
+                    base_rom_path=prod_base_file,
+                    evidence_path=ev_path,
+                    delivery_observer=obs,
+                )
+                self.assertEqual(res_wrong_commit["package_qualification_mode"], "production_package")
+                self.assertFalse(res_wrong_commit["release_qualified"])
+                self.assertFalse(res_wrong_commit["publish_ready_for_closure"])
+                self.assertEqual(res_wrong_commit["status"], "pending_production_package")
+                self.assertTrue(
+                    any("git_commit" in r for r in res_wrong_commit["package_qualification_reasons"])
+                )
+
+                # 10e. Positive control: production package bound to exact master_commit + all gates
+                # green reaches release_qualified=True, publish_ready_for_closure=True, status='complete'!
+                res_prod_ok = self.verifier.check_m13_all(
+                    REPO_ROOT,
+                    package_dir=prod_pkg_ok,
+                    base_rom_path=prod_base_file,
+                    evidence_path=ev_path,
+                    delivery_observer=obs,
+                )
+                self.assertEqual(res_prod_ok["package_qualification_mode"], "production_package")
+                self.assertTrue(res_prod_ok["release_qualified"])
+                self.assertTrue(res_prod_ok["authoritatively_verified"])
+                self.assertTrue(res_prod_ok["publish_ready_for_closure"])
+                self.assertEqual(res_prod_ok["status"], "complete")
 
 
 if __name__ == "__main__":
