@@ -114,7 +114,7 @@ make expansion-modern-rom FE8_PROJECT=restoration-of-grado FE8_PROJECT_PROFILE=r
 # Run complete integrated assets/catalog, 22-chapter native C, and profile/budget checks
 python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-all
 
-# Run live ARM7TDMI libmGBA target-ROM Alpha qualification (14 live scenarios)
+# Run live ARM7TDMI libmGBA target-ROM Alpha qualification (16 live scenarios incl. carried-forward SRAM chains)
 python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-m10-emulator
 
 # Run M10 unittest suite
@@ -129,10 +129,10 @@ python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playa
 - **Prerequisites & clean state:** Clean checkout with modern `arm-none-eabi` toolchain, host tools (`make -f make_tools.mk`), host `gcc`, and headless `libmGBA`; no persistent user SRAM required.
 - **Exact steps:**
   1. Build both `primary` (32 MiB) and `reference` (16 MiB) release ROMs.
-  2. Run `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-assets` to validate all 22 chapter maps & 204 deploy coordinates, 27 authored portrait packages, 1,003 trilingual segments (`en`, `ja`, `zh-Hans`) with 0 English leakage and 0 missing CJK glyphs, 44 reciprocal support pairs (132 scenes), 74 ending scenes (`4 + 26 + 44`), 7 reserved support IDs absent, and 3,009 native C render probes.
-  3. Run `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native` to compile and run the continuous 22-chapter native C qualification (`Path A` full 22-chapter run, `Path B` 20-chapter optional-skipped + 4-axis retreat + ordinary permadeath matrix, `Path C` all 4 parallel directions + full support/ending tables).
-  4. Run `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-budgets` to verify Make configuration across all 5 Grado profiles + `default` and exact linked ELF/ROM budgets on built `primary` and `reference` artifacts.
-  5. Run `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-m10-emulator` to execute all 14 live ARM7TDMI `libmGBA` Alpha scenarios on the built 32 MiB `primary` ROM.
+  2. Run `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-assets` to validate all 22 chapter maps & 204 class-aware terrain-walkable deploy coordinates (including the `CH02.tmx` tile layer via `tmx-safe-v1`, per-chapter `TileConfiguration*.S`, and `src/data/movecost.json`), 27 authored portrait packages, 1,003 trilingual segments (`en`, `ja`, `zh-Hans`) with 0 English leakage and 0 missing CJK glyphs, 44 reciprocal support pairs (132 scenes), 74 ending scenes (`4 + 26 + 44`), 7 reserved support IDs absent, and 3,009 native C render probes.
+  3. Run `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-native` to compile and run the continuous 22-chapter native C qualification (`Path A` full 22-chapter run, `Path B` 20-chapter optional-skipped + 4-axis retreat + ordinary permadeath matrix, `Path C` all 4 parallel directions + full support/ending tables), dispatching all 50 chapter clears strictly through registered production event triggers (`AFEV` defeat-boss/rout/phantom, `Seize`, `AREA` escape/memories, `TURN` survival) with engine-driven `MNC2`/`MNC4` transitions and unmet-condition negative controls.
+  4. Run `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-budgets` to verify Make configuration across all 5 Grado profiles + `default`, byte-for-byte ELF-to-ROM `PT_LOAD` binding, strict `gGradoCompiledSaveCompatEpoch` ROM reads, and exact linked ELF/ROM budgets on built `primary` and `reference` artifacts.
+  5. Run `python3 examples/restoration-of-grado/m10/verify_m10_slice.py check-m10-emulator` to execute all 16 live ARM7TDMI `libmGBA` Alpha scenarios on the built 32 MiB `primary` ROM, including unmodified carried-forward Post-Chapter SRAM chains (`CH-05 -> CH-05X -> CH-06`, `CH-18 -> CH-18X -> CH-FINAL -> MNC4 -> paired CharacterEndings`, and optional-skipped `CH-18 -> CH-FINAL -> MNC4 -> solo CharacterEndings`).
   6. Run `python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playable_alpha -v`.
 - **Observable expected results:**
   - **`TEST-CH00-MAIN`:** Live New Game boot enters `CH-00` Turn 1 (`0G`, `16x12` map, Amelia/Duessel/Natasha loaded) in `en`, `ja`, and `zh-Hans`; continuous native Path A starts cleanly at `CH-00` and transitions via `MNC2` across all 22 chapters.
@@ -144,7 +144,7 @@ python3 -m unittest scripts.localization.game_catalog.tests.test_grado_m10_playa
   - Invalid 5th national direction (`5`) is rejected by `GradoCh18_ApplyDirectionChoice(5)` (no 5th/true ending).
   - Amelia defeat triggers Game Over (`EventScr_GradoCh00_GameOverAmelia`), whereas all 4 core retreats (`Duessel`, `Natasha`, `Knoll`, `Cormag`) and ordinary ally permadeaths (`Odo`, `Rein`, `L'Arachel`) never trigger Game Over or softlock.
   - Retired Cormag blocks Falk recruitment in `CH-07`; dead Rein disqualifies the `Rein x Reva` A-rank paired card; retired Duessel disqualifies `Amelia x Duessel` live on ARM7TDMI (`RECKONING` solo fallback `idx=44`).
-  - Missing built `primary`/`reference` ROM or ELF fails closed in `check_m10_profiles_and_budgets` and `check_m10_emulator`; `FE8_PROJECT=default` and `FE8_PROJECT_PROFILE=reference` exclude all Grado gameplay chapters and providers.
+  - Missing built `primary`/`reference` ROM or ELF, mismatched ROM/ELF `PT_LOAD` pairs, missing/wrong-size/out-of-bounds/mismatched `gGradoCompiledSaveCompatEpoch`, unmet chapter victory conditions, and impassable deploy tiles (e.g. foot unit on `TileConfiguration1` cliff `0x0050` or `CH02.tmx` `TileConfiguration5` wall) all fail closed; `FE8_PROJECT=default` and `FE8_PROJECT_PROFILE=reference` exclude all Grado gameplay chapters and providers.
 - **Dependencies & conflicts:** Stacked on M9 (`#337`). Uses only project-scoped Grado providers under `examples/restoration-of-grado/`; preserves Grado schema v1 (`EXPANSION_SAVE_COMPAT_EPOCH=256`) and leaves `FE8_PROJECT=default` untouched.
 - **Automation mapping:** Automated end-to-end by `examples/restoration-of-grado/m10/verify_m10_slice.py`, `examples/restoration-of-grado/m10/test_m10_playable_alpha.c`, and `scripts/localization/game_catalog/tests/test_grado_m10_playable_alpha.py`.
 - **Known limitations & open Beta / RC / Release exclusions:**

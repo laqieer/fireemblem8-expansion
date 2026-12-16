@@ -1639,6 +1639,71 @@ def _read_elf_symbols(
     return syms
 
 
+def verify_elf_rom_binding(
+    rom_path: Path,
+    elf_path: Path,
+    *,
+    objcopy: str | None = None,
+    rom_bytes: bytes | None = None,
+    label: str = "",
+    work_dir: Path | None = None,
+) -> bytes:
+    """Bytewise bind a built .gba ROM to its paired .elf via objcopy across all PT_LOAD segments."""
+    import tempfile
+
+    objcopy_bin = objcopy or shutil.which("arm-none-eabi-objcopy") or "arm-none-eabi-objcopy"
+    if not shutil.which(objcopy_bin) and not Path(objcopy_bin).is_file():
+        raise M0bQualificationError(f"arm-none-eabi-objcopy is required for ELF-to-ROM binding: {objcopy_bin}")
+
+    prefix = f"{label}: " if label else ""
+    actual_rom = rom_bytes if rom_bytes is not None else rom_path.read_bytes()
+    rom_size = len(actual_rom)
+    tmp_parent = work_dir if work_dir is not None else rom_path.parent
+    tmp_parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="grado-elfbind-", dir=tmp_parent) as td:
+        elf_bin_path = Path(td) / "from_elf.bin"
+        cp = subprocess.run(
+            [
+                objcopy_bin,
+                "--strip-debug",
+                "-O",
+                "binary",
+                "--gap-fill=0xff",
+                str(elf_path),
+                str(elf_bin_path),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if cp.returncode != 0:
+            raise M0bQualificationError(
+                f"{prefix}objcopy failed on {elf_path}: {cp.stderr}"
+            )
+        elf_bin = elf_bin_path.read_bytes()
+        if len(elf_bin) > rom_size:
+            raise M0bQualificationError(
+                f"{prefix}ELF binary image ({len(elf_bin)} B) exceeds ROM size ({rom_size} B)"
+            )
+        # modern_rom_header.py finalize stamps the GBA title/code/checksum
+        # at 0xA0..0xBD after objcopy; verify_rom_header checks that exact
+        # slice against the profile identity. Every other byte of the ROM
+        # image must match the ELF binary verbatim.
+        if (
+            actual_rom[:0xA0] != elf_bin[:0xA0]
+            or actual_rom[0xBE : len(elf_bin)] != elf_bin[0xBE:]
+        ):
+            raise M0bQualificationError(
+                f"{prefix}ROM bytes do not match ELF {elf_path} (stale or mismatched ROM/ELF pair)"
+            )
+        tail = actual_rom[len(elf_bin) :]
+        if tail and set(tail) - {0xFF, 0x00}:
+            raise M0bQualificationError(
+                f"{prefix}ROM padding past ELF end contains unexpected non-pad bytes"
+            )
+    return actual_rom
+
+
 def check_built_roms(
     build_root: Path,
     *,
@@ -1649,8 +1714,6 @@ def check_built_roms(
     render_probe_passed: bool = False,
 ) -> dict[str, Any]:
     """Verify ROM/ELF identity, metadata, save epoch, Grado text, budgets, and 4-profile parity."""
-    import tempfile
-
     readelf = shutil.which("arm-none-eabi-readelf") or "arm-none-eabi-readelf"
     nm = shutil.which("arm-none-eabi-nm") or "arm-none-eabi-nm"
     objcopy = shutil.which("arm-none-eabi-objcopy") or "arm-none-eabi-objcopy"
@@ -1706,47 +1769,14 @@ def check_built_roms(
         rom_size = len(rom_bytes)
 
         # 2. Cryptographically/bytewise bind the .gba ROM to the exact inspected .elf via objcopy.
-        with tempfile.TemporaryDirectory(prefix=f"grado-m0b-elfbind-{prof}-") as td:
-            elf_bin_path = Path(td) / "from_elf.bin"
-            cp = subprocess.run(
-                [
-                    objcopy,
-                    "--strip-debug",
-                    "-O",
-                    "binary",
-                    "--gap-fill=0xff",
-                    str(elf_path),
-                    str(elf_bin_path),
-                ],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            if cp.returncode != 0:
-                raise M0bQualificationError(
-                    f"profile {prof}: objcopy failed on {elf_path}: {cp.stderr}"
-                )
-            elf_bin = elf_bin_path.read_bytes()
-            if len(elf_bin) > rom_size:
-                raise M0bQualificationError(
-                    f"profile {prof}: ELF binary image ({len(elf_bin)} B) exceeds ROM size ({rom_size} B)"
-                )
-            # modern_rom_header.py finalize stamps the GBA title/code/checksum
-            # at 0xA0..0xBD after objcopy; verify_rom_header above already checked
-            # that exact slice against the profile identity. Every other byte of
-            # the ROM image must match the ELF binary verbatim.
-            if (
-                rom_bytes[:0xA0] != elf_bin[:0xA0]
-                or rom_bytes[0xBE : len(elf_bin)] != elf_bin[0xBE:]
-            ):
-                raise M0bQualificationError(
-                    f"profile {prof}: ROM bytes do not match ELF {elf_path} (stale or mismatched ROM/ELF pair)"
-                )
-            tail = rom_bytes[len(elf_bin) :]
-            if tail and set(tail) - {0xFF, 0x00}:
-                raise M0bQualificationError(
-                    f"profile {prof}: ROM padding past ELF end contains unexpected non-pad bytes"
-                )
+        verify_elf_rom_binding(
+            rom_path,
+            elf_path,
+            objcopy=objcopy,
+            rom_bytes=rom_bytes,
+            label=f"profile {prof}",
+            work_dir=repo_root / "build",
+        )
 
         sections = _read_elf_sections(elf_path, readelf)
         syms = _read_elf_symbols(elf_path, nm)

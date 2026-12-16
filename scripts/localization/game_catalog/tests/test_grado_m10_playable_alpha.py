@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import importlib.util
 import pathlib
-import tempfile
+import shutil
+import struct
 import unittest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[4]
@@ -45,6 +46,48 @@ class GradoM10PlayableAlphaTests(unittest.TestCase):
         self.assertGreaterEqual(res["render_probe"]["probed_records"], 3009)
         self.assertLessEqual(res["render_probe"]["max_measured_px"], 240)
 
+    def test_m10_negative_control_impassable_deploy_tiles_rejected(self) -> None:
+        """Finding 3 negative controls: placing a foot unit on nonzero cliff metatile
+        0x0050 (TERRAIN_CLIFF in TileConfiguration1.S) or an impassable wall tile in
+        CH02.tmx (TERRAIN_WALL_REGULAR in TileConfiguration5.S) must fail closed."""
+        with self.verifier._m10_tempdir(REPO_ROOT, "grado-m10-walk-neg-") as tmp_str:
+            tmp = pathlib.Path(tmp_str)
+
+            # (a) Mutate CH01.mar deploy slot (2, 2) (Amelia / CLASS_RECRUIT) to cliff 0x0050 (MAR 0x0280).
+            layout_copy = tmp / "layout"
+            shutil.copytree(REPO_ROOT / "graphics/map/layout/grado", layout_copy)
+            ch01_mar = layout_copy / "CH01.mar"
+            mar_bytes = bytearray(ch01_mar.read_bytes())
+            # CH01 width = 17, Amelia deploy slot = (2, 2); base_tile 0x0050 << 3 = 0x0280.
+            struct.pack_into("<H", mar_bytes, (2 * 17 + 2) * 2, 0x0050 << 3)
+            ch01_mar.write_bytes(bytes(mar_bytes))
+            with self.assertRaisesRegex(self.verifier.M10VerificationError, "TERRAIN_CLIFF"):
+                self.verifier.check_m10_integrated_assets_and_catalog(
+                    REPO_ROOT,
+                    layout_dir=layout_copy,
+                )
+
+            # (b) Mutate CH02.tmx deploy slot (7, 10) (Amelia / CLASS_RECRUIT) to TileConfiguration5
+            #     metatile 385 (base_tile 0x0604, TMX GID 1541 -> TERRAIN_WALL_REGULAR, movecost -1).
+            tmx_src = (REPO_ROOT / "examples/restoration-of-grado/assets/maps/CH02.tmx").read_text(encoding="utf-8")
+            import xml.etree.ElementTree as ET
+            root = ET.fromstring(tmx_src)
+            data_el = root.find("layer/data")
+            assert data_el is not None and data_el.text is not None
+            cells = [tok.strip() for tok in data_el.text.strip().split(",")]
+            cells[10 * 16 + 7] = "1541"
+            rows = [",".join(cells[r * 16 : (r + 1) * 16]) for r in range(12)]
+            data_el.text = "\n" + ",\n".join(rows) + "\n  "
+            mut_tmx = tmp / "CH02.tmx"
+            mut_tmx.write_bytes(
+                b'<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="utf-8") + b"\n"
+            )
+            with self.assertRaisesRegex(self.verifier.M10VerificationError, "TERRAIN_WALL_REGULAR"):
+                self.verifier.check_m10_integrated_assets_and_catalog(
+                    REPO_ROOT,
+                    tmx_ch02=mut_tmx,
+                )
+
     def test_m10_native_continuous_22_chapter_alpha_paths_and_defect_regressions(self) -> None:
         res = self.verifier.check_m10_native(REPO_ROOT)
         self.assertEqual(res["status"], "ok")
@@ -54,6 +97,11 @@ class GradoM10PlayableAlphaTests(unittest.TestCase):
         self.assertIn("M11_Beta_QA_and_LQA (#339)", res["remaining_for_beta_rc_publish"])
         self.assertIn("M12_Release_Candidate (#340)", res["remaining_for_beta_rc_publish"])
         self.assertIn("M13_Release_and_Packaging (#341)", res["remaining_for_beta_rc_publish"])
+
+        # Finding 1: verify all 50 chapter clears went through real production event triggers
+        # with unmet-condition negative controls and engine-driven MNC2 transitions.
+        self.assertEqual(res["production_trigger_clears"], 50)
+        self.assertGreaterEqual(res["trigger_negative_controls_passed"], 55)
 
         pa = res["path_a_full_22_chapters"]
         self.assertEqual(pa["chapters_cleared"], 22)
@@ -101,9 +149,7 @@ class GradoM10PlayableAlphaTests(unittest.TestCase):
             self.assertIn(tid, res["tests"])
 
     def test_m10_negative_controls_missing_artifacts_fail_closed(self) -> None:
-        build_dir = REPO_ROOT / "build"
-        build_dir.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="grado-m10-neg-", dir=build_dir) as tmp:
+        with self.verifier._m10_tempdir(REPO_ROOT, "grado-m10-neg-") as tmp:
             fake = pathlib.Path(tmp)
             with self.assertRaisesRegex(self.verifier.M10VerificationError, "missing built primary ROM or ELF"):
                 self.verifier.check_m10_emulator(fake / "nope.gba", fake / "nope.elf", repo_root=REPO_ROOT)
@@ -112,6 +158,116 @@ class GradoM10PlayableAlphaTests(unittest.TestCase):
                     REPO_ROOT,
                     primary_rom=fake / "missing.gba",
                     primary_elf=fake / "missing.elf",
+                )
+
+    def test_m10_negative_control_compiled_save_epoch_strict(self) -> None:
+        """Finding 2 negative controls: missing/wrong-size/OOB gGradoCompiledSaveCompatEpoch
+        and a ROM/ELF pair with mutated compiled epoch (255 != 256) must raise M10VerificationError
+        instead of falling back to expect_epoch."""
+        dummy_rom = b"\x00" * 0x100
+        with self.assertRaisesRegex(self.verifier.M10VerificationError, "missing required gGradoCompiledSaveCompatEpoch"):
+            self.verifier._read_compiled_save_compat_epoch(
+                dummy_rom, {}, expect_epoch=256, rom_path=pathlib.Path("fake.gba"), elf_path=pathlib.Path("fake.elf")
+            )
+        with self.assertRaisesRegex(self.verifier.M10VerificationError, "unexpected size 4"):
+            self.verifier._read_compiled_save_compat_epoch(
+                dummy_rom,
+                {"gGradoCompiledSaveCompatEpoch": (0x08000010, 4)},
+                expect_epoch=256,
+                rom_path=pathlib.Path("fake.gba"),
+                elf_path=pathlib.Path("fake.elf"),
+            )
+        with self.assertRaisesRegex(self.verifier.M10VerificationError, "out of ROM bounds"):
+            self.verifier._read_compiled_save_compat_epoch(
+                dummy_rom,
+                {"gGradoCompiledSaveCompatEpoch": (0x08000200, 2)},
+                expect_epoch=256,
+                rom_path=pathlib.Path("fake.gba"),
+                elf_path=pathlib.Path("fake.elf"),
+            )
+
+        p_rom = REPO_ROOT / self.verifier.DEFAULT_PRIMARY_ROM
+        p_elf = REPO_ROOT / self.verifier.DEFAULT_PRIMARY_ELF
+        r_rom = REPO_ROOT / self.verifier.DEFAULT_REFERENCE_ROM
+        r_elf = REPO_ROOT / self.verifier.DEFAULT_REFERENCE_ELF
+        if not (p_rom.is_file() and p_elf.is_file() and r_rom.is_file() and r_elf.is_file()):
+            self.skipTest("primary and/or reference release ROM/ELF not built")
+
+        # End-to-end negative control: mutate gGradoCompiledSaveCompatEpoch (256 -> 255)
+        # in BOTH a temp ROM copy and temp ELF copy so ELF-to-ROM binding passes and ONLY
+        # the real ROM epoch check catches the mismatch!
+        m0b = self.verifier._load_py("grado_m0b_neg_epoch", "examples/restoration-of-grado/m0b/qualify_m0b.py", REPO_ROOT)
+        readelf = shutil.which("arm-none-eabi-readelf") or "arm-none-eabi-readelf"
+        nm = shutil.which("arm-none-eabi-nm") or "arm-none-eabi-nm"
+        secs = m0b._read_elf_sections(r_elf, readelf)
+        syms = m0b._read_elf_symbols(r_elf, nm, repo_root=REPO_ROOT)
+        epoch_addr, epoch_size = syms["gGradoCompiledSaveCompatEpoch"]
+        self.assertEqual(epoch_size, 2)
+        rom_off = epoch_addr - 0x08000000
+        elf_off = None
+        for sec in secs:
+            if sec["addr"] <= epoch_addr < sec["addr"] + sec["size"] and sec["type"] != "NOBITS":
+                elf_off = sec["offset"] + (epoch_addr - sec["addr"])
+                break
+        assert elf_off is not None
+
+        with self.verifier._m10_tempdir(REPO_ROOT, "grado-m10-epoch-neg-") as tmp_str:
+            tmp = pathlib.Path(tmp_str)
+            mut_rom = tmp / "ref_bad_epoch.gba"
+            mut_elf = tmp / "ref_bad_epoch.elf"
+            rb = bytearray(r_rom.read_bytes())
+            eb = bytearray(r_elf.read_bytes())
+            self.assertEqual(struct.unpack_from("<H", rb, rom_off)[0], 256)
+            self.assertEqual(struct.unpack_from("<H", eb, elf_off)[0], 256)
+            struct.pack_into("<H", rb, rom_off, 255)
+            struct.pack_into("<H", eb, elf_off, 255)
+            mut_rom.write_bytes(bytes(rb))
+            mut_elf.write_bytes(bytes(eb))
+            with self.assertRaisesRegex(
+                self.verifier.M10VerificationError,
+                "compiled save compat epoch 255 != expected 256",
+            ):
+                self.verifier.check_m10_profiles_and_budgets(
+                    REPO_ROOT,
+                    primary_rom=p_rom,
+                    primary_elf=p_elf,
+                    reference_rom=mut_rom,
+                    reference_elf=mut_elf,
+                )
+
+    def test_m10_negative_control_mismatched_rom_elf_pair_rejected(self) -> None:
+        """Finding 4 negative controls: a ROM paired with a different or stale ELF
+        (or a mutated PT_LOAD ROM byte) must be rejected by ELF-to-ROM byte binding."""
+        p_rom = REPO_ROOT / self.verifier.DEFAULT_PRIMARY_ROM
+        p_elf = REPO_ROOT / self.verifier.DEFAULT_PRIMARY_ELF
+        r_rom = REPO_ROOT / self.verifier.DEFAULT_REFERENCE_ROM
+        r_elf = REPO_ROOT / self.verifier.DEFAULT_REFERENCE_ELF
+        if not (p_rom.is_file() and p_elf.is_file() and r_rom.is_file() and r_elf.is_file()):
+            self.skipTest("primary and/or reference release ROM/ELF not built")
+
+        # (a) Cross-profile mismatch: primary ROM paired with reference ELF.
+        with self.assertRaisesRegex(self.verifier.M10VerificationError, "ROM bytes do not match ELF"):
+            self.verifier.check_m10_profiles_and_budgets(
+                REPO_ROOT,
+                primary_rom=p_rom,
+                primary_elf=r_elf,
+                reference_rom=r_rom,
+                reference_elf=r_elf,
+            )
+
+        # (b) Same-profile stale pair: flip 1 byte inside a PT_LOAD ROM segment (outside 0xA0..0xBD header).
+        with self.verifier._m10_tempdir(REPO_ROOT, "grado-m10-pair-neg-") as tmp_str:
+            mut_rom = pathlib.Path(tmp_str) / "ref_mutated.gba"
+            rb = bytearray(r_rom.read_bytes())
+            rb[0x1000] ^= 0x01
+            mut_rom.write_bytes(bytes(rb))
+            with self.assertRaisesRegex(self.verifier.M10VerificationError, "ROM bytes do not match ELF"):
+                self.verifier.check_m10_profiles_and_budgets(
+                    REPO_ROOT,
+                    primary_rom=p_rom,
+                    primary_elf=p_elf,
+                    reference_rom=mut_rom,
+                    reference_elf=r_elf,
                 )
 
     def test_m10_profiles_and_built_rom_elf_budgets(self) -> None:
@@ -141,6 +297,7 @@ class GradoM10PlayableAlphaTests(unittest.TestCase):
 
         pb = res["primary_budget"]
         self.assertEqual(pb["rom_bytes"], 32 * 1024 * 1024)
+        self.assertTrue(pb["elf_rom_bound"])
         self.assertEqual(pb["save_compat_epoch"], 256)
         self.assertGreaterEqual(pb["msg_count"], 4417)
         self.assertGreater(pb["floating_rom_headroom_bytes"], 128 * 1024)
@@ -150,6 +307,7 @@ class GradoM10PlayableAlphaTests(unittest.TestCase):
 
         rb = res["reference_budget"]
         self.assertEqual(rb["rom_bytes"], 16 * 1024 * 1024)
+        self.assertTrue(rb["elf_rom_bound"])
         self.assertEqual(rb["save_compat_epoch"], 256)
         self.assertEqual(rb["upper_bank_used_bytes"], 0)
 
@@ -170,25 +328,41 @@ class GradoM10PlayableAlphaTests(unittest.TestCase):
             self.assertEqual(s1["starting_gold"], 0)
             self.assertEqual(s1["active_blue_squad_loaded"], 3)
 
-        # Stage 2: Mid-campaign MNC2, shop, chest MapChange, and CH-16 localized title fix
+        # Stage 2: Carried-forward SRAM CH-05 -> CH-05X -> CH-06, shop, chest MapChange, CH-16 title fix
         s2 = res["stage2_mid_campaign_checkpoints"]
         self.assertEqual(s2["ch05_to_ch05x_mnc2"]["chapter_after"], 6)
         self.assertEqual(s2["ch05_to_ch05x_mnc2"]["gold_persisted"], 9500)
+        self.assertEqual(s2["ch05_to_ch05x_mnc2"]["sram_saved_chapter"], 6)
+        self.assertTrue(s2["ch05x_to_ch06_carried_sram"]["carried_from_sram"])
+        self.assertEqual(s2["ch05x_to_ch06_carried_sram"]["chapter_after"], 7)
+        self.assertEqual(s2["ch05x_to_ch06_carried_sram"]["sram_saved_chapter"], 7)
         self.assertEqual(s2["ch08_vendor_and_state"]["vendor_availability"], 1)
         self.assertEqual(s2["ch15_chest_and_gold"]["chest_command_availability"], 1)
         self.assertEqual(s2["ch15_chest_and_gold"]["gold_after"], 32000)
         self.assertTrue(s2["ch16_localized_title_fix"]["vanilla_narube_river_bug_eliminated"])
 
-        # Stage 3: Live CH-18 -> CH-18X -> CH-FINAL -> MNC4 -> CharacterEndings + trilingual
+        # Stage 3: Carried-forward SRAM CH-18 -> CH-18X -> CH-FINAL -> MNC4 -> CharacterEndings
+        #          PLUS optional-skipped carried-forward SRAM CH-18 -> CH-FINAL -> MNC4 -> solo fallback!
         s3t = res["stage3_endgame_transitions"]
         self.assertEqual(s3t["ch18_to_ch18x"]["chapter_after"], 20)
         self.assertEqual(s3t["ch18_to_ch18x"]["gold_after"], 40800)
+        self.assertEqual(s3t["ch18_to_ch18x"]["sram_saved_chapter"], 20)
+        self.assertTrue(s3t["ch18x_to_chfinal"]["carried_from_sram"])
         self.assertEqual(s3t["ch18x_to_chfinal"]["chapter_after"], 21)
-        self.assertEqual(s3t["ch18x_to_chfinal"]["gold_persisted"], 42300)
+        self.assertEqual(s3t["ch18x_to_chfinal"]["gold_persisted"], 40800)
+        self.assertEqual(s3t["ch18x_to_chfinal"]["sram_saved_chapter"], 21)
+        self.assertTrue(s3t["ch18_skip_to_chfinal"]["optional_ch18x_skipped"])
+        self.assertEqual(s3t["ch18_skip_to_chfinal"]["chapter_after"], 21)
+        self.assertEqual(s3t["ch18_skip_to_chfinal"]["gold_after"], 39800)
+        self.assertEqual(s3t["ch18_skip_to_chfinal"]["sram_saved_chapter"], 21)
 
         s3d = res["stage3_endgame_directions_and_supports"]
+        self.assertTrue(s3d["CENTRAL"]["carried_from_sram"])
+        self.assertTrue(s3d["CENTRAL"]["ch18x_clear_carried"])
         self.assertTrue(s3d["CENTRAL"]["mnc4_complete"])
         self.assertTrue(s3d["CENTRAL"]["paired_card_active"])
+        self.assertTrue(s3d["RECKONING"]["carried_from_sram"])
+        self.assertFalse(s3d["RECKONING"]["ch18x_clear_carried"])
         self.assertTrue(s3d["RECKONING"]["mnc4_complete"])
         self.assertFalse(s3d["RECKONING"]["paired_card_active"])
         for loc in ("en", "ja", "zh-Hans"):

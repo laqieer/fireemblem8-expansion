@@ -34,6 +34,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 import re
 import shutil
 import struct
@@ -47,6 +48,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from scripts.assets.tmx import TmxError, parse_tmx
 from scripts.modernize.verify_rom_header import verify_rom_header
 
 DEFAULT_PRIMARY_ROM = Path("build/projects/restoration-of-grado/primary/release/aapcs/fireemblem8.gba")
@@ -154,6 +156,34 @@ class M10VerificationError(RuntimeError):
     """Raised when any Restoration of Grado M10 Alpha qualification criterion fails."""
 
 
+def _m10_tempdir(repo_root: Path, prefix: str) -> tempfile.TemporaryDirectory[str]:
+    """Create a transient working directory under build/ when free space permits,
+    or under an explicitly configured TMPDIR when the worktree volume is nearly full."""
+    build_dir = repo_root / "build"
+    build_dir.mkdir(parents=True, exist_ok=True)
+    env_tmp = os.environ.get("TMPDIR")
+    if env_tmp and Path(env_tmp).is_dir():
+        try:
+            if shutil.disk_usage(build_dir).free < 128 * 1024 * 1024:
+                return tempfile.TemporaryDirectory(prefix=prefix, dir=env_tmp)
+        except OSError:
+            pass
+    return tempfile.TemporaryDirectory(prefix=prefix, dir=build_dir)
+
+
+def _m10_work_dir(repo_root: Path) -> Path:
+    build_dir = repo_root / "build"
+    build_dir.mkdir(parents=True, exist_ok=True)
+    env_tmp = os.environ.get("TMPDIR")
+    if env_tmp and Path(env_tmp).is_dir():
+        try:
+            if shutil.disk_usage(build_dir).free < 128 * 1024 * 1024:
+                return Path(env_tmp)
+        except OSError:
+            pass
+    return build_dir
+
+
 def _load_py(name: str, rel_path: str, repo_root: Path):
     spec = importlib.util.spec_from_file_location(name, repo_root / rel_path)
     if spec is None or spec.loader is None:
@@ -184,49 +214,223 @@ def _eval_make_vars(repo_root: Path, vars_: Sequence[str], project: str, profile
     return out
 
 
-def check_m10_integrated_assets_and_catalog(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
-    """Verify all 22 chapter maps & deploy walkability, 27 authored portraits,
-    1,003+ trilingual segments, 0 CJK missing glyphs, 0 English leakage in ja/zh-Hans,
-    44/44 reciprocal support chains (132 scenes), 74/74 ending scenes, 7 reserved
-    support IDs absent, and 3,009+ native C render probes!"""
-    repo_root = repo_root.resolve()
-    src_dir = repo_root / "examples/restoration-of-grado/src"
-    layout_dir = repo_root / "graphics/map/layout/grado"
-    tmx_ch02 = repo_root / "examples/restoration-of-grado/assets/maps/CH02.tmx"
+def _load_terrain_constants(repo_root: Path) -> tuple[dict[str, int], dict[int, str]]:
+    src = (repo_root / "include/constants/terrains.h").read_text(encoding="utf-8")
+    by_name: dict[str, int] = {}
+    by_id: dict[int, str] = {}
+    for m in re.finditer(r"\b(TERRAIN_[A-Z0-9_]+)\s*=\s*(0x[0-9a-fA-F]+|\d+)", src):
+        val = int(m.group(2), 0)
+        by_name[m.group(1)] = val
+        by_id.setdefault(val, m.group(1))
+    if not by_name:
+        raise M10VerificationError("failed to parse TERRAIN_* constants from include/constants/terrains.h")
+    return by_name, by_id
 
-    # 1. Verify all 22 chapter maps and deploy-slot bounds/walkability
+
+def _load_tileconfig_terrains(
+    repo_root: Path,
+    config_num: int,
+    terrain_by_name: dict[str, int],
+) -> bytes:
+    src_s = repo_root / f"graphics/map/TileConfiguration{config_num}.S"
+    if not src_s.is_file():
+        raise M10VerificationError(f"missing {src_s}")
+    values: list[int] = []
+    for raw_line in src_s.read_text(encoding="utf-8").splitlines():
+        line = raw_line.split("@", 1)[0].strip()
+        if not line.startswith(".byte"):
+            continue
+        for tok in line[len(".byte") :].split(","):
+            name = tok.strip()
+            if not name:
+                continue
+            values.append(terrain_by_name[name] if name in terrain_by_name else int(name, 0))
+    if len(values) != 1024:
+        raise M10VerificationError(f"{src_s} yielded {len(values)} terrain entries (expected 1024)")
+    return bytes(values)
+
+
+def _load_chapter_tileconfig_numbers(repo_root: Path) -> dict[str, int]:
+    """Parse real tileConfigId per chapter from providers/chapterdata.c and resolve
+    each asset table slot to its TileConfigurationN number via src/data/data_8B363C.c."""
+    asset_src = (repo_root / "src/data/data_8B363C.c").read_text(encoding="utf-8")
+    tbl_m = re.search(
+        r"gChapterDataAssetTable\s*\[\s*\]\s*=\s*\{(.*?)\};",
+        asset_src,
+        re.S,
+    )
+    if not tbl_m:
+        raise M10VerificationError("unable to locate gChapterDataAssetTable in src/data/data_8B363C.c")
+    asset_body = re.sub(r"/\*.*?\*/", " ", tbl_m.group(1), flags=re.S)
+    asset_body = re.sub(r"//[^\n]*", " ", asset_body)
+    asset_entries = [tok.strip() for tok in asset_body.split(",") if tok.strip()]
+    slot_to_tc_num: dict[int, int] = {}
+    for idx, sym in enumerate(asset_entries):
+        m_tc = re.fullmatch(r"TileConfiguration(\d+)", sym)
+        if m_tc:
+            slot_to_tc_num[idx] = int(m_tc.group(1))
+
+    chdata_src = (repo_root / "examples/restoration-of-grado/providers/chapterdata.c").read_text(encoding="utf-8")
+    chdata_clean = re.sub(r"/\*.*?\*/", " ", chdata_src, flags=re.S)
+    chdata_clean = re.sub(r"//[^\n]*", " ", chdata_clean)
+    ch_to_tc: dict[str, int] = {}
+    for m_ch in re.finditer(
+        r'\.internalName\s*=\s*"(GRADO_CH[0-9A-Z]+)".*?\.tileConfigId\s*=\s*(0x[0-9a-fA-F]+|\d+)',
+        chdata_clean,
+        re.S,
+    ):
+        internal_name = m_ch.group(1)
+        tc_slot = int(m_ch.group(2), 0)
+        if tc_slot not in slot_to_tc_num:
+            raise M10VerificationError(
+                f"{internal_name}: tileConfigId {tc_slot} does not map to a TileConfigurationN entry"
+            )
+        ch_to_tc[internal_name] = slot_to_tc_num[tc_slot]
+    return ch_to_tc
+
+
+def _load_movecost_and_class_tables(
+    repo_root: Path,
+) -> tuple[dict[str, dict[str, int]], dict[str, str], dict[str, str], dict[str, str]]:
+    mc_doc = json.loads((repo_root / "src/data/movecost.json").read_text(encoding="utf-8"))
+    movecost_by_sym: dict[str, dict[str, int]] = {}
+    for prof in mc_doc["profiles"]:
+        for weather in ("normal", "rain", "snow"):
+            entry = prof.get(weather)
+            if isinstance(entry, dict) and "symbol" in entry and "values" in entry:
+                movecost_by_sym[entry["symbol"]] = {
+                    str(k): int(v) for k, v in entry["values"].items()
+                }
+
+    classes_doc = json.loads((repo_root / "src/data/classes.json").read_text(encoding="utf-8"))
+    class_to_movecost_sym: dict[str, str] = {}
+    for cls in classes_doc["classes"]:
+        tbl = cls.get("movCostTable")
+        if cls.get("class") and isinstance(tbl, list) and tbl:
+            class_to_movecost_sym[cls["class"]] = tbl[0]
+
+    chars_doc = json.loads(
+        (repo_root / "examples/restoration-of-grado/data/characters.json").read_text(encoding="utf-8")
+    )
+    char_to_default_class: dict[str, str] = {}
+    for row in chars_doc["characters"]:
+        if row.get("character") and row.get("defaultClass"):
+            char_to_default_class[row["character"]] = row["defaultClass"]
+
+    roster_src = (
+        repo_root / "examples/restoration-of-grado/include/grado_roster.h"
+    ).read_text(encoding="utf-8")
+    grado_char_alias: dict[str, str] = {
+        m.group(1): m.group(2)
+        for m in re.finditer(r"\b(GRADO_CHAR_\w+)\s*=\s*(CHARACTER_\w+)", roster_src)
+    }
+    return movecost_by_sym, class_to_movecost_sym, char_to_default_class, grado_char_alias
+
+
+def _extract_deploy_slots(c_source: str, array_name: str) -> list[tuple[str, str, int, int]]:
+    """Extract (charIndex, classIndex, xPosition, yPosition) from a UnitDefinition[] initializer
+    using brace-depth parsing so nested .items = { ... } initializers are handled safely."""
+    stripped = re.sub(r"/\*.*?\*/", " ", c_source, flags=re.S)
+    stripped = re.sub(r"//[^\n]*", " ", stripped)
+    m_arr = re.search(rf"\b{re.escape(array_name)}\s*\[\s*\]\s*=\s*\{{", stripped)
+    if not m_arr:
+        raise M10VerificationError(f"missing deploy array {array_name}")
+    idx = m_arr.end()
+    depth = 1
+    entry_start: int | None = None
+    slots: list[tuple[str, str, int, int]] = []
+    x_re = re.compile(r"\.xPosition\s*=\s*(-?(?:0[xX][0-9a-fA-F]+|\d+))")
+    y_re = re.compile(r"\.yPosition\s*=\s*(-?(?:0[xX][0-9a-fA-F]+|\d+))")
+    char_re = re.compile(r"\.charIndex\s*=\s*([A-Z0-9_]+)")
+    cls_re = re.compile(r"\.classIndex\s*=\s*([A-Z0-9_]+)")
+    while idx < len(stripped) and depth > 0:
+        ch = stripped[idx]
+        if ch == "{":
+            if depth == 1:
+                entry_start = idx + 1
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 1 and entry_start is not None:
+                body = stripped[entry_start:idx]
+                xm = x_re.search(body)
+                ym = y_re.search(body)
+                if xm is not None or ym is not None:
+                    if xm is None or ym is None:
+                        raise M10VerificationError(
+                            f"{array_name}: UnitDefinition entry missing xPosition or yPosition"
+                        )
+                    chm = char_re.search(body)
+                    clm = cls_re.search(body)
+                    slots.append((
+                        chm.group(1) if chm else "",
+                        clm.group(1) if clm else "",
+                        int(xm.group(1), 0),
+                        int(ym.group(1), 0),
+                    ))
+                entry_start = None
+        idx += 1
+    return slots
+
+
+def check_m10_map_deploy_walkability(
+    repo_root: Path = REPO_ROOT,
+    *,
+    layout_dir: Path | None = None,
+    tmx_ch02: Path | None = None,
+    src_dir: Path | None = None,
+) -> dict[str, int]:
+    """Verify all 22 Grado chapter maps (including CH-02 TMX tile layer) resolve every
+    deployed unit's real terrain via its chapter TileConfiguration and have finite
+    class movement cost (0 < cost < 255) in src/data/movecost.json."""
+    repo_root = repo_root.resolve()
+    actual_src_dir = (src_dir if src_dir is not None else repo_root / "examples/restoration-of-grado/src").resolve()
+    actual_layout_dir = (layout_dir if layout_dir is not None else repo_root / "graphics/map/layout/grado").resolve()
+    actual_tmx_ch02 = (
+        tmx_ch02 if tmx_ch02 is not None else repo_root / "examples/restoration-of-grado/assets/maps/CH02.tmx"
+    ).resolve()
+
+    terrain_by_name, terrain_by_id = _load_terrain_constants(repo_root)
+    ch_to_tc_num = _load_chapter_tileconfig_numbers(repo_root)
+    movecost_by_sym, class_to_mc_sym, char_to_def_cls, grado_char_alias = _load_movecost_and_class_tables(repo_root)
+    tc_cache: dict[int, bytes] = {}
+
     maps_verified = 0
     deploy_slots_verified = 0
+
     for suffix, map_name, _ch_idx, min_deploy in _CHAPTER_MAP_SPECS:
-        ch_src = (src_dir / f"ch{suffix}_events.c").read_text(encoding="utf-8")
+        internal_name = f"GRADO_CH{suffix.upper()}"
+        if internal_name not in ch_to_tc_num:
+            raise M10VerificationError(f"missing tileConfigId for {internal_name} in providers/chapterdata.c")
+        tc_num = ch_to_tc_num[internal_name]
+        if tc_num not in tc_cache:
+            tc_cache[tc_num] = _load_tileconfig_terrains(repo_root, tc_num, terrain_by_name)
+        tc = tc_cache[tc_num]
+
+        ch_src = (actual_src_dir / f"ch{suffix}_events.c").read_text(encoding="utf-8")
         eg = re.search(r"struct ChapterEventGroup\s+gGradoCh\w+Events\s*=\s*\{(.*?)\};", ch_src, re.S)
         if not eg:
             raise M10VerificationError(f"missing ChapterEventGroup in ch{suffix}_events.c")
-        pu_m = re.search(r"\.playerUnitsInNormal\s*=\s*(\w+)", eg.group(1))
-        if not pu_m:
+        pu_norm = re.search(r"\.playerUnitsInNormal\s*=\s*(\w+)", eg.group(1))
+        pu_hard = re.search(r"\.playerUnitsInHard\s*=\s*(\w+)", eg.group(1))
+        if not pu_norm:
             raise M10VerificationError(f"missing playerUnitsInNormal in ch{suffix}_events.c")
-        arr_m = re.search(rf"{pu_m.group(1)}\[\]\s*=\s*\{{(.*?)\}};", ch_src, re.S)
-        if not arr_m:
-            raise M10VerificationError(f"missing deploy array {pu_m.group(1)} in ch{suffix}_events.c")
-        coords = [(int(x), int(y)) for x, y in re.findall(r"\.xPosition\s*=\s*(\d+),\s*\.yPosition\s*=\s*(\d+)", arr_m.group(1))]
-        if len(coords) < min_deploy or len(set(coords)) != len(coords):
-            raise M10VerificationError(f"CH-{suffix.upper()}: invalid deploy slots {coords} (min {min_deploy})")
+
+        array_names = [pu_norm.group(1)]
+        if pu_hard and pu_hard.group(1) not in array_names:
+            array_names.append(pu_hard.group(1))
 
         if map_name == "CH02_TMX":
-            if not tmx_ch02.is_file():
-                raise M10VerificationError(f"missing CH-02 TMX map: {tmx_ch02}")
-            tmx_txt = tmx_ch02.read_text(encoding="utf-8")
-            mw = re.search(r'\bwidth="(\d+)"', tmx_txt)
-            mh = re.search(r'\bheight="(\d+)"', tmx_txt)
-            if not mw or not mh:
-                raise M10VerificationError("CH02.tmx missing width/height attributes")
-            w, h = int(mw.group(1)), int(mh.group(1))
-            for x, y in coords:
-                if not (0 <= x < w and 0 <= y < h):
-                    raise M10VerificationError(f"CH-02: deploy slot ({x},{y}) out of {w}x{h} TMX bounds")
+            if not actual_tmx_ch02.is_file():
+                raise M10VerificationError(f"missing CH-02 TMX map: {actual_tmx_ch02}")
+            try:
+                w, h, tmx_vals = parse_tmx(actual_tmx_ch02)
+            except TmxError as exc:
+                raise M10VerificationError(f"CH-02 TMX parse failed ({actual_tmx_ch02}): {exc}") from exc
+            base_tiles = list(tmx_vals)
         else:
-            mj_p = layout_dir / f"{map_name}.json"
-            mar_p = layout_dir / f"{map_name}.mar"
+            mj_p = actual_layout_dir / f"{map_name}.json"
+            mar_p = actual_layout_dir / f"{map_name}.mar"
             if not mj_p.is_file() or not mar_p.is_file():
                 raise M10VerificationError(f"missing map artifacts for {map_name}: {mj_p} / {mar_p}")
             mj = json.loads(mj_p.read_text(encoding="utf-8"))
@@ -234,17 +438,82 @@ def check_m10_integrated_assets_and_catalog(repo_root: Path = REPO_ROOT) -> dict
             raw = mar_p.read_bytes()
             if len(raw) != w * h * 2:
                 raise M10VerificationError(f"{map_name}.mar size mismatch: {len(raw)} != {w * h * 2}")
-            tiles = struct.unpack(f"<{w * h}H", raw)
-            for x, y in coords:
+            # scripts/mar_to_map.py shifts each MAR u16 right by 3 into gBmMapBaseTiles;
+            # GBA RefreshTerrainBmMap indexes TileConfiguration by (base_tile >> 2) & 0x3FF.
+            base_tiles = [v >> 3 for v in struct.unpack(f"<{w * h}H", raw)]
+
+        for arr_name in array_names:
+            slots = _extract_deploy_slots(ch_src, arr_name)
+            coords = [(x, y) for _, _, x, y in slots]
+            if len(slots) < min_deploy or len(set(coords)) != len(coords):
+                raise M10VerificationError(
+                    f"CH-{suffix.upper()} ({arr_name}): invalid deploy slots {coords} (min {min_deploy})"
+                )
+            for char_tok, class_tok, x, y in slots:
                 if not (0 <= x < w and 0 <= y < h):
-                    raise M10VerificationError(f"CH-{suffix.upper()}: deploy ({x},{y}) out of {w}x{h}")
-                if tiles[y * w + x] == 0:
-                    raise M10VerificationError(f"CH-{suffix.upper()}: deploy ({x},{y}) sits on zero tile")
+                    raise M10VerificationError(
+                        f"CH-{suffix.upper()} ({arr_name}): deploy ({x},{y}) out of {w}x{h} bounds"
+                    )
+                cls_name = class_tok
+                if not cls_name or cls_name == "0":
+                    resolved_char = grado_char_alias.get(char_tok, char_tok)
+                    cls_name = char_to_def_cls.get(resolved_char, "")
+                if cls_name not in class_to_mc_sym:
+                    raise M10VerificationError(
+                        f"CH-{suffix.upper()} ({arr_name}): unable to resolve movement-cost class "
+                        f"for char={char_tok!r} class={class_tok!r}"
+                    )
+                base_tile = base_tiles[y * w + x]
+                metatile_idx = (base_tile >> 2) & 0x3FF
+                terrain_id = tc[metatile_idx]
+                terrain_name = terrain_by_id.get(terrain_id)
+                if terrain_name is None:
+                    raise M10VerificationError(
+                        f"CH-{suffix.upper()} ({arr_name}): unknown terrain ID 0x{terrain_id:02X} "
+                        f"at ({x},{y}) metatile 0x{base_tile:04X}"
+                    )
+                mc_sym = class_to_mc_sym[cls_name]
+                cost = movecost_by_sym[mc_sym].get(terrain_name, -1)
+                if cost <= 0 or cost >= 255:
+                    raise M10VerificationError(
+                        f"CH-{suffix.upper()} ({arr_name}): deploy slot ({x},{y}) for {cls_name} "
+                        f"lands on impassable terrain {terrain_name} (base_tile=0x{base_tile:04X}, "
+                        f"metatile={metatile_idx}, movecost={cost}, table={mc_sym})"
+                    )
+            if arr_name == pu_norm.group(1):
+                deploy_slots_verified += len(slots)
         maps_verified += 1
-        deploy_slots_verified += len(coords)
 
     if maps_verified != 22:
         raise M10VerificationError(f"expected 22 chapter maps, got {maps_verified}")
+    return {
+        "chapter_maps_verified": maps_verified,
+        "deploy_slots_verified": deploy_slots_verified,
+    }
+
+
+def check_m10_integrated_assets_and_catalog(
+    repo_root: Path = REPO_ROOT,
+    *,
+    layout_dir: Path | None = None,
+    tmx_ch02: Path | None = None,
+    src_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Verify all 22 chapter maps & deploy walkability, 27 authored portraits,
+    1,003+ trilingual segments, 0 CJK missing glyphs, 0 English leakage in ja/zh-Hans,
+    44/44 reciprocal support chains (132 scenes), 74/74 ending scenes, 7 reserved
+    support IDs absent, and 3,009+ native C render probes!"""
+    repo_root = repo_root.resolve()
+
+    # 1. Verify all 22 chapter maps and class-specific terrain walkability (including CH-02 TMX!)
+    map_walk = check_m10_map_deploy_walkability(
+        repo_root,
+        layout_dir=layout_dir,
+        tmx_ch02=tmx_ch02,
+        src_dir=src_dir,
+    )
+    maps_verified = map_walk["chapter_maps_verified"]
+    deploy_slots_verified = map_walk["deploy_slots_verified"]
 
     # 2. Verify all authored portraits under graphics/portraits/grado/
     portrait_root = repo_root / "graphics/portraits/grado"
@@ -335,9 +604,7 @@ def check_m10_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     if not cc:
         raise M10VerificationError("host C compiler not found")
 
-    build_dir = repo_root / "build"
-    build_dir.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="grado_m10_native_", dir=build_dir) as td_str:
+    with _m10_tempdir(repo_root, "grado_m10_native_") as td_str:
         td = Path(td_str)
         gen_dir = td / "gen"
         inc_dir = td / "inc"
@@ -560,6 +827,8 @@ def check_m10_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             or res["path_b_20_chapters_retreat_matrix"]["chapters_cleared"] != 20
             or res["path_b_20_chapters_retreat_matrix"]["final_gold"] != 39800
             or res["path_c_four_directions"]["directions_verified"] != 4
+            or res.get("production_trigger_clears") != 50
+            or res.get("trigger_negative_controls_passed", 0) < 55
             or res.get("support_chains_verified") != 44
             or res.get("ending_scenes_total") != 74
         ):
@@ -569,6 +838,40 @@ def check_m10_native(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         res["open_alpha_blockers"] = 0
         res["remaining_for_beta_rc_publish"] = REMAINING_FOR_BETA_RC_PUBLISH
         return res
+
+
+def _read_compiled_save_compat_epoch(
+    rom_bytes: bytes,
+    syms: dict[str, tuple[int, int]],
+    *,
+    expect_epoch: int,
+    rom_path: Path,
+    elf_path: Path,
+) -> int:
+    """Read gGradoCompiledSaveCompatEpoch directly from the linked ROM bytes with strict
+    symbol presence, u16 size, and ROM-bounds validation — never falling back to expect_epoch."""
+    sym = syms.get("gGradoCompiledSaveCompatEpoch")
+    if sym is None:
+        raise M10VerificationError(
+            f"{elf_path}: missing required gGradoCompiledSaveCompatEpoch symbol"
+        )
+    epoch_addr, epoch_size = sym
+    if epoch_size != 2:
+        raise M10VerificationError(
+            f"{elf_path}: gGradoCompiledSaveCompatEpoch has unexpected size {epoch_size} (expected 2)"
+        )
+    epoch_off = epoch_addr - 0x08000000
+    if not (0 <= epoch_off and epoch_off + epoch_size <= len(rom_bytes)):
+        raise M10VerificationError(
+            f"{rom_path}: gGradoCompiledSaveCompatEpoch address 0x{epoch_addr:08X} out of ROM bounds "
+            f"(rom_size={len(rom_bytes)})"
+        )
+    compiled_epoch = struct.unpack_from("<H", rom_bytes, epoch_off)[0]
+    if compiled_epoch != expect_epoch:
+        raise M10VerificationError(
+            f"{rom_path}: compiled save compat epoch {compiled_epoch} != expected {expect_epoch}"
+        )
+    return compiled_epoch
 
 
 def _inspect_built_artifact(
@@ -595,10 +898,27 @@ def _inspect_built_artifact(
 
     readelf = shutil.which("arm-none-eabi-readelf") or shutil.which("readelf")
     nm = shutil.which("arm-none-eabi-nm") or shutil.which("nm")
-    if not readelf or not nm:
-        raise M10VerificationError("arm-none-eabi-readelf and arm-none-eabi-nm are required for ELF budget inspection")
+    objcopy = shutil.which("arm-none-eabi-objcopy")
+    if not readelf or not nm or not objcopy:
+        raise M10VerificationError(
+            "arm-none-eabi-readelf, arm-none-eabi-nm, and arm-none-eabi-objcopy are required "
+            "for ELF/ROM binding and budget inspection"
+        )
 
     m0b = _load_py("grado_m0b_qualify", "examples/restoration-of-grado/m0b/qualify_m0b.py", repo_root)
+    rom_bytes = rom_path.read_bytes()
+    try:
+        m0b.verify_elf_rom_binding(
+            rom_path,
+            elf_path,
+            objcopy=objcopy,
+            rom_bytes=rom_bytes,
+            label=rom_path.name,
+            work_dir=_m10_work_dir(repo_root),
+        )
+    except m0b.M0bQualificationError as exc:
+        raise M10VerificationError(str(exc)) from exc
+
     sections = m0b._read_elf_sections(elf_path, readelf)
     syms = m0b._read_elf_symbols(elf_path, nm, repo_root=repo_root)
 
@@ -650,24 +970,19 @@ def _inspect_built_artifact(
             f"{elf_path}: capacity shortfall perm={perm_bytes} chap={chap_bytes} blue_slots={blue_slots}"
         )
 
-    # Verify embedded save compat epoch in ROM identity record
-    rom_bytes = rom_path.read_bytes()
-    id_sym = syms.get("gExpansionRomIdentity")
-    embedded_epoch = None
-    if id_sym is not None:
-        id_off = id_sym[0] - 0x08000000
-        if 0 <= id_off <= len(rom_bytes) - 64:
-            # struct ExpansionRomIdentity: magic[8] + formatVersion(u16) + headerSize(u16) + compatEpoch(u16)
-            magic = rom_bytes[id_off : id_off + 8]
-            if magic == b"FE8EXPI\x00":
-                embedded_epoch = struct.unpack_from("<H", rom_bytes, id_off + 12)[0]
-    if embedded_epoch is not None and embedded_epoch != expect_epoch:
-        raise M10VerificationError(f"{rom_path}: embedded save epoch {embedded_epoch} != expected {expect_epoch}")
+    compiled_epoch = _read_compiled_save_compat_epoch(
+        rom_bytes,
+        syms,
+        expect_epoch=expect_epoch,
+        rom_path=rom_path,
+        elf_path=elf_path,
+    )
 
     return {
         "rom": str(rom_path.relative_to(repo_root)) if rom_path.is_relative_to(repo_root) else str(rom_path),
         "rom_bytes": rom_size,
-        "save_compat_epoch": embedded_epoch if embedded_epoch is not None else expect_epoch,
+        "elf_rom_bound": True,
+        "save_compat_epoch": compiled_epoch,
         "msg_count": msg_count,
         "floating_rom_end": f"0x{floating_end:08X}",
         "floating_rom_headroom_bytes": floating_headroom,
@@ -986,12 +1301,26 @@ def check_m10_emulator(
     *,
     repo_root: Path = REPO_ROOT,
 ) -> dict[str, Any]:
-    """Live ARM7TDMI libmGBA Alpha qualification run on the built 32 MiB primary ROM."""
+    """Live ARM7TDMI libmGBA Alpha qualification run on the built 32 MiB primary ROM,
+    including real carried-forward SRAM save continuity across consecutive main and
+    optional transitions (CH-05 -> CH-05X -> CH-06, CH-18 -> CH-18X -> CH-FINAL -> MNC4,
+    and optional-skipped CH-18 -> CH-FINAL -> MNC4)."""
     repo_root = repo_root.resolve()
     rom_p = (rom_path if rom_path is not None else repo_root / DEFAULT_PRIMARY_ROM).resolve()
     elf_p = (elf_path if elf_path is not None else repo_root / DEFAULT_PRIMARY_ELF).resolve()
     if not rom_p.is_file() or not elf_p.is_file():
         raise M10VerificationError(f"missing built primary ROM or ELF: {rom_p} / {elf_p}")
+
+    m0b = _load_py("grado_m0b_qualify", "examples/restoration-of-grado/m0b/qualify_m0b.py", repo_root)
+    try:
+        m0b.verify_elf_rom_binding(
+            rom_p,
+            elf_p,
+            label=rom_p.name,
+            work_dir=_m10_work_dir(repo_root),
+        )
+    except m0b.M0bQualificationError as exc:
+        raise M10VerificationError(str(exc)) from exc
 
     playtest_dir = repo_root / "tools/gba-playtest"
     if str(playtest_dir) not in sys.path:
@@ -1012,6 +1341,7 @@ def check_m10_emulator(
     def _run_scen(
         td: Path, name: str, frames: list[dict[str, Any]],
         checkpoints: list[dict[str, Any]], sram_in: Path,
+        sram_out: Path | None = None,
     ) -> dict[str, dict[str, int]]:
         sp = td / f"{name}.json"
         sp.write_text(
@@ -1022,11 +1352,42 @@ def check_m10_emulator(
             rom_p,
             gba_playtest.load_scenario(sp, symbol_resolver=resolver),
             sram_image=sram_in,
+            sram_output=sram_out,
         )
         return {
             c["name"]: {pr["address"].lower(): int(pr["value"], 0) for pr in c["probes"]}
             for c in cap["checkpoints"]
         }
+
+    def _tap1(t: int, key: str) -> dict[str, Any]:
+        return {"start": t, "end": t, "keys": [key]}
+
+    def _tap(t: int, key: str, dur: int = 4) -> dict[str, Any]:
+        return {"start": t, "end": t + dur, "keys": [key]}
+
+    def _press_seq1(start: int, seq: Sequence[str], step: int = 18) -> tuple[list[dict[str, Any]], int]:
+        out: list[dict[str, Any]] = []
+        t = start
+        for k in seq:
+            out.append(_tap1(t, k))
+            t += step
+        return out, t
+
+    def _end_turn_at(t: int, move_off: str = "UP") -> list[dict[str, Any]]:
+        out = [_tap1(t, "B")]
+        t += 30
+        if move_off:
+            out.append(_tap1(t, move_off))
+            t += 30
+        out.extend([_tap1(t, "A"), _tap1(t + 40, "UP"), _tap1(t + 80, "A")])
+        return out
+
+    def _prep_to_idle_turn1() -> list[dict[str, Any]]:
+        return _emu_resume_frames(prep_to_turn1=True) + [_tap1(2350, "B"), _tap1(2400, "B")]
+
+    def _sram_game0_header(sram_path: Path) -> tuple[int, int]:
+        raw = sram_path.read_bytes()
+        return raw[0x3FC4 + 0x0E], struct.unpack_from("<I", raw, 0x3FC4 + 0x08)[0]
 
     def _has_proc(cp_map: dict[str, int], proc_addr: int, slots: int = 20) -> int | None:
         for i in range(slots):
@@ -1041,9 +1402,9 @@ def check_m10_emulator(
                     return cp_map.get(f"sprocarray+0x{i * 0x6c + 0x3d:x}")
         return None
 
-    build_dir = repo_root / "build"
-    build_dir.mkdir(parents=True, exist_ok=True)
     slance = (20 << 8) | 0x16
+    spear = (15 << 8) | 0x1D
+    brave = (30 << 8) | 0x19
     ilance = (45 << 8) | 0x14
     vuln = (3 << 8) | 0x6B
     chest_key = (5 << 8) | 0x69
@@ -1063,7 +1424,7 @@ def check_m10_emulator(
         proc_probes.append({"address": f"sProcArray+0x{i * 0x6C + 0x30:X}", "size": 4})
         proc_probes.append({"address": f"sProcArray+0x{i * 0x6C + 0x3D:X}", "size": 1})
 
-    with tempfile.TemporaryDirectory(prefix="grado_m10_emu_", dir=build_dir) as td_str:
+    with _m10_tempdir(repo_root, "grado_m10_emu_") as td_str:
         td = Path(td_str)
 
         # ------------------------------------------------------------------
@@ -1115,47 +1476,107 @@ def check_m10_emulator(
             }
 
         # ------------------------------------------------------------------
-        # Stage 2: Mid-campaign integrated checkpoints:
-        #   2a. CH-05 (idx 5) Seize with GRADO_FLAG_CH05_LYON_BOX (flag 240) ->
-        #       real MNC2 transition into optional CH-05X (idx 6) with gold persisted!
-        #   2b. CH-15 (idx 16) Vendor enabled on MED=FULL + chest tile-change at (14,2)
-        #       (live ARM7TDMI proof of M10-DEFECT-002 fix!)
-        #   2c. CH-16 (idx 17) Chapter Intro banner renders Grado title (NOT vanilla 0x4C)
-        #       by verifying sMsgString holds CH-16's authored title string!
+        # Stage 2: Mid-campaign integrated checkpoints + carried-forward SRAM:
+        #   2a. CH-05 (idx 5) Seize with GRADO_FLAG_CH05X_OPEN (flag 224) ->
+        #       MNC2(6) -> real Post-Chapter Save Menu writes s_after_ch05.sav ->
+        #       boot s_after_ch05.sav UNMODIFIED -> clear CH-05X (DefeatAll) ->
+        #       MNC2(7) -> real Post-Chapter Save Menu writes s_after_ch05x.sav (CH-06)!
+        #   2a-bis. CH-08 Vendor + state check
+        #   2b. CH-15 Vendor + chest dispatch + MapChange tile flip (M10-DEFECT-002)
+        #   2c. CH-16 Chapter Intro banner localized title fix (M10-DEFECT-001)
         # ------------------------------------------------------------------
         mid_results: dict[str, Any] = {}
 
-        # 2a: CH-05 -> CH-05X real MNC2 transition on ARM7TDMI!
-        # Flag 224 (GRADO_FLAG_CH05X_OPEN) unlocks CH-05X when seizing (15, 5)!
-        s_ch05 = td / "ch05_to_ch05x.sav"
+        # 2a: Chain 1 — Carried-forward SRAM CH-05 -> CH-05X -> CH-06!
+        s_ch05 = td / "ch05_in.sav"
+        s_after_ch05 = td / "after_ch05.sav"
+        s_after_ch05x = td / "after_ch05x.sav"
         s_ch05.write_bytes(_build_grado_m10_sram(
             repo_root, 5,
             party_gold=9500,
             perm_flags=(224,),  # GRADO_FLAG_CH05X_OPEN=1
+            game_units=(
+                _pack_game_unit(0x12, 0x21, 20, 15, 5, 60, 27, 25, 23, 8, 8, 25, spear, ranks=(251,) * 8),
+            ),
             suspend_spec={
                 "turn": 2, "cx": 15, "cy": 5,
-                "blue": [_pack_suspend_unit(0x12, 0x35, 10, 15, 5, 36, 36, 16, 16, 16, 14, 12, 14, slance, vuln)],
+                "blue": [_pack_suspend_unit(0x12, 0x21, 20, 15, 5, 60, 60, 27, 25, 23, 8, 8, 25, spear, ranks=(251,) * 8)],
                 "red": [_pack_suspend_unit(0x91, 0x05, 8, 3, 10, 26, 26, 10, 8, 8, 8, 4, 0, ilance, ai1=3, ai2=3)],
             },
         ))
         f_ch05 = _emu_resume_frames() + [
-            {"start": 1400, "end": 1405, "keys": ["A"]},  # select Amelia on seize gate (15,5)
-            {"start": 1460, "end": 1465, "keys": ["A"]},  # open Unit Action Menu (Seize is top!)
-            {"start": 1520, "end": 1525, "keys": ["A"]},  # execute Seize -> EventScr_GradoCh05_Ending -> MNC2(6)
-        ] + [{"start": t_s, "end": t_s + 6, "keys": ["START"]} for t_s in range(1720, 2600, 160)] \
-          + [{"start": t_a, "end": t_a + 5, "keys": ["A"]} for t_a in range(2680, 3250, 120)]
+            _tap(1400, "A", 5),  # select Amelia on seize gate (15,5)
+            _tap(1460, "A", 5),  # open Unit Action Menu (Seize is top!)
+            _tap(1520, "A", 5),  # execute Seize -> EventScr_GradoCh05_Ending -> MNC2(6)
+        ] + [_tap(t_s, "START", 6) for t_s in range(1720, 2600, 160)] \
+          + [_tap(t_a, "A", 5) for t_a in range(2680, 3250, 120)]
         cp_c5 = _run_scen(td, "m10-ch05-to-ch05x", f_ch05, [
             {"name": "after_seize", "frame": 3450, "framebuffer": False, "probes": [
                 {"address": "gPlaySt+0x08", "size": 4},
                 {"address": "gPlaySt+0x0E", "size": 1},
             ]},
-        ], s_ch05)
-        if cp_c5["after_seize"]["gplayst+0x0e"] != 6 or cp_c5["after_seize"]["gplayst+0x08"] != 9500:
-            raise M10VerificationError(f"M10 Stage 2a CH-05->CH-05X transition failed: {cp_c5['after_seize']}")
+        ], s_ch05, sram_out=s_after_ch05)
+        s5_ch, s5_gold = _sram_game0_header(s_after_ch05)
+        if (
+            cp_c5["after_seize"]["gplayst+0x0e"] != 6
+            or cp_c5["after_seize"]["gplayst+0x08"] != 9500
+            or s5_ch != 6
+            or s5_gold != 9500
+        ):
+            raise M10VerificationError(
+                f"M10 Stage 2a CH-05->CH-05X transition/SRAM save failed: {cp_c5['after_seize']} sram=({s5_ch},{s5_gold})"
+            )
         mid_results["ch05_to_ch05x_mnc2"] = {
             "chapter_before": 5,
             "chapter_after": cp_c5["after_seize"]["gplayst+0x0e"],
             "gold_persisted": cp_c5["after_seize"]["gplayst+0x08"],
+            "sram_saved_chapter": s5_ch,
+        }
+
+        # Load UNMODIFIED s_after_ch05.sav -> play CH-05X -> DefeatAll -> MNC2(7) -> save s_after_ch05x.sav (CH-06)!
+        f_ch05x = _prep_to_idle_turn1()
+        seq1, t_end = _press_seq1(2500, ["A", "RIGHT", "RIGHT", "RIGHT", "RIGHT", "A"], step=18)
+        f_ch05x.extend(seq1)
+        f_ch05x.extend([_tap1(t_end + 100, "A"), _tap1(t_end + 150, "A"), _tap1(t_end + 200, "A")])
+        f_ch05x.extend(_end_turn_at(3350, "UP"))
+        seq2, t2 = _press_seq1(4900, ["A", "LEFT", "A"], step=22)
+        f_ch05x.extend(seq2)
+        f_ch05x.extend([_tap1(t2 + 90, "A"), _tap1(t2 + 140, "A"), _tap1(t2 + 190, "A")])
+        f_ch05x.extend(_end_turn_at(5750, "UP"))
+        seq3, t3 = _press_seq1(6900, ["A", "LEFT", "DOWN", "A"], step=22)
+        f_ch05x.extend(seq3)
+        f_ch05x.extend([_tap1(t3 + 90, "A"), _tap1(t3 + 140, "A"), _tap1(t3 + 190, "A")])
+        f_ch05x.extend(_end_turn_at(7750, "UP"))
+        seq4, t4 = _press_seq1(8800, ["A", "RIGHT", "RIGHT", "RIGHT", "RIGHT", "RIGHT", "RIGHT", "UP", "UP", "A"], step=18)
+        f_ch05x.extend(seq4)
+        f_ch05x.extend([
+            _tap1(t4 + 110, "A"), _tap1(t4 + 160, "A"), _tap1(t4 + 210, "A"),
+            _tap(t4 + 340, "START", 6), _tap(t4 + 440, "START", 6),
+        ])
+        f_ch05x.extend([_tap(x, "START", 6) for x in range(9800, 10800, 160)])
+        f_ch05x.extend([_tap(x, "A", 4) for x in range(10880, 11600, 120)])
+        cp_c5x = _run_scen(td, "m10-ch05x-to-ch06-carried-sram", f_ch05x, [
+            {"name": "after_ch05x", "frame": 11800, "framebuffer": False, "probes": [
+                {"address": "gPlaySt+0x08", "size": 4},
+                {"address": "gPlaySt+0x0E", "size": 1},
+            ]},
+        ], s_after_ch05, sram_out=s_after_ch05x)
+        s5x_ch, s5x_gold = _sram_game0_header(s_after_ch05x)
+        if (
+            cp_c5x["after_ch05x"]["gplayst+0x0e"] != 7
+            or cp_c5x["after_ch05x"]["gplayst+0x08"] != 9500
+            or s5x_ch != 7
+            or s5x_gold != 9500
+        ):
+            raise M10VerificationError(
+                f"M10 Stage 2a carried-SRAM CH-05X->CH-06 failed: {cp_c5x['after_ch05x']} sram=({s5x_ch},{s5x_gold})"
+            )
+        mid_results["ch05x_to_ch06_carried_sram"] = {
+            "carried_from_sram": True,
+            "chapter_before": 6,
+            "chapter_after": cp_c5x["after_ch05x"]["gplayst+0x0e"],
+            "gold_persisted": cp_c5x["after_ch05x"]["gplayst+0x08"],
+            "sram_saved_chapter": s5x_ch,
         }
 
         # 2a-bis: CH-08 (idx 9) Vendor at (3, 11) enabled + gold/state persistence!
@@ -1226,10 +1647,6 @@ def check_m10_emulator(
         }
 
         # 2c: CH-16 (idx 17) live Chapter Intro Banner — regression-proof for M10-DEFECT-001!
-        #     When GetChapterTitleWM returns 17 (fixed!), GradoChapterTitle_RenderToBuffer calls
-        #     GetStringFromIndex(GRADO_MSG_UI_TITLE_CH_16) -> sMsgString holds "The Sout" ("The Southern Fissure")!
-        #     If reverted to <= GRADO_CHAPTER_CH12, GetChapterTitleWM returns 0x4C ("Narube River"),
-        #     bypassing GradoChapterTitle_RenderToBuffer so sMsgString NEVER contains "The Sout"!
         s_ch16 = td / "ch16_title.sav"
         s_ch16.write_bytes(_build_grado_m10_sram(repo_root, 17, party_gold=32800))
         ch16_exp_w0, ch16_exp_w1 = struct.unpack("<II", b"The Sout")
@@ -1259,153 +1676,243 @@ def check_m10_emulator(
         }
 
         # ------------------------------------------------------------------
-        # Stage 3: TEST-CHFINAL-MAIN + TEST-SUPPORT-ALL + TEST-END-ALL
-        #   3a. Live CH-18 (Turn 9 -> Turn 10 -> FourWayPrompt CENTRAL) -> MNC2 -> CH-18X (idx 20)
-        #   3b. Live CH-18X (Turn 8 -> Turn 9) -> MNC2 -> CH-FINAL (idx 21)
-        #   3c. Live CH-FINAL -> MNC4 -> StartCharacterEndings across CENTRAL (with
-        #       Amelia x Duessel A-rank paired card) & RECKONING (Duessel retired ->
-        #       solo card fallback) + trilingual (en / ja / zh-Hans)!
+        # Stage 3: Carried-forward SRAM Endgame Chains (TEST-CHFINAL-MAIN +
+        #          TEST-SUPPORT-ALL + TEST-END-ALL):
+        #   Chain 2 (Main + Optional):
+        #     CH-18 (CENTRAL, CH-18X unlocked, Amelia x Duessel A-rank) ->
+        #     [real SRAM] -> CH-18X (Turn 1..9 survival) ->
+        #     [real SRAM] -> CH-FINAL (live combat BOSS-DREAM) ->
+        #     MNC4 -> StartCharacterEndings (Amelia x Duessel paired card!)
+        #   Chain 3 (Optional-Skipped + Retreat):
+        #     CH-18 (RECKONING, CH-18X locked, Duessel retired) ->
+        #     [real SRAM] -> CH-FINAL (live combat BOSS-DREAM) ->
+        #     MNC4 -> StartCharacterEndings (solo fallback card!)
+        #   Plus live trilingual CH-FINAL rendering across en / ja / zh-Hans!
         # ------------------------------------------------------------------
         endgame_chain: dict[str, Any] = {}
+        endgame_results: dict[str, Any] = {}
+        amelia_sup = (241, 0, 0, 0, 0, 0, 0)
+        duessel_sup = (241, 0, 0, 0, 0, 0, 0)
 
-        # 3a: CH-18 (idx 19) Turn 9 -> End Turn -> Turn 10 -> FourWayPrompt CENTRAL -> MNC2 -> CH-18X (idx 20)!
-        s_ch18 = td / "ch18_to_ch18x.sav"
+        def _chfinal_live_boss_kill_frames() -> list[dict[str, Any]]:
+            ff = _prep_to_idle_turn1()
+            s1, t_m = _press_seq1(2500, ["A", "RIGHT", "UP", "UP", "UP", "UP", "UP", "UP", "UP", "A"], step=18)
+            ff.extend(s1)
+            ff.extend([_tap1(t_m + 120, "UP"), _tap1(t_m + 170, "A")])  # Wait at (10,5)
+            ff.extend(_end_turn_at(t_m + 260, "UP"))
+            s2, t_m2 = _press_seq1(4850, ["A", "UP", "UP", "A"], step=24)  # (10,5) -> (10,3)
+            ff.extend(s2)
+            ff.extend([
+                _tap1(t_m2 + 100, "A"), _tap1(t_m2 + 160, "A"), _tap1(t_m2 + 220, "A"),
+                _tap(t_m2 + 320, "START", 6), _tap(t_m2 + 400, "START", 6),
+            ])
+            ff.extend(_end_turn_at(6050, "LEFT"))
+            # Turn 3 at (10,3): finish BOSS-DREAM -> AFEV(EVFLAG_WIN, ..., EVFLAG_DEFEAT_BOSS) -> MNC4!
+            ff.extend([_tap1(7200, "A"), _tap1(7250, "A"), _tap1(7310, "A"), _tap1(7370, "A"), _tap1(7430, "A")])
+            ff.extend([_tap(x, "START", 6) for x in range(7900, 9100, 150)])
+            ff.extend([_tap(x, "A", 4) for x in range(9150, 10200, 100)])
+            ff.extend([_tap(x, "START", 6) for x in range(10400, 11100, 200)])
+            return ff
+
+        # Chain 2a: CH-18 (idx 19, CENTRAL, CH-18X open, Amelia x Duessel A-rank) -> MNC2(20) -> real SRAM!
+        s_ch18 = td / "ch18_central_in.sav"
+        s_after_ch18 = td / "after_ch18_central.sav"
+        s_after_ch18x = td / "after_ch18x_central.sav"
         s_ch18.write_bytes(_build_grado_m10_sram(
             repo_root, 19,
             party_gold=38800,
-            perm_flags=(247,),  # GRADO_FLAG_CH18X_OPEN=1
+            completed=True,
+            perm_flags=(171, 175, 247, 198),  # GRADO_FLAG_CH18X_OPEN=1 (247)
             suspend_spec={
                 "turn": 9, "cx": 9, "cy": 4,
-                "blue": [_pack_suspend_unit(0x12, 0x08, 19, 9, 4, 56, 56, 26, 26, 26, 24, 22, 22, slance, vuln)],
-                "red": [_pack_suspend_unit(0xAA, 0x07, 11, 15, 11, 44, 44, 18, 14, 14, 16, 8, 0, slance, ai1=3, ai2=3)],
+                "blue": [
+                    _pack_suspend_unit(0x12, 0x21, 20, 9, 4, 60, 60, 27, 25, 23, 28, 22, 30, spear, brave, ranks=(251,) * 8, supports=amelia_sup),
+                    _pack_suspend_unit(0x1D, 0x35, 19, 10, 4, 60, 60, 28, 26, 26, 30, 26, 20, spear, ranks=(251,) * 8, supports=duessel_sup),
+                ],
+                "red": [_pack_suspend_unit(0xAA, 0x07, 11, 15, 11, 44, 44, 18, 14, 14, 16, 8, 0, ilance, ai1=3, ai2=3)],
             },
         ))
-        # End Turn 9 (cursor on empty tile (9,3): UP -> A -> UP -> A -> confirm End) -> Turn 10 opens FourWayPrompt ->
-        # select CENTRAL (top option, A) -> confirm Yes (A) -> MNC2(20)!
         f_ch18 = _emu_resume_frames() + [
-            {"start": 1400, "end": 1405, "keys": ["UP"]},
-            {"start": 1440, "end": 1445, "keys": ["A"]},
-            {"start": 1480, "end": 1485, "keys": ["UP"]},
-            {"start": 1520, "end": 1525, "keys": ["A"]},
-        ] + [{"start": t_a, "end": t_a + 5, "keys": ["A"]} for t_a in range(1950, 3650, 120)] \
-          + [{"start": t_s, "end": t_s + 6, "keys": ["START"]} for t_s in range(3700, 4200, 160)] \
-          + [{"start": t_a, "end": t_a + 5, "keys": ["A"]} for t_a in range(4250, 4650, 120)]
+            _tap1(1400, "UP"), _tap(1440, "A", 4), _tap1(1480, "UP"), _tap(1520, "A", 4),
+        ] + [_tap(t_a, "A", 4) for t_a in range(1950, 3650, 120)] \
+          + [_tap(t_s, "START", 6) for t_s in range(3700, 4200, 160)] \
+          + [_tap(t_a, "A", 4) for t_a in range(4250, 4750, 120)]
         cp_c18 = _run_scen(td, "m10-ch18-to-ch18x", f_ch18, [
-            {"name": "after_ch18", "frame": 4850, "framebuffer": False, "probes": [
+            {"name": "after_ch18", "frame": 4950, "framebuffer": False, "probes": [
                 {"address": "gPlaySt+0x08", "size": 4},
                 {"address": "gPlaySt+0x0E", "size": 1},
                 {"address": "0x03005258", "size": 1},
             ]},
-        ], s_ch18)
+        ], s_ch18, sram_out=s_after_ch18)
         c18 = cp_c18["after_ch18"]
-        if c18["gplayst+0x0e"] != 20 or c18["gplayst+0x08"] != 40800 or (c18["0x03005258"] & 0x1E) != 0x02:
-            raise M10VerificationError(f"M10 Stage 3a CH-18->CH-18X failed: {c18}")
+        s18_ch, s18_gold = _sram_game0_header(s_after_ch18)
+        if (
+            c18["gplayst+0x0e"] != 20
+            or c18["gplayst+0x08"] != 40800
+            or (c18["0x03005258"] & 0x1E) != 0x02
+            or s18_ch != 20
+            or s18_gold != 40800
+        ):
+            raise M10VerificationError(f"M10 Stage 3 Chain 2a CH-18->CH-18X failed: {c18} sram=({s18_ch},{s18_gold})")
         endgame_chain["ch18_to_ch18x"] = {
             "chapter_before": 19,
             "chapter_after": c18["gplayst+0x0e"],
             "gold_after": c18["gplayst+0x08"],
             "committed_direction": "CENTRAL",
+            "sram_saved_chapter": s18_ch,
         }
 
-        # 3b: CH-18X (idx 20) Turn 8 -> End Turn -> Turn 9 -> EventScr_GradoCh18x_Ending -> MNC2 -> CH-FINAL (idx 21)!
-        s_ch18x = td / "ch18x_to_chfinal.sav"
-        s_ch18x.write_bytes(_build_grado_m10_sram(
-            repo_root, 20,
-            party_gold=42300,
-            perm_flags=(166, 220, 247),  # CENTRAL, CH18_CLEAR, CH18X_OPEN
-            suspend_spec={
-                "turn": 8, "cx": 9, "cy": 6,
-                "blue": [_pack_suspend_unit(0x12, 0x08, 20, 9, 6, 58, 58, 28, 28, 28, 26, 24, 24, slance, vuln)],
-                "red": [_pack_suspend_unit(0xAB, 0x61, 14, 3, 2, 42, 42, 18, 16, 16, 14, 14, 0, naglfar, ai1=3, ai2=3)],
-            },
-        ))
-        f_ch18x = _emu_resume_frames() + [
-            {"start": 1400, "end": 1405, "keys": ["UP"]},
-            {"start": 1440, "end": 1445, "keys": ["A"]},
-            {"start": 1480, "end": 1485, "keys": ["UP"]},
-            {"start": 1520, "end": 1525, "keys": ["A"]},
-        ] + [{"start": t_s, "end": t_s + 6, "keys": ["START"]} for t_s in range(1900, 2800, 160)] \
-          + [{"start": t_a, "end": t_a + 5, "keys": ["A"]} for t_a in range(2860, 3450, 120)]
-        cp_c18x = _run_scen(td, "m10-ch18x-to-chfinal", f_ch18x, [
-            {"name": "after_ch18x", "frame": 3650, "framebuffer": False, "probes": [
+        # Chain 2b: Load UNMODIFIED s_after_ch18.sav -> CH-18X Turn 1..9 -> MNC2(21) -> real SRAM!
+        f_ch18x = _prep_to_idle_turn1()
+        for base_t in (2500, 4700, 5350, 6000, 6650, 7300, 7950, 8600):
+            f_ch18x.extend(_end_turn_at(base_t, "UP"))
+        f_ch18x.extend([_tap(x, "START", 6) for x in range(9100, 10000, 160)])
+        f_ch18x.extend([_tap(x, "A", 4) for x in range(10080, 10800, 120)])
+        cp_c18x = _run_scen(td, "m10-ch18x-to-chfinal-carried-sram", f_ch18x, [
+            {"name": "after_ch18x", "frame": 11000, "framebuffer": False, "probes": [
                 {"address": "gPlaySt+0x08", "size": 4},
                 {"address": "gPlaySt+0x0E", "size": 1},
             ]},
-        ], s_ch18x)
+        ], s_after_ch18, sram_out=s_after_ch18x)
         c18x = cp_c18x["after_ch18x"]
-        if c18x["gplayst+0x0e"] != 21 or c18x["gplayst+0x08"] != 42300:
-            raise M10VerificationError(f"M10 Stage 3b CH-18X->CH-FINAL failed: {c18x}")
+        s18x_ch, s18x_gold = _sram_game0_header(s_after_ch18x)
+        if c18x["gplayst+0x0e"] != 21 or c18x["gplayst+0x08"] != 40800 or s18x_ch != 21 or s18x_gold != 40800:
+            raise M10VerificationError(
+                f"M10 Stage 3 Chain 2b carried-SRAM CH-18X->CH-FINAL failed: {c18x} sram=({s18x_ch},{s18x_gold})"
+            )
         endgame_chain["ch18x_to_chfinal"] = {
+            "carried_from_sram": True,
             "chapter_before": 20,
             "chapter_after": c18x["gplayst+0x0e"],
             "gold_persisted": c18x["gplayst+0x08"],
+            "sram_saved_chapter": s18x_ch,
         }
 
-        endgame_results: dict[str, Any] = {}
-        for dname, dflag, dmask, xflags, expect_paired in (
-            ("CENTRAL",   166, 0x02, (171, 175, 247, 198), True),
-            ("RECKONING", 169, 0x10, (172, 175, 176, 177, 178, 180, 199), False),
+        # Chain 2c: Load UNMODIFIED s_after_ch18x.sav -> CH-FINAL live BOSS-DREAM defeat -> MNC4 -> CE (paired!)
+        f_chfin = _chfinal_live_boss_kill_frames()
+        cp_fin_cen = _run_scen(td, "m10-chfinal-central-carried-sram", f_chfin, [
+            {"name": "post_mnc4", "frame": 9700, "framebuffer": False, "probes": proc_probes},
+            {"name": "ce_1", "frame": 11300, "framebuffer": False, "probes": proc_probes},
+            {"name": "ce_2", "frame": 11600, "framebuffer": False, "probes": proc_probes},
+            {"name": "ce_3", "frame": 11900, "framebuffer": False, "probes": proc_probes},
+        ], s_after_ch18x)
+        pm_cen = cp_fin_cen["post_mnc4"]
+        ce_cp, ce_slot = None, None
+        for cn in ("ce_1", "ce_2", "ce_3"):
+            sl = _has_proc(cp_fin_cen[cn], char_endings_script_addr)
+            if sl is not None:
+                ce_cp, ce_slot = cp_fin_cen[cn], sl
+                break
+        if (
+            (pm_cen["gplayst+0x14"] & 0x20) != 0x20
+            or (pm_cen["0x03005258"] & 0x1E) != 0x02
+            or (pm_cen["0x0300525f"] & 0x03) != 0x03  # CH18X_CLEAR (bit 0) + FINAL_SEALED (bit 1)
+            or (pm_cen["0x03005263"] & 0x03) != 0x03
+            or ce_slot is None
+            or ce_cp is None
         ):
-            amelia_sup = (241, 0, 0, 0, 0, 0, 0)
-            duessel_sup = (241, 0, 0, 0, 0, 0, 0)
-            s_fin = td / f"chfinal_{dname.lower()}.sav"
-            s_fin.write_bytes(_build_grado_m10_sram(
-                repo_root, 21,
-                party_gold=42300 if expect_paired else 39800,
-                completed=True,
-                perm_flags=(dflag, 220, *xflags),
-                suspend_spec={
-                    "turn": 1, "cx": 10, "cy": 3,
-                    "blue": [
-                        _pack_suspend_unit(0x12, 0x08, 20, 10, 3, 60, 60, 30, 30, 30, 30, 30, 30, slance, supports=amelia_sup),
-                        _pack_suspend_unit(0x1D, 0x35, 18, 9,  4, 55, 55, 24, 20, 18, 26, 18, 15, slance, supports=duessel_sup),
-                    ],
-                    "red": [_pack_suspend_unit(0x6C, 0x62, 20, 10, 2, 72, 1, 24, 20, 18, 22, 22, 0, naglfar, ai1=3, ai2=3)],
-                },
-            ))
-            f_fin = _emu_resume_frames() + [
-                {"start": 1400, "end": 1405, "keys": ["A"]},
-                {"start": 1440, "end": 1445, "keys": ["A"]},
-                {"start": 1480, "end": 1485, "keys": ["A"]},
-                {"start": 1520, "end": 1525, "keys": ["A"]},
-                {"start": 1560, "end": 1565, "keys": ["A"]},
-            ] + [{"start": t_s, "end": t_s + 6, "keys": ["START"]} for t_s in range(1850, 2600, 150)] \
-              + [{"start": t_a, "end": t_a + 5, "keys": ["A"]} for t_a in range(2700, 3500, 100)] \
-              + [{"start": t_s, "end": t_s + 6, "keys": ["START"]} for t_s in range(3800, 4400, 200)]
-            cps = _run_scen(td, f"m10-chfinal-{dname.lower()}", f_fin, [
-                {"name": "post_mnc4", "frame": 3100, "framebuffer": False, "probes": proc_probes},
-                {"name": "ce_1", "frame": 4600, "framebuffer": False, "probes": proc_probes},
-                {"name": "ce_2", "frame": 4900, "framebuffer": False, "probes": proc_probes},
-                {"name": "ce_3", "frame": 5200, "framebuffer": False, "probes": proc_probes},
-            ], s_fin)
-            pm = cps["post_mnc4"]
-            ce_cp, ce_slot = None, None
-            for cn in ("ce_1", "ce_2", "ce_3"):
-                sl = _has_proc(cps[cn], char_endings_script_addr)
-                if sl is not None:
-                    ce_cp, ce_slot = cps[cn], sl
-                    break
-            if (
-                (pm["gplayst+0x14"] & 0x20) != 0x20
-                or (pm["0x03005258"] & 0x1E) != dmask
-                or (pm["0x0300525f"] & 0x02) != 0x02
-                or (pm["0x03005263"] & 0x03) != 0x03
-                or ce_slot is None
-                or ce_cp is None
-            ):
-                raise M10VerificationError(f"M10 Stage 3 CH-FINAL {dname} failed: pm={pm} ce_slot={ce_slot}")
-            cur_ent_ptr = ce_cp[f"sprocarray+0x{ce_slot * 0x6c + 0x30:x}"]
-            ent_idx = (cur_ent_ptr - char_endings_table_addr) // 8
-            is_paired = 0 <= ent_idx < 44
-            if is_paired != expect_paired:
-                raise M10VerificationError(f"M10 Stage 3 {dname}: expected paired={expect_paired}, got idx={ent_idx}")
-            endgame_results[dname] = {
-                "mnc4_complete": True,
-                "character_endings_active": True,
-                "ending_entry_index": ent_idx,
-                "paired_card_active": is_paired,
-                "party_gold": pm["gplayst+0x08"],
-            }
+            raise M10VerificationError(f"M10 Stage 3 Chain 2c CENTRAL carried-SRAM CH-FINAL failed: pm={pm_cen} ce={ce_slot}")
+        cen_ent_ptr = ce_cp[f"sprocarray+0x{ce_slot * 0x6c + 0x30:x}"]
+        cen_ent_idx = (cen_ent_ptr - char_endings_table_addr) // 8
+        if not (0 <= cen_ent_idx < 44):
+            raise M10VerificationError(f"M10 Stage 3 Chain 2c CENTRAL expected paired card (<44), got idx={cen_ent_idx}")
+        endgame_results["CENTRAL"] = {
+            "carried_from_sram": True,
+            "ch18x_clear_carried": True,
+            "mnc4_complete": True,
+            "character_endings_active": True,
+            "ending_entry_index": cen_ent_idx,
+            "paired_card_active": True,
+            "party_gold": pm_cen["gplayst+0x08"],
+        }
+
+        # Chain 3: Optional-skipped carried-forward SRAM CH-18 (RECKONING, Duessel retired) -> CH-FINAL -> MNC4 -> CE (solo!)
+        s_ch18_skip = td / "ch18_reckoning_skip_in.sav"
+        s_after_skip = td / "after_ch18_reckoning_skip.sav"
+        s_ch18_skip.write_bytes(_build_grado_m10_sram(
+            repo_root, 19,
+            party_gold=37800,
+            completed=True,
+            perm_flags=(172, 175, 176, 177, 178, 180, 199),  # NO flag 247 (CH18X locked!); Duessel retired (176)!
+            suspend_spec={
+                "turn": 9, "cx": 9, "cy": 4,
+                "blue": [
+                    _pack_suspend_unit(0x12, 0x21, 20, 9, 4, 60, 60, 27, 25, 23, 28, 22, 30, spear, brave, ranks=(251,) * 8, supports=amelia_sup),
+                    _pack_suspend_unit(0x1D, 0x35, 19, 10, 4, 60, 60, 28, 26, 26, 30, 26, 20, spear, ranks=(251,) * 8, supports=duessel_sup),
+                ],
+                "red": [_pack_suspend_unit(0xAA, 0x07, 11, 15, 11, 44, 44, 18, 14, 14, 16, 8, 0, ilance, ai1=3, ai2=3)],
+            },
+        ))
+        f_ch18_skip = _emu_resume_frames() + [
+            _tap1(1400, "UP"), _tap(1440, "A", 4), _tap1(1480, "UP"), _tap(1520, "A", 4),
+            _tap(1900, "START", 6), _tap1(2080, "DOWN"), _tap1(2130, "DOWN"), _tap1(2180, "DOWN"),
+        ] + [_tap(t_a, "A", 4) for t_a in range(2250, 3650, 120)] \
+          + [_tap(t_s, "START", 6) for t_s in range(3700, 4200, 160)] \
+          + [_tap(t_a, "A", 4) for t_a in range(4250, 4750, 120)]
+        cp_c18_skip = _run_scen(td, "m10-ch18-skip-to-chfinal", f_ch18_skip, [
+            {"name": "after_ch18_skip", "frame": 4950, "framebuffer": False, "probes": [
+                {"address": "gPlaySt+0x08", "size": 4},
+                {"address": "gPlaySt+0x0E", "size": 1},
+                {"address": "0x03005258", "size": 1},
+            ]},
+        ], s_ch18_skip, sram_out=s_after_skip)
+        c18_sk = cp_c18_skip["after_ch18_skip"]
+        ssk_ch, ssk_gold = _sram_game0_header(s_after_skip)
+        if (
+            c18_sk["gplayst+0x0e"] != 21
+            or c18_sk["gplayst+0x08"] != 39800
+            or (c18_sk["0x03005258"] & 0x1E) != 0x10
+            or ssk_ch != 21
+            or ssk_gold != 39800
+        ):
+            raise M10VerificationError(
+                f"M10 Stage 3 Chain 3a optional-skipped CH-18->CH-FINAL failed: {c18_sk} sram=({ssk_ch},{ssk_gold})"
+            )
+        endgame_chain["ch18_skip_to_chfinal"] = {
+            "chapter_before": 19,
+            "chapter_after": c18_sk["gplayst+0x0e"],
+            "optional_ch18x_skipped": True,
+            "gold_after": c18_sk["gplayst+0x08"],
+            "committed_direction": "RECKONING",
+            "sram_saved_chapter": ssk_ch,
+        }
+
+        # Load UNMODIFIED s_after_skip.sav -> CH-FINAL live BOSS-DREAM defeat -> MNC4 -> CE (solo fallback!)
+        cp_fin_rec = _run_scen(td, "m10-chfinal-reckoning-carried-sram", f_chfin, [
+            {"name": "post_mnc4", "frame": 9700, "framebuffer": False, "probes": proc_probes},
+            {"name": "ce_1", "frame": 11300, "framebuffer": False, "probes": proc_probes},
+            {"name": "ce_2", "frame": 11600, "framebuffer": False, "probes": proc_probes},
+            {"name": "ce_3", "frame": 11900, "framebuffer": False, "probes": proc_probes},
+        ], s_after_skip)
+        pm_rec = cp_fin_rec["post_mnc4"]
+        ce_cp, ce_slot = None, None
+        for cn in ("ce_1", "ce_2", "ce_3"):
+            sl = _has_proc(cp_fin_rec[cn], char_endings_script_addr)
+            if sl is not None:
+                ce_cp, ce_slot = cp_fin_rec[cn], sl
+                break
+        if (
+            (pm_rec["gplayst+0x14"] & 0x20) != 0x20
+            or (pm_rec["0x03005258"] & 0x1E) != 0x10
+            or (pm_rec["0x0300525f"] & 0x03) != 0x02  # FINAL_SEALED set, CH18X_CLEAR == 0!
+            or (pm_rec["0x03005263"] & 0x03) != 0x03
+            or ce_slot is None
+            or ce_cp is None
+        ):
+            raise M10VerificationError(f"M10 Stage 3 Chain 3b RECKONING carried-SRAM CH-FINAL failed: pm={pm_rec} ce={ce_slot}")
+        rec_ent_ptr = ce_cp[f"sprocarray+0x{ce_slot * 0x6c + 0x30:x}"]
+        rec_ent_idx = (rec_ent_ptr - char_endings_table_addr) // 8
+        if 0 <= rec_ent_idx < 44:
+            raise M10VerificationError(f"M10 Stage 3 Chain 3b RECKONING expected solo fallback (>=44), got idx={rec_ent_idx}")
+        endgame_results["RECKONING"] = {
+            "carried_from_sram": True,
+            "ch18x_clear_carried": False,
+            "mnc4_complete": True,
+            "character_endings_active": True,
+            "ending_entry_index": rec_ent_idx,
+            "paired_card_active": False,
+            "party_gold": pm_rec["gplayst+0x08"],
+        }
 
         # Live trilingual CH-FINAL rendering across en / ja / zh-Hans
         trilingual_end: dict[str, Any] = {}
