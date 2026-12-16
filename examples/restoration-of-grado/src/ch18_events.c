@@ -38,6 +38,10 @@ static const struct UnitDefinition sGradoCh18DeploySlots[] = {
     { .charIndex = GRADO_CHAR_TANA,     .classIndex = CLASS_FALCON_KNIGHT, .allegiance = FACTION_ID_BLUE, .level = 8,  .xPosition = 10, .yPosition = 5 },
     { .charIndex = GRADO_CHAR_LARACHEL, .classIndex = CLASS_VALKYRIE,      .allegiance = FACTION_ID_BLUE, .level = 7,  .xPosition = 8,  .yPosition = 5 },
     { .charIndex = GRADO_CHAR_DOZLA,    .classIndex = CLASS_BERSERKER,     .allegiance = FACTION_ID_BLUE, .level = 8,  .xPosition = 11, .yPosition = 5 },
+    { .charIndex = GRADO_CHAR_SALEH,    .classIndex = CLASS_SAGE,          .allegiance = FACTION_ID_BLUE, .level = 9,  .xPosition = 9,  .yPosition = 3 },
+    { .charIndex = GRADO_CHAR_GERIK,    .classIndex = CLASS_MERCENARY,     .allegiance = FACTION_ID_BLUE, .level = 19, .xPosition = 7,  .yPosition = 4 },
+    { .charIndex = GRADO_CHAR_ELNA,     .classIndex = CLASS_CLERIC,        .allegiance = FACTION_ID_BLUE, .level = 14, .xPosition = 8,  .yPosition = 3 },
+    { .charIndex = GRADO_CHAR_ARTUR,    .classIndex = CLASS_MONK,          .allegiance = FACTION_ID_BLUE, .level = 16, .xPosition = 10, .yPosition = 3 },
     { 0 },
 };
 
@@ -299,7 +303,10 @@ void GradoCh18_RecordClear(void)
         GradoCh18_ApplyDirectionChoice(GRADO_DIR_AUTONOMY);
 
     if (GradoState_ReadSymbol(GRADO_FLAG_CH18_CLEAR, GRADO_CHAPTER_CH18, &cleared) != GRADO_STATE_VALUE_VALID || cleared == 0)
+    {
+        gPlaySt.partyGoldAmount += 2000;
         GradoState_WriteSymbol(GRADO_FLAG_CH18_CLEAR, GRADO_CHAPTER_CH18, 1);
+    }
 
     gEventSlots[EVT_SLOT_C] = (u32)GradoCh18_IsCh18xUnlocked();
 }

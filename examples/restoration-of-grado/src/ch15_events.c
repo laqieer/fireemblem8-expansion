@@ -35,6 +35,9 @@ static const struct UnitDefinition sGradoCh15DeploySlots[] = {
     { .charIndex = GRADO_CHAR_TANA,    .classIndex = CLASS_FALCON_KNIGHT,.allegiance = FACTION_ID_BLUE, .level = 5,  .xPosition = 3, .yPosition = 6 },
     { .charIndex = GRADO_CHAR_ELNA,    .classIndex = CLASS_CLERIC,       .allegiance = FACTION_ID_BLUE, .level = 11, .xPosition = 4, .yPosition = 5 },
     { .charIndex = GRADO_CHAR_SALEH,   .classIndex = CLASS_SAGE,         .allegiance = FACTION_ID_BLUE, .level = 6,  .xPosition = 4, .yPosition = 6 },
+    { .charIndex = GRADO_CHAR_GERIK,   .classIndex = CLASS_MERCENARY,    .allegiance = FACTION_ID_BLUE, .level = 16, .xPosition = 1, .yPosition = 5 },
+    { .charIndex = GRADO_CHAR_ARTUR,   .classIndex = CLASS_MONK,         .allegiance = FACTION_ID_BLUE, .level = 14, .xPosition = 1, .yPosition = 4 },
+    { .charIndex = GRADO_CHAR_VERA,    .classIndex = CLASS_MAGE_F,       .allegiance = FACTION_ID_BLUE, .level = 13, .xPosition = 1, .yPosition = 6 },
     { 0 },
 };
 
@@ -61,7 +64,10 @@ static const struct UnitDefinition sGradoCh15Enemies[] = {
     { 0 },
 };
 
-static const u16 sGradoCh15VendorItems[] = { ITEM_STAFF_MEND, ITEM_STAFF_PHYSIC, ITEM_STAFF_RESTORE, ITEM_ELIXIR, 0 };
+static const u16 sGradoCh15VendorItems[] = {
+    ITEM_STAFF_HEAL, ITEM_STAFF_MEND, ITEM_STAFF_PHYSIC, ITEM_STAFF_RESTORE,
+    ITEM_LIGHT_LIGHTNING, ITEM_LIGHT_SHINE, ITEM_VULNERARY, ITEM_ELIXIR, 0
+};
 
 int GradoCh15_IsShopOpen(void)
 {
@@ -396,7 +402,10 @@ void GradoCh15_RecordClear(void)
         GradoCh15_ApplyRaustenDataChoice(GRADO_RAUSTEN_DATA_JOINT);
 
     if (GradoState_ReadSymbol(GRADO_FLAG_CH15_CLEAR, GRADO_CHAPTER_CH15, &cleared) != GRADO_STATE_VALUE_VALID || cleared == 0)
+    {
+        gPlaySt.partyGoldAmount += 800;
         GradoState_WriteSymbol(GRADO_FLAG_CH15_CLEAR, GRADO_CHAPTER_CH15, 1);
+    }
 }
 
 static u8 GradoCh15_SelMedFull(struct MenuProc * m, struct MenuItemProc * it) { (void)m; (void)it; GradoCh15_SelectPendingMed(GRADO_RAUSTEN_MED_FULL);    return MENU_ACT_SKIPCURSOR | MENU_ACT_CLEAR | MENU_ACT_SND6A | MENU_ACT_END; }

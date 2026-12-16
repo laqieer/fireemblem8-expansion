@@ -34,6 +34,8 @@ static const struct UnitDefinition sGradoCh14DeploySlots[] = {
     { .charIndex = GRADO_CHAR_CORMAG,  .classIndex = CLASS_WYVERN_RIDER, .allegiance = FACTION_ID_BLUE, .level = 15, .xPosition = 3, .yPosition = 7 },
     { .charIndex = GRADO_CHAR_TANA,    .classIndex = CLASS_FALCON_KNIGHT,.allegiance = FACTION_ID_BLUE, .level = 4,  .xPosition = 4, .yPosition = 6 },
     { .charIndex = GRADO_CHAR_SALEH,   .classIndex = CLASS_SAGE,         .allegiance = FACTION_ID_BLUE, .level = 5,  .xPosition = 4, .yPosition = 7 },
+    { .charIndex = GRADO_CHAR_GERIK,   .classIndex = CLASS_MERCENARY,    .allegiance = FACTION_ID_BLUE, .level = 15, .xPosition = 1, .yPosition = 6 },
+    { .charIndex = GRADO_CHAR_ELNA,    .classIndex = CLASS_CLERIC,       .allegiance = FACTION_ID_BLUE, .level = 11, .xPosition = 1, .yPosition = 5 },
     { 0 },
 };
 
@@ -60,7 +62,10 @@ static const struct UnitDefinition sGradoCh14HostileExtra[] = {
     { 0 },
 };
 
-static const u16 sGradoCh14ArmoryItems[] = { ITEM_SWORD_STEEL, ITEM_LANCE_STEEL, ITEM_AXE_STEEL, ITEM_BOW_STEEL, ITEM_LANCE_KILLER, 0 };
+static const u16 sGradoCh14ArmoryItems[] = {
+    ITEM_SWORD_STEEL, ITEM_LANCE_STEEL, ITEM_AXE_STEEL, ITEM_BOW_STEEL, ITEM_LANCE_KILLER,
+    ITEM_SWORD_SILVER, ITEM_LANCE_SILVER, ITEM_AXE_SILVER, ITEM_VULNERARY, ITEM_CHESTKEY, 0
+};
 
 void GradoCh14_InitOpeningState(void)
 {
@@ -157,7 +162,10 @@ void GradoCh14_RecordClear(void)
         GradoCh14_ApplyVillageChoice(GRADO_VILLAGE_MEDIATE);
 
     if (GradoState_ReadSymbol(GRADO_FLAG_CH14_CLEAR, GRADO_CHAPTER_CH14, &cleared) != GRADO_STATE_VALUE_VALID || cleared == 0)
+    {
+        gPlaySt.partyGoldAmount += 1700;
         GradoState_WriteSymbol(GRADO_FLAG_CH14_CLEAR, GRADO_CHAPTER_CH14, 1);
+    }
 }
 
 static u8 GradoCh14_SelSelf(struct MenuProc * m, struct MenuItemProc * it) { (void)m; (void)it; GradoCh14_SelectPendingVillage(GRADO_VILLAGE_SELF);     return MENU_ACT_SKIPCURSOR | MENU_ACT_CLEAR | MENU_ACT_SND6A | MENU_ACT_END; }

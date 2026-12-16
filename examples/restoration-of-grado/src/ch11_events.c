@@ -34,6 +34,8 @@ static const struct UnitDefinition sGradoCh11DeploySlots[] = {
     { .charIndex = GRADO_CHAR_ELNA,    .classIndex = CLASS_CLERIC,       .allegiance = FACTION_ID_BLUE, .level = 8,  .xPosition = 1, .yPosition = 8 },
     { .charIndex = GRADO_CHAR_ARTUR,   .classIndex = CLASS_MONK,         .allegiance = FACTION_ID_BLUE, .level = 10, .xPosition = 2, .yPosition = 5 },
     { .charIndex = GRADO_CHAR_FALK,    .classIndex = CLASS_WYVERN_RIDER, .allegiance = FACTION_ID_BLUE, .level = 10, .xPosition = 2, .yPosition = 8 },
+    { .charIndex = GRADO_CHAR_GERIK,   .classIndex = CLASS_MERCENARY,    .allegiance = FACTION_ID_BLUE, .level = 12, .xPosition = 1, .yPosition = 4 },
+    { .charIndex = GRADO_CHAR_VERA,    .classIndex = CLASS_MAGE_F,       .allegiance = FACTION_ID_BLUE, .level = 10, .xPosition = 3, .yPosition = 6 },
     { 0 },
 };
 
@@ -285,7 +287,15 @@ void GradoCh11_RecordClear(void)
     if (GradoState_ReadSymbol(GRADO_STATE_RATION, GRADO_CHAPTER_CH11, &existing)
         != GRADO_STATE_VALUE_VALID || existing == GRADO_RATION_UNSET)
         GradoCh11_ApplyRationChoice(GRADO_RATION_EVEN);
-    GradoState_WriteSymbol(GRADO_FLAG_CH11_CLEAR, GRADO_CHAPTER_CH11, 1);
+    {
+        u16 cleared = 0;
+        if (GradoState_ReadSymbol(GRADO_FLAG_CH11_CLEAR, GRADO_CHAPTER_CH11, &cleared)
+            != GRADO_STATE_VALUE_VALID || cleared == 0)
+        {
+            gPlaySt.partyGoldAmount += 2000;
+            GradoState_WriteSymbol(GRADO_FLAG_CH11_CLEAR, GRADO_CHAPTER_CH11, 1);
+        }
+    }
 }
 
 void GradoCh11_SelectPendingRation(u16 choice)

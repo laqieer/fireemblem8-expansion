@@ -30,6 +30,8 @@ static const struct UnitDefinition sGradoCh12DeploySlots[] = {
     { .charIndex = GRADO_CHAR_ELNA,    .classIndex = CLASS_CLERIC,       .allegiance = FACTION_ID_BLUE, .level = 9,  .xPosition = 10, .yPosition = 11 },
     { .charIndex = GRADO_CHAR_ARTUR,   .classIndex = CLASS_MONK,         .allegiance = FACTION_ID_BLUE, .level = 11, .xPosition = 6,  .yPosition = 10 },
     { .charIndex = GRADO_CHAR_FALK,    .classIndex = CLASS_WYVERN_RIDER, .allegiance = FACTION_ID_BLUE, .level = 11, .xPosition = 11, .yPosition = 10 },
+    { .charIndex = GRADO_CHAR_GERIK,   .classIndex = CLASS_MERCENARY,    .allegiance = FACTION_ID_BLUE, .level = 13, .xPosition = 8,  .yPosition = 9 },
+    { .charIndex = GRADO_CHAR_VERA,    .classIndex = CLASS_MAGE_F,       .allegiance = FACTION_ID_BLUE, .level = 11, .xPosition = 7,  .yPosition = 9 },
     { 0 },
 };
 
@@ -136,11 +138,17 @@ int GradoCh12_CountActiveCoreAxes(void)
 
 void GradoCh12_RecordClear(void)
 {
+    u16 cleared = 0;
     int cores = GradoCh12_CountActiveCoreAxes();
     GradoState_WriteSymbol(GRADO_FLAG_CH12_CORES, GRADO_CHAPTER_CH12, (u16)cores);
     GradoState_WriteSymbol(GRADO_FLAG_CH12_DENY, GRADO_CHAPTER_CH12, 1);
     GradoState_WriteSymbol(GRADO_FLAG_CH12_NEWLYON_DENIED, GRADO_CHAPTER_CH12, 1);
-    GradoState_WriteSymbol(GRADO_FLAG_CH12_CLEAR, GRADO_CHAPTER_CH12, 1);
+    if (GradoState_ReadSymbol(GRADO_FLAG_CH12_CLEAR, GRADO_CHAPTER_CH12, &cleared)
+        != GRADO_STATE_VALUE_VALID || cleared == 0)
+    {
+        gPlaySt.partyGoldAmount += 1000;
+        GradoState_WriteSymbol(GRADO_FLAG_CH12_CLEAR, GRADO_CHAPTER_CH12, 1);
+    }
 }
 
 static void GradoCh12_SummonT3(void) { GradoCh12_SummonPhantomWave(3); }

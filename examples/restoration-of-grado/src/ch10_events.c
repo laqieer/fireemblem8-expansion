@@ -34,6 +34,7 @@ static const struct UnitDefinition sGradoCh10DeploySlots[] = {
     { .charIndex = GRADO_CHAR_ELNA,    .classIndex = CLASS_CLERIC,       .allegiance = FACTION_ID_BLUE, .level = 7,  .xPosition = 10, .yPosition = 7 },
     { .charIndex = GRADO_CHAR_ARTUR,   .classIndex = CLASS_MONK,         .allegiance = FACTION_ID_BLUE, .level = 10, .xPosition = 7, .yPosition = 8 },
     { .charIndex = GRADO_CHAR_ODO,     .classIndex = CLASS_ARMOR_KNIGHT, .allegiance = FACTION_ID_BLUE, .level = 9,  .xPosition = 9, .yPosition = 8 },
+    { .charIndex = GRADO_CHAR_GERIK,   .classIndex = CLASS_MERCENARY,    .allegiance = FACTION_ID_BLUE, .level = 11, .xPosition = 8, .yPosition = 6 },
     { 0 },
 };
 

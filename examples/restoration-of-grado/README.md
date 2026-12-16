@@ -937,3 +937,13 @@ state-space qualification (`TEST-END-ALL`), missing-direction reopening,
 `EXILED` no-replay recovery, and live ARM7TDMI verification
 (`TC-GRADO-M8-001`), see [`m8/README.md`](m8/README.md).
 
+## Milestone M9 Economy, Difficulty & No-Grind Qualification (`#337`)
+
+For full 22-chapter economy qualification (8 progress anchors `A..H`,
+`CH-18 ~40,000G` / `CH-FINAL ~41,500G` schedule, monotonic 6->12 deployment
+slots, 9-choice tradeoff non-dominance), three-difficulty monotonicity
+(`Easy < Normal < Hard` with Easy-mode non-autolevel boss fix and finite
+reinforcements), no-grind `BATTLEMAP_KIND_STORY` / `MNC2` progression, all 7
+authored shops, 26-character promotion branches, and live ARM7TDMI verification
+(`TC-GRADO-M9-001`), see [`m9/README.md`](m9/README.md).
+

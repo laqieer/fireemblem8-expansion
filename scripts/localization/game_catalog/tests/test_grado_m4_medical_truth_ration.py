@@ -81,7 +81,7 @@ class TestGradoM4MedicalTruthRation(unittest.TestCase):
             # Positive control: unmodified source passes in the same staged tree.
             ch11_copy.write_text(ch11_orig, encoding="utf-8")
             clean = self.verifier.check_maps(td)
-            self.assertEqual(clean["CH11"]["spawns_verified"], 15)
+            self.assertEqual(clean["CH11"]["spawns_verified"], 17)
 
     def test_m4_portraits_and_manifest(self) -> None:
         res = self.verifier.check_portraits(REPO_ROOT)

@@ -30,6 +30,10 @@ static const struct UnitDefinition sGradoChFinalDeploySlots[] = {
     { .charIndex = GRADO_CHAR_TANA,     .classIndex = CLASS_FALCON_KNIGHT, .allegiance = FACTION_ID_BLUE, .level = 10, .xPosition = 10, .yPosition = 13 },
     { .charIndex = GRADO_CHAR_LARACHEL, .classIndex = CLASS_VALKYRIE,      .allegiance = FACTION_ID_BLUE, .level = 8,  .xPosition = 8,  .yPosition = 13 },
     { .charIndex = GRADO_CHAR_DOZLA,    .classIndex = CLASS_BERSERKER,     .allegiance = FACTION_ID_BLUE, .level = 9,  .xPosition = 11, .yPosition = 13 },
+    { .charIndex = GRADO_CHAR_SALEH,    .classIndex = CLASS_SAGE,          .allegiance = FACTION_ID_BLUE, .level = 10, .xPosition = 9,  .yPosition = 11 },
+    { .charIndex = GRADO_CHAR_GERIK,    .classIndex = CLASS_MERCENARY,     .allegiance = FACTION_ID_BLUE, .level = 20, .xPosition = 7,  .yPosition = 12 },
+    { .charIndex = GRADO_CHAR_ELNA,     .classIndex = CLASS_CLERIC,        .allegiance = FACTION_ID_BLUE, .level = 15, .xPosition = 8,  .yPosition = 11 },
+    { .charIndex = GRADO_CHAR_ARTUR,    .classIndex = CLASS_MONK,          .allegiance = FACTION_ID_BLUE, .level = 18, .xPosition = 10, .yPosition = 11 },
     { 0 },
 };
 
@@ -89,10 +93,16 @@ void GradoChFinal_InitOpeningState(void)
         dream = GetUnitFromCharId(GRADO_CHAR_BOSS_DREAM);
         if (dream != NULL)
         {
-            dream->maxHP = 72; dream->curHP = 72;
-            dream->pow = 24;   dream->skl = 20;
-            dream->spd = 18;   dream->lck = 0;
-            dream->def = 22;   dream->res = 22;
+            int easy = Grado_IsEasyMode();
+            int hard = Grado_IsHardMode();
+            dream->maxHP = (s8)(easy ? 66 : (hard ? 78 : 72));
+            dream->curHP = dream->maxHP;
+            dream->pow   = (s8)(easy ? 22 : (hard ? 26 : 24));
+            dream->skl   = (s8)(easy ? 18 : (hard ? 22 : 20));
+            dream->spd   = (s8)(easy ? 16 : (hard ? 20 : 18));
+            dream->lck   = 0;
+            dream->def   = (s8)(easy ? 20 : (hard ? 24 : 22));
+            dream->res   = (s8)(easy ? 20 : (hard ? 24 : 22));
         }
         /* FEAT-DREAM-READ: each named individual flag spawns its exact concrete counterpart! */
         if (GradoState_ReadSymbol(GRADO_STATE_TRUTH, GRADO_CHAPTER_CHFINAL, &truth) == GRADO_STATE_VALUE_VALID

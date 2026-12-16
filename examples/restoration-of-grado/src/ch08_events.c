@@ -159,14 +159,56 @@ static const struct UnitDefinition sGradoCh08Reinforce[] = {
     { 0 },
 };
 
+static const struct UnitDefinition sGradoCh08MercJoin[] = {
+    {
+        .charIndex = GRADO_CHAR_GERIK,
+        .classIndex = CLASS_MERCENARY,
+        .allegiance = FACTION_ID_BLUE,
+        .level = 10,
+        .xPosition = 3,
+        .yPosition = 10,
+        .items = { ITEM_SWORD_STEEL, ITEM_SWORD_IRON, ITEM_VULNERARY },
+    },
+    {
+        .charIndex = GRADO_CHAR_MARISA,
+        .classIndex = CLASS_MYRMIDON_F,
+        .allegiance = FACTION_ID_BLUE,
+        .level = 5,
+        .xPosition = 4,
+        .yPosition = 9,
+        .items = { ITEM_SWORD_KILLER, ITEM_SWORD_IRON, ITEM_VULNERARY },
+    },
+    {
+        .charIndex = GRADO_CHAR_TETHYS,
+        .classIndex = CLASS_DANCER,
+        .allegiance = FACTION_ID_BLUE,
+        .level = 1,
+        .xPosition = 1,
+        .yPosition = 11,
+        .items = { ITEM_VULNERARY },
+    },
+    { 0 },
+};
+
 static const u16 sGradoCh08VendorItems[] = {
-    ITEM_SWORD_STEEL, ITEM_LANCE_STEEL, ITEM_AXE_STEEL, ITEM_BOW_STEEL, ITEM_VULNERARY, 0
+    ITEM_SWORD_STEEL, ITEM_LANCE_STEEL, ITEM_AXE_STEEL, ITEM_BOW_STEEL,
+    ITEM_AXE_HANDAXE, ITEM_VULNERARY, ITEM_CHESTKEY, 0
 };
 
 void GradoCh08_InitOpeningState(void)
 {
     if (GetUnitFromCharId(GRADO_CHAR_AMELIA) == NULL)
         LoadUnits(sGradoCh08FallbackPlayer);
+
+    if (GetUnitFromCharId(GRADO_CHAR_GERIK) == NULL)
+    {
+        struct Unit * marisa;
+        Grado_LoadUnitsSafe(sGradoCh08MercJoin);
+        marisa = GetUnitFromCharId(GRADO_CHAR_MARISA);
+        if (UNIT_IS_VALID(marisa) && !(marisa->state & US_DEAD)
+            && marisa->ranks[ITYPE_SWORD] < WPN_EXP_C)
+            marisa->ranks[ITYPE_SWORD] = WPN_EXP_C;
+    }
 
     if (GetUnitFromCharId(GRADO_CHAR_HALRIC) == NULL)
         Grado_LoadUnitsSafe(sGradoCh08NpcUnits);

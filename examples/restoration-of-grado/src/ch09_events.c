@@ -30,6 +30,7 @@ static const struct UnitDefinition sGradoCh09DeploySlots[] = {
     { .charIndex = GRADO_CHAR_ODO,     .classIndex = CLASS_ARMOR_KNIGHT, .allegiance = FACTION_ID_BLUE, .level = 8,  .xPosition = 9, .yPosition = 9 },
     { .charIndex = GRADO_CHAR_PERRIN,  .classIndex = CLASS_CAVALIER,     .allegiance = FACTION_ID_BLUE, .level = 8,  .xPosition = 6, .yPosition = 10 },
     { .charIndex = GRADO_CHAR_VERA,    .classIndex = CLASS_MAGE_F,       .allegiance = FACTION_ID_BLUE, .level = 8,  .xPosition = 9, .yPosition = 10 },
+    { .charIndex = GRADO_CHAR_GERIK,   .classIndex = CLASS_MERCENARY,    .allegiance = FACTION_ID_BLUE, .level = 10, .xPosition = 7, .yPosition = 10 },
     { 0 },
 };
 
@@ -55,7 +56,7 @@ static const struct UnitDefinition sGradoCh09Enemies[] = {
     { 0 },
 };
 
-static const u16 sGradoCh09VendorItems[] = { ITEM_STAFF_HEAL, ITEM_STAFF_MEND, ITEM_STAFF_RESTORE, ITEM_VULNERARY, ITEM_ELIXIR, 0 };
+static const u16 sGradoCh09VendorItems[] = { ITEM_STAFF_HEAL, ITEM_STAFF_MEND, ITEM_STAFF_RESTORE, ITEM_VULNERARY, ITEM_ELIXIR, ITEM_DOORKEY, 0 };
 
 /* Shared difficulty-aware enemy loader for M4+ initial squads and reinforcements:
  * delegates to Grado_LoadUnitsSafe (which applies Grado_LoadUnitWithDifficulty once
